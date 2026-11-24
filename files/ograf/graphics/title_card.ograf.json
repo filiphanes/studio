@@ -1,0 +1,145 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "title-card",
+    "version": "1",
+    "name": "Title card",
+    "description": "Full-screen title or chapter card over colour or picture.",
+    "v_category": "broadcast",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "title_card.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "kicker": {
+                "type": "string",
+                "title": "Kicker (small line above)",
+                "default": "Chapter one",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "title": {
+                "type": "string",
+                "title": "Title",
+                "default": "The Long Road Home",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "subtitle": {
+                "type": "string",
+                "title": "Subtitle",
+                "default": "A story in three parts",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "background": {
+                "type": "string",
+                "title": "Background colour (empty = theme)",
+                "default": "#0f1c2e",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "image": {
+                "type": "string",
+                "title": "Background picture (optional)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "filebrowser",
+                    "assetfolder": "/media/images/",
+                    "extension": "PNG,JPG,JPEG,WEBP,SVG,GIF"
+                }
+            },
+            "dim": {
+                "type": "number",
+                "title": "Darken the picture (%)",
+                "default": 40,
+                "minimum": 0,
+                "maximum": 90,
+                "multipleOf": 5,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "accent": {
+                "type": "string",
+                "title": "Accent colour",
+                "default": "#e8a317",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "align": {
+                "type": "string",
+                "title": "Align",
+                "default": "center",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "left",
+                            "text": "Left"
+                        },
+                        {
+                            "value": "center",
+                            "text": "Centre"
+                        }
+                    ]
+                }
+            },
+            "transition": {
+                "type": "string",
+                "title": "Transition",
+                "default": "dissolve",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "dissolve",
+                            "text": "Dissolve"
+                        },
+                        {
+                            "value": "cut",
+                            "text": "Cut"
+                        }
+                    ]
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/title-card.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "nameField": "title",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "3"
+    }
+}

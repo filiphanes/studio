@@ -1,0 +1,100 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Image sequence",
+    "description": "Manual picture deck without fades; loop and timing optional.",
+    "id": "image-sequence",
+    "version": "1",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "image_sequence.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "items": {
+                "v_procue": {
+                    "ftype": "filelist",
+                    "assetfolder": "/media/images/",
+                    "multi": true
+                },
+                "type": "string",
+                "title": "Images",
+                "default": "[]"
+            },
+            "url": {
+                "v_procue": {
+                    "ftype": "filelist",
+                    "assetfolder": "/media/images/",
+                    "multi": false
+                },
+                "type": "string",
+                "title": "Url (single image fallback)",
+                "default": ""
+            },
+            "loop": {
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "looping",
+                            "text": "Loop"
+                        },
+                        {
+                            "value": "once",
+                            "text": "Play once (stop on last)"
+                        }
+                    ]
+                },
+                "type": "string",
+                "title": "Loop",
+                "default": "looping",
+                "enum": [
+                    "looping",
+                    "once"
+                ]
+            },
+            "timePerSection": {
+                "v_procue": {
+                    "ftype": "number"
+                },
+                "type": "number",
+                "title": "TimePerSection",
+                "default": 5
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/image-sequence.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "stepCount": -1,
+    "v_unlisted": true,
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

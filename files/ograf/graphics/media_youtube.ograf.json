@@ -1,0 +1,63 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "youtube",
+    "version": "1",
+    "name": "YouTube",
+    "description": "YouTube by URL or ID, with audio-only mode; needs internet.",
+    "v_category": "media",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "media_youtube.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "url": {
+                "type": "string",
+                "title": "YouTube URL or video ID",
+                "default": ""
+            },
+            "audioOnly": {
+                "type": "boolean",
+                "title": "Audio only (stream sound, hide the video surface)",
+                "default": false
+            },
+            "volume": {
+                "type": "number",
+                "title": "Volume (%)",
+                "default": 100
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/youtube.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "3"
+    }
+}

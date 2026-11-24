@@ -1,0 +1,57 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Web page (URL)",
+    "description": "Web page by URL; blocked embeds show blank.",
+    "id": "webpage",
+    "version": "1",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "webpage.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "url": {
+                "v_procue": {
+                    "ftype": "textfield"
+                },
+                "type": "string",
+                "title": "Url",
+                "default": "https://heretorecord.com/"
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/webpage.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_unlisted": true,
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "dual"
+    }
+}

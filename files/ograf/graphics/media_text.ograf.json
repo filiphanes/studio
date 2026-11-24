@@ -1,0 +1,170 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "text",
+    "version": "1",
+    "name": "Text",
+    "description": "Styled text with size, colour, font and background.",
+    "v_category": "media",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "media_text.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "text": {
+                "type": "string",
+                "title": "Text",
+                "default": "",
+                "v_procue": {
+                    "ftype": "textarea",
+                    "role": "text"
+                }
+            },
+            "size": {
+                "type": "number",
+                "title": "Size (% of the width)",
+                "default": 5,
+                "minimum": 1,
+                "maximum": 30,
+                "multipleOf": 0.5,
+                "v_procue": {
+                    "ftype": "number",
+                    "role": "size"
+                }
+            },
+            "color": {
+                "type": "string",
+                "title": "Color",
+                "default": "#ffffff",
+                "v_procue": {
+                    "ftype": "color",
+                    "role": "color"
+                }
+            },
+            "background": {
+                "type": "string",
+                "title": "Background (empty = none)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "color",
+                    "role": "background"
+                }
+            },
+            "font": {
+                "type": "string",
+                "title": "Font (empty = Arial)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "textfield",
+                    "role": "font"
+                }
+            },
+            "align": {
+                "type": "string",
+                "title": "Align",
+                "default": "center",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "role": "align",
+                    "items": [
+                        {
+                            "value": "left",
+                            "text": "Left"
+                        },
+                        {
+                            "value": "center",
+                            "text": "Centre"
+                        },
+                        {
+                            "value": "right",
+                            "text": "Right"
+                        }
+                    ]
+                }
+            },
+            "position": {
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "tl",
+                            "text": "Top left"
+                        },
+                        {
+                            "value": "tc",
+                            "text": "Top centre"
+                        },
+                        {
+                            "value": "tr",
+                            "text": "Top right"
+                        },
+                        {
+                            "value": "ml",
+                            "text": "Middle left"
+                        },
+                        {
+                            "value": "mc",
+                            "text": "Middle centre"
+                        },
+                        {
+                            "value": "mr",
+                            "text": "Middle right"
+                        },
+                        {
+                            "value": "bl",
+                            "text": "Bottom left"
+                        },
+                        {
+                            "value": "bc",
+                            "text": "Bottom centre"
+                        },
+                        {
+                            "value": "br",
+                            "text": "Bottom right"
+                        },
+                        {
+                            "value": "full",
+                            "text": "Full screen"
+                        }
+                    ]
+                },
+                "type": "string",
+                "title": "Position",
+                "default": "mc"
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/text.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "kind": "text",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "3",
+        "nameField": "text"
+    }
+}

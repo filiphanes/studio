@@ -1,0 +1,139 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "locator",
+    "version": "1",
+    "name": "Locator",
+    "description": "Live-location caption with place and optional local time.",
+    "v_category": "broadcast",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "locator.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "label": {
+                "type": "string",
+                "title": "Label",
+                "default": "LIVE",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "place": {
+                "type": "string",
+                "title": "Place",
+                "default": "London",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "clock": {
+                "type": "string",
+                "title": "Local time",
+                "default": "hhmm",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "off",
+                            "text": "Off"
+                        },
+                        {
+                            "value": "hhmm",
+                            "text": "HH:MM"
+                        },
+                        {
+                            "value": "hhmmss",
+                            "text": "HH:MM:SS"
+                        }
+                    ]
+                }
+            },
+            "timeZone": {
+                "type": "string",
+                "title": "Time zone (IANA, empty = this renderer's)",
+                "default": "Europe/London",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "corner": {
+                "type": "string",
+                "title": "Corner",
+                "default": "tl",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "tl",
+                            "text": "Top left"
+                        },
+                        {
+                            "value": "tr",
+                            "text": "Top right"
+                        },
+                        {
+                            "value": "bl",
+                            "text": "Bottom left"
+                        },
+                        {
+                            "value": "br",
+                            "text": "Bottom right"
+                        }
+                    ]
+                }
+            },
+            "accent": {
+                "type": "string",
+                "title": "Label colour",
+                "default": "#d0021b",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "safeArea": {
+                "type": "number",
+                "title": "Safe area (% inset from each edge)",
+                "default": 5,
+                "minimum": 0,
+                "maximum": 20,
+                "multipleOf": 0.5,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/locator.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "nameField": "place",
+        "playchannel": "1",
+        "playlayer": "5",
+        "webplayout": "5",
+        "out": "manual",
+        "uicolor": "2"
+    }
+}

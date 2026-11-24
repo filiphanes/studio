@@ -1,0 +1,22 @@
+{
+  "offline": "OVLÁDAČ ODPOJENÝ: supervízor reštartuje backend…",
+  "ch": "K {n}",
+  "outputTitle": "Skutočný výstup DMX (po masteri a blackoute)",
+  "blackout": "BLACKOUT",
+  "blackoutTitle": "Blackout: všetky výstupy na nulu (úrovne sa zachovajú)",
+  "full": "NAPLNO",
+  "fullTitle": "Všetky kanály naplno",
+  "clear": "NULA",
+  "clearTitle": "Všetky kanály na nulu",
+  "gm": "GM",
+  "master": "MASTER",
+  "node": "UZOL · UNIVERZ {u}",
+  "simulated": "simulácia",
+  "actions.dmx.blackout": "Prepnúť DMX blackout",
+  "actions.dmx.blackoutOn": "DMX blackout zapnúť",
+  "actions.dmx.blackoutOff": "DMX blackout vypnúť",
+  "actions.dmx.full": "Všetky kanály naplno",
+  "actions.dmx.clear": "Všetky kanály na nulu",
+  "panels.dmx.faders": "Fadery",
+  "panels.dmx.faders.description": "8-kanálová banka faderov Art-Net s blackoutom"
+}

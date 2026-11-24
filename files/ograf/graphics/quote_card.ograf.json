@@ -1,0 +1,116 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "quote-card",
+    "version": "1",
+    "name": "Quote card",
+    "description": "Quotation, attribution and optional portrait, full or lower.",
+    "v_category": "broadcast",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "quote_card.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "quote": {
+                "type": "string",
+                "title": "Quote",
+                "default": "The best way to predict the future is to invent it.",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "attribution": {
+                "type": "string",
+                "title": "Attribution",
+                "default": "Alan Kay",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "role": {
+                "type": "string",
+                "title": "Role / source (optional)",
+                "default": "Computer scientist",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "image": {
+                "type": "string",
+                "title": "Portrait (optional)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "filebrowser",
+                    "assetfolder": "/media/images/",
+                    "extension": "PNG,JPG,JPEG,WEBP,SVG,GIF"
+                }
+            },
+            "layout": {
+                "type": "string",
+                "title": "Layout",
+                "default": "full",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "full",
+                            "text": "Full screen"
+                        },
+                        {
+                            "value": "lower",
+                            "text": "Lower panel"
+                        }
+                    ]
+                }
+            },
+            "background": {
+                "type": "string",
+                "title": "Background colour (full screen; empty = theme)",
+                "default": "#101820",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "accent": {
+                "type": "string",
+                "title": "Accent colour",
+                "default": "#e8a317",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/quote-card.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "nameField": "attribution",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "4"
+    }
+}

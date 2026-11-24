@@ -1,0 +1,203 @@
+/**
+ * The studio's KV: the hub's JetStream KV bucket through the official nats.js KV client, plus watches and the cache
+ * they keep (so `get` is synchronous for watched keys).
+ *
+ *   kv.watch(pattern, (key, value, { operation, revision, updated, initial }) => …) → unwatch()  (unwatch.ready: Promise)
+ *   kv.put(key, value, { expect }) → { ok, revision }   kv.delete(key) → { ok, deleted }   kv.fetch(key) → value
+ *   kv.get(key) / kv.entry(key) / kv.entries(pattern)   from the watch cache
+ *
+ * A watch is an ordered JetStream consumer, one per pattern per client, shared by every watcher of that pattern.
+ * After a reconnect (or a hub restart: a new, empty bucket) it replays again and reports keys deleted meanwhile.
+ */
+import { Kvm } from './vendor/node_modules/@jsr/nats-io__kv/src/mod.js';
+import { decode, encodeJSON } from './payload.js';
+import { isValidSubject, matchSubject } from './subject.js';
+
+export class Kv {
+  /** @param {{ whenOnline: () => Promise<void> }} opts  resolves once the bus is connected (writes wait for it) */
+  constructor({ whenOnline }) {
+    this.cache = new Map(); // key → { value, revision, updated }
+    this._whenOnline = whenOnline;
+    this._watches = new Map(); // pattern → watch
+    this._js = null;
+    this._bucketName = 'studio';
+    this._bucket = null;
+  }
+
+  /** Connected: (re)start every watch on this JetStream context. */
+  attach(js, bucketName) {
+    this._js = js;
+    this._bucketName = bucketName;
+    this._bucket = null;
+    for (const w of this._watches.values()) this._startWatch(w);
+  }
+
+  detach() {
+    this._js = null;
+    for (const w of this._watches.values()) this._stopConsumer(w);
+  }
+
+  get(key) {
+    return this.cache.get(key)?.value;
+  }
+
+  entry(key) {
+    return this.cache.get(key);
+  }
+
+  entries(pattern = '>') {
+    return [...this.cache].filter(([k]) => matchSubject(pattern, k)).map(([key, e]) => ({ key, ...e }));
+  }
+
+  async _open() {
+    await this._whenOnline();
+    return (this._bucket ??= await new Kvm(this._js).open(this._bucketName));
+  }
+
+  /** expect: the revision the key must have now (0: must not exist). */
+  async put(key, value, { expect } = {}) {
+    if (value === undefined) throw new TypeError(`KV value for "${key}" must not be undefined`);
+    const kv = await this._open();
+    const data = encodeJSON(value);
+    let revision;
+    try {
+      if (expect == null) revision = await kv.put(key, data);
+      else if (expect === 0) revision = await kv.create(key, data);
+      else revision = await kv.update(key, data, expect);
+    } catch (err) {
+      if (expect != null && /wrong last sequence|key exists/i.test(err.message)) throw new Error(`revision mismatch on "${key}" (expected ${expect})`);
+      throw err;
+    }
+    return { ok: true, revision };
+  }
+
+  async delete(key) {
+    const kv = await this._open();
+    const e = await kv.get(key);
+    if (!e || e.operation !== 'PUT') return { ok: true, deleted: false };
+    await kv.delete(key);
+    return { ok: true, deleted: true };
+  }
+
+  async fetch(key) {
+    const e = await (await this._open()).get(key);
+    return e?.operation === 'PUT' ? decode(e.value) : undefined;
+  }
+
+  watch(pattern, fn) {
+    if (!isValidSubject(pattern, true)) throw new TypeError(`invalid watch pattern "${pattern}"`);
+    let w = this._watches.get(pattern);
+    if (!w) {
+      w = { pattern, listeners: new Set(), ready: false, everReady: false, gen: 0, msgs: null, seen: null };
+      this._watches.set(pattern, w);
+      if (this._js) this._startWatch(w);
+    }
+    const l = { fn, ready: false, resolveReady: null };
+    const ready = new Promise((r) => (l.resolveReady = r));
+    w.listeners.add(l);
+    // Joining a watch already (partly) replayed: hand over what the cache holds for it.
+    if (w.ready || w.seen?.size) {
+      const keys = w.ready ? [...this.cache.keys()].filter((k) => matchSubject(pattern, k)) : [...w.seen];
+      const wasReady = w.ready;
+      queueMicrotask(() => {
+        if (!w.listeners.has(l)) return;
+        for (const key of keys) {
+          const e = this.cache.get(key);
+          if (e) this._notify(l, key, e.value, { operation: 'PUT', revision: e.revision, updated: e.updated, initial: true });
+        }
+        if (wasReady) {
+          l.ready = true;
+          l.resolveReady();
+        }
+      });
+    }
+    const off = () => {
+      if (!w.listeners.delete(l)) return;
+      l.resolveReady();
+      if (!w.listeners.size) {
+        this._stopConsumer(w);
+        this._watches.delete(pattern);
+      }
+    };
+    off.ready = ready;
+    return off;
+  }
+
+  _notify(l, key, value, meta) {
+    try {
+      l.fn(key, value, meta);
+    } catch (err) {
+      console.error('[bus] KV watcher threw', err);
+    }
+  }
+
+  _stopConsumer(w) {
+    w.gen++;
+    w.msgs?.stop();
+    w.msgs = null;
+  }
+
+  /** (Re)start the watch's ordered consumer: the last value of every key, then live changes. */
+  async _startWatch(w) {
+    this._stopConsumer(w);
+    const gen = w.gen;
+    w.ready = false;
+    w.seen = new Set();
+    const prefix = `$KV.${this._bucketName}.`;
+    try {
+      const oc = await this._js.consumers.getPushConsumer(`KV_${this._bucketName}`, { filter_subjects: [prefix + w.pattern], deliver_policy: 'last_per_subject' });
+      const count = (await oc.info(true)).num_pending;
+      if (gen !== w.gen) return;
+      if (!count) this._watchReady(w);
+      let n = 0;
+      const msgs = await oc.consume({
+        callback: (m) => {
+          if (gen !== w.gen) return;
+          const initial = !w.ready;
+          this._onEntry(w, m.subject.slice(prefix.length), m, initial);
+          if (initial && ++n >= count) this._watchReady(w);
+        },
+      });
+      if (gen !== w.gen) msgs.stop();
+      else w.msgs = msgs;
+    } catch (err) {
+      if (gen !== w.gen) return;
+      console.warn(`[bus] KV watch "${w.pattern}" failed: ${err.message}; retrying`);
+      setTimeout(() => gen === w.gen && this._js && this._startWatch(w), 2000);
+    }
+  }
+
+  _onEntry(w, key, m, initial) {
+    const op = m.headers?.get('KV-Operation') || 'PUT';
+    w.seen?.add(key);
+    if (op !== 'PUT') {
+      // In a replay a delete marker only matters for a key we still hold (deleted while we were away).
+      if (this.cache.delete(key) || !initial) for (const l of w.listeners) this._notify(l, key, undefined, { operation: 'DEL', revision: m.seq, initial: !l.ready });
+      return;
+    }
+    const value = decode(m.data);
+    const updated = Math.round(m.info.timestampNanos / 1e6);
+    const cur = this.cache.get(key);
+    if (!cur || cur.revision <= m.seq) this.cache.set(key, { value, revision: m.seq, updated });
+    for (const l of w.listeners) this._notify(l, key, value, { operation: 'PUT', revision: m.seq, updated, initial: !l.ready });
+  }
+
+  _watchReady(w) {
+    if (w.ready) return;
+    // After a resync, keys of this pattern that vanished without a trace (a new bucket) are reported deleted.
+    if (w.everReady) {
+      for (const key of [...this.cache.keys()]) {
+        if (!matchSubject(w.pattern, key) || w.seen.has(key)) continue;
+        this.cache.delete(key);
+        for (const l of w.listeners) this._notify(l, key, undefined, { operation: 'DEL', initial: true });
+      }
+    }
+    w.ready = true;
+    w.everReady = true;
+    w.seen = null;
+    for (const l of w.listeners) {
+      l.ready = true;
+      l.resolveReady();
+    }
+  }
+}

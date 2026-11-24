@@ -1,0 +1,127 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Aurora BG",
+    "description": "Worship background: layered aurora bands over a deep night gradient.",
+    "id": "church-bg-aurora",
+    "version": "1",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "v_category": "background",
+    "main": "01-aurora.mjs",
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 600
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 600
+        }
+    ],
+    "schema": {
+        "type": "object",
+        "properties": {
+            "speed": {
+                "v_procue": {
+                    "ftype": "number"
+                },
+                "type": "number",
+                "title": "Speed",
+                "default": 0.45,
+                "minimum": 0.15,
+                "maximum": 1.5,
+                "multipleOf": 0.05
+            },
+            "intensity": {
+                "v_procue": {
+                    "ftype": "number"
+                },
+                "type": "number",
+                "title": "Intensity",
+                "default": 1,
+                "minimum": 0.3,
+                "maximum": 1.8,
+                "multipleOf": 0.05
+            },
+            "brightness": {
+                "v_procue": {
+                    "ftype": "number"
+                },
+                "type": "number",
+                "title": "Brightness",
+                "default": 1,
+                "minimum": 0.4,
+                "maximum": 1.5,
+                "multipleOf": 0.05
+            },
+            "layers": {
+                "v_procue": {
+                    "ftype": "number"
+                },
+                "type": "number",
+                "title": "Layers",
+                "default": 1.1,
+                "minimum": 0.5,
+                "maximum": 2,
+                "multipleOf": 0.05
+            },
+            "warmth": {
+                "v_procue": {
+                    "ftype": "number"
+                },
+                "type": "number",
+                "title": "Hue blend",
+                "default": 0.6,
+                "minimum": 0,
+                "maximum": 1,
+                "multipleOf": 0.05
+            },
+            "colorBack": {
+                "v_procue": {
+                    "ftype": "color"
+                },
+                "type": "string",
+                "title": "Backdrop color",
+                "default": "#04060A"
+            },
+            "colorCold": {
+                "v_procue": {
+                    "ftype": "color"
+                },
+                "type": "string",
+                "title": "Palette · cool",
+                "default": "#50DCB4"
+            },
+            "colorWarm": {
+                "v_procue": {
+                    "ftype": "color"
+                },
+                "type": "string",
+                "title": "Palette · warm",
+                "default": "#A078DC"
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/church-bg-aurora.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "1",
+        "webplayout": "1",
+        "out": "manual",
+        "uicolor": "2"
+    }
+}

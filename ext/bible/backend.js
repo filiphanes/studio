@@ -1,0 +1,360 @@
+/**
+ * Bible backend. Reads the Bible data of web-overlays (`static/bible/`):
+ *   {t}.json.js                 translation index (bookslist with names, abbreviations, aliases)
+ *   {t}/{book}.json             { "<chapter>": ["verse 1", "verse 2", …] }
+ *   search/{t}.binverted.bin    prebuilt binary inverted index (decoded by its own binverted.mjs)
+ *   search/{t}.addr.bin         3 bytes per verse: [bookIdx, chapter, verse]
+ * Book files and search indexes load lazily and are cached.
+ *
+ * HTTP API (mounted at /bible/v1 by the hub, forwarded to ext.bible.http)
+ *   GET /bible/v1/translations            → { translations:[{ id, name, copyright, books:[{ id, name, abb }] }], default }
+ *   GET /bible/v1/lookup?q=&t=            → { ref:{ book, chapter, verse, vcount }, bookName, chapters, verses:[…], suggestions:[…] }
+ *   GET /bible/v1/search?q=&t=&limit=     → { hits:[{ book, bookName, chapter, verse, text }], ms }
+ *   publish bible.cmd.<action>, native payload (presenter convention; errors → bible.error "message")
+ *     .ref "Jn 3,16" | { q, t?, t2? }     .show { t, t2?, book, chapter, verse, vcount }
+ *     .next / .prev / .clear (no payload)  .blank [true|false]   .translation "kjv" | { t?, t2? }
+ * KV bible.live { t, t2, book, chapter, verse, vcount, ref, verses:[{ n, text }], ref2, verses2, blank, updated }
+ */
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { actions as actionDefs } from './actions.js';
+import { handle } from '../../public/ext-http.js';
+import { PRESENTER_VIEWS } from '../../public/presenter-views.js';
+
+// Must match web-overlays' SHARED_TOKENIZE (search.worker.js), the tokenizer the index was built with.
+const tokenize = (s) =>
+  (s || '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+const norm = (s) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[.\s]+/g, '');
+
+/** "Jn 3,16-18" | "1 Kor 13" | "ž 23 1" | "gn 1:1" → { bookQuery, chapter, verse, vcount } (after web-overlays' parseFilter). */
+export function parseReference(str) {
+  const tokens = String(str ?? '').trim().split(/\s+/).filter(Boolean);
+  const addr = [];
+  while (tokens.length > 1 && /^[\d:,.-]+$/.test(tokens.at(-1))) addr.unshift(tokens.pop());
+  // "Jn3,16" written without a space
+  if (!addr.length && tokens.length) {
+    const m = tokens.at(-1).match(/^(\d?\D+?)(\d+(?:[:,.]\d+(?:-\d+)?)?)$/);
+    if (m && !/^\d+$/.test(tokens.at(-1))) {
+      tokens[tokens.length - 1] = m[1];
+      addr.push(m[2]);
+    }
+  }
+  let chapter;
+  let verse;
+  let vcount;
+  const cv = (t) => t.match(/^(\d+)(?:[:,.](\d+)(?:-(\d+))?)?$/);
+  if (addr.length === 1) {
+    const m = cv(addr[0]);
+    if (m) {
+      chapter = +m[1];
+      if (m[2] !== undefined) {
+        verse = +m[2];
+        vcount = m[3] !== undefined ? Math.max(1, +m[3] - +m[2] + 1) : 1;
+      }
+    }
+  } else if (addr.length >= 2) {
+    const cm = cv(addr[0]);
+    if (cm) chapter = +cm[1];
+    const vm = addr[1].match(/^(\d+)(?:-(\d+))?$/);
+    if (vm) {
+      verse = +vm[1];
+      vcount = vm[2] !== undefined ? Math.max(1, +vm[2] - +vm[1] + 1) : 1;
+    }
+  }
+  return { bookQuery: tokens.join(' ').trim(), chapter, verse, vcount };
+}
+
+function matchBooks(books, query) {
+  const q = norm(query);
+  if (!q) return [];
+  const exact = books.filter((b) => norm(b.id) === q || norm(b.abb) === q || norm(b.name) === q || b.aliases.some((a) => norm(a) === q));
+  const prefix = books.filter(
+    (b) => !exact.includes(b) && (norm(b.name).startsWith(q) || norm(b.id).startsWith(q) || norm(b.abb).startsWith(q) || b.aliases.some((a) => norm(a).startsWith(q))),
+  );
+  const contains = q.length >= 2 ? books.filter((b) => !exact.includes(b) && !prefix.includes(b) && norm(b.name).includes(q)) : [];
+  return [...exact, ...prefix, ...contains];
+}
+
+export async function activate({ bus, log, warn, config, extension, env, actions, cues, createPresenter }) {
+  for (const def of actionDefs) await actions.register(def);
+  await cues.register({
+    id: 'verse',
+    title: 'Verse',
+    i18n: { sk: { title: 'Verš' } },
+    icon: '✝',
+    address: 'bible.cmd.ref',
+    value: '',
+    order: 20,
+  });
+  // Relative paths resolve against the hub's home (the project root, or the working directory of a single executable).
+  const projectRoot = env.STUDIO_HOME ? path.resolve(env.STUDIO_HOME) : path.resolve(extension.dir, '..', '..');
+  const root = path.resolve(projectRoot, env.BIBLE_ROOT || env.SCRIPTURE_ROOT || config.webOverlaysRoot || '../web-overlays');
+  const bibleDir = path.resolve(root, config.bibleDir ?? 'static/bible');
+  const colon = new Set(config.colonTranslations ?? ['kjv']);
+
+  // ── translations (only those with local text) ──
+  const translations = new Map(); // id → { id, name, copyright, books:[{ id, name, abb, aliases, idx }], byId }
+  let files = [];
+  try {
+    files = (await fsp.readdir(bibleDir)).filter((f) => f.endsWith('.json.js'));
+  } catch (err) {
+    warn(`bible directory not found: ${bibleDir} (set config.webOverlaysRoot or BIBLE_ROOT): ${err.message}`);
+  }
+  for (const f of files.sort()) {
+    const id = f.replace(/\.json\.js$/, '');
+    if (!fs.existsSync(path.join(bibleDir, id))) continue; // API-only translation without local text
+    try {
+      const { index } = await import(pathToFileURL(path.join(bibleDir, f)).href);
+      const books = index.bookslist.map((b, idx) => ({ id: b.abbreviation, name: String(b.name).trim(), abb: String(b.abb ?? b.abbreviation).trim(), aliases: b.aliases ?? [], idx }));
+      translations.set(id, {
+        id,
+        name: index.name ?? id,
+        copyright: String(index.copyright ?? '').replace(/<[^>]+>/g, ''),
+        books,
+        byId: new Map(books.map((b) => [b.id, b])),
+      });
+    } catch (err) {
+      warn(`translation ${id}: ${err.message}`);
+    }
+  }
+  const defaultT = translations.has(config.defaultTranslation) ? config.defaultTranslation : [...translations.keys()][0];
+  log(`loaded ${translations.size} translations from ${bibleDir}: ${[...translations.keys()].join(', ')}`);
+
+  const getT = (t) => translations.get(t) ?? translations.get(defaultT);
+
+  // ── lazy book + search caches ──
+  const bookCache = new Map(); // "t/book" → Promise<{ [chapter]: string[] }>
+  const loadBook = (t, book) => {
+    const key = `${t}/${book}`;
+    if (!bookCache.has(key)) {
+      const p = fsp.readFile(path.join(bibleDir, t, `${book}.json`), 'utf8').then(JSON.parse);
+      p.catch(() => bookCache.delete(key));
+      bookCache.set(key, p);
+    }
+    return bookCache.get(key);
+  };
+
+  let decode = null;
+  const searchCache = new Map();
+  const loadSearch = (t) => {
+    if (!searchCache.has(t)) {
+      const p = (async () => {
+        decode ??= (await import(pathToFileURL(path.join(bibleDir, 'binverted.mjs')).href)).decodeBinaryInverted;
+        const read = async (name) => {
+          const b = await fsp.readFile(path.join(bibleDir, 'search', name));
+          return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); // aligned copy for typed-array views
+        };
+        const [index, addr] = await Promise.all([read(`${t}.binverted.bin`), read(`${t}.addr.bin`)]);
+        return { engine: decode(index, tokenize), addr: new Uint8Array(addr) };
+      })();
+      p.catch(() => searchCache.delete(t));
+      searchCache.set(t, p);
+    }
+    return searchCache.get(t);
+  };
+
+  const refString = (t, book, chapter, verse, vcount) => {
+    const tr = getT(t);
+    const b = tr.byId.get(book);
+    const sep = colon.has(tr.id) ? ':' : ',';
+    let s = `${b?.name ?? book} ${chapter}`;
+    if (verse) s += `${sep}${verse}${vcount > 1 ? `-${verse + vcount - 1}` : ''}`;
+    return s;
+  };
+
+  async function passage(t, book, chapter, verse, vcount) {
+    const tr = getT(t);
+    if (!tr?.byId.has(book)) return null;
+    const data = await loadBook(tr.id, book).catch(() => null);
+    const verses = data?.[chapter];
+    if (!verses) return null;
+    const from = Math.max(1, verse ?? 1);
+    const to = Math.min(verses.length, from + (vcount ?? 1) - 1);
+    return {
+      ref: refString(tr.id, book, chapter, from, to - from + 1),
+      translation: tr.id.toUpperCase(),
+      verses: verses.slice(from - 1, to).map((text, i) => ({ n: from + i, text: String(text ?? '') })),
+      chapterLength: verses.length,
+      chapters: Object.keys(data).length,
+    };
+  }
+
+  // ── program state (shared presenter: live record, blank/clear, commands) ──
+  const idle = { book: null, ref: '', verses: [], ref2: null, verses2: null };
+
+  // An explicit selection shows the output; next/prev keep the blank state (same rule as lyrics).
+  async function show({ t = p.live.t, t2 = p.live.t2, book, chapter, verse = 1, vcount = 1, keepBlank = false }) {
+    t = getT(t)?.id;
+    const a = await passage(t, book, chapter, verse, vcount);
+    if (!a) throw new Error(`no such passage: ${t} ${book} ${chapter}:${verse}`);
+    const b = t2 && t2 !== t && translations.has(t2) ? await passage(t2, book, chapter, verse, vcount) : null;
+    p.update({
+      t,
+      t2: t2 && translations.has(t2) ? t2 : null,
+      book,
+      chapter,
+      verse: a.verses[0].n,
+      vcount: a.verses.length,
+      ref: a.ref,
+      translation: a.translation,
+      verses: a.verses,
+      ref2: b?.ref ?? null,
+      translation2: b?.translation ?? null,
+      verses2: b?.verses ?? null,
+      ...(keepBlank ? {} : { blank: false }),
+    });
+  }
+
+  async function step(dir) {
+    const live = p.live;
+    if (!live.book) return;
+    const data = await loadBook(getT(live.t).id, live.book);
+    const len = data[live.chapter]?.length ?? 0;
+    const n = live.vcount || 1;
+    let { chapter, verse } = live;
+    if (dir > 0) {
+      verse += n;
+      if (verse > len) {
+        if (!data[chapter + 1]) return;
+        chapter += 1;
+        verse = 1;
+      }
+    } else {
+      verse -= n;
+      if (verse < 1) {
+        if (!data[chapter - 1]) return;
+        chapter -= 1;
+        verse = Math.max(1, data[chapter].length - n + 1);
+      }
+    }
+    await show({ book: live.book, chapter, verse, vcount: n, keepBlank: true });
+  }
+
+  function resolveRef(q, t) {
+    const tr = getT(t);
+    const r = parseReference(q);
+    const books = matchBooks(tr.books, r.bookQuery);
+    return { r, tr, book: books[0] ?? null, suggestions: books.slice(0, 12) };
+  }
+
+  const ref = async (d) => {
+    const { r, book } = resolveRef(d.q, d.t ?? p.live.t);
+    if (!book) throw new Error(`no book matches "${d.q}"`);
+    await show({ t: d.t ?? p.live.t, t2: d.t2 ?? p.live.t2, book: book.id, chapter: r.chapter ?? 1, verse: r.verse ?? 1, vcount: r.vcount ?? 1 });
+  };
+
+  const p = await createPresenter({
+    id: 'bible',
+    idle,
+    // Values other extensions can receive (config.bible.targets, e.g. OGraf graphic fields); the
+    // derivation is shared with OGraf's source links (public/presenter-views.js).
+    ...PRESENTER_VIEWS.bible,
+    commands: {
+      show,
+      ref: (d) => ref({ ...d, q: d.q ?? d.value }), // bible.cmd.ref "Jn 3,16" or { q, t, t2 }
+      next: () => step(1),
+      prev: () => step(-1),
+      translation: async (d) => {
+        const live = p.live;
+        if (d.value !== undefined) d = { t: d.value }; // bible.cmd.translation "kjv"
+        const t = d.t && translations.has(d.t) ? d.t : live.t;
+        const t2 = d.t2 === undefined ? live.t2 : d.t2 && translations.has(d.t2) ? d.t2 : null;
+        if (live.book) await show({ t, t2, book: live.book, chapter: live.chapter, verse: live.verse, vcount: live.vcount, keepBlank: true });
+        else p.update({ t, t2 });
+      },
+    },
+  });
+  if (!translations.has(p.live.t)) p.update({ t: defaultT });
+  p.start();
+
+  const routes = [
+    [
+      'GET',
+      /^\/translations$/,
+      () => ({
+        default: defaultT,
+        translations: [...translations.values()].map((t) => ({ id: t.id, name: t.name, copyright: t.copyright, books: t.books.map(({ id, name, abb }) => ({ id, name, abb })) })),
+      }),
+    ],
+    [
+      'GET',
+      /^\/lookup$/,
+      async (_m, req) => {
+        const { q, t, book: bookId, chapter: ch } = req.query;
+        let r;
+        let book;
+        let suggestions = [];
+        let tr;
+        if (bookId) {
+          tr = getT(t);
+          book = tr.byId.get(bookId);
+          r = { chapter: ch != null ? Number(ch) : 1 };
+        } else {
+          ({ r, tr, book, suggestions } = resolveRef(q, t));
+        }
+        if (!book) return { suggestions: [] };
+        const chapter = r.chapter ?? 1;
+        const data = await loadBook(tr.id, book.id).catch(() => null);
+        const verses = (data?.[chapter] ?? []).map((text, i) => ({ n: i + 1, text: String(text ?? '') }));
+        return {
+          t: tr.id,
+          book: book.id,
+          bookName: book.name,
+          chapter,
+          chapters: data ? Object.keys(data).length : 0,
+          verse: r.verse ?? null,
+          vcount: r.vcount ?? (r.verse ? 1 : null),
+          verses,
+          suggestions: suggestions.map(({ id, name }) => ({ id, name })),
+        };
+      },
+    ],
+    [
+      'GET',
+      /^\/search$/,
+      async (_m, req) => {
+        const { q, t } = req.query;
+        const limit = req.query.limit != null ? Number(req.query.limit) : 60;
+        const tr = getT(t);
+        const t0 = performance.now();
+        const { engine, addr } = await loadSearch(tr.id);
+        const ids = engine.search(q, { limit });
+        const hits = [];
+        for (const id of ids) {
+          const [bookIdx, chapter, verse] = addr.subarray(id * 3, id * 3 + 3);
+          const book = tr.books[bookIdx];
+          if (!book) continue;
+          const data = await loadBook(tr.id, book.id).catch(() => null);
+          hits.push({ book: book.id, bookName: book.name, chapter, verse, ref: refString(tr.id, book.id, chapter, verse, 1), text: String(data?.[chapter]?.[verse - 1] ?? '') });
+        }
+        return { hits, ms: Math.round(performance.now() - t0) };
+      },
+    ],
+  ];
+  const unsubs = [
+    bus.serve(`ext.${extension.id}.http`, handle(routes)),
+    bus.subscribe('actions.bible.*', (d, subject) => {
+      const id = subject.slice('actions.bible.'.length);
+      if (id === 'blank') p.blank();
+      else if (id === 'clear') p.clear();
+      else if (id === 'next' || id === 'prev') p.run(id).catch((err) => warn(`action ${id}: ${err.message}`));
+      // Context actions: the invoking panel forwards the payload (a passage, a reference, a translation).
+      else if (['show', 'ref', 'translation'].includes(id)) p.run(id, d && typeof d === 'object' && !Array.isArray(d) ? d : { value: d }).catch((err) => warn(`action ${id}: ${err.message}`));
+    }),
+  ];
+
+  log(`bible ready (default ${defaultT})`);
+  return () => {
+    for (const off of unsubs) off();
+    p.stop();
+  };
+}

@@ -1,0 +1,182 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "media-url",
+    "version": "1",
+    "name": "Media from URL",
+    "description": "Image, video or audio from a direct URL; Auto reads the type from the address. Not a web page or YouTube link.",
+    "v_category": "media",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "media_url.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "url": {
+                "type": "string",
+                "title": "URL",
+                "description": "Direct image, video or audio address, e.g. https://example.com/clip.mp4 (not a web page).",
+                "default": "",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "type": {
+                "type": "string",
+                "title": "Type",
+                "description": "Auto reads the file extension. Pick a type for an address without one.",
+                "default": "auto",
+                "enum": [
+                    "auto",
+                    "image",
+                    "video",
+                    "audio"
+                ],
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "auto",
+                            "text": "Auto (from the address)"
+                        },
+                        {
+                            "value": "image",
+                            "text": "Image"
+                        },
+                        {
+                            "value": "video",
+                            "text": "Video"
+                        },
+                        {
+                            "value": "audio",
+                            "text": "Audio"
+                        }
+                    ]
+                }
+            },
+            "fit": {
+                "type": "string",
+                "title": "Fit",
+                "default": "contain",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "role": "fit",
+                    "items": [
+                        {
+                            "value": "contain",
+                            "text": "Contain (the whole picture)"
+                        },
+                        {
+                            "value": "cover",
+                            "text": "Cover (fill, crop the rest)"
+                        },
+                        {
+                            "value": "fill",
+                            "text": "Stretch"
+                        }
+                    ]
+                }
+            },
+            "currentTime": {
+                "v_procue": {
+                    "ftype": "number"
+                },
+                "type": "number",
+                "title": "Position (seconds)",
+                "description": "Seek target; the media channel's position value links here.",
+                "default": 0,
+                "minimum": 0
+            },
+            "speed": {
+                "v_procue": {
+                    "ftype": "number",
+                    "role": "speed"
+                },
+                "type": "number",
+                "title": "Speed",
+                "description": "Playback rate (0.25–4×).",
+                "default": 1,
+                "minimum": 0.25,
+                "maximum": 4,
+                "multipleOf": 0.05
+            },
+            "start": {
+                "v_procue": {
+                    "ftype": "number",
+                    "role": "start"
+                },
+                "type": "number",
+                "title": "Start (seconds)",
+                "description": "Trim-in point; playback starts here.",
+                "default": 0,
+                "minimum": 0
+            },
+            "end": {
+                "v_procue": {
+                    "ftype": "number",
+                    "role": "end"
+                },
+                "type": "number",
+                "title": "End (seconds; 0 = full)",
+                "description": "Trim-out point; loop wraps to Start or playback pauses here.",
+                "default": 0,
+                "minimum": 0
+            },
+            "loop": {
+                "v_procue": {
+                    "ftype": "checkbox",
+                    "role": "loop"
+                },
+                "type": "boolean",
+                "title": "Loop",
+                "description": "Repeat the trimmed range while on air.",
+                "default": false
+            },
+            "volume": {
+                "v_procue": {
+                    "ftype": "number",
+                    "role": "volume"
+                },
+                "type": "number",
+                "title": "Volume (%)",
+                "description": "0–100.",
+                "default": 100,
+                "minimum": 0,
+                "maximum": 100
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/media-url.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "dual",
+        "kind": "any"
+    }
+}

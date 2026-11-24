@@ -1,0 +1,22 @@
+{
+  "offline": "DRIVER OFFLINE: the supervisor is restarting the backend…",
+  "ch": "CH {n}",
+  "outputTitle": "Actual DMX output (after master/blackout)",
+  "blackout": "BLACKOUT",
+  "blackoutTitle": "Blackout: all outputs to zero (levels are kept)",
+  "full": "FULL",
+  "fullTitle": "All channels to full",
+  "clear": "CLEAR",
+  "clearTitle": "All channels to zero",
+  "gm": "GM",
+  "master": "MASTER",
+  "node": "NODE · UNIVERSE {u}",
+  "simulated": "simulated",
+  "actions.dmx.blackout": "Toggle DMX blackout",
+  "actions.dmx.blackoutOn": "DMX blackout on",
+  "actions.dmx.blackoutOff": "DMX blackout off",
+  "actions.dmx.full": "All channels to full",
+  "actions.dmx.clear": "All channels to zero",
+  "panels.dmx.faders": "Faders",
+  "panels.dmx.faders.description": "8-channel Art-Net fader bank with blackout"
+}

@@ -1,0 +1,111 @@
+{
+  "id": "lyrics",
+  "name": "Lyrics",
+  "version": "1.0.0",
+  "description": "Song lyrics presenter built on the LenVerse song module. The Library browses the whole song collection for ad-hoc songs, the Verses panel searches it from the header, and Rundown cues load songs during the service. Output pages for OBS/vMix are registered as Web panel shortcuts.",
+  "i18n": {
+    "sk": {
+      "name": "Texty piesní",
+      "description": "Premietanie textov piesní nad modulom piesní LenVerse. Panel Knižnica prehliada celú zbierku piesní, panel Verše ju vyhľadáva v hlavičke a počas bohoslužby načítavajú piesne narážky v paneli Scenár. Výstupné stránky pre OBS/vMix sú dostupné ako skratky panelu Web."
+    }
+  },
+  "author": "Studio",
+  "backend": "backend.js",
+  "http": [
+    "/lyrics/v1"
+  ],
+  "panels": [
+    {
+      "id": "operator",
+      "title": "Verses",
+      "icon": "♪",
+      "module": "./operator.js",
+      "description": "Verses of the loaded song. Click a verse to send it live; search any song in the header.",
+      "i18n": {
+        "sk": {
+          "title": "Verše",
+          "description": "Verše načítanej piesne. Kliknutím pošlete verš naživo; pieseň vyhľadáte v hlavičke."
+        }
+      }
+    },
+    {
+      "id": "library",
+      "title": "Library",
+      "icon": "⌕",
+      "module": "./library.js",
+      "description": "Search or browse the whole song library and load a song",
+      "i18n": {
+        "sk": {
+          "title": "Knižnica",
+          "description": "Prehliadanie celej knižnice piesní a načítanie piesne"
+        }
+      }
+    }
+  ],
+  "outputs": [
+    {
+      "id": "full",
+      "title": "Lyrics – full screen",
+      "url": "output.html",
+      "i18n": {
+        "sk": {
+          "title": "Texty – celá obrazovka"
+        }
+      }
+    },
+    {
+      "id": "lower",
+      "title": "Lyrics – lower third",
+      "url": "output.html?mode=lower",
+      "i18n": {
+        "sk": {
+          "title": "Texty – spodný pás"
+        }
+      }
+    },
+    {
+      "id": "key",
+      "title": "Lyrics – lower third (transparent)",
+      "url": "output.html?mode=lower&bg=transparent",
+      "i18n": {
+        "sk": {
+          "title": "Texty – spodný pás (priehľadný)"
+        }
+      }
+    }
+  ],
+  "schemas": {
+    "$bus.lyrics.cmd.load": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "titleKey": "schemas.load.path",
+          "x-ui": {
+            "widget": "song"
+          }
+        },
+        "go": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "titleKey": "schemas.load.go",
+          "x-ui": {
+            "widget": "go-live"
+          }
+        }
+      }
+    }
+  },
+  "config": {
+    "lenverseRoot": "../lenverse",
+    "songsDir": "songs",
+    "listDirs": [
+      "var/list",
+      "lists"
+    ],
+    "formatModule": "modules/song/format.mjs",
+    "mirrorToLenverse": false
+  }
+}

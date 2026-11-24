@@ -1,0 +1,126 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "audio",
+    "version": "1",
+    "name": "Audio",
+    "description": "Audio from a file or URL; GO plays, STOP pauses.",
+    "v_category": "media",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "media_audio.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "file": {
+                "type": "string",
+                "title": "Media file or URL",
+                "description": "Pick a file from the media folder or paste a direct audio URL.",
+                "default": "",
+                "v_procue": {
+                    "ftype": "filebrowser",
+                    "assetfolder": "/media/",
+                    "extension": "MP3,WAV,OGG,M4A,AAC",
+                    "role": "src"
+                }
+            },
+            "loop": {
+                "type": "boolean",
+                "title": "Loop",
+                "default": false,
+                "v_procue": {
+                    "ftype": "checkbox",
+                    "role": "loop"
+                }
+            },
+            "volume": {
+                "type": "number",
+                "title": "Volume (%)",
+                "default": 100,
+                "v_procue": {
+                    "ftype": "number",
+                    "role": "volume"
+                },
+                "minimum": 0,
+                "maximum": 100,
+                "multipleOf": 1
+            },
+            "currentTime": {
+                "v_procue": {
+                    "ftype": "number"
+                },
+                "type": "number",
+                "title": "Position (seconds)",
+                "description": "Seek target; the media channel's position value links here.",
+                "default": 0,
+                "minimum": 0
+            },
+            "speed": {
+                "v_procue": {
+                    "ftype": "number",
+                    "role": "speed"
+                },
+                "type": "number",
+                "title": "Speed",
+                "description": "Playback rate (0.25–4×).",
+                "default": 1,
+                "minimum": 0.25,
+                "maximum": 4,
+                "multipleOf": 0.05
+            },
+            "start": {
+                "v_procue": {
+                    "ftype": "number",
+                    "role": "start"
+                },
+                "type": "number",
+                "title": "Start (seconds)",
+                "description": "Trim-in point; playback starts here.",
+                "default": 0,
+                "minimum": 0
+            },
+            "end": {
+                "v_procue": {
+                    "ftype": "number",
+                    "role": "end"
+                },
+                "type": "number",
+                "title": "End (seconds; 0 = full)",
+                "description": "Trim-out point; loop wraps to Start or playback pauses here.",
+                "default": 0,
+                "minimum": 0
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/audio.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "3",
+        "kind": "audio"
+    }
+}

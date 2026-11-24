@@ -1,0 +1,46 @@
+{
+  "id": "rundown",
+  "name": "Rundown",
+  "version": "1.0.0",
+  "description": "Show rundown in the QLab/CasparCG style: cue lists in KV where every cue is a flat list of bus commands and KV writes (a song, a graphic, a lighting look…), run by a GO playhead, jump and auto-continue chains. Panels: the cue list with the GO transport, and the editor of the selected cue.",
+  "i18n": {
+    "sk": {
+      "name": "Rundown",
+      "description": "Rundown šou v štýle QLab/CasparCG: zoznamy položiek v KV, kde každá položka je zoznam príkazov na zbernici a zápisov do KV (pieseň, grafika, svetelná scéna…), spúšťané tlačidlom GO, skokom na položku a automatickým napájaním. Panely: zoznam položiek s ovládaním GO a editor vybranej položky."
+    }
+  },
+  "author": "Studio",
+  "backend": "backend.js",
+  "http": [
+    "/rundown/v1"
+  ],
+  "panels": [
+    {
+      "id": "rundown",
+      "title": "Rundown",
+      "icon": "☰",
+      "module": "./rundown.js",
+      "description": "The cue list: select and reorder cues, jump to a cue, and GO",
+      "i18n": {
+        "sk": {
+          "title": "Scenár",
+          "description": "Zoznam narážok: výber a zoradenie, skok na narážku a GO"
+        }
+      }
+    },
+    {
+      "id": "cue",
+      "title": "Cue",
+      "icon": "⚙",
+      "module": "./cue.js",
+      "description": "The selected cue: title, effects and timing",
+      "i18n": {
+        "sk": {
+          "title": "Narážka",
+          "description": "Vybraná narážka: názov, efekty a časovanie"
+        }
+      }
+    }
+  ],
+  "config": {}
+}

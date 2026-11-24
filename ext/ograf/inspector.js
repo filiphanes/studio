@@ -1,0 +1,459 @@
+/**
+ * OGraf Inspector panel (./OgrafInspector): the selected source.
+ *
+ *  - Header: ▶ play, ■ stop, ⏭ next step (multi-step graphics), custom actions from the manifest.
+ *  - Data: a form generated from the manifest schema (OGraf GDD types, plus SPX `v_procue` field types and
+ *    plain JSON-schema types as fallbacks). Edits are applied live (updateAction).
+ *  - Every field shows its bus address (ograf.<renderer>.<source>.data.<field>): anything publishing a plain
+ *    value there updates the field. "⇠" links a field to a lyrics or Bible value (presenter targets),
+ *    and "Show / hide with" plays and stops the source when lyrics or the Bible go on and off air.
+ *  - Transform: position, size, rotation, opacity and crop (the Compositor edits the same values).
+ */
+import { openMenu } from '@studio/layout-engine';
+import { CSS as formCss, infoIcon, recordForm, schemaEditor, shortFieldLabel } from '@studio/schema-form';
+import { applyAtPath, emptyValue, validate } from '@studio/schema-registry';
+import { copy, fieldSubject, ograf, selection, sourcesOf } from './common.js';
+
+export function mount(el, ctx) {
+  const { van, t } = ctx;
+  const { div, span, button, input, label, b } = van.tags;
+  const O = ograf(ctx);
+  ctx.presenter.injectCss('schema-form', formCss); // short field labels also use the shared ⓘ
+
+  let state = null;
+  let layer = null;
+  let g = null; // full graphic info of the selected source
+  let formKey = '';
+  const body = div({ class: 'og-scroll' });
+  const editors = new Map(); // field key → { set(value) }
+  let timeRow = null;
+  const pending = {};
+  const flush = ctx.ui.debounce(() => {
+    if (!layer) return;
+    const data = { ...pending };
+    for (const k of Object.keys(pending)) delete pending[k];
+    O.run('update', { ...selOf(layer), data });
+  }, 180);
+  const setField = (key, value) => {
+    pending[key] = value;
+    flush();
+  };
+  /** Selector for the backend: source key first, layer number and instance for the standard API. */
+  const selOf = (l) => ({ graphicInstanceId: l.instanceId, key: l.key, layer: l.layer });
+
+  // ── field editors: the shared schema form (public/schema-form.js), dressed in this panel's classes ──
+  const Editor = (key, p, value) =>
+    schemaEditor(key, p ?? {}, value, {
+      onChange: setField,
+      idPrefix: `og-${ctx.instanceId}`,
+      classes: { input: 'og-in', color: 'og-in color', inline: 'og-inline', mini: 'og-mini' },
+      filePicker: fileMenu,
+      browseTitle: t('inspector.pickFile'),
+      placeholder: '/files/ograf/media/…',
+    });
+
+  /** 📁 menu: files in the ograf media folder, plus upload. */
+  async function fileMenu(anchor, onPick) {
+    let items = [];
+    try {
+      items = (await ctx.files.list('media')).filter((f) => f.type === 'file');
+    } catch {
+      /* none yet */
+    }
+    const picker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,video/*,audio/*,application/pdf' });
+    picker.onchange = async () => {
+      const f = picker.files[0];
+      if (!f) return;
+      try {
+        onPick((await ctx.files.upload(f, 'media')).url);
+      } catch (err) {
+        O.fail(err);
+      }
+    };
+    openMenu(anchor, [{ icon: '⇪', label: t('inspector.upload'), onClick: () => picker.click() }, ...(items.length ? ['-', { group: t('inspector.media') }] : []), ...items.map((f) => ({ icon: '▪', label: f.name, title: f.url, onClick: () => onPick(f.url) }))]);
+  }
+
+  /**
+   * A custom action with a payload schema opens a small native dialog with the shared record form.
+   * Actions with no parameters (schema null / no properties) run immediately.
+   */
+  function openActionDialog(action) {
+    const target = layer;
+    if (!target) return;
+    const schema = action.schema;
+    const hasFields = schema && typeof schema === 'object' && Object.keys(schema.properties ?? {}).length > 0;
+    if (!hasFields) return O.run('custom', { ...selOf(target), actionId: action.id, payload: {} });
+    let payload = emptyValue(schema);
+    const form = recordForm(schema, payload, {
+      t,
+      idPrefix: `og-act-${ctx.instanceId}-${action.id}`,
+      classes: { input: 'og-in', color: 'og-in color', inline: 'og-inline', mini: 'og-mini' },
+      filePicker: fileMenu,
+      browseTitle: t('inspector.pickFile'),
+      placeholder: '/files/ograf/media/…',
+      onChange: (path, value) => {
+        payload = applyAtPath(payload, path, value);
+      },
+    });
+    const dlg = document.createElement('dialog');
+    dlg.className = 'og-dialog';
+    const heading = div({ class: 'og-dialog-head' }, document.createElement('h2'));
+    heading.querySelector('h2').textContent = action.name ?? action.id;
+    if (action.description) heading.append(span({}, action.description));
+    const run = button({ type: 'button', class: 'primary', onclick: () => {
+        const errors = validate(payload, schema);
+        if (errors.length) return form.showErrors(errors);
+        O.run('custom', { ...selOf(target), actionId: action.id, payload });
+        dlg.close();
+      } }, t('inspector.run'));
+    dlg.append(
+      heading,
+      div({ class: 'og-dialog-body' }, form.el),
+      div({ class: 'og-dialog-actions' }, button({ type: 'button', onclick: () => dlg.close() }, t('inspector.cancel')), run),
+    );
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    run.focus();
+  }
+
+  const presenterLabel = (s) => (s.media ? `${t('source.media')} · ${s.name}` : t(`source.${s.id}`));
+  const linkOf = (field) => (state && layer ? O.linkOf(state, layer.key, field) : null);
+
+  /** The menu both link buttons share: presenter groups, values, unlink. */
+  const linkItems = (field, visibility = false) => {
+    const current = linkOf(field);
+    const presenters = O.presenters();
+    const items = presenters.flatMap((s) => {
+      if (visibility) {
+        if (s.media) return []; // media play/stop is automatic through its file link
+        return [{ icon: '◉', label: presenterLabel(s), active: current?.source === s.id, onClick: () => O.link(state.id, layer.key, field, s.id, undefined) }];
+      }
+      return [
+        { group: presenterLabel(s) },
+        ...s.values.map((v) => ({
+          icon: '⇠',
+          label: t(`value.${v}`),
+          active: current?.source === s.id && current?.value === v,
+          onClick: () => O.link(state.id, layer.key, field, s.id, v),
+        })),
+      ];
+    });
+    return [
+      ...items,
+      '-',
+      { icon: '✕', label: t('inspector.unlink'), disabled: !current, onClick: () => O.link(state.id, layer.key, field, null, null) },
+    ];
+  };
+
+  let actionButtons = [];
+  /** One header button per custom action, so frequent actions are never buried in a menu. */
+  function renderActionButtons() {
+    for (const h of actionButtons) h.remove();
+    actionButtons = [];
+    for (const a of g?.customActions ?? []) {
+      const icon = a.v_icon ?? a.icon; // vendor-prefixed in the manifest; a plain `icon` is accepted too
+      actionButtons.push(
+        ctx.header.addButton({
+          ...(icon ? { icon } : {}),
+          label: a.name ?? a.id,
+          title: a.description ?? a.name ?? a.id,
+          onClick: () => openActionDialog(a),
+        }),
+      );
+    }
+  }
+
+  /** "⇠ source" button: link one source field to a presenter value. */
+  function LinkButton(field, { visibility = false } = {}) {
+    const btn = button({ class: 'og-mini', title: t('inspector.linkTitle') });
+    const sync = () => {
+      const l = linkOf(field);
+      const presenter = l && O.presenters().find((s) => s.id === l.source);
+      btn.className = `og-mini${l ? ' linked' : ''}`;
+      btn.textContent = l ? `⇠ ${presenter ? presenterLabel(presenter) : l.source}${visibility || !l.value ? '' : ` · ${t(`value.${l.value}`)}`}` : visibility ? t('inspector.showWithNone') : '⇠';
+    };
+    btn.onclick = (e) => {
+      if (!state || !layer) return;
+      openMenu(e.currentTarget, linkItems(field, visibility), { fromKeyboard: e.detail === 0 });
+    };
+    sync();
+    linkSyncs.push(sync);
+    return btn;
+  }
+
+  /** "⌁" per-field menu: the bus address and the source link, out of the way until needed. */
+  function AddrMenu(field) {
+    const btn = button({ class: 'og-mini', title: t('inspector.addrTitle') }, '⌁');
+    const sync = () => btn.classList.toggle('linked', !!linkOf(field));
+    btn.onclick = (e) => {
+      if (!state || !layer) return;
+      const subject = fieldSubject(state.id, layer.key, field);
+      openMenu(e.currentTarget, [{ icon: '⧉', label: t('inspector.copy'), onClick: () => copy(ctx, subject) }, '-', ...linkItems(field)], { fromKeyboard: e.detail === 0 });
+    };
+    sync();
+    linkSyncs.push(sync);
+    return btn;
+  }
+  let linkSyncs = [];
+  const offLinks = O.onLinks(() => linkSyncs.forEach((f) => f()));
+
+  // ── transform ──
+  const tf = {};
+  const TF_FIELDS = [
+    ['x', 'X'],
+    ['y', 'Y'],
+    ['w', t('inspector.width')],
+    ['h', t('inspector.height')],
+    ['rotation', t('inspector.rotation')],
+    ['opacity', t('inspector.opacity')],
+  ];
+  const CROP = [
+    ['l', t('inspector.cropL')],
+    ['t', t('inspector.cropT')],
+    ['r', t('inspector.cropR')],
+    ['b', t('inspector.cropB')],
+  ];
+  const sendTransform = ctx.ui.debounce((patch) => layer && O.run('transform', { ...selOf(layer), transform: patch }), 120);
+  const TfInput = (key, crop) =>
+    input({
+      class: 'og-in',
+      type: 'number',
+      step: key === 'opacity' ? 0.05 : 1,
+      ...(key === 'opacity' ? { min: 0, max: 1 } : {}),
+      oninput: (e) => e.target.value !== '' && sendTransform(crop ? { crop: { [key]: Number(e.target.value) } } : { [key]: Number(e.target.value) }),
+    });
+
+  function renderForm() {
+    editors.clear();
+    linkSyncs = [];
+    if (!layer || !g) {
+      body.replaceChildren(div({ class: 'og-hint' }, sourcesOf(state).length ? t('inspector.pick') : t('inspector.none')));
+      return;
+    }
+    const r = state.id;
+    const props = Object.entries(g.manifest?.schema?.properties ?? {});
+    const fields = props.map(([key, p]) => {
+      const ed = Editor(key, p ?? {}, layer.data?.[key]);
+      editors.set(key, ed);
+      return div(
+        { class: 'og-field' },
+        label({ class: 'og-label', for: ed.id }, b(shortFieldLabel(p, key)), infoIcon(p, key)),
+        ed.el,
+        AddrMenu(key),
+      );
+    });
+    const layerInput = input({
+      class: 'og-in',
+      type: 'number',
+      min: 0,
+      max: 999,
+      step: 1,
+      value: layer.layer,
+      title: t('inspector.layerTitle'),
+      'aria-label': t('inspector.layer'),
+      onchange: (e) => {
+        const to = Number(e.target.value);
+        if (!Number.isInteger(to) || to < 0 || to > 999) return (e.target.value = layer.layer);
+        if (to !== layer.layer) O.run('move', { ...selOf(layer), to });
+      },
+    });
+    const timeInput = input({
+      class: 'og-in',
+      type: 'number',
+      min: 0,
+      step: 1,
+      value: 0,
+      placeholder: 'ms',
+      'aria-label': t('inspector.time'),
+      title: t('inspector.timeTitle'),
+    });
+    timeRow = div(
+      { class: 'og-addr', style: 'margin-top:6px', hidden: !(g.supportsNonRealTime && state?.renderType === 'non-realtime') },
+      span({ class: 'og-label', title: t('inspector.timeTitle') }, t('inspector.time')),
+      timeInput,
+      button({ class: 'og-mini', title: t('inspector.goTitle'), onclick: () => act('goToTime', { timestamp: Number(timeInput.value) || 0 }) }, t('inspector.go')),
+    );
+    TF_FIELDS.forEach(([k]) => (tf[k] = TfInput(k)));
+    CROP.forEach(([k]) => (tf[`crop.${k}`] = TfInput(k, true)));
+    body.replaceChildren(
+      div(
+        { class: 'og-sec' },
+        div({ class: 'og-sec-h' }, t('inspector.graphic')),
+        div({ class: 'og-row-t' }, layer.label ?? layer.name),
+        div({ class: 'og-row-s' }, `${g.id} · ${layer.key} · ${t('layers.layerN', { n: layer.layer })} · ${layer.instanceId}`),
+        div({ class: 'og-addr', style: 'margin-top:8px' }, span({ class: 'og-label' }, t('inspector.showWith')), LinkButton('$visible', { visibility: true })),
+        div({ class: 'og-addr', style: 'margin-top:6px' }, span({ class: 'og-label' }, t('inspector.layer')), layerInput),
+        timeRow,
+      ),
+      div({ class: 'og-sec' }, div({ class: 'og-sec-h' }, t('inspector.data'), span({ style: 'flex:1' }), button({ class: 'og-mini', title: t('inspector.resetDataTitle'), onclick: resetData }, t('inspector.resetData'))), fields.length ? fields : div({ class: 'og-hint' }, t('inspector.noFields'))),
+      div(
+        { class: 'og-sec' },
+        div(
+          { class: 'og-sec-h' },
+          t('inspector.transform'),
+          span({ style: 'flex:1' }),
+          button({ class: 'og-mini', title: t('inspector.fitTitle'), onclick: () => O.run('transform', { ...selOf(layer), transform: null }) }, t('inspector.fit')),
+        ),
+        div({ class: 'og-grid2' }, TF_FIELDS.map(([k, name]) => label(name, tf[k]))),
+        div({ class: 'og-sec-h', style: 'margin:10px 0 6px' }, t('inspector.crop')),
+        div({ class: 'og-grid2' }, CROP.map(([k, name]) => label(name, tf[`crop.${k}`]))),
+      ),
+    );
+    syncValues();
+    renderActionButtons();
+  }
+
+  function resetData() {
+    if (!layer || !g) return;
+    const data = {};
+    for (const [k, p] of Object.entries(g.manifest?.schema?.properties ?? {})) if (p && 'default' in p) data[k] = p.default;
+    O.run('update', { ...selOf(layer), data });
+  }
+
+  // ── presets ──
+  // Save the selected source's schema-declared, unlinked data. Factory presets from the graphic's
+  // manifest and user presets from KV are applied through the backend so linked fields are restored.
+  function openPresetDialog() {
+    if (!layer || !g) return;
+    const target = layer;
+    const renderer = state.id;
+    let file = null;
+    const nameIn = input({ class: 'og-in', value: target.label ?? target.name, spellcheck: false, autocomplete: 'off' });
+    const thumbIn = input({ class: 'og-in', type: 'file', accept: 'image/*' });
+    thumbIn.onchange = () => (file = thumbIn.files?.[0] ?? null);
+    const dlg = document.createElement('dialog');
+    dlg.className = 'og-dialog';
+    const heading = div({ class: 'og-dialog-head' }, document.createElement('h2'), span({}, t('presets.saveHint')));
+    heading.querySelector('h2').textContent = t('presets.saveTitle');
+    const save = button(
+      {
+        type: 'button',
+        class: 'primary',
+        onclick: async () => {
+          const name = nameIn.value.trim();
+          if (!name) return nameIn.focus();
+          save.disabled = true;
+          try {
+            let thumbnail;
+            if (file) {
+              const safe = file.name.replace(/[^\w.-]+/g, '-').slice(-60) || 'thumbnail';
+              const up = await ctx.files.put(`presets/${Date.now().toString(36)}-${safe}`, file);
+              thumbnail = up.url;
+            }
+            await O.api('presetSave', { name, renderer, graphicInstanceId: target.instanceId, ...(thumbnail ? { thumbnail } : {}) });
+            dlg.close();
+            ctx.toast?.(t('presets.saved', { name }), 'info');
+          } catch (err) {
+            O.fail(err);
+          } finally {
+            save.disabled = false;
+          }
+        },
+      },
+      t('presets.save'),
+    );
+    nameIn.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      save.click();
+    });
+    dlg.append(
+      heading,
+      div(
+        { class: 'og-dialog-body' },
+        div({ class: 'og-field' }, label({ class: 'og-label' }, b(t('presets.name'))), nameIn),
+        div({ class: 'og-field', style: 'margin-top:8px' }, label({ class: 'og-label' }, b(t('presets.thumbnail'))), thumbIn),
+        div({ class: 'og-hint' }, t('presets.thumbnailHint')),
+      ),
+      div({ class: 'og-dialog-actions' }, button({ type: 'button', onclick: () => dlg.close() }, t('inspector.cancel')), save),
+    );
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    nameIn.focus();
+    nameIn.select();
+  }
+
+  const applyPresetItem = (p) => {
+    if (!layer) return;
+    O.run('presetApply', { ...selOf(layer), ...(p.factory ? { graphic: p.graphic, factoryId: p.factoryId } : { presetKey: p.key }) });
+  };
+
+  const presetMenuItems = () => {
+    const presets = (O.presets() ?? []).filter((p) => p.graphic === layer?.graphicId);
+    return [
+      ...(presets.length
+        ? presets.map((p) => ({
+            icon: p.factory ? '▪' : '★',
+            label: p.name,
+            title: p.factory ? t('presets.factory') : t('presets.user'),
+            onClick: () => applyPresetItem(p),
+          }))
+        : [{ label: t('presets.none'), disabled: true }]),
+      '-',
+      { icon: '＋', label: t('presets.save'), disabled: !layer, onClick: () => openPresetDialog() },
+    ];
+  };
+
+  function syncValues() {
+    if (!layer) return;
+    for (const [k, ed] of editors) if (!(k in pending)) ed.set(layer.data?.[k]);
+    const tr = layer.transform ?? {};
+    for (const [k] of TF_FIELDS) if (tf[k] && document.activeElement !== tf[k]) tf[k].value = k === 'opacity' ? (tr[k] ?? 1) : Math.round((tr[k] ?? 0) * 100) / 100;
+    for (const [k] of CROP) if (tf[`crop.${k}`] && document.activeElement !== tf[`crop.${k}`]) tf[`crop.${k}`].value = tr.crop?.[k] ?? 0;
+    playBtn.setActive(!!layer.playing);
+    if (timeRow) timeRow.hidden = !(g?.supportsNonRealTime && state?.renderType === 'non-realtime');
+    linkSyncs.forEach((f) => f());
+  }
+
+  async function onState() {
+    const id = selection.get().instanceId;
+    const next = sourcesOf(state).find((l) => l.instanceId === id) ?? null;
+    layer = next;
+    const key = next ? `${next.instanceId}:${next.key}:${next.layer}` : '';
+    if (key !== formKey) {
+      formKey = key;
+      g = null;
+      if (next) {
+        try {
+          g = await O.graphic(next.graphicId);
+        } catch (err) {
+          O.fail(err);
+        }
+        if (formKey !== key) return;
+      }
+      renderForm();
+      ctx.setTitle?.(next ? `${t('inspector.title')} · ${next.label ?? next.name}` : t('inspector.title'));
+    } else if (!next) renderForm(); // the hint depends on whether there are layers at all
+    else syncValues();
+  }
+
+  van.add(el, div({ class: 'og-panel' }, body));
+
+  // ── header ──
+  const act = (op, extra) => layer && O.run(op, { ...selOf(layer), ...extra });
+  const playBtn = ctx.header.addButton({ icon: '▶', title: t('inspector.playTitle'), onClick: () => act('play') });
+  ctx.header.addButton({ icon: '■', title: t('inspector.stopTitle'), onClick: () => act('stop') });
+  ctx.header.addMenu({ icon: '★', title: t('presets.title'), items: presetMenuItems });
+  const offPresets = O.onPresets(() => {});
+
+  let offState = null;
+  const watch = (rid) => {
+    offState?.();
+    offState = O.watchRenderer(rid, (s) => {
+      state = s;
+      onState();
+    });
+  };
+  watch(selection.get().renderer);
+  const offSel = selection.on((s) => (s.renderer !== state?.id ? watch(s.renderer) : onState()));
+  renderForm();
+  return () => {
+    offSel();
+    offState?.();
+    offPresets();
+    offLinks();
+    flush.cancel?.();
+  };
+}

@@ -1,0 +1,103 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "safe-area",
+    "version": "1",
+    "name": "Safe area",
+    "description": "Title/action-safe guides, centre cross and 4:3 markers.",
+    "v_category": "broadcast",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "safe_area.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "titleSafe": {
+                "type": "number",
+                "title": "Title safe (% of the frame)",
+                "default": 90,
+                "minimum": 50,
+                "maximum": 100,
+                "multipleOf": 0.5,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "actionSafe": {
+                "type": "number",
+                "title": "Action safe (% of the frame)",
+                "default": 93,
+                "minimum": 50,
+                "maximum": 100,
+                "multipleOf": 0.5,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "cross": {
+                "type": "boolean",
+                "title": "Centre cross",
+                "default": true
+            },
+            "show43": {
+                "type": "boolean",
+                "title": "4:3 markers",
+                "default": false
+            },
+            "labels": {
+                "type": "boolean",
+                "title": "Labels",
+                "default": true
+            },
+            "lineColor": {
+                "type": "string",
+                "title": "Line colour",
+                "default": "#00e5ff",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "lineWidth": {
+                "type": "number",
+                "title": "Line width (px at 1080p)",
+                "default": 2,
+                "minimum": 1,
+                "maximum": 8,
+                "multipleOf": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/safe-area.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "playchannel": "1",
+        "playlayer": "60",
+        "webplayout": "60",
+        "out": "manual",
+        "uicolor": "7"
+    }
+}

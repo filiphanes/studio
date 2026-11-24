@@ -1,0 +1,99 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "name-super-dual",
+    "version": "1",
+    "name": "Dual name super",
+    "description": "Two-person name and title strap, one side each.",
+    "v_category": "broadcast",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "name_super_dual.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "left_name": {
+                "type": "string",
+                "title": "Left name",
+                "default": "Anna Novak",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "left_title": {
+                "type": "string",
+                "title": "Left title",
+                "default": "Presenter",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "right_name": {
+                "type": "string",
+                "title": "Right name",
+                "default": "Peter Kral",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "right_title": {
+                "type": "string",
+                "title": "Right title",
+                "default": "Economist",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "accent": {
+                "type": "string",
+                "title": "Accent colour",
+                "default": "#e8a317",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "safeArea": {
+                "type": "number",
+                "title": "Safe area (% inset from each edge)",
+                "default": 5,
+                "minimum": 0,
+                "maximum": 20,
+                "multipleOf": 0.5,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/name-super-dual.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "nameField": "left_name",
+        "playchannel": "1",
+        "playlayer": "3",
+        "webplayout": "3",
+        "out": "manual",
+        "uicolor": "2"
+    }
+}

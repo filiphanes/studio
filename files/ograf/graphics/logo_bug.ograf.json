@@ -1,0 +1,168 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "logo-bug",
+    "version": "1",
+    "name": "Logo bug",
+    "description": "Corner logo with optional LIVE tag and show clock.",
+    "v_category": "broadcast",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "logo_bug.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "text": {
+                "type": "string",
+                "title": "Name (empty = picture only)",
+                "default": "NEWS 24",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "image": {
+                "type": "string",
+                "title": "Logo picture (empty = name only)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "filebrowser",
+                    "assetfolder": "/media/images/",
+                    "extension": "PNG,JPG,JPEG,WEBP,SVG,GIF"
+                }
+            },
+            "corner": {
+                "type": "string",
+                "title": "Corner",
+                "default": "tr",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "tl",
+                            "text": "Top left"
+                        },
+                        {
+                            "value": "tr",
+                            "text": "Top right"
+                        },
+                        {
+                            "value": "bl",
+                            "text": "Bottom left"
+                        },
+                        {
+                            "value": "br",
+                            "text": "Bottom right"
+                        }
+                    ]
+                }
+            },
+            "size": {
+                "type": "number",
+                "title": "Size (% of the frame height)",
+                "default": 6,
+                "minimum": 2,
+                "maximum": 20,
+                "multipleOf": 0.5,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "live": {
+                "type": "boolean",
+                "title": "LIVE tag",
+                "default": false
+            },
+            "clock": {
+                "type": "string",
+                "title": "Clock",
+                "default": "off",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "off",
+                            "text": "Off"
+                        },
+                        {
+                            "value": "hhmm",
+                            "text": "HH:MM"
+                        },
+                        {
+                            "value": "hhmmss",
+                            "text": "HH:MM:SS"
+                        }
+                    ]
+                }
+            },
+            "opacity": {
+                "type": "number",
+                "title": "Opacity (%)",
+                "default": 90,
+                "minimum": 5,
+                "maximum": 100,
+                "multipleOf": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "accent": {
+                "type": "string",
+                "title": "LIVE tag colour",
+                "default": "#d71920",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "color": {
+                "type": "string",
+                "title": "Name colour (empty = theme)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "safeArea": {
+                "type": "number",
+                "title": "Safe area (% inset from each edge)",
+                "default": 5,
+                "minimum": 0,
+                "maximum": 20,
+                "multipleOf": 0.5,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/logo-bug.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "nameField": "text",
+        "playchannel": "1",
+        "playlayer": "20",
+        "webplayout": "20",
+        "out": "manual",
+        "uicolor": "7"
+    }
+}

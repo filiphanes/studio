@@ -1,0 +1,88 @@
+{
+  "id": "media",
+  "name": "Media",
+  "version": "1.0.0",
+  "description": "Media channels: user-named players that switch images and videos, with a playback timeline and transport controls. The panel is independent of OGraf; any OGraf source linked to a channel consumes its live values.",
+  "i18n": {
+    "sk": {
+      "name": "Médiá",
+      "description": "Mediálne kanály: používateľom pomenované prehrávače na prepínanie obrázkov a videí s časovou osou a ovládaním prehrávania. Panel je nezávislý od OGraf; hodnoty kanála preberajú zdroje OGraf, ktoré sú naň prepojené."
+    }
+  },
+  "author": "Studio",
+  "backend": "backend.js",
+  "panels": [
+    {
+      "id": "media",
+      "title": "Media",
+      "icon": "▤",
+      "module": "./panel.js",
+      "description": "Switch images and videos into the sources connected to a media channel",
+      "i18n": {
+        "sk": {
+          "title": "Médiá",
+          "description": "Prepínanie obrázkov a videí do zdrojov pripojených k mediálnemu kanálu"
+        }
+      }
+    }
+  ],
+  "schemas": {
+    "config.media.channels": {
+      "type": "array",
+      "titleKey": "schemas.channels",
+      "items": {
+        "$ref": "#/$defs/channel"
+      },
+      "$defs": {
+        "channel": {
+          "type": "object",
+          "required": [
+            "id",
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "titleKey": "schemas.channel.id",
+              "readOnly": true,
+              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+            },
+            "name": {
+              "type": "string",
+              "titleKey": "schemas.channel.name",
+              "maxLength": 60
+            },
+            "kind": {
+              "type": "string",
+              "titleKey": "schemas.channel.kind",
+              "enum": [
+                "any",
+                "image",
+                "video",
+                "audio"
+              ],
+              "default": "any",
+              "x-ui": {
+                "labels": {
+                  "any": "kind.any",
+                  "image": "kind.image",
+                  "video": "kind.video",
+                  "audio": "kind.audio"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "config": {
+    "channels": [
+      {
+        "id": "program",
+        "name": "Program",
+        "kind": "any"
+      }
+    ]
+  }
+}

@@ -1,0 +1,220 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Big clock",
+    "description": "Large four-mode clock: time of day, countdown, count-up or countdown to time.",
+    "id": "big-time",
+    "version": "1",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "big_time.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "timerType": {
+                "v_procue": {
+                    "ftype": "textfield"
+                },
+                "type": "string",
+                "title": "TimerType",
+                "default": "countdown",
+                "enum": [
+                    "time_of_day",
+                    "to_time_of_day",
+                    "countdown",
+                    "countup"
+                ],
+                "gddOptions": {
+                    "labels": {
+                        "time_of_day": "Time of day (clock)",
+                        "to_time_of_day": "Countdown to a time of day",
+                        "countdown": "Countdown",
+                        "countup": "Count up"
+                    }
+                }
+            },
+            "state": {
+                "v_procue": {
+                    "ftype": "textfield"
+                },
+                "type": "string",
+                "title": "State",
+                "default": "running",
+                "enum": [
+                    "reset",
+                    "running",
+                    "paused"
+                ],
+                "gddOptions": {
+                    "labels": {
+                        "reset": "Reset",
+                        "running": "Running",
+                        "paused": "Paused"
+                    }
+                }
+            },
+            "pausedTimeLeft": {
+                "v_procue": {
+                    "ftype": "number"
+                },
+                "type": "number",
+                "title": "PausedTimeLeft",
+                "default": 0
+            },
+            "duration": {
+                "v_procue": {
+                    "ftype": "textfield"
+                },
+                "type": "string",
+                "title": "Duration",
+                "default": "00:01:00"
+            },
+            "endTime": {
+                "v_procue": {
+                    "ftype": "textfield"
+                },
+                "type": "string",
+                "title": "End time (to time of day)",
+                "default": ""
+            },
+            "startOffset": {
+                "v_procue": {
+                    "ftype": "textfield"
+                },
+                "type": "string",
+                "title": "Start offset (count up)",
+                "default": "00:00:00"
+            },
+            "onEnd": {
+                "type": "string",
+                "title": "At zero",
+                "default": "hold",
+                "enum": [
+                    "hold",
+                    "negative"
+                ],
+                "gddOptions": {
+                    "labels": {
+                        "hold": "Hold at 00:00",
+                        "negative": "Run negative"
+                    }
+                }
+            },
+            "trim": {
+                "v_procue": {
+                    "ftype": "checkbox"
+                },
+                "type": "boolean",
+                "title": "Trim",
+                "default": false
+            },
+            "pre": {
+                "v_procue": {
+                    "ftype": "textfield"
+                },
+                "type": "string",
+                "title": "Pre",
+                "default": ""
+            },
+            "format": {
+                "v_procue": {
+                    "ftype": "textfield"
+                },
+                "type": "string",
+                "title": "Format",
+                "default": "mm:ss"
+            },
+            "position": {
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "tl",
+                            "text": "Top left"
+                        },
+                        {
+                            "value": "tc",
+                            "text": "Top centre"
+                        },
+                        {
+                            "value": "tr",
+                            "text": "Top right"
+                        },
+                        {
+                            "value": "ml",
+                            "text": "Middle left"
+                        },
+                        {
+                            "value": "mc",
+                            "text": "Middle centre"
+                        },
+                        {
+                            "value": "mr",
+                            "text": "Middle right"
+                        },
+                        {
+                            "value": "bl",
+                            "text": "Bottom left"
+                        },
+                        {
+                            "value": "bc",
+                            "text": "Bottom centre"
+                        },
+                        {
+                            "value": "br",
+                            "text": "Bottom right"
+                        },
+                        {
+                            "value": "full",
+                            "text": "Full screen"
+                        }
+                    ]
+                },
+                "type": "string",
+                "title": "Position",
+                "default": "mc"
+            },
+            "css": {
+                "v_procue": {
+                    "ftype": "textarea"
+                },
+                "type": "string",
+                "title": "CSS",
+                "description": "Declarations applied to the clock face, e.g. font-family: 'Arial Black', Arial, sans-serif; font-size: 16vw;",
+                "default": "/* e.g. font-family: 'Arial Black', Arial, sans-serif; font-size: 16vw; */"
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/big-time.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

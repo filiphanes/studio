@@ -1,0 +1,335 @@
+{
+ "td-desk": {
+  "id": "td-desk",
+  "i18n": {
+   "sk": {
+    "name": "R\u00e9\u017eia TD"
+   }
+  },
+  "name": "TD Desk",
+  "order": 1,
+  "builtIn": true,
+  "tree": {
+   "type": "split",
+   "id": "sdjxr5",
+   "direction": "horizontal",
+   "ratio": 0.62,
+   "a": {
+    "type": "split",
+    "id": "s6yrp7",
+    "direction": "vertical",
+    "ratio": 0.62,
+    "a": {
+     "type": "pane",
+     "id": "p2smut",
+     "tabs": [
+      {
+       "id": "t1ca59",
+       "panel": "dmx/faders"
+      }
+     ],
+     "activePanel": "t1ca59"
+    },
+    "b": {
+     "type": "pane",
+     "id": "p5xokv",
+     "tabs": [
+      {
+       "id": "t3hotr",
+       "panel": "shell/bus-monitor"
+      },
+      {
+       "id": "t4k7hv",
+       "panel": "shell/kv-browser"
+      }
+     ],
+     "activePanel": "t3hotr"
+    }
+   },
+   "b": {
+    "type": "split",
+    "id": "sc6bjg",
+    "direction": "vertical",
+    "ratio": 0.34,
+    "a": {
+     "type": "pane",
+     "id": "p8zumi",
+     "tabs": [
+      {
+       "id": "t790a4",
+       "panel": "shell/clock"
+      }
+     ],
+     "activePanel": "t790a4"
+    },
+    "b": {
+     "type": "pane",
+     "id": "pbsty1",
+     "tabs": [
+      {
+       "id": "ta1ssm",
+       "panel": "shell/health"
+      }
+     ],
+     "activePanel": "ta1ssm"
+    }
+   }
+  }
+ },
+ "lighting": {
+  "id": "lighting",
+  "i18n": {
+   "sk": {
+    "name": "Osvetlenie"
+   }
+  },
+  "name": "Lighting",
+  "order": 2,
+  "builtIn": true,
+  "tree": {
+   "type": "split",
+   "id": "smeyso",
+   "direction": "horizontal",
+   "ratio": 0.66,
+   "a": {
+    "type": "pane",
+    "id": "pfwf9p",
+    "tabs": [
+     {
+      "id": "tels1y",
+      "panel": "dmx/faders"
+     }
+    ],
+    "activePanel": "tels1y"
+   },
+   "b": {
+    "type": "split",
+    "id": "slmhjx",
+    "direction": "vertical",
+    "ratio": 0.6,
+    "a": {
+     "type": "pane",
+     "id": "pht9mh",
+     "tabs": [
+      {
+       "id": "tgl4jv",
+       "panel": "shell/actions"
+      }
+     ],
+     "activePanel": "tgl4jv"
+    },
+    "b": {
+     "type": "pane",
+     "id": "pkauvt",
+     "tabs": [
+      {
+       "id": "tix8nr",
+       "panel": "shell/health"
+      },
+      {
+       "id": "tj9c6y",
+       "panel": "shell/kv-browser"
+      }
+     ],
+     "activePanel": "tix8nr"
+    }
+   }
+  }
+ },
+ "worship": {
+  "id": "worship",
+  "i18n": {
+   "sk": {
+    "name": "Bohoslu\u017eba"
+   }
+  },
+  "name": "Worship",
+  "order": 3,
+  "builtIn": true,
+  "tree": {
+   "type": "split",
+   "id": "s12epz2",
+   "direction": "horizontal",
+   "ratio": 0.3,
+   "a": {
+    "type": "split",
+    "id": "sra81d",
+    "direction": "vertical",
+    "ratio": 0.5,
+    "a": {
+     "type": "pane",
+     "id": "pozc7f",
+     "tabs": [
+      {
+       "id": "tn7p75",
+       "panel": "rundown/rundown"
+      }
+     ],
+     "activePanel": "tn7p75"
+    },
+    "b": {
+     "type": "pane",
+     "id": "pqn8ss",
+     "tabs": [
+      {
+       "id": "tpmkb7",
+       "panel": "lyrics/library"
+      }
+     ],
+     "activePanel": "tpmkb7"
+    }
+   },
+   "b": {
+    "type": "split",
+    "id": "s11h4xd",
+    "direction": "horizontal",
+    "ratio": 0.6,
+    "a": {
+     "type": "pane",
+     "id": "pu4ygn",
+     "tabs": [
+      {
+       "id": "tskoj5",
+       "panel": "lyrics/operator"
+      },
+      {
+       "id": "tt61o9",
+       "panel": "bible/operator"
+      }
+     ],
+     "activePanel": "tskoj5"
+    },
+    "b": {
+     "type": "split",
+     "id": "s10r3sf",
+     "direction": "vertical",
+     "ratio": 0.45,
+     "a": {
+      "type": "pane",
+      "id": "pwbfn6",
+      "tabs": [
+       {
+        "id": "tvybrd",
+        "panel": "shell/web",
+        "state": {
+         "url": "/ext/lyrics/output.html",
+         "aspect": true
+        }
+       }
+      ],
+      "activePanel": "tvybrd"
+     },
+     "b": {
+      "type": "pane",
+      "id": "pzfor9",
+      "tabs": [
+       {
+        "id": "txbhgp",
+        "panel": "shell/clock"
+       },
+       {
+        "id": "tyb73k",
+        "panel": "dmx/faders"
+       }
+      ],
+      "activePanel": "txbhgp"
+     }
+    }
+   }
+  }
+ },
+ "graphics": {
+  "id": "graphics",
+  "i18n": {
+   "sk": {
+    "name": "Grafika"
+   }
+  },
+  "name": "Graphics",
+  "order": 4,
+  "builtIn": true,
+  "tree": {
+   "type": "split",
+   "id": "s1had5v",
+   "direction": "horizontal",
+   "ratio": 0.26,
+   "a": {
+    "type": "split",
+    "id": "s174ce4",
+    "direction": "vertical",
+    "ratio": 0.58,
+    "a": {
+     "type": "pane",
+     "id": "p14iq4p",
+     "tabs": [
+      {
+       "id": "t13gb3h",
+       "panel": "ograf/browser"
+      }
+     ],
+     "activePanel": "t13gb3h"
+    },
+    "b": {
+     "type": "pane",
+     "id": "p16dn76",
+     "tabs": [
+      {
+       "id": "t1526b8",
+       "panel": "ograf/sources"
+      }
+     ],
+     "activePanel": "t1526b8"
+    }
+   },
+   "b": {
+    "type": "split",
+    "id": "s1gdwdz",
+    "direction": "horizontal",
+    "ratio": 0.7,
+    "a": {
+     "type": "split",
+     "id": "s1dhm0i",
+     "direction": "vertical",
+     "ratio": 0.66,
+     "a": {
+      "type": "pane",
+      "id": "p19llud",
+      "tabs": [
+       {
+        "id": "t18ofck",
+        "panel": "ograf/compositor"
+       }
+      ],
+      "activePanel": "t18ofck"
+     },
+     "b": {
+      "type": "pane",
+      "id": "p1cm7z0",
+      "tabs": [
+       {
+        "id": "t1anfyc",
+        "panel": "lyrics/operator"
+       },
+       {
+        "id": "t1bq2jw",
+        "panel": "bible/operator"
+       }
+      ],
+      "activePanel": "t1anfyc"
+     }
+    },
+    "b": {
+     "type": "pane",
+     "id": "p1fuivp",
+     "tabs": [
+      {
+       "id": "t1efgt3",
+       "panel": "ograf/inspector"
+      }
+     ],
+     "activePanel": "t1efgt3"
+    }
+   }
+  }
+ }
+}

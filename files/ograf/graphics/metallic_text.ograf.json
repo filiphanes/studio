@@ -1,0 +1,155 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "metallic-text",
+    "version": "1",
+    "name": "Metallic text",
+    "description": "Gold, silver or bronze capitals with a metal border and soft shadow, transparent for keying.",
+    "v_category": "broadcast",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "metallic_text.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "text": {
+                "type": "string",
+                "title": "Text",
+                "default": "Gold",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "metal": {
+                "type": "string",
+                "title": "Metal",
+                "default": "gold",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "gold",
+                            "text": "Gold"
+                        },
+                        {
+                            "value": "silver",
+                            "text": "Silver"
+                        },
+                        {
+                            "value": "bronze",
+                            "text": "Bronze"
+                        }
+                    ]
+                }
+            },
+            "face": {
+                "type": "string",
+                "title": "Face",
+                "default": "bordered",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "bordered",
+                            "text": "Bordered (dark face)"
+                        },
+                        {
+                            "value": "filled",
+                            "text": "Metal fill"
+                        }
+                    ]
+                }
+            },
+            "fontSize": {
+                "type": "number",
+                "title": "Text size (vw)",
+                "default": 13,
+                "minimum": 4,
+                "maximum": 22,
+                "multipleOf": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "uppercase": {
+                "type": "boolean",
+                "title": "Uppercase",
+                "default": true
+            },
+            "metalColor": {
+                "type": "string",
+                "title": "Metal colour (empty = metal preset)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "lightColor": {
+                "type": "string",
+                "title": "Light band (empty = metal preset)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "darkColor": {
+                "type": "string",
+                "title": "Dark band (empty = metal preset)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "faceColor": {
+                "type": "string",
+                "title": "Face colour in the bordered look (empty = metal preset)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "safeArea": {
+                "type": "number",
+                "title": "Safe area (% inset from each edge)",
+                "default": 5,
+                "minimum": 0,
+                "maximum": 20,
+                "multipleOf": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/metallic-text.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "nameField": "text",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "3"
+    }
+}

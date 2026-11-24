@@ -1,0 +1,72 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "PDF",
+    "description": "One PDF page per step, by URL.",
+    "id": "pdf",
+    "version": "1",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "pdf.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "url": {
+                "type": "string",
+                "title": "PDF URL",
+                "default": "",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "numberOfPages": {
+                "v_procue": {
+                    "ftype": "number"
+                },
+                "type": "number",
+                "title": "NumberOfPages",
+                "default": 1
+            },
+            "currentPage": {
+                "v_procue": {
+                    "ftype": "number"
+                },
+                "type": "number",
+                "title": "CurrentPage",
+                "default": 1
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/pdf.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

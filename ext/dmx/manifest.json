@@ -1,0 +1,34 @@
+{
+  "id": "dmx",
+  "name": "DMX Lighting",
+  "version": "1.0.0",
+  "description": "Simulated Art-Net/DMX node with 8 broadcast faders, grand master and blackout. Set ARTNET_TARGET=<ip> to emit real ArtDmx packets.",
+  "i18n": {
+    "sk": {
+      "name": "DMX osvetlenie",
+      "description": "Simulovaný uzol Art-Net/DMX s 8 fadermi, hlavným masterom a blackoutom. Pre skutočný výstup nastavte ARTNET_TARGET=<ip>."
+    }
+  },
+  "author": "Studio",
+  "backend": "backend.js",
+  "panels": [
+    {
+      "id": "faders",
+      "title": "Faders",
+      "icon": "◐",
+      "module": "./ui.js",
+      "description": "8-channel Art-Net fader bank with blackout",
+      "i18n": {
+        "sk": {
+          "title": "Fadery",
+          "description": "8-kanálová banka faderov Art-Net s blackoutom"
+        }
+      }
+    }
+  ],
+  "config": {
+    "channels": 8,
+    "universe": 0,
+    "refreshHz": 40
+  }
+}

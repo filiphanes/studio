@@ -1,0 +1,82 @@
+{
+  "id": "bible",
+  "name": "Bible",
+  "version": "1.0.0",
+  "description": "Bible verse presenter built on web-overlays' static/bible data: 8 local translations, reference parsing (\"Jn 3,16-18\"), full-text search via the prebuilt binary inverted index, parallel translation, and an OBS output page at /ext/bible/output.html.",
+  "i18n": {
+    "sk": {
+      "name": "Biblia",
+      "description": "Premietanie biblických veršov nad dátami web-overlays (static/bible): 8 lokálnych prekladov, rozpoznávanie odkazov („Jn 3,16-18“), fulltextové vyhľadávanie cez predpripravený binárny index, paralelný preklad a výstupná stránka pre OBS na /ext/bible/output.html."
+    }
+  },
+  "author": "Studio",
+  "backend": "backend.js",
+  "http": [
+    "/bible/v1"
+  ],
+  "panels": [
+    {
+      "id": "operator",
+      "title": "Bible",
+      "icon": "✝",
+      "module": "./operator.js",
+      "description": "Type a reference or search words, then click verses to send them live",
+      "i18n": {
+        "sk": {
+          "title": "Bíblia",
+          "description": "Napíšte odkaz alebo hľadané slová a kliknutím pošlite verše naživo"
+        }
+      }
+    }
+  ],
+  "outputs": [
+    {
+      "id": "lower",
+      "title": "Bible – lower third",
+      "url": "output.html",
+      "i18n": {
+        "sk": {
+          "title": "Biblia – spodný pás"
+        }
+      }
+    },
+    {
+      "id": "full",
+      "title": "Bible – full screen",
+      "url": "output.html?mode=full",
+      "i18n": {
+        "sk": {
+          "title": "Biblia – celá obrazovka"
+        }
+      }
+    },
+    {
+      "id": "key",
+      "title": "Bible – lower third (transparent)",
+      "url": "output.html?bg=transparent",
+      "i18n": {
+        "sk": {
+          "title": "Biblia – spodný pás (priehľadný)"
+        }
+      }
+    }
+  ],
+  "schemas": {
+    "$bus.bible.cmd.ref": {
+      "type": "string",
+      "titleKey": "schemas.ref"
+    }
+  },
+  "config": {
+    "webOverlaysRoot": "../web-overlays",
+    "bibleDir": "static/bible",
+    "defaultTranslation": "seb",
+    "colonTranslations": [
+      "kjv",
+      "ampc",
+      "amp",
+      "nkjv",
+      "nlt"
+    ]
+  }
+}

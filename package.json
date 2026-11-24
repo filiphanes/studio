@@ -1,0 +1,20 @@
+{
+  "name": "studio-hub",
+  "version": "1.0.0",
+  "description": "Distributed broadcast & show-control hub: a Go core with embedded NATS (bus + JetStream KV), extensions in any language, and a zero-build ES-module UI.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "go run ./core/studio-hub",
+    "build": "go build -o dist/studio-hub ./core/studio-hub",
+    "test": "go vet ./... && go test ./... && npm run test:ograf",
+    "test:ograf": "go build -o dist/studio-hub ./core/studio-hub && node --test test",
+    "build:release": "go run ./core/release --targets host --smoke",
+    "release": "go run ./core/release",
+    "bench": "go build -o dist/studio-hub ./core/studio-hub && node bench/e2e.mjs && CLIENTS=20 M=30000 RATE=3000 node bench/e2e.mjs"
+  }
+}

@@ -1,0 +1,155 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "scripture",
+    "version": "1",
+    "name": "Scripture",
+    "description": "Bible passage with reference, one or two translations.",
+    "v_category": "scripture",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "scripture.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "reference": {
+                "type": "string",
+                "title": "Reference (filled by the Scripture window)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "text": {
+                "type": "string",
+                "title": "Text (filled by the Scripture window)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "reference2": {
+                "type": "string",
+                "title": "Second translation — reference",
+                "default": "",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "text2": {
+                "type": "string",
+                "title": "Second translation — text",
+                "default": "",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "layout": {
+                "type": "string",
+                "title": "Layout",
+                "default": "full",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "full",
+                            "text": "Full screen"
+                        },
+                        {
+                            "value": "light",
+                            "text": "Full screen, light"
+                        },
+                        {
+                            "value": "lower",
+                            "text": "Lower third"
+                        }
+                    ]
+                }
+            },
+            "size": {
+                "type": "number",
+                "title": "Text size (% of the width)",
+                "default": 3.4,
+                "minimum": 1,
+                "maximum": 12,
+                "multipleOf": 0.1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "background": {
+                "type": "string",
+                "title": "Background (empty = none — a background cue on a lower layer shows through)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "color": {
+                "type": "string",
+                "title": "Text colour (empty = the layout's)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "accent": {
+                "type": "string",
+                "title": "Reference colour",
+                "default": "#e8a317",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "font": {
+                "type": "string",
+                "title": "Font (empty = the theme's)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "safeArea": {
+                "type": "number",
+                "title": "Safe area (% of the frame)",
+                "default": 5,
+                "minimum": 0,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/scripture.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "playchannel": "1",
+        "playlayer": "3",
+        "webplayout": "3",
+        "out": "manual",
+        "uicolor": "5",
+        "nameField": "reference"
+    }
+}

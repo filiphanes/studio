@@ -1,0 +1,122 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "morphing-text",
+    "version": "1",
+    "name": "Morphing text",
+    "description": "Blurred morph between text values with a threshold filter; set any background (or transparent) and text colour. Morphs when the text is updated, never on a timer.",
+    "v_category": "broadcast",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "morphing_text.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "text": {
+                "type": "string",
+                "title": "Text",
+                "description": "One line per row. The graphic morphs once each time this value is updated.",
+                "default": "If you like it\nplease give a love",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "backgroundColor": {
+                "type": "string",
+                "title": "Background colour (empty = transparent)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "textColor": {
+                "type": "string",
+                "title": "Text colour",
+                "default": "#ffffff",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "fontSize": {
+                "type": "number",
+                "title": "Text size (vw)",
+                "default": 8,
+                "minimum": 2,
+                "maximum": 20,
+                "multipleOf": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "lineHeight": {
+                "type": "number",
+                "title": "Line height",
+                "default": 1.1,
+                "minimum": 0.8,
+                "maximum": 3,
+                "multipleOf": 0.1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "morphTime": {
+                "type": "number",
+                "title": "Morph time (seconds)",
+                "default": 1,
+                "minimum": 0.1,
+                "maximum": 10,
+                "multipleOf": 0.1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "uppercase": {
+                "type": "boolean",
+                "title": "Uppercase",
+                "default": false
+            },
+            "safeArea": {
+                "type": "number",
+                "title": "Safe area (% inset from each edge)",
+                "default": 5,
+                "minimum": 0,
+                "maximum": 20,
+                "multipleOf": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/morphing-text.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "nameField": "text",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "3"
+    }
+}

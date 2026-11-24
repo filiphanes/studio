@@ -1,0 +1,28 @@
+{
+  "imports": {
+    "@studio/actions": "/actions.js",
+    "@studio/bus": "/bus-client.js",
+    "@studio/files": "/files.js",
+    "@studio/http": "/http.js",
+    "@studio/i18n": "/i18n.js",
+    "@studio/layout-engine": "/layout-engine.js",
+    "@studio/media-channel": "/media-channel.js",
+    "@studio/presenter": "/presenter.js",
+    "@studio/registry": "/registry.js",
+    "@studio/schema-form": "/schema-form.js",
+    "@studio/schema-registry": "/schema-registry.js",
+    "@studio/schemas": "/schemas.js",
+    "@studio/subject": "/subject.js",
+    "@studio/table": "/table.js",
+    "@studio/ui-kit": "/ui-kit.js",
+    "vanjs-core": "/vendor/van-1.6.1.js",
+    "@jsr/nats-io__jetstream": "/vendor/node_modules/@jsr/nats-io__jetstream/src/mod.js",
+    "@jsr/nats-io__jetstream/internal": "/vendor/node_modules/@jsr/nats-io__jetstream/src/internal_mod.js",
+    "@jsr/nats-io__nats-core": "/vendor/node_modules/@jsr/nats-io__nats-core/src/mod.js",
+    "@jsr/nats-io__nats-core/internal": "/vendor/node_modules/@jsr/nats-io__nats-core/src/internal_mod.js",
+    "@jsr/nats-io__nkeys": "/vendor/node_modules/@jsr/nats-io__nkeys/src/mod.js",
+    "@jsr/nats-io__nuid": "/vendor/node_modules/@jsr/nats-io__nuid/src/mod.js",
+    "@jsr/nats-io__services": "/vendor/node_modules/@jsr/nats-io__services/src/mod.js",
+    "tweetnacl": "/vendor/tweetnacl.js"
+  }
+}

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bible Output</title>
+    <!-- OBS / vMix browser source. ?mode=full · ?bg=transparent · ?numbers=0 · ?font=Georgia · ?accent=%23dc2626 -->
+  </head>
+  <body>
+    <div id="stage"></div>
+    <script type="module">
+      import { outputPage } from '/presenter.js';
+      import { createStage } from './stage.js';
+
+      outputPage({ kvKey: 'bible.live', createStage, defaultMode: 'lower', fontVar: '--bible-font', accentVar: '--bible-accent' });
+    </script>
+  </body>
+</html>

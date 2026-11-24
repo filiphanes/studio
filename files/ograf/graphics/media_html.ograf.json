@@ -1,0 +1,67 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "html",
+    "version": "1",
+    "name": "Web page",
+    "description": "Web page or HTML snippet filling the frame.",
+    "v_category": "media",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "media_html.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "url": {
+                "type": "string",
+                "title": "Page URL",
+                "default": "",
+                "v_procue": {
+                    "ftype": "textfield",
+                    "role": "url"
+                }
+            },
+            "html": {
+                "type": "string",
+                "title": "Html (when there is no URL)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "textarea",
+                    "role": "html"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/html.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "kind": "html",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "3",
+        "nameField": "url"
+    }
+}

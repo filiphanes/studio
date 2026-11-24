@@ -1,0 +1,128 @@
+/**
+ * Pure tests for public/schema-registry.js: pattern resolution and the soft validation the generated forms
+ * rely on. No hub, no browser.
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  applyAtPath,
+  defaultsFor,
+  deref,
+  emptyValue,
+  matchSchema,
+  resolveRef,
+  schemaEntries,
+  validate,
+} from '../public/schema-registry.js';
+
+const entries = schemaEntries([
+  {
+    id: 'media',
+    schemas: {
+      'config.media.channels': { type: 'array', items: { $ref: '#/$defs/channel' }, $defs: { channel: { type: 'object' } } },
+      'media.>': { type: 'object' },
+      '$bus.media.cmd.go': { type: 'object', properties: { index: { type: 'integer' } } },
+      'config.ograf.renderers': { type: 'array' }, // foreign: dropped
+      '$bus.ograf.cmd.play': { type: 'object' }, // foreign: dropped
+      'not a subject': { type: 'object' }, // invalid: dropped
+      'media.bad': 'not a schema', // not an object: dropped
+    },
+  },
+]);
+
+test('schemaEntries keeps only owned, valid entries', () => {
+  assert.deepEqual(
+    entries.map((e) => `${e.kind}:${e.pattern}`).sort(),
+    ['bus:media.cmd.go', 'kv:config.media.channels', 'kv:media.>'],
+  );
+});
+
+test('matchSchema prefers an exact key, then the most specific wildcard', () => {
+  assert.equal(matchSchema(entries, 'kv', 'config.media.channels').pattern, 'config.media.channels');
+  assert.equal(matchSchema(entries, 'kv', 'media.channels').pattern, 'media.>');
+  assert.equal(matchSchema(entries, 'bus', 'media.cmd.go').pattern, 'media.cmd.go');
+  assert.equal(matchSchema(entries, 'kv', 'tmux.x'), null);
+  assert.equal(matchSchema(entries, 'bus', 'config.media.channels'), null);
+});
+
+test('specificity: more literal tokens wins over a shorter wildcard', () => {
+  const list = schemaEntries([
+    { id: 'a', schemas: { 'a.>': { type: 'object' }, 'a.*.name': { type: 'string' } } },
+  ]);
+  assert.equal(matchSchema(list, 'kv', 'a.b.name').pattern, 'a.*.name');
+  assert.equal(matchSchema(list, 'kv', 'a.b.other').pattern, 'a.>');
+});
+
+test('resolveRef and deref stay inside the schema document', () => {
+  const root = { $defs: { name: { type: 'string', title: 'Name' } }, items: { $ref: '#/$defs/name' } };
+  assert.deepEqual(resolveRef('#/$defs/name', root), { type: 'string', title: 'Name' });
+  assert.equal(resolveRef('https://example.test/s.json', root), null);
+  assert.deepEqual(deref(root.items, root), { type: 'string', title: 'Name' });
+  assert.deepEqual(deref({ $ref: '#/$defs/name', title: 'Local' }, root), { type: 'string', title: 'Local' });
+});
+
+test('validate reports required, type and range errors with paths', () => {
+  const schema = {
+    type: 'object',
+    required: ['name'],
+    properties: {
+      name: { type: 'string', minLength: 2 },
+      volume: { type: 'number', minimum: 0, maximum: 100 },
+      kind: { type: 'string', enum: ['any', 'image'] },
+      id: { type: 'string', pattern: '^[a-z]+$' },
+      count: { type: 'integer' },
+    },
+  };
+  const errors = validate({ volume: 120, kind: 'video', id: 'Bad', count: 1.5, name: 'x' }, schema);
+  const rules = errors.map((e) => e.rule).sort();
+  assert.deepEqual(rules, ['enum', 'maximum', 'minLength', 'pattern', 'type']);
+  assert.deepEqual(errors.find((e) => e.rule === 'minLength').path, ['name']);
+  assert.deepEqual(errors.find((e) => e.rule === 'maximum').path, ['volume']);
+  assert.deepEqual(validate({ name: 'ok' }, schema), []);
+  assert.equal(validate({}, schema).find((e) => e.rule === 'required').path.join('.'), 'name');
+});
+
+test('validate walks arrays and nested objects', () => {
+  const schema = {
+    type: 'array',
+    minItems: 1,
+    items: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } },
+  };
+  const errors = validate([{}, { id: 2 }], schema);
+  assert.deepEqual(errors.map((e) => [e.rule, e.path.join('.')]), [
+    ['required', '0.id'],
+    ['type', '1.id'],
+  ]);
+});
+
+test('applyAtPath copies only the containers along the path', () => {
+  const value = { name: 'a', channels: [{ id: 'x', name: 'one' }, { id: 'y', name: 'two' }], other: { keep: true } };
+  const next = applyAtPath(value, ['channels', 1, 'name'], 'TWO');
+  assert.equal(next.channels[1].name, 'TWO');
+  assert.equal(value.channels[1].name, 'two'); // untouched
+  assert.equal(next.other, value.other); // untouched branches keep identity
+  assert.deepEqual(applyAtPath('legacy string', ['path'], 'song'), { path: 'song' });
+  assert.equal(applyAtPath({ a: 1 }, [], 7), 7);
+});
+
+test('defaults and empty values follow the schema', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      name: { type: 'string', default: 'Program' },
+      frameRate: { type: 'integer', default: 50 },
+      auto: { type: 'boolean' },
+      nested: { type: 'object', properties: { x: { type: 'string', default: 'y' } } },
+    },
+  };
+  assert.deepEqual(defaultsFor(schema), { name: 'Program', frameRate: 50, nested: { x: 'y' } });
+  assert.deepEqual(emptyValue({ type: 'array' }), []);
+  assert.deepEqual(emptyValue({ type: 'object' }), {});
+  assert.deepEqual(
+    emptyValue({ type: 'object', properties: { kind: { type: 'string', default: 'any' }, name: { type: 'string' } } }),
+    { kind: 'any' },
+    'a new repeater item starts with its defaults',
+  );
+  assert.equal(emptyValue({ type: 'boolean' }), false);
+  assert.equal(emptyValue({ type: 'string' }), '');
+});

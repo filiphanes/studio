@@ -1,0 +1,133 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Now / Next / Then",
+    "description": "Agenda card that steps on a timer.",
+    "id": "now-next-then",
+    "version": "1",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "now_next_then.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "position": {
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "tl",
+                            "text": "Top left"
+                        },
+                        {
+                            "value": "tc",
+                            "text": "Top centre"
+                        },
+                        {
+                            "value": "tr",
+                            "text": "Top right"
+                        },
+                        {
+                            "value": "ml",
+                            "text": "Middle left"
+                        },
+                        {
+                            "value": "mc",
+                            "text": "Middle centre"
+                        },
+                        {
+                            "value": "mr",
+                            "text": "Middle right"
+                        },
+                        {
+                            "value": "bl",
+                            "text": "Bottom left"
+                        },
+                        {
+                            "value": "bc",
+                            "text": "Bottom centre"
+                        },
+                        {
+                            "value": "br",
+                            "text": "Bottom right"
+                        },
+                        {
+                            "value": "full",
+                            "text": "Full screen"
+                        }
+                    ]
+                },
+                "type": "string",
+                "title": "Position",
+                "default": "mc"
+            },
+            "loop": {
+                "v_procue": {
+                    "ftype": "textfield"
+                },
+                "type": "string",
+                "title": "Loop",
+                "default": "looping",
+                "enum": [
+                    "looping",
+                    "once"
+                ],
+                "gddOptions": {
+                    "labels": {
+                        "looping": "Loop",
+                        "once": "Play once (stop on last)"
+                    }
+                }
+            },
+            "timePerSection": {
+                "v_procue": {
+                    "ftype": "number"
+                },
+                "type": "number",
+                "title": "TimePerSection",
+                "default": 5
+            },
+            "items": {
+                "v_procue": {
+                    "ftype": "textarea"
+                },
+                "type": "string",
+                "title": "Items",
+                "default": "[{\"sectionTitle\":\"Now\",\"title\":\"Item 1\",\"description\":\"Item 1 description\",\"image\":\"\"},{\"sectionTitle\":\"Next\",\"title\":\"Item 2\",\"description\":\"Item 2 description\",\"image\":\"\"},{\"sectionTitle\":\"Then\",\"title\":\"Item 3\",\"description\":\"Item 3 description\",\"image\":\"\"}]"
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/now-next-then.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "stepCount": -1,
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

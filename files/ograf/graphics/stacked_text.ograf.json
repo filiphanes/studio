@@ -1,0 +1,168 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "stacked-text",
+    "version": "1",
+    "name": "Stacked text",
+    "description": "Big uppercase lines drop through a mask one after another: on play, when a line's text changes, and on stop. Transparent by default; set a background colour for the pen's blue card.",
+    "v_category": "broadcast",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "stacked_text.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "text": {
+                "type": "string",
+                "title": "Text",
+                "description": "One line per row. Changed lines drop back in when this value is updated.",
+                "default": "Hi, nice\nto see\nyou here",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "fontSize": {
+                "type": "number",
+                "title": "Text size (vw)",
+                "default": 7,
+                "minimum": 2,
+                "maximum": 20,
+                "multipleOf": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "lineHeight": {
+                "type": "number",
+                "title": "Line height",
+                "default": 1.12,
+                "minimum": 0.8,
+                "maximum": 3,
+                "multipleOf": 0.01,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "textColor": {
+                "type": "string",
+                "title": "Text colour",
+                "default": "#ffffff",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "accentColor": {
+                "type": "string",
+                "title": "Last line colour",
+                "default": "#ffe221",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "highlightLast": {
+                "type": "boolean",
+                "title": "Highlight the last line",
+                "default": true
+            },
+            "uppercase": {
+                "type": "boolean",
+                "title": "Uppercase",
+                "default": true
+            },
+            "align": {
+                "type": "string",
+                "title": "Alignment",
+                "default": "left",
+                "enum": [
+                    "left",
+                    "center"
+                ],
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "left",
+                            "text": "Left"
+                        },
+                        {
+                            "value": "center",
+                            "text": "Centre"
+                        }
+                    ]
+                }
+            },
+            "backgroundColor": {
+                "type": "string",
+                "title": "Background colour (empty = transparent)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "dropTime": {
+                "type": "number",
+                "title": "Line drop time (ms)",
+                "default": 700,
+                "minimum": 200,
+                "maximum": 3000,
+                "multipleOf": 50,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "stagger": {
+                "type": "number",
+                "title": "Delay between lines (ms)",
+                "default": 110,
+                "minimum": 0,
+                "maximum": 500,
+                "multipleOf": 10,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "safeArea": {
+                "type": "number",
+                "title": "Safe area (% inset from each edge)",
+                "default": 5,
+                "minimum": 0,
+                "maximum": 20,
+                "multipleOf": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/stacked-text.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "nameField": "text",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "3"
+    }
+}

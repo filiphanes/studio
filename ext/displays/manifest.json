@@ -1,0 +1,200 @@
+{
+  "id": "displays",
+  "name": "Displays",
+  "version": "1.0.0",
+  "description": "Full-screen browser windows on chosen displays of the hub machine; windows checked Auto open when the hub starts. The backend reads the hub's real displays and places each window exactly in Chromium; Safari and Firefox open normal windows with best-effort placement.",
+  "i18n": {
+    "sk": {
+      "name": "Obrazovky",
+      "description": "Celobrazovkové okná prehliadača na zvolených displejoch počítača hubu; okná s zaškrtnutým Auto sa otvoria pri štarte hubu. Backend načíta skutočné displeje hubu a v Chromiu umiestni každé okno presne; Safari a Firefox otvoria bežné okná s najlepším možným umiestnením."
+    }
+  },
+  "author": "Studio",
+  "backend": "backend.js",
+  "config": {
+    "startDelayMs": 350,
+    "items": []
+  },
+  "ephemeral": [
+    "displays.status"
+  ],
+  "schemas": {
+    "config.displays.plan": {
+      "type": "object",
+      "titleKey": "schemas.plan",
+      "properties": {
+        "startDelayMs": {
+          "type": "number",
+          "titleKey": "schemas.startDelay",
+          "minimum": 0,
+          "maximum": 10000,
+          "default": 350
+        },
+        "items": {
+          "type": "array",
+          "titleKey": "schemas.items",
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        }
+      },
+      "$defs": {
+        "screen": {
+          "type": "object",
+          "titleKey": "schemas.screen",
+          "properties": {
+            "label": {
+              "type": "string",
+              "titleKey": "schemas.screen.label",
+              "maxLength": 80
+            },
+            "left": {
+              "type": "number",
+              "titleKey": "schemas.screen.left"
+            },
+            "top": {
+              "type": "number",
+              "titleKey": "schemas.screen.top"
+            },
+            "width": {
+              "type": "number",
+              "titleKey": "schemas.screen.width",
+              "minimum": 1
+            },
+            "height": {
+              "type": "number",
+              "titleKey": "schemas.screen.height",
+              "minimum": 1
+            },
+            "availLeft": {
+              "type": "number",
+              "titleKey": "schemas.screen.availLeft"
+            },
+            "availTop": {
+              "type": "number",
+              "titleKey": "schemas.screen.availTop"
+            },
+            "availWidth": {
+              "type": "number",
+              "titleKey": "schemas.screen.availWidth",
+              "minimum": 1
+            },
+            "availHeight": {
+              "type": "number",
+              "titleKey": "schemas.screen.availHeight",
+              "minimum": 1
+            },
+            "isPrimary": {
+              "type": "boolean",
+              "titleKey": "schemas.screen.isPrimary"
+            },
+            "index": {
+              "type": "number",
+              "titleKey": "schemas.screen.index"
+            },
+            "isInternal": {
+              "type": "boolean",
+              "titleKey": "schemas.screen.isInternal"
+            },
+            "devicePixelRatio": {
+              "type": "number",
+              "titleKey": "schemas.screen.devicePixelRatio",
+              "minimum": 0.1
+            }
+          }
+        },
+        "item": {
+          "type": "object",
+          "titleKey": "schemas.item",
+          "required": [
+            "id"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "titleKey": "schemas.item.id",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+            },
+            "name": {
+              "type": "string",
+              "titleKey": "schemas.item.name",
+              "maxLength": 60
+            },
+            "url": {
+              "type": "string",
+              "titleKey": "schemas.item.url",
+              "maxLength": 2000
+            },
+            "screen": {
+              "$ref": "#/$defs/screen"
+            },
+            "mode": {
+              "type": "string",
+              "titleKey": "schemas.item.mode",
+              "enum": [
+                "fullscreen",
+                "kiosk",
+                "window"
+              ],
+              "default": "fullscreen",
+              "x-ui": {
+                "labels": {
+                  "fullscreen": "schemas.item.mode.fullscreen",
+                  "kiosk": "schemas.item.mode.kiosk",
+                  "window": "schemas.item.mode.window"
+                }
+              }
+            },
+            "browser": {
+              "type": "string",
+              "titleKey": "schemas.browser",
+              "enum": [
+                "auto",
+                "chrome",
+                "edge",
+                "chromium",
+                "brave",
+                "firefox",
+                "safari"
+              ],
+              "default": "auto",
+              "x-ui": {
+                "labels": {
+                  "auto": "schemas.browser.auto",
+                  "chrome": "schemas.browser.chrome",
+                  "edge": "schemas.browser.edge",
+                  "chromium": "schemas.browser.chromium",
+                  "brave": "schemas.browser.brave",
+                  "firefox": "schemas.browser.firefox",
+                  "safari": "schemas.browser.safari"
+                }
+              }
+            },
+            "runner": {
+              "type": "string",
+              "titleKey": "schemas.runner",
+              "enum": [
+                "auto",
+                "cdp",
+                "flags"
+              ],
+              "default": "auto",
+              "x-ui": {
+                "labels": {
+                  "auto": "schemas.runner.auto",
+                  "cdp": "schemas.runner.cdp",
+                  "flags": "schemas.runner.flags"
+                }
+              }
+            },
+            "auto": {
+              "type": "boolean",
+              "titleKey": "schemas.item.auto",
+              "default": true
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OGraf Renderer</title>
+    <!-- OBS / vMix browser source: renderer.html?renderer=main at the renderer's size (1920×1080 by default).
+         The background is black; graphics are keyed over your program. -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #000;
+      }
+      /* Preview mode stays transparent: the consumer paints the backdrop — checkerboard in the Preview
+         panel, black behind the Compositor's canvas. The program output uses the black default above. */
+      html.preview body {
+        background: transparent;
+      }
+      #stage {
+        position: absolute;
+        left: 0;
+        top: 0;
+        transform-origin: 0 0;
+        overflow: hidden;
+        contain: strict;
+      }
+      .layer {
+        position: absolute;
+        transform-origin: 50% 50%;
+        overflow: hidden;
+      }
+      .inner {
+        position: absolute;
+        left: 0;
+        top: 0;
+        transform-origin: 0 0;
+      }
+      html.thumb .layer {
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <script type="module" src="./renderer.js"></script>
+  </body>
+</html>

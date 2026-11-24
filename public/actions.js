@@ -1,0 +1,213 @@
+/**
+ * Action registry, shared by the shell and every extension frontend.
+ * Import-mapped as `@studio/actions` and passed to panels as `ctx.actions`.
+ *
+ *   Actions    { id, keys:[combo], scope:'global'|'panel' } for backend actions (KV actions.<ext>.<id>).
+ *              The things a station operator can do: "Hide / show lyrics", "Next verse", "Blackout", "Maximize area".
+ *              Extension backends register theirs at runtime (ctx.actions.register) so they are listed even when
+ *              no panel is open; the shell and panels define their own with define(). Titles and descriptions are
+ *              locale keys `actions.<ext>.<id>[.description]`, not data in KV.
+ *   Handlers   handle(id, fn, { element }) attaches the behaviour (ctx.actions.handle scopes it to the panel).
+ *              A backend action's fallback publishes `actions.<ext>.<id>`, which the extension backend listens to
+ *              and executes. A panel handler can supply context (the selected channel/source) before forwarding.
+ *   Running    run(id) performs an action from anywhere (buttons, the Actions panel, other code). It prefers the
+ *              focused or most recently used panel's handler, then the backend fallback.
+ *   Shortcuts  keys are bindings of actions. `keys` in the definition are the defaults; user overrides live in KV
+ *              `keymap` ({ [actionId]: [combo] }), wired with setPersist(). A key press runs the action:
+ *              'global' actions anywhere except while typing, 'panel' actions only when focus is inside the panel
+ *              that handles them. When two actions share a combo, the more specific binding wins: the focused
+ *              panel's, then the last-used panel's while focus is on shell chrome, then a global fallback.
+ *
+ * Combos are lowercase, modifiers first: "h", "shift+arrowright", "ctrl+space", "alt+1".
+ */
+export const VERSION = '2.0.0';
+
+const actions = new Map(); // id → { meta, handlers: Set<{ fn, element }> }
+let overrides = {};
+let persist = null;
+const listeners = new Set();
+const lastUsed = new WeakMap(); // element → timestamp of last interaction
+export const state = { capturing: false };
+
+const notify = () => listeners.forEach((fn) => fn());
+export const onChange = (fn) => (listeners.add(fn), () => listeners.delete(fn));
+
+/** Declare (or update) an action's metadata. */
+export function define(meta) {
+  if (!meta?.id) return;
+  const a = actions.get(meta.id) ?? { meta: {}, handlers: new Set() };
+  a.meta = { scope: 'global', keys: [], ...a.meta, ...meta };
+  actions.set(meta.id, a);
+  notify();
+}
+
+export function undefine(id) {
+  const a = actions.get(id);
+  if (a && !a.handlers.size) {
+    actions.delete(id);
+    notify();
+  }
+}
+
+/** Attach a handler; fn(event, combo, arg). `event`/`combo` are null when the action is run() directly. Returns an unregister function. */
+export function handle(id, fn, { element = null } = {}) {
+  if (!actions.has(id)) define({ id, title: id });
+  const h = { fn, element };
+  actions.get(id).handlers.add(h);
+  return () => actions.get(id)?.handlers.delete(h);
+}
+
+export const has = (id) => actions.has(id);
+export const get = (id) => actions.get(id)?.meta ?? null;
+
+export const keysFor = (id) => overrides[id] ?? actions.get(id)?.meta.keys ?? [];
+export const isOverridden = (id) => Object.hasOwn(overrides, id);
+
+export function setKeys(id, keys) {
+  const next = { ...overrides };
+  if (keys === null) delete next[id];
+  else next[id] = [...new Set(keys)];
+  overrides = next;
+  persist?.(overrides);
+  notify();
+}
+
+export const resetAll = () => {
+  overrides = {};
+  persist?.(overrides);
+  notify();
+};
+
+/** The shell feeds stored overrides in and provides a persistence function. */
+export function setOverrides(map) {
+  overrides = map && typeof map === 'object' ? map : {};
+  notify();
+}
+export const setPersist = (fn) => (persist = fn);
+
+/** All actions: { ...meta, keys (effective), defaultKeys, active (something can run it right now) }. */
+export const list = () => [...actions.values()].map((a) => ({ ...a.meta, keys: keysFor(a.meta.id), defaultKeys: a.meta.keys ?? [], active: a.handlers.size > 0 }));
+
+/** Other actions sharing a combo whose scopes can collide. */
+export function conflicts(id, combo) {
+  const me = actions.get(id)?.meta;
+  return list().filter((c) => c.id !== id && c.keys.includes(combo) && (c.scope === 'global' || me?.scope === 'global' || c.group === me?.group));
+}
+
+const MOD_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock']);
+const KEY_NAMES = { ' ': 'space', Spacebar: 'space', Esc: 'escape' };
+
+/** "ctrl+shift+k" from a KeyboardEvent, or null for a lone modifier. Uses e.code for letters/digits so layouts and Alt don't change it. */
+export function comboFromEvent(e) {
+  if (MOD_KEYS.has(e.key)) return null;
+  let key = KEY_NAMES[e.key] ?? e.key.toLowerCase();
+  if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3).toLowerCase();
+  else if (/^Digit\d$/.test(e.code)) key = e.code.slice(5);
+  const mods = [e.ctrlKey && 'ctrl', e.metaKey && 'meta', e.altKey && 'alt', e.shiftKey && 'shift'].filter(Boolean);
+  return [...mods, key].join('+');
+}
+
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const PRETTY = { arrowup: '↑', arrowdown: '↓', arrowleft: '←', arrowright: '→', space: 'Space', escape: 'Esc', enter: 'Enter', pageup: 'PgUp', pagedown: 'PgDn', backspace: '⌫', delete: 'Del', tab: 'Tab' };
+const MODS = isMac ? { ctrl: '⌃', meta: '⌘', alt: '⌥', shift: '⇧' } : { ctrl: 'Ctrl+', meta: 'Win+', alt: 'Alt+', shift: 'Shift+' };
+
+export function format(combo) {
+  const parts = combo.split('+');
+  const key = parts.pop();
+  return parts.map((m) => MODS[m] ?? `${m}+`).join('') + (PRETTY[key] ?? (key.length === 1 ? key.toUpperCase() : key));
+}
+
+const typingTarget = (el) => el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
+
+/** Which handler should run: the focused panel's, else the most recently used panel's, else an element-less fallback. */
+function pickHandler(a, scope) {
+  const focused = document.activeElement;
+  const hs = [...a.handlers];
+  const inFocus = hs.find((h) => h.element?.contains(focused));
+  if (inFocus) return inFocus;
+  if (scope === 'global') return hs.filter((h) => !h.element || h.element.isConnected).sort((x, y) => (lastUsed.get(y.element) ?? 0) - (lastUsed.get(x.element) ?? 0))[0] ?? null;
+  // Panel scope: focus often sits on shell chrome after a mouse click — a pane-header button, the system
+  // bar, the page body (a plain div never takes focus). The panel the operator last used keeps its keys,
+  // but a *different* focused panel always wins: its own bindings come first and stray presses must not
+  // reach another panel.
+  if (!focused?.closest?.('.panel-root')) {
+    return hs.filter((h) => h.element?.isConnected).sort((x, y) => (lastUsed.get(y.element) ?? 0) - (lastUsed.get(x.element) ?? 0))[0] ?? null;
+  }
+  return null;
+}
+
+function invoke(a, h, e, combo, arg) {
+  try {
+    const out = h.fn(e, combo, arg);
+    out?.catch?.((err) => console.error(`[actions] ${a.meta.id} failed`, err));
+  } catch (err) {
+    console.error(`[actions] ${a.meta.id} failed`, err);
+  }
+}
+
+/** How specifically a handler belongs to where the operator is: 2 = inside the focused panel, 1 = the
+ *  last-used panel while focus is on shell chrome, 0 = a global fallback. A shared combo resolves to the
+ *  highest rank, so a focused panel's Space (NEXT) is not stolen by a global one (GO) defined first. */
+function handlerRank(h) {
+  const focused = document.activeElement;
+  if (h.element?.contains(focused)) return 2;
+  if (!focused?.closest?.('.panel-root') && h.element?.isConnected) return 1;
+  return 0;
+}
+
+/** Perform an action now, whatever its scope. Returns true when something handled it. */
+export function run(id, arg) {
+  const a = actions.get(id);
+  const h = a && pickHandler(a, 'global');
+  if (!h) return false;
+  invoke(a, h, null, null, arg);
+  return true;
+}
+
+/** Seed "most recently used" for a panel (the engine marks the focused pane's panel, so panel-scoped keys
+ *  work right after loading a station, before the first click). */
+export const markUsed = (element) => {
+  if (element instanceof Element) lastUsed.set(element, performance.now());
+};
+
+let installed = false;
+/** Start listening for key presses (the shell calls this once). */
+export function install() {
+  if (installed || typeof window === 'undefined') return;
+  installed = true;
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      for (const a of actions.values()) for (const h of a.handlers) if (h.element?.contains(e.target)) lastUsed.set(h.element, performance.now());
+    },
+    true,
+  );
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (state.capturing || e.defaultPrevented || e.isComposing) return;
+      const combo = comboFromEvent(e);
+      if (!combo) return;
+      const t = e.target;
+      // While typing, only chorded shortcuts (Ctrl/Alt/Meta) apply; never inside open menus.
+      if ((typingTarget(t) && !/(^|\+)(ctrl|alt|meta)\+/.test(combo)) || t.closest?.('.picker')) return;
+      let best = null;
+      let bestRank = -1;
+      for (const a of actions.values()) {
+        if (!keysFor(a.meta.id).includes(combo)) continue;
+        const h = pickHandler(a, a.meta.scope);
+        if (!h) continue;
+        const rank = handlerRank(h);
+        if (rank <= bestRank) continue;
+        best = { a, h };
+        bestRank = rank;
+        if (rank === 2) break; // nothing is more specific than the focused panel
+      }
+      if (!best) return;
+      e.preventDefault();
+      e.stopPropagation();
+      invoke(best.a, best.h, e, combo);
+    },
+    true,
+  );
+}

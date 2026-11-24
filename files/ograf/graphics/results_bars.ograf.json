@@ -1,0 +1,136 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "results-bars",
+    "version": "1",
+    "name": "Results bars",
+    "description": "Poll bars from label/value/colour rows or a JSON list.",
+    "v_category": "broadcast",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "results_bars.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "title": {
+                "type": "string",
+                "title": "Title",
+                "default": "Poll results",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "rows": {
+                "type": "string",
+                "title": "Rows (Label | value | colour — one per line, or JSON)",
+                "default": "Yes | 54\nNo | 38\nUndecided | 8",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "mode": {
+                "type": "string",
+                "title": "Values",
+                "default": "percent",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "percent",
+                            "text": "Percent"
+                        },
+                        {
+                            "value": "absolute",
+                            "text": "Absolute (against Maximum)"
+                        }
+                    ]
+                }
+            },
+            "max": {
+                "type": "number",
+                "title": "Maximum (absolute; 0 = the largest value)",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1000000000,
+                "multipleOf": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "decimals": {
+                "type": "number",
+                "title": "Decimals",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 3,
+                "multipleOf": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "suffix": {
+                "type": "string",
+                "title": "Unit after the value (absolute)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "sort": {
+                "type": "boolean",
+                "title": "Sort by value",
+                "default": false
+            },
+            "barColor": {
+                "type": "string",
+                "title": "Bar colour (empty = a colour per row)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "width": {
+                "type": "number",
+                "title": "Width (% of the frame)",
+                "default": 60,
+                "minimum": 30,
+                "maximum": 90,
+                "multipleOf": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/results-bars.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "nameField": "title",
+        "playchannel": "1",
+        "playlayer": "6",
+        "webplayout": "6",
+        "out": "manual",
+        "uicolor": "5"
+    }
+}

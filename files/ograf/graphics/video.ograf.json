@@ -1,0 +1,147 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Video (URL)",
+    "description": "Plays a video URL; use Video for media files.",
+    "id": "video-url",
+    "version": "1",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "video.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "url": {
+                "v_procue": {
+                    "ftype": "textfield"
+                },
+                "type": "string",
+                "title": "URL",
+                "default": ""
+            },
+            "fit": {
+                "type": "string",
+                "title": "Fit",
+                "default": "contain",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "role": "fit",
+                    "items": [
+                        {
+                            "value": "contain",
+                            "text": "Contain (the whole picture)"
+                        },
+                        {
+                            "value": "cover",
+                            "text": "Cover (fill, crop the rest)"
+                        },
+                        {
+                            "value": "fill",
+                            "text": "Stretch"
+                        }
+                    ]
+                }
+            },
+            "currentTime": {
+                "v_procue": {
+                    "ftype": "number"
+                },
+                "type": "number",
+                "title": "Position (seconds)",
+                "description": "Seek target; the media channel's position value links here.",
+                "default": 0,
+                "minimum": 0
+            },
+            "speed": {
+                "v_procue": {
+                    "ftype": "number",
+                    "role": "speed"
+                },
+                "type": "number",
+                "title": "Speed",
+                "description": "Playback rate (0.25–4×).",
+                "default": 1,
+                "minimum": 0.25,
+                "maximum": 4,
+                "multipleOf": 0.05
+            },
+            "start": {
+                "v_procue": {
+                    "ftype": "number",
+                    "role": "start"
+                },
+                "type": "number",
+                "title": "Start (seconds)",
+                "description": "Trim-in point; playback starts here.",
+                "default": 0,
+                "minimum": 0
+            },
+            "end": {
+                "v_procue": {
+                    "ftype": "number",
+                    "role": "end"
+                },
+                "type": "number",
+                "title": "End (seconds; 0 = full)",
+                "description": "Trim-out point; loop wraps to Start or playback pauses here.",
+                "default": 0,
+                "minimum": 0
+            },
+            "loop": {
+                "v_procue": {
+                    "ftype": "checkbox",
+                    "role": "loop"
+                },
+                "type": "boolean",
+                "title": "Loop",
+                "description": "Repeat the trimmed range while on air.",
+                "default": false
+            },
+            "volume": {
+                "v_procue": {
+                    "ftype": "number",
+                    "role": "volume"
+                },
+                "type": "number",
+                "title": "Volume (%)",
+                "description": "0–100.",
+                "default": 100,
+                "minimum": 0,
+                "maximum": 100
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/video-url.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_unlisted": true,
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "dual"
+    }
+}

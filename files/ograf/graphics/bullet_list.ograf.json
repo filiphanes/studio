@@ -1,0 +1,124 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "bullet-list",
+    "version": "1",
+    "name": "Bullet list",
+    "description": "Side panel revealing bullet points one by one or all at once.",
+    "v_category": "broadcast",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "bullet_list.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "heading": {
+                "type": "string",
+                "title": "Heading",
+                "default": "Key points",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "bullets": {
+                "type": "string",
+                "title": "Points (one per line)",
+                "default": "Turnout above 60 per cent\nCount finishes after midnight\nResult expected by morning",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "reveal": {
+                "type": "string",
+                "title": "Reveal",
+                "default": "step",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "step",
+                            "text": "One by one (GO shows the first point)"
+                        },
+                        {
+                            "value": "stepHeading",
+                            "text": "One by one (GO shows the heading only)"
+                        },
+                        {
+                            "value": "all",
+                            "text": "All at once"
+                        }
+                    ]
+                }
+            },
+            "side": {
+                "type": "string",
+                "title": "Side",
+                "default": "left",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "left",
+                            "text": "Left"
+                        },
+                        {
+                            "value": "right",
+                            "text": "Right"
+                        }
+                    ]
+                }
+            },
+            "width": {
+                "type": "number",
+                "title": "Width (% of the frame)",
+                "default": 36,
+                "minimum": 20,
+                "maximum": 90,
+                "multipleOf": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "accent": {
+                "type": "string",
+                "title": "Accent colour",
+                "default": "#3d9be9",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/bullet-list.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "stepCount": -1,
+    "v_procue": {
+        "nameField": "heading",
+        "playchannel": "1",
+        "playlayer": "6",
+        "webplayout": "6",
+        "out": "manual",
+        "uicolor": "0"
+    }
+}

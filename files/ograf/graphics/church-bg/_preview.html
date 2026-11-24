@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Worship BG pack · live preview</title>
+<style>
+  body { margin: 0; background: #0b0b10; color: #ddd; font: 14px/1.4 system-ui, sans-serif; }
+  header { padding: 14px 18px 6px; }
+  h1 { font-size: 15px; margin: 0 0 2px; font-weight: 600; color: #e8e0d0; }
+  #note { font-size: 12px; color: #8a8a96; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); gap: 14px; padding: 12px 18px 24px; }
+  figure { margin: 0; background: #000; border: 1px solid #26262e; border-radius: 8px; overflow: hidden; }
+  .cell { position: relative; aspect-ratio: 16 / 9; }
+  .cell > * { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  figcaption { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; font-size: 12px; color: #9a9aa6; border-top: 1px solid #1c1c24; }
+  figcaption a { color: #7db4ff; text-decoration: none; white-space: nowrap; }
+  .solo-host { position: fixed; inset: 0; }
+  .solo-host > * { width: 100%; height: 100%; display: block; }
+  .back { position: fixed; top: 10px; right: 12px; z-index: 5; font-size: 12px; }
+  .back a { color: #7db4ff; text-decoration: none; background: rgba(11,11,16,.7); padding: 4px 10px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+// ===============================================================
+// _preview.html — dev-only live gallery for the church-bg pack.
+// Not a graphic, not scanned (no *.ograf.json). Imports each module
+// directly, registers it under a preview element name and plays it
+// with manifest defaults — no ProCue server state involved.
+//   /templates/ograf/church-bg/_preview.html            → gallery
+//   /templates/ograf/church-bg/_preview.html?solo=01-aurora → one full-stage
+// ===============================================================
+
+const SLUGS = [
+  '00-orbs', '01-aurora', '02-pillars', '03-gradients', '04-ripples',
+  '05-grid', '06-fibers', '07-bokeh', '08-stained', '09-parallax',
+  '10-lines', '11-ribbons', '12-waves', '13-geo', '14-golden'
+];
+
+const app = document.getElementById('app');
+const solo = new URLSearchParams(location.search).get('solo');
+
+async function mount(slug, host) {
+  const mod = await import('./' + slug + '/' + slug + '.mjs');
+  const Graphic = mod.default;
+  const name = 'preview-' + slug;
+  if (!customElements.get(name)) customElements.define(name, Graphic);
+  const el = document.createElement(name);
+  host.appendChild(el);
+  await el.load({ renderType: 'realtime', data: {}, rundownData: {} });
+  await el.updateAction({ data: {} });
+  await el.playAction({});
+  return el;
+}
+
+if (solo && SLUGS.includes(solo)) {
+  app.innerHTML = '<div class="back"><a href="./_preview.html">← gallery</a></div><div class="solo-host" id="host"></div>';
+  mount(solo, document.getElementById('host')).catch(showError);
+} else {
+  let done = 0;
+  app.innerHTML =
+    '<header><h1>Worship BG · church-bg pack — live preview</h1><div id="note">mounting ' + SLUGS.length + ' graphics…</div></header>' +
+    '<div class="grid" id="grid">' +
+    SLUGS.map((s) =>
+      '<figure><div class="cell" id="cell-' + s + '"></div>' +
+      '<figcaption><span>' + s + '</span><a href="./_preview.html?solo=' + s + '">open full stage ↗</a></figcaption></figure>'
+    ).join('') +
+    '</div>';
+  for (const s of SLUGS) {
+    mount(s, document.getElementById('cell-' + s))
+      .then(() => { done++; note.textContent = 'playing ' + done + '/' + SLUGS.length; })
+      .catch((e) => { document.getElementById('cell-' + s).textContent = String(e); done++; });
+  }
+}
+
+function showError(e) {
+  app.innerHTML = '<header><h1>preview error</h1><div id="note">' + String(e && e.message || e) + '</div></header>';
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,123 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "breaking-news",
+    "version": "1",
+    "name": "Breaking news",
+    "description": "Full-width breaking-news strap with a headline deck; NEXT steps it.",
+    "v_category": "broadcast",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "breaking_news.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "label": {
+                "type": "string",
+                "title": "Label",
+                "default": "BREAKING",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "headline": {
+                "type": "string",
+                "title": "Headline",
+                "default": "Storm closes the coastal motorway",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "line2": {
+                "type": "string",
+                "title": "Second line (optional)",
+                "default": "Emergency services ask drivers to avoid the area",
+                "v_procue": {
+                    "ftype": "textfield"
+                }
+            },
+            "headlines": {
+                "type": "string",
+                "title": "More headlines — one per line, CONTINUE shows the next (Headline | second line)",
+                "default": "",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "loop": {
+                "type": "boolean",
+                "title": "Loop back to the first headline",
+                "default": true
+            },
+            "accent": {
+                "type": "string",
+                "title": "Label colour",
+                "default": "#d0021b",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "placement": {
+                "type": "string",
+                "title": "Placement",
+                "default": "bottom",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "items": [
+                        {
+                            "value": "bottom",
+                            "text": "Bottom"
+                        },
+                        {
+                            "value": "top",
+                            "text": "Top"
+                        }
+                    ]
+                }
+            },
+            "safeArea": {
+                "type": "number",
+                "title": "Safe area (% inset from each edge)",
+                "default": 5,
+                "minimum": 0,
+                "maximum": 20,
+                "multipleOf": 0.5,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/breaking-news.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "stepCount": -1,
+    "v_procue": {
+        "nameField": "headline",
+        "playchannel": "1",
+        "playlayer": "4",
+        "webplayout": "4",
+        "out": "manual",
+        "uicolor": "6"
+    }
+}

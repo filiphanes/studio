@@ -1,0 +1,191 @@
+{
+  "id": "ograf",
+  "name": "OGraf Graphics",
+  "version": "1.0.0",
+  "description": "EBU OGraf graphics server: layered renderers for OBS/vMix, the standard OGraf Server API at /ograf/v1, a graphics browser with thumbnails, sources with exclusive layer numbers, an inspector whose fields take values from lyrics, the Bible and media channels, and an OBS-style compositor.",
+  "i18n": {
+    "sk": {
+      "name": "OGraf grafika",
+      "description": "Server grafiky podľa štandardu EBU OGraf: vrstvené renderery pre OBS/vMix, štandardné OGraf Server API na /ograf/v1, prehliadač grafík s náhľadmi, zdroje s exkluzívnymi číslami vrstiev, inšpektor, ktorého polia prijímajú hodnoty z textov piesní, Biblie a mediálnych kanálov a kompozítor v štýle OBS."
+    }
+  },
+  "author": "Studio",
+  "backend": "backend.js",
+  "http": [
+    "/ograf/v1"
+  ],
+  "panels": [
+    {
+      "id": "browser",
+      "title": "Browser",
+      "icon": "▦",
+      "module": "./browser.js",
+      "description": "All OGraf graphics and presets with thumbnails; double-click to put one on a new source",
+      "i18n": {
+        "sk": {
+          "title": "Prehliadač",
+          "description": "Všetky grafiky OGraf s náhľadmi; dvojklikom ich pridáte na nový zdroj"
+        }
+      }
+    },
+    {
+      "id": "sources",
+      "title": "Sources",
+      "icon": "☰",
+      "module": "./sources.js",
+      "description": "Sources of a renderer: play, stop, hide, set the layer number and clear graphics",
+      "i18n": {
+        "sk": {
+          "title": "Zdroje",
+          "description": "Zdroje renderera: spustenie, zastavenie, skrytie, číslo vrstvy a odstránenie grafík"
+        }
+      }
+    },
+    {
+      "id": "inspector",
+      "title": "Inspector",
+      "icon": "⚙",
+      "module": "./inspector.js",
+      "description": "Data, bus addresses, lyrics/Bible links and transform of the selected source",
+      "i18n": {
+        "sk": {
+          "title": "Inšpektor",
+          "description": "Údaje, adresy na zbernici, prepojenie s textami a Bibliou a transformácia vybraného zdroja"
+        }
+      }
+    },
+    {
+      "id": "compositor",
+      "title": "Compositor",
+      "icon": "⧉",
+      "module": "./compositor.js",
+      "description": "Live preview with OBS-style move, resize, rotate and crop of sources",
+      "i18n": {
+        "sk": {
+          "title": "Kompozícia",
+          "description": "Živý náhľad s presúvaním, zmenou veľkosti, otáčaním a orezom zdrojov ako v OBS"
+        }
+      }
+    },
+    {
+      "id": "preview",
+      "title": "Preview",
+      "icon": "▶",
+      "module": "./preview.js",
+      "description": "What the audience sees on one renderer, as a panel",
+      "i18n": {
+        "sk": {
+          "title": "Náhľad",
+          "description": "Čo publikum vidí na jednom rendereri, ako panel"
+        }
+      }
+    }
+  ],
+  "schemas": {
+    "config.ograf.renderers": {
+      "type": "array",
+      "titleKey": "schemas.renderers",
+      "items": {
+        "$ref": "#/$defs/renderer"
+      },
+      "$defs": {
+        "renderer": {
+          "type": "object",
+          "required": [
+            "id",
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "titleKey": "schemas.renderer.id",
+              "readOnly": true,
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+            },
+            "name": {
+              "type": "string",
+              "titleKey": "schemas.renderer.name",
+              "maxLength": 80
+            },
+            "width": {
+              "type": "integer",
+              "titleKey": "inspector.width",
+              "minimum": 16,
+              "maximum": 7680,
+              "default": 1920
+            },
+            "height": {
+              "type": "integer",
+              "titleKey": "inspector.height",
+              "minimum": 16,
+              "maximum": 7680,
+              "default": 1080
+            },
+            "frameRate": {
+              "type": "integer",
+              "titleKey": "schemas.renderer.frameRate",
+              "minimum": 1,
+              "maximum": 120,
+              "default": 50
+            },
+            "renderType": {
+              "type": "string",
+              "titleKey": "schemas.renderer.renderType",
+              "enum": ["realtime", "non-realtime"],
+              "default": "realtime",
+              "x-ui": {
+                "labels": {
+                  "realtime": "schemas.renderer.realtime",
+                  "non-realtime": "schemas.renderer.nonRealtime"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ograf.presets.*": {
+      "type": "object",
+      "titleKey": "schemas.presets",
+      "required": ["name", "graphic", "data"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.preset.name",
+          "maxLength": 80
+        },
+        "graphic": {
+          "type": "string",
+          "titleKey": "schemas.preset.graphic",
+          "readOnly": true
+        },
+        "data": {
+          "type": "object",
+          "titleKey": "schemas.preset.data",
+          "additionalProperties": true
+        },
+        "thumbnail": {
+          "type": "string",
+          "titleKey": "schemas.preset.thumbnail"
+        },
+        "updated": {
+          "type": "integer",
+          "titleKey": "schemas.preset.updated",
+          "readOnly": true
+        }
+      }
+    }
+  },
+  "config": {
+    "renderers": [
+      {
+        "id": "main",
+        "name": "Program",
+        "width": 1920,
+        "height": 1080,
+        "frameRate": 50,
+        "renderType": "realtime"
+      }
+    ]
+  }
+}

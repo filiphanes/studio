@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lyrics Output</title>
+    <!-- OBS / vMix browser source. ?mode=lower · ?bg=transparent · ?font=Georgia -->
+  </head>
+  <body>
+    <div id="stage"></div>
+    <script type="module">
+      import { outputPage } from '/presenter.js';
+      import { createStage } from './stage.js';
+
+      outputPage({ kvKey: 'lyrics.live', createStage, defaultMode: 'full', fontVar: '--lyrics-font' });
+    </script>
+  </body>
+</html>
