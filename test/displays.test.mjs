@@ -23,17 +23,9 @@ import {
   screenKey,
   screenLabel,
 } from '../public/displays.js';
-import {
-  browserCandidates,
-  cdpArgs,
-  chooseRunner,
-  findBrowser,
-  flagsArgs,
-  parseScreensJson,
-  parseXrandr,
-  seedBraveProfile,
-  seedFirefoxProfile,
-} from '../ext/displays/backend.js';
+import { browserCandidates, cdpArgs, findBrowser, flagsArgs, seedBraveProfile, seedFirefoxProfile } from '../ext/displays/server/browsers.js';
+import { chooseRunner } from '../ext/displays/server/manager.js';
+import { parseScreensJson, parseXrandr } from '../ext/displays/server/screens.js';
 
 const builtIn = normalizeScreen(
   {
