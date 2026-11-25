@@ -101,7 +101,8 @@ func smoke(exe string) bool {
 		}
 	}
 	seeded, _ := filepath.Glob(filepath.Join(home, "files", "ograf", "graphics", "*"))
-	check("bundled files seeded into ./files", len(seeded) > 0, fmt.Sprintf("%d entries", len(seeded)))
+	paper, _ := filepath.Glob(filepath.Join(home, "files", "ograf", "paper-shaders", "*"))
+	check("bundled files seeded into ./files", len(seeded) > 0 && len(paper) > 0, fmt.Sprintf("%d graphics, %d paper-shaders", len(seeded), len(paper)))
 
 	_, nodeErr := exec.LookPath("node")
 	if nodeErr != nil && os.Getenv("STUDIO_NODE") == "" {
@@ -164,7 +165,7 @@ func smoke(exe string) bool {
 					break
 				}
 			}
-			if e, err := kv.Get(ctx, "layouts.worship"); err != nil || len(e.Value()) == 0 {
+			if e, err := kv.Get(ctx, "layout.worship"); err != nil || len(e.Value()) == 0 {
 				kvOK = false
 			}
 		}

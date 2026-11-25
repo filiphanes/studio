@@ -2,11 +2,11 @@
   "id": "rundown",
   "name": "Rundown",
   "version": "1.0.0",
-  "description": "Show rundown in the QLab/CasparCG style: cue lists in KV where every cue is a flat list of bus commands and KV writes (a song, a graphic, a lighting look…), run by a GO playhead, jump and auto-continue chains. Panels: the cue list with the GO transport, and the editor of the selected cue.",
+  "description": "Show rundown in the QLab/CasparCG style: cue lists in KV where every cue is a flat list of effects — parameter writes, actions and bus messages (a song, a graphic, a lighting look…) — run by a GO playhead, by firing a cue directly and by auto-continue chains. Panels: the cue list with the GO transport, and the editor of the selected cue.",
   "i18n": {
     "sk": {
       "name": "Rundown",
-      "description": "Rundown šou v štýle QLab/CasparCG: zoznamy položiek v KV, kde každá položka je zoznam príkazov na zbernici a zápisov do KV (pieseň, grafika, svetelná scéna…), spúšťané tlačidlom GO, skokom na položku a automatickým napájaním. Panely: zoznam položiek s ovládaním GO a editor vybranej položky."
+      "description": "Rundown šou v štýle QLab/CasparCG: zoznamy narážok v KV, kde každá narážka je zoznam efektov — zápisov parametrov, akcií a správ na zbernici (pieseň, grafika, svetelná scéna…), spúšťané tlačidlom GO, priamym spustením narážky a automatickým napájaním. Panely: zoznam narážok s ovládaním GO a editor vybranej narážky."
     }
   },
   "author": "Studio",
@@ -14,33 +14,147 @@
   "http": [
     "/rundown/v1"
   ],
-  "panels": [
-    {
-      "id": "rundown",
-      "title": "Rundown",
-      "icon": "☰",
-      "module": "./rundown.js",
-      "description": "The cue list: select and reorder cues, jump to a cue, and GO",
-      "i18n": {
-        "sk": {
-          "title": "Scenár",
-          "description": "Zoznam narážok: výber a zoradenie, skok na narážku a GO"
+  "config": {},
+  "properties": {
+    "rundown.active": {
+      "type": "string",
+      "titleKey": "schemas.active",
+      "descriptionKey": "schemas.active.description"
+    },
+    "rundown.cue": {
+      "type": "string",
+      "titleKey": "schemas.cue",
+      "descriptionKey": "schemas.cue.description"
+    },
+    "rundown.live": {
+      "type": "object",
+      "readOnly": true,
+      "titleKey": "schemas.live",
+      "properties": {
+        "list": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cue": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "index": {
+          "type": "integer"
         }
       }
     },
-    {
-      "id": "cue",
-      "title": "Cue",
-      "icon": "⚙",
-      "module": "./cue.js",
-      "description": "The selected cue: title, effects and timing",
-      "i18n": {
-        "sk": {
-          "title": "Narážka",
-          "description": "Vybraná narážka: názov, efekty a časovanie"
+    "rundown.list.*": {
+      "type": "object",
+      "titleKey": "schemas.list",
+      "properties": {
+        "id": {
+          "type": "string",
+          "titleKey": "schemas.list.id",
+          "x-ui": {
+            "readOnly": true
+          }
+        },
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.list.name"
+        },
+        "format": {
+          "const": 2,
+          "titleKey": "schemas.list.format",
+          "x-ui": {
+            "readOnly": true
+          }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cue"
+          },
+          "titleKey": "schemas.list.items"
+        }
+      },
+      "$defs": {
+        "cue": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "titleKey": "schemas.cue.id",
+              "x-ui": {
+                "readOnly": true
+              }
+            },
+            "title": {
+              "type": "string",
+              "titleKey": "schemas.cue.title"
+            },
+            "enabled": {
+              "type": "boolean",
+              "titleKey": "schemas.cue.enabled",
+              "default": true
+            },
+            "continue": {
+              "type": "string",
+              "enum": [
+                "manual",
+                "follow"
+              ],
+              "titleKey": "schemas.cue.continue",
+              "default": "manual"
+            },
+            "postWait": {
+              "type": "integer",
+              "minimum": 0,
+              "titleKey": "schemas.cue.postWait"
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/effect"
+              },
+              "titleKey": "schemas.cue.effects"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "effect": {
+          "type": "object",
+          "properties": {
+            "address": {
+              "type": "string",
+              "titleKey": "schemas.effect.address"
+            },
+            "value": {
+              "titleKey": "schemas.effect.value"
+            }
+          },
+          "required": [
+            "address"
+          ]
         }
       }
     }
-  ],
-  "config": {}
+  },
+  "actions": {
+    "go": {
+      "keys": [
+        "space",
+        "g"
+      ]
+    },
+    "back": {},
+    "reset": {
+      "idempotent": true
+    }
+  },
+  "events": {
+    "error": {}
+  }
 }

@@ -8,9 +8,24 @@
  * handler become RFC7807 problem responses carrying the HTTP status in the body and headers, matching
  * what the hub's `/api` and the OGraf Server API already return.
  *
- * A handler may return `{ status, headers, body }` or `{ status, headers, redirect }` directly, or
- * `{ status, headers, bodyBase64 }` for binary data (the hub decodes it and writes the bytes).
+ * A handler may return `{ status, headers, redirect }` directly; any other return value is the body. The
+ * request and the reply are JSON, so binary travels as base64 (`bodyBase64`) and this router converts it: a
+ * binary request body arrives as a Uint8Array, and a Uint8Array body is sent as bytes.
  */
+const toBase64 = (bytes) => (typeof Buffer !== 'undefined' ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64') : btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')));
+const fromBase64 = (text) => (typeof Buffer !== 'undefined' ? new Uint8Array(Buffer.from(text, 'base64')) : Uint8Array.from(atob(text), (c) => c.charCodeAt(0)));
+
+/** A handler's result → the reply record. */
+function reply(out) {
+  if (out?.redirect || out?.bodyBase64 != null) return out;
+  if (out?.body instanceof Uint8Array) {
+    const { body, ...rest } = out;
+    return { status: 200, ...rest, bodyBase64: toBase64(body) };
+  }
+  if (out instanceof Uint8Array) return { status: 200, bodyBase64: toBase64(out) };
+  return { status: 200, body: out };
+}
+
 export class ApiError extends Error {
   constructor(status, message, title) {
     super(message);
@@ -43,8 +58,8 @@ export function handle(routes, onError) {
       }
       try {
         // req.path comes from Go's already-decoded r.URL.Path, so path captures are decoded as-is.
-        const out = await fn(match.slice(1), req);
-        return out?.redirect || out?.bodyBase64 != null ? out : { status: 200, body: out };
+        if (typeof req.bodyBase64 === 'string') req = { ...req, body: fromBase64(req.bodyBase64) };
+        return reply(await fn(match.slice(1), req));
       } catch (err) {
         // A handler error carries its HTTP status on `status` (or `code`); anything else is a 500.
         const status = typeof err?.status === 'number' ? err.status : typeof err?.code === 'number' && err.code >= 400 && err.code <= 599 ? err.code : 500;

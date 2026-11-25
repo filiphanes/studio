@@ -2,14 +2,15 @@
  * Action registry, shared by the shell and every extension frontend.
  * Import-mapped as `@studio/actions` and passed to panels as `ctx.actions`.
  *
- *   Actions    { id, keys:[combo], scope:'global'|'panel' } for backend actions (KV actions.<ext>.<id>).
+ *   Actions    { id, keys:[combo], scope:'global'|'panel' } for backend actions (KV action.<ext>.<id>).
  *              The things a station operator can do: "Hide / show lyrics", "Next verse", "Blackout", "Maximize area".
  *              Extension backends register theirs at runtime (ctx.actions.register) so they are listed even when
  *              no panel is open; the shell and panels define their own with define(). Titles and descriptions are
- *              locale keys `actions.<ext>.<id>[.description]`, not data in KV.
+ *              locale keys `action.<ext>.<id>[.description]`, not data in KV.
  *   Handlers   handle(id, fn, { element }) attaches the behaviour (ctx.actions.handle scopes it to the panel).
- *              A backend action's fallback publishes `actions.<ext>.<id>`, which the extension backend listens to
- *              and executes. A panel handler can supply context (the selected channel/source) before forwarding.
+ *              A backend action's fallback is a request on `action.<ext>.<id>`, which the extension backend serves:
+ *              its reply confirms the action, a failure is toasted. A panel handler can supply context (the
+ *              selected channel/source) before forwarding.
  *   Running    run(id) performs an action from anywhere (buttons, the Actions panel, other code). It prefers the
  *              focused or most recently used panel's handler, then the backend fallback.
  *   Shortcuts  keys are bindings of actions. `keys` in the definition are the defaults; user overrides live in KV

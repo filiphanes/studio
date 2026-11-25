@@ -5,7 +5,6 @@ import {
   formatMediaTime,
   mediaElapsed,
   mediaEnded,
-  mediaFields,
   mediaKindOfFile,
   mediaKindOfGraphic,
   mediaLimit,
@@ -30,13 +29,12 @@ test('media files and graphics map to the channel kinds', () => {
   assert.equal(channelAccepts('any', 'audio'), true);
 });
 
-test('a media channel exposes the transport values and visibility', () => {
+test('a media channel suggests its live key and transport values; visibility', () => {
   const source = mediaPresenterSource({ id: 'program', name: 'Program', kind: 'any' });
   assert.equal(source.id, 'media.program');
   assert.equal(source.liveKey, 'media.program.live');
   assert.deepEqual(source.values, ['file', 'loop', 'volume', 'speed', 'start', 'end', 'position']);
   const live = { file: '/files/ograf/media/clip.mp4', blank: false, loop: true, volume: 30, speed: 1.5, start: 2, end: 20, position: 12.5 };
-  assert.deepEqual(mediaFields(live), { file: live.file, loop: true, volume: 30, speed: 1.5, start: 2, end: 20, position: 12.5 });
   assert.equal(mediaVisible(live), true);
   assert.equal(mediaVisible({ ...live, blank: true }), false);
   assert.equal(mediaVisible({ ...live, file: null }), false);

@@ -13,18 +13,22 @@ import (
 
 // manifest.json, read and checked. Everything here is pure: no KV, no processes, no HTTP.
 //
-//	panels  [{ id, title, icon, description, module: "./ui.js", i18n }]
+//	panels  [{ id, module, icon }]   optional: panels/<id>.js files are panels without an entry (discoverPanels)
 //	outputs [{ id, title, url, i18n }]
-//	schemas { "<kv key pattern>": { …JSON Schema… }, "$bus.<subject pattern>": { … } }
+//	properties { "<kv key pattern>": { …JSON Schema… } }                       the extension's KV keys
+//	actions    { "<id>": { input?, output?, keys?, scope?, safe?, idempotent? } } what an operator can trigger
+//	events     { "<name>": { data?, subject? } }                                  what it announces / streams
 //	backend, http, ephemeral, config, i18n
 //
-// Locales are not declared: an extension's catalogs are the languages of its locales/*.json files.
+// properties/actions/events are the extension's interface, in the vocabulary of a W3C Web of Things Thing
+// Description, each with a JSON Schema (the subset in public/schema-registry.js). Locales are not declared: an
+// extension's catalogs are the languages of its locales/*.json files.
 //
 // Persistence is not opt-in: every KV key under the extension's own id prefix is saved in data/state.json
-// unless the manifest lists it in "ephemeral". Actions are not declared here either: a backend registers them
-// at runtime with ctx.actions.register(), which writes actions.<ext>.<id> in KV (sdk/node, sdk/python, sdk/go).
-// Schemas are served with the file (browsers read /ext/<id>/manifest.json once per rev); schemaIssues only
-// warns about entries that cannot work, it never rewrites the manifest.
+// unless the manifest lists it in "ephemeral". The backend serves the declared actions (ctx.actions.register
+// writes action.<ext>.<id> in KV while it runs). The declaration is served with the file (browsers read
+// /ext/<id>/manifest.json once per rev); declarationIssues only warns about entries that cannot work, it never
+// rewrites the manifest.
 type manifest struct {
 	ID          string                    `json:"id"`
 	Name        string                    `json:"name"`
@@ -35,11 +39,22 @@ type manifest struct {
 	Backend     json.RawMessage           `json:"backend"`
 	Panels      json.RawMessage           `json:"panels"`
 	Outputs     json.RawMessage           `json:"outputs"`
-	Schemas     json.RawMessage           `json:"schemas"`
+	Properties  json.RawMessage           `json:"properties"`
+	Actions     json.RawMessage           `json:"actions"`
+	Events      json.RawMessage           `json:"events"`
+	Schemas     json.RawMessage           `json:"schemas"` // renamed to "properties"; only warned about
 	HTTP        json.RawMessage           `json:"http"`
 	Ephemeral   json.RawMessage           `json:"ephemeral"`
 	I18n        map[string]map[string]any `json:"i18n"`
 	Config      json.RawMessage           `json:"config"`
+}
+
+// reservedIDs are the top-level KV and subject namespaces the core owns: an extension id is its own top-level
+// namespace (<id>.… keys and subjects, files/<id>, event.<id>.…), so it may not be one of these.
+var reservedIDs = map[string]bool{
+	"action": true, "channel": true, "config": true, "cue": true, "event": true, "ext": true, "files": true, "hub": true,
+	"keymap": true, "layout": true, "output": true, "panel": true, "presence": true,
+	"shared": true, "studio": true, "timer": true,
 }
 
 var (
@@ -62,6 +77,9 @@ func readManifest(dirPath, dirName string) (*extension, error) {
 	if !idRe.MatchString(id) {
 		return nil, fmt.Errorf("invalid extension id %q (use letters, digits, - and _)", id)
 	}
+	if reservedIDs[strings.ToLower(id)] {
+		return nil, fmt.Errorf("extension id %q is reserved for the core (it is a top-level KV/subject namespace)", id)
+	}
 	return &extension{id: id, dirName: dirName, dirPath: dirPath, manifest: man}, nil
 }
 
@@ -73,12 +91,64 @@ func (m *manifest) name(id string) string { return orStr(m.Name, id) }
 
 func (m *manifest) version() string { return orStr(m.Version, "0.0.0") }
 
-// panels: the declared panels that can be loaded, each a plain ES module (loaded by URL, cache-busted by rev).
-func (m *manifest) panels() []map[string]any {
-	out := []map[string]any{}
+// panels: the panels an extension offers, each a plain ES module (loaded by URL, cache-busted by rev). Every
+// panels/<id>.js file is one (discoverPanels); a manifest "panels" entry adds a module elsewhere or overrides the
+// discovered module or icon. Titles and descriptions are the locale keys panel.<ext>.<id>[.description].
+func (m *manifest) panels(dirPath string) []map[string]any {
+	byID := map[string]map[string]any{}
+	ids := []string{}
+	add := func(p map[string]any) {
+		id := str(p, "id")
+		if cur, ok := byID[id]; ok {
+			for k, v := range p {
+				cur[k] = v
+			}
+			return
+		}
+		byID[id] = p
+		ids = append(ids, id)
+	}
+	for _, p := range discoverPanels(dirPath) {
+		add(p)
+	}
 	for _, p := range objList(m.Panels) {
-		if !idRe.MatchString(str(p, "id")) || str(p, "module") == "" {
+		if idRe.MatchString(str(p, "id")) {
+			add(p)
+		}
+	}
+	out := []map[string]any{}
+	for _, id := range ids {
+		if p := byID[id]; str(p, "module") != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// panelIconRe reads a panel module's icon without running it: a literal `export const icon = 'name'`, the way
+// bundlers read route configuration statically. The module can use the same export at runtime.
+var panelIconRe = regexp.MustCompile(`(?m)^export\s+const\s+icon\s*=\s*['"]([A-Za-z0-9_-]+)['"]`)
+
+// discoverPanels: every panels/<id>.js file of an extension is a panel with that id.
+func discoverPanels(dirPath string) []map[string]any {
+	entries, err := os.ReadDir(filepath.Join(dirPath, "panels"))
+	if err != nil {
+		return nil
+	}
+	out := []map[string]any{}
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), ".js")
+		if !ok || e.IsDir() || !idRe.MatchString(id) {
 			continue
+		}
+		p := map[string]any{"id": id, "module": "panels/" + e.Name()}
+		if f, err := os.Open(filepath.Join(dirPath, "panels", e.Name())); err == nil {
+			head := make([]byte, 16<<10) // the icon export sits near the top
+			n, _ := f.Read(head)
+			f.Close()
+			if m := panelIconRe.FindSubmatch(head[:n]); m != nil {
+				p["icon"] = string(m[1])
+			}
 		}
 		out = append(out, p)
 	}
@@ -125,36 +195,83 @@ func (m *manifest) httpPrefixes() []string {
 	return out
 }
 
-// schemaIssues checks the extension's "schemas" map without rejecting the extension: a schema only drives UI,
-// so a broken entry is a warning (the browser drops it too). Keys must be the extension's own KV keys
-// ("<id>.…" / "config.<id>.…") or its own bus subjects ("$bus.<id>.…"), and $ref must stay inside the entry.
-func (m *manifest) schemaIssues(id string) []string {
-	raw := map[string]json.RawMessage{}
-	if len(m.Schemas) > 0 && !bytes.Equal(m.Schemas, []byte("null")) {
-		if err := json.Unmarshal(m.Schemas, &raw); err != nil {
-			return []string{fmt.Sprintf("\"schemas\" ignored: %v", err)}
-		}
-	}
+var (
+	declNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	actionKV   = map[string]bool{"input": true, "output": true, "keys": true, "scope": true, "safe": true, "idempotent": true, "titleKey": true, "descriptionKey": true}
+)
+
+// declarationIssues checks "properties", "actions" and "events" without rejecting the extension: a broken entry
+// is a warning (the browser and the SDK drop it too). Properties must be the extension's own KV keys ("<id>.…",
+// "config.<id>.…", "channel.<id>.…"), a stream event's subject its own ("<id>.…"), and every $ref must stay
+// inside its schema.
+func (m *manifest) declarationIssues(id string) []string {
 	issues := []string{}
-	for pattern, schema := range raw {
-		var obj map[string]any
-		if json.Unmarshal(schema, &obj) != nil || obj == nil {
-			issues = append(issues, fmt.Sprintf("\"schemas\" entry %q ignored: the schema must be an object", pattern))
-			continue
+	add := func(format string, a ...any) { issues = append(issues, fmt.Sprintf(format, a...)) }
+	objects := func(field string, raw json.RawMessage) map[string]json.RawMessage {
+		out := map[string]json.RawMessage{}
+		if len(raw) > 0 && !bytes.Equal(raw, []byte("null")) && json.Unmarshal(raw, &out) != nil {
+			add("%q ignored: it must be an object", field)
 		}
-		if strings.HasPrefix(pattern, "$bus.") {
-			subject := strings.TrimPrefix(pattern, "$bus.")
-			if !isValidSubject(subject, true) || !strings.HasPrefix(subject, id+".") {
-				issues = append(issues, fmt.Sprintf("\"schemas\" entry %q ignored: a bus schema must be this extension's subject (\"%s.…\")", pattern, id))
-				continue
-			}
-		} else if !isValidSubject(pattern, true) || !(strings.HasPrefix(pattern, id+".") || strings.HasPrefix(pattern, "config."+id+".")) {
-			issues = append(issues, fmt.Sprintf("\"schemas\" entry %q ignored: a KV schema must start with \"%s.\" or \"config.%s.\"", pattern, id, id))
-			continue
+		return out
+	}
+	schemaOK := func(where string, v any) bool {
+		obj, ok := v.(map[string]any)
+		if !ok {
+			add("%s ignored: the schema must be an object", where)
+			return false
 		}
 		if !localRefs(obj) {
-			issues = append(issues, fmt.Sprintf("\"schemas\" entry %q ignored: only local $ref values (\"#/$defs/…\") are supported", pattern))
+			add("%s ignored: only local $ref values (\"#/$defs/…\") are supported", where)
+			return false
+		}
+		return true
+	}
+	if len(m.Schemas) > 0 && !bytes.Equal(m.Schemas, []byte("null")) {
+		add(`"schemas" is now "properties": rename the key`)
+	}
+	for pattern, raw := range objects("properties", m.Properties) {
+		where := fmt.Sprintf("property %q", pattern)
+		var schema any
+		json.Unmarshal(raw, &schema)
+		if !isValidSubject(pattern, true) || !(strings.HasPrefix(pattern, id+".") || strings.HasPrefix(pattern, "config."+id+".") || strings.HasPrefix(pattern, "channel."+id+".")) {
+			add("%s ignored: a property must start with \"%s.\", \"config.%s.\" or \"channel.%s.\"", where, id, id, id)
 			continue
+		}
+		schemaOK(where, schema)
+	}
+	for name, raw := range objects("actions", m.Actions) {
+		where := fmt.Sprintf("action %q", name)
+		var def map[string]any
+		if !declNameRe.MatchString(name) || json.Unmarshal(raw, &def) != nil || def == nil {
+			add("%s ignored: the id must match %s and the declaration be an object", where, declNameRe)
+			continue
+		}
+		for k, v := range def {
+			switch {
+			case !actionKV[k]:
+				add("%s: unknown member %q", where, k)
+			case k == "input" || k == "output":
+				schemaOK(where+" "+k, v)
+			case k == "scope" && v != "global" && v != "panel":
+				add("%s: scope must be \"global\" or \"panel\"", where)
+			}
+		}
+	}
+	for name, raw := range objects("events", m.Events) {
+		where := fmt.Sprintf("event %q", name)
+		var def map[string]any
+		if !declNameRe.MatchString(name) || json.Unmarshal(raw, &def) != nil || def == nil {
+			add("%s ignored: the name must match %s and the declaration be an object", where, declNameRe)
+			continue
+		}
+		if subject, ok := def["subject"]; ok {
+			if s, _ := subject.(string); !isValidSubject(s, true) || !strings.HasPrefix(s, id+".") {
+				add("%s ignored: a stream's subject must be this extension's (\"%s.…\")", where, id)
+				continue
+			}
+		}
+		if data, ok := def["data"]; ok {
+			schemaOK(where+" data", data)
 		}
 	}
 	sort.Strings(issues)
@@ -183,11 +300,12 @@ func localRefs(v any) bool {
 	return true
 }
 
-// uiFiles: the files whose change only needs a panel remount (no backend restart).
-func (m *manifest) uiFiles() map[string]bool {
+// uiFiles: the files whose change only needs a panel remount (no backend restart); everything under panels/
+// is UI too (isUIFile).
+func (m *manifest) uiFiles(dirPath string) map[string]bool {
 	norm := func(f string) string { return strings.TrimPrefix(f, "./") }
 	ui := map[string]bool{}
-	for _, p := range m.panels() {
+	for _, p := range m.panels(dirPath) {
 		ui[norm(str(p, "module"))] = true
 	}
 	return ui

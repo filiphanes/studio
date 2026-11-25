@@ -10,7 +10,8 @@ import { LayoutEngine, emptyPane } from '@studio/layout-engine';
 import * as i18n from '@studio/i18n';
 import * as actions from '@studio/actions';
 import { createExtendContext, extensionsReady, getPanelDef, getPanels, loadPanelModule, onRegistryChange, registry, registryReady, wireActions } from './panel-ctx.js';
-import { extensionList, onExtensionsChange } from './extensions.js';
+import { onEvents } from '@studio/events';
+import { extensionInfo, extensionList, onExtensionsChange } from './extensions.js';
 import { createPresence } from './presence.js';
 import { announce, toast } from './toast.js';
 
@@ -19,7 +20,6 @@ await i18n.loadCatalogs('shell', '/', Object.keys(i18n.LANGUAGES));
 document.title = t('app.title');
 
 const { div, nav, span, button, a: link } = van.tags;
-const { svg, path, circle } = van.tags('http://www.w3.org/2000/svg');
 const store = {
   get: (k, d) => {
     try {
@@ -41,6 +41,7 @@ const store = {
 
 const busStatus = van.state(bus.status);
 const latency = van.state(null);
+const clock = van.state(bus.clock);
 const server = van.state(null);
 const mode = van.state(store.get('studio.mode', 'tiles') === 'tabs' ? 'tabs' : 'tiles');
 const presetId = van.state(store.get('studio.preset', 'td-desk'));
@@ -103,7 +104,7 @@ function saveLayout(tree) {
     storedJson.set(id, json);
     sentJson.push(json);
     if (sentJson.length > 20) sentJson.shift();
-    bus.kv.put(`layouts.${id}`, { ...layout, tree, updated: Date.now() }).catch((err) => toast(t('layouts.notSaved', { error: err.message }), 'error'));
+    bus.kv.put(`layout.${id}`, { ...layout, tree, updated: Date.now() }).catch((err) => toast(t('layouts.notSaved', { error: err.message }), 'error'));
   };
   saveTimer = setTimeout(savePending, 250);
 }
@@ -205,7 +206,7 @@ async function saveAs() {
   flushSave();
   try {
     layoutMap.set(id, layout);
-    await bus.kv.put(`layouts.${id}`, layout);
+    await bus.kv.put(`layout.${id}`, layout);
     applyPreset(id);
   } catch (err) {
     toast(t('layouts.saveFailed', { error: err.message }), 'error');
@@ -216,14 +217,14 @@ function renameLayout(layout, name) {
   if (!name || name === layoutName(layout)) return;
   flushSave();
   // A custom name replaces the built-in translations.
-  bus.kv.put(`layouts.${layout.id}`, { ...layoutMap.get(layout.id), name, i18n: null, updated: Date.now() }).catch((err) => toast(err.message, 'error'));
+  bus.kv.put(`layout.${layout.id}`, { ...layoutMap.get(layout.id), name, i18n: null, updated: Date.now() }).catch((err) => toast(err.message, 'error'));
 }
 
 async function deleteLayout(layout) {
   if (layoutMap.size <= 1 || !confirm(t('layouts.confirmDelete', { name: layoutName(layout) }))) return;
   clearTimeout(saveTimer);
   savePending = null;
-  await bus.kv.delete(`layouts.${layout.id}`).catch((err) => toast(err.message, 'error'));
+  await bus.kv.delete(`layout.${layout.id}`).catch((err) => toast(err.message, 'error'));
 }
 
 function setMode(m) {
@@ -235,9 +236,18 @@ function setMode(m) {
 
 // ───────────────────────── actions ─────────────────────────
 // The registry of what an operator can do (public/actions.js). Extension backends register theirs at runtime
-// (KV actions.<ext>.<id>), the layout engine defines the pane ones, and the shell defines the rest below. Keys
+// (KV action.<ext>.<id>), the layout engine defines the pane ones, and the shell defines the rest below. Keys
 // are bindings of actions, stored as overrides in KV keymap (shared by all stations).
 wireActions();
+
+// ───────────────────────── events ─────────────────────────
+// One shape for everything that happens (public/events.js): a warn/error event from any backend, or from the hub
+// (a crashed driver), is toasted on every station.
+onEvents(bus, 'event.>', (event, { origin, name }) => {
+  if (event.level === 'info') return;
+  const who = localized(extensionInfo(origin), 'name') ?? origin;
+  toast(`${who}: ${event.message ?? event.code ?? name}`, event.level);
+});
 
 function shellAction(id, titleKey, title, fn, { keys = [], titleParams, group = 'Shell' } = {}) {
   actions.define({ id, title, titleKey, titleParams, group, keys, scope: 'global' });
@@ -320,8 +330,6 @@ const WhoStrip = () => {
 
 // ───────────────────────── system bar ─────────────────────────
 
-const Icon = (d, extra = {}) => svg({ class: 'ico', viewBox: '0 0 24 24', 'aria-hidden': 'true', ...extra }, ...[d].flat().map((x) => (typeof x === 'string' ? path({ d: x }) : x)));
-
 const busText = (s) => t(`bus.${s}`);
 
 // Tab order is the `order` field of each layout record. Reordering writes only the records whose order changed.
@@ -353,7 +361,7 @@ function reorderLayouts(dragId, targetId, after) {
   });
   layouts.val = list;
   for (const record of changed) {
-    bus.kv.put(`layouts.${record.id}`, { ...record, updated: Date.now() }).catch((err) => toast(t('layouts.notSaved', { error: err.message }), 'error'));
+    bus.kv.put(`layout.${record.id}`, { ...record, updated: Date.now() }).catch((err) => toast(t('layouts.notSaved', { error: err.message }), 'error'));
   }
   announce(t('layouts.moved', { name: layoutName(moved), n: list.findIndex((l) => l.id === dragId) + 1 }));
   return true;
@@ -447,13 +455,13 @@ const LayoutTabs = () =>
                       deleteLayout(l);
                     },
                   },
-                  '×',
+                  uiKit.iconEl('close', { size: 11 }),
                 )
               : null,
           );
         }),
       ),
-    button({ class: 'ltab-add', title: () => t('layouts.add'), onclick: saveAs }, '+'),
+    button({ class: 'ltab-add', title: () => t('layouts.add'), onclick: saveAs }, uiKit.iconEl('plus', { size: 13 })),
   );
 
 const ModeToggle = () =>
@@ -466,8 +474,8 @@ const ModeToggle = () =>
     },
     () =>
       mode.val === 'tabs'
-        ? Icon(['M3 5h18v14H3z', 'M3 9h18', 'M9 5v4', 'M15 5v4'])
-        : Icon(['M3 5h18v14H3z', 'M12 5v14', 'M12 12h9']),
+        ? uiKit.icon('tabs', { size: 15 })
+        : uiKit.icon('tiles', { size: 15 }),
   );
 
 const langs = Object.keys(i18n.LANGUAGES);
@@ -505,12 +513,14 @@ const BusIcon = () =>
           s ? t('bus.runtime', { runtime: s.runtime, nats: s.nats?.server?.version ?? '?' }) : '',
           s?.nats ? t('bus.nats', { url: s.nats.url }) : '',
           s?.nats ? t('bus.natsKv', { bucket: s.nats.bucket }) : '',
+          // The shared clock: how far this machine's clock is from the hub's, and how precisely that is known.
+          clock.val.source === 'nats' && clock.val.rtt != null ? t('bus.clock', { offset: (bus.serverOffset >= 0 ? '+' : '') + bus.serverOffset.toFixed(1), err: (clock.val.rtt / 2).toFixed(1) }) : '',
         ]
           .filter(Boolean)
           .join('\n');
       },
     },
-    Icon([circle({ cx: 12, cy: 12, r: 2.6 }), 'M7.8 7.8a6 6 0 0 0 0 8.4', 'M16.2 7.8a6 6 0 0 1 0 8.4', 'M5 5a10 10 0 0 0 0 14', 'M19 5a10 10 0 0 1 0 14']),
+    uiKit.icon('bus', { size: 15 }),
   );
 
 van.add(
@@ -529,6 +539,7 @@ bus.on('status', (s) => {
   document.body.classList.toggle('bus-offline', s !== 'online');
 });
 bus.on('latency', (ms) => (latency.val = ms));
+bus.on('clock', (c) => (clock.val = c));
 bus.on('hello', (s) => (server.val = s));
 
 let registryTimer = null;
@@ -537,7 +548,7 @@ const scheduleRegistryRefresh = () => {
   clearTimeout(registryTimer);
   registryTimer = setTimeout(() => engine.refreshRegistry(), 60);
 };
-// The catalog in panel-ctx.js watches panels.> and ext.<id> (the extension record carries the name,
+// The catalog in panel-ctx.js watches panel.> and ext.<id> (the extension record carries the name,
 // translations, locales and rev its defs resolve against), and reports every change here.
 onRegistryChange(() => {
   syncOpenActions();
@@ -566,8 +577,8 @@ onExtensionsChange(refreshExtensions);
 refreshExtensions();
 
 let presetRetry = null;
-const layoutWatch = bus.kv.watch('layouts.>', (key, value) => {
-  const id = key.slice('layouts.'.length);
+const layoutWatch = bus.kv.watch('layout.>', (key, value) => {
+  const id = key.slice('layout.'.length);
   if (value === undefined) {
     layoutMap.delete(id);
     storedJson.delete(id);

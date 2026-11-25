@@ -12,20 +12,22 @@
  *   PUT    /lyrics/v1/setlists/<id> { songs:[path] }  → writes the LenVerse list file atomically (not *.readonly.txt)
  *   POST   /lyrics/v1/setlists { name }  → { ok, id }, a new empty list in the first list directory
  *   GET    /lyrics/v1/folders            → [{ folder, count }]     GET /lyrics/v1/folder?folder= → [{ path, title, folder }]
- *   publish  lyrics.cmd.load "path" | { path, go }   lyrics.cmd.go 3   lyrics.cmd.blank [true|false]
- *            lyrics.cmd.next / prev / clear (no payload)       (presenter convention; errors → lyrics.error "message")
- *   event    lyrics.lists.changed ["list id"]
- * KV
+ * Parameters (KV; any client writes them, this backend applies them — a write is a take)
+ *   lyrics.song     "path"  load a song into the Verses panel (prepares it; the output does not change)
+ *   lyrics.index    3       take verse 3 of the loaded song (−1: clear the output); a write by a panel or a cue
+ *                           also unblanks, NEXT/PREV keep the blank state
+ *   lyrics.blank    true    hide the output (keeps the verse)
+ * Outputs (KV, read-only)
  *   lyrics.current  loaded song  { path, title, folder, format, sections:[{ name, text }] }
  *   lyrics.live     program out  { path, title, index, count, name, text, blank, updated }
+ * Actions  action.lyrics.next | prev | blank (arg: true/false, none toggles) | clear
+ * Events   event.lyrics.lists { data: "list id"? } (setlists changed) · event.lyrics.error
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { actions as actionDefs } from './actions.js';
 import { handle } from '../../public/ext-http.js';
-import { PRESENTER_VIEWS } from '../../public/presenter-views.js';
 
 const SONG_RE = /\.(txt|md|xml|json)$/i;
 const fold = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -74,15 +76,18 @@ function toSections(model) {
   return out;
 }
 
-export async function activate({ bus, log, warn, config, extension, env, actions, cues, createPresenter }) {
-  for (const def of actionDefs) await actions.register(def);
+export async function activate({ bus, log, warn, config, extension, env, actions, cues, params, events, createPresenter }) {
   await cues.register({
     id: 'song',
     title: 'Song',
     i18n: { sk: { title: 'Pieseň' } },
-    icon: '♪',
-    address: 'lyrics.cmd.load',
-    value: { path: '', go: 0 },
+    icon: 'lyrics',
+    // Load the song and take its first verse: two parameter writes, applied in order.
+    effects: [
+      { address: 'lyrics.song', value: '' },
+      { address: 'lyrics.index', value: 0 },
+    ],
+    match: 'lyrics.>',
     order: 10,
   });
   // Relative paths resolve against the hub's home (the project root, or the working directory of a single executable).
@@ -144,7 +149,7 @@ export async function activate({ bus, log, warn, config, extension, env, actions
     library = (await walk(songsDir)).sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
     byPath = new Map(library.map((s) => [s.path, s]));
     log(`indexed ${library.length} songs in ${Date.now() - t0} ms; building full-text index…`);
-    bus.publish('lyrics.lists.changed'); // setlists resolve against the index (no payload)
+    events.emit('lists'); // setlists resolve against the index
     fullText.clear();
     for (let i = 0; i < library.length; i++) {
       if (run !== indexing) return; // superseded by a newer reindex
@@ -237,7 +242,7 @@ export async function activate({ bus, log, warn, config, extension, env, actions
     if (f.readonly) throw new Error(`setlist "${id}" is read-only`);
     if (!Array.isArray(songs) || songs.some((p) => typeof p !== 'string' || p.includes('\n'))) throw new Error('songs must be an array of song paths');
     await writeAtomic(f.abs, songs.length ? `${songs.join('\n')}\n` : '');
-    bus.publish('lyrics.lists.changed', id);
+    events.emit('lists', { data: id });
     return { ok: true, id, count: songs.length };
   }
 
@@ -253,7 +258,7 @@ export async function activate({ bus, log, warn, config, extension, env, actions
     } catch (err) {
       throw new Error(err.code === 'EEXIST' ? `setlist "${base}" already exists` : err.message);
     }
-    bus.publish('lyrics.lists.changed', listIdOf(dir, `${base}.txt`));
+    events.emit('lists', { data: listIdOf(dir, `${base}.txt`) });
     return { ok: true, id: listIdOf(dir, `${base}.txt`) };
   }
 
@@ -263,7 +268,7 @@ export async function activate({ bus, log, warn, config, extension, env, actions
     return [...counts].map(([folder, count]) => ({ folder, count })).sort((a, b) => a.folder.localeCompare(b.folder, undefined, { numeric: true }));
   };
 
-  // ── program state (shared presenter: live record, blank/clear, commands) ──
+  // ── program state: parameters in, the live record out ──
   let current = (await bus.kv.get('lyrics.current').catch(() => null)) ?? null;
 
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -273,18 +278,14 @@ export async function activate({ bus, log, warn, config, extension, env, actions
     fsp.writeFile(path.resolve(root, 'var/song/verse.txt'), html).catch((err) => warn(`mirror failed: ${err.message}`));
   };
 
-  // An explicit selection shows the output; next/prev keep the blank state (same rule as the Bible extension).
-  const go = (index, keepBlank = false) => {
-    if (!current?.sections?.length) return;
-    const i = Math.max(0, Math.min(current.sections.length - 1, index));
-    const s = current.sections[i];
-    p.update({ path: current.path, title: current.title, index: i, count: current.sections.length, name: s.name, text: s.text, ...(keepBlank ? {} : { blank: false }) });
-  };
-  const step = (delta) => {
-    if (!current) return;
-    if (p.live.path !== current.path || p.live.index < 0) return go(delta > 0 ? 0 : current.sections.length - 1, true);
-    go(p.live.index + delta, true);
-  };
+  // `visible` is derived into the record, so a graphic can follow the output with the link `lyrics.live#visible`.
+  const p = await createPresenter({
+    id: 'lyrics',
+    idle: { index: -1, name: '', text: '' },
+    derive: (live) => ({ visible: !live.blank && live.index >= 0 && !!live.text }),
+    onUpdate: mirror,
+  });
+
   async function load(rel) {
     const { fmt, model } = await readModel(rel);
     const meta = byPath.get(rel);
@@ -298,27 +299,37 @@ export async function activate({ bus, log, warn, config, extension, env, actions
     await bus.kv.put('lyrics.current', current);
   }
 
-  const p = await createPresenter({
-    id: 'lyrics',
-    idle: { index: -1, name: '', text: '' },
-    commands: {
-      load: async (d) => {
-        await load(d.path ?? d.value);
-        if (d.go != null) go(Number(d.go)); // load + go live in one command (a cue can set go)
-      },
-      go: (d) => {
-        const i = Number(d.index ?? d.value);
-        if (Number.isFinite(i)) go(i);
-      },
-      next: () => step(1),
-      prev: () => step(-1),
-    },
-    // Values other extensions can receive (config.lyrics.targets, e.g. OGraf graphic fields); the
-    // derivation is shared with OGraf's source links (public/presenter-views.js).
-    ...PRESENTER_VIEWS.lyrics,
-    onUpdate: mirror,
+  // lyrics.song: load (prepare) a song. Replayed at start only to restore a song that is not loaded yet.
+  params.on('lyrics.song', async (rel, { initial }) => {
+    if (typeof rel !== 'string' || !rel) return;
+    if (initial && current?.path === rel) return;
+    await load(rel);
   });
-  p.start();
+
+  // lyrics.index: take a verse of the loaded song. An explicit selection shows the output; NEXT/PREV (own
+  // writes of the actions) keep the blank state — the same rule as the Bible extension.
+  params.on('lyrics.index', (index, { initial, own }) => {
+    if (initial) return; // the live record already shows what was taken
+    if (index < 0) return p.clear();
+    if (!current?.sections?.length) throw new Error('no song is loaded');
+    const i = Math.min(current.sections.length - 1, index);
+    const s = current.sections[i];
+    p.update({ path: current.path, title: current.title, index: i, count: current.sections.length, name: s.name, text: s.text });
+    if (!own && p.live.blank) p.setBlank(false);
+  });
+
+  /** The verse NEXT/PREV take: from the live verse when the loaded song is on air, else its first/last. */
+  const stepTo = (delta) => {
+    if (!current?.sections?.length) return null;
+    if (p.live.path !== current.path || p.live.index < 0) return delta > 0 ? 0 : current.sections.length - 1;
+    return Math.max(0, Math.min(current.sections.length - 1, p.live.index + delta));
+  };
+  const step = async (delta) => {
+    const i = stepTo(delta);
+    if (i != null) await params.set('lyrics.index', i);
+  };
+  const run = { next: () => step(1), prev: () => step(-1), blank: (v) => (typeof v === 'boolean' ? p.setBlank(v) : p.toggleBlank()), clear: () => params.set('lyrics.index', -1) };
+  await actions.registerAll(run); // keys, scope and input: the manifest's "actions"
 
   // The panel API over HTTP (the hub forwards /lyrics/v1 to ext.lyrics.http). All of it is filesystem
   // reads/writes over the LenVerse library and setlist files, so it belongs on HTTP, not request/reply.
@@ -337,17 +348,7 @@ export async function activate({ bus, log, warn, config, extension, env, actions
     ['PUT', /^\/setlists\/(.+)$/, (m, req) => saveList({ id: m[0], songs: req.body?.songs })],
     ['POST', /^\/setlists$/, (_p, req) => createList(req.body?.name ?? req.body)],
   ];
-  const unsubs = [
-    bus.serve(`ext.${extension.id}.http`, handle(routes)),
-    bus.subscribe('actions.lyrics.*', (d, subject) => {
-      const id = subject.slice('actions.lyrics.'.length);
-      if (id === 'blank') p.blank(typeof d === 'boolean' ? d : undefined);
-      else if (id === 'clear') p.clear();
-      else if (['next', 'prev'].includes(id)) p.run(id).catch((err) => warn(`action ${id}: ${err.message}`));
-      // Context actions: the invoking panel forwards the payload (a verse index, a song path).
-      else if (['go', 'load'].includes(id)) p.run(id, d && typeof d === 'object' && !Array.isArray(d) ? d : { value: d }).catch((err) => warn(`action ${id}: ${err.message}`));
-    }),
-  ];
+  const unsubs = [bus.serve(`ext.${extension.id}.http`, handle(routes))];
 
   // Reindex when the library changes. Notify UIs when setlists change.
   const watchers = [];
@@ -361,9 +362,9 @@ export async function activate({ bus, log, warn, config, extension, env, actions
   };
   watch(songsDir, () => {
     clearTimeout(reindexTimer);
-    reindexTimer = setTimeout(() => buildIndex().then(() => bus.publish('lyrics.lists.changed')), 1500);
+    reindexTimer = setTimeout(() => buildIndex().then(() => events.emit('lists')), 1500);
   });
-  for (const d of listDirs) watch(d, () => bus.publish('lyrics.lists.changed'));
+  for (const d of listDirs) watch(d, () => events.emit('lists'));
 
   buildIndex().catch((err) => warn(`indexing failed: ${err.message}`));
   log(`lyrics ready: songs=${songsDir}`);

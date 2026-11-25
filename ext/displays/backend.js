@@ -45,7 +45,6 @@ const execFileAsync = promisify(execFile);
 
 const CONFIG_KEY = 'config.displays.plan';
 const STATUS_KEY = 'displays.status';
-const ACTION_PREFIX = 'actions.displays.';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -1581,12 +1580,6 @@ class Manager {
   }
 }
 
-// ───────────────────────── action handling ─────────────────────────
-
-function actionId(subject) {
-  return subject.slice(ACTION_PREFIX.length);
-}
-
 // ───────────────────────── activate ─────────────────────────
 
 export async function activate(ctx) {
@@ -1614,72 +1607,57 @@ export async function activate(ctx) {
     ctx.log(`available browsers: ${browsers.available.map((b) => b.name).join(', ')}`);
   }
 
-  const actionDefs = ['start', 'stop', 'restart', 'reload', 'open', 'close', 'detect'];
-  for (const id of actionDefs) await ctx.actions.register({ id });
-
   const run = (fn) => manager.enqueue(fn).catch((err) => ctx.log(`action failed: ${err.message}`));
   const refreshPlan = async () => {
     const raw = await ctx.kv.get(CONFIG_KEY).catch(() => undefined);
     manager.applyPlan(raw ?? ctx.config ?? null);
   };
 
-  const offActions = ctx.bus.subscribe('actions.displays.*', (data, subject) => {
-    const id = actionId(subject);
-    const arg = typeof data === 'string' ? data : data?.id;
-    switch (id) {
-      case 'start':
-        manager.recoveries.clear();
-        run(async () => {
+  // The actions are declared in the manifest ("actions"); each one queues its work and replies at once.
+  const target = (arg) => (typeof arg === 'string' ? arg : arg?.id) || null;
+  await ctx.actions.registerAll({
+    start: () => {
+      manager.recoveries.clear();
+      run(async () => {
+        await refreshPlan();
+        await manager.startAll();
+      });
+    },
+    stop: () => void run(() => manager.stopAll()),
+    restart: () => {
+      manager.recoveries.clear();
+      run(async () => {
+        await manager.stopAll({ silent: true });
+        await manager.startAll();
+      });
+    },
+    reload: () =>
+      void run(async () => {
+        const raw = await ctx.kv.get(CONFIG_KEY);
+        manager.applyPlan(raw ?? ctx.config ?? null);
+      }),
+    detect: () => void run(() => manager.detectScreens()),
+    open: (arg) => {
+      const id = target(arg);
+      if (!id) return void run(() => manager.startAll());
+      run(async () => {
+        let item = manager.itemById(id);
+        if (!item || !item.url) {
           await refreshPlan();
-          await manager.startAll();
-        });
-        break;
-      case 'stop':
-        run(() => manager.stopAll());
-        break;
-      case 'restart':
-        manager.recoveries.clear();
-        run(async () => {
-          await manager.stopAll({ silent: true });
-          await manager.startAll();
-        });
-        break;
-      case 'reload':
-        run(async () => {
-          const raw = await ctx.kv.get(CONFIG_KEY);
-          manager.applyPlan(raw ?? ctx.config ?? null);
-        });
-        break;
-      case 'detect':
-        run(() => manager.detectScreens());
-        break;
-      case 'open': {
-        if (!arg) {
-          run(() => manager.startAll());
-          break;
+          item = manager.itemById(id);
         }
-        run(async () => {
-          let item = manager.itemById(arg);
-          if (!item || !item.url) {
-            await refreshPlan();
-            item = manager.itemById(arg);
-          }
-          if (!item) {
-            ctx.warn(`unknown window ${arg}`);
-            return;
-          }
-          manager.recoveries.clear();
-          await manager.startItem(item);
-        });
-        break;
-      }
-      case 'close':
-        if (arg) run(() => manager.stopItem(arg));
-        else run(() => manager.stopAll());
-        break;
-      default:
-        break;
-    }
+        if (!item) {
+          ctx.warn(`unknown window ${id}`);
+          return;
+        }
+        manager.recoveries.clear();
+        await manager.startItem(item);
+      });
+    },
+    close: (arg) => {
+      const id = target(arg);
+      run(() => (id ? manager.stopItem(id) : manager.stopAll()));
+    },
   });
 
   const offConfig = ctx.kv.watch(CONFIG_KEY, (_key, value) => {
@@ -1696,7 +1674,6 @@ export async function activate(ctx) {
 
   return async () => {
     offConfig?.();
-    offActions?.();
     clearTimeout(manager.configTimer);
     await manager.cleanup();
   };

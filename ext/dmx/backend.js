@@ -1,18 +1,22 @@
 /**
- * DMX Lighting backend: a simulated Art-Net node running in its own child
- * process. A crash here is isolated, and the hub restarts it automatically.
+ * DMX Lighting backend: a simulated Art-Net node running in its own child process. A crash here is isolated,
+ * and the hub restarts it automatically.
  *
- * Bus API:
- *   dmx.fader.<n>   0..1              set channel level
- *   dmx.blackout    true | false      set blackout (no payload: toggle)
- *   dmx.master      0..1              grand master
- *   dmx.full                          all channels to full, blackout off
- *   dmx.clear                         all channels to zero
- *   dmx.state.get                     ask for a dmx.state snapshot
- *   → dmx.state     { levels[], output[], blackout, master, universe, target }
+ * Instances (one per universe; seeded with `main` from the manifest config on first run)
+ *   channel.dmx.<id>   { name, universe, channels, target? }   target: "ip[:port]" (else ARTNET_TARGET, else simulated)
+ * Parameters (KV; any client writes them, this backend applies them; faders use kv.set)
+ *   dmx.<id>.ch.<n>      0…1   level of channel n (1-based)
+ *   dmx.<id>.master      0…1   grand master of the universe
+ *   dmx.blackout         true  all outputs to zero (levels are kept)
+ * Stream
+ *   dmx.<id>.output      the computed universe (Uint8Array, one byte per channel: level × master, 0 in blackout),
+ *                        on every change and once a second
+ * Actions  action.dmx.blackout (toggle) | blackoutOn | blackoutOff | full | clear   (arg { channel }? — default all)
  */
 import dgram from 'node:dgram';
-import { actions as actionDefs } from './actions.js';
+
+const MAX_CH = 512;
+const clamp = (v) => Math.max(0, Math.min(1, Number(v) || 0));
 
 function artDmxPacket(sequence, universe, data) {
   const buf = Buffer.alloc(18 + 512);
@@ -44,116 +48,125 @@ function createArtNetSender(target, log) {
   };
 }
 
-export async function activate({ bus, kv, log, config, env, actions, cues }) {
-  for (const def of actionDefs) await actions.register(def);
-  await cues.register({
-    id: 'light',
-    title: 'Light',
-    i18n: { sk: { title: 'Svetlo' } },
-    icon: '◐',
-    address: 'dmx.fader.1',
-    match: 'dmx.>',
-    value: 0,
-    order: 40,
-  });
-  const CH = config.channels ?? 8;
-  const UNIVERSE = config.universe ?? 0;
+export async function activate({ bus, kv, log, config, env, actions, cues, params, channels }) {
+  await cues.register({ id: 'light', title: 'Light', i18n: { sk: { title: 'Svetlo' } }, icon: 'faders', address: 'dmx.main.ch.1', value: 0, match: 'dmx.>', order: 40 });
   const HZ = config.refreshHz ?? 40;
 
-  const levels = new Array(CH).fill(0);
-  let master = 1;
-  let blackout = false;
+  await channels.seed({ main: { name: 'Main', universe: config.universe ?? 0, channels: config.channels ?? 8 } });
+
+  // One-time migration of the single-universe record of earlier versions into parameters.
   const saved = await kv.get('dmx.saved').catch(() => null);
   if (saved && typeof saved === 'object') {
-    if (Array.isArray(saved.levels)) for (let i = 0; i < CH; i++) levels[i] = clamp(saved.levels[i] ?? 0);
-    master = clamp(saved.master ?? 1);
-    blackout = !!saved.blackout;
+    const levels = Array.isArray(saved.levels) ? saved.levels : [];
+    for (let i = 0; i < levels.length; i++) await kv.put(`dmx.main.ch.${i + 1}`, clamp(levels[i]));
+    await kv.put('dmx.main.master', clamp(saved.master ?? 1));
+    await kv.put('dmx.blackout', !!saved.blackout);
+    await kv.delete('dmx.saved');
+    log(`migrated dmx.saved (${levels.length} channels) into dmx.main.*`);
   }
-  let saveTimer = null;
-  const saveSoon = () => {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => kv.put('dmx.saved', { levels: [...levels], master, blackout }).catch((err) => log(`save failed: ${err.message}`)), 400);
+
+  // Universe state, created lazily: parameters may be replayed before their instance record arrives.
+  const universes = new Map(); // id → { config, levels, master, data, sender, target }
+  let blackout = false;
+  const uni = (id) => {
+    let u = universes.get(id);
+    if (!u) universes.set(id, (u = { config: null, levels: new Float32Array(MAX_CH), master: 1, data: new Uint8Array(MAX_CH), sender: null, target: null }));
+    return u;
+  };
+  const channelsOf = (u) => Math.max(1, Math.min(MAX_CH, Number(u.config?.channels) || 8));
+  const compute = (u) => {
+    for (let i = 0; i < MAX_CH; i++) u.data[i] = blackout ? 0 : Math.round(u.levels[i] * u.master * 255);
+  };
+  const publishOutput = (id) => {
+    const u = universes.get(id);
+    if (!u?.config) return;
+    compute(u);
+    bus.publish(`dmx.${id}.output`, u.data.slice(0, channelsOf(u)));
+  };
+  const changed = (id) => (id ? publishOutput(id) : universes.forEach((_u, uid) => publishOutput(uid)));
+
+  const setTarget = (id, u) => {
+    const target = u.config?.target || env.ARTNET_TARGET || null;
+    if (target === u.target && (u.sender || !target)) return;
+    u.sender?.close();
+    u.sender = target ? createArtNetSender(target, log) : null;
+    u.target = target;
+    log(`universe ${id} (${u.config?.universe ?? 0}, ${channelsOf(u)} ch) → ${target ?? 'simulated (set ARTNET_TARGET=ip[:port] or the instance target)'}`);
   };
 
-  const universe = new Uint8Array(512);
-  const compute = () => {
-    for (let i = 0; i < CH; i++) universe[i] = blackout ? 0 : Math.round(levels[i] * master * 255);
-  };
-  const publishState = () => {
-    compute();
-    bus.publish('dmx.state', {
-      universe: UNIVERSE,
-      levels: [...levels],
-      output: Array.from(universe.subarray(0, CH), (v) => v / 255),
-      blackout,
-      master,
-      target: env.ARTNET_TARGET ?? 'simulated',
-    });
-  };
-  const changed = () => {
-    publishState();
-    saveSoon();
-  };
-  const setLevel = (i, v) => {
-    if (i < 0 || i >= CH) return;
-    levels[i] = clamp(v);
-    changed();
-  };
-  const setMaster = (v) => {
-    master = clamp(v);
-    changed();
-  };
-  const setBlackout = (d) => {
-    blackout = d == null ? !blackout : d === true || d === 1 || d === 'true' || d === '1';
-    changed();
-  };
-  const allFull = () => {
-    for (let i = 0; i < CH; i++) levels[i] = 1;
-    blackout = false;
-    changed();
-  };
-  const allClear = () => {
-    for (let i = 0; i < CH; i++) levels[i] = 0;
-    changed();
-  };
+  channels.watch((id, cfg) => {
+    if (cfg === undefined) {
+      universes.get(id)?.sender?.close();
+      universes.delete(id);
+      log(`universe ${id} removed`);
+      return;
+    }
+    const u = uni(id);
+    u.config = cfg;
+    setTarget(id, u);
+    publishOutput(id);
+  });
 
-  // Payloads are plain values: dmx.fader.3 0.5 · dmx.master 1 · dmx.blackout true (none = toggle).
-  // The same functions serve the operator actions (actions.dmx.*), so there is one implementation.
-  const unsubs = [
-    bus.subscribe('dmx.fader.*', (d, subject) => setLevel(Number(subject.split('.')[2]) - 1, Number(d))),
-    bus.subscribe('dmx.blackout', setBlackout),
-    bus.subscribe('dmx.master', setMaster),
-    bus.subscribe('dmx.full', allFull),
-    bus.subscribe('dmx.clear', allClear),
-    bus.subscribe('dmx.state.get', publishState),
-    bus.subscribe('actions.dmx.*', (_d, subject) => {
-      const id = subject.slice('actions.dmx.'.length);
-      if (id === 'blackout') setBlackout(null);
-      else if (id === 'blackoutOn') setBlackout(true);
-      else if (id === 'blackoutOff') setBlackout(false);
-      else if (id === 'full') allFull();
-      else if (id === 'clear') allClear();
-    }),
-  ];
+  // ── parameters ──
+  params.on('dmx.*.ch.*', (value, { key, deleted }) => {
+    const [, id, , n] = key.split('.');
+    const i = Number(n) - 1;
+    if (!Number.isInteger(i) || i < 0 || i >= MAX_CH) throw new Error(`no DMX channel ${n} (1…${MAX_CH})`);
+    uni(id).levels[i] = deleted ? 0 : clamp(value);
+    changed(id);
+  });
+  params.on('dmx.*.master', (value, { key, deleted }) => {
+    const id = key.split('.')[1];
+    uni(id).master = deleted ? 1 : clamp(value);
+    changed(id);
+  });
+  params.on('dmx.blackout', (value) => {
+    blackout = !!value;
+    changed();
+  });
 
-  // Art-Net refresh loop (simulated unless ARTNET_TARGET is set).
-  const artnet = env.ARTNET_TARGET ? createArtNetSender(env.ARTNET_TARGET, log) : null;
+  // ── actions: each writes parameters ──
+  const targets = (arg) => {
+    const id = arg && typeof arg === 'object' ? arg.channel : typeof arg === 'string' ? arg : null;
+    if (id) {
+      if (!universes.get(id)?.config) throw new Error(`unknown DMX universe "${id}"`);
+      return [id];
+    }
+    return [...universes].filter(([, u]) => u.config).map(([uid]) => uid);
+  };
+  const setAll = async (arg, level) => {
+    for (const id of targets(arg)) {
+      const u = universes.get(id);
+      for (let n = 1; n <= channelsOf(u); n++) await params.set(`dmx.${id}.ch.${n}`, level);
+    }
+  };
+  const run = {
+    blackout: () => params.set('dmx.blackout', !blackout),
+    blackoutOn: () => params.set('dmx.blackout', true),
+    blackoutOff: () => params.set('dmx.blackout', false),
+    full: async (arg) => {
+      await setAll(arg, 1);
+      if (blackout) await params.set('dmx.blackout', false);
+    },
+    clear: (arg) => setAll(arg, 0),
+  };
+  // The reply is empty: the result is in the parameters every station watches.
+  for (const [id, fn] of Object.entries(run)) await actions.register({ id, run: async (arg) => void (await fn(arg)) }); // declared in the manifest
+
+  // Art-Net refresh loop (simulated unless a target is set), and a once-a-second output frame for late joiners.
   const refresh = setInterval(() => {
-    compute();
-    artnet?.send(UNIVERSE, universe);
+    for (const u of universes.values()) {
+      if (!u.sender || !u.config) continue;
+      compute(u);
+      u.sender.send(Number(u.config.universe) || 0, u.data);
+    }
   }, Math.round(1000 / HZ));
+  const keepalive = setInterval(() => changed(), 1000);
 
-  publishState();
-  log(`Art-Net node online: universe ${UNIVERSE}, ${CH} ch @ ${HZ} Hz → ${artnet ? env.ARTNET_TARGET : 'simulated (set ARTNET_TARGET=ip[:port] for real output)'}`);
-
-  return async () => {
+  return () => {
     clearInterval(refresh);
-    clearTimeout(saveTimer);
-    for (const off of unsubs) off();
-    artnet?.close();
-    await kv.put('dmx.saved', { levels: [...levels], master, blackout }).catch(() => {});
+    clearInterval(keepalive);
+    for (const u of universes.values()) u.sender?.close();
     log('Art-Net node stopped');
   };
 }
-
-const clamp = (v) => Math.max(0, Math.min(1, Number(v) || 0));

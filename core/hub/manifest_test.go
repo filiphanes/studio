@@ -8,33 +8,40 @@ import (
 	"testing"
 )
 
-// Schemas only drive UI; a bad entry is a warning, never a load failure. These cases pin what is accepted.
-func TestSchemaIssues(t *testing.T) {
+// A bad declaration is a warning, never a load failure. These cases pin what is accepted.
+func TestDeclarationIssues(t *testing.T) {
 	cases := []struct {
 		name string
 		raw  string
 		want int
 	}{
-		{"own exact key", `{"config.media.channels": {"type": "array"}}`, 0},
-		{"own prefix", `{"media.>": {"type": "object"}}`, 0},
-		{"own bus subject", `{"$bus.media.cmd.load": {"type": "object"}}`, 0},
-		{"own bus wildcard", `{"$bus.media.fader.*": {"type": "number"}}`, 0},
-		{"foreign kv key", `{"config.ograf.renderers": {"type": "object"}}`, 1},
-		{"foreign bus subject", `{"$bus.ograf.cmd.play": {"type": "object"}}`, 1},
-		{"schema is not an object", `{"config.media.x": "nope"}`, 1},
-		{"null schema", `{"config.media.x": null}`, 1},
-		{"malformed subject", `{"config.media..x": {"type": "object"}}`, 1},
-		{"external ref", `{"config.media.x": {"$ref": "https://example.test/s.json"}}`, 1},
-		{"local ref", `{"config.media.x": {"items": {"$ref": "#/$defs/a"}, "$defs": {"a": {"type": "string"}}}}`, 0},
+		{"own exact key", `{"properties": {"config.media.channels": {"type": "array"}}}`, 0},
+		{"own prefix", `{"properties": {"media.>": {"type": "object"}}}`, 0},
+		{"own channels", `{"properties": {"channel.media.*": {"type": "object"}}}`, 0},
+		{"foreign channels", `{"properties": {"channel.ograf.*": {"type": "object"}}}`, 1},
+		{"foreign kv key", `{"properties": {"config.ograf.renderers": {"type": "object"}}}`, 1},
+		{"schema is not an object", `{"properties": {"config.media.x": "nope"}}`, 1},
+		{"null schema", `{"properties": {"config.media.x": null}}`, 1},
+		{"malformed subject", `{"properties": {"config.media..x": {"type": "object"}}}`, 1},
+		{"external ref", `{"properties": {"config.media.x": {"$ref": "https://example.test/s.json"}}}`, 1},
+		{"local ref", `{"properties": {"config.media.x": {"items": {"$ref": "#/$defs/a"}, "$defs": {"a": {"type": "string"}}}}}`, 0},
+		{"old schemas key", `{"schemas": {"media.x": {}}}`, 1},
+		{"action", `{"actions": {"stop": {"keys": ["k"], "input": {"type": "object"}, "idempotent": true}}}`, 0},
+		{"action with a bad scope and input", `{"actions": {"stop": {"scope": "everywhere", "input": "x"}}}`, 2},
+		{"action with an unknown member", `{"actions": {"stop": {"run": "x"}}}`, 1},
+		{"bad action id", `{"actions": {"a.b": {}}}`, 1},
+		{"event", `{"events": {"error": {"data": {"type": "object"}}}}`, 0},
+		{"own stream", `{"events": {"output": {"subject": "media.*.output"}}}`, 0},
+		{"foreign stream", `{"events": {"output": {"subject": "dmx.*.output"}}}`, 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			var m manifest
-			if err := json.Unmarshal([]byte(`{"schemas":`+c.raw+`}`), &m); err != nil {
+			if err := json.Unmarshal([]byte(c.raw), &m); err != nil {
 				t.Fatal(err)
 			}
-			if got := len(m.schemaIssues("media")); got != c.want {
-				t.Errorf("schemaIssues() = %d issues, want %d: %v", got, c.want, m.schemaIssues("media"))
+			if got := m.declarationIssues("media"); len(got) != c.want {
+				t.Errorf("declarationIssues() = %d issues, want %d: %v", len(got), c.want, got)
 			}
 		})
 	}
@@ -67,5 +74,49 @@ func TestLocaleLangs(t *testing.T) {
 	got := localeLangs(dir)
 	if !slices.Equal(got, want) {
 		t.Errorf("localeLangs() = %v, want %v", got, want)
+	}
+}
+
+// An extension id is a top-level namespace, so the core's own namespaces cannot be extension ids.
+func TestReservedIDs(t *testing.T) {
+	for _, id := range []string{"config", "layout", "event", "channel", "Action", "hub", "shared"} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"id":"`+id+`"}`), 0o644)
+		if _, err := readManifest(dir, "x"); err == nil {
+			t.Errorf("id %q accepted", id)
+		}
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"id":"lighting"}`), 0o644)
+	if _, err := readManifest(dir, "x"); err != nil {
+		t.Errorf("lighting: %v", err)
+	}
+}
+
+func TestDiscoverPanels(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "panels"), 0o755)
+	os.WriteFile(filepath.Join(dir, "panels", "operator.js"), []byte("/** doc */\nexport const icon = 'lyrics';\nexport function mount() {}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "panels", "plain.js"), []byte("export function mount() {}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "panels", "notes.txt"), []byte("x"), 0o644)
+	man := manifest{Panels: json.RawMessage(`[{"id":"plain","icon":"grid"},{"id":"extra","module":"./extra.js"}]`)}
+	got := map[string]map[string]any{}
+	for _, p := range man.panels(dir) {
+		got[str(p, "id")] = p
+	}
+	if len(got) != 3 {
+		t.Fatalf("panels = %v", got)
+	}
+	if str(got["operator"], "module") != "panels/operator.js" || str(got["operator"], "icon") != "lyrics" {
+		t.Errorf("operator = %v", got["operator"])
+	}
+	if str(got["plain"], "module") != "panels/plain.js" || str(got["plain"], "icon") != "grid" {
+		t.Errorf("a manifest entry overrides the discovered icon: %v", got["plain"])
+	}
+	if str(got["extra"], "module") != "./extra.js" {
+		t.Errorf("extra = %v", got["extra"])
+	}
+	if ui := man.uiFiles(dir); !ui["panels/operator.js"] || !ui["extra.js"] {
+		t.Errorf("uiFiles = %v", ui)
 	}
 }

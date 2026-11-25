@@ -40,9 +40,13 @@ async function until(fn, { timeout = 10_000, interval = 40, what = 'condition' }
   throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
 }
 
-async function startHub() {
+async function startHub({ state } = {}) {
   if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run npm run test:ograf`);
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-media-'));
+  if (state) {
+    await fsp.mkdir(path.join(home, 'data'), { recursive: true });
+    await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ kv: state }));
+  }
   const ext = path.join(home, 'ext');
   await fsp.mkdir(ext, { recursive: true });
   await fsp.cp(path.join(ROOT, 'ext', 'media'), path.join(ext, 'media'), { recursive: true });
@@ -108,47 +112,93 @@ test('media transport keeps its position and restarts at the out point', { timeo
     return fn(l) ? l : null;
   }, { what: 'live record' });
 
-  await bus.publish('media.program.cmd.go', { file: '/files/ograf/media/clip.webm', title: 'Clip', kind: 'video', duration: 10 });
+  const set = (param, value) => bus.kv.put(`media.program.${param}`, value);
+
+  // The take is a parameter write; the duration the panel's probe learns follows as another write.
+  await set('file', '/files/ograf/media/clip.webm');
   const started = await changed((l) => l?.file);
   assert.equal(started.position, 0);
   assert.equal(started.paused, false);
+  assert.equal(started.itemKind, 'video');
+  assert.equal(started.title, 'clip');
+  await set('duration', 10);
+  await changed((l) => Number(l.duration) === 10);
 
-  // A bare pause (no payload, the documented external control) captures the running position instead
-  // of letting Number('') set it to zero.
+  // Pausing captures the running position.
   await wait(250);
-  await bus.publish('media.program.cmd.pause');
+  await set('paused', true);
   const paused = await changed((l) => l?.paused === true);
   assert.ok(paused.position > 0.1 && paused.position < 0.9, `pause kept ${paused.position}`);
   const held = paused.position;
 
   // Resume continues from the held position and re-anchors the origin.
-  await bus.publish('media.program.cmd.play');
+  await set('paused', false);
   const resumed = await changed((l) => l?.paused === false && l.startedAt !== paused.startedAt);
   assert.ok(Math.abs(resumed.position - held) < 0.02, `resume kept ${resumed.position}`);
 
-  // Value commands without a value are ignored rather than reading as zero.
-  await bus.publish('media.program.cmd.volume');
-  await bus.publish('media.program.cmd.speed');
-  await bus.publish('media.program.cmd.seek');
-  await wait(150);
+  // Invalid writes are rejected by the parameter schema (the last good value is restored, an event names
+  // the key) and never reach the live record; out-of-range numbers are clamped.
+  const errors = [];
+  const offEvents = bus.subscribe('event.media.error', (e) => errors.push(e));
+  await set('volume', 'loud');
+  await set('position', null);
+  await until(() => errors.some((e) => e.address === 'media.program.volume') && errors.some((e) => e.address === 'media.program.position'), { what: 'error events' });
+  offEvents();
   const unchanged = await live();
   assert.equal(unchanged.volume, 100);
-  assert.equal(unchanged.speed, 1);
   assert.ok(Math.abs(unchanged.position - held) < 0.02);
+  await set('speed', 9);
+  await changed((l) => l.speed === 4);
+  await until(async () => (await bus.kv.fetch('media.program.speed')) === 4, { what: 'clamped speed written back' });
+  await set('speed', 1);
+  await changed((l) => l.speed === 1);
 
-  await bus.publish('media.program.cmd.seek', 10);
-  await bus.publish('media.program.cmd.pause');
+  await set('position', 10);
+  await set('paused', true);
   const atEnd = await changed((l) => l?.paused === true && Math.abs(l.position - 10) < 0.02);
   assert.ok(atEnd);
 
   // Play at the out point restarts from Start instead of pausing or resuming on the end frame.
-  await bus.publish('media.program.cmd.play');
+  await set('paused', false);
   const restarted = await changed((l) => l?.paused === false && l.position < 0.1 && l.startedAt !== atEnd.startedAt);
   assert.ok(restarted);
   assert.equal(restarted.blank, false);
 
-  // Metadata learned later (the panel's poster probe) makes the end state derivable.
-  await bus.publish('media.program.cmd.duration', 3);
-  const withDuration = await changed((l) => Number(l.duration) === 3);
-  assert.ok(withDuration);
+  // Actions are requests: stop holds the position off air, playPause plays again, restart seeks to the in point.
+  await set('in', 2);
+  await changed((l) => l.start === 2);
+  await bus.request('action.media.stop', { channel: 'program' });
+  const stopped = await changed((l) => l.blank === true);
+  await bus.request('action.media.playPause', 'program');
+  await changed((l) => l.blank === false && l.startedAt !== stopped.startedAt);
+  await bus.request('action.media.restart', { channel: 'program' });
+  await changed((l) => l.blank === false && l.paused === false && Math.abs(l.position - 2) < 0.02);
+  await assert.rejects(bus.request('action.media.stop', { channel: 'nope' }), /unknown media channel/);
+  // The manifest declares the action's input: a wrongly typed argument is refused before the handler runs.
+  await assert.rejects(bus.request('action.media.stop', 42), (err) => err.code === 400 && /invalid argument/.test(err.message));
+  await assert.rejects(bus.request('action.media.stop', { channel: 7 }), (err) => err.code === 400);
+});
+
+test('channels are instances: migrated from config.media.channels, added and removed by KV writes', { timeout: 30_000 }, async (t) => {
+  const hub = await startHub({ state: { 'config.media.channels': [{ id: 'program', name: 'Program', kind: 'any' }, { name: 'Stage Video', kind: 'video' }] } });
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+  t.after(async () => {
+    bus.close();
+    await hub.stop();
+  });
+  await until(() => bus.status === 'online', { what: 'bus' });
+  await until(async () => (await bus.kv.fetch('ext.media').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'media backend' });
+
+  assert.deepEqual(await bus.kv.fetch('channel.media.stage-video'), { name: 'Stage Video', kind: 'video', order: 1 });
+  assert.equal((await bus.kv.fetch('channel.media.program'))?.name, 'Program');
+  assert.equal(await bus.kv.fetch('config.media.channels'), undefined);
+
+  await bus.kv.put('channel.media.lobby', { name: 'Lobby', kind: 'image' });
+  await until(async () => {
+    await bus.kv.put('media.lobby.file', '/files/ograf/media/logo.png').catch(() => {});
+    return (await bus.kv.fetch('media.lobby.live').catch(() => null))?.itemKind === 'image';
+  }, { what: 'the new channel takes a file' });
+
+  await bus.kv.delete('channel.media.lobby');
+  await until(async () => (await bus.kv.fetch('media.lobby.live').catch(() => null)) == null && (await bus.kv.fetch('media.lobby.file').catch(() => null)) == null, { what: 'removed channel cleaned up' });
 });

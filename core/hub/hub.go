@@ -84,8 +84,8 @@ func Run(ctx context.Context, cfg *Config, log *Logger) error {
 	var layouts map[string]json.RawMessage
 	json.Unmarshal(defaultLayouts, &layouts)
 	for id, layout := range layouts {
-		if _, ok := h.kv.Get("layouts." + id); !ok {
-			h.kv.Put("layouts."+id, layout)
+		if _, ok := h.kv.Get("layout." + id); !ok {
+			h.kv.Put("layout."+id, layout)
 		}
 	}
 	if err := h.pers.Start(ctx); err != nil {

@@ -1,0 +1,263 @@
+/**
+ * OGraf state in KV: one key per thing an operator changes (the studio's state model, AGENTS.md). Pure ES module
+ * shared by the backend, the renderer pages and the panels, so the key layout exists once.
+ *
+ *   channel.ograf.<r>                 renderer (channel) config { name, description?, width, height, frameRate,
+ *                                       renderType, order? } — clients add/rename/remove channels by writing it
+ *   ograf.<r>.<s>.graphic               graphic id; writing it loads that graphic on source <s> (a new key creates
+ *                                       the source, a repeated write reloads it), deleting it clears the source
+ *   ograf.<r>.<s>.layer                 integer draw order 0…999 (same number = exclusive slot)
+ *   ograf.<r>.<s>.playing               true plays from the first step (a take), false stops
+ *   ograf.<r>.<s>.visible               show/hide without stopping
+ *   ograf.<r>.<s>.label                 display name (renaming that changes the key is the panel API's `rename`)
+ *   ograf.<r>.<s>.transform             { x, y, w, h, rotation, opacity, crop }; null fits the frame
+ *   ograf.<r>.<s>.data.<field>          one graphic data field (updateAction)
+ *   ograf.<r>.<s>.link.<field>          a link: the KV key whose value feeds the field, as a string
+ *                                       "<key>" or "<key>#<path>" ("lyrics.live#text", "media.program.live#file",
+ *                                       "dmx.main.master"); `$visible` shows/hides the source by the value's
+ *                                       truthiness ("lyrics.live#visible"). A link survives clearing the source
+ *   ograf.<r>.<s>.state                 OUTPUT (read-only): { graphicId, instanceId, name, step, action, loadedAt,
+ *                                       activeAt } — what is loaded, written by the backend only
+ *
+ * <s> is the source key (a slug). Field names that are not key-safe are encoded: every character outside
+ * [A-Za-z0-9_-] becomes `=` + its UTF-8 bytes in hex (`$visible` → `=24visible`).
+ */
+export const PARAMS = ['graphic', 'layer', 'playing', 'visible', 'label', 'transform'];
+
+/** Renderer ids that would collide with other `ograf.<token>` keys. */
+export const RESERVED_RENDERERS = new Set(['presets', 'renderers']);
+
+const te = new TextEncoder();
+
+export const encodeToken = (name) =>
+  String(name).replace(/[^A-Za-z0-9_-]/g, (c) => [...te.encode(c)].map((b) => `=${b.toString(16).toUpperCase().padStart(2, '0')}`).join(''));
+
+export function decodeToken(token) {
+  try {
+    return decodeURIComponent(String(token).replace(/=([0-9A-F]{2})/gi, '%$1'));
+  } catch {
+    return String(token);
+  }
+}
+
+export const sourcePrefix = (rid, key) => `ograf.${rid}.${key}.`;
+export const paramKey = (rid, key, param) => `ograf.${rid}.${key}.${param}`;
+export const dataKey = (rid, key, field) => `ograf.${rid}.${key}.data.${encodeToken(field)}`;
+export const linkKey = (rid, key, field) => `ograf.${rid}.${key}.link.${encodeToken(field)}`;
+
+// ── links: "<kv key>" or "<kv key>#<path>" ──
+const LINK_KEY_RE = /^[-/_=A-Za-z0-9]+(\.[-/_=A-Za-z0-9]+)*$/;
+const LINK_PATH_RE = /^[^.#]+(\.[^.#]+)*$/;
+
+/** A link string → { key, path } (path '' = the whole value), or null when it is not one. */
+export function parseLink(link) {
+  if (typeof link !== 'string') return null;
+  const at = link.indexOf('#');
+  const key = (at < 0 ? link : link.slice(0, at)).trim();
+  const path = at < 0 ? '' : link.slice(at + 1).trim();
+  if (!LINK_KEY_RE.test(key) || (at >= 0 && !LINK_PATH_RE.test(path))) return null;
+  return { key, path };
+}
+
+export const formatLink = (key, path = '') => (path ? `${key}#${path}` : key);
+
+/** The value a link takes from its key's value: the whole value, or the dot path into a record (undefined if absent). */
+export function resolveLink(value, path = '') {
+  if (!path) return value;
+  let v = value;
+  for (const part of path.split('.')) {
+    if (v == null || typeof v !== 'object') return undefined;
+    v = v[part];
+  }
+  return v;
+}
+
+/** The media channel whose live record a link reads (`media.<ch>.live…`), or null. */
+export function mediaChannelOfLink(link) {
+  const p = typeof link === 'string' ? parseLink(link) : link;
+  const m = p && /^media\.([^.]+)\.live$/.exec(p.key);
+  return m ? m[1] : null;
+}
+
+/**
+ * An old `{ presenter, value }` link (before links were KV keys) → its link string, or null. The presenter's live
+ * record is `<presenter>.live`; the lyrics `section` value is the record's `name`, and a `$visible` link reads
+ * the record's derived `visible`.
+ */
+export function legacyLink(old, field) {
+  if (typeof old === 'string') return parseLink(old) ? old : null;
+  const presenter = typeof old?.presenter === 'string' ? old.presenter : '';
+  if (!/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?$/.test(presenter)) return null;
+  const key = `${presenter}.live`;
+  if (field === '$visible') return formatLink(key, 'visible');
+  const value = old.value == null ? '' : String(old.value);
+  if (!value) return null;
+  return formatLink(key, presenter === 'lyrics' && value === 'section' ? 'name' : value);
+}
+
+/** True for the backend-written output key of a source. */
+export const isStateKey = (key) => {
+  const t = key.split('.');
+  return t.length === 4 && t[0] === 'ograf' && t[3] === 'state';
+};
+
+/**
+ * The KV entries of one source, in write order (the read-only state last, so a reader that sees a new
+ * instance id sees its graphic, data and layer with it).
+ * @param {string} rid  @param {object} l  backend source record  @param {object} [links] field → link string
+ */
+export function sourceEntries(rid, l, links = null) {
+  const out = [];
+  const p = (param, value) => out.push([paramKey(rid, l.key, param), value]);
+  p('graphic', l.graphicId);
+  p('layer', l.layer);
+  if (l.label) p('label', l.label);
+  if (l.transform) p('transform', l.transform);
+  for (const [field, value] of Object.entries(l.data ?? {})) {
+    if (field === 'v_epochID' || value === undefined) continue; // runtime: the instance id
+    out.push([dataKey(rid, l.key, field), value]);
+  }
+  for (const [field, link] of Object.entries(links ?? {})) out.push([linkKey(rid, l.key, field), link]);
+  p('visible', l.visible !== false);
+  p('playing', !!l.playing);
+  p('state', {
+    graphicId: l.graphicId,
+    instanceId: l.instanceId,
+    name: l.name ?? l.graphicId,
+    step: l.step ?? null,
+    action: l.action ?? null,
+    loadedAt: l.loadedAt ?? 0,
+    activeAt: l.activeAt ?? 0,
+  });
+  return out;
+}
+
+/** The entries of every link, including links of a key whose source was cleared. */
+export function linkEntries(rid, links) {
+  const out = [];
+  for (const [key, row] of Object.entries(links ?? {})) for (const [field, link] of Object.entries(row ?? {})) out.push([linkKey(rid, key, field), link]);
+  return out;
+}
+
+/**
+ * Rebuild a renderer's state from its KV entries: `{ id, name, …config, layers, sources, links, pending }`.
+ * `layers` is the ordered list (bottom → top) of loaded sources, `sources` the same keyed by source key,
+ * `links` maps source key → field → link string, and `pending` lists keys that have parameters but nothing loaded
+ * (a graphic written while the backend was down).
+ * @param {string} rid  @param {Map<string, any>|Iterable} entries  key → value (keys under ograf.<rid>.)
+ * @param {object|null} config  the instance record
+ */
+export function assembleRenderer(rid, entries, config = null) {
+  const prefix = `ograf.${rid}.`;
+  const rows = new Map();
+  const links = {};
+  for (const [key, value] of entries) {
+    if (!key.startsWith(prefix) || value === undefined) continue;
+    const [s, kind, ...rest] = key.slice(prefix.length).split('.');
+    if (!s || !kind) continue;
+    if (kind === 'link') {
+      if (rest.length !== 1 || !parseLink(value)) continue;
+      (links[s] ??= {})[decodeToken(rest[0])] = value;
+      continue;
+    }
+    const row = rows.get(s) ?? { key: s, data: {} };
+    rows.set(s, row);
+    if (kind === 'data') {
+      if (rest.length === 1) row.data[decodeToken(rest[0])] = value;
+    } else if (!rest.length) row[kind] = value;
+  }
+  const sources = {};
+  const pending = [];
+  for (const row of rows.values()) {
+    const st = row.state && typeof row.state === 'object' ? row.state : null;
+    if (!st?.instanceId) {
+      if (typeof row.graphic === 'string' && row.graphic) pending.push({ key: row.key, graphic: row.graphic, data: row.data });
+      continue;
+    }
+    sources[row.key] = {
+      key: row.key,
+      layer: Number.isInteger(row.layer) ? row.layer : 0,
+      instanceId: st.instanceId,
+      graphicId: st.graphicId ?? row.graphic,
+      name: st.name ?? st.graphicId ?? row.graphic,
+      data: { ...row.data, v_epochID: st.instanceId },
+      playing: row.playing === true,
+      step: st.step ?? null,
+      action: st.action ?? null,
+      ...(row.label ? { label: row.label } : {}),
+      visible: row.visible !== false,
+      activeAt: st.activeAt ?? 0,
+      loadedAt: st.loadedAt ?? 0,
+      ...(row.transform ? { transform: row.transform } : {}),
+    };
+  }
+  const layers = Object.values(sources).sort((a, b) => a.layer - b.layer);
+  return {
+    id: rid,
+    name: config?.name ?? rid,
+    ...(config?.description ? { description: config.description } : {}),
+    width: config?.width ?? 1920,
+    height: config?.height ?? 1080,
+    frameRate: config?.frameRate ?? 50,
+    renderType: config?.renderType === 'non-realtime' ? 'non-realtime' : 'realtime',
+    layers,
+    sources,
+    links,
+    pending,
+  };
+}
+
+/**
+ * Follow one renderer: fn(state | null) with the assembled state (null while the renderer does not exist).
+ * Writes arriving together (a take writes several keys) are coalesced into one call.
+ * @param {{ watch(pattern, fn): () => void }} kv
+ */
+export function watchRendererState(kv, rid, fn, { delay = 16 } = {}) {
+  const entries = new Map();
+  let config;
+  let timer = 0;
+  const flush = () => {
+    timer = 0;
+    fn(config ? assembleRenderer(rid, entries, config) : null);
+  };
+  const kick = () => {
+    if (!timer) timer = setTimeout(flush, delay);
+  };
+  const offs = [
+    kv.watch(`ograf.${rid}.>`, (key, value) => {
+      if (value === undefined) entries.delete(key);
+      else entries.set(key, value);
+      kick();
+    }),
+    kv.watch(`channel.ograf.${rid}`, (_key, value) => {
+      config = value ?? null;
+      kick();
+    }),
+  ];
+  return () => {
+    clearTimeout(timer);
+    for (const off of offs) off();
+  };
+}
+
+/** The renderer list [{ id, …config }], ordered by `order`, then id. */
+export const rendererList = (map) =>
+  [...map]
+    .map(([id, c]) => ({ ...c, id }))
+    .sort((a, b) => (Number.isFinite(a.order) ? a.order : 1e9) - (Number.isFinite(b.order) ? b.order : 1e9) || a.id.localeCompare(b.id));
+
+/** Follow every renderer: fn([{ id, …config }]) (coalesced). */
+export function watchRenderers(kv, fn, { delay = 0 } = {}) {
+  const map = new Map();
+  let timer = 0;
+  const off = kv.watch('channel.ograf.*', (key, value) => {
+    const id = key.slice('channel.ograf.'.length);
+    if (value === undefined) map.delete(id);
+    else map.set(id, value);
+    if (!timer) timer = setTimeout(() => ((timer = 0), fn(rendererList(map))), delay);
+  });
+  return () => {
+    clearTimeout(timer);
+    off();
+  };
+}

@@ -14,140 +14,165 @@
   "http": [
     "/ograf/v1"
   ],
-  "panels": [
-    {
-      "id": "browser",
-      "title": "Browser",
-      "icon": "▦",
-      "module": "./browser.js",
-      "description": "All OGraf graphics and presets with thumbnails; double-click to put one on a new source",
-      "i18n": {
-        "sk": {
-          "title": "Prehliadač",
-          "description": "Všetky grafiky OGraf s náhľadmi; dvojklikom ich pridáte na nový zdroj"
-        }
-      }
-    },
-    {
-      "id": "sources",
-      "title": "Sources",
-      "icon": "☰",
-      "module": "./sources.js",
-      "description": "Sources of a renderer: play, stop, hide, set the layer number and clear graphics",
-      "i18n": {
-        "sk": {
-          "title": "Zdroje",
-          "description": "Zdroje renderera: spustenie, zastavenie, skrytie, číslo vrstvy a odstránenie grafík"
-        }
-      }
-    },
-    {
-      "id": "inspector",
-      "title": "Inspector",
-      "icon": "⚙",
-      "module": "./inspector.js",
-      "description": "Data, bus addresses, lyrics/Bible links and transform of the selected source",
-      "i18n": {
-        "sk": {
-          "title": "Inšpektor",
-          "description": "Údaje, adresy na zbernici, prepojenie s textami a Bibliou a transformácia vybraného zdroja"
-        }
-      }
-    },
-    {
-      "id": "compositor",
-      "title": "Compositor",
-      "icon": "⧉",
-      "module": "./compositor.js",
-      "description": "Live preview with OBS-style move, resize, rotate and crop of sources",
-      "i18n": {
-        "sk": {
-          "title": "Kompozícia",
-          "description": "Živý náhľad s presúvaním, zmenou veľkosti, otáčaním a orezom zdrojov ako v OBS"
-        }
-      }
-    },
-    {
-      "id": "preview",
-      "title": "Preview",
-      "icon": "▶",
-      "module": "./preview.js",
-      "description": "What the audience sees on one renderer, as a panel",
-      "i18n": {
-        "sk": {
-          "title": "Náhľad",
-          "description": "Čo publikum vidí na jednom rendereri, ako panel"
-        }
-      }
-    }
-  ],
-  "schemas": {
-    "config.ograf.renderers": {
-      "type": "array",
-      "titleKey": "schemas.renderers",
-      "items": {
-        "$ref": "#/$defs/renderer"
-      },
-      "$defs": {
-        "renderer": {
-          "type": "object",
-          "required": [
-            "id",
-            "name"
+  "properties": {
+    "channel.ograf.*": {
+      "type": "object",
+      "titleKey": "schemas.renderer",
+      "descriptionKey": "schemas.renderer.description.help",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.renderer.name",
+          "maxLength": 80
+        },
+        "width": {
+          "type": "integer",
+          "titleKey": "inspector.width",
+          "minimum": 16,
+          "maximum": 7680,
+          "default": 1920
+        },
+        "height": {
+          "type": "integer",
+          "titleKey": "inspector.height",
+          "minimum": 16,
+          "maximum": 7680,
+          "default": 1080
+        },
+        "frameRate": {
+          "type": "integer",
+          "titleKey": "schemas.renderer.frameRate",
+          "minimum": 1,
+          "maximum": 120,
+          "default": 50
+        },
+        "renderType": {
+          "type": "string",
+          "titleKey": "schemas.renderer.renderType",
+          "enum": [
+            "realtime",
+            "non-realtime"
           ],
-          "properties": {
-            "id": {
-              "type": "string",
-              "titleKey": "schemas.renderer.id",
-              "readOnly": true,
-              "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
-            },
-            "name": {
-              "type": "string",
-              "titleKey": "schemas.renderer.name",
-              "maxLength": 80
-            },
-            "width": {
-              "type": "integer",
-              "titleKey": "inspector.width",
-              "minimum": 16,
-              "maximum": 7680,
-              "default": 1920
-            },
-            "height": {
-              "type": "integer",
-              "titleKey": "inspector.height",
-              "minimum": 16,
-              "maximum": 7680,
-              "default": 1080
-            },
-            "frameRate": {
-              "type": "integer",
-              "titleKey": "schemas.renderer.frameRate",
-              "minimum": 1,
-              "maximum": 120,
-              "default": 50
-            },
-            "renderType": {
-              "type": "string",
-              "titleKey": "schemas.renderer.renderType",
-              "enum": ["realtime", "non-realtime"],
-              "default": "realtime",
-              "x-ui": {
-                "labels": {
-                  "realtime": "schemas.renderer.realtime",
-                  "non-realtime": "schemas.renderer.nonRealtime"
-                }
-              }
+          "default": "realtime",
+          "x-ui": {
+            "labels": {
+              "realtime": "schemas.renderer.realtime",
+              "non-realtime": "schemas.renderer.nonRealtime"
             }
           }
+        },
+        "description": {
+          "type": "string",
+          "titleKey": "schemas.renderer.description",
+          "maxLength": 200
+        },
+        "order": {
+          "type": "integer",
+          "titleKey": "schemas.renderer.order",
+          "minimum": 0
         }
       }
+    },
+    "ograf.*.*.graphic": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "titleKey": "schemas.source.graphic",
+      "descriptionKey": "schemas.source.graphic.description"
+    },
+    "ograf.*.*.layer": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 999,
+      "titleKey": "schemas.source.layer",
+      "descriptionKey": "schemas.source.layer.description"
+    },
+    "ograf.*.*.playing": {
+      "type": "boolean",
+      "titleKey": "schemas.source.playing",
+      "descriptionKey": "schemas.source.playing.description"
+    },
+    "ograf.*.*.visible": {
+      "type": "boolean",
+      "titleKey": "schemas.source.visible"
+    },
+    "ograf.*.*.label": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 80,
+      "titleKey": "schemas.source.label"
+    },
+    "ograf.*.*.transform": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "titleKey": "schemas.source.transform",
+      "properties": {
+        "x": {
+          "type": "number",
+          "titleKey": "schemas.source.transform.x"
+        },
+        "y": {
+          "type": "number",
+          "titleKey": "schemas.source.transform.y"
+        },
+        "w": {
+          "type": "number",
+          "minimum": 1,
+          "titleKey": "schemas.source.transform.w"
+        },
+        "h": {
+          "type": "number",
+          "minimum": 1,
+          "titleKey": "schemas.source.transform.h"
+        },
+        "rotation": {
+          "type": "number",
+          "titleKey": "schemas.source.transform.rotation"
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "titleKey": "schemas.source.transform.opacity"
+        },
+        "crop": {
+          "type": "object",
+          "titleKey": "schemas.source.transform.crop"
+        }
+      }
+    },
+    "ograf.*.*.data.*": {
+      "titleKey": "schemas.source.data",
+      "descriptionKey": "schemas.source.data.description"
+    },
+    "ograf.*.*.link.*": {
+      "type": "string",
+      "minLength": 1,
+      "titleKey": "schemas.source.link",
+      "descriptionKey": "schemas.source.link.description"
+    },
+    "ograf.*.*.state": {
+      "type": "object",
+      "readOnly": true,
+      "titleKey": "schemas.source.state",
+      "descriptionKey": "schemas.source.state.description"
     },
     "ograf.presets.*": {
       "type": "object",
       "titleKey": "schemas.presets",
-      "required": ["name", "graphic", "data"],
+      "required": [
+        "name",
+        "graphic",
+        "data"
+      ],
       "properties": {
         "name": {
           "type": "string",
@@ -187,5 +212,121 @@
         "renderType": "realtime"
       }
     ]
+  },
+  "actions": {
+    "stopAll": {
+      "idempotent": true,
+      "input": {
+        "type": [
+          "object",
+          "string",
+          "null"
+        ],
+        "properties": {
+          "renderer": {
+            "type": "string"
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "stopped": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "clearAll": {
+      "idempotent": true,
+      "input": {
+        "type": [
+          "object",
+          "string",
+          "null"
+        ],
+        "properties": {
+          "renderer": {
+            "type": "string"
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "cleared": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "playSelected": {
+      "input": {
+        "type": "object",
+        "required": [
+          "renderer"
+        ],
+        "properties": {
+          "renderer": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "integer"
+          },
+          "graphicInstanceId": {
+            "type": "string"
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "playing": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "nextStep": {
+      "input": {
+        "type": "object",
+        "required": [
+          "renderer"
+        ],
+        "properties": {
+          "renderer": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "integer"
+          },
+          "graphicInstanceId": {
+            "type": "string"
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "events": {
+    "error": {},
+    "graphics": {},
+    "presets": {}
   }
 }

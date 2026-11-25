@@ -18,14 +18,21 @@ import {
 const entries = schemaEntries([
   {
     id: 'media',
-    schemas: {
+    properties: {
       'config.media.channels': { type: 'array', items: { $ref: '#/$defs/channel' }, $defs: { channel: { type: 'object' } } },
       'media.>': { type: 'object' },
-      '$bus.media.cmd.go': { type: 'object', properties: { index: { type: 'integer' } } },
       'config.ograf.renderers': { type: 'array' }, // foreign: dropped
-      '$bus.ograf.cmd.play': { type: 'object' }, // foreign: dropped
       'not a subject': { type: 'object' }, // invalid: dropped
       'media.bad': 'not a schema', // not an object: dropped
+    },
+    actions: {
+      stop: { input: { type: 'object', properties: { channel: { type: 'string' } } } },
+      restart: {}, // no input: nothing to resolve
+    },
+    events: {
+      error: { data: { type: 'object' } },
+      levels: { subject: 'media.*.levels', data: { type: 'string', contentMediaType: 'application/octet-stream' } },
+      foreign: { subject: 'ograf.x' }, // foreign stream: dropped
     },
   },
 ]);
@@ -33,21 +40,23 @@ const entries = schemaEntries([
 test('schemaEntries keeps only owned, valid entries', () => {
   assert.deepEqual(
     entries.map((e) => `${e.kind}:${e.pattern}`).sort(),
-    ['bus:media.cmd.go', 'kv:config.media.channels', 'kv:media.>'],
+    ['action:media.stop', 'bus:media.*.levels', 'event:event.media.error', 'kv:config.media.channels', 'kv:media.>'],
   );
 });
 
 test('matchSchema prefers an exact key, then the most specific wildcard', () => {
   assert.equal(matchSchema(entries, 'kv', 'config.media.channels').pattern, 'config.media.channels');
   assert.equal(matchSchema(entries, 'kv', 'media.channels').pattern, 'media.>');
-  assert.equal(matchSchema(entries, 'bus', 'media.cmd.go').pattern, 'media.cmd.go');
+  assert.equal(matchSchema(entries, 'bus', 'media.main.levels').pattern, 'media.*.levels');
+  assert.equal(matchSchema(entries, 'action', 'media.stop').schema.properties.channel.type, 'string');
+  assert.equal(matchSchema(entries, 'action', 'media.restart'), null);
   assert.equal(matchSchema(entries, 'kv', 'tmux.x'), null);
   assert.equal(matchSchema(entries, 'bus', 'config.media.channels'), null);
 });
 
 test('specificity: more literal tokens wins over a shorter wildcard', () => {
   const list = schemaEntries([
-    { id: 'a', schemas: { 'a.>': { type: 'object' }, 'a.*.name': { type: 'string' } } },
+    { id: 'a', properties: { 'a.>': { type: 'object' }, 'a.*.name': { type: 'string' } } },
   ]);
   assert.equal(matchSchema(list, 'kv', 'a.b.name').pattern, 'a.*.name');
   assert.equal(matchSchema(list, 'kv', 'a.b.other').pattern, 'a.>');

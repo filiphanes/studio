@@ -11,7 +11,7 @@
  *         edit: (r) => ({ value: JSON.stringify(r.value), onCommit: (v) => save(r, v) }) },
  *     ],
  *     rows, rowKey: (r) => r.id, rowVersion: (r) => r.revision,
- *     actions: { width: '54px', cell: (r) => [{ icon: '⌫', title: 'Delete', danger: true, onClick: () => del(r) }] },
+ *     actions: { width: '54px', cell: (r) => [{ icon: 'trash', title: 'Delete', danger: true, onClick: () => del(r) }] },
  *     group: (r) => r.group, // optional section headings
  *   });
  *   host.append(table.el);
@@ -27,7 +27,7 @@
  * high-rate panel can keep a row's buttons and inputs alive while one cell updates.
  */
 import { t } from './i18n.js';
-import { cx, h, holdable, inlineEdit } from './ui-kit.js';
+import { Btn, cx, h, iconEl, inlineEdit } from './ui-kit.js';
 
 export const VERSION = '1.0.0';
 
@@ -158,7 +158,7 @@ export function createTable(options = {}) {
               'button',
               { type: 'button', class: 'sc-tbl-sort', title: L.sort, onclick: () => cycleSort(col) },
               h('span', { class: 'sc-tbl-label' }, col.title || col.id),
-              h('span', { class: 'sc-caret', 'aria-hidden': 'true' }, active ? (sortState.dir > 0 ? '▲' : '▼') : '↕'),
+              h('span', { class: 'sc-caret', 'aria-hidden': 'true' }, iconEl(active ? (sortState.dir > 0 ? 'arrowUp' : 'arrowDown') : 'arrowUpDown', { size: 10 })),
             ),
           );
         } else {
@@ -191,7 +191,7 @@ export function createTable(options = {}) {
     'aria-label': L.columns,
     'aria-haspopup': 'true',
     onclick: () => toggleColumnMenu(),
-  }, '▦');
+  }, iconEl('grid', { size: 11 }));
   const menu = h('div', { class: 'picker sc-cols-menu', popover: 'auto' });
   let suppressColumnOpen = false;
   let columnDismissedAt = -Infinity;
@@ -274,23 +274,19 @@ export function createTable(options = {}) {
     return h('div', { class: 'sc-row-actions' }, ...(cell?.(row) ?? []).map((a) => {
       if (!a) return null;
       if (a === '-') return h('span', { class: 'sc-act-sep', 'aria-hidden': 'true' });
-      const btn = h(
-        'button',
-        {
-          type: 'button',
-          class: cx('sc-act', a.danger && 'danger', a.active && 'active'),
-          title: a.title ?? '',
-          'aria-label': a.title ?? a.label ?? a.icon ?? '',
-          disabled: !!a.disabled,
-          onclick: (e) => {
-            e.stopPropagation();
-            if (!a.hold) a.onClick?.(e);
-          },
+      return Btn({
+        class: cx('sc-act', a.danger && 'danger', a.active && 'active'),
+        label: a.label,
+        icon: a.label == null ? a.icon : null,
+        title: a.title,
+        size: 'xs',
+        disabled: a.disabled,
+        hold: a.hold,
+        onClick: (e) => {
+          e?.stopPropagation();
+          a.onClick?.(e);
         },
-        a.label ?? a.icon ?? '',
-      );
-      if (a.hold && a.onClick) holdable(btn, { onConfirm: () => a.onClick() });
-      return btn;
+      });
     }));
   }
 
@@ -339,7 +335,7 @@ export function createTable(options = {}) {
     }
 
     cell.replaceChildren();
-    if (canExpand) cell.append(h('span', { class: 'sc-caret', 'aria-hidden': 'true' }, isOpen ? '▾' : '▸'));
+    if (canExpand) cell.append(h('span', { class: 'sc-caret', 'aria-hidden': 'true' }, iconEl(isOpen ? 'chevronDown' : 'chevronRight', { size: 10 })));
 
     const main = h('div', { class: 'sc-cell-main' });
     const content = col.cell ? col.cell(row) : col.value ? col.value(row) : '';
@@ -539,7 +535,7 @@ export function createTable(options = {}) {
       if (td) {
         td.setAttribute('aria-expanded', 'true');
         const caret = td.querySelector('.sc-caret');
-        if (caret) caret.textContent = '▾';
+        if (caret) caret.replaceChildren(iconEl('chevronDown', { size: 10 }));
       }
     }
   }
@@ -553,7 +549,7 @@ export function createTable(options = {}) {
     if (td) {
       td.setAttribute('aria-expanded', 'false');
       const caret = td.querySelector('.sc-caret');
-      if (caret) caret.textContent = '▸';
+      if (caret) caret.replaceChildren(iconEl('chevronRight', { size: 10 }));
     }
   }
 

@@ -1,10 +1,10 @@
 /**
  * Built-in shell panels (VanJS). Same mount(container, ctx) contract as
- * extension panels. Reactive state where it pays off (picker, clock, tally);
+ * extension panels. Reactive state where it pays off (picker, clock);
  * imperative, throttled table updates for high-rate views (bus log, KV).
  */
 import van from 'vanjs-core';
-import { cx, fmtNum, throttle, holdable } from '@studio/ui-kit';
+import { cx, fmtNum, throttle, holdable, iconEl } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t, catalogVersion, formatDate, localized } from '@studio/i18n';
 import * as actions from '@studio/actions';
@@ -19,7 +19,7 @@ import { displaysPanel } from './display-panel.js';
 const { div, span, button, input, iframe, label, kbd, pre } = van.tags;
 const { 'sc-led': scLed } = van.tags;
 
-/** Titles are locale keys `panels.<ext>.<id>` / `outputs.<ext>.<id>` in the extension catalog. */
+/** Titles are locale keys `panel.<ext>.<id>` / `output.<ext>.<id>` in the extension catalog. */
 const catalogText = (key, ns) => {
   if (!ns) return null;
   const v = t(key, null, ns);
@@ -27,7 +27,7 @@ const catalogText = (key, ns) => {
 };
 const outputTitle = (o) => {
   const id = String(o.id ?? '').split('/')[1] ?? '';
-  return catalogText(`outputs.${o.extension}.${id}`, o.extension) ?? localized(o, 'title') ?? o.id ?? '';
+  return catalogText(`output.${o.extension}.${id}`, o.extension) ?? localized(o, 'title') ?? o.id ?? '';
 };
 
 const pad = (n, w = 2) => String(n).padStart(w, '0');
@@ -73,7 +73,7 @@ const copyText = async (text) => {
 const empty = {
   mount(el, ctx) {
     const rev = van.state(0);
-    ctx.kv.watch('panels.>', throttle(() => rev.val++, 200));
+    ctx.kv.watch('panel.>', throttle(() => rev.val++, 200));
     van.add(
       el,
       div(
@@ -88,7 +88,7 @@ const empty = {
               .map((d) =>
                 button(
                   { class: 'bi-empty-item', title: d.description ?? '', onclick: () => ctx.replaceWith(d.id) },
-                  span({ class: 'bi-empty-ico' }, d.icon ?? '▪'),
+                  span({ class: 'bi-empty-ico' }, iconEl(d.icon ?? 'panel', { size: 18 })),
                   span({ class: 'bi-empty-name' }, d.title),
                   span({ class: 'bi-empty-group' }, d.group ?? ''),
                 ),
@@ -112,16 +112,24 @@ const busMonitor = {
     let off = null;
     let patternInput = null;
 
+    // Binary payloads (meter frames, DMX universes) show as hex.
+    const hex = (b, max) => {
+      const shown = Array.from(b.subarray(0, max), (x) => x.toString(16).padStart(2, '0')).join(' ');
+      return `‹${b.length} B${b.length ? `: ${shown}${b.length > max ? ' …' : ''}` : ''}›`;
+    };
+    const bytesAsText = (max) => (_k, v) => (v instanceof Uint8Array ? hex(v, max) : v);
     const previewText = (data) => {
       try {
-        return typeof data === 'string' ? data.replace(/\n/g, '\\n') : (JSON.stringify(data) ?? 'undefined');
+        if (data instanceof Uint8Array) return hex(data, 24);
+        return typeof data === 'string' ? data.replace(/\n/g, '\\n') : (JSON.stringify(data, bytesAsText(24)) ?? 'undefined');
       } catch {
         return String(data);
       }
     };
     const fullText = (data) => {
       try {
-        return typeof data === 'string' ? data : (JSON.stringify(data, null, 2) ?? 'undefined');
+        if (data instanceof Uint8Array) return hex(data, 4096);
+        return typeof data === 'string' ? data : (JSON.stringify(data, bytesAsText(4096), 2) ?? 'undefined');
       } catch {
         return String(data);
       }
@@ -155,9 +163,9 @@ const busMonitor = {
         width: '64px',
         title: '',
         cell: (r) => [
-          { icon: '⌖', title: t('mon.usePattern'), onClick: () => applyPattern(r.subject) },
+          { icon: 'crosshair', title: t('mon.usePattern'), onClick: () => applyPattern(r.subject) },
           {
-            icon: '⧉',
+            icon: 'copy',
             title: t('table.copy'),
             onClick: async () => {
               const ok = await copyText(fullText(r.data));
@@ -220,7 +228,7 @@ const busMonitor = {
     }, 1000);
 
     const pauseBtn = ctx.header.addButton({
-      icon: '❚❚',
+      icon: 'pause',
       title: t('mon.pause'),
       onClick: () => {
         paused = !paused;
@@ -229,7 +237,7 @@ const busMonitor = {
       },
     });
     ctx.header.addButton({
-      icon: '⌫',
+      icon: 'trash',
       title: t('mon.clear'),
       onClick: () => {
         pending = [];
@@ -436,7 +444,7 @@ const kvBrowser = {
         version: (r) => r.key,
         cell: (r) => [
           {
-            icon: '⌫',
+            icon: 'trash',
             title: t('kv.delete'),
             danger: true,
             hold: true,
@@ -494,8 +502,8 @@ const kvBrowser = {
       },
     });
     countText = ctx.header.addText('', { mono: true });
-    ctx.header.addButton({ icon: '⊞', title: t('kv.expandAll'), onClick: () => table.expandAll() });
-    ctx.header.addButton({ icon: '⊟', title: t('kv.collapseAll'), onClick: () => table.collapseAll() });
+    ctx.header.addButton({ icon: 'expand', title: t('kv.expandAll'), onClick: () => table.expandAll() });
+    ctx.header.addButton({ icon: 'collapse', title: t('kv.collapseAll'), onClick: () => table.collapseAll() });
 
     ctx.kv.watch('>', (key, value, meta) => {
       if (value === undefined) {
@@ -659,7 +667,6 @@ const clock = {
   mount(el, ctx) {
     const FPS = 25;
     const timer = van.state({ running: false, startedAt: 0, accumulated: 0 });
-    const onAir = van.state(false);
     const dateText = () => formatDate(ctx.bus.now(), { weekday: 'long', year: 'numeric', month: 'short', day: 'numeric' });
     const date = van.state(dateText());
     const tc = div({ class: 'tc mono' });
@@ -669,15 +676,11 @@ const clock = {
     van.add(
       el,
       div(
-        { class: () => cx('bi-clock', timer.val.running && 'running', onAir.val && 'onair') },
+        { class: () => cx('bi-clock', timer.val.running && 'running') },
         div({ class: 'tc-label' }, t('clock.tod', { fps: FPS })),
         tc,
         div({ class: 'tc-date' }, date),
-        div(
-          { class: 'tc-row' },
-          div({ class: () => cx('tc-tally', onAir.val && 'live'), role: 'status' }, () => t(onAir.val ? 'clock.onAir' : 'clock.offAir')),
-          div({ class: 'tc-tblock' }, div({ class: 'tc-label' }, t('clock.timer')), timerEl),
-        ),
+        div({ class: 'tc-row' }, div({ class: 'tc-tblock' }, div({ class: 'tc-label' }, t('clock.timer')), timerEl)),
       ),
     );
 
@@ -704,7 +707,7 @@ const clock = {
 
     const putTimer = (t) => ctx.kv.put('timer.onair', t).catch((err) => ctx.toast?.(err.message, 'error'));
     const startBtn = ctx.header.addButton({
-      icon: '▶',
+      icon: 'play',
       label: t('clock.start'),
       title: t('clock.startTitle'),
       onClick: () =>
@@ -712,25 +715,13 @@ const clock = {
           ? putTimer({ running: false, startedAt: 0, accumulated: elapsed() })
           : putTimer({ running: true, startedAt: ctx.bus.now(), accumulated: timer.val.accumulated }),
     });
-    ctx.header.addButton({ icon: '↺', title: t('clock.reset'), hold: true, onClick: () => putTimer({ running: false, startedAt: 0, accumulated: 0 }) });
-    const tallyBtn = ctx.header.addButton({
-      icon: '●',
-      label: t('clock.tally'),
-      title: t('clock.tallyTitle'),
-      variant: 'danger',
-      onClick: () => ctx.kv.put('timer.tally', !onAir.val).catch((err) => ctx.toast?.(err.message, 'error')),
-    });
+    ctx.header.addButton({ icon: 'reset', title: t('clock.reset'), hold: true, onClick: () => putTimer({ running: false, startedAt: 0, accumulated: 0 }) });
     const setTimer = (v) => {
       timer.val = v ?? { running: false, startedAt: 0, accumulated: 0 };
       startBtn.setActive(timer.val.running);
       startBtn.setLabel(t(timer.val.running ? 'clock.stop' : 'clock.start'));
     };
-    const setTally = (v) => {
-      onAir.val = !!v;
-      tallyBtn.setActive(onAir.val);
-    };
     ctx.kv.watch('timer.onair', (_k, v) => setTimer(v));
-    ctx.kv.watch('timer.tally', (_k, v) => setTally(v));
     return () => {
       cancelAnimationFrame(raf);
       io.disconnect();
@@ -766,7 +757,10 @@ const extensions = {
       return btn;
     };
 
-    const panelNames = (x) => (x.panels ?? []).map((pp) => catalogText(`panels.${x.id}.${pp.id}`, x.id) ?? pp.id).join(', ');
+    // An extension's panels are its panel.<ext>.<id> registry records (panels/<id>.js files or manifest entries).
+    const panelIds = new Map(); // extension id → Set(panel id)
+    const panelsOf = (x) => [...(panelIds.get(x.id) ?? [])];
+    const panelNames = (x) => panelsOf(x).map((id) => catalogText(`panel.${x.id}.${id}`, x.id) ?? id).join(', ');
 
     const table = createTable({
       className: 'bi-ext-table',
@@ -827,7 +821,7 @@ const extensions = {
                     })
                   : t('ext.uiOnly'),
               ),
-              x.panels?.length ? div({}, t('ext.panels', { list: panelNames(x) })) : null,
+              panelsOf(x).length ? div({}, t('ext.panels', { list: panelNames(x) })) : null,
             ),
           version: (x) => `${x.pid}|${x.restarts}|${x.hasBackend}|${panelNames(x)}|${x.status === 'running' ? Math.floor(Date.now() / 1000) : 0}`,
         },
@@ -873,7 +867,7 @@ const extensions = {
 
     const summaryText = ctx.header.addText('');
     ctx.header.addSpacer();
-    ctx.header.addButton({ icon: '↻', label: t('ext.rescanShort'), title: t('ext.rescanTitle'), onClick: () => act(t('toast.rescanned'), 'reload', null) });
+    ctx.header.addButton({ icon: 'refresh', label: t('ext.rescanShort'), title: t('ext.rescanTitle'), onClick: () => act(t('toast.rescanned'), 'reload', null) });
     const updateSummary = () => {
       const list = extensionList();
       const crashed = list.filter((x) => x.status === 'crashed').length;
@@ -893,11 +887,18 @@ const extensions = {
       updateSummary();
     });
     ctx.addDisposer(offExts);
-    ctx.kv.watch('outputs.>', (key, value) => {
-      const [extId, outputId] = key.slice('outputs.'.length).split('.');
+    ctx.kv.watch('output.>', (key, value) => {
+      const [extId, outputId] = key.slice('output.'.length).split('.');
       const id = `${extId}/${outputId}`;
       value === undefined ? outMap.delete(id) : outMap.set(id, value);
       refreshOutputs();
+    });
+    ctx.kv.watch('panel.>', (key, value) => {
+      const [extId, panelId] = key.slice('panel.'.length).split('.');
+      const set = panelIds.get(extId) ?? new Set();
+      value === undefined ? set.delete(panelId) : set.add(panelId);
+      panelIds.set(extId, set);
+      refresh();
     });
     const timer = setInterval(refresh, 1000);
     return () => clearInterval(timer);
@@ -934,7 +935,7 @@ const web = {
         if (!groups.has(g)) groups.set(g, []);
         groups.get(g).push(o);
       }
-      return [...groups].flatMap(([g, os]) => [{ group: g }, ...os.map((o) => ({ icon: '▣', label: outputTitle(o), title: o.url, active: o.url === url, onClick: () => go(o.url) }))]);
+      return [...groups].flatMap(([g, os]) => [{ group: g }, ...os.map((o) => ({ icon: 'displays', label: outputTitle(o), title: o.url, active: o.url === url, onClick: () => go(o.url) }))]);
     };
 
     const renderEmpty = () => {
@@ -958,9 +959,9 @@ const web = {
       renderEmpty();
     };
 
-    ctx.header.addMenu({ icon: '★', label: t('web.outputs'), title: t('web.outputsTitle'), items: outputItems });
+    ctx.header.addMenu({ icon: 'star', label: t('web.outputs'), title: t('web.outputsTitle'), items: outputItems });
     const address = ctx.header.addInput({ value: url, placeholder: t('web.placeholder'), title: t('web.address'), mono: true, onSubmit: (v) => go(v) });
-    ctx.header.addButton({ icon: '↻', title: t('web.reload'), onClick: () => url && (frame.src = url) });
+    ctx.header.addButton({ icon: 'refresh', title: t('web.reload'), onClick: () => url && (frame.src = url) });
     ctx.header.addToggle({
       icon: '16:9',
       title: t('web.aspect'),
@@ -971,10 +972,10 @@ const web = {
         stage.classList.toggle('aspect', v);
       },
     });
-    ctx.header.addButton({ icon: '↗', title: t('web.open'), onClick: () => url && window.open(new URL(url, location.href).href, '_blank', 'noopener') });
+    ctx.header.addButton({ icon: 'external', title: t('web.open'), onClick: () => url && window.open(new URL(url, location.href).href, '_blank', 'noopener') });
 
-    ctx.kv.watch('outputs.>', (key, value) => {
-      const [extId, outputId] = key.slice('outputs.'.length).split('.');
+    ctx.kv.watch('output.>', (key, value) => {
+      const [extId, outputId] = key.slice('output.'.length).split('.');
       const id = `${extId}/${outputId}`;
       value === undefined ? outputRecords.delete(id) : outputRecords.set(id, value);
       if (!url) renderEmpty();
@@ -990,16 +991,16 @@ const actionsPanel = {
     let filter = '';
     let capture = null; // action id whose shortcut is being recorded
     const panelTitle = (id) => ctx.listPanels?.().find((p) => p.id === id)?.title ?? id;
-    // Action strings are locale keys `actions.<ext>.<id>[.description]` in the extension catalog.
+    // Action strings are locale keys `action.<ext>.<id>[.description]` in the extension catalog.
     const catalog = (key, ns) => {
       if (!ns) return null;
       const v = t(key, null, ns);
       return v === key ? null : v;
     };
     const titleOf = (a) =>
-      catalog(`actions.${a.id}`, a.extension) ??
+      catalog(`action.${a.id}`, a.extension) ??
       (a.titleKey ? t(a.titleKey, { ...a.titleParams, ...(a.openPanel ? { panel: panelTitle(a.openPanel) } : {}) }) : localized(a, 'title') ?? a.id);
-    const descOf = (a) => catalog(`actions.${a.id}.description`, a.extension) ?? localized(a, 'description') ?? '';
+    const descOf = (a) => catalog(`action.${a.id}.description`, a.extension) ?? localized(a, 'description') ?? '';
     const groupOf = (a) => (a.group === 'Shell' ? t('group.shell') : a.group === 'Panels' ? t('group.panels') : (localized(a, 'extensionName') ?? a.group ?? '—'));
     const groupRank = (g) => {
       const first = [t('group.shell'), t('group.panels')];
@@ -1036,11 +1037,11 @@ const actionsPanel = {
           return span(
             { class: cx('sc-key', clash.length && 'clash'), title: clash.length ? t('sc.conflict', { list: clash.map(titleOf).join(', ') }) : '' },
             kbd(actions.format(k)),
-            button({ class: 'sc-x', 'aria-label': t('sc.removeKey', { key: actions.format(k) }), onclick: () => actions.setKeys(a.id, a.keys.filter((x) => x !== k)) }, '×'),
+            button({ class: 'sc-x', 'aria-label': t('sc.removeKey', { key: actions.format(k) }), onclick: () => actions.setKeys(a.id, a.keys.filter((x) => x !== k)) }, iconEl('close', { size: 11 })),
           );
         }),
         a.capturing ? span({ class: 'sc-key recording' }, t('sc.press')) : button({ class: 'sc-add', title: t('sc.addKey'), 'aria-label': t('sc.addKey'), onclick: () => startCapture(a.id) }, '+'),
-        a.overridden ? button({ class: 'sc-reset', title: t('sc.resetTitle'), onclick: () => actions.setKeys(a.id, null) }, '↺') : null,
+        a.overridden ? button({ class: 'sc-reset', title: t('sc.resetTitle'), onclick: () => actions.setKeys(a.id, null) }, iconEl('reset', { size: 12 })) : null,
       );
 
     const table = createTable({
@@ -1062,7 +1063,7 @@ const actionsPanel = {
           cell: (a) =>
             button(
               { class: 'sc-run', title: a.active ? t('sc.runTitle') : t('sc.notRunnable'), 'aria-label': `${t('sc.run')}: ${a.title}`, disabled: !a.active, onclick: () => actions.run(a.id) },
-              '▶',
+              iconEl('play', { size: 11 }),
             ),
         },
         {
@@ -1127,7 +1128,7 @@ const actionsPanel = {
 
     ctx.header.addInput({ placeholder: t('sc.search'), type: 'search', title: t('sc.search'), onInput: (v) => ((filter = v), refreshTable()) });
     ctx.header.addSpacer();
-    ctx.header.addButton({ icon: '↺', label: t('sc.resetAll'), title: t('sc.resetAllTitle'), onClick: () => confirm(t('sc.resetAllConfirm')) && actions.resetAll() });
+    ctx.header.addButton({ icon: 'reset', label: t('sc.resetAll'), title: t('sc.resetAllTitle'), onClick: () => confirm(t('sc.resetAllConfirm')) && actions.resetAll() });
     const off = actions.onChange(() => refreshTable());
     refreshTable();
     let catalogRev = catalogVersion.val;
@@ -1148,13 +1149,13 @@ const actionsPanel = {
 
 // Titles and descriptions come from the shell catalog: `${titleKey}` and `${titleKey}.desc`.
 export const builtinPanels = [
-  { id: 'shell/empty', titleKey: 'panel.empty', icon: '◌', module: empty },
-  { id: 'shell/clock', titleKey: 'panel.clock', icon: '◷', module: clock },
-  { id: 'shell/bus-monitor', titleKey: 'panel.busMonitor', icon: '≋', module: busMonitor },
-  { id: 'shell/kv-browser', titleKey: 'panel.kvBrowser', icon: '⌸', module: kvBrowser },
-  { id: 'shell/health', titleKey: 'panel.health', icon: '♥', module: health },
-  { id: 'shell/extensions', titleKey: 'panel.extensions', icon: '⧉', module: extensions },
-  { id: 'shell/displays', titleKey: 'panel.displays', icon: '⛶', module: displaysPanel },
-  { id: 'shell/web', titleKey: 'panel.web', icon: '⌂', module: web },
-  { id: 'shell/actions', titleKey: 'panel.actions', icon: '⌘', module: actionsPanel },
+  { id: 'shell/empty', titleKey: 'panel.empty', icon: 'empty', module: empty },
+  { id: 'shell/clock', titleKey: 'panel.clock', icon: 'clock', module: clock },
+  { id: 'shell/bus-monitor', titleKey: 'panel.busMonitor', icon: 'bus', module: busMonitor },
+  { id: 'shell/kv-browser', titleKey: 'panel.kvBrowser', icon: 'kv', module: kvBrowser },
+  { id: 'shell/health', titleKey: 'panel.health', icon: 'health', module: health },
+  { id: 'shell/extensions', titleKey: 'panel.extensions', icon: 'extensions', module: extensions },
+  { id: 'shell/displays', titleKey: 'panel.displays', icon: 'displays', module: displaysPanel },
+  { id: 'shell/web', titleKey: 'panel.web', icon: 'web', module: web },
+  { id: 'shell/actions', titleKey: 'panel.actions', icon: 'actions', module: actionsPanel },
 ];

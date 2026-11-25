@@ -25,6 +25,7 @@
  * pass `classes` to reuse a panel's own look (the OGraf Inspector passes its og-* classes instead).
  */
 import { BLOCKING_RULES, applyAtPath, deref, emptyValue, isReadOnly, pathKey, pathStarts, validate } from './schema-registry.js';
+import { iconEl } from './icons.js';
 
 export const VERSION = '1.1.0';
 
@@ -148,7 +149,7 @@ const el = (tag, attrs = {}, ...children) => {
 
 /** One schema property as an editable control. Returns { el, set(value), id }. */
 export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', classes = {}, filePicker = null, browseTitle = 'Browse', placeholder = '', t = null, disabled = false } = {}) {
-  const cls = { input: 'sf-in', color: 'sf-in color', inline: 'sf-inline', mini: 'sf-mini', ...classes };
+  const cls = { input: 'sf-in', color: 'sf-in color', inline: 'sf-inline', mini: 'sf-mini sc-btn sc-btn-xs', ...classes };
   // ids keep dots and dashes (valid in HTML ids, as the old inline ids did); only whitespace is unsafe
   const id = `${idPrefix}-${String(key).replace(/\s+/g, '_')}`;
   const emit = (v) => onChange?.(key, v);
@@ -209,7 +210,7 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', cl
     set = (v) => document.activeElement !== node && (node.value = json ? JSON.stringify(v ?? null, null, 1) : v ?? '');
   } else if (kind === 'file') {
     const text = el('input', { id, class: cls.input, spellcheck: false, placeholder, oninput: (e) => emit(e.target.value) });
-    node = el('div', { class: cls.inline }, text, filePicker ? el('button', { class: cls.mini, title: browseTitle, onclick: (e) => filePicker(e.currentTarget, (url) => ((text.value = url), emit(url))) }, '📁') : null);
+    node = el('div', { class: cls.inline }, text, filePicker ? el('button', { class: cls.mini, title: browseTitle, onclick: (e) => filePicker(e.currentTarget, (url) => ((text.value = url), emit(url))) }, iconEl('folder', { size: 11 })) : null);
     set = (v) => document.activeElement !== text && (text.value = v ?? '');
   } else {
     node = el('input', { id, class: cls.input, spellcheck: false, oninput: (e) => emit(e.target.value) });
@@ -293,10 +294,10 @@ export function recordForm(schema, value, opts = {}) {
   const fieldRow = (key, p, node, path, required) => {
     const labelText = shortFieldLabel(p, key, t);
     const id = node.id;
-    const labelEl = el(id ? 'label' : 'span', { class: 'sf-label', ...(id ? { for: id } : {}) }, el('b', {}, labelText), infoIcon(p, key, t));
+    const labelEl = el(id ? 'label' : 'span', { class: 'sf-label sc-field-label', ...(id ? { for: id } : {}) }, el('b', {}, labelText), infoIcon(p, key, t));
     const errEl = el('div', { class: 'sf-err' });
     rowErrors.set(pathKey(path), errEl);
-    return el('div', { class: `sf-field${required ? ' sf-required' : ''}` }, labelEl, el('div', { class: 'sf-control' }, node.el, errEl));
+    return el('div', { class: `sf-field sc-field${required ? ' sf-required' : ''}` }, labelEl, el('div', { class: 'sf-control sc-field-control' }, node.el, errEl));
   };
 
   const buildScalar = (s, v, path) => {
@@ -361,7 +362,7 @@ export function recordForm(schema, value, opts = {}) {
     const itemSchema = deref(s.items ?? {}, root);
     const wrap = el('div', { class: 'sf-rep-wrap' });
     const rows = el('div', { class: 'sf-rep' });
-    const add = el('button', { class: 'sf-add', type: 'button' }, `＋ ${t ? t('schema.add') : 'Add'}`);
+    const add = el('button', { class: 'sf-add sc-btn sc-btn-xs', type: 'button' }, iconEl('plus', { size: 10 }), ` ${t ? t('schema.add') : 'Add'}`);
     wrap.append(rows, add);
     let arr = Array.isArray(v) ? v : [];
     let nodes = [];
@@ -375,9 +376,9 @@ export function recordForm(schema, value, opts = {}) {
           : el(
               'div',
               { class: 'sf-rep-acts' },
-              el('button', { class: 'sf-mini', type: 'button', title: t ? t('schema.up') : 'Up', 'aria-label': t ? t('schema.up') : 'Up', disabled: i === 0, onclick: () => move(i, -1) }, '▲'),
-              el('button', { class: 'sf-mini', type: 'button', title: t ? t('schema.down') : 'Down', 'aria-label': t ? t('schema.down') : 'Down', disabled: i === arr.length - 1, onclick: () => move(i, 1) }, '▼'),
-              el('button', { class: 'sf-mini', type: 'button', title: t ? t('schema.remove') : 'Remove', 'aria-label': t ? t('schema.remove') : 'Remove', onclick: () => remove(i) }, '✕'),
+              el('button', { class: 'sf-mini sc-btn sc-btn-xs', type: 'button', title: t ? t('schema.up') : 'Up', 'aria-label': t ? t('schema.up') : 'Up', disabled: i === 0, onclick: () => move(i, -1) }, iconEl('arrowUp', { size: 10 })),
+              el('button', { class: 'sf-mini sc-btn sc-btn-xs', type: 'button', title: t ? t('schema.down') : 'Down', 'aria-label': t ? t('schema.down') : 'Down', disabled: i === arr.length - 1, onclick: () => move(i, 1) }, iconEl('arrowDown', { size: 10 })),
+              el('button', { class: 'sf-mini sc-btn sc-btn-xs', type: 'button', title: t ? t('schema.remove') : 'Remove', 'aria-label': t ? t('schema.remove') : 'Remove', onclick: () => remove(i) }, iconEl('close', { size: 10 })),
             );
         const row = el('div', { class: `sf-rep-row${node.group ? ' sf-rep-group' : ''}` }, el('div', { class: 'sf-rep-body' }, node.el), acts);
         return { row, set: node.set };
@@ -445,40 +446,42 @@ export function recordForm(schema, value, opts = {}) {
 
 /** Styles for the default sf-* class names (the OGraf Inspector passes its og-* classes instead). */
 export const CSS = `
-.sf-in { box-sizing:border-box; width:100%; min-height:24px; padding:3px 6px; border-radius:3px; border:1px solid var(--border); background:var(--bg-deep); color:var(--text); font:12px var(--sans); }
+.sf-in { box-sizing:border-box; width:100%; height:24px; padding:2px 5px; border-radius:0; border:1px solid var(--border); background:var(--bg-deep); color:var(--text); font:12.5px var(--sans); }
 .sf-in:focus { outline:none; border-color:var(--accent); }
 .sf-in:disabled { opacity:.6; cursor:default; }
-textarea.sf-in { min-height:56px; resize:vertical; font-family:var(--sans); }
-.sf-in.color { padding:0 2px; width:44px; }
-.sf-inline { display:flex; gap:4px; align-items:center; }
-.sf-mini { all:unset; font:10px var(--sans); padding:1px 5px; border-radius:3px; color:var(--text-faint); border:1px solid var(--border); cursor:pointer; white-space:nowrap; }
-.sf-mini:hover, .sf-mini:focus-visible { color:var(--text); border-color:var(--border-strong); }
+textarea.sf-in { height:auto; min-height:52px; resize:vertical; font-family:var(--sans); }
+.sf-in.color { padding:0 2px; width:40px; }
+.sf-inline { display:flex; gap:1px; align-items:stretch; }
+.sf-control .sf-mini { min-height:24px; padding:0 8px; }
 .sf-mini:disabled { opacity:.3; cursor:default; }
-.sf-info { flex:none; display:inline-flex; align-items:center; justify-content:center; width:13px; height:13px; border-radius:50%;
-  border:1px solid var(--border-strong); color:var(--text-faint); font:600 9px/1 var(--sans); font-style:normal; cursor:help; user-select:none; }
+.sf-mini .sc-ico { width:11px; height:11px; }
+.sf-info { flex:none; display:inline-flex; align-items:center; justify-content:center; width:12px; height:12px; border-radius:0;
+  border:1px solid var(--border-strong); color:var(--text-faint); font:600 9.5px/1 var(--sans); font-style:normal; cursor:help; user-select:none; }
 .sf-info:hover { color:var(--text); border-color:var(--accent); }
-/* whole-record forms */
-.sf-form { display:flex; flex-direction:column; gap:6px; min-width:0; }
-.sf-fields { display:flex; flex-direction:column; gap:6px; min-width:0; }
-.sf-field { display:grid; grid-template-columns:clamp(70px, 30%, 160px) minmax(0,1fr); gap:3px 8px; align-items:center; min-width:0; }
-.sf-field > .sf-label { display:flex; align-items:center; gap:5px; min-width:0; font-size:11px; color:var(--text-dim); white-space:normal; overflow-wrap:anywhere; }
+/* whole-record forms: one row grammar, label right-aligned against the control column */
+.sf-form { display:flex; flex-direction:column; gap:0; min-width:0; }
+.sf-fields { display:flex; flex-direction:column; gap:0; min-width:0; }
+.sf-field { display:grid; grid-template-columns:clamp(64px, 30%, 148px) minmax(0,1fr); }
+.sf-field > .sf-label { min-width:0; }
 .sf-field > .sf-label b { font-weight:600; color:var(--text); }
 .sf-field.sf-required > .sf-label b::after { content:' *'; color:var(--warn); }
-.sf-control { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.sf-control { display:flex; flex-direction:column; gap:0; min-width:0; }
 .sf-control > input[type='checkbox'] { align-self:flex-start; margin:0; }
-.sf-group { display:flex; flex-direction:column; gap:6px; padding-left:8px; border-left:1px solid var(--border); min-width:0; }
-.sf-group-h { display:flex; align-items:center; gap:5px; margin-bottom:2px; font-size:11px; color:var(--text-dim); }
+.sf-group { display:flex; flex-direction:column; gap:0; padding-left:7px; border-left:1px solid var(--border); min-width:0; }
+.sf-group-h { display:flex; align-items:center; gap:4px; margin-bottom:2px; font-size:12px; color:var(--text-dim); }
 .sf-group-h b { font-weight:600; color:var(--text); }
-.sf-rep-wrap { display:flex; flex-direction:column; gap:4px; min-width:0; }
-.sf-rep { display:flex; flex-direction:column; gap:4px; min-width:0; }
-.sf-rep-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; align-items:start; padding:5px 6px; border:1px solid var(--border); border-radius:4px; background:color-mix(in srgb, var(--panel) 55%, transparent); min-width:0; }
+.sf-rep-wrap { display:flex; flex-direction:column; gap:0; min-width:0; }
+.sf-rep { display:flex; flex-direction:column; gap:0; min-width:0; }
+.sf-rep-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0; align-items:start; padding:3px 4px; border:1px solid var(--border); border-radius:0; background:color-mix(in srgb, var(--panel) 55%, transparent); min-width:0; }
 .sf-rep-body { min-width:0; }
-.sf-rep-acts { display:flex; align-items:center; gap:2px; }
-.sf-add { all:unset; align-self:flex-start; font:11px var(--sans); padding:2px 7px; border-radius:3px; border:1px dashed var(--border-strong); color:var(--text-dim); cursor:pointer; }
-.sf-add:hover, .sf-add:focus-visible { color:var(--text); border-color:var(--accent); }
-.sf-err { font-size:10.5px; color:#fca5a5; }
+.sf-rep-acts { display:flex; align-items:center; gap:1px; }
+.sf-add { align-self:flex-start; font:11.5px var(--sans); color:var(--text-dim); }
+.sf-add:hover, .sf-add:focus-visible { color:var(--text); background:var(--border); }
+.sf-add .sc-ico { width:10px; height:10px; }
+.sf-err { font-size:11px; color:var(--err); }
 .sf-err:empty { display:none; }
 @container (max-width: 340px) {
-  .sf-field { grid-template-columns:1fr; gap:2px; }
+  .sf-field { grid-template-columns:1fr; gap:0; }
+  .sf-field > .sf-label { justify-content:flex-start; padding-right:0; text-align:left; }
 }
 `;

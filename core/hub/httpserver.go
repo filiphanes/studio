@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -211,13 +210,14 @@ func (h *Hub) handleInfo(w http.ResponseWriter, r *http.Request) {
 
 // ───────────────────────── extension HTTP mounts ─────────────────────────
 
-// handleExtHTTP forwards a request under a declared prefix as a NATS request on ext.<id>.http:
+// handleExtHTTP forwards a request under a declared prefix as a NATS request on ext.<id>.http (JSON; binary bodies travel as bodyBase64):
 //
 //	{ method, path, query, headers: { content-type, accept }, body }   (body: parsed JSON when the request says
-//	                                                                    it is JSON, otherwise text)
+//	                                                                    it is JSON, text for text, else bytes)
 //
-// and the backend answers { status?, headers?, body?, redirect? }. An object body is sent as JSON, a string as
-// text, unless the backend set content-type. A thrown handler error becomes a problem response with its code.
+// and the backend answers { status?, headers?, body?, redirect? }. A byte body is sent as is, a string as text and
+// anything else as JSON, unless the backend set content-type. A thrown handler error becomes a problem response
+// with its code.
 func (h *Hub) handleExtHTTP(w http.ResponseWriter, r *http.Request, id, prefix, status string) {
 	problem := func(code int, detail string) {
 		setCORS(w.Header())
@@ -231,6 +231,7 @@ func (h *Hub) handleExtHTTP(w http.ResponseWriter, r *http.Request, id, prefix, 
 		return
 	}
 	var body any
+	var bodyBase64 string
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 4*1024*1024+1))
 		if err != nil {
@@ -241,16 +242,22 @@ func (h *Hub) handleExtHTTP(w http.ResponseWriter, r *http.Request, id, prefix, 
 			problem(413, "request body over 4 MB")
 			return
 		}
-		if mt, _, _ := mime.ParseMediaType(r.Header.Get("content-type")); len(raw) > 0 && (mt == "application/json" || strings.HasSuffix(mt, "+json")) {
+		mt, _, _ := mime.ParseMediaType(r.Header.Get("content-type"))
+		switch {
+		case len(raw) == 0:
+		case mt == "application/json" || strings.HasSuffix(mt, "+json"):
 			if json.Unmarshal(raw, &body) != nil {
 				problem(400, "request body is not valid JSON")
 				return
 			}
-		} else if len(raw) > 0 {
+		case mt == "" || strings.HasPrefix(mt, "text/") || mt == "application/x-www-form-urlencoded" || strings.HasSuffix(mt, "+xml") || mt == "application/xml":
 			body = string(raw)
+		default:
+			body = nil
+			bodyBase64 = base64.StdEncoding.EncodeToString(raw) // binary
 		}
 	}
-	query := map[string]string{}
+	query := map[string]any{}
 	for k, v := range r.URL.Query() {
 		query[k] = v[len(v)-1]
 	}
@@ -264,11 +271,19 @@ func (h *Hub) handleExtHTTP(w http.ResponseWriter, r *http.Request, id, prefix, 
 	if sub == "" {
 		sub = "/"
 	}
-	req, _ := json.Marshal(map[string]any{
+	fwd := map[string]any{
 		"method": r.Method, "path": sub, "query": query,
 		"headers": map[string]any{"content-type": header("content-type"), "accept": header("accept")},
 		"body":    body,
-	})
+	}
+	if bodyBase64 != "" {
+		fwd["bodyBase64"] = bodyBase64
+	}
+	req, err := json.Marshal(fwd)
+	if err != nil {
+		problem(400, err.Error())
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	msg, err := h.nc.RequestWithContext(ctx, "ext."+id+".http", req)
@@ -291,64 +306,66 @@ func (h *Hub) handleExtHTTP(w http.ResponseWriter, r *http.Request, id, prefix, 
 		problem(code, failure)
 		return
 	}
-	var out struct {
-		Status     *int              `json:"status"`
-		Headers    map[string]string `json:"headers"`
-		Body       json.RawMessage   `json:"body"`
-		BodyBase64 string            `json:"bodyBase64"`
-		Redirect   string            `json:"redirect"`
-	}
-	if json.Unmarshal(msg.Data, &out) != nil {
+	out, ok := decodePayload(msg.Data, msg.Header.Get("Content-Type")).(map[string]any)
+	if !ok && len(msg.Data) > 0 {
 		problem(502, "the extension sent an invalid response")
 		return
 	}
 	hd := w.Header()
 	setCORS(hd)
 	code := 200
-	if out.Status != nil {
-		code = *out.Status
+	hasStatus := false
+	switch n := out["status"].(type) {
+	case int64:
+		code, hasStatus = int(n), true
+	case float64:
+		code, hasStatus = int(n), true
 	}
-	if out.Redirect != "" {
-		hd.Set("location", out.Redirect)
+	if redirect, _ := out["redirect"].(string); redirect != "" {
+		hd.Set("location", redirect)
 		hd.Set("cache-control", "no-cache")
-		if out.Status == nil {
+		if !hasStatus {
 			code = 302
 		}
 		w.WriteHeader(code)
 		return
 	}
 	hd.Set("cache-control", "no-store")
-	for k, v := range out.Headers {
-		hd.Set(k, v)
+	if headers, ok := out["headers"].(map[string]any); ok {
+		for k, v := range headers {
+			if s, ok := v.(string); ok {
+				hd.Set(k, s)
+			}
+		}
 	}
-	if out.BodyBase64 != "" {
-		raw, err := base64.StdEncoding.DecodeString(out.BodyBase64)
+	var payload []byte
+	defaultType := "application/json; charset=utf-8"
+	switch b := out["body"].(type) {
+	case nil:
+		if b64, _ := out["bodyBase64"].(string); b64 != "" {
+			raw, err := base64.StdEncoding.DecodeString(b64)
+			if err != nil {
+				problem(502, "the extension sent invalid base64")
+				return
+			}
+			payload, defaultType = raw, "application/octet-stream"
+		}
+	case []byte:
+		payload, defaultType = b, "application/octet-stream"
+	case string:
+		payload, defaultType = []byte(b), "text/plain; charset=utf-8"
+	default:
+		payload, err = json.Marshal(b)
 		if err != nil {
-			hd.Set("cache-control", "no-store")
-			problem(502, "the extension sent invalid base64")
+			problem(502, "the extension sent a body that is not JSON-compatible")
 			return
 		}
-		if hd.Get("content-type") == "" {
-			hd.Set("content-type", "application/octet-stream")
-		}
-		w.WriteHeader(code)
-		if r.Method != http.MethodHead {
-			w.Write(raw)
-		}
-		return
 	}
-	var text string
-	isText := len(out.Body) > 0 && out.Body[0] == '"' && json.Unmarshal(out.Body, &text) == nil
-	if hd.Get("content-type") == "" {
-		hd.Set("content-type", map[bool]string{true: "text/plain; charset=utf-8", false: "application/json; charset=utf-8"}[isText])
+	if hd.Get("content-type") == "" && payload != nil {
+		hd.Set("content-type", defaultType)
 	}
 	w.WriteHeader(code)
-	if r.Method == http.MethodHead || len(out.Body) == 0 {
-		return
-	}
-	if isText {
-		io.WriteString(w, text)
-	} else {
-		w.Write(bytes.TrimSpace(out.Body))
+	if r.Method != http.MethodHead && len(payload) > 0 {
+		w.Write(payload)
 	}
 }

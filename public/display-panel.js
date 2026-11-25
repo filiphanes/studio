@@ -17,7 +17,7 @@
  * The plan is KV `config.displays.plan`; live state is `displays.status`.
  */
 import van from 'vanjs-core';
-import { holdable } from '@studio/ui-kit';
+import { Btn, Field, IconBtn, iconEl } from '@studio/ui-kit';
 import { t, localized } from '@studio/i18n';
 import { outputDef } from '@studio/registry';
 import { extensionInfo, onExtensionsChange } from './extensions.js';
@@ -44,7 +44,7 @@ const STATUS_KEY = 'displays.status';
 
 const outputTitle = (o) => {
   const id = String(o.id ?? '').split('/')[1] ?? '';
-  const key = `outputs.${o.extension}.${id}`;
+  const key = `output.${o.extension}.${id}`;
   const v = t(key, null, o.extension);
   return v === key ? localized(o, 'title') ?? id : v;
 };
@@ -100,10 +100,7 @@ export const displaysPanel = {
     const scroll = div({ class: 'disp-scroll' });
     const windows = div({ class: 'disp-sec' });
     const list = div({ class: 'disp-list' });
-    const addBtn = button(
-      { class: 'btn xs', type: 'button', title: t('displays.addTitle'), onclick: () => addItem() },
-      `＋ ${t('displays.add')}`,
-    );
+    const addBtn = Btn({ class: 'disp-add', size: 'xs', icon: 'plus', label: t('displays.add'), title: t('displays.addTitle'), onClick: () => addItem() });
     const windowsHead = div(
       { class: 'disp-sec-h' },
       span(t('displays.windows')),
@@ -410,11 +407,8 @@ export const displaysPanel = {
         spellcheck: false,
         onchange: (e) => updateItem(item.id, { url: e.target.value.trim() }),
       });
-      const customField = div(
-        { class: 'disp-field', hidden: urlSel.value !== '__custom' },
-        label({ class: 'disp-label' }, t('displays.url')),
-        custom,
-      );
+      const customField = Field({ class: 'disp-url-field', label: t('displays.url'), control: custom });
+      customField.hidden = urlSel.value !== '__custom';
       urlSel.addEventListener('change', () => {
         const v = urlSel.value;
         customField.hidden = v !== '__custom';
@@ -455,37 +449,20 @@ export const displaysPanel = {
 
       const led = scLed({ state: 'off' });
       const state = span({ class: 'disp-state' }, t('displays.status.idle'));
-      const open = button(
-        {
-          class: 'disp-act',
-          type: 'button',
-          title: t('displays.openTitle'),
-          'aria-label': t('displays.openTitle'),
-          onclick: async () => {
-            await pendingSave;
-            run('displays.open', item.id);
-          },
+      const open = IconBtn({
+        class: 'disp-act',
+        icon: 'play',
+        title: t('displays.openTitle'),
+        onClick: async () => {
+          await pendingSave;
+          run('displays.open', item.id);
         },
-        '▶',
-      );
-      const close = button(
-        {
-          class: 'disp-act',
-          type: 'button',
-          title: t('displays.closeTitle'),
-          'aria-label': t('displays.closeTitle'),
-          onclick: () => run('displays.close', item.id),
-        },
-        '■',
-      );
-      const remove = button(
-        { class: 'disp-act del', type: 'button', title: t('displays.removeTitle'), 'aria-label': t('displays.removeTitle') },
-        '✕',
-      );
-      holdable(remove, { onConfirm: () => removeItem(item.id) });
+      });
+      const close = IconBtn({ class: 'disp-act', icon: 'stop', title: t('displays.closeTitle'), onClick: () => run('displays.close', item.id) });
+      const remove = IconBtn({ class: 'disp-act del', icon: 'close', title: t('displays.removeTitle'), hold: true, onClick: () => removeItem(item.id) });
 
       const card = div(
-        { class: 'disp-card' },
+        { class: 'disp-card sc-card' },
         div(
           { class: 'disp-card-h' },
           led,
@@ -497,21 +474,20 @@ export const displaysPanel = {
         ),
         div(
           { class: 'disp-card-b' },
-          div({ class: 'disp-field' }, label({ class: 'disp-label' }, t('displays.output')), urlSel),
+          Field({ label: t('displays.output'), control: urlSel }),
           customField,
-          div(
-            { class: 'disp-field' },
-            label({ class: 'disp-label' }, t('displays.screen')),
-            div(
+          Field({
+            label: t('displays.screen'),
+            control: div(
               { class: 'disp-inline' },
               screenSel,
               item.screen && !found && screens.length
-                ? span({ class: 'disp-warn', title: t('displays.screenMissing') }, '⚠')
+                ? span({ class: 'disp-warn', title: t('displays.screenMissing') }, iconEl('warning', { size: 12 }))
                 : null,
             ),
-          ),
-          div({ class: 'disp-field' }, label({ class: 'disp-label' }, t('displays.mode')), modeSel),
-          div({ class: 'disp-field' }, label({ class: 'disp-label' }, t('displays.browser')), browserSel),
+          }),
+          Field({ label: t('displays.mode'), control: modeSel }),
+          Field({ label: t('displays.browser'), control: browserSel }),
           div({ class: 'disp-status-line' }, state, span({ class: 'disp-grow' }), autoBox),
         ),
       );
@@ -543,7 +519,7 @@ export const displaysPanel = {
 
     ctx.header.addSpacer();
     const startBtn = ctx.header.addButton({
-      icon: '▶',
+      icon: 'play',
       label: t('displays.startAll'),
       title: t('displays.startTitle'),
       onClick: async () => {
@@ -552,14 +528,14 @@ export const displaysPanel = {
       },
     });
     const stopBtn = ctx.header.addButton({
-      icon: '■',
+      icon: 'stop',
       label: t('displays.stopAll'),
       title: t('displays.stopTitle'),
       hold: true,
       onClick: () => run('displays.stop'),
     });
     const reloadBtn = ctx.header.addButton({
-      icon: '↻',
+      icon: 'refresh',
       title: t('displays.reloadTitle'),
       onClick: () => run('displays.reload'),
     });
@@ -595,8 +571,8 @@ export const displaysPanel = {
       renderHeader();
       renderNotice();
     });
-    const offOutputs = ctx.kv.watch('outputs.>', (key, value) => {
-      const [extId, outputId] = key.slice('outputs.'.length).split('.');
+    const offOutputs = ctx.kv.watch('output.>', (key, value) => {
+      const [extId, outputId] = key.slice('output.'.length).split('.');
       const id = `${extId}/${outputId}`;
       if (value === undefined) outputs.delete(id);
       else outputs.set(id, value);

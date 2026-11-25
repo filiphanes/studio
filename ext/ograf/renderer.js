@@ -9,8 +9,8 @@
  *   renderer.html?thumb=<id>&main=<url>&data=<json>  one graphic for browser thumbnails (default data,
  *                                          or the preset's data when the query carries it)
  *
- * The layer list comes from KV `ograf.renderers.<id>` (`sources` keyed by stable source key, with `layers`
- * as the ordered compatibility view; reconnects and late joiners rebuild from it). Graphic
+ * The layer list comes from the renderer's KV keys (`channel.ograf.<id>` and `ograf.<id>.<source>.…`, assembled by
+ * ./state.js; reconnects and late joiners rebuild from them, and a burst of writes is applied once). Graphic
  * methods arrive as requests on `ograf.renderer.<id>.exec` and are run in order per GraphicInstance, after
  * load() has resolved, as the OGraf spec requires. Removing a source removes the element and calls dispose().
  */
@@ -19,6 +19,7 @@ import { apiFetch } from '@studio/http';
 import { mediaKindOfFile } from '/media-channel.js';
 import { MediaFollower } from '/media-follower.js';
 import { playMedia } from '/media-play.js';
+import { mediaChannelOfLink, parseLink, watchRendererState } from './state.js';
 
 const q = new URLSearchParams(location.search);
 const thumbId = q.get('thumb');
@@ -290,9 +291,11 @@ if (thumbId) {
   let syncRaf = 0;
   let syncRetry = 0;
 
+  /** The media channel whose file feeds a source (a `media.<ch>.live#file` link), or null. */
   function mediaChannelOf(key) {
     for (const link of Object.values(state?.links?.[key] ?? {})) {
-      if (link?.value === 'file' && typeof link.presenter === 'string' && link.presenter.startsWith('media.')) return link.presenter.slice(6);
+      const p = parseLink(link);
+      if (p?.path === 'file' && mediaChannelOfLink(p)) return mediaChannelOfLink(p);
     }
     return null;
   }
@@ -405,12 +408,12 @@ if (thumbId) {
   });
 
   let chain = Promise.resolve();
-  bus.kv.watch(`ograf.renderers.${rid}`, (_k, v) => (chain = chain.then(() => reconcile(v ?? null)).catch((err) => console.error(err))));
+  watchRendererState(bus.kv, rid, (st) => (chain = chain.then(() => reconcile(st)).catch((err) => console.error(err))));
   // Every renderer page — the OBS output and the Preview/Compositor panels — executes and answers the
   // backend's method requests: the first reply wins, every page runs the method (queue groups are off),
   // and previews keep working when no output page is connected at all. Presence likewise: any page counts.
   bus.serve(`ograf.renderer.${rid}.exec`, exec);
-  bus.subscribe('ograf.graphics.changed', () => infos.clear());
+  bus.subscribe('event.ograf.graphics', () => infos.clear());
   bus.on('status', (st) => st === 'online' && bus.publish(`ograf.renderer.${rid}.hello`)); // presence for the backend
   requestSync();
   bus.connect();

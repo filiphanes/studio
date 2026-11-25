@@ -18,7 +18,7 @@
   "ephemeral": [
     "displays.status"
   ],
-  "schemas": {
+  "properties": {
     "config.displays.plan": {
       "type": "object",
       "titleKey": "schemas.plan",
@@ -192,6 +192,45 @@
               "titleKey": "schemas.item.auto",
               "default": true
             }
+          }
+        }
+      }
+    }
+  },
+  "actions": {
+    "start": {},
+    "stop": {
+      "idempotent": true
+    },
+    "restart": {},
+    "reload": {},
+    "detect": {
+      "safe": true
+    },
+    "open": {
+      "input": {
+        "type": [
+          "object",
+          "string",
+          "null"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "close": {
+      "input": {
+        "type": [
+          "object",
+          "string",
+          "null"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
           }
         }
       }

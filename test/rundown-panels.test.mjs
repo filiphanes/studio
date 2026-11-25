@@ -185,17 +185,46 @@ test(
     });
     const hub = await startHub({
       seed: {
-        'layouts.rundown-test': { id: 'rundown-test', name: 'Rundown test', order: 9, tree: tree('rundown/rundown', 'rundown/cue') },
+        'layout.rundown-test': { id: 'rundown-test', name: 'Rundown test', order: 9, tree: tree('rundown/rundown', 'rundown/cue') },
         'rundown.list.show': {
           id: 'show',
           name: 'Show',
+          format: 2,
           items: [
-            { id: 'cue-a', title: 'Opening graphic', effects: [{ address: 'probe.browser', value: 'a' }] },
-            { id: 'cue-b', title: 'First song', effects: [{ subject: 'lyrics.cmd.load', value: { path: 'songs/test/one.txt', go: 0 } }], continue: 'manual' },
-            { id: 'cue-g', title: 'Breaking news', effects: [{ subject: 'ograf.cmd.play', value: { graphic: 'breaking-news', data: { label: 'ALERT', headline: 'Studio Hub takeover', accent: '#d0021b', placement: 'bottom' } } }] },
-            { id: 'cue-l', title: 'Stage look', effects: [{ subject: 'dmx.fader.3', value: 0.8 }] },
+            { id: 'cue-a', title: 'Opening graphic', effects: [{ address: '$bus.probe.browser', value: 'a' }] },
+            {
+              id: 'cue-b',
+              title: 'First song',
+              effects: [
+                { address: 'lyrics.song', value: 'songs/test/one.txt' },
+                { address: 'lyrics.index', value: 0 },
+              ],
+              continue: 'manual',
+            },
+            {
+              id: 'cue-g',
+              title: 'Breaking news',
+              effects: [
+                { address: 'ograf.main.breaking-news.graphic', value: 'breaking-news' },
+                { address: 'ograf.main.breaking-news.data.label', value: 'ALERT' },
+                { address: 'ograf.main.breaking-news.data.headline', value: 'Studio Hub takeover' },
+                { address: 'ograf.main.breaking-news.data.loop', value: false },
+                { address: 'ograf.main.breaking-news.data.accent', value: '#d0021b' },
+                { address: 'ograf.main.breaking-news.data.placement', value: 'bottom' },
+                { address: 'ograf.main.breaking-news.playing', value: true },
+              ],
+            },
+            { id: 'cue-l', title: 'Stage look', effects: [{ address: 'dmx.main.ch.3', value: 0.8 }] },
             { id: 'cue-n', title: 'Sound check', effects: [] },
-            { id: 'cue-d', title: 'Spare verse', enabled: false, effects: [{ subject: 'lyrics.cmd.load', value: { path: 'songs/test/two.txt', go: 0 } }] },
+            {
+              id: 'cue-d',
+              title: 'Spare verse',
+              enabled: false,
+              effects: [
+                { address: 'lyrics.song', value: 'songs/test/two.txt' },
+                { address: 'lyrics.index', value: 0 },
+              ],
+            },
           ],
         },
         'rundown.active': 'show',
@@ -279,24 +308,31 @@ test(
     }
     await page1.shot('01-rundown-mounted');
 
+    // Cue items are runtime KV records (cue.<ext>.<id>) registered by the backends: the editors below
+    // depend on them (a registered parameter shows just its form), so wait for them first.
+    const cueKeys = ['cue.lyrics.song', 'cue.bible.verse', 'cue.ograf.graphic', 'cue.dmx.light'];
+    await until(async () => (await Promise.all(cueKeys.map((k) => bus.kv.fetch(k).catch(() => null)))).every(Boolean), {
+      what: 'registered cue items',
+    });
+
     // Clicking a row selects it: the Cue panel renders the structured editor for its flat effects.
     await page1.eval(`document.querySelector('.rd-rows .rd-cue').click()`);
     await until(() => page1.eval(`document.querySelectorAll('.rd-fx').length`), { what: 'the effect block to render' });
-    assert.equal(await page1.eval(`document.querySelector('.rd-fx-subj').textContent`), 'probe.browser');
+    assert.equal(await page1.eval(`document.querySelector('.rd-fx-subj').textContent`), '$bus.probe.browser');
     assert.equal(await page1.eval(`[...document.querySelectorAll('.rd-fx-b input')].every((i) => i.type === 'text')`), true, 'an address effect edits its address and value as text');
-    assert.equal(await page1.eval(`document.querySelector('.rd-fx-b input.sf-in')?.value`), 'probe.browser', 'the raw editor has one Address field');
-    assert.equal(await page1.eval(`document.querySelectorAll('.rd-fx-b [type=radio]').length`), 0, 'no Bus/KV mode radios: the address decides the channel');
+    assert.equal(await page1.eval(`document.querySelector('.rd-fx-b input.sf-in')?.value`), '$bus.probe.browser', 'the raw editor has one Address field');
+    assert.equal(await page1.eval(`document.querySelectorAll('.rd-fx-b [type=radio]').length`), 0, 'no Bus/KV mode radios: the address decides what the effect does');
     await page1.shot('01b-address-cue');
 
-    // The second cue is a song: the structured song editor with the go-live checkbox.
+    // The second cue is a song: two parameter writes, each edited with the form the lyrics manifest declares.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].click()`);
-    await until(() => page1.eval(`document.querySelector('.rd-fx-subj').textContent === 'lyrics.cmd.load'`), { what: 'the song cue editor' });
-    assert.equal(await page1.eval(`document.querySelectorAll('.rd-fx-b input[type=checkbox]:checked').length`), 1, 'go live on fire is on');
-    // The payload comes from the lyrics extension's schema (`$bus.lyrics.cmd.load`), not a hand-written card.
+    await until(() => page1.eval(`document.querySelector('.rd-fx-subj')?.textContent === 'lyrics.song'`), { what: 'the song cue editor' });
+    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-fx-subj')].map((e) => e.textContent)`), ['lyrics.song', 'lyrics.index']);
     assert.equal(await page1.eval(`document.querySelector('.rd-fx-b input.sf-in')?.value`), 'songs/test/one.txt', 'the schema form renders the song path');
+    assert.equal(await page1.eval(`document.querySelectorAll('.rd-fx')[1].querySelector('input[type=number]')?.value`), '0', 'the verse is a number field');
     assert.deepEqual(
-      await page1.eval(`[...document.querySelectorAll('.rd-fx-b .sf-label')].map((e) => e.textContent.trim())`),
-      ['Song', 'Go live after loading'],
+      await page1.eval(`[...document.querySelectorAll('.rd-fx-b .sf-label b')].map((e) => e.textContent.trim())`),
+      ['Song', 'Verse'],
     );
     // A lyric-line search must survive the shared autocomplete: async sources are already filtered by
     // the backend, so it must not re-rank them by title/path (the query is in the lyric snippet).
@@ -312,14 +348,15 @@ test(
     await until(() => page1.eval(`[...document.querySelectorAll('.picker.ac .picker-item')].some((e) => e.textContent.includes('one'))`), { what: 'the lyric-line search result' });
     // An edit is debounced and merged into the cue record by the shared form.
     await page1.eval(`(() => { const i = document.querySelector('.rd-fx-b input.sf-in'); i.focus(); i.value = 'songs/test/two.txt'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.[1]?.effects?.[0]?.value?.path === 'songs/test/two.txt', { what: 'the cue value write' });
+    await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.[1]?.effects?.[0]?.value === 'songs/test/two.txt', { what: 'the cue value write' });
     await page1.eval(`document.activeElement?.blur()`);
     await page1.shot('02-song-cue');
 
-    // The third cue is a graphic: the manifest's schema drives the shared form (selects, colors, numbers).
+    // The third cue is a graphic: the graphic effect, then one effect per data field, each edited with the
+    // graphic manifest's field schema (selects, colors, checkboxes).
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[2].click()`);
-    await until(() => page1.eval(`document.querySelector('.rd-fx-subj').textContent === 'ograf.cmd.play'`), { what: 'the graphic cue editor' });
-    await until(() => page1.eval(`document.querySelectorAll('.rd-fx-b .sf-in').length >= 8 && document.querySelectorAll('.rd-fx-b input[type=color]').length >= 1`), {
+    await until(() => page1.eval(`document.querySelector('.rd-fx-subj')?.textContent === 'ograf.main.breaking-news.graphic'`), { what: 'the graphic cue editor' });
+    await until(() => page1.eval(`document.querySelectorAll('.rd-fx-b .sf-in').length >= 4 && document.querySelectorAll('.rd-fx-b input[type=color]').length >= 1`), {
       timeout: 20_000,
       what: 'the schema form fields for the graphic',
     });
@@ -333,7 +370,7 @@ test(
     // "centered"): every control in the form starts at the same left indent.
     const align = await page1.eval(
       `(() => {
-        const scope = document.querySelector('.rd-fx-b');
+        const scope = document.querySelector('.rd-fx')?.parentElement;
         const box = scope?.querySelector('input[type=checkbox]');
         const text = [...(scope?.querySelectorAll('input') ?? [])].find((i) => i.value === 'ALERT');
         return { box: box ? Math.round(box.getBoundingClientRect().left) : null,
@@ -345,31 +382,34 @@ test(
     assert.ok(Math.abs(align.box - align.text) <= 2, `form controls share the left indent (checkbox=${align.box}px, text=${align.text}px)`);
     await page1.shot('03-graphic-cue');
 
-    // A graphic data field goes through the same debounced merge (the graphic card's own editor, not
-    // the shared schema form): edit the label and let the queue write it into the effect's value.
+    // A graphic data field goes through the same debounced merge: edit the label and let the queue write
+    // it into that field's effect.
     await page1.eval(`(() => { const i = [...document.querySelectorAll('.rd-fx-b input')].find((x) => x.value === 'ALERT'); i.focus(); i.value = 'BREAKING'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.[2]?.effects?.[0]?.value?.data?.label === 'BREAKING', { what: 'the graphic data write' });
+    await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.[2]?.effects?.find((fx) => fx.address === 'ograf.main.breaking-news.data.label')?.value === 'BREAKING', {
+      what: 'the graphic data write',
+    });
     await page1.eval(`document.activeElement?.blur()`);
 
-    // Cue items are runtime KV records (cues.<ext>.<id>) registered by the backends; the empty cue
-    // lists them in menu order, with the generic Address item last.
-    const cueKeys = ['cues.lyrics.song', 'cues.bible.verse', 'cues.ograf.graphic', 'cues.dmx.light'];
-    await until(async () => (await Promise.all(cueKeys.map((k) => bus.kv.fetch(k).catch(() => null)))).every(Boolean), {
-      what: 'registered cue items',
-    });
+    // The fourth cue is a light: channel and level, the channel being part of the address.
+    await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].click()`);
+    await until(() => page1.eval(`document.querySelector('.rd-fx-subj')?.textContent === 'dmx.main.ch.3'`), { what: 'the light cue editor' });
+    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-fx-b input[type=number]')].map((i) => i.value)`), ['3', '0.8']);
+
+    // The empty cue lists the registered cue items in menu order, with the generic Address item last.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[4].click()`);
     await until(() => page1.eval(`document.querySelectorAll('.rd-add-opt').length >= 5`), { what: 'cue items in the empty state' });
-    assert.deepEqual(
-      await page1.eval(`[...document.querySelectorAll('.rd-add-opt')].map((e) => e.lastChild.textContent)`),
-      ['Song', 'Verse', 'Graphic', 'Light', 'Address'],
-    );
+    // Other extensions may register more items; these keep their relative order and Address stays last.
+    const addOpts = await page1.eval(`[...document.querySelectorAll('.rd-add-opt')].map((e) => e.lastChild.textContent)`);
+    const known = ['Song', 'Verse', 'Graphic', 'Light'];
+    assert.deepEqual(addOpts.filter((x) => known.includes(x)), known, `cue items in menu order (got ${JSON.stringify(addOpts)})`);
+    assert.equal(addOpts.at(-1), 'Address');
     await page1.shot('03b-empty-cue');
 
     // The registry is runtime: disabling an extension clears its cue records; enabling it registers again.
     await bus.request('hub.ext.toggle', { id: 'dmx', enabled: false });
-    await until(async () => (await bus.kv.fetch('cues.dmx.light').catch(() => null)) === undefined, { what: 'cue removed with the extension' });
+    await until(async () => (await bus.kv.fetch('cue.dmx.light').catch(() => null)) === undefined, { what: 'cue removed with the extension' });
     await bus.request('hub.ext.toggle', { id: 'dmx', enabled: true });
-    await until(async () => (await bus.kv.fetch('cues.dmx.light').catch(() => null)) !== undefined, { what: 'cue registered again' });
+    await until(async () => (await bus.kv.fetch('cue.dmx.light').catch(() => null)) !== undefined, { what: 'cue registered again' });
 
     // GO through the UI drives the engine: the playhead lands on the first cue, and the row shows on air.
     await page1.eval(`document.querySelector('.rd-go').click()`);
@@ -378,6 +418,11 @@ test(
     assert.equal(await page1.eval(`document.querySelector('.rd-go-next').textContent`), 'Next: First song');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue.up').length`), 1, 'the next cue is marked up');
     await page1.shot('04-go-onair');
+
+    // A row's ▶ fires that cue now: the panel writes the parameter rundown.cue and the engine takes it.
+    await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].querySelector('.rd-act').click()`);
+    await until(async () => (await bus.kv.fetch('rundown.live'))?.cue === 'cue-l', { what: 'the row fire to take the cue' });
+    assert.equal(await bus.kv.fetch('rundown.cue'), 'cue-l');
 
     // Zero console errors: hot panels must not throw.
     assert.deepEqual(page1.errors(), []);

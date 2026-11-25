@@ -13,7 +13,7 @@ import (
 // How an extension backend is started. The manifest's "backend" is one of:
 //
 //	"backend.js"                       Node (.js .mjs .cjs) through sdk/node/host.js: the classic ctx API
-//	"backend.py"                       Python 3 (sdk/python is on PYTHONPATH)
+//	"backend.py"                       Python 3 (any NATS client, e.g. nats-py, speaks the backend contract)
 //	"bin/driver"                       any executable inside the extension folder
 //	{ "command": "bin/driver" | "deno" | { "darwin-arm64": "bin/drv-mac", "windows": "bin/drv.exe", … },
 //	  "args": ["--fast"], "entry": "main.ts" }

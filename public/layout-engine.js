@@ -19,7 +19,7 @@
  */
 import van from 'vanjs-core';
 import { t } from '@studio/i18n';
-import { cx, holdable } from '@studio/ui-kit';
+import { cx, holdable, iconEl } from '@studio/ui-kit';
 import { markUsed } from '@studio/actions';
 import * as actions from '@studio/actions';
 
@@ -60,14 +60,14 @@ export function openMenu(anchor, items, { fromKeyboard = false } = {}) {
           ? div(
               { class: 'picker-row', role: 'group' },
               it.row.map((b) =>
-                button({ type: 'button', class: cx('picker-act', b.active && 'active', b.danger && 'danger'), title: b.title ?? '', 'aria-label': b.title ?? '', onclick: run(b.onClick) }, b.icon),
+                button({ type: 'button', class: cx('picker-act', b.active && 'active', b.danger && 'danger'), title: b.title ?? '', 'aria-label': b.title ?? '', onclick: run(b.onClick) }, iconEl(b.icon, { size: 14 })),
               ),
             )
           : it.group
             ? div({ class: 'picker-group', 'aria-hidden': 'true' }, it.group)
             : button(
                 { type: 'button', class: cx('picker-item', it.active && 'active'), title: it.title ?? '', disabled: !!it.disabled, onclick: run(it.onClick) },
-                span({ class: 'picker-ico', 'aria-hidden': 'true' }, it.icon ?? ''),
+                span({ class: 'picker-ico', 'aria-hidden': 'true' }, iconEl(it.icon, { size: 14 })),
                 it.label,
               ),
     ),
@@ -640,20 +640,20 @@ export class LayoutEngine {
     const items = () => [
       {
         row: [
-          { icon: '◫', title: t('engine.splitH'), onClick: () => this.splitPane(node.id, 'horizontal') },
-          { icon: '⊟', title: t('engine.splitV'), onClick: () => this.splitPane(node.id, 'vertical') },
-          { icon: solo ? '⧉' : '⛶', title: t(solo ? 'engine.restore' : 'engine.maximize'), active: solo, onClick: () => this.toggleSolo(node.id) },
-          { icon: '×', title: t('engine.close'), danger: true, onClick: () => this.closePane(node.id) },
+          { icon: 'splitH', title: t('engine.splitH'), onClick: () => this.splitPane(node.id, 'horizontal') },
+          { icon: 'splitV', title: t('engine.splitV'), onClick: () => this.splitPane(node.id, 'vertical') },
+          { icon: solo ? 'restore' : 'maximize', title: t(solo ? 'engine.restore' : 'engine.maximize'), active: solo, onClick: () => this.toggleSolo(node.id) },
+          { icon: 'close', title: t('engine.close'), danger: true, onClick: () => this.closePane(node.id) },
         ],
       },
       ...[...this.#groups()].flatMap(([g, defs]) => [
         { group: g },
-        ...defs.map((d) => ({ icon: d.icon ?? '▪', label: d.title, title: d.description ?? '', active: d.id === active.panel, onClick: () => this.setPanel(node.id, active.id, d.id) })),
+        ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, title: d.description ?? '', active: d.id === active.panel, onClick: () => this.setPanel(node.id, active.id, d.id) })),
       ]),
     ];
     const open = (e) => openMenu(e.currentTarget, items(), { fromKeyboard: e.detail === 0 });
     if (compact)
-      return button({ class: cx('hdr-btn', 'pane-menu-btn', solo && 'active'), title: t('engine.paneMenu'), 'aria-label': t('engine.paneMenu'), 'aria-haspopup': 'menu', onclick: open }, '⋯');
+      return button({ class: cx('hdr-btn', 'pane-menu-btn', solo && 'active'), title: t('engine.paneMenu'), 'aria-label': t('engine.paneMenu'), 'aria-haspopup': 'menu', onclick: open }, iconEl('more', { size: 14 }));
     return button(
       {
         class: cx('panel-menu', !def && 'missing', solo && 'solo'),
@@ -661,7 +661,7 @@ export class LayoutEngine {
         'aria-haspopup': 'menu',
         onclick: open,
       },
-      span({ class: 'pm-ico' }, def?.icon ?? '⚠'),
+      span({ class: 'pm-ico' }, iconEl(def?.icon ?? 'panel', { size: 13 })),
       span({ class: 'pm-title' }, def?.title ?? t('engine.unavailable', { id: active.panel })),
     );
   }
@@ -724,7 +724,7 @@ export class LayoutEngine {
             this.moveTab(this.dragTab, node.id, 'strip', i);
           },
         },
-        span({ class: 'tab-ico' }, def?.icon ?? '▪'),
+        span({ class: 'tab-ico' }, iconEl(def?.icon ?? 'panel', { size: 12 })),
         span({ class: 'tab-title' }, this.hosts.get(tab.id)?.title ?? def?.title ?? tab.panel),
         button(
           {
@@ -735,7 +735,7 @@ export class LayoutEngine {
               this.closeTab(node.id, tab.id);
             },
           },
-          '×',
+          iconEl('close', { size: 11 }),
         ),
       );
       return tabEl;
@@ -755,7 +755,7 @@ export class LayoutEngine {
         },
         tabs,
       ),
-      button({ class: 'hdr-btn tab-add', title: t('engine.addTab'), 'aria-label': t('engine.addTab'), onclick: (e) => this.#openPicker(e.currentTarget, (id) => this.addTab(node.id, id), e.detail === 0) }, '+'),
+      button({ class: 'hdr-btn tab-add', title: t('engine.addTab'), 'aria-label': t('engine.addTab'), onclick: (e) => this.#openPicker(e.currentTarget, (id) => this.addTab(node.id, id), e.detail === 0) }, iconEl('plus', { size: 13 })),
       this.#panelMenu(node, active, { compact: true }),
     );
   }
@@ -790,7 +790,7 @@ export class LayoutEngine {
   #openPicker(anchor, onPick, fromKeyboard = false) {
     openMenu(
       anchor,
-      [...this.#groups(true)].flatMap(([g, defs]) => [{ group: g }, ...defs.map((d) => ({ icon: d.icon ?? '▪', label: d.title, title: d.description ?? '', onClick: () => onPick(d.id) }))]),
+      [...this.#groups(true)].flatMap(([g, defs]) => [{ group: g }, ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, title: d.description ?? '', onClick: () => onPick(d.id) }))]),
       { fromKeyboard },
     );
   }
@@ -942,7 +942,7 @@ export class LayoutEngine {
     const header = {
       element: H,
       addButton: ({ icon, label, title, onClick, variant, active = false, disabled = false, hold = false } = {}) => {
-        const ico = span({ class: 'tb-ico' }, icon ?? '');
+        const ico = span({ class: 'tb-ico' }, icon ? iconEl(icon, { size: 12 }) : '');
         const lbl = span({ class: 'tb-label' }, label ?? '');
         const handle = {};
         const b = add(
@@ -957,7 +957,7 @@ export class LayoutEngine {
           el: b,
           setActive: (v) => b.classList.toggle('active', !!v),
           setLabel: (v) => (lbl.textContent = v ?? ''),
-          setIcon: (v) => (ico.textContent = v ?? ''),
+          setIcon: (v) => (v ? ico.replaceChildren(iconEl(v, { size: 12 })) : ico.replaceChildren()),
           setTitle: (v) => (b.title = v ?? ''),
           setDisabled: (v) => (b.disabled = !!v),
           remove: () => b.remove(),
@@ -1127,12 +1127,13 @@ export class LayoutEngine {
     if (!strip) {
       strip = div(
         { class: 'panel-rt-error' },
+        span({ class: 'rt-ico', 'aria-hidden': 'true' }, iconEl('warning', { size: 12 })),
         span({ class: 'rt-msg' }),
         button({ class: 'btn xs', onclick: () => this.reloadHost(host.tabId) }, t('engine.reload')),
-        button({ class: 'btn xs ghost', title: t('engine.dismiss'), onclick: () => strip.remove() }, '×'),
+        button({ class: 'btn xs ghost', title: t('engine.dismiss'), onclick: () => strip.remove() }, iconEl('close', { size: 12 })),
       );
       host.el.prepend(strip);
     }
-    strip.querySelector('.rt-msg').textContent = `⚠ ${err?.message ?? err}${host.errors > 1 ? `  (×${host.errors})` : ''}`;
+    strip.querySelector('.rt-msg').textContent = `${err?.message ?? err}${host.errors > 1 ? `  (×${host.errors})` : ''}`;
   }
 }

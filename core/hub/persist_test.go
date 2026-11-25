@@ -40,6 +40,35 @@ func TestMigrateRenamedExtensions(t *testing.T) {
 	}
 }
 
+func TestMigrateSingularNamespaces(t *testing.T) {
+	got := migrateState(map[string]json.RawMessage{
+		"layouts.worship":         raw(`{"id":"worship"}`),
+		"layout.graphics":         raw(`{"id":"graphics"}`),
+		"instances.media.program": raw(`{"name":"Program"}`),
+		"channel.media.program":   raw(`{"name":"Kept"}`),
+		"instances.ograf.main":    raw(`{"name":"Main"}`),
+		"oscquery.lyrics":         raw(`{"id":"lyrics"}`),
+		"lyrics.activeSetlist":    raw(`"list/current.txt"`),
+		"timer.tally":             raw(`true`),
+		"timer.onair":             raw(`{"running":false}`),
+	})
+	want := map[string]string{
+		"layout.worship":        `{"id":"worship"}`,
+		"layout.graphics":       `{"id":"graphics"}`,
+		"channel.media.program": `{"name":"Kept"}`, // the new name wins
+		"channel.ograf.main":    `{"name":"Main"}`,
+		"timer.onair":           `{"running":false}`,
+	}
+	if len(got) != len(want) {
+		t.Errorf("got %d keys, want %d: %v", len(got), len(want), got)
+	}
+	for key, value := range want {
+		if string(got[key]) != value {
+			t.Errorf("%s = %s, want %s", key, got[key], value)
+		}
+	}
+}
+
 func TestMigrateKeymap(t *testing.T) {
 	got := migrateKeymap(raw(`{
 		"scripture.blank": ["h"],

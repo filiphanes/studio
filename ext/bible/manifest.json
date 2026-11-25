@@ -14,21 +14,6 @@
   "http": [
     "/bible/v1"
   ],
-  "panels": [
-    {
-      "id": "operator",
-      "title": "Bible",
-      "icon": "✝",
-      "module": "./operator.js",
-      "description": "Type a reference or search words, then click verses to send them live",
-      "i18n": {
-        "sk": {
-          "title": "Bíblia",
-          "description": "Napíšte odkaz alebo hľadané slová a kliknutím pošlite verše naživo"
-        }
-      }
-    }
-  ],
   "outputs": [
     {
       "id": "lower",
@@ -61,10 +46,36 @@
       }
     }
   ],
-  "schemas": {
-    "$bus.bible.cmd.ref": {
+  "properties": {
+    "bible.ref": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "titleKey": "schemas.ref",
+      "descriptionKey": "schemas.ref.description"
+    },
+    "bible.translation": {
       "type": "string",
-      "titleKey": "schemas.ref"
+      "titleKey": "schemas.translation",
+      "descriptionKey": "schemas.translation.description"
+    },
+    "bible.translation2": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "titleKey": "schemas.translation2",
+      "descriptionKey": "schemas.translation2.description"
+    },
+    "bible.blank": {
+      "type": "boolean",
+      "titleKey": "schemas.blank"
+    },
+    "bible.live": {
+      "type": "object",
+      "readOnly": true,
+      "titleKey": "schemas.live"
     }
   },
   "config": {
@@ -78,5 +89,46 @@
       "nkjv",
       "nlt"
     ]
+  },
+  "actions": {
+    "blank": {
+      "keys": [
+        "b"
+      ],
+      "scope": "panel",
+      "input": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      }
+    },
+    "next": {
+      "keys": [
+        "arrowright",
+        "arrowdown",
+        "pagedown",
+        "space"
+      ],
+      "scope": "panel"
+    },
+    "prev": {
+      "keys": [
+        "arrowleft",
+        "arrowup",
+        "pageup"
+      ],
+      "scope": "panel"
+    },
+    "clear": {
+      "keys": [
+        "escape"
+      ],
+      "scope": "panel",
+      "idempotent": true
+    }
+  },
+  "events": {
+    "error": {}
   }
 }

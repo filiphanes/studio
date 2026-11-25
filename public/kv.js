@@ -4,13 +4,15 @@
  *
  *   kv.watch(pattern, (key, value, { operation, revision, updated, initial }) => …) → unwatch()  (unwatch.ready: Promise)
  *   kv.put(key, value, { expect }) → { ok, revision }   kv.delete(key) → { ok, deleted }   kv.fetch(key) → value
+ *   kv.set(key, value) → { ok, revision }   latest-wins put for a parameter that changes fast (a fader drag):
+ *                                           one write per key in flight, only the newest waiting value follows
  *   kv.get(key) / kv.entry(key) / kv.entries(pattern)   from the watch cache
  *
  * A watch is an ordered JetStream consumer, one per pattern per client, shared by every watcher of that pattern.
  * After a reconnect (or a hub restart: a new, empty bucket) it replays again and reports keys deleted meanwhile.
  */
 import { Kvm } from './vendor/node_modules/@jsr/nats-io__kv/src/mod.js';
-import { decode, encodeJSON } from './payload.js';
+import { decodeJSON as decode, encodeJSON } from './payload.js';
 import { isValidSubject, matchSubject } from './subject.js';
 
 export class Kv {
@@ -22,6 +24,7 @@ export class Kv {
     this._js = null;
     this._bucketName = 'studio';
     this._bucket = null;
+    this._sets = new Map(); // key → { value, dirty, promise }: latest-wins writes in flight
   }
 
   /** Connected: (re)start every watch on this JetStream context. */
@@ -69,6 +72,31 @@ export class Kv {
       throw err;
     }
     return { ok: true, revision };
+  }
+
+  /** Latest-wins write: while a put of this key is in flight, newer values replace each other and only the last is written. */
+  set(key, value) {
+    const pending = this._sets.get(key);
+    if (pending) {
+      pending.value = value;
+      pending.dirty = true;
+      return pending.promise;
+    }
+    const st = { value, dirty: false };
+    st.promise = (async () => {
+      try {
+        let res;
+        do {
+          st.dirty = false;
+          res = await this.put(key, st.value);
+        } while (st.dirty);
+        return res;
+      } finally {
+        this._sets.delete(key);
+      }
+    })();
+    this._sets.set(key, st);
+    return st.promise;
   }
 
   async delete(key) {

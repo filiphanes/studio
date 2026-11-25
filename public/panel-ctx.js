@@ -1,17 +1,17 @@
 /**
  * The panel contract, shared by the shell and the panel page (panel.html) — one implementation.
  *
- *   getPanelDef(id) / getPanels()     the panel catalog: built-in panels + KV panels.* records
+ *   getPanelDef(id) / getPanels()     the panel catalog: built-in panels + KV panel.* records
  *   onRegistryChange(fn)              fired when the catalog changes (remount, re-sync actions)
  *   loadPanelModule(def, { force })   import the panel's ES module (locales first, rev cache-busting)
  *   createExtendContext({ shell })    the ctx factory the layout engine runs panels with
  *   wireActions()                     shortcut persistence + backend-registered action records
  *
- * Action records are only { keys?, scope? } under `actions.<ext>.<id>`; the title and description are
- * locale keys in the extension catalog and the backend executes `actions.<ext>.<id>` itself.
+ * Action records are only { keys?, scope? } under `action.<ext>.<id>`; the title and description are
+ * locale keys in the extension catalog and the backend executes `action.<ext>.<id>` itself.
  *
  * Panel/output records are { module, icon? } / { url }; titles and descriptions are the locale keys
- * panels.<ext>.<id> / outputs.<ext>.<id> (the shell reads them from the extension catalog).
+ * panel.<ext>.<id> / output.<ext>.<id> (the shell reads them from the extension catalog).
  * Registry records resolve their extension name,
  * translations, locales and revision from `ext.<id>` at read time, so this module keeps the KV cache
  * warm for both prefixes. `registry` is the raw record map (the shell exposes it as studio.registry).
@@ -33,7 +33,7 @@ const { t, localized } = i18n;
 // ───────────────────────── panel catalog ─────────────────────────
 
 const builtins = new Map(builtinPanels.map((p) => [p.id, { ...p, builtin: true }]));
-export const registry = new Map(); // panel id → raw KV record (panels.<ext>.<panel>)
+export const registry = new Map(); // panel id → raw KV record (panel.<ext>.<panel>)
 const regKeys = new Map(); // KV key → panel id
 const listeners = new Set();
 
@@ -58,7 +58,7 @@ const catalogText = (key, ns) => {
   return v === key ? null : v;
 };
 const panelText = (d, suffix = '') =>
-  d.extension && d.panel ? catalogText(`panels.${d.extension}.${d.panel}${suffix}`, d.extension) : null;
+  d.extension && d.panel ? catalogText(`panel.${d.extension}.${d.panel}${suffix}`, d.extension) : null;
 
 export const localizeDef = (d) =>
   d && {
@@ -111,12 +111,12 @@ onExtensionsChange((extId) => {
 });
 
 export const registryReady = bus.kv
-  .watch('panels.>', (key, record) => {
+  .watch('panel.>', (key, record) => {
     const prevId = regKeys.get(key);
     if (prevId) registry.delete(prevId);
     if (record === undefined) regKeys.delete(key);
     else {
-      const [extId, panelId] = key.slice('panels.'.length).split('.');
+      const [extId, panelId] = key.slice('panel.'.length).split('.');
       const id = extId && panelId ? `${extId}/${panelId}` : '';
       if (id) {
         registry.set(id, record);
@@ -193,10 +193,19 @@ export function createExtendContext({ shell }) {
 
 // ───────────────────────── actions wiring ─────────────────────────
 
+/** How long an operator waits for a backend to confirm an action before it is reported as failed. */
+const ACTION_TIMEOUT = 4000;
+
+const actionTitle = (meta, id) => {
+  const title = meta.extension ? i18n.t(`action.${id}`, null, meta.extension) : null;
+  return title && title !== `action.${id}` ? title : (meta.title ?? id);
+};
+
 // New records are { keys?, scope? }; the title/description are locale keys in ext.<id>'s catalogs.
-// Executing the action publishes actions.<ext>.<id> (the same string as the KV key), which the
-// extension backend listens to. A panel handler (context adapter) takes precedence when present.
-// Legacy records with `publish` keep working until the backend re-registers with the new SDK.
+// Executing the action is a request on action.<ext>.<id> (the same string as the KV key), served by the
+// extension backend: the reply confirms it, and a failure (no backend, a timeout, the action's own error)
+// is toasted, so an operator's GO never disappears silently. A panel handler (context adapter) takes
+// precedence when present. Legacy records with `publish` keep working until the backend re-registers.
 function defineActionRecord(record, id) {
   if (!id) return;
   backendHandlers.get(id)?.();
@@ -206,7 +215,10 @@ function defineActionRecord(record, id) {
   const publish = meta.publish;
   const handler = publish
     ? () => bus.publish(publish.subject, publish.value)
-    : (_e, _combo, arg) => bus.publish(`actions.${id}`, arg);
+    : (_e, _combo, arg) =>
+        bus.request(`action.${id}`, arg ?? null, { timeout: ACTION_TIMEOUT }).catch((err) => {
+          toast(i18n.t('actions.failed', { action: actionTitle(meta, id), error: err.message }), 'error');
+        });
   backendHandlers.set(id, actions.handle(id, handler));
   ensureCatalogs(meta.extension);
 }
@@ -216,8 +228,8 @@ export function wireActions() {
   actions.install();
   actions.setPersist((map) => bus.kv.put('keymap', map).catch((err) => toast(err.message, 'error')));
   bus.kv.watch('keymap', (_k, map) => actions.setOverrides(map));
-  bus.kv.watch('actions.>', (key, record) => {
-    const id = key.slice('actions.'.length); // actions.<ext>.<id> → "<ext>.<id>"
+  bus.kv.watch('action.>', (key, record) => {
+    const id = key.slice('action.'.length); // action.<ext>.<id> → "<ext>.<id>"
     if (record === undefined) {
       actionRecords.delete(id);
       backendHandlers.get(id)?.();

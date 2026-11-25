@@ -1,12 +1,16 @@
 /**
  * Media channel contract, shared by the media extension and OGraf.
  *
- * A media channel is a presenter-like live record: it owns the selected file and transport
- * values; OGraf source links decide which fields take those values. Nothing here touches the bus,
- * the DOM or the filesystem, so both browser panels and Node backends import the same rules.
+ * A media channel is an instance (`channel.media.<channel>`) whose transport is state: clients write
+ * its parameters (`media.<channel>.file|paused|blank|position|loop|volume|speed|in|out|duration`) and
+ * the media backend derives the read-only live record `media.<channel>.live` (MEDIA_DEFAULTS is its
+ * shape, plus the derived `visible`); OGraf source links decide which fields take those values. Nothing
+ * here touches the bus, the DOM or the filesystem, so both browser panels and Node backends import the
+ * same rules.
  *
- * A source field link stores `{ presenter: 'media.<channel>', value: 'file' | 'loop' | … }`.
- * The OGraf linker reads the channel's `media.<channel>.live` record and applies the values.
+ * A source field link is the string `media.<channel>.live#file` (or `#loop`, `#volume`, …): OGraf watches
+ * the channel's live record and applies the values; a `#file` link also follows the channel's visibility
+ * and pause.
  * `mediaElapsed`/`mediaEnded` derive the playhead from the shared clock and `mediaSync` is the
  * per-animation-frame rule every renderer page uses to stay inside one frame of the others.
  */
@@ -81,20 +85,7 @@ const GRAPHIC_KINDS = {
 
 export const mediaKindOfGraphic = (graphicId) => GRAPHIC_KINDS[String(graphicId ?? '')] ?? 'any';
 
-/** Values the OGraf linker publishes from a media channel's live record. */
-export function mediaFields(live) {
-  const l = live || {};
-  return {
-    file: l.file ?? '',
-    loop: !!l.loop,
-    volume: Number.isFinite(Number(l.volume)) ? Number(l.volume) : 100,
-    speed: Number.isFinite(Number(l.speed)) ? Number(l.speed) : 1,
-    start: Number.isFinite(Number(l.start)) ? Number(l.start) : 0,
-    end: Number.isFinite(Number(l.end)) ? Number(l.end) : 0,
-    position: Number.isFinite(Number(l.position)) ? Number(l.position) : 0,
-  };
-}
-
+/** Whether a channel shows something: an item that is not blanked (derived into the live record as `visible`). */
 export const mediaVisible = (live) => !!live && live.blank !== true && !!live.file;
 
 /** The item kind of a live record, falling back to the file extension. */
@@ -204,22 +195,16 @@ export function mediaSync(live, now, currentTime, frameRate = 50, duration = 0) 
   return { target, drift, held, ended, playing, seek, rate: rate * (1 + nudge) };
 }
 
-/** The presenter descriptor the Inspector uses to list a media channel among its link values. */
+/** The Inspector's link suggestion for a media channel: its live key and the values a field can take. */
 export function mediaPresenterSource(channel) {
-  const id = `media.${channel.id}`;
   return {
-    id,
+    id: `media.${channel.id}`,
     name: channel.name ?? channel.id,
     channelId: channel.id,
     channelKind: channel.kind ?? 'any',
     media: true,
     values: MEDIA_VALUES,
     liveKey: `media.${channel.id}.live`,
-    fields: mediaFields,
-    visible: mediaVisible,
-    itemKind: mediaItemKind,
-    keepValuesWhenHidden: true,
-    autoVisibility: true,
   };
 }
 

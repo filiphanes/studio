@@ -19,7 +19,8 @@
  *     rebuilds the service: the new one starts before the old one stops.
  */
 import { ServiceErrorCodeHeader, ServiceErrorHeader, Svcm } from './vendor/node_modules/@jsr/nats-io__services/src/mod.js';
-import { decode, encode } from './payload.js';
+import { headers as natsHeaders } from './vendor/node_modules/@jsr/nats-io__nats-core/src/mod.js';
+import { decodeMsg, encodePayload } from './payload.js';
 import { isValidSubject } from './subject.js';
 
 /** The service error a reply carries (standard Nats-Service-Error headers), as an Error with `code`; or null. */
@@ -101,10 +102,13 @@ export class Services {
       if (err) stats.countError(err);
     };
     Promise.resolve()
-      .then(() => ep.fn(decode(msg.data), msg.subject))
+      .then(() => ep.fn(decodeMsg(msg), msg.subject))
       .then(
         (out) => {
-          msg.respond(encode(out ?? null));
+          const { data, type } = encodePayload(out ?? null);
+          let headers;
+          if (type) (headers = natsHeaders()).set('Content-Type', type);
+          msg.respond(data, headers ? { headers } : undefined);
           account();
         },
         (err) => {

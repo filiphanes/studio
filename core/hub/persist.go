@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +22,14 @@ import (
 // keymap is the operator's key overrides (an action id → combos map). It was config.shortcuts before; Load migrates
 // the old key so an existing studio keeps its shortcuts.
 
-var corePersist = []string{"layouts.", "config.", "timer.", "keymap"}
+// channel.<ext>.<id> are the channels operators create (media channels, OGraf renderers, DMX universes): user
+// configuration, so they persist like config.
+var corePersist = []string{"layout.", "config.", "channel.", "timer.", "keymap"}
+
+// droppedKeys are persisted keys of removed features (the studio-wide tally, the lyrics setlist pointer);
+// droppedPrefixes whole namespaces nothing owns any more (the OSCQuery bridge's node records). Load deletes them.
+var droppedKeys = []string{"timer.tally", "lyrics.activeSetlist"}
+var droppedPrefixes = []string{"oscquery."}
 
 // Renamed extensions keep their saved state: scripture → bible, dmx-lighting → dmx. The keymap's action ids and
 // open-panel ids move with them. A key that already exists under the new name wins; the old one is dropped.
@@ -38,8 +46,12 @@ var renamedKeys = map[string]string{
 
 // The settings prefix itself was renamed with the folder (extensions → ext), so every persisted key under it
 // moves too.
+//
+// The core namespaces are singular (layout.<id>, channel.<ext>.<id>), so the persisted layouts and instances move.
 var renamedCollections = [][2]string{
 	{"config.extensions.", "config.ext."},
+	{"layouts.", "layout."},
+	{"instances.", "channel."},
 }
 
 var renamedActionPrefixes = [][2]string{
@@ -182,6 +194,23 @@ func (p *Persist) persistedLocked(key string) bool {
 	return false
 }
 
+// migrateState brings a saved state up to date: renamed keys move, removed features' keys are dropped.
+func migrateState(kv map[string]json.RawMessage) map[string]json.RawMessage {
+	// config.shortcuts → keymap (the action key overrides moved out of config.*).
+	if old, ok := kv["config.shortcuts"]; ok {
+		if _, exists := kv["keymap"]; !exists {
+			kv["keymap"] = old
+		}
+		delete(kv, "config.shortcuts")
+	}
+	for key := range kv {
+		if slices.Contains(droppedKeys, key) || hasPrefix(key, droppedPrefixes) {
+			delete(kv, key)
+		}
+	}
+	return migrateKV(kv)
+}
+
 // Load reads state.json and restores the core prefixes into the KV.
 func (p *Persist) Load() {
 	raw, err := os.ReadFile(p.file)
@@ -198,14 +227,7 @@ func (p *Persist) Load() {
 		p.log.Warn("could not read %s: %v", p.file, err)
 		return
 	}
-	// config.shortcuts → keymap (the action key overrides moved out of config.*).
-	if old, ok := state.KV["config.shortcuts"]; ok {
-		if _, exists := state.KV["keymap"]; !exists {
-			state.KV["keymap"] = old
-		}
-		delete(state.KV, "config.shortcuts")
-	}
-	state.KV = migrateKV(state.KV)
+	state.KV = migrateState(state.KV)
 	n := 0
 	for key, value := range state.KV {
 		if !isValidKVKey(key) {

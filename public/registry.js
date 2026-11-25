@@ -1,22 +1,22 @@
 /**
- * Registry records → what the UI shows. The hub writes panels.* and outputs.* records as the declaration plus the
- * as load facts ({ module, icon? } / { url }); actions.* records are written by extension backends at runtime
+ * Registry records → what the UI shows. The hub writes panel.* and output.* records as the declaration plus the
+ * as load facts ({ module, icon? } / { url }); action.* records are written by extension backends at runtime
  * (ctx.actions.register) as { keys?, scope? }. Legacy { extension, panel|output|action } records still read.
  * The extension's name, translations, locales
  * and revision live once in ext.<id>: each def takes that record as its second argument, so one panel record does
  * not repeat the whole extension description and locale list. Records from elsewhere may still embed the optional
  * `id`, `baseUrl`, `rev`, `extensionName`, `extensionI18n` and `locales` fields; they win over the ext.<id> values.
  *
- *   panelDef(record, id, ext)   panels.<ext>.<panel>  → { id, panel, extension, extensionName, title, icon,
+ *   panelDef(record, id, ext)   panel.<ext>.<panel>  → { id, panel, extension, extensionName, title, icon,
  *                                                       description, moduleUrl, baseUrl, locales, i18n, rev }
- *   outputDef(record, id, ext)  outputs.<ext>.<id>    → { id, extension, extensionName, title, url, i18n }
- *   actionDef(record, id, ext)  actions.<ext>.<id>    → { id, extension, group, title?, description?, keys, scope,
+ *   outputDef(record, id, ext)  output.<ext>.<id>    → { id, extension, extensionName, title, url, i18n }
+ *   actionDef(record, id, ext)  action.<ext>.<id>    → { id, extension, group, title?, description?, keys, scope,
  *                                                       publish?, i18n }
  * Panel/output records are only `{ module, icon? }` / `{ url }`; their titles and descriptions are locale keys
- * `panels.<ext>.<id>` / `outputs.<ext>.<id>` (plus `.description`) in the extension catalog.
+ * `panel.<ext>.<id>` / `output.<ext>.<id>` (plus `.description`) in the extension catalog.
  * `i18n` is per language: the item's own strings (legacy records) plus `extensionName`, which is what
  * `localized()` reads. New action records are `{ keys?, scope? }`; title and description are locale keys
- * `actions.<ext>.<id>` and `.description` in the extension catalog.
+ * `action.<ext>.<id>` and `.description` in the extension catalog.
  */
 
 /** The item's translations with the extension's localized name added (as `extensionName`). */

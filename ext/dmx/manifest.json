@@ -11,24 +11,111 @@
   },
   "author": "Studio",
   "backend": "backend.js",
-  "panels": [
-    {
-      "id": "faders",
-      "title": "Faders",
-      "icon": "◐",
-      "module": "./ui.js",
-      "description": "8-channel Art-Net fader bank with blackout",
-      "i18n": {
-        "sk": {
-          "title": "Fadery",
-          "description": "8-kanálová banka faderov Art-Net s blackoutom"
-        }
-      }
-    }
-  ],
   "config": {
     "channels": 8,
     "universe": 0,
     "refreshHz": 40
+  },
+  "properties": {
+    "channel.dmx.*": {
+      "type": "object",
+      "titleKey": "schemas.instance",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 60,
+          "titleKey": "schemas.instance.name"
+        },
+        "universe": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32767,
+          "default": 0,
+          "titleKey": "schemas.instance.universe"
+        },
+        "channels": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512,
+          "default": 8,
+          "titleKey": "schemas.instance.channels"
+        },
+        "target": {
+          "type": "string",
+          "titleKey": "schemas.instance.target",
+          "descriptionKey": "schemas.instance.target.description"
+        }
+      }
+    },
+    "dmx.*.ch.*": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 0,
+      "titleKey": "schemas.channel",
+      "descriptionKey": "schemas.channel.description"
+    },
+    "dmx.*.master": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 1,
+      "titleKey": "schemas.master"
+    },
+    "dmx.blackout": {
+      "type": "boolean",
+      "titleKey": "schemas.blackout",
+      "descriptionKey": "schemas.blackout.description"
+    }
+  },
+  "actions": {
+    "blackout": {},
+    "blackoutOn": {
+      "idempotent": true
+    },
+    "blackoutOff": {
+      "idempotent": true
+    },
+    "full": {
+      "idempotent": true,
+      "input": {
+        "type": [
+          "object",
+          "string",
+          "null"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "clear": {
+      "idempotent": true,
+      "input": {
+        "type": [
+          "object",
+          "string",
+          "null"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "events": {
+    "error": {},
+    "output": {
+      "subject": "dmx.*.output",
+      "data": {
+        "type": "string",
+        "contentMediaType": "application/octet-stream",
+        "description": "the computed universe: one byte per channel"
+      }
+    }
   }
 }

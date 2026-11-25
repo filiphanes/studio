@@ -14,34 +14,6 @@
   "http": [
     "/lyrics/v1"
   ],
-  "panels": [
-    {
-      "id": "operator",
-      "title": "Verses",
-      "icon": "♪",
-      "module": "./operator.js",
-      "description": "Verses of the loaded song. Click a verse to send it live; search any song in the header.",
-      "i18n": {
-        "sk": {
-          "title": "Verše",
-          "description": "Verše načítanej piesne. Kliknutím pošlete verš naživo; pieseň vyhľadáte v hlavičke."
-        }
-      }
-    },
-    {
-      "id": "library",
-      "title": "Library",
-      "icon": "⌕",
-      "module": "./library.js",
-      "description": "Search or browse the whole song library and load a song",
-      "i18n": {
-        "sk": {
-          "title": "Knižnica",
-          "description": "Prehliadanie celej knižnice piesní a načítanie piesne"
-        }
-      }
-    }
-  ],
   "outputs": [
     {
       "id": "full",
@@ -74,28 +46,38 @@
       }
     }
   ],
-  "schemas": {
-    "$bus.lyrics.cmd.load": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "string",
-          "titleKey": "schemas.load.path",
-          "x-ui": {
-            "widget": "song"
-          }
-        },
-        "go": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "titleKey": "schemas.load.go",
-          "x-ui": {
-            "widget": "go-live"
-          }
-        }
+  "properties": {
+    "lyrics.song": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "titleKey": "schemas.song",
+      "descriptionKey": "schemas.song.description",
+      "x-ui": {
+        "widget": "song"
       }
+    },
+    "lyrics.index": {
+      "type": "integer",
+      "minimum": -1,
+      "default": 0,
+      "titleKey": "schemas.index",
+      "descriptionKey": "schemas.index.description"
+    },
+    "lyrics.blank": {
+      "type": "boolean",
+      "titleKey": "schemas.blank"
+    },
+    "lyrics.current": {
+      "type": "object",
+      "readOnly": true,
+      "titleKey": "schemas.current"
+    },
+    "lyrics.live": {
+      "type": "object",
+      "readOnly": true,
+      "titleKey": "schemas.live"
     }
   },
   "config": {
@@ -107,5 +89,46 @@
     ],
     "formatModule": "modules/song/format.mjs",
     "mirrorToLenverse": false
+  },
+  "actions": {
+    "blank": {
+      "keys": [
+        "h"
+      ],
+      "input": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      }
+    },
+    "next": {
+      "keys": [
+        "arrowright",
+        "arrowdown",
+        "pagedown",
+        "space"
+      ],
+      "scope": "panel"
+    },
+    "prev": {
+      "keys": [
+        "arrowleft",
+        "arrowup",
+        "pageup"
+      ],
+      "scope": "panel"
+    },
+    "clear": {
+      "keys": [
+        "escape"
+      ],
+      "scope": "panel",
+      "idempotent": true
+    }
+  },
+  "events": {
+    "error": {},
+    "lists": {}
   }
 }

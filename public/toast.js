@@ -4,6 +4,7 @@
  */
 import van from 'vanjs-core';
 import { t } from '@studio/i18n';
+import { iconEl } from '@studio/ui-kit';
 
 const { div, span, button } = van.tags;
 
@@ -34,7 +35,7 @@ export function toast(message, kind = 'info', ms = 4500) {
   const el = div(
     { class: `toast ${kind}` },
     span({ class: 'toast-msg' }, message),
-    button({ class: 'toast-close', type: 'button', 'aria-label': t('toast.close'), title: t('toast.close'), onclick: close }, '×'),
+    button({ class: 'toast-close', type: 'button', 'aria-label': t('toast.close'), title: t('toast.close'), onclick: close }, iconEl('close', { size: 11 })),
   );
   let timer = null;
   const arm = () => kind !== 'error' && (timer = setTimeout(close, ms));

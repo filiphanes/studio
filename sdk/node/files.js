@@ -4,10 +4,11 @@
  *   dir, path(p)        where the files are on disk (read them directly, e.g. to scan a folder)
  *   url(p)              /files/<id>/<p>, for browsers and output pages
  *   list(dir), read(p, encoding?), write(p, data), remove(p)
+ *   onChange(fn({ op, path }))   every change in this namespace (the event event.<id>.file)
  *
  * Writes, listings and deletions go through the hub's /files API (public/files.js, the same client panels use), so
  * the rules live in one place, the hub: atomic writes, size limit, hidden names refused, and the
- * files.<id>.changed event. `data` is a string, Buffer/typed array, a JSON-able object, or a readable stream.
+ * event.<id>.file event. `data` is a string, Buffer/typed array, a JSON-able object, or a readable stream.
  */
 import path from 'node:path';
 import { createFiles } from '../../public/files.js';
@@ -39,5 +40,6 @@ export function backendFiles(namespace, { root, hub, bus }) {
       return http.put(rel, data);
     },
     remove: (rel) => http.remove(rel),
+    onChange: (fn) => http.onChange(fn),
   });
 }

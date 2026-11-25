@@ -2,21 +2,29 @@
  * JSON Schema for studio values: resolution, matching and soft validation. Pure ES module — no bus, no DOM —
  * so the browser and the tests share one implementation.
  *
- * An extension declares schemas in its manifest:
+ An extension describes itself in its manifest the way a W3C Web of Things Thing Description does — properties,
+ * actions and events, each with a JSON Schema:
  *
- *   "schemas": {
- *     "config.media.channels": { "type": "array", "items": { "$ref": "#/$defs/channel" }, "$defs": { … } },
- *     "$bus.lyrics.cmd.load":  { "type": "object", "properties": { … } }
- *   }
+ *   "properties": {                                   KV keys, by NATS pattern (`*`, `>`)
+ *     "media.*.volume":  { "type": "number", "minimum": 0, "maximum": 100, "titleKey": "schemas.volume" },
+ *     "channel.media.*": { "type": "object", "properties": { "name": { "$ref": "#/$defs/name" } }, "$defs": { … } },
+ *     "media.*.live":    { "type": "object", "readOnly": true }
+ *   },
+ *   "actions": { "playPause": { "input": { "type": "object", "properties": { "channel": { "type": "string" } } }, "keys": ["k"] } },
+ *   "events":  { "error": { "data": { … } }, "output": { "subject": "dmx.*.output", "data": { "contentMediaType": "application/octet-stream" } } }
  *
- * KV entries are keyed by NATS patterns (`*`, `>`) over keys; `$bus.<subject>` entries describe the payload
- * published on that subject (the same wildcards apply). Ownership is strict: a manifest may describe its own
- * `<id>.…` / `config.<id>.…` keys and its own `<id>.…` subjects.
+ * Ownership is strict: a manifest may describe its own `<id>.…` / `config.<id>.…` / `channel.<id>.…` keys and its
+ * own `<id>.…` subjects. A property is a *parameter* (a key any client writes and the owning backend applies;
+ * `coerce` is how the backend checks a write: types coerced, numbers clamped, blocking violations rejected) or,
+ * with `readOnly: true`, a read-only property the owner derives (`lyrics.live`), which clients only read. An
+ * action's `input` checks its argument the same way. An event is `event.<id>.<name>` (the event shape, `data`
+ * described by its schema) unless it names a `subject`: then it is a stream published on that subject.
  *
  * The supported subset is deliberately small, and the full JSON Schema vocabulary is not implemented here:
  * type, enum, const, default, minimum/maximum, minLength/maxLength, pattern, minItems/maxItems, required,
  * properties, items, additionalProperties and local `$defs`/`$ref`. `x-ui` carries presentation hints.
- * Validation is soft: it reports what the form should flag, never writes or rejects a value by itself.
+ * Validation is soft: it reports what the form should flag, never writes or rejects a value by itself; only an
+ * owner applying a parameter rejects (see coerce).
  */
 import { isValidSubject, matchSubject } from './subject.js';
 
@@ -47,28 +55,39 @@ export const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.strin
 
 /** The extension a schema belongs to: `<id>.…`, `config.<id>.…`, or `$bus.<id>.…`. */
 const ownsKey = (id, pattern) =>
-  pattern.startsWith(`${id}.`) || pattern.startsWith(`config.${id}.`) || pattern === `config.${id}`;
+  pattern.startsWith(`${id}.`) || pattern.startsWith(`config.${id}.`) || pattern === `config.${id}` || pattern.startsWith(`channel.${id}.`);
+
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /**
- * Flatten `{ id, schemas }` sources into resolvable entries. Entries with a malformed subject, a schema that
- * is not an object, or a key the extension does not own are dropped (the hub warns about them at load).
+ * Flatten manifests (`{ id, properties?, actions?, events? }`) into resolvable entries of four kinds:
+ *   kv      a property: pattern = the KV key pattern
+ *   action  an action's input: pattern = `<id>.<action>` (the part after `action.`)
+ *   bus     a stream event: pattern = its subject
+ *   event   a notification event: pattern = `event.<id>.<name>`, schema = its `data`
+ * Entries with a malformed pattern, a schema that is not an object, or an address the extension does not own are
+ * dropped (the hub warns about them at load).
  */
 export function schemaEntries(sources = []) {
   const out = [];
   for (const src of sources) {
     const id = src?.id;
-    const schemas = src?.schemas;
-    if (!id || !isObj(schemas)) continue;
-    for (const [raw, schema] of Object.entries(schemas)) {
-      if (!isObj(schema)) continue;
-      const bus = raw.startsWith('$bus.');
-      const pattern = bus ? raw.slice('$bus.'.length) : raw;
-      if (!isValidSubject(pattern, true)) continue;
-      if (bus ? !pattern.startsWith(`${id}.`) : !ownsKey(id, pattern)) continue;
-      out.push({ extId: id, kind: bus ? 'bus' : 'kv', pattern, schema });
+    if (!id) continue;
+    for (const [pattern, schema] of Object.entries(isObj(src.properties) ? src.properties : {})) {
+      if (isObj(schema) && isValidSubject(pattern, true) && ownsKey(id, pattern)) out.push({ extId: id, kind: 'kv', pattern, schema });
+    }
+    for (const [name, def] of Object.entries(isObj(src.actions) ? src.actions : {})) {
+      if (NAME_RE.test(name) && isObj(def) && isObj(def.input)) out.push({ extId: id, kind: 'action', pattern: `${id}.${name}`, schema: def.input, def });
+    }
+    for (const [name, def] of Object.entries(isObj(src.events) ? src.events : {})) {
+      if (!NAME_RE.test(name) || !isObj(def)) continue;
+      const schema = isObj(def.data) ? def.data : {};
+      if (typeof def.subject === 'string') {
+        if (isValidSubject(def.subject, true) && def.subject.startsWith(`${id}.`)) out.push({ extId: id, kind: 'bus', pattern: def.subject, schema, def });
+      } else out.push({ extId: id, kind: 'event', pattern: `event.${id}.${name}`, schema, def });
     }
   }
-  return out.sort((a, b) => a.extId.localeCompare(b.extId) || a.pattern.localeCompare(b.pattern));
+  return out.sort((a, b) => a.extId.localeCompare(b.extId) || a.kind.localeCompare(b.kind) || a.pattern.localeCompare(b.pattern));
 }
 
 /** Specificity of a pattern: more literal tokens, then more tokens, then fewer wildcards wins. */
@@ -85,7 +104,7 @@ const moreSpecific = (a, b) => {
 };
 
 /**
- * The best schema for `address` of `kind` ('kv' | 'bus'): an exact pattern wins; otherwise the most
+ * The best schema for `address` of `kind` ('kv' | 'action' | 'bus' | 'event'): an exact pattern wins; otherwise the most
  * specific wildcard pattern. Returns the entry `{ extId, kind, pattern, schema }` or null.
  */
 export function matchSchema(entries, kind, address) {
@@ -235,4 +254,30 @@ export function validate(value, schema, root = schema, path = [], out = []) {
     }
   }
   return out;
+}
+
+/**
+ * How a parameter owner checks a write: `{ value, errors }`. A scalar of the wrong type is coerced when that is
+ * unambiguous ("3" → 3 for a number, "true"/"1"/"on" → true for a boolean, 0/1 for a boolean), an integer is
+ * rounded, and a number is clamped to minimum/maximum. `errors` lists what still breaks a blocking rule
+ * (BLOCKING_RULES): the owner rejects such a write and keeps the last good value.
+ */
+export function coerce(value, schema, root = schema) {
+  const s = deref(schema, root);
+  if (!isObj(s)) return { value, errors: [] };
+  const types = s.type == null ? [] : Array.isArray(s.type) ? s.type : [s.type];
+  const numeric = types.includes('number') || types.includes('integer');
+  let v = value;
+  if (types.length && !types.some((t) => matchesType(v, t))) {
+    if (typeof v === 'string' && v.trim() !== '') {
+      if (numeric && Number.isFinite(Number(v))) v = Number(v);
+      else if (types.includes('boolean') && /^(true|false|1|0|on|off)$/i.test(v.trim())) v = /^(true|1|on)$/i.test(v.trim());
+    } else if (typeof v === 'number' && types.includes('boolean') && (v === 0 || v === 1)) v = v === 1;
+  }
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    if (types.includes('integer') && !types.includes('number')) v = Math.round(v);
+    if (typeof s.minimum === 'number' && v < s.minimum) v = s.minimum;
+    if (typeof s.maximum === 'number' && v > s.maximum) v = s.maximum;
+  }
+  return { value: v, errors: validate(v, s, root).filter((e) => BLOCKING_RULES.has(e.rule)) };
 }

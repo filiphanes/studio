@@ -206,8 +206,8 @@ func writePayload(root, dst string) (files int, size int64, err error) {
 		{"public", "public"},
 		{"ext", "ext"},
 		{"sdk/node", "sdk/node"},
-		{"sdk/python", "sdk/python"},
-		{"files/ograf/graphics", "files/ograf/graphics"}, // seeded into the working folder's files/ on first start
+		{"files/ograf/graphics", "files/ograf/graphics"},           // seeded into the working folder's files/ on first start
+		{"files/ograf/paper-shaders", "files/ograf/paper-shaders"}, // the Paper Shaders graphics collection
 	} {
 		if err := add(d[0], d[1]); err != nil {
 			return 0, 0, err

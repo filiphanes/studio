@@ -46,7 +46,8 @@ export function createFiles(namespace, { bus = null, base = '' } = {}) {
     },
     upload: (file, dir = '') => api.put(dir ? `${dir.replace(/\/+$/, '')}/${file.name}` : file.name, file),
     remove: async (p) => (await check(await fetch(url(p), { method: 'DELETE' }))).json(),
-    onChange: (fn) => (bus ? bus.subscribe(`files.${namespace}.changed`, fn) : () => {}),
+    /** fn({ op, path }) for every change in this namespace (the hub's event.<ns>.file event). */
+    onChange: (fn) => (bus ? bus.subscribe(`event.${namespace}.file`, (e) => fn(e?.data ?? {})) : () => {}),
     in: (ns) => createFiles(ns, { bus, base }),
   };
   return Object.freeze(api);

@@ -6,12 +6,13 @@
  *
  *  Output stage   createStageCore()  crossfade between records, shrink-to-fit, full/lower modes
  *                 outputPage()       a complete OBS/vMix browser-source page in one call
- *  Panels         transport()        ◀ ▶ BLANK ⌫ toolbar buttons (they run `<id>.*` backend actions)
+ *  Panels         transport()        ◀ ▶ BLANK ⌫ toolbar buttons (they run the `<id>.*` backend actions)
  *                 bindActions()      panel-only convenience actions (focus an input, toggle a view)
  *                 onAirBadge()       { cls, text } for an ON AIR / BLANK / OUTPUT CLEAR badge
  *
- * Convention: the backend keeps the record in KV `<id>.live` and takes commands on
- * `<id>.cmd` (see the backend's ctx.createPresenter). Output pages are declared in the
+ * Convention: the backend derives the read-only record KV `<id>.live` from the extension's parameters
+ * (KV keys any client writes, e.g. `lyrics.index`; see the backend's ctx.params and ctx.createPresenter);
+ * relative changes (next/prev/blank/clear) are backend actions. Output pages are declared in the
  * manifest's "outputs" and viewed in the shell's Web panel.
  */
 import { BusClient } from './bus-client.js';
@@ -121,18 +122,18 @@ export const liveState = (live, isIdle) => (!live || isIdle(live) ? 'idle' : liv
 export function transport(ctx, id) {
   const { t } = ctx;
   const run = (action) => ctx.actions.run(`${id}.${action}`);
-  ctx.header.addButton({ icon: '◀', title: t('common.prevTitle'), onClick: () => run('prev') });
-  ctx.header.addButton({ icon: '▶', label: t('common.next'), title: t('common.nextTitle'), onClick: () => run('next') });
+  ctx.header.addButton({ icon: 'chevronLeft', title: t('common.prevTitle'), onClick: () => run('prev') });
+  ctx.header.addButton({ icon: 'play', label: t('common.next'), title: t('common.nextTitle'), onClick: () => run('next') });
   ctx.header.addSeparator();
-  const blank = ctx.header.addButton({ icon: '◼', label: t('common.blank'), title: t('common.blankTitle'), variant: 'danger', onClick: () => run('blank') });
-  ctx.header.addButton({ icon: '⌫', title: t('common.clear'), hold: true, onClick: () => run('clear') });
+  const blank = ctx.header.addButton({ icon: 'stop', label: t('common.blank'), title: t('common.blankTitle'), variant: 'danger', onClick: () => run('blank') });
+  ctx.header.addButton({ icon: 'trash', title: t('common.clear'), hold: true, onClick: () => run('clear') });
   return { setBlank: (v) => blank.setActive(!!v) };
 }
 
 /**
  * Panel-only convenience actions attached while a panel is mounted, e.g. `bible.search` (focus an input).
- * Show-affecting actions are backend actions: the button/action publishes `actions.<ext>.<id>` and the
- * extension backend executes it, so it works from any station and with no panel open.
+ * Show-affecting actions are backend actions: running one is a request on `action.<ext>.<id>` that the
+ * extension backend serves, so it works from any station and with no panel open.
  */
 export function bindActions(ctx, extra = {}) {
   for (const [action, fn] of Object.entries(extra)) ctx.actions.handle(action, fn);

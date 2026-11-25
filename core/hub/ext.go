@@ -160,7 +160,7 @@ func (m *Manager) apply(ext *extension, restart bool) {
 	defer ext.opMu.Unlock()
 	// Registered whether enabled or not: persistence covers every "<id>." key minus the ephemeral list.
 	m.pers.Register(ext.id, ext.manifest.ephemeralPrefixes(ext.id, func(msg string) { m.log.Warn("extension %s: %s", ext.id, msg) }))
-	for _, issue := range ext.manifest.schemaIssues(ext.id) {
+	for _, issue := range ext.manifest.declarationIssues(ext.id) {
 		m.log.Warn("extension %s: %s", ext.id, issue)
 	}
 	if m.isEnabled(ext) {
@@ -272,11 +272,11 @@ func (m *Manager) HasExtension(id string) bool {
 	return m.exts[id] != nil
 }
 
-// clearRuntime removes the records a backend registers at runtime: actions.<id>.* and cues.<id>.*. Backends
+// clearRuntime removes the records a backend registers at runtime: action.<id>.* and cue.<id>.*. Backends
 // register them again when they start; the hub clears them on disable, removal and restart so no stale record
 // survives.
 func (m *Manager) clearRuntime(id string) {
-	for _, prefix := range []string{"actions.", "cues."} {
+	for _, prefix := range []string{"action.", "cue."} {
 		for _, key := range m.kv.Keys(prefix + id + ".>") {
 			m.kv.Delete(key)
 		}
@@ -430,14 +430,14 @@ func (m *Manager) onFsChanges(changes map[string][]string) {
 	}
 }
 
-// onFsChange: UI files (panel modules, remoteEntry, locales, styles, images) bump `rev` so open panels remount;
+// onFsChange: UI files (panel modules and panels/, locales, styles, images) bump `rev` so open panels remount;
 // anything else (the manifest, backend code) reloads the extension and restarts its backend.
 func (m *Manager) onFsChange(ext *extension, files []string) {
 	m.mu.RLock()
-	ui := ext.manifest.uiFiles()
+	ui := ext.manifest.uiFiles(ext.dirPath)
 	m.mu.RUnlock()
 	for _, f := range files {
-		if f == "" || f == "manifest.json" || !(ui[f] || strings.HasPrefix(f, "locales/") || uiExtRe.MatchString(f)) {
+		if f == "" || f == "manifest.json" || !(ui[f] || strings.HasPrefix(f, "panels/") || strings.HasPrefix(f, "locales/") || uiExtRe.MatchString(f)) {
 			m.log.Info("[%s] files changed (%s); reloading backend + UI", ext.id, strings.Join(files, ", "))
 			if err := m.Reload(ext.id); err != nil {
 				m.log.Error("hot reload failed: %v", err)

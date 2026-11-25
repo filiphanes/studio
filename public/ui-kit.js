@@ -2,6 +2,8 @@
  * Studio UI kit. Import-mapped as `@studio/ui-kit`, so the shell and every panel share one instance.
  *
  * Helpers:   h(tag, props, ...children), rafThrottle(fn), clamp(), fmtNum()
+ * Icons:     icon(name) / iconEl(value) — the one monochrome line set for every panel and action
+ * Components: Btn(), IconBtn(), Field(), Row(), Card(), Grid(), Select(), Input()
  * Elements:  <sc-fader>  smooth broadcast fader (vertical | horizontal)
  *            <sc-meter>  segmented level meter with peak hold
  *            <sc-toggle> tally-style latching or momentary button
@@ -11,6 +13,10 @@
  * (--accent, --text, --mono …). Those inherit into shadow roots, so remote
  * extensions get the shell theme automatically.
  */
+import van from 'vanjs-core';
+import { icon, iconEl, ICON_NAMES } from './icons.js';
+
+export { icon, iconEl, ICON_NAMES };
 export const VERSION = '1.0.0';
 
 const PROPS = new Set(['value', 'checked', 'disabled', 'hidden', 'selected', 'textContent', 'htmlFor', 'tabIndex', 'type', 'placeholder', 'min', 'max', 'step']);
@@ -151,6 +157,88 @@ export function holdable(btn, { ms = 550, onConfirm } = {}) {
   btn.addEventListener('contextmenu', (e) => timer && e.preventDefault()); // long-press on touch
   return btn;
 }
+
+// ───────────────────────── shared VanJS components ─────────────────────────
+// The DOM vocabulary every panel should use. The same names are CSS classes in styles.css;
+// extension code passes only its domain modifier (`og-*`, `rd-*`, …) on top of these.
+
+const { button: vbutton, div: vdiv, span: vspan, select: vselect, option: voption, input: vinput } = van.tags;
+
+/**
+ * Flat button. `size` is sm | xs | icon; `variant` is primary | ghost; `active` fills with the
+ * accent; `danger` uses the error colour. `icon` accepts a shared icon name or legacy glyph.
+ * `hold: true` uses press-and-hold and calls onClick only on completion.
+ */
+export function Btn({ label, icon, title, size = '', variant = '', active = false, danger = false, hold = false, onClick, class: cls = '', disabled = false, type = 'button', ...rest } = {}, ...children) {
+  const el = vbutton(
+    {
+      type,
+      class: cx('sc-btn', size && `sc-btn-${size}`, variant && `sc-btn-${variant}`, active && 'is-active', danger && 'is-danger', cls),
+      title: title ?? (typeof label === 'string' ? label : ''),
+      'aria-label': title ?? (typeof label === 'string' ? label : ''),
+      disabled,
+      ...(hold ? {} : { onclick: onClick }),
+      ...rest,
+    },
+    icon ? vspan({ class: 'sc-btn-ico' }, iconEl(icon, { size: size === 'sm' ? 11 : size === 'xs' ? 10 : 13 })) : null,
+    label != null ? vspan({ class: 'sc-btn-label' }, label) : null,
+    ...children,
+  );
+  if (hold) holdable(el, { onConfirm: onClick });
+  return el;
+}
+
+/** Button with no label; size defaults to `icon` (24×24). */
+export const IconBtn = ({ size = 'icon', ...opts } = {}) => Btn({ ...opts, size });
+
+/** One right-aligned label/value row. `control` is a node (input, select, custom control). */
+export function Field({ label, control, hint, class: cls = '', ...rest } = {}) {
+  return vdiv(
+    { class: cx('sc-field', cls), ...rest },
+    vspan({ class: 'sc-field-label' }, label),
+    vdiv({ class: 'sc-field-control' }, ...(Array.isArray(control) ? control : [control]), hint ? vdiv({ class: 'sc-hint' }, hint) : null),
+  );
+}
+
+/** Full-height list row: leading slot, title/sub main, actions slot, trailing slot. */
+export function Row({ leading, title, sub, meta, actions, trailing, class: cls = '', ...rest } = {}) {
+  return vdiv(
+    { class: cx('sc-row', cls), ...rest },
+    leading != null ? vspan({ class: 'sc-row-leading' }, leading) : null,
+    vdiv({ class: 'sc-row-main' }, title != null ? vdiv({ class: 'sc-row-title' }, title) : null, sub != null ? vdiv({ class: 'sc-row-sub' }, sub) : null, meta != null ? vdiv({ class: 'sc-row-meta' }, meta) : null),
+    actions != null ? vdiv({ class: 'sc-row-actions' }, actions) : null,
+    trailing != null ? vspan({ class: 'sc-row-trailing' }, trailing) : null,
+  );
+}
+
+/** Card frame for the shared grids; media is the thumbnail node, actions the footer controls. */
+export function Card({ media, title, sub, actions, tip, class: cls = '', ...rest } = {}, ...children) {
+  return vdiv(
+    { class: cx('sc-card', cls), ...(tip ? { title: tip } : {}), ...rest },
+    media != null ? vdiv({ class: 'sc-card-media' }, media) : null,
+    vdiv(
+      { class: 'sc-card-body' },
+      vdiv({ class: 'sc-card-text' }, title != null ? vdiv({ class: 'sc-card-title' }, title) : null, sub != null ? vdiv({ class: 'sc-card-sub' }, sub) : null, ...children),
+      actions != null ? vdiv({ class: 'sc-card-actions' }, actions) : null,
+    ),
+  );
+}
+
+/** Auto-fill card grid; `min` sets the column minimum (`--sc-min`). */
+export function Grid({ min = '132px', class: cls = '', ...rest } = {}, ...children) {
+  return vdiv({ class: cx('sc-grid', cls), style: `--sc-min:${min}`, ...rest }, ...children);
+}
+
+/** Native select with the shared field styling. */
+export function Select({ options = [], value, class: cls = '', ...rest } = {}) {
+  return vselect(
+    { class: cx('sc-select', cls), ...rest },
+    ...options.map((o) => voption({ value: String(o.value), selected: String(o.value) === String(value) }, o.label ?? o.value)),
+  );
+}
+
+/** Native input with the shared field styling. */
+export const Input = ({ class: cls = '', ...rest } = {}) => vinput({ class: cx('sc-input', cls), ...rest });
 
 /** keyLabel('arrowright') → '→': a short glyph for a kbd hint chip. */
 export function keyLabel(key) {
@@ -337,34 +425,26 @@ const sheet = (css) => {
 // ───────────────────────── <sc-fader> ─────────────────────────
 
 const FADER_CSS = sheet(`
-:host { --c: var(--fader-color, var(--accent, #3b82f6)); display:inline-flex; flex-direction:column; align-items:center; gap:6px;
-  width:46px; height:100%; min-height:120px; user-select:none; -webkit-user-select:none; touch-action:none; outline:none; box-sizing:border-box; }
-:host([orientation=horizontal]) { flex-direction:row; width:100%; height:24px; min-height:0; min-width:100px; gap:8px; }
+:host { --c: var(--fader-color, var(--accent, #3b82f6)); display:inline-flex; flex-direction:column; align-items:center; gap:4px;
+  width:44px; height:100%; min-height:120px; user-select:none; -webkit-user-select:none; touch-action:none; outline:none; box-sizing:border-box; }
+:host([orientation=horizontal]) { flex-direction:row; width:100%; height:22px; min-height:0; min-width:100px; gap:7px; }
 :host([disabled]) { opacity:.45; pointer-events:none; }
-.tw { position:relative; flex:1; min-height:0; width:100%; display:flex; justify-content:center; padding:10px 0; box-sizing:border-box; cursor:ns-resize; }
+.tw { position:relative; flex:1; min-height:0; width:100%; display:flex; justify-content:center; padding:8px 0; box-sizing:border-box; cursor:ns-resize; }
 :host([orientation=horizontal]) .tw { padding:0 8px; height:100%; align-items:center; cursor:ew-resize; min-width:0; }
-.track { position:relative; width:6px; height:100%; border-radius:3px; background:#0c0d10; box-shadow: inset 0 0 0 1px #2b2e35, inset 0 1px 3px rgba(0,0,0,.6); }
-:host([orientation=horizontal]) .track { width:100%; height:6px; }
-.ticks { position:absolute; top:10px; bottom:10px; left:6px; right:6px; pointer-events:none; opacity:.55;
-  background: repeating-linear-gradient(to top, #464a53 0 1px, transparent 1px 10%);
-  -webkit-mask: linear-gradient(to right, #000 0 7px, transparent 7px calc(100% - 7px), #000 calc(100% - 7px));
-          mask: linear-gradient(to right, #000 0 7px, transparent 7px calc(100% - 7px), #000 calc(100% - 7px)); }
-:host([orientation=horizontal]) .ticks { display:none; }
-.fill { position:absolute; left:0; right:0; bottom:0; height:calc(var(--p,0) * 100%); border-radius:3px;
-  background: linear-gradient(to top, color-mix(in srgb, var(--c) 40%, transparent), var(--c)); box-shadow: 0 0 8px color-mix(in srgb, var(--c) 45%, transparent); }
-:host([orientation=horizontal]) .fill { top:0; right:auto; height:auto; width:calc(var(--p,0) * 100%);
-  background: linear-gradient(to right, color-mix(in srgb, var(--c) 40%, transparent), var(--c)); }
-.thumb { position:absolute; left:50%; bottom:calc(var(--p,0) * 100%); width:38px; height:20px; transform:translate(-50%, 50%); border-radius:3px;
-  background: linear-gradient(#50545e, #2a2d33 48%, #1e2025 52%, #2c2f36); cursor:grab;
-  box-shadow: 0 0 0 1px #111216, inset 0 1px 0 rgba(255,255,255,.14), 0 3px 8px rgba(0,0,0,.6); }
-.thumb::after { content:''; position:absolute; left:5px; right:5px; top:50%; height:2px; margin-top:-1px; border-radius:1px; background:var(--c); box-shadow:0 0 6px var(--c); }
-:host([orientation=horizontal]) .thumb { left:calc(var(--p,0) * 100%); top:50%; bottom:auto; width:14px; height:20px; transform:translate(-50%,-50%); }
+.track { position:relative; width:4px; height:100%; border-radius:0; background:var(--bg-deep,#0d0d0d); border:1px solid var(--border-strong,#4a4a4a); }
+:host([orientation=horizontal]) .track { width:100%; height:4px; }
+.fill { position:absolute; left:0; right:0; bottom:0; height:calc(var(--p,0) * 100%); border-radius:0; background:var(--c); }
+:host([orientation=horizontal]) .fill { top:0; right:auto; height:auto; width:calc(var(--p,0) * 100%); }
+.thumb { position:absolute; left:50%; bottom:calc(var(--p,0) * 100%); width:32px; height:16px; transform:translate(-50%, 50%);
+  border:1px solid var(--border-strong,#4a4a4a); border-radius:0; background:var(--header-2,#303030); cursor:grab; }
+.thumb::after { content:''; position:absolute; left:4px; right:4px; top:50%; height:2px; margin-top:-1px; border-radius:0; background:var(--c); }
+:host([orientation=horizontal]) .thumb { left:calc(var(--p,0) * 100%); top:50%; bottom:auto; width:12px; height:16px; transform:translate(-50%,-50%); }
 :host([orientation=horizontal]) .thumb::after { left:50%; right:auto; top:4px; bottom:4px; height:auto; width:2px; margin:0 0 0 -1px; }
-.dragging .thumb { cursor:grabbing; background: linear-gradient(#5c616c, #33363e 48%, #24262c 52%, #33363e); }
-:host(:focus-visible) .thumb { outline:2px solid var(--c); outline-offset:2px; }
-.readout { font:600 11px/1 var(--mono, ui-monospace, monospace); color:var(--text, #e4e6eb); font-variant-numeric:tabular-nums; min-width:4ch; text-align:center; white-space:nowrap; }
+.dragging .thumb { cursor:grabbing; background:var(--header,#272727); }
+:host(:focus-visible) .thumb { outline:2px solid var(--c); outline-offset:1px; }
+.readout { font:600 11px/1 var(--mono, ui-monospace, monospace); color:var(--text, #f2f2f2); font-variant-numeric:tabular-nums; min-width:4ch; text-align:center; white-space:nowrap; }
 :host([orientation=horizontal]) .readout { min-width:6ch; text-align:right; }
-.label { font:600 10px/1.1 var(--sans, system-ui); letter-spacing:.06em; text-transform:uppercase; color:var(--text-dim, #9aa0aa); max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.label { font:600 10px/1.1 var(--sans, system-ui); letter-spacing:.06em; text-transform:uppercase; color:var(--text-dim, #a0a0a0); max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .label:empty { display:none; }
 :host([orientation=horizontal]) .label { order:-1; min-width:0; }
 `);
@@ -384,7 +464,7 @@ class ScFader extends HTMLElement {
     super();
     const root = this.attachShadow({ mode: 'open' });
     root.adoptedStyleSheets = [FADER_CSS];
-    root.innerHTML = `<div class="readout" part="readout"></div><div class="tw" part="track-wrap"><div class="ticks"></div><div class="track" part="track"><div class="fill" part="fill"></div><div class="thumb" part="thumb"></div></div></div><div class="label" part="label"></div>`;
+    root.innerHTML = `<div class="readout" part="readout"></div><div class="tw" part="track-wrap"><div class="track" part="track"><div class="fill" part="fill"></div><div class="thumb" part="thumb"></div></div></div><div class="label" part="label"></div>`;
     this.#els = {
       tw: root.querySelector('.tw'),
       track: root.querySelector('.track'),
@@ -582,20 +662,16 @@ class ScFader extends HTMLElement {
 // ───────────────────────── <sc-meter> ─────────────────────────
 
 const METER_CSS = sheet(`
-:host { display:block; position:relative; width:8px; height:100%; min-height:30px; border-radius:2px; overflow:hidden;
-  background:#0b0c0e; box-shadow: inset 0 0 0 1px #262930; box-sizing:border-box; }
-:host([orientation=horizontal]) { width:100%; height:8px; min-height:0; }
-.bar { position:absolute; inset:1px; background: linear-gradient(to top, #10b981 0%, #10b981 62%, #eab308 80%, #ef4444 94%);
+:host { display:block; position:relative; width:6px; height:100%; min-height:30px; border-radius:0; overflow:hidden;
+  background:var(--bg-deep,#0d0d0d); border:1px solid var(--border-strong,#4a4a4a); box-sizing:border-box; }
+:host([orientation=horizontal]) { width:100%; height:6px; min-height:0; }
+.bar { position:absolute; inset:0; background:var(--ok,#10b981);
   clip-path: inset(calc((1 - var(--v,0)) * 100%) 0 0 0); }
-:host([orientation=horizontal]) .bar { background: linear-gradient(to right, #10b981 0%, #10b981 62%, #eab308 80%, #ef4444 94%);
-  clip-path: inset(0 calc((1 - var(--v,0)) * 100%) 0 0); }
-:host([variant=accent]) .bar { background: linear-gradient(to top, color-mix(in srgb, var(--accent,#3b82f6) 50%, transparent), var(--accent,#3b82f6)); }
-:host([variant=accent][orientation=horizontal]) .bar { background: linear-gradient(to right, color-mix(in srgb, var(--accent,#3b82f6) 50%, transparent), var(--accent,#3b82f6)); }
-.segs { position:absolute; inset:0; background: repeating-linear-gradient(to top, transparent 0 3px, rgba(11,12,14,.85) 3px 4px); }
-:host([orientation=horizontal]) .segs { background: repeating-linear-gradient(to right, transparent 0 3px, rgba(11,12,14,.85) 3px 4px); }
-:host([variant=accent]) .segs { display:none; }
-.peak { position:absolute; left:1px; right:1px; height:2px; bottom:calc(var(--pk,0) * (100% - 2px)); background:#f1f5f9; opacity:.9; }
-:host([orientation=horizontal]) .peak { top:1px; bottom:1px; height:auto; width:2px; left:calc(var(--pk,0) * (100% - 2px)); }
+:host([orientation=horizontal]) .bar { clip-path: inset(0 calc((1 - var(--v,0)) * 100%) 0 0); }
+:host([variant=accent]) .bar { background:var(--accent,#3b82f6); }
+.segs { display:none; }
+.peak { position:absolute; left:0; right:0; height:1px; bottom:calc(var(--pk,0) * (100% - 1px)); background:var(--text,#f2f2f2); opacity:.9; }
+:host([orientation=horizontal]) .peak { top:0; bottom:0; height:auto; width:1px; left:calc(var(--pk,0) * (100% - 1px)); }
 :host(:not([peak])) .peak { display:none; }
 `);
 
@@ -611,7 +687,7 @@ class ScMeter extends HTMLElement {
     super();
     const root = this.attachShadow({ mode: 'open' });
     root.adoptedStyleSheets = [METER_CSS];
-    root.innerHTML = `<div class="bar" part="bar"></div><div class="segs"></div><div class="peak" part="peak"></div>`;
+    root.innerHTML = `<div class="bar" part="bar"></div><div class="peak" part="peak"></div>`;
   }
 
   connectedCallback() {
@@ -657,18 +733,15 @@ const TOGGLE_CSS = sheet(`
 :host([variant=red]) { --on: var(--tally, #dc2626); }
 :host([variant=green]) { --on: var(--ok, #10b981); }
 :host([variant=amber]) { --on: var(--warn, #f59e0b); }
-button { all:unset; box-sizing:border-box; flex:1; display:inline-flex; align-items:center; justify-content:center; gap:7px;
-  min-width:56px; height:var(--h, 28px); padding:0 12px; border-radius:3px; cursor:pointer; white-space:nowrap;
-  font:700 11px/1 var(--sans, system-ui); letter-spacing:.08em; text-transform:uppercase; color:var(--text-dim, #9aa0aa);
-  background: linear-gradient(#2e3138, #26292f); box-shadow: inset 0 0 0 1px #3a3e47, inset 0 1px 0 rgba(255,255,255,.05), 0 1px 2px rgba(0,0,0,.4);
-  transition: background .08s, color .08s, box-shadow .08s; }
-button:hover { color:var(--text, #e4e6eb); background: linear-gradient(#353840, #2b2e35); }
-button:active, :host([pressed]) button { transform: translateY(1px); }
+button { all:unset; box-sizing:border-box; flex:1; display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  min-width:56px; height:var(--h, 24px); padding:0 9px; border-radius:0; cursor:pointer; white-space:nowrap;
+  font:700 11px/1 var(--sans, system-ui); letter-spacing:.08em; text-transform:uppercase; color:var(--text-dim, #a0a0a0);
+  background: var(--header-2, #303030); transition: background .08s, color .08s; }
+button:hover { color:var(--text, #f2f2f2); background: var(--border, #343434); }
 button:focus-visible { outline:2px solid var(--on); outline-offset:1px; }
-:host([checked]) button { color:#fff; background: var(--on);
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), 0 0 14px color-mix(in srgb, var(--on) 55%, transparent); }
-.led { width:6px; height:6px; border-radius:50%; background:#4a4f58; box-shadow: inset 0 0 0 1px rgba(0,0,0,.4); flex:none; }
-:host([checked]) .led { background:#fff; box-shadow: 0 0 6px #fff; }
+:host([checked]) button { color:#fff; background: var(--on); }
+.led { width:5px; height:5px; border-radius:0; background:var(--text-faint, #707070); flex:none; }
+:host([checked]) .led { background:#fff; }
 :host([momentary]) .led, :host([noled]) .led { display:none; }
 :host([disabled]) { opacity:.45; pointer-events:none; }
 `);
@@ -710,11 +783,11 @@ class ScToggle extends HTMLElement {
 // ───────────────────────── <sc-led> ─────────────────────────
 
 const LED_CSS = sheet(`
-:host { display:inline-block; width:8px; height:8px; border-radius:50%; background:#3c4048; box-shadow: inset 0 0 0 1px rgba(0,0,0,.45); flex:none; }
-:host([state=ok]), :host([on]) { background:var(--ok,#10b981); box-shadow:0 0 6px var(--ok,#10b981); }
-:host([state=warn]) { background:var(--warn,#f59e0b); box-shadow:0 0 6px var(--warn,#f59e0b); }
-:host([state=err]) { background:var(--err,#ef4444); box-shadow:0 0 6px var(--err,#ef4444); }
-:host([state=info]) { background:var(--accent,#3b82f6); box-shadow:0 0 6px var(--accent,#3b82f6); }
+:host { display:inline-block; width:6px; height:6px; border-radius:0; background:var(--text-faint,#707070); flex:none; }
+:host([state=ok]), :host([on]) { background:var(--ok,#10b981); }
+:host([state=warn]) { background:var(--warn,#f59e0b); }
+:host([state=err]) { background:var(--err,#ef4444); }
+:host([state=info]) { background:var(--accent,#3b82f6); }
 :host([pulse]) { animation: p 1s ease-in-out infinite; }
 @keyframes p { 50% { opacity:.35; } }
 `);

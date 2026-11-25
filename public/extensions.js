@@ -70,7 +70,6 @@ export function extensionInfo(id) {
     version: man.version ?? status.version ?? '0.0.0',
     author: man.author ?? status.author ?? '',
     hasBackend: 'backend' in man ? hasBackend(man.backend) : !!status.hasBackend,
-    panels: list(man.panels ?? status.panels),
     outputs: list(man.outputs ?? status.outputs),
     http: man.http ?? status.http ?? [],
     i18n: man.i18n ?? status.i18n ?? null,

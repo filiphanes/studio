@@ -11,69 +11,112 @@
   },
   "author": "Studio",
   "backend": "backend.js",
-  "panels": [
-    {
-      "id": "media",
-      "title": "Media",
-      "icon": "▤",
-      "module": "./panel.js",
-      "description": "Switch images and videos into the sources connected to a media channel",
-      "i18n": {
-        "sk": {
-          "title": "Médiá",
-          "description": "Prepínanie obrázkov a videí do zdrojov pripojených k mediálnemu kanálu"
-        }
-      }
-    }
-  ],
-  "schemas": {
-    "config.media.channels": {
-      "type": "array",
-      "titleKey": "schemas.channels",
-      "items": {
-        "$ref": "#/$defs/channel"
-      },
-      "$defs": {
-        "channel": {
-          "type": "object",
-          "required": [
-            "id",
-            "name"
+  "properties": {
+    "channel.media.*": {
+      "type": "object",
+      "titleKey": "schemas.channel",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.channel.name",
+          "maxLength": 60
+        },
+        "kind": {
+          "type": "string",
+          "titleKey": "schemas.channel.kind",
+          "enum": [
+            "any",
+            "image",
+            "video",
+            "audio"
           ],
-          "properties": {
-            "id": {
-              "type": "string",
-              "titleKey": "schemas.channel.id",
-              "readOnly": true,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
-            },
-            "name": {
-              "type": "string",
-              "titleKey": "schemas.channel.name",
-              "maxLength": 60
-            },
-            "kind": {
-              "type": "string",
-              "titleKey": "schemas.channel.kind",
-              "enum": [
-                "any",
-                "image",
-                "video",
-                "audio"
-              ],
-              "default": "any",
-              "x-ui": {
-                "labels": {
-                  "any": "kind.any",
-                  "image": "kind.image",
-                  "video": "kind.video",
-                  "audio": "kind.audio"
-                }
-              }
+          "default": "any",
+          "x-ui": {
+            "labels": {
+              "any": "kind.any",
+              "image": "kind.image",
+              "video": "kind.video",
+              "audio": "kind.audio"
             }
           }
+        },
+        "order": {
+          "type": "integer",
+          "titleKey": "schemas.channel.order",
+          "minimum": 0
         }
       }
+    },
+    "media.*.file": {
+      "type": "string",
+      "minLength": 1,
+      "titleKey": "schemas.file",
+      "descriptionKey": "schemas.file.description",
+      "x-ui": {
+        "widget": "media-file"
+      }
+    },
+    "media.*.paused": {
+      "type": "boolean",
+      "titleKey": "schemas.paused",
+      "descriptionKey": "schemas.paused.description"
+    },
+    "media.*.blank": {
+      "type": "boolean",
+      "titleKey": "schemas.blank",
+      "descriptionKey": "schemas.blank.description"
+    },
+    "media.*.position": {
+      "type": "number",
+      "minimum": 0,
+      "titleKey": "schemas.position",
+      "descriptionKey": "schemas.position.description"
+    },
+    "media.*.loop": {
+      "type": "boolean",
+      "titleKey": "schemas.loop"
+    },
+    "media.*.volume": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "titleKey": "schemas.volume",
+      "descriptionKey": "schemas.volume.description",
+      "default": 100
+    },
+    "media.*.speed": {
+      "type": "number",
+      "minimum": 0.25,
+      "maximum": 4,
+      "titleKey": "schemas.speed",
+      "descriptionKey": "schemas.speed.description",
+      "default": 1
+    },
+    "media.*.in": {
+      "type": "number",
+      "minimum": 0,
+      "titleKey": "schemas.in",
+      "descriptionKey": "schemas.in.description"
+    },
+    "media.*.out": {
+      "type": "number",
+      "minimum": 0,
+      "titleKey": "schemas.out",
+      "descriptionKey": "schemas.out.description"
+    },
+    "media.*.duration": {
+      "type": "number",
+      "minimum": 0,
+      "titleKey": "schemas.duration",
+      "descriptionKey": "schemas.duration.description"
+    },
+    "media.*.live": {
+      "type": "object",
+      "readOnly": true,
+      "titleKey": "schemas.live"
     }
   },
   "config": {
@@ -84,5 +127,56 @@
         "kind": "any"
       }
     ]
+  },
+  "actions": {
+    "playPause": {
+      "keys": [
+        "k"
+      ],
+      "input": {
+        "type": [
+          "object",
+          "string"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "stop": {
+      "keys": [
+        "shift+k"
+      ],
+      "idempotent": true,
+      "input": {
+        "type": [
+          "object",
+          "string"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "restart": {
+      "input": {
+        "type": [
+          "object",
+          "string"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "events": {
+    "error": {}
   }
 }

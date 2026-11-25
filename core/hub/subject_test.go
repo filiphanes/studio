@@ -28,8 +28,8 @@ func TestMatchSubject(t *testing.T) {
 		{"dmx.fader.*", "dmx.fader.3", true},
 		{"dmx.fader.3", "dmx.fader.3", true},
 		{"dmx.fader.3", "dmx.fader.4", false},
-		{"panels.ograf.>", "panels.ograf.x", true},
-		{"panels.ograf.>", "panels.ografx.x", false},
+		{"panel.ograf.>", "panel.ograf.x", true},
+		{"panel.ograf.>", "panel.ografx.x", false},
 	}
 	for _, c := range cases {
 		if got := matchSubject(c.pattern, c.subject); got != c.want {
@@ -49,7 +49,7 @@ func TestValidSubject(t *testing.T) {
 			t.Errorf("isValidSubject(%q, wildcards) = %v", s, got)
 		}
 	}
-	if !isValidKVKey("layouts.td-desk") || isValidKVKey("layouts.a:b") {
+	if !isValidKVKey("layout.td-desk") || isValidKVKey("layout.a:b") {
 		t.Error("isValidKVKey")
 	}
 }

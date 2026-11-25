@@ -10,18 +10,22 @@
  *   GET /bible/v1/translations            → { translations:[{ id, name, copyright, books:[{ id, name, abb }] }], default }
  *   GET /bible/v1/lookup?q=&t=            → { ref:{ book, chapter, verse, vcount }, bookName, chapters, verses:[…], suggestions:[…] }
  *   GET /bible/v1/search?q=&t=&limit=     → { hits:[{ book, bookName, chapter, verse, text }], ms }
- *   publish bible.cmd.<action>, native payload (presenter convention; errors → bible.error "message")
- *     .ref "Jn 3,16" | { q, t?, t2? }     .show { t, t2?, book, chapter, verse, vcount }
- *     .next / .prev / .clear (no payload)  .blank [true|false]   .translation "kjv" | { t?, t2? }
- * KV bible.live { t, t2, book, chapter, verse, vcount, ref, verses:[{ n, text }], ref2, verses2, blank, updated }
+ * Parameters (KV; any client writes them, this backend applies them — a write is a take)
+ *   bible.ref           "Jn 3,16-18"  show that passage ("" clears the output); a write by a panel or a cue also
+ *                                     unblanks, NEXT/PREV keep the blank state. Book ids work too ("1Kor 13,4").
+ *   bible.translation   "seb"         translation of the passage (re-shows the live passage)
+ *   bible.translation2  "kjv" | null  parallel translation shown next to the primary one
+ *   bible.blank         true          hide the output (keeps the passage)
+ * Output (KV, read-only)
+ *   bible.live { t, t2, book, chapter, verse, vcount, ref, verses:[{ n, text }], ref2, verses2, blank, updated }
+ * Actions  action.bible.next | prev (the next/previous verse range) | blank (arg true/false, none toggles) | clear
+ * Events   event.bible.error (a reference that does not resolve, an unknown translation)
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { actions as actionDefs } from './actions.js';
 import { handle } from '../../public/ext-http.js';
-import { PRESENTER_VIEWS } from '../../public/presenter-views.js';
 
 // Must match web-overlays' SHARED_TOKENIZE (search.worker.js), the tokenizer the index was built with.
 const tokenize = (s) =>
@@ -84,15 +88,15 @@ function matchBooks(books, query) {
   return [...exact, ...prefix, ...contains];
 }
 
-export async function activate({ bus, log, warn, config, extension, env, actions, cues, createPresenter }) {
-  for (const def of actionDefs) await actions.register(def);
+export async function activate({ bus, log, warn, config, extension, env, actions, cues, params, createPresenter }) {
   await cues.register({
     id: 'verse',
     title: 'Verse',
     i18n: { sk: { title: 'Verš' } },
-    icon: '✝',
-    address: 'bible.cmd.ref',
+    icon: 'bible',
+    address: 'bible.ref',
     value: '',
+    match: 'bible.>',
     order: 20,
   });
   // Relative paths resolve against the hub's home (the project root, or the working directory of a single executable).
@@ -188,11 +192,26 @@ export async function activate({ bus, log, warn, config, extension, env, actions
     };
   }
 
-  // ── program state (shared presenter: live record, blank/clear, commands) ──
+  // ── program state: parameters in, the live record out ──
   const idle = { book: null, ref: '', verses: [], ref2: null, verses2: null };
+  // Linkable fields are derived into the record (`bible.live#text`, `#text2`, `#visible`): the verse texts joined,
+  // and whether something is on air.
+  const joined = (verses) => (Array.isArray(verses) ? verses.map((v) => v?.text ?? '').join(' ') : '');
+  const p = await createPresenter({
+    id: 'bible',
+    idle,
+    derive: (live) => ({ text: joined(live.verses), text2: joined(live.verses2), visible: !live.blank && !!live.verses?.length }),
+  });
+  if (!translations.has(p.live.t)) p.update({ t: defaultT });
 
-  // An explicit selection shows the output; next/prev keep the blank state (same rule as lyrics).
-  async function show({ t = p.live.t, t2 = p.live.t2, book, chapter, verse = 1, vcount = 1, keepBlank = false }) {
+  /** The translations the next take uses: the parameters once written, else what is live. */
+  const tOf = () => getT(params.get('bible.translation') ?? p.live.t)?.id;
+  const t2Of = () => {
+    const t2 = params.get('bible.translation2');
+    return t2 === undefined ? p.live.t2 ?? null : t2 || null;
+  };
+
+  async function show({ t = tOf(), t2 = t2Of(), book, chapter, verse = 1, vcount = 1 }) {
     t = getT(t)?.id;
     const a = await passage(t, book, chapter, verse, vcount);
     if (!a) throw new Error(`no such passage: ${t} ${book} ${chapter}:${verse}`);
@@ -210,13 +229,16 @@ export async function activate({ bus, log, warn, config, extension, env, actions
       ref2: b?.ref ?? null,
       translation2: b?.translation ?? null,
       verses2: b?.verses ?? null,
-      ...(keepBlank ? {} : { blank: false }),
     });
   }
 
-  async function step(dir) {
+  /** A reference every translation resolves the same way: the book id, chapter and verse range. */
+  const canonicalRef = (book, chapter, verse, vcount) => `${book} ${chapter},${verse}${vcount > 1 ? `-${verse + vcount - 1}` : ''}`;
+
+  /** The passage NEXT/PREV take, as a reference, or null at the start/end of the book. */
+  async function stepRef(dir) {
     const live = p.live;
-    if (!live.book) return;
+    if (!live.book) return null;
     const data = await loadBook(getT(live.t).id, live.book);
     const len = data[live.chapter]?.length ?? 0;
     const n = live.vcount || 1;
@@ -224,57 +246,64 @@ export async function activate({ bus, log, warn, config, extension, env, actions
     if (dir > 0) {
       verse += n;
       if (verse > len) {
-        if (!data[chapter + 1]) return;
+        if (!data[chapter + 1]) return null;
         chapter += 1;
         verse = 1;
       }
     } else {
       verse -= n;
       if (verse < 1) {
-        if (!data[chapter - 1]) return;
+        if (!data[chapter - 1]) return null;
         chapter -= 1;
         verse = Math.max(1, data[chapter].length - n + 1);
       }
     }
-    await show({ book: live.book, chapter, verse, vcount: n, keepBlank: true });
+    const len2 = data[chapter]?.length ?? 0;
+    return canonicalRef(live.book, chapter, verse, Math.max(1, Math.min(n, len2 - verse + 1)));
   }
 
   function resolveRef(q, t) {
     const tr = getT(t);
     const r = parseReference(q);
-    const books = matchBooks(tr.books, r.bookQuery);
+    // A book id ("1Kor", what canonicalRef writes) wins over name/alias matching.
+    const byId = tr.byId.get(r.bookQuery);
+    const books = byId ? [byId] : matchBooks(tr.books, r.bookQuery);
     return { r, tr, book: books[0] ?? null, suggestions: books.slice(0, 12) };
   }
 
-  const ref = async (d) => {
-    const { r, book } = resolveRef(d.q, d.t ?? p.live.t);
-    if (!book) throw new Error(`no book matches "${d.q}"`);
-    await show({ t: d.t ?? p.live.t, t2: d.t2 ?? p.live.t2, book: book.id, chapter: r.chapter ?? 1, verse: r.verse ?? 1, vcount: r.vcount ?? 1 });
-  };
-
-  const p = await createPresenter({
-    id: 'bible',
-    idle,
-    // Values other extensions can receive (config.bible.targets, e.g. OGraf graphic fields); the
-    // derivation is shared with OGraf's source links (public/presenter-views.js).
-    ...PRESENTER_VIEWS.bible,
-    commands: {
-      show,
-      ref: (d) => ref({ ...d, q: d.q ?? d.value }), // bible.cmd.ref "Jn 3,16" or { q, t, t2 }
-      next: () => step(1),
-      prev: () => step(-1),
-      translation: async (d) => {
-        const live = p.live;
-        if (d.value !== undefined) d = { t: d.value }; // bible.cmd.translation "kjv"
-        const t = d.t && translations.has(d.t) ? d.t : live.t;
-        const t2 = d.t2 === undefined ? live.t2 : d.t2 && translations.has(d.t2) ? d.t2 : null;
-        if (live.book) await show({ t, t2, book: live.book, chapter: live.chapter, verse: live.verse, vcount: live.vcount, keepBlank: true });
-        else p.update({ t, t2 });
-      },
-    },
+  // bible.ref: take a passage. An explicit selection shows the output; NEXT/PREV (own writes of the actions)
+  // keep the blank state — the same rule as lyrics.
+  params.on('bible.ref', async (q, { initial, own }) => {
+    if (initial) return; // the live record already shows what was taken
+    if (q == null || !String(q).trim()) return p.clear();
+    const { r, book } = resolveRef(String(q), tOf());
+    if (!book) throw new Error(`no book matches "${q}"`);
+    await show({ book: book.id, chapter: r.chapter ?? 1, verse: r.verse ?? 1, vcount: r.vcount ?? 1 });
+    if (!own && p.live.blank) await p.setBlank(false);
   });
-  if (!translations.has(p.live.t)) p.update({ t: defaultT });
-  p.start();
+
+  // bible.translation / bible.translation2: re-show the live passage in the new translation(s).
+  const retranslate = async (key, value, initial) => {
+    if (value && !translations.has(value)) {
+      const back = key === 'bible.translation' ? p.live.t : p.live.t2 ?? null;
+      await params.set(key, back);
+      throw new Error(`unknown translation "${value}"`);
+    }
+    if (initial) return;
+    const live = p.live;
+    if (live.book) await show({ book: live.book, chapter: live.chapter, verse: live.verse, vcount: live.vcount });
+    else p.update({ t: tOf(), t2: t2Of() });
+  };
+  params.on('bible.translation', (v, { initial }) => retranslate('bible.translation', v, initial));
+  params.on('bible.translation2', (v, { initial }) => retranslate('bible.translation2', v || null, initial));
+
+  const step = async (dir) => {
+    const ref = await stepRef(dir);
+    if (ref) await params.set('bible.ref', ref);
+  };
+  const run = { next: () => step(1), prev: () => step(-1), blank: (v) => (typeof v === 'boolean' ? p.setBlank(v) : p.toggleBlank()), clear: () => params.set('bible.ref', '') };
+  // The reply is empty: the result is in bible.live, which every station watches.
+  for (const [id, fn] of Object.entries(run)) await actions.register({ id, run: async (arg) => void (await fn(arg)) }); // declared in the manifest
 
   const routes = [
     [
@@ -340,17 +369,7 @@ export async function activate({ bus, log, warn, config, extension, env, actions
       },
     ],
   ];
-  const unsubs = [
-    bus.serve(`ext.${extension.id}.http`, handle(routes)),
-    bus.subscribe('actions.bible.*', (d, subject) => {
-      const id = subject.slice('actions.bible.'.length);
-      if (id === 'blank') p.blank();
-      else if (id === 'clear') p.clear();
-      else if (id === 'next' || id === 'prev') p.run(id).catch((err) => warn(`action ${id}: ${err.message}`));
-      // Context actions: the invoking panel forwards the payload (a passage, a reference, a translation).
-      else if (['show', 'ref', 'translation'].includes(id)) p.run(id, d && typeof d === 'object' && !Array.isArray(d) ? d : { value: d }).catch((err) => warn(`action ${id}: ${err.message}`));
-    }),
-  ];
+  const unsubs = [bus.serve(`ext.${extension.id}.http`, handle(routes))];
 
   log(`bible ready (default ${defaultT})`);
   return () => {

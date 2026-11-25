@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -92,7 +91,7 @@ func (m *Manager) supervisor(ext *extension) *Supervisor {
 			return !m.shuttingDown && m.exts[ext.id] == ext && m.isEnabled(ext)
 		},
 		Graceful: func(cmd *exec.Cmd) {
-			m.nc.Publish("ext."+ext.id+".shutdown", []byte("null"))
+			m.nc.Publish("ext."+ext.id+".shutdown", nil)
 			m.mu.RLock()
 			stdin := ext.stdin
 			m.mu.RUnlock()
@@ -130,13 +129,6 @@ func (m *Manager) childEnv(ext *extension, spec *launchSpec) []string {
 		fmt.Sprintf("STUDIO_HTTP_URL=http://127.0.0.1:%d", m.cfg.Port),
 		"STUDIO_HOME="+m.cfg.Home,
 	)
-	if spec.Runtime == "python" {
-		pp := filepath.Join(m.cfg.Root, "sdk", "python")
-		if old := os.Getenv("PYTHONPATH"); old != "" {
-			pp += string(os.PathListSeparator) + old
-		}
-		env = append(env, "PYTHONPATH="+pp, "PYTHONUNBUFFERED=1")
-	}
 	return env
 }
 
@@ -154,7 +146,7 @@ func (m *Manager) onReady(msg *nats.Msg) {
 	var body struct {
 		PID int `json:"pid"`
 	}
-	json.Unmarshal(msg.Data, &body)
+	json.Unmarshal(payloadJSON(msg.Data, msg.Header.Get("Content-Type")), &body)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ext := m.exts[id]
@@ -176,6 +168,7 @@ func (m *Manager) onExit(ext *extension, e ExitInfo) {
 		ext.pid = 0
 		m.log.Error("[%s] %s", ext.id, msg)
 		m.publish(ext)
+		publishEvent(m.nc, ext.id, "crashed", Event{Level: "error", Code: "start-failed", Message: msg, Address: "ext." + ext.id})
 		return
 	}
 	ext.stdin = nil
@@ -204,5 +197,8 @@ func (m *Manager) onExit(ext *extension, e ExitInfo) {
 		ext.lastError = &why
 		m.log.Warn("[%s] backend crashed (%s); restarting in %v", ext.id, how, e.Delay)
 		m.publish(ext)
+		publishEvent(m.nc, ext.id, "crashed", Event{Level: "error", Code: "crashed", Address: "ext." + ext.id,
+			Message: fmt.Sprintf("backend crashed (%s); restarting in %v", how, e.Delay.Round(time.Millisecond)),
+			Data:    map[string]any{"stderr": why, "restartIn": e.Delay.Milliseconds()}})
 	}
 }

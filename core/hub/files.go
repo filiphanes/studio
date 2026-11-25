@@ -25,7 +25,7 @@ import (
 
 // File storage: one folder per namespace (extension id or "shared") under the files folder, served at
 // /files/<ns>/… (GET with Range/ETag, HEAD, PUT, DELETE, JSON directory listings). Every write or delete is
-// announced on files.<ns>.changed. Same behavior as server/files.js, which Node backends use as ctx.files.
+// announced as the event event.<ns>.file ({ data: { op, path } }, see events.go). Same behavior as server/files.js, which Node backends use as ctx.files.
 
 var nsRe = regexp.MustCompile(`(?i)^[a-z0-9][a-z0-9_-]{0,63}$`)
 
@@ -228,8 +228,7 @@ func (s *FileStore) remove(ns, rel string) (map[string]any, error) {
 }
 
 func (s *FileStore) announce(ns string, v map[string]any) {
-	b, _ := json.Marshal(v)
-	s.nc.Publish("files."+ns+".changed", b)
+	publishEvent(s.nc, ns, "file", Event{Data: v})
 }
 
 // Stored files are user content: never let an uploaded HTML/SVG run scripts on the hub's origin.

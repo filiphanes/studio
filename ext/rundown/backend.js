@@ -1,33 +1,40 @@
 /**
- * Rundown backend: the cue engine. A rundown is a cue list in KV (rundown.list.<id>); each cue is a flat
- * list of writes — bus subjects to publish (the command channel: a song, a graphic, a lighting look) and,
- * rarely, KV keys to set. This process owns the playhead (KV rundown.live, restored after a crash), fires
- * cues on rundown.cmd.* and owns the playhead.
+ * Rundown backend: the cue engine. A rundown is a cue list in KV (rundown.list.<id>); each cue is a flat list of
+ * effects — parameter writes, action runs and, rarely, bus publishes. This process owns the playhead (KV
+ * rundown.live, restored after a crash) and fires cues on GO and on a write of rundown.cue.
  *
- * The model is deliberately dumb: kinds and pickers live in the panels; the engine only knows effects.
- * An effect has one **address** and a value: a bus subject, or `$KV.<bucket>.<key>` for a KV put. The
- * address decides the channel; legacy `{ subject }` / `{ key }` effects still fire. A new capability of
- * any extension is cue-able the moment it has an address — no change here.
+ * The model is deliberately dumb: kinds and pickers live in the panels; the engine only knows effects. An effect
+ * has one **address** and a value, in the grammar every extension shares (address.js, sdk/node/cues.js):
+ *   <key>                 a parameter write (KV), e.g. lyrics.song "…", lyrics.index 0 — awaited in order
+ *   $action.<ext>.<id>    run an operator action (a request; the value is its argument; awaited)
+ *   $bus.<subject>        publish a message
+ * A new parameter of any extension is cue-able the moment it exists — no change here. Rundowns saved before
+ * this grammar (no `format: 2`) are converted once, when the engine first sees them (migrate.js).
  *
- * Bus API
- *   rundown.cmd.go | next        fire the next enabled cue after the playhead and advance (GO)
- *   rundown.cmd.back | prev      playhead back one cue, without firing
- *   rundown.cmd.jump "cue id"    fire that cue now (even a disabled one) and move the playhead
- *   rundown.cmd.reset            playhead to the top; a manual command cancels a pending chain
- *   GET /rundown/v1/info → { ok } (panel liveness; the hub 503s when the extension is down)
- *   publish rundown.error "msg"  a cue effect failed; firing continues — the show is not stuck
- * KV (all persisted: the extension's own prefix, nothing in "ephemeral")
- *   rundown.list.<id>  { id, name, items: [{ id, title, effects: [{address, value}], continue, postWait, enabled }] }
- *                      address is a bus subject or `$KV.<bucket>.<key>`; legacy {subject|key, value} still fires
- *   rundown.active    the list the GO button drives (set by the Rundown panel's picker)
- *   rundown.live      { list, cue, index } — the playhead; restored after a restart, chains are not resumed
+ * Parameters (KV; any client writes them)
+ *   rundown.active   "list id"   the rundown GO drives (the Rundown panel's picker)
+ *   rundown.cue      "cue id"    fire that cue now — even a disabled one — and move the playhead there (a write is
+ *                                a take: writing the same id again fires it again)
+ * Output (KV, read-only)
+ *   rundown.live     { list, cue, index } — the playhead; restored after a restart, chains are not resumed
+ * Records (KV, edited by the panels with revision checks)
+ *   rundown.list.<id>  { id, name, format: 2, items: [{ id, title, effects: [{ address, value }], continue, postWait, enabled }] }
+ * Actions   action.rundown.go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset
+ * Events    event.rundown.error — an effect failed (address: the effect's address); firing continues, the show is
+ *           never stuck
+ * HTTP      GET /rundown/v1/info → { ok } (panel liveness; the hub 503s when the extension is down)
  */
-import { actions as actionDefs } from './actions.js';
+import { addressKind, makeAddressCheck, targetOf } from './address.js';
+import { effectsOf, migrateList } from './migrate.js';
 import { handle } from '../../public/ext-http.js';
+import { isValidSubject } from '../../public/subject.js';
 
-export async function activate({ bus, kv, log, warn, actions, extension, createPresenter }) {
-  for (const def of actionDefs) await actions.register(def);
+const isValidAddress = makeAddressCheck(isValidSubject);
 
+/** How long a cue waits for an action effect's reply before reporting it failed (and moving on). */
+const ACTION_TIMEOUT = 4000;
+
+export async function activate({ bus, kv, log, warn, actions, params, events, extension, createPresenter }) {
   let chain = null; // pending auto-continue timer (one at a time)
   const cancelChain = () => {
     if (chain) clearTimeout(chain);
@@ -55,38 +62,31 @@ export async function activate({ bus, kv, log, warn, actions, extension, createP
     return id;
   };
 
-  const kvPrefix = `$KV.${process.env.STUDIO_KV_BUCKET ?? 'studio'}.`;
-  /**
-   * Fire one cue's writes in order. The address decides the channel: a bus subject, or
-   * `$KV.<bucket>.<key>` for a KV put (awaited first — bus and KV are not ordered). The legacy
-   * {subject|key} forms are supported for rundowns saved before addresses.
-   */
-  const fire = async (item) => {
-    let error = null;
-    for (const fx of Array.isArray(item?.effects) ? item.effects : []) {
+  /** Fire one cue's effects in order. A failed effect is an event; the next effect still fires. */
+  const fire = async (list, item) => {
+    for (const fx of effectsOf(list, item)) {
+      const address = typeof fx?.address === 'string' ? fx.address.trim() : '';
+      const kind = addressKind(address);
+      if (kind === 'note') continue; // an effect still being written in the Cue panel
+      const value = Object.hasOwn(fx, 'value') ? fx.value : undefined;
       try {
-        if (typeof fx?.address === 'string' && fx.address) {
-          if (fx.address.startsWith('$KV.')) {
-            if (!fx.address.startsWith(kvPrefix)) throw new Error(`KV address "${fx.address}" is not in bucket "${process.env.STUDIO_KV_BUCKET ?? 'studio'}"`);
-            const key = fx.address.slice(kvPrefix.length);
-            if (!key) throw new Error('empty KV key');
-            await kv.put(key, Object.hasOwn(fx, 'value') ? fx.value : null);
-          } else if (bus.publish(fx.address, Object.hasOwn(fx, 'value') ? fx.value : undefined) === false) {
-            // publish() drops an invalid subject with a console warning; a programmed cue must not fail silently
-            throw new Error(`invalid subject "${fx.address}"`);
-          }
-        } else if (typeof fx?.subject === 'string' && fx.subject) {
-          if (bus.publish(fx.subject, Object.hasOwn(fx, 'value') ? fx.value : undefined) === false) throw new Error(`invalid subject "${fx.subject}"`);
-        } else if (typeof fx?.key === 'string' && fx.key) {
-          await kv.put(fx.key, Object.hasOwn(fx, 'value') ? fx.value : null);
-        }
+        if (!isValidAddress(address)) throw new Error(`invalid address "${address}"`);
+        const target = targetOf(address);
+        if (kind === 'param') await kv.put(target, value === undefined ? null : value);
+        else if (kind === 'action' && target.startsWith(`action.${extension.id}.`)) {
+          // The engine's own actions (a cue that GOes on) queue behind this command: awaiting them would deadlock.
+          bus.request(target, value ?? null, { timeout: ACTION_TIMEOUT }).catch((err) => report(item, list, address, err));
+        } else if (kind === 'action') await bus.request(target, value ?? null, { timeout: ACTION_TIMEOUT });
+        else if (bus.publish(target, value) === false) throw new Error(`could not publish "${target}"`);
       } catch (err) {
-        error ??= err;
-        warn(`cue "${item?.title ?? item?.id ?? '?'}": ${err.message}`);
+        report(item, list, address, err);
       }
     }
-    if (error) bus.publish('rundown.error', error.message); // reported, not stuck
   };
+  function report(item, list, address, err) {
+    warn(`cue "${item?.title ?? item?.id ?? '?'}" ${address}: ${err.message}`);
+    events.error('error', `${item?.title ?? item?.id ?? '?'}: ${address}: ${err.message}`, { code: 'effect', address, data: { list: list?.id, cue: item?.id } });
+  }
 
   /** Playhead position in `items`, or −1. Falls back to the stored index if the cue was deleted mid-show. */
   const at = (items, live) => {
@@ -128,7 +128,7 @@ export async function activate({ bus, kv, log, warn, actions, extension, createP
     if (cur < 0) cur = Math.min(items.length - 1, Math.max(-1, index)); // the cue was deleted while waiting
     const next = seek(items, cur, 1);
     if (next < 0) return;
-    await fire(items[next]);
+    await fire(list, items[next]);
     land(listId, items[next], next);
   }
 
@@ -141,7 +141,7 @@ export async function activate({ bus, kv, log, warn, actions, extension, createP
     const cur = p.live.list === listId ? at(items, p.live) : -1; // a switched list starts from the top
     const next = seek(items, cur, 1);
     if (next < 0) return; // at the end: GO does nothing
-    await fire(items[next]);
+    await fire(list, items[next]);
     land(listId, items[next], next);
   }
 
@@ -156,15 +156,14 @@ export async function activate({ bus, kv, log, warn, actions, extension, createP
     p.update({ list: listId, cue: prev >= 0 ? items[prev].id : null, index: prev });
   }
 
-  async function jumpOnce(d) {
+  async function takeCue(id) {
     cancelChain();
-    const id = typeof d === 'string' ? d : d?.id ?? d?.cue ?? d?.value;
     const listId = await activeList(p.live);
     const list = await readList(listId);
     if (!list) throw new Error(`rundown "${listId}" not found`);
     const i = list.items.findIndex((x) => x?.id === id);
     if (i < 0 || !list.items[i]) throw new Error(`unknown cue "${id}"`);
-    await fire(list.items[i]); // an explicit jump fires even a disabled cue
+    await fire(list, list.items[i]); // an explicit take fires even a disabled cue
     land(listId, list.items[i], i);
   }
 
@@ -173,32 +172,34 @@ export async function activate({ bus, kv, log, warn, actions, extension, createP
     p.update({ cue: null, index: -1 });
   }
 
-  const p = await createPresenter({
-    id: 'rundown',
-    idle: { cue: null, index: -1 },
-    commands: {
-      go: () => serialized(goOnce),
-      next: () => serialized(goOnce),
-      back: () => serialized(backOnce),
-      prev: () => serialized(backOnce),
-      jump: (d) => serialized(() => jumpOnce(d)),
-      reset: () => serialized(resetOnce),
-    },
+  // The playhead is the only output; there is nothing to blank.
+  const p = await createPresenter({ id: 'rundown', idle: { cue: null, index: -1 }, blank: false });
+
+  // rundown.cue: a write fires that cue. The value replayed at start is history, not a request.
+  params.on('rundown.cue', async (id, { initial }) => {
+    if (initial || id == null || id === '') return;
+    await serialized(() => takeCue(String(id)));
   });
-  p.start();
+
+  const run = { go: () => serialized(goOnce), back: () => serialized(backOnce), reset: () => serialized(resetOnce) };
+  await actions.registerAll(run); // keys: the manifest's "actions"
+
+  // Rundowns saved before the address grammar are converted once (revision-checked: a concurrent edit wins and
+  // its write comes back here to be converted). Startup sees every list in the watch's replay.
+  const offLists = kv.watch('rundown.list.*', (key, value, meta) => {
+    if (value === undefined) return;
+    const { list, changed } = migrateList(value);
+    if (!changed) return;
+    bus.kv
+      .put(key, list, { expect: meta.revision })
+      .then(() => log(`converted ${key} to the address grammar`))
+      .catch(() => {}); // a newer revision arrived: the watch converts that one
+  });
 
   // The panel liveness probe over HTTP: GET /rundown/v1/info answers { ok } while the engine is up, and
   // the hub returns a 503 when this extension is down — the failure signal the probe treats as "engine down".
   const routes = [['GET', /^\/info$/, () => ({ ok: true })]];
-  const unsubs = [
-    bus.serve(`ext.${extension.id}.http`, handle(routes)),
-    bus.subscribe('actions.rundown.*', (d, subject) => {
-      const id = subject.slice('actions.rundown.'.length);
-      if (['go', 'back', 'reset'].includes(id)) p.run(id).catch((err) => warn(`action ${id}: ${err.message}`));
-      // Context action: the invoking panel forwards the cue id.
-      else if (id === 'jump') p.run('jump', d).catch((err) => warn(`action ${id}: ${err.message}`));
-    }),
-  ];
+  const unsubs = [bus.serve(`ext.${extension.id}.http`, handle(routes)), offLists];
 
   log('rundown engine ready');
   return () => {

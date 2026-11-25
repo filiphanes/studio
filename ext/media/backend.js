@@ -1,17 +1,32 @@
 /**
- * Media channels backend. A channel is a presenter-like live record that the Media panel drives
- * and OGraf source links consume. It owns no sources, targets or files: the user connects an OGraf
- * source field to `media.<channel>.live` values in the Inspector, and OGraf applies them.
+ * Media channels backend. A channel is an instance (`channel.media.<ch>`): a user-named player whose
+ * transport is state. Clients — the Media panel, rundown cues, control surfaces, `nats kv put` — write the
+ * channel's parameters; this backend applies each write and keeps the read-only output
+ * `media.<ch>.live` consistent, which OGraf source links and renderer pages consume. It owns no sources,
+ * targets or files.
  *
- * KV
- *   config.media.channels  [{ id, name, kind }]   user-named channels (persisted)
- *   media.<id>.live        { file, title, itemKind, blank, paused, position, startedAt, start, end, loop, volume, speed, duration }
- *                          position is the base at startedAt (hub ms); players derive elapsed from both.
- * Bus
- *   media.<id>.cmd.go|play|playPause|pause|stop|seek|loop|volume|speed|trim|restart|duration
+ * Instances (KV, persisted)
+ *   channel.media.<ch>   { name, kind: any|image|video|audio, order? }
+ * Parameters (KV `media.<ch>.<param>`; a write is a take — the live record is the state, a parameter is the
+ * last write)
+ *   file      "url"     take the item: start it from the beginning, unblank, unpause (the trim is reset)
+ *   paused    bool      pause (commits the position) / resume (re-anchors the origin; at the out point:
+ *                       restart from the in point)
+ *   blank     bool      true = stopped and hidden (commits the position); false = play
+ *   position  seconds   seek
+ *   loop      bool      volume 0–100      speed 0.25–4 (keeps the visible playhead)
+ *   in, out   seconds   trim of the item on air (0 = none)
+ *   duration  seconds   learned metadata of the item on air (the panel's probe)
+ * Output (KV, read-only)
+ *   media.<ch>.live        { file, title, itemKind, blank, paused, position, startedAt, start, end, loop, volume,
+ *                            speed, duration } — position is the base at startedAt (hub ms); players derive
+ *                            elapsed from both and the hub clock.
+ * Actions  action.media.playPause | stop | restart   (arg: { channel } or the channel id)
+ * Events   event.media.error (a rejected write or a failed take; `address` names the parameter)
  */
-import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle } from '../../public/media-channel.js';
-import { actions as actionDefs } from './actions.js';
+import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '../../public/media-channel.js';
+
+const PARAMS = ['file', 'paused', 'blank', 'position', 'loop', 'volume', 'speed', 'in', 'out', 'duration'];
 
 const slug = (value) =>
   String(value ?? '')
@@ -32,253 +47,215 @@ const num = (value, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback;
 };
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-const truthy = (value) => value === true || value === 'true' || value === 1 || value === '1';
 
-function normalizeChannels(list) {
-  const seen = new Set();
-  const out = [];
-  for (const c of Array.isArray(list) ? list : []) {
+const decodedTitle = (file) => {
+  const raw = mediaTitle(file);
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+};
+
+/** The old `config.media.channels` list (or manifest config.channels) → instance records { id: { name, kind, order } }. */
+function channelRecords(list) {
+  const out = {};
+  (Array.isArray(list) ? list : []).forEach((c, i) => {
     const name = String(c?.name ?? '').trim().slice(0, 60);
     const id = channelSlug(c?.id || name);
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    out.push({ id, name: name || id, kind: MEDIA_CHANNEL_KINDS.includes(c?.kind) ? c.kind : 'any' });
-  }
+    if (!id || out[id]) return;
+    out[id] = { name: name || id, kind: MEDIA_CHANNEL_KINDS.includes(c?.kind) ? c.kind : 'any', order: i };
+  });
   return out;
 }
 
 export async function activate(ctx) {
-  const { kv, config, createPresenter, log, warn, bus } = ctx;
+  const { kv, config, createPresenter, log, warn, bus, params, actions } = ctx;
   const now = () => (typeof bus?.now === 'function' ? bus.now() : Date.now());
-  for (const def of actionDefs) await ctx.actions.register(def);
 
-  const listKey = 'config.media.channels';
-  const presenters = new Map(); // channel id → { presenter, name }
-  let channels = [];
-  let syncQueue = Promise.resolve();
+  const channels = new Map(); // channel id → { p, name, kind }
+  let queue = Promise.resolve();
   let stopped = false;
 
-  async function makePresenter(channel) {
-    const id = `media.${channel.id}`;
-    let self = null;
-    const command = (patch) => {
-      if (!self) return;
-      self.update(patch);
-    };
-    // Elapsed is derived from one origin on the shared clock. Commands that move the playhead
-    // commit the current position and re-anchor startedAt; a speed change only shifts the origin.
-    // Players and the progress bar compute the same value, with no feedback reports and no echo.
-    const elapsed = () => mediaElapsed(self?.live, now());
-    const begin = (patch = {}) => ({ ...patch, startedAt: now(), updated: Date.now() });
-    const hold = (patch = {}) => begin({ position: elapsed(), ...patch });
-    const valueOf = (d) => (typeof d === 'object' && d ? d.value : d);
-    // A command sent without a payload arrives as '' (NATS empty payload). Number('') is 0, which
-    // used to make a bare `media.<channel>.cmd.pause`/`.stop` jump the playhead to the start.
-    // Treat it as "not given" so those commands keep the position they captured.
-    const givenPosition = (d) => {
-      const value = typeof d === 'object' && d ? (d.position ?? d.value) : d;
-      if (value == null || value === '') return null;
-      const n = Number(value);
-      return Number.isFinite(n) ? Math.max(0, n) : null;
-    };
-
-    const go = (d) => {
-      const value = typeof d === 'string' ? { file: d } : d && typeof d === 'object' ? d : {};
-      const file = String(value.file ?? value.value ?? '').trim();
-      if (!file) throw new Error('choose a media file');
-      const itemKind = value.itemKind ?? value.kind ?? mediaKindOfFile(file);
-      if (!itemKind) throw new Error('unknown media type');
-      command(begin({
-        file,
-        title: String(value.title ?? mediaTitle(file)).slice(0, 120),
-        itemKind,
-        duration: Math.max(0, num(value.duration)),
-        blank: false,
-        paused: false,
-        position: 0,
-        start: 0,
-        end: 0,
-      }));
-    };
-    const stop = (d) => {
-      const position = givenPosition(d);
-      command(hold({ blank: true, paused: false, ...(position == null ? {} : { position }) }));
-    };
-    const pause = (d) => {
-      if (!self?.live?.file) throw new Error('choose a media file');
-      if (self.live.blank) return;
-      const position = givenPosition(d);
-      command(hold({ paused: true, ...(position == null ? {} : { position }) }));
-    };
-    const play = () => {
-      if (!self?.live?.file) throw new Error('choose a media file');
-      // A finished item rests at its out point: Play starts it again from the trim-in, as the
-      // media graphics do at the end of a video.
-      if (mediaEnded(self.live, now())) {
-        command(begin({ position: Math.max(0, num(self.live.start)), blank: false, paused: false }));
-        return;
-      }
-      if (!self.live.blank && !self.live.paused) return; // already running on the same origin
-      command(hold({ blank: false, paused: false }));
-    };
-    const playPause = () => {
-      if (!self?.live?.file) throw new Error('choose a media file');
-      const l = self.live;
-      if (!l.blank && !l.paused && !mediaEnded(l, now())) return pause();
-      return play();
-    };
-    const seek = (d) => {
-      const position = givenPosition(d);
-      if (position == null) return;
-      command(begin({ position }));
-    };
-    const p = await createPresenter({
-      id,
-      idle: { ...MEDIA_DEFAULTS },
-      commands: {
-        go,
-        play,
-        playPause,
-        pause,
-        stop,
-        seek,
-        loop: (d) => {
-          const value = valueOf(d);
-          if (value == null || value === '') return;
-          command({ loop: truthy(value), updated: Date.now() });
-        },
-        volume: (d) => {
-          const value = valueOf(d);
-          if (value == null || value === '') return;
-          command({ volume: clamp(num(value, 100), 0, 100), updated: Date.now() });
-        },
-        // A speed change keeps the committed seek point and shifts the origin instead, so the
-        // playhead does not jump when the rate changes. Trim points do not affect elapsed at all.
-        speed: (d) => {
-          const value = valueOf(d);
-          if (value == null || value === '') return;
-          const next = clamp(num(value, 1), 0.25, 4);
-          const l = self?.live ?? {};
-          const t = now();
-          const origin = Number(l.startedAt);
-          // Keep the *visible* position, not the unclamped run time: after a loop wrap or the out
-          // point the raw progress is past the window and would make the playhead jump on a speed
-          // change. `position` stays the base; only the distance advanced from it is re-anchored.
-          const base = Math.max(0, num(l.position));
-          const advanced = l.blank || l.paused || !Number.isFinite(origin) || origin <= 0 ? 0 : Math.max(0, mediaElapsed(l, t) - base);
-          command({ speed: next, startedAt: t - (advanced * 1000) / next, updated: Date.now() });
-        },
-        trim: (d) => {
-          if (!d || typeof d !== 'object') return;
-          if (d.start === undefined && d.in === undefined && d.end === undefined && d.out === undefined) return;
-          let start = Math.max(0, num(d.start ?? d.in));
-          let end = Math.max(0, num(d.end ?? d.out));
-          if (end && end < start) [start, end] = [end, start];
-          command({ start, end, updated: Date.now() });
-        },
-        // Metadata learned by the panel after the take (the poster probe) lets every consumer hold
-        // the playhead at the file's real end instead of running past it.
-        duration: (d) => {
-          if (!self?.live?.file) return;
-          const raw = typeof d === 'object' && d ? (d.duration ?? d.value) : d;
-          if (raw == null || raw === '') return;
-          const value = Math.max(0, num(raw));
-          if (!(value > 0) || Math.abs(num(self.live.duration) - value) < 0.05) return;
-          command({ duration: value, updated: Date.now() });
-        },
-        restart: () => {
-          if (!self?.live?.file) throw new Error('choose a media file');
-          command(begin({ position: Math.max(0, num(self.live.start)), blank: false, paused: false }));
-        },
-      },
-    });
-    self = p;
+  async function makeChannel(id) {
+    const p = await createPresenter({ id: `media.${id}`, idle: { ...MEDIA_DEFAULTS }, blank: false, derive: (live) => ({ visible: mediaVisible(live) }) });
     // Records saved before the origin existed keep their committed position; anchor it now.
     if (p.live?.file && !p.live.blank && !p.live.paused && !(Number(p.live.startedAt) > 0)) p.update({ startedAt: now() });
-    p.start();
     return p;
   }
 
-  async function syncChannels(list) {
-    if (stopped) return;
-    const next = normalizeChannels(list);
-    if (Array.isArray(list) && JSON.stringify(list) !== JSON.stringify(next)) {
-      // Keep the shared list in the same normalized form the presenters and OGraf use.
-      await kv.put(listKey, next).catch(() => {});
-    }
-    const nextIds = new Set(next.map((c) => c.id));
-    for (const [id, row] of [...presenters]) {
-      if (nextIds.has(id)) {
-        const channel = next.find((c) => c.id === id);
-        if (channel && row.name !== channel.name) {
-          // Keep the live record; recreate the presenter so the channel name is current.
-          row.presenter.stop();
-          presenters.delete(id);
-        }
-      } else {
-        row.presenter.stop();
-        presenters.delete(id);
-        kv.delete(`media.${id}.live`).catch(() => {});
-      }
-    }
-    channels = next;
-    for (const channel of channels) {
-      if (presenters.has(channel.id)) continue;
-      try {
-        const presenter = await makePresenter(channel);
-        presenters.set(channel.id, { presenter, name: channel.name });
-      } catch (err) {
-        warn(`media channel ${channel.id}: ${err.message}`);
-      }
-    }
-  }
-
-  const queueSync = (list) => {
-    syncQueue = syncQueue.then(() => syncChannels(list)).catch((err) => warn(`media channels: ${err.message}`));
-    return syncQueue;
+  const channelOf = (key) => {
+    const id = key.split('.')[1];
+    const entry = channels.get(id);
+    if (!entry) throw new Error(`unknown media channel "${id}"`);
+    return entry.p;
   };
 
-  const stored = await kv.get(listKey).catch(() => null);
-  const seed = normalizeChannels(Array.isArray(stored) ? stored : Array.isArray(config.channels) && config.channels.length ? config.channels : [{ id: 'program', name: 'Program', kind: 'any' }]);
-  if (!Array.isArray(stored)) await kv.put(listKey, seed).catch((err) => warn(`seed channels: ${err.message}`));
-  await queueSync(Array.isArray(stored) ? stored : seed);
+  // Elapsed is derived from one origin on the shared clock. Writes that move the playhead commit the
+  // current position and re-anchor startedAt; a speed change only shifts the origin. Players and the
+  // progress bar compute the same value, with no feedback reports and no echo.
+  const begin = (patch = {}) => ({ ...patch, startedAt: now() });
+  const hold = (p, patch = {}) => begin({ position: mediaElapsed(p.live, now()), ...patch });
+  const needFile = (p) => {
+    if (!p.live?.file) throw new Error('choose a media file');
+  };
+  const play = (p) => {
+    needFile(p);
+    // A finished item rests at its out point: Play starts it again from the trim-in, as the media
+    // graphics do at the end of a video.
+    if (mediaEnded(p.live, now())) return p.update(begin({ position: Math.max(0, num(p.live.start)), blank: false, paused: false }));
+    if (!p.live.blank && !p.live.paused) return; // already running on the same origin
+    p.update(hold(p, { blank: false, paused: false }));
+  };
 
-  const offChannels = kv.watch(listKey, (_k, value) => {
-    if (Array.isArray(value)) queueSync(value);
-  });
-  // Operator actions carry the channel the invoking panel is showing; the backend does the work.
-  const offActions = ctx.bus.subscribe('actions.media.*', (d, subject) => {
-    const id = subject.slice('actions.media.'.length);
-    const entry = presenters.get(d?.channel ?? d?.value);
-    if (!entry) return;
-    const p = entry.presenter;
-    try {
-      if (id === 'playPause') {
-        if (!p.live?.file) return;
-        p.run('playPause').catch((err) => warn(`actions.media.${id}: ${err.message}`));
-      } else if (id === 'stop') {
-        if (!p.live?.file) return;
-        p.run('stop').catch((err) => warn(`actions.media.${id}: ${err.message}`));
-      } else if (id === 'restart') {
-        p.run('restart').catch((err) => warn(`actions.media.${id}: ${err.message}`));
-      } else if (['go', 'seek', 'trim', 'loop', 'volume', 'speed', 'duration'].includes(id)) {
-        // Value commands: the invoking panel forwards { channel, … } (the payload the cmd subjects take).
-        p.run(id, d).catch((err) => warn(`actions.media.${id}: ${err.message}`));
-      }
-    } catch (err) {
-      warn(`actions.media.${id}: ${err.message}`);
+  // Parameters. A value replayed at startup (initial) is already reflected in the restored live record.
+  const handlers = {
+    file(p, value) {
+      const file = String(value ?? '').trim();
+      if (!file) throw new Error('choose a media file');
+      const itemKind = mediaKindOfFile(file);
+      if (!itemKind) throw new Error(`unknown media type: ${file}`);
+      p.update(begin({ file, title: decodedTitle(file).slice(0, 120), itemKind, duration: 0, blank: false, paused: false, position: 0, start: 0, end: 0 }));
+    },
+    paused(p, value) {
+      if (!value) return play(p);
+      needFile(p);
+      if (p.live.blank || p.live.paused) return;
+      p.update(hold(p, { paused: true }));
+    },
+    blank(p, value) {
+      if (!value) return play(p);
+      if (!p.live?.file || p.live.blank) return;
+      p.update(hold(p, { blank: true, paused: false }));
+    },
+    position(p, value) {
+      p.update(begin({ position: Math.max(0, num(value)) }));
+    },
+    loop(p, value) {
+      p.update({ loop: !!value });
+    },
+    volume(p, value) {
+      p.update({ volume: clamp(num(value, 100), 0, 100) });
+    },
+    // A speed change keeps the committed seek point and shifts the origin instead, so the playhead does
+    // not jump when the rate changes. Keep the *visible* position, not the unclamped run time: after a loop
+    // wrap or the out point the raw progress is past the window.
+    speed(p, value) {
+      const next = clamp(num(value, 1), 0.25, 4);
+      const l = p.live ?? {};
+      const t = now();
+      const origin = Number(l.startedAt);
+      const base = Math.max(0, num(l.position));
+      const advanced = l.blank || l.paused || !Number.isFinite(origin) || origin <= 0 ? 0 : Math.max(0, mediaElapsed(l, t) - base);
+      p.update({ speed: next, startedAt: t - (advanced * 1000) / next });
+    },
+    // Trim points do not move the origin. In and out are separate parameters (a panel writes both when a
+    // marker moves); an out point at or before the in point simply means "no out point" (mediaLimit).
+    in(p, value) {
+      p.update({ start: Math.max(0, num(value)) });
+    },
+    out(p, value) {
+      p.update({ end: Math.max(0, num(value)) });
+    },
+    // Metadata learned by the panel after the take (the poster probe) lets every consumer hold the
+    // playhead at the file's real end instead of running past it.
+    duration(p, value) {
+      if (!p.live?.file) return;
+      const d = Math.max(0, num(value));
+      if (!(d > 0) || Math.abs(num(p.live.duration) - d) < 0.05) return;
+      p.update({ duration: d });
+    },
+  };
+  for (const name of PARAMS) {
+    params.on(`media.*.${name}`, (value, meta) => {
+      if (meta.initial || meta.deleted) return;
+      handlers[name](channelOf(meta.key), value);
+    });
+  }
+
+  // ── channels: migrate, seed, follow ──
+  await ctx.channels.ready();
+  const legacy = await kv.get('config.media.channels').catch(() => null);
+  if (Array.isArray(legacy)) {
+    for (const [id, rec] of Object.entries(channelRecords(legacy))) {
+      if (!ctx.channels.get(id)) await ctx.channels.put(id, rec).catch((err) => warn(`migrate channel ${id}: ${err.message}`));
     }
+    await kv.delete('config.media.channels');
+    log(`migrated ${legacy.length} media channel(s) from config.media.channels to channel.media.*`);
+  }
+  const seed = Array.isArray(config.channels) && config.channels.length ? config.channels : [{ id: 'program', name: 'Program', kind: 'any' }];
+  await ctx.channels.seed(channelRecords(seed));
+
+  async function sync(id, rec) {
+    if (stopped) return;
+    const entry = channels.get(id);
+    if (rec === undefined) {
+      if (!entry) return;
+      entry.p.stop();
+      channels.delete(id);
+      // A removed channel takes its output and parameters with it.
+      await Promise.allSettled([kv.delete(`media.${id}.live`), ...PARAMS.map((name) => kv.delete(`media.${id}.${name}`))]);
+      return;
+    }
+    const name = String(rec?.name ?? id).slice(0, 60) || id;
+    const kind = MEDIA_CHANNEL_KINDS.includes(rec?.kind) ? rec.kind : 'any';
+    if (entry) Object.assign(entry, { name, kind });
+    else channels.set(id, { p: await makeChannel(id), name, kind });
+  }
+  // watch() replays the current channels first, so this also brings up the existing channels.
+  const offInstances = ctx.channels.watch((id, rec) => {
+    queue = queue.then(() => sync(id, rec)).catch((err) => warn(`media channel ${id}: ${err.message}`));
   });
-  log(`media channels: ${channels.map((c) => c.name).join(', ') || 'none'}`);
+  await new Promise((r) => setTimeout(r, 0));
+  await queue;
+
+  // ── actions: relative changes, each one or more parameter writes ──
+  const target = (arg) => {
+    const id = typeof arg === 'string' ? arg : (arg?.channel ?? arg?.value);
+    const entry = channels.get(id);
+    if (!entry) throw new Error(id ? `unknown media channel "${id}"` : 'no media channel given');
+    return { id, l: entry.p.live ?? {} };
+  };
+  const run = {
+    async playPause(arg) {
+      const { id, l } = target(arg);
+      if (!l.file) throw new Error('choose a media file');
+      if (!l.blank && !l.paused && !mediaEnded(l, now())) await params.set(`media.${id}.paused`, true);
+      else if (l.blank) await params.set(`media.${id}.blank`, false);
+      else await params.set(`media.${id}.paused`, false);
+    },
+    async stop(arg) {
+      const { id, l } = target(arg);
+      if (l.file) await params.set(`media.${id}.blank`, true);
+    },
+    async restart(arg) {
+      const { id, l } = target(arg);
+      if (!l.file) throw new Error('choose a media file');
+      // Seek while held, then play: the item starts from its in point without a visible jump.
+      await params.set(`media.${id}.position`, Math.max(0, num(l.start)));
+      await params.set(`media.${id}.paused`, false);
+      await params.set(`media.${id}.blank`, false);
+    },
+  };
+  await actions.registerAll(run); // keys and input: the manifest's "actions"
+  await ctx.cues.register({
+    id: 'media',
+    title: 'Media',
+    i18n: { sk: { title: 'Médiá' } },
+    icon: 'media',
+    address: 'media.program.file',
+    value: '',
+    match: 'media.>',
+    order: 30,
+  });
+
+  log(`media channels: ${[...channels.values()].map((c) => c.name).join(', ') || 'none'}`);
 
   return async () => {
     stopped = true;
-    offChannels?.();
-    offActions?.();
-    for (const [id] of [...presenters]) {
-      presenters.get(id)?.presenter.stop();
-      presenters.delete(id);
-    }
-    await syncQueue.catch(() => {});
+    offInstances?.();
+    await queue.catch(() => {});
+    for (const entry of channels.values()) entry.p.stop();
+    channels.clear();
   };
 }

@@ -1,102 +1,74 @@
 /**
- * Presenter backend: shared program-output logic for presentation extensions.
- * Exposed to extension backends as `await ctx.createPresenter({...})`.
+ * Presenter backend: the shared program-output logic of presentation extensions (lyrics, Bible, media channels,
+ * the rundown playhead). Exposed to extension backends as `await ctx.createPresenter({...})`.
  *
- *   live record   KV `<id>.live`, restored after a crash or restart; blank/clear built in
- *   commands      `<id>.cmd.<action>` with a native payload → your handlers, e.g. lyrics.cmd.next (no
- *                 payload), lyrics.cmd.go 3, lyrics.cmd.blank true. A non-object payload reaches the
- *                 handler as { value }.
- *                 Failures are logged and published on `<id>.error` as the message string.
- *   targets       Generic bus delivery: KV `config.<id>.targets` = [{ subject, value }] (persisted);
- *                 on every change the presenter publishes `fields(live)[value]` to `subject`, and
- *                 "$visible" publishes true/false. OGraf no longer uses this — its source links live
- *                 on the source and the OGraf backend applies presenter live values itself — but the
- *                 option remains for other consumers.
+ *   live record   KV `<id>.live`: the read-only output the backend derives from its parameters (output pages,
+ *                 panels and OGraf source links read it); restored after a crash or restart
+ *   blank         the parameter `<id>.blank` (boolean): any client writes it (BLANK button, a cue, a control
+ *                 surface) and the presenter applies it to the live record; `blank: false` disables it
  *
- *   const p = await ctx.createPresenter({
- *     id: 'lyrics', name: 'Lyrics', idle: { path: null, index: -1, text: '' },
- *     commands: { next, prev, go },                  // (data) => …
- *     onUpdate: (live) => …,
- *   });
- *   p.start();   p.update({ index: 3, text: '…' });   p.live
+ *   derive        optional (live) → fields merged into every live record: linkable values a consumer would
+ *                 otherwise have to compute (`visible`, a joined `text`), so an OGraf source link is just a
+ *                 KV key and a path (`lyrics.live#visible`, `bible.live#text`)
+ *
+ *   const p = await ctx.createPresenter({ id: 'lyrics', idle: { index: -1, text: '' }, derive, onUpdate: (live) => … });
+ *   p.update({ index: 3, text: '…' })   change the live record (the backend's derivation)
+ *   p.setBlank(true) · p.toggleBlank()  write the blank parameter (actions use these)
+ *   p.clear()                           back to idle (and unblank)
+ *   p.live                              the current record
+ *
+ * State is the interface: what other clients change are parameters (ctx.params), never commands; the presenter
+ * only keeps the output record consistent with them.
  */
-export async function createPresenter({ bus, warn = console.warn, id, idle = {}, commands = {}, onUpdate, fields = () => ({}), visible = (l) => !l.blank }) {
+export async function createPresenter({ bus, params, warn = console.warn, id, idle = {}, onUpdate, derive, blank: hasBlank = true }) {
   const kvKey = `${id}.live`;
+  const blankKey = `${id}.blank`;
   const restored = await Promise.resolve(bus.kv.get(kvKey)).catch(() => null);
-  let live = { ...idle, blank: false, ...((restored && 'value' in restored && 'revision' in restored ? restored.value : restored) ?? {}) };
-  const unsubs = [];
+  const withDerived = (rec) => (derive ? { ...rec, ...derive(rec) } : rec);
+  const saved = (restored && 'value' in restored && 'revision' in restored ? restored.value : restored) ?? null;
+  let live = withDerived({ ...idle, blank: false, ...(saved ?? {}) });
+  const offs = [];
+  // A record saved by an older version lacks the derived fields: complete it once.
+  if (saved && derive && JSON.stringify(withDerived(saved)) !== JSON.stringify(saved)) {
+    Promise.resolve(bus.kv.put(kvKey, live)).catch?.((err) => warn(`${kvKey}: ${err.message}`));
+  }
 
   const p = {
     kvKey,
+    blankKey: hasBlank ? blankKey : null,
     get live() {
       return live;
     },
     update(patch) {
-      live = { ...live, ...patch, updated: Date.now() };
-      Promise.resolve(bus.kv.put(kvKey, live)).catch?.(() => {});
-      pushTargets();
+      live = withDerived({ ...live, ...patch, updated: Date.now() });
+      Promise.resolve(bus.kv.put(kvKey, live)).catch?.((err) => warn(`${kvKey}: ${err.message}`));
       onUpdate?.(live);
     },
-    blank(value) {
-      p.update({ blank: value ?? !live.blank });
+    setBlank(value) {
+      if (!hasBlank) return p.update({ blank: !!value });
+      return params.set(blankKey, !!value);
+    },
+    toggleBlank() {
+      return p.setBlank(!live.blank);
     },
     clear() {
       p.update({ ...idle, blank: false });
+      if (hasBlank && params.get(blankKey)) params.set(blankKey, false).catch((err) => warn(`${blankKey}: ${err.message}`));
     },
-    async run(action, data = {}) {
-      const fn = actions[action];
-      if (!fn) throw new Error(`unknown action "${action}"`);
-      return fn(data);
-    },
-    start() {
-      unsubs.push(
-        bus.subscribe(`${id}.cmd.*`, (d, subject) => exec(subject.slice(id.length + 5), d && typeof d === 'object' && !Array.isArray(d) ? d : { value: d })),
-        bus.kv.watch?.(`config.${id}.targets`, (_k, v) => {
-          targets = Array.isArray(v) ? v.filter((t) => typeof t?.subject === 'string' && typeof t?.value === 'string') : [];
-          sent.clear();
-          pushTargets();
-        }) ?? (() => {}),
-      );
-      return p;
-    },
+    /** Kept for older backends: the presenter follows its parameters from creation. */
+    start: () => p,
     stop() {
-      for (const off of unsubs.splice(0)) off();
+      for (const off of offs.splice(0)) off();
     },
   };
-  const actions = { blank: (d) => p.blank(d.value ?? undefined), clear: () => p.clear(), ...commands };
 
-  // ── targets: push live values to subjects other extensions listen on ──
-  let targets = [];
-  const sent = new Map(); // subject → last JSON sent (only changes are published)
-  function pushTargets() {
-    if (!targets.length) return;
-    const on = !!visible(live);
-    const f = fields(live) ?? {};
-    const hasVisibility = targets.some((t) => t.value === '$visible');
-    for (const t of targets) {
-      let v;
-      if (t.value === '$visible') v = on;
-      else if (!(t.value in f)) continue;
-      else if (!on && hasVisibility) continue; // keep the last text while the graphic animates out
-      else v = on ? (f[t.value] ?? '') : '';
-      const json = JSON.stringify(v);
-      if (sent.get(t.subject) === json) continue;
-      sent.set(t.subject, json);
-      try {
-        bus.publish(t.subject, v);
-      } catch (err) {
-        warn(`${id} target ${t.subject}: ${err.message}`);
-      }
-    }
+  if (hasBlank) {
+    offs.push(
+      params.on(blankKey, (value) => {
+        const next = !!value;
+        if (next !== !!live.blank) p.update({ blank: next });
+      }),
+    );
   }
-  const exec = async (action, data) => {
-    try {
-      await p.run(action, data);
-    } catch (err) {
-      warn(`${id}.cmd.${action}: ${err.message}`);
-      bus.publish(`${id}.error`, err.message);
-    }
-  };
-
   return p;
 }
