@@ -8,8 +8,8 @@
  *       pattern  a key or a NATS pattern under the extension's id ('lyrics.index', 'media.*.file')
  *       meta     { key, revision, initial, own, deleted, previous }
  *                initial: replayed when the backend started (restore, do not act: the output already shows it)
- *                own: this backend wrote it with params.set (an action moving a parameter)
- *   ctx.params.set(key, value) → revision      a write handlers receive (own: true); an action that moves a
+ *                own: this backend wrote it with params.set (a command moving a parameter)
+ *   ctx.params.set(key, value) → revision      a write handlers receive (own: true); a command that moves a
  *                                              parameter just sets it and lets the parameter's handler act
  *   ctx.params.get(key) → value                the last applied value (after start)
  *   ctx.params.delete(key)

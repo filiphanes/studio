@@ -227,7 +227,7 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   await request('ograf.move', { renderer: 'main', key: 'lyrics', layer: 2, to: 7 });
   assert.deepEqual(await links(), before);
   assert.equal((await source('lyrics')).instanceId, loaded.graphicInstanceId);
-  await bus.request('action.lyrics.next');
+  await bus.request('command.lyrics.next');
   await until(async () => (await source('lyrics'))?.data.text?.includes('SECOND'), { what: 'second lyric after move' });
   await until(() => lastTextCall().includes('SECOND'), { what: 'second lyric in the renderer after move' });
 
@@ -235,7 +235,7 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   const renamed2 = await request('ograf.rename', { renderer: 'main', key: 'lyrics', label: 'Main lyrics' });
   assert.equal(renamed2.key, 'main-lyrics');
   await until(async () => !!(await links())['main-lyrics']?.text, { what: 'moved source links' });
-  await bus.request('action.lyrics.next');
+  await bus.request('command.lyrics.next');
   await until(async () => (await source('main-lyrics'))?.data.text?.includes('THIRD'), { what: 'third lyric after rename' });
 
   // Clearing the graphic does not delete the source's links; reloading the same key reattaches them.
@@ -245,7 +245,7 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   lyricId = reloaded.graphicInstanceId;
   const renamed3 = await request('ograf.rename', { renderer: 'main', graphicInstanceId: reloaded.graphicInstanceId, layer: 7, label: 'Main lyrics' });
   assert.equal(renamed3.key, 'main-lyrics');
-  await bus.request('action.lyrics.next');
+  await bus.request('command.lyrics.next');
   await until(async () => (await source('main-lyrics'))?.data.text?.includes('FOURTH'), { what: 'fourth lyric after clear/reload' });
   await until(() => lastTextCall().includes('FOURTH'), { what: 'fourth lyric in the renderer after clear/reload' });
 });
@@ -656,7 +656,7 @@ test('media channels switch only the compatible linked sources and drive transpo
     const src = await source('program-video');
     return live?.paused === true && live?.position === 7 && src?.visible !== false && src?.data?.paused === true;
   }, { what: 'media pause' });
-  await bus.request('action.media.playPause', { channel: 'program' });
+  await bus.request('command.media.playPause', { channel: 'program' });
   await until(async () => {
     const live = await bus.kv.fetch('media.program.live');
     return live?.paused === false && (await source('program-video'))?.data?.paused === false;
@@ -832,7 +832,7 @@ test('a stepCount 0 graphic is on air until stopped', { timeout: 60_000 }, async
   assert.equal((await src()).step, null);
   assert.equal((await src()).visible, true);
 
-  await bus.request('action.ograf.stopAll', 'main');
+  await bus.request('command.ograf.stopAll', 'main');
   await until(async () => (await src())?.playing === false, { what: 'zero-step stop' });
   await until(async () => (await src())?.visible === false, { what: 'zero-step off air' });
 });

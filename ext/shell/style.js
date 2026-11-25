@@ -286,7 +286,7 @@ export const CSS = String.raw`
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sc-action-detail {
+.sc-command-detail {
   color: var(--text-dim);
   font-size: 13px;
   line-height: 1.45;

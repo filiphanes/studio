@@ -180,7 +180,7 @@ func (m *Manager) apply(ext *extension, restart bool) {
 				m.stop(ext)
 			}
 			if ext.sup == nil || (!ext.sup.Running() && !ext.sup.Pending()) {
-				m.clearRuntime(ext.id) // a fresh backend registers its actions and cues again
+				m.clearRuntime(ext.id) // a fresh backend registers its commands again
 				m.start(ext)
 			}
 		} else {
@@ -279,10 +279,10 @@ func (m *Manager) HasExtension(id string) bool {
 	return m.exts[id] != nil
 }
 
-// clearRuntime removes the records a backend registers at runtime (action.<id>.*). Backends register them again
+// clearRuntime removes the records a backend registers at runtime (command.<id>.*). Backends register them again
 // when they start; the hub clears them on disable, removal and restart so no stale record survives.
 func (m *Manager) clearRuntime(id string) {
-	for _, key := range m.kv.Keys("action." + id + ".>") {
+	for _, key := range m.kv.Keys("command." + id + ".>") {
 		m.kv.Delete(key)
 	}
 }

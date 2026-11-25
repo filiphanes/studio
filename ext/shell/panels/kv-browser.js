@@ -3,7 +3,6 @@ import van from 'vanjs-core';
 import { throttle } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t } from '@studio/i18n';
-import * as actions from '@studio/actions';
 import { CSS as formCss, recordForm } from '@studio/schema-form';
 import { applyAtPath, pathKey } from '@studio/schema-registry';
 import { onSchemasChange, schemaFor, schemaT } from '@studio/schemas';

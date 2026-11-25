@@ -11,6 +11,6 @@
   "panel.shell.extensions.description": "Nainštalované rozšírenia: stav procesov, zapnutie/vypnutie, reštart, vzdialené rozšírenia z LAN",
   "panel.shell.web": "Web",
   "panel.shell.web.description": "Ľubovoľná webová stránka alebo registrovaný výstup (stránky pre OBS/vMix) v iframe",
-  "panel.shell.actions": "Akcie",
-  "panel.shell.actions.description": "Všetko, čo môže operátor urobiť, s klávesovými skratkami, ktoré môžete priradiť, a tlačidlom na spustenie"
+  "panel.shell.commands": "Príkazy",
+  "panel.shell.commands.description": "Všetko, čo môže operátor spustiť, s klávesovými skratkami, ktoré môžete priradiť, a tlačidlom na spustenie"
 }

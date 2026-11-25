@@ -106,7 +106,7 @@
     "formatModule": "modules/song/format.mjs",
     "mirrorToLenverse": false
   },
-  "actions": {
+  "commands": {
     "blank": {
       "keys": [
         "h"

@@ -3,7 +3,7 @@
  * exception so a cue picked in the Rundown panel shows up in the Cue panel), styles, and the KV list API.
  *
  * The model is deliberately dumb: a cue is a flat list of effects, each an address plus a value in the grammar
- * every extension shares (address.js): a plain key writes that parameter, `$action.<ext>.<id>` runs an action,
+ * every extension shares (address.js): a plain key writes that parameter, `$command.<ext>.<id>` runs a command,
  * `$bus.<subject>` publishes. Presentation comes from the cue items extensions contribute in their manifests
  * (`"contributes": { "rundown.cue": … }`, or the generic kind icon); the engine knows nothing about either.
  */
@@ -15,7 +15,7 @@ import { addressKind, makeAddressCheck, targetOf } from './address.js';
 export { addressKind, targetOf };
 export const isValidAddress = makeAddressCheck(isValidSubject);
 
-export const KIND_ICON = { note: 'edit', param: 'media', action: 'actions', bus: 'actions' };
+export const KIND_ICON = { note: 'edit', param: 'media', command: 'actions', bus: 'actions' };
 
 // ── cue items: what extensions contribute to the Cue panel's Add menu (manifest "contributes" → "rundown.cue") ──
 const CUE_ORDER = 100;
@@ -70,7 +70,7 @@ export function cueItemFor(address, items) {
   return hits.find((item) => item.effects.some((e) => e.address === a)) ?? hits[0] ?? null;
 }
 
-/** Presentation kind of one effect: 'note' (no address yet) | 'param' | 'action' | 'bus'. */
+/** Presentation kind of one effect: 'note' (no address yet) | 'param' | 'command' | 'bus'. */
 export const kindOfFx = (fx) => addressKind(addressOfFx(fx));
 
 /** The icon of a cue: the first effect's registered cue item, else the generic kind icon. */

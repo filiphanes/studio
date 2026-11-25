@@ -56,7 +56,7 @@ export function mount(el, ctx) {
   const { div, button, span, input, select, option, style, b } = van.tags;
   const saved = ctx.state.get();
   // State is the interface: taking a passage and switching the translation are parameter writes the backend
-  // applies (bible.ref, bible.translation, bible.translation2); next/prev/blank/clear are its actions.
+  // applies (bible.ref, bible.translation, bible.translation2); next/prev/blank/clear are its commands.
   const put = (key, value) => ctx.kv.put(key, value).catch((err) => ctx.toast?.(msg('error', { error: err.message }), 'error'));
   const takeRef = (book, chapter, from, to) => put('bible.ref', `${book} ${chapter},${from}${to > from ? `-${to}` : ''}`);
   // Reads are requests to the backend's NATS endpoints.
@@ -317,8 +317,8 @@ export function mount(el, ctx) {
   for (const node of Bar) ctx.header.add(node);
   ctx.header.addSeparator();
   const transport = ctx.presenter.transport(ctx, 'bible');
-  ctx.actions.define({ id: 'bible.search', scope: 'panel', keys: ['/'] });
-  ctx.presenter.bindActions(ctx, { 'bible.search': () => qInput.focus() });
+  ctx.commands.define({ id: 'bible.search', scope: 'panel', keys: ['/'] });
+  ctx.presenter.bindCommands(ctx, { 'bible.search': () => qInput.focus() });
 
   ctx.kv.watch('bible.live', (_k, v) => {
     const prev = live.val;

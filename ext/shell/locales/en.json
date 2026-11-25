@@ -11,6 +11,6 @@
   "panel.shell.extensions.description": "Installed extensions: process health, enable/disable, restart, remote LAN extensions",
   "panel.shell.web": "Web",
   "panel.shell.web.description": "Any web page or registered output (OBS/vMix pages) in an iframe",
-  "panel.shell.actions": "Actions",
-  "panel.shell.actions.description": "Everything an operator can do, with keyboard shortcuts you can assign and a button to run it"
+  "panel.shell.commands": "Commands",
+  "panel.shell.commands.description": "Everything an operator can run, with keyboard shortcuts you can assign and a button to run it"
 }

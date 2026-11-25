@@ -8,7 +8,7 @@
  *
  * `runner` is an advanced per-window override ('auto' default): Chromium windows get exact CDP
  * placement with a flags fallback when it fails; kiosk and non-Chromium windows cannot use CDP.
- * On boot every item with `auto` checked is opened; the others wait for an explicit action.
+ * On boot every item with `auto` checked is opened; the others wait for an explicit command.
  *
  * The hub machine's real displays are read over CDP (`Emulation.getScreenInfos`) when a Chromium
  * browser is available, or from the OS when the configured output browser is Safari/Firefox, and
@@ -22,7 +22,7 @@
  * where the platform allows it (macOS AppleScript/System Events; otherwise best effort). The CDP
  * pipe is loopback-free: no debugging port is opened.
  *
- * Status is KV `displays.status` (ephemeral), actions are `displays.*`. The browser profile is
+ * Status is KV `displays.status` (`"persist": false`), commands are `command.displays.*`. The browser profile is
  * disposable and lives under data/displays/run-<id>/; nothing here is a source of truth.
  *
  * Modules (./server/): browsers.js (discovery, command lines, profiles) · screens.js (native display
@@ -63,15 +63,15 @@ export async function activate(ctx) {
     ctx.log(`available browsers: ${browsers.available.map((b) => b.name).join(', ')}`);
   }
 
-  const run = (fn) => manager.enqueue(fn).catch((err) => ctx.log(`action failed: ${err.message}`));
+  const run = (fn) => manager.enqueue(fn).catch((err) => ctx.log(`command failed: ${err.message}`));
   const refreshPlan = async () => {
     const raw = await ctx.kv.get(CONFIG_KEY).catch(() => undefined);
     manager.applyPlan(raw ?? ctx.config ?? null);
   };
 
-  // The actions are declared in the manifest ("actions"); each one queues its work and replies at once.
+  // The commands are declared in the manifest ("commands"); each one queues its work and replies at once.
   const target = (arg) => (typeof arg === 'string' ? arg : arg?.id) || null;
-  await ctx.actions.registerAll({
+  await ctx.commands.registerAll({
     start: () => {
       manager.recoveries.clear();
       run(async () => {

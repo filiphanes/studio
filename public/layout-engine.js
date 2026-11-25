@@ -20,8 +20,8 @@
 import van from 'vanjs-core';
 import { t } from '@studio/i18n';
 import { cx, holdable, iconEl } from '@studio/ui-kit';
-import { markUsed } from '@studio/actions';
-import * as actions from '@studio/actions';
+import { markUsed } from '@studio/commands';
+import * as commands from '@studio/commands';
 
 const { div, button, select, option, span, pre, details, summary, input } = van.tags;
 const uid = (prefix) => `${prefix}${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 7)}`;
@@ -186,24 +186,24 @@ export class LayoutEngine {
     this.focusPane = null;
     this.dragTab = null;
     window.addEventListener('keydown', this.#onKey);
-    // Actions on the pane under the pointer (or the last clicked one). Keys are assigned in the Actions panel.
+    // Commands on the pane under the pointer (or the last clicked one). Keys are assigned in the Commands panel.
     const target = () => {
       const id = this.hoverPane ?? this.focusPane;
       return id && this.#find(id)?.node.type === 'pane' ? id : null;
     };
-    const action = (id, titleKey, title, fn, keys = []) => {
-      actions.define({ id: `shell.${id}`, title, titleKey, group: 'Shell', keys, scope: 'global' });
-      actions.handle(`shell.${id}`, () => {
+    const command = (id, titleKey, title, fn, keys = []) => {
+      commands.define({ id: `shell.${id}`, title, titleKey, group: 'Shell', keys, scope: 'global' });
+      commands.handle(`shell.${id}`, () => {
         const pane = target();
         if (pane) fn(pane);
       });
     };
-    action('maximize', 'sc.maximize', 'Maximize / restore area', (id) => this.toggleSolo(id), ['ctrl+space']);
-    action('splitH', 'sc.splitH', 'Split area side by side', (id) => this.splitPane(id, 'horizontal'));
-    action('splitV', 'sc.splitV', 'Split area top and bottom', (id) => this.splitPane(id, 'vertical'));
-    action('closePane', 'sc.closePane', 'Close area', (id) => this.closePane(id));
-    action('nextTab', 'sc.nextTab', 'Next tab in area', (id) => this.cycleTab(id, 1));
-    action('prevTab', 'sc.prevTab', 'Previous tab in area', (id) => this.cycleTab(id, -1));
+    command('maximize', 'sc.maximize', 'Maximize / restore area', (id) => this.toggleSolo(id), ['ctrl+space']);
+    command('splitH', 'sc.splitH', 'Split area side by side', (id) => this.splitPane(id, 'horizontal'));
+    command('splitV', 'sc.splitV', 'Split area top and bottom', (id) => this.splitPane(id, 'vertical'));
+    command('closePane', 'sc.closePane', 'Close area', (id) => this.closePane(id));
+    command('nextTab', 'sc.nextTab', 'Next tab in area', (id) => this.cycleTab(id, 1));
+    command('prevTab', 'sc.prevTab', 'Previous tab in area', (id) => this.cycleTab(id, -1));
   }
 
   // ───────────────────────── public API ─────────────────────────

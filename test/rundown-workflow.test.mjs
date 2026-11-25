@@ -97,8 +97,8 @@ test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, 
 
   await until(() => bus.status === 'online', { what: 'bus' });
   await until(async () => (await bus.kv.fetch('ext.rundown').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown engine' });
-  await until(async () => !!(await bus.kv.fetch('action.rundown.go')), { what: 'the rundown actions' });
-  await until(async () => !!(await bus.kv.fetch('action.lyrics.clear')), { what: 'the lyrics actions' });
+  await until(async () => !!(await bus.kv.fetch('command.rundown.go')), { what: 'the rundown commands' });
+  await until(async () => !!(await bus.kv.fetch('command.lyrics.clear')), { what: 'the lyrics commands' });
   bus.subscribe('probe.>', (data, subject) => fired.push({ subject, data }));
   bus.subscribe('event.rundown.error', (e) => errors.push(e));
 
@@ -113,7 +113,7 @@ test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, 
         effects: [
           { address: 'rundown.probe', value: 'written' }, // a parameter write (KV)
           { address: '$bus.probe.a', value: 1 }, // a publish
-          { address: '$action.lyrics.clear' }, // an action of another extension (a request, awaited)
+          { address: '$command.lyrics.clear' }, // a command of another extension (a request, awaited)
           { address: '', value: null }, // an effect still being written: skipped
         ],
       },
@@ -126,7 +126,7 @@ test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, 
         title: 'X',
         effects: [
           { address: 'bad subject', value: 1 },
-          { address: '$action.nobody.here' },
+          { address: '$command.nobody.here' },
           { address: '$bus.probe.x2', value: 2 },
         ],
       },
@@ -136,14 +136,14 @@ test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, 
 
   const live = () => bus.kv.fetch('rundown.live');
   const count = (subject) => fired.filter((f) => f.subject === subject).length;
-  const go = () => bus.request('action.rundown.go'); // the action replies once the cue has fired
+  const go = () => bus.request('command.rundown.go'); // the command replies once the cue has fired
 
-  // GO → cue-a: the parameter write, the publish and the action all happened, playhead on cue-a.
+  // GO → cue-a: the parameter write, the publish and the command all happened, playhead on cue-a.
   await bus.kv.put('lyrics.index', 5);
   await go();
   assert.equal((await live())?.cue, 'cue-a');
   assert.equal(await bus.kv.fetch('rundown.probe'), 'written');
-  assert.equal(await bus.kv.fetch('lyrics.index'), -1, 'the lyrics clear action moved its parameter');
+  assert.equal(await bus.kv.fetch('lyrics.index'), -1, 'the lyrics clear command moved its parameter');
   assert.equal(count('probe.a'), 1);
   await until(() => fired.find((f) => f.subject === 'probe.a')?.data === 1, { what: 'probe.a payload' });
   assert.equal((await live()).index, 0);
@@ -163,7 +163,7 @@ test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, 
   assert.equal((await live())?.cue, 'cue-e');
   assert.equal(count('probe.d'), 0);
 
-  // GO → cue-x: the invalid address and the action nobody serves are events, the next effect still fires.
+  // GO → cue-x: the invalid address and the command nobody serves are events, the next effect still fires.
   await go();
   assert.equal((await live())?.cue, 'cue-x');
   await until(() => count('probe.x2') === 1, { what: 'probe.x2 after the failed effects' });
@@ -172,7 +172,7 @@ test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, 
     errors.map((e) => [e.level, e.address]),
     [
       ['error', 'bad subject'],
-      ['error', '$action.nobody.here'],
+      ['error', '$command.nobody.here'],
     ],
   );
 
@@ -189,10 +189,10 @@ test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, 
   // A write is a take: the same id again fires it again.
   await bus.kv.put('rundown.cue', 'cue-d');
   await until(() => count('probe.d') === 2, { what: 'the repeated take' });
-  await bus.request('action.rundown.back');
+  await bus.request('command.rundown.back');
   assert.equal((await live())?.cue, 'cue-c');
   const firedBefore = fired.length;
-  for (let i = 0; i < 4; i++) await bus.request('action.rundown.back');
+  for (let i = 0; i < 4; i++) await bus.request('command.rundown.back');
   assert.equal((await live())?.cue, null);
   assert.equal((await live()).index, -1);
   await wait(300);
@@ -203,7 +203,7 @@ test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, 
   await go();
   assert.equal((await live())?.cue, 'cue-b');
   const probeC = count('probe.c');
-  await bus.request('action.rundown.back');
+  await bus.request('command.rundown.back');
   assert.equal((await live())?.cue, 'cue-a');
   await wait(700);
   assert.equal(count('probe.c'), probeC, 'the cancelled chain did not fire');
@@ -215,11 +215,11 @@ test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, 
   assert.equal(errors[2].address, 'rundown.cue');
   assert.equal((await live()).cue, 'cue-a');
 
-  // Reset; the engine registered its actions (GO has Space and g by default) and serves them.
-  await bus.request('action.rundown.reset');
+  // Reset; the engine registered its commands (GO has Space and g by default) and serves them.
+  await bus.request('command.rundown.reset');
   assert.equal((await live())?.cue, null);
-  assert.deepEqual(await bus.kv.fetch('action.rundown.go'), { keys: ['space', 'g'] }, 'the action is only its browser metadata; the key is the id');
-  assert.equal(await bus.kv.fetch('action.rundown.jump'), undefined, 'firing a cue is the rundown.cue parameter, not an action');
+  assert.deepEqual(await bus.kv.fetch('command.rundown.go'), { keys: ['space', 'g'] }, 'the command is only its browser metadata; the key is the id');
+  assert.equal(await bus.kv.fetch('command.rundown.jump'), undefined, 'firing a cue is the rundown.cue parameter, not a command');
   // A GO with no rundown selected fails as a request, so the operator sees it.
   await bus.kv.put('rundown.active', '');
   await assert.rejects(go(), /no rundown is selected/);

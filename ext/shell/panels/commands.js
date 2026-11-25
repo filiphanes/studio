@@ -1,9 +1,9 @@
-/** actions panel of the shell extension (moved from the shell's built-in panels). */
+/** Commands panel: everything an operator can run, its keyboard shortcuts, and a button to run it. */
 import van from 'vanjs-core';
 import { cx, iconEl } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t, catalogVersion, localized } from '@studio/i18n';
-import * as actions from '@studio/actions';
+import * as commands from '@studio/commands';
 import { storeColumns, storedColumns, useStyle } from '../common.js';
 
 export const icon = 'actions'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
@@ -13,18 +13,18 @@ const { div, span, button, label, kbd } = van.tags;
 export function mount(el, ctx) {
   useStyle(ctx);
   let filter = '';
-  let capture = null; // action id whose shortcut is being recorded
+  let capture = null; // command id whose shortcut is being recorded
   const panelTitle = (id) => ctx.listPanels?.().find((p) => p.id === id)?.title ?? id;
-  // Action strings are locale keys `action.<ext>.<id>[.description]` in the extension catalog.
+  // Command strings are locale keys `command.<ext>.<id>[.description]` in the extension catalog.
   const catalog = (key, ns) => {
     if (!ns) return null;
     const v = t(key, null, ns);
     return v === key ? null : v;
   };
   const titleOf = (a) =>
-    catalog(`action.${a.id}`, a.extension) ??
+    catalog(`command.${a.id}`, a.extension) ??
     (a.titleKey ? t(a.titleKey, { ...a.titleParams, ...(a.openPanel ? { panel: panelTitle(a.openPanel) } : {}) }) : localized(a, 'title') ?? a.id);
-  const descOf = (a) => catalog(`action.${a.id}.description`, a.extension) ?? localized(a, 'description') ?? '';
+  const descOf = (a) => catalog(`command.${a.id}.description`, a.extension) ?? localized(a, 'description') ?? '';
   const groupOf = (a) => (a.group === 'Shell' ? t('group.shell') : a.group === 'Panels' ? t('group.panels') : (localized(a, 'extensionName') ?? a.group ?? '—'));
   const groupRank = (g) => {
     const first = [t('group.shell'), t('group.panels')];
@@ -33,12 +33,12 @@ export function mount(el, ctx) {
 
   const startCapture = (id) => {
     capture = id;
-    actions.state.capturing = true;
+    commands.state.capturing = true;
     refreshTable();
   };
   const stopCapture = () => {
     capture = null;
-    actions.state.capturing = false;
+    commands.state.capturing = false;
     refreshTable();
   };
   const onCaptureKey = (e) => {
@@ -46,9 +46,9 @@ export function mount(el, ctx) {
     e.preventDefault();
     e.stopPropagation();
     if (e.key === 'Escape') return stopCapture();
-    const combo = actions.comboFromEvent(e);
+    const combo = commands.comboFromEvent(e);
     if (!combo) return; // a lone modifier: keep waiting
-    actions.setKeys(capture, [...actions.keysFor(capture), combo]);
+    commands.setKeys(capture, [...commands.keysFor(capture), combo]);
     stopCapture();
   };
   window.addEventListener('keydown', onCaptureKey, true);
@@ -57,27 +57,27 @@ export function mount(el, ctx) {
     div(
       { class: 'sc-keys' },
       a.keys.map((k) => {
-        const clash = actions.conflicts(a.id, k);
+        const clash = commands.conflicts(a.id, k);
         return span(
           { class: cx('sc-key', clash.length && 'clash'), title: clash.length ? t('sc.conflict', { list: clash.map(titleOf).join(', ') }) : '' },
-          kbd(actions.format(k)),
-          button({ class: 'sc-x', 'aria-label': t('sc.removeKey', { key: actions.format(k) }), onclick: () => actions.setKeys(a.id, a.keys.filter((x) => x !== k)) }, iconEl('close', { size: 11 })),
+          kbd(commands.format(k)),
+          button({ class: 'sc-x', 'aria-label': t('sc.removeKey', { key: commands.format(k) }), onclick: () => commands.setKeys(a.id, a.keys.filter((x) => x !== k)) }, iconEl('close', { size: 11 })),
         );
       }),
       a.capturing ? span({ class: 'sc-key recording' }, t('sc.press')) : button({ class: 'sc-add', title: t('sc.addKey'), 'aria-label': t('sc.addKey'), onclick: () => startCapture(a.id) }, '+'),
-      a.overridden ? button({ class: 'sc-reset', title: t('sc.resetTitle'), onclick: () => actions.setKeys(a.id, null) }, iconEl('reset', { size: 12 })) : null,
+      a.overridden ? button({ class: 'sc-reset', title: t('sc.resetTitle'), onclick: () => commands.setKeys(a.id, null) }, iconEl('reset', { size: 12 })) : null,
     );
 
   const table = createTable({
     className: 'bi-sc-table',
-    label: ctx.t('panel.shell.actions'),
+    label: ctx.t('panel.shell.commands'),
     rowKey: (a) => a.id,
     group: (a) => a.group,
     rowClass: (a) => (a.active ? '' : 'tr-inactive'),
     empty: t('sc.none'),
     sort: { column: 'title', dir: 1 },
-    hidden: storedColumns(ctx, 'actionCols', ['id']),
-    onColumnsChange: storeColumns(ctx, 'actionCols'),
+    hidden: storedColumns(ctx, 'commandCols', ['id']),
+    onColumnsChange: storeColumns(ctx, 'commandCols'),
     columns: [
       {
         id: 'run',
@@ -86,13 +86,13 @@ export function mount(el, ctx) {
         hideable: false,
         cell: (a) =>
           button(
-            { class: 'sc-run', title: a.active ? t('sc.runTitle') : t('sc.notRunnable'), 'aria-label': `${t('sc.run')}: ${a.title}`, disabled: !a.active, onclick: () => actions.run(a.id) },
+            { class: 'sc-run', title: a.active ? t('sc.runTitle') : t('sc.notRunnable'), 'aria-label': `${t('sc.run')}: ${a.title}`, disabled: !a.active, onclick: () => commands.run(a.id) },
             iconEl('play', { size: 11 }),
           ),
       },
       {
         id: 'title',
-        title: t('sc.action'),
+        title: t('sc.command'),
         width: 'minmax(160px, 1.4fr)',
         sortable: true,
         value: (a) => a.title,
@@ -104,7 +104,7 @@ export function mount(el, ctx) {
             a.active ? null : div({ class: 'sc-idle' }, t('sc.inactive')),
           ),
         expandable: (a) => !!a.description,
-        expand: (a) => (a.description ? div({ class: 'sc-action-detail' }, a.description) : null),
+        expand: (a) => (a.description ? div({ class: 'sc-command-detail' }, a.description) : null),
         version: (a) => `${a.title}|${a.description}|${a.active}`,
       },
       {
@@ -138,11 +138,11 @@ export function mount(el, ctx) {
   const currentRows = () => {
     const q = filter.toLowerCase();
     const rows = [];
-    for (const a of actions.list()) {
+    for (const a of commands.list()) {
       const title = titleOf(a);
       const description = descOf(a);
       if (q && !`${title} ${a.id} ${a.keys.join(' ')}`.toLowerCase().includes(q)) continue;
-      rows.push({ ...a, title, description, group: groupOf(a), overridden: actions.isOverridden(a.id), capturing: capture === a.id });
+      rows.push({ ...a, title, description, group: groupOf(a), overridden: commands.isOverridden(a.id), capturing: capture === a.id });
     }
     return rows.sort((a, b) => groupRank(a.group) - groupRank(b.group) || a.group.localeCompare(b.group) || a.title.localeCompare(b.title, undefined, { numeric: true }));
   };
@@ -152,15 +152,15 @@ export function mount(el, ctx) {
 
   ctx.header.addInput({ placeholder: t('sc.search'), type: 'search', title: t('sc.search'), onInput: (v) => ((filter = v), refreshTable()) });
   ctx.header.addSpacer();
-  ctx.header.addButton({ icon: 'reset', label: t('sc.resetAll'), title: t('sc.resetAllTitle'), onClick: () => confirm(t('sc.resetAllConfirm')) && actions.resetAll() });
-  const off = actions.onChange(() => refreshTable());
+  ctx.header.addButton({ icon: 'reset', label: t('sc.resetAll'), title: t('sc.resetAllTitle'), onClick: () => confirm(t('sc.resetAllConfirm')) && commands.resetAll() });
+  const off = commands.onChange(() => refreshTable());
   refreshTable();
   let catalogRev = catalogVersion.val;
   const catalogTimer = setInterval(() => {
     const rev = catalogVersion.val;
     if (rev === catalogRev) return;
     catalogRev = rev;
-    refreshTable(); // action titles/descriptions come from lazily loaded extension catalogs
+    refreshTable(); // command titles/descriptions come from lazily loaded extension catalogs
   }, 500);
   return () => {
     clearInterval(catalogTimer);

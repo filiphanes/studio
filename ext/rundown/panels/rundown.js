@@ -13,7 +13,7 @@
  *    the engine stops answering, the list stays visible and the transport is disabled.
  *
  *  The panel is a pure editor/renderer: every change goes to KV — the list records, rundown.active,
- *  rundown.cue to fire a cue now — GO/back/reset run the engine's actions, and the engine (backend.js)
+ *  rundown.cue to fire a cue now — GO/back/reset run the engine's commands, and the engine (backend.js)
  *  owns the playhead.
  */
 export const icon = 'list'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
@@ -81,8 +81,8 @@ export function mount(el, ctx) {
   // A crash mid-show disables GO but leaves the cue list visible; a restart re-enables it without a reload.
   const offEngine = R.onEngine((up) => (engineDown.val = !up));
   const offSel = selection.on((s) => (selId.val = s.cueId ?? null));
-  const syncKey = () => (goKey.val = ctx.actions.keysFor('rundown.go')?.[0] ?? '');
-  const offKeys = ctx.actions.onChange(syncKey);
+  const syncKey = () => (goKey.val = ctx.commands.keysFor('rundown.go')?.[0] ?? '');
+  const offKeys = ctx.commands.onChange(syncKey);
   syncKey();
 
   // ── playhead math (on the local mirror of the list; the engine is authoritative) ──
@@ -373,14 +373,14 @@ export function mount(el, ctx) {
             class: 'rd-go sc-btn',
             disabled: () => engineDown.val || nextIdx() < 0,
             title: () => (nextIdx() >= 0 ? t('rundown.next', { title: items()[nextIdx()]?.title ?? '' }) : t('rundown.atEnd')),
-            onclick: () => ctx.actions.run('rundown.go'),
+            onclick: () => ctx.commands.run('rundown.go'),
           },
           span('GO'),
           span({ class: 'rd-go-next' }, () => (nextIdx() >= 0 ? t('rundown.next', { title: items()[nextIdx()]?.title ?? '' }) : t('rundown.atEnd'))),
           () => (goKey.val ? span({ class: 'kbd' }, keyLabel(goKey.val)) : ''),
         ),
-        button({ class: 'rd-side sc-btn', title: t('rundown.backTitle'), 'aria-label': t('rundown.backTitle'), disabled: () => engineDown.val, onclick: () => ctx.actions.run('rundown.back') }, ctx.ui.iconEl('chevronLeft', { size: 14 })),
-        button({ class: 'rd-side sc-btn', title: t('rundown.resetTitle'), 'aria-label': t('rundown.resetTitle'), disabled: () => engineDown.val, onclick: () => ctx.actions.run('rundown.reset') }, ctx.ui.iconEl('arrowUp', { size: 14 })),
+        button({ class: 'rd-side sc-btn', title: t('rundown.backTitle'), 'aria-label': t('rundown.backTitle'), disabled: () => engineDown.val, onclick: () => ctx.commands.run('rundown.back') }, ctx.ui.iconEl('chevronLeft', { size: 14 })),
+        button({ class: 'rd-side sc-btn', title: t('rundown.resetTitle'), 'aria-label': t('rundown.resetTitle'), disabled: () => engineDown.val, onclick: () => ctx.commands.run('rundown.reset') }, ctx.ui.iconEl('arrowUp', { size: 14 })),
       ),
     ),
   );

@@ -2,7 +2,7 @@
  * DMX Faders panel: one universe (a channel `channel.dmx.<id>`, picked in the header when there are several).
  *
  * State is the interface: a fader writes its parameter (`dmx.<id>.ch.<n>`, `dmx.<id>.master`) with kv.set
- * (latest-wins), BLACKOUT writes `dmx.blackout`; FULL/CLEAR are backend actions. The faders follow the parameter
+ * (latest-wins), BLACKOUT writes `dmx.blackout`; FULL/CLEAR are backend commands. The faders follow the parameter
  * keys (so every station shows the same levels) and the meters follow the backend's computed output stream
  * `dmx.<id>.output` (one byte per channel). Several copies of the panel can run side by side.
  */
@@ -77,10 +77,10 @@ export function mount(container, ctx) {
     }
   };
 
-  // Blackout is a parameter (an absolute change): the toggle writes it; FULL/CLEAR are relative → actions.
+  // Blackout is a parameter (an absolute change): the toggle writes it; FULL/CLEAR are relative → commands.
   const boToggle = h('sc-toggle', { variant: 'red', title: t('blackoutTitle') }, t('blackout'));
   boToggle.addEventListener('change', (e) => ctx.kv.put('dmx.blackout', !!e.detail.checked).catch((err) => ctx.toast?.(err.message, 'error')));
-  const runAll = (action) => ctx.actions.run(`dmx.${action}`, { channel: id });
+  const runAll = (command) => ctx.commands.run(`dmx.${command}`, { channel: id });
   const fullBtn = h('sc-toggle', { momentary: '', variant: 'green', title: t('fullTitle') }, t('full'));
   fullBtn.addEventListener('press', () => runAll('full'));
   const clearBtn = h('sc-toggle', { momentary: '', title: t('clearTitle') }, t('clear'));

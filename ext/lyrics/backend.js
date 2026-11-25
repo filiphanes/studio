@@ -21,7 +21,7 @@
  * Outputs (KV, read-only)
  *   lyrics.current  loaded song  { path, title, folder, format, sections:[{ name, text }] }
  *   lyrics.live     program out  { path, title, index, count, name, text, blank, updated }
- * Actions  action.lyrics.next | prev | blank (arg: true/false, none toggles) | clear
+ * Commands command.lyrics.next | prev | blank (arg: true/false, none toggles) | clear
  * Events   event.lyrics.lists { data: "list id"? } (setlists changed) · event.lyrics.error
  */
 import fs from 'node:fs';
@@ -76,7 +76,7 @@ function toSections(model) {
   return out;
 }
 
-export async function activate({ bus, log, warn, config, extension, env, actions, params, events, createPresenter }) {
+export async function activate({ bus, log, warn, config, extension, env, commands, params, events, createPresenter }) {
   // Relative paths resolve against the hub's home (the project root, or the working directory of a single executable).
   const projectRoot = env.STUDIO_HOME ? path.resolve(env.STUDIO_HOME) : path.resolve(extension.dir, '..', '..');
   const root = path.resolve(projectRoot, env.LYRICS_ROOT || config.lenverseRoot || '../lenverse');
@@ -294,7 +294,7 @@ export async function activate({ bus, log, warn, config, extension, env, actions
   });
 
   // lyrics.index: take a verse of the loaded song. An explicit selection shows the output; NEXT/PREV (own
-  // writes of the actions) keep the blank state — the same rule as the Bible extension.
+  // writes of the commands) keep the blank state — the same rule as the Bible extension.
   params.on('lyrics.index', (index, { initial, own }) => {
     if (initial) return; // the live record already shows what was taken
     if (index < 0) return p.clear();
@@ -316,7 +316,7 @@ export async function activate({ bus, log, warn, config, extension, env, actions
     if (i != null) await params.set('lyrics.index', i);
   };
   const run = { next: () => step(1), prev: () => step(-1), blank: (v) => (typeof v === 'boolean' ? p.setBlank(v) : p.toggleBlank()), clear: () => params.set('lyrics.index', -1) };
-  await actions.registerAll(run); // keys, scope and input: the manifest's "actions"
+  await commands.registerAll(run); // keys, scope and input: the manifest's "commands"
 
   // Reads and setlist writes over the LenVerse library: NATS endpoints of this backend's service.
   const requests = {

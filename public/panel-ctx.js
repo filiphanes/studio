@@ -2,13 +2,13 @@
  * The panel contract, shared by the shell and the panel page (panel.html) — one implementation.
  *
  *   getPanelDef(id) / getPanels()     the panel catalog: built-in panels + KV panel.* records
- *   onRegistryChange(fn)              fired when the catalog changes (remount, re-sync actions)
+ *   onRegistryChange(fn)              fired when the catalog changes (remount, re-sync commands)
  *   loadPanelModule(def, { force })   import the panel's ES module (locales first, rev cache-busting)
  *   createExtendContext({ shell })    the ctx factory the layout engine runs panels with
- *   wireActions()                     shortcut persistence + backend-registered action records
+ *   wireCommands()                     shortcut persistence + backend-registered command records
  *
- * Action records are only { keys?, scope? } under `action.<ext>.<id>`; the title and description are
- * locale keys in the extension catalog and the backend executes `action.<ext>.<id>` itself.
+ * Command records are only { keys?, scope? } under `command.<ext>.<id>`; the title and description are
+ * locale keys in the extension catalog and the backend executes `command.<ext>.<id>` itself.
  *
  * Panel/output records are { module, icon? } / { url }; titles and descriptions are the locale keys
  * panel.<ext>.<id> / output.<ext>.<id> (the shell reads them from the extension catalog).
@@ -16,12 +16,12 @@
  * translations, locales and revision from `ext.<id>` at read time, so this module keeps the KV cache
  * warm for both prefixes. `registry` is the raw record map (the shell exposes it as studio.registry).
  */
-import * as actions from '@studio/actions';
+import * as commands from '@studio/commands';
 import { bus } from '@studio/bus';
 import { createFiles } from '@studio/files';
 import * as i18n from '@studio/i18n';
 import * as presenter from '@studio/presenter';
-import { actionDef, panelDef } from '@studio/registry';
+import { commandDef, panelDef } from '@studio/registry';
 import * as uiKit from '@studio/ui-kit';
 import van from 'vanjs-core';
 import { builtinPanels } from './builtin-panels.js';
@@ -39,9 +39,9 @@ const listeners = new Set();
 
 const extOf = (id) => (id ? extensionInfo(id) : null);
 const panelDefinition = (record, id) => panelDef(record, id, extOf(id.split('/')[0]));
-const actionDefinition = (record, id) => {
+const commandDefinition = (record, id) => {
   const dot = id.indexOf('.');
-  return actionDef(record, id, extOf(dot > 0 ? id.slice(0, dot) : ''));
+  return commandDef(record, id, extOf(dot > 0 ? id.slice(0, dot) : ''));
 };
 
 // Titles and descriptions are locale keys in the extension catalog, not values in KV.
@@ -76,11 +76,11 @@ const notify = () => {
   for (const fn of [...listeners]) fn();
 };
 // Declared before any watch callback can run (extensions.js may notify during replay).
-const backendHandlers = new Map(); // action id → handler release
-const actionRecords = new Map(); // action id → KV record
+const backendHandlers = new Map(); // command id → handler release
+const commandRecords = new Map(); // command id → KV record
 
 // ext.<id> carries the name, translations, locales and revision every registry def resolves against:
-// watching it keeps the cache warm and re-resolves defs (and action records) when it changes.
+// watching it keeps the cache warm and re-resolves defs (and command records) when it changes.
 const catalogRev = new Map();
 function ensureCatalogs(extId) {
   if (!extId) return;
@@ -88,7 +88,7 @@ function ensureCatalogs(extId) {
   if (!ext?.locales?.length || !ext.baseUrl || catalogRev.get(extId) === ext.rev) return;
   catalogRev.set(extId, ext.rev);
   i18n.loadCatalogs(extId, ext.baseUrl, ext.locales, { rev: ext.rev }).then(() => {
-    for (const [id, record] of actionRecords) if (id.startsWith(`${extId}.`)) defineActionRecord(record, id);
+    for (const [id, record] of commandRecords) if (id.startsWith(`${extId}.`)) defineCommandRecord(record, id);
     notify();
   });
 }
@@ -97,7 +97,7 @@ export { extensionsReady };
 onExtensionsChange((extId) => {
   if (extId) {
     ensureCatalogs(extId);
-    for (const [id, record] of actionRecords) if (id.startsWith(`${extId}.`)) defineActionRecord(record, id);
+    for (const [id, record] of commandRecords) if (id.startsWith(`${extId}.`)) defineCommandRecord(record, id);
   }
   notify();
 });
@@ -154,17 +154,17 @@ export function createExtendContext({ shell }) {
       toast,
       shell,
     });
-    // Actions: handlers are scoped to this panel (focus) and released on unmount. A panel-defined
-    // action carries its extension, so its title comes from that extension's locale catalog.
+    // Commands: handlers are scoped to this panel (focus) and released on unmount. A panel-defined
+    // command carries its extension, so its title comes from that extension's locale catalog.
     const extRecord = def.extension ? extensionInfo(def.extension) : null;
     const panelMeta = (meta) => ({ extension: def.extension, group: extRecord?.name ?? def.extension, i18n: extRecord?.i18n, ...meta });
-    ctx.actions = {
-      ...actions,
-      define: (meta) => actions.define(panelMeta(meta)),
+    ctx.commands = {
+      ...commands,
+      define: (meta) => commands.define(panelMeta(meta)),
       handle: (id, fn) => {
-        if (!actions.has(id)) actions.define(panelMeta({ id, title: id }));
+        if (!commands.has(id)) commands.define(panelMeta({ id, title: id }));
         const report = (err) => ctx.reportError(err);
-        const off = actions.handle(
+        const off = commands.handle(
           id,
           (e, combo, arg) => {
             try {
@@ -183,49 +183,49 @@ export function createExtendContext({ shell }) {
   };
 }
 
-// ───────────────────────── actions wiring ─────────────────────────
+// ───────────────────────── commands wiring ─────────────────────────
 
-/** How long an operator waits for a backend to confirm an action before it is reported as failed. */
-const ACTION_TIMEOUT = 4000;
+/** How long an operator waits for a backend to confirm a command before it is reported as failed. */
+const COMMAND_TIMEOUT = 4000;
 
-const actionTitle = (meta, id) => {
-  const title = meta.extension ? i18n.t(`action.${id}`, null, meta.extension) : null;
-  return title && title !== `action.${id}` ? title : (meta.title ?? id);
+const commandTitle = (meta, id) => {
+  const title = meta.extension ? i18n.t(`command.${id}`, null, meta.extension) : null;
+  return title && title !== `command.${id}` ? title : (meta.title ?? id);
 };
 
 // Records are { keys?, scope? }; the title/description are locale keys in ext.<id>'s catalogs.
-// Executing the action is a request on action.<ext>.<id> (the same string as the KV key), served by the
-// extension backend: the reply confirms it, and a failure (no backend, a timeout, the action's own error)
+// Executing the command is a request on command.<ext>.<id> (the same string as the KV key), served by the
+// extension backend: the reply confirms it, and a failure (no backend, a timeout, the command's own error)
 // is toasted, so an operator's GO never disappears silently. A panel handler (context adapter) takes
 // precedence when present.
-function defineActionRecord(record, id) {
+function defineCommandRecord(record, id) {
   if (!id) return;
   backendHandlers.get(id)?.();
   backendHandlers.delete(id);
-  const meta = actionDefinition(record, id);
-  actions.define({ description: undefined, ...meta });
+  const meta = commandDefinition(record, id);
+  commands.define({ description: undefined, ...meta });
   const handler = (_e, _combo, arg) =>
-    bus.request(`action.${id}`, arg ?? null, { timeout: ACTION_TIMEOUT }).catch((err) => {
-      toast(i18n.t('actions.failed', { action: actionTitle(meta, id), error: err.message }), 'error');
+    bus.request(`command.${id}`, arg ?? null, { timeout: COMMAND_TIMEOUT }).catch((err) => {
+      toast(i18n.t('commands.failed', { command: commandTitle(meta, id), error: err.message }), 'error');
     });
-  backendHandlers.set(id, actions.handle(id, handler));
+  backendHandlers.set(id, commands.handle(id, handler));
   ensureCatalogs(meta.extension);
 }
 
-/** Keyboard shortcuts and backend-registered action records: one wiring for every page with panels. */
-export function wireActions() {
-  actions.install();
-  actions.setPersist((map) => bus.kv.put('keymap', map).catch((err) => toast(err.message, 'error')));
-  bus.kv.watch('keymap', (_k, map) => actions.setOverrides(map));
-  bus.kv.watch('action.>', (key, record) => {
-    const id = key.slice('action.'.length); // action.<ext>.<id> → "<ext>.<id>"
+/** Keyboard shortcuts and backend-registered command records: one wiring for every page with panels. */
+export function wireCommands() {
+  commands.install();
+  commands.setPersist((map) => bus.kv.put('keymap', map).catch((err) => toast(err.message, 'error')));
+  bus.kv.watch('keymap', (_k, map) => commands.setOverrides(map));
+  bus.kv.watch('command.>', (key, record) => {
+    const id = key.slice('command.'.length); // command.<ext>.<id> → "<ext>.<id>"
     if (record === undefined) {
-      actionRecords.delete(id);
+      commandRecords.delete(id);
       backendHandlers.get(id)?.();
       backendHandlers.delete(id);
-      return actions.undefine(id);
+      return commands.undefine(id);
     }
-    actionRecords.set(id, record);
-    defineActionRecord(record, id);
+    commandRecords.set(id, record);
+    defineCommandRecord(record, id);
   });
 }

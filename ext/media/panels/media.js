@@ -392,7 +392,7 @@ export function mount(el, ctx) {
   // State is the interface: taking a file, seeking, trimming, loop, volume and speed are writes of the
   // channel's parameters (media.<channel>.<param>), which the backend applies for every station. Fast
   // controls (the scrubber, sliders) use kv.set: latest-wins, one write in flight. The relative transport
-  // changes (play/pause, stop, restart) are backend actions.
+  // changes (play/pause, stop, restart) are backend commands.
   const toastError = (err) => ctx.toast?.(t('error', { error: err.message }), 'error');
   const param = (name, value, { fast = false } = {}) => {
     if (!channelId) return Promise.resolve();
@@ -463,7 +463,7 @@ export function mount(el, ctx) {
   let playBtn = null; // the transport play/pause button, updated without rebuilding the row
   let stopBtn = null;
   const keyHint = (id) => {
-    const key = ctx.actions.keysFor?.(id)?.[0];
+    const key = ctx.commands.keysFor?.(id)?.[0];
     return key ? ` (${ui.keyLabel(key)})` : '';
   };
 
@@ -1201,13 +1201,13 @@ export function mount(el, ctx) {
     refreshFiles.cancel?.();
   });
 
-  // The backend executes these actions (requests on action.media.<id>); this panel only says which channel
+  // The backend executes these commands (requests on command.media.<id>); this panel only says which channel
   // it is showing. The playhead stays derived from the committed origin, so no position is sent back.
   const forward = (id) => {
     if (!channelId) return;
-    ctx.bus.request(`action.media.${id}`, { channel: channelId }).catch(toastError);
+    ctx.bus.request(`command.media.${id}`, { channel: channelId }).catch(toastError);
   };
-  ctx.actions.handle('media.playPause', () => forward('playPause'));
-  ctx.actions.handle('media.stop', () => forward('stop'));
-  ctx.actions.handle('media.restart', () => forward('restart'));
+  ctx.commands.handle('media.playPause', () => forward('playPause'));
+  ctx.commands.handle('media.stop', () => forward('stop'));
+  ctx.commands.handle('media.restart', () => forward('restart'));
 }

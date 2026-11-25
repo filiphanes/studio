@@ -24,7 +24,7 @@
  *   ograf.<r>.<s>.state           { graphicId, instanceId, name, step, action, loadedAt, activeAt }
  *   ograf.presets.<id>            user presets: { name, graphic, data, thumbnail?, updated }; factory presets are
  *                                 read-only `v_presets` entries in a graphic's manifest
- * Actions   action.ograf.stopAll | clearAll ("renderer id"?), playSelected | nextStep ({ renderer, key })
+ * Commands  command.ograf.stopAll | clearAll ("renderer id"?), playSelected | nextStep ({ renderer, key })
  * Events    event.ograf.graphics (the graphics list changed) · event.ograf.presets · event.ograf.error
  * Requests ograf.<op> (NATS endpoints for the panels and the Rundown): graphics, graphic, presets, presetSave,
  *           presetDelete, presetApply, renderers, load, update, play, stop, custom, goToTime, schedule, clear,
@@ -77,20 +77,20 @@ export async function activate(ctx) {
   const unsubs = [...og.serve(), og.presetWatch];
   await og.presetWatch.ready;
 
-  // ───────────────────────── actions ─────────────────────────
+  // ───────────────────────── commands ─────────────────────────
   // Named state changes an operator triggers; each runs the operations, which write the parameters.
   const renderersFor = (value) => (typeof value === 'string' && renderers.has(value) ? [renderers.get(value)] : [...renderers.values()]);
   const report = (what) => (err) => {
     warn(`${what}: ${err.message}`);
     ctx.events.error('error', err);
   };
-  /** The source a selection-taking action addresses ({ renderer, key | layer | graphicInstanceId }). */
+  /** The source a selection-taking command addresses ({ renderer, key | layer | graphicInstanceId }). */
   const selected = (arg) => {
     if (!arg?.renderer) throw badRequest('select a source first');
     const r = getRenderer(arg.renderer);
     return { r, l: findSource(r, { key: arg.key, layer: arg.layer, graphicInstanceId: arg.graphicInstanceId }) };
   };
-  const actionRuns = {
+  const commandRuns = {
     stopAll: (arg) => {
       let n = 0;
       for (const r of renderersFor(typeof arg === 'string' ? arg : arg?.renderer)) {
@@ -117,7 +117,7 @@ export async function activate(ctx) {
       return { key: l.key };
     },
   };
-  await ctx.actions.registerAll(actionRuns); // inputs and outputs: the manifest's "actions"
+  await ctx.commands.registerAll(commandRuns); // inputs and outputs: the manifest's "commands"
 
   // ───────────────────────── start ─────────────────────────
 

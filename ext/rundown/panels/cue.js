@@ -2,13 +2,13 @@
  * Cue panel (./Cue): the editor of the cue selected in the Rundown panel (the page-shared selection).
  *
  * The cue is a flat list of effects, each an address and a value (address.js): a plain key writes that
- * parameter, `$action.<ext>.<id>` runs an action, `$bus.<subject>` publishes. This panel is the structured UI
+ * parameter, `$command.<ext>.<id>` runs a command, `$bus.<subject>` publishes. This panel is the structured UI
  * over that model. The top line names the rundown and the cue's position. Adding an effect is one click from the
  * menu of cue items the extensions register (Song, Verse, Graphic, Light…, plus Address); an item may insert
  * several effects (a song is lyrics.song + lyrics.index). Each effect is edited in place with the form its
  * parameter's schema declares; a graphic effect picks the graphic and adds one effect per data field, each
  * edited with the graphic manifest's field schema. The Address editor covers everything else and autocompletes
- * the registered items, the declared parameters, the actions and the keys this rundown already writes.
+ * the registered items, the declared parameters, the commands and the keys this rundown already writes.
  * Incomplete effects (a song without a path, a graphic without an id…) carry a ⚠ in both panels.
  * Value edits go through the fetch-merge-put queue in common.js; nothing here fires except GO-this-cue, which
  * writes the parameter rundown.cue.
@@ -21,7 +21,7 @@ export const icon = 'cue'; // the panel menu reads this literal (core/hub/manife
 import { openMenu } from '@studio/layout-engine';
 import { CSS as formCss, infoIcon, recordForm, schemaEditor, shortFieldLabel } from '@studio/schema-form';
 import { applyAtPath, isReadOnly, pathKey } from '@studio/schema-registry';
-import { actionSchemaFor, busSchemaFor, onSchemasChange, schemaFor, schemaList, schemaT } from '@studio/schemas';
+import { commandSchemaFor, busSchemaFor, onSchemasChange, schemaFor, schemaList, schemaT } from '@studio/schemas';
 import { autocomplete } from '@studio/ui-kit';
 import { addressOfFx, cueItemFor, iconOf, isFxIncomplete, KIND_ICON, kindOfFx, rundown, selection, targetOf } from '../common.js';
 
@@ -103,12 +103,12 @@ export function mount(el, ctx) {
     entry.edits.set(pathKey(segments), { segments, value });
     flush();
   };
-  /** The schema for an effect's value: the parameter's (KV), the action's input, or the payload's (bus). */
+  /** The schema for an effect's value: the parameter's (KV), the command's input, or the payload's (bus). */
   const schemaOfFx = (fx) => {
     const a = addressOfFx(fx);
     const kind = kindOfFx(fx);
     if (kind === 'param') return schemaFor(a);
-    if (kind === 'action') return actionSchemaFor(a.slice('$action.'.length));
+    if (kind === 'command') return commandSchemaFor(a.slice('$command.'.length));
     if (kind === 'bus') return busSchemaFor(targetOf(a));
     return null;
   };
@@ -213,14 +213,14 @@ export function mount(el, ctx) {
   };
 
   // ── autocomplete sources for the Address field ──
-  // Backend actions (KV action.<ext>.<id>) and the parameters this rundown already writes.
-  const backendActions = new Set();
-  ctx.kv.watch('action.>', (k, v) => (v === undefined ? backendActions.delete(k.slice('action.'.length)) : backendActions.add(k.slice('action.'.length))));
+  // Backend commands (KV command.<ext>.<id>) and the parameters this rundown already writes.
+  const backendCommands = new Set();
+  ctx.kv.watch('command.>', (k, v) => (v === undefined ? backendCommands.delete(k.slice('command.'.length)) : backendCommands.add(k.slice('command.'.length))));
   const usedKeys = new Set();
   const collectKeys = (rec) => {
     for (const c of rec?.items ?? []) for (const fx of c?.effects ?? []) if (kindOfFx(fx) === 'param') usedKeys.add(addressOfFx(fx));
   };
-  /** Options for the Address field: registered cue items, declared parameters, actions, keys in use. */
+  /** Options for the Address field: registered cue items, declared parameters, commands, keys in use. */
   const fieldOptions = () => {
     const seen = new Set();
     const out = [];
@@ -234,7 +234,7 @@ export function mount(el, ctx) {
       if (e.kind !== 'kv' || /[*>]/.test(e.pattern) || isReadOnly(e.schema) || !e.pattern.startsWith(`${e.extId}.`)) continue;
       add({ value: e.pattern, icon: KIND_ICON.param, title: e.pattern, hint: t('cue.kindParam') });
     }
-    for (const id of [...backendActions].sort()) add({ value: `$action.${id}`, icon: 'actions', label: ctx.actions.get(id)?.title ?? id, title: `$action.${id}`, hint: t('cue.kindAction') });
+    for (const id of [...backendCommands].sort()) add({ value: `$command.${id}`, icon: 'actions', label: ctx.commands.get(id)?.title ?? id, title: `$command.${id}`, hint: t('cue.kindCommand') });
     for (const k of usedKeys) add({ value: k, icon: KIND_ICON.param, title: k, hint: t('cue.kindParam') });
     return out;
   };

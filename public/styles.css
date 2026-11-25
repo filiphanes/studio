@@ -367,7 +367,7 @@ code {
   gap: 1px;
   padding: 0;
   background: var(--header);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--bg-deep);
   min-width: 0;
   z-index: 10;
 }

@@ -222,9 +222,9 @@
   "sc.addKey": "Add a key (then press it; Esc cancels)",
   "sc.press": "Press keys…",
   "sc.resetTitle": "Reset to default keys",
-  "sc.none": "No actions match.",
-  "sc.search": "Filter actions or keys…",
-  "sc.action": "Action",
+  "sc.none": "No commands match.",
+  "sc.search": "Filter commands or keys…",
+  "sc.command": "Command",
   "sc.scope": "Scope",
   "sc.keys": "Keys",
   "sc.id": "ID",
@@ -244,7 +244,7 @@
   "sc.nextTab": "Next tab in area",
   "sc.prevTab": "Previous tab in area",
   "sc.run": "Run",
-  "sc.runTitle": "Run this action now",
+  "sc.runTitle": "Run this command now",
   "sc.notRunnable": "Can't run now: the panel that handles it isn't open",
   "displays.title": "Window",
   "displays.windows": "Windows",
@@ -294,7 +294,7 @@
   "displays.error.browser-exited": "Browser exited",
   "displays.error.screen-missing": "Display not found",
   "displays.saveFailed": "Could not save the display plan: {err}",
-  "displays.actionUnavailable": "The Displays backend is not running.",
+  "displays.commandUnavailable": "The Displays backend is not running.",
   "displays.backendMissing": "The Displays extension is not installed.",
   "displays.backendDisabled": "The Displays extension is disabled.",
   "displays.backendDown": "The Displays backend is not running.",
@@ -309,5 +309,5 @@
   "displays.browserTitle": "Browser used for the windows",
   "displays.screenMissing": "Saved display is not connected",
   "displays.screen": "Display",
-  "actions.failed": "{action} failed: {error}"
+  "commands.failed": "{command} failed: {error}"
 }

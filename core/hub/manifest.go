@@ -16,18 +16,18 @@ import (
 //	panels  [{ id, module, icon }]   optional: panels/<id>.js files are panels without an entry (discoverPanels)
 //	outputs [{ id, title, url, i18n }]
 //	properties { "<kv key pattern>": { …JSON Schema… } }                       the extension's KV keys
-//	actions    { "<id>": { input?, output?, keys?, scope?, safe?, idempotent? } } what an operator can trigger
+//	commands   { "<id>": { input?, output?, keys?, scope?, safe?, idempotent? } } what an operator can run
 //	events     { "<name>": { data?, subject? } }                                  what it announces / streams
 //	contributes { "<ext>.<point>": { "<id>": { … } } }                         what it offers another extension
 //	backend, http, config, i18n
 //
-// properties/actions/events are the extension's interface, in the vocabulary of a W3C Web of Things Thing
-// Description, each with a JSON Schema (the subset in public/schema-registry.js). Locales are not declared: an
+// properties/commands/events are the extension's interface (state, the named changes an operator can run, and
+// notifications), each with a JSON Schema (the subset in public/schema-registry.js). Locales are not declared: an
 // extension's catalogs are the languages of its locales/*.json files.
 //
 // Persistence is not opt-in: every KV key under the extension's own id prefix is saved in data/state.json
-// unless its property schema says `"persist": false`. The backend serves the declared actions (ctx.actions.register
-// writes action.<ext>.<id> in KV while it runs). The declaration is served with the file (browsers read
+// unless its property schema says `"persist": false`. The backend serves the declared commands (ctx.commands.register
+// writes command.<ext>.<id> in KV while it runs). The declaration is served with the file (browsers read
 // /ext/<id>/manifest.json once per rev); declarationIssues only warns about entries that cannot work, it never
 // rewrites the manifest.
 type manifest struct {
@@ -41,7 +41,7 @@ type manifest struct {
 	Panels      json.RawMessage           `json:"panels"`
 	Outputs     json.RawMessage           `json:"outputs"`
 	Properties  json.RawMessage           `json:"properties"`
-	Actions     json.RawMessage           `json:"actions"`
+	Commands    json.RawMessage           `json:"commands"`
 	Events      json.RawMessage           `json:"events"`
 	Contributes json.RawMessage           `json:"contributes"`
 	HTTP        json.RawMessage           `json:"http"`
@@ -52,7 +52,7 @@ type manifest struct {
 // reservedIDs are the top-level KV and subject namespaces the core owns: an extension id is its own top-level
 // namespace (<id>.… keys and subjects, files/<id>, event.<id>.…), so it may not be one of these.
 var reservedIDs = map[string]bool{
-	"action": true, "channel": true, "config": true, "event": true, "ext": true, "files": true, "hub": true,
+	"channel": true, "command": true, "config": true, "event": true, "ext": true, "files": true, "hub": true,
 	"keymap": true, "layout": true, "output": true, "panel": true, "presence": true,
 	"shared": true, "studio": true, "timer": true,
 }
@@ -195,10 +195,10 @@ func (m *manifest) httpPrefixes() []string {
 
 var (
 	declNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-	actionKV   = map[string]bool{"input": true, "output": true, "keys": true, "scope": true, "safe": true, "idempotent": true, "titleKey": true, "descriptionKey": true}
+	commandKV  = map[string]bool{"input": true, "output": true, "keys": true, "scope": true, "safe": true, "idempotent": true, "titleKey": true, "descriptionKey": true}
 )
 
-// declarationIssues checks "properties", "actions" and "events" without rejecting the extension: a broken entry
+// declarationIssues checks "properties", "commands" and "events" without rejecting the extension: a broken entry
 // is a warning (the browser and the SDK drop it too). Properties must be the extension's own KV keys ("<id>.…",
 // "config.<id>.…", "channel.<id>.…"), a stream event's subject its own ("<id>.…"), and every $ref must stay
 // inside its schema.
@@ -243,8 +243,8 @@ func (m *manifest) declarationIssues(id string) []string {
 		}
 		schemaOK(where, schema)
 	}
-	for name, raw := range objects("actions", m.Actions) {
-		where := fmt.Sprintf("action %q", name)
+	for name, raw := range objects("commands", m.Commands) {
+		where := fmt.Sprintf("command %q", name)
 		var def map[string]any
 		if !declNameRe.MatchString(name) || json.Unmarshal(raw, &def) != nil || def == nil {
 			add("%s ignored: the id must match %s and the declaration be an object", where, declNameRe)
@@ -252,7 +252,7 @@ func (m *manifest) declarationIssues(id string) []string {
 		}
 		for k, v := range def {
 			switch {
-			case !actionKV[k]:
+			case !commandKV[k]:
 				add("%s: unknown member %q", where, k)
 			case k == "input" || k == "output":
 				schemaOK(where+" "+k, v)

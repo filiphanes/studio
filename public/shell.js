@@ -8,8 +8,8 @@ import * as uiKit from '@studio/ui-kit';
 import { cx } from '@studio/ui-kit';
 import { LayoutEngine, emptyPane } from '@studio/layout-engine';
 import * as i18n from '@studio/i18n';
-import * as actions from '@studio/actions';
-import { createExtendContext, extensionsReady, getPanelDef, getPanels, loadPanelModule, onRegistryChange, registry, registryReady, wireActions } from './panel-ctx.js';
+import * as commands from '@studio/commands';
+import { createExtendContext, extensionsReady, getPanelDef, getPanels, loadPanelModule, onRegistryChange, registry, registryReady, wireCommands } from './panel-ctx.js';
 import { onEvents } from '@studio/events';
 import { extensionInfo, extensionList, onExtensionsChange } from './extensions.js';
 import { createPresence } from './presence.js';
@@ -185,11 +185,11 @@ function setMode(m) {
   engine.setMode(m);
 }
 
-// ───────────────────────── actions ─────────────────────────
-// The registry of what an operator can do (public/actions.js). Extension backends register theirs at runtime
-// (KV action.<ext>.<id>), the layout engine defines the pane ones, and the shell defines the rest below. Keys
-// are bindings of actions, stored as overrides in KV keymap (shared by all stations).
-wireActions();
+// ───────────────────────── commands ─────────────────────────
+// The registry of what an operator can do (public/commands.js). Extension backends register theirs at runtime
+// (KV command.<ext>.<id>), the layout engine defines the pane ones, and the shell defines the rest below. Keys
+// are bindings of commands, stored as overrides in KV keymap (shared by all stations).
+wireCommands();
 
 // ───────────────────────── events ─────────────────────────
 // One shape for everything that happens (public/events.js): a warn/error event from any backend, or from the hub
@@ -200,40 +200,40 @@ onEvents(bus, 'event.>', (event, { origin, name }) => {
   toast(`${who}: ${event.message ?? event.code ?? name}`, event.level);
 });
 
-function shellAction(id, titleKey, title, fn, { keys = [], titleParams, group = 'Shell' } = {}) {
-  actions.define({ id, title, titleKey, titleParams, group, keys, scope: 'global' });
-  return actions.handle(id, fn);
+function shellCommand(id, titleKey, title, fn, { keys = [], titleParams, group = 'Shell' } = {}) {
+  commands.define({ id, title, titleKey, titleParams, group, keys, scope: 'global' });
+  return commands.handle(id, fn);
 }
-for (let n = 1; n <= 9; n++) shellAction(`shell.layout${n}`, 'sc.layout', `Layout ${n}`, () => layouts.val[n - 1] && applyPreset(layouts.val[n - 1].id), { keys: [`alt+${n}`], titleParams: { n } });
+for (let n = 1; n <= 9; n++) shellCommand(`shell.layout${n}`, 'sc.layout', `Layout ${n}`, () => layouts.val[n - 1] && applyPreset(layouts.val[n - 1].id), { keys: [`alt+${n}`], titleParams: { n } });
 const stepLayout = (delta) => {
   const all = layouts.val;
   if (all.length) applyPreset(all[(all.findIndex((l) => l.id === presetId.val) + delta + all.length) % all.length].id);
 };
-shellAction('shell.layoutNext', 'sc.layoutNext', 'Next layout', () => stepLayout(1));
-shellAction('shell.layoutPrev', 'sc.layoutPrev', 'Previous layout', () => stepLayout(-1));
-shellAction('shell.mode', 'sc.mode', 'Toggle tiling / docking', () => setMode(mode.val === 'tabs' ? 'tiles' : 'tabs'));
-shellAction('shell.language', 'sc.language', 'Switch language', () => i18n.setLocale(langs[(langs.indexOf(locale.val) + 1) % langs.length]));
-shellAction('shell.fullscreen', 'sc.fullscreen', 'Toggle full screen', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()));
+shellCommand('shell.layoutNext', 'sc.layoutNext', 'Next layout', () => stepLayout(1));
+shellCommand('shell.layoutPrev', 'sc.layoutPrev', 'Previous layout', () => stepLayout(-1));
+shellCommand('shell.mode', 'sc.mode', 'Toggle tiling / docking', () => setMode(mode.val === 'tabs' ? 'tiles' : 'tabs'));
+shellCommand('shell.language', 'sc.language', 'Switch language', () => i18n.setLocale(langs[(langs.indexOf(locale.val) + 1) % langs.length]));
+shellCommand('shell.fullscreen', 'sc.fullscreen', 'Toggle full screen', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()));
 
-// One "Open panel" action per panel (built-in and from extensions), so any panel is reachable by keyboard.
-const openActions = new Map(); // action id → handler release
-function syncOpenActions() {
+// One "Open panel" command per panel (built-in and from extensions), so any panel is reachable by keyboard.
+const openCommands = new Map(); // command id → handler release
+function syncOpenCommands() {
   const defs = getPanels().filter((d) => d.id && d.id !== 'shell/empty');
   const wanted = new Set(defs.map((d) => `open.${d.id}`));
-  for (const [id, off] of openActions) {
+  for (const [id, off] of openCommands) {
     if (wanted.has(id)) continue;
     off();
-    actions.undefine(id);
-    openActions.delete(id);
+    commands.undefine(id);
+    openCommands.delete(id);
   }
   for (const d of defs) {
     const id = `open.${d.id}`;
-    if (openActions.has(id)) continue;
-    actions.define({ id, title: `Open panel: ${d.id}`, titleKey: 'sc.openPanel', openPanel: d.id, group: 'Panels', keys: [], scope: 'global' });
-    openActions.set(id, actions.handle(id, () => engine.reveal(d.id)));
+    if (openCommands.has(id)) continue;
+    commands.define({ id, title: `Open panel: ${d.id}`, titleKey: 'sc.openPanel', openPanel: d.id, group: 'Panels', keys: [], scope: 'global' });
+    openCommands.set(id, commands.handle(id, () => engine.reveal(d.id)));
   }
 }
-syncOpenActions();
+syncOpenCommands();
 
 // ───────────────────────── who is here ─────────────────────────
 
@@ -502,7 +502,7 @@ const scheduleRegistryRefresh = () => {
 // The catalog in panel-ctx.js watches panel.> and ext.<id> (the extension record carries the name,
 // translations, locales and rev its defs resolve against), and reports every change here.
 onRegistryChange(() => {
-  syncOpenActions();
+  syncOpenCommands();
   scheduleRegistryRefresh();
 });
 

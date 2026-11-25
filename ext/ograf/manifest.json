@@ -232,7 +232,7 @@
       }
     ]
   },
-  "actions": {
+  "commands": {
     "stopAll": {
       "idempotent": true,
       "input": {

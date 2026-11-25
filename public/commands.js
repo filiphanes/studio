@@ -1,29 +1,29 @@
 /**
- * Action registry, shared by the shell and every extension frontend.
- * Import-mapped as `@studio/actions` and passed to panels as `ctx.actions`.
+ * Command registry, shared by the shell and every extension frontend.
+ * Import-mapped as `@studio/commands` and passed to panels as `ctx.commands`.
  *
- *   Actions    { id, keys:[combo], scope:'global'|'panel' } for backend actions (KV action.<ext>.<id>).
+ *   Commands   { id, keys:[combo], scope:'global'|'panel' } for backend commands (KV command.<ext>.<id>).
  *              The things a station operator can do: "Hide / show lyrics", "Next verse", "Blackout", "Maximize area".
- *              Extension backends register theirs at runtime (ctx.actions.register) so they are listed even when
+ *              Extension backends register theirs at runtime (ctx.commands.register) so they are listed even when
  *              no panel is open; the shell and panels define their own with define(). Titles and descriptions are
- *              locale keys `action.<ext>.<id>[.description]`, not data in KV.
- *   Handlers   handle(id, fn, { element }) attaches the behaviour (ctx.actions.handle scopes it to the panel).
- *              A backend action's fallback is a request on `action.<ext>.<id>`, which the extension backend serves:
- *              its reply confirms the action, a failure is toasted. A panel handler can supply context (the
+ *              locale keys `command.<ext>.<id>[.description]`, not data in KV.
+ *   Handlers   handle(id, fn, { element }) attaches the behaviour (ctx.commands.handle scopes it to the panel).
+ *              A backend command's fallback is a request on `command.<ext>.<id>`, which the extension backend serves:
+ *              its reply confirms the command, a failure is toasted. A panel handler can supply context (the
  *              selected channel/source) before forwarding.
- *   Running    run(id) performs an action from anywhere (buttons, the Actions panel, other code). It prefers the
+ *   Running    run(id) performs a command from anywhere (buttons, the Commands panel, other code). It prefers the
  *              focused or most recently used panel's handler, then the backend fallback.
- *   Shortcuts  keys are bindings of actions. `keys` in the definition are the defaults; user overrides live in KV
- *              `keymap` ({ [actionId]: [combo] }), wired with setPersist(). A key press runs the action:
- *              'global' actions anywhere except while typing, 'panel' actions only when focus is inside the panel
- *              that handles them. When two actions share a combo, the more specific binding wins: the focused
+ *   Shortcuts  keys are bindings of commands. `keys` in the definition are the defaults; user overrides live in KV
+ *              `keymap` ({ [commandId]: [combo] }), wired with setPersist(). A key press runs the command:
+ *              'global' commands anywhere except while typing, 'panel' commands only when focus is inside the panel
+ *              that handles them. When two commands share a combo, the more specific binding wins: the focused
  *              panel's, then the last-used panel's while focus is on shell chrome, then a global fallback.
  *
  * Combos are lowercase, modifiers first: "h", "shift+arrowright", "ctrl+space", "alt+1".
  */
 export const VERSION = '2.0.0';
 
-const actions = new Map(); // id → { meta, handlers: Set<{ fn, element }> }
+const commands = new Map(); // id → { meta, handlers: Set<{ fn, element }> }
 let overrides = {};
 let persist = null;
 const listeners = new Set();
@@ -33,35 +33,35 @@ export const state = { capturing: false };
 const notify = () => listeners.forEach((fn) => fn());
 export const onChange = (fn) => (listeners.add(fn), () => listeners.delete(fn));
 
-/** Declare (or update) an action's metadata. */
+/** Declare (or update) a command's metadata. */
 export function define(meta) {
   if (!meta?.id) return;
-  const a = actions.get(meta.id) ?? { meta: {}, handlers: new Set() };
+  const a = commands.get(meta.id) ?? { meta: {}, handlers: new Set() };
   a.meta = { scope: 'global', keys: [], ...a.meta, ...meta };
-  actions.set(meta.id, a);
+  commands.set(meta.id, a);
   notify();
 }
 
 export function undefine(id) {
-  const a = actions.get(id);
+  const a = commands.get(id);
   if (a && !a.handlers.size) {
-    actions.delete(id);
+    commands.delete(id);
     notify();
   }
 }
 
-/** Attach a handler; fn(event, combo, arg). `event`/`combo` are null when the action is run() directly. Returns an unregister function. */
+/** Attach a handler; fn(event, combo, arg). `event`/`combo` are null when the command is run() directly. Returns an unregister function. */
 export function handle(id, fn, { element = null } = {}) {
-  if (!actions.has(id)) define({ id, title: id });
+  if (!commands.has(id)) define({ id, title: id });
   const h = { fn, element };
-  actions.get(id).handlers.add(h);
-  return () => actions.get(id)?.handlers.delete(h);
+  commands.get(id).handlers.add(h);
+  return () => commands.get(id)?.handlers.delete(h);
 }
 
-export const has = (id) => actions.has(id);
-export const get = (id) => actions.get(id)?.meta ?? null;
+export const has = (id) => commands.has(id);
+export const get = (id) => commands.get(id)?.meta ?? null;
 
-export const keysFor = (id) => overrides[id] ?? actions.get(id)?.meta.keys ?? [];
+export const keysFor = (id) => overrides[id] ?? commands.get(id)?.meta.keys ?? [];
 export const isOverridden = (id) => Object.hasOwn(overrides, id);
 
 export function setKeys(id, keys) {
@@ -86,12 +86,12 @@ export function setOverrides(map) {
 }
 export const setPersist = (fn) => (persist = fn);
 
-/** All actions: { ...meta, keys (effective), defaultKeys, active (something can run it right now) }. */
-export const list = () => [...actions.values()].map((a) => ({ ...a.meta, keys: keysFor(a.meta.id), defaultKeys: a.meta.keys ?? [], active: a.handlers.size > 0 }));
+/** All commands: { ...meta, keys (effective), defaultKeys, active (something can run it right now) }. */
+export const list = () => [...commands.values()].map((a) => ({ ...a.meta, keys: keysFor(a.meta.id), defaultKeys: a.meta.keys ?? [], active: a.handlers.size > 0 }));
 
-/** Other actions sharing a combo whose scopes can collide. */
+/** Other commands sharing a combo whose scopes can collide. */
 export function conflicts(id, combo) {
-  const me = actions.get(id)?.meta;
+  const me = commands.get(id)?.meta;
   return list().filter((c) => c.id !== id && c.keys.includes(combo) && (c.scope === 'global' || me?.scope === 'global' || c.group === me?.group));
 }
 
@@ -140,9 +140,9 @@ function pickHandler(a, scope) {
 function invoke(a, h, e, combo, arg) {
   try {
     const out = h.fn(e, combo, arg);
-    out?.catch?.((err) => console.error(`[actions] ${a.meta.id} failed`, err));
+    out?.catch?.((err) => console.error(`[commands] ${a.meta.id} failed`, err));
   } catch (err) {
-    console.error(`[actions] ${a.meta.id} failed`, err);
+    console.error(`[commands] ${a.meta.id} failed`, err);
   }
 }
 
@@ -156,9 +156,9 @@ function handlerRank(h) {
   return 0;
 }
 
-/** Perform an action now, whatever its scope. Returns true when something handled it. */
+/** Perform a command now, whatever its scope. Returns true when something handled it. */
 export function run(id, arg) {
-  const a = actions.get(id);
+  const a = commands.get(id);
   const h = a && pickHandler(a, 'global');
   if (!h) return false;
   invoke(a, h, null, null, arg);
@@ -179,7 +179,7 @@ export function install() {
   window.addEventListener(
     'pointerdown',
     (e) => {
-      for (const a of actions.values()) for (const h of a.handlers) if (h.element?.contains(e.target)) lastUsed.set(h.element, performance.now());
+      for (const a of commands.values()) for (const h of a.handlers) if (h.element?.contains(e.target)) lastUsed.set(h.element, performance.now());
     },
     true,
   );
@@ -194,7 +194,7 @@ export function install() {
       if ((typingTarget(t) && !/(^|\+)(ctrl|alt|meta)\+/.test(combo)) || t.closest?.('.picker')) return;
       let best = null;
       let bestRank = -1;
-      for (const a of actions.values()) {
+      for (const a of commands.values()) {
         if (!keysFor(a.meta.id).includes(combo)) continue;
         const h = pickHandler(a, a.meta.scope);
         if (!h) continue;

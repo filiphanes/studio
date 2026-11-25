@@ -18,7 +18,7 @@
  *   bible.blank         true          hide the output (keeps the passage)
  * Output (KV, read-only)
  *   bible.live { t, t2, book, chapter, verse, vcount, ref, verses:[{ n, text }], ref2, verses2, blank, updated }
- * Actions  action.bible.next | prev (the next/previous verse range) | blank (arg true/false, none toggles) | clear
+ * Commands command.bible.next | prev (the next/previous verse range) | blank (arg true/false, none toggles) | clear
  * Events   event.bible.error (a reference that does not resolve, an unknown translation)
  */
 import fs from 'node:fs';
@@ -87,7 +87,7 @@ function matchBooks(books, query) {
   return [...exact, ...prefix, ...contains];
 }
 
-export async function activate({ bus, log, warn, config, extension, env, actions, params, createPresenter }) {
+export async function activate({ bus, log, warn, config, extension, env, commands, params, createPresenter }) {
   // Relative paths resolve against the hub's home (the project root, or the working directory of a single executable).
   const projectRoot = env.STUDIO_HOME ? path.resolve(env.STUDIO_HOME) : path.resolve(extension.dir, '..', '..');
   const root = path.resolve(projectRoot, env.BIBLE_ROOT || env.SCRIPTURE_ROOT || config.webOverlaysRoot || '../web-overlays');
@@ -260,7 +260,7 @@ export async function activate({ bus, log, warn, config, extension, env, actions
     return { r, tr, book: books[0] ?? null, suggestions: books.slice(0, 12) };
   }
 
-  // bible.ref: take a passage. An explicit selection shows the output; NEXT/PREV (own writes of the actions)
+  // bible.ref: take a passage. An explicit selection shows the output; NEXT/PREV (own writes of the commands)
   // keep the blank state — the same rule as lyrics.
   params.on('bible.ref', async (q, { initial, own }) => {
     if (initial) return; // the live record already shows what was taken
@@ -292,7 +292,7 @@ export async function activate({ bus, log, warn, config, extension, env, actions
   };
   const run = { next: () => step(1), prev: () => step(-1), blank: (v) => (typeof v === 'boolean' ? p.setBlank(v) : p.toggleBlank()), clear: () => params.set('bible.ref', '') };
   // The reply is empty: the result is in bible.live, which every station watches.
-  for (const [id, fn] of Object.entries(run)) await actions.register({ id, run: async (arg) => void (await fn(arg)) }); // declared in the manifest
+  for (const [id, fn] of Object.entries(run)) await commands.register({ id, run: async (arg) => void (await fn(arg)) }); // declared in the manifest
 
   const requests = {
     translations: () => ({

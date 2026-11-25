@@ -421,7 +421,7 @@ export class Manager {
       });
     }
     // A running window follows its config (including its browser and placement); a new item is
-    // started only by an explicit action or by Auto on boot.
+    // started only by an explicit command or by Auto on boot.
     for (const item of next.items) {
       if (!this.running.has(item.id) || !changed.includes(item.id)) continue;
       this.enqueue(async () => {

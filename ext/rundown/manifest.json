@@ -139,7 +139,7 @@
       }
     }
   },
-  "actions": {
+  "commands": {
     "go": {
       "keys": [
         "space",

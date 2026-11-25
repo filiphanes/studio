@@ -1,34 +1,34 @@
 /**
- * Operator actions for extension backends: the manifest declares them, the backend runs them.
+ * Operator commands for extension backends: the manifest declares them, the backend runs them.
  *
- *   manifest.json   "actions": { "next": { "keys": ["n"], "scope": "panel" },
+ *   manifest.json   "commands": { "next": { "keys": ["n"], "scope": "panel" },
  *                                "playPause": { "input": { "type": ["object", "string"], … }, "keys": ["k"] } }
- *   const actions = createActions(info, kv, bus, manifest.actions)
- *   await actions.register({ id, run })              run(arg) → result; throw to fail the action
- *   await actions.registerAll({ next: run, prev: run })
- *   await actions.unregister(id) · await actions.dispose()   (dispose: everything this process registered)
+ *   const commands = createCommands(info, kv, bus, manifest.commands)
+ *   await commands.register({ id, run })              run(arg) → result; throw to fail the command
+ *   await commands.registerAll({ next: run, prev: run })
+ *   await commands.unregister(id) · await commands.dispose()   (dispose: everything this process registered)
  *
- * An action is a named state transition an operator triggers (Next verse, Blackout, Stop all): `run` changes
- * state — it writes parameters (ctx.params.set) — and its return value is the reply. Running an action is a
- * request on `action.<ext>.<id>` (the same string as the KV key), served here as an endpoint of the extension's
+ * A command is a named state transition an operator triggers (Next verse, Blackout, Stop all): `run` changes
+ * state — it writes parameters (ctx.params.set) — and its return value is the reply. Running a command is a
+ * request on `command.<ext>.<id>` (the same string as the KV key), served here as an endpoint of the extension's
  * NATS service: the caller gets the reply, or the error at once when no backend serves it, so an operator's GO
  * never disappears silently. `arg` is the context a panel or cue forwards (a channel id, a verse), or null.
  *
- * The declaration is the manifest's (like a W3C Thing Description action): `input` is the argument's JSON Schema
+ * The declaration is the manifest's: `input` is the argument's JSON Schema
  * (checked and coerced before `run`; an invalid argument fails with code 400 and never reaches it), `output`
  * describes the reply, `keys`/`scope` are the default shortcut and where it applies, `safe`/`idempotent` say what
- * running it twice does. A def passed to register() may add or override keys/scope for actions defined at runtime.
+ * running it twice does. A def passed to register() may add or override keys/scope for commands defined at runtime.
  * The KV value is only what the shell needs before it has read the manifest: `{ keys?, scope? }`. Titles and
- * descriptions are locale keys `action.<ext>.<id>[.description]`. The hub clears action.<ext>.* when the extension
- * is disabled, removed or restarted; a backend registers its actions again on activate().
+ * descriptions are locale keys `command.<ext>.<id>[.description]`. The hub clears command.<ext>.* when the extension
+ * is disabled, removed or restarted; a backend registers its commands again on activate().
  */
 import { coerce } from '../../public/schema-registry.js';
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
-export function createActions(info, kv, bus, declared = {}) {
+export function createCommands(info, kv, bus, declared = {}) {
   const registered = new Map(); // id → stop serving
-  const key = (id) => `action.${info.id}.${id}`;
+  const key = (id) => `command.${info.id}.${id}`;
   const record = (def) => {
     const out = {};
     const keys = Array.isArray(def.keys) ? def.keys.map((k) => String(k).toLowerCase()).filter(Boolean) : [];
@@ -50,9 +50,9 @@ export function createActions(info, kv, bus, declared = {}) {
   };
 
   const api = {
-    /** Register (or replace) one action and serve it; resolves to the record written to KV. */
+    /** Register (or replace) one command and serve it; resolves to the record written to KV. */
     async register(own) {
-      if (!own || !ID_RE.test(String(own.id ?? ''))) throw new TypeError(`action id must match ${ID_RE}`);
+      if (!own || !ID_RE.test(String(own.id ?? ''))) throw new TypeError(`command id must match ${ID_RE}`);
       const def = { ...(declared?.[own.id] ?? {}), ...own };
       registered.get(def.id)?.();
       const stop = typeof def.run === 'function' ? bus.serve(key(def.id), checked(def)) : () => {};
@@ -66,13 +66,13 @@ export function createActions(info, kv, bus, declared = {}) {
     async registerAll(runs) {
       for (const [id, run] of Object.entries(runs)) await api.register({ id, run });
     },
-    /** Stop serving one action and remove it from KV. */
+    /** Stop serving one command and remove it from KV. */
     async unregister(id) {
       registered.get(id)?.();
       registered.delete(id);
       await kv.delete(key(id));
     },
-    /** Remove every action this process registered (called on shutdown). */
+    /** Remove every command this process registered (called on shutdown). */
     async dispose() {
       const ids = [...registered.keys()];
       for (const stop of registered.values()) stop();

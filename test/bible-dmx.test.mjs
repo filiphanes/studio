@@ -189,16 +189,16 @@ test('dmx: universes are channels, channels are parameters, the output is a byte
   await bus.kv.put('dmx.main.ch.5', 'loud');
   await until(async () => (await bus.kv.fetch('dmx.main.ch.5')) === undefined, { what: 'the rejected level removed' });
 
-  // Actions reply and write parameters.
-  assert.equal(await bus.request('action.dmx.blackoutOn'), null);
+  // Commands reply and write parameters.
+  assert.equal(await bus.request('command.dmx.blackoutOn'), null);
   assert.equal(await bus.kv.fetch('dmx.blackout'), true);
   await until(() => frame.every((b) => b === 0), { what: 'blackout output' });
-  await bus.request('action.dmx.full', { channel: 'main' });
+  await bus.request('command.dmx.full', { channel: 'main' });
   assert.equal(await bus.kv.fetch('dmx.blackout'), false);
   await until(() => frame.every((b) => b === 255), { what: 'all channels full' });
-  await bus.request('action.dmx.clear');
+  await bus.request('command.dmx.clear');
   await until(() => frame.every((b) => b === 0), { what: 'all channels cleared' });
-  await assert.rejects(bus.request('action.dmx.full', { channel: 'nope' }), /unknown DMX universe/);
+  await assert.rejects(bus.request('command.dmx.full', { channel: 'nope' }), /unknown DMX universe/);
 
   // A second universe is a channel record; its parameters live under its id.
   await bus.kv.put('channel.dmx.stage', { name: 'Stage', universe: 1, channels: 4 });
@@ -208,7 +208,7 @@ test('dmx: universes are channels, channels are parameters, the output is a byte
   await until(() => stage?.length === 4 && stage[1] === 255, { what: 'the stage universe output' });
 });
 
-test('bible: the reference and translations are parameters, next/prev/blank/clear are actions', { timeout: 60_000, skip: !fs.existsSync(path.join(BIBLE, 'static', 'bible')) && 'web-overlays Bible data not found' }, async (t) => {
+test('bible: the reference and translations are parameters, next/prev/blank/clear are commands', { timeout: 60_000, skip: !fs.existsSync(path.join(BIBLE, 'static', 'bible')) && 'web-overlays Bible data not found' }, async (t) => {
   const hub = await startHub();
   const bus = connect(hub);
   const events = [];
@@ -226,9 +226,9 @@ test('bible: the reference and translations are parameters, next/prev/blank/clea
   assert.equal((await live()).verses.length, 2);
 
   // NEXT moves the reference (an own write of bible.ref) and keeps the blank state.
-  await bus.request('action.bible.blank', true);
+  await bus.request('command.bible.blank', true);
   await until(async () => (await live())?.blank === true, { what: 'blanked' });
-  await bus.request('action.bible.next');
+  await bus.request('command.bible.next');
   await until(async () => (await live())?.ref === 'John 3:18-19', { what: 'the next range' });
   assert.equal((await live()).blank, true);
   assert.equal(await bus.kv.fetch('bible.ref'), 'jn 3,18-19');
@@ -247,7 +247,7 @@ test('bible: the reference and translations are parameters, next/prev/blank/clea
   await until(() => events.some((e) => /no book matches/.test(e.message ?? '') && e.address === 'bible.ref'), { what: 'the unresolved reference reported' });
 
   // CLEAR writes an empty reference.
-  await bus.request('action.bible.clear');
+  await bus.request('command.bible.clear');
   await until(async () => (await live())?.ref === '' && (await live()).verses.length === 0, { what: 'output cleared' });
   assert.equal(await bus.kv.fetch('bible.ref'), '');
 });

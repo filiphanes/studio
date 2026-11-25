@@ -13,7 +13,7 @@
  *
  *   const p = await ctx.createPresenter({ id: 'lyrics', idle: { index: -1, text: '' }, derive, onUpdate: (live) => … });
  *   p.update({ index: 3, text: '…' })   change the live record (the backend's derivation)
- *   p.setBlank(true) · p.toggleBlank()  write the blank parameter (actions use these)
+ *   p.setBlank(true) · p.toggleBlank()  write the blank parameter (commands use these)
  *   p.clear()                           back to idle (and unblank)
  *   p.live                              the current record
  *

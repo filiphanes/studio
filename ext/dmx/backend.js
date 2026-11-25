@@ -11,7 +11,7 @@
  * Stream
  *   dmx.<id>.output      the computed universe (Uint8Array, one byte per channel: level × master, 0 in blackout),
  *                        on every change and once a second
- * Actions  action.dmx.blackout (toggle) | blackoutOn | blackoutOff | full | clear   (arg { channel }? — default all)
+ * Commands command.dmx.blackout (toggle) | blackoutOn | blackoutOff | full | clear   (arg { channel }? — default all)
  */
 import dgram from 'node:dgram';
 
@@ -48,7 +48,7 @@ function createArtNetSender(target, log) {
   };
 }
 
-export async function activate({ bus, kv, log, config, env, actions, params, channels }) {
+export async function activate({ bus, kv, log, config, env, commands, params, channels }) {
   const HZ = config.refreshHz ?? 40;
 
   await channels.seed({ main: { name: 'Main', universe: config.universe ?? 0, channels: config.channels ?? 8 } });
@@ -113,7 +113,7 @@ export async function activate({ bus, kv, log, config, env, actions, params, cha
     changed();
   });
 
-  // ── actions: each writes parameters ──
+  // ── commands: each writes parameters ──
   const targets = (arg) => {
     const id = arg && typeof arg === 'object' ? arg.channel : typeof arg === 'string' ? arg : null;
     if (id) {
@@ -139,7 +139,7 @@ export async function activate({ bus, kv, log, config, env, actions, params, cha
     clear: (arg) => setAll(arg, 0),
   };
   // The reply is empty: the result is in the parameters every station watches.
-  for (const [id, fn] of Object.entries(run)) await actions.register({ id, run: async (arg) => void (await fn(arg)) }); // declared in the manifest
+  for (const [id, fn] of Object.entries(run)) await commands.register({ id, run: async (arg) => void (await fn(arg)) }); // declared in the manifest
 
   // Art-Net refresh loop (simulated unless a target is set), and a once-a-second output frame for late joiners.
   const refresh = setInterval(() => {

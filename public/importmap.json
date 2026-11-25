@@ -1,7 +1,7 @@
 {
   "imports": {
-    "@studio/actions": "/actions.js",
-    "@studio/bus": "/bus-client.js",
+        "@studio/bus": "/bus-client.js",
+    "@studio/commands": "/commands.js",
     "@studio/events": "/events.js",
     "@studio/extensions": "/extensions.js",
     "@studio/files": "/files.js",

@@ -139,7 +139,7 @@
       }
     ]
   },
-  "actions": {
+  "commands": {
     "playPause": {
       "keys": [
         "k"

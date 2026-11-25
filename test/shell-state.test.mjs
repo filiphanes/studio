@@ -1,6 +1,6 @@
 /**
  * Browser-level test of the shell's bus contract, driven over CDP with headless Chromium: CBOR payloads with raw
- * bytes, the hub clock sampled over NATS, events toasted on every station, and actions as requests whose failure
+ * bytes, the hub clock sampled over NATS, events toasted on every station, and commands as requests whose failure
  * is toasted. Only built-in panels are mounted, so the test does not depend on any extension.
  */
 import assert from 'node:assert/strict';
@@ -94,7 +94,7 @@ function cdp(wsUrl) {
   };
 }
 
-test('shell: CBOR bytes, the hub clock, events and failing actions on a station', { timeout: 90_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {
+test('shell: CBOR bytes, the hub clock, events and failing commands on a station', { timeout: 90_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-shell-'));
   const pane = (id, panel) => ({ type: 'pane', id, tabs: [{ id: `t-${id}`, panel }], activePanel: `t-${id}` });
   await fsp.mkdir(path.join(home, 'data'), { recursive: true });
@@ -161,22 +161,22 @@ test('shell: CBOR bytes, the hub clock, events and failing actions on a station'
   bus.publish('event.probe.error', { level: 'error', message: 'the probe failed', address: 'probe.level', time: bus.now() });
   await until(() => page.eval(`[...document.querySelectorAll('.toast')].some((el) => el.textContent.includes('the probe failed'))`), { what: 'event toast' });
 
-  // Actions are requests: one nobody serves fails at once, and the station says so.
-  await bus.kv.put('action.probe.go', {});
-  await until(() => page.eval(`(async () => (await import('/actions.js')).has('probe.go'))()`), { what: 'the action record' });
-  await page.eval(`(async () => (await import('/actions.js')).run('probe.go'))()`);
+  // Commands are requests: one nobody serves fails at once, and the station says so.
+  await bus.kv.put('command.probe.go', {});
+  await until(() => page.eval(`(async () => (await import('/commands.js')).has('probe.go'))()`), { what: 'the command record' });
+  await page.eval(`(async () => (await import('/commands.js')).run('probe.go'))()`);
   // (With a Bus Monitor on `>` in the layout NATS sees a subscriber, so the request fails by timeout instead of
   // "no responders"; either way the station reports it.)
   await until(() => page.eval(`[...document.querySelectorAll('.toast')].some((el) => el.textContent.includes('probe.go') && /no responders|timed out/.test(el.textContent))`), {
-    what: 'action failure toast',
+    what: 'command failure toast',
   });
 
-  // An action someone serves replies, and no failure is toasted.
-  const stop = bus.serve('action.probe.ok', () => 'done');
+  // A command someone serves replies, and no failure is toasted.
+  const stop = bus.serve('command.probe.ok', () => 'done');
   await stop.ready;
-  await bus.kv.put('action.probe.ok', {});
-  await until(() => page.eval(`(async () => (await import('/actions.js')).has('probe.ok'))()`), { what: 'the served action' });
-  assert.equal(await page.eval(`(async () => (await import('/bus-client.js')).bus.request('action.probe.ok'))()`), 'done');
+  await bus.kv.put('command.probe.ok', {});
+  await until(() => page.eval(`(async () => (await import('/commands.js')).has('probe.ok'))()`), { what: 'the served command' });
+  assert.equal(await page.eval(`(async () => (await import('/bus-client.js')).bus.request('command.probe.ok'))()`), 'done');
 
   assert.deepEqual(page.errors(), []);
 });

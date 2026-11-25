@@ -18,7 +18,7 @@ import (
 // current; it also keeps saved keys of an extension that is disabled or no longer present (its registration is
 // never removed), so nothing is lost by turning an extension off.
 //
-// keymap is the operator's key overrides (an action id → combos map).
+// keymap is the operator's key overrides (a command id → combos map).
 
 // channel.<ext>.<id> are the channels operators create (media channels, OGraf renderers, DMX universes): user
 // configuration, so they persist like config.

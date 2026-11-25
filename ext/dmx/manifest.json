@@ -79,7 +79,7 @@
       "descriptionKey": "schemas.blackout.description"
     }
   },
-  "actions": {
+  "commands": {
     "blackout": {},
     "blackoutOn": {
       "idempotent": true

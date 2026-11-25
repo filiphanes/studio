@@ -1,16 +1,16 @@
 /**
  * Registry records → what the UI shows. The hub writes panel.* and output.* records as load facts
- * ({ module, icon? } / { url }); action.* records are written by extension backends at runtime
- * (ctx.actions.register) as { keys?, scope? }. A backend may also write output.<ext>.<id> records with its own
+ * ({ module, icon? } / { url }); command.* records are written by extension backends at runtime
+ * (ctx.commands.register) as { keys?, scope? }. A backend may also write output.<ext>.<id> records with its own
  * `title` (OGraf renderers). The extension's name, translations and revision live once in the extension info
  * (public/extensions.js), passed as each def's third argument.
  *
  *   panelDef(record, id, ext)   panel.<ext>.<panel>  → { id, panel, extension, extensionName, title, icon,
  *                                                       description, moduleUrl, baseUrl, locales, i18n, rev }
  *   outputDef(record, id, ext)  output.<ext>.<id>    → { id, extension, extensionName, title, url, i18n }
- *   actionDef(record, id, ext)  action.<ext>.<id>    → { id, extension, group, keys, scope, i18n }
+ *   commandDef(record, id, ext)  command.<ext>.<id>    → { id, extension, group, keys, scope, i18n }
  *
- * Titles and descriptions are locale keys `panel.<ext>.<id>`, `output.<ext>.<id>`, `action.<ext>.<id>` (plus
+ * Titles and descriptions are locale keys `panel.<ext>.<id>`, `output.<ext>.<id>`, `command.<ext>.<id>` (plus
  * `.description`) in the extension catalog. `i18n` carries the extension's localized name (`extensionName`), which
  * is what `localized()` reads.
  */
@@ -59,7 +59,7 @@ export function outputDef(r, id, ext = null) {
   };
 }
 
-export function actionDef(r, id, ext = null) {
+export function commandDef(r, id, ext = null) {
   const [extension] = splitId(id, '.');
   return {
     id,

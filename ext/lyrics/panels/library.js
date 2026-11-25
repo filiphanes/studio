@@ -94,8 +94,8 @@ export function mount(el, ctx) {
     back.setLabel(folder.val ?? '');
   }
   syncBack();
-  ctx.actions.define({ id: 'lyrics.searchSongs', scope: 'panel', keys: ['/'] });
-  ctx.actions.handle('lyrics.searchSongs', () => searchBox.focus());
+  ctx.commands.define({ id: 'lyrics.searchSongs', scope: 'panel', keys: ['/'] });
+  ctx.commands.handle('lyrics.searchSongs', () => searchBox.focus());
 
   ctx.bus.on('status', (s) => s === 'online' && loadFolders());
   loadFolders();

@@ -25,7 +25,7 @@ const entries = schemaEntries([
       'not a subject': { type: 'object' }, // invalid: dropped
       'media.bad': 'not a schema', // not an object: dropped
     },
-    actions: {
+    commands: {
       stop: { input: { type: 'object', properties: { channel: { type: 'string' } } } },
       restart: {}, // no input: nothing to resolve
     },
@@ -40,7 +40,7 @@ const entries = schemaEntries([
 test('schemaEntries keeps only owned, valid entries', () => {
   assert.deepEqual(
     entries.map((e) => `${e.kind}:${e.pattern}`).sort(),
-    ['action:media.stop', 'bus:media.*.levels', 'event:event.media.error', 'kv:config.media.channels', 'kv:media.>'],
+    ['bus:media.*.levels', 'command:media.stop', 'event:event.media.error', 'kv:config.media.channels', 'kv:media.>'],
   );
 });
 
@@ -48,8 +48,8 @@ test('matchSchema prefers an exact key, then the most specific wildcard', () => 
   assert.equal(matchSchema(entries, 'kv', 'config.media.channels').pattern, 'config.media.channels');
   assert.equal(matchSchema(entries, 'kv', 'media.channels').pattern, 'media.>');
   assert.equal(matchSchema(entries, 'bus', 'media.main.levels').pattern, 'media.*.levels');
-  assert.equal(matchSchema(entries, 'action', 'media.stop').schema.properties.channel.type, 'string');
-  assert.equal(matchSchema(entries, 'action', 'media.restart'), null);
+  assert.equal(matchSchema(entries, 'command', 'media.stop').schema.properties.channel.type, 'string');
+  assert.equal(matchSchema(entries, 'command', 'media.restart'), null);
   assert.equal(matchSchema(entries, 'kv', 'tmux.x'), null);
   assert.equal(matchSchema(entries, 'bus', 'config.media.channels'), null);
 });

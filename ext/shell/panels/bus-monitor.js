@@ -3,7 +3,6 @@ import van from 'vanjs-core';
 import { throttle } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t } from '@studio/i18n';
-import * as actions from '@studio/actions';
 import { isInternal } from '@studio/bus';
 import { copyText, pad, storeColumns, storedColumns, useStyle } from '../common.js';
 

@@ -25,10 +25,10 @@ func TestDeclarationIssues(t *testing.T) {
 		{"malformed subject", `{"properties": {"config.media..x": {"type": "object"}}}`, 1},
 		{"external ref", `{"properties": {"config.media.x": {"$ref": "https://example.test/s.json"}}}`, 1},
 		{"local ref", `{"properties": {"config.media.x": {"items": {"$ref": "#/$defs/a"}, "$defs": {"a": {"type": "string"}}}}}`, 0},
-		{"action", `{"actions": {"stop": {"keys": ["k"], "input": {"type": "object"}, "idempotent": true}}}`, 0},
-		{"action with a bad scope and input", `{"actions": {"stop": {"scope": "everywhere", "input": "x"}}}`, 2},
-		{"action with an unknown member", `{"actions": {"stop": {"run": "x"}}}`, 1},
-		{"bad action id", `{"actions": {"a.b": {}}}`, 1},
+		{"command", `{"commands": {"stop": {"keys": ["k"], "input": {"type": "object"}, "idempotent": true}}}`, 0},
+		{"command with a bad scope and input", `{"commands": {"stop": {"scope": "everywhere", "input": "x"}}}`, 2},
+		{"command with an unknown member", `{"commands": {"stop": {"run": "x"}}}`, 1},
+		{"bad command id", `{"commands": {"a.b": {}}}`, 1},
 		{"event", `{"events": {"error": {"data": {"type": "object"}}}}`, 0},
 		{"own stream", `{"events": {"output": {"subject": "media.*.output"}}}`, 0},
 		{"foreign stream", `{"events": {"output": {"subject": "dmx.*.output"}}}`, 1},
@@ -84,7 +84,7 @@ func TestLocaleLangs(t *testing.T) {
 
 // An extension id is a top-level namespace, so the core's own namespaces cannot be extension ids.
 func TestReservedIDs(t *testing.T) {
-	for _, id := range []string{"config", "layout", "event", "channel", "Action", "hub", "shared"} {
+	for _, id := range []string{"config", "layout", "event", "channel", "Command", "hub", "shared"} {
 		dir := t.TempDir()
 		os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"id":"`+id+`"}`), 0o644)
 		if _, err := readManifest(dir, "x"); err == nil {

@@ -98,7 +98,7 @@
       "nlt"
     ]
   },
-  "actions": {
+  "commands": {
     "blank": {
       "keys": [
         "b"

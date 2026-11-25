@@ -1,12 +1,12 @@
 /**
  * Rundown backend: the cue engine. A rundown is a cue list in KV (rundown.list.<id>); each cue is a flat list of
- * effects — parameter writes, action runs and, rarely, bus publishes. This process owns the playhead (KV
+ * effects — parameter writes, command runs and, rarely, bus publishes. This process owns the playhead (KV
  * rundown.live, restored after a crash) and fires cues on GO and on a write of rundown.cue.
  *
  * The model is deliberately dumb: kinds and pickers live in the panels; the engine only knows effects. An effect
  * has one **address** and a value, in the grammar every extension shares (address.js):
  *   <key>                 a parameter write (KV), e.g. lyrics.song "…", lyrics.index 0 — awaited in order
- *   $action.<ext>.<id>    run an operator action (a request; the value is its argument; awaited)
+ *   $command.<ext>.<id>   run an operator command (a request; the value is its argument; awaited)
  *   $bus.<subject>        publish a message
  * A new parameter of any extension is cue-able the moment it exists — no change here.
  *
@@ -18,7 +18,7 @@
  *   rundown.live     { list, cue, index } — the playhead; restored after a restart, chains are not resumed
  * Records (KV, edited by the panels with revision checks)
  *   rundown.list.<id>  { id, name, items: [{ id, title, effects: [{ address, value }], continue, postWait, enabled }] }
- * Actions   action.rundown.go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset
+ * Commands  command.rundown.go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset
  * Events    event.rundown.error — an effect failed (address: the effect's address); firing continues, the show is
  *           never stuck
  */
@@ -27,10 +27,10 @@ import { isValidSubject } from '../../public/subject.js';
 
 const isValidAddress = makeAddressCheck(isValidSubject);
 
-/** How long a cue waits for an action effect's reply before reporting it failed (and moving on). */
-const ACTION_TIMEOUT = 4000;
+/** How long a cue waits for a command effect's reply before reporting it failed (and moving on). */
+const COMMAND_TIMEOUT = 4000;
 
-export async function activate({ bus, kv, log, warn, actions, params, events, extension, createPresenter }) {
+export async function activate({ bus, kv, log, warn, commands, params, events, extension, createPresenter }) {
   let chain = null; // pending auto-continue timer (one at a time)
   const cancelChain = () => {
     if (chain) clearTimeout(chain);
@@ -69,10 +69,10 @@ export async function activate({ bus, kv, log, warn, actions, params, events, ex
         if (!isValidAddress(address)) throw new Error(`invalid address "${address}"`);
         const target = targetOf(address);
         if (kind === 'param') await kv.put(target, value === undefined ? null : value);
-        else if (kind === 'action' && target.startsWith(`action.${extension.id}.`)) {
-          // The engine's own actions (a cue that GOes on) queue behind this command: awaiting them would deadlock.
-          bus.request(target, value ?? null, { timeout: ACTION_TIMEOUT }).catch((err) => report(item, list, address, err));
-        } else if (kind === 'action') await bus.request(target, value ?? null, { timeout: ACTION_TIMEOUT });
+        else if (kind === 'command' && target.startsWith(`command.${extension.id}.`)) {
+          // The engine's own commands (a cue that GOes on) queue behind this one: awaiting them would deadlock.
+          bus.request(target, value ?? null, { timeout: COMMAND_TIMEOUT }).catch((err) => report(item, list, address, err));
+        } else if (kind === 'command') await bus.request(target, value ?? null, { timeout: COMMAND_TIMEOUT });
         else if (bus.publish(target, value) === false) throw new Error(`could not publish "${target}"`);
       } catch (err) {
         report(item, list, address, err);
@@ -178,7 +178,7 @@ export async function activate({ bus, kv, log, warn, actions, params, events, ex
   });
 
   const run = { go: () => serialized(goOnce), back: () => serialized(backOnce), reset: () => serialized(resetOnce) };
-  await actions.registerAll(run); // keys: the manifest's "actions"
+  await commands.registerAll(run); // keys: the manifest's "commands"
 
   log('rundown engine ready');
   return () => {

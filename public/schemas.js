@@ -2,10 +2,10 @@
  * Browser binding for extension-declared JSON Schemas (import-mapped as `@studio/schemas`).
  *
  * Manifests are already fetched once per revision by public/extensions.js; this module flattens their
- * `properties`, `actions` and `events` into resolvable entries and resolves one address at a time:
+ * `properties`, `commands` and `events` into resolvable entries and resolves one address at a time:
  *
  *   schemaFor('media.program.volume')    → { extId: 'media', kind: 'kv', pattern, schema } | null  (a property)
- *   actionSchemaFor('media.playPause')   → { extId: 'media', kind: 'action', pattern, schema, def } | null (its input)
+ *   commandSchemaFor('media.playPause')  → { extId: 'media', kind: 'command', pattern, schema, def } | null (its input)
  *   busSchemaFor('dmx.main.output')      → { extId: 'dmx', kind: 'bus', pattern, schema } | null   (a stream)
  *   schemaT(extId)                       → (key, params) => translated label in the owner's catalog
  *   onSchemasChange(fn)                  → schemas (or their catalogs) changed; re-render open forms
@@ -36,7 +36,7 @@ const rebuild = () => {
   // The manifest arrives after the ext.<id> status, so the revision alone would not notice it (the
   // declarations' key lists are part of the stamp). A UI save bumps rev; a new/removed entry changes the keys.
   const keys = (o) => (o && typeof o === 'object' ? Object.keys(o).join(',') : '');
-  const next = list.map((e) => `${e.id}:${e.rev ?? ''}:${keys(e.properties)}:${keys(e.actions)}:${keys(e.events)}`).join('|');
+  const next = list.map((e) => `${e.id}:${e.rev ?? ''}:${keys(e.properties)}:${keys(e.commands)}:${keys(e.events)}`).join('|');
   if (next !== stamp) {
     stamp = next;
     entries = schemaEntries(list);
@@ -57,8 +57,8 @@ export const schemaList = () => rebuild();
 /** The schema for one KV key, or null. */
 export const schemaFor = (key) => matchSchema(rebuild(), 'kv', key);
 
-/** The input schema of one action (`<ext>.<id>`), or null when it declares none. */
-export const actionSchemaFor = (id) => matchSchema(rebuild(), 'action', id);
+/** The input schema of one command (`<ext>.<id>`), or null when it declares none. */
+export const commandSchemaFor = (id) => matchSchema(rebuild(), 'command', id);
 
 /** The schema for one bus subject, or null. */
 export const busSchemaFor = (subject) => matchSchema(rebuild(), 'bus', subject);

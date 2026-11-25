@@ -232,19 +232,19 @@ export function mount(el, ctx) {
   };
   const rsel = ctx.header.addSelect({ title: t('layers.renderer'), onChange: (id) => setChannel(id) });
   ctx.header.addSpacer();
-  ctx.header.addButton({ icon: '■', label: t('layers.stopAll'), title: t('layers.stopAllTitle'), hold: true, onClick: () => ctx.actions.run('ograf.stopAll') });
-  ctx.header.addButton({ icon: '⌫', title: t('layers.clearAll'), hold: true, onClick: () => ctx.actions.run('ograf.clearAll') });
+  ctx.header.addButton({ icon: '■', label: t('layers.stopAll'), title: t('layers.stopAllTitle'), hold: true, onClick: () => ctx.commands.run('ograf.stopAll') });
+  ctx.header.addButton({ icon: '⌫', title: t('layers.clearAll'), hold: true, onClick: () => ctx.commands.run('ograf.clearAll') });
   ctx.header.addButton({ icon: '↗', title: t('layers.openOutput'), onClick: () => window.open(`${RENDERER_PAGE}?renderer=${encodeURIComponent(channel ?? '')}`, '_blank', 'noopener') });
 
-  // Actions are executed by the backend (a request on action.ograf.<id>). This panel only tells it which
+  // Commands are executed by the backend (a request on command.ograf.<id>). This panel only tells it which
   // source the operator selected (the selection is shared with the Inspector and Compositor).
   const selected = () => sourcesOf(state).find((l) => l.instanceId === sel()) ?? null;
   const send = (id) => {
     const l = selected();
-    if (l) ctx.bus.request(`action.ograf.${id}`, { renderer: state.id, key: l.key, layer: l.layer, graphicInstanceId: l.instanceId }).catch(O.fail);
+    if (l) ctx.bus.request(`command.ograf.${id}`, { renderer: state.id, key: l.key, layer: l.layer, graphicInstanceId: l.instanceId }).catch(O.fail);
   };
-  ctx.actions.handle('ograf.playSelected', () => send('playSelected'));
-  ctx.actions.handle('ograf.nextStep', () => send('nextStep'));
+  ctx.commands.handle('ograf.playSelected', () => send('playSelected'));
+  ctx.commands.handle('ograf.nextStep', () => send('nextStep'));
 
   // ── channels: renderer instances (channel.ograf.<id>; the backend applies changes immediately) ──
   let channelDefs = [];

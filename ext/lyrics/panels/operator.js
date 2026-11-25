@@ -6,7 +6,7 @@
  * Header: song search, the section-label toggle (off by default, saved per panel), ◀ previous verse
  * and ⌫ clear (held). The footer carries the two controls used all service: NEXT VERSE (the biggest
  * control in the room) and BLANK, each with its keyboard hint.
- * Actions (see actions.js; keys are reassignable in the Actions panel): H blank (anywhere) · with the panel
+ * Commands (see the manifest; keys are reassignable in the Commands panel): H blank (anywhere) · with the panel
  * focused: → ↓ Space PgDn next, ← ↑ PgUp previous, Esc clear, / focuses the song search. Clicking a verse sends it live.
  */
 export const icon = 'lyrics'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
@@ -50,9 +50,9 @@ export function mount(el, ctx) {
       }, 180);
     });
 
-  /** The first bound key of an action as a kbd chip ("→", "H"), so the hint always matches reality. */
-  const hint = (actionId) => {
-    const key = ctx.actions.keysFor?.(actionId)?.[0];
+  /** The first bound key of a command as a kbd chip ("→", "H"), so the hint always matches reality. */
+  const hint = (commandId) => {
+    const key = ctx.commands.keysFor?.(commandId)?.[0];
     return key ? span({ class: 'kbd', 'aria-hidden': 'true' }, keyLabel(key)) : null;
   };
 
@@ -65,7 +65,7 @@ export function mount(el, ctx) {
     const startsEmpty = !(c.sections[0]?.text ?? '').trim();
     return div(
       {},
-      startsEmpty ? null : div({ class: 'lyr-v empty', tabindex: '-1', title: t('blankSlide'), onclick: () => ctx.actions.run('lyrics.blank', true) }),
+      startsEmpty ? null : div({ class: 'lyr-v empty', tabindex: '-1', title: t('blankSlide'), onclick: () => ctx.commands.run('lyrics.blank', true) }),
       c.sections.map((s, i) => {
         const li = liveIndexHere();
         const isLive = li === i;
@@ -85,8 +85,8 @@ export function mount(el, ctx) {
   };
 
   // The promoted transport: NEXT is the one button a nervous operator must not miss.
-  const blankBtn = ctx.ui.Btn({ class: 'lyr-blank', title: t('common.blankTitle'), label: t('common.blank'), onClick: () => ctx.actions.run('lyrics.blank') }, hint('lyrics.blank'));
-  const nextBtn = ctx.ui.Btn({ class: 'lyr-next', title: t('common.nextTitle'), label: t('common.next'), onClick: () => ctx.actions.run('lyrics.next') }, hint('lyrics.next'));
+  const blankBtn = ctx.ui.Btn({ class: 'lyr-blank', title: t('common.blankTitle'), label: t('common.blank'), onClick: () => ctx.commands.run('lyrics.blank') }, hint('lyrics.blank'));
+  const nextBtn = ctx.ui.Btn({ class: 'lyr-next', title: t('common.nextTitle'), label: t('common.next'), onClick: () => ctx.commands.run('lyrics.next') }, hint('lyrics.next'));
 
   const panelRoot = div(
     { class: 'lyr-panel', tabindex: '0' },
@@ -116,8 +116,8 @@ export function mount(el, ctx) {
     },
   });
   ctx.addDisposer(() => ac.close());
-  ctx.actions.define({ id: 'lyrics.searchSongs', scope: 'panel', keys: ['/'] });
-  ctx.actions.handle('lyrics.searchSongs', () => search.focus());
+  ctx.commands.define({ id: 'lyrics.searchSongs', scope: 'panel', keys: ['/'] });
+  ctx.commands.handle('lyrics.searchSongs', () => search.focus());
   ctx.header.addSeparator();
   const setLabels = (v) => {
     showLabels.val = v;
@@ -125,8 +125,8 @@ export function mount(el, ctx) {
   };
   const labelsToggle = ctx.header.addToggle({ icon: '¶', title: t('labelsTitle'), value: showLabels.val, onChange: setLabels });
   ctx.header.addSeparator();
-  ctx.header.addButton({ icon: '◀', title: t('common.prevTitle'), onClick: () => ctx.actions.run('lyrics.prev') });
-  ctx.header.addButton({ icon: '⌫', title: t('common.clear'), hold: true, onClick: () => ctx.actions.run('lyrics.clear') });
+  ctx.header.addButton({ icon: '◀', title: t('common.prevTitle'), onClick: () => ctx.commands.run('lyrics.prev') });
+  ctx.header.addButton({ icon: '⌫', title: t('common.clear'), hold: true, onClick: () => ctx.commands.run('lyrics.clear') });
   // The loaded song: title in the header, folder · format · verse count in its tooltip.
   ctx.header.addSeparator();
   const songTitle = ctx.header.addText(t('noSong'));
@@ -136,14 +136,14 @@ export function mount(el, ctx) {
     songTitle.el.title = c ? `${c.title}\n${c.folder} · ${c.format} · ${t('verses', { n: c.sections.length })}` : '';
   };
   // The panel-scoped shortcuts (→ Space PgDn next, ← PgUp prev, Esc clear) belong to this panel, but the
-  // backend action has no element of its own, so a key press could never resolve to it. Claim them here
-  // and forward to the backend action (a request on its subject); the transport buttons keep working.
+  // backend command has no element of its own, so a key press could never resolve to it. Claim them here
+  // and forward to the backend command (a request on its subject); the transport buttons keep working.
   for (const id of ['next', 'prev', 'clear'])
-    ctx.actions.handle(`lyrics.${id}`, () => ctx.bus.request(`action.lyrics.${id}`).catch((err) => ctx.toast?.(t('error', { error: err.message }), 'error')));
-  // Show actions live in the backend (requests on action.lyrics.<id>). This one is a view preference:
+    ctx.commands.handle(`lyrics.${id}`, () => ctx.bus.request(`command.lyrics.${id}`).catch((err) => ctx.toast?.(t('error', { error: err.message }), 'error')));
+  // Show commands live in the backend (requests on command.lyrics.<id>). This one is a view preference:
   // define it while the panel is mounted.
-  ctx.actions.define({ id: 'lyrics.labels' });
-  ctx.actions.handle('lyrics.labels', () => setLabels((labelsToggle.value = !labelsToggle.value)));
+  ctx.commands.define({ id: 'lyrics.labels' });
+  ctx.commands.handle('lyrics.labels', () => setLabels((labelsToggle.value = !labelsToggle.value)));
   ctx.kv.watch('lyrics.current', (_k, v) => {
     current.val = v ?? null;
     showSong(current.val);

@@ -225,9 +225,9 @@
   "sc.addKey": "Pridať kláves (potom ho stlačte; Esc zruší)",
   "sc.press": "Stlačte klávesy…",
   "sc.resetTitle": "Obnoviť predvolené klávesy",
-  "sc.none": "Žiadna akcia nezodpovedá.",
-  "sc.search": "Filtrovať akcie alebo klávesy…",
-  "sc.action": "Akcia",
+  "sc.none": "Žiadny príkaz nezodpovedá.",
+  "sc.search": "Filtrovať príkazy alebo klávesy…",
+  "sc.command": "Príkaz",
   "sc.scope": "Rozsah",
   "sc.keys": "Klávesy",
   "sc.id": "ID",
@@ -247,7 +247,7 @@
   "sc.nextTab": "Ďalšia karta v oblasti",
   "sc.prevTab": "Predchádzajúca karta v oblasti",
   "sc.run": "Spustiť",
-  "sc.runTitle": "Spustiť túto akciu teraz",
+  "sc.runTitle": "Spustiť tento príkaz teraz",
   "sc.notRunnable": "Teraz sa nedá spustiť: panel, ktorý ju spracúva, nie je otvorený",
   "displays.title": "Okno",
   "displays.windows": "Okná",
@@ -296,7 +296,7 @@
   "displays.error.browser-exited": "Prehliadač skončil",
   "displays.error.screen-missing": "Displej sa nenašiel",
   "displays.saveFailed": "Plán displejov sa nepodarilo uložiť: {err}",
-  "displays.actionUnavailable": "Backend Obrazoviek nebeží.",
+  "displays.commandUnavailable": "Backend Obrazoviek nebeží.",
   "displays.backendMissing": "Rozšírenie Obrazovky nie je nainštalované.",
   "displays.backendDisabled": "Rozšírenie Obrazovky je vypnuté.",
   "displays.backendDown": "Backend Obrazoviek nebeží.",
@@ -312,5 +312,5 @@
   "displays.browserTitle": "Prehliadač použitý pre okná",
   "displays.screenMissing": "Uložený displej nie je pripojený",
   "displays.screen": "Displej",
-  "actions.failed": "{action} zlyhalo: {error}"
+  "commands.failed": "{command} zlyhal: {error}"
 }

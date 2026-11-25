@@ -8,7 +8,7 @@ reference is the OGraf section of the top-level `README.md`. This file is for pe
 
 | File | What it holds |
 | --- | --- |
-| `backend.js` | Wiring: creates the server modules, registers the actions, runs the startup sequence |
+| `backend.js` | Wiring: creates the server modules, registers the commands, runs the startup sequence |
 | `server/library.js` | The graphics library (both roots, rescans, Server API DELETE state) and manifest helpers |
 | `server/composition.js` | Renderers, sources, their KV keys, exclusive slots, renderer pages, the shared operations |
 | `server/links.js` | Source-owned links: watch the linked keys, apply values and visibility |
@@ -31,7 +31,7 @@ from the other modules at its top (destructured from modules created earlier, la
 - **One key per parameter.** Each source has a stable slug key `<s>` and its own parameters
   `ograf.<r>.<s>.graphic` (writing it under a new key creates the source), `.layer` (draw order), `.playing`,
   `.visible`, `.label`, `.transform`, `.data.<field>` and `.link.<field>`, plus the backend's read-only output
-  `ograf.<r>.<s>.state` (instance id, step, action). Field names outside `[A-Za-z0-9_-]` are encoded as `=` +
+  `ograf.<r>.<s>.state` (instance id, step, command). Field names outside `[A-Za-z0-9_-]` are encoded as `=` +
   UTF-8 hex (`$visible` is `link.=24visible`).
 - Data writes arriving in one burst become one `updateAction`.
 - **Exclusive slots:** sources with the same layer number are exclusive. Playing or showing one hides and stops

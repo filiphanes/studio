@@ -3,21 +3,21 @@
  * so the browser and the tests share one implementation.
  *
  An extension describes itself in its manifest the way a W3C Web of Things Thing Description does — properties,
- * actions and events, each with a JSON Schema:
+ * commands and events, each with a JSON Schema:
  *
  *   "properties": {                                   KV keys, by NATS pattern (`*`, `>`)
  *     "media.*.volume":  { "type": "number", "minimum": 0, "maximum": 100, "titleKey": "schemas.volume" },
  *     "channel.media.*": { "type": "object", "properties": { "name": { "$ref": "#/$defs/name" } }, "$defs": { … } },
  *     "media.*.live":    { "type": "object", "readOnly": true }
  *   },
- *   "actions": { "playPause": { "input": { "type": "object", "properties": { "channel": { "type": "string" } } }, "keys": ["k"] } },
+ *   "commands": { "playPause": { "input": { "type": "object", "properties": { "channel": { "type": "string" } } }, "keys": ["k"] } },
  *   "events":  { "error": { "data": { … } }, "output": { "subject": "dmx.*.output", "data": { "contentMediaType": "application/octet-stream" } } }
  *
  * Ownership is strict: a manifest may describe its own `<id>.…` / `config.<id>.…` / `channel.<id>.…` keys and its
  * own `<id>.…` subjects. A property is a *parameter* (a key any client writes and the owning backend applies;
  * `coerce` is how the backend checks a write: types coerced, numbers clamped, blocking violations rejected) or,
  * with `readOnly: true`, a read-only property the owner derives (`lyrics.live`), which clients only read. An
- * action's `input` checks its argument the same way. An event is `event.<id>.<name>` (the event shape, `data`
+ * command's `input` checks its argument the same way. An event is `event.<id>.<name>` (the event shape, `data`
  * described by its schema) unless it names a `subject`: then it is a stream published on that subject.
  *
  * The supported subset is deliberately small, and the full JSON Schema vocabulary is not implemented here:
@@ -60,9 +60,9 @@ const ownsKey = (id, pattern) =>
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /**
- * Flatten manifests (`{ id, properties?, actions?, events? }`) into resolvable entries of four kinds:
+ * Flatten manifests (`{ id, properties?, commands?, events? }`) into resolvable entries of four kinds:
  *   kv      a property: pattern = the KV key pattern
- *   action  an action's input: pattern = `<id>.<action>` (the part after `action.`)
+ *   command a command's input: pattern = `<id>.<command>` (the part after `command.`)
  *   bus     a stream event: pattern = its subject
  *   event   a notification event: pattern = `event.<id>.<name>`, schema = its `data`
  * Entries with a malformed pattern, a schema that is not an object, or an address the extension does not own are
@@ -76,8 +76,8 @@ export function schemaEntries(sources = []) {
     for (const [pattern, schema] of Object.entries(isObj(src.properties) ? src.properties : {})) {
       if (isObj(schema) && isValidSubject(pattern, true) && ownsKey(id, pattern)) out.push({ extId: id, kind: 'kv', pattern, schema });
     }
-    for (const [name, def] of Object.entries(isObj(src.actions) ? src.actions : {})) {
-      if (NAME_RE.test(name) && isObj(def) && isObj(def.input)) out.push({ extId: id, kind: 'action', pattern: `${id}.${name}`, schema: def.input, def });
+    for (const [name, def] of Object.entries(isObj(src.commands) ? src.commands : {})) {
+      if (NAME_RE.test(name) && isObj(def) && isObj(def.input)) out.push({ extId: id, kind: 'command', pattern: `${id}.${name}`, schema: def.input, def });
     }
     for (const [name, def] of Object.entries(isObj(src.events) ? src.events : {})) {
       if (!NAME_RE.test(name) || !isObj(def)) continue;
@@ -104,7 +104,7 @@ const moreSpecific = (a, b) => {
 };
 
 /**
- * The best schema for `address` of `kind` ('kv' | 'action' | 'bus' | 'event'): an exact pattern wins; otherwise the most
+ * The best schema for `address` of `kind` ('kv' | 'command' | 'bus' | 'event'): an exact pattern wins; otherwise the most
  * specific wildcard pattern. Returns the entry `{ extId, kind, pattern, schema }` or null.
  */
 export function matchSchema(entries, kind, address) {

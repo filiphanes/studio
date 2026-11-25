@@ -178,7 +178,7 @@ export function mount(el, ctx) {
   };
 
   const run = (id, arg) => {
-    if (!ctx.actions.run(id, arg)) ctx.toast?.(t('displays.actionUnavailable'), 'warn');
+    if (!ctx.commands.run(id, arg)) ctx.toast?.(t('displays.commandUnavailable'), 'warn');
   };
 
   // ── screen detection ───────────────────────────────────
@@ -240,7 +240,7 @@ export function mount(el, ctx) {
     if (detecting) return;
     detecting = true;
     try {
-      if (backendUp() && ctx.actions.run('displays.detect')) return;
+      if (backendUp() && ctx.commands.run('displays.detect')) return;
       await detectLocal();
     } finally {
       detecting = false;
@@ -254,7 +254,7 @@ export function mount(el, ctx) {
     if (!alive || detecting) return;
     if (backendUp()) {
       lastDetect = Date.now();
-      if (ctx.actions.run('displays.detect')) return;
+      if (ctx.commands.run('displays.detect')) return;
     }
     const state = backendExt?.status;
     if (backendExt && backendExt.enabled !== false && (state === 'starting' || state == null)) return;

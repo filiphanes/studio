@@ -8,13 +8,13 @@
  * string), and the URL follows the panel shown — switching panels in the pane's menu or with
  * ctx.replaceWith() rewrites it — so the address is shareable and reloadable: kiosk screens, spare
  * monitors, phone controllers. The panel runs with the same ctx as in the shell (bus, kv, header,
- * actions, files …).
+ * commands, files …).
  */
 import van from 'vanjs-core';
 import { bus } from '@studio/bus';
 import * as i18n from '@studio/i18n';
 import { LayoutEngine } from '@studio/layout-engine';
-import { createExtendContext, getPanelDef, getPanels, loadPanelModule, onRegistryChange, wireActions } from './panel-ctx.js';
+import { createExtendContext, getPanelDef, getPanels, loadPanelModule, onRegistryChange, wireCommands } from './panel-ctx.js';
 import { toast } from './toast.js';
 
 const { t } = i18n;
@@ -94,7 +94,7 @@ const engine = new LayoutEngine(workspace, {
 
 van.derive(() => (workspace.dataset.offlineText = t('bus.offlineBanner')));
 bus.on('status', (s) => document.body.classList.toggle('bus-offline', s !== 'online'));
-wireActions();
+wireCommands();
 bus.connect();
 // Extension panels mount when their registry record arrives (the engine shows "unavailable" until then).
 let registryTimer = null;

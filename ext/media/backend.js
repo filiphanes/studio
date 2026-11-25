@@ -21,7 +21,7 @@
  *   media.<ch>.live        { file, title, itemKind, blank, paused, position, startedAt, start, end, loop, volume,
  *                            speed, duration } — position is the base at startedAt (hub ms); players derive
  *                            elapsed from both and the hub clock.
- * Actions  action.media.playPause | stop | restart   (arg: { channel } or the channel id)
+ * Commands command.media.playPause | stop | restart   (arg: { channel } or the channel id)
  * Events   event.media.error (a rejected write or a failed take; `address` names the parameter)
  */
 import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '../../public/media-channel.js';
@@ -70,7 +70,7 @@ function channelRecords(list) {
 }
 
 export async function activate(ctx) {
-  const { kv, config, createPresenter, log, warn, bus, params, actions } = ctx;
+  const { kv, config, createPresenter, log, warn, bus, params, commands } = ctx;
   const now = () => (typeof bus?.now === 'function' ? bus.now() : Date.now());
 
   const channels = new Map(); // channel id → { p, name, kind }
@@ -201,7 +201,7 @@ export async function activate(ctx) {
   await new Promise((r) => setTimeout(r, 0));
   await queue;
 
-  // ── actions: relative changes, each one or more parameter writes ──
+  // ── commands: relative changes, each one or more parameter writes ──
   const target = (arg) => {
     const id = typeof arg === 'string' ? arg : (arg?.channel ?? arg?.value);
     const entry = channels.get(id);
@@ -229,7 +229,7 @@ export async function activate(ctx) {
       await params.set(`media.${id}.blank`, false);
     },
   };
-  await actions.registerAll(run); // keys and input: the manifest's "actions"
+  await commands.registerAll(run); // keys and input: the manifest's "commands"
 
   log(`media channels: ${[...channels.values()].map((c) => c.name).join(', ') || 'none'}`);
 
