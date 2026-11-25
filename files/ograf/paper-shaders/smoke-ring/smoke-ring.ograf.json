@@ -1,0 +1,185 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Paper Smoke Ring",
+    "description": "Paper Shaders smoke ring: a soft luminous ring of smoke.",
+    "id": "paper-smoke-ring",
+    "version": "1",
+    "v_category": "paper-shaders",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "smoke-ring.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "speed": {
+                "type": "number",
+                "title": "Speed",
+                "description": "Animation speed (0 = still).",
+                "default": 0.5,
+                "minimum": 0,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "colorBack": {
+                "type": "string",
+                "title": "Background",
+                "default": "#000000",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "colors": {
+                "type": "string",
+                "title": "Colors",
+                "description": "One colour per line or comma-separated hex values.",
+                "default": "#ffffff",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "noiseScale": {
+                "type": "number",
+                "title": "Noise scale",
+                "default": 3,
+                "minimum": 0,
+                "maximum": 10,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "noiseIterations": {
+                "type": "number",
+                "title": "Noise iterations",
+                "default": 8,
+                "minimum": 1,
+                "maximum": 10,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "radius": {
+                "type": "number",
+                "title": "Radius",
+                "default": 0.25,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "thickness": {
+                "type": "number",
+                "title": "Thickness",
+                "default": 0.65,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "innerShape": {
+                "type": "number",
+                "title": "Inner shape",
+                "default": 0.7,
+                "minimum": 0,
+                "maximum": 4,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/paper-smoke-ring.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_presets": [
+        {
+            "name": "Smoke Ring · Default",
+            "thumbnail": "thumbnails/presets/default.webp",
+            "data": {
+                "speed": 0.5,
+                "colorBack": "#000000",
+                "colors": "#ffffff",
+                "noiseScale": 3,
+                "noiseIterations": 8,
+                "radius": 0.25,
+                "thickness": 0.65,
+                "innerShape": 0.7
+            }
+        },
+        {
+            "name": "Smoke Ring · Solar",
+            "thumbnail": "thumbnails/presets/solar.webp",
+            "data": {
+                "speed": 1,
+                "colorBack": "#000000",
+                "colors": "#ffffff, #ffca0a, #fc6203, #fc620366",
+                "noiseScale": 2,
+                "noiseIterations": 3,
+                "radius": 0.4,
+                "thickness": 0.8,
+                "innerShape": 4
+            }
+        },
+        {
+            "name": "Smoke Ring · Line",
+            "thumbnail": "thumbnails/presets/line.webp",
+            "data": {
+                "speed": 4,
+                "colorBack": "#000000",
+                "colors": "#4540a4, #1fe8ff",
+                "noiseScale": 1.1,
+                "noiseIterations": 2,
+                "radius": 0.38,
+                "thickness": 0.01,
+                "innerShape": 0.88
+            }
+        },
+        {
+            "name": "Smoke Ring · Cloud",
+            "thumbnail": "thumbnails/presets/cloud.webp",
+            "data": {
+                "speed": 0.5,
+                "colorBack": "#81ADEC",
+                "colors": "#ffffff",
+                "noiseScale": 3,
+                "noiseIterations": 10,
+                "radius": 0.5,
+                "thickness": 0.65,
+                "innerShape": 0.85
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

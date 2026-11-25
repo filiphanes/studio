@@ -1,0 +1,159 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Paper Mesh Gradient",
+    "description": "Paper Shaders mesh gradient: soft colour fields drifting into one another.",
+    "id": "paper-mesh-gradient",
+    "version": "1",
+    "v_category": "paper-shaders",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "mesh-gradient.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "speed": {
+                "type": "number",
+                "title": "Speed",
+                "description": "Animation speed (0 = still).",
+                "default": 1,
+                "minimum": 0,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "colors": {
+                "type": "string",
+                "title": "Colors",
+                "description": "One colour per line or comma-separated hex values.",
+                "default": "#e0eaff, #241d9a, #f75092, #9f50d3",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "distortion": {
+                "type": "number",
+                "title": "Distortion",
+                "default": 0.8,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "swirl": {
+                "type": "number",
+                "title": "Swirl",
+                "default": 0.1,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "grainMixer": {
+                "type": "number",
+                "title": "Grain mixer",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "grainOverlay": {
+                "type": "number",
+                "title": "Grain overlay",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/paper-mesh-gradient.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_presets": [
+        {
+            "name": "Mesh Gradient · Default",
+            "thumbnail": "thumbnails/presets/default.webp",
+            "data": {
+                "speed": 1,
+                "colors": "#e0eaff, #241d9a, #f75092, #9f50d3",
+                "distortion": 0.8,
+                "swirl": 0.1,
+                "grainMixer": 0,
+                "grainOverlay": 0
+            }
+        },
+        {
+            "name": "Mesh Gradient · Purple",
+            "thumbnail": "thumbnails/presets/purple.webp",
+            "data": {
+                "speed": 0.6,
+                "colors": "#aaa7d7, #3c2b8e",
+                "distortion": 1,
+                "swirl": 1,
+                "grainMixer": 0,
+                "grainOverlay": 0
+            }
+        },
+        {
+            "name": "Mesh Gradient · Beach",
+            "thumbnail": "thumbnails/presets/beach.webp",
+            "data": {
+                "speed": 0.1,
+                "colors": "#bcecf6, #00aaff, #00f7ff, #ffd447",
+                "distortion": 0.8,
+                "swirl": 0.35,
+                "grainMixer": 0,
+                "grainOverlay": 0
+            }
+        },
+        {
+            "name": "Mesh Gradient · Ink",
+            "thumbnail": "thumbnails/presets/ink.webp",
+            "data": {
+                "speed": 1,
+                "colors": "#ffffff, #000000",
+                "distortion": 1,
+                "swirl": 0.2,
+                "grainMixer": 0,
+                "grainOverlay": 0
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

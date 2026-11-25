@@ -1,0 +1,292 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Paper Paper Texture",
+    "description": "Paper Shaders paper texture: crumples and fibres over an image.",
+    "id": "paper-paper-texture",
+    "version": "1",
+    "v_category": "paper-shaders",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "paper-texture.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "speed": {
+                "type": "number",
+                "title": "Speed",
+                "description": "Animation speed (0 = still).",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "image": {
+                "type": "string",
+                "title": "Image",
+                "description": "Image from the media folder or a URL. External hosts must send CORS headers for WebGL.",
+                "default": "/files/ograf/paper-shaders/assets/sample.webp",
+                "gddType": "file-path/image-path",
+                "gddOptions": {
+                    "extensions": [
+                        "png",
+                        "jpg",
+                        "jpeg",
+                        "webp",
+                        "gif",
+                        "svg",
+                        "avif"
+                    ]
+                },
+                "v_procue": {
+                    "ftype": "filebrowser",
+                    "assetfolder": "/media/",
+                    "extension": "PNG,JPG,JPEG,WEBP,GIF,SVG,AVIF",
+                    "role": "src"
+                }
+            },
+            "colorFront": {
+                "type": "string",
+                "title": "Front",
+                "default": "#9fadbc",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "colorBack": {
+                "type": "string",
+                "title": "Background",
+                "default": "#ffffff",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "contrast": {
+                "type": "number",
+                "title": "Contrast",
+                "default": 0.3,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "roughness": {
+                "type": "number",
+                "title": "Roughness",
+                "default": 0.4,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "fiber": {
+                "type": "number",
+                "title": "Fiber",
+                "default": 0.3,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "fiberSize": {
+                "type": "number",
+                "title": "Fiber size",
+                "default": 0.2,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "crumples": {
+                "type": "number",
+                "title": "Crumples",
+                "default": 0.3,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "crumpleSize": {
+                "type": "number",
+                "title": "Crumple size",
+                "default": 0.35,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "folds": {
+                "type": "number",
+                "title": "Folds",
+                "default": 0.65,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "foldCount": {
+                "type": "number",
+                "title": "Fold count",
+                "default": 5,
+                "minimum": 1,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "fade": {
+                "type": "number",
+                "title": "Fade",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "drops": {
+                "type": "number",
+                "title": "Drops",
+                "default": 0.2,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "seed": {
+                "type": "number",
+                "title": "Seed",
+                "default": 5.8,
+                "minimum": 0,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/paper-paper-texture.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_presets": [
+        {
+            "name": "Paper Texture · Default",
+            "thumbnail": "thumbnails/presets/default.webp",
+            "data": {
+                "speed": 0,
+                "colorFront": "#9fadbc",
+                "colorBack": "#ffffff",
+                "contrast": 0.3,
+                "roughness": 0.4,
+                "fiber": 0.3,
+                "fiberSize": 0.2,
+                "crumples": 0.3,
+                "crumpleSize": 0.35,
+                "folds": 0.65,
+                "foldCount": 5,
+                "fade": 0,
+                "drops": 0.2,
+                "seed": 5.8
+            }
+        },
+        {
+            "name": "Paper Texture · Abstract",
+            "thumbnail": "thumbnails/presets/abstract.webp",
+            "data": {
+                "speed": 0,
+                "colorFront": "#00eeff",
+                "colorBack": "#ff0a81",
+                "contrast": 0.85,
+                "roughness": 0,
+                "fiber": 0.1,
+                "fiberSize": 0.2,
+                "crumples": 0,
+                "crumpleSize": 0.3,
+                "folds": 1,
+                "foldCount": 3,
+                "fade": 0,
+                "drops": 0.2,
+                "seed": 2.2
+            }
+        },
+        {
+            "name": "Paper Texture · Cardboard",
+            "thumbnail": "thumbnails/presets/cardboard.webp",
+            "data": {
+                "speed": 0,
+                "colorFront": "#c7b89e",
+                "colorBack": "#999180",
+                "contrast": 0.4,
+                "roughness": 0,
+                "fiber": 0.35,
+                "fiberSize": 0.14,
+                "crumples": 0.7,
+                "crumpleSize": 0.1,
+                "folds": 0,
+                "foldCount": 1,
+                "fade": 0,
+                "drops": 0.1,
+                "seed": 1.6
+            }
+        },
+        {
+            "name": "Paper Texture · Details",
+            "thumbnail": "thumbnails/presets/details.webp",
+            "data": {
+                "speed": 0,
+                "colorFront": "#00000000",
+                "colorBack": "#000000",
+                "contrast": 0,
+                "roughness": 1,
+                "fiber": 0.27,
+                "fiberSize": 0.22,
+                "crumples": 1,
+                "crumpleSize": 0.5,
+                "folds": 1,
+                "foldCount": 15,
+                "fade": 0,
+                "drops": 0,
+                "seed": 6
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

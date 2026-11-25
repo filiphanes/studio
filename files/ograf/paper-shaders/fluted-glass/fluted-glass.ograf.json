@@ -1,0 +1,302 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Paper Fluted Glass",
+    "description": "Paper Shaders fluted glass: glass ribs and highlights over an image.",
+    "id": "paper-fluted-glass",
+    "version": "1",
+    "v_category": "paper-shaders",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "fluted-glass.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "speed": {
+                "type": "number",
+                "title": "Speed",
+                "description": "Animation speed (0 = still).",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "image": {
+                "type": "string",
+                "title": "Image",
+                "description": "Image from the media folder or a URL. External hosts must send CORS headers for WebGL.",
+                "default": "/files/ograf/paper-shaders/assets/sample.webp",
+                "gddType": "file-path/image-path",
+                "gddOptions": {
+                    "extensions": [
+                        "png",
+                        "jpg",
+                        "jpeg",
+                        "webp",
+                        "gif",
+                        "svg",
+                        "avif"
+                    ]
+                },
+                "v_procue": {
+                    "ftype": "filebrowser",
+                    "assetfolder": "/media/",
+                    "extension": "PNG,JPG,JPEG,WEBP,GIF,SVG,AVIF",
+                    "role": "src"
+                }
+            },
+            "colorBack": {
+                "type": "string",
+                "title": "Background",
+                "default": "#000000",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "colorShadow": {
+                "type": "string",
+                "title": "Shadow",
+                "default": "#000000",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "colorHighlight": {
+                "type": "string",
+                "title": "Highlight",
+                "default": "#ffffff",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "shadows": {
+                "type": "number",
+                "title": "Shadows",
+                "default": 0.25,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "size": {
+                "type": "number",
+                "title": "Size",
+                "default": 0.5,
+                "minimum": 0,
+                "maximum": 5,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "angle": {
+                "type": "number",
+                "title": "Angle",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 360,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "distortion": {
+                "type": "number",
+                "title": "Distortion",
+                "default": 0.5,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "distortionShape": {
+                "type": "string",
+                "title": "Distortion shape",
+                "default": "prism",
+                "enum": [
+                    "prism",
+                    "lens",
+                    "contour",
+                    "cascade",
+                    "flat"
+                ],
+                "gddType": "select",
+                "gddOptions": {
+                    "labels": {
+                        "prism": "Prism",
+                        "lens": "Lens",
+                        "contour": "Contour",
+                        "cascade": "Cascade",
+                        "flat": "Flat"
+                    }
+                }
+            },
+            "highlights": {
+                "type": "number",
+                "title": "Highlights",
+                "default": 0.1,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "shape": {
+                "type": "string",
+                "title": "Grid shape",
+                "default": "lines",
+                "enum": [
+                    "lines",
+                    "linesIrregular",
+                    "wave",
+                    "zigzag",
+                    "pattern"
+                ],
+                "gddType": "select",
+                "gddOptions": {
+                    "labels": {
+                        "lines": "Lines",
+                        "linesIrregular": "Lines Irregular",
+                        "wave": "Wave",
+                        "zigzag": "Zigzag",
+                        "pattern": "Pattern"
+                    }
+                }
+            },
+            "shift": {
+                "type": "number",
+                "title": "Shift",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "blur": {
+                "type": "number",
+                "title": "Blur",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "edges": {
+                "type": "number",
+                "title": "Edges",
+                "default": 0.25,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "stretch": {
+                "type": "number",
+                "title": "Stretch",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "marginLeft": {
+                "type": "number",
+                "title": "Margin left",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "marginRight": {
+                "type": "number",
+                "title": "Margin right",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "marginTop": {
+                "type": "number",
+                "title": "Margin top",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "marginBottom": {
+                "type": "number",
+                "title": "Margin bottom",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "grainMixer": {
+                "type": "number",
+                "title": "Grain mixer",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "grainOverlay": {
+                "type": "number",
+                "title": "Grain overlay",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/paper-fluted-glass.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

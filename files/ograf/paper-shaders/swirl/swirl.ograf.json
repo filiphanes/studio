@@ -1,0 +1,213 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Paper Swirl",
+    "description": "Paper Shaders swirl: soft colour bands twisting around a centre.",
+    "id": "paper-swirl",
+    "version": "1",
+    "v_category": "paper-shaders",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "swirl.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "speed": {
+                "type": "number",
+                "title": "Speed",
+                "description": "Animation speed (0 = still).",
+                "default": 0.32,
+                "minimum": 0,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "colorBack": {
+                "type": "string",
+                "title": "Background",
+                "default": "#330000",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "colors": {
+                "type": "string",
+                "title": "Colors",
+                "description": "One colour per line or comma-separated hex values.",
+                "default": "#ffd1d1, #ff8a8a, #660000",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "bandCount": {
+                "type": "number",
+                "title": "Band count",
+                "default": 4,
+                "minimum": 1,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "twist": {
+                "type": "number",
+                "title": "Twist",
+                "default": 0.1,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "center": {
+                "type": "number",
+                "title": "Center",
+                "default": 0.2,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "proportion": {
+                "type": "number",
+                "title": "Proportion",
+                "default": 0.5,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "softness": {
+                "type": "number",
+                "title": "Softness",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "noiseFrequency": {
+                "type": "number",
+                "title": "Noise frequency",
+                "default": 0.4,
+                "minimum": 0,
+                "maximum": 10,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "noise": {
+                "type": "number",
+                "title": "Noise",
+                "default": 0.2,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/paper-swirl.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_presets": [
+        {
+            "name": "Swirl · Default",
+            "thumbnail": "thumbnails/presets/default.webp",
+            "data": {
+                "speed": 0.32,
+                "colorBack": "#330000",
+                "colors": "#ffd1d1, #ff8a8a, #660000",
+                "bandCount": 4,
+                "twist": 0.1,
+                "center": 0.2,
+                "proportion": 0.5,
+                "softness": 0,
+                "noiseFrequency": 0.4,
+                "noise": 0.2
+            }
+        },
+        {
+            "name": "Swirl · Opening",
+            "thumbnail": "thumbnails/presets/opening.webp",
+            "data": {
+                "speed": 0.5,
+                "colorBack": "#ff8b61",
+                "colors": "#fefff0, #ffd8bd, #ff8b61",
+                "bandCount": 2,
+                "twist": 0.3,
+                "center": 0.2,
+                "proportion": 0.5,
+                "softness": 0,
+                "noiseFrequency": 0,
+                "noise": 0
+            }
+        },
+        {
+            "name": "Swirl · 007",
+            "thumbnail": "thumbnails/presets/007.webp",
+            "data": {
+                "speed": 1,
+                "colorBack": "#E9E7DA",
+                "colors": "#000000",
+                "bandCount": 5,
+                "twist": 0.3,
+                "center": 0,
+                "proportion": 0,
+                "softness": 0,
+                "noiseFrequency": 0.5,
+                "noise": 0
+            }
+        },
+        {
+            "name": "Swirl · Candy",
+            "thumbnail": "thumbnails/presets/candy.webp",
+            "data": {
+                "speed": 1,
+                "colorBack": "#ffcd66",
+                "colors": "#6bbceb, #d7b3ff, #ff9fff",
+                "bandCount": 2,
+                "twist": 0.15,
+                "center": 0.2,
+                "proportion": 0.5,
+                "softness": 1,
+                "noiseFrequency": 0.5,
+                "noise": 0
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

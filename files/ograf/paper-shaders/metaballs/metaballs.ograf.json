@@ -1,0 +1,143 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Paper Metaballs",
+    "description": "Paper Shaders metaballs: merging blobs of colour.",
+    "id": "paper-metaballs",
+    "version": "1",
+    "v_category": "paper-shaders",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "metaballs.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "speed": {
+                "type": "number",
+                "title": "Speed",
+                "description": "Animation speed (0 = still).",
+                "default": 1,
+                "minimum": 0,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "colorBack": {
+                "type": "string",
+                "title": "Background",
+                "default": "#000000",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "colors": {
+                "type": "string",
+                "title": "Colors",
+                "description": "One colour per line or comma-separated hex values.",
+                "default": "#6e33cc, #ff5500, #ffc105, #ffc800, #f585ff",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "count": {
+                "type": "number",
+                "title": "Count",
+                "default": 10,
+                "minimum": 1,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "size": {
+                "type": "number",
+                "title": "Size",
+                "default": 0.83,
+                "minimum": 0,
+                "maximum": 2,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/paper-metaballs.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_presets": [
+        {
+            "name": "Metaballs · Default",
+            "thumbnail": "thumbnails/presets/default.webp",
+            "data": {
+                "speed": 1,
+                "colorBack": "#000000",
+                "colors": "#6e33cc, #ff5500, #ffc105, #ffc800, #f585ff",
+                "count": 10,
+                "size": 0.83
+            }
+        },
+        {
+            "name": "Metaballs · Ink Drops",
+            "thumbnail": "thumbnails/presets/ink-drops.webp",
+            "data": {
+                "speed": 2,
+                "colorBack": "#000000",
+                "colors": "#000000",
+                "count": 18,
+                "size": 0.1
+            }
+        },
+        {
+            "name": "Metaballs · Background",
+            "thumbnail": "thumbnails/presets/background.webp",
+            "data": {
+                "speed": 0.5,
+                "colorBack": "#2a273f",
+                "colors": "#ae00ff, #00ff95, #ffc105",
+                "count": 13,
+                "size": 0.81
+            }
+        },
+        {
+            "name": "Metaballs · Solar",
+            "thumbnail": "thumbnails/presets/solar.webp",
+            "data": {
+                "speed": 1,
+                "colorBack": "#102f84",
+                "colors": "#ffc800, #ff5500, #ffc105",
+                "count": 7,
+                "size": 0.75
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}
