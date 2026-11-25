@@ -40,5 +40,6 @@
   "panel.bible.operator.description": "Type a reference or search words, then click verses to send them live",
   "output.bible.lower": "Bible – lower third",
   "output.bible.full": "Bible – full screen",
-  "output.bible.key": "Bible – lower third (transparent)"
+  "output.bible.key": "Bible – lower third (transparent)",
+  "rundown.cue.verse": "Verse"
 }

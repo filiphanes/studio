@@ -4,7 +4,7 @@
  * rundown.live, restored after a crash) and fires cues on GO and on a write of rundown.cue.
  *
  * The model is deliberately dumb: kinds and pickers live in the panels; the engine only knows effects. An effect
- * has one **address** and a value, in the grammar every extension shares (address.js, sdk/node/cues.js):
+ * has one **address** and a value, in the grammar every extension shares (address.js):
  *   <key>                 a parameter write (KV), e.g. lyrics.song "…", lyrics.index 0 — awaited in order
  *   $action.<ext>.<id>    run an operator action (a request; the value is its argument; awaited)
  *   $bus.<subject>        publish a message

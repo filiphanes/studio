@@ -35,6 +35,9 @@ func TestDeclarationIssues(t *testing.T) {
 		{"own key not persisted", `{"properties": {"media.*.meter": {"type": "number", "persist": false}}}`, 0},
 		{"core key cannot opt out", `{"properties": {"channel.media.*": {"type": "object", "persist": false}}}`, 1},
 		{"persist is not a boolean", `{"properties": {"media.x": {"persist": "no"}}}`, 1},
+		{"contribution", `{"contributes": {"rundown.cue": {"media": {"address": "media.{channel}.file"}}}}`, 0},
+		{"contribution point without an owner", `{"contributes": {"cue": {"media": {}}}}`, 1},
+		{"contribution entry is not an object", `{"contributes": {"rundown.cue": {"media": "x", "a.b": {}}}}`, 2},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -87,17 +87,7 @@ function matchBooks(books, query) {
   return [...exact, ...prefix, ...contains];
 }
 
-export async function activate({ bus, log, warn, config, extension, env, actions, cues, params, createPresenter }) {
-  await cues.register({
-    id: 'verse',
-    title: 'Verse',
-    i18n: { sk: { title: 'Verš' } },
-    icon: 'bible',
-    address: 'bible.ref',
-    value: '',
-    match: 'bible.>',
-    order: 20,
-  });
+export async function activate({ bus, log, warn, config, extension, env, actions, params, createPresenter }) {
   // Relative paths resolve against the hub's home (the project root, or the working directory of a single executable).
   const projectRoot = env.STUDIO_HOME ? path.resolve(env.STUDIO_HOME) : path.resolve(extension.dir, '..', '..');
   const root = path.resolve(projectRoot, env.BIBLE_ROOT || env.SCRIPTURE_ROOT || config.webOverlaysRoot || '../web-overlays');

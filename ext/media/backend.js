@@ -230,16 +230,6 @@ export async function activate(ctx) {
     },
   };
   await actions.registerAll(run); // keys and input: the manifest's "actions"
-  await ctx.cues.register({
-    id: 'media',
-    title: 'Media',
-    i18n: { sk: { title: 'Médiá' } },
-    icon: 'media',
-    address: 'media.program.file',
-    value: '',
-    match: 'media.>',
-    order: 30,
-  });
 
   log(`media channels: ${[...channels.values()].map((c) => c.name).join(', ') || 'none'}`);
 

@@ -207,5 +207,6 @@
   "schemas.source.link": "Link",
   "schemas.source.link.description": "The KV key whose value feeds the field: \"<key>\" or \"<key>#<path>\", e.g. lyrics.live#text ($visible: shows and hides the source)",
   "schemas.source.state": "Loaded instance",
-  "schemas.source.state.description": "Written by the OGraf backend: the loaded graphic, its instance id and step"
+  "schemas.source.state.description": "Written by the OGraf backend: the loaded graphic, its instance id and step",
+  "rundown.cue.graphic": "Graphic"
 }

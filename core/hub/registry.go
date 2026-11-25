@@ -9,10 +9,10 @@ package hub
 // translations are locale keys `panel.<ext>.<id>` / `output.<ext>.<id>` (plus `.description`) in the extension's
 // catalogs, so a value does not grow with the number of languages. The extension's name and translations live in its
 // static manifest, its locale list and revision in ext.<id>, and public/registry.js resolves them.
-// Titles, groups and per-language merging are the shell's business. Actions and cue items are not written here:
-// a backend registers them at runtime under action.<ext>.<id> and cue.<ext>.<id> with ctx.actions.register()
-// / ctx.cues.register() (sdk/node, sdk/python, sdk/go). The bucket lives in memory, so the keys written for an
-// extension are known exactly and nothing stale survives a restart.
+// Titles, groups and per-language merging are the shell's business. Actions are not written here: a backend
+// registers them at runtime under action.<ext>.<id> with ctx.actions.register(). What an extension offers another
+// one is its manifest's "contributes" (read by browsers from the manifest, never written to KV). The bucket lives
+// in memory, so the keys written for an extension are known exactly and nothing stale survives a restart.
 
 type registry struct {
 	kv *KV

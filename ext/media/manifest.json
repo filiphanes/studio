@@ -10,6 +10,17 @@
     }
   },
   "author": "Studio",
+  "contributes": {
+    "rundown.cue": {
+      "media": {
+        "icon": "media",
+        "address": "media.{channel}.file",
+        "value": "",
+        "match": "media.>",
+        "order": 30
+      }
+    }
+  },
   "backend": "backend.js",
   "properties": {
     "channel.media.*": {

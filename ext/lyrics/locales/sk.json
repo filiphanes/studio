@@ -41,5 +41,6 @@
   "panel.lyrics.library.description": "Prehliadanie celej knižnice piesní a načítanie piesne",
   "output.lyrics.full": "Texty – celá obrazovka",
   "output.lyrics.lower": "Texty – spodný pás",
-  "output.lyrics.key": "Texty – spodný pás (priehľadný)"
+  "output.lyrics.key": "Texty – spodný pás (priehľadný)",
+  "rundown.cue.song": "Pieseň"
 }

@@ -72,5 +72,6 @@
   "action.media.restart": "Začať médium od začiatku",
   "action.media.restart.description": "Vyžaduje panel Médiá; vráti kanál na začiatok a spustí prehrávanie.",
   "panel.media.media": "Médiá",
-  "panel.media.media.description": "Prepínanie obrázkov a videí do zdrojov pripojených k mediálnemu kanálu"
+  "panel.media.media.description": "Prepínanie obrázkov a videí do zdrojov pripojených k mediálnemu kanálu",
+  "rundown.cue.media": "Médiá"
 }

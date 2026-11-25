@@ -41,5 +41,6 @@
   "panel.bible.operator.description": "Napíšte odkaz alebo hľadané slová a kliknutím pošlite verše naživo",
   "output.bible.lower": "Biblia – spodný pás",
   "output.bible.full": "Biblia – celá obrazovka",
-  "output.bible.key": "Biblia – spodný pás (priehľadný)"
+  "output.bible.key": "Biblia – spodný pás (priehľadný)",
+  "rundown.cue.verse": "Verš"
 }

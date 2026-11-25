@@ -18,6 +18,7 @@ import (
 //	properties { "<kv key pattern>": { …JSON Schema… } }                       the extension's KV keys
 //	actions    { "<id>": { input?, output?, keys?, scope?, safe?, idempotent? } } what an operator can trigger
 //	events     { "<name>": { data?, subject? } }                                  what it announces / streams
+//	contributes { "<ext>.<point>": { "<id>": { … } } }                         what it offers another extension
 //	backend, http, config, i18n
 //
 // properties/actions/events are the extension's interface, in the vocabulary of a W3C Web of Things Thing
@@ -42,6 +43,7 @@ type manifest struct {
 	Properties  json.RawMessage           `json:"properties"`
 	Actions     json.RawMessage           `json:"actions"`
 	Events      json.RawMessage           `json:"events"`
+	Contributes json.RawMessage           `json:"contributes"`
 	HTTP        json.RawMessage           `json:"http"`
 	I18n        map[string]map[string]any `json:"i18n"`
 	Config      json.RawMessage           `json:"config"`
@@ -50,7 +52,7 @@ type manifest struct {
 // reservedIDs are the top-level KV and subject namespaces the core owns: an extension id is its own top-level
 // namespace (<id>.… keys and subjects, files/<id>, event.<id>.…), so it may not be one of these.
 var reservedIDs = map[string]bool{
-	"action": true, "channel": true, "config": true, "cue": true, "event": true, "ext": true, "files": true, "hub": true,
+	"action": true, "channel": true, "config": true, "event": true, "ext": true, "files": true, "hub": true,
 	"keymap": true, "layout": true, "output": true, "panel": true, "presence": true,
 	"shared": true, "studio": true, "timer": true,
 }
@@ -274,6 +276,22 @@ func (m *manifest) declarationIssues(id string) []string {
 		}
 		if data, ok := def["data"]; ok {
 			schemaOK(where+" data", data)
+		}
+	}
+	// "contributes": entries another extension (the point's owner) gives meaning to; only the shape is checked.
+	for point, raw := range objects("contributes", m.Contributes) {
+		where := fmt.Sprintf("contribution point %q", point)
+		owner, name, ok := strings.Cut(point, ".")
+		entries := map[string]json.RawMessage{}
+		if !ok || !idRe.MatchString(owner) || !declNameRe.MatchString(name) || json.Unmarshal(raw, &entries) != nil {
+			add("%s ignored: it must be \"<extension>.<name>\" and hold an object of entries", where)
+			continue
+		}
+		for id, entry := range entries {
+			var obj map[string]any
+			if !declNameRe.MatchString(id) || json.Unmarshal(entry, &obj) != nil || obj == nil {
+				add("%s: entry %q ignored: the id must match %s and the entry be an object", where, id, declNameRe)
+			}
 		}
 	}
 	sort.Strings(issues)

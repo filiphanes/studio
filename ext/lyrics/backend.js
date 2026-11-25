@@ -76,20 +76,7 @@ function toSections(model) {
   return out;
 }
 
-export async function activate({ bus, log, warn, config, extension, env, actions, cues, params, events, createPresenter }) {
-  await cues.register({
-    id: 'song',
-    title: 'Song',
-    i18n: { sk: { title: 'Pieseň' } },
-    icon: 'lyrics',
-    // Load the song and take its first verse: two parameter writes, applied in order.
-    effects: [
-      { address: 'lyrics.song', value: '' },
-      { address: 'lyrics.index', value: 0 },
-    ],
-    match: 'lyrics.>',
-    order: 10,
-  });
+export async function activate({ bus, log, warn, config, extension, env, actions, params, events, createPresenter }) {
   // Relative paths resolve against the hub's home (the project root, or the working directory of a single executable).
   const projectRoot = env.STUDIO_HOME ? path.resolve(env.STUDIO_HOME) : path.resolve(extension.dir, '..', '..');
   const root = path.resolve(projectRoot, env.LYRICS_ROOT || config.lenverseRoot || '../lenverse');

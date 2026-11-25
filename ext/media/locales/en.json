@@ -71,5 +71,6 @@
   "action.media.restart": "Restart the media item",
   "action.media.restart.description": "Needs the Media panel; seeks the channel back to its start and plays.",
   "panel.media.media": "Media",
-  "panel.media.media.description": "Switch images and videos into the sources connected to a media channel"
+  "panel.media.media.description": "Switch images and videos into the sources connected to a media channel",
+  "rundown.cue.media": "Media"
 }

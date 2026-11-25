@@ -4,10 +4,11 @@
  *
  * The model is deliberately dumb: a cue is a flat list of effects, each an address plus a value in the grammar
  * every extension shares (address.js): a plain key writes that parameter, `$action.<ext>.<id>` runs an action,
- * `$bus.<subject>` publishes. Presentation comes from the cue items extensions register in KV (or the generic
- * kind icon); the engine knows nothing about either.
+ * `$bus.<subject>` publishes. Presentation comes from the cue items extensions contribute in their manifests
+ * (`"contributes": { "rundown.cue": … }`, or the generic kind icon); the engine knows nothing about either.
  */
-import { localized } from '@studio/i18n';
+import { contributions, extensionInfo, onExtensionsChange } from '@studio/extensions';
+import { loadCatalogs, t as translate } from '@studio/i18n';
 import { isValidSubject, matchSubject } from '@studio/subject';
 import { addressKind, makeAddressCheck, targetOf } from './address.js';
 
@@ -16,7 +17,7 @@ export const isValidAddress = makeAddressCheck(isValidSubject);
 
 export const KIND_ICON = { note: 'edit', param: 'media', action: 'actions', bus: 'actions' };
 
-// ── runtime cue items: extension backends register them in KV cue.<ext>.<id> (like actions) ──
+// ── cue items: what extensions contribute to the Cue panel's Add menu (manifest "contributes" → "rundown.cue") ──
 const CUE_ORDER = 100;
 
 const effectOf = (e) => {
@@ -26,31 +27,31 @@ const effectOf = (e) => {
 };
 
 /**
- * Normalize the records under `cue.>` into the items the Add menu and the cue lookups use.
- * The key is the identity (`cue.<ext>.<id>`); the value is
- * `{ title?, i18n?, icon?, address, value? | effects: [{ address, value }], match?, order? }`.
+ * Contributed cue items ([{ extension, id, icon?, address, value? | effects: [{ address, value }], match?, order? }])
+ * → the items the Add menu and the cue lookups use. `{channel}` in an address is the contributor's first channel
+ * (channelOf(ext)); an item whose extension has no channel yet is left out. The title is the contributor's locale
+ * key `rundown.cue.<id>` (titleOf), else the id.
  */
-export function cueItemsFrom(records) {
+export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => null } = {}) {
   const out = [];
-  for (const [key, rec] of records) {
-    const rest = String(key).startsWith('cue.') ? String(key).slice('cue.'.length) : '';
-    const dot = rest.indexOf('.');
-    const extension = dot > 0 ? rest.slice(0, dot) : '';
-    const id = dot > 0 ? rest.slice(dot + 1) : '';
-    if (!extension || !id || !rec || typeof rec !== 'object') continue;
-    const effects = (Array.isArray(rec.effects) ? rec.effects : [rec]).map(effectOf);
-    if (!effects.length || effects.some((e) => !e)) continue;
-    const match = typeof rec.match === 'string' && rec.match.trim() ? rec.match.trim() : effects[0].address;
-    if (!isValidSubject(match, true)) continue;
+  for (const e of entries) {
+    const { extension, id } = e ?? {};
+    if (!extension || !id) continue;
+    const channel = channelOf(extension);
+    const fill = (a) => (typeof a !== 'string' || !a.includes('{channel}') ? a : channel ? a.replaceAll('{channel}', channel) : null);
+    const effects = (Array.isArray(e.effects) ? e.effects : [e]).map((fx) => effectOf({ ...fx, address: fill(fx?.address) }));
+    if (!effects.length || effects.some((fx) => !fx)) continue;
+    const match = typeof e.match === 'string' && e.match.trim() ? fill(e.match.trim()) : effects[0].address;
+    if (!match || !isValidSubject(match, true)) continue;
     out.push({
       id: `${extension}.${id}`,
       extension,
-      title: String(localized(rec, 'title') ?? rec.title ?? id),
-      icon: typeof rec.icon === 'string' && rec.icon ? rec.icon : '⌁',
+      title: String(titleOf(e) ?? id),
+      icon: typeof e.icon === 'string' && e.icon ? e.icon : '⌁',
       address: effects[0].address,
       effects,
       match,
-      order: rec.order != null && Number.isFinite(Number(rec.order)) ? Number(rec.order) : CUE_ORDER,
+      order: e.order != null && Number.isFinite(Number(e.order)) ? Number(e.order) : CUE_ORDER,
     });
   }
   out.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
@@ -197,23 +198,48 @@ export function rundown(ctx) {
   const request = (subject, data) => ctx.bus.request(subject, data);
   // The engine is up while its status record says so (the hub updates it when the process starts or dies).
   const onEngine = (fn) => ctx.kv.watch('ext.rundown', (_k, v) => fn(v?.status === 'running'));
-  // Runtime cue items (cue.<ext>.<id>). The cache follows the watch; both panels share the bus
-  // client's per-pattern consumer, so one registration updates every open Cue panel.
-  const cueRecords = new Map();
+  // Cue items are contributions in the extensions' manifests (`"contributes": { "rundown.cue": … }`): they follow
+  // the extensions (enabled, manifest revision), their channels (for `{channel}`) and their catalogs (titles).
   const cueVersion = ctx.van.state(0);
   const cueSubs = new Set();
   let cueCache = null;
+  const cuesChanged = () => {
+    cueCache = null;
+    cueVersion.val++;
+    for (const fn of cueSubs) fn();
+  };
+  const channels = new Map(); // channel.<ext>.<id> → record
+  ctx.kv.watch('channel.>', (key, value) => {
+    if (value === undefined) channels.delete(key);
+    else channels.set(key, value);
+    cuesChanged();
+  });
+  const channelOf = (ext) => {
+    const prefix = `channel.${ext}.`;
+    const order = (v) => (Number.isFinite(Number(v?.order)) ? Number(v.order) : Number.MAX_SAFE_INTEGER);
+    const ids = [...channels].filter(([k]) => k.startsWith(prefix)).sort(([a, x], [b, y]) => order(x) - order(y) || a.localeCompare(b));
+    return ids[0]?.[0].slice(prefix.length) ?? null;
+  };
+  const titleOf = (e) => {
+    const key = `rundown.cue.${e.id}`;
+    const v = translate(key, null, e.extension);
+    return v === key ? (typeof e.title === 'string' && e.title ? e.title : null) : v;
+  };
+  const loadTitles = () => {
+    for (const id of new Set(contributions('rundown.cue').map((e) => e.extension))) {
+      const ext = extensionInfo(id);
+      if (ext?.locales?.length) loadCatalogs(id, ext.baseUrl, ext.locales, { rev: ext.rev }).then(cuesChanged, () => {});
+    }
+  };
   ctx.addDisposer(
-    ctx.kv.watch('cue.>', (key, value) => {
-      if (value === undefined) cueRecords.delete(key);
-      else cueRecords.set(key, value);
-      cueCache = null;
-      cueVersion.val++;
-      for (const fn of cueSubs) fn();
+    onExtensionsChange(() => {
+      loadTitles();
+      cuesChanged();
     }),
   );
+  loadTitles();
   const cues = {
-    list: () => (cueCache ??= cueItemsFrom(cueRecords)),
+    list: () => (cueCache ??= cueItemsFrom(contributions('rundown.cue'), { channelOf, titleOf })),
     version: cueVersion,
     on(fn) {
       cueSubs.add(fn);

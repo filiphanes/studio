@@ -171,19 +171,6 @@ export async function activate(ctx) {
       instanceChain = instanceChain.then(() => applyInstance(id, cfg)).catch(report(`channel.ograf.${id}`));
     }),
   );
-  await ctx.cues.register({
-    id: 'graphic',
-    title: 'Graphic',
-    i18n: { sk: { title: 'Grafika' } },
-    icon: 'grid',
-    // Load a graphic on a source and play it: two parameter writes (fields can be added between them).
-    effects: [
-      { address: `ograf.${instanceList[0]?.[0] ?? 'main'}.cue.graphic`, value: '' },
-      { address: `ograf.${instanceList[0]?.[0] ?? 'main'}.cue.playing`, value: true },
-    ],
-    match: 'ograf.>',
-    order: 30,
-  });
 
   unsubs.push(ctx.bus.subscribe('ograf.renderer.*.hello', (_d, subject) => og.lastSeen.set(subject.split('.')[2], Date.now())));
 

@@ -10,6 +10,17 @@
     }
   },
   "author": "Studio",
+  "contributes": {
+    "rundown.cue": {
+      "verse": {
+        "icon": "bible",
+        "address": "bible.ref",
+        "value": "",
+        "match": "bible.>",
+        "order": 20
+      }
+    }
+  },
   "backend": "backend.js",
   "outputs": [
     {

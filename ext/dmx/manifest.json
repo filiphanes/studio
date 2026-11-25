@@ -10,6 +10,17 @@
     }
   },
   "author": "Studio",
+  "contributes": {
+    "rundown.cue": {
+      "light": {
+        "icon": "faders",
+        "address": "dmx.{channel}.ch.1",
+        "value": 0,
+        "match": "dmx.>",
+        "order": 40
+      }
+    }
+  },
   "backend": "backend.js",
   "config": {
     "channels": 8,

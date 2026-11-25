@@ -10,6 +10,25 @@
     }
   },
   "author": "Studio",
+  "contributes": {
+    "rundown.cue": {
+      "graphic": {
+        "icon": "grid",
+        "effects": [
+          {
+            "address": "ograf.{channel}.cue.graphic",
+            "value": ""
+          },
+          {
+            "address": "ograf.{channel}.cue.playing",
+            "value": true
+          }
+        ],
+        "match": "ograf.>",
+        "order": 30
+      }
+    }
+  },
   "backend": "backend.js",
   "http": [
     "/ograf/v1"

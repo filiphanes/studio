@@ -40,5 +40,6 @@
   "panel.lyrics.library.description": "Search or browse the whole song library and load a song",
   "output.lyrics.full": "Lyrics – full screen",
   "output.lyrics.lower": "Lyrics – lower third",
-  "output.lyrics.key": "Lyrics – lower third (transparent)"
+  "output.lyrics.key": "Lyrics – lower third (transparent)",
+  "rundown.cue.song": "Song"
 }

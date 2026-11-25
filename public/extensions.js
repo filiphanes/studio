@@ -9,6 +9,8 @@
  *                          (locales comes from ext.<id>: the hub derives it from the locales/ folder)
  *   extensionList()        every known extension, sorted by name
  *   onExtensionsChange(fn) status or manifest changed (the shell re-renders, catalogs reload)
+ *   contributions(point)   what enabled extensions declare for a contribution point in their manifest's
+ *                          "contributes": { "<ext>.<point>": { "<id>": {…} } } → [{ …entry, extension, id }]
  *   extensionsReady        all initial manifests fetched
  */
 import { bus } from '@studio/bus';
@@ -76,6 +78,24 @@ export function extensionInfo(id) {
     locales: status.locales ?? man.locales ?? [],
     baseUrl: status.baseUrl ?? baseUrl(id),
   };
+}
+
+/**
+ * Everything enabled extensions contribute to one point (`"contributes": { "<point>": { "<id>": {…} } }` in their
+ * manifests), as [{ …entry, extension, id }]. The extension that owns the point (`rundown.cue` is the Rundown's)
+ * gives the entries their meaning; follow changes with onExtensionsChange.
+ */
+export function contributions(point) {
+  const out = [];
+  for (const ext of extensionList()) {
+    if (ext.enabled === false) continue;
+    const entries = ext.contributes?.[point];
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) continue;
+    for (const [id, entry] of Object.entries(entries)) {
+      if (entry && typeof entry === 'object' && !Array.isArray(entry)) out.push({ ...entry, extension: ext.id, id });
+    }
+  }
+  return out;
 }
 
 export function extensionList() {

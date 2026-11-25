@@ -30,5 +30,6 @@
   "schemas.channel.description": "Level 0…1 of one DMX channel (before the master and blackout)",
   "schemas.master": "Grand master",
   "schemas.blackout": "Blackout",
-  "schemas.blackout.description": "All outputs to zero; the levels are kept"
+  "schemas.blackout.description": "All outputs to zero; the levels are kept",
+  "rundown.cue.light": "Light"
 }

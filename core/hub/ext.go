@@ -279,14 +279,11 @@ func (m *Manager) HasExtension(id string) bool {
 	return m.exts[id] != nil
 }
 
-// clearRuntime removes the records a backend registers at runtime: action.<id>.* and cue.<id>.*. Backends
-// register them again when they start; the hub clears them on disable, removal and restart so no stale record
-// survives.
+// clearRuntime removes the records a backend registers at runtime (action.<id>.*). Backends register them again
+// when they start; the hub clears them on disable, removal and restart so no stale record survives.
 func (m *Manager) clearRuntime(id string) {
-	for _, prefix := range []string{"action.", "cue."} {
-		for _, key := range m.kv.Keys(prefix + id + ".>") {
-			m.kv.Delete(key)
-		}
+	for _, key := range m.kv.Keys("action." + id + ".>") {
+		m.kv.Delete(key)
 	}
 }
 

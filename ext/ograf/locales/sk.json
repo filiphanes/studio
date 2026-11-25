@@ -207,5 +207,6 @@
   "schemas.source.link": "Prepojenie",
   "schemas.source.link.description": "Kľúč KV, ktorého hodnota napĺňa pole: \"<kľúč>\" alebo \"<kľúč>#<cesta>\", napr. lyrics.live#text ($visible: zobrazuje a skrýva zdroj)",
   "schemas.source.state": "Načítaná inštancia",
-  "schemas.source.state.description": "Zapisuje backend OGraf: načítaná grafika, id inštancie a krok"
+  "schemas.source.state.description": "Zapisuje backend OGraf: načítaná grafika, id inštancie a krok",
+  "rundown.cue.graphic": "Grafika"
 }

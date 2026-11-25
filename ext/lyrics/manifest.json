@@ -10,6 +10,25 @@
     }
   },
   "author": "Studio",
+  "contributes": {
+    "rundown.cue": {
+      "song": {
+        "icon": "lyrics",
+        "effects": [
+          {
+            "address": "lyrics.song",
+            "value": ""
+          },
+          {
+            "address": "lyrics.index",
+            "value": 0
+          }
+        ],
+        "match": "lyrics.>",
+        "order": 10
+      }
+    }
+  },
   "backend": "backend.js",
   "outputs": [
     {

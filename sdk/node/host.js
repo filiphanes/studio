@@ -10,7 +10,7 @@
  *   export async function activate(ctx) { ...; return cleanupFn? }
  *   export async function deactivate(ctx) {}   // optional
  *
- * ctx = { extension, config, env, bus, kv, params, channels, events, files, actions, cues, log, warn, error,
+ * ctx = { extension, config, env, bus, kv, params, channels, events, files, actions, log, warn, error,
  *         createPresenter(opts) }
  *   params:    this extension's state: on(pattern, fn(value, meta)) · set(key, value) · get(key) · start()
  *              (sdk/node/params.js: clients write <id>.… keys, the backend applies them; a write is a take)
@@ -18,7 +18,6 @@
  *   events:    emit(name, fields) · info/warn/error(name, message | Error, fields)   (event.<id>.<name>)
  *   actions:   register({ id, run }) · registerAll({ id: run, … }) · unregister(id) · dispose()   (a request on
  *              action.<id>.<action>; keys, scope and the input schema come from the manifest's "actions")
- *   cues:      register(def) · unregister(id) · dispose()   (KV cue.<id>.<cue>; the Rundown Add menu)
  *   bus:   publish(subject, data, opts?) · subscribe(pattern, fn(data, subject, reply)) → off
  *          serve(subject, fn(data, subject) → result) → off   (an endpoint of the NATS service "<id>"; throw to fail)
  *          request(subject, data, { timeout }) → reply   (rejects with a service's error)
@@ -38,7 +37,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BusClient } from '../../public/bus-client.js';
 import { createActions } from './actions.js';
-import { createCues } from './cues.js';
 import { createEvents } from '../../public/events.js';
 import { backendFiles } from './files.js';
 import { createChannels } from './channels.js';
@@ -106,7 +104,6 @@ const ctx = Object.freeze({
   events,
   files: backendFiles(info.id, { root: process.env.STUDIO_FILES_DIR || path.resolve('files'), hub: process.env.STUDIO_HTTP_URL, bus: ctxBus }),
   actions: createActions(info, kv, ctxBus, declared.actions ?? {}),
-  cues: createCues(info, kv),
   log: (...a) => console.log(...a),
   warn: (...a) => console.warn(...a),
   error: (...a) => console.error(...a),
@@ -127,7 +124,6 @@ async function shutdown(code = 0) {
     console.error('deactivate failed:', err);
   }
   await ctx.actions.dispose().catch((err) => console.error(`[bus] unregistering actions failed: ${err.message}`));
-  await ctx.cues.dispose().catch((err) => console.error(`[bus] unregistering cues failed: ${err.message}`));
   params.stop();
   await bus.nc?.flush().catch(() => {}); // what cleanup published goes out first
   bus.close();

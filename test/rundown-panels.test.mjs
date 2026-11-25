@@ -297,12 +297,13 @@ test(
     }
     await page1.shot('01-rundown-mounted');
 
-    // Cue items are runtime KV records (cue.<ext>.<id>) registered by the backends: the editors below
-    // depend on them (a registered parameter shows just its form), so wait for them first.
-    const cueKeys = ['cue.lyrics.song', 'cue.bible.verse', 'cue.ograf.graphic', 'cue.dmx.light'];
-    await until(async () => (await Promise.all(cueKeys.map((k) => bus.kv.fetch(k).catch(() => null)))).every(Boolean), {
-      what: 'registered cue items',
-    });
+    // Cue items are contributions in the extensions' manifests ("contributes": { "rundown.cue": … }); the editors
+    // below depend on them (a contributed parameter shows just its form), so wait until the page has them.
+    const cueItems = `(async () => (await import('@studio/extensions')).contributions('rundown.cue').map((e) => e.extension + '.' + e.id))()`;
+    await until(async () => {
+      const ids = await page1.eval(cueItems);
+      return ['lyrics.song', 'bible.verse', 'ograf.graphic', 'dmx.light'].every((id) => ids?.includes(id));
+    }, { what: 'contributed cue items' });
 
     // Clicking a row selects it: the Cue panel renders the structured editor for its flat effects.
     await page1.eval(`document.querySelector('.rd-rows .rd-cue').click()`);
@@ -394,11 +395,12 @@ test(
     assert.equal(addOpts.at(-1), 'Address');
     await page1.shot('03b-empty-cue');
 
-    // The registry is runtime: disabling an extension clears its cue records; enabling it registers again.
+    // Contributions follow the extension: disabling it takes its item out of the Add menu, enabling brings it back.
+    const menuHas = (title) => page1.eval(`[...document.querySelectorAll('.rd-add-opt')].some((e) => e.lastChild.textContent === ${JSON.stringify(title)})`);
     await bus.request('hub.ext.toggle', { id: 'dmx', enabled: false });
-    await until(async () => (await bus.kv.fetch('cue.dmx.light').catch(() => null)) === undefined, { what: 'cue removed with the extension' });
+    await until(async () => !(await menuHas('Light')), { what: 'the Light item gone with its extension' });
     await bus.request('hub.ext.toggle', { id: 'dmx', enabled: true });
-    await until(async () => (await bus.kv.fetch('cue.dmx.light').catch(() => null)) !== undefined, { what: 'cue registered again' });
+    await until(() => menuHas('Light'), { what: 'the Light item back' });
 
     // GO through the UI drives the engine: the playhead lands on the first cue, and the row shows on air.
     await page1.eval(`document.querySelector('.rd-go').click()`);

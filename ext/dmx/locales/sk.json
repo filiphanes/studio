@@ -30,5 +30,6 @@
   "schemas.channel.description": "Úroveň 0…1 jedného DMX kanála (pred masterom a blackoutom)",
   "schemas.master": "Hlavný master",
   "schemas.blackout": "Blackout",
-  "schemas.blackout.description": "Všetky výstupy na nulu; úrovne sa zachovajú"
+  "schemas.blackout.description": "Všetky výstupy na nulu; úrovne sa zachovajú",
+  "rundown.cue.light": "Svetlo"
 }

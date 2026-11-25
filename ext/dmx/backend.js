@@ -48,8 +48,7 @@ function createArtNetSender(target, log) {
   };
 }
 
-export async function activate({ bus, kv, log, config, env, actions, cues, params, channels }) {
-  await cues.register({ id: 'light', title: 'Light', i18n: { sk: { title: 'Svetlo' } }, icon: 'faders', address: 'dmx.main.ch.1', value: 0, match: 'dmx.>', order: 40 });
+export async function activate({ bus, kv, log, config, env, actions, params, channels }) {
   const HZ = config.refreshHz ?? 40;
 
   await channels.seed({ main: { name: 'Main', universe: config.universe ?? 0, channels: config.channels ?? 8 } });
