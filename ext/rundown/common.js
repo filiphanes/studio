@@ -2,7 +2,7 @@
  * Shared by the Rundown panels: the per-page cue selection (the OGraf pattern — a deliberate module-level
  * exception so a cue picked in the Rundown panel shows up in the Cue panel), styles, and the KV list API.
  *
- * The model is deliberately dumb: a cue is a flat list of effects, each an address plus a value in the grammar
+ * The model is deliberately dumb: a cue is a flat list of actions, each an address plus a value in the grammar
  * every extension shares (address.js): a plain key writes that parameter, `$command.<ext>.<id>` runs a command,
  * `$bus.<subject>` publishes. Presentation comes from the cue items extensions contribute in their manifests
  * (`"contributes": { "rundown.cue": … }`, or the generic kind icon); the engine knows nothing about either.
@@ -20,14 +20,14 @@ export const KIND_ICON = { note: 'edit', param: 'media', command: 'actions', bus
 // ── cue items: what extensions contribute to the Cue panel's Add menu (manifest "contributes" → "rundown.cue") ──
 const CUE_ORDER = 100;
 
-const effectOf = (e) => {
+const actionOf = (e) => {
   const address = typeof e?.address === 'string' ? e.address.trim() : '';
   if (!isValidAddress(address)) return null;
   return Object.hasOwn(e, 'value') ? { address, value: e.value } : { address };
 };
 
 /**
- * Contributed cue items ([{ extension, id, icon?, address, value? | effects: [{ address, value }], match?, order? }])
+ * Contributed cue items ([{ extension, id, icon?, address, value? | actions: [{ address, value }], match?, order? }])
  * → the items the Add menu and the cue lookups use. `{channel}` in an address is the contributor's first channel
  * (channelOf(ext)); an item whose extension has no channel yet is left out. The title is the contributor's locale
  * key `rundown.cue.<id>` (titleOf), else the id.
@@ -39,17 +39,17 @@ export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => 
     if (!extension || !id) continue;
     const channel = channelOf(extension);
     const fill = (a) => (typeof a !== 'string' || !a.includes('{channel}') ? a : channel ? a.replaceAll('{channel}', channel) : null);
-    const effects = (Array.isArray(e.effects) ? e.effects : [e]).map((fx) => effectOf({ ...fx, address: fill(fx?.address) }));
-    if (!effects.length || effects.some((fx) => !fx)) continue;
-    const match = typeof e.match === 'string' && e.match.trim() ? fill(e.match.trim()) : effects[0].address;
+    const actions = (Array.isArray(e.actions) ? e.actions : [e]).map((action) => actionOf({ ...action, address: fill(action?.address) }));
+    if (!actions.length || actions.some((action) => !action)) continue;
+    const match = typeof e.match === 'string' && e.match.trim() ? fill(e.match.trim()) : actions[0].address;
     if (!match || !isValidSubject(match, true)) continue;
     out.push({
       id: `${extension}.${id}`,
       extension,
       title: String(titleOf(e) ?? id),
       icon: typeof e.icon === 'string' && e.icon ? e.icon : '⌁',
-      address: effects[0].address,
-      effects,
+      address: actions[0].address,
+      actions,
       match,
       order: e.order != null && Number.isFinite(Number(e.order)) ? Number(e.order) : CUE_ORDER,
     });
@@ -58,8 +58,8 @@ export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => 
   return out;
 }
 
-/** The address of an effect ('' for a fresh effect). */
-export const addressOfFx = (fx) => (typeof fx?.address === 'string' ? fx.address.trim() : '');
+/** The address of an action ('' for a fresh action). */
+export const addressOfAction = (action) => (typeof action?.address === 'string' ? action.address.trim() : '');
 
 /** The registered cue item whose match covers an address (the most specific match), or null. */
 export function cueItemFor(address, items) {
@@ -67,16 +67,16 @@ export function cueItemFor(address, items) {
   if (!a) return null;
   const hits = (items ?? []).filter((item) => matchSubject(item.match, a));
   // an exact address beats a pattern; otherwise the first in menu order
-  return hits.find((item) => item.effects.some((e) => e.address === a)) ?? hits[0] ?? null;
+  return hits.find((item) => item.actions.some((e) => e.address === a)) ?? hits[0] ?? null;
 }
 
-/** Presentation kind of one effect: 'note' (no address yet) | 'param' | 'command' | 'bus'. */
-export const kindOfFx = (fx) => addressKind(addressOfFx(fx));
+/** Presentation kind of one action: 'note' (no address yet) | 'param' | 'command' | 'bus'. */
+export const kindOfAction = (action) => addressKind(addressOfAction(action));
 
-/** The icon of a cue: the first effect's registered cue item, else the generic kind icon. */
+/** The icon of a cue: the first action's registered cue item, else the generic kind icon. */
 export function iconOf(item, items) {
-  const fx = (item?.effects ?? []).find((x) => addressOfFx(x));
-  return (fx && cueItemFor(addressOfFx(fx), items)?.icon) ?? KIND_ICON[fx ? kindOfFx(fx) : 'note'];
+  const action = (item?.actions ?? []).find((x) => addressOfAction(x));
+  return (action && cueItemFor(addressOfAction(action), items)?.icon) ?? KIND_ICON[action ? kindOfAction(action) : 'note'];
 }
 
 const brief = (v) => {
@@ -87,10 +87,10 @@ const brief = (v) => {
 };
 const pct = (v) => `${Math.round(Math.min(1, Math.max(0, Number(v) || 0)) * 100)}%`;
 
-/** A one-liner for one effect: what it puts on screen, not the address. */
-function fxDetail(fx, item, title) {
-  const a = addressOfFx(fx);
-  const v = fx?.value;
+/** A one-liner for one action: what it puts on screen, not the address. */
+function actionDetail(action, item, title) {
+  const a = addressOfAction(action);
+  const v = action?.value;
   let m;
   if (a === 'lyrics.song') {
     const p = String(v ?? '');
@@ -110,53 +110,53 @@ function fxDetail(fx, item, title) {
 }
 
 /**
- * Human-readable one-liner for a list row: what the cue puts on screen, not the addresses. Consecutive effects
+ * Human-readable one-liner for a list row: what the cue puts on screen, not the addresses. Consecutive actions
  * of one cue item (a song: lyrics.song + lyrics.index) are named once. The technical lines stay available in
  * the row's tooltip (`summaryOf`) and in the Cue panel.
  */
 export function detailOf(item, t, items) {
   const parts = [];
   let prev = null;
-  for (const fx of item?.effects ?? []) {
-    const a = addressOfFx(fx);
+  for (const action of item?.actions ?? []) {
+    const a = addressOfAction(action);
     if (!a) continue;
     const cue = cueItemFor(a, items);
     if (cue && cue === prev) continue;
     prev = cue;
-    parts.push(fxDetail(fx, item, cue?.title ?? null));
+    parts.push(actionDetail(action, item, cue?.title ?? null));
   }
   return parts.length > 2 ? `${parts.slice(0, 2).join(' · ')} +${parts.length - 2}` : parts.join(' · ');
 }
 
 /** Technical lines for tooltips: every address with its value. */
 export function summaryOf(item) {
-  return (item?.effects ?? [])
-    .map((fx) => {
-      const a = addressOfFx(fx);
+  return (item?.actions ?? [])
+    .map((action) => {
+      const a = addressOfAction(action);
       if (!a) return '';
-      return addressKind(a) === 'param' ? `${a} = ${brief(fx.value ?? null)}` : `${a}${fx.value != null ? ` ${brief(fx.value)}` : ''}`;
+      return addressKind(a) === 'param' ? `${a} = ${brief(action.value ?? null)}` : `${a}${action.value != null ? ` ${brief(action.value)}` : ''}`;
     })
     .filter(Boolean)
     .join('\n');
 }
 
-/** Effects whose value names what goes on air: empty means the effect does nothing useful yet. */
+/** Actions whose value names what goes on air: empty means the action does nothing useful yet. */
 const NEEDS_VALUE = [/^lyrics\.song$/, /^bible\.ref$/, /^ograf\.[^.]+\.[^.]+\.graphic$/, /^media\.[^.]+\.file$/];
 
 /**
- * A cue effect that cannot do anything yet: no address or an invalid one, a song without a path, a verse without
+ * A cue action that cannot do anything yet: no address or an invalid one, a song without a path, a verse without
  * a reference, a graphic without an id. Shown as a warning in both panels so a half-built cue is not mistaken
  * for a working one.
  */
-export function isFxIncomplete(fx) {
-  if (!fx) return true;
-  const a = addressOfFx(fx);
+export function isActionIncomplete(action) {
+  if (!action) return true;
+  const a = addressOfAction(action);
   if (!isValidAddress(a)) return true;
-  if (NEEDS_VALUE.some((re) => re.test(a))) return !String(fx.value ?? '').trim();
+  if (NEEDS_VALUE.some((re) => re.test(a))) return !String(action.value ?? '').trim();
   return false;
 }
 
-export const cueIncomplete = (item) => (item?.effects ?? []).some(isFxIncomplete);
+export const cueIncomplete = (item) => (item?.actions ?? []).some(isActionIncomplete);
 
 /** A fresh cue id, unique within `items`. */
 export function newCueId(items = []) {
@@ -302,7 +302,7 @@ export const CSS = `
 .rd-flags { display:flex; align-items:center; gap:3px; font:10.5px/1 var(--mono); color:var(--text-faint); }
 .rd-follow { white-space:nowrap; }
 .rd-warn { display:grid; place-items:center; color:var(--warn); font-size:12px; }
-.rd-warn .sc-ico, .rd-fx-warn .sc-ico { width:11px; height:11px; }
+.rd-warn .sc-ico, .rd-action-warn .sc-ico { width:11px; height:11px; }
 .rd-acts { position:absolute; top:0; right:0; bottom:0; display:flex; align-items:stretch; gap:1px; padding-left:14px;
   border-radius:0; background:inherit; opacity:0; pointer-events:none; }
 .rd-cue:hover .rd-acts, .rd-cue:focus-within .rd-acts, .rd-cue:focus .rd-acts { opacity:1; pointer-events:auto; }
@@ -342,13 +342,13 @@ export const CSS = `
 .rd-label b { font-weight:600; color:var(--text); }
 .rd-grow { flex:1; min-width:0; }
 .rd-inline { display:flex; gap:4px; align-items:center; }
-.rd-fx { border:1px solid var(--border); border-radius:0; background:var(--panel-2); margin-bottom:6px; }
-.rd-fx-h { display:flex; align-items:center; gap:4px; padding:3px 5px; border-bottom:1px solid var(--border); }
-.rd-fx-kind { font:600 11px/1.4 var(--sans); color:var(--text-dim); white-space:nowrap; }
-.rd-fx-subj { flex:0 1 auto; min-width:0; font:11px/1.4 var(--mono); color:var(--text-faint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.rd-fx-warn { flex:none; color:var(--warn); font-size:12px; }
-.rd-fx-b { padding:4px 6px 5px; }
-.rd-fx-empty { padding:2px 0 1px; }
+.rd-action { border:1px solid var(--border); border-radius:0; background:var(--panel-2); margin-bottom:6px; }
+.rd-action-h { display:flex; align-items:center; gap:4px; padding:3px 5px; border-bottom:1px solid var(--border); }
+.rd-action-kind { font:600 11px/1.4 var(--sans); color:var(--text-dim); white-space:nowrap; }
+.rd-action-subj { flex:0 1 auto; min-width:0; font:11px/1.4 var(--mono); color:var(--text-faint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rd-action-warn { flex:none; color:var(--warn); font-size:12px; }
+.rd-action-b { padding:4px 6px 5px; }
+.rd-action-empty { padding:2px 0 1px; }
 .rd-field { display:grid; grid-template-columns:clamp(58px, 30%, 130px) minmax(0,1fr); }
 .rd-field > .rd-label { margin:0; min-width:0; justify-content:flex-end; padding-right:5px; text-align:right; white-space:normal; overflow-wrap:anywhere; }
 .rd-field > input:not([type=checkbox]):not([type=radio]), .rd-field > select, .rd-field > textarea, .rd-field > .sf-inline, .rd-field > div { width:100%; min-width:0; }
@@ -362,7 +362,7 @@ export const CSS = `
 
 /* Narrow panels: hide redundant technical subjects, then stack field labels above their controls. */
 @container (max-width: 340px) {
-  .rd-fx-subj.rd-tech { display:none; }
+  .rd-action-subj.rd-tech { display:none; }
 }
 @container (max-width: 280px) {
   .rd-field { grid-template-columns:1fr; gap:0; }

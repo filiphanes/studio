@@ -14,7 +14,7 @@
     "rundown.cue": {
       "graphic": {
         "icon": "grid",
-        "effects": [
+        "actions": [
           {
             "address": "ograf.{channel}.cue.graphic",
             "value": ""

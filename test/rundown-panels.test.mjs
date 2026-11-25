@@ -189,11 +189,11 @@ test(
           id: 'show',
           name: 'Show',
           items: [
-            { id: 'cue-a', title: 'Opening graphic', effects: [{ address: '$bus.probe.browser', value: 'a' }] },
+            { id: 'cue-a', title: 'Opening graphic', actions: [{ address: '$bus.probe.browser', value: 'a' }] },
             {
               id: 'cue-b',
               title: 'First song',
-              effects: [
+              actions: [
                 { address: 'lyrics.song', value: 'songs/test/one.txt' },
                 { address: 'lyrics.index', value: 0 },
               ],
@@ -202,7 +202,7 @@ test(
             {
               id: 'cue-g',
               title: 'Breaking news',
-              effects: [
+              actions: [
                 { address: 'ograf.main.breaking-news.graphic', value: 'breaking-news' },
                 { address: 'ograf.main.breaking-news.data.label', value: 'ALERT' },
                 { address: 'ograf.main.breaking-news.data.headline', value: 'Studio Hub takeover' },
@@ -212,13 +212,13 @@ test(
                 { address: 'ograf.main.breaking-news.playing', value: true },
               ],
             },
-            { id: 'cue-l', title: 'Stage look', effects: [{ address: 'dmx.main.ch.3', value: 0.8 }] },
-            { id: 'cue-n', title: 'Sound check', effects: [] },
+            { id: 'cue-l', title: 'Stage look', actions: [{ address: 'dmx.main.ch.3', value: 0.8 }] },
+            { id: 'cue-n', title: 'Sound check', actions: [] },
             {
               id: 'cue-d',
               title: 'Spare verse',
               enabled: false,
-              effects: [
+              actions: [
                 { address: 'lyrics.song', value: 'songs/test/two.txt' },
                 { address: 'lyrics.index', value: 0 },
               ],
@@ -305,23 +305,23 @@ test(
       return ['lyrics.song', 'bible.verse', 'ograf.graphic', 'dmx.light'].every((id) => ids?.includes(id));
     }, { what: 'contributed cue items' });
 
-    // Clicking a row selects it: the Cue panel renders the structured editor for its flat effects.
+    // Clicking a row selects it: the Cue panel renders the structured editor for its flat actions.
     await page1.eval(`document.querySelector('.rd-rows .rd-cue').click()`);
-    await until(() => page1.eval(`document.querySelectorAll('.rd-fx').length`), { what: 'the effect block to render' });
-    assert.equal(await page1.eval(`document.querySelector('.rd-fx-subj').textContent`), '$bus.probe.browser');
-    assert.equal(await page1.eval(`[...document.querySelectorAll('.rd-fx-b input')].every((i) => i.type === 'text')`), true, 'an address effect edits its address and value as text');
-    assert.equal(await page1.eval(`document.querySelector('.rd-fx-b input.sf-in')?.value`), '$bus.probe.browser', 'the raw editor has one Address field');
-    assert.equal(await page1.eval(`document.querySelectorAll('.rd-fx-b [type=radio]').length`), 0, 'no Bus/KV mode radios: the address decides what the effect does');
+    await until(() => page1.eval(`document.querySelectorAll('.rd-action').length`), { what: 'the action block to render' });
+    assert.equal(await page1.eval(`document.querySelector('.rd-action-subj').textContent`), '$bus.probe.browser');
+    assert.equal(await page1.eval(`[...document.querySelectorAll('.rd-action-b input')].every((i) => i.type === 'text')`), true, 'an address action edits its address and value as text');
+    assert.equal(await page1.eval(`document.querySelector('.rd-action-b input.sf-in')?.value`), '$bus.probe.browser', 'the raw editor has one Address field');
+    assert.equal(await page1.eval(`document.querySelectorAll('.rd-action-b [type=radio]').length`), 0, 'no Bus/KV mode radios: the address decides what the action does');
     await page1.shot('01b-address-cue');
 
     // The second cue is a song: two parameter writes, each edited with the form the lyrics manifest declares.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].click()`);
-    await until(() => page1.eval(`document.querySelector('.rd-fx-subj')?.textContent === 'lyrics.song'`), { what: 'the song cue editor' });
-    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-fx-subj')].map((e) => e.textContent)`), ['lyrics.song', 'lyrics.index']);
-    assert.equal(await page1.eval(`document.querySelector('.rd-fx-b input.sf-in')?.value`), 'songs/test/one.txt', 'the schema form renders the song path');
-    assert.equal(await page1.eval(`document.querySelectorAll('.rd-fx')[1].querySelector('input[type=number]')?.value`), '0', 'the verse is a number field');
+    await until(() => page1.eval(`document.querySelector('.rd-action-subj')?.textContent === 'lyrics.song'`), { what: 'the song cue editor' });
+    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-action-subj')].map((e) => e.textContent)`), ['lyrics.song', 'lyrics.index']);
+    assert.equal(await page1.eval(`document.querySelector('.rd-action-b input.sf-in')?.value`), 'songs/test/one.txt', 'the schema form renders the song path');
+    assert.equal(await page1.eval(`document.querySelectorAll('.rd-action')[1].querySelector('input[type=number]')?.value`), '0', 'the verse is a number field');
     assert.deepEqual(
-      await page1.eval(`[...document.querySelectorAll('.rd-fx-b .sf-label b')].map((e) => e.textContent.trim())`),
+      await page1.eval(`[...document.querySelectorAll('.rd-action-b .sf-label b')].map((e) => e.textContent.trim())`),
       ['Song', 'Verse'],
     );
     // A lyric-line search must survive the shared autocomplete: async sources are already filtered by
@@ -334,25 +334,25 @@ test(
         return false;
       }
     }, { what: 'the lyrics search index' });
-    await page1.eval(`(() => { const i = document.querySelector('.rd-fx-b input.sf-in'); i.focus(); i.value = 'grace'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await page1.eval(`(() => { const i = document.querySelector('.rd-action-b input.sf-in'); i.focus(); i.value = 'grace'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(() => page1.eval(`[...document.querySelectorAll('.picker.ac .picker-item')].some((e) => e.textContent.includes('one'))`), { what: 'the lyric-line search result' });
     // An edit is debounced and merged into the cue record by the shared form.
-    await page1.eval(`(() => { const i = document.querySelector('.rd-fx-b input.sf-in'); i.focus(); i.value = 'songs/test/two.txt'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.[1]?.effects?.[0]?.value === 'songs/test/two.txt', { what: 'the cue value write' });
+    await page1.eval(`(() => { const i = document.querySelector('.rd-action-b input.sf-in'); i.focus(); i.value = 'songs/test/two.txt'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.[1]?.actions?.[0]?.value === 'songs/test/two.txt', { what: 'the cue value write' });
     await page1.eval(`document.activeElement?.blur()`);
     await page1.shot('02-song-cue');
 
-    // The third cue is a graphic: the graphic effect, then one effect per data field, each edited with the
+    // The third cue is a graphic: the graphic action, then one action per data field, each edited with the
     // graphic manifest's field schema (selects, colors, checkboxes).
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[2].click()`);
-    await until(() => page1.eval(`document.querySelector('.rd-fx-subj')?.textContent === 'ograf.main.breaking-news.graphic'`), { what: 'the graphic cue editor' });
-    await until(() => page1.eval(`document.querySelectorAll('.rd-fx-b .sf-in').length >= 4 && document.querySelectorAll('.rd-fx-b input[type=color]').length >= 1`), {
+    await until(() => page1.eval(`document.querySelector('.rd-action-subj')?.textContent === 'ograf.main.breaking-news.graphic'`), { what: 'the graphic cue editor' });
+    await until(() => page1.eval(`document.querySelectorAll('.rd-action-b .sf-in').length >= 4 && document.querySelectorAll('.rd-action-b input[type=color]').length >= 1`), {
       timeout: 20_000,
       what: 'the schema form fields for the graphic',
     });
-    assert.equal(await page1.eval(`[...document.querySelectorAll('.rd-fx-b select')].length >= 1`), true, 'dropdowns render as selects');
+    assert.equal(await page1.eval(`[...document.querySelectorAll('.rd-action-b select')].length >= 1`), true, 'dropdowns render as selects');
     assert.equal(
-      await page1.eval(`[...document.querySelectorAll('.rd-fx-b .sf-in')].some((i) => i.value === 'Studio Hub takeover')`),
+      await page1.eval(`[...document.querySelectorAll('.rd-action-b .sf-in')].some((i) => i.value === 'Studio Hub takeover')`),
       true,
       'the seeded data reached the fields',
     );
@@ -360,7 +360,7 @@ test(
     // "centered"): every control in the form starts at the same left indent.
     const align = await page1.eval(
       `(() => {
-        const scope = document.querySelector('.rd-fx')?.parentElement;
+        const scope = document.querySelector('.rd-action')?.parentElement;
         const box = scope?.querySelector('input[type=checkbox]');
         const text = [...(scope?.querySelectorAll('input') ?? [])].find((i) => i.value === 'ALERT');
         return { box: box ? Math.round(box.getBoundingClientRect().left) : null,
@@ -373,17 +373,17 @@ test(
     await page1.shot('03-graphic-cue');
 
     // A graphic data field goes through the same debounced merge: edit the label and let the queue write
-    // it into that field's effect.
-    await page1.eval(`(() => { const i = [...document.querySelectorAll('.rd-fx-b input')].find((x) => x.value === 'ALERT'); i.focus(); i.value = 'BREAKING'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.[2]?.effects?.find((fx) => fx.address === 'ograf.main.breaking-news.data.label')?.value === 'BREAKING', {
+    // it into that field's action.
+    await page1.eval(`(() => { const i = [...document.querySelectorAll('.rd-action-b input')].find((x) => x.value === 'ALERT'); i.focus(); i.value = 'BREAKING'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.[2]?.actions?.find((action) => action.address === 'ograf.main.breaking-news.data.label')?.value === 'BREAKING', {
       what: 'the graphic data write',
     });
     await page1.eval(`document.activeElement?.blur()`);
 
     // The fourth cue is a light: channel and level, the channel being part of the address.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].click()`);
-    await until(() => page1.eval(`document.querySelector('.rd-fx-subj')?.textContent === 'dmx.main.ch.3'`), { what: 'the light cue editor' });
-    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-fx-b input[type=number]')].map((i) => i.value)`), ['3', '0.8']);
+    await until(() => page1.eval(`document.querySelector('.rd-action-subj')?.textContent === 'dmx.main.ch.3'`), { what: 'the light cue editor' });
+    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-action-b input[type=number]')].map((i) => i.value)`), ['3', '0.8']);
 
     // The empty cue lists the registered cue items in menu order, with the generic Address item last.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[4].click()`);

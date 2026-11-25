@@ -84,7 +84,7 @@ async function startHub() {
   };
 }
 
-test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, back/reset, disabled and errors', { timeout: 60_000 }, async (t) => {
+test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, back/reset, disabled and errors', { timeout: 60_000 }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
   const request = (subject, data, opts) => bus.request(subject, data, opts);
@@ -110,21 +110,21 @@ test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, 
       {
         id: 'cue-a',
         title: 'A',
-        effects: [
+        actions: [
           { address: 'rundown.probe', value: 'written' }, // a parameter write (KV)
           { address: '$bus.probe.a', value: 1 }, // a publish
           { address: '$command.lyrics.clear' }, // a command of another extension (a request, awaited)
-          { address: '', value: null }, // an effect still being written: skipped
+          { address: '', value: null }, // an action still being written: skipped
         ],
       },
-      { id: 'cue-b', title: 'B', effects: [{ address: '$bus.probe.b' }], continue: 'follow', postWait: 250 },
-      { id: 'cue-c', title: 'C', effects: [{ address: '$bus.probe.c', value: { n: 3 } }] },
-      { id: 'cue-d', title: 'D', enabled: false, effects: [{ address: '$bus.probe.d' }] },
-      { id: 'cue-e', title: 'E', effects: [{ address: '$bus.probe.e' }] },
+      { id: 'cue-b', title: 'B', actions: [{ address: '$bus.probe.b' }], continue: 'follow', postWait: 250 },
+      { id: 'cue-c', title: 'C', actions: [{ address: '$bus.probe.c', value: { n: 3 } }] },
+      { id: 'cue-d', title: 'D', enabled: false, actions: [{ address: '$bus.probe.d' }] },
+      { id: 'cue-e', title: 'E', actions: [{ address: '$bus.probe.e' }] },
       {
         id: 'cue-x',
         title: 'X',
-        effects: [
+        actions: [
           { address: 'bad subject', value: 1 },
           { address: '$command.nobody.here' },
           { address: '$bus.probe.x2', value: 2 },
@@ -163,11 +163,11 @@ test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, 
   assert.equal((await live())?.cue, 'cue-e');
   assert.equal(count('probe.d'), 0);
 
-  // GO → cue-x: the invalid address and the command nobody serves are events, the next effect still fires.
+  // GO → cue-x: the invalid address and the command nobody serves are events, the next action still fires.
   await go();
   assert.equal((await live())?.cue, 'cue-x');
-  await until(() => count('probe.x2') === 1, { what: 'probe.x2 after the failed effects' });
-  await until(() => errors.length >= 2, { what: 'events for the two bad effects' });
+  await until(() => count('probe.x2') === 1, { what: 'probe.x2 after the failed actions' });
+  await until(() => errors.length >= 2, { what: 'events for the two bad actions' });
   assert.deepEqual(
     errors.map((e) => [e.level, e.address]),
     [

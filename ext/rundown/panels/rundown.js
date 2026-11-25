@@ -7,7 +7,7 @@
  *    double-click fires that cue now (jump), ▶ fires, ⋯ quick-edits (rename in place, enable,
  *    duplicate, remove), drag or Alt+↑/↓ reorders (including below the last row), Delete removes.
  *    The detail line names the content (song path, verse, graphic, level); ⚠ marks an incomplete
- *    effect and ⟶ the auto-continue wait. Red bar = playhead, green = next, blue = selection.
+ *    action and ⟶ the auto-continue wait. Red bar = playhead, green = next, blue = selection.
  *    The list scrolls itself to keep the next cue in view.
  *  - Footer: the promoted GO — the next cue's title with its key hint — plus back and reset. When
  *    the engine stops answering, the list stays visible and the transport is disabled.
@@ -190,8 +190,8 @@ export function mount(el, ctx) {
     const arr = items();
     if (i < 0 || i >= arr.length) return;
     const source = arr[i];
-    // Effects are cloned: the copy must not share arrays with the original while the KV echo is in flight.
-    const c = { ...source, id: newCueId(arr), title: t('cue.copyOf', { title: source.title }), effects: structuredClone(source.effects ?? []) };
+    // Actions are cloned: the copy must not share arrays with the original while the KV echo is in flight.
+    const c = { ...source, id: newCueId(arr), title: t('cue.copyOf', { title: source.title }), actions: structuredClone(source.actions ?? []) };
     R.mutate(activeId.val, (rec) => {
       const j = rec.items.findIndex((x) => x.id === source.id);
       if (j < 0) return null;
@@ -203,7 +203,7 @@ export function mount(el, ctx) {
   };
   const addCue = () => {
     if (!active()) return;
-    const c = { id: newCueId(items()), title: t('cue.newDefault'), effects: [] };
+    const c = { id: newCueId(items()), title: t('cue.newDefault'), actions: [] };
     R.mutate(activeId.val, (rec) => {
       const at = rec.items.findIndex((x) => x.id === selId.val);
       rec.items.splice(at >= 0 ? at + 1 : rec.items.length, 0, c);
@@ -242,7 +242,7 @@ export function mount(el, ctx) {
     const incomplete = cueIncomplete(c);
     const follow = c.continue === 'follow' ? followOf(c) : null;
     const flagsLabel = [incomplete ? t('cue.incompleteCue') : '', follow?.title ?? ''].filter(Boolean).join('. ');
-    const tooltip = [c.title ?? '', tech, follow?.title, incomplete ? t('cue.incompleteCue') : '', !(c.effects ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
+    const tooltip = [c.title ?? '', tech, follow?.title, incomplete ? t('cue.incompleteCue') : '', !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
     const classes = () => {
       bump.val; // re-evaluate when a cue was patched locally (the echo is suppressed to keep row nodes)
       return cx(
@@ -260,7 +260,7 @@ export function mount(el, ctx) {
           const titleEl = row.querySelector('.rd-t');
           if (titleEl) titleEl.textContent = v;
           c.title = v;
-          row.title = [v, summaryOf(c), c.continue === 'follow' ? followOf(c).title : '', cueIncomplete(c) ? t('cue.incompleteCue') : '', !(c.effects ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
+          row.title = [v, summaryOf(c), c.continue === 'follow' ? followOf(c).title : '', cueIncomplete(c) ? t('cue.incompleteCue') : '', !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
           rowLabel(row, idx() + 1);
           patchCueById(c.id, { title: v });
         },
@@ -304,7 +304,7 @@ export function mount(el, ctx) {
         },
         ondragstart: (e) => {
           dragFrom = idx();
-          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.actionAllowed = 'move';
           e.dataTransfer.setData('text/plain', c.id);
           e.currentTarget.classList.add('dragging');
         },
@@ -316,7 +316,7 @@ export function mount(el, ctx) {
         ondragover: (e) => {
           if (dragFrom < 0) return;
           e.preventDefault();
-          e.dataTransfer.dropEffect = 'move'; // Safari rejects drops without a matching dropEffect
+          e.dataTransfer.dropAction = 'move'; // Safari rejects drops without a matching dropAction
           const after = afterOf(e);
           e.currentTarget.classList.toggle('drop-after', after);
           e.currentTarget.classList.toggle('drop-before', !after);
@@ -477,11 +477,11 @@ export function mount(el, ctx) {
             while (used.has(id));
             used.add(id);
             // A song cue: load the song, then take its first verse (two parameter writes, in order).
-            const effects = [
+            const actions = [
               { address: 'lyrics.song', value: s.path },
               { address: 'lyrics.index', value: 0 },
             ];
-            return { id, title: s.title || s.path, effects };
+            return { id, title: s.title || s.path, actions };
           });
           await createList(l.name, cues);
           ctx.toast?.(t('rundown.imported', { name: l.name, n: cues.length }), 'info');

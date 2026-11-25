@@ -1,5 +1,5 @@
 /**
- * The cue effect address grammar (this file), for the engine and the panels. No dependencies.
+ * The cue action address grammar (this file), for the engine and the panels. No dependencies.
  *
  *   <key>                  a parameter write (KV), e.g. lyrics.index 3 — the default
  *   $command.<ext>.<id>    run an operator command (a request; the value is its argument)

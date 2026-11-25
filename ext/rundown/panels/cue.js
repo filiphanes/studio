@@ -1,19 +1,19 @@
 /**
  * Cue panel (./Cue): the editor of the cue selected in the Rundown panel (the page-shared selection).
  *
- * The cue is a flat list of effects, each an address and a value (address.js): a plain key writes that
+ * The cue is a flat list of actions, each an address and a value (address.js): a plain key writes that
  * parameter, `$command.<ext>.<id>` runs a command, `$bus.<subject>` publishes. This panel is the structured UI
- * over that model. The top line names the rundown and the cue's position. Adding an effect is one click from the
+ * over that model. The top line names the rundown and the cue's position. Adding an action is one click from the
  * menu of cue items the extensions register (Song, Verse, Graphic, Light…, plus Address); an item may insert
- * several effects (a song is lyrics.song + lyrics.index). Each effect is edited in place with the form its
- * parameter's schema declares; a graphic effect picks the graphic and adds one effect per data field, each
+ * several actions (a song is lyrics.song + lyrics.index). Each action is edited in place with the form its
+ * parameter's schema declares; a graphic action picks the graphic and adds one action per data field, each
  * edited with the graphic manifest's field schema. The Address editor covers everything else and autocompletes
  * the registered items, the declared parameters, the commands and the keys this rundown already writes.
- * Incomplete effects (a song without a path, a graphic without an id…) carry a ⚠ in both panels.
+ * Incomplete actions (a song without a path, a graphic without an id…) carry a ⚠ in both panels.
  * Value edits go through the fetch-merge-put queue in common.js; nothing here fires except GO-this-cue, which
  * writes the parameter rundown.cue.
  *
- * The body re-renders only when the cue's *structure* changes (selection, effects, continue mode,
+ * The body re-renders only when the cue's *structure* changes (selection, actions, continue mode,
  * completeness); value changes flow through explicit set() calls (the OGraf Inspector pattern) so typing
  * never fights a re-render. Label + control rows keep the setup dense; narrow panes stack them.
  */
@@ -23,7 +23,7 @@ import { CSS as formCss, infoIcon, recordForm, schemaEditor, shortFieldLabel } f
 import { applyAtPath, isReadOnly, pathKey } from '@studio/schema-registry';
 import { commandSchemaFor, busSchemaFor, onSchemasChange, schemaFor, schemaList, schemaT } from '@studio/schemas';
 import { autocomplete } from '@studio/ui-kit';
-import { addressOfFx, cueItemFor, iconOf, isFxIncomplete, KIND_ICON, kindOfFx, rundown, selection, targetOf } from '../common.js';
+import { addressOfAction, cueItemFor, iconOf, isActionIncomplete, KIND_ICON, kindOfAction, rundown, selection, targetOf } from '../common.js';
 
 const GRAPHIC_RE = /^(ograf\.[^.]+\.[^.]+)\.graphic$/;
 const DATA_RE = /^(ograf\.[^.]+\.[^.]+)\.data\.([\w-]+)$/;
@@ -45,15 +45,15 @@ export function mount(el, ctx) {
   let syncFns = [];
   let offList = null;
   let disposed = false;
-  const gfxCache = new Map(); // id → { id, name, manifest, failed? } — several graphic effects can be open at once
+  const gfxCache = new Map(); // id → { id, name, manifest, failed? } — several graphic actions can be open at once
   const gfxLoading = new Set(); // ids being fetched
-  let pendingFocus = -1; // index of a just-added effect: focus its first field once the echo renders it
+  let pendingFocus = -1; // index of a just-added action: focus its first field once the echo renders it
 
   const now = () => record.val?.items?.find((x) => x.id === selId.val) ?? null;
-  /** The graphic id a data-field effect belongs to: the cue's own `<source>.graphic` effect. */
+  /** The graphic id a data-field action belongs to: the cue's own `<source>.graphic` action. */
   const graphicOfSource = (base, c = now()) => {
-    const fx = (c?.effects ?? []).find((x) => addressOfFx(x) === `${base}.graphic`);
-    return typeof fx?.value === 'string' ? fx.value : '';
+    const action = (c?.actions ?? []).find((x) => addressOfAction(x) === `${base}.graphic`);
+    return typeof action?.value === 'string' ? action.value : '';
   };
 
   // ── mutations: every edit is a read-modify-write of the list through the queue (common.js) ──
@@ -67,91 +67,91 @@ export function mount(el, ctx) {
     });
   };
   const patchCue = (patch) => mutateCue((x) => Object.assign(x, patch));
-  const mutateFx = (i, fn) => mutateCue((x) => (x.effects?.[i] ? fn(x.effects[i]) : false));
-  const patchFx = (i, patch) => mutateFx(i, (fx) => Object.assign(fx, patch));
-  /** One address field: the grammar decides what the effect does (address.js). */
+  const mutateAction = (i, fn) => mutateCue((x) => (x.actions?.[i] ? fn(x.actions[i]) : false));
+  const patchAction = (i, patch) => mutateAction(i, (action) => Object.assign(action, patch));
+  /** One address field: the grammar decides what the action does (address.js). */
   const setAddress = (i, value) => {
     const address = String(value ?? '').trim();
-    mutateFx(i, (fx) => {
-      delete fx.subject;
-      delete fx.key;
-      fx.address = address;
+    mutateAction(i, (action) => {
+      delete action.subject;
+      delete action.key;
+      action.address = address;
     });
   };
-  // Value fields are edited live: one debounced, path-based merge per effect, like the OGraf Inspector.
+  // Value fields are edited live: one debounced, path-based merge per action, like the OGraf Inspector.
   // Each entry remembers its list and cue, so a quick selection change cannot apply the edit to the
-  // cue that happens to sit at the same effect index.
+  // cue that happens to sit at the same action index.
   const pendingEdits = new Map(); // "cueId:index" → { listId, cueId, index, edits: Map(pathKey → { segments, value }) }
   const flushNow = () => {
     for (const entry of [...pendingEdits.values()]) {
       pendingEdits.delete(`${entry.cueId}:${entry.index}`);
       R.mutate(entry.listId, (rec) => {
-        const fx = rec.items?.find((x) => x.id === entry.cueId)?.effects?.[entry.index];
-        if (!fx) return null;
-        let value = fx.value;
+        const action = rec.items?.find((x) => x.id === entry.cueId)?.actions?.[entry.index];
+        if (!action) return null;
+        let value = action.value;
         for (const { segments, value: v } of entry.edits.values()) value = applyAtPath(value, segments, v);
-        fx.value = value;
+        action.value = value;
         return rec;
       });
     }
   };
   const flush = ctx.ui.debounce(flushNow, 250);
-  const queueFx = (i, segments, value) => {
+  const queueAction = (i, segments, value) => {
     const key = `${selId.val}:${i}`;
     let entry = pendingEdits.get(key);
     if (!entry) pendingEdits.set(key, (entry = { listId: activeId.val, cueId: selId.val, index: i, edits: new Map() }));
     entry.edits.set(pathKey(segments), { segments, value });
     flush();
   };
-  /** The schema for an effect's value: the parameter's (KV), the command's input, or the payload's (bus). */
-  const schemaOfFx = (fx) => {
-    const a = addressOfFx(fx);
-    const kind = kindOfFx(fx);
+  /** The schema for an action's value: the parameter's (KV), the command's input, or the payload's (bus). */
+  const schemaOfAction = (action) => {
+    const a = addressOfAction(action);
+    const kind = kindOfAction(action);
     if (kind === 'param') return schemaFor(a);
     if (kind === 'command') return commandSchemaFor(a.slice('$command.'.length));
     if (kind === 'bus') return busSchemaFor(targetOf(a));
     return null;
   };
 
-  /** Add effects (a cue item may insert several) and edit them in place — one click, no adder dialogs. */
-  const addFx = (effects, what = '') => {
-    const list = (Array.isArray(effects) ? effects : [effects]).map((fx) => structuredClone(fx));
+  /** Add actions (a cue item may insert several) and edit them in place — one click, no adder dialogs. */
+  const addAction = (actions, what = '') => {
+    const list = (Array.isArray(actions) ? actions : [actions]).map((action) => structuredClone(action));
     mutateCue((x) => {
-      x.effects ??= [];
-      pendingFocus = x.effects.length;
-      x.effects.push(...list);
+      x.actions ??= [];
+      pendingFocus = x.actions.length;
+      x.actions.push(...list);
     });
     const name = what || list[0]?.address;
-    status.textContent = name ? t('cue.effectAdded', { what: name }) : t('cue.effectNew');
+    status.textContent = name ? t('cue.actionAdded', { what: name }) : t('cue.actionNew');
   };
-  const removeFx = (i) => {
-    flushNow(); // pending edits belong to the effects at their current indices
+  const removeAction = (i) => {
+    flushNow(); // pending edits belong to the actions at their current indices
     flush.cancel();
-    mutateCue((x) => x.effects.splice(i, 1));
-    status.textContent = t('cue.effectRemoved');
+    mutateCue((x) => x.actions.splice(i, 1));
+    status.textContent = t('cue.actionRemoved');
   };
-  const moveFx = (i, d) => {
+  const moveAction = (i, d) => {
     flushNow();
     flush.cancel();
     mutateCue((x) => {
       const j = i + d;
-      if (j < 0 || j >= x.effects.length) return false;
-      const [fx] = x.effects.splice(i, 1);
-      x.effects.splice(j, 0, fx);
-      status.textContent = t('cue.effectMoved', { n: j + 1 });
+      if (j < 0 || j >= x.actions.length) return false;
+      const [action] = x.actions.splice(i, 1);
+      x.actions.splice(j, 0, action);
+      status.textContent = t('cue.actionMoved', { n: j + 1 });
     });
   };
 
-  // ── effect types: every extension registers its cue items in KV; Address is always last ──
-  const effectKinds = () => [
-    ...R.cues.list().map((item) => ({ kind: 'declared', icon: item.icon, label: item.title, make: () => item.effects })),
+  // ── action types: every extension registers its cue items in KV; Address is always last ──
+  const actionKinds = () => [
+    ...R.cues.list().map((item) => ({ kind: 'declared', icon: item.icon, label: item.title, make: () => item.actions })),
     { kind: 'address', icon: KIND_ICON.bus, label: t('cue.address'), make: () => [{ address: '', value: null }] },
   ];
   const addMenu = (anchor, kb) => {
-    const kinds = effectKinds();
+    const kinds = actionKinds();
     const address = kinds.find((k) => k.kind === 'address');
     const declared = kinds.filter((k) => k.kind !== 'address');
-    const item = (k) => ({ icon: k.icon, label: k.label, onClick: () => addFx(k.make(), k.label) });
+    const item = (k) => ({ icon: k.icon, label: k.label, onClick: () => addAction(k.make(), k.label) });
     openMenu(anchor, [...declared.map(item), ...(declared.length ? ['-'] : []), item(address)], { fromKeyboard: kb });
   };
 
@@ -167,7 +167,7 @@ export function mount(el, ctx) {
     }
   };
 
-  // ── the graphic manifest behind a graphic effect (the OGraf panel API; ograf may not be running) ──
+  // ── the graphic manifest behind a graphic action (the OGraf panel API; ograf may not be running) ──
   const defaultsOf = (manifest) => Object.fromEntries(Object.entries(manifest?.schema?.properties ?? {}).filter(([, p]) => p && 'default' in p).map(([k, p]) => [k, p.default]));
   async function ensureGfx(id) {
     if (!id) return null;
@@ -218,7 +218,7 @@ export function mount(el, ctx) {
   ctx.kv.watch('command.>', (k, v) => (v === undefined ? backendCommands.delete(k.slice('command.'.length)) : backendCommands.add(k.slice('command.'.length))));
   const usedKeys = new Set();
   const collectKeys = (rec) => {
-    for (const c of rec?.items ?? []) for (const fx of c?.effects ?? []) if (kindOfFx(fx) === 'param') usedKeys.add(addressOfFx(fx));
+    for (const c of rec?.items ?? []) for (const action of c?.actions ?? []) if (kindOfAction(action) === 'param') usedKeys.add(addressOfAction(action));
   };
   /** Options for the Address field: registered cue items, declared parameters, commands, keys in use. */
   const fieldOptions = () => {
@@ -229,7 +229,7 @@ export function mount(el, ctx) {
       seen.add(o.value);
       out.push(o);
     };
-    for (const item of R.cues.list()) for (const fx of item.effects) add({ value: fx.address, icon: item.icon, label: item.title, title: fx.address });
+    for (const item of R.cues.list()) for (const action of item.actions) add({ value: action.address, icon: item.icon, label: item.title, title: action.address });
     for (const e of schemaList()) {
       if (e.kind !== 'kv' || /[*>]/.test(e.pattern) || isReadOnly(e.schema) || !e.pattern.startsWith(`${e.extId}.`)) continue;
       add({ value: e.pattern, icon: KIND_ICON.param, title: e.pattern, hint: t('cue.kindParam') });
@@ -257,8 +257,8 @@ export function mount(el, ctx) {
       }, 250);
     });
 
-  const lightBody = (fx, i) => {
-    const m = LIGHT_RE.exec(addressOfFx(fx));
+  const lightBody = (action, i) => {
+    const m = LIGHT_RE.exec(addressOfAction(action));
     const chIn = input({
       class: 'sf-in',
       type: 'number',
@@ -272,17 +272,17 @@ export function mount(el, ctx) {
         setAddress(i, `dmx.${m[1]}.ch.${Math.max(1, Math.min(512, Math.round(Number(e.target.value) || 1)))}`);
       },
     });
-    const lvlIn = input({ class: 'sf-in', type: 'number', min: 0, max: 1, step: 0.01, style: 'max-width:110px', value: Number(fx.value ?? 0) || 0, onchange: (e) => patchFx(i, { value: Math.max(0, Math.min(1, Number(e.target.value) || 0)) }) });
+    const lvlIn = input({ class: 'sf-in', type: 'number', min: 0, max: 1, step: 0.01, style: 'max-width:110px', value: Number(action.value ?? 0) || 0, onchange: (e) => patchAction(i, { value: Math.max(0, Math.min(1, Number(e.target.value) || 0)) }) });
     syncFns.push(() => {
-      if (document.activeElement !== lvlIn) lvlIn.value = Number(now()?.effects?.[i]?.value ?? 0) || 0;
+      if (document.activeElement !== lvlIn) lvlIn.value = Number(now()?.actions?.[i]?.value ?? 0) || 0;
     });
     return div({ class: 'rd-row' }, label({ class: 'rd-label' }, b(t('cue.channel')), chIn), label({ class: 'rd-label' }, b(t('cue.level')), lvlIn));
   };
 
-  /** `ograf.<r>.<source>.graphic`: pick the graphic; its data fields become one effect each, with defaults. */
-  const graphicBody = (fx, i) => {
-    const base = GRAPHIC_RE.exec(addressOfFx(fx))[1];
-    const gid = typeof fx.value === 'string' ? fx.value : '';
+  /** `ograf.<r>.<source>.graphic`: pick the graphic; its data fields become one action each, with defaults. */
+  const graphicBody = (action, i) => {
+    const base = GRAPHIC_RE.exec(addressOfAction(action))[1];
+    const gid = typeof action.value === 'string' ? action.value : '';
     const gfx = gfxCache.get(gid) ?? null;
     wantGfx(gid);
     const pick = (e) =>
@@ -291,15 +291,15 @@ export function mount(el, ctx) {
         flush.cancel();
         pendingFocus = i;
         mutateCue((x) => {
-          const effects = x.effects ?? [];
-          const at = effects.findIndex((y) => addressOfFx(y) === `${base}.graphic`);
+          const actions = x.actions ?? [];
+          const at = actions.findIndex((y) => addressOfAction(y) === `${base}.graphic`);
           if (at < 0) return false;
-          effects[at].value = info.id;
+          actions[at].value = info.id;
           // The previous graphic's fields go; the new graphic's fields come with their defaults, right after it.
-          const kept = effects.filter((y) => !addressOfFx(y).startsWith(`${base}.data.`));
-          const start = kept.indexOf(effects[at]) + 1;
+          const kept = actions.filter((y) => !addressOfAction(y).startsWith(`${base}.data.`));
+          const start = kept.indexOf(actions[at]) + 1;
           kept.splice(start, 0, ...Object.entries(defaultsOf(info.manifest)).map(([k, v]) => ({ address: `${base}.data.${k}`, value: v })));
-          x.effects = kept;
+          x.actions = kept;
         });
       });
     return div(
@@ -310,25 +310,25 @@ export function mount(el, ctx) {
         span({ class: 'rd-grow rd-gfx' }, gfx?.name ?? (gid || '—')),
         button({ class: 'sf-mini sc-btn sc-btn-xs', onclick: pick }, t('cue.change')),
       ),
-      !gid ? div({ class: 'rd-hint rd-fx-empty' }, t('cue.noGraphic')) : gfx?.failed ? div({ class: 'rd-hint rd-fx-empty' }, t('cue.fieldsUnavailable')) : null,
+      !gid ? div({ class: 'rd-hint rd-action-empty' }, t('cue.noGraphic')) : gfx?.failed ? div({ class: 'rd-hint rd-action-empty' }, t('cue.fieldsUnavailable')) : null,
     );
   };
 
   /** `ograf.<r>.<source>.data.<field>`: the field's editor from the graphic manifest (when the cue names the graphic). */
-  const dataBody = (fx, i, prop, field) => {
-    const ed = schemaEditor(field, prop, fx.value, {
-      onChange: (_k, val) => queueFx(i, [], val),
+  const dataBody = (action, i, prop, field) => {
+    const ed = schemaEditor(field, prop, action.value, {
+      onChange: (_k, val) => queueAction(i, [], val),
       idPrefix: `rd-${ctx.instanceId}-${i}`,
       filePicker: fileMenu,
       browseTitle: t('cue.pickFile'),
       placeholder: '/files/ograf/media/…',
     });
-    syncFns.push(() => ed.set(now()?.effects?.[i]?.value));
+    syncFns.push(() => ed.set(now()?.actions?.[i]?.value));
     return div({ class: 'rd-field sc-field' }, label({ class: 'rd-label sc-field-label', for: ed.id }, b(shortFieldLabel(prop, field)), infoIcon(prop, field)), ed.el);
   };
-  /** The manifest property of a data-field effect, or null while unknown (then the Address editor shows). */
-  const dataProp = (fx) => {
-    const m = DATA_RE.exec(addressOfFx(fx));
+  /** The manifest property of a data-field action, or null while unknown (then the Address editor shows). */
+  const dataProp = (action) => {
+    const m = DATA_RE.exec(addressOfAction(action));
     if (!m) return null;
     const gid = graphicOfSource(m[1]);
     wantGfx(gid);
@@ -355,9 +355,9 @@ export function mount(el, ctx) {
     };
   };
 
-  const schemaValueBody = (fx, i, hit) => {
-    const ed = recordForm(hit.schema, fx?.value, {
-      onChange: (segments, value) => queueFx(i, segments, value),
+  const schemaValueBody = (action, i, hit) => {
+    const ed = recordForm(hit.schema, action?.value, {
+      onChange: (segments, value) => queueAction(i, segments, value),
       idPrefix: `rd-${ctx.instanceId}-${i}-sch`,
       t: schemaT(hit.extId),
       widgets: { song: songWidget() },
@@ -365,15 +365,15 @@ export function mount(el, ctx) {
       browseTitle: t('cue.pickFile'),
       placeholder: '/files/ograf/media/…',
     });
-    syncFns.push(() => ed.set(now()?.effects?.[i]?.value));
+    syncFns.push(() => ed.set(now()?.actions?.[i]?.value));
     return ed.el;
   };
 
   /** The Address editor: one Address field, then the value (the parameter's form when it declares a schema). */
-  const rawBody = (fx, i) => {
+  const rawBody = (action, i) => {
     const addrId = `rd-${ctx.instanceId}-${i}-address`;
-    const address = addressOfFx(fx);
-    const hit = schemaOfFx(fx);
+    const address = addressOfAction(action);
+    const hit = schemaOfAction(action);
     const addrIn = input({
       id: addrId,
       class: 'sf-in',
@@ -384,14 +384,14 @@ export function mount(el, ctx) {
     });
     autocomplete(addrIn, fieldOptions, {
       onPick: (it) => {
-        if (addressOfFx(now()?.effects?.[i]) !== it.value) pendingFocus = i; // a new address re-renders
+        if (addressOfAction(now()?.actions?.[i]) !== it.value) pendingFocus = i; // a new address re-renders
         setAddress(i, it.value);
       },
     });
     const parts = [div({ class: 'rd-field sc-field' }, label({ class: 'rd-label sc-field-label', for: addrId }, b(t('cue.address'))), addrIn)];
     let valIn = null;
     if (hit) {
-      parts.push(div({ class: 'rd-schema' }, schemaValueBody(fx, i, hit)));
+      parts.push(div({ class: 'rd-schema' }, schemaValueBody(action, i, hit)));
     } else {
       const valId = `rd-${ctx.instanceId}-${i}-value`;
       valIn = input({
@@ -399,54 +399,54 @@ export function mount(el, ctx) {
         class: 'sf-in',
         spellcheck: false,
         placeholder: t('cue.valueHint'),
-        value: valueText(fx.value),
+        value: valueText(action.value),
         onchange: (e) => {
           const value = parseValue(e.target.value);
-          patchFx(i, { value: value === undefined && kindOfFx(now()?.effects?.[i]) === 'param' ? null : value }); // an empty parameter write is null
+          patchAction(i, { value: value === undefined && kindOfAction(now()?.actions?.[i]) === 'param' ? null : value }); // an empty parameter write is null
         },
       });
       parts.push(div({ class: 'rd-field sc-field' }, label({ class: 'rd-label sc-field-label', for: valId }, b(t('cue.value'))), valIn));
     }
     syncFns.push(() => {
-      const cur = now()?.effects?.[i];
-      if (document.activeElement !== addrIn) addrIn.value = addressOfFx(cur);
+      const cur = now()?.actions?.[i];
+      if (document.activeElement !== addrIn) addrIn.value = addressOfAction(cur);
       if (valIn && document.activeElement !== valIn) valIn.value = valueText(cur?.value);
     });
     return div({}, ...parts);
   };
 
-  const fxBody = (fx, i) => {
-    const a = addressOfFx(fx);
-    if (GRAPHIC_RE.test(a)) return graphicBody(fx, i);
-    const data = dataProp(fx);
-    if (data) return dataBody(fx, i, data.prop, data.field);
-    if (LIGHT_RE.test(a)) return lightBody(fx, i);
+  const actionBody = (action, i) => {
+    const a = addressOfAction(action);
+    if (GRAPHIC_RE.test(a)) return graphicBody(action, i);
+    const data = dataProp(action);
+    if (data) return dataBody(action, i, data.prop, data.field);
+    if (LIGHT_RE.test(a)) return lightBody(action, i);
     // A registered item's parameter with a schema: just its form (the address is in the card header).
-    const hit = cueItemFor(a, R.cues.list()) ? schemaOfFx(fx) : null;
-    if (hit) return schemaValueBody(fx, i, hit);
-    return rawBody(fx, i); // anything else, or a fresh empty effect
+    const hit = cueItemFor(a, R.cues.list()) ? schemaOfAction(action) : null;
+    if (hit) return schemaValueBody(action, i, hit);
+    return rawBody(action, i); // anything else, or a fresh empty action
   };
 
-  const Fx = (fx, i, total) => {
-    const kind = kindOfFx(fx);
-    const a = addressOfFx(fx);
+  const Action = (action, i, total) => {
+    const kind = kindOfAction(action);
+    const a = addressOfAction(action);
     const cue = cueItemFor(a, R.cues.list());
     const raw = !cue && kind !== 'note';
-    const title = cue?.title ?? (kind === 'note' ? t('cue.effectNew') : '');
+    const title = cue?.title ?? (kind === 'note' ? t('cue.actionNew') : '');
     return div(
-      { class: 'rd-fx' },
+      { class: 'rd-action' },
       div(
-        { class: 'rd-fx-h', title: a || title },
+        { class: 'rd-action-h', title: a || title },
         span({ class: 'rd-ico' }, ctx.ui.iconEl(cue?.icon ?? KIND_ICON[kind] ?? 'actions', { size: 12 })),
-        title ? span({ class: 'rd-fx-kind' }, title) : null,
-        a ? span({ class: cx('rd-fx-subj', !raw && 'rd-tech') }, a) : null,
-        isFxIncomplete(fx) ? span({ class: 'rd-fx-warn', role: 'img', 'aria-label': t('cue.incomplete'), title: t('cue.incomplete') }, ctx.ui.iconEl('warning', { size: 11 })) : null,
+        title ? span({ class: 'rd-action-kind' }, title) : null,
+        a ? span({ class: cx('rd-action-subj', !raw && 'rd-tech') }, a) : null,
+        isActionIncomplete(action) ? span({ class: 'rd-action-warn', role: 'img', 'aria-label': t('cue.incomplete'), title: t('cue.incomplete') }, ctx.ui.iconEl('warning', { size: 11 })) : null,
         span({ class: 'rd-grow' }),
-        ctx.ui.IconBtn({ class: 'rd-act', icon: 'arrowUp', disabled: i === 0, title: t('cue.up'), onClick: () => moveFx(i, -1) }),
-        ctx.ui.IconBtn({ class: 'rd-act', icon: 'arrowDown', disabled: i === total - 1, title: t('cue.down'), onClick: () => moveFx(i, 1) }),
-        ctx.ui.IconBtn({ class: 'rd-act del', icon: 'close', title: t('cue.removeEffect'), onClick: () => removeFx(i) }),
+        ctx.ui.IconBtn({ class: 'rd-act', icon: 'arrowUp', disabled: i === 0, title: t('cue.up'), onClick: () => moveAction(i, -1) }),
+        ctx.ui.IconBtn({ class: 'rd-act', icon: 'arrowDown', disabled: i === total - 1, title: t('cue.down'), onClick: () => moveAction(i, 1) }),
+        ctx.ui.IconBtn({ class: 'rd-act del', icon: 'close', title: t('cue.removeAction'), onClick: () => removeAction(i) }),
       ),
-      div({ class: 'rd-fx-b' }, fxBody(fx, i)),
+      div({ class: 'rd-action-b' }, actionBody(action, i)),
     );
   };
 
@@ -477,7 +477,7 @@ export function mount(el, ctx) {
           selId.val,
           c.enabled === false ? 'off' : 'on',
           c.continue ?? 'manual',
-          (c.effects ?? []).map((fx) => `${addressOfFx(fx)}#${GRAPHIC_RE.test(addressOfFx(fx)) ? String(fx.value ?? '') : ''}${isFxIncomplete(fx) ? '!' : ''}`).join('|'),
+          (c.actions ?? []).map((action) => `${addressOfAction(action)}#${GRAPHIC_RE.test(addressOfAction(action)) ? String(action.value ?? '') : ''}${isActionIncomplete(action) ? '!' : ''}`).join('|'),
         ].join(':');
 
   function renderBody() {
@@ -516,8 +516,8 @@ export function mount(el, ctx) {
     syncFns.push(syncWait);
     syncWait();
 
-    const fxs = c.effects ?? [];
-    const kinds = effectKinds();
+    const actions = c.actions ?? [];
+    const kinds = actionKinds();
     body.replaceChildren(
       div(
         { class: 'rd-sec' },
@@ -528,25 +528,25 @@ export function mount(el, ctx) {
         { class: 'rd-sec' },
         div(
           { class: 'rd-sec-h' },
-          t('cue.effects'),
-          span({ class: 'rd-count' }, String(fxs.length)),
+          t('cue.actions'),
+          span({ class: 'rd-count' }, String(actions.length)),
           span({ class: 'rd-grow' }),
           button({ class: 'sf-mini sc-btn sc-btn-xs', title: t('cue.addTitle'), onclick: (e) => addMenu(e.currentTarget, e.detail === 0) }, ctx.ui.iconEl('plus', { size: 10 }), ` ${t('cue.add')}`),
         ),
-        fxs.length
-          ? fxs.map((fx, i) => Fx(fx, i, fxs.length))
+        actions.length
+          ? actions.map((action, i) => Action(action, i, actions.length))
           : div(
               { class: 'rd-empty' },
-              t('cue.emptyEffects'),
+              t('cue.emptyActions'),
               div(
                 { class: 'rd-add-grid' },
-                kinds.map((k) => button({ class: 'rd-add-opt sc-btn sc-btn-sm', title: k.label, onclick: () => addFx(k.make(), k.label) }, span({ class: 'rd-ico' }, ctx.ui.iconEl(k.icon, { size: 12 })), k.label)),
+                kinds.map((k) => button({ class: 'rd-add-opt sc-btn sc-btn-sm', title: k.label, onclick: () => addAction(k.make(), k.label) }, span({ class: 'rd-ico' }, ctx.ui.iconEl(k.icon, { size: 12 })), k.label)),
               ),
             ),
       ),
     );
     if (pendingFocus >= 0) {
-      body.querySelectorAll('.rd-fx')[pendingFocus]?.querySelector('.rd-fx-b input:not([type=radio]), .rd-fx-b button')?.focus();
+      body.querySelectorAll('.rd-action')[pendingFocus]?.querySelector('.rd-action-b input:not([type=radio]), .rd-action-b button')?.focus();
       pendingFocus = -1;
     }
   }

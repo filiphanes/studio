@@ -14,7 +14,7 @@
     "rundown.cue": {
       "song": {
         "icon": "lyrics",
-        "effects": [
+        "actions": [
           {
             "address": "lyrics.song",
             "value": ""

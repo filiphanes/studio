@@ -1,9 +1,9 @@
 /**
  * Rundown backend: the cue engine. A rundown is a cue list in KV (rundown.list.<id>); each cue is a flat list of
- * effects — parameter writes, command runs and, rarely, bus publishes. This process owns the playhead (KV
+ * actions — parameter writes, command runs and, rarely, bus publishes. This process owns the playhead (KV
  * rundown.live, restored after a crash) and fires cues on GO and on a write of rundown.cue.
  *
- * The model is deliberately dumb: kinds and pickers live in the panels; the engine only knows effects. An effect
+ * The model is deliberately dumb: kinds and pickers live in the panels; the engine only knows actions. An action
  * has one **address** and a value, in the grammar every extension shares (address.js):
  *   <key>                 a parameter write (KV), e.g. lyrics.song "…", lyrics.index 0 — awaited in order
  *   $command.<ext>.<id>   run an operator command (a request; the value is its argument; awaited)
@@ -17,9 +17,9 @@
  * Output (KV, read-only)
  *   rundown.live     { list, cue, index } — the playhead; restored after a restart, chains are not resumed
  * Records (KV, edited by the panels with revision checks)
- *   rundown.list.<id>  { id, name, items: [{ id, title, effects: [{ address, value }], continue, postWait, enabled }] }
+ *   rundown.list.<id>  { id, name, items: [{ id, title, actions: [{ address, value }], continue, postWait, enabled }] }
  * Commands  command.rundown.go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset
- * Events    event.rundown.error — an effect failed (address: the effect's address); firing continues, the show is
+ * Events    event.rundown.error — an action failed (address: the action's address); firing continues, the show is
  *           never stuck
  */
 import { addressKind, makeAddressCheck, targetOf } from './address.js';
@@ -27,7 +27,7 @@ import { isValidSubject } from '../../public/subject.js';
 
 const isValidAddress = makeAddressCheck(isValidSubject);
 
-/** How long a cue waits for a command effect's reply before reporting it failed (and moving on). */
+/** How long a cue waits for a command action's reply before reporting it failed (and moving on). */
 const COMMAND_TIMEOUT = 4000;
 
 export async function activate({ bus, kv, log, warn, commands, params, events, extension, createPresenter }) {
@@ -58,13 +58,13 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     return id;
   };
 
-  /** Fire one cue's effects in order. A failed effect is an event; the next effect still fires. */
+  /** Fire one cue's actions in order. A failed action is an event; the next action still fires. */
   const fire = async (list, item) => {
-    for (const fx of Array.isArray(item?.effects) ? item.effects : []) {
-      const address = typeof fx?.address === 'string' ? fx.address.trim() : '';
+    for (const action of Array.isArray(item?.actions) ? item.actions : []) {
+      const address = typeof action?.address === 'string' ? action.address.trim() : '';
       const kind = addressKind(address);
-      if (kind === 'note') continue; // an effect still being written in the Cue panel
-      const value = Object.hasOwn(fx, 'value') ? fx.value : undefined;
+      if (kind === 'note') continue; // an action still being written in the Cue panel
+      const value = Object.hasOwn(action, 'value') ? action.value : undefined;
       try {
         if (!isValidAddress(address)) throw new Error(`invalid address "${address}"`);
         const target = targetOf(address);
@@ -81,7 +81,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
   };
   function report(item, list, address, err) {
     warn(`cue "${item?.title ?? item?.id ?? '?'}" ${address}: ${err.message}`);
-    events.error('error', `${item?.title ?? item?.id ?? '?'}: ${address}: ${err.message}`, { code: 'effect', address, data: { list: list?.id, cue: item?.id } });
+    events.error('error', `${item?.title ?? item?.id ?? '?'}: ${address}: ${err.message}`, { code: 'action', address, data: { list: list?.id, cue: item?.id } });
   }
 
   /** Playhead position in `items`, or −1. Falls back to the stored index if the cue was deleted mid-show. */
