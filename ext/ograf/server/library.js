@@ -29,7 +29,7 @@ export function createLibrary(ctx, og) {
 
   /** id → { manifest, presets, baseUrl, file, abs, mtime, birthtime } */
   const graphics = new Map();
-  const hidden = new Set(); // graphics deleted through the Server API: unlisted and unloadable
+  const hidden = new Set(); // graphics deleted through the Server API: hidden and unloadable
 
   /**
    * Factory presets are read-only entries in a graphic's manifest:
@@ -128,8 +128,7 @@ export function createLibrary(ctx, og) {
     ctx.events.emit('presets'); // factory presets are part of the scan
   }
 
-  const unlisted = (g) => g.manifest.v_unlisted === true;
-  const visibleGraphics = () => [...graphics.values()].filter((g) => !hidden.has(g.manifest.id) && !unlisted(g));
+  const visibleGraphics = () => [...graphics.values()].filter((g) => !hidden.has(g.manifest.id));
   const getGraphic = (id) => {
     const g = graphics.get(id);
     if (!g || hidden.has(id)) throw notFound(`Graphic "${id}"`);

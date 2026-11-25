@@ -37,7 +37,6 @@ export function createPresets(ctx, og) {
 
   function presetInfo(preset, graphicId, factory) {
     const g = graphics.get(graphicId);
-    // Unlisted graphics are retired aliases: still loadable by id, so a user preset may reference them.
     const available = !!g && !hidden.has(g.manifest.id);
     return {
       id: factory ? `manifest:${graphicId}:${preset.id}` : `user:${preset.key}`,

@@ -70,7 +70,7 @@ export function createApi(ctx, og) {
       /^\/graphics\/([^/]+)$/,
       async ([id], req) => {
         const g = getGraphic(id);
-        hidden.add(g.manifest.id); // unlisted right away; on-air instances keep working
+        hidden.add(g.manifest.id); // hidden right away; on-air instances keep working
         await kv.put('config.ograf.hidden', [...hidden]);
         if (req.query.force === 'true' || req.query.force === '1') {
           // Delete through the hub's /files API (like every write): the rules live in one place and

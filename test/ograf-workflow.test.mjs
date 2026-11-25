@@ -743,11 +743,11 @@ test('Server API clear, step, duration, custom action and epoch details follow t
 
   // Static action duration reaches the source state for the row progress background.
   await request('ograf.clear', { renderer: 'main', filters: [] });
-  const lt = await load(5, 'lower-third');
+  const lt = await load(5, 'lower-third-animated');
   const ltSrc = await byId(lt.graphicInstanceId);
   assert.equal(ltSrc.data.v_epochID, lt.graphicInstanceId);
   assert.equal('epochID' in ltSrc.data, false);
-  await request('ograf.play', { renderer: 'main', graphicInstanceId: lt.graphicInstanceId, key: 'lower-third', layer: 5 });
+  await request('ograf.play', { renderer: 'main', graphicInstanceId: lt.graphicInstanceId, key: 'lower-third-animated', layer: 5 });
   const acting = await until(async () => {
     const l = await byId(lt.graphicInstanceId);
     return l?.action?.type === 'playAction' ? l : null;

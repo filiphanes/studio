@@ -67,14 +67,10 @@ export const channelAccepts = (kind, itemKind) => !kind || kind === 'any' || !it
  */
 const GRAPHIC_KINDS = {
   image: 'image',
-  'image-url': 'image',
-  'image-sequence': 'image',
   slideshow: 'image',
   video: 'video',
-  'video-url': 'video',
   'lower-clip': 'video',
   audio: 'audio',
-  'audio-url': 'audio',
   'media-url': 'any',
   youtube: 'external',
   'image-with-message': 'image',

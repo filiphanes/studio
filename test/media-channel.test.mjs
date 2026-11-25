@@ -20,7 +20,7 @@ test('media files and graphics map to the channel kinds', () => {
   assert.equal(mediaKindOfFile('bed.m4a'), 'audio');
   assert.equal(mediaKindOfFile('notes.pdf'), null);
   assert.equal(mediaKindOfGraphic('video'), 'video');
-  assert.equal(mediaKindOfGraphic('image-url'), 'image');
+  assert.equal(mediaKindOfGraphic('slideshow'), 'image');
   assert.equal(mediaKindOfGraphic('media-url'), 'any');
   assert.equal(mediaKindOfGraphic('church-bg-aurora'), 'any');
   assert.equal(mediaKindOfGraphic('youtube'), 'external');

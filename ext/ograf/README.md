@@ -77,6 +77,5 @@ source rewrites nothing; a rename moves its links with the key.
   content, do not edit them casually) and `files/ograf/paper-shaders/` (26 graphics generated from Paper Shaders
   0.0.77, Apache-2.0: one shader per graphic, its visual params as data fields, its official looks as
   `v_presets`; OGraf's source transform is authoritative, so the shaders' `sizing` fields are not exposed).
-- `v_unlisted: true` in a graphic manifest keeps it loadable by id but out of the Browser and the graphics list.
 - Presets: factory presets are the manifest's `v_presets` (read-only); operator presets live in
   `ograf.presets.<id>`. Applying one never overwrites linked fields: the links are reapplied after it.
