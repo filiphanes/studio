@@ -33,33 +33,15 @@
   "outputs": [
     {
       "id": "full",
-      "title": "Lyrics – full screen",
-      "url": "output.html",
-      "i18n": {
-        "sk": {
-          "title": "Texty – celá obrazovka"
-        }
-      }
+      "url": "output.html"
     },
     {
       "id": "lower",
-      "title": "Lyrics – lower third",
-      "url": "output.html?mode=lower",
-      "i18n": {
-        "sk": {
-          "title": "Texty – spodný pás"
-        }
-      }
+      "url": "output.html?mode=lower"
     },
     {
       "id": "key",
-      "title": "Lyrics – lower third (transparent)",
-      "url": "output.html?mode=lower&bg=transparent",
-      "i18n": {
-        "sk": {
-          "title": "Texty – spodný pás (priehľadný)"
-        }
-      }
+      "url": "output.html?mode=lower&bg=transparent"
     }
   ],
   "properties": {

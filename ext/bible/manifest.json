@@ -25,33 +25,15 @@
   "outputs": [
     {
       "id": "lower",
-      "title": "Bible – lower third",
-      "url": "output.html",
-      "i18n": {
-        "sk": {
-          "title": "Biblia – spodný pás"
-        }
-      }
+      "url": "output.html"
     },
     {
       "id": "full",
-      "title": "Bible – full screen",
-      "url": "output.html?mode=full",
-      "i18n": {
-        "sk": {
-          "title": "Biblia – celá obrazovka"
-        }
-      }
+      "url": "output.html?mode=full"
     },
     {
       "id": "key",
-      "title": "Bible – lower third (transparent)",
-      "url": "output.html?bg=transparent",
-      "i18n": {
-        "sk": {
-          "title": "Biblia – spodný pás (priehľadný)"
-        }
-      }
+      "url": "output.html?bg=transparent"
     }
   ],
   "properties": {

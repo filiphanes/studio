@@ -64,7 +64,10 @@ public/
                       composed of kv.js, services.js, hub-info.js and payload.js (JSON payloads)
   events.js           the event shape (event.<origin>.<name>): emit, parse, subscribe
   registry.js         registry records + the extension manifest → panel, output and command definitions
-  extensions.js       extension status (KV) merged with the static manifest (/ext/<id>/manifest.json, once per rev)
+  commands.js         the command registry (@studio/commands): handlers, run(), shortcuts and their keymap.* overrides
+  i18n.js             t(), ownText(), plural rules, catalogs (@studio/i18n)
+  extensions.js       extension status (KV) merged with the static manifest (/ext/<id>/manifest.json, once per rev),
+                      and contributions(point) (@studio/extensions)
   subject.js          NATS subject rules (the Go core has the same rules in core/hub/subject.go)
   presenter.js        presenter kit for live-output extensions (stage core, output page, monitor, transport)
   media-channel.js    media channel contract shared by the Media panel, its backend and OGraf
@@ -87,7 +90,7 @@ ext/
   dmx/                Art-Net sim backend + fader UI
   lyrics/             LenVerse songs: Verses and Library panels + output pages (the Rundown imports setlists)
   bible/              Bible verse presenter on web-overlays data (VanJS UI) + OBS output page
-  ograf/              EBU OGraf server (/ograf/v1) with renderer pages
+  ograf/              EBU OGraf server (/ograf/v1) with renderer pages; the server modules are in server/ (README.md there)
   media/              media channels: switch images/videos into linked OGraf sources
   displays/           the Displays panel, and the backend that detects the hub machine's displays (OS level) and
                       launches and supervises the browser windows; plan.js is shared by both
@@ -329,11 +332,13 @@ table.expandAll(); table.collapseAll();
 
 ### Output pages
 
-Extensions declare pages meant for OBS/vMix or monitors in their manifest. They show up as shortcuts in the Web panel and the Extensions panel:
+Extensions declare pages meant for OBS/vMix or monitors in their manifest. They show up as shortcuts in the Web panel, the Extensions panel and the Displays panel:
 
 ```json
-"outputs": [{ "id": "lower", "title": "Lyrics – lower third", "url": "output.html?mode=lower", "i18n": { "sk": { "title": "Texty – spodný pás" } } }]
+"outputs": [{ "id": "lower", "url": "output.html?mode=lower" }]
 ```
+
+The title is `outputs.lower` in the extension's catalogs (`"outputs.lower": "Lyrics – lower third"`). A backend can also offer pages at runtime by writing `output.<ext>.<id>` = `{ url, title }` itself (OGraf does this for each renderer, whose name the operator chooses).
 
 ### Panel page
 
@@ -373,7 +378,8 @@ The UI ships in **English** and **Slovak**. The `EN`/`SK` button in the header s
 - `public/i18n.js` is the shared runtime (one instance per page, import-mapped as `@studio/i18n`). It provides `t(key, params)` with `{name}` interpolation and plural forms via `Intl.PluralRules` (`key.one`, `key.few`, `key.other`), plus `localized(record, field)`, `formatDate` and `formatNumber`.
 - Catalogs are flat JSON files: `public/locales/<lang>.json` for the shell and `ext/<id>/locales/<lang>.json` for extensions. Nothing is declared: the hub lists the files in `ext/<id>/locales/` and reports the languages in `ext.<id>`. The shell loads them before mounting the extension's panels, and editing them hot-reloads like any UI file.
 - In panels, `ctx.t('key', params)` looks up the extension's catalog first, then the shell's (shared strings such as `common.onAir`), then English, then returns the key itself. `ctx.i18n` gives the rest of the API.
-- Names and descriptions in manifests are translated in place: `"i18n": { "sk": { "name": "…", "description": "…" } }` at the extension level and `"i18n": { "sk": { "title": "…", "description": "…" } }` on each panel. Layouts work the same way (`i18n.sk.name`). Renaming a layout replaces its translations with your custom name.
+- **Titles of declarations** (panels, commands, outputs, contributions) are their path in the manifest: `panels.<id>`, `commands.<id>`, `outputs.<id>`, `contributes.<point>.<id>`, plus `.description` (see [Writing an extension](#writing-an-extension)). `ownText(key, ns)` reads them from the extension's own catalog only and returns `null` when missing, so a title never falls back to a shell string with the same key; the caller shows the id instead.
+- The extension's own name and description are translated in its manifest: `"i18n": { "sk": { "name": "…", "description": "…" } }`. Layouts work the same way (`i18n.sk.name`). Renaming a layout replaces its translations with your custom name.
 - To add a language, add it to `LANGUAGES` in `public/i18n.js` and drop a `<lang>.json` next to each `en.json`.
 
 Not translated on purpose: data coming from drivers (file titles, channel names), log output, and established broadcast terms such as BLACKOUT, MASTER, TALLY and PROGRAM.
@@ -440,7 +446,7 @@ go run ./core/release smoke dist/release/studio-hub-1.0.0-macos-arm64/studio-hub
 ## Bus & KV
 
 - **The wire** is the NATS protocol everywhere. The browser client writes everything published in one task as one WebSocket message.
-- **Request/reply** is NATS request/reply: `await bus.request('my.subject', { q })` publishes with a private `_INBOX.*` reply subject. A request nobody serves fails at once ("no responders") instead of timing out. The bundled panels no longer reach a backend this way — the lyrics, Bible, rundown and OGraf panel APIs moved to their extension `http` mounts (`/lyrics/v1`, `/bible/v1`, `/rundown/v1`, `/ograf/v1/panel`), and state reads/writes use KV. Request/reply remains for NATS-native clients (`nats req`, other hubs) and for the hub's own `studio-hub` control service.
+- **Request/reply** is NATS request/reply: `await bus.request('my.subject', { q })` publishes with a private `_INBOX.*` reply subject. A request nobody serves fails at once ("no responders") instead of timing out. It is how panels reach their backends (`<ext>.<op>` endpoints, see **Requests** in [Writing an extension](#writing-an-extension)), how commands run (`command.<ext>.<id>`), and the hub's own `studio-hub` control service.
 - **Services** follow the [NATS Services Framework](https://docs.nats.io/using-nats/developer/services): `bus.serve(subject, fn)` adds an endpoint to the client's service, which is named after the extension for backends (`studio-hub` for the hub's own control, `ograf-renderer` for renderer pages, `studio-browser` for other pages). Every service answers the standard `$SRV.PING|INFO|STATS` discovery, so `nats micro ls`, `nats micro info lyrics` and `nats micro stats ograf` list endpoints with request counts, errors and processing times; the System Health panel shows the same. Queue groups are off, so every server of a subject receives each request (two renderer pages for one renderer both execute) and the first reply wins.
 - **Errors** are standard service errors: a handler that throws (an `Error` whose `code` is a number sets the code, default 500) answers with the `Nats-Service-Error` and `Nats-Service-Error-Code` headers, and `bus.request()` rejects with an `Error` carrying `message` and `code`.
 - **State is KV; the bus carries what is not state.** The studio is stateful, in one model for every extension (lighting, audio, video, graphics alike):
@@ -461,22 +467,51 @@ go run ./core/release smoke dist/release/studio-hub-1.0.0-macos-arm64/studio-hub
   | Media (per channel `channel.media.<ch>` = `{ name, kind, order? }`) | `media.<ch>.file` URL (a take: plays from the start) · `.paused` · `.blank` (true stops) · `.position` s (seek) · `.loop` · `.volume` 0–100 · `.speed` 0.25–4 · `.in` / `.out` s (0 = none) · `.duration` s | `media.<ch>.live` (transport record: `startedAt` on the hub clock) | `playPause`, `stop`, `restart` (arg `{ channel }`) | `error` |
 
   Backends answer reads as NATS service endpoints (`bus.request(subject, data)`). Lyrics: `lyrics.search` `{ q, limit? }`, `lyrics.lists`, `lyrics.folders`, `lyrics.folder` `"folder"`, `lyrics.saveList` `{ id, songs }`, `lyrics.createList` `{ name }` (the Rundown imports a setlist through `lyrics.lists`). Bible: `bible.translations`, `bible.lookup` `{ q, t }` or `{ t, book, chapter }`, `bible.search` `{ q, t, limit? }`. OGraf: `ograf.<op>` (see OGraf above).
-- **KV** holds all state late joiners need: the parameters and read-only properties above, `channel.<ext>.<id>`, `panel.<ext>.<panel>`, `command.<ext>.<id>`, `ext.<id>` (live status only — the static manifest is `/ext/<id>/manifest.json`), `layout.<preset>`, `timer.onair`, `config.displays.plan` (display/window plan of the hub's displays), `ograf.presets.<id>` (operator presets for graphic params), `presence.<layout>.<client>` (plain client name, ephemeral shell presence). A manifest's `schemas` declares the parameters and outputs (see "Value schemas"); it is static manifest data, never a KV key. `watch(pattern)` first replays the current entries and then streams changes. After a reconnect, keys deleted in the meantime are reported as deletions. **The key is the unit of atomic change:** values that must change together are one record; everything else is its own key, so writes stay small and two operators editing different things never collide (`kv.put(key, value, { expect })` protects a record several clients edit). KV lives in JetStream and bus messages don't, so the two are not ordered with each other: a backend that replies to a request after changing KV, and wants the requester to see the change, should `await kv.put(…)` before replying.
+- **KV** holds all state late joiners need: the parameters and read-only properties above, `channel.<ext>.<id>`, `panel.<ext>.<panel>`, `command.<ext>.<id>`, `keymap.<command id>` (shortcut overrides), `ext.<id>` (live status only — the static manifest is `/ext/<id>/manifest.json`), `layout.<preset>`, `timer.onair`, `config.displays.plan` (display/window plan of the hub's displays), `ograf.presets.<id>` (operator presets for graphic params), `presence.<layout>.<client>` (plain client name, ephemeral shell presence). A manifest's `properties` declare the parameters and read-only properties (see "The interface is declared"); they are static manifest data, never KV keys. `watch(pattern)` first replays the current entries and then streams changes. After a reconnect, keys deleted in the meantime are reported as deletions. **The key is the unit of atomic change:** values that must change together are one record; everything else is its own key, so writes stay small and two operators editing different things never collide (`kv.put(key, value, { expect })` protects a record several clients edit). KV lives in JetStream and bus messages don't, so the two are not ordered with each other: a backend that replies to a request after changing KV, and wants the requester to see the change, should `await kv.put(…)` before replying.
 - **Slow consumers:** NATS disconnects a client that falls too far behind (64 MB pending, or a write stuck for 10 s); a browser then reconnects and its KV watches resync. The hub logs how many it disconnected.
-- `layout.*`, `config.*`, `channel.*` and `timer.*` are persisted to `data/state.json`. Delete that file to reset.
+- `layout.*`, `config.*`, `channel.*`, `timer.*` and `keymap.*` are persisted to `data/state.json`. Delete that file to reset.
 - **An extension's own KV keys persist by default:** every key under `<its id>.` is saved in `data/state.json` and restored before the backend starts, so the extension just reads them back with `kv.get` — no manifest entry needed. To opt a momentary key out, declare it with `"persist": false` in its property schema (e.g. `"my-ext.*.meter": { "type": "number", "persist": false }`; wildcards allowed, only the extension's own keys). Read-only outputs stay persisted unless marked: presenters resume from their saved `*.live` record after a restart, so what is on air comes back. Writes are throttled to once every 2 s, so keep high-rate data on bus subjects anyway. Saved keys of a disabled or missing extension stay in the file.
 
 ## Writing an extension
 
 ```
 ext/my-ext/
-  manifest.json      { id, name, version, backend?: "backend.js", properties?, commands?, events? }
+  manifest.json      { id, name, version, backend?: "backend.js", properties?, commands?, events?, contributes? }
   backend.js         export async function activate(ctx) { …; return cleanup }   // runs in its own process
   panels/faders.js   export const icon = 'faders'; export function mount(container, ctx) { …; return cleanup }
   locales/en.json    { "panels.faders": "Faders", "panels.faders.description": "…", "commands.next": "Next" }
 ```
 
-**Panels are files:** every `panels/<id>.js` is the panel `<my-ext>/<id>`, with no manifest entry. Its title and description are the locale keys `panels.<id>[.description]` (a declaration's title is its path in the manifest: also `commands.<id>`, `outputs.<id>`, `contributes.<point>.<id>`), and its icon is the literal `export const icon = '…'` at the top of the module, which the hub reads without running it (the module can use the same export). A manifest `"panels": [{ id, module, icon }]` entry is only needed for a module elsewhere or to override the icon. Panels are plain ES modules: the shell imports `<baseUrl><module>` directly (cache-busted with the extension's `rev`), and everything a panel shares with the shell — the bus, VanJS, the UI kit — resolves through the import map the hub injects into every page, so every panel gets the same instances. No manifest format, build step or bundler in between.
+**The manifest** is the extension's whole declaration; browsers read it from `/ext/<id>/manifest.json` and the hub warns about entries that cannot work, without refusing the extension.
+
+| Key | What it declares |
+| --- | --- |
+| `id`, `name`, `version`, `description`, `author` | Identity. The id is the folder name and the extension's namespace (see **Id** below) |
+| `i18n` | `{ "<lang>": { "name", "description" } }`: the extension's own name and description in other languages |
+| `backend` | How to start its process (see the table below); omit it for a UI-only extension |
+| `config` | Defaults passed to the backend (`ctx.config`) |
+| `properties` | Its KV keys with JSON Schemas: parameters, read-only properties (`readOnly`), keys kept out of `data/state.json` (`"persist": false`) |
+| `commands` | What an operator can run: `{ "<id>": { input?, output?, keys?, scope?, safe?, idempotent? } }` (see [Commands](#commands-and-keyboard-shortcuts)) |
+| `events` | What it announces: `{ "<name>": { data? } }`, or a stream `{ "subject": "<id>.…" }` |
+| `contributes` | What it offers another extension: `{ "<owner>.<point>": { "<id>": { … } } }` (see **Contributions** below) |
+| `outputs` | Browser-source pages: `[{ "id", "url" }]`, listed in the Web panel's ★ menu and the Displays panel |
+| `panels` | Only for a panel module outside `panels/` or to override an icon: `[{ "id", "module", "icon" }]` |
+| `http` | Path prefixes the hub forwards to the backend, only for external HTTP standards (see **HTTP endpoints**) |
+
+**Locale keys of declarations are their path in the manifest.** In `ext/<id>/locales/<lang>.json`, a declaration's title is the key of its path, with no extension prefix (the catalog is already the extension's) and plural like the manifest's collections; `.description` adds the description:
+
+```json
+{
+  "panels.faders": "Faders",           "panels.faders.description": "8-channel fader bank",
+  "commands.next": "Next verse",       "commands.next.description": "Take the next verse of the loaded song",
+  "outputs.lower": "Lyrics – lower third",
+  "contributes.rundown.cue.song": "Song"
+}
+```
+
+These titles are looked up in the extension's own catalog only (`ownText`, see [Languages](#languages-i18n)): a missing one shows the id, never an unrelated shell string. Everything else in the catalog (`schemas.…` for `titleKey`s, a panel's own strings) is free-form.
+
+**Panels are files:** every `panels/<id>.js` is the panel `<my-ext>/<id>`, with no manifest entry. Its title and description are the locale keys `panels.<id>[.description]`, and its icon is the literal `export const icon = '…'` at the top of the module, which the hub reads without running it (the module can use the same export). A manifest `"panels": [{ id, module, icon }]` entry is only needed for a module elsewhere or to override the icon. Panels are plain ES modules: the shell imports `<baseUrl><module>` directly (cache-busted with the extension's `rev`), and everything a panel shares with the shell — the bus, VanJS, the UI kit — resolves through the import map the hub injects into every page, so every panel gets the same instances. No manifest format, build step or bundler in between.
 
 **Backends in any language.** Each backend is its own process, supervised by the hub (crash → restart with backoff), and a plain NATS client of the hub. The manifest's `backend` says how to start it:
 
@@ -539,7 +574,7 @@ export async function activate({ params, commands, createPresenter }) {
 - **Commands** are what the backend serves on `command.<ext>.<id>`: `input` is the argument's schema (coerced, and an invalid argument fails with code 400 before the handler runs; the Rundown Cue editor renders it as the form for a `$command.…` action), `output` the reply's, `keys`/`scope` the default shortcut, `safe`/`idempotent` what running it twice does. The backend only supplies the code: `ctx.commands.registerAll({ next: () => …, playPause: (arg) => … })`.
 - **Events** are `event.<ext>.<name>` notifications whose `data` the schema describes, or, with a `subject` (its own `<id>.…`), a stream published there.
 
-The hub warns about entries that cannot work at load. The supported subset is `type`, `enum`, `const`, `default`, `minimum`/`maximum`, `minLength`/`maxLength`, `pattern`, `items`, `minItems`/`maxItems`, `properties`, `required`, `additionalProperties`, local `$defs`/`$ref` and `readOnly`; `x-ui` adds `widget`, `order`, `readOnly` and `labels` (locale keys), and `titleKey`/`descriptionKey` resolve in the extension's catalog (literal `title`/`description` stay for third-party GDD graphics). The KV Browser's expanded value renders the form with a `Form`/`JSON` switch; the Rundown Cue editor uses the same schemas for its parameter writes, command arguments and stream payloads. Generated writes are revision-checked (`kv.put(key, value, { expect })`): a competing edit is merged onto the fresh record, and a field that breaks a type/range/enum/pattern rule is not written. A widget named in `x-ui.widget` is supplied by the panel (`song`, `go-live` in the Rundown); an unknown widget falls back to its JSON type.
+The hub warns about entries that cannot work at load. The supported subset is `type`, `enum`, `const`, `default`, `minimum`/`maximum`, `minLength`/`maxLength`, `pattern`, `items`, `minItems`/`maxItems`, `properties`, `required`, `additionalProperties`, local `$defs`/`$ref` and `readOnly`, plus `persist` (`false` keeps one of the extension's own keys out of `data/state.json`); `x-ui` adds `widget`, `order`, `readOnly` and `labels` (locale keys), and `titleKey`/`descriptionKey` resolve in the extension's catalog (literal `title`/`description` stay for third-party GDD graphics). The KV Browser's expanded value renders the form with a `Form`/`JSON` switch; the Rundown Cue editor uses the same schemas for its parameter writes, command arguments and stream payloads. Generated writes are revision-checked (`kv.put(key, value, { expect })`): a competing edit is merged onto the fresh record, and a field that breaks a type/range/enum/pattern rule is not written. A widget named in `x-ui.widget` is supplied by the panel (`song`, `go-live` in the Rundown); an unknown widget falls back to its JSON type.
 
 **File storage.** Every extension gets its own folder, `files/<extension id>/` (next to `data/`), served over HTTP at `/files/<extension id>/…`. There is also `shared` for files that several extensions use. Use it for media and assets people upload: backgrounds, logos, videos, fonts, imports. Stored files can be used directly in `<img>`, `<video>` (seeking works through Range requests), CSS or output pages.
 
@@ -576,9 +611,51 @@ ograf.main.meter.link.level                 "dmx.main.master"          (any key 
 
 The Inspector's ⇠ menu suggests the lyrics, Bible and media-channel values and has **Other KV key…** for anything else; deleting a key unlinks the field. A link names a KV key, not a bus address, so moving a source to another layer or renaming it does nothing to the link; a rename moves the keys with the source key, and clearing/reloading the same key reattaches it. A `$visible` link plays and stops the source with the truthiness of its value. The OGraf backend is the linker: it watches each linked key once and applies the values to the linked fields, so an owner only keeps its own state and never a consumer list. Presenters put their linkable values in the live record (`lyrics.live`: `text`, `title`, `name`, `visible`; `bible.live`: `text`, `text2`, `ref`, `ref2`, `translation`, `visible`; `media.<ch>.live`: `file`, `visible`, …); a record whose `visible` is false clears linked text unless the source has a `$visible` link. A link to `media.<ch>.live#file` also brings the media behaviour (kind matching, the channel's visibility and pause, playback from `startedAt` on the hub clock).
 
-Older link records (`ograf.<r>.<s>.links.<field>` = `{ presenter, value }`, KV `config.<id>.targets`, the `links` map of `ograf.renderers.<id>`) are converted into link strings once at startup and removed.
+**Requests: how a panel reaches its backend.** Reads and owner operations that are not a plain parameter write (search the song library, look up a Bible chapter, load an OGraf graphic) are NATS service endpoints named `<ext>.<op>`, never HTTP:
 
-**Request handlers:** `const stop = bus.serve(subject, async (data, subject) => result)` answers `bus.request(subject, data)` as an endpoint of the client's NATS service; throw to fail (`Object.assign(new Error('…'), { code: 404 })` for a specific code), and the requester's promise rejects with that message and code. `stop.ready` resolves once the endpoint is registered. It is the same API in extension backends and in the browser. A handler of an HTTP mount that throws becomes a problem response with that status (4xx/5xx), otherwise 500.
+```js
+// backend
+const requests = { search: (d) => find(d?.q, d?.limit), lists: () => readLists() };
+const stops = Object.entries(requests).map(([op, fn]) => ctx.bus.serve(`lyrics.${op}`, fn));
+// panel
+const res = await ctx.bus.request('lyrics.search', { q: 'grace', limit: 20 });
+```
+
+- `bus.serve(subject, async (data, subject) => result)` adds an endpoint to the client's NATS service; `stop.ready` resolves once it is registered. It is the same API in backends and in the browser.
+- To fail, throw: `Object.assign(new Error('…'), { code: 404 })` sets the code (default 500), and the requester's promise rejects with that message and `.code`. A rejection **without** `.code` means nobody answered (the backend is down, or the bus is offline): requests to a subject nobody serves fail at once ("no responders"), not after a timeout.
+- Whether a backend is up is its status record, not a probe: watch `ext.<id>` and check `status === 'running'`.
+- A request does not replace state: an operation that changes what the audience sees must end in KV (it writes parameters), so every station sees the result. Commands are the named, keyboard-bindable subset of these operations (see [Commands](#commands-and-keyboard-shortcuts)).
+- Name endpoints after the operation (`lyrics.search`, `bible.lookup`, `ograf.load`). They share the `<ext>.` subject space with your streams (`dmx.<u>.output`), so keep channel ids and operation names apart.
+
+**Contributions: what one extension offers another.** An extension can add entries to a *contribution point* that another extension owns, by declaring them in its manifest. The Rundown's Cue panel builds its Add menu this way: Lyrics contributes a Song item, OGraf a Graphic, DMX a Light, and the Rundown knows none of them.
+
+```json
+"contributes": {
+  "rundown.cue": {
+    "graphic": {
+      "icon": "grid",
+      "actions": [
+        { "address": "ograf.{channel}.cue.graphic", "value": "" },
+        { "address": "ograf.{channel}.cue.playing", "value": true }
+      ],
+      "match": "ograf.>",
+      "order": 30
+    }
+  }
+}
+```
+
+- **The point's name is `<owner>.<name>`**: the extension that gives the entries their meaning, then a name (`rundown.cue`). The entries are keyed by an id unique within the contributing extension; the title is `contributes.<point>.<id>` in the contributor's own catalog.
+- **Nothing is registered at runtime and nothing is written to KV.** Browsers already load every manifest, so the owner reads the entries from there, and an entry follows its extension: disabling the extension removes it, a manifest edit updates it on the next `rev`.
+- **Reading a point** (in the owner's panels): `contributions(point)` from `@studio/extensions` returns `[{ ...entry, extension, id }]` for every enabled extension; re-read it on `onExtensionsChange(fn)`. Titles: ``ownText(`contributes.${point}.${id}`, extension)`` from `@studio/i18n`, after loading the contributor's catalog (`loadCatalogs(ext.id, ext.baseUrl, ext.locales, { rev: ext.rev })`, with `ext = extensionInfo(id)`).
+  ```js
+  import { contributions, onExtensionsChange } from '@studio/extensions';
+  import { ownText } from '@studio/i18n';
+  const items = () => contributions('my-ext.widget').map((e) => ({ ...e, title: ownText(`contributes.my-ext.widget.${e.id}`, e.extension) ?? e.id }));
+  ctx.addDisposer(onExtensionsChange(render));
+  ```
+- **Defining your own point** needs no core change: pick the name `<your id>.<name>`, document the entry fields in your README, and validate entries when you read them (the hub only checks the shape: an object of objects with valid ids).
+- **`rundown.cue`** (the bundled point): `{ icon?, address, value? | actions: [{ address, value? }], match?, order? }`. `address`/`actions` are what the item inserts into a cue (see [Rundown](#rundown)); `{channel}` in an address is the contributor's first channel (`channel.<ext>.*` by `order`, then id), and an item whose extension has no channel yet is left out; `match` (default: the first address) is the address pattern the item represents in existing cues, for their icon and title; `order` sorts the menu (default 100).
 
 **Presenter kit** (anything that puts a "live" record on screen, like lyrics or the Bible):
 
@@ -600,13 +677,14 @@ Older link records (`ograf.<r>.<s>.links.<field>` = `{ presenter, value }`, KV `
 - `state.get/set`: per-instance state, saved inside the layout.
 - `setTitle`, `onResize`, `reload`, `replaceWith(panelId)`, `toast`.
 - `files`: the extension's file storage (see File storage above).
-- `commands.handle(commandId, (event, combo, arg) => …)`: attaches behaviour to a command, scoped to this panel and released on unmount; `commands.run(id)` performs one (see [Commands and keyboard shortcuts](#commands-and-keyboard-shortcuts)).
+- `commands`: the command registry, with `handle` and `define` scoped to this panel and released on unmount (see [Commands and keyboard shortcuts](#commands-and-keyboard-shortcuts) for the API).
+- `t(key, params)` / `i18n`: the extension's catalog (then the shell's, then English); `addDisposer(fn)` for anything else to release on unmount.
 
 Panels must not keep module-level state: two instances of the same panel can be mounted at once.
 
 **Hot reload.** Saving a UI file (a panel `module`, locales, CSS, images) bumps the extension's `rev`, and every open instance remounts with a cache-busted import. Saving any other file restarts the backend. You can also request `hub.ext.reload`.
 
-**Panels from elsewhere.** The panel registry is just KV: a device or another hub can offer panels by writing `panel.<its id>.<panel>` records itself as `{ module: "./ui.js", icon? }`, and every shell lists and imports them. The key is the panel id (`<ext>/<panel>`); the hub writes only the load facts — the title and description are locale keys `panel.<ext>.<id>` and `panel.<ext>.<id>.description` in the extension's catalogs, and the extension's name, translations and base URL come from its static `manifest.json` (fetched once per `rev`), while `rev`, status and the catalog languages come from `ext.<id>`. A record can instead be self-contained with `{ ...panel, id, baseUrl, rev, extensionName, extensionI18n, locales }` (absolute `baseUrl`), which is what a panel offered without an `ext.<id>` record needs. Outputs work the same way: `output.<ext>.<id>` is `{ url }`, with the title key `output.<ext>.<id>`. A backend may also write its own records (OGraf does this for every renderer, as `{ url, title }` so a user-named channel has a title); a literal `title` wins over the locale key. The hub only manages outputs declared in the manifest and never deletes records it did not write.
+**Panels from elsewhere.** The panel registry is just KV: a device or another hub can offer panels by writing `panel.<its id>.<panel>` records itself as `{ module: "./ui.js", icon? }`, and every shell lists and imports them. The key is the panel id (`<ext>/<panel>`); the hub writes only the load facts — the title and description are the locale keys `panels.<panel>` and `panels.<panel>.description` in the extension's catalogs, and the extension's name, translations and base URL come from its static `manifest.json` (fetched once per `rev`), while `rev`, status and the catalog languages come from `ext.<id>`. A record can instead be self-contained with `{ ...panel, id, baseUrl, rev, extensionName, extensionI18n, locales }` (absolute `baseUrl`), which is what a panel offered without an `ext.<id>` record needs. Outputs work the same way: `output.<ext>.<id>` is `{ url }`, with the title key `outputs.<id>`. A backend may also write its own records (OGraf does this for every renderer, as `{ url, title }` so a user-named channel has a title); a literal `title` wins over the locale key. The hub only manages outputs declared in the manifest and never deletes records it did not write.
 
 ## Control and HTTP
 
@@ -647,7 +725,7 @@ A command is a named change of state. The current value of everything it changes
   ```js
   ctx.commands.handle('media.playPause', () => ctx.bus.request('command.media.playPause', { channel: channelId }));
   ```
-- **Panel-only commands** (focus a search box, toggle a view) are defined by the panel with `ctx.commands.define`/`handle`; they live only while that panel is mounted and are not in KV. `run(id)` performs a command from code, whatever its scope. Titles for panel commands use the same `command.<ext>.<id>` locale keys.
+- **Panel-only commands** (focus a search box, toggle a view) are defined by the panel with `ctx.commands.define`/`handle`; they run only while a panel that handles them is mounted (the Commands panel lists them as inactive otherwise) and are not in KV. `run(id)` performs a command from code, whatever its scope. Titles for panel commands use the same `commands.<id>` locale keys in the extension's catalog.
 - **Scopes (for key presses):** `panel` commands run only while focus is inside the panel that handles them. `global` commands run anywhere except while typing in a field (chords with Ctrl/Alt/Meta still work there). If several panels handle the same command, the focused one wins, then the most recently clicked one. When two different commands share a combo, the more specific binding wins: the focused panel's, then the last-used panel's while focus is on shell chrome, then a global one. Running a command from the Commands panel ignores scope.
 - **Combos** are lowercase with modifiers first (`h`, `shift+k`, `ctrl+space`, `alt+1`). Letters and digits come from the physical key (`KeyboardEvent.code`), so they work on Slovak/QWERTZ layouts and with Alt held.
 - **Commands panel** (⌘, in the panel list):
@@ -656,12 +734,24 @@ A command is a named change of state. The current value of everything it changes
   - Keys that collide with another command in an overlapping scope are outlined in amber, with a tooltip naming the other command.
 - **Shortcuts** are stored as overrides, one KV key per command: `keymap.<command id>` = `["combo", …]` (`[]` unbinds it; deleting the key brings back the defaults, including later changes to them). Every station connected to the hub shares them and they survive restarts. Defaults come with the command registration.
 
+**The browser API** (`ctx.commands` in panels, `@studio/commands` elsewhere):
+
+| Call | Does |
+| --- | --- |
+| `define({ id, keys?, scope?, title? })` | declare a panel-only command (in a panel its extension is filled in, for the title and group) |
+| `handle(id, (event, combo, arg) => …)` → `off` | attach behaviour; a panel's handler is scoped to it, wins over the backend fallback while the panel is focused or last used, and is released on unmount |
+| `run(id, arg?)` → `boolean` | perform it now, whatever its scope; false when nothing can handle it |
+| `has(id)`, `get(id)`, `list()` | the registry: `list()` gives `{ id, title?, keys (effective), defaultKeys, scope, group, active }` |
+| `keysFor(id)`, `isOverridden(id)`, `setKeys(id, keys \| null)`, `resetAll()` | shortcuts: `setKeys` writes `keymap.<id>` (null deletes it), `resetAll` deletes every override |
+| `conflicts(id, combo)` | other commands sharing that combo in an overlapping scope |
+| `format(combo)`, `onChange(fn)` | a display string (`⌥1`, `⌃Space`); a listener for registry or key changes |
+
 **Built-in commands**
 - **Shell:** `shell.layout1`…`9`, next / previous layout, toggle tiling / docking, switch language, toggle full screen, and one **Open panel** command for every panel (`open.<panel id>`, e.g. `open.rundown/rundown`).
 - **Pane under the pointer:** maximize / restore, split side by side or top and bottom, close, next / previous tab.
 - **Lyrics:** hide / show, next and previous verse, clear, show / hide section labels, focus the song search (taking a verse and loading a song are parameter writes).
 - **Bible:** hide / show, next and previous verse(s), clear, focus the search box (showing a reference and changing the translation are parameter writes).
-- **DMX:** toggle blackout, blackout on, blackout off, all channels full, all channels to zero.
+- **DMX:** toggle blackout, blackout on, blackout off, all channels full, all channels to zero (`full`/`clear` take `{ channel }`, none = every universe).
 - **Media:** play / pause and stop the channel, restart the item (arg `{ channel }`; a Media panel forwards its channel). Taking a file, seeking, trimming, looping, volume and speed are parameter writes.
 - **OGraf:** stop all sources, clear all sources, play / stop the selected source, next step of the selected source (playing, stopping or editing a known source is a parameter write).
 - **Rundown:** GO — next cue (**Space** or `G`), playhead back one cue, playhead to the top (firing a specific cue is a write of `rundown.cue`).
