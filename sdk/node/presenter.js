@@ -28,7 +28,7 @@ export async function createPresenter({ bus, params, warn = console.warn, id, id
   const saved = (restored && 'value' in restored && 'revision' in restored ? restored.value : restored) ?? null;
   let live = withDerived({ ...idle, blank: false, ...(saved ?? {}) });
   const offs = [];
-  // A record saved by an older version lacks the derived fields: complete it once.
+  // The saved record may lack derived fields `derive` adds now (it changed since the save): complete it once.
   if (saved && derive && JSON.stringify(withDerived(saved)) !== JSON.stringify(saved)) {
     Promise.resolve(bus.kv.put(kvKey, live)).catch?.((err) => warn(`${kvKey}: ${err.message}`));
   }
@@ -55,8 +55,6 @@ export async function createPresenter({ bus, params, warn = console.warn, id, id
       p.update({ ...idle, blank: false });
       if (hasBlank && params.get(blankKey)) params.set(blankKey, false).catch((err) => warn(`${blankKey}: ${err.message}`));
     },
-    /** Kept for older backends: the presenter follows its parameters from creation. */
-    start: () => p,
     stop() {
       for (const off of offs.splice(0)) off();
     },

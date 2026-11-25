@@ -14,6 +14,7 @@
   "action.displays.close": "Zavrieť okno",
   "action.displays.close.description": "Zavrieť jedno okno (panel Obrazovky odovzdá jeho id)",
   "schemas.plan": "Plán displejov",
+  "schemas.status": "Stav",
   "schemas.runner": "Umiestnenie (rozšírené)",
   "schemas.runner.auto": "Auto (CDP, núdzovo príznaky)",
   "schemas.runner.cdp": "CDP (presné umiestnenie)",

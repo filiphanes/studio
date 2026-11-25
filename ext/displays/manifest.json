@@ -15,10 +15,13 @@
     "startDelayMs": 350,
     "items": []
   },
-  "ephemeral": [
-    "displays.status"
-  ],
   "properties": {
+    "displays.status": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.status"
+    },
     "config.displays.plan": {
       "type": "object",
       "titleKey": "schemas.plan",

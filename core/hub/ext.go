@@ -158,8 +158,8 @@ func (m *Manager) isEnabled(ext *extension) bool {
 func (m *Manager) apply(ext *extension, restart bool) {
 	ext.opMu.Lock()
 	defer ext.opMu.Unlock()
-	// Registered whether enabled or not: persistence covers every "<id>." key minus the ephemeral list.
-	m.pers.Register(ext.id, ext.manifest.ephemeralPrefixes(ext.id, func(msg string) { m.log.Warn("extension %s: %s", ext.id, msg) }))
+	// Registered whether enabled or not: persistence covers every "<id>." key minus its `"persist": false` properties.
+	m.pers.Register(ext.id, ext.manifest.ephemeralPatterns(ext.id))
 	for _, issue := range ext.manifest.declarationIssues(ext.id) {
 		m.log.Warn("extension %s: %s", ext.id, issue)
 	}

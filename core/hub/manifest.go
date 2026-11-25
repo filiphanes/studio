@@ -18,14 +18,14 @@ import (
 //	properties { "<kv key pattern>": { …JSON Schema… } }                       the extension's KV keys
 //	actions    { "<id>": { input?, output?, keys?, scope?, safe?, idempotent? } } what an operator can trigger
 //	events     { "<name>": { data?, subject? } }                                  what it announces / streams
-//	backend, http, ephemeral, config, i18n
+//	backend, http, config, i18n
 //
 // properties/actions/events are the extension's interface, in the vocabulary of a W3C Web of Things Thing
 // Description, each with a JSON Schema (the subset in public/schema-registry.js). Locales are not declared: an
 // extension's catalogs are the languages of its locales/*.json files.
 //
 // Persistence is not opt-in: every KV key under the extension's own id prefix is saved in data/state.json
-// unless the manifest lists it in "ephemeral". The backend serves the declared actions (ctx.actions.register
+// unless its property schema says `"persist": false`. The backend serves the declared actions (ctx.actions.register
 // writes action.<ext>.<id> in KV while it runs). The declaration is served with the file (browsers read
 // /ext/<id>/manifest.json once per rev); declarationIssues only warns about entries that cannot work, it never
 // rewrites the manifest.
@@ -43,7 +43,6 @@ type manifest struct {
 	Actions     json.RawMessage           `json:"actions"`
 	Events      json.RawMessage           `json:"events"`
 	HTTP        json.RawMessage           `json:"http"`
-	Ephemeral   json.RawMessage           `json:"ephemeral"`
 	I18n        map[string]map[string]any `json:"i18n"`
 	Config      json.RawMessage           `json:"config"`
 }
@@ -58,7 +57,6 @@ var reservedIDs = map[string]bool{
 
 var (
 	idRe         = regexp.MustCompile(`(?i)^[a-z0-9][a-z0-9_-]{0,63}$`)
-	kvPrefixRe   = regexp.MustCompile(`^[\w-]+(\.[\w-]+)*\.?$`)
 	httpPrefixRe = regexp.MustCompile(`^/[\w./-]+$`)
 	localeRe     = regexp.MustCompile(`(?i)^[a-z]{2,3}([_-][a-z0-9]{2,8})*$`)
 )
@@ -164,23 +162,22 @@ func (m *manifest) outputs() []map[string]any {
 	return out
 }
 
-// ephemeralPrefixes: "ephemeral" entries opt KV keys out of persistence; they must start with the extension's
-// own id (warn says which were ignored). An entry covers the key itself and everything under it
-// ("lyrics.live" covers "lyrics.live" and "lyrics.live.<anything>").
-func (m *manifest) ephemeralPrefixes(id string, warn func(string)) []string {
-	var raw []any
-	json.Unmarshal(m.Ephemeral, &raw)
-	ok := []string{}
-	for _, p := range raw {
-		s, isStr := p.(string)
-		if isStr && strings.HasPrefix(s, id+".") && kvPrefixRe.MatchString(s) {
-			ok = append(ok, strings.TrimSuffix(s, "."))
-		} else {
-			b, _ := json.Marshal(p)
-			warn(fmt.Sprintf("\"ephemeral\" entry %s ignored (it must start with \"%s.\")", b, id))
+// ephemeralPatterns: the extension's own properties ("<id>.…", wildcards allowed) whose schema says
+// `"persist": false`. A pattern covers the matching keys and everything under them ("displays.status" covers
+// "displays.status.<anything>" too). Core-persisted keys (config.<id>.…, channel.<id>.…) cannot opt out.
+func (m *manifest) ephemeralPatterns(id string) []string {
+	props := map[string]struct {
+		Persist *bool `json:"persist"`
+	}{}
+	json.Unmarshal(m.Properties, &props)
+	out := []string{}
+	for pattern, p := range props {
+		if p.Persist != nil && !*p.Persist && strings.HasPrefix(pattern, id+".") && isValidSubject(pattern, true) {
+			out = append(out, pattern)
 		}
 	}
-	return ok
+	sort.Strings(out)
+	return out
 }
 
 // httpPrefixes: the declared HTTP mount prefixes that may be mounted (not /api, /ext or /files).
@@ -232,6 +229,15 @@ func (m *manifest) declarationIssues(id string) []string {
 		if !isValidSubject(pattern, true) || !(strings.HasPrefix(pattern, id+".") || strings.HasPrefix(pattern, "config."+id+".") || strings.HasPrefix(pattern, "channel."+id+".")) {
 			add("%s ignored: a property must start with \"%s.\", \"config.%s.\" or \"channel.%s.\"", where, id, id, id)
 			continue
+		}
+		if obj, ok := schema.(map[string]any); ok {
+			if persist, has := obj["persist"]; has {
+				if b, isBool := persist.(bool); !isBool {
+					add("%s: persist must be true or false", where)
+				} else if !b && !strings.HasPrefix(pattern, id+".") {
+					add("%s: only the extension's own keys (\"%s.…\") can opt out of persistence", where, id)
+				}
+			}
 		}
 		schemaOK(where, schema)
 	}

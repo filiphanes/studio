@@ -40,16 +40,16 @@ async function until(fn, { timeout = 10_000, interval = 40, what = 'condition' }
   throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
 }
 
-async function startHub({ state } = {}) {
+async function startHub({ state, home: reuse } = {}) {
   if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run npm run test:ograf`);
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-media-'));
+  const home = reuse ?? (await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-media-')));
   if (state) {
     await fsp.mkdir(path.join(home, 'data'), { recursive: true });
     await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ kv: state }));
   }
   const ext = path.join(home, 'ext');
   await fsp.mkdir(ext, { recursive: true });
-  await fsp.cp(path.join(ROOT, 'ext', 'media'), path.join(ext, 'media'), { recursive: true });
+  await fsp.cp(path.join(ROOT, 'ext', 'media'), path.join(ext, 'media'), { recursive: true, force: true });
   // The extension imports the shared media contract from the app root, two levels up.
   await fsp.mkdir(path.join(home, 'public'), { recursive: true });
   await fsp.cp(path.join(ROOT, 'public', 'media-channel.js'), path.join(home, 'public', 'media-channel.js'));
@@ -81,13 +81,13 @@ async function startHub({ state } = {}) {
     home,
     port: PORT,
     logs: () => log,
-    async stop() {
+    async stop({ keep = false } = {}) {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
         await Promise.race([once(hub, 'exit'), wait(3000)]);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
-      await fsp.rm(home, { recursive: true, force: true });
+      if (!keep) await fsp.rm(home, { recursive: true, force: true });
     },
   };
 }
@@ -200,4 +200,33 @@ test('channels are instances: restored from state, added and removed by KV write
 
   await bus.kv.delete('channel.media.lobby');
   await until(async () => (await bus.kv.fetch('media.lobby.live').catch(() => null)) == null && (await bus.kv.fetch('media.lobby.file').catch(() => null)) == null, { what: 'removed channel cleaned up' });
+});
+
+test('a restart keeps what is on air: parameters and the live transport record come back unchanged', { timeout: 60_000 }, async (t) => {
+  let hub = await startHub();
+  let bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+  t.after(async () => {
+    bus.close();
+    await hub.stop();
+  });
+  await until(() => bus.status === 'online', { what: 'bus' });
+  await until(async () => (await bus.kv.fetch('ext.media').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'media backend' });
+  await bus.kv.put('media.program.file', '/files/ograf/media/clip.mp4');
+  const before = await until(async () => {
+    const live = await bus.kv.fetch('media.program.live').catch(() => null);
+    return live?.file === '/files/ograf/media/clip.mp4' && live.startedAt ? live : null;
+  }, { what: 'the clip on air' });
+
+  bus.close();
+  await hub.stop({ keep: true }); // a clean shutdown flushes data/state.json
+  const saved = JSON.parse(await fsp.readFile(path.join(hub.home, 'data', 'state.json'), 'utf8')).kv;
+  assert.equal(saved['media.program.file'], '/files/ograf/media/clip.mp4');
+  assert.deepEqual(saved['media.program.live'], before, 'the read-only live record is saved: outputs resume from it');
+
+  hub = await startHub({ home: hub.home });
+  bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+  await until(() => bus.status === 'online', { what: 'bus after the restart' });
+  await until(async () => (await bus.kv.fetch('ext.media').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'media backend after the restart' });
+  assert.equal(await bus.kv.fetch('media.program.file'), '/files/ograf/media/clip.mp4');
+  assert.deepEqual(await bus.kv.fetch('media.program.live'), before, 'the playback origin survives, so renderers stay in step');
 });

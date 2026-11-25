@@ -32,6 +32,9 @@ func TestDeclarationIssues(t *testing.T) {
 		{"event", `{"events": {"error": {"data": {"type": "object"}}}}`, 0},
 		{"own stream", `{"events": {"output": {"subject": "media.*.output"}}}`, 0},
 		{"foreign stream", `{"events": {"output": {"subject": "dmx.*.output"}}}`, 1},
+		{"own key not persisted", `{"properties": {"media.*.meter": {"type": "number", "persist": false}}}`, 0},
+		{"core key cannot opt out", `{"properties": {"channel.media.*": {"type": "object", "persist": false}}}`, 1},
+		{"persist is not a boolean", `{"properties": {"media.x": {"persist": "no"}}}`, 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -117,5 +120,34 @@ func TestDiscoverPanels(t *testing.T) {
 	}
 	if ui := man.uiFiles(dir); !ui["panels/operator.js"] || !ui["extra.js"] {
 		t.Errorf("uiFiles = %v", ui)
+	}
+}
+
+// `"persist": false` on the extension's own properties is what keeps keys out of data/state.json.
+func TestEphemeralPatterns(t *testing.T) {
+	var m manifest
+	json.Unmarshal([]byte(`{"properties": {
+		"media.*.live": {"readOnly": true},
+		"media.*.meter": {"persist": false},
+		"media.status": {"readOnly": true, "persist": false},
+		"channel.media.*": {"persist": false},
+		"config.media.x": {"persist": true}
+	}}`), &m)
+	got := m.ephemeralPatterns("media")
+	if !slices.Equal(got, []string{"media.*.meter", "media.status"}) {
+		t.Fatalf("ephemeralPatterns = %v", got)
+	}
+	for key, want := range map[string]bool{
+		"media.main.meter":     true,
+		"media.main.meter.l":   true,
+		"media.status":         true,
+		"media.status.screens": true,
+		"media.main.live":      false,
+		"media.main.meters":    false,
+		"media.main.file":      false,
+	} {
+		if coveredBy(key, got) != want {
+			t.Errorf("coveredBy(%q) = %v, want %v", key, !want, want)
+		}
 	}
 }

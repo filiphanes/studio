@@ -14,7 +14,7 @@ import (
 
 // Persistence: every KV key under a core prefix, plus every key under a known extension's own id prefix, is
 // written to data/state.json, at most once per SaveEvery, and flushed on a clean shutdown. Extensions opt
-// momentary keys out with the manifest's "ephemeral" list. A KV watcher keeps `stored` (the file's content)
+// momentary keys out with `"persist": false` in their property schema. A KV watcher keeps `stored` (the file's content)
 // current; it also keeps saved keys of an extension that is disabled or no longer present (its registration is
 // never removed), so nothing is lost by turning an extension off.
 //
@@ -32,7 +32,7 @@ type Persist struct {
 
 	mu     sync.Mutex
 	stored map[string]json.RawMessage
-	exts   map[string][]string // extension id → its ephemeral prefixes (registered on discovery, never removed)
+	exts   map[string][]string // extension id → its `"persist": false` key patterns (registered on discovery, never removed)
 	timer  *time.Timer
 }
 
@@ -49,18 +49,18 @@ func hasPrefix(key string, prefixes []string) bool {
 	return false
 }
 
-// coveredBy: a manifest "ephemeral" entry covers the key itself and everything under it
-// ("lyrics.live" covers "lyrics.live" and "lyrics.live.<anything>").
-func coveredBy(key string, prefixes []string) bool {
-	for _, p := range prefixes {
-		if key == p || strings.HasPrefix(key, p+".") {
+// coveredBy: a `"persist": false` pattern covers the matching keys and everything under them
+// ("media.*.live" covers "media.main.live" and "media.main.live.<anything>").
+func coveredBy(key string, patterns []string) bool {
+	for _, p := range patterns {
+		if matchSubject(p, key) || matchSubject(p+".>", key) {
 			return true
 		}
 	}
 	return false
 }
 
-// persistedLocked: core prefixes, and an extension's own keys minus what it declared ephemeral.
+// persistedLocked: core prefixes, and an extension's own keys minus the ones its schema says not to persist.
 func (p *Persist) persistedLocked(key string) bool {
 	if hasPrefix(key, corePersist) {
 		return true
@@ -127,7 +127,7 @@ func (p *Persist) Start(ctx context.Context) error {
 	})
 }
 
-// Register records an extension's ephemeral prefixes. Every discovered extension is registered (enabled or
+// Register records an extension's `"persist": false` key patterns. Every discovered extension is registered (enabled or
 // not, and the entry is never removed, so saved keys survive a disabled or missing extension); an empty list
 // simply means nothing is ephemeral and every "<id>." key persists.
 func (p *Persist) Register(extID string, ephemeral []string) {

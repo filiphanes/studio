@@ -14,6 +14,7 @@
   "action.displays.close": "Close window",
   "action.displays.close.description": "Close one window (the Displays panel passes its id)",
   "schemas.plan": "Display plan",
+  "schemas.status": "Status",
   "schemas.runner": "Placement (advanced)",
   "schemas.runner.auto": "Auto (CDP, fallback to flags)",
   "schemas.runner.cdp": "CDP (exact placement)",
