@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { screenBounds } from '../../../public/displays.js';
+import { screenBounds } from '../plan.js';
 import { sleep, tail } from './util.js';
 import { cdpArgs, seedBraveProfile } from './browsers.js';
 

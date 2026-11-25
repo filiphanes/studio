@@ -1,0 +1,16 @@
+{
+  "panel.shell.clock": "Hodiny a vysielanie",
+  "panel.shell.clock.description": "Časový kód dňa a synchronizovaný časovač vysielania",
+  "panel.shell.bus-monitor": "Monitor zbernice",
+  "panel.shell.bus-monitor.description": "Živý záznam správ pub/sub so zástupnými znakmi",
+  "panel.shell.kv-browser": "Prehliadač KV",
+  "panel.shell.kv-browser.description": "Živý pohľad do úložiska kľúč–hodnota hubu",
+  "panel.shell.health": "Stav systému",
+  "panel.shell.health.description": "Stav procesov rozšírení a služieb",
+  "panel.shell.extensions": "Rozšírenia",
+  "panel.shell.extensions.description": "Nainštalované rozšírenia: stav procesov, zapnutie/vypnutie, reštart, vzdialené rozšírenia z LAN",
+  "panel.shell.web": "Web",
+  "panel.shell.web.description": "Ľubovoľná webová stránka alebo registrovaný výstup (stránky pre OBS/vMix) v iframe",
+  "panel.shell.actions": "Akcie",
+  "panel.shell.actions.description": "Všetko, čo môže operátor urobiť, s klávesovými skratkami, ktoré môžete priradiť, a tlačidlom na spustenie"
+}

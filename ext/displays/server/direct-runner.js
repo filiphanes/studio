@@ -2,7 +2,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { screenBounds } from '../../../public/displays.js';
+import { screenBounds } from '../plan.js';
 import { execFileAsync, fileId, sleep, tail } from './util.js';
 import { seedFirefoxProfile } from './browsers.js';
 

@@ -58,7 +58,7 @@ public/                  Browser: served as-is, wired by importmap.json (the hub
   panel.html/panel-page.js  one panel as a page: /panel.html?panel=<id>&…state… (kiosk screens, monitors)
   panel-ctx.js           The panel contract, shared by the shell and the panel page: catalog (built-ins +
                          KV panel.*), module loading, the ctx factory, actions wiring
-  extensions.js          ext.<id> status (KV) merged with the static manifest (/ext/<id>/manifest.json, once per rev)
+  extensions.js          ext.<id> status (KV) merged with the static manifest (/ext/<id>/manifest.json, once per rev); @studio/extensions
   toast.js               Toasts + screen-reader announcements
   layout-engine.js       Recursive split tree, Blender-style headers, docking tabs, error boundaries, ctx.header API
   bus-client.js          The bus: connection (discovery, reconnect, status, the hub clock), pub/sub, request, scopes,
@@ -76,17 +76,18 @@ public/                  Browser: served as-is, wired by importmap.json (the hub
   schema-form.js         One field and whole-record forms (objects, array repeaters, x-ui widgets)
   schemas.js             Manifest properties/actions/events → resolvable entries + the owner's translations
   presence.js            Client name per tab/layout: plain KV `presence.<layout>.<client>` values, heartbeat, cleanup
-  displays.js            screen/plan helpers shared by the Displays panel and its backend
-  display-panel.js       Displays panel: detect the hub's displays, assign outputs, start/stop windows
   actions.js             Action registry: what an operator can do, handlers, run(), shortcut bindings
   i18n.js, files.js      Translations; the file-storage client
   ui-kit.js              h(), Btn/IconBtn/Field/Row/Card/Grid/Select, <sc-fader>/<sc-meter>/<sc-toggle>/<sc-led>
   icons.js               One monochrome line-icon set: icon(name) / iconEl(value), legacy glyph fallback (also re-exported by ui-kit)
   table.js               createTable(): one sortable table for panels, column menu, expandable/editable cells, row actions
-  builtin-panels.js      Clock, Bus Monitor, KV Browser, Health, Extensions, Displays, Web, Actions
+  builtin-panels.js      Empty (the placeholder with a panel picker): the only panel built into the shell
   locales/{en,sk}.json   Shell catalogs
 ext/<id>/               Each extension: manifest.json, backend.js, panels/<id>.js, locales/
-  dmx  lyrics  bible  ograf  media  rundown  displays
+  shell  dmx  lyrics  bible  ograf  media  rundown  displays
+                         shell: the shell's own tools as panels (Clock, Bus Monitor, KV Browser, Health, Extensions, Web,
+                         Actions); no backend, always enabled (it holds the Extensions panel)
+                         displays: the Displays panel + the backend that detects displays and runs the windows (plan.js shared)
 .github/workflows/       build.yml: vet, test, cross-build, smoke-test, release on v* tags
 bench/                   e2e.mjs: a real hub with real browser clients (npm run bench)
 files/                   File storage root (see "On-disk layout"). Tracked: files/ograf/graphics and files/ograf/paper-shaders (the bundled OGraf graphics)

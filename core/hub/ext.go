@@ -143,7 +143,14 @@ func (m *Manager) scan(restart bool) {
 	}
 }
 
+// shellExtension holds the shell's own panels, the Extensions panel among them: it is always enabled, or nothing
+// in the UI could enable it again.
+const shellExtension = "shell"
+
 func (m *Manager) isEnabled(ext *extension) bool {
+	if ext.id == shellExtension {
+		return true
+	}
 	var cfg struct {
 		Enabled *bool `json:"enabled"`
 	}
@@ -298,6 +305,9 @@ func (m *Manager) Toggle(id string, enabled bool) error {
 	ext, err := m.get(id)
 	if err != nil {
 		return err
+	}
+	if id == shellExtension && !enabled {
+		return fmt.Errorf("the %s extension holds the Extensions panel and cannot be disabled", id)
 	}
 	key := "config.ext." + id
 	cfg := map[string]any{}

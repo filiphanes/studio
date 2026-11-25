@@ -75,20 +75,22 @@ public/
   icons.js            the shared monochrome line-icon set: icon(name), iconEl(value), legacy glyph fallback
   table.js            createTable(): sortable columns, column show/hide menu, expandable and inline-editable cells,
                       inline row actions (shared by the Bus Monitor, KV Browser, Health, Extensions and Actions panels)
-  display-panel.js    Displays panel: detect the hub machine's displays, assign outputs, start/stop windows
-  builtin-panels.js   Empty, Clock & on-air timer, Bus Monitor, KV Browser, System Health (extension and service status), Extensions, Displays, Web
+  builtin-panels.js   Empty (the placeholder with a panel picker): the one panel built into the shell
 files/
   ograf/graphics/     the bundled OGraf graphics (tracked); uploads and media land in files/<extension>/ (ignored by git)
   ograf/paper-shaders/  the bundled Paper Shaders graphics (tracked, with the vendored shader library)
 bench/
   e2e.mjs             real hub + browser clients (public/bus-client.js): throughput, latency, hub CPU
 ext/
+  shell/              the shell's own tools as panels: Clock & on-air timer, Bus Monitor, KV Browser, System Health,
+                      Extensions, Web, Actions (no backend; always enabled)
   dmx/                Art-Net sim backend + fader UI
   lyrics/             LenVerse songs: Verses and Library panels + output pages (the Rundown imports setlists)
   bible/              Bible verse presenter on web-overlays data (VanJS UI) + OBS output page
   ograf/              EBU OGraf server (/ograf/v1) with renderer pages
   media/              media channels: switch images/videos into linked OGraf sources
-  displays/           launches and supervises the browser windows behind the Displays panel
+  displays/           the Displays panel, and the backend that detects the hub machine's displays (OS level) and
+                      launches and supervises the browser windows; plan.js is shared by both
 ```
 
 ## Bible (web-overlays)
@@ -287,7 +289,7 @@ Icons are semantic names from the shared monochrome set in `@studio/icons` (also
 
 Prefer the header over a toolbar row inside the panel body: it costs no vertical space. When the items don't fit the pane width, buttons that have an icon drop their text label automatically (it stays in the tooltip), and whatever still doesn't fit scrolls sideways. Items with the `hidden` attribute are removed from the header layout.
 
-What the built-in panels put there:
+What the bundled panels put there:
 
 - **Bus Monitor:** subject pattern, msg/s, pause, clear.
 - **KV Browser:** key filter, key count, expand all / collapse all.
@@ -350,7 +352,7 @@ Every query parameter besides `panel` becomes panel state (parsed as JSON when i
 The **Displays** panel turns the hub machine's monitors into show outputs without OBS: it launches and supervises one full-screen browser window per configured output (usually one per monitor; several windows can share a display). The plan is shared, so the panel can be opened from any station:
 
 ```
-http://<hub>:8080/panel.html?panel=shell/displays
+http://<hub>:8080/panel.html?panel=displays/displays
 ```
 
 The backend detects the hub machine's **real displays automatically** and publishes them in `displays.status.screens`. A Chromium output browser reports them over CDP (`Emulation.getScreenInfos`); when Safari/Firefox is selected, the backend uses an installed Chromium browser just for detection, or the OS probe (NSScreen on macOS, the Screen API on Windows, xrandr on Linux). The panel asks for a fresh read when it opens and when it becomes visible again — there is no Detect button — and shows the displays as a compact select in each window card (no layout map). No Web API permission is needed, so the panel works from any station. If the backend is not running, the panel falls back to the Window Management API on a secure local page (`127.0.0.1`/`localhost`). Relative output URLs resolve against the hub's local `http://127.0.0.1:<port>` (`STUDIO_HTTP_URL`), so the output pages are local and secure too.

@@ -1,6 +1,6 @@
 /**
- * Display plan and screen helpers, shared by the built-in Displays panel and the
- * `ext/displays` backend. Pure: no DOM, no bus, no Node APIs, so both runtimes can import it.
+ * Display plan and screen helpers, shared by the Displays panel (panels/displays.js) and the
+ * backend. Pure: no DOM, no bus, no Node APIs, so both runtimes can import it.
  *
  * A plan lives in KV `config.displays.plan`:
  *

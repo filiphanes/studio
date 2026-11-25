@@ -1,7 +1,7 @@
 /** The window manager: follows the plan, picks a runner per window, publishes status and screens. */
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { defaultScreen, exactScreen, itemSignature, normalizePlan, normalizeScreens, screenLabel } from '../../../public/displays.js';
+import { defaultScreen, exactScreen, itemSignature, normalizePlan, normalizeScreens, screenLabel } from '../plan.js';
 import { STATUS_KEY, sleep } from './util.js';
 import { findBrowser } from './browsers.js';
 import { nativeScreens } from './screens.js';

@@ -32,7 +32,7 @@
 import { execFileSync } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { normalizePlan } from '../../public/displays.js';
+import { normalizePlan } from './plan.js';
 import { CONFIG_KEY } from './server/util.js';
 import { findBrowser } from './server/browsers.js';
 import { osascript, safariRunning } from './server/direct-runner.js';

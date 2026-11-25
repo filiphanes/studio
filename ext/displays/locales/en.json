@@ -1,4 +1,6 @@
 {
+  "panel.displays.displays": "Displays",
+  "panel.displays.displays.description": "Full-screen output windows on chosen displays of the hub machine",
   "action.displays.start": "Start windows",
   "action.displays.start.description": "Open every configured window that is not already running",
   "action.displays.stop": "Stop windows",

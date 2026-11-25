@@ -22,7 +22,7 @@ import {
   screenBounds,
   screenKey,
   screenLabel,
-} from '../public/displays.js';
+} from '../ext/displays/plan.js';
 import { browserCandidates, cdpArgs, findBrowser, flagsArgs, seedBraveProfile, seedFirefoxProfile } from '../ext/displays/server/browsers.js';
 import { chooseRunner } from '../ext/displays/server/manager.js';
 import { parseScreensJson, parseXrandr } from '../ext/displays/server/screens.js';

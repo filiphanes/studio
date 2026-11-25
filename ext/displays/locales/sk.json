@@ -1,4 +1,6 @@
 {
+  "panel.displays.displays": "Obrazovky",
+  "panel.displays.displays.description": "Celobrazovkové výstupné okná na zvolených displejoch počítača hubu",
   "action.displays.start": "Spustiť okná",
   "action.displays.start.description": "Otvoriť všetky nakonfigurované okná, ktoré ešte nebežia",
   "action.displays.stop": "Zastaviť okná",

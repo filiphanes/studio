@@ -1,0 +1,16 @@
+{
+  "panel.shell.clock": "Clock & On-Air",
+  "panel.shell.clock.description": "Time-of-day timecode and a synced on-air timer",
+  "panel.shell.bus-monitor": "Bus Monitor",
+  "panel.shell.bus-monitor.description": "Live pub/sub message log with subject wildcards",
+  "panel.shell.kv-browser": "KV Browser",
+  "panel.shell.kv-browser.description": "Inspect the hub key-value store live",
+  "panel.shell.health": "System Health",
+  "panel.shell.health.description": "Extension process and service health",
+  "panel.shell.extensions": "Extensions",
+  "panel.shell.extensions.description": "Installed extensions: process health, enable/disable, restart, remote LAN extensions",
+  "panel.shell.web": "Web",
+  "panel.shell.web.description": "Any web page or registered output (OBS/vMix pages) in an iframe",
+  "panel.shell.actions": "Actions",
+  "panel.shell.actions.description": "Everything an operator can do, with keyboard shortcuts you can assign and a button to run it"
+}

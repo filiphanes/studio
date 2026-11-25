@@ -2,7 +2,7 @@
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { screenBounds } from '../../../public/displays.js';
+import { screenBounds } from '../plan.js';
 import { exists, isObject } from './util.js';
 
 const isBrave = (browser) =>
