@@ -54,17 +54,6 @@ export async function activate({ bus, kv, log, config, env, actions, cues, param
 
   await channels.seed({ main: { name: 'Main', universe: config.universe ?? 0, channels: config.channels ?? 8 } });
 
-  // One-time migration of the single-universe record of earlier versions into parameters.
-  const saved = await kv.get('dmx.saved').catch(() => null);
-  if (saved && typeof saved === 'object') {
-    const levels = Array.isArray(saved.levels) ? saved.levels : [];
-    for (let i = 0; i < levels.length; i++) await kv.put(`dmx.main.ch.${i + 1}`, clamp(levels[i]));
-    await kv.put('dmx.main.master', clamp(saved.master ?? 1));
-    await kv.put('dmx.blackout', !!saved.blackout);
-    await kv.delete('dmx.saved');
-    log(`migrated dmx.saved (${levels.length} channels) into dmx.main.*`);
-  }
-
   // Universe state, created lazily: parameters may be replayed before their instance record arrives.
   const universes = new Map(); // id → { config, levels, master, data, sender, target }
   let blackout = false;

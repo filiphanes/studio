@@ -19,7 +19,7 @@ export function slugify(name) {
     .replace(/^-+|-+$/g, '')
     .slice(0, MAX)
     .replace(/-+$/g, '');
-  // A purely numeric key would be ambiguous with the legacy layer-number alias.
+  // A purely numeric key would read like a layer number.
   if (!base) return 'layer';
   return /^\d+$/.test(base) ? `layer-${base}` : base;
 }

@@ -44,7 +44,7 @@ core/
     ui.go             UI delivery: the import map in every page, layout URLs
     files.go          file storage over HTTP (/files)
     busstats.go       bus totals in /api/info (on demand) and slow-consumer reports
-    persist.go        data/state.json (and its migrations: renamed keys move, removed features' keys are dropped)
+    persist.go        data/state.json
     payload.go        bus payloads: JSON, raw bytes / text marked by Content-Type
   payload/            the app embedded in a release executable
   studio-hub/         the hub executable: flags/env, finding the app, unpacking a release payload
@@ -100,7 +100,7 @@ The `bible` extension reads `../web-overlays/static/bible/`: the translation ind
   - Chapter chips let you browse, and a second dropdown adds a parallel translation (book abbreviations are shared across translations).
   - The **WORDS** tab searches full text, with prefix matching and diacritics ignored. Click a hit to open its chapter, or double-click to go live.
   - With the panel focused: `→`/`Space` next (pages by the current range size and crosses chapters), `←` previous, `B` blank, `Esc` clear, `/` focuses the input. All of these are actions whose shortcuts can be reassigned in the Actions panel.
-- **Outputs** (lower third, full screen, transparent): in the Web panel's ★ Outputs menu, or as OBS sources: `/ext/bible/output.html` with optional `?mode=full`, `?bg=transparent`, `?numbers=0`, `?font=…` and `?accent=%23dc2626`. The old `/extensions/scripture/…` and `/ext/scripture/…` URLs redirect here, so existing browser sources keep working.
+- **Outputs** (lower third, full screen, transparent): in the Web panel's ★ Outputs menu, or as OBS sources: `/ext/bible/output.html` with optional `?mode=full`, `?bg=transparent`, `?numbers=0`, `?font=…` and `?accent=%23dc2626`.
 - **State is the interface.** The backend applies these parameters (KV; any client writes them: the panel, a rundown cue, `nats kv put studio bible.ref '"Jn 3,16"'`), and every write is a take:
 
   | Parameter | Value |
@@ -236,7 +236,7 @@ The `rundown` extension is the show's spine: a QLab/CasparCG-style cue list wher
 | `rundown.active` | parameter: the list id GO drives (the Rundown panel's picker, shared by every station) |
 | `rundown.cue` | parameter: writing a cue id fires that cue now — even a disabled one — and moves the playhead there (a write is a take: the same id again fires it again) |
 | `rundown.live` | output (read-only): the playhead `{ list, cue, index }` |
-| `rundown.list.<id>` | record: `{ id, name, format: 2, items: [{ id, title, effects: [{ address, value }], continue, postWait, enabled }] }` |
+| `rundown.list.<id>` | record: `{ id, name, items: [{ id, title, effects: [{ address, value }], continue, postWait, enabled }] }` |
 | `actions.rundown.go` / `.back` / `.reset` | actions (requests): fire the next enabled cue and advance (replies once it fired; fails with a reason, e.g. no rundown selected) / playhead back without firing / playhead to the top |
 | `event.rundown.error` | event: an effect failed (`address` names it); firing continues |
 

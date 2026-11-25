@@ -124,52 +124,6 @@ const sortLayouts = () => [...layoutMap.values()].sort((a, b) => (a.order ?? 99)
 // same ids, names and order) must not rebuild it — focus and in-place renames live in there.
 const layoutSig = (list) => list.map((l) => `${l.id}\u0000${layoutName(l)}`).join('\u0001');
 
-// Panels removed or renamed in newer versions → their replacement (saved layouts keep working).
-const OUTPUT_PANELS = {
-  'lyrics/output': '/ext/lyrics/output.html',
-  'scripture/output': '/ext/bible/output.html',
-  'bible/output': '/ext/bible/output.html',
-};
-const RENAMED_PANELS = {
-  'shell/shortcuts': 'shell/actions',
-  'dmx-lighting/faders': 'dmx/faders',
-  'scripture/operator': 'bible/operator',
-};
-function migrate(tree) {
-  const walk = (n) => {
-    if (n?.type === 'split') return { ...n, a: walk(n.a), b: walk(n.b) };
-    if (n?.type !== 'pane') return n;
-    const fix = (tab) => {
-      const output = OUTPUT_PANELS[tab.panel];
-      if (output) return { ...tab, panel: 'shell/web', state: { ...(tab.state ?? {}), url: output, aspect: true } };
-      if (RENAMED_PANELS[tab.panel]) return { ...tab, panel: RENAMED_PANELS[tab.panel] };
-      // Panel state that named an old extension: a Web panel URL, or a saved filter.
-      if (!tab.state) return tab;
-      const state = { ...tab.state };
-      let changed = false;
-      if (state.filter === 'dmx-lighting') {
-        state.filter = 'dmx';
-        changed = true;
-      }
-      if (state.filter === 'scripture') {
-        state.filter = 'bible';
-        changed = true;
-      }
-      if (typeof state.url === 'string' && state.url.includes('/extensions/')) {
-        state.url = state.url.replaceAll('/extensions/', '/ext/');
-        changed = true;
-      }
-      if (typeof state.url === 'string' && state.url.includes('/ext/scripture/')) {
-        state.url = state.url.replaceAll('/ext/scripture/', '/ext/bible/');
-        changed = true;
-      }
-      return changed ? { ...tab, state } : tab;
-    };
-    return { ...n, tabs: (n.tabs ?? []).map(fix) };
-  };
-  return walk(tree);
-}
-
 // Every layout has its own URL: /<layout id>. Bare / opens the last used layout.
 const layoutFromUrl = () => decodeURIComponent(location.pathname.replace(/^\/+|\/+$/g, ''));
 const layoutUrl = (id) => `/${encodeURIComponent(id)}`;
@@ -183,10 +137,7 @@ function applyPreset(id, { push = true } = {}) {
   presence?.setLayout(layout.id);
   store.set('studio.preset', layout.id);
   if (location.pathname !== layoutUrl(layout.id)) history[push ? 'pushState' : 'replaceState']({ layout: layout.id }, '', layoutUrl(layout.id) + location.search + location.hash);
-  const tree = migrate(layout.tree);
-  engine.setTree(tree);
-  // Persist a migrated layout once, so the next station does not have to translate the old ids again.
-  if (JSON.stringify(tree) !== JSON.stringify(layout.tree)) saveLayout(tree);
+  engine.setTree(layout.tree);
 }
 
 window.addEventListener('popstate', () => {
@@ -598,7 +549,7 @@ const layoutWatch = bus.kv.watch('layout.>', (key, value) => {
   if (id !== presetId.val) return;
   const json = storedJson.get(id);
   if (savePending || sentJson.includes(json)) return; // our own echo, or local edits win
-  engine.setTree(migrate(value.tree));
+  engine.setTree(value.tree);
 });
 
 // ───────────────────────── boot ─────────────────────────

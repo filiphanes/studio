@@ -9,8 +9,7 @@
  *
  * Browser belongs to each window: other window types will not use it. `runner` is an advanced
  * override; 'auto' uses CDP for Chromium windows and falls back to flags when placement fails. On
- * boot the backend opens every item with `auto` checked. Older plans with plan-wide `browser`/`runner`
- * are migrated to their items.
+ * boot the backend opens every item with `auto` checked.
  *
  * `screen` is a plain copy of a screen record: by default one reported by the displays backend over
  * CDP (`Emulation.getScreenInfos`), so it is always the hub machine's real display; the panel falls
@@ -190,7 +189,7 @@ export function layoutScreens(screens, { width = 640, height = 160, padding = 10
   };
 }
 
-export function normalizeItem(raw, index = 0, fallback = {}) {
+export function normalizeItem(raw, index = 0) {
   if (!isObject(raw)) return null;
   const id = str(raw.id, 64).trim();
   if (!id) return null;
@@ -200,22 +199,16 @@ export function normalizeItem(raw, index = 0, fallback = {}) {
     url: str(raw.url, 2000).trim(),
     screen: isObject(raw.screen) ? normalizeScreen(raw.screen, raw.screen.index ?? index) : null,
     mode: MODES.includes(raw.mode) ? raw.mode : 'fullscreen',
-    browser: BROWSERS.includes(raw.browser) ? raw.browser : fallback.browser ?? 'auto',
-    runner: RUNNERS.includes(raw.runner) ? raw.runner : fallback.runner ?? 'auto',
+    browser: BROWSERS.includes(raw.browser) ? raw.browser : 'auto',
+    runner: RUNNERS.includes(raw.runner) ? raw.runner : 'auto',
     auto: raw.auto !== false,
   };
 }
 
 export function normalizePlan(raw) {
   const p = isObject(raw) ? raw : {};
-  // Older plans kept these two on the plan; migrate them to windows that have no own choice.
-  const fallback = {
-    browser: BROWSERS.includes(p.browser) ? p.browser : 'auto',
-    // The old default 'cdp' becomes 'auto' (same behavior, plus a flags fallback); keep 'flags'.
-    runner: p.runner === 'flags' ? 'flags' : 'auto',
-  };
   const seen = new Set();
-  const items = (Array.isArray(p.items) ? p.items.map((item, index) => normalizeItem(item, index, fallback)).filter(Boolean) : []).filter((item) =>
+  const items = (Array.isArray(p.items) ? p.items.map((item, index) => normalizeItem(item, index)).filter(Boolean) : []).filter((item) =>
     seen.has(item.id) ? false : (seen.add(item.id), true),
   );
   return {

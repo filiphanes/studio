@@ -17,7 +17,7 @@ test('duplicate names get a numbered key', () => {
 });
 
 test('source links are KV key strings: "<key>" or "<key>#<path>"', async () => {
-  const { assembleRenderer, formatLink, legacyLink, linkKey, mediaChannelOfLink, parseLink, resolveLink } = await import('../ext/ograf/state.js');
+  const { assembleRenderer, formatLink, linkKey, mediaChannelOfLink, parseLink, resolveLink } = await import('../ext/ograf/state.js');
   assert.deepEqual(parseLink('lyrics.live#text'), { key: 'lyrics.live', path: 'text' });
   assert.deepEqual(parseLink('dmx.main.master'), { key: 'dmx.main.master', path: '' });
   assert.deepEqual(parseLink('probe.rec#a.b'), { key: 'probe.rec', path: 'a.b' });
@@ -30,12 +30,6 @@ test('source links are KV key strings: "<key>" or "<key>#<path>"', async () => {
   assert.equal(mediaChannelOfLink('media.program.live#file'), 'program');
   assert.equal(mediaChannelOfLink('lyrics.live#text'), null);
   assert.equal(linkKey('main', 'texty', '$visible'), 'ograf.main.texty.link.=24visible');
-  // Old { presenter, value } links → strings (the lyrics section is the record's name).
-  assert.equal(legacyLink({ presenter: 'lyrics', value: 'text' }, 'text'), 'lyrics.live#text');
-  assert.equal(legacyLink({ presenter: 'lyrics', value: 'section' }, 'label'), 'lyrics.live#name');
-  assert.equal(legacyLink({ presenter: 'lyrics' }, '$visible'), 'lyrics.live#visible');
-  assert.equal(legacyLink({ presenter: 'media.program', value: 'file' }, 'file'), 'media.program.live#file');
-  assert.equal(legacyLink({ presenter: 'bible' }, 'text'), null);
   // Only well-formed link strings are assembled.
   const st = assembleRenderer('main', new Map([
     ['ograf.main.s.link.text', 'lyrics.live#text'],

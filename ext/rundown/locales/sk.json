@@ -97,7 +97,6 @@
   "panel.rundown.rundown.description": "Zoznam narážok: výber a zoradenie, skok na narážku a GO",
   "panel.rundown.cue": "Narážka",
   "panel.rundown.cue.description": "Vybraná narážka: názov, efekty a časovanie",
-  "rundown.converting": "Scenár sa prevádza na nový formát adries; skúste to o chvíľu znova.",
   "cue.kindParam": "Parameter",
   "schemas.active": "Aktívny scenár",
   "schemas.active.description": "Scenár, ktorý ovláda GO",

@@ -162,8 +162,7 @@ const connect = (hub) => new BusClient(null, { hub: `http://127.0.0.1:${hub.port
 const running = (bus, id) => until(async () => (await bus.kv.fetch(`ext.${id}`))?.status === 'running', { timeout: 20_000, what: `${id} running` });
 
 test('dmx: universes are channels, channels are parameters, the output is a byte stream', { timeout: 60_000 }, async (t) => {
-  // An old single-universe save migrates into parameters.
-  const hub = await startHub({ seed: { 'dmx.saved': { levels: [0.5, 1], master: 0.5, blackout: false } } });
+  const hub = await startHub({ seed: { 'dmx.main.ch.1': 0.5, 'dmx.main.ch.2': 1, 'dmx.main.master': 0.5 } });
   const bus = connect(hub);
   t.after(async () => {
     bus.close();
@@ -174,7 +173,6 @@ test('dmx: universes are channels, channels are parameters, the output is a byte
   assert.equal(await bus.kv.fetch('dmx.main.ch.1'), 0.5);
   assert.equal(await bus.kv.fetch('dmx.main.ch.2'), 1);
   assert.equal(await bus.kv.fetch('dmx.main.master'), 0.5);
-  assert.equal(await bus.kv.fetch('dmx.saved'), undefined);
 
   let frame = null;
   bus.subscribe('dmx.main.output', (f) => (frame = f));

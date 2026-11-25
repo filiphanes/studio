@@ -251,92 +251,17 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   await until(() => lastTextCall().includes('FOURTH'), { what: 'fourth lyric in the renderer after clear/reload' });
 });
 
-test('startup migrates old presenter targets into source links', { timeout: 60_000 }, async (t) => {
-  const layer = (n, instanceId, graphicId, name, extra = {}) => ({ layer: n, instanceId, graphicId, name, data: {}, playing: false, step: null, visible: true, ...extra });
-  const hub = await startHub({
-    seed: {
-      'config.lyrics.targets': [
-        { subject: 'ograf.main.3.visible', value: '$visible' },
-        { subject: 'ograf.main.1.visible', value: '$visible' },
-        { subject: 'ograf.main.2.data.text', value: 'text' },
-        { subject: 'ograf.main.5.data.text', value: 'text' },
-      ],
-      'config.bible.targets': [
-        { subject: 'ograf.main.1.data.text', value: 'text' },
-        { subject: 'ograf.main.audio.data.reference', value: 'ref' },
-        { subject: 'ograf.main.scripture.data.text', value: 'text' },
-      ],
-      'ograf.renderers.main': {
-        id: 'main',
-        name: 'LED',
-        width: 1920,
-        height: 1080,
-        frameRate: 50,
-        layers: [
-          layer(4, 'gi-audio', 'audio', 'Audio'),
-          layer(5, 'gi-video', 'video', 'Video'),
-          layer(6, 'gi-texty', 'text', 'Media text', { label: 'Texty', playing: true, step: 0 }),
-          layer(7, 'gi-scripture', 'scripture', 'Scripture', { playing: true, step: 0 }),
-        ],
-      },
-    },
-  });
-  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-  const request = makeRequest(`http://127.0.0.1:${hub.port}`);
-  t.after(async () => {
-    bus.close();
-    await hub.stop();
-  });
-  await until(() => bus.status === 'online', { what: 'bus' });
-  await until(
-    async () => {
-      try {
-        const rs = await request('ograf.api', { op: 'renderers' }, { timeout: 500 });
-        return Array.isArray(rs) && rs.some((r) => r.id === 'main');
-      } catch {
-        return false;
-      }
-    },
-    { timeout: 15_000, what: 'ograf renderer' },
-  );
-  await until(
-    async () => {
-      const state = await rendererState(bus, 'main');
-      return !!state?.links?.texty?.text;
-    },
-    { timeout: 10_000, what: 'startup link migration' },
-  );
-  const state = await rendererState(bus, 'main');
-  assert.equal((await bus.kv.fetch('config.lyrics.targets')) ?? undefined, undefined);
-  assert.equal((await bus.kv.fetch('config.bible.targets')) ?? undefined, undefined);
-  assert.deepEqual(state.links.texty, { text: 'lyrics.live#text', $visible: 'lyrics.live#visible' });
-  assert.deepEqual(state.links.scripture, { text: 'bible.live#text', reference: 'bible.live#ref' });
-  assert.deepEqual(Object.keys(state.sources).sort(), ['audio', 'scripture', 'texty', 'video']);
-  // The old single-record composition and renderer name became keys and an instance.
-  assert.equal(await bus.kv.fetch('ograf.renderers.main'), undefined);
-  assert.equal(state.sources.texty.label, 'Texty');
-
-  // The migrated link now carries lyric changes to the Texty source.
-  const folders = await request('lyrics.folders');
-  const songs = await request('lyrics.folder', folders[0].folder);
-  await bus.kv.put('lyrics.song', songs[0].path); // load the song, then take its first verse
-  await bus.kv.put('lyrics.index', 0);
-  await until(async () => (await rendererState(bus, 'main')).sources.texty.data.text.includes('FIRST'), { what: 'lyrics on the migrated source' });
-  await until(async () => (await rendererState(bus, 'main')).sources.texty.playing, { what: 'migrated source playing' });
-});
-
-test('old { presenter, value } link keys become KV-key links, and a link can read any key', { timeout: 60_000 }, async (t) => {
+test('restored links apply, stale renderer keys go, and a link can read any key', { timeout: 60_000 }, async (t) => {
   const hub = await startHub({
     seed: {
       'channel.ograf.main': { name: 'Program', width: 1920, height: 1080, frameRate: 50 },
       'ograf.main.texty.graphic': 'text',
       'ograf.main.texty.layer': 1,
-      'ograf.main.texty.links.text': { presenter: 'lyrics', value: 'text' },
-      'ograf.main.texty.links.=24visible': { presenter: 'lyrics' },
-      'ograf.main.texty.links.font': { presenter: 'lyrics', value: 'section' },
-      // A renderer removed by an older version left its sources behind: they are stale.
+      'ograf.main.texty.link.text': 'lyrics.live#text',
+      'ograf.main.texty.link.=24visible': 'lyrics.live#visible',
+      // A renderer whose channel was deleted while the backend was down: its keys are stale.
       'ograf.gone.media-text.graphic': 'text',
-      'ograf.gone.media-text.links.text': { presenter: 'lyrics', value: 'text' },
+      'ograf.gone.media-text.link.text': 'lyrics.live#text',
       'ograf.presets.mine': { graphic: 'text', name: 'Mine', data: {} },
     },
   });
@@ -346,13 +271,9 @@ test('old { presenter, value } link keys become KV-key links, and a link can rea
     await hub.stop();
   });
   await until(() => bus.status === 'online', { what: 'bus' });
-  await until(async () => (await bus.kv.fetch('ograf.main.texty.link.text').catch(() => null)) === 'lyrics.live#text', { timeout: 15_000, what: 'converted link' });
+  await until(async () => (await rendererState(bus, 'main'))?.links?.texty?.text === 'lyrics.live#text', { timeout: 15_000, what: 'restored link' });
   assert.equal(await bus.kv.fetch('ograf.main.texty.link.=24visible'), 'lyrics.live#visible');
-  assert.equal(await bus.kv.fetch('ograf.main.texty.link.font'), 'lyrics.live#name');
-  await until(async () => (await bus.kv.fetch('ograf.main.texty.links.text').catch(() => null)) === undefined, { what: 'old link key deleted' });
-  assert.equal(await bus.kv.fetch('ograf.main.texty.links.=24visible'), undefined);
-  assert.equal(await bus.kv.fetch('ograf.gone.media-text.graphic'), undefined, 'keys of a missing renderer are removed');
-  assert.equal(await bus.kv.fetch('ograf.gone.media-text.links.text'), undefined);
+  await until(async () => (await bus.kv.fetch('ograf.gone.media-text.graphic').catch(() => null)) === undefined, { what: 'keys of a missing renderer are removed' });
   assert.equal(await bus.kv.fetch('ograf.gone.media-text.link.text'), undefined);
   assert.ok(await bus.kv.fetch('ograf.presets.mine'), 'presets are not renderer keys');
   await until(async () => (await rendererState(bus, 'main'))?.sources?.texty, { timeout: 15_000, what: 'the source loaded' });
@@ -416,9 +337,9 @@ test('sources with the same layer number are exclusive', { timeout: 60_000 }, as
   const waitFor = (fn, what) => until(fn, { timeout: 10_000, what });
 
   await request('ograf.api', { op: 'clear', renderer: 'main', filters: [] });
-  const a = await request('ograf.api', { op: 'load', renderer: 'main', layer: 2, graphicId: 'ograf-media-text' });
+  const a = await request('ograf.api', { op: 'load', renderer: 'main', layer: 2, graphicId: 'text' });
   await request('ograf.api', { op: 'rename', renderer: 'main', graphicInstanceId: a.graphicInstanceId, layer: 2, label: 'Lyrics' });
-  const b = await request('ograf.api', { op: 'load', renderer: 'main', layer: 3, graphicId: 'ograf-scripture' });
+  const b = await request('ograf.api', { op: 'load', renderer: 'main', layer: 3, graphicId: 'scripture' });
   await request('ograf.api', { op: 'rename', renderer: 'main', graphicInstanceId: b.graphicInstanceId, layer: 3, label: 'Scripture' });
 
   // Moving the visible scripture source onto layer 2 creates the slot and hides the lyrics source.
@@ -460,7 +381,7 @@ test('sources with the same layer number are exclusive', { timeout: 60_000 }, as
   await request('ograf.api', { op: 'visible', renderer: 'main', key: 'lyrics', visible: true });
   await waitFor(async () => (await src('lyrics'))?.visible !== false, 'lyrics shown for replace');
   const before = (await at(2)).length;
-  const loaded = await request('ograf.api', { op: 'load', renderer: 'main', layer: 2, graphicId: 'ograf-scripture' });
+  const loaded = await request('ograf.api', { op: 'load', renderer: 'main', layer: 2, graphicId: 'scripture' });
   await waitFor(async () => (await src('lyrics'))?.instanceId === loaded.graphicInstanceId, 'active source replaced');
   assert.equal((await at(2)).length, before);
   assert.ok(await src('scripture'), 'the other variant remains in the slot');
@@ -498,9 +419,9 @@ test('a swap move exchanges layer numbers instead of merging slots', { timeout: 
   const waitFor = (fn, what) => until(fn, { timeout: 10_000, what });
 
   await request('ograf.api', { op: 'clear', renderer: 'main', filters: [] });
-  const a = await request('ograf.api', { op: 'load', renderer: 'main', layer: 2, graphicId: 'ograf-media-text' });
+  const a = await request('ograf.api', { op: 'load', renderer: 'main', layer: 2, graphicId: 'text' });
   await request('ograf.api', { op: 'rename', renderer: 'main', graphicInstanceId: a.graphicInstanceId, layer: 2, label: 'Lower third' });
-  const b = await request('ograf.api', { op: 'load', renderer: 'main', layer: 3, graphicId: 'ograf-scripture' });
+  const b = await request('ograf.api', { op: 'load', renderer: 'main', layer: 3, graphicId: 'scripture' });
   await request('ograf.api', { op: 'rename', renderer: 'main', graphicInstanceId: b.graphicInstanceId, layer: 3, label: 'Scripture' });
 
   // Bring the lower third forward: both sources keep their own slot, only the numbers exchange.
@@ -513,7 +434,7 @@ test('a swap move exchanges layer numbers instead of merging slots', { timeout: 
   assert.equal(layers.filter((l) => l.layer === 2).length, 1);
 
   // A whole slot moves together: make layer 4 a two-source slot, then swap layer 3 with it.
-  const ticker = await request('ograf.api', { op: 'load', renderer: 'main', layer: 4, graphicId: 'ograf-media-text' });
+  const ticker = await request('ograf.api', { op: 'load', renderer: 'main', layer: 4, graphicId: 'text' });
   await request('ograf.api', { op: 'rename', renderer: 'main', graphicInstanceId: ticker.graphicInstanceId, layer: 4, label: 'Ticker' });
   await request('ograf.api', { op: 'move', renderer: 'main', key: 'scripture', to: 4 });
   await waitFor(async () => (await state()).layers.filter((l) => l.layer === 4).length === 2, 'scripture joined layer 4');
@@ -541,10 +462,12 @@ test('startup normalizes sources that share a layer number', { timeout: 60_000 }
     transform,
     loadedAt,
   });
-  const layers = [mk('first', 'gi-first', 'ograf-media-text', false, 1), mk('second', 'gi-second', 'ograf-scripture', true, 2)];
+  const layers = [mk('first', 'gi-first', 'text', false, 1), mk('second', 'gi-second', 'scripture', true, 2)];
+  const { sourceEntries } = await import('../ext/ograf/state.js');
   const hub = await startHub({
     seed: {
-      'ograf.renderers.main': { id: 'main', name: 'Program', width: 1920, height: 1080, frameRate: 50, layers, sources: Object.fromEntries(layers.map((l) => [l.key, l])) },
+      'channel.ograf.main': { name: 'Program', width: 1920, height: 1080, frameRate: 50 },
+      ...Object.fromEntries(layers.flatMap((l) => sourceEntries('main', l))),
     },
   });
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();

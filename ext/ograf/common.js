@@ -10,11 +10,8 @@ import { dataKey, formatLink, linkKey, paramKey, parseLink, watchRenderers, watc
 
 export const RENDERER_PAGE = '/ext/ograf/renderer.html';
 
-/** Sources of a renderer state, sorted bottom → top by their layer number. Accepts the keyed `sources` map and the legacy array. */
-export const sourcesOf = (state) => {
-  const rows = Array.isArray(state?.layers) ? state.layers : Object.values(state?.sources ?? state?.layers ?? {});
-  return [...rows].sort((a, b) => a.layer - b.layer);
-};
+/** Sources of a renderer state, sorted bottom → top by their layer number (state.js assembleRenderer). */
+export const sourcesOf = (state) => state?.layers ?? [];
 
 // ── selection shared by all OGraf panels on this page ──
 const sel = { renderer: readPref('ograf.renderer') ?? 'main', instanceId: null, graphicId: null };

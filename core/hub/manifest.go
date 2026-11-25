@@ -42,7 +42,6 @@ type manifest struct {
 	Properties  json.RawMessage           `json:"properties"`
 	Actions     json.RawMessage           `json:"actions"`
 	Events      json.RawMessage           `json:"events"`
-	Schemas     json.RawMessage           `json:"schemas"` // renamed to "properties"; only warned about
 	HTTP        json.RawMessage           `json:"http"`
 	Ephemeral   json.RawMessage           `json:"ephemeral"`
 	I18n        map[string]map[string]any `json:"i18n"`
@@ -225,9 +224,6 @@ func (m *manifest) declarationIssues(id string) []string {
 			return false
 		}
 		return true
-	}
-	if len(m.Schemas) > 0 && !bytes.Equal(m.Schemas, []byte("null")) {
-		add(`"schemas" is now "properties": rename the key`)
 	}
 	for pattern, raw := range objects("properties", m.Properties) {
 		where := fmt.Sprintf("property %q", pattern)

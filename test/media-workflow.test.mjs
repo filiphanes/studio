@@ -179,8 +179,8 @@ test('media transport keeps its position and restarts at the out point', { timeo
   await assert.rejects(bus.request('action.media.stop', { channel: 7 }), (err) => err.code === 400);
 });
 
-test('channels are instances: migrated from config.media.channels, added and removed by KV writes', { timeout: 30_000 }, async (t) => {
-  const hub = await startHub({ state: { 'config.media.channels': [{ id: 'program', name: 'Program', kind: 'any' }, { name: 'Stage Video', kind: 'video' }] } });
+test('channels are instances: restored from state, added and removed by KV writes', { timeout: 30_000 }, async (t) => {
+  const hub = await startHub({ state: { 'channel.media.program': { name: 'Program', kind: 'any', order: 0 }, 'channel.media.stage-video': { name: 'Stage Video', kind: 'video', order: 1 } } });
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
   t.after(async () => {
     bus.close();
@@ -191,7 +191,6 @@ test('channels are instances: migrated from config.media.channels, added and rem
 
   assert.deepEqual(await bus.kv.fetch('channel.media.stage-video'), { name: 'Stage Video', kind: 'video', order: 1 });
   assert.equal((await bus.kv.fetch('channel.media.program'))?.name, 'Program');
-  assert.equal(await bus.kv.fetch('config.media.channels'), undefined);
 
   await bus.kv.put('channel.media.lobby', { name: 'Lobby', kind: 'image' });
   await until(async () => {

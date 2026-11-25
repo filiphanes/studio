@@ -116,7 +116,6 @@ test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, 
   await bus.kv.put('rundown.list.show', {
     id: 'show',
     name: 'Show',
-    format: 2,
     items: [
       {
         id: 'cue-a',
@@ -235,35 +234,6 @@ test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, 
   await bus.kv.put('rundown.active', '');
   await assert.rejects(go(), /no rundown is selected/);
   await bus.kv.put('rundown.active', 'show');
-
-  // A rundown saved before the address grammar is converted once by the engine.
-  await bus.kv.put('rundown.list.old', {
-    id: 'old',
-    name: 'Old',
-    items: [
-      {
-        id: 'o1',
-        title: 'Old cue',
-        effects: [
-          { subject: 'probe.legacy', value: 7 },
-          { key: 'rundown.probe.legacy', value: 'k' },
-          { address: '$KV.studio.rundown.probe.addr', value: 'a' },
-          { subject: 'lyrics.cmd.load', value: { path: 'songs/x.txt', go: 0 } },
-        ],
-      },
-    ],
-  });
-  const converted = await until(async () => {
-    const rec = await bus.kv.fetch('rundown.list.old');
-    return rec?.format === 2 && rec;
-  }, { what: 'the old rundown converted' });
-  assert.deepEqual(converted.items[0].effects, [
-    { address: '$bus.probe.legacy', value: 7 },
-    { address: 'rundown.probe.legacy', value: 'k' },
-    { address: 'rundown.probe.addr', value: 'a' },
-    { address: 'lyrics.song', value: 'songs/x.txt' },
-    { address: 'lyrics.index', value: 0 },
-  ]);
 
   // The hub registered both panels from the manifest, so the shell can offer them.
   assert.ok(await bus.kv.fetch('panel.rundown.rundown'), 'Rundown panel registered');

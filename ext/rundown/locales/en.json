@@ -95,7 +95,6 @@
   "panel.rundown.rundown.description": "The cue list: select and reorder cues, jump to a cue, and GO",
   "panel.rundown.cue": "Cue",
   "panel.rundown.cue.description": "The selected cue: title, effects and timing",
-  "rundown.converting": "This rundown is being converted to the new address format; try again in a moment.",
   "cue.kindParam": "Parameter",
   "schemas.active": "Active rundown",
   "schemas.active.description": "The rundown GO drives",

@@ -82,10 +82,8 @@ func main() {
 	data := fs.String("data", os.Getenv("STUDIO_DATA_DIR"), "")
 	files := fs.String("files", os.Getenv("STUDIO_FILES_DIR"), "")
 	natsStore := fs.String("nats-store", os.Getenv("STUDIO_NATS_DIR"), "")
-	extDir := fs.String("ext", env("STUDIO_EXT_DIR", os.Getenv("STUDIO_EXTENSIONS_DIR")), "")
-	fs.StringVar(extDir, "extensions", *extDir, "") // old name, kept so existing scripts keep working
+	extDir := fs.String("ext", os.Getenv("STUDIO_EXT_DIR"), "")
 	export := fs.String("export-ext", "", "")
-	fs.StringVar(export, "export-extensions", "", "") // old name, kept so existing scripts keep working
 	natsPort := fs.Int("nats-port", envInt("NATS_PORT", 4222), "")
 	natsHost := fs.String("nats-host", env("NATS_HOST", "0.0.0.0"), "")
 	leafPort := fs.Int("leaf-port", envInt("NATS_LEAF_PORT", 0), "")

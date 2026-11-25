@@ -5,12 +5,9 @@
  *   $action.<ext>.<id>     run an operator action (a request; the value is its argument)
  *   $bus.<subject>         publish a message
  *
- * A list record carries `format: 2` once its effects use this grammar (migrate.js converts older lists).
  * Import-free on purpose: panels load it from /ext/rundown/ and the engine from disk, so the subject rules
  * (public/subject.js, `@studio/subject` in the browser) are passed in: makeAddressCheck(isValidSubject).
  */
-
-export const FORMAT = 2;
 
 /** 'note' (no address yet) | 'param' | 'action' | 'bus'. */
 export function addressKind(address) {

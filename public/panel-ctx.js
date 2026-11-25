@@ -21,7 +21,7 @@ import { bus } from '@studio/bus';
 import { createFiles } from '@studio/files';
 import * as i18n from '@studio/i18n';
 import * as presenter from '@studio/presenter';
-import { actionDef, panelDef, recordId } from '@studio/registry';
+import { actionDef, panelDef } from '@studio/registry';
 import * as uiKit from '@studio/ui-kit';
 import van from 'vanjs-core';
 import { builtinPanels } from './builtin-panels.js';
@@ -36,13 +36,6 @@ const builtins = new Map(builtinPanels.map((p) => [p.id, { ...p, builtin: true }
 export const registry = new Map(); // panel id → raw KV record (panel.<ext>.<panel>)
 const regKeys = new Map(); // KV key → panel id
 const listeners = new Set();
-
-// Panel ids that moved; stored layouts keep the old id and resolve to the new panel without a rewrite.
-// The lyrics Setlist panel was replaced by the Rundown; the Library panel still exists.
-const PANEL_ALIASES = {
-  'ograf/layers': 'ograf/sources',
-  'lyrics/setlist': 'rundown/rundown',
-};
 
 const extOf = (id) => (id ? extensionInfo(id) : null);
 const panelDefinition = (record, id) => panelDef(record, id, extOf(id.split('/')[0]));
@@ -69,9 +62,8 @@ export const localizeDef = (d) =>
   };
 
 export const getPanelDef = (id) => {
-  const panel = PANEL_ALIASES[id] ?? id;
-  const record = registry.get(panel);
-  return localizeDef(builtins.get(panel) ?? (record ? panelDefinition(record, panel) : null));
+  const record = registry.get(id);
+  return localizeDef(builtins.get(id) ?? (record ? panelDefinition(record, id) : null));
 };
 
 export const getPanels = () => [
@@ -201,24 +193,21 @@ const actionTitle = (meta, id) => {
   return title && title !== `action.${id}` ? title : (meta.title ?? id);
 };
 
-// New records are { keys?, scope? }; the title/description are locale keys in ext.<id>'s catalogs.
+// Records are { keys?, scope? }; the title/description are locale keys in ext.<id>'s catalogs.
 // Executing the action is a request on action.<ext>.<id> (the same string as the KV key), served by the
 // extension backend: the reply confirms it, and a failure (no backend, a timeout, the action's own error)
 // is toasted, so an operator's GO never disappears silently. A panel handler (context adapter) takes
-// precedence when present. Legacy records with `publish` keep working until the backend re-registers.
+// precedence when present.
 function defineActionRecord(record, id) {
   if (!id) return;
   backendHandlers.get(id)?.();
   backendHandlers.delete(id);
   const meta = actionDefinition(record, id);
-  actions.define({ publish: undefined, description: undefined, ...meta });
-  const publish = meta.publish;
-  const handler = publish
-    ? () => bus.publish(publish.subject, publish.value)
-    : (_e, _combo, arg) =>
-        bus.request(`action.${id}`, arg ?? null, { timeout: ACTION_TIMEOUT }).catch((err) => {
-          toast(i18n.t('actions.failed', { action: actionTitle(meta, id), error: err.message }), 'error');
-        });
+  actions.define({ description: undefined, ...meta });
+  const handler = (_e, _combo, arg) =>
+    bus.request(`action.${id}`, arg ?? null, { timeout: ACTION_TIMEOUT }).catch((err) => {
+      toast(i18n.t('actions.failed', { action: actionTitle(meta, id), error: err.message }), 'error');
+    });
   backendHandlers.set(id, actions.handle(id, handler));
   ensureCatalogs(meta.extension);
 }

@@ -70,11 +70,9 @@ const stage = normalizeScreen(
 
 test('normalizePlan accepts a plan and drops malformed items', () => {
   const plan = normalizePlan({
-    runner: 'flags',
-    browser: 'edge',
     startDelayMs: 900,
     items: [
-      { id: 'stage', name: 'Stage', url: '/ext/ograf/renderer.html?renderer=stage', screen: stage, mode: 'fullscreen', auto: true },
+      { id: 'stage', name: 'Stage', url: '/ext/ograf/renderer.html?renderer=stage', screen: stage, mode: 'fullscreen', browser: 'edge', runner: 'flags', auto: true },
       { id: 'stage', name: 'duplicate id is kept; the backend handles keying' },
       { name: 'no id' },
       null,
@@ -84,8 +82,8 @@ test('normalizePlan accepts a plan and drops malformed items', () => {
   assert.deepEqual(plan.items.map((i) => i.id), ['stage']);
   assert.equal(plan.items[0].screen.label, 'Stage');
   assert.equal(plan.items[0].mode, 'fullscreen');
-  assert.equal(plan.items[0].browser, 'edge', 'legacy plan-wide browser migrates to the window');
-  assert.equal(plan.items[0].runner, 'flags', 'legacy plan-wide runner migrates to the window');
+  assert.equal(plan.items[0].browser, 'edge');
+  assert.equal(plan.items[0].runner, 'flags');
   assert.equal(plan.items[0].auto, true);
 });
 

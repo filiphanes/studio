@@ -19,7 +19,7 @@
 export const icon = 'list'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { openMenu } from '@studio/layout-engine';
 import { inlineEdit, keyLabel } from '@studio/ui-kit';
-import { cueIncomplete, detailOf, FORMAT, iconOf, newCueId, rundown, selection, slugOf, summaryOf } from '../common.js';
+import { cueIncomplete, detailOf, iconOf, newCueId, rundown, selection, slugOf, summaryOf } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
@@ -443,7 +443,7 @@ export function mount(el, ctx) {
     const ids = new Set(lists.val.map((l) => l.id));
     let id = base;
     for (let n = 2; ids.has(id); n++) id = `${base}-${n}`;
-    await ctx.kv.put(`rundown.list.${id}`, { id, name, format: FORMAT, items: cues });
+    await ctx.kv.put(`rundown.list.${id}`, { id, name, items: cues });
     await ctx.kv.put('rundown.active', id);
     return id;
   }

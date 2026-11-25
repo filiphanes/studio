@@ -79,22 +79,6 @@ export function mediaChannelOfLink(link) {
   return m ? m[1] : null;
 }
 
-/**
- * An old `{ presenter, value }` link (before links were KV keys) → its link string, or null. The presenter's live
- * record is `<presenter>.live`; the lyrics `section` value is the record's `name`, and a `$visible` link reads
- * the record's derived `visible`.
- */
-export function legacyLink(old, field) {
-  if (typeof old === 'string') return parseLink(old) ? old : null;
-  const presenter = typeof old?.presenter === 'string' ? old.presenter : '';
-  if (!/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?$/.test(presenter)) return null;
-  const key = `${presenter}.live`;
-  if (field === '$visible') return formatLink(key, 'visible');
-  const value = old.value == null ? '' : String(old.value);
-  if (!value) return null;
-  return formatLink(key, presenter === 'lyrics' && value === 'section' ? 'name' : value);
-}
-
 /** True for the backend-written output key of a source. */
 export const isStateKey = (key) => {
   const t = key.split('.');

@@ -55,9 +55,6 @@ func startNATS(cfg *Config, log *Logger) (*server.Server, error) {
 	if err := os.MkdirAll(cfg.NatsDir, 0o755); err != nil {
 		return nil, err
 	}
-	if old := filepath.Join(cfg.NatsDir, "jetstream"); exists(old) {
-		log.Info("%s is the file store of the earlier Node hub's nats-server; the hub no longer uses it (delete it when you don't need it)", old)
-	}
 	ns, err := server.NewServer(opts)
 	if err != nil {
 		return nil, fmt.Errorf("NATS: %w", err)

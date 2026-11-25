@@ -7,8 +7,7 @@
  *            copies land beside them).
  * Renderers  instances: KV channel.ograf.<r> = { name, description?, width, height, frameRate, renderType, order? }
  *            — any client adds, edits or removes a channel by writing that key (the Sources panel's Channels menu
- *            does); the manifest's config.renderers seeds `main` once, and an old config.ograf.renderers list is
- *            migrated. A renderer is drawn by renderer.html?renderer=<r> (OBS/vMix browser source). Its
+ *            does); the manifest's config.renderers seeds `main` once. A renderer is drawn by renderer.html?renderer=<r> (OBS/vMix browser source). Its
  *            RenderTargets are sources: each has a stable `key` (the slugified name) and a numeric `layer` draw
  *            order (higher on top), one GraphicInstance per source. The OGraf Server API keeps using
  *            renderTarget = { "layer": <integer> } as the specification requires.
@@ -47,10 +46,10 @@
  * Source links (`ograf.<r>.<s>.link.<field>`) name any KV key, not a bus address. They follow a renamed
  * source and survive a clear/reload under the same key; the backend watches each linked key once and applies
  * its values and visibility (a record's derived `visible` clears linked text; a media channel's live record
- * drives playback). Old `{ presenter, value }` links are converted once at startup.
+ * drives playback).
  *
  * Every `ograf.` key is persisted by the hub, so compositions survive restarts: the startup replay of the
- * parameters is the composition (an old `ograf.renderers.<r>` record is migrated into keys once).
+ * parameters is the composition.
  */
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -63,9 +62,7 @@ import {
   assembleRenderer,
   decodeToken,
   isStateKey,
-  legacyLink,
   linkEntries,
-  linkKey,
   mediaChannelOfLink,
   parseLink,
   RESERVED_RENDERERS,
@@ -103,12 +100,6 @@ export async function activate(ctx) {
     const rel = String(p ?? '');
     return GRAPHICS_ROOTS.some((root) => rel === root.root || rel.startsWith(`${root.root}/`));
   };
-
-  // Graphic ids used to carry the `ograf-` and `media-` prefixes. Saved sources and rundown cues
-  // may still name them; resolve those to the current ids so a rename never blanks a show.
-  const LEGACY_GRAPHIC_IDS = { 'ograf-audio': 'audio-url', 'ograf-video': 'video-url', 'ograf-image': 'image-url' };
-  const canonicalGraphicId = (id) =>
-    typeof id !== 'string' ? id : LEGACY_GRAPHIC_IDS[id] ?? (id.startsWith('ograf-') ? id.slice('ograf-'.length).replace(/^media-/, '') : id);
 
   // ───────────────────────── graphics registry ─────────────────────────
 
@@ -157,7 +148,7 @@ export async function activate(ctx) {
     const keys = props && typeof props === 'object' ? Object.keys(props) : Object.keys(raw);
     const out = {};
     for (const key of keys) {
-      if (key === 'v_epochID' || key === 'epochID') continue; // per-instance runtime
+      if (key === 'v_epochID') continue; // per-instance runtime
       if (linked && Object.hasOwn(linked, key)) continue;
       if (!Object.hasOwn(raw, key) || raw[key] === undefined) continue;
       out[key] = structuredClone(raw[key]);
@@ -169,7 +160,7 @@ export async function activate(ctx) {
   function userPreset(key, value, meta) {
     if (!key || !value || typeof value !== 'object' || Array.isArray(value)) return null;
     const name = typeof value.name === 'string' ? value.name.trim().slice(0, 80) : '';
-    const graphic = typeof value.graphic === 'string' ? canonicalGraphicId(value.graphic) : '';
+    const graphic = typeof value.graphic === 'string' ? value.graphic : '';
     if (!name || !graphic) return null;
     return {
       key,
@@ -233,12 +224,11 @@ export async function activate(ctx) {
     ctx.events.emit('presets'); // factory presets are part of the scan
   }
 
-  const unlisted = (g) => g.manifest.v_unlisted === true || g.manifest.unlisted === true; // legacy `unlisted` kept for saved manifests
+  const unlisted = (g) => g.manifest.v_unlisted === true;
   const visibleGraphics = () => [...graphics.values()].filter((g) => !hidden.has(g.manifest.id) && !unlisted(g));
   const getGraphic = (id) => {
-    const gid = canonicalGraphicId(id);
-    const g = graphics.get(gid);
-    if (!g || hidden.has(gid)) throw notFound(`Graphic "${id}"`);
+    const g = graphics.get(id);
+    if (!g || hidden.has(id)) throw notFound(`Graphic "${id}"`);
     return g;
   };
   const absUrl = (g, file) => (/^(https?:)?\/\//.test(file) || file.startsWith('/') ? file : g.baseUrl + file.replace(/^\.\//, ''));
@@ -426,185 +416,13 @@ export async function activate(ctx) {
     if (!l || (n != null && l.layer !== n)) throw notFound(`Layer ${n}`);
     return l;
   };
-  /** Resolve a bus subject token: the source key, or a layer number (its active source). */
-  const sourceByToken = (r, token) => r.layers.find((l) => l.key === token) ?? (/^\d+$/.test(token) ? activeSourceAt(r, Number(token)) : null);
   const nextLayerNo = (r) => (r.layers.length ? Math.max(...r.layers.map((l) => l.layer)) + 1 : 1);
 
-  // Presenter targets address fields by source key (`ograf.<r>.<key>.data.<field>`), so links stay
-  // attached when a source changes layer. Renaming a key rewrites those subjects; clearing removes them.
-  // (Legacy: the presenter target lists `config.<presenter>.targets` of older versions. Their fields are
-  // repaired and then converted into source links once, by migrateTargetsToLinks.)
-  const PRESENTER_IDS = ['lyrics', 'bible'];
-  const targetKey = (id) => `config.${id}.targets`;
-  async function editTargets(edit) {
-    for (const id of PRESENTER_IDS) {
-      let list;
-      try {
-        list = await kv.get(targetKey(id));
-      } catch {
-        continue;
-      }
-      if (!Array.isArray(list)) continue;
-      const next = edit(list);
-      if (next === list) continue;
-      try {
-        await kv.put(targetKey(id), next);
-      } catch (err) {
-        warn(`targets ${id}: ${err.message}`);
-      }
-    }
-  }
-  /** One-time migration: old numeric subjects (`ograf.main.2.data.text`) become keyed subjects. */
-  async function migrateSourceTargets() {
-    let migrated = 0;
-    await editTargets((list) => {
-      let changed = false;
-      const next = list.map((t) => {
-        if (typeof t?.subject !== 'string') return t;
-        const m = /^ograf\.([^.]+)\.(\d+)\.(.+)$/.exec(t.subject);
-        if (!m) return t;
-        const r = renderers.get(m[1]);
-        const l = r && activeSourceAt(r, Number(m[2]));
-        if (!l) return t;
-        changed = true;
-        migrated++;
-        return { ...t, subject: `ograf.${r.id}.${l.key}.${m[3]}` };
-      });
-      return changed ? next : list;
-    });
-    if (migrated) log(`migrated ${migrated} presenter link${migrated === 1 ? '' : 's'} to source keys`);
-  }
-
-  /** A data target: { rid, token, field } from `ograf.<rid>.<token>.data.<field>`. */
-  const dataTarget = (t) => {
-    if (typeof t?.subject !== 'string') return null;
-    const m = /^ograf\.([^.]+)\.([^.]+)\.data\.([^.]+)$/.exec(t.subject);
-    return m ? { rid: m[1], token: m[2], field: m[3] } : null;
-  };
   /** Whether the source's graphic actually has that data field (unknown graphics are left alone). */
   const sourceHasField = (l, field) => {
     const props = graphics.get(l.graphicId)?.manifest?.schema?.properties;
     return !props || Object.prototype.hasOwnProperty.call(props, field);
   };
-  /**
-   * Repair links left on the wrong source by older versions (or by a source that was moved before
-   * keys existed): a target whose source is gone, or whose graphic has no such field, is moved when
-   * exactly one source has the field and is not already fed by another presenter. Ambiguous links are
-   * left untouched. Returns the number repaired.
-   */
-  async function repairSourceTargets() {
-    const lists = new Map();
-    for (const id of PRESENTER_IDS) {
-      try {
-        const v = await kv.get(targetKey(id));
-        if (Array.isArray(v)) lists.set(id, v);
-      } catch {
-        /* no list */
-      }
-    }
-    if (!lists.size) return 0;
-    const claims = new Set(); // `${rid}\0${key}\0${field}` → presenter ids
-    const claimKey = (rid, key, field) => `${rid}\0${key}\0${field}`;
-    const addClaim = (rid, key, field, id) => claims.add(`${claimKey(rid, key, field)}\0${id}`);
-    const claimedByOther = (rid, key, field, id) => PRESENTER_IDS.some((other) => other !== id && claims.has(`${claimKey(rid, key, field)}\0${other}`));
-    for (const [id, list] of lists) {
-      for (const t of list) {
-        const p = dataTarget(t);
-        const r = p && renderers.get(p.rid);
-        const l = r && sourceByToken(r, p.token);
-        if (l && sourceHasField(l, p.field)) addClaim(p.rid, l.key, p.field, id);
-      }
-    }
-    let repaired = 0;
-    const changed = new Map();
-    for (const [id, list] of lists) {
-      let dirty = false;
-      const seen = new Set();
-      const next = [];
-      for (const t of list) {
-        let out = t;
-        const p = dataTarget(t);
-        if (p) {
-          const r = renderers.get(p.rid);
-          const l = r && sourceByToken(r, p.token);
-          if (r && (!l || !sourceHasField(l, p.field))) {
-            const candidates = r.layers.filter((c) => sourceHasField(c, p.field) && !claimedByOther(p.rid, c.key, p.field, id));
-            if (candidates.length === 1) {
-              out = { ...t, subject: `ograf.${r.id}.${candidates[0].key}.data.${p.field}` };
-              addClaim(p.rid, candidates[0].key, p.field, id);
-              repaired++;
-              dirty = true;
-            }
-          }
-        }
-        const sig = `${out.subject}\0${JSON.stringify(out.value)}`;
-        if (seen.has(sig)) {
-          dirty = true;
-          continue;
-        }
-        seen.add(sig);
-        next.push(out);
-      }
-      if (dirty) changed.set(id, next);
-    }
-
-    // Visibility links with no layer follow the presenter's only data-linked source in that renderer.
-    const effective = new Map([...lists].map(([id, list]) => [id, changed.get(id) ?? list]));
-    const linked = new Map(); // `${presenterId}\0${rid}` → Set(keys)
-    for (const [id, list] of effective) {
-      for (const t of list) {
-        const p = dataTarget(t);
-        const r = p && renderers.get(p.rid);
-        const l = r && sourceByToken(r, p.token);
-        if (!l || !sourceHasField(l, p.field)) continue;
-        const k = `${id}\0${p.rid}`;
-        if (!linked.has(k)) linked.set(k, new Set());
-        linked.get(k).add(l.key);
-      }
-    }
-    const visibleTarget = (t) => {
-      if (typeof t?.subject !== 'string') return null;
-      const m = /^ograf\.([^.]+)\.([^.]+)\.visible$/.exec(t.subject);
-      return m ? { rid: m[1], token: m[2] } : null;
-    };
-    for (const [id, list] of effective) {
-      let dirty = false;
-      const seen = new Set();
-      const next = [];
-      for (const t of list) {
-        let out = t;
-        const v = visibleTarget(t);
-        if (v && renderers.get(v.rid) && !sourceByToken(renderers.get(v.rid), v.token)) {
-          const keys = linked.get(`${id}\0${v.rid}`);
-          if (keys?.size === 1) {
-            out = { ...t, subject: `ograf.${v.rid}.${[...keys][0]}.visible` };
-            repaired++;
-            dirty = true;
-          }
-        }
-        const sig = `${out.subject}\0${JSON.stringify(out.value)}`;
-        if (seen.has(sig)) {
-          dirty = true;
-          continue;
-        }
-        seen.add(sig);
-        next.push(out);
-      }
-      if (dirty) changed.set(id, next);
-    }
-
-    for (const [id, next] of changed) {
-      try {
-        await kv.put(targetKey(id), next);
-      } catch (err) {
-        warn(`targets ${id}: ${err.message}`);
-      }
-    }
-    if (repaired) log(`repaired ${repaired} presenter link${repaired === 1 ? '' : 's'} left by an older source layout`);
-    return repaired;
-  }
-
-
   // ── the composition in KV: one key per parameter (./state.js) ──
   // `written` mirrors what KV holds under ograf.<r>.<s>.…: the startup replay fills it, and every write (ours
   // and the clients') updates it, so publish() writes only what changed. Parameters go through ctx.params.set
@@ -651,23 +469,18 @@ export async function activate(ctx) {
     for (const [k, v] of want) writeKey(k, v);
     syncLinkWatches();
   };
-  /** Normalize persisted/imported sources (array or keyed map), assigning stable keys to old entries. */
-  const validSources = (state) => {
-    const rows = Array.isArray(state) ? state : Array.isArray(state?.layers) ? state.layers : Object.values(state?.sources ?? state?.layers ?? {});
+  /** Normalize restored sources: valid layer numbers, unique keys, the instance id in `v_epochID`. */
+  const validSources = (rows) => {
     const used = new Set();
     return rows
       .filter((l) => Number.isInteger(l?.layer) && l.layer >= 0 && l.layer <= 999 && l.instanceId && l.graphicId)
       .sort((a, b) => a.layer - b.layer)
       .map((l) => {
-        const graphicId = canonicalGraphicId(l.graphicId);
+        const graphicId = l.graphicId;
         const key = uniqueKey(l.key || l.label || l.name || graphicId, used);
         used.add(key);
         // The media graphics report playback facts with this id; it must survive a restart.
-        // `v_` is the OGraf vendor-field prefix; the old undeclared `epochID` is migrated away.
-        const data = { ...(l.data ?? {}) };
-        delete data.epochID;
-        delete data.v_epochID;
-        const next = { ...l, graphicId, key, data: { ...data, v_epochID: l.instanceId } };
+        const next = { ...l, graphicId, key, data: { ...(l.data ?? {}), v_epochID: l.instanceId } };
         delete next.action; // a progress animation does not survive a restart
         return next;
       });
@@ -695,7 +508,7 @@ export async function activate(ctx) {
 
   const linkValues = new Map(); // watched KV key → its current value (absent until known)
   const linkWatches = new Map(); // KV key → watch off
-  let linksLive = false; // watches start once the composition is restored and migrated
+  let linksLive = false; // watches start once the composition is restored
 
   /** Whether a record says it is on air: a presenter's derived `visible` (records without one count as on). */
   const recordOn = (value) => !(value && typeof value === 'object' && !Array.isArray(value) && value.visible === false);
@@ -801,37 +614,6 @@ export async function activate(ctx) {
       linkValues.delete(key);
     }
     for (const key of wanted) if (!linkWatches.has(key)) linkWatches.set(key, kv.watch(key, (_k, value) => onLinkedKey(key, value)));
-  }
-
-  /**
-   * One-time conversion of the old presenter target lists (`config.<presenter>.targets`) into source links.
-   * The lists address fields by `ograf.<r>.<token>.data.<field>` (a key or a layer number); they are deleted.
-   */
-  async function migrateTargetsToLinks() {
-    let migrated = 0;
-    for (const presenter of PRESENTER_IDS) {
-      const list = await kv.get(`config.${presenter}.targets`).catch(() => null);
-      if (!Array.isArray(list)) continue;
-      const changed = new Set();
-      for (const t of list) {
-        if (typeof t?.subject !== 'string') continue;
-        const data = /^ograf\.([^.]+)\.([^.]+)\.data\.([^.]+)$/.exec(t.subject);
-        const vis = /^ograf\.([^.]+)\.([^.]+)\.visible$/.exec(t.subject);
-        const m = data ?? (t.value === '$visible' ? vis : null);
-        const r = m && renderers.get(m[1]);
-        const l = r && sourceByToken(r, m[2]);
-        const field = data ? m[3] : '$visible';
-        const link = l && legacyLink({ presenter, value: data ? t.value : null }, field);
-        if (!link) continue;
-        ((r.links ??= {})[l.key] ??= {})[field] = link;
-        changed.add(r);
-        migrated++;
-      }
-      for (const r of changed) publish(r);
-      await kv.delete(`config.${presenter}.targets`).catch(() => {});
-    }
-    if (migrated) log(`migrated ${migrated} presenter target${migrated === 1 ? '' : 's'} into source links`);
-    return migrated;
   }
 
   /** Leave one visible source per layer number; returns the sources it hid (state only). */
@@ -975,7 +757,7 @@ export async function activate(ctx) {
   // thumbnail with the preset's data.
 
   function presetInfo(preset, graphicId, factory) {
-    const g = graphics.get(canonicalGraphicId(graphicId));
+    const g = graphics.get(graphicId);
     // Unlisted graphics are retired aliases: still loadable by id, so a user preset may reference them.
     const available = !!g && !hidden.has(g.manifest.id);
     return {
@@ -1010,7 +792,7 @@ export async function activate(ctx) {
     }
     const factoryId = d.factoryId ?? d.presetId;
     if (factoryId != null && d.graphic != null) {
-      const g = graphics.get(canonicalGraphicId(String(d.graphic)));
+      const g = graphics.get(String(d.graphic));
       const p = g?.presets?.find((x) => x.id === String(factoryId));
       if (!p) throw notFound(`Preset "${factoryId}"`);
       return { ...p, graphic: g.manifest.id, factory: true };
@@ -1022,14 +804,14 @@ export async function activate(ctx) {
     const existing = d.presetKey != null && d.presetKey !== '' ? userPresets.get(String(d.presetKey)) : null;
     if (d.presetKey != null && d.presetKey !== '' && !existing) throw notFound(`Preset "${d.presetKey}"`);
     const fromSource = !!(d.graphicInstanceId || d.renderTarget != null || (d.renderer && (d.key != null || d.layer != null)));
-    let graphic = existing?.graphic ?? (d.graphic != null ? canonicalGraphicId(String(d.graphic)) : '');
+    let graphic = existing?.graphic ?? (d.graphic != null ? String(d.graphic) : '');
     let g = graphic ? graphics.get(graphic) : null;
     let data = null;
 
     if (fromSource) {
       const r = getRenderer(d.renderer);
       const l = findSource(r, d);
-      g = graphics.get(canonicalGraphicId(l.graphicId));
+      g = graphics.get(l.graphicId);
       if (!g) throw notFound(`Graphic "${l.graphicId}"`);
       graphic = g.manifest.id;
       data = presetData(g.manifest, l.data, d.includeLinked === true ? null : (r.links?.[l.key] ?? null));
@@ -1037,7 +819,7 @@ export async function activate(ctx) {
       if (!g) throw notFound(`Graphic "${graphic}"`);
       if (d.data !== undefined) data = presetData(g.manifest, d.data);
     }
-    if (existing && d.graphic != null && canonicalGraphicId(String(d.graphic)) !== existing.graphic) throw badRequest('a preset cannot change its graphic');
+    if (existing && d.graphic != null && String(d.graphic) !== existing.graphic) throw badRequest('a preset cannot change its graphic');
     if (existing && g.manifest.id !== existing.graphic) throw badRequest(`this preset is for "${existing.graphic}", not "${g.manifest.id}"`);
     if (!g) throw notFound(`Graphic "${graphic}"`);
 
@@ -1082,9 +864,9 @@ export async function activate(ctx) {
     const preset = resolvePreset(d);
     const r = getRenderer(d.renderer);
     const l = findSource(r, d);
-    const g = graphics.get(canonicalGraphicId(l.graphicId));
+    const g = graphics.get(l.graphicId);
     if (!g) throw notFound(`Graphic "${l.graphicId}"`);
-    if (canonicalGraphicId(preset.graphic) !== g.manifest.id) throw badRequest(`Preset is for "${preset.graphic}", not "${l.graphicId}"`);
+    if (preset.graphic !== g.manifest.id) throw badRequest(`Preset is for "${preset.graphic}", not "${l.graphicId}"`);
     const data = presetData(g.manifest, preset.data);
     l.data = { ...l.data, ...data };
     const duration = d.skipAnimation === true ? 0 : actionDuration(g.manifest, 'updateAction');
@@ -1153,8 +935,6 @@ export async function activate(ctx) {
       transform: prev?.transform ?? fullTransform(r),
       loadedAt: Date.now(),
     };
-    delete l.data.epochID;
-    delete l.data.v_epochID;
     l.data.v_epochID = l.instanceId;
     r.links ??= {};
     r.layers = [...r.layers.filter((x) => x !== prev && x.key !== key), l].sort((a, b) => a.layer - b.layer);
@@ -1171,7 +951,7 @@ export async function activate(ctx) {
     const l = findSource(r, sel);
     if (params.data == null || typeof params.data !== 'object') throw badRequest('params.data must be an object');
     l.data = { ...l.data, ...params.data };
-    const duration = params.skipAnimation ? 0 : actionDuration(graphics.get(canonicalGraphicId(l.graphicId))?.manifest, 'updateAction');
+    const duration = params.skipAnimation ? 0 : actionDuration(graphics.get(l.graphicId)?.manifest, 'updateAction');
     l.action = duration > 0 ? { type: 'updateAction', at: Date.now(), duration } : null;
     publish(r);
     return resultOf(r, l, await exec(r, l, 'updateAction', { data: l.data, ...(params.skipAnimation ? { skipAnimation: true } : {}) }));
@@ -1180,7 +960,7 @@ export async function activate(ctx) {
   async function play(rid, sel, params = {}) {
     const r = getRenderer(rid);
     const l = findSource(r, sel);
-    const manifest = graphics.get(canonicalGraphicId(l.graphicId))?.manifest;
+    const manifest = graphics.get(l.graphicId)?.manifest;
     const stepCount = manifest?.stepCount ?? 1;
     const hasGoto = Number.isInteger(params.goto) && params.goto >= 0;
     const delta = Number.isFinite(params.delta) ? params.delta : 1;
@@ -1218,7 +998,7 @@ export async function activate(ctx) {
     l.playing = false;
     l.step = null;
     l.activeAt = 0;
-    const duration = params.skipAnimation ? 0 : actionDuration(graphics.get(canonicalGraphicId(l.graphicId))?.manifest, 'stopAction');
+    const duration = params.skipAnimation ? 0 : actionDuration(graphics.get(l.graphicId)?.manifest, 'stopAction');
     l.action = duration > 0 ? { type: 'stopAction', at: Date.now(), duration } : null;
     publish(r);
     let res;
@@ -1253,7 +1033,7 @@ export async function activate(ctx) {
     const l = findSource(r, sel);
     if (!Number.isFinite(timestamp) || timestamp < 0) throw badRequest('"timestamp" must be a non-negative number of milliseconds');
     if (r.renderType !== 'non-realtime') throw badRequest(`Renderer "${rid}" is not in non-realtime mode`);
-    const manifest = graphics.get(canonicalGraphicId(l.graphicId))?.manifest;
+    const manifest = graphics.get(l.graphicId)?.manifest;
     if (manifest?.supportsNonRealTime !== true) throw badRequest(`Graphic "${l.graphicId}" does not support non-realtime rendering`);
     return resultOf(r, l, await exec(r, l, 'goToTime', { timestamp }));
   }
@@ -1263,7 +1043,7 @@ export async function activate(ctx) {
     const l = findSource(r, sel);
     if (!Array.isArray(list)) throw badRequest('"schedule" must be an array');
     if (r.renderType !== 'non-realtime') throw badRequest(`Renderer "${rid}" is not in non-realtime mode`);
-    const manifest = graphics.get(canonicalGraphicId(l.graphicId))?.manifest;
+    const manifest = graphics.get(l.graphicId)?.manifest;
     if (manifest?.supportsNonRealTime !== true) throw badRequest(`Graphic "${l.graphicId}" does not support non-realtime rendering`);
     return resultOf(r, l, await exec(r, l, 'setActionsSchedule', { schedule: list }));
   }
@@ -1285,7 +1065,7 @@ export async function activate(ctx) {
         }
       }
       if (f.layer != null && activeSourceAt(r, Number(f.layer)) !== l) return false;
-      if (f.graphicId != null && canonicalGraphicId(f.graphicId) !== l.graphicId) return false;
+      if (f.graphicId != null && f.graphicId !== l.graphicId) return false;
       return true; // an empty filter object matches every instance
     };
     const match = (l) => !filters.length || filters.some((f) => matches(l, f));
@@ -1401,15 +1181,8 @@ export async function activate(ctx) {
     move: (d) => move(d.renderer, d, d.to, { swap: d.swap === true }),
     rename: (d) => rename(d.renderer, d, d.label),
     visible: (d) => setVisible(d.renderer, d, d.visible),
-    // `link` is the KV key string; an old `{ presenter, value }` call is still understood.
-    link: (d) => setSourceLink(d.renderer, d, d.field, d.link !== undefined ? d.link : d.presenter ? legacyLink({ presenter: d.presenter, value: d.value }, d.field) : null),
+    link: (d) => setSourceLink(d.renderer, d, d.field, d.link ?? null),
     rescan: async () => (await scan(), { graphics: graphics.size }),
-    repairLinks: async () => {
-      const repaired = await repairSourceTargets();
-      const migrated = await migrateTargetsToLinks();
-      if (migrated) await applyAllLinks();
-      return { repaired, migrated };
-    },
   };
   const unsubs = [];
 
@@ -1783,45 +1556,25 @@ export async function activate(ctx) {
   // left out of the Browser and the graphics list.
   unsubs.push(
     kv.watch('config.ograf.hidden', (_k, v) => {
-      const list = Array.isArray(v) ? v : [];
-      const next = list.map(canonicalGraphicId);
-      hidden = new Set(next);
-      if (next.some((id, i) => id !== list[i])) kv.put('config.ograf.hidden', next).catch(() => {});
+      hidden = new Set(Array.isArray(v) ? v : []);
       ctx.events.emit('graphics');
       ctx.events.emit('presets'); // a hidden graphic's factory presets leave the list
     }),
   );
   await scan();
 
-  // ── renderers: channel.ograf.<id> (an old config.ograf.renderers list is migrated; the manifest seeds) ──
+  // ── renderers: channel.ograf.<id> (the manifest seeds the first) ──
   await ctx.channels.ready();
   let instanceList = ctx.channels.list(); // [[id, config]]
-  const legacyList = await kv.get('config.ograf.renderers').catch(() => null);
-  if (Array.isArray(legacyList)) {
-    if (!instanceList.length) {
-      const defs = normalizeDefs(legacyList);
-      instanceList = defs.map((d, i) => [d.id, instanceConfig(d, i)]);
-      for (const [id, cfg] of instanceList) await ctx.channels.put(id, cfg).catch((err) => warn(`channel.ograf.${id}: ${err.message}`));
-      log(`migrated ${defs.length} renderer(s) from config.ograf.renderers to channel.ograf.*`);
-    }
-    await kv.delete('config.ograf.renderers').catch(() => {});
-  }
   if (!instanceList.length) {
     const seeded = normalizeDefs(Array.isArray(config.renderers) && config.renderers.length ? config.renderers : [{ id: 'main', name: 'Program' }]);
     instanceList = seeded.map((d, i) => [d.id, instanceConfig(d, i)]);
     for (const [id, cfg] of instanceList) await ctx.channels.put(id, cfg).catch((err) => warn(`channel.ograf.${id}: ${err.message}`));
   }
-  // Old single-record compositions (ograf.renderers.<id>) are migrated into keys once.
-  const legacyState = new Map();
-  for (const [id] of instanceList) {
-    const old = await kv.get(`ograf.renderers.${id}`).catch(() => null);
-    if (old && typeof old === 'object') legacyState.set(id, old);
-  }
-
   // The parameter replay is the composition: restore it, then apply every write.
   await ctx.params.start();
-  // Source keys of a renderer that no longer exists (left by an older version, which removed renderers without
-  // their sources) are stale: delete them. Presets are the only other persisted namespace under ograf.
+  // Source keys of a renderer that no longer exists (its channel was deleted while this backend was down) are
+  // stale: delete them. Presets are the only other persisted namespace under ograf.
   const rendererIds = new Set(instanceList.map(([id]) => id));
   let staleKeys = 0;
   for (const key of [...restored.keys()]) {
@@ -1832,49 +1585,18 @@ export async function activate(ctx) {
     await kv.delete(key).catch((err) => warn(`${key}: ${err.message}`));
   }
   if (staleKeys) log(`removed ${staleKeys} key${staleKeys === 1 ? '' : 's'} of renderers that no longer exist`);
-  // Links used to be `ograf.<r>.<s>.links.<field>` = { presenter, value }: they become `link.<field>` strings.
-  // The old keys stay in `written`, so the first publish deletes them.
-  let convertedLinks = 0;
-  for (const [key, value] of [...restored]) {
-    const m = /^ograf\.([^.]+)\.([^.]+)\.links\.([^.]+)$/.exec(key);
-    if (!m) continue;
-    restored.delete(key);
-    const link = legacyLink(value, decodeToken(m[3]));
-    const next = linkKey(m[1], m[2], decodeToken(m[3]));
-    if (link && !restored.has(next)) restored.set(next, link), convertedLinks++;
-  }
-  if (convertedLinks) log(`converted ${convertedLinks} source link${convertedLinks === 1 ? '' : 's'} into KV-key links`);
-  const legacyLinks = (links) =>
-    Object.fromEntries(Object.entries(links ?? {}).map(([key, row]) => [key, Object.fromEntries(Object.entries(row ?? {}).map(([f, v]) => [f, legacyLink(v, f)]))]));
   const pendingLoads = [];
   for (const [id, cfg] of instanceList) {
     const def = rendererDef(id, cfg);
     if (!def) continue;
-    const old = legacyState.get(id);
-    let layers;
-    let links;
-    if (old) {
-      layers = validSources(old);
-      links = validLinks(legacyLinks(old.links));
-    } else {
-      const st = assembleRenderer(id, restored, def);
-      layers = validSources(st.layers);
-      links = validLinks(st.links);
-      for (const p of st.pending) pendingLoads.push({ rid: id, ...p });
-    }
-    await addRenderer(def, cfg, { layers, links });
-    if (old) {
-      await kv.delete(`ograf.renderers.${id}`).catch(() => {});
-      log(`migrated ograf.renderers.${id} into ograf.${id}.* keys`);
-    }
+    const st = assembleRenderer(id, restored, def);
+    for (const p of st.pending) pendingLoads.push({ rid: id, ...p });
+    await addRenderer(def, cfg, { layers: validSources(st.layers), links: validLinks(st.links) });
   }
   restored.clear();
   bootedResolve();
   // A graphic written while the backend was down (no loaded state yet) is taken now.
   for (const p of pendingLoads) load(p.rid, { key: p.key }, p.graphic, { data: p.data }).catch(report(`load ${p.rid}/${p.key}`));
-  await migrateSourceTargets();
-  await repairSourceTargets();
-  await migrateTargetsToLinks();
 
   // Links feed source fields from any KV key: watch the linked keys (their current values apply at once).
   linksLive = true;

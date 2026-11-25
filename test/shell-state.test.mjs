@@ -108,7 +108,6 @@ test('shell: CBOR bytes, the hub clock, events and failing actions on a station'
           order: 9,
           tree: { type: 'split', id: 's1', direction: 'horizontal', ratio: 0.5, a: pane('p1', 'shell/clock'), b: pane('p2', 'shell/bus-monitor') },
         },
-        'timer.tally': true, // a removed feature: dropped on load
       },
     }),
   );
@@ -138,7 +137,6 @@ test('shell: CBOR bytes, the hub clock, events and failing actions on a station'
   await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { what: `hub HTTP\n${log}` });
   bus.connect();
   await until(() => bus.status === 'online', { what: 'bus' });
-  assert.equal(await bus.kv.fetch('timer.tally'), undefined);
 
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json()).find((x) => x.type === 'page'), { what: 'CDP page' });
   const page = await cdp(target.webSocketDebuggerUrl).init();

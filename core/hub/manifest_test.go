@@ -25,7 +25,6 @@ func TestDeclarationIssues(t *testing.T) {
 		{"malformed subject", `{"properties": {"config.media..x": {"type": "object"}}}`, 1},
 		{"external ref", `{"properties": {"config.media.x": {"$ref": "https://example.test/s.json"}}}`, 1},
 		{"local ref", `{"properties": {"config.media.x": {"items": {"$ref": "#/$defs/a"}, "$defs": {"a": {"type": "string"}}}}}`, 0},
-		{"old schemas key", `{"schemas": {"media.x": {}}}`, 1},
 		{"action", `{"actions": {"stop": {"keys": ["k"], "input": {"type": "object"}, "idempotent": true}}}`, 0},
 		{"action with a bad scope and input", `{"actions": {"stop": {"scope": "everywhere", "input": "x"}}}`, 2},
 		{"action with an unknown member", `{"actions": {"stop": {"run": "x"}}}`, 1},

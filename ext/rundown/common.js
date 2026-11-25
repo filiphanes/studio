@@ -10,9 +10,9 @@
 import { apiFetch } from '@studio/http';
 import { localized } from '@studio/i18n';
 import { isValidSubject, matchSubject } from '@studio/subject';
-import { addressKind, FORMAT, makeAddressCheck, targetOf } from './address.js';
+import { addressKind, makeAddressCheck, targetOf } from './address.js';
 
-export { addressKind, FORMAT, targetOf };
+export { addressKind, targetOf };
 export const isValidAddress = makeAddressCheck(isValidSubject);
 
 export const KIND_ICON = { note: 'edit', param: 'media', action: 'actions', bus: 'actions' };
@@ -240,12 +240,7 @@ export function rundown(ctx) {
       .then(async () => {
         if (typeof id !== 'string' || !id) return;
         const key = `rundown.list.${id}`;
-        const rec = (await ctx.kv.fetch(key).catch(() => null)) ?? { id, name: String(id), format: FORMAT, items: [] };
-        // A rundown saved before the address grammar is converted by the engine; never mix the two grammars.
-        if (rec.format !== FORMAT) {
-          if (rec.items?.length) throw new Error(ctx.t('rundown.converting'));
-          rec.format = FORMAT;
-        }
+        const rec = (await ctx.kv.fetch(key).catch(() => null)) ?? { id, name: String(id), items: [] };
         const out = fn(rec);
         if (out) await ctx.kv.put(key, out);
       })

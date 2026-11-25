@@ -8,8 +8,7 @@
  *   <key>                 a parameter write (KV), e.g. lyrics.song "…", lyrics.index 0 — awaited in order
  *   $action.<ext>.<id>    run an operator action (a request; the value is its argument; awaited)
  *   $bus.<subject>        publish a message
- * A new parameter of any extension is cue-able the moment it exists — no change here. Rundowns saved before
- * this grammar (no `format: 2`) are converted once, when the engine first sees them (migrate.js).
+ * A new parameter of any extension is cue-able the moment it exists — no change here.
  *
  * Parameters (KV; any client writes them)
  *   rundown.active   "list id"   the rundown GO drives (the Rundown panel's picker)
@@ -18,14 +17,13 @@
  * Output (KV, read-only)
  *   rundown.live     { list, cue, index } — the playhead; restored after a restart, chains are not resumed
  * Records (KV, edited by the panels with revision checks)
- *   rundown.list.<id>  { id, name, format: 2, items: [{ id, title, effects: [{ address, value }], continue, postWait, enabled }] }
+ *   rundown.list.<id>  { id, name, items: [{ id, title, effects: [{ address, value }], continue, postWait, enabled }] }
  * Actions   action.rundown.go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset
  * Events    event.rundown.error — an effect failed (address: the effect's address); firing continues, the show is
  *           never stuck
  * HTTP      GET /rundown/v1/info → { ok } (panel liveness; the hub 503s when the extension is down)
  */
 import { addressKind, makeAddressCheck, targetOf } from './address.js';
-import { effectsOf, migrateList } from './migrate.js';
 import { handle } from '../../public/ext-http.js';
 import { isValidSubject } from '../../public/subject.js';
 
@@ -64,7 +62,7 @@ export async function activate({ bus, kv, log, warn, actions, params, events, ex
 
   /** Fire one cue's effects in order. A failed effect is an event; the next effect still fires. */
   const fire = async (list, item) => {
-    for (const fx of effectsOf(list, item)) {
+    for (const fx of Array.isArray(item?.effects) ? item.effects : []) {
       const address = typeof fx?.address === 'string' ? fx.address.trim() : '';
       const kind = addressKind(address);
       if (kind === 'note') continue; // an effect still being written in the Cue panel
@@ -184,22 +182,10 @@ export async function activate({ bus, kv, log, warn, actions, params, events, ex
   const run = { go: () => serialized(goOnce), back: () => serialized(backOnce), reset: () => serialized(resetOnce) };
   await actions.registerAll(run); // keys: the manifest's "actions"
 
-  // Rundowns saved before the address grammar are converted once (revision-checked: a concurrent edit wins and
-  // its write comes back here to be converted). Startup sees every list in the watch's replay.
-  const offLists = kv.watch('rundown.list.*', (key, value, meta) => {
-    if (value === undefined) return;
-    const { list, changed } = migrateList(value);
-    if (!changed) return;
-    bus.kv
-      .put(key, list, { expect: meta.revision })
-      .then(() => log(`converted ${key} to the address grammar`))
-      .catch(() => {}); // a newer revision arrived: the watch converts that one
-  });
-
   // The panel liveness probe over HTTP: GET /rundown/v1/info answers { ok } while the engine is up, and
   // the hub returns a 503 when this extension is down — the failure signal the probe treats as "engine down".
   const routes = [['GET', /^\/info$/, () => ({ ok: true })]];
-  const unsubs = [bus.serve(`ext.${extension.id}.http`, handle(routes)), offLists];
+  const unsubs = [bus.serve(`ext.${extension.id}.http`, handle(routes))];
 
   log('rundown engine ready');
   return () => {

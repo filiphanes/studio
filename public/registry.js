@@ -1,93 +1,72 @@
 /**
- * Registry records → what the UI shows. The hub writes panel.* and output.* records as the declaration plus the
- * as load facts ({ module, icon? } / { url }); action.* records are written by extension backends at runtime
- * (ctx.actions.register) as { keys?, scope? }. Legacy { extension, panel|output|action } records still read.
- * The extension's name, translations, locales
- * and revision live once in ext.<id>: each def takes that record as its second argument, so one panel record does
- * not repeat the whole extension description and locale list. Records from elsewhere may still embed the optional
- * `id`, `baseUrl`, `rev`, `extensionName`, `extensionI18n` and `locales` fields; they win over the ext.<id> values.
+ * Registry records → what the UI shows. The hub writes panel.* and output.* records as load facts
+ * ({ module, icon? } / { url }); action.* records are written by extension backends at runtime
+ * (ctx.actions.register) as { keys?, scope? }. A backend may also write output.<ext>.<id> records with its own
+ * `title` (OGraf renderers). The extension's name, translations and revision live once in the extension info
+ * (public/extensions.js), passed as each def's third argument.
  *
  *   panelDef(record, id, ext)   panel.<ext>.<panel>  → { id, panel, extension, extensionName, title, icon,
  *                                                       description, moduleUrl, baseUrl, locales, i18n, rev }
  *   outputDef(record, id, ext)  output.<ext>.<id>    → { id, extension, extensionName, title, url, i18n }
- *   actionDef(record, id, ext)  action.<ext>.<id>    → { id, extension, group, title?, description?, keys, scope,
- *                                                       publish?, i18n }
- * Panel/output records are only `{ module, icon? }` / `{ url }`; their titles and descriptions are locale keys
- * `panel.<ext>.<id>` / `output.<ext>.<id>` (plus `.description`) in the extension catalog.
- * `i18n` is per language: the item's own strings (legacy records) plus `extensionName`, which is what
- * `localized()` reads. New action records are `{ keys?, scope? }`; title and description are locale keys
- * `action.<ext>.<id>` and `.description` in the extension catalog.
+ *   actionDef(record, id, ext)  action.<ext>.<id>    → { id, extension, group, keys, scope, i18n }
+ *
+ * Titles and descriptions are locale keys `panel.<ext>.<id>`, `output.<ext>.<id>`, `action.<ext>.<id>` (plus
+ * `.description`) in the extension catalog. `i18n` carries the extension's localized name (`extensionName`), which
+ * is what `localized()` reads.
  */
 
-/** The item's translations with the extension's localized name added (as `extensionName`). */
-function mergeI18n(own, extensionI18n) {
+/** Per language: the extension's localized name as `extensionName`. */
+function nameI18n(extensionI18n) {
   const out = {};
-  for (const lang of new Set([...Object.keys(own ?? {}), ...Object.keys(extensionI18n ?? {})])) {
-    out[lang] = { ...(own?.[lang] ?? {}), ...(extensionI18n?.[lang]?.name ? { extensionName: extensionI18n[lang].name } : {}) };
-  }
+  for (const [lang, v] of Object.entries(extensionI18n ?? {})) if (v?.name) out[lang] = { extensionName: v.name };
   return Object.keys(out).length ? out : null;
 }
-
-/** Record id: the writer's `id` when it has one, else `<ext>/<panel>` / `<ext>.<action>`. */
-export const recordId = (r, kind) => r.id ?? (r.extension && r[kind]?.id ? `${r.extension}${kind === 'action' ? '.' : '/'}${r[kind].id}` : '');
-const baseUrlOf = (r, ext) => r.baseUrl ?? ext?.baseUrl ?? (r.extension ? `/ext/${r.extension}/` : '');
 
 const splitId = (id, sep) => {
   const at = String(id ?? '').indexOf(sep);
   return at < 0 ? ['', String(id ?? '')] : [String(id).slice(0, at), String(id).slice(at + 1)];
 };
+const baseUrlOf = (ext, extension) => ext?.baseUrl ?? (extension ? `/ext/${extension}/` : '');
 
 export function panelDef(r, id, ext = null) {
-  const p = r.panel ?? r; // { module, icon? } or a legacy { extension, panel: {…} }
-  const [ownExt, panel] = splitId(id ?? recordId(r, 'panel'), '/');
-  const extension = r.extension ?? ownExt;
-  const ownI18n = p.i18n; // legacy records only; titles live in the locale catalogs
+  const [extension, panel] = splitId(id, '/');
   return {
-    id: id ?? recordId(r, 'panel'),
-    panel: p.id ?? panel,
+    id,
+    panel,
     extension,
-    extensionName: r.extensionName ?? ext?.name ?? extension,
-    title: p.title ?? p.id ?? panel,
-    icon: p.icon ?? null,
-    description: p.description ?? '',
-    moduleUrl: p.module ?? null, // the panel's ES module, relative to baseUrl
-    baseUrl: baseUrlOf(r, ext),
-    locales: r.locales ?? ext?.locales ?? [],
-    i18n: mergeI18n(ownI18n, r.extensionI18n ?? ext?.i18n),
-    rev: r.rev ?? ext?.rev ?? null,
+    extensionName: ext?.name ?? extension,
+    title: r.title ?? panel,
+    icon: r.icon ?? null,
+    description: r.description ?? '',
+    moduleUrl: r.module ?? null, // the panel's ES module, relative to baseUrl
+    baseUrl: baseUrlOf(ext, extension),
+    locales: ext?.locales ?? [],
+    i18n: nameI18n(ext?.i18n),
+    rev: ext?.rev ?? null,
   };
 }
 
 export function outputDef(r, id, ext = null) {
-  const o = r.output ?? r;
-  const [ownExt, output] = splitId(id ?? recordId(r, 'output'), '/');
-  const extension = r.extension ?? ownExt;
-  const baseUrl = baseUrlOf(r, ext);
-  const url = /^(https?:)?\/\//.test(o.url) ? o.url : `${baseUrl}${String(o.url ?? '').replace(/^\.?\//, '')}`;
-  const ownI18n = o.i18n; // legacy records only; titles live in the locale catalogs
+  const [extension, output] = splitId(id, '/');
+  const url = /^(https?:)?\/\//.test(r.url) ? r.url : `${baseUrlOf(ext, extension)}${String(r.url ?? '').replace(/^\.?\//, '')}`;
   return {
-    id: id ?? recordId(r, 'output'),
+    id,
     extension,
-    extensionName: r.extensionName ?? ext?.name ?? extension,
-    title: o.title ?? o.id ?? output,
+    extensionName: ext?.name ?? extension,
+    title: r.title ?? output,
     url,
-    i18n: mergeI18n(ownI18n, r.extensionI18n ?? ext?.i18n),
+    i18n: nameI18n(ext?.i18n),
   };
 }
 
 export function actionDef(r, id, ext = null) {
-  const a = r.action ?? r; // { extension, action } (legacy) or the flat { keys?, scope? }
-  const dot = String(id ?? '').indexOf('.');
-  const extension = r.extension ?? (dot > 0 ? id.slice(0, dot) : '');
+  const [extension] = splitId(id, '.');
   return {
-    id: id ?? recordId(r, 'action'),
+    id,
     extension,
-    group: r.extensionName ?? ext?.name ?? extension,
-    ...(a.title ? { title: a.title } : {}),
-    ...(a.description ? { description: a.description } : {}),
-    keys: Array.isArray(a.keys) ? a.keys.map((k) => String(k).toLowerCase()) : [],
-    scope: a.scope === 'panel' ? 'panel' : 'global',
-    ...(a.publish?.subject ? { publish: { subject: a.publish.subject, ...('value' in a.publish ? { value: a.publish.value } : {}) } } : {}),
-    i18n: mergeI18n(a.i18n, r.extensionI18n ?? ext?.i18n),
+    group: ext?.name ?? extension,
+    keys: Array.isArray(r.keys) ? r.keys.map((k) => String(k).toLowerCase()) : [],
+    scope: r.scope === 'panel' ? 'panel' : 'global',
+    i18n: nameI18n(ext?.i18n),
   };
 }

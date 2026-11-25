@@ -189,7 +189,6 @@ test(
         'rundown.list.show': {
           id: 'show',
           name: 'Show',
-          format: 2,
           items: [
             { id: 'cue-a', title: 'Opening graphic', effects: [{ address: '$bus.probe.browser', value: 'a' }] },
             {

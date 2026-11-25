@@ -89,13 +89,6 @@ func (h *Hub) handler() http.Handler {
 		case strings.HasPrefix(p, "/api/"):
 			sendJSON(w, 404, map[string]any{"error": fmt.Sprintf("no route %s %s (control and state are on NATS)", r.Method, p)})
 		default:
-			if target, ok := legacyExtensionPath(p); ok {
-				if r.URL.RawQuery != "" {
-					target += "?" + r.URL.RawQuery
-				}
-				http.Redirect(w, r, target, http.StatusMovedPermanently)
-				return
-			}
 			if id, prefix, status, ok := h.ext.HTTPRoute(p); ok {
 				h.handleExtHTTP(w, r, id, prefix, status)
 				return
@@ -126,24 +119,6 @@ func natsWebSocketProxy(port int) http.Handler {
 		},
 		FlushInterval: -1,
 	}
-}
-
-// legacyExtensionPath keeps old OBS/vMix browser sources and bookmarks working: extension files were served at
-// /extensions/ and some extension folders were renamed (scripture → bible, dmx-lighting → dmx).
-func legacyExtensionPath(p string) (string, bool) {
-	moved := false
-	if rest, ok := strings.CutPrefix(p, "/extensions/"); ok {
-		p, moved = "/ext/"+rest, true
-	}
-	for _, move := range [][2]string{
-		{"/ext/scripture/", "/ext/bible/"},
-		{"/ext/dmx-lighting/", "/ext/dmx/"},
-	} {
-		if strings.HasPrefix(p, move[0]) {
-			return move[1] + strings.TrimPrefix(p, move[0]), true
-		}
-	}
-	return p, moved
 }
 
 // ───────────────────────── static files ─────────────────────────

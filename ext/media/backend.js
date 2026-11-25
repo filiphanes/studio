@@ -57,7 +57,7 @@ const decodedTitle = (file) => {
   }
 };
 
-/** The old `config.media.channels` list (or manifest config.channels) → instance records { id: { name, kind, order } }. */
+/** The manifest's config.channels list → channel records { id: { name, kind, order } }. */
 function channelRecords(list) {
   const out = {};
   (Array.isArray(list) ? list : []).forEach((c, i) => {
@@ -173,16 +173,8 @@ export async function activate(ctx) {
     });
   }
 
-  // ── channels: migrate, seed, follow ──
+  // ── channels: seed, follow ──
   await ctx.channels.ready();
-  const legacy = await kv.get('config.media.channels').catch(() => null);
-  if (Array.isArray(legacy)) {
-    for (const [id, rec] of Object.entries(channelRecords(legacy))) {
-      if (!ctx.channels.get(id)) await ctx.channels.put(id, rec).catch((err) => warn(`migrate channel ${id}: ${err.message}`));
-    }
-    await kv.delete('config.media.channels');
-    log(`migrated ${legacy.length} media channel(s) from config.media.channels to channel.media.*`);
-  }
   const seed = Array.isArray(config.channels) && config.channels.length ? config.channels : [{ id: 'program', name: 'Program', kind: 'any' }];
   await ctx.channels.seed(channelRecords(seed));
 

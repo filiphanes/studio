@@ -97,8 +97,8 @@ function tagFor(mainUrl) {
 const asResult = (res) => (res && typeof res === 'object' ? res : { statusCode: 200 });
 const thrown = (err) => ({ thrown: true, statusCode: 500, error: err?.message ?? String(err) });
 const characteristics = () => ({ resolution: { width: W, height: H }, frameRate, accessToPublicInternet: true });
-/** `sources` is the keyed state; `layers` is the ordered compatibility view. */
-const layerList = (state) => (Array.isArray(state?.layers) ? state.layers : Object.values(state?.sources ?? state?.layers ?? {}));
+/** The sources of a renderer state, bottom → top (state.js assembleRenderer). */
+const layerList = (state) => state?.layers ?? [];
 
 /** id → { layer, wrap, inner, el, ready: Promise<load result>, chain: Promise } */
 const instances = new Map();

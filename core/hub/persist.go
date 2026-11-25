@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,129 +18,11 @@ import (
 // current; it also keeps saved keys of an extension that is disabled or no longer present (its registration is
 // never removed), so nothing is lost by turning an extension off.
 //
-// keymap is the operator's key overrides (an action id → combos map). It was config.shortcuts before; Load migrates
-// the old key so an existing studio keeps its shortcuts.
+// keymap is the operator's key overrides (an action id → combos map).
 
 // channel.<ext>.<id> are the channels operators create (media channels, OGraf renderers, DMX universes): user
 // configuration, so they persist like config.
 var corePersist = []string{"layout.", "config.", "channel.", "timer.", "keymap"}
-
-// droppedKeys are persisted keys of removed features (the studio-wide tally, the lyrics setlist pointer);
-// droppedPrefixes whole namespaces nothing owns any more (the OSCQuery bridge's node records). Load deletes them.
-var droppedKeys = []string{"timer.tally", "lyrics.activeSetlist"}
-var droppedPrefixes = []string{"oscquery."}
-
-// Renamed extensions keep their saved state: scripture → bible, dmx-lighting → dmx. The keymap's action ids and
-// open-panel ids move with them. A key that already exists under the new name wins; the old one is dropped.
-var renamedPrefixes = [][2]string{
-	{"scripture.", "bible."},
-	{"dmx-lighting.", "dmx."},
-}
-
-var renamedKeys = map[string]string{
-	"config.extensions.scripture":    "config.ext.bible",
-	"config.extensions.dmx-lighting": "config.ext.dmx",
-	"config.scripture.targets":       "config.bible.targets",
-}
-
-// The settings prefix itself was renamed with the folder (extensions → ext), so every persisted key under it
-// moves too.
-//
-// The core namespaces are singular (layout.<id>, channel.<ext>.<id>), so the persisted layouts and instances move.
-var renamedCollections = [][2]string{
-	{"config.extensions.", "config.ext."},
-	{"layouts.", "layout."},
-	{"instances.", "channel."},
-}
-
-var renamedActionPrefixes = [][2]string{
-	{"scripture.", "bible."},
-	{"dmx-lighting.", "dmx."},
-	{"open.scripture/", "open.bible/"},
-	{"open.dmx-lighting/", "open.dmx/"},
-}
-
-func renamedKey(key string) string {
-	if next, ok := renamedKeys[key]; ok {
-		return next
-	}
-	for _, p := range renamedCollections {
-		if strings.HasPrefix(key, p[0]) {
-			return p[1] + strings.TrimPrefix(key, p[0])
-		}
-	}
-	for _, p := range renamedPrefixes {
-		if strings.HasPrefix(key, p[0]) {
-			return p[1] + strings.TrimPrefix(key, p[0])
-		}
-	}
-	return key
-}
-
-func renamedAction(id string) string {
-	for _, p := range renamedActionPrefixes {
-		if strings.HasPrefix(id, p[0]) {
-			return p[1] + strings.TrimPrefix(id, p[0])
-		}
-	}
-	return id
-}
-
-func migrateKeymap(raw json.RawMessage) json.RawMessage {
-	var ids map[string]json.RawMessage
-	if json.Unmarshal(raw, &ids) != nil || len(ids) == 0 {
-		return raw
-	}
-	out := make(map[string]json.RawMessage, len(ids))
-	for id, combos := range ids {
-		out[id] = combos
-	}
-	changed := false
-	for id, combos := range ids {
-		next := renamedAction(id)
-		if next == id {
-			continue
-		}
-		changed = true
-		if _, exists := out[next]; !exists {
-			out[next] = combos
-		}
-		delete(out, id)
-	}
-	if !changed {
-		return raw
-	}
-	b, err := json.Marshal(out)
-	if err != nil {
-		return raw
-	}
-	return b
-}
-
-func migrateKV(entries map[string]json.RawMessage) map[string]json.RawMessage {
-	out := make(map[string]json.RawMessage, len(entries))
-	// Original (new-name) keys first, so they win over an old key that maps to the same target.
-	for key, value := range entries {
-		if renamedKey(key) != key {
-			continue
-		}
-		if key == "keymap" {
-			value = migrateKeymap(value)
-		}
-		out[key] = value
-	}
-	// Then move old keys that have no new-name counterpart.
-	for key, value := range entries {
-		next := renamedKey(key)
-		if next == key {
-			continue
-		}
-		if _, exists := out[next]; !exists {
-			out[next] = value
-		}
-	}
-	return out
-}
 
 type Persist struct {
 	file  string
@@ -194,23 +75,6 @@ func (p *Persist) persistedLocked(key string) bool {
 	return false
 }
 
-// migrateState brings a saved state up to date: renamed keys move, removed features' keys are dropped.
-func migrateState(kv map[string]json.RawMessage) map[string]json.RawMessage {
-	// config.shortcuts → keymap (the action key overrides moved out of config.*).
-	if old, ok := kv["config.shortcuts"]; ok {
-		if _, exists := kv["keymap"]; !exists {
-			kv["keymap"] = old
-		}
-		delete(kv, "config.shortcuts")
-	}
-	for key := range kv {
-		if slices.Contains(droppedKeys, key) || hasPrefix(key, droppedPrefixes) {
-			delete(kv, key)
-		}
-	}
-	return migrateKV(kv)
-}
-
 // Load reads state.json and restores the core prefixes into the KV.
 func (p *Persist) Load() {
 	raw, err := os.ReadFile(p.file)
@@ -227,7 +91,6 @@ func (p *Persist) Load() {
 		p.log.Warn("could not read %s: %v", p.file, err)
 		return
 	}
-	state.KV = migrateState(state.KV)
 	n := 0
 	for key, value := range state.KV {
 		if !isValidKVKey(key) {
