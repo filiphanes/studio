@@ -186,7 +186,8 @@ Anything that puts a "live" record on screen follows one pattern: a backend pres
 ### Files and HTTP
 
 - **File storage** (`core/hub/files.go` over HTTP, `sdk/node/files.js` in Node backends): `files/<extension id | shared>/…`, served at `/files/<ns>/…` (GET with Range/ETag, PUT, DELETE, directory listings), `ctx.files` in backends and panels, `event.<ns>.file` events. Writes are atomic; hidden names and traversal are refused; uploaded HTML/SVG is served sandboxed.
-- **Extension HTTP mounts**: the hub forwards requests under a declared prefix to the extension as a NATS request on `ext.<id>.http`. This is how the OGraf Server API is exposed, and how the bundled panels reach their backends (the lyrics `/lyrics/v1`, Bible `/bible/v1`, rundown `/rundown/v1` and OGraf panel `/ograf/v1/panel` APIs are HTTP mounts, not request/reply).
+- **Panels reach backends over NATS**, never through the hub's HTTP port: reads and owner operations are NATS service endpoints `<ext>.<op>` (`lyrics.search`, `bible.lookup`, `ograf.load`) answered with `bus.serve`, and a panel calls them with `ctx.bus.request`. A rejection with a `.code` is the backend's error; without one the backend is down. Whether a backend is up is its `ext.<id>` status record (watch it), not a polling probe.
+- **Extension HTTP mounts** exist for external HTTP standards only: the hub forwards requests under a declared prefix to the extension as a NATS request on `ext.<id>.http`. The OGraf Server API (`/ograf/v1`) is the one user.
 - **Security model:** there is no authentication anywhere, NATS included. The hub is for a trusted LAN. Do not add partial auth that gives a false sense of safety; if auth is needed it should be designed for the whole hub (NATS accounts would be the natural place).
 
 ### OGraf (`ext/ograf`)

@@ -4,7 +4,6 @@
  * source picked in Sources or the Compositor shows up in the Inspector right away.
  */
 import { mediaPresenterSource } from '@studio/media-channel';
-import { apiFetch } from '@studio/http';
 import { PRESENTERS } from './presenters.js';
 import { dataKey, formatLink, linkKey, paramKey, parseLink, watchRenderers, watchRendererState } from './state.js';
 
@@ -51,16 +50,9 @@ export { PRESENTERS };
 
 export function ograf(ctx) {
   ctx.presenter?.injectCss?.('ograf-panels', CSS);
-  // The panel op-dispatch over HTTP at /ograf/v1/panel/*: reads (graphics, graphic) are GET, commands
-  // (load/play/transform/…) are POST with the op's data as the JSON body. Response shapes are unchanged
-  // from the old request/reply. Errors carry the HTTP status in `.code`/`.status` (see @studio/http).
-  const api = async (op, data = {}, timeout = 10_000) => {
-    const base = '/ograf/v1/panel';
-    if (op === 'graphic') return apiFetch(`${base}/graphic/${encodeURIComponent(data.graphicId ?? '')}`, { timeout });
-    if (op === 'graphics') return apiFetch(`${base}/graphics`, { timeout });
-    if (op === 'presets') return apiFetch(`${base}/presets`, { timeout });
-    return apiFetch(`${base}/${encodeURIComponent(op)}`, { method: 'POST', body: data, timeout });
-  };
+  // Owner operations are requests to the backend's NATS endpoints `ograf.<op>`. A rejection carries the
+  // service error code in `.code` (400, 404, …); with no `.code` the backend is down or the bus offline.
+  const api = (op, data = {}, timeout = 10_000) => ctx.bus.request(`ograf.${op}`, data, { timeout });
   const fail = (err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error');
 
   // graphics list (cached per panel, refreshed when the backend rescans)

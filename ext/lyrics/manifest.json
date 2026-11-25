@@ -11,9 +11,6 @@
   },
   "author": "Studio",
   "backend": "backend.js",
-  "http": [
-    "/lyrics/v1"
-  ],
   "outputs": [
     {
       "id": "full",

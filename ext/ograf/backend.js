@@ -26,9 +26,9 @@
  *                                 read-only `v_presets` entries in a graphic's manifest
  * Actions   action.ograf.stopAll | clearAll ("renderer id"?), playSelected | nextStep ({ renderer, key })
  * Events    event.ograf.graphics (the graphics list changed) · event.ograf.presets · event.ograf.error
- * Panel API /ograf/v1/panel/<op> (HTTP): graphics, graphic, presets, presetSave, presetDelete, presetApply, load,
- *           update, play, stop, custom, clear, transform, move, rename, visible, link, rescan, repairLinks —
- *           owner-executed operations that write the same keys.
+ * Requests ograf.<op> (NATS endpoints for the panels and the Rundown): graphics, graphic, presets, presetSave,
+ *           presetDelete, presetApply, renderers, load, update, play, stop, custom, goToTime, schedule, clear,
+ *           transform, move, rename, visible, link, rescan — owner-executed operations that write the same keys.
  *
  * Server API (EBU OGraf Server API v1, mounted by the hub at /ograf/v1)
  *   GET  /                          GET /graphics            GET|DELETE /graphics/{id}
@@ -1159,7 +1159,7 @@ export async function activate(ctx) {
     return { graphicInstanceId: l.instanceId, key: l.key, links: r.links[l.key] };
   }
 
-  // ───────────────────────── bus API (panels) ─────────────────────────
+  // ───────────────────────── requests (panels, Rundown): ograf.<op> ─────────────────────────
 
   const ops = {
     graphics: () => visibleGraphics().map((g) => clientInfo(g)),
@@ -1498,22 +1498,6 @@ export async function activate(ctx) {
     ['POST', /^\/renderers\/([^/]+)\/target\/graphicInstance\/playAction$/, ([rid], req) => play(rid, instanceSel(req.body), req.body.params ?? {})],
     ['POST', /^\/renderers\/([^/]+)\/target\/graphicInstance\/stopAction$/, ([rid], req) => stop(rid, instanceSel(req.body), req.body.params ?? {})],
     ['POST', /^\/renderers\/([^/]+)\/target\/graphicInstance\/customActions\/([^/]+)$/, ([rid, action], req) => custom(rid, instanceSel(req.body), action, req.body.params ?? {})],
-    // ── panel op-dispatch (/ograf/v1/panel/<op>): the ops the panels used to fetch over request/reply.
-    // Reads are GET, commands POST; response shapes are unchanged. `link` stays a command: it has a
-    // backend side effect (applySourceAll pushes the presenter's live value into the graphic), so it is
-    // not a bare KV write.
-    ['GET', /^\/panel\/graphics$/, () => ops.graphics()],
-    ['GET', /^\/panel\/presets$/, () => ops.presets()],
-    ['GET', /^\/panel\/graphic\/([^/]+)$/, ([id]) => ops.graphic({ graphicId: id })],
-    [
-      'POST',
-      /^\/panel\/([^/]+)$/,
-      ([op], req) => {
-        const fn = ops[op];
-        if (!fn) throw notFound(`op "${op}"`);
-        return fn({ ...req.body, op });
-      },
-    ],
   ];
   function instanceSel(body) {
     if (!body?.graphicInstanceId) throw badRequest('"graphicInstanceId" is required');
@@ -1539,6 +1523,7 @@ export async function activate(ctx) {
     }
   }
 
+  for (const [op, fn] of Object.entries(ops)) unsubs.push(bus.serve(`ograf.${op}`, (d) => fn(d ?? {})));
   unsubs.push(
     bus.serve(
       `ext.${ctx.extension.id}.http`,

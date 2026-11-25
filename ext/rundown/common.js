@@ -7,7 +7,6 @@
  * `$bus.<subject>` publishes. Presentation comes from the cue items extensions register in KV (or the generic
  * kind icon); the engine knows nothing about either.
  */
-import { apiFetch } from '@studio/http';
 import { localized } from '@studio/i18n';
 import { isValidSubject, matchSubject } from '@studio/subject';
 import { addressKind, makeAddressCheck, targetOf } from './address.js';
@@ -194,21 +193,10 @@ export const selection = {
 
 export function rundown(ctx) {
   ctx.presenter.injectCss('rundown-panels', CSS);
-  // Reads and the liveness probe over HTTP. Cross-extension calls (lyrics, OGraf) go to those
-  // extensions' mounts, exactly as the old request/reply did — just on HTTP now. A rejection with no
-  // `.code` means offline; with `.code` it is the backend's HTTP error status.
-  const request = (subject, data) => {
-    if (subject === 'rundown.info') return apiFetch('/rundown/v1/info');
-    if (subject === 'lyrics.search') return apiFetch('/lyrics/v1/search', { query: { q: data?.q, limit: data?.limit } });
-    if (subject === 'lyrics.lists') return apiFetch('/lyrics/v1/lists');
-    if (subject === 'ograf.api') {
-      const { op, ...rest } = data ?? {};
-      if (op === 'graphics') return apiFetch('/ograf/v1/panel/graphics');
-      if (op === 'graphic') return apiFetch(`/ograf/v1/panel/graphic/${encodeURIComponent(rest.graphicId ?? '')}`);
-      return apiFetch(`/ograf/v1/panel/${encodeURIComponent(op)}`, { method: 'POST', body: rest });
-    }
-    return Promise.reject(new Error(`no HTTP route for "${subject}"`));
-  };
+  // Cross-extension reads (lyrics, OGraf) are requests to those backends' NATS endpoints.
+  const request = (subject, data) => ctx.bus.request(subject, data);
+  // The engine is up while its status record says so (the hub updates it when the process starts or dies).
+  const onEngine = (fn) => ctx.kv.watch('ext.rundown', (_k, v) => fn(v?.status === 'running'));
   // Runtime cue items (cue.<ext>.<id>). The cache follows the watch; both panels share the bus
   // client's per-pattern consumer, so one registration updates every open Cue panel.
   const cueRecords = new Map();
@@ -247,7 +235,7 @@ export function rundown(ctx) {
       .catch((err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error'));
     return queue;
   };
-  return { request, mutate, cues };
+  return { request, onEngine, mutate, cues };
 }
 
 export const CSS = `

@@ -9,7 +9,6 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { makeRequest } from './helpers/http-api.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -88,7 +87,7 @@ async function startHub() {
 test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, back/reset, disabled and errors', { timeout: 60_000 }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-  const request = makeRequest(`http://127.0.0.1:${hub.port}`);
+  const request = (subject, data, opts) => bus.request(subject, data, opts);
   const fired = []; // { subject, data }
   const errors = []; // event.rundown.error records
   t.after(async () => {
@@ -97,16 +96,7 @@ test('rundown: GO fires effects, chains auto-continue, rundown.cue takes a cue, 
   });
 
   await until(() => bus.status === 'online', { what: 'bus' });
-  await until(
-    async () => {
-      try {
-        return (await request('rundown.info', undefined, { timeout: 500 }))?.ok === true;
-      } catch {
-        return false;
-      }
-    },
-    { timeout: 15_000, what: 'rundown engine' },
-  );
+  await until(async () => (await bus.kv.fetch('ext.rundown').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown engine' });
   await until(async () => !!(await bus.kv.fetch('action.rundown.go')), { what: 'the rundown actions' });
   await until(async () => !!(await bus.kv.fetch('action.lyrics.clear')), { what: 'the lyrics actions' });
   bus.subscribe('probe.>', (data, subject) => fired.push({ subject, data }));

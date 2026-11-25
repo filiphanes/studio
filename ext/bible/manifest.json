@@ -11,9 +11,6 @@
   },
   "author": "Studio",
   "backend": "backend.js",
-  "http": [
-    "/bible/v1"
-  ],
   "outputs": [
     {
       "id": "lower",

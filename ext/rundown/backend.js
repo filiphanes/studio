@@ -21,10 +21,8 @@
  * Actions   action.rundown.go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset
  * Events    event.rundown.error — an effect failed (address: the effect's address); firing continues, the show is
  *           never stuck
- * HTTP      GET /rundown/v1/info → { ok } (panel liveness; the hub 503s when the extension is down)
  */
 import { addressKind, makeAddressCheck, targetOf } from './address.js';
-import { handle } from '../../public/ext-http.js';
 import { isValidSubject } from '../../public/subject.js';
 
 const isValidAddress = makeAddressCheck(isValidSubject);
@@ -182,15 +180,9 @@ export async function activate({ bus, kv, log, warn, actions, params, events, ex
   const run = { go: () => serialized(goOnce), back: () => serialized(backOnce), reset: () => serialized(resetOnce) };
   await actions.registerAll(run); // keys: the manifest's "actions"
 
-  // The panel liveness probe over HTTP: GET /rundown/v1/info answers { ok } while the engine is up, and
-  // the hub returns a 503 when this extension is down — the failure signal the probe treats as "engine down".
-  const routes = [['GET', /^\/info$/, () => ({ ok: true })]];
-  const unsubs = [bus.serve(`ext.${extension.id}.http`, handle(routes))];
-
   log('rundown engine ready');
   return () => {
     cancelChain();
-    for (const off of unsubs) off();
     p.stop();
   };
 }

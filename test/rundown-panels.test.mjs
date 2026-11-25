@@ -21,7 +21,6 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { makeRequest } from './helpers/http-api.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -230,7 +229,7 @@ test(
       },
     });
     const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-    const request = makeRequest(`http://127.0.0.1:${hub.port}`);
+    const request = (subject, data, opts) => bus.request(subject, data, opts);
     const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
     const DEBUG_PORT = await freePort();
     const chrome = spawn(CHROME, [
@@ -252,16 +251,7 @@ test(
     });
 
     await until(() => bus.status === 'online', { what: 'bus' });
-    await until(
-      async () => {
-        try {
-          return (await request('rundown.info', undefined, { timeout: 500 }))?.ok === true;
-        } catch {
-          return false;
-        }
-      },
-      { what: 'rundown engine' },
-    );
+    await until(async () => (await bus.kv.fetch('ext.rundown').catch(() => null))?.status === 'running', { what: 'rundown engine' });
 
     // Attach CDP to the browser's page target.
     const page = await until(

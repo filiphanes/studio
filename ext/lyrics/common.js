@@ -1,7 +1,6 @@
 /**
  * Shared bits of the lyrics panel: styles and the song-search API.
  */
-import { apiFetch } from '@studio/http';
 
 export const CSS = `
 .lyr-panel { display:flex; flex-direction:column; height:100%; min-height:0; outline:none; }
@@ -51,11 +50,10 @@ const put = (ctx, key, value) => ctx.kv.put(key, value).catch((err) => ctx.toast
 
 export function lyrics(ctx) {
   ctx.presenter.injectCss('lyrics-panels', CSS);
-  const base = '/lyrics/v1';
   return {
-    search: (q, limit) => apiFetch(`${base}/search`, { query: { q, limit } }),
-    folders: () => apiFetch(`${base}/folders`),
-    folder: (folder) => apiFetch(`${base}/folder`, { query: { folder } }),
+    search: (q, limit) => ctx.bus.request('lyrics.search', { q, limit }),
+    folders: () => ctx.bus.request('lyrics.folders'),
+    folder: (folder) => ctx.bus.request('lyrics.folder', folder),
     // State is the interface: loading a song and taking a verse are parameter writes the backend applies
     // (KV order is kept, so the song is loaded before its first verse is taken).
     load: (path) => put(ctx, 'lyrics.song', path),

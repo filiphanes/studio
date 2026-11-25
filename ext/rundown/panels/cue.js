@@ -173,7 +173,7 @@ export function mount(el, ctx) {
     if (!id) return null;
     if (gfxCache.has(id)) return gfxCache.get(id);
     try {
-      const info = await R.request('ograf.api', { op: 'graphic', graphicId: id });
+      const info = await R.request('ograf.graphic', { graphicId: id });
       gfxCache.set(id, { id, name: info?.name ?? id, manifest: info?.manifest ?? null });
     } catch (err) {
       gfxCache.set(id, { id, name: id, manifest: null, failed: true });
@@ -454,7 +454,7 @@ export function mount(el, ctx) {
   const pickGraphic = async (anchor, currentId, kb, onPick) => {
     let list;
     try {
-      list = await R.request('ograf.api', { op: 'graphics' });
+      list = await R.request('ograf.graphics');
     } catch {
       return ctx.toast?.(t('cue.ografDown'), 'error');
     }
@@ -586,27 +586,11 @@ export function mount(el, ctx) {
   van.add(el, div({ class: 'rd-panel' }, status, div({ class: 'rd-alert', role: 'status', hidden: () => !engineDown.val }, ctx.ui.iconEl('warning', { size: 12 }), t('rundown.backendDown')), body));
   const enabledBtn = ctx.header.addToggle({ icon: '◉', label: t('cue.enabled'), title: t('cue.enabledTitle'), value: false, disabled: true, onChange: (v) => now() && patchCue({ enabled: v }) });
   const fireBtn = ctx.header.addButton({ icon: '▶', label: t('cue.fire'), title: t('cue.fireTitle'), disabled: true, onClick: fireSelected });
-  let probeTimer = null;
-  const probe = () => {
-    R.request('rundown.info')
-      .then(
-        () => {
-          if (disposed) return;
-          engineDown.val = false;
-          syncHeaderState();
-        },
-        () => {
-          if (disposed) return;
-          engineDown.val = true;
-          syncHeaderState();
-        },
-      )
-      .finally(() => {
-        clearTimeout(probeTimer);
-        if (!disposed) probeTimer = setTimeout(probe, engineDown.val ? 2000 : 5000);
-      });
-  };
-  probe();
+  const offEngine = R.onEngine((up) => {
+    if (disposed) return;
+    engineDown.val = !up;
+    syncHeaderState();
+  });
 
   const watchList = (id) => {
     offList?.();
@@ -641,7 +625,7 @@ export function mount(el, ctx) {
 
   return () => {
     disposed = true;
-    clearTimeout(probeTimer);
+    offEngine();
     flushNow();
     flush.cancel();
     offCues();

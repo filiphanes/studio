@@ -49,7 +49,6 @@ const CSS = `
 `;
 
 
-import { apiFetch } from '@studio/http';
 
 export function mount(el, ctx) {
   const van = ctx.van;
@@ -60,12 +59,11 @@ export function mount(el, ctx) {
   // applies (bible.ref, bible.translation, bible.translation2); next/prev/blank/clear are its actions.
   const put = (key, value) => ctx.kv.put(key, value).catch((err) => ctx.toast?.(msg('error', { error: err.message }), 'error'));
   const takeRef = (book, chapter, from, to) => put('bible.ref', `${book} ${chapter},${from}${to > from ? `-${to}` : ''}`);
-  const base = '/bible/v1';
-  // Reads are filesystem lookups over the bundled Bible data → HTTP (GET), not request/reply.
+  // Reads are requests to the backend's NATS endpoints.
   const api = {
-    translations: () => apiFetch(`${base}/translations`),
-    lookup: (params) => apiFetch(`${base}/lookup`, { query: params }),
-    search: (params) => apiFetch(`${base}/search`, { query: params }),
+    translations: () => ctx.bus.request('bible.translations'),
+    lookup: (params) => ctx.bus.request('bible.lookup', params),
+    search: (params) => ctx.bus.request('bible.search', params),
   };
   const msg = ctx.t; // message lookup (`t` is the selected-translation state below)
 

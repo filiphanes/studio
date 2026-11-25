@@ -15,7 +15,6 @@
  * load() has resolved, as the OGraf spec requires. Removing a source removes the element and calls dispose().
  */
 import { BusClient } from '/bus-client.js';
-import { apiFetch } from '@studio/http';
 import { mediaKindOfFile } from '/media-channel.js';
 import { MediaFollower } from '/media-follower.js';
 import { playMedia } from '/media-play.js';
@@ -192,7 +191,7 @@ if (thumbId) {
   const bus = new BusClient(null, { service: { name: 'ograf-renderer', description: 'OGraf renderer page' } });
   const infos = new Map(); // graphicId → Promise<{ mainUrl, stepCount }>
   const info = (graphicId) => {
-    if (!infos.has(graphicId)) infos.set(graphicId, apiFetch(`/ograf/v1/panel/graphic/${encodeURIComponent(graphicId)}`, { timeout: 8000 }));
+    if (!infos.has(graphicId)) infos.set(graphicId, bus.request('ograf.graphic', { graphicId }, { timeout: 8000 }).catch((err) => (infos.delete(graphicId), Promise.reject(err))));
     return infos.get(graphicId);
   };
   let state = null;

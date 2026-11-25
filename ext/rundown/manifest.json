@@ -11,9 +11,6 @@
   },
   "author": "Studio",
   "backend": "backend.js",
-  "http": [
-    "/rundown/v1"
-  ],
   "config": {},
   "properties": {
     "rundown.active": {

@@ -9,7 +9,6 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { makeRequest } from './helpers/http-api.mjs';
 import { assembleRenderer } from '../ext/ograf/state.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -114,7 +113,7 @@ async function startHub({ seed } = {}) {
 test('lyrics changes drive an OGraf source, survive move/rename, and keep source links', { timeout: 60_000 }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-  const request = makeRequest(`http://127.0.0.1:${hub.port}`);
+  const request = (subject, data, opts) => bus.request(subject, data, opts);
   const calls = [];
   let stopRenderer;
   t.after(async () => {
@@ -127,7 +126,7 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   await until(
     async () => {
       try {
-        const rs = await request('ograf.api', { op: 'renderers' }, { timeout: 500 });
+        const rs = await request('ograf.renderers', { timeout: 500 });
         return Array.isArray(rs) && rs.some((r) => r.id === 'main');
       } catch {
         return false;
@@ -137,16 +136,16 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   );
 
   // The second graphics root is scanned too: Paper Shaders live in files/ograf/paper-shaders.
-  const paperGraphics = (await request('ograf.api', { op: 'graphics' })).filter((g) => g.id.startsWith('paper-'));
+  const paperGraphics = (await request('ograf.graphics')).filter((g) => g.id.startsWith('paper-'));
   assert.equal(paperGraphics.length, 26);
-  const paperMesh = await request('ograf.api', { op: 'graphic', graphicId: 'paper-mesh-gradient' });
+  const paperMesh = await request('ograf.graphic', { graphicId: 'paper-mesh-gradient' });
   assert.equal(paperMesh.baseUrl, '/files/ograf/paper-shaders/mesh-gradient/');
   assert.equal(paperMesh.mainUrl, '/files/ograf/paper-shaders/mesh-gradient/mesh-gradient.mjs');
   assert.equal(paperMesh.thumbnailUrl, '/files/ograf/paper-shaders/mesh-gradient/thumbnails/paper-mesh-gradient.webp');
   assert.equal(paperMesh.manifest.schema.properties.colors.type, 'string');
   const transparentBack = (v) => typeof v === 'string' && (/^#[0-9a-f]{6}00$/i.test(v) || /^#[0-9a-f]{3}0$/i.test(v) || v === 'transparent');
   for (const paper of paperGraphics) {
-    const full = await request('ograf.api', { op: 'graphic', graphicId: paper.id });
+    const full = await request('ograf.graphic', { graphicId: paper.id });
     for (const transform of ['position', 'scale', 'rotation', 'originX', 'originY', 'offsetX', 'offsetY', 'fit', 'worldWidth', 'worldHeight']) {
       assert.equal(Object.hasOwn(full.manifest.schema.properties, transform), false, `${paper.id}: ${transform} must not be a data field`);
     }
@@ -156,7 +155,7 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
       assert.equal(transparentBack(preset.data?.colorBack), false, `${paper.id} ${preset.name}: colorBack must be opaque`);
     }
   }
-  const paperPresets = await request('ograf.api', { op: 'presets' });
+  const paperPresets = await request('ograf.presets');
   const beach = paperPresets.find((p) => p.graphic === 'paper-mesh-gradient' && p.factory && p.name === 'Mesh Gradient · Beach');
   assert.ok(beach, 'paper shader factory preset');
   assert.equal(beach.thumbnailUrl, '/files/ograf/paper-shaders/mesh-gradient/thumbnails/presets/beach.webp');
@@ -204,14 +203,14 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   let lyricId = null;
   const lastTextCall = () => [...calls].reverse().find((c) => c.method === 'updateAction' && c.instanceId === lyricId)?.params?.data?.text ?? '';
 
-  await request('ograf.api', { op: 'clear', renderer: 'main', filters: [] });
+  await request('ograf.clear', { renderer: 'main', filters: [] });
 
   // A lyric graphic with a source key of its own. Its links are stored on the source.
-  const loaded = await request('ograf.api', { op: 'load', renderer: 'main', layer: 2, graphicId: 'text' });
+  const loaded = await request('ograf.load', { renderer: 'main', layer: 2, graphicId: 'text' });
   lyricId = loaded.graphicInstanceId;
-  const renamed = await request('ograf.api', { op: 'rename', renderer: 'main', graphicInstanceId: loaded.graphicInstanceId, layer: 2, label: 'Lyrics' });
+  const renamed = await request('ograf.rename', { renderer: 'main', graphicInstanceId: loaded.graphicInstanceId, layer: 2, label: 'Lyrics' });
   assert.equal(renamed.key, 'lyrics');
-  await request('ograf.api', { op: 'link', renderer: 'main', key: 'lyrics', field: 'text', link: 'lyrics.live#text' });
+  await request('ograf.link', { renderer: 'main', key: 'lyrics', field: 'text', link: 'lyrics.live#text' });
   await bus.kv.put('ograf.main.lyrics.link.=24visible', 'lyrics.live#visible'); // a link is a parameter write too
 
   const folders = await request('lyrics.folders');
@@ -225,7 +224,7 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
 
   // Reordering keeps the source key and the source-owned links.
   const before = await links();
-  await request('ograf.api', { op: 'move', renderer: 'main', key: 'lyrics', layer: 2, to: 7 });
+  await request('ograf.move', { renderer: 'main', key: 'lyrics', layer: 2, to: 7 });
   assert.deepEqual(await links(), before);
   assert.equal((await source('lyrics')).instanceId, loaded.graphicInstanceId);
   await bus.request('action.lyrics.next');
@@ -233,18 +232,18 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   await until(() => lastTextCall().includes('SECOND'), { what: 'second lyric in the renderer after move' });
 
   // Renaming moves the link map entry with the source; no address rewriting is involved.
-  const renamed2 = await request('ograf.api', { op: 'rename', renderer: 'main', key: 'lyrics', label: 'Main lyrics' });
+  const renamed2 = await request('ograf.rename', { renderer: 'main', key: 'lyrics', label: 'Main lyrics' });
   assert.equal(renamed2.key, 'main-lyrics');
   await until(async () => !!(await links())['main-lyrics']?.text, { what: 'moved source links' });
   await bus.request('action.lyrics.next');
   await until(async () => (await source('main-lyrics'))?.data.text?.includes('THIRD'), { what: 'third lyric after rename' });
 
   // Clearing the graphic does not delete the source's links; reloading the same key reattaches them.
-  await request('ograf.api', { op: 'clear', renderer: 'main', key: 'main-lyrics' });
+  await request('ograf.clear', { renderer: 'main', key: 'main-lyrics' });
   assert.ok((await links())['main-lyrics']?.text);
-  const reloaded = await request('ograf.api', { op: 'load', renderer: 'main', layer: 7, graphicId: 'text' });
+  const reloaded = await request('ograf.load', { renderer: 'main', layer: 7, graphicId: 'text' });
   lyricId = reloaded.graphicInstanceId;
-  const renamed3 = await request('ograf.api', { op: 'rename', renderer: 'main', graphicInstanceId: reloaded.graphicInstanceId, layer: 7, label: 'Main lyrics' });
+  const renamed3 = await request('ograf.rename', { renderer: 'main', graphicInstanceId: reloaded.graphicInstanceId, layer: 7, label: 'Main lyrics' });
   assert.equal(renamed3.key, 'main-lyrics');
   await bus.request('action.lyrics.next');
   await until(async () => (await source('main-lyrics'))?.data.text?.includes('FOURTH'), { what: 'fourth lyric after clear/reload' });
@@ -305,7 +304,7 @@ test('restored links apply, stale renderer keys go, and a link can read any key'
 test('sources with the same layer number are exclusive', { timeout: 60_000 }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-  const request = makeRequest(`http://127.0.0.1:${hub.port}`);
+  const request = (subject, data, opts) => bus.request(subject, data, opts);
   let stopRenderer;
   t.after(async () => {
     stopRenderer?.();
@@ -316,7 +315,7 @@ test('sources with the same layer number are exclusive', { timeout: 60_000 }, as
   await until(
     async () => {
       try {
-        const rs = await request('ograf.api', { op: 'renderers' }, { timeout: 500 });
+        const rs = await request('ograf.renderers', { timeout: 500 });
         return Array.isArray(rs) && rs.some((r) => r.id === 'main');
       } catch {
         return false;
@@ -336,20 +335,20 @@ test('sources with the same layer number are exclusive', { timeout: 60_000 }, as
   const at = async (n) => ((await state())?.layers ?? []).filter((l) => l.layer === n);
   const waitFor = (fn, what) => until(fn, { timeout: 10_000, what });
 
-  await request('ograf.api', { op: 'clear', renderer: 'main', filters: [] });
-  const a = await request('ograf.api', { op: 'load', renderer: 'main', layer: 2, graphicId: 'text' });
-  await request('ograf.api', { op: 'rename', renderer: 'main', graphicInstanceId: a.graphicInstanceId, layer: 2, label: 'Lyrics' });
-  const b = await request('ograf.api', { op: 'load', renderer: 'main', layer: 3, graphicId: 'scripture' });
-  await request('ograf.api', { op: 'rename', renderer: 'main', graphicInstanceId: b.graphicInstanceId, layer: 3, label: 'Scripture' });
+  await request('ograf.clear', { renderer: 'main', filters: [] });
+  const a = await request('ograf.load', { renderer: 'main', layer: 2, graphicId: 'text' });
+  await request('ograf.rename', { renderer: 'main', graphicInstanceId: a.graphicInstanceId, layer: 2, label: 'Lyrics' });
+  const b = await request('ograf.load', { renderer: 'main', layer: 3, graphicId: 'scripture' });
+  await request('ograf.rename', { renderer: 'main', graphicInstanceId: b.graphicInstanceId, layer: 3, label: 'Scripture' });
 
   // Moving the visible scripture source onto layer 2 creates the slot and hides the lyrics source.
-  await request('ograf.api', { op: 'move', renderer: 'main', key: 'scripture', to: 2 });
+  await request('ograf.move', { renderer: 'main', key: 'scripture', to: 2 });
   await waitFor(async () => (await at(2)).length === 2, 'two sources in one layer slot');
   assert.equal((await src('scripture')).visible, true);
   assert.equal((await src('lyrics')).visible, false);
 
   // Playing a keyed source takes the slot; the other is stopped and hidden.
-  await request('ograf.api', { op: 'play', renderer: 'main', key: 'lyrics' });
+  await request('ograf.play', { renderer: 'main', key: 'lyrics' });
   await waitFor(async () => (await src('lyrics'))?.playing && (await src('lyrics'))?.visible !== false, 'lyrics playing');
   assert.equal((await src('scripture')).playing, false);
   assert.equal((await src('scripture')).visible, false);
@@ -359,29 +358,29 @@ test('sources with the same layer number are exclusive', { timeout: 60_000 }, as
   await waitFor(async () => (await src('lyrics'))?.data?.text === 'PARAM', 'data parameter on the source');
 
   // Showing the other variant takes the slot without playing it.
-  await request('ograf.api', { op: 'visible', renderer: 'main', key: 'scripture', visible: true });
+  await request('ograf.visible', { renderer: 'main', key: 'scripture', visible: true });
   await waitFor(async () => (await src('scripture'))?.visible !== false, 'scripture shown');
   assert.equal((await src('scripture')).playing, false);
   assert.equal((await src('lyrics')).visible, false);
 
   // Play always makes its source visible, even after it was hidden.
-  await request('ograf.api', { op: 'visible', renderer: 'main', key: 'scripture', visible: false });
+  await request('ograf.visible', { renderer: 'main', key: 'scripture', visible: false });
   await waitFor(async () => (await src('scripture'))?.visible === false, 'scripture hidden');
-  await request('ograf.api', { op: 'play', renderer: 'main', key: 'scripture' });
+  await request('ograf.play', { renderer: 'main', key: 'scripture' });
   await waitFor(async () => (await src('scripture'))?.playing && (await src('scripture'))?.visible !== false, 'scripture played');
   assert.equal((await src('lyrics')).visible, false);
 
   // Stopping the slot owner leaves the slot empty; there is no automatic fallback.
-  await request('ograf.api', { op: 'stop', renderer: 'main', key: 'scripture' });
+  await request('ograf.stop', { renderer: 'main', key: 'scripture' });
   await waitFor(async () => (await src('scripture'))?.visible === false && !(await src('scripture'))?.playing, 'scripture off');
   assert.equal((await src('lyrics')).visible, false);
   assert.equal((await src('lyrics')).playing, false);
 
   // Loading by layer number replaces the active source only; the sibling variant stays.
-  await request('ograf.api', { op: 'visible', renderer: 'main', key: 'lyrics', visible: true });
+  await request('ograf.visible', { renderer: 'main', key: 'lyrics', visible: true });
   await waitFor(async () => (await src('lyrics'))?.visible !== false, 'lyrics shown for replace');
   const before = (await at(2)).length;
-  const loaded = await request('ograf.api', { op: 'load', renderer: 'main', layer: 2, graphicId: 'scripture' });
+  const loaded = await request('ograf.load', { renderer: 'main', layer: 2, graphicId: 'scripture' });
   await waitFor(async () => (await src('lyrics'))?.instanceId === loaded.graphicInstanceId, 'active source replaced');
   assert.equal((await at(2)).length, before);
   assert.ok(await src('scripture'), 'the other variant remains in the slot');
@@ -391,7 +390,7 @@ test('sources with the same layer number are exclusive', { timeout: 60_000 }, as
 test('a swap move exchanges layer numbers instead of merging slots', { timeout: 60_000 }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-  const request = makeRequest(`http://127.0.0.1:${hub.port}`);
+  const request = (subject, data, opts) => bus.request(subject, data, opts);
   let stopRenderer;
   t.after(async () => {
     stopRenderer?.();
@@ -402,7 +401,7 @@ test('a swap move exchanges layer numbers instead of merging slots', { timeout: 
   await until(
     async () => {
       try {
-        const rs = await request('ograf.api', { op: 'renderers' }, { timeout: 500 });
+        const rs = await request('ograf.renderers', { timeout: 500 });
         return Array.isArray(rs) && rs.some((r) => r.id === 'main');
       } catch {
         return false;
@@ -418,14 +417,14 @@ test('a swap move exchanges layer numbers instead of merging slots', { timeout: 
   const src = async (key) => (await state())?.sources?.[key];
   const waitFor = (fn, what) => until(fn, { timeout: 10_000, what });
 
-  await request('ograf.api', { op: 'clear', renderer: 'main', filters: [] });
-  const a = await request('ograf.api', { op: 'load', renderer: 'main', layer: 2, graphicId: 'text' });
-  await request('ograf.api', { op: 'rename', renderer: 'main', graphicInstanceId: a.graphicInstanceId, layer: 2, label: 'Lower third' });
-  const b = await request('ograf.api', { op: 'load', renderer: 'main', layer: 3, graphicId: 'scripture' });
-  await request('ograf.api', { op: 'rename', renderer: 'main', graphicInstanceId: b.graphicInstanceId, layer: 3, label: 'Scripture' });
+  await request('ograf.clear', { renderer: 'main', filters: [] });
+  const a = await request('ograf.load', { renderer: 'main', layer: 2, graphicId: 'text' });
+  await request('ograf.rename', { renderer: 'main', graphicInstanceId: a.graphicInstanceId, layer: 2, label: 'Lower third' });
+  const b = await request('ograf.load', { renderer: 'main', layer: 3, graphicId: 'scripture' });
+  await request('ograf.rename', { renderer: 'main', graphicInstanceId: b.graphicInstanceId, layer: 3, label: 'Scripture' });
 
   // Bring the lower third forward: both sources keep their own slot, only the numbers exchange.
-  await request('ograf.api', { op: 'move', renderer: 'main', key: 'lower-third', layer: 2, to: 3, swap: true });
+  await request('ograf.move', { renderer: 'main', key: 'lower-third', layer: 2, to: 3, swap: true });
   await waitFor(async () => (await src('lower-third'))?.layer === 3 && (await src('scripture'))?.layer === 2, 'slots exchanged');
   assert.equal((await src('lower-third')).visible, true);
   assert.equal((await src('scripture')).visible, true);
@@ -434,11 +433,11 @@ test('a swap move exchanges layer numbers instead of merging slots', { timeout: 
   assert.equal(layers.filter((l) => l.layer === 2).length, 1);
 
   // A whole slot moves together: make layer 4 a two-source slot, then swap layer 3 with it.
-  const ticker = await request('ograf.api', { op: 'load', renderer: 'main', layer: 4, graphicId: 'text' });
-  await request('ograf.api', { op: 'rename', renderer: 'main', graphicInstanceId: ticker.graphicInstanceId, layer: 4, label: 'Ticker' });
-  await request('ograf.api', { op: 'move', renderer: 'main', key: 'scripture', to: 4 });
+  const ticker = await request('ograf.load', { renderer: 'main', layer: 4, graphicId: 'text' });
+  await request('ograf.rename', { renderer: 'main', graphicInstanceId: ticker.graphicInstanceId, layer: 4, label: 'Ticker' });
+  await request('ograf.move', { renderer: 'main', key: 'scripture', to: 4 });
   await waitFor(async () => (await state()).layers.filter((l) => l.layer === 4).length === 2, 'scripture joined layer 4');
-  await request('ograf.api', { op: 'move', renderer: 'main', key: 'lower-third', layer: 3, to: 4, swap: true });
+  await request('ograf.move', { renderer: 'main', key: 'lower-third', layer: 3, to: 4, swap: true });
   await waitFor(async () => {
     const list = (await state()).layers;
     return list.filter((l) => l.layer === 3).length === 2 && list.filter((l) => l.layer === 4).length === 1;
@@ -471,7 +470,7 @@ test('startup normalizes sources that share a layer number', { timeout: 60_000 }
     },
   });
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-  const request = makeRequest(`http://127.0.0.1:${hub.port}`);
+  const request = (subject, data, opts) => bus.request(subject, data, opts);
   t.after(async () => {
     bus.close();
     await hub.stop();
@@ -495,7 +494,7 @@ test('startup normalizes sources that share a layer number', { timeout: 60_000 }
 test('parameter writes take a graphic, move and stop it', { timeout: 60_000 }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-  const request = makeRequest(`http://127.0.0.1:${hub.port}`);
+  const request = (subject, data, opts) => bus.request(subject, data, opts);
   const calls = [];
   let stopRenderer;
   t.after(async () => {
@@ -507,7 +506,7 @@ test('parameter writes take a graphic, move and stop it', { timeout: 60_000 }, a
   await until(
     async () => {
       try {
-        const rs = await request('ograf.api', { op: 'renderers' }, { timeout: 500 });
+        const rs = await request('ograf.renderers', { timeout: 500 });
         return Array.isArray(rs) && rs.some((r) => r.id === 'main');
       } catch {
         return false;
@@ -580,14 +579,14 @@ test('parameter writes take a graphic, move and stop it', { timeout: 60_000 }, a
   await bus.kv.delete('ograf.main.clip.graphic');
   await until(async () => !(await byKey('clip')), { what: 'source cleared' });
   assert.doesNotMatch(hub.logs(), /activation failed|panic/i);
-  const rs = await request('ograf.api', { op: 'renderers' }, { timeout: 2000 });
+  const rs = await request('ograf.renderers', { timeout: 2000 });
   assert.ok(Array.isArray(rs) && rs.some((r) => r.id === 'main'));
 });
 
 test('media channels switch only the compatible linked sources and drive transport fields', { timeout: 60_000 }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-  const request = makeRequest(`http://127.0.0.1:${hub.port}`);
+  const request = (subject, data, opts) => bus.request(subject, data, opts);
   t.after(async () => {
     bus.close();
     await hub.stop();
@@ -596,7 +595,7 @@ test('media channels switch only the compatible linked sources and drive transpo
   await until(
     async () => {
       try {
-        const rs = await request('ograf.api', { op: 'renderers' }, { timeout: 500 });
+        const rs = await request('ograf.renderers', { timeout: 500 });
         return Array.isArray(rs) && rs.some((r) => r.id === 'main');
       } catch {
         return false;
@@ -608,11 +607,11 @@ test('media channels switch only the compatible linked sources and drive transpo
 
   const state = () => rendererState(bus, 'main');
   const source = async (key) => (await state())?.sources?.[key];
-  await request('ograf.api', { op: 'clear', renderer: 'main', filters: [] });
-  const image = await request('ograf.api', { op: 'load', renderer: 'main', graphicId: 'image', layer: 1, label: 'Program image' });
-  const video = await request('ograf.api', { op: 'load', renderer: 'main', graphicId: 'video', layer: 2, label: 'Program video' });
-  await request('ograf.api', { op: 'rename', renderer: 'main', graphicInstanceId: image.graphicInstanceId, label: 'Program image' });
-  await request('ograf.api', { op: 'rename', renderer: 'main', graphicInstanceId: video.graphicInstanceId, label: 'Program video' });
+  await request('ograf.clear', { renderer: 'main', filters: [] });
+  const image = await request('ograf.load', { renderer: 'main', graphicId: 'image', layer: 1, label: 'Program image' });
+  const video = await request('ograf.load', { renderer: 'main', graphicId: 'video', layer: 2, label: 'Program video' });
+  await request('ograf.rename', { renderer: 'main', graphicInstanceId: image.graphicInstanceId, label: 'Program image' });
+  await request('ograf.rename', { renderer: 'main', graphicInstanceId: video.graphicInstanceId, label: 'Program video' });
   for (const [key, field, value] of [
     ['program-image', 'file', 'file'],
     ['program-video', 'file', 'file'],
@@ -623,7 +622,7 @@ test('media channels switch only the compatible linked sources and drive transpo
     ['program-video', 'start', 'start'],
     ['program-video', 'end', 'end'],
   ]) {
-    await request('ograf.api', { op: 'link', renderer: 'main', key, field, link: `media.program.live#${value}` });
+    await request('ograf.link', { renderer: 'main', key, field, link: `media.program.live#${value}` });
   }
 
   // Wait for the channel to apply its parameters (the first take also creates its live record).
@@ -671,7 +670,7 @@ test('media channels switch only the compatible linked sources and drive transpo
 test('Server API clear, step, duration, custom action and epoch details follow the spec', { timeout: 60_000 }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-  const request = makeRequest(`http://127.0.0.1:${hub.port}`);
+  const request = (subject, data, opts) => bus.request(subject, data, opts);
   const calls = [];
   let stopRenderer;
   t.after(async () => {
@@ -683,7 +682,7 @@ test('Server API clear, step, duration, custom action and epoch details follow t
   await until(
     async () => {
       try {
-        const rs = await request('ograf.api', { op: 'renderers' }, { timeout: 500 });
+        const rs = await request('ograf.renderers', { timeout: 500 });
         return Array.isArray(rs) && rs.some((r) => r.id === 'main');
       } catch {
         return false;
@@ -703,52 +702,52 @@ test('Server API clear, step, duration, custom action and epoch details follow t
 
   const state = () => rendererState(bus, 'main');
   const byId = async (id) => Object.values((await state())?.sources ?? {}).find((l) => l.instanceId === id);
-  const load = (layer, graphicId) => request('ograf.api', { op: 'load', renderer: 'main', layer, graphicId });
-  await request('ograf.api', { op: 'clear', renderer: 'main', filters: [] });
+  const load = (layer, graphicId) => request('ograf.load', { renderer: 'main', layer, graphicId });
+  await request('ograf.clear', { renderer: 'main', filters: [] });
 
   // A filter matches only when every property matches (renderTarget AND graphicId).
   await load(2, 'text');
   await load(3, 'scripture');
-  await request('ograf.api', { op: 'clear', renderer: 'main', filters: [{ renderTarget: { layer: 2 }, graphicId: 'scripture' }] });
+  await request('ograf.clear', { renderer: 'main', filters: [{ renderTarget: { layer: 2 }, graphicId: 'scripture' }] });
   let current = await state();
   assert.ok(current.sources.text, 'the text source at layer 2 must survive a filter for scripture');
   assert.ok(current.sources.scripture, 'the scripture source must survive');
-  await request('ograf.api', { op: 'clear', renderer: 'main', filters: [{ renderTarget: { layer: 2 }, graphicId: 'text' }] });
+  await request('ograf.clear', { renderer: 'main', filters: [{ renderTarget: { layer: 2 }, graphicId: 'text' }] });
   current = await state();
   assert.equal(current.sources.text, undefined);
 
   // A fresh play with delta follows the step table: -1 + delta, not goto 0.
-  await request('ograf.api', { op: 'clear', renderer: 'main', filters: [] });
+  await request('ograf.clear', { renderer: 'main', filters: [] });
   const score = await load(4, 'scoreboard');
   calls.length = 0;
-  const played = await request('ograf.api', { op: 'play', renderer: 'main', graphicInstanceId: score.graphicInstanceId, key: 'scoreboard', layer: 4, delta: 2 });
+  const played = await request('ograf.play', { renderer: 'main', graphicInstanceId: score.graphicInstanceId, key: 'scoreboard', layer: 4, delta: 2 });
   assert.deepEqual(calls.find((c) => c.method === 'playAction')?.params, { delta: 2 });
   assert.equal(played.currentStep, 1);
   assert.equal((await byId(score.graphicInstanceId)).step, 1);
   calls.length = 0;
-  const ended = await request('ograf.api', { op: 'play', renderer: 'main', graphicInstanceId: score.graphicInstanceId, key: 'scoreboard', layer: 4, goto: 99 });
+  const ended = await request('ograf.play', { renderer: 'main', graphicInstanceId: score.graphicInstanceId, key: 'scoreboard', layer: 4, goto: 99 });
   assert.equal(ended.currentStep, undefined);
   assert.equal((await byId(score.graphicInstanceId)).playing, false);
   assert.equal((await byId(score.graphicInstanceId)).step, null);
 
   // A custom action may return schema-shaped state; it is adopted into the source data.
-  const goal = await request('ograf.api', { op: 'custom', renderer: 'main', graphicInstanceId: score.graphicInstanceId, actionId: 'goal-home' });
+  const goal = await request('ograf.custom', { renderer: 'main', graphicInstanceId: score.graphicInstanceId, actionId: 'goal-home' });
   assert.equal(goal.result.homeScore, 1);
   let scoreSrc = await byId(score.graphicInstanceId);
   assert.equal(scoreSrc.data.homeScore, 1);
   assert.equal('bogus' in scoreSrc.data, false);
   assert.equal('step' in scoreSrc.data, false);
-  await request('ograf.api', { op: 'custom', renderer: 'main', graphicInstanceId: score.graphicInstanceId, actionId: 'goal-away' });
+  await request('ograf.custom', { renderer: 'main', graphicInstanceId: score.graphicInstanceId, actionId: 'goal-away' });
   scoreSrc = await byId(score.graphicInstanceId);
   assert.equal(scoreSrc.data.awayScore, 2);
 
   // Static action duration reaches the source state for the row progress background.
-  await request('ograf.api', { op: 'clear', renderer: 'main', filters: [] });
+  await request('ograf.clear', { renderer: 'main', filters: [] });
   const lt = await load(5, 'lower-third');
   const ltSrc = await byId(lt.graphicInstanceId);
   assert.equal(ltSrc.data.v_epochID, lt.graphicInstanceId);
   assert.equal('epochID' in ltSrc.data, false);
-  await request('ograf.api', { op: 'play', renderer: 'main', graphicInstanceId: lt.graphicInstanceId, key: 'lower-third', layer: 5 });
+  await request('ograf.play', { renderer: 'main', graphicInstanceId: lt.graphicInstanceId, key: 'lower-third', layer: 5 });
   const acting = await until(async () => {
     const l = await byId(lt.graphicInstanceId);
     return l?.action?.type === 'playAction' ? l : null;
@@ -758,7 +757,7 @@ test('Server API clear, step, duration, custom action and epoch details follow t
   // Instance custom actions carry their payload through the panel API.
   calls.length = 0;
   const rt = await load(6, 'renderer-test');
-  await request('ograf.api', { op: 'custom', renderer: 'main', graphicInstanceId: rt.graphicInstanceId, key: 'renderer-test', layer: 6, actionId: 'setColor', payload: { color: 'blue' } });
+  await request('ograf.custom', { renderer: 'main', graphicInstanceId: rt.graphicInstanceId, key: 'renderer-test', layer: 6, actionId: 'setColor', payload: { color: 'blue' } });
   assert.deepEqual(calls.find((c) => c.method === 'customAction')?.params, { id: 'setColor', payload: { color: 'blue' } });
 
   // goToTime is forwarded for a non-realtime-capable graphic in a non-realtime channel.
@@ -766,7 +765,7 @@ test('Server API clear, step, duration, custom action and epoch details follow t
   await until(async () => (await state())?.renderType === 'non-realtime', { what: 'non-realtime renderer state' });
   calls.length = 0;
   const l3 = await load(7, 'l3rd-name');
-  await request('ograf.api', { op: 'goToTime', renderer: 'main', graphicInstanceId: l3.graphicInstanceId, key: 'l3rd-name', layer: 7, timestamp: 1234 });
+  await request('ograf.goToTime', { renderer: 'main', graphicInstanceId: l3.graphicInstanceId, key: 'l3rd-name', layer: 7, timestamp: 1234 });
   assert.deepEqual(calls.find((c) => c.method === 'goToTime')?.params, { timestamp: 1234 });
 
   // Thumbnails are the image bytes (200), not a redirect to the file.
@@ -779,7 +778,7 @@ test('Server API clear, step, duration, custom action and epoch details follow t
 test('a stepCount 0 graphic is on air until stopped', { timeout: 60_000 }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-  const request = makeRequest(`http://127.0.0.1:${hub.port}`);
+  const request = (subject, data, opts) => bus.request(subject, data, opts);
   let stopRenderer;
   t.after(async () => {
     stopRenderer?.();
@@ -790,7 +789,7 @@ test('a stepCount 0 graphic is on air until stopped', { timeout: 60_000 }, async
   await until(
     async () => {
       try {
-        const rs = await request('ograf.api', { op: 'renderers' }, { timeout: 500 });
+        const rs = await request('ograf.renderers', { timeout: 500 });
         return Array.isArray(rs) && rs.some((r) => r.id === 'main');
       } catch {
         return false;
@@ -821,11 +820,11 @@ test('a stepCount 0 graphic is on air until stopped', { timeout: 60_000 }, async
     path.join(dir, 'zero.mjs'),
     'class G extends HTMLElement { async load() {} async dispose() {} async playAction() { return { statusCode: 200 }; } async stopAction() { return { statusCode: 200 }; } async updateAction() { return { statusCode: 200 }; } async customAction() { return { statusCode: 200 }; } } export default G;\n',
   );
-  await request('ograf.api', { op: 'rescan' });
-  await until(async () => (await request('ograf.api', { op: 'graphics' })).some((g) => g.id === 'audit-zero'), { what: 'audit-zero scan' });
+  await request('ograf.rescan');
+  await until(async () => (await request('ograf.graphics')).some((g) => g.id === 'audit-zero'), { what: 'audit-zero scan' });
 
-  const z = await request('ograf.api', { op: 'load', renderer: 'main', layer: 1, graphicId: 'audit-zero' });
-  const played = await request('ograf.api', { op: 'play', renderer: 'main', graphicInstanceId: z.graphicInstanceId, key: 'audit-zero', layer: 1 });
+  const z = await request('ograf.load', { renderer: 'main', layer: 1, graphicId: 'audit-zero' });
+  const played = await request('ograf.play', { renderer: 'main', graphicInstanceId: z.graphicInstanceId, key: 'audit-zero', layer: 1 });
   assert.equal(played.currentStep, undefined);
   const state = () => rendererState(bus, 'main');
   const src = async () => Object.values((await state())?.sources ?? {}).find((l) => l.instanceId === z.graphicInstanceId);
@@ -841,7 +840,7 @@ test('a stepCount 0 graphic is on air until stopped', { timeout: 60_000 }, async
 test('graphic presets: factory v_presets and KV user presets', { timeout: 60_000 }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-  const request = makeRequest(`http://127.0.0.1:${hub.port}`);
+  const request = (subject, data, opts) => bus.request(subject, data, opts);
   t.after(async () => {
     bus.close();
     await hub.stop();
@@ -851,7 +850,7 @@ test('graphic presets: factory v_presets and KV user presets', { timeout: 60_000
   await until(
     async () => {
       try {
-        const rs = await request('ograf.api', { op: 'renderers' }, { timeout: 500 });
+        const rs = await request('ograf.renderers', { timeout: 500 });
         return Array.isArray(rs) && rs.some((r) => r.id === 'main');
       } catch {
         return false;
@@ -882,9 +881,9 @@ test('graphic presets: factory v_presets and KV user presets', { timeout: 60_000
       ],
     }),
   );
-  await request('ograf.api', { op: 'rescan' });
+  await request('ograf.rescan');
   const factory = await until(
-    async () => (await request('ograf.api', { op: 'presets' })).find((p) => p.graphic === 'preset-test' && p.factoryId === 'house'),
+    async () => (await request('ograf.presets')).find((p) => p.graphic === 'preset-test' && p.factoryId === 'house'),
     { timeout: 10_000, what: 'factory preset scan' },
   );
   assert.equal(factory.factory, true);
@@ -894,7 +893,7 @@ test('graphic presets: factory v_presets and KV user presets', { timeout: 60_000
   assert.equal(factory.thumbnailUrl, '/files/ograf/graphics/preset-test/thumbnails/house.webp');
   assert.equal(factory.mainUrl, '/files/ograf/graphics/preset-test/preset_test.mjs');
   assert.deepEqual(factory.data, { text: 'House', color: '#00ffff' }); // schema fields only, no junk
-  const plain = (await request('ograf.api', { op: 'presets' })).find((p) => p.graphic === 'preset-test' && p.factoryId === 'plain');
+  const plain = (await request('ograf.presets')).find((p) => p.graphic === 'preset-test' && p.factoryId === 'plain');
   assert.equal(plain.thumbnailUrl, null);
   assert.deepEqual(plain.data, {});
 
@@ -902,13 +901,13 @@ test('graphic presets: factory v_presets and KV user presets', { timeout: 60_000
   // the presenter and must not be baked into the preset.
   const state = () => rendererState(bus, 'main');
   const source = async (key) => (await state())?.sources?.[key];
-  await request('ograf.api', { op: 'clear', renderer: 'main', filters: [] });
-  const loaded = await request('ograf.api', { op: 'load', renderer: 'main', layer: 2, graphicId: 'text', data: { text: 'Saved text', color: '#123456', junk: 'nope' } });
+  await request('ograf.clear', { renderer: 'main', filters: [] });
+  const loaded = await request('ograf.load', { renderer: 'main', layer: 2, graphicId: 'text', data: { text: 'Saved text', color: '#123456', junk: 'nope' } });
   await until(async () => Object.values((await state())?.sources ?? {}).some((l) => l.instanceId === loaded.graphicInstanceId), { what: 'text source' });
   const loadedSource = Object.values((await state()).sources).find((l) => l.instanceId === loaded.graphicInstanceId);
-  await request('ograf.api', { op: 'link', renderer: 'main', key: loadedSource.key, field: 'text', link: 'lyrics.live#text' });
+  await request('ograf.link', { renderer: 'main', key: loadedSource.key, field: 'text', link: 'lyrics.live#text' });
 
-  const saved = await request('ograf.api', { op: 'presetSave', name: 'Welcome', renderer: 'main', graphicInstanceId: loaded.graphicInstanceId });
+  const saved = await request('ograf.presetSave', { name: 'Welcome', renderer: 'main', graphicInstanceId: loaded.graphicInstanceId });
   assert.ok(saved.key);
   assert.equal(saved.preset.factory, false);
   const record = await bus.kv.fetch(`ograf.presets.${saved.key}`);
@@ -919,37 +918,37 @@ test('graphic presets: factory v_presets and KV user presets', { timeout: 60_000
   assert.equal(record.data.junk, undefined);
   assert.equal(record.data.v_epochID, undefined);
 
-  const userPreset = (await request('ograf.api', { op: 'presets' })).find((p) => p.key === saved.key);
+  const userPreset = (await request('ograf.presets')).find((p) => p.key === saved.key);
   assert.equal(userPreset.factory, false);
   assert.equal(userPreset.available, true);
   assert.equal(userPreset.thumbnailUrl, null);
   assert.equal(userPreset.mainUrl, '/files/ograf/graphics/media/media_text.mjs');
 
   // Apply the preset to another source: it sets the unlinked fields and leaves the linked one alone.
-  const second = await request('ograf.api', { op: 'load', renderer: 'main', layer: 3, graphicId: 'text', data: { text: 'Keep me', color: '#000000' } });
+  const second = await request('ograf.load', { renderer: 'main', layer: 3, graphicId: 'text', data: { text: 'Keep me', color: '#000000' } });
   await until(async () => Object.values((await state())?.sources ?? {}).some((l) => l.instanceId === second.graphicInstanceId), { what: 'second text source' });
-  await request('ograf.api', { op: 'presetApply', presetKey: saved.key, renderer: 'main', graphicInstanceId: second.graphicInstanceId });
+  await request('ograf.presetApply', { presetKey: saved.key, renderer: 'main', graphicInstanceId: second.graphicInstanceId });
   const secondSource = Object.values((await state()).sources).find((l) => l.instanceId === second.graphicInstanceId);
   assert.equal(secondSource.data.text, 'Keep me');
   assert.equal(secondSource.data.color, '#123456');
 
   // Factory presets apply through the same path.
-  const factorySource = await request('ograf.api', { op: 'load', renderer: 'main', layer: 4, graphicId: 'preset-test' });
-  await request('ograf.api', { op: 'presetApply', renderer: 'main', graphicInstanceId: factorySource.graphicInstanceId, graphic: 'preset-test', factoryId: 'house' });
+  const factorySource = await request('ograf.load', { renderer: 'main', layer: 4, graphicId: 'preset-test' });
+  await request('ograf.presetApply', { renderer: 'main', graphicInstanceId: factorySource.graphicInstanceId, graphic: 'preset-test', factoryId: 'house' });
   const applied = Object.values((await state()).sources).find((l) => l.instanceId === factorySource.graphicInstanceId);
   assert.equal(applied.data.text, 'House');
   assert.equal(applied.data.color, '#00ffff');
 
   // Thumbnail, rename and delete are backend writes to the same KV record.
-  await request('ograf.api', { op: 'presetSave', presetKey: saved.key, thumbnail: '/files/ograf/presets/welcome.png' });
+  await request('ograf.presetSave', { presetKey: saved.key, thumbnail: '/files/ograf/presets/welcome.png' });
   assert.equal((await bus.kv.fetch(`ograf.presets.${saved.key}`)).thumbnail, '/files/ograf/presets/welcome.png');
-  assert.equal((await request('ograf.api', { op: 'presets' })).find((p) => p.key === saved.key).thumbnailUrl, '/files/ograf/presets/welcome.png');
-  await request('ograf.api', { op: 'presetSave', presetKey: saved.key, thumbnail: null });
+  assert.equal((await request('ograf.presets')).find((p) => p.key === saved.key).thumbnailUrl, '/files/ograf/presets/welcome.png');
+  await request('ograf.presetSave', { presetKey: saved.key, thumbnail: null });
   assert.equal((await bus.kv.fetch(`ograf.presets.${saved.key}`)).thumbnail, null);
-  await request('ograf.api', { op: 'presetSave', presetKey: saved.key, name: 'Welcome back' });
+  await request('ograf.presetSave', { presetKey: saved.key, name: 'Welcome back' });
   assert.equal((await bus.kv.fetch(`ograf.presets.${saved.key}`)).name, 'Welcome back');
   assert.equal((await bus.kv.fetch(`ograf.presets.${saved.key}`)).graphic, 'text');
-  await request('ograf.api', { op: 'presetDelete', presetKey: saved.key });
+  await request('ograf.presetDelete', { presetKey: saved.key });
   assert.equal(await bus.kv.fetch(`ograf.presets.${saved.key}`), undefined);
-  assert.equal((await request('ograf.api', { op: 'presets' })).some((p) => p.key === saved.key), false);
+  assert.equal((await request('ograf.presets')).some((p) => p.key === saved.key), false);
 });

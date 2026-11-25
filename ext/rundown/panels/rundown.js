@@ -78,22 +78,8 @@ export function mount(el, ctx) {
     requestAnimationFrame(scrollToPlayhead); // keep the next cue in view without hunting for the red bar
   });
 
-  // The engine answers this HTTP probe only while it is running. Poll it (slowly when healthy) so a crash
-  // mid-show disables GO but leaves the cue list visible, and a restart re-enables it without a reload.
-  let engineAlive = true;
-  let probeTimer = null;
-  const probe = () => {
-    R.request('rundown.info')
-      .then(
-        () => engineAlive && (engineDown.val = false),
-        () => engineAlive && (engineDown.val = true),
-      )
-      .finally(() => {
-        clearTimeout(probeTimer);
-        if (engineAlive) probeTimer = setTimeout(probe, engineDown.val ? 2000 : 5000);
-      });
-  };
-  probe();
+  // A crash mid-show disables GO but leaves the cue list visible; a restart re-enables it without a reload.
+  const offEngine = R.onEngine((up) => (engineDown.val = !up));
   const offSel = selection.on((s) => (selId.val = s.cueId ?? null));
   const syncKey = () => (goKey.val = ctx.actions.keysFor('rundown.go')?.[0] ?? '');
   const offKeys = ctx.actions.onChange(syncKey);
@@ -509,8 +495,7 @@ export function mount(el, ctx) {
   requestAnimationFrame(scrollToPlayhead);
   return () => {
     disposed = true;
-    engineAlive = false;
-    clearTimeout(probeTimer);
+    offEngine();
     offSel();
     offKeys();
     offActive();

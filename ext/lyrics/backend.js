@@ -5,13 +5,14 @@
  * Paths come from manifest `config`, resolved against the hub's project root
  * (default `../lenverse`). Set LYRICS_ROOT=/path/to/lenverse to override.
  *
- * HTTP API (mounted at /lyrics/v1 by the hub, forwarded to ext.lyrics.http)
- *   GET    /lyrics/v1/search?q&limit     → { results:[{ path, title, folder, snippet? }], indexed, total }
- *   GET    /lyrics/v1/lists              → [{ id, name, readonly, songs:[{ path, title, folder, missing? }] }]
- *            (the Rundown imports a setlist as song cues; the hub UI no longer edits lists)
- *   PUT    /lyrics/v1/setlists/<id> { songs:[path] }  → writes the LenVerse list file atomically (not *.readonly.txt)
- *   POST   /lyrics/v1/setlists { name }  → { ok, id }, a new empty list in the first list directory
- *   GET    /lyrics/v1/folders            → [{ folder, count }]     GET /lyrics/v1/folder?folder= → [{ path, title, folder }]
+ * Requests (NATS endpoints of the lyrics service; `bus.request(subject, data)`)
+ *   lyrics.search { q, limit? }        → { results:[{ path, title, folder, snippet? }], indexed, total }
+ *   lyrics.lists                       → [{ id, name, readonly, songs:[{ path, title, folder, missing? }] }]
+ *                                        (the Rundown imports a setlist as song cues)
+ *   lyrics.saveList { id, songs:[path] } → writes the LenVerse list file atomically (not *.readonly.txt)
+ *   lyrics.createList { name }         → { ok, id }, a new empty list in the first list directory
+ *   lyrics.folders                     → [{ folder, count }]
+ *   lyrics.folder "folder"             → [{ path, title, folder }]
  * Parameters (KV; any client writes them, this backend applies them — a write is a take)
  *   lyrics.song     "path"  load a song into the Verses panel (prepares it; the output does not change)
  *   lyrics.index    3       take verse 3 of the loaded song (−1: clear the output); a write by a panel or a cue
@@ -27,7 +28,6 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { handle } from '../../public/ext-http.js';
 
 const SONG_RE = /\.(txt|md|xml|json)$/i;
 const fold = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -331,24 +331,16 @@ export async function activate({ bus, log, warn, config, extension, env, actions
   const run = { next: () => step(1), prev: () => step(-1), blank: (v) => (typeof v === 'boolean' ? p.setBlank(v) : p.toggleBlank()), clear: () => params.set('lyrics.index', -1) };
   await actions.registerAll(run); // keys, scope and input: the manifest's "actions"
 
-  // The panel API over HTTP (the hub forwards /lyrics/v1 to ext.lyrics.http). All of it is filesystem
-  // reads/writes over the LenVerse library and setlist files, so it belongs on HTTP, not request/reply.
-  const routes = [
-    ['GET', /^\/search$/, (_p, req) => ({ results: search(req.query.q, req.query.limit ? Number(req.query.limit) : undefined), indexed: fullText.size, total: library.length })],
-    ['GET', /^\/lists$/, () => readLists()],
-    ['GET', /^\/folders$/, () => folders()],
-    [
-      'GET',
-      /^\/folder$/,
-      (_p, req) => {
-        const f = req.query.folder;
-        return library.filter((x) => x.folder === f).map(({ path: p, title, folder }) => ({ path: p, title, folder }));
-      },
-    ],
-    ['PUT', /^\/setlists\/(.+)$/, (m, req) => saveList({ id: m[0], songs: req.body?.songs })],
-    ['POST', /^\/setlists$/, (_p, req) => createList(req.body?.name ?? req.body)],
-  ];
-  const unsubs = [bus.serve(`ext.${extension.id}.http`, handle(routes))];
+  // Reads and setlist writes over the LenVerse library: NATS endpoints of this backend's service.
+  const requests = {
+    search: (d) => ({ results: search(d?.q, d?.limit != null ? Number(d.limit) : undefined), indexed: fullText.size, total: library.length }),
+    lists: () => readLists(),
+    folders: () => folders(),
+    folder: (f) => library.filter((x) => x.folder === f).map(({ path: p, title, folder }) => ({ path: p, title, folder })),
+    saveList: (d) => saveList({ id: d?.id, songs: d?.songs }),
+    createList: (d) => createList(d?.name ?? d),
+  };
+  const unsubs = Object.entries(requests).map(([op, fn]) => bus.serve(`lyrics.${op}`, fn));
 
   // Reindex when the library changes. Notify UIs when setlists change.
   const watchers = [];

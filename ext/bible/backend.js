@@ -6,10 +6,10 @@
  *   search/{t}.addr.bin         3 bytes per verse: [bookIdx, chapter, verse]
  * Book files and search indexes load lazily and are cached.
  *
- * HTTP API (mounted at /bible/v1 by the hub, forwarded to ext.bible.http)
- *   GET /bible/v1/translations            → { translations:[{ id, name, copyright, books:[{ id, name, abb }] }], default }
- *   GET /bible/v1/lookup?q=&t=            → { ref:{ book, chapter, verse, vcount }, bookName, chapters, verses:[…], suggestions:[…] }
- *   GET /bible/v1/search?q=&t=&limit=     → { hits:[{ book, bookName, chapter, verse, text }], ms }
+ * Requests (NATS endpoints of the bible service; `bus.request(subject, data)`)
+ *   bible.translations                    → { translations:[{ id, name, copyright, books:[{ id, name, abb }] }], default }
+ *   bible.lookup { q, t } | { t, book, chapter } → { t, book, bookName, chapter, chapters, verse, vcount, verses:[…], suggestions:[…] }
+ *   bible.search { q, t, limit? }         → { hits:[{ book, bookName, chapter, verse, ref, text }], ms }
  * Parameters (KV; any client writes them, this backend applies them — a write is a take)
  *   bible.ref           "Jn 3,16-18"  show that passage ("" clears the output); a write by a panel or a cue also
  *                                     unblanks, NEXT/PREV keep the blank state. Book ids work too ("1Kor 13,4").
@@ -25,7 +25,6 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { handle } from '../../public/ext-http.js';
 
 // Must match web-overlays' SHARED_TOKENIZE (search.worker.js), the tokenizer the index was built with.
 const tokenize = (s) =>
@@ -305,71 +304,59 @@ export async function activate({ bus, log, warn, config, extension, env, actions
   // The reply is empty: the result is in bible.live, which every station watches.
   for (const [id, fn] of Object.entries(run)) await actions.register({ id, run: async (arg) => void (await fn(arg)) }); // declared in the manifest
 
-  const routes = [
-    [
-      'GET',
-      /^\/translations$/,
-      () => ({
-        default: defaultT,
-        translations: [...translations.values()].map((t) => ({ id: t.id, name: t.name, copyright: t.copyright, books: t.books.map(({ id, name, abb }) => ({ id, name, abb })) })),
-      }),
-    ],
-    [
-      'GET',
-      /^\/lookup$/,
-      async (_m, req) => {
-        const { q, t, book: bookId, chapter: ch } = req.query;
-        let r;
-        let book;
-        let suggestions = [];
-        let tr;
-        if (bookId) {
-          tr = getT(t);
-          book = tr.byId.get(bookId);
-          r = { chapter: ch != null ? Number(ch) : 1 };
-        } else {
-          ({ r, tr, book, suggestions } = resolveRef(q, t));
-        }
-        if (!book) return { suggestions: [] };
-        const chapter = r.chapter ?? 1;
+  const requests = {
+    translations: () => ({
+      default: defaultT,
+      translations: [...translations.values()].map((t) => ({ id: t.id, name: t.name, copyright: t.copyright, books: t.books.map(({ id, name, abb }) => ({ id, name, abb })) })),
+    }),
+    lookup: async (d) => {
+      const { q, t, book: bookId, chapter: ch } = d ?? {};
+      let r;
+      let book;
+      let suggestions = [];
+      let tr;
+      if (bookId) {
+        tr = getT(t);
+        book = tr.byId.get(bookId);
+        r = { chapter: ch != null ? Number(ch) : 1 };
+      } else {
+        ({ r, tr, book, suggestions } = resolveRef(q, t));
+      }
+      if (!book) return { suggestions: [] };
+      const chapter = r.chapter ?? 1;
+      const data = await loadBook(tr.id, book.id).catch(() => null);
+      const verses = (data?.[chapter] ?? []).map((text, i) => ({ n: i + 1, text: String(text ?? '') }));
+      return {
+        t: tr.id,
+        book: book.id,
+        bookName: book.name,
+        chapter,
+        chapters: data ? Object.keys(data).length : 0,
+        verse: r.verse ?? null,
+        vcount: r.vcount ?? (r.verse ? 1 : null),
+        verses,
+        suggestions: suggestions.map(({ id, name }) => ({ id, name })),
+      };
+    },
+    search: async (d) => {
+      const { q, t } = d ?? {};
+      const limit = d?.limit != null ? Number(d.limit) : 60;
+      const tr = getT(t);
+      const t0 = performance.now();
+      const { engine, addr } = await loadSearch(tr.id);
+      const ids = engine.search(q, { limit });
+      const hits = [];
+      for (const id of ids) {
+        const [bookIdx, chapter, verse] = addr.subarray(id * 3, id * 3 + 3);
+        const book = tr.books[bookIdx];
+        if (!book) continue;
         const data = await loadBook(tr.id, book.id).catch(() => null);
-        const verses = (data?.[chapter] ?? []).map((text, i) => ({ n: i + 1, text: String(text ?? '') }));
-        return {
-          t: tr.id,
-          book: book.id,
-          bookName: book.name,
-          chapter,
-          chapters: data ? Object.keys(data).length : 0,
-          verse: r.verse ?? null,
-          vcount: r.vcount ?? (r.verse ? 1 : null),
-          verses,
-          suggestions: suggestions.map(({ id, name }) => ({ id, name })),
-        };
-      },
-    ],
-    [
-      'GET',
-      /^\/search$/,
-      async (_m, req) => {
-        const { q, t } = req.query;
-        const limit = req.query.limit != null ? Number(req.query.limit) : 60;
-        const tr = getT(t);
-        const t0 = performance.now();
-        const { engine, addr } = await loadSearch(tr.id);
-        const ids = engine.search(q, { limit });
-        const hits = [];
-        for (const id of ids) {
-          const [bookIdx, chapter, verse] = addr.subarray(id * 3, id * 3 + 3);
-          const book = tr.books[bookIdx];
-          if (!book) continue;
-          const data = await loadBook(tr.id, book.id).catch(() => null);
-          hits.push({ book: book.id, bookName: book.name, chapter, verse, ref: refString(tr.id, book.id, chapter, verse, 1), text: String(data?.[chapter]?.[verse - 1] ?? '') });
-        }
-        return { hits, ms: Math.round(performance.now() - t0) };
-      },
-    ],
-  ];
-  const unsubs = [bus.serve(`ext.${extension.id}.http`, handle(routes))];
+        hits.push({ book: book.id, bookName: book.name, chapter, verse, ref: refString(tr.id, book.id, chapter, verse, 1), text: String(data?.[chapter]?.[verse - 1] ?? '') });
+      }
+      return { hits, ms: Math.round(performance.now() - t0) };
+    },
+  };
+  const unsubs = Object.entries(requests).map(([op, fn]) => bus.serve(`bible.${op}`, fn));
 
   log(`bible ready (default ${defaultT})`);
   return () => {
