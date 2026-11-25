@@ -19,7 +19,7 @@
  * describes the reply, `keys`/`scope` are the default shortcut and where it applies, `safe`/`idempotent` say what
  * running it twice does. A def passed to register() may add or override keys/scope for commands defined at runtime.
  * The KV value is only what the shell needs before it has read the manifest: `{ keys?, scope? }`. Titles and
- * descriptions are locale keys `command.<ext>.<id>[.description]`. The hub clears command.<ext>.* when the extension
+ * descriptions are locale keys `commands.<id>[.description]` in the extension's catalog. The hub clears command.<ext>.* when the extension
  * is disabled, removed or restarted; a backend registers its commands again on activate().
  */
 import { coerce } from '../../public/schema-registry.js';

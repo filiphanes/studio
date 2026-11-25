@@ -124,6 +124,17 @@ export function t(key, params, ns = 'shell') {
   return params ? msg.replace(/\{(\w+)\}/g, (m, p) => (params[p] ?? m)) : msg;
 }
 
+/**
+ * A string of one extension's own catalog, or null: no shell fallback. Titles of declarations use it — their locale
+ * key is the declaration's path in the manifest (`panels.<id>`, `commands.<id>`, `outputs.<id>`,
+ * `contributes.<point>.<id>`, plus `.description`) — so a missing title falls back to the caller's default (the id),
+ * never to an unrelated shell string with the same key.
+ */
+export function ownText(key, ns) {
+  catalogVersion.val; // reactive to late catalog loads, like t()
+  return ns ? (get(ns, locale.val, key) ?? get(ns, FALLBACK, key) ?? null) : null;
+}
+
 /** Translated field of a record carrying `i18n: { sk: { title } }`, else the record's own field. */
 export const localized = (obj, field) => obj?.i18n?.[locale.val]?.[field] ?? obj?.[field];
 

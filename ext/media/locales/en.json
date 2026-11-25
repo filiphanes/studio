@@ -64,13 +64,13 @@
   "uploaded.one": "{n} file uploaded.",
   "uploaded.other": "{n} files uploaded.",
   "error": "Media: {error}",
-  "command.media.playPause": "Play / pause the media channel",
-  "command.media.playPause.description": "Needs the Media panel; pauses or resumes playout of the channel it is showing.",
-  "command.media.stop": "Stop the media channel",
-  "command.media.stop.description": "Needs the Media panel; takes the channel it is showing off air and keeps its position.",
-  "command.media.restart": "Restart the media item",
-  "command.media.restart.description": "Needs the Media panel; seeks the channel back to its start and plays.",
-  "panel.media.media": "Media",
-  "panel.media.media.description": "Switch images and videos into the sources connected to a media channel",
-  "rundown.cue.media": "Media"
+  "commands.playPause": "Play / pause the media channel",
+  "commands.playPause.description": "Needs the Media panel; pauses or resumes playout of the channel it is showing.",
+  "commands.stop": "Stop the media channel",
+  "commands.stop.description": "Needs the Media panel; takes the channel it is showing off air and keeps its position.",
+  "commands.restart": "Restart the media item",
+  "commands.restart.description": "Needs the Media panel; seeks the channel back to its start and plays.",
+  "panels.media": "Media",
+  "panels.media.description": "Switch images and videos into the sources connected to a media channel",
+  "contributes.rundown.cue.media": "Media"
 }

@@ -12,13 +12,13 @@
   "master": "MASTER",
   "node": "NODE · UNIVERSE {u}",
   "simulated": "simulated",
-  "command.dmx.blackout": "Toggle DMX blackout",
-  "command.dmx.blackoutOn": "DMX blackout on",
-  "command.dmx.blackoutOff": "DMX blackout off",
-  "command.dmx.full": "All channels to full",
-  "command.dmx.clear": "All channels to zero",
-  "panel.dmx.faders": "Faders",
-  "panel.dmx.faders.description": "8-channel Art-Net fader bank with blackout",
+  "commands.blackout": "Toggle DMX blackout",
+  "commands.blackoutOn": "DMX blackout on",
+  "commands.blackoutOff": "DMX blackout off",
+  "commands.full": "All channels to full",
+  "commands.clear": "All channels to zero",
+  "panels.faders": "Faders",
+  "panels.faders.description": "8-channel Art-Net fader bank with blackout",
   "universeTitle": "DMX universe shown in this panel",
   "schemas.instance": "Universe",
   "schemas.instance.name": "Name",
@@ -31,5 +31,5 @@
   "schemas.master": "Grand master",
   "schemas.blackout": "Blackout",
   "schemas.blackout.description": "All outputs to zero; the levels are kept",
-  "rundown.cue.light": "Light"
+  "contributes.rundown.cue.light": "Light"
 }

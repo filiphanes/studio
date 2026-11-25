@@ -8,7 +8,7 @@
  * (`"contributes": { "rundown.cue": … }`, or the generic kind icon); the engine knows nothing about either.
  */
 import { contributions, extensionInfo, onExtensionsChange } from '@studio/extensions';
-import { loadCatalogs, t as translate } from '@studio/i18n';
+import { loadCatalogs, ownText } from '@studio/i18n';
 import { isValidSubject, matchSubject } from '@studio/subject';
 import { addressKind, makeAddressCheck, targetOf } from './address.js';
 
@@ -30,7 +30,7 @@ const actionOf = (e) => {
  * Contributed cue items ([{ extension, id, icon?, address, value? | actions: [{ address, value }], match?, order? }])
  * → the items the Add menu and the cue lookups use. `{channel}` in an address is the contributor's first channel
  * (channelOf(ext)); an item whose extension has no channel yet is left out. The title is the contributor's locale
- * key `rundown.cue.<id>` (titleOf), else the id.
+ * key `contributes.rundown.cue.<id>` in its own catalog (titleOf), else the id.
  */
 export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => null } = {}) {
   const out = [];
@@ -221,9 +221,7 @@ export function rundown(ctx) {
     return ids[0]?.[0].slice(prefix.length) ?? null;
   };
   const titleOf = (e) => {
-    const key = `rundown.cue.${e.id}`;
-    const v = translate(key, null, e.extension);
-    return v === key ? (typeof e.title === 'string' && e.title ? e.title : null) : v;
+    return ownText(`contributes.rundown.cue.${e.id}`, e.extension) ?? (typeof e.title === 'string' && e.title ? e.title : null);
   };
   const loadTitles = () => {
     for (const id of new Set(contributions('rundown.cue').map((e) => e.extension))) {

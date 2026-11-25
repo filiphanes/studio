@@ -18,7 +18,7 @@
  */
 import van from 'vanjs-core';
 import { Btn, Field, IconBtn, iconEl } from '@studio/ui-kit';
-import { t, localized } from '@studio/i18n';
+import { t, localized, ownText } from '@studio/i18n';
 import { outputDef } from '@studio/registry';
 import { extensionInfo, onExtensionsChange } from '@studio/extensions';
 import {
@@ -48,9 +48,7 @@ const STATUS_KEY = 'displays.status';
 
 const outputTitle = (o) => {
   const id = String(o.id ?? '').split('/')[1] ?? '';
-  const key = `output.${o.extension}.${id}`;
-  const v = t(key, null, o.extension);
-  return v === key ? localized(o, 'title') ?? id : v;
+  return ownText(`outputs.${id}`, o.extension) ?? localized(o, 'title') ?? id;
 };
 
 const errorText = (code) => {

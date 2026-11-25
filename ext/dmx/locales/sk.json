@@ -12,13 +12,13 @@
   "master": "MASTER",
   "node": "UZOL · UNIVERZ {u}",
   "simulated": "simulácia",
-  "command.dmx.blackout": "Prepnúť DMX blackout",
-  "command.dmx.blackoutOn": "DMX blackout zapnúť",
-  "command.dmx.blackoutOff": "DMX blackout vypnúť",
-  "command.dmx.full": "Všetky kanály naplno",
-  "command.dmx.clear": "Všetky kanály na nulu",
-  "panel.dmx.faders": "Fadery",
-  "panel.dmx.faders.description": "8-kanálová banka faderov Art-Net s blackoutom",
+  "commands.blackout": "Prepnúť DMX blackout",
+  "commands.blackoutOn": "DMX blackout zapnúť",
+  "commands.blackoutOff": "DMX blackout vypnúť",
+  "commands.full": "Všetky kanály naplno",
+  "commands.clear": "Všetky kanály na nulu",
+  "panels.faders": "Fadery",
+  "panels.faders.description": "8-kanálová banka faderov Art-Net s blackoutom",
   "universeTitle": "DMX univerzum zobrazené v tomto paneli",
   "schemas.instance": "Univerzum",
   "schemas.instance.name": "Názov",
@@ -31,5 +31,5 @@
   "schemas.master": "Hlavný master",
   "schemas.blackout": "Blackout",
   "schemas.blackout.description": "Všetky výstupy na nulu; úrovne sa zachovajú",
-  "rundown.cue.light": "Svetlo"
+  "contributes.rundown.cue.light": "Svetlo"
 }

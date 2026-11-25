@@ -6,7 +6,7 @@ package hub
 //	output.<ext>.<output> { url }
 //
 // The key is the identity; the value is only what the shell needs to load the panel/output. Titles, descriptions and
-// translations are locale keys `panel.<ext>.<id>` / `output.<ext>.<id>` (plus `.description`) in the extension's
+// translations are locale keys `panels.<id>` / `outputs.<id>` (plus `.description`) in the extension's
 // catalogs, so a value does not grow with the number of languages. The extension's name and translations live in its
 // static manifest, its locale list and revision in ext.<id>, and public/registry.js resolves them.
 // Titles, groups and per-language merging are the shell's business. Commands are not written here: a backend

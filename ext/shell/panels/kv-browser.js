@@ -153,7 +153,7 @@ export function mount(el, ctx) {
 
   const table = createTable({
     className: 'bi-kv',
-    label: ctx.t('panel.shell.kv-browser'),
+    label: ctx.t('panels.kv-browser'),
     rowKey: (r) => r.key,
     rowVersion: (r) => r.revision,
     rowClass: (r) => (r.flash ? 'flash' : ''),

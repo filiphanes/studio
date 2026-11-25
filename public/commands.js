@@ -6,7 +6,7 @@
  *              The things a station operator can do: "Hide / show lyrics", "Next verse", "Blackout", "Maximize area".
  *              Extension backends register theirs at runtime (ctx.commands.register) so they are listed even when
  *              no panel is open; the shell and panels define their own with define(). Titles and descriptions are
- *              locale keys `command.<ext>.<id>[.description]`, not data in KV.
+ *              locale keys `commands.<id>[.description]` in the extension's catalog, not data in KV.
  *   Handlers   handle(id, fn, { element }) attaches the behaviour (ctx.commands.handle scopes it to the panel).
  *              A backend command's fallback is a request on `command.<ext>.<id>`, which the extension backend serves:
  *              its reply confirms the command, a failure is toasted. A panel handler can supply context (the

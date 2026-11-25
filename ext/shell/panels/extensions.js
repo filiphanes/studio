@@ -2,10 +2,10 @@
 import van from 'vanjs-core';
 import { cx, holdable } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
-import { t, localized } from '@studio/i18n';
+import { t, localized, ownText } from '@studio/i18n';
 import { outputDef } from '@studio/registry';
 import { extensionInfo, extensionList, onExtensionsChange } from '@studio/extensions';
-import { STATUS_RANK, catalogText, outputTitle, statusInfo, storeColumns, storedColumns, useStyle } from '../common.js';
+import { STATUS_RANK, outputTitle, statusInfo, storeColumns, storedColumns, useStyle } from '../common.js';
 
 export const icon = 'extensions'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 
@@ -38,14 +38,14 @@ export function mount(el, ctx) {
     return btn;
   };
 
-  // An extension's panels are its panel.<ext>.<id> registry records (panels/<id>.js files or manifest entries).
+  // An extension's panels are its panel.<ext>.<id> registry records; titles are `panels.<id>` in its catalog (panels/<id>.js files or manifest entries).
   const panelIds = new Map(); // extension id → Set(panel id)
   const panelsOf = (x) => [...(panelIds.get(x.id) ?? [])];
-  const panelNames = (x) => panelsOf(x).map((id) => catalogText(`panel.${x.id}.${id}`, x.id) ?? id).join(', ');
+  const panelNames = (x) => panelsOf(x).map((id) => ownText(`panels.${id}`, x.id) ?? id).join(', ');
 
   const table = createTable({
     className: 'bi-ext-table',
-    label: ctx.t('panel.shell.extensions'),
+    label: ctx.t('panels.extensions'),
     rowKey: (x) => x.id,
     rowClass: (x) => `st-${x.status}`,
     empty: t('ext.none'),

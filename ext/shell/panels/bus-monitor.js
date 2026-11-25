@@ -46,7 +46,7 @@ export function mount(el, ctx) {
 
   const table = createTable({
     className: 'bi-mon',
-    label: ctx.t('panel.shell.bus-monitor'),
+    label: ctx.t('panels.bus-monitor'),
     rowKey: (r) => r.id,
     limit: MAX,
     empty: t('mon.empty'),

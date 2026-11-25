@@ -2,7 +2,7 @@
 import van from 'vanjs-core';
 import { cx, iconEl } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
-import { t, catalogVersion, localized } from '@studio/i18n';
+import { t, catalogVersion, localized, ownText } from '@studio/i18n';
 import * as commands from '@studio/commands';
 import { storeColumns, storedColumns, useStyle } from '../common.js';
 
@@ -15,16 +15,12 @@ export function mount(el, ctx) {
   let filter = '';
   let capture = null; // command id whose shortcut is being recorded
   const panelTitle = (id) => ctx.listPanels?.().find((p) => p.id === id)?.title ?? id;
-  // Command strings are locale keys `command.<ext>.<id>[.description]` in the extension catalog.
-  const catalog = (key, ns) => {
-    if (!ns) return null;
-    const v = t(key, null, ns);
-    return v === key ? null : v;
-  };
+  // Command strings are locale keys `commands.<id>[.description]` in the extension's own catalog.
+  const own = (a, suffix = '') => (a.extension ? ownText(`commands.${a.id.slice(a.extension.length + 1)}${suffix}`, a.extension) : null);
   const titleOf = (a) =>
-    catalog(`command.${a.id}`, a.extension) ??
+    own(a) ??
     (a.titleKey ? t(a.titleKey, { ...a.titleParams, ...(a.openPanel ? { panel: panelTitle(a.openPanel) } : {}) }) : localized(a, 'title') ?? a.id);
-  const descOf = (a) => catalog(`command.${a.id}.description`, a.extension) ?? localized(a, 'description') ?? '';
+  const descOf = (a) => own(a, '.description') ?? localized(a, 'description') ?? '';
   const groupOf = (a) => (a.group === 'Shell' ? t('group.shell') : a.group === 'Panels' ? t('group.panels') : (localized(a, 'extensionName') ?? a.group ?? '—'));
   const groupRank = (g) => {
     const first = [t('group.shell'), t('group.panels')];
@@ -70,7 +66,7 @@ export function mount(el, ctx) {
 
   const table = createTable({
     className: 'bi-sc-table',
-    label: ctx.t('panel.shell.commands'),
+    label: ctx.t('panels.commands'),
     rowKey: (a) => a.id,
     group: (a) => a.group,
     rowClass: (a) => (a.active ? '' : 'tr-inactive'),

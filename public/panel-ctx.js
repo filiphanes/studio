@@ -11,7 +11,7 @@
  * locale keys in the extension catalog and the backend executes `command.<ext>.<id>` itself.
  *
  * Panel/output records are { module, icon? } / { url }; titles and descriptions are the locale keys
- * panel.<ext>.<id> / output.<ext>.<id> (the shell reads them from the extension catalog).
+ * `panels.<id>` / `outputs.<id>` in the extension's catalog (i18n.ownText).
  * Registry records resolve their extension name,
  * translations, locales and revision from `ext.<id>` at read time, so this module keeps the KV cache
  * warm for both prefixes. `registry` is the raw record map (the shell exposes it as studio.registry).
@@ -45,13 +45,7 @@ const commandDefinition = (record, id) => {
 };
 
 // Titles and descriptions are locale keys in the extension catalog, not values in KV.
-const catalogText = (key, ns) => {
-  if (!ns) return null;
-  const v = t(key, null, ns);
-  return v === key ? null : v;
-};
-const panelText = (d, suffix = '') =>
-  d.extension && d.panel ? catalogText(`panel.${d.extension}.${d.panel}${suffix}`, d.extension) : null;
+const panelText = (d, suffix = '') => (d.extension && d.panel ? i18n.ownText(`panels.${d.panel}${suffix}`, d.extension) : null);
 
 export const localizeDef = (d) =>
   d && {
@@ -188,10 +182,8 @@ export function createExtendContext({ shell }) {
 /** How long an operator waits for a backend to confirm a command before it is reported as failed. */
 const COMMAND_TIMEOUT = 4000;
 
-const commandTitle = (meta, id) => {
-  const title = meta.extension ? i18n.t(`command.${id}`, null, meta.extension) : null;
-  return title && title !== `command.${id}` ? title : (meta.title ?? id);
-};
+/** A command's title: `commands.<id>` in its extension's catalog (the id without the extension), else its own title. */
+const commandTitle = (meta, id) => (meta.extension ? i18n.ownText(`commands.${id.slice(meta.extension.length + 1)}`, meta.extension) : null) ?? meta.title ?? id;
 
 // Records are { keys?, scope? }; the title/description are locale keys in ext.<id>'s catalogs.
 // Executing the command is a request on command.<ext>.<id> (the same string as the KV key), served by the

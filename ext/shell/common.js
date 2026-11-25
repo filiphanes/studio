@@ -1,21 +1,16 @@
 /**
  * Helpers shared by the shell panels, and their stylesheet (injected once per page).
  */
-import { t, localized } from '@studio/i18n';
+import { t, localized, ownText } from '@studio/i18n';
 import { CSS } from './style.js';
 
 /** Inject the panels' stylesheet (once per page). */
 export const useStyle = (ctx) => ctx.presenter.injectCss('shell-panels', CSS);
 
-/** Titles are locale keys `panel.<ext>.<id>` / `output.<ext>.<id>` in the extension catalog. */
-export const catalogText = (key, ns) => {
-  if (!ns) return null;
-  const v = t(key, null, ns);
-  return v === key ? null : v;
-};
+/** An output's title: `outputs.<id>` in its extension's catalog, else the record's own title (runtime outputs). */
 export const outputTitle = (o) => {
   const id = String(o.id ?? '').split('/')[1] ?? '';
-  return catalogText(`output.${o.extension}.${id}`, o.extension) ?? localized(o, 'title') ?? o.id ?? '';
+  return ownText(`outputs.${id}`, o.extension) ?? localized(o, 'title') ?? o.id ?? '';
 };
 
 export const pad = (n, w = 2) => String(n).padStart(w, '0');

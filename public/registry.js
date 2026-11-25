@@ -10,7 +10,7 @@
  *   outputDef(record, id, ext)  output.<ext>.<id>    → { id, extension, extensionName, title, url, i18n }
  *   commandDef(record, id, ext)  command.<ext>.<id>    → { id, extension, group, keys, scope, i18n }
  *
- * Titles and descriptions are locale keys `panel.<ext>.<id>`, `output.<ext>.<id>`, `command.<ext>.<id>` (plus
+ * Titles and descriptions are locale keys `panels.<id>`, `outputs.<id>`, `commands.<id>` (plus
  * `.description`) in the extension catalog. `i18n` carries the extension's localized name (`extensionName`), which
  * is what `localized()` reads.
  */

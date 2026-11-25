@@ -65,13 +65,13 @@
   "uploaded.few": "Nahrané {n} súbory.",
   "uploaded.other": "Nahraných {n} súborov.",
   "error": "Médiá: {error}",
-  "command.media.playPause": "Prehrať / pozastaviť mediálny kanál",
-  "command.media.playPause.description": "Vyžaduje panel Médiá; pozastaví alebo obnoví prehrávanie práve zobrazeného kanála.",
-  "command.media.stop": "Zastaviť mediálny kanál",
-  "command.media.stop.description": "Vyžaduje panel Médiá; stiahne práve zobrazený kanál z výstupu a zachová jeho pozíciu.",
-  "command.media.restart": "Začať médium od začiatku",
-  "command.media.restart.description": "Vyžaduje panel Médiá; vráti kanál na začiatok a spustí prehrávanie.",
-  "panel.media.media": "Médiá",
-  "panel.media.media.description": "Prepínanie obrázkov a videí do zdrojov pripojených k mediálnemu kanálu",
-  "rundown.cue.media": "Médiá"
+  "commands.playPause": "Prehrať / pozastaviť mediálny kanál",
+  "commands.playPause.description": "Vyžaduje panel Médiá; pozastaví alebo obnoví prehrávanie práve zobrazeného kanála.",
+  "commands.stop": "Zastaviť mediálny kanál",
+  "commands.stop.description": "Vyžaduje panel Médiá; stiahne práve zobrazený kanál z výstupu a zachová jeho pozíciu.",
+  "commands.restart": "Začať médium od začiatku",
+  "commands.restart.description": "Vyžaduje panel Médiá; vráti kanál na začiatok a spustí prehrávanie.",
+  "panels.media": "Médiá",
+  "panels.media.description": "Prepínanie obrázkov a videí do zdrojov pripojených k mediálnemu kanálu",
+  "contributes.rundown.cue.media": "Médiá"
 }

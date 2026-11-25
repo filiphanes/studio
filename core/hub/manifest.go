@@ -92,7 +92,7 @@ func (m *manifest) version() string { return orStr(m.Version, "0.0.0") }
 
 // panels: the panels an extension offers, each a plain ES module (loaded by URL, cache-busted by rev). Every
 // panels/<id>.js file is one (discoverPanels); a manifest "panels" entry adds a module elsewhere or overrides the
-// discovered module or icon. Titles and descriptions are the locale keys panel.<ext>.<id>[.description].
+// discovered module or icon. Titles and descriptions are the locale keys panels.<id>[.description] in the extension's catalog.
 func (m *manifest) panels(dirPath string) []map[string]any {
 	byID := map[string]map[string]any{}
 	ids := []string{}

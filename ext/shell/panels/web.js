@@ -58,7 +58,7 @@ export function mount(el, ctx) {
     if (url) frame.src = url;
     else frame.removeAttribute('src');
     const out = outputDefs().find((o) => o.url === url);
-    ctx.setTitle(out ? outputTitle(out) : url ? url.replace(/^https?:\/\//, '').split(/[/?#]/)[0] || url : ctx.t('panel.shell.web'));
+    ctx.setTitle(out ? outputTitle(out) : url ? url.replace(/^https?:\/\//, '').split(/[/?#]/)[0] || url : ctx.t('panels.web'));
     renderEmpty();
   };
 
