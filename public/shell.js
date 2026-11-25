@@ -188,7 +188,7 @@ function setMode(m) {
 // ───────────────────────── commands ─────────────────────────
 // The registry of what an operator can do (public/commands.js). Extension backends register theirs at runtime
 // (KV command.<ext>.<id>), the layout engine defines the pane ones, and the shell defines the rest below. Keys
-// are bindings of commands, stored as overrides in KV keymap (shared by all stations).
+// are bindings of commands, stored as overrides in KV keymap.<command id> (shared by all stations).
 wireCommands();
 
 // ───────────────────────── events ─────────────────────────

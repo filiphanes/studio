@@ -14,7 +14,8 @@
  *   Running    run(id) performs a command from anywhere (buttons, the Commands panel, other code). It prefers the
  *              focused or most recently used panel's handler, then the backend fallback.
  *   Shortcuts  keys are bindings of commands. `keys` in the definition are the defaults; user overrides live in KV
- *              `keymap` ({ [commandId]: [combo] }), wired with setPersist(). A key press runs the command:
+ *              `keymap.<command id>` = [combo] (one key per overridden command; [] unbinds it, no key = the defaults),
+ *              wired with setOverride()/setPersist(). A key press runs the command:
  *              'global' commands anywhere except while typing, 'panel' commands only when focus is inside the panel
  *              that handles them. When two commands share a combo, the more specific binding wins: the focused
  *              panel's, then the last-used panel's while focus is on shell chrome, then a global fallback.
@@ -64,24 +65,22 @@ export const get = (id) => commands.get(id)?.meta ?? null;
 export const keysFor = (id) => overrides[id] ?? commands.get(id)?.meta.keys ?? [];
 export const isOverridden = (id) => Object.hasOwn(overrides, id);
 
+/** Override one command's keys (null: back to its defaults; []: deliberately unbound). */
 export function setKeys(id, keys) {
-  const next = { ...overrides };
-  if (keys === null) delete next[id];
-  else next[id] = [...new Set(keys)];
-  overrides = next;
-  persist?.(overrides);
-  notify();
+  setOverride(id, keys === null ? undefined : [...new Set(keys)]);
+  persist?.(id, keys === null ? null : overrides[id]);
 }
 
 export const resetAll = () => {
-  overrides = {};
-  persist?.(overrides);
-  notify();
+  for (const id of Object.keys(overrides)) setKeys(id, null);
 };
 
-/** The shell feeds stored overrides in and provides a persistence function. */
-export function setOverrides(map) {
-  overrides = map && typeof map === 'object' ? map : {};
+/** The shell feeds one stored override in (undefined: none) and provides persist(id, keys | null). */
+export function setOverride(id, keys) {
+  const next = { ...overrides };
+  if (Array.isArray(keys)) next[id] = keys.map((k) => String(k).toLowerCase());
+  else delete next[id];
+  overrides = next;
   notify();
 }
 export const setPersist = (fn) => (persist = fn);

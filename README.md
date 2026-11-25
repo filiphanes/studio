@@ -654,7 +654,7 @@ A command is a named change of state. The current value of everything it changes
   - It lists every command by group, with a **▶** button that runs it now.
   - Click **+** and press a key to add a shortcut (Esc cancels), × removes one, ↺ resets a command, and **Reset all** resets everything.
   - Keys that collide with another command in an overlapping scope are outlined in amber, with a tooltip naming the other command.
-- **Shortcuts** are stored as overrides in KV `keymap` (`{ "<command id>": ["combo", …] }`), so every station connected to the hub shares them and they survive restarts. Defaults come with the command registration.
+- **Shortcuts** are stored as overrides, one KV key per command: `keymap.<command id>` = `["combo", …]` (`[]` unbinds it; deleting the key brings back the defaults, including later changes to them). Every station connected to the hub shares them and they survive restarts. Defaults come with the command registration.
 
 **Built-in commands**
 - **Shell:** `shell.layout1`…`9`, next / previous layout, toggle tiling / docking, switch language, toggle full screen, and one **Open panel** command for every panel (`open.<panel id>`, e.g. `open.rundown/rundown`).

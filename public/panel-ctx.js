@@ -215,8 +215,12 @@ function defineCommandRecord(record, id) {
 /** Keyboard shortcuts and backend-registered command records: one wiring for every page with panels. */
 export function wireCommands() {
   commands.install();
-  commands.setPersist((map) => bus.kv.put('keymap', map).catch((err) => toast(err.message, 'error')));
-  bus.kv.watch('keymap', (_k, map) => commands.setOverrides(map));
+  // Key overrides: one KV key per command, `keymap.<command id>` = [combo] (absent: the command's default keys).
+  const keymapKey = (id) => `keymap.${id}`;
+  commands.setPersist((id, keys) =>
+    (keys === null ? bus.kv.delete(keymapKey(id)) : bus.kv.put(keymapKey(id), keys)).catch((err) => toast(err.message, 'error')),
+  );
+  bus.kv.watch('keymap.>', (key, keys) => commands.setOverride(key.slice('keymap.'.length), keys));
   bus.kv.watch('command.>', (key, record) => {
     const id = key.slice('command.'.length); // command.<ext>.<id> → "<ext>.<id>"
     if (record === undefined) {

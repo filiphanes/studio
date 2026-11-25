@@ -178,5 +178,18 @@ test('shell: CBOR bytes, the hub clock, events and failing commands on a station
   await until(() => page.eval(`(async () => (await import('/commands.js')).has('probe.ok'))()`), { what: 'the served command' });
   assert.equal(await page.eval(`(async () => (await import('/bus-client.js')).bus.request('command.probe.ok'))()`), 'done');
 
+  // Key overrides are one KV key per command: keymap.<command id>. A stored override replaces the defaults,
+  // a key set on a station is written to its own key, and deleting it brings the defaults back.
+  const keysOf = (id) => page.eval(`(async () => (await import('/commands.js')).keysFor(${JSON.stringify(id)}))()`);
+  const defaults = await keysOf('shell.layout1');
+  assert.deepEqual(defaults, ['alt+1']);
+  await bus.kv.put('keymap.shell.layout1', ['ctrl+1']);
+  await until(async () => (await keysOf('shell.layout1'))?.[0] === 'ctrl+1', { what: 'the stored override on the station' });
+  await page.eval(`(async () => (await import('/commands.js')).setKeys('shell.mode', ['ctrl+m']))()`);
+  await until(async () => JSON.stringify(await bus.kv.fetch('keymap.shell.mode').catch(() => null)) === '["ctrl+m"]', { what: 'the override written to its own key' });
+  assert.deepEqual(await bus.kv.fetch('keymap.shell.layout1'), ['ctrl+1'], 'other overrides are untouched');
+  await bus.kv.delete('keymap.shell.layout1');
+  await until(async () => (await keysOf('shell.layout1'))?.[0] === 'alt+1', { what: 'the defaults back' });
+
   assert.deepEqual(page.errors(), []);
 });
