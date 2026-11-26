@@ -1,35 +1,17 @@
 /**
- * One data table for every panel: sortable columns, a column show/hide menu (top-right corner),
- * optional inline-editable cells, click-to-expand multiline cells and inline action buttons.
+ * One data table for every panel: sortable columns, a column show/hide menu, inline-editable cells,
+ * expandable multiline cells and inline action buttons. Rows are keyed and re-rendered only when their
+ * version changes, so a live table keeps focus and edits.
  *
- *   import { createTable } from '@studio/table';
- *   const table = createTable({
- *     columns: [
- *       { id: 'name', title: 'Name', width: '1fr', value: (r) => r.name, sortable: true, cell: (r) => r.name },
- *       { id: 'data', title: 'Data', width: '1fr', multiline: true,
- *         expand: (r) => JSON.stringify(r.value, null, 2),
- *         edit: (r) => ({ value: JSON.stringify(r.value), onCommit: (v) => save(r, v) }) },
- *     ],
- *     rows, rowKey: (r) => r.id, rowVersion: (r) => r.revision,
- *     actions: { width: '54px', cell: (r) => [{ icon: 'trash', title: 'Delete', danger: true, onClick: () => del(r) }] },
- *     group: (r) => r.group, // optional section headings
- *   });
- *   host.append(table.el);
- *   table.setRows(rows);          // keyed diff: unchanged cells keep their DOM (focus, selection)
- *   table.addRows(rows, { at: 'start' }); // live logs; `limit` trims the oldest
- *   table.expandAll(); table.collapseAll();
+ *   createTable({ columns, rows, rowKey, rowVersion, actions?, group?, hidden?, onColumnsChange? })
+ *     → { el, setRows(rows), addRows(rows, { at, limit }), expandAll(), collapseAll() }
+ *   column: { id, title, width, align, mono, multiline, sortable, hideable, value, sortValue, cell,
+ *             cellTitle, className, version, expand, expandable, edit }
  *
- * Columns: { id, title, width = '1fr', align, mono, multiline, sortable, hideable = true,
- *            value(row), sortValue(row), cell(row), cellTitle(row), className(row)|string,
- *            version(row), expand(row) → string|Node|null, expandable(row)? (cheap check),
- *            edit(row) → { value, onCommit, placeholder } | null }
- * Rows are only re-rendered when `rowVersion(row)` (or a column's own `version(row)`) changes, so a
- * high-rate panel can keep a row's buttons and inputs alive while one cell updates.
+ * Example and column details: README "Data tables (for panels)".
  */
 import { t } from './i18n.js';
-import { Btn, cx, h, iconEl, inlineEdit } from './ui-kit.js';
-
-export const VERSION = '1.0.0';
+import { Btn, cx, h, iconEl, inlineEdit, markPickerDismissed, pickerDismissed, placePicker } from './ui-kit.js';
 
 const IGNORE_CLICK = 'button, a, input, select, textarea, label, [contenteditable="true"]';
 
@@ -40,6 +22,16 @@ const compareValues = (a, b) => {
   if (typeof a === 'number' && typeof b === 'number') return a - b;
   if (typeof a === 'boolean' || typeof b === 'boolean') return Number(a) - Number(b);
   return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+};
+
+/** The smallest px width one column can take (`minmax(90px, 1fr)` → 90, `1fr` → 0). */
+const minTrackPx = (width) => {
+  const w = String(width ?? '');
+  const px = w.match(/(\d*\.?\d+)\s*px/);
+  if (px) return Number(px[1]);
+  // Relative units are rare; approximate with the table's 12px font (em/rem/ch).
+  const rel = w.match(/(\d*\.?\d+)\s*(em|rem|ch)\b/);
+  return rel ? Number(rel[1]) * 12 : 0;
 };
 
 const detailNode = (content) => (content instanceof Node ? content : h('pre', { class: 'mono' }, String(content ?? '')));
@@ -137,6 +129,9 @@ export function createTable(options = {}) {
   function applyColumns() {
     visible = columns.filter((col) => !hiddenSet.has(col.id));
     root.style.setProperty('--sc-cols', visible.map((col) => col.width).join(' ') || '1fr');
+    // Rows must be at least as wide as the tracks they lay out: paint containment (content-visibility
+    // on rows) clips anything beyond the row's own box, which made scrolled-in columns blank.
+    root.style.setProperty('--sc-min-w', `${visible.reduce((sum, col) => sum + minTrackPx(col.width), 0)}px`);
     editing = null;
     buildHead();
     closeAllDetails();
@@ -193,22 +188,11 @@ export function createTable(options = {}) {
     onclick: () => toggleColumnMenu(),
   }, iconEl('grid', { size: 11 }));
   const menu = h('div', { class: 'picker sc-cols-menu', popover: 'auto' });
-  let suppressColumnOpen = false;
-  let columnDismissedAt = -Infinity;
-  colsBtn.addEventListener('pointerdown', () => {
-    if (!menu.matches(':popover-open')) return;
-    suppressColumnOpen = true; // this press is closing the menu, not reopening it
-    setTimeout(() => (suppressColumnOpen = false), 500);
-  });
   root.prepend(menu);
   root.prepend(colsBtn); // before the table in DOM so the corner control comes first in tab order
 
   function toggleColumnMenu() {
-    if (suppressColumnOpen) {
-      suppressColumnOpen = false;
-      return;
-    }
-    if (performance.now() - columnDismissedAt < 300) return; // the same press light-dismissed the menu
+    if (pickerDismissed(colsBtn)) return; // the same press light-dismissed the menu
     if (menu.matches(':popover-open')) return menu.hidePopover();
     menu.replaceChildren(
       h('div', { class: 'sc-cols-title' }, L.columns),
@@ -242,14 +226,12 @@ export function createTable(options = {}) {
     } catch {
       /* popover unsupported: the menu stays a plain fixed box */
     }
-    const r = colsBtn.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8))}px`;
-    menu.style.top = `${r.bottom + 4 + menu.offsetHeight > innerHeight ? Math.max(8, r.top - 4 - menu.offsetHeight) : r.bottom + 4}px`;
+    placePicker(colsBtn, menu, { align: 'end' });
     menu.querySelector('input')?.focus({ preventScroll: true });
   }
 
   menu.addEventListener('toggle', (e) => {
-    if (e.newState === 'closed') columnDismissedAt = performance.now();
+    if (e.newState === 'closed') markPickerDismissed(colsBtn);
     colsBtn.setAttribute('aria-expanded', String(e.newState === 'open'));
     if (e.newState === 'closed' && menu.contains(document.activeElement)) colsBtn.focus({ preventScroll: true });
   });

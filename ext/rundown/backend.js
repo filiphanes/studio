@@ -47,13 +47,15 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
   };
 
   const listKey = (id) => `rundown.list.${String(id ?? '')}`;
-  const readList = async (id) => {
+  // The parameters and records are in ctx.params' cache (it keeps every key under rundown.), so a GO reads
+  // them without a KV round trip.
+  const readList = (id) => {
     if (!id || typeof id !== 'string') return null;
-    const rec = await kv.get(listKey(id)).catch(() => null);
+    const rec = params.get(listKey(id));
     return rec && typeof rec === 'object' && Array.isArray(rec.items) ? rec : null;
   };
-  const activeList = async (live) => {
-    const id = (await kv.get('rundown.active').catch(() => null)) ?? live.list ?? null;
+  const activeList = (live) => {
+    const id = params.get('rundown.active') ?? live.list ?? null;
     if (typeof id !== 'string' || !id) throw new Error('no rundown is selected (pick one in the Rundown panel)');
     return id;
   };
@@ -80,8 +82,8 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     }
   };
   function report(item, list, address, err) {
-    warn(`cue "${item?.title ?? item?.id ?? '?'}" ${address}: ${err.message}`);
-    events.error('error', `${item?.title ?? item?.id ?? '?'}: ${address}: ${err.message}`, { code: 'action', address, data: { list: list?.id, cue: item?.id } });
+    warn(`cue "${item?.title || item?.id || '?'}" ${address}: ${err.message}`);
+    events.error('error', `${item?.title || item?.id || '?'}: ${address}: ${err.message}`, { code: 'action', address, data: { list: list?.id, cue: item?.id } });
   }
 
   /** Playhead position in `items`, or −1. Falls back to the stored index if the cue was deleted mid-show. */
@@ -115,9 +117,9 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     );
   };
   async function chainStep(listId, cueId, index) {
-    const active = await kv.get('rundown.active').catch(() => null);
+    const active = params.get('rundown.active');
     if (active != null && active !== listId) return; // switched rundowns mid-chain: stop
-    const list = await readList(listId);
+    const list = readList(listId);
     if (!list) return; // deleted mid-chain
     const items = list.items;
     let cur = items.findIndex((x) => x?.id === cueId);
@@ -130,8 +132,8 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
 
   async function goOnce() {
     cancelChain();
-    const listId = await activeList(p.live);
-    const list = await readList(listId);
+    const listId = activeList(p.live);
+    const list = readList(listId);
     if (!list) throw new Error(`rundown "${listId}" not found`);
     const items = list.items;
     const cur = p.live.list === listId ? at(items, p.live) : -1; // a switched list starts from the top
@@ -143,8 +145,8 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
 
   async function backOnce() {
     cancelChain();
-    const listId = await activeList(p.live);
-    const list = await readList(listId);
+    const listId = activeList(p.live);
+    const list = readList(listId);
     if (!list) throw new Error(`rundown "${listId}" not found`);
     const items = list.items;
     const cur = p.live.list === listId ? at(items, p.live) : -1;
@@ -154,8 +156,8 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
 
   async function takeCue(id) {
     cancelChain();
-    const listId = await activeList(p.live);
-    const list = await readList(listId);
+    const listId = activeList(p.live);
+    const list = readList(listId);
     if (!list) throw new Error(`rundown "${listId}" not found`);
     const i = list.items.findIndex((x) => x?.id === id);
     if (i < 0 || !list.items[i]) throw new Error(`unknown cue "${id}"`);
@@ -181,8 +183,4 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
   await commands.registerAll(run); // keys: the manifest's "commands"
 
   log('rundown engine ready');
-  return () => {
-    cancelChain();
-    p.stop();
-  };
 }

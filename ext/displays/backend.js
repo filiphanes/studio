@@ -1,39 +1,14 @@
 /**
- * Displays backend: launches and supervises one browser window per configured output on the hub
- * machine, so a show comes up with every screen already filled — no clicks, no browser permissions.
- *
- * The plan is KV `config.displays.plan` (written by the built-in Displays panel):
- *
- *   { startDelayMs, items: [{ id, name, url, screen, mode, browser, runner, auto }] }
- *
- * `runner` is an advanced per-window override ('auto' default): Chromium windows get exact CDP
- * placement with a flags fallback when it fails; kiosk and non-Chromium windows cannot use CDP.
- * On boot every item with `auto` checked is opened; the others wait for an explicit command.
- *
- * The hub machine's real displays are read over CDP (`Emulation.getScreenInfos`) when a Chromium
- * browser is available, or from the OS when the configured output browser is Safari/Firefox, and
- * published in `displays.status.screens`. The panel never relies on the operator browser's Window
- * Management API (which privacy browsers can farble to zero-size placeholder records).
- *
- * CDP uses one Chrome/Edge/Chromium/Brave instance per chosen browser over --remote-debugging-pipe
- * and Browser.setWindowBounds to place and fullscreen each window exactly. Flags launches one browser
- * process per window with --app/--kiosk + --window-position.
- * Safari and Firefox use a direct runner: a normal browser window, placed/fullscreened by the OS
- * where the platform allows it (macOS AppleScript/System Events; otherwise best effort). The CDP
- * pipe is loopback-free: no debugging port is opened.
- *
- * Status is KV `displays.status` (`"persist": false`), commands are `command.displays.*`. The browser profile is
- * disposable and lives under data/displays/run-<id>/; nothing here is a source of truth.
- *
- * Modules (./server/): browsers.js (discovery, command lines, profiles) · screens.js (native display
- * detection) · cdp-runner.js, flags-runner.js, direct-runner.js (the three ways to open a window) ·
- * manager.js (the plan → windows, status) · util.js.
+ * Displays backend: launches and supervises one browser window per `channel.displays.<id>` record on the
+ * hub machine. Chromium uses CDP placement (flags fallback); Safari/Firefox use the direct runner.
+ * Live state is `displays.status`; commands are `command.displays.*`.
+ * Modules: ./server/{browsers,screens,cdp-runner,flags-runner,direct-runner,manager}.js.
+ * Placement, detection and status: README "Displays (multi-screen output windows)".
  */
 import { execFileSync } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { normalizePlan } from './plan.js';
-import { CONFIG_KEY } from './server/util.js';
+import { planFromChannels } from './plan.js';
 import { findBrowser } from './server/browsers.js';
 import { osascript, safariRunning } from './server/direct-runner.js';
 import { Manager } from './server/manager.js';
@@ -50,8 +25,9 @@ export async function activate(ctx) {
   await cleanupStale(root, ctx.log);
   await fsp.mkdir(runDir, { recursive: true });
 
-  const stored = await ctx.kv.get(CONFIG_KEY).catch(() => undefined);
-  const initial = normalizePlan(stored ?? ctx.config ?? null);
+  await ctx.channels.ready();
+  const currentPlan = () => planFromChannels(ctx.channels.list(), ctx.config?.startDelayMs);
+  const initial = currentPlan();
   const browsers = findBrowser('auto', ctx.env);
   const manager = new Manager(ctx, { runDir, browsers });
   manager.plan = initial;
@@ -64,10 +40,7 @@ export async function activate(ctx) {
   }
 
   const run = (fn) => manager.enqueue(fn).catch((err) => ctx.log(`command failed: ${err.message}`));
-  const refreshPlan = async () => {
-    const raw = await ctx.kv.get(CONFIG_KEY).catch(() => undefined);
-    manager.applyPlan(raw ?? ctx.config ?? null);
-  };
+  const refreshPlan = () => manager.applyPlan(currentPlan());
 
   // The commands are declared in the manifest ("commands"); each one queues its work and replies at once.
   const target = (arg) => (typeof arg === 'string' ? arg : arg?.id) || null;
@@ -75,7 +48,7 @@ export async function activate(ctx) {
     start: () => {
       manager.recoveries.clear();
       run(async () => {
-        await refreshPlan();
+        refreshPlan();
         await manager.startAll();
       });
     },
@@ -87,11 +60,7 @@ export async function activate(ctx) {
         await manager.startAll();
       });
     },
-    reload: () =>
-      void run(async () => {
-        const raw = await ctx.kv.get(CONFIG_KEY);
-        manager.applyPlan(raw ?? ctx.config ?? null);
-      }),
+    reload: () => void run(async () => refreshPlan()),
     detect: () => void run(() => manager.detectScreens()),
     open: (arg) => {
       const id = target(arg);
@@ -99,7 +68,7 @@ export async function activate(ctx) {
       run(async () => {
         let item = manager.itemById(id);
         if (!item || !item.url) {
-          await refreshPlan();
+          refreshPlan();
           item = manager.itemById(id);
         }
         if (!item) {
@@ -116,11 +85,14 @@ export async function activate(ctx) {
     },
   });
 
-  const offConfig = ctx.kv.watch(CONFIG_KEY, (_key, value) => {
+  // Window edits arrive per record; a burst (typing a URL) is applied once it settles, so a window restarts
+  // once per edit, not once per keystroke.
+  const offConfig = ctx.channels.watch((_id, _rec, meta) => {
+    if (meta?.initial) return;
     clearTimeout(manager.configTimer);
     manager.configTimer = setTimeout(() => {
       manager.configTimer = null;
-      manager.enqueue(() => manager.applyPlan(value ?? ctx.config ?? null)).catch((err) => ctx.log(`config apply failed: ${err.message}`));
+      manager.enqueue(() => manager.applyPlan(currentPlan())).catch((err) => ctx.log(`config apply failed: ${err.message}`));
     }, 250);
   });
 

@@ -1,28 +1,8 @@
 /**
- * Lyrics backend. It reuses the LenVerse song module (`modules/song/format.mjs`,
- * a pure isomorphic converter) to read the LenVerse song library and setlists.
- *
- * Paths come from manifest `config`, resolved against the hub's project root
- * (default `../lenverse`). Set LYRICS_ROOT=/path/to/lenverse to override.
- *
- * Requests (NATS endpoints of the lyrics service; `bus.request(subject, data)`)
- *   lyrics.search { q, limit? }        → { results:[{ path, title, folder, snippet? }], indexed, total }
- *   lyrics.lists                       → [{ id, name, readonly, songs:[{ path, title, folder, missing? }] }]
- *                                        (the Rundown imports a setlist as song cues)
- *   lyrics.saveList { id, songs:[path] } → writes the LenVerse list file atomically (not *.readonly.txt)
- *   lyrics.createList { name }         → { ok, id }, a new empty list in the first list directory
- *   lyrics.folders                     → [{ folder, count }]
- *   lyrics.folder "folder"             → [{ path, title, folder }]
- * Parameters (KV; any client writes them, this backend applies them — a write is a take)
- *   lyrics.song     "path"  load a song into the Verses panel (prepares it; the output does not change)
- *   lyrics.index    3       take verse 3 of the loaded song (−1: clear the output); a write by a panel or a cue
- *                           also unblanks, NEXT/PREV keep the blank state
- *   lyrics.blank    true    hide the output (keeps the verse)
- * Outputs (KV, read-only)
- *   lyrics.current  loaded song  { path, title, folder, format, sections:[{ name, text }] }
- *   lyrics.live     program out  { path, title, index, count, name, text, blank, updated }
- * Commands command.lyrics.next | prev | blank (arg: true/false, none toggles) | clear
- * Events   event.lyrics.lists { data: "list id"? } (setlists changed) · event.lyrics.error
+ * Lyrics backend over the LenVerse song library and setlists (config paths, LYRICS_ROOT override).
+ * Requests: lyrics.search, lists, saveList, createList, folders, folder. Parameters: lyrics.song|index|blank.
+ * Outputs: lyrics.current|live. Commands: command.lyrics.next|prev|blank|clear. Events: event.lyrics.*.
+ * Library layout and parameters: README "Lyrics (LenVerse)".
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -76,9 +56,9 @@ function toSections(model) {
   return out;
 }
 
-export async function activate({ bus, log, warn, config, extension, env, commands, params, events, createPresenter }) {
+export async function activate({ bus, log, warn, config, env, params, events, createPresenter }) {
   // Relative paths resolve against the hub's home (the project root, or the working directory of a single executable).
-  const projectRoot = env.STUDIO_HOME ? path.resolve(env.STUDIO_HOME) : path.resolve(extension.dir, '..', '..');
+  const projectRoot = path.resolve(env.STUDIO_HOME);
   const root = path.resolve(projectRoot, env.LYRICS_ROOT || config.lenverseRoot || '../lenverse');
   const songsDir = path.resolve(root, config.songsDir ?? 'songs');
   const listDirs = (config.listDirs ?? ['var/list', 'lists']).map((d) => path.resolve(root, d));
@@ -271,6 +251,8 @@ export async function activate({ bus, log, warn, config, extension, env, command
     idle: { index: -1, name: '', text: '' },
     derive: (live) => ({ visible: !live.blank && live.index >= 0 && !!live.text }),
     onUpdate: mirror,
+    step: (delta) => step(delta),
+    clear: () => params.set('lyrics.index', -1),
   });
 
   async function load(rel) {
@@ -283,7 +265,7 @@ export async function activate({ bus, log, warn, config, extension, env, command
       format: fmt,
       sections: toSections(model),
     };
-    await bus.kv.put('lyrics.current', current);
+    await params.set('lyrics.current', current); // the owner writes its read-only output through params
   }
 
   // lyrics.song: load (prepare) a song. Replayed at start only to restore a song that is not loaded yet.
@@ -302,7 +284,7 @@ export async function activate({ bus, log, warn, config, extension, env, command
     const i = Math.min(current.sections.length - 1, index);
     const s = current.sections[i];
     p.update({ path: current.path, title: current.title, index: i, count: current.sections.length, name: s.name, text: s.text });
-    if (!own && p.live.blank) p.setBlank(false);
+    if (!own) p.take();
   });
 
   /** The verse NEXT/PREV take: from the live verse when the loaded song is on air, else its first/last. */
@@ -315,8 +297,7 @@ export async function activate({ bus, log, warn, config, extension, env, command
     const i = stepTo(delta);
     if (i != null) await params.set('lyrics.index', i);
   };
-  const run = { next: () => step(1), prev: () => step(-1), blank: (v) => (typeof v === 'boolean' ? p.setBlank(v) : p.toggleBlank()), clear: () => params.set('lyrics.index', -1) };
-  await commands.registerAll(run); // keys, scope and input: the manifest's "commands"
+  // blank/clear/next/prev are registered by the presenter (keys, scope and input: the manifest's "commands").
 
   // Reads and setlist writes over the LenVerse library: NATS endpoints of this backend's service.
   const requests = {
@@ -327,7 +308,7 @@ export async function activate({ bus, log, warn, config, extension, env, command
     saveList: (d) => saveList({ id: d?.id, songs: d?.songs }),
     createList: (d) => createList(d?.name ?? d),
   };
-  const unsubs = Object.entries(requests).map(([op, fn]) => bus.serve(`lyrics.${op}`, fn));
+  for (const [op, fn] of Object.entries(requests)) bus.serve(`lyrics.${op}`, fn);
 
   // Reindex when the library changes. Notify UIs when setlists change.
   const watchers = [];
@@ -347,11 +328,4 @@ export async function activate({ bus, log, warn, config, extension, env, command
 
   buildIndex().catch((err) => warn(`indexing failed: ${err.message}`));
   log(`lyrics ready: songs=${songsDir}`);
-
-  return () => {
-    clearTimeout(reindexTimer);
-    for (const w of watchers) w.close();
-    for (const off of unsubs) off();
-    p.stop();
-  };
 }

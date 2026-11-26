@@ -75,7 +75,57 @@
     "lyrics.live": {
       "type": "object",
       "readOnly": true,
-      "titleKey": "schemas.live"
+      "titleKey": "schemas.live",
+      "properties": {
+        "path": {
+          "type": "string",
+          "titleKey": "schemas.live.path"
+        },
+        "title": {
+          "type": "string",
+          "titleKey": "schemas.live.title",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "index": {
+          "type": "integer",
+          "titleKey": "schemas.live.index"
+        },
+        "count": {
+          "type": "integer",
+          "titleKey": "schemas.live.count"
+        },
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.live.name",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "text": {
+          "type": "string",
+          "titleKey": "schemas.live.text",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "blank": {
+          "type": "boolean",
+          "titleKey": "schemas.blank"
+        },
+        "visible": {
+          "type": "boolean",
+          "titleKey": "schemas.live.visible",
+          "x-ui": {
+            "visibility": true
+          }
+        },
+        "updated": {
+          "type": "integer",
+          "titleKey": "schemas.live.updated"
+        }
+      }
     }
   },
   "config": {

@@ -6,32 +6,13 @@
  * when the source changes layer. The numeric layer is a property of the source (its draw order), and
  * the OGraf Server API keeps using RenderTargets `{ "layer": n }` for specification compatibility.
  */
+import { idFrom } from '../../public/subject.js';
 
 const MAX = 48;
+const OPTIONS = { max: MAX, fallback: 'layer', numericPrefix: 'layer' };
 
 /** Slugify a display name into a NATS-subject-safe key (ASCII, lower case, dashes). */
-export function slugify(name) {
-  const base = String(name ?? '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, MAX)
-    .replace(/-+$/g, '');
-  // A purely numeric key would read like a layer number.
-  if (!base) return 'layer';
-  return /^\d+$/.test(base) ? `layer-${base}` : base;
-}
+export const slugify = (name) => idFrom(name, [], OPTIONS);
 
 /** `slug`, or `slug-2`, `slug-3`… when another source already uses it. */
-export function uniqueKey(name, used) {
-  const keys = used instanceof Set ? used : new Set(used);
-  const base = slugify(name);
-  if (!keys.has(base)) return base;
-  for (let i = 2; ; i++) {
-    const suffix = `-${i}`;
-    const key = `${base.slice(0, MAX - suffix.length).replace(/-+$/g, '')}${suffix}`;
-    if (!keys.has(key)) return key;
-  }
-}
+export const uniqueKey = (name, used) => idFrom(name, used, OPTIONS);

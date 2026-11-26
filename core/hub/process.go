@@ -153,9 +153,13 @@ func (m *Manager) onReady(msg *nats.Msg) {
 	if ext == nil || (ext.status != "starting" && ext.status != "restarting") || (body.PID != 0 && ext.pid != 0 && body.PID != ext.pid) {
 		return
 	}
+	recovered := ext.status == "restarting" // the supervisor relaunched it after a crash
 	ext.status = "running"
 	m.log.Info("[%s] backend running (pid %d, %s)", ext.id, ext.pid, ext.runtime)
 	m.publish(ext)
+	if recovered {
+		publishEvent(m.nc, ext.id, "recovered", Event{Level: "info", Code: "recovered", Message: "backend running again", Address: "ext." + ext.id})
+	}
 }
 
 func (m *Manager) onExit(ext *extension, e ExitInfo) {

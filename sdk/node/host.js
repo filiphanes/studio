@@ -1,36 +1,9 @@
 /**
- * Node extension host: runs one extension backend (`"backend": "backend.js"`) as a NATS client of the hub.
- *
- * The Go hub starts `node sdk/node/host.js` per enabled JavaScript extension. This file connects to the hub's
- * NATS server with the same client as the browser (public/bus-client.js: the official nats.js over WebSocket,
- * STUDIO_NATS_WS_URL), imports the backend's ES module and calls `activate(ctx)`. A crash
- * here only takes down this process; the hub restarts it with backoff.
- *
- * Backend contract (unchanged from the Node hub):
- *   export async function activate(ctx) { ...; return cleanupFn? }
- *   export async function deactivate(ctx) {}   // optional
- *
- * ctx = { extension, config, env, bus, kv, params, channels, events, files, commands, log, warn, error,
- *         createPresenter(opts) }
- *   params:    this extension's state: on(pattern, fn(value, meta)) · set(key, value) · get(key) · start()
- *              (sdk/node/params.js: clients write <id>.… keys, the backend applies them; a write is a take)
- *   channels:  channel.<id>.<name> records: watch(fn) · get · list · put · delete · seed (channels.js)
- *   events:    emit(name, fields) · info/warn/error(name, message | Error, fields)   (event.<id>.<name>)
- *   commands:  register({ id, run }) · registerAll({ id: run, … }) · unregister(id) · dispose()   (a request on
- *              command.<id>.<command>; keys, scope and the input schema come from the manifest's "commands")
- *   bus:   publish(subject, data, opts?) · subscribe(pattern, fn(data, subject, reply)) → off
- *          serve(subject, fn(data, subject) → result) → off   (an endpoint of the NATS service "<id>"; throw to fail)
- *          request(subject, data, { timeout }) → reply   (rejects with a service's error)
- *          now() → the hub clock (ms), sampled over NATS (hub.time)
- *   kv:    put(key, value, { expect }) → { revision } · set(key, value) (latest-wins) · get(key) → value | undefined
- *          delete(key) → { deleted } · watch(pattern, fn(key, value | undefined, { operation, revision, updated, initial })) → off
- *          (the JetStream KV bucket STUDIO_KV_BUCKET; state that must survive restarts goes under this
- *          extension's own id prefix, minus what the manifest lists in "ephemeral")
- *   files: this extension's file storage: { dir, url(p), path(p), list(dir), read(p, enc?), write(p, data|stream), remove(p), onChange(fn) }
- *
- * Bus payloads and KV values are JSON (public/payload.js); a Uint8Array is published as raw bytes.
- * Lifecycle: publishes ext.<id>.ready after activate(); stops on ext.<id>.shutdown, SIGTERM or when stdin
- * closes (the hub went away).
+ * Node extension host: runs one `backend.js` as a NATS client of the hub, imports the module and calls
+ * `activate(ctx)` (`deactivate(ctx)` is optional). `ctx` services: bus, kv, params, channels, events, files,
+ * commands, config/env, log/warn/error, createPresenter. Lifecycle: `ext.<id>.ready`, then shutdown on
+ * `ext.<id>.shutdown`, SIGTERM or stdin EOF.
+ * The full backend contract: README "Writing an extension".
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -67,7 +40,7 @@ const handled = (promise, what) => {
 const kv = {
   put: (key, value, opts) => handled(bus.kv.put(key, value, opts), `kv.put ${key}`),
   set: (key, value) => handled(bus.kv.set(key, value), `kv.set ${key}`),
-  delete: (key) => handled(bus.kv.delete(key), `kv.delete ${key}`),
+  delete: (key, opts) => handled(bus.kv.delete(key, opts), `kv.delete ${key}`),
   get: (key) => bus.kv.fetch(key), // backends read the bucket directly (async); panels read their watch cache
   watch: (pattern, fn) => bus.kv.watch(pattern, fn),
 };
@@ -81,7 +54,7 @@ const ctxBus = {
 };
 
 // The SDK helpers read the bucket without the logging wrapper: they report failures themselves.
-const rawKv = { put: (k, v, o) => bus.kv.put(k, v, o), delete: (k) => bus.kv.delete(k), get: (k) => bus.kv.fetch(k), watch: (p, fn) => bus.kv.watch(p, fn) };
+const rawKv = { put: (k, v, o) => bus.kv.put(k, v, o), set: (k, v) => bus.kv.set(k, v), delete: (k, o) => bus.kv.delete(k, o), get: (k) => bus.kv.fetch(k), keys: (p) => bus.kv.keys(p), watch: (p, fn) => bus.kv.watch(p, fn) };
 const events = createEvents(ctxBus, info.id);
 // The manifest's declaration (properties, commands, events): parameter writes and command arguments are checked
 // against it. Without one, parameters are applied and commands run unchecked.
@@ -103,12 +76,12 @@ const ctx = Object.freeze({
   channels: createChannels({ id: info.id, kv: rawKv, warn: (...a) => console.warn(...a) }),
   events,
   files: backendFiles(info.id, { root: process.env.STUDIO_FILES_DIR || path.resolve('files'), hub: process.env.STUDIO_HTTP_URL, bus: ctxBus }),
-  commands: createCommands(info, kv, ctxBus, declared.commands ?? {}),
+  commands: createCommands(info, ctxBus, declared),
   log: (...a) => console.log(...a),
   warn: (...a) => console.warn(...a),
   error: (...a) => console.error(...a),
   /** Shared live-output logic for presentation extensions (see sdk/node/presenter.js). */
-  createPresenter: (opts) => createPresenter({ bus: ctxBus, params, events, warn: (...a) => console.warn(...a), ...opts }),
+  createPresenter: (opts) => createPresenter({ bus: ctxBus, params, commands: ctx.commands, events, warn: (...a) => console.warn(...a), ...opts }),
 });
 
 let cleanup = null;
@@ -123,7 +96,7 @@ async function shutdown(code = 0) {
   } catch (err) {
     console.error('deactivate failed:', err);
   }
-  await ctx.commands.dispose().catch((err) => console.error(`[bus] unregistering commands failed: ${err.message}`));
+  ctx.commands.dispose();
   params.stop();
   await bus.nc?.flush().catch(() => {}); // what cleanup published goes out first
   bus.close();

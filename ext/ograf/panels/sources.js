@@ -11,7 +11,6 @@
  *  - Header: renderer, Stop all, Clear all, open the output page.
  */
 export const icon = 'sources'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
-import { openMenu } from '@studio/layout-engine';
 import { draggedGraphic, hasGraphicDrop, ograf, sourcesOf, selection, RENDERER_PAGE, copy } from '../common.js';
 import { sourceWarnings } from '../requirements.js';
 
@@ -22,6 +21,7 @@ export function mount(el, ctx) {
   const O = ograf(ctx);
 
   let state = null;
+  const online = van.state(ctx.backend.online);
   let graphicsById = new Map();
   let dragFrom = null;
   const rows = div({ role: 'listbox', 'aria-label': t('layers.title'), title: t('layers.sameHint') });
@@ -201,9 +201,13 @@ export function mount(el, ctx) {
         row.setAttribute('aria-selected', String(on));
       }
     }
-    hint.textContent = state ? (sources.length ? '' : t('layers.empty')) : t('common.backendDown');
-    hint.hidden = !!(state && sources.length);
+    hint.textContent = !online.val ? t('common.backendDown') : sources.length ? '' : t('layers.empty');
+    hint.hidden = !!(online.val && sources.length);
   };
+  ctx.backend.onChange((up) => {
+    online.val = up;
+    render();
+  });
   let lastSig = null;
   let graphicsRev = 0;
 
@@ -228,31 +232,61 @@ export function mount(el, ctx) {
     channel = id;
     ctx.state.set({ renderer: id });
     watch(id);
-    rsel.value = id;
+    picker.setValue(id);
   };
-  const rsel = ctx.header.addSelect({ title: t('layers.renderer'), onChange: (id) => setChannel(id) });
+  const picker = ctx.ui.channelPicker(ctx, {
+    ext: 'ograf',
+    value: channel,
+    onChange: (id) => setChannel(id),
+    title: t('layers.renderer'),
+    menu: true,
+    labels: {
+      add: t('channels.resolution'),
+      rename: t('channels.rename'),
+      remove: t('channels.remove'),
+      menu: t('channels.title'),
+      removeConfirm: (name) => t('channels.removeConfirm', { name }),
+    },
+    addItems: () => [
+      { icon: 'frame', label: '1920×1080', onClick: () => addChannel(1920, 1080) },
+      { icon: 'frame', label: '1280×720', onClick: () => addChannel(1280, 720) },
+      { icon: 'frame', label: '3840×2160', onClick: () => addChannel(3840, 2160) },
+      { icon: 'framePortrait', label: '1080×1920', onClick: () => addChannel(1080, 1920) },
+    ],
+    menuBefore: () => [
+      { group: t('channels.group') },
+      ...picker.channels.map((r) => ({ icon: 'media', label: r.name, title: `${r.width}×${r.height}`, active: r.id === picker.value, onClick: () => picker.select(r.id) })),
+      '-',
+      { group: t('channels.mode') },
+      { icon: 'play', label: t('channels.realtime'), active: currentRenderType() === 'realtime', onClick: () => setRenderType('realtime') },
+      { icon: 'clock', label: t('channels.nonRealtime'), active: currentRenderType() === 'non-realtime', onClick: () => setRenderType('non-realtime') },
+    ],
+    menuAfter: () => [
+      { icon: 'copy', label: t('channels.copyUrl'), onClick: () => copy(ctx, `${location.origin}${RENDERER_PAGE}?renderer=${encodeURIComponent(channel ?? '')}`) },
+    ],
+    save: (id, cfg) => O.putRenderer(id, cfg),
+    removeChannel: (id) => O.putRenderer(id, null),
+    rename: () => renameChannel(),
+  });
   ctx.header.addSpacer();
   ctx.header.addButton({ icon: '■', label: t('layers.stopAll'), title: t('layers.stopAllTitle'), hold: true, onClick: () => ctx.commands.run('ograf.stopAll') });
   ctx.header.addButton({ icon: '⌫', title: t('layers.clearAll'), hold: true, onClick: () => ctx.commands.run('ograf.clearAll') });
   ctx.header.addButton({ icon: '↗', title: t('layers.openOutput'), onClick: () => window.open(`${RENDERER_PAGE}?renderer=${encodeURIComponent(channel ?? '')}`, '_blank', 'noopener') });
 
-  // Commands are executed by the backend (a request on command.ograf.<id>). This panel only tells it which
-  // source the operator selected (the selection is shared with the Inspector and Compositor).
-  const selected = () => sourcesOf(state).find((l) => l.instanceId === sel()) ?? null;
-  const send = (id) => {
-    const l = selected();
-    if (l) ctx.bus.request(`command.ograf.${id}`, { renderer: state.id, key: l.key, layer: l.layer, graphicInstanceId: l.instanceId }).catch(O.fail);
-  };
-  ctx.commands.handle('ograf.playSelected', () => send('playSelected'));
-  ctx.commands.handle('ograf.nextStep', () => send('nextStep'));
+  // Commands are executed by the backend. A panel-scoped key gets the selected source as its argument (the
+  // selection is shared with the Inspector and Compositor).
+  ctx.commands.context(() => {
+    const l = sourcesOf(state).find((x) => x.instanceId === sel());
+    return l ? { renderer: state.id, key: l.key, layer: l.layer, graphicInstanceId: l.instanceId } : undefined;
+  });
 
   // ── channels: renderer instances (channel.ograf.<id>; the backend applies changes immediately) ──
   let channelDefs = [];
   const offRenderers = O.onRenderers((rs) => {
     channelDefs = rs;
-    if (!rs.some((r) => r.id === channel)) channel = rs.some((r) => r.id === selection.get().renderer) ? selection.get().renderer : rs[0]?.id ?? null;
-    rsel.setOptions(rs.map((r) => ({ value: r.id, label: r.name })));
-    rsel.value = channel ?? '';
+    picker.setChannels(rs, { prefer: selection.get().renderer });
+    if (!channel) setChannel(picker.value);
+    else picker.setValue(channel);
     if (channel) watch(channel);
   });
   /** Write one channel's instance record (null removes the channel). */
@@ -261,30 +295,21 @@ export function mount(el, ctx) {
     const { id: _id, ...cfg } = channelDefs.find((x) => x.id === id) ?? {};
     return O.putRenderer(id, { ...cfg, ...patch });
   };
-  const addChannel = () => {
-    const pick = (width, height) => {
-      const n = channelDefs.length + 1;
-      let id = 'stage';
-      if (channelDefs.some((r) => r.id === id)) id = `channel-${n}`;
-      for (let i = 2; channelDefs.some((r) => r.id === id); i++) id = `channel-${n}-${i}`;
-      saveChannel(id, { name: `Channel ${n}`, width, height, frameRate: 50, renderType: 'realtime', order: n - 1 }).then(() => setChannel(id));
-    };
-    openMenu(rsel.el, [
-      { group: t('channels.resolution') },
-      { icon: '▭', label: '1920×1080', onClick: () => pick(1920, 1080) },
-      { icon: '▭', label: '1280×720', onClick: () => pick(1280, 720) },
-      { icon: '▭', label: '3840×2160', onClick: () => pick(3840, 2160) },
-      { icon: '▯', label: '1080×1920', onClick: () => pick(1080, 1920) },
-    ]);
+  const addChannel = (width, height) => {
+    const n = channelDefs.length + 1;
+    let id = 'stage';
+    if (channelDefs.some((r) => r.id === id)) id = `channel-${n}`;
+    for (let i = 2; channelDefs.some((r) => r.id === id); i++) id = `channel-${n}-${i}`;
+    saveChannel(id, { name: `Channel ${n}`, width, height, frameRate: 50, renderType: 'realtime', order: n - 1 }).then(() => picker.select(id));
   };
   const renameChannel = () => {
     const rid = channel;
     const r = channelDefs.find((x) => x.id === rid);
     if (!r) return;
     // Inline rename where the name is: the select swaps for an input until Enter/Escape.
-    const input = Object.assign(document.createElement('input'), { className: 'tb-input grow', value: r.name, spellcheck: false });
-    rsel.el.before(input);
-    rsel.el.hidden = true;
+    const input = Object.assign(document.createElement('input'), { className: 'sc-input grow', value: r.name, spellcheck: false });
+    picker.el.before(input);
+    picker.el.hidden = true;
     input.focus();
     input.select();
     let done = false;
@@ -293,7 +318,7 @@ export function mount(el, ctx) {
       done = true;
       const name = input.value.trim();
       input.remove();
-      rsel.el.hidden = false;
+      picker.el.hidden = false;
       if (commit && name && name !== r.name) saveChannel(rid, { name });
     };
     input.addEventListener('keydown', (e) => {
@@ -305,32 +330,6 @@ export function mount(el, ctx) {
   };
   const currentRenderType = () => (channelDefs.find((r) => r.id === channel)?.renderType === 'non-realtime' ? 'non-realtime' : 'realtime');
   const setRenderType = (type) => saveChannel(channel, { renderType: type });
-  ctx.header.addMenu({
-    icon: '⋯',
-    title: t('channels.title'),
-    items: () => [
-      { group: t('channels.group') },
-      ...channelDefs.map((r) => ({ icon: 'media', label: r.name, title: `${r.width}×${r.height}`, active: r.id === channel, onClick: () => setChannel(r.id) })),
-      '-',
-      { group: t('channels.mode') },
-      { icon: '▶', label: t('channels.realtime'), active: currentRenderType() === 'realtime', onClick: () => setRenderType('realtime') },
-      { icon: '⏱', label: t('channels.nonRealtime'), active: currentRenderType() === 'non-realtime', onClick: () => setRenderType('non-realtime') },
-      '-',
-      { icon: '＋', label: t('channels.add'), onClick: addChannel },
-      { icon: '✎', label: t('channels.rename'), onClick: renameChannel },
-      { icon: '⧉', label: t('channels.copyUrl'), onClick: () => copy(ctx, `${location.origin}${RENDERER_PAGE}?renderer=${encodeURIComponent(channel ?? '')}`) },
-      {
-        icon: '✕',
-        label: t('channels.remove'),
-        onClick: () => {
-          const r = channelDefs.find((x) => x.id === channel);
-          if (!r) return;
-          // Deliberate second step; the backend keeps a channel that still holds sources.
-          openMenu(rsel.el, [{ icon: '✕', label: t('channels.removeConfirm', { name: r.name }), onClick: () => saveChannel(r.id, null) }]);
-        },
-      },
-    ],
-  });
   O.onGraphics((g) => {
     graphicsById = new Map(g.map((x) => [x.id, x]));
     graphicsRev++;

@@ -6,34 +6,23 @@ import {
   mediaElapsed,
   mediaEnded,
   mediaKindOfFile,
-  mediaKindOfGraphic,
   mediaLimit,
-  mediaPresenterSource,
   mediaSync,
   mediaTitle,
   mediaVisible,
-} from '../public/media-channel.js';
+} from '../ext/media/media-channel.js';
 
-test('media files and graphics map to the channel kinds', () => {
+test('media files map to the channel kinds', () => {
   assert.equal(mediaKindOfFile('/files/ograf/media/loop.MP4?x=1'), 'video');
   assert.equal(mediaKindOfFile('cover.webp'), 'image');
   assert.equal(mediaKindOfFile('bed.m4a'), 'audio');
   assert.equal(mediaKindOfFile('notes.pdf'), null);
-  assert.equal(mediaKindOfGraphic('video'), 'video');
-  assert.equal(mediaKindOfGraphic('slideshow'), 'image');
-  assert.equal(mediaKindOfGraphic('media-url'), 'any');
-  assert.equal(mediaKindOfGraphic('church-bg-aurora'), 'any');
-  assert.equal(mediaKindOfGraphic('youtube'), 'external');
   assert.equal(channelAccepts('video', 'video'), true);
   assert.equal(channelAccepts('video', 'image'), false);
   assert.equal(channelAccepts('any', 'audio'), true);
 });
 
-test('a media channel suggests its live key and transport values; visibility', () => {
-  const source = mediaPresenterSource({ id: 'program', name: 'Program', kind: 'any' });
-  assert.equal(source.id, 'media.program');
-  assert.equal(source.liveKey, 'media.program.live');
-  assert.deepEqual(source.values, ['file', 'loop', 'volume', 'speed', 'start', 'end', 'position']);
+test('media visibility follows the file and the blank state', () => {
   const live = { file: '/files/ograf/media/clip.mp4', blank: false, loop: true, volume: 30, speed: 1.5, start: 2, end: 20, position: 12.5 };
   assert.equal(mediaVisible(live), true);
   assert.equal(mediaVisible({ ...live, blank: true }), false);

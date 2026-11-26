@@ -10,17 +10,20 @@
  *   derive        optional (live) → fields merged into every live record: linkable values a consumer would
  *                 otherwise have to compute (`visible`, a joined `text`), so an OGraf source link is just a
  *                 KV key and a path (`lyrics.live#visible`, `bible.live#text`)
+ *   step/clear    optional: `step(delta)` moves the item (NEXT/PREV), `clear()` empties the content parameter;
+ *                 with ctx.commands it registers blank/clear/next/prev, the commands every presenter shares
  *
  *   const p = await ctx.createPresenter({ id: 'lyrics', idle: { index: -1, text: '' }, derive, onUpdate: (live) => … });
  *   p.update({ index: 3, text: '…' })   change the live record (the backend's derivation)
  *   p.setBlank(true) · p.toggleBlank()  write the blank parameter (commands use these)
+ *   p.take()                            an explicit take unblanks; NEXT/PREV use setBlank indirectly and keep it
  *   p.clear()                           back to idle (and unblank)
  *   p.live                              the current record
  *
  * State is the interface: what other clients change are parameters (ctx.params), never commands; the presenter
  * only keeps the output record consistent with them.
  */
-export async function createPresenter({ bus, params, warn = console.warn, id, idle = {}, onUpdate, derive, blank: hasBlank = true }) {
+export async function createPresenter({ bus, params, commands, warn = console.warn, id, idle = {}, onUpdate, derive, blank: hasBlank = true, step, clear }) {
   const kvKey = `${id}.live`;
   const blankKey = `${id}.blank`;
   const restored = await Promise.resolve(bus.kv.get(kvKey)).catch(() => null);
@@ -30,7 +33,7 @@ export async function createPresenter({ bus, params, warn = console.warn, id, id
   const offs = [];
   // The saved record may lack derived fields `derive` adds now (it changed since the save): complete it once.
   if (saved && derive && JSON.stringify(withDerived(saved)) !== JSON.stringify(saved)) {
-    Promise.resolve(bus.kv.put(kvKey, live)).catch?.((err) => warn(`${kvKey}: ${err.message}`));
+    Promise.resolve(params.set(kvKey, live, { latest: true })).catch?.((err) => warn(`${kvKey}: ${err.message}`));
   }
 
   const p = {
@@ -41,7 +44,9 @@ export async function createPresenter({ bus, params, warn = console.warn, id, id
     },
     update(patch) {
       live = withDerived({ ...live, ...patch, updated: Date.now() });
-      Promise.resolve(bus.kv.put(kvKey, live)).catch?.((err) => warn(`${kvKey}: ${err.message}`));
+      // The live record is a read-only property: only the owner writes it, through params (which marks the
+      // write as its own so the SDK accepts it). Latest-wins, so a volume drag does not write every step.
+      Promise.resolve(params.set(kvKey, live, { latest: true })).catch?.((err) => warn(`${kvKey}: ${err.message}`));
       onUpdate?.(live);
     },
     setBlank(value) {
@@ -50,6 +55,10 @@ export async function createPresenter({ bus, params, warn = console.warn, id, id
     },
     toggleBlank() {
       return p.setBlank(!live.blank);
+    },
+    /** An explicit take shows its item; a NEXT/PREV step is an own write and keeps the blank state. */
+    take() {
+      return live.blank ? p.setBlank(false) : undefined;
     },
     clear() {
       p.update({ ...idle, blank: false });
@@ -67,6 +76,16 @@ export async function createPresenter({ bus, params, warn = console.warn, id, id
         if (next !== !!live.blank) p.update({ blank: next });
       }),
     );
+  }
+  // The presentation commands are the same everywhere: an explicit take unblanks, NEXT/PREV keep blank, CLEAR
+  // empties the content parameter (the extension's own write) and BLANK only writes the blank parameter.
+  if (commands && typeof step === 'function') {
+    await commands.registerAll({
+      next: () => step(1),
+      prev: () => step(-1),
+      blank: (value) => (typeof value === 'boolean' ? p.setBlank(value) : p.toggleBlank()),
+      clear: () => (typeof clear === 'function' ? clear() : p.clear()),
+    });
   }
   return p;
 }

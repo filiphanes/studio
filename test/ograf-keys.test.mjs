@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { idFrom } from '../public/subject.js';
 import { slugify, uniqueKey } from '../ext/ograf/keys.js';
 
 test('layer keys are stable slugs, never pure numbers', () => {
@@ -14,6 +15,16 @@ test('duplicate names get a numbered key', () => {
   assert.equal(uniqueKey('Texty', []), 'texty');
   assert.equal(uniqueKey('Texty', ['texty']), 'texty-2');
   assert.equal(uniqueKey('Texty', ['texty', 'texty-2']), 'texty-3');
+});
+
+test('idFrom is the one name-to-id helper: slug, fallback, numeric prefix, duplicates', () => {
+  assert.equal(idFrom('Lead  vocals!'), 'lead-vocals');
+  assert.equal(idFrom('Živý text'), 'zivy-text');
+  assert.equal(idFrom('---', [], { fallback: 'window' }), 'window');
+  assert.equal(idFrom('2024', [], { numericPrefix: 'layer' }), 'layer-2024');
+  assert.equal(idFrom('Texty', ['texty']), 'texty-2');
+  assert.equal(idFrom('Texty', ['texty', 'texty-2']), 'texty-3');
+  assert.equal(idFrom('a very long name', [], { max: 6 }), 'a-very');
 });
 
 test('source links are KV key strings: "<key>" or "<key>#<path>"', async () => {

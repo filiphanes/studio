@@ -1,13 +1,12 @@
 /**
  * DMX Faders panel: one universe (a channel `channel.dmx.<id>`, picked in the header when there are several).
  *
- * State is the interface: a fader writes its parameter (`dmx.<id>.ch.<n>`, `dmx.<id>.master`) with kv.set
+ * State is the interface: a fader writes its parameter (`dmx.<id>.ch.<n>`, `dmx.<id>.master`) latest-wins
  * (latest-wins), BLACKOUT writes `dmx.blackout`; FULL/CLEAR are backend commands. The faders follow the parameter
  * keys (so every station shows the same levels) and the meters follow the backend's computed output stream
  * `dmx.<id>.output` (one byte per channel). Several copies of the panel can run side by side.
  */
 export const icon = 'faders'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
-const instances = new WeakMap();
 
 const CSS = `
 .dmx { display:flex; height:100%; min-height:220px; container-type:size; position:relative; }
@@ -70,7 +69,7 @@ export function mount(container, ctx) {
       const meter = h('sc-meter', { title: t('outputTitle') });
       const out = h('div', { class: 'dmx-out' }, '000');
       const strip = h('div', { class: 'dmx-strip' }, h('div', { class: 'dmx-ch' }, String(i + 1).padStart(2, '0')), h('div', { class: 'dmx-fwrap' }, fader, meter), out);
-      const send = rafThrottle((v) => ctx.kv.set(`dmx.${id}.ch.${i + 1}`, v).catch((err) => ctx.toast?.(err.message, 'error')));
+      const send = rafThrottle((v) => ctx.kv.write(`dmx.${id}.ch.${i + 1}`, v, { latest: true }));
       fader.addEventListener('input', (e) => send(e.detail.value));
       strips.push({ fader, meter, out, strip });
       bank.append(strip);
@@ -79,14 +78,14 @@ export function mount(container, ctx) {
 
   // Blackout is a parameter (an absolute change): the toggle writes it; FULL/CLEAR are relative → commands.
   const boToggle = h('sc-toggle', { variant: 'red', title: t('blackoutTitle') }, t('blackout'));
-  boToggle.addEventListener('change', (e) => ctx.kv.put('dmx.blackout', !!e.detail.checked).catch((err) => ctx.toast?.(err.message, 'error')));
+  boToggle.addEventListener('change', (e) => ctx.kv.write('dmx.blackout', !!e.detail.checked));
   const runAll = (command) => ctx.commands.run(`dmx.${command}`, { channel: id });
   const fullBtn = h('sc-toggle', { momentary: '', variant: 'green', title: t('fullTitle') }, t('full'));
   fullBtn.addEventListener('press', () => runAll('full'));
   const clearBtn = h('sc-toggle', { momentary: '', title: t('clearTitle') }, t('clear'));
   clearBtn.addEventListener('press', () => runAll('clear'));
   const gm = h('sc-fader', { label: t('gm'), format: 'pct', default: '1', value: '1', wheel: '' });
-  const sendGm = rafThrottle((v) => ctx.kv.set(`dmx.${id}.master`, v).catch((err) => ctx.toast?.(err.message, 'error')));
+  const sendGm = rafThrottle((v) => ctx.kv.write(`dmx.${id}.master`, v, { latest: true }));
   gm.addEventListener('input', (e) => sendGm(e.detail.value));
 
   const nodeLabel = h('h4', {}, t('node', { u: 0 }));
@@ -111,8 +110,13 @@ export function mount(container, ctx) {
 
   // Header: the universe picker (only with several universes), then quick full/clear. Blackout lives only in the
   // master column — one control for one meaning, big and red, not duplicated where a misclick finds it.
-  const picker = ctx.header.addSelect({ title: t('universeTitle'), onChange: (v) => select(v) });
-  picker.el.hidden = true;
+  const picker = ctx.ui.channelPicker(ctx, {
+    ext: 'dmx',
+    value: id,
+    onChange: (next) => select(next),
+    title: t('universeTitle'),
+    hideWhenSingle: true,
+  });
   ctx.header.addButton({ icon: 'arrowUp', label: t('full'), title: t('fullTitle'), onClick: () => runAll('full') });
   ctx.header.addButton({ icon: 'reset', label: t('clear'), title: t('clearTitle'), onClick: () => runAll('clear') });
 
@@ -131,14 +135,8 @@ export function mount(container, ctx) {
   const renderNodeLabel = () => {
     const where = cfg?.target || '';
     const u = Number(cfg?.universe ?? 0);
-    const name = cfg?.name && universes.size > 1 ? `${cfg.name} · ` : '';
+    const name = cfg?.name && picker.channels.length > 1 ? `${cfg.name} · ` : '';
     nodeLabel.textContent = `${name}${t('node', { u })}${where ? ` · ${where}` : ''}`;
-  };
-
-  const renderPicker = () => {
-    picker.setOptions([...universes].map(([uid, c]) => ({ value: uid, label: c?.name || uid })));
-    picker.value = id;
-    picker.el.hidden = universes.size < 2;
   };
 
   /** Follow one universe: its config, its parameter keys and its output stream. */
@@ -146,13 +144,12 @@ export function mount(container, ctx) {
     for (const off of offs.splice(0)) off();
     id = next;
     ctx.state.set({ channel: id });
-    cfg = universes.get(id) ?? null;
+    cfg = picker.get(id) ?? null;
     output = null;
     buildStrips(Math.max(1, Math.min(512, Number(cfg?.channels) || 8)));
     master = 1;
     gm.value = 1;
     renderNodeLabel();
-    renderPicker();
     offs.push(
       ctx.kv.watch(`dmx.${id}.>`, (key, value) => {
         const parts = key.split('.');
@@ -181,14 +178,14 @@ export function mount(container, ctx) {
     const uid = key.slice('channel.dmx.'.length);
     if (value === undefined) universes.delete(uid);
     else universes.set(uid, value);
-    if (!universes.has(id) && universes.size) return select(universes.keys().next().value);
+    picker.setChannels([...universes].map(([id, cfg]) => ({ ...cfg, id })));
     if (uid === id) {
-      const channels = Math.max(1, Math.min(512, Number(value?.channels) || 8));
-      cfg = value ?? null;
+      const next = picker.get(uid);
+      const channels = Math.max(1, Math.min(512, Number(next?.channels) || 8));
+      cfg = next ?? null;
       if (channels !== CH) select(id);
       else renderNodeLabel();
     }
-    renderPicker();
   });
   ctx.kv.watch('dmx.blackout', (_key, value) => {
     blackout = !!value;
@@ -197,13 +194,8 @@ export function mount(container, ctx) {
     scheduleRefresh();
   });
   // The backend's status record says whether the driver runs.
-  ctx.kv.watch('ext.dmx', (_key, value) => root.classList.toggle('offline', value?.status !== 'running'));
+  ctx.backend.onChange((up) => root.classList.toggle('offline', !up));
 
   select(id);
-  instances.set(container, { dispose: () => offs.splice(0).forEach((off) => off()) });
-}
-
-export function unmount(container) {
-  instances.get(container)?.dispose();
-  instances.delete(container);
+  return () => offs.splice(0).forEach((off) => off());
 }

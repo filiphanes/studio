@@ -30,6 +30,31 @@ export function matchSubject(pattern, subject) {
   return p.length === s.length;
 }
 
+/**
+ * A stable id from a display name: lower-case ASCII words joined by dashes, with `-2`, `-3`… when `taken`
+ * already uses it. `max` bounds the length, `fallback` is used for an empty slug, and `numericPrefix` keeps a
+ * purely numeric result from reading like a layer number (`2024` → `layer-2024`).
+ */
+export function idFrom(name, taken = [], { max = 64, fallback = 'id', numericPrefix = '' } = {}) {
+  let base = String(name ?? '')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, max)
+    .replace(/-+$/g, '');
+  if (!base) base = fallback;
+  if (numericPrefix && /^\d+$/.test(base)) base = `${numericPrefix}-${base}`;
+  const used = taken instanceof Set ? taken : new Set(taken ?? []);
+  if (!used.has(base)) return base;
+  for (let i = 2; ; i++) {
+    const suffix = `-${i}`;
+    const id = `${base.slice(0, max - suffix.length).replace(/-+$/g, '')}${suffix}`;
+    if (!used.has(id)) return id;
+  }
+}
+
 export function isValidSubject(s, wildcards = false) {
   if (typeof s !== 'string' || s.length === 0 || s.length > 255) return false;
   const parts = s.split('.');

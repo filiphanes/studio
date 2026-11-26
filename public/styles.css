@@ -14,21 +14,17 @@
   --text-dim: #a0a0a0;
   --text-faint: #707070;
   --accent: #3b82f6;
-  --accent-dim: #1e3a6b;
   --ok: #10b981;
   --warn: #f59e0b;
   --err: #ef4444;
   --tally: #dc2626;
   --err-text: color-mix(in srgb, var(--err) 72%, #fff);
-  --warn-text: color-mix(in srgb, var(--warn) 82%, #fff);
   --select: color-mix(in srgb, var(--accent) 22%, var(--panel)); /* background of selected rows (blue = selection) */
   --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
   --sans: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
-  --radius: 0;
   --pane-radius: 8px;
   --sysbar-h: 28px;
   --pane-h: 24px;
-  --gap: 0px;
   color-scheme: dark;
 }
 
@@ -85,7 +81,7 @@ body.panel-page {
 /* Shared component vocabulary. Extension panels add only their domain modifier on top. */
 .sc-field {
   display: grid;
-  grid-template-columns: clamp(64px, 30%, 148px) minmax(0, 1fr);
+  grid-template-columns: var(--field-label, clamp(64px, 30%, 148px)) minmax(0, 1fr) auto;
   gap: 0;
   align-items: stretch;
   padding: 0;
@@ -122,6 +118,13 @@ body.panel-page {
   flex-direction: column;
   justify-content: center;
   align-self: stretch;
+}
+.sc-field > input:not([type='checkbox']):not([type='radio']),
+.sc-field > select,
+.sc-field > textarea,
+.sc-field > .sc-field-control {
+  width: 100%;
+  min-width: 0;
 }
 .sc-hint {
   margin-top: 2px;
@@ -179,6 +182,9 @@ body.panel-page {
   gap: 3px;
   font-size: 9.5px;
 }
+.sc-btn-ghost {
+  background: transparent;
+}
 .sc-btn-icon {
   width: 24px;
   padding: 0 4px;
@@ -198,81 +204,97 @@ body.panel-page {
   height: 10px;
 }
 
-.sc-row {
-  display: flex;
-  align-items: stretch;
-  min-height: 28px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.035);
-  background: var(--panel);
+/* One input grammar for forms, toolbars and inspectors. */
+.sc-input {
+  box-sizing: border-box;
+  width: 100%;
   min-width: 0;
+  height: 24px;
+  padding: 2px 5px;
+  border: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--bg-deep);
+  color: var(--text);
+  font: 12.5px var(--sans);
 }
-.sc-row-art {
-  flex: none;
-  display: grid;
-  place-items: center;
-  color: var(--text-dim);
+.sc-input:focus {
+  border-color: var(--accent);
+  outline: none;
 }
-.sc-row-leading {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding: 0 4px;
-  color: var(--text-faint);
-  font: 10.5px/1 var(--mono);
-  font-variant-numeric: tabular-nums;
+.sc-input:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
-.sc-row-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 3px 6px;
-}
-.sc-row-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  font-weight: 600;
-}
-.sc-row-sub {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11.5px;
-  color: var(--text-faint);
-}
-.sc-row-meta {
-  font-size: 10.5px;
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-}
-.sc-row-actions {
-  flex: none;
-  display: flex;
-  align-items: stretch;
-  gap: 1px;
-}
-.sc-row-trailing {
-  flex: none;
-  display: flex;
-  align-items: center;
-  padding: 0 4px;
-  color: var(--text-faint);
-}
-.sc-row .sc-btn {
+textarea.sc-input {
   height: auto;
-  min-height: 0;
-  align-self: stretch;
+  min-height: 52px;
+  resize: vertical;
+  font-family: var(--sans);
 }
-.sc-row .sc-btn-icon {
-  width: 22px;
-  padding: 0;
+.sc-input.color {
+  width: 44px;
+  padding: 0 2px;
 }
+.sc-input.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.sc-input.grow {
+  flex: 1 1 120px;
+  min-width: 48px; /* shrinks in narrow panes so the buttons after it stay visible */
+}
+
+/* schema-form: the shared record editor used by the Rundown, KV Browser and Inspector. */
+.sf-inline { display: flex; gap: 1px; align-items: stretch; }
+.sf-control .sf-mini { min-height: 24px; padding: 0 8px; }
+.sf-mini:disabled { opacity: 0.3; cursor: default; }
+.sf-mini .sc-ico { width: 11px; height: 11px; }
+.sf-info {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+  color: var(--text-faint);
+  font: 600 9.5px/1 var(--sans);
+  font-style: normal;
+  cursor: help;
+  user-select: none;
+}
+.sf-info:hover { color: var(--text); border-color: var(--accent); }
+.sf-form { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.sf-fields { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.sf-required > .sc-field-label b::after { content: ' *'; color: var(--warn); }
+.sf-control { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.sf-check { align-self: center; }
+.sf-control > .sf-check { align-self: flex-start; }
+.sf-group { display: flex; flex-direction: column; gap: 0; padding-left: 7px; border-left: 1px solid var(--border); min-width: 0; }
+.sf-group-h { display: flex; align-items: center; gap: 4px; margin-bottom: 2px; font-size: 12px; color: var(--text-dim); }
+.sf-group-h b { font-weight: 600; color: var(--text); }
+.sf-rep-wrap { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.sf-rep { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.sf-rep-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0;
+  align-items: start;
+  padding: 3px 4px;
+  border: 1px solid var(--border);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+  min-width: 0;
+}
+.sf-rep-body { min-width: 0; }
+.sf-rep-acts { display: flex; align-items: center; gap: 1px; }
+.sf-add { align-self: flex-start; font: 11.5px var(--sans); color: var(--text-dim); }
+.sf-add:hover,
+.sf-add:focus-visible { color: var(--text); background: var(--border); }
+.sf-add .sc-ico { width: 10px; height: 10px; }
+.sf-err { font-size: 11px; color: var(--err); }
+.sf-err:empty { display: none; }
 
 .sc-card {
   display: flex;
@@ -323,8 +345,7 @@ body.panel-page {
   grid-template-columns: repeat(auto-fill, minmax(var(--sc-min, 132px), 1fr));
   gap: 0;
 }
-.sc-select,
-.sc-input {
+.sc-select {
   box-sizing: border-box;
   height: 24px;
   min-width: 0;
@@ -335,8 +356,7 @@ body.panel-page {
   color: var(--text);
   font: 12px var(--sans);
 }
-.sc-select:focus,
-.sc-input:focus {
+.sc-select:focus {
   border-color: var(--accent);
   outline: none;
 }
@@ -895,19 +915,10 @@ body.resizing .panel-host {
 }
 /* Destructive hold-to-confirm (ui-kit holdable): the red fill grows while pressed. */
 .tb-btn.holding,
-.btn.holding {
+.sc-btn.holding {
   color: #fff;
   border-color: var(--err);
   background: color-mix(in srgb, var(--err) calc(var(--hold, 0) * 65%), var(--panel));
-}
-/* kbd hints on promoted controls: volunteers read them, pros verify them. */
-.kbd {
-  font: 600 10px/1 var(--mono);
-  padding: 2px 4px;
-  border-radius: 0;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-deep);
-  color: var(--text-dim);
 }
 /* Search inputs (type=search) get a native clear ✕ in WebKit/Blink; make it look clickable. */
 input[type='search']::-webkit-search-cancel-button {
@@ -943,7 +954,6 @@ input[type='search']::-webkit-search-cancel-button {
 .tb-label:empty {
   display: none;
 }
-.tb-input,
 .tb-select {
   height: 24px;
   min-width: 56px;
@@ -954,15 +964,6 @@ input[type='search']::-webkit-search-cancel-button {
   color: var(--text);
   font: 12px var(--sans);
 }
-.tb-input.mono {
-  font-family: var(--mono);
-  font-size: 12px;
-}
-.tb-input.grow {
-  flex: 1 1 120px;
-  min-width: 48px; /* shrinks in narrow panes so the buttons after it stay visible */
-}
-.tb-input:focus,
 .tb-select:focus {
   outline: none;
   border-color: var(--accent);
@@ -977,13 +978,6 @@ input[type='search']::-webkit-search-cancel-button {
 }
 .tb-text.mono {
   font-family: var(--mono);
-}
-.tb-sep {
-  width: 1px;
-  align-self: stretch;
-  margin: 4px 2px;
-  background: var(--border);
-  flex: none;
 }
 .tb-spacer {
   flex: 1;
@@ -1160,10 +1154,6 @@ input[type='search']::-webkit-search-cancel-button {
   overflow: auto;
   contain: content; /* a panel's updates never trigger layout/paint outside it */
 }
-.oqi-param {
-  contain: layout style;
-}
-
 .drop-overlay {
   position: absolute;
   inset: 0;
@@ -1291,6 +1281,16 @@ body.dragging-tab .panel-root {
   min-width: 200px;
   max-height: min(45vh, 340px);
 }
+/* fallback when the browser has no Popover API (and a top-layer popover is not available) */
+.picker.open {
+  display: block;
+  opacity: 1;
+  translate: 0 0;
+  z-index: 1000;
+}
+.picker[hidden] {
+  display: none;
+}
 .ac-main {
   flex: 1;
   min-width: 0;
@@ -1409,73 +1409,6 @@ body.dragging-tab .panel-root {
 
 /* ───────────────────────── generic controls ───────────────────────── */
 
-.btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 0;
-  background: var(--header-2);
-  color: var(--text);
-  font: 600 12px/1 var(--sans);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.btn .sc-ico {
-  width: 11px;
-  height: 11px;
-}
-.btn:hover:not(:disabled) {
-  background: var(--border);
-}
-.btn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-.btn.sm {
-  height: 21px;
-  padding: 0 7px;
-  font-size: 11.5px;
-}
-.btn.xs {
-  height: 18px;
-  padding: 0 6px;
-  font-size: 10.5px;
-}
-.btn.primary {
-  background: var(--accent);
-  border-color: transparent;
-  color: #fff;
-}
-.btn.primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 82%, #fff);
-}
-.btn.danger {
-  color: var(--err-text);
-}
-.btn.danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--err) 25%, var(--header-2));
-  color: #fff;
-}
-.btn.ghost {
-  background: transparent;
-  border-color: transparent;
-}
-.inp {
-  height: 24px;
-  padding: 0 6px;
-  border-radius: 0;
-  border: 1px solid var(--border);
-  background: var(--bg-deep);
-  color: var(--text);
-  font-size: 12.5px;
-  min-width: 0;
-}
-.inp:focus {
-  border-color: var(--accent);
-  outline: none;
-}
 .badge {
   display: inline-flex;
   align-items: center;
@@ -1687,7 +1620,7 @@ body.dragging-tab .panel-root {
 .sc-tbl-row {
   display: grid;
   grid-template-columns: var(--sc-cols);
-  min-width: 0;
+  min-width: var(--sc-min-w, 0);
   align-items: stretch;
 }
 .sc-tbl-th,
@@ -1964,7 +1897,7 @@ body.dragging-tab .panel-root {
   margin: 0 2px;
 }
 
-/* table row flash, and the Empty panel (the one built-in panel) */
+/* table row flash, and the empty pane's panel picker */
 .sc-tbl-row.flash {
   animation: flash 0.8s ease-out;
 }
@@ -1973,25 +1906,25 @@ body.dragging-tab .panel-root {
     background: color-mix(in srgb, var(--accent) 30%, transparent);
   }
 }
-.bi-empty {
+.pane-picker {
   padding: 12px;
 }
-.bi-empty-head {
+.pane-picker-head {
   margin-bottom: 8px;
 }
-.bi-empty-title {
+.pane-picker-title {
   font-weight: 700;
 }
-.bi-empty-sub {
+.pane-picker-sub {
   font-size: 13px;
   color: var(--text-faint);
 }
-.bi-empty-grid {
+.pane-picker-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 0;
 }
-.bi-empty-item {
+.pane-picker-item {
   all: unset;
   box-sizing: border-box;
   display: grid;
@@ -2004,23 +1937,23 @@ body.dragging-tab .panel-root {
   background: var(--panel);
   cursor: pointer;
 }
-.bi-empty-item:hover,
-.bi-empty-item:focus-visible {
+.pane-picker-item:hover,
+.pane-picker-item:focus-visible {
   border-color: var(--accent);
   background: var(--panel-2);
 }
-.bi-empty-ico {
+.pane-picker-ico {
   grid-row: span 2;
   align-self: center;
   display: grid;
   place-items: center;
   color: var(--text-dim);
 }
-.bi-empty-name {
+.pane-picker-name {
   font-size: 13px;
   font-weight: 600;
 }
-.bi-empty-group {
+.pane-picker-group {
   font-size: 12px;
   color: var(--text-faint);
 }
@@ -2051,17 +1984,6 @@ body.dragging-tab .panel-root {
   }
 }
 
-.em-outputs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px;
-  margin-top: 4px;
-}
-.em-out-label {
-  font: 11.5px var(--mono);
-  color: var(--text-faint);
-}
 .chip {
   all: unset;
   box-sizing: border-box;
@@ -2083,11 +2005,6 @@ body.dragging-tab .panel-root {
 }
 .chip:focus-visible {
   outline: 2px solid var(--accent);
-}
-.tb-select.grow-select {
-  flex: 1 1 auto; /* use the header width for the list name, but never push the buttons out */
-  min-width: 64px;
-  max-width: 240px;
 }
 
 

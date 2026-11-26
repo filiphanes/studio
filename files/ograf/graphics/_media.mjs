@@ -15,8 +15,8 @@
 // BaseGraphic (_runtime.mjs); this file adds no module-level state.
 // ===============================================================
 import BaseGraphic, { truthy } from './_runtime.mjs';
-import { mediaKindOfFile } from '/media-channel.js';
-import { playMedia } from '/media-play.js';
+import { mediaKindOfFile } from '@studio/media-channel';
+import { playMedia } from '@studio/media-play';
 
 // `fit` vocabulary shared by the image and video surfaces.
 const FITS = ['contain', 'cover', 'fill'];

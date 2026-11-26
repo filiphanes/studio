@@ -11,7 +11,7 @@
  *  - User preset cards have a ⋯ menu (rename, thumbnail, delete); factory presets can be copied to user presets.
  */
 export const icon = 'grid'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
-import { openMenu } from '@studio/layout-engine';
+import { openMenu } from '@studio/ui-kit';
 import { ograf, selection, thumbnail } from '../common.js';
 
 export function mount(el, ctx) {
@@ -24,6 +24,7 @@ export function mount(el, ctx) {
   let graphics = [];
   let presets = [];
   let state = null;
+  const online = van.state(ctx.backend.online);
   const grid = ctx.ui.Grid({ min: '150px', class: 'og-grid', role: 'listbox', 'aria-label': t('browser.title') });
   const empty = div({ class: 'og-hint' });
 
@@ -208,6 +209,12 @@ export function mount(el, ctx) {
   };
 
   const render = () => {
+    if (!online.val) {
+      grid.replaceChildren();
+      empty.textContent = t('common.backendDown');
+      empty.hidden = false;
+      return;
+    }
     const q = filter.toLowerCase();
     const items = [
       ...graphics.map((g) => ({ kind: 'graphic', item: g, name: g.name, text: `${g.name} ${g.id} ${g.description ?? ''}` })),
@@ -221,6 +228,11 @@ export function mount(el, ctx) {
     empty.hidden = !!shown.length;
     scaleThumbs();
   };
+
+  ctx.backend.onChange((up) => {
+    online.val = up;
+    render();
+  });
 
   // iframe thumbnails render at 1920×1080 and are scaled to the card width
   const scaleThumbs = () => {

@@ -53,11 +53,11 @@ const CSS = `
 export function mount(el, ctx) {
   const van = ctx.van;
   const { cx } = ctx.ui;
-  const { div, button, span, input, select, option, style, b } = van.tags;
+  const { div, button, span, input, select, option, b } = van.tags;
   const saved = ctx.state.get();
   // State is the interface: taking a passage and switching the translation are parameter writes the backend
   // applies (bible.ref, bible.translation, bible.translation2); next/prev/blank/clear are its commands.
-  const put = (key, value) => ctx.kv.put(key, value).catch((err) => ctx.toast?.(msg('error', { error: err.message }), 'error'));
+  const put = (key, value) => ctx.kv.write(key, value, { message: (err) => msg('error', { error: err.message }) });
   const takeRef = (book, chapter, from, to) => put('bible.ref', `${book} ${chapter},${from}${to > from ? `-${to}` : ''}`);
   // Reads are requests to the backend's NATS endpoints.
   const api = {
@@ -68,8 +68,8 @@ export function mount(el, ctx) {
   const msg = ctx.t; // message lookup (`t` is the selected-translation state below)
 
   const translations = van.state([]);
-  const t = van.state(saved.t ?? '');
-  const t2 = van.state(saved.t2 ?? '');
+  const t = van.state('');
+  const t2 = van.state('');
   const mode = van.state(saved.mode ?? 'ref');
   const q = van.state('');
   const view = van.state(null); // lookup result
@@ -77,6 +77,13 @@ export function mount(el, ctx) {
   const hits = van.state(null);
   const live = van.state(null);
   const error = van.state('');
+  const backendOnline = van.state(ctx.backend.online);
+  let wasOnline = backendOnline.val;
+  ctx.backend.onChange((up) => {
+    backendOnline.val = up;
+    if (up && !wasOnline) loadTranslations();
+    wasOnline = up;
+  });
   let anchor = null;
 
   const books = () => translations.val.find((x) => x.id === t.val)?.books ?? [];
@@ -94,7 +101,7 @@ export function mount(el, ctx) {
       if (!translations.val.some((x) => x.id === t.val)) t.val = res.default ?? translations.val[0]?.id ?? '';
       error.val = '';
     } catch {
-      error.val = msg('backendDown');
+      error.val = msg('common.backendDown');
     }
   }
 
@@ -143,7 +150,6 @@ export function mount(el, ctx) {
 
   const setTranslation = (id, which) => {
     (which === 2 ? t2 : t).val = id;
-    ctx.state.set({ t: t.val, t2: t2.val });
     put(which === 2 ? 'bible.translation2' : 'bible.translation', which === 2 ? t2.val || null : t.val);
     if (view.val) lookup({ book: view.val.book, chapter: view.val.chapter });
   };
@@ -223,6 +229,7 @@ export function mount(el, ctx) {
   };
 
   const Body = () => {
+    if (!backendOnline.val) return div({ class: 'scr-hint' }, msg('common.backendDown'));
     if (error.val) return div({ class: 'scr-hint scr-err' }, error.val);
     if (mode.val === 'search') {
       const r = hits.val;
@@ -312,40 +319,37 @@ export function mount(el, ctx) {
     Status,
     div({ class: 'scr-body' }, Body),
   );
-  van.add(el, style(CSS), root);
+  ctx.ui.injectCss('bible-panel', CSS);
+  van.add(el, root);
 
   for (const node of Bar) ctx.header.add(node);
-  ctx.header.addSeparator();
   const transport = ctx.presenter.transport(ctx, 'bible');
   ctx.commands.define({ id: 'bible.search', scope: 'panel', keys: ['/'] });
-  ctx.presenter.bindCommands(ctx, { 'bible.search': () => qInput.focus() });
-
+  ctx.commands.handle('bible.search', () => qInput.focus());
   ctx.kv.watch('bible.live', (_k, v) => {
     const prev = live.val;
     const cur = view.val;
     live.val = v ?? null;
     transport.setBlank(v?.blank);
-    // The translation selectors are output controls, not a per-station preference: follow the live record so a
-    // station that joins after someone switched translation shows (and continues from) the same one.
-    let translationChanged = false;
-    if (v?.t && v.t !== t.val) {
-      t.val = v.t;
-      translationChanged = true;
-    }
-    if (v && 't2' in v && (v.t2 ?? '') !== t2.val) {
-      t2.val = v.t2 ?? '';
-      translationChanged = true;
-    }
-    if (translationChanged) {
-      ctx.state.set({ t: t.val, t2: t2.val });
-      if (view.val && mode.val === 'ref') lookup({ book: view.val.book, chapter: view.val.chapter });
-    }
     // When next/prev crosses a chapter boundary, follow it, but only if the operator was viewing the live chapter.
     if (v?.book && cur && v.book === cur.book && v.chapter === cur.chapter) anchor = v.verse; // shift+click extends from the live verse
     const wasHere = prev?.book && cur && prev.book === cur.book && prev.chapter === cur.chapter;
     if (wasHere && v?.book && (v.book !== cur.book || v.chapter !== cur.chapter) && mode.val === 'ref') lookup({ book: v.book, chapter: v.chapter });
     // Nothing shown yet (the live record arrived after the translations loaded): show the live chapter.
     else if (!cur && !prev && v?.book && translations.val.length && mode.val === 'ref') lookup({ book: v.book, chapter: v.chapter });
+  });
+  // The selectors follow the parameters, not a per-station copy: a switch on one station reaches every panel.
+  ctx.kv.watch('bible.translation', (_k, v) => {
+    const id = typeof v === 'string' ? v : '';
+    if (!id || id === t.val) return;
+    t.val = id;
+    if (view.val && mode.val === 'ref') lookup({ book: view.val.book, chapter: view.val.chapter });
+  });
+  ctx.kv.watch('bible.translation2', (_k, v) => {
+    const id = typeof v === 'string' ? v : '';
+    if (id === t2.val) return;
+    t2.val = id;
+    if (view.val && mode.val === 'ref') lookup({ book: view.val.book, chapter: view.val.chapter });
   });
   ctx.bus.on('status', (s) => s === 'online' && loadTranslations());
   loadTranslations().then(() => {

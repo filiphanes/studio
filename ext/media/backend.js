@@ -1,45 +1,15 @@
 /**
- * Media channels backend. A channel is an instance (`channel.media.<ch>`): a user-named player whose
- * transport is state. Clients — the Media panel, rundown cues, control surfaces, `nats kv put` — write the
- * channel's parameters; this backend applies each write and keeps the read-only output
- * `media.<ch>.live` consistent, which OGraf source links and renderer pages consume. It owns no sources,
- * targets or files.
- *
- * Instances (KV, persisted)
- *   channel.media.<ch>   { name, kind: any|image|video|audio, order? }
- * Parameters (KV `media.<ch>.<param>`; a write is a take — the live record is the state, a parameter is the
- * last write)
- *   file      "url"     take the item: start it from the beginning, unblank, unpause (the trim is reset)
- *   paused    bool      pause (commits the position) / resume (re-anchors the origin; at the out point:
- *                       restart from the in point)
- *   blank     bool      true = stopped and hidden (commits the position); false = play
- *   position  seconds   seek
- *   loop      bool      volume 0–100      speed 0.25–4 (keeps the visible playhead)
- *   in, out   seconds   trim of the item on air (0 = none)
- *   duration  seconds   learned metadata of the item on air (the panel's probe)
- * Output (KV, read-only)
- *   media.<ch>.live        { file, title, itemKind, blank, paused, position, startedAt, start, end, loop, volume,
- *                            speed, duration } — position is the base at startedAt (hub ms); players derive
- *                            elapsed from both and the hub clock.
- * Commands command.media.playPause | stop | restart   (arg: { channel } or the channel id)
- * Events   event.media.error (a rejected write or a failed take; `address` names the parameter)
+ * Media channels backend. A channel is `channel.media.<ch>`; clients write `media.<ch>.<param>` and this
+ * backend applies each take and keeps the read-only `media.<ch>.live` record for OGraf links and renderers.
+ * Commands: command.media.playPause|stop|restart. Events: event.media.error.
+ * Keys and playback semantics: README "Media".
  */
-import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '../../public/media-channel.js';
+import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from './media-channel.js';
+import { idFrom } from '../../public/subject.js';
 
 const PARAMS = ['file', 'paused', 'blank', 'position', 'loop', 'volume', 'speed', 'in', 'out', 'duration'];
 
-const slug = (value) =>
-  String(value ?? '')
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40) || 'channel';
-const channelSlug = (value) => {
-  const base = slug(value);
-  return /^\d+$/.test(base) ? `layer-${base}` : base;
-};
+const channelSlug = (value) => idFrom(value, [], { max: 40, fallback: 'channel', numericPrefix: 'layer' });
 
 const num = (value, fallback = 0) => {
   if (value == null || value === '') return fallback;
@@ -70,12 +40,10 @@ function channelRecords(list) {
 }
 
 export async function activate(ctx) {
-  const { kv, config, createPresenter, log, warn, bus, params, commands } = ctx;
+  const { config, createPresenter, log, bus, params, commands } = ctx;
   const now = () => (typeof bus?.now === 'function' ? bus.now() : Date.now());
 
   const channels = new Map(); // channel id → { p, name, kind }
-  let queue = Promise.resolve();
-  let stopped = false;
 
   async function makeChannel(id) {
     const p = await createPresenter({ id: `media.${id}`, idle: { ...MEDIA_DEFAULTS }, blank: false, derive: (live) => ({ visible: mediaVisible(live) }) });
@@ -178,15 +146,13 @@ export async function activate(ctx) {
   const seed = Array.isArray(config.channels) && config.channels.length ? config.channels : [{ id: 'program', name: 'Program', kind: 'any' }];
   await ctx.channels.seed(channelRecords(seed));
 
+  // ctx.channels runs this one change at a time; a removed channel's keys (media.<id>.…) are deleted by the SDK.
   async function sync(id, rec) {
-    if (stopped) return;
     const entry = channels.get(id);
     if (rec === undefined) {
       if (!entry) return;
       entry.p.stop();
       channels.delete(id);
-      // A removed channel takes its output and parameters with it.
-      await Promise.allSettled([kv.delete(`media.${id}.live`), ...PARAMS.map((name) => kv.delete(`media.${id}.${name}`))]);
       return;
     }
     const name = String(rec?.name ?? id).slice(0, 60) || id;
@@ -195,11 +161,7 @@ export async function activate(ctx) {
     else channels.set(id, { p: await makeChannel(id), name, kind });
   }
   // watch() replays the current channels first, so this also brings up the existing channels.
-  const offInstances = ctx.channels.watch((id, rec) => {
-    queue = queue.then(() => sync(id, rec)).catch((err) => warn(`media channel ${id}: ${err.message}`));
-  });
-  await new Promise((r) => setTimeout(r, 0));
-  await queue;
+  await ctx.channels.watch(sync).ready;
 
   // ── commands: relative changes, each one or more parameter writes ──
   const target = (arg) => {
@@ -232,12 +194,4 @@ export async function activate(ctx) {
   await commands.registerAll(run); // keys and input: the manifest's "commands"
 
   log(`media channels: ${[...channels.values()].map((c) => c.name).join(', ') || 'none'}`);
-
-  return async () => {
-    stopped = true;
-    offInstances?.();
-    await queue.catch(() => {});
-    for (const entry of channels.values()) entry.p.stop();
-    channels.clear();
-  };
 }

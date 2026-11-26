@@ -3,9 +3,8 @@ import van from 'vanjs-core';
 import { cx, holdable } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t, localized, ownText } from '@studio/i18n';
-import { outputDef } from '@studio/registry';
-import { extensionInfo, extensionList, onExtensionsChange } from '@studio/extensions';
-import { STATUS_RANK, outputTitle, statusInfo, storeColumns, storedColumns, useStyle } from '../common.js';
+import { extensionList, extensionOutputs, onExtensionsChange } from '@studio/extensions';
+import { STATUS_RANK, statusInfo, storeColumns, storedColumns, useStyle } from '../common.js';
 
 export const icon = 'extensions'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 
@@ -22,7 +21,6 @@ function fmtAgo(ts) {
 
 export function mount(el, ctx) {
   useStyle(ctx);
-  const outMap = new Map();
   let outputs = [];
   // Extension control is a NATS service of the hub (hub.ext.*), so any NATS client can do the same.
   const act = (msg, op, data) =>
@@ -32,15 +30,15 @@ export function mount(el, ctx) {
     );
 
   const actBtn = (label, title, onClick, { danger = false, disabled = false, hold = false } = {}) => {
-    const btn = button({ type: 'button', class: cx('btn xs', danger && 'danger'), title, 'aria-label': title, disabled }, label);
+    const btn = button({ type: 'button', class: cx('sc-btn sc-btn-xs', danger && 'is-danger'), title, 'aria-label': title, disabled }, label);
     if (hold) holdable(btn, { onConfirm: onClick });
     else btn.addEventListener('click', onClick);
     return btn;
   };
 
-  // An extension's panels are its panel.<ext>.<id> registry records; titles are `panels.<id>` in its catalog (panels/<id>.js files or manifest entries).
-  const panelIds = new Map(); // extension id → Set(panel id)
-  const panelsOf = (x) => [...(panelIds.get(x.id) ?? [])];
+  // An extension's panels are in its resolved manifest (panels/<id>.js files or manifest entries); titles are
+  // `panels.<id>` in its catalog.
+  const panelsOf = (x) => x.panels.map((p) => p?.id).filter(Boolean);
   const panelNames = (x) => panelsOf(x).map((id) => ownText(`panels.${id}`, x.id) ?? id).join(', ');
 
   const table = createTable({
@@ -71,40 +69,84 @@ export function mount(el, ctx) {
       {
         id: 'name',
         title: t('ext.name'),
-        width: 'minmax(170px, 1.3fr)',
-        multiline: true,
+        width: 'minmax(110px, 1fr)',
         sortable: true,
         value: (x) => localized(x, 'name'),
-        cell: (x) =>
-          div(
-            {},
-            div({ class: 'ext-title' }, span({}, localized(x, 'name')), span({ class: 'ext-ver mono' }, `v${x.version}`), span({ class: 'ext-id mono' }, x.id)),
-            localized(x, 'description') ? div({ class: 'ext-desc' }, localized(x, 'description')) : null,
-          ),
-        version: (x) => `${localized(x, 'name')}|${localized(x, 'description')}|${x.version}|${x.id}`,
+        cell: (x) => div({ class: 'ext-name' }, localized(x, 'name')),
+        version: (x) => localized(x, 'name'),
       },
       {
-        id: 'meta',
-        title: t('ext.meta'),
-        width: 'minmax(150px, 1fr)',
-        mono: true,
+        id: 'description',
+        title: t('ext.descriptionCol'),
+        width: 'minmax(160px, 1.5fr)',
         multiline: true,
-        cell: (x) =>
-          div(
-            { class: 'ext-meta' },
-            div(
-              {},
-              x.hasBackend
-                ? t('ext.backendMeta', {
-                    pid: x.pid ? `pid ${x.pid}` : '—',
-                    uptime: x.status === 'running' ? fmtAgo(x.startedAt) : '—',
-                    restarts: x.restarts,
-                  })
-                : t('ext.uiOnly'),
-            ),
-            panelsOf(x).length ? div({}, t('ext.panels', { list: panelNames(x) })) : null,
-          ),
-        version: (x) => `${x.pid}|${x.restarts}|${x.hasBackend}|${panelNames(x)}|${x.status === 'running' ? Math.floor(Date.now() / 1000) : 0}`,
+        sortable: true,
+        value: (x) => localized(x, 'description'),
+        cell: (x) => div({ class: 'ext-desc' }, localized(x, 'description')),
+        version: (x) => localized(x, 'description'),
+      },
+      {
+        id: 'id',
+        title: t('ext.idCol'),
+        width: 'minmax(72px, 0.6fr)',
+        mono: true,
+        sortable: true,
+        value: (x) => x.id,
+        cell: (x) => x.id,
+      },
+      {
+        id: 'version',
+        title: t('ext.versionCol'),
+        width: '84px',
+        mono: true,
+        sortable: true,
+        value: (x) => x.version,
+        cell: (x) => x.version,
+      },
+      {
+        id: 'pid',
+        title: t('ext.pidCol'),
+        width: '62px',
+        align: 'right',
+        mono: true,
+        sortable: true,
+        sortValue: (x) => x.pid ?? Infinity,
+        cell: (x) => (x.pid ? String(x.pid) : '—'),
+        cellTitle: (x) => (x.hasBackend ? '' : t('ext.uiOnly')),
+        version: (x) => `${x.pid}|${x.hasBackend}`,
+      },
+      {
+        id: 'uptime',
+        title: t('ext.uptimeCol'),
+        width: '104px',
+        align: 'right',
+        mono: true,
+        sortable: true,
+        sortValue: (x) => (x.hasBackend && x.status === 'running' ? Date.now() - x.startedAt : Infinity),
+        cell: (x) => (x.hasBackend && x.status === 'running' ? fmtAgo(x.startedAt) : '—'),
+        version: (x) => `${x.startedAt}|${x.status}|${x.status === 'running' ? Math.floor(Date.now() / 1000) : 0}`,
+      },
+      {
+        id: 'restarts',
+        title: t('ext.restartsCol'),
+        width: '96px',
+        align: 'right',
+        mono: true,
+        sortable: true,
+        sortValue: (x) => (x.hasBackend ? (x.restarts ?? 0) : Infinity),
+        cell: (x) => (x.hasBackend ? String(x.restarts ?? 0) : '—'),
+        version: (x) => `${x.restarts}|${x.hasBackend}`,
+      },
+      {
+        id: 'panels',
+        title: t('ext.panelsCol'),
+        width: 'minmax(110px, 1fr)',
+        multiline: true,
+        sortable: true,
+        value: panelNames,
+        cell: (x) => div({ class: 'ext-panels' }, panelNames(x)),
+        cellTitle: (x) => (panelsOf(x).length ? t('ext.panels', { list: panelNames(x) }) : ''),
+        version: panelNames,
       },
       {
         id: 'outputs',
@@ -113,15 +155,15 @@ export function mount(el, ctx) {
         cell: (x) => {
           const outs = outputs.filter((o) => o.extension === x.id);
           return outs.length
-            ? div({ class: 'ext-outs' }, outs.map((o) => button({ class: 'chip', title: o.url, onclick: () => ctx.shell?.openUrl(o.url) }, `↗ ${outputTitle(o)}`)))
+            ? div({ class: 'ext-outs' }, outs.map((o) => button({ class: 'chip', title: o.url, onclick: () => ctx.shell?.openUrl(o.url) }, `↗ ${o.title}`)))
             : '';
         },
-        version: (x) => outputs.filter((o) => o.extension === x.id).map((o) => `${o.url}|${outputTitle(o)}`).join(','),
+        version: (x) => outputs.filter((o) => o.extension === x.id).map((o) => `${o.url}|${o.title}`).join(','),
       },
       {
         id: 'actions',
         title: t('ext.actions'),
-        width: '240px',
+        width: '280px',
         hideable: false,
         version: (x) => `${x.status}|${x.enabled}|${x.hasBackend}|${x.pid}|${localized(x, 'name')}`,
         cell: (x) => {
@@ -158,11 +200,10 @@ export function mount(el, ctx) {
     summaryText.set(t('ext.summary', { n: list.length }) + (crashed ? ` · ${t('ext.crashedCount', { n: crashed })}` : ''));
   };
 
-  const refreshOutputs = () => {
-    outputs = [...outMap].map(([id, r]) => outputDef(r, id, extensionInfo(id.split('/')[0])));
-    refresh();
+  const refresh = () => {
+    outputs = extensionOutputs();
+    table.setRows(extensionList());
   };
-  const refresh = () => table.setRows(extensionList());
 
   updateSummary();
   refresh();
@@ -171,19 +212,6 @@ export function mount(el, ctx) {
     updateSummary();
   });
   ctx.addDisposer(offExts);
-  ctx.kv.watch('output.>', (key, value) => {
-    const [extId, outputId] = key.slice('output.'.length).split('.');
-    const id = `${extId}/${outputId}`;
-    value === undefined ? outMap.delete(id) : outMap.set(id, value);
-    refreshOutputs();
-  });
-  ctx.kv.watch('panel.>', (key, value) => {
-    const [extId, panelId] = key.slice('panel.'.length).split('.');
-    const set = panelIds.get(extId) ?? new Set();
-    value === undefined ? set.delete(panelId) : set.add(panelId);
-    panelIds.set(extId, set);
-    refresh();
-  });
   const timer = setInterval(refresh, 1000);
   return () => clearInterval(timer);
 }

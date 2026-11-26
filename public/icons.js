@@ -55,6 +55,7 @@ const ICONS = {
   arrowDown: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
   arrowLeft: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
   arrowRight: '<path d="M5 12h14M12 5l7 7-7 7"/>',
+  follow: '<path d="M3 12h11M9 7l5 5-5 5M19 5v14"/>',
   play: '<path d="M8 5v14l11-7L8 5Z" fill="currentColor" stroke="none"/>',
   pause: '<rect x="7" y="5" width="3.5" height="14" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="3.5" height="14" fill="currentColor" stroke="none"/>',
   stop: '<rect x="6" y="6" width="12" height="12" fill="currentColor" stroke="none"/>',

@@ -1,6 +1,7 @@
 {
     "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
     "id": "youtube",
+    "mediaKind": "external",
     "version": "1",
     "name": "YouTube",
     "description": "YouTube by URL or ID, with audio-only mode; needs internet.",

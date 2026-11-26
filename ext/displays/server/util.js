@@ -5,7 +5,6 @@ import { promisify } from 'node:util';
 
 export const execFileAsync = promisify(execFile);
 
-export const CONFIG_KEY = 'config.displays.plan';
 export const STATUS_KEY = 'displays.status';
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -65,7 +65,135 @@
     "bible.live": {
       "type": "object",
       "readOnly": true,
-      "titleKey": "schemas.live"
+      "titleKey": "schemas.live",
+      "properties": {
+        "t": {
+          "type": "string",
+          "titleKey": "schemas.live.t"
+        },
+        "t2": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.live.t2"
+        },
+        "book": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.live.book"
+        },
+        "chapter": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "titleKey": "schemas.live.chapter"
+        },
+        "verse": {
+          "type": "integer",
+          "titleKey": "schemas.live.verse"
+        },
+        "vcount": {
+          "type": "integer",
+          "titleKey": "schemas.live.vcount"
+        },
+        "ref": {
+          "type": "string",
+          "titleKey": "schemas.ref",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "translation": {
+          "type": "string",
+          "titleKey": "schemas.translation",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "verses": {
+          "type": "array",
+          "titleKey": "schemas.live.verses",
+          "items": {
+            "type": "object",
+            "properties": {
+              "n": {
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "ref2": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.live.ref2",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "translation2": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.live.translation2"
+        },
+        "verses2": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "titleKey": "schemas.live.verses2",
+          "items": {
+            "type": "object",
+            "properties": {
+              "n": {
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "text": {
+          "type": "string",
+          "titleKey": "schemas.live.text",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "text2": {
+          "type": "string",
+          "titleKey": "schemas.live.text2",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "blank": {
+          "type": "boolean",
+          "titleKey": "schemas.blank"
+        },
+        "visible": {
+          "type": "boolean",
+          "titleKey": "schemas.live.visible",
+          "x-ui": {
+            "visibility": true
+          }
+        },
+        "updated": {
+          "type": "integer",
+          "titleKey": "schemas.live.updated"
+        }
+      }
     }
   },
   "config": {

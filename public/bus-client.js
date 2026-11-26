@@ -12,10 +12,10 @@
  *   await bus.services()                                  every service in the studio: info + live stats ($SRV)
  *   bus.kv.watch / put / delete / fetch / get / entries   the hub's KV bucket (kv.js)
  *   bus.now()                  the hub's clock (ms), sampled over NATS (hub.time) with the lowest round trip
- *   bus.on('status', s => …)   'connecting' | 'online' | 'reconnecting' | 'idle';  'hello', 'latency', 'clock' too
+ *   bus.on('status', s => …)   'connecting' | 'online' | 'reconnecting' | 'idle';  'hello', 'clock' too
  *   bus.scope({ onError })     → tracked API whose dispose() releases everything
  *
- * This file is the connection: discovery (hub-info.js), connect and reconnect, status, latency, pub/sub and
+ * This file is the connection: discovery (hub-info.js), connect and reconnect, status, clock, pub/sub and
  * request. KV and services are their own modules, attached while connected.
  */
 import { headers as natsHeaders, NoRespondersError, TimeoutError, wsconnect } from './vendor/node_modules/@jsr/nats-io__nats-core/src/mod.js';
@@ -24,10 +24,7 @@ import { fetchHubInfo, natsUrl } from './hub-info.js';
 import { Kv } from './kv.js';
 import { decodeMsg, encodePayload } from './payload.js';
 import { listServices, serviceError, Services } from './services.js';
-import { isValidSubject, matchSubject } from './subject.js';
-
-export { matchSubject };
-export const VERSION = '3.0.0';
+import { isValidSubject } from './subject.js';
 
 /**
  * NATS's own traffic, which wildcard subscriptions also receive: JetStream API calls and advisories, KV writes and
@@ -67,13 +64,10 @@ export class BusClient {
     this.name = name;
     this.url = url;
     this.status = 'idle';
-    this.latency = null;
     this.server = null; // /api/info of the hub
-    this.clientId = null;
     this.clock = { offset: 0, rtt: null, samples: 0, source: 'local' }; // offset: hub clock − monotonic local clock
     this._clockSamples = [];
     this._clockTimer = null;
-    this.stats = { rx: 0, tx: 0 };
     this.nc = null; // the nats.js connection
     this.kv = new Kv({ whenOnline: () => this._whenOnline() });
     this._services = new Services({ name: 'studio-browser', ...service });
@@ -82,14 +76,8 @@ export class BusClient {
     this._onlineWaiters = new Set();
     this._retry = 0;
     this._timer = null;
-    this._pinger = null;
     this._manualClose = false;
     this._opening = false;
-  }
-
-  /** The watch cache (key → { value, revision, updated }). */
-  get cache() {
-    return this.kv.cache;
   }
 
   // ── events ──
@@ -190,7 +178,6 @@ export class BusClient {
   close() {
     this._manualClose = true;
     clearTimeout(this._timer);
-    clearInterval(this._pinger);
     clearTimeout(this._clockTimer);
     this.nc?.close();
   }
@@ -221,7 +208,6 @@ export class BusClient {
     }
     if (this._manualClose) return nc.close();
     this.nc = nc;
-    this.clientId = nc.info?.client_id ?? null;
     this._js = jetstream(nc);
     for (const s of this._subs) this._attach(s);
     this._services.attach(nc);
@@ -231,7 +217,6 @@ export class BusClient {
     nc.closed().then(() => {
       if (this.nc !== nc) return;
       this.nc = null;
-      clearInterval(this._pinger);
       clearTimeout(this._clockTimer);
       for (const s of this._subs) s.sub = null;
       this.kv.detach();
@@ -256,17 +241,6 @@ export class BusClient {
     if (this.server) this._emit('hello', this.server);
     this.kv.attach(this._js, this.server?.nats?.bucket ?? 'studio'); // (re)sync every watch
     this._followClock(this.nc);
-    clearInterval(this._pinger);
-    const ping = () =>
-      this.nc?.rtt().then(
-        (ms) => {
-          this.latency = ms;
-          this._emit('latency', ms);
-        },
-        () => {},
-      );
-    ping();
-    this._pinger = setInterval(ping, 2500);
   }
 
   async _followStatus(nc) {
@@ -285,7 +259,6 @@ export class BusClient {
     s.sub = this.nc.subscribe(s.subject, {
       callback: (err, m) => {
         if (err) return console.warn(`[bus] subscription "${s.subject}": ${err.message}`);
-        this.stats.rx++;
         try {
           s.fn(decodeMsg(m), m.subject, m.reply || undefined);
         } catch (e) {
@@ -317,7 +290,6 @@ export class BusClient {
       return false;
     }
     if (this.status !== 'online') return false;
-    this.stats.tx++;
     const w = wire(data);
     this.nc.publish(subject, w.data, reply || w.headers ? { reply: reply || undefined, headers: w.headers } : undefined);
     return true;
@@ -326,7 +298,6 @@ export class BusClient {
   /** Request/reply. Rejects on timeout, when offline, at once when nobody serves the subject, or with the service's error. */
   async request(subject, data, { timeout = 5000 } = {}) {
     if (this.status !== 'online') throw new Error('bus offline');
-    this.stats.tx++;
     let m;
     try {
       const w = wire(data);
@@ -378,9 +349,6 @@ export class BusClient {
       },
       get server() {
         return self.server;
-      },
-      get latency() {
-        return self.latency;
       },
       get clock() {
         return self.clock;

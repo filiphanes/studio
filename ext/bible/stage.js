@@ -26,8 +26,6 @@ const CSS = `
 .scr-stage.lower .scr-ref { font-size:calc(var(--fit,1) * 3.4cqh); color:#cfe0ff; }
 `;
 
-const visible = (live) => !!(live && !live.blank && live.verses?.length);
-
 function column(ref, translation, verses, numbers) {
   const col = document.createElement('div');
   col.className = 'scr-col';
@@ -61,7 +59,7 @@ export function createStage(el, { mode = 'lower', background = 'black', numbers 
     css: CSS,
     mode,
     background,
-    keyOf: (live) => (visible(live) ? JSON.stringify([live.ref, live.ref2, live.verses, live.verses2, numbers]) : ''),
+    keyOf: (live) => (live?.visible ? JSON.stringify([live.ref, live.ref2, live.verses, live.verses2, numbers]) : ''),
     render: (box, live) => {
       box.classList.toggle('parallel', !!live.verses2?.length);
       box.append(column(live.ref, live.verses2 ? live.translation : '', live.verses, numbers));

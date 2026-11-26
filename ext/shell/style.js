@@ -14,24 +14,10 @@ export const CSS = String.raw`
 .bi-ext .sc-tbl-row.st-disabled {
   opacity: 0.65;
 }
-.ext-title {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
+.ext-name {
   font-weight: 700;
-}
-.ext-title > span:first-child {
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.ext-ver,
-.ext-id {
-  flex: none;
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--text-faint);
 }
 .ext-desc {
   display: -webkit-box;
@@ -44,10 +30,9 @@ export const CSS = String.raw`
   font-size: 12px;
   line-height: 1.35;
 }
-.ext-meta {
-  margin-top: 2px;
-  color: var(--text-faint);
-  font-size: 11px;
+.ext-panels {
+  color: var(--text-dim);
+  font-size: 12px;
   white-space: normal;
   overflow-wrap: anywhere;
 }

@@ -14,11 +14,10 @@ import van from 'vanjs-core';
 import { bus } from '@studio/bus';
 import * as i18n from '@studio/i18n';
 import { LayoutEngine } from '@studio/layout-engine';
-import { createExtendContext, getPanelDef, getPanels, loadPanelModule, onRegistryChange, wireCommands } from './panel-ctx.js';
-import { toast } from './toast.js';
+import { createExtendContext, getPanelDef, getPanels, loadPanelModule, loadShellCatalogs, mountWorkspace } from './panel-ctx.js';
 
 const { t } = i18n;
-await i18n.loadCatalogs('shell', '/', Object.keys(i18n.LANGUAGES));
+await loadShellCatalogs();
 
 const PANE = 'p';
 const TAB = 't';
@@ -28,7 +27,7 @@ const workspace = document.getElementById('workspace');
 
 const readUrl = () => {
   const q = new URLSearchParams(location.search);
-  const panel = q.get('panel') || 'shell/empty';
+  const panel = q.get('panel') || null; // no panel = the empty pane's picker
   const state = {};
   for (const [k, v] of q) {
     if (k === 'panel') continue;
@@ -43,9 +42,9 @@ const readUrl = () => {
 
 const writeUrl = ({ panel, state }) => {
   const q = new URLSearchParams();
-  q.set('panel', panel);
+  if (panel) q.set('panel', panel);
   for (const [k, v] of Object.entries(state ?? {})) q.set(k, typeof v === 'string' ? v : JSON.stringify(v));
-  history.replaceState(null, '', `${location.pathname}?${q}`);
+  history.replaceState(null, '', q.toString() ? `${location.pathname}?${q}` : location.pathname);
 };
 
 const treeFor = ({ panel, state }) => ({ type: 'pane', id: PANE, tabs: [{ id: TAB, panel, ...(state ? { state } : {}) }], activePanel: TAB });
@@ -66,7 +65,7 @@ const reflect = (tree) => {
   const tab = shownTab(tree);
   if (!tab) return;
   writeUrl({ panel: tab.panel, state: tab.state });
-  document.title = `${getPanelDef(tab.panel)?.title ?? tab.panel} · STUDIO`;
+  document.title = `${getPanelDef(tab.panel)?.title ?? (tab.panel ?? t('engine.emptyTab'))} · STUDIO`;
 };
 
 // ───────────────────────── engine ─────────────────────────
@@ -92,22 +91,11 @@ const engine = new LayoutEngine(workspace, {
 
 // ───────────────────────── boot ─────────────────────────
 
-van.derive(() => (workspace.dataset.offlineText = t('bus.offlineBanner')));
-bus.on('status', (s) => document.body.classList.toggle('bus-offline', s !== 'online'));
-wireCommands();
-bus.connect();
-// Extension panels mount when their registry record arrives (the engine shows "unavailable" until then).
-let registryTimer = null;
-onRegistryChange(() => {
-  clearTimeout(registryTimer);
-  registryTimer = setTimeout(() => engine.refreshRegistry(), 60);
-});
-i18n.onLocaleChange(() => engine.remountAll());
+await mountWorkspace({ engine });
 
 const start = readUrl();
 engine.setTree(treeFor(start));
 reflect(engine.getTree());
-if (bus.status !== 'online') toast(t('bus.notReachable'), 'warn');
 
 // Exposed for DevTools.
 Object.assign(globalThis, { studio: { bus, engine, van, i18n } });

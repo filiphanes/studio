@@ -2,8 +2,8 @@
  * Parameter writes from any client (`ograf.<r>.<s>.…`): a write is a take. Data fields written in one burst
  * become one updateAction; the startup replay is collected in `restored` and becomes the composition.
  */
-import { notFound, badRequest } from '../../../public/ext-http.js';
-import { decodeToken, isStateKey, parseLink, sourcePrefix } from '../state.js';
+import { notFound, badRequest } from './ext-http.js';
+import { decodeToken, parseLink, sourcePrefix } from '../state.js';
 
 export function createParameters(ctx, og) {
   const { warn } = ctx;
@@ -122,16 +122,6 @@ export function createParameters(ctx, og) {
     }
     if (meta.own) return bump(key, -1);
     const json = value === undefined ? undefined : jsonOf(value);
-    if (isStateKey(key)) {
-      // An output: our own state writes echo here (kv.put); anything else is put back.
-      if (written.get(key) === json) return;
-      await booted;
-      if (json === undefined) written.delete(key);
-      else written.set(key, json);
-      const r = renderers.get(key.split('.')[1]);
-      if (r) publish(r);
-      return;
-    }
     if (inflight.has(key)) {
       /* ours lands after it: written already holds our value */
     } else if (json === undefined) written.delete(key);

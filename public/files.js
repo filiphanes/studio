@@ -11,8 +11,6 @@
  *   files.onChange(({ op, path, size }) => …) → unsubscribe; fires for writes from any client or backend
  *   files.in('shared')                        → the same API for another namespace ("shared" or another extension)
  */
-export const VERSION = '1.0.0';
-
 const encodePath = (p = '') => String(p).split('/').filter(Boolean).map(encodeURIComponent).join('/');
 
 async function check(res) {

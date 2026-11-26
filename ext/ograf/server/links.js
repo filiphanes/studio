@@ -2,13 +2,13 @@
  * Source-owned links: a field of a source follows any KV key (`ograf.<r>.<s>.link.<field>` =
  * "<kv key>[#<path>]"). The backend watches each linked key once and applies its values and visibility.
  */
-import { mediaItemKind, mediaKindOfGraphic, mediaVisible } from '../../../public/media-channel.js';
+import { mediaItemKind, mediaVisible } from '../../media/media-channel.js';
 import { mediaChannelOfLink, parseLink, resolveLink } from '../state.js';
 import { sameValue } from './library.js';
 
 export function createLinks(ctx, og) {
   const { kv, warn } = ctx;
-  const { play, renderers, setVisible, stop, update } = og;
+  const { graphics, play, renderers, setVisible, stop, update } = og;
 
   // ── source-owned links ───────────────────────────────────────────────
   // A link lives on the source key (`r.links[key][field] = "<kv key>#<path>"`, ./state.js) and names any KV
@@ -58,7 +58,8 @@ export function createLinks(ctx, og) {
       let next = resolveLink(rec, p.path);
       if (mediaChannelOfLink(p) && p.path === 'file') {
         const itemKind = mediaItemKind(rec);
-        const sourceKind = mediaKindOfGraphic(l.graphicId);
+        const declaredKind = graphics.get(l.graphicId)?.manifest?.mediaKind;
+        const sourceKind = typeof declaredKind === 'string' && declaredKind ? declaredKind : 'any';
         fileLive = rec;
         fileOk = sourceKind === 'any' || !itemKind || sourceKind === itemKind;
         if (!fileOk) continue;

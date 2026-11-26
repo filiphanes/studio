@@ -4,7 +4,7 @@
  */
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { handle, ApiError, notFound, badRequest } from '../../../public/ext-http.js';
+import { handle, ApiError, notFound, badRequest } from './ext-http.js';
 import { slugify } from '../keys.js';
 
 const SERVER_INFO = {
@@ -30,6 +30,52 @@ export function createApi(ctx, og) {
   // ───────────────────────── requests (panels, Rundown): ograf.<op> ─────────────────────────
 
   const ops = {
+    /**
+     * The editor schema for one source address, for the Rundown Cue panel (`x-ui.remote`). A data field
+     * comes from the cue's graphic action (or the loaded source); a graphic address lists the library.
+     * `dependsOn` tells the editor which action value makes the schema stale.
+     */
+    schema: (d) => {
+      const address = typeof d?.address === 'string' ? d.address.trim() : '';
+      const actions = Array.isArray(d?.actions) ? d.actions : [];
+      const data = /^(ograf\.[^.]+\.[^.]+)\.data\.([\w-]+)$/.exec(address);
+      if (data) {
+        const [, base, field] = data;
+        const [, rid, key] = base.split('.');
+        const source = renderers.get(rid)?.layers?.find((l) => l.key === key);
+        const chosen = actions.find((a) => a?.address === `${base}.graphic`)?.value;
+        const graphicId = typeof chosen === 'string' && chosen ? chosen : source?.graphicId;
+        const g = graphicId ? graphics.get(graphicId) : null;
+        const prop = g?.manifest?.schema?.properties?.[field];
+        if (!prop) throw notFound(`No field "${field}" on graphic "${graphicId ?? address}"`);
+        const root = { ...prop, $defs: { ...(g.manifest.$defs ?? {}), ...(g.manifest.schema?.$defs ?? {}) } };
+        return { extId: 'ograf', schema: prop, root, dependsOn: [`${base}.graphic`] };
+      }
+      if (/^ograf\.[^.]+\.[^.]+\.graphic$/.test(address)) {
+        const list = visibleGraphics();
+        const base = address.slice(0, -'.graphic'.length);
+        const chosen = actions.find((a) => a?.address === address)?.value;
+        const g = typeof chosen === 'string' && chosen ? graphics.get(chosen) : null;
+        const defaults = Object.entries(g?.manifest?.schema?.properties ?? {})
+          .filter(([, p]) => p && Object.hasOwn(p, 'default'))
+          .map(([field, p]) => ({ address: `${base}.data.${field}`, value: structuredClone(p.default) }));
+        return {
+          extId: 'ograf',
+          schema: {
+            type: 'string',
+            titleKey: 'schemas.source.graphic',
+            descriptionKey: 'schemas.source.graphic.description',
+            gddType: 'select',
+            enum: list.map((x) => x.manifest.id),
+            gddOptions: { labels: Object.fromEntries(list.map((x) => [x.manifest.id, x.manifest.name ?? x.manifest.id])) },
+          },
+          dependsOn: [address],
+          actionsPrefix: `${base}.data.`,
+          actions: defaults,
+        };
+      }
+      return null;
+    },
     graphics: () => visibleGraphics().map((g) => clientInfo(g)),
     graphic: (d) => clientInfo(getGraphic(d.graphicId), { full: true }),
     presets: () => presetsList(),

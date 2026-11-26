@@ -18,7 +18,6 @@
  */
 import van from 'vanjs-core';
 
-export const VERSION = '1.0.0';
 export const LANGUAGES = { en: 'English', sk: 'Slovenčina' };
 export const FALLBACK = 'en';
 
@@ -100,7 +99,10 @@ export function loadCatalogs(ns, baseUrl, langs = [], { rev = null } = {}) {
       if (!res.ok) throw new Error(`${url.pathname} → HTTP ${res.status}`);
       register(ns, lang, await res.json());
     }),
-  ).catch((err) => console.warn(`[i18n] ${ns}: ${err.message}`));
+  ).catch((err) => {
+    console.warn(`[i18n] ${ns}: ${err.message}`);
+    if (loads.get(key)?.promise === promise) loads.delete(key); // not cached: the next load tries again
+  });
   loads.set(key, { rev, promise });
   return promise;
 }

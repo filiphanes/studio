@@ -87,9 +87,9 @@ function matchBooks(books, query) {
   return [...exact, ...prefix, ...contains];
 }
 
-export async function activate({ bus, log, warn, config, extension, env, commands, params, createPresenter }) {
+export async function activate({ bus, log, warn, config, env, params, createPresenter }) {
   // Relative paths resolve against the hub's home (the project root, or the working directory of a single executable).
-  const projectRoot = env.STUDIO_HOME ? path.resolve(env.STUDIO_HOME) : path.resolve(extension.dir, '..', '..');
+  const projectRoot = path.resolve(env.STUDIO_HOME);
   const root = path.resolve(projectRoot, env.BIBLE_ROOT || env.SCRIPTURE_ROOT || config.webOverlaysRoot || '../web-overlays');
   const bibleDir = path.resolve(root, config.bibleDir ?? 'static/bible');
   const colon = new Set(config.colonTranslations ?? ['kjv']);
@@ -190,6 +190,8 @@ export async function activate({ bus, log, warn, config, extension, env, command
     id: 'bible',
     idle,
     derive: (live) => ({ text: joined(live.verses), text2: joined(live.verses2), visible: !live.blank && !!live.verses?.length }),
+    step: (dir) => step(dir),
+    clear: () => params.set('bible.ref', ''),
   });
   if (!translations.has(p.live.t)) p.update({ t: defaultT });
 
@@ -268,31 +270,26 @@ export async function activate({ bus, log, warn, config, extension, env, command
     const { r, book } = resolveRef(String(q), tOf());
     if (!book) throw new Error(`no book matches "${q}"`);
     await show({ book: book.id, chapter: r.chapter ?? 1, verse: r.verse ?? 1, vcount: r.vcount ?? 1 });
-    if (!own && p.live.blank) await p.setBlank(false);
+    if (!own) await p.take();
   });
 
   // bible.translation / bible.translation2: re-show the live passage in the new translation(s).
-  const retranslate = async (key, value, initial) => {
-    if (value && !translations.has(value)) {
-      const back = key === 'bible.translation' ? p.live.t : p.live.t2 ?? null;
-      await params.set(key, back);
-      throw new Error(`unknown translation "${value}"`);
-    }
+  const retranslate = async (value, initial) => {
+    if (value && !translations.has(value)) throw new Error(`unknown translation "${value}"`);
     if (initial) return;
     const live = p.live;
     if (live.book) await show({ book: live.book, chapter: live.chapter, verse: live.verse, vcount: live.vcount });
     else p.update({ t: tOf(), t2: t2Of() });
   };
-  params.on('bible.translation', (v, { initial }) => retranslate('bible.translation', v, initial));
-  params.on('bible.translation2', (v, { initial }) => retranslate('bible.translation2', v || null, initial));
+  params.on('bible.translation', (v, { initial }) => retranslate(v, initial));
+  params.on('bible.translation2', (v, { initial }) => retranslate(v || null, initial));
 
   const step = async (dir) => {
     const ref = await stepRef(dir);
     if (ref) await params.set('bible.ref', ref);
   };
-  const run = { next: () => step(1), prev: () => step(-1), blank: (v) => (typeof v === 'boolean' ? p.setBlank(v) : p.toggleBlank()), clear: () => params.set('bible.ref', '') };
-  // The reply is empty: the result is in bible.live, which every station watches.
-  for (const [id, fn] of Object.entries(run)) await commands.register({ id, run: async (arg) => void (await fn(arg)) }); // declared in the manifest
+  // blank/clear/next/prev are registered by the presenter; the result is in bible.live, which every station
+  // watches. The manifest declares no output, so the reply is null.
 
   const requests = {
     translations: () => ({
@@ -346,11 +343,7 @@ export async function activate({ bus, log, warn, config, extension, env, command
       return { hits, ms: Math.round(performance.now() - t0) };
     },
   };
-  const unsubs = Object.entries(requests).map(([op, fn]) => bus.serve(`bible.${op}`, fn));
+  for (const [op, fn] of Object.entries(requests)) bus.serve(`bible.${op}`, fn);
 
   log(`bible ready (default ${defaultT})`);
-  return () => {
-    for (const off of unsubs) off();
-    p.stop();
-  };
 }

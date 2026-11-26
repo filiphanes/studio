@@ -1,6 +1,7 @@
 {
     "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
     "id": "quote-card",
+    "mediaKind": "image",
     "version": "1",
     "name": "Quote card",
     "description": "Quotation, attribution and optional portrait, full or lower.",

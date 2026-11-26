@@ -2,14 +2,18 @@
  * Display plan and screen helpers, shared by the Displays panel (panels/displays.js) and the
  * backend. Pure: no DOM, no bus, no Node APIs, so both runtimes can import it.
  *
- * A plan lives in KV `config.displays.plan`:
+ * Each window is a channel record `channel.displays.<id>`, so two operators editing different windows never
+ * overwrite each other:
  *
- *   { startDelayMs, items: [{ id, name, url, screen, mode: 'fullscreen' | 'kiosk' | 'window',
- *                             browser: 'auto' | 'chrome' | …, runner: 'auto' | 'cdp' | 'flags', auto }] }
+ *   { name, order, url, screen, mode: 'fullscreen' | 'kiosk' | 'window',
+ *     browser: 'auto' | 'chrome' | …, auto }
  *
- * Browser belongs to each window: other window types will not use it. `runner` is an advanced
- * override; 'auto' uses CDP for Chromium windows and falls back to flags when placement fails. On
- * boot the backend opens every item with `auto` checked.
+ * The backend's plan is those windows in order plus `startDelayMs` from the manifest config:
+ * planFromChannels(ctx.channels.list(), config.startDelayMs) → { startDelayMs, items: [{ id, …window }] }.
+ *
+ * Browser belongs to each window: other window types will not use it. Placement is automatic:
+ * CDP for Chromium windows (flags when placement fails or in kiosk mode), the OS for Safari and
+ * Firefox. On boot the backend opens every item with `auto` checked.
  *
  * `screen` is a plain copy of a screen record: by default one reported by the displays backend over
  * CDP (`Emulation.getScreenInfos`), so it is always the hub machine's real display; the panel falls
@@ -18,11 +22,8 @@
  * to Chrome (window bounds or --window-position).
  */
 
-export const VERSION = '1.0.0';
-
 export const MODES = ['fullscreen', 'kiosk', 'window'];
 export const BROWSERS = ['auto', 'chrome', 'edge', 'chromium', 'brave', 'firefox', 'safari'];
-export const RUNNERS = ['auto', 'cdp', 'flags'];
 
 export const DEFAULT_PLAN = {
   startDelayMs: 350,
@@ -200,7 +201,6 @@ export function normalizeItem(raw, index = 0) {
     screen: isObject(raw.screen) ? normalizeScreen(raw.screen, raw.screen.index ?? index) : null,
     mode: MODES.includes(raw.mode) ? raw.mode : 'fullscreen',
     browser: BROWSERS.includes(raw.browser) ? raw.browser : 'auto',
-    runner: RUNNERS.includes(raw.runner) ? raw.runner : 'auto',
     auto: raw.auto !== false,
   };
 }
@@ -215,6 +215,19 @@ export function normalizePlan(raw) {
     startDelayMs: Math.min(10_000, Math.max(0, num(p.startDelayMs, DEFAULT_PLAN.startDelayMs))),
     items,
   };
+}
+
+/** Window channel records ([[id, record]]) → the plan the manager follows, ordered by `order`, then name. */
+export function planFromChannels(entries, startDelayMs) {
+  const list = (Array.isArray(entries) ? entries : []).filter(([, rec]) => isObject(rec));
+  list.sort(([a, x], [b, y]) => num(x.order, Infinity) - num(y.order, Infinity) || str(x.name || a).localeCompare(str(y.name || b)));
+  return normalizePlan({ startDelayMs, items: list.map(([id, rec]) => ({ ...rec, id })) });
+}
+
+/** A plan item → its channel record (the id is the key). */
+export function windowRecord(item, order) {
+  const { id: _id, ...rec } = normalizeItem(item) ?? {};
+  return { ...rec, order: num(order, num(item?.order, 0)) };
 }
 
 /** Only http(s) URLs are window targets; a path is resolved against the hub's own base URL. */
@@ -238,30 +251,9 @@ export function itemSignature(item) {
     item?.url ?? '',
     item?.mode ?? 'fullscreen',
     item?.browser ?? 'auto',
-    item?.runner ?? 'cdp',
     b.left,
     b.top,
     b.width,
     b.height,
   ]);
-}
-
-export function slug(value) {
-  return String(value ?? '')
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40);
-}
-
-export function nextId(name, items) {
-  const base = slug(name) || 'window';
-  const taken = new Set((items ?? []).map((i) => i.id));
-  if (!taken.has(base)) return base;
-  for (let n = 2; ; n++) {
-    const id = `${base}-${n}`;
-    if (!taken.has(id)) return id;
-  }
 }

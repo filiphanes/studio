@@ -5,10 +5,9 @@
  */
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { ApiError, notFound, badRequest } from '../../../public/ext-http.js';
+import { ApiError, notFound, badRequest } from './ext-http.js';
 import { slugify, uniqueKey } from '../keys.js';
-import { isStateKey, linkEntries, parseLink, RESERVED_RENDERERS, sourceEntries } from '../state.js';
-import { sameValue } from './library.js';
+import { linkEntries, parseLink, RESERVED_RENDERERS, sourceEntries } from '../state.js';
 
 export function createComposition(ctx, og) {
   const { bus, kv, log, warn } = ctx;
@@ -45,24 +44,6 @@ export function createComposition(ctx, og) {
   };
   /** rid → { …def, layers: [...], links: { sourceKey: { field: "<kv key>#<path>" } } } */
   const renderers = new Map();
-
-  // Renderers are channels created and removed at runtime, so the backend registers each one as an
-  // output record (`output.ograf.<id>`) the Displays panel and the Web ★ menu can pick. Unlike the
-  // static manifest outputs, these follow `channel.ograf.*` live; titles are user-defined, so
-  // they travel in the record instead of a locale key.
-  const outputRecords = new Map(); // rid → record we wrote (so we never delete someone else's)
-  const outputKey = (rid) => `output.ograf.${rid}`;
-  async function syncRendererOutput(r) {
-    const record = { url: `renderer.html?renderer=${r.id}`, title: r.name };
-    if (sameValue(outputRecords.get(r.id), record)) return;
-    await kv.put(outputKey(r.id), record);
-    outputRecords.set(r.id, record);
-  }
-  async function dropRendererOutput(rid) {
-    if (!outputRecords.has(rid)) return;
-    await kv.delete(outputKey(rid));
-    outputRecords.delete(rid);
-  }
 
   /** Keep the well-formed link strings of a { sourceKey: { field: link } } map. */
   const validLinks = (value) => {
@@ -137,8 +118,8 @@ export function createComposition(ctx, og) {
   };
   // ── the composition in KV: one key per parameter (./state.js) ──
   // `written` mirrors what KV holds under ograf.<r>.<s>.…: the startup replay fills it, and every write (ours
-  // and the clients') updates it, so publish() writes only what changed. Parameters go through ctx.params.set
-  // (the echo is recognized as our own and not applied again); the read-only state goes through kv.put.
+  // and the clients') updates it, so publish() writes only what changed. Every key goes through ctx.params
+  // (the echo is recognized as our own and not applied again), including the read-only state.
   const written = new Map();
   const jsonOf = (v) => JSON.stringify(v ?? null);
   // Our parameter writes not yet seen back. A client write that arrives while one of ours is in flight is
@@ -151,13 +132,12 @@ export function createComposition(ctx, og) {
     else inflight.delete(key);
   };
   function writeKey(key, value) {
-    const output = isStateKey(key);
     if (value === undefined) {
       if (!written.has(key)) return;
       written.delete(key);
-      if (!output) bump(key, 1);
-      Promise.resolve(output ? kv.delete(key) : ctx.params.delete(key)).catch((err) => {
-        if (!output) bump(key, -1);
+      bump(key, 1);
+      Promise.resolve(ctx.params.delete(key)).catch((err) => {
+        bump(key, -1);
         warn(`${key}: ${err.message}`);
       });
       return;
@@ -165,9 +145,9 @@ export function createComposition(ctx, og) {
     const json = jsonOf(value);
     if (written.get(key) === json) return;
     written.set(key, json);
-    if (!output) bump(key, 1);
-    Promise.resolve(output ? kv.put(key, value) : ctx.params.set(key, value)).catch((err) => {
-      if (!output) bump(key, -1);
+    bump(key, 1);
+    Promise.resolve(ctx.params.set(key, value)).catch((err) => {
+      bump(key, -1);
       warn(`${key}: ${err.message}`);
     });
   }
@@ -263,7 +243,6 @@ export function createComposition(ctx, og) {
     settleExclusive(r);
     renderers.set(def.id, r);
     publish(r);
-    await syncRendererOutput(r);
     return r;
   }
 
@@ -281,7 +260,6 @@ export function createComposition(ctx, og) {
       r.links = {};
       publish(r); // removes its remaining keys (links of cleared sources)
       renderers.delete(id);
-      await dropRendererOutput(id);
       log(`renderer ${id} removed`);
       return;
     }
@@ -298,7 +276,6 @@ export function createComposition(ctx, og) {
       return;
     }
     Object.assign(r, def, { instance: cfg });
-    await syncRendererOutput(r);
   }
 
   // Renderer presence: pages say hello when they connect and answer pings; without one, commands only
@@ -633,8 +610,6 @@ export function createComposition(ctx, og) {
     validSources,
     addRenderer,
     applyInstance,
-    dropRendererOutput,
-    outputRecords,
     getRenderer,
     layerNo,
     activeSourceAt,

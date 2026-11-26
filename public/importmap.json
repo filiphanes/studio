@@ -1,6 +1,6 @@
 {
   "imports": {
-        "@studio/bus": "/bus-client.js",
+    "@studio/bus": "/bus-client.js",
     "@studio/commands": "/commands.js",
     "@studio/events": "/events.js",
     "@studio/extensions": "/extensions.js",
@@ -8,9 +8,10 @@
     "@studio/i18n": "/i18n.js",
     "@studio/icons": "/icons.js",
     "@studio/layout-engine": "/layout-engine.js",
-    "@studio/media-channel": "/media-channel.js",
+    "@studio/media-channel": "/ext/media/media-channel.js",
+    "@studio/media-follower": "/ext/media/media-follower.js",
+    "@studio/media-play": "/ext/media/media-play.js",
     "@studio/presenter": "/presenter.js",
-    "@studio/registry": "/registry.js",
     "@studio/schema-form": "/schema-form.js",
     "@studio/schema-registry": "/schema-registry.js",
     "@studio/schemas": "/schemas.js",

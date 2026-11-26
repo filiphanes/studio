@@ -1,6 +1,7 @@
 {
     "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
     "id": "title-card",
+    "mediaKind": "image",
     "version": "1",
     "name": "Title card",
     "description": "Full-screen title or chapter card over colour or picture.",

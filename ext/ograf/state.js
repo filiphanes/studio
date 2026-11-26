@@ -79,12 +79,6 @@ export function mediaChannelOfLink(link) {
   return m ? m[1] : null;
 }
 
-/** True for the backend-written output key of a source. */
-export const isStateKey = (key) => {
-  const t = key.split('.');
-  return t.length === 4 && t[0] === 'ograf' && t[3] === 'state';
-};
-
 /**
  * The KV entries of one source, in write order (the read-only state last, so a reader that sees a new
  * instance id sees its graphic, data and layer with it).
@@ -225,10 +219,7 @@ export function watchRendererState(kv, rid, fn, { delay = 16 } = {}) {
 }
 
 /** The renderer list [{ id, …config }], ordered by `order`, then id. */
-export const rendererList = (map) =>
-  [...map]
-    .map(([id, c]) => ({ ...c, id }))
-    .sort((a, b) => (Number.isFinite(a.order) ? a.order : 1e9) - (Number.isFinite(b.order) ? b.order : 1e9) || a.id.localeCompare(b.id));
+export const rendererList = (map) => [...map].map(([id, c]) => ({ ...c, id }));
 
 /** Follow every renderer: fn([{ id, …config }]) (coalesced). */
 export function watchRenderers(kv, fn, { delay = 0 } = {}) {

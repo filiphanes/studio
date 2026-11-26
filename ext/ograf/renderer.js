@@ -15,9 +15,9 @@
  * load() has resolved, as the OGraf spec requires. Removing a source removes the element and calls dispose().
  */
 import { BusClient } from '/bus-client.js';
-import { mediaKindOfFile } from '/media-channel.js';
-import { MediaFollower } from '/media-follower.js';
-import { playMedia } from '/media-play.js';
+import { mediaKindOfFile } from '@studio/media-channel';
+import { MediaFollower } from '@studio/media-follower';
+import { playMedia } from '@studio/media-play';
 import { mediaChannelOfLink, parseLink, watchRendererState } from './state.js';
 
 const q = new URLSearchParams(location.search);
@@ -281,7 +281,7 @@ if (thumbId) {
   // ── media transport sync ────────────────────────────────────────────
   // A media channel stores the moment playback began, not a stream of elapsed reports. Every page
   // derives the same position from that origin and the hub clock, so two windows and a fresh page
-  // converge without feedback. The per-element state machine lives in public/media-follower.js:
+  // converge without feedback. The per-element state machine lives in ext/media/media-follower.js:
   // this loop only snapshots the element, steps its follower and applies the actions. A target
   // command gets one seek; smaller drift is smoothed with a small playbackRate nudge; a held item
   // is frozen on its frame. It never seeks per frame or forces play.

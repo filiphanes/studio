@@ -10,13 +10,13 @@ import { CdpRunner } from './cdp-runner.js';
 import { FlagsRunner } from './flags-runner.js';
 
 /**
- * Placement for one window. 'auto' prefers exact CDP placement on Chromium; an operator can pin
- * 'cdp' or 'flags' in the plan schema. Kiosk and non-Chromium browsers have no CDP path.
+ * Placement for one window: Chromium gets exact CDP placement, kiosk command-line flags, and
+ * Safari/Firefox the direct runner. A CDP placement that fails moves the window to flags through
+ * the manager's `autoFallback`.
  */
 export function chooseRunner(item, browser) {
   if ((browser?.kind ?? 'chromium') !== 'chromium') return 'direct';
-  if (item.mode === 'kiosk') return 'flags';
-  return item.runner === 'flags' ? 'flags' : 'cdp';
+  return item.mode === 'kiosk' ? 'flags' : 'cdp';
 }
 
 /** The browser used only for display detection when the output browser is Safari/Firefox. */
@@ -32,7 +32,7 @@ export class Manager {
     this.browsers = browsers;
     this.plan = normalizePlan(null);
     this.states = new Map(); // id → { state, error?, runner?, startedAt?, pid?, windowId? }
-    this.running = new Map(); // id → { item, signature, runner, runtime }
+    this.running = new Map(); // id → { item, signature, runner, launcher, runtime }
     this.starting = new Set();
     this.closing = new Set();
     this.work = Promise.resolve();
@@ -146,7 +146,7 @@ export class Manager {
       items,
       updatedAt: Date.now(),
     };
-    this.ctx.kv.put(STATUS_KEY, this.status);
+    this.ctx.params.set(STATUS_KEY, this.status); // the owner writes its read-only status through params
   }
 
   hasCdpWindows() {
@@ -210,6 +210,12 @@ export class Manager {
     return chooseRunner(item, browser);
   }
 
+  /** The three runners, keyed by the name `runnerFor` returns. CDP is one browser per executable. */
+  runnersFor(browser) {
+    const cdp = (browser.kind ?? 'chromium') === 'chromium' ? this.cdpFor(browser) : null;
+    return { cdp, flags: this.flags, direct: this.direct };
+  }
+
   /** The current record for an item's saved display, or a missing-display marker. */
   resolveScreen(saved) {
     if (!saved) return { screen: null, missing: false, repaired: false };
@@ -256,14 +262,14 @@ export class Manager {
       kind: browser.kind ?? 'chromium',
       fallback: !!found.fallback,
     };
-    const runner = this.runnerFor(item, browser);
-    const cdp = runner === 'cdp' ? this.cdpFor(browser) : null;
-    if (item.screen) await this.ensureScreens({ keepOpen: runner === 'cdp' });
+    const runners = this.runnersFor(browser);
+    let usedRunner = this.runnerFor(item, browser);
+    if (item.screen) await this.ensureScreens({ keepOpen: usedRunner === 'cdp' });
     if (this.stopped) return;
     const resolved = this.resolveScreen(item.screen);
     if (resolved.missing) {
       this.setState(item.id, 'error', {
-        runner,
+        runner: usedRunner,
         browser: browserInfo,
         error: 'screen-missing',
         item: { name: item.name, url: item.url },
@@ -276,49 +282,37 @@ export class Manager {
       this.log(`${item.id}: ignored an invalid saved display; using ${screenLabel(placed.screen)}`);
     }
     const signatureBase = `${itemSignature(placed)}|${browser.path}`;
-    const signature = `${runner}|${signatureBase}`;
+    const signature = `${usedRunner}|${signatureBase}`;
     const existing = this.running.get(item.id);
     if (existing && existing.signature === signature) return;
     if (this.starting.has(item.id)) return;
     if (existing) await this.stopItem(item.id, { silent: true });
     this.starting.add(item.id);
-    this.setState(item.id, 'starting', { runner, browser: browserInfo, item: { name: item.name, url: item.url }, startedAt: Date.now() });
-    let usedRunner = runner;
-    let usedCdp = cdp;
+    this.setState(item.id, 'starting', { runner: usedRunner, browser: browserInfo, item: { name: item.name, url: item.url }, startedAt: Date.now() });
     try {
       let runtime;
       try {
-        runtime =
-          runner === 'cdp'
-            ? await cdp.start(placed, url)
-            : runner === 'flags'
-              ? await this.flags.start(placed, url, browser)
-              : await this.direct.start(placed, url, browser);
+        runtime = await runners[usedRunner].start(placed, url, browser);
       } catch (err) {
-        const canFallback =
-          runner === 'cdp' && item.runner !== 'cdp' && (browser.kind ?? 'chromium') === 'chromium' && item.mode !== 'kiosk';
-        if (!canFallback) throw err;
-        // Auto placement could not position this window here. Remember it for this config and retry
-        // once with flags, which is the best-effort path on awkward window managers.
+        // Only an automatic CDP attempt falls back: flags is the best-effort path on awkward
+        // window managers. Remember it for this config so the window does not retry CDP.
+        if (usedRunner !== 'cdp') throw err;
         this.log(`${item.id}: CDP placement failed (${err.message}); retrying with flags`);
-        if (cdp && !cdp.items.size) await cdp.stopBrowser().catch(() => {});
+        if (!runners.cdp.items.size) await runners.cdp.stopBrowser().catch(() => {});
         this.autoFallback.set(item.id, itemSignature(item));
         usedRunner = 'flags';
-        usedCdp = null;
-        runtime = await this.flags.start(placed, url, browser);
+        runtime = await runners.flags.start(placed, url, browser);
       }
       if (this.stopped) {
-        if (usedRunner === 'cdp') await usedCdp.stop(item.id);
-        else if (usedRunner === 'flags') await this.flags.stop(item.id);
-        else await this.direct.stop(item.id);
+        await runners[usedRunner].stop(item.id);
         return;
       }
       this.running.set(item.id, {
         item: placed,
         signature: `${usedRunner}|${signatureBase}`,
         runner: usedRunner,
+        launcher: runners[usedRunner],
         browser,
-        cdp: usedCdp,
         runtime,
       });
       this.setState(item.id, 'running', {
@@ -337,7 +331,7 @@ export class Manager {
       this.running.delete(item.id);
       this.setState(item.id, 'error', { runner: usedRunner, browser: browserInfo, error: err.message, item: { name: item.name, url: item.url } });
       this.log(`could not start ${item.id}: ${err.message}`);
-      if (usedRunner === 'cdp' && usedCdp && !usedCdp.items.size) await usedCdp.stopBrowser().catch(() => {});
+      if (usedRunner === 'cdp' && !runners.cdp.items.size) await runners.cdp.stopBrowser().catch(() => {});
     } finally {
       this.starting.delete(item.id);
     }
@@ -354,9 +348,7 @@ export class Manager {
     this.running.delete(id);
     this.closing.add(id);
     try {
-      if (runtime.runner === 'flags') await this.flags.stop(id);
-      else if (runtime.runner === 'direct') await this.direct.stop(id);
-      else await runtime.cdp?.stop(id);
+      await runtime.launcher.stop(id);
     } catch (err) {
       this.log(`stop ${id} failed: ${err.message}`);
     } finally {
@@ -506,14 +498,15 @@ export class Manager {
 
   windowExited(id, info) {
     if (this.stopped || this.closing.has(id)) return;
-    if (!this.running.has(id)) return;
+    const runtime = this.running.get(id);
+    if (!runtime) return;
     const startedAt = this.states.get(id)?.startedAt ?? 0;
     const fast = startedAt > 0 && Date.now() - startedAt < 3000;
     this.running.delete(id);
     const crashed = !!(info?.error || (info?.code != null && info.code !== 0) || fast);
     this.setState(id, crashed ? 'error' : 'closed', {
       error: info?.error ?? (crashed ? `browser exited (${info?.code ?? info?.signal})` : undefined),
-      runner: 'flags',
+      runner: runtime.runner,
     });
     if (crashed) {
       this.log(`window ${id} exited unexpectedly: ${info?.error ?? info?.stderr ?? info?.code ?? info?.signal}`);

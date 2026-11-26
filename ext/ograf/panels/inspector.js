@@ -6,13 +6,14 @@
  *    plain JSON-schema types as fallbacks). Edits are applied live (updateAction).
  *  - Every field has its parameter key (ograf.<renderer>.<source>.data.<field>): anything writing a plain
  *    value there updates the field. "⇠" links a field to a KV key (ograf.<r>.<s>.link.<field> =
- *    "<key>#<path>"): the menu suggests lyrics, Bible and media-channel values and takes any other key, and
- *    "Show / hide with" plays and stops the source with a value's truthiness (lyrics.live#visible).
+ *    "<key>#<path>"): the menu suggests the values read-only records declare (`x-ui.link`) and takes any
+ *    other key, and "Show / hide with" plays and stops the source with a value's truthiness
+ *    (`x-ui.visibility`, e.g. lyrics.live#visible).
  *  - Transform: position, size, rotation, opacity and crop (the Compositor edits the same values).
  */
 export const icon = 'sliders'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
-import { openMenu } from '@studio/layout-engine';
-import { CSS as formCss, infoIcon, recordForm, schemaEditor, shortFieldLabel } from '@studio/schema-form';
+import { openMenu } from '@studio/ui-kit';
+import { infoIcon, recordForm, schemaEditor, shortFieldLabel } from '@studio/schema-form';
 import { applyAtPath, emptyValue, validate } from '@studio/schema-registry';
 import { copy, fieldAddress, ograf, selection, sourcesOf } from '../common.js';
 
@@ -20,7 +21,6 @@ export function mount(el, ctx) {
   const { van, t } = ctx;
   const { div, span, button, input, label, b } = van.tags;
   const O = ograf(ctx);
-  ctx.presenter.injectCss('schema-form', formCss); // short field labels also use the shared ⓘ
 
   let state = null;
   let layer = null;
@@ -43,12 +43,11 @@ export function mount(el, ctx) {
   /** Selector for the backend: source key first, layer number and instance for the standard API. */
   const selOf = (l) => ({ graphicInstanceId: l.instanceId, key: l.key, layer: l.layer });
 
-  // ── field editors: the shared schema form (public/schema-form.js), dressed in this panel's classes ──
+  // ── field editors: the shared schema form (public/schema-form.js) ──
   const Editor = (key, p, value) =>
     schemaEditor(key, p ?? {}, value, {
       onChange: setField,
       idPrefix: `og-${ctx.instanceId}`,
-      classes: { input: 'og-in', color: 'og-in color', inline: 'og-inline', mini: 'og-mini sc-btn sc-btn-xs' },
       filePicker: fileMenu,
       browseTitle: t('inspector.pickFile'),
       placeholder: '/files/ograf/media/…',
@@ -89,7 +88,6 @@ export function mount(el, ctx) {
     const form = recordForm(schema, payload, {
       t,
       idPrefix: `og-act-${ctx.instanceId}-${action.id}`,
-      classes: { input: 'og-in', color: 'og-in color', inline: 'og-inline', mini: 'og-mini sc-btn sc-btn-xs' },
       filePicker: fileMenu,
       browseTitle: t('inspector.pickFile'),
       placeholder: '/files/ograf/media/…',
@@ -119,11 +117,10 @@ export function mount(el, ctx) {
     run.focus();
   }
 
-  const presenterLabel = (s) => (s.media ? `${t('source.media')} · ${s.name}` : t(`source.${s.id}`));
-  const valueLabel = (s, v) => t(`value.${s.labels?.[v] ?? v}`);
   const linkOf = (field) => (state && layer ? O.linkOf(state, layer.key, field) : null);
-  /** A link in a few words: "Lyrics · text" for a suggestion, else the link string itself. */
-  const linkText = (l, visibility) => (l.presenter ? `${presenterLabel(l.presenter)}${visibility || !l.value ? '' : ` · ${valueLabel(l.presenter, l.value)}`}` : l.link);
+  const fieldLabel = (presenter, path) => presenter.fields.find((f) => f.path === path)?.label ?? path;
+  /** A link in a few words: "Lyrics · Text" for a suggestion, else the link string itself. */
+  const linkText = (l, visibility) => (l.presenter ? `${l.presenter.label}${visibility || !l.value ? '' : ` · ${fieldLabel(l.presenter, l.value)}`}` : l.link);
   const setLink = (field, link) => O.link(state.id, layer.key, field, link);
 
   /** The menu both link buttons share: suggested presenter values, any KV key, unlink. */
@@ -131,15 +128,15 @@ export function mount(el, ctx) {
     const current = linkOf(field);
     const items = O.presenters().flatMap((s) => {
       if (visibility) {
-        if (s.media) return []; // media play/stop is automatic through its file link
-        const link = O.formatLink(s.liveKey, 'visible');
-        return [{ icon: '◉', label: presenterLabel(s), active: current?.link === link, onClick: () => setLink(field, link) }];
+        if (!s.visibility) return []; // records without a visibility value (media) follow their own transport
+        const link = O.formatLink(s.liveKey, s.visibility);
+        return [{ icon: '◉', label: s.label, active: current?.link === link, onClick: () => setLink(field, link) }];
       }
       return [
-        { group: presenterLabel(s) },
-        ...s.values.map((v) => {
-          const link = O.formatLink(s.liveKey, v);
-          return { icon: '⇠', label: valueLabel(s, v), title: link, active: current?.link === link, onClick: () => setLink(field, link) };
+        { group: s.label },
+        ...s.fields.map((f) => {
+          const link = O.formatLink(s.liveKey, f.path);
+          return { icon: '⇠', label: f.label, title: link, active: current?.link === link, onClick: () => setLink(field, link) };
         }),
       ];
     });
@@ -229,7 +226,7 @@ export function mount(el, ctx) {
   const sendTransform = ctx.ui.debounce((patch) => layer && O.setTransform(state.id, layer, patch), 120);
   const TfInput = (key, crop) =>
     input({
-      class: 'og-in',
+      class: 'sc-input',
       type: 'number',
       step: key === 'opacity' ? 0.05 : 1,
       ...(key === 'opacity' ? { min: 0, max: 1 } : {}),
@@ -249,14 +246,14 @@ export function mount(el, ctx) {
       const ed = Editor(key, p ?? {}, layer.data?.[key]);
       editors.set(key, ed);
       return div(
-        { class: 'og-field sc-field' },
-        label({ class: 'og-label sc-field-label', for: ed.id }, b(shortFieldLabel(p, key)), infoIcon(p, key)),
+        { class: 'sc-field' },
+        label({ class: 'sc-field-label', for: ed.id }, b(shortFieldLabel(p, key)), infoIcon(p, key)),
         ed.el,
         AddrMenu(key),
       );
     });
     const layerInput = input({
-      class: 'og-in',
+      class: 'sc-input',
       type: 'number',
       min: 0,
       max: 999,
@@ -271,7 +268,7 @@ export function mount(el, ctx) {
       },
     });
     const timeInput = input({
-      class: 'og-in',
+      class: 'sc-input',
       type: 'number',
       min: 0,
       step: 1,
@@ -307,9 +304,9 @@ export function mount(el, ctx) {
           span({ style: 'flex:1' }),
           button({ class: 'og-mini sc-btn sc-btn-xs', title: t('inspector.fitTitle'), onclick: () => O.setTransform(state.id, layer, null) }, t('inspector.fit')),
         ),
-        ...TF_FIELDS.map(([k, name]) => div({ class: 'og-field sc-field' }, span({ class: 'og-label sc-field-label' }, name), tf[k])),
+        ...TF_FIELDS.map(([k, name]) => div({ class: 'sc-field' }, span({ class: 'sc-field-label' }, name), tf[k])),
         div({ class: 'og-sec-h', style: 'margin:8px 0 4px' }, t('inspector.crop')),
-        ...CROP.map(([k, name]) => div({ class: 'og-field sc-field' }, span({ class: 'og-label sc-field-label' }, name), tf[`crop.${k}`])),
+        ...CROP.map(([k, name]) => div({ class: 'sc-field' }, span({ class: 'sc-field-label' }, name), tf[`crop.${k}`])),
       ),
     );
     syncValues();
@@ -331,8 +328,8 @@ export function mount(el, ctx) {
     const target = layer;
     const renderer = state.id;
     let file = null;
-    const nameIn = input({ class: 'og-in', value: target.label ?? target.name, spellcheck: false, autocomplete: 'off' });
-    const thumbIn = input({ class: 'og-in', type: 'file', accept: 'image/*' });
+    const nameIn = input({ class: 'sc-input', value: target.label ?? target.name, spellcheck: false, autocomplete: 'off' });
+    const thumbIn = input({ class: 'sc-input', type: 'file', accept: 'image/*' });
     thumbIn.onchange = () => (file = thumbIn.files?.[0] ?? null);
     const dlg = document.createElement('dialog');
     dlg.className = 'og-dialog';
@@ -374,8 +371,8 @@ export function mount(el, ctx) {
       heading,
       div(
         { class: 'og-dialog-body' },
-        div({ class: 'og-field sc-field' }, label({ class: 'og-label sc-field-label' }, b(t('presets.name'))), nameIn),
-        div({ class: 'og-field sc-field', style: 'margin-top:8px' }, label({ class: 'og-label sc-field-label' }, b(t('presets.thumbnail'))), thumbIn),
+        div({ class: 'sc-field' }, label({ class: 'sc-field-label' }, b(t('presets.name'))), nameIn),
+        div({ class: 'sc-field', style: 'margin-top:8px' }, label({ class: 'sc-field-label' }, b(t('presets.thumbnail'))), thumbIn),
         div({ class: 'og-hint' }, t('presets.thumbnailHint')),
       ),
       div({ class: 'og-dialog-actions' }, button({ type: 'button', class: 'sc-btn', onclick: () => dlg.close() }, t('inspector.cancel')), save),

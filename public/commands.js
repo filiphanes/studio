@@ -2,15 +2,16 @@
  * Command registry, shared by the shell and every extension frontend.
  * Import-mapped as `@studio/commands` and passed to panels as `ctx.commands`.
  *
- *   Commands   { id, keys:[combo], scope:'global'|'panel' } for backend commands (KV command.<ext>.<id>).
+ *   Commands   { id, keys:[combo], scope:'global'|'panel' }.
  *              The things a station operator can do: "Hide / show lyrics", "Next verse", "Blackout", "Maximize area".
- *              Extension backends register theirs at runtime (ctx.commands.register) so they are listed even when
- *              no panel is open; the shell and panels define their own with define(). Titles and descriptions are
+ *              Extensions declare theirs in their manifests; panel-ctx.js defines them while the backend runs, so
+ *              they are listed even when no panel is open; the shell and panels define their own with define(). Titles and descriptions are
  *              locale keys `commands.<id>[.description]` in the extension's catalog, not data in KV.
- *   Handlers   handle(id, fn, { element }) attaches the behaviour (ctx.commands.handle scopes it to the panel).
- *              A backend command's fallback is a request on `command.<ext>.<id>`, which the extension backend serves:
- *              its reply confirms the command, a failure is toasted. A panel handler can supply context (the
- *              selected channel/source) before forwarding.
+ *   Handlers   handle(id, fn, { element, extension }) attaches the behaviour (ctx.commands.handle scopes it to
+ *              the panel). A backend command's fallback is a request on `command.<ext>.<id>`, which the
+ *              extension backend serves: its reply confirms the command, a failure is toasted. A panel supplies
+ *              context (the selected channel/source) with context(fn, { element }), which the fallback receives
+ *              as its argument; a panel-scoped key only reaches the handler of its own extension.
  *   Running    run(id) performs a command from anywhere (buttons, the Commands panel, other code). It prefers the
  *              focused or most recently used panel's handler, then the backend fallback.
  *   Shortcuts  keys are bindings of commands. `keys` in the definition are the defaults; user overrides live in KV
@@ -22,13 +23,13 @@
  *
  * Combos are lowercase, modifiers first: "h", "shift+arrowright", "ctrl+space", "alt+1".
  */
-export const VERSION = '2.0.0';
-
 const commands = new Map(); // id → { meta, handlers: Set<{ fn, element }> }
 let overrides = {};
 let persist = null;
 const listeners = new Set();
 const lastUsed = new WeakMap(); // element → timestamp of last interaction
+const contexts = new WeakMap(); // .panel-root → () => arg for the panel's backend commands
+let lastPanel = null; // the panel element the operator last interacted with
 export const state = { capturing: false };
 
 const notify = () => listeners.forEach((fn) => fn());
@@ -52,11 +53,18 @@ export function undefine(id) {
 }
 
 /** Attach a handler; fn(event, combo, arg). `event`/`combo` are null when the command is run() directly. Returns an unregister function. */
-export function handle(id, fn, { element = null } = {}) {
+export function handle(id, fn, { element = null, extension = null } = {}) {
   if (!commands.has(id)) define({ id, title: id });
-  const h = { fn, element };
+  const h = { fn, element, extension };
   commands.get(id).handlers.add(h);
   return () => commands.get(id)?.handlers.delete(h);
+}
+
+/** Where a panel's backend command gets its argument (its selected channel/source). */
+export function context(fn, { element = null } = {}) {
+  if (!element) return () => {};
+  contexts.set(element, fn);
+  return () => contexts.delete(element);
 }
 
 export const has = (id) => commands.has(id);
@@ -119,6 +127,12 @@ export function format(combo) {
 
 const typingTarget = (el) => el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
 
+const panelOf = (el) => el?.closest?.('.panel-root') ?? null;
+
+/** The element-less handler of the panel's extension: the backend command's fallback. */
+const backendFallback = (hs, panel, extension) =>
+  (panel && extension ? hs.find((h) => !h.element && h.extension === extension) : null) ?? null;
+
 /** Which handler should run: the focused panel's, else the most recently used panel's, else an element-less fallback. */
 function pickHandler(a, scope) {
   const focused = document.activeElement;
@@ -130,10 +144,13 @@ function pickHandler(a, scope) {
   // bar, the page body (a plain div never takes focus). The panel the operator last used keeps its keys,
   // but a *different* focused panel always wins: its own bindings come first and stray presses must not
   // reach another panel.
-  if (!focused?.closest?.('.panel-root')) {
-    return hs.filter((h) => h.element?.isConnected).sort((x, y) => (lastUsed.get(y.element) ?? 0) - (lastUsed.get(x.element) ?? 0))[0] ?? null;
+  const focusedPanel = panelOf(focused);
+  if (!focusedPanel) {
+    const last = hs.filter((h) => h.element?.isConnected).sort((x, y) => (lastUsed.get(y.element) ?? 0) - (lastUsed.get(x.element) ?? 0))[0] ?? null;
+    if (last) return last;
   }
-  return null;
+  // No element handler: the panel's own backend command is the fallback (and only its own extension's).
+  return backendFallback(hs, focusedPanel ?? lastPanel, a.meta.extension);
 }
 
 function invoke(a, h, e, combo, arg) {
@@ -151,7 +168,9 @@ function invoke(a, h, e, combo, arg) {
 function handlerRank(h) {
   const focused = document.activeElement;
   if (h.element?.contains(focused)) return 2;
-  if (!focused?.closest?.('.panel-root') && h.element?.isConnected) return 1;
+  const focusedPanel = panelOf(focused);
+  if (!h.element && h.extension && (focusedPanel ?? lastPanel)?.dataset.extension === h.extension) return focusedPanel ? 2 : 1;
+  if (!focusedPanel && h.element?.isConnected) return 1;
   return 0;
 }
 
@@ -167,7 +186,9 @@ export function run(id, arg) {
 /** Seed "most recently used" for a panel (the engine marks the focused pane's panel, so panel-scoped keys
  *  work right after loading a station, before the first click). */
 export const markUsed = (element) => {
-  if (element instanceof Element) lastUsed.set(element, performance.now());
+  if (!(element instanceof Element)) return;
+  lastUsed.set(element, performance.now());
+  lastPanel = panelOf(element);
 };
 
 let installed = false;
@@ -206,7 +227,10 @@ export function install() {
       if (!best) return;
       e.preventDefault();
       e.stopPropagation();
-      invoke(best.a, best.h, e, combo);
+      // A backend fallback gets the panel's context (its selected channel/source) as the argument.
+      const panel = panelOf(e.target) ?? lastPanel;
+      const arg = !best.h.element && panel && best.h.extension === panel.dataset.extension ? contexts.get(panel)?.() : undefined;
+      invoke(best.a, best.h, e, combo, arg);
     },
     true,
   );

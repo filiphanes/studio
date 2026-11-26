@@ -3,6 +3,7 @@
     "name": "Image + message",
     "description": "Picture beside a message, with reveal animation.",
     "id": "image-with-message",
+    "mediaKind": "image",
     "version": "1",
     "supportsRealTime": true,
     "supportsNonRealTime": false,

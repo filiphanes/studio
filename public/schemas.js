@@ -7,6 +7,7 @@
  *   schemaFor('media.program.volume')    → { extId: 'media', kind: 'kv', pattern, schema } | null  (a property)
  *   commandSchemaFor('media.playPause')  → { extId: 'media', kind: 'command', pattern, schema, def } | null (its input)
  *   busSchemaFor('dmx.main.output')      → { extId: 'dmx', kind: 'bus', pattern, schema } | null   (a stream)
+ *   linkRecords()                        → read-only records whose fields can feed another extension's links
  *   schemaT(extId)                       → (key, params) => translated label in the owner's catalog
  *   onSchemasChange(fn)                  → schemas (or their catalogs) changed; re-render open forms
  *
@@ -15,10 +16,9 @@
  */
 import { extensionList, onExtensionsChange } from './extensions.js';
 import { t } from './i18n.js';
-import { matchSchema, schemaEntries } from './schema-registry.js';
+import { linkableRecords, matchSchema, schemaEntries } from './schema-registry.js';
 
 const listeners = new Set();
-let stamp = '';
 let entries = [];
 
 const notify = () => {
@@ -31,37 +31,35 @@ const notify = () => {
   }
 };
 
-const rebuild = () => {
-  const list = extensionList();
-  // The manifest arrives after the ext.<id> status, so the revision alone would not notice it (the
-  // declarations' key lists are part of the stamp). A UI save bumps rev; a new/removed entry changes the keys.
-  const keys = (o) => (o && typeof o === 'object' ? Object.keys(o).join(',') : '');
-  const next = list.map((e) => `${e.id}:${e.rev ?? ''}:${keys(e.properties)}:${keys(e.commands)}:${keys(e.events)}`).join('|');
-  if (next !== stamp) {
-    stamp = next;
-    entries = schemaEntries(list);
-  }
-  return entries;
-};
+const rebuild = () => (entries = schemaEntries(extensionList()));
 
-onExtensionsChange(() => {
-  const before = stamp;
+// Only a declaration (or its catalogs) changing rebuilds; status-only updates (pid, uptime) must not re-render
+// open forms.
+onExtensionsChange((_id, change) => {
+  if (!change.manifest && !change.state) return;
   rebuild();
-  if (stamp !== before) notify(); // status-only updates (pid, uptime) must not rebuild open forms
+  notify();
 });
 rebuild();
 
-/** The current entries (rebuilt lazily when an extension's manifest revision changes). */
-export const schemaList = () => rebuild();
+/** The current entries (rebuilt when an extension's declaration changes). */
+export const schemaList = () => entries;
 
 /** The schema for one KV key, or null. */
-export const schemaFor = (key) => matchSchema(rebuild(), 'kv', key);
+export const schemaFor = (key) => matchSchema(entries, 'kv', key);
 
 /** The input schema of one command (`<ext>.<id>`), or null when it declares none. */
-export const commandSchemaFor = (id) => matchSchema(rebuild(), 'command', id);
+export const commandSchemaFor = (id) => matchSchema(entries, 'command', id);
 
 /** The schema for one bus subject, or null. */
-export const busSchemaFor = (subject) => matchSchema(rebuild(), 'bus', subject);
+export const busSchemaFor = (subject) => matchSchema(entries, 'bus', subject);
+
+/**
+ * Read-only records that declare link values (`x-ui.link`) and/or a visibility value
+ * (`x-ui.visibility`): the live outputs another extension can follow, such as `lyrics.live` or
+ * `media.*.live`. The owner declares which fields are useful links; a consumer never hard-codes them.
+ */
+export const linkRecords = () => linkableRecords(entries);
 
 /** A translator scoped to the schema owner's catalogs (falls back to the shell, like every panel). */
 export const schemaT = (extId) => (key, params) => t(key, params, extId);

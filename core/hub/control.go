@@ -11,8 +11,8 @@ import (
 )
 
 // The NATS service "studio-hub" (Services Framework: `nats micro info studio-hub`): a thin adapter from requests to
-// the manager's operations, plus the hub clock. Replies are CBOR (core/wire): { ok: true }; failures are standard
-// service errors (400 bad payload, 500).
+// the manager's operations, plus the hub clock. Replies are JSON: { ok: true }; failures are standard service
+// errors (400 bad payload, 500).
 //
 //	hub.ext.reload  extension id, or no payload to rescan     hub.ext.restart / .kill  extension id
 //	hub.ext.toggle  { id, enabled }

@@ -10,7 +10,7 @@
  * Click selects the topmost source under the pointer (shared with Sources and Inspector).
  */
 export const icon = 'compositor'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
-import { openMenu } from '@studio/layout-engine';
+import { openMenu } from '@studio/ui-kit';
 import { draggedGraphic, hasGraphicDrop, ograf, sourcesOf, selection, RENDERER_PAGE } from '../common.js';
 
 const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
@@ -338,9 +338,14 @@ export function mount(el, ctx) {
     channel = id;
     ctx.state.set({ renderer: id });
     watch(id);
-    rsel.value = id;
+    picker.setValue(id);
   };
-  const rsel = ctx.header.addSelect({ title: t('layers.renderer'), onChange: (id) => setChannel(id) });
+  const picker = ctx.ui.channelPicker(ctx, {
+    ext: 'ograf',
+    value: channel,
+    onChange: (id) => setChannel(id),
+    title: t('layers.renderer'),
+  });
   ctx.header.addToggle({
     icon: '⌖',
     label: t('compositor.snap'),
@@ -385,9 +390,9 @@ export function mount(el, ctx) {
   // Channel options (Program · 1920×1080, …) and follow selection changes made in the other OGraf panels.
   // Channels are live from the renderer instances; a channel added in the Sources menu appears here too.
   const offRenderers = O.onRenderers((rs) => {
-    if (!rs.some((r) => r.id === channel)) channel = rs.some((r) => r.id === selection.get().renderer) ? selection.get().renderer : rs[0]?.id ?? null;
-    rsel.setOptions(rs.map((r) => ({ value: r.id, label: r.name })));
-    rsel.value = channel ?? '';
+    picker.setChannels(rs, { prefer: selection.get().renderer });
+    if (!channel) setChannel(picker.value);
+    else picker.setValue(channel);
     if (channel) watch(channel);
   });
   requestAnimationFrame(fit);

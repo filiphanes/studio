@@ -23,7 +23,7 @@ import (
 )
 
 // HTTP: routing, generic static files, /api/info and the bridge to extension HTTP mounts. What pages need
-// beyond plain files (the import map, generated MF manifests) is ui.go's business.
+// beyond plain files (the import map, vendored packages, layout URLs) is ui.go's business.
 
 var mimeTypes = map[string]string{
 	".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".mjs": "application/javascript; charset=utf-8",

@@ -6,7 +6,7 @@
  * (and which) OGraf sources consume the channel is not its concern.
  */
 export const icon = 'media'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
-import { openMenu } from '@studio/layout-engine';
+import { idFrom } from '@studio/subject';
 import { iconEl } from '@studio/ui-kit';
 import {
   MEDIA_CHANNEL_KINDS,
@@ -17,7 +17,8 @@ import {
   mediaEnded,
   mediaKindOfFile,
   mediaTitle,
-} from '@studio/media-channel';
+} from '../media-channel.js';
+import { MIN_TRIM, createTimeline, round1 } from '../timeline.js';
 
 const CSS = `
 .md-panel { display:flex; flex-direction:column; height:100%; min-height:0; outline:none; position:relative; }
@@ -96,10 +97,10 @@ const CSS = `
 `;
 
 export function mount(el, ctx) {
-  const { van, t, ui } = ctx;
+  const { van, t } = ctx;
   const { div, span, input } = van.tags;
   const files = ctx.files.in('ograf'); // the shared media store (files/ograf/media/…); no OGraf runtime state
-  ctx.presenter?.injectCss?.('media-panel', CSS);
+  ctx.ui.injectCss('media-panel', CSS);
 
   const channels = van.state([]);
   const live = van.state(null);
@@ -121,15 +122,7 @@ export function mount(el, ctx) {
   const thumbs = new Set();
   let disposed = false;
 
-  const MIN_TRIM = 0.2; // seconds; neither marker may cross the other
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-  const round1 = (v) => Math.round(v * 10) / 10;
-  // Trim markers are adjusted in 0.1 s steps, so show a tenth only when there is one.
-  const formatTrimTime = (seconds) => {
-    const total = Math.round(Math.max(0, Number(seconds) || 0) * 10);
-    const whole = formatMediaTime(Math.floor(total / 10));
-    return total % 10 ? `${whole}.${total % 10}` : whole;
-  };
 
   const channel = () => channels.val.find((c) => c.id === channelId) ?? null;
   const chId = () => `media.${channelId}`;
@@ -190,43 +183,10 @@ export function mount(el, ctx) {
     if (posters.has(url)) return posters.get(url);
     const task = { url };
     posters.set(url, task);
-    probeAudioDuration(url)
+    probeFileDuration(url, 'audio')
       .then((duration) => Object.assign(task, { duration }))
       .catch(() => Object.assign(task, { error: true }));
     return task;
-  }
-
-  function probeAudioDuration(url) {
-    return new Promise((resolve, reject) => {
-      const audio = document.createElement('audio');
-      audioProbes.add(audio);
-      audio.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
-      document.body.append(audio);
-      let done = false;
-      const finish = (fn, value) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        try {
-          audio.removeAttribute('src');
-          audio.load();
-        } catch {
-          /* ignore */
-        }
-        audioProbes.delete(audio);
-        audio.remove();
-        fn(value);
-      };
-      const timer = setTimeout(() => finish(reject, new Error('metadata timeout')), 8000);
-      audio.preload = 'metadata';
-      audio.onloadedmetadata = () => {
-        const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
-        if (duration) finish(resolve, duration);
-        else finish(reject, new Error('unknown duration'));
-      };
-      audio.onerror = () => finish(reject, new Error('unsupported media'));
-      audio.src = url;
-    });
   }
 
   // Metadata only: a live URL may be cross-origin, so no canvas and no frame decode. This is also
@@ -391,13 +351,13 @@ export function mount(el, ctx) {
   // ── channel parameters ──────────────────────────────────────────────
   // State is the interface: taking a file, seeking, trimming, loop, volume and speed are writes of the
   // channel's parameters (media.<channel>.<param>), which the backend applies for every station. Fast
-  // controls (the scrubber, sliders) use kv.set: latest-wins, one write in flight. The relative transport
+  // controls (the scrubber, sliders) use latest-wins writes, one write in flight. The relative transport
   // changes (play/pause, stop, restart) are backend commands.
   const toastError = (err) => ctx.toast?.(t('error', { error: err.message }), 'error');
+  const paramError = (err) => t('error', { error: err.message });
   const param = (name, value, { fast = false } = {}) => {
     if (!channelId) return Promise.resolve();
-    const key = `media.${channelId}.${name}`;
-    return (fast ? ctx.kv.set(key, value) : ctx.kv.put(key, value)).catch(toastError);
+    return ctx.kv.write(`media.${channelId}.${name}`, value, { latest: fast, message: paramError });
   };
 
   const hubNow = () => (typeof ctx.bus?.now === 'function' ? ctx.bus.now() : Date.now());
@@ -456,15 +416,13 @@ export function mount(el, ctx) {
   let tl = null; // the timeline widgets; null when the item is a still image
   let toolRefs = null;
   let ticker = 0;
-  let seekDrag = null; // seconds under the pointer while scrubbing the rail
-  let trimDrag = null; // { edge, s0, e0, start, end, x, width, span } while dragging an in/out marker
   let pendingTrim = null; // optimistic {start,end} after a marker release, until KV reflects it
   let pendingSeek = null; // optimistic playhead after a seek, until the committed position catches up
   let playBtn = null; // the transport play/pause button, updated without rebuilding the row
   let stopBtn = null;
   const keyHint = (id) => {
     const key = ctx.commands.keysFor?.(id)?.[0];
-    return key ? ` (${ui.keyLabel(key)})` : '';
+    return key ? ` (${ctx.commands.format(key)})` : '';
   };
 
   /** The full duration the timeline spans (trim end, live duration or poster metadata). */
@@ -478,8 +436,9 @@ export function mount(el, ctx) {
     const l = live.val;
     const span = timelineSpan();
     if (!(span > 0)) return { start: 0, end: 0, span: 0 };
-    const source = trimDrag ?? pendingTrim;
-    if (pendingTrim && !trimDrag && performance.now() - pendingTrim.at > 2000) pendingTrim = null;
+    const drag = tl?.trimDrag;
+    const source = drag ?? pendingTrim;
+    if (pendingTrim && !drag && performance.now() - pendingTrim.at > 2000) pendingTrim = null;
     const rawStart = Math.max(0, source ? source.start : Number(l?.start) || 0);
     const rawEnd = Math.max(0, source ? source.end : Number(l?.end) || 0);
     const end = rawEnd > 0 ? Math.min(rawEnd, span) : span;
@@ -560,9 +519,8 @@ export function mount(el, ctx) {
     if (document.activeElement !== speed) speed.value = String(Number(l?.speed ?? 1));
   }
 
-  /** The play button switches to play (restart) when a non-looping item has reached its end. */
-  function updatePlayButton() {
-    if (!playBtn) return;
+  /** The play button's label, icon and disabled state (also used when building the transport row). */
+  function playState() {
     const l = live.val;
     const still = !!l?.file && (l.itemKind ?? mediaKindOfFile(l.file)) === 'image';
     const onAir = !!l?.file && !l.blank;
@@ -570,72 +528,33 @@ export function mount(el, ctx) {
     const ended = onAir && !still && liveEnded();
     const label = !onAir ? t('play') : paused ? t('resume') : still ? t('play') : ended ? t('restart') : t('pause');
     const glyph = !onAir || paused || still || ended ? 'play' : 'pause';
-    if (playBtn.dataset.icon !== glyph) {
-      playBtn.dataset.icon = glyph;
-      playBtn.replaceChildren(iconEl(glyph, { size: 14 }));
+    return { label, glyph, disabled: still && onAir && !paused, onAir, ended };
+  }
+
+  /** The play button switches to play (restart) when a non-looping item has reached its end. */
+  function updatePlayButton() {
+    if (!playBtn) return;
+    const state = playState();
+    if (playBtn.dataset.icon !== state.glyph) {
+      playBtn.dataset.icon = state.glyph;
+      playBtn.replaceChildren(iconEl(state.glyph, { size: 14 }));
     }
-    const title = `${label}${keyHint('media.playPause')}`;
+    const title = `${state.label}${keyHint('media.playPause')}`;
     if (playBtn.title !== title) playBtn.title = title;
-    if (playBtn.getAttribute('aria-label') !== label) playBtn.setAttribute('aria-label', label);
-    playBtn.disabled = still && onAir && !paused;
-    if (stopBtn) stopBtn.disabled = !onAir;
+    if (playBtn.getAttribute('aria-label') !== state.label) playBtn.setAttribute('aria-label', state.label);
+    playBtn.disabled = state.disabled;
+    if (stopBtn) stopBtn.disabled = !state.onAir;
   }
 
   function updateTimeUi() {
-    const l = live.val;
     updatePlayButton();
     const span = timelineSpan();
     const { start, end } = trimValues();
-    const raw = seekDrag != null ? seekDrag : displayElapsed();
+    const raw = tl?.seekValue ?? displayElapsed();
     const shown = span > 0 ? clamp(raw, 0, end > 0 ? end : span) : Math.max(0, raw);
     if (nowEl) nowEl.textContent = formatMediaTime(shown);
     if (durEl) durEl.textContent = span > 0 ? formatMediaTime(span) : '—';
-    if (!tl) return;
-
-    const pct = (seconds) => (span > 0 ? clamp((seconds / span) * 100, 0, 100) : 0);
-    const active = span > 0;
-    const ps = pct(start);
-    const pe = pct(end);
-    const ph = pct(clamp(shown, start, end));
-    tl.el.classList.toggle('empty', !active);
-    tl.seek.tabIndex = active ? 0 : -1;
-    tl.seek.setAttribute('aria-disabled', String(!active));
-    tl.startH.tabIndex = active ? 0 : -1;
-    tl.endH.tabIndex = active ? 0 : -1;
-    if (!active) return;
-
-    tl.range.style.left = `${ps}%`;
-    tl.range.style.right = `${100 - pe}%`;
-    tl.fill.style.left = `${ps}%`;
-    tl.fill.style.width = `${Math.max(0, ph - ps)}%`;
-    tl.head.style.left = `${ph}%`;
-    tl.startH.style.left = `${ps}%`;
-    tl.endH.style.left = `${pe}%`;
-
-    const placeTip = (tip, percent, text, edge) => {
-      tip.style.left = `${percent}%`;
-      tip.classList.toggle('edge-l', percent < 7);
-      tip.classList.toggle('edge-r', percent > 93);
-      if (tip.textContent !== text) tip.textContent = text;
-      tip.title = `${edge === 'start' ? t('start') : t('end')} · ${text}`;
-    };
-    placeTip(tl.startTip, ps, formatTrimTime(start), 'start');
-    placeTip(tl.endTip, pe, formatTrimTime(end), 'end');
-
-    tl.seek.setAttribute('aria-valuemin', String(round1(start)));
-    tl.seek.setAttribute('aria-valuemax', String(round1(end)));
-    tl.seek.setAttribute('aria-valuenow', String(round1(clamp(shown, start, end))));
-    tl.seek.setAttribute('aria-valuetext', `${formatMediaTime(shown)} / ${formatMediaTime(span)}`);
-    const gap = Math.min(MIN_TRIM, span);
-    tl.startH.setAttribute('aria-valuemax', String(round1(Math.max(0, end - gap))));
-    tl.startH.setAttribute('aria-valuenow', String(round1(start)));
-    tl.startH.setAttribute('aria-valuetext', formatTrimTime(start));
-    tl.startH.title = `${t('start')} · ${formatTrimTime(start)}`;
-    tl.endH.setAttribute('aria-valuemin', String(round1(Math.min(span, start + gap))));
-    tl.endH.setAttribute('aria-valuemax', String(round1(span)));
-    tl.endH.setAttribute('aria-valuenow', String(round1(end)));
-    tl.endH.setAttribute('aria-valuetext', formatTrimTime(end));
-    tl.endH.title = `${t('end')} · ${formatTrimTime(end)}`;
+    tl?.update({ span, start, end, shown });
   }
 
   function seekTo(seconds) {
@@ -644,140 +563,6 @@ export function mount(el, ctx) {
     pendingSeek = { value, at: performance.now() };
     param('position', value, { fast: true });
     updateTimeUi();
-  }
-
-  /** One full-width rail: trim band, in/out markers and the playhead share the same scale. */
-  function buildTimeline() {
-    const rail = div({ class: 'md-tl-rail' });
-    const range = div({ class: 'md-tl-range' });
-    const fill = div({ class: 'md-tl-fill' });
-    const head = div({ class: 'md-tl-head' });
-    const seek = div({ class: 'md-tl-seek', role: 'slider', tabindex: '0', 'aria-label': t('seek') });
-    const startH = div(
-      { class: 'md-tl-handle md-tl-in', role: 'slider', tabindex: '0', 'aria-label': t('start'), title: t('start') },
-      div({ class: 'md-tl-grip' }),
-    );
-    const endH = div(
-      { class: 'md-tl-handle md-tl-out', role: 'slider', tabindex: '0', 'aria-label': t('end'), title: t('end') },
-      div({ class: 'md-tl-grip' }),
-    );
-    rail.append(range, fill, head, seek, startH, endH);
-    const startTip = span({ class: 'md-tl-tip', 'aria-hidden': 'true' });
-    const endTip = span({ class: 'md-tl-tip', 'aria-hidden': 'true' });
-    const el = div({ class: 'md-tl' }, rail, div({ class: 'md-tl-tips' }, startTip, endTip));
-
-    const secondsAt = (clientX) => {
-      const span = timelineSpan();
-      const rect = seek.getBoundingClientRect();
-      return span > 0 ? clamp(((clientX - rect.left) / Math.max(1, rect.width)) * span, 0, span) : 0;
-    };
-    const scrub = (e) => {
-      seekDrag = secondsAt(e.clientX);
-      updateTimeUi();
-    };
-
-    seek.addEventListener('pointerdown', (e) => {
-      if (e.button > 0 || !(timelineSpan() > 0)) return;
-      e.preventDefault();
-      seek.setPointerCapture(e.pointerId);
-      seek.focus({ preventScroll: true });
-      el.classList.add('dragging');
-      scrub(e);
-    });
-    seek.addEventListener('pointermove', (e) => {
-      if (seekDrag == null) return;
-      scrub(e);
-    });
-    const endScrub = (e) => {
-      if (seekDrag == null) return;
-      const value = seekDrag;
-      seekDrag = null;
-      el.classList.remove('dragging');
-      try {
-        seek.releasePointerCapture(e.pointerId);
-      } catch {
-        /* already released */
-      }
-      seekTo(value);
-    };
-    seek.addEventListener('pointerup', endScrub);
-    seek.addEventListener('pointercancel', endScrub);
-    seek.addEventListener('keydown', (e) => {
-      const span = timelineSpan();
-      if (!(span > 0)) return;
-      const { start, end } = trimValues();
-      // Keyboard steps start from the last committed position, not the interpolated playhead.
-      let v = clamp(pendingSeek ? pendingSeek.value : currentElapsed(), start, end);
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') v -= e.shiftKey ? 5 : 1;
-      else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') v += e.shiftKey ? 5 : 1;
-      else if (e.key === 'Home') v = start;
-      else if (e.key === 'End') v = end;
-      else return;
-      e.preventDefault();
-      seekTo(v);
-    });
-
-    const wireHandle = (edge, elHandle) => {
-      elHandle.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const span = timelineSpan();
-        if (e.button > 0 || !(span > 0)) return;
-        const { start, end } = trimValues();
-        trimDrag = { edge, s0: start, e0: end, start, end, x: e.clientX, width: Math.max(1, rail.getBoundingClientRect().width), span };
-        elHandle.setPointerCapture(e.pointerId);
-        elHandle.focus({ preventScroll: true });
-        elHandle.classList.add('dragging');
-        el.classList.add('dragging');
-      });
-      elHandle.addEventListener('pointermove', (e) => {
-        if (!trimDrag || trimDrag.edge !== edge) return;
-        const delta = ((e.clientX - trimDrag.x) / trimDrag.width) * trimDrag.span;
-        const gap = Math.min(MIN_TRIM, trimDrag.span);
-        if (edge === 'start') trimDrag.start = clamp(round1(trimDrag.s0 + delta), 0, Math.max(0, trimDrag.e0 - gap));
-        else trimDrag.end = clamp(round1(trimDrag.e0 + delta), Math.min(trimDrag.span, trimDrag.s0 + gap), trimDrag.span);
-        updateTimeUi();
-      });
-      const finish = (e) => {
-        if (!trimDrag || trimDrag.edge !== edge) return;
-        elHandle.classList.remove('dragging');
-        el.classList.remove('dragging');
-        try {
-          elHandle.releasePointerCapture(e.pointerId);
-        } catch {
-          /* already released */
-        }
-        const span = trimDrag.span;
-        const start = Math.max(0, trimDrag.start);
-        const end = Math.max(start, trimDrag.end);
-        trimDrag = null;
-        commitTrim(start, end, span);
-      };
-      elHandle.addEventListener('pointerup', finish);
-      elHandle.addEventListener('pointercancel', finish);
-      elHandle.addEventListener('keydown', (e) => {
-        const span = timelineSpan();
-        if (!(span > 0)) return;
-        const { start, end } = trimValues();
-        const gap = Math.min(MIN_TRIM, span);
-        let v = edge === 'start' ? start : end;
-        const step = e.shiftKey ? 1 : 0.1;
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') v -= step;
-        else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') v += step;
-        else if (e.key === 'Home') v = 0;
-        else if (e.key === 'End') v = edge === 'start' ? end - gap : span;
-        else return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (edge === 'start') v = clamp(round1(v), 0, Math.max(0, end - gap));
-        else v = clamp(round1(v), Math.min(span, start + gap), span);
-        commitTrim(edge === 'start' ? v : start, edge === 'start' ? end : v, span);
-      });
-    };
-    wireHandle('start', startH);
-    wireHandle('end', endH);
-
-    return { el, rail, seek, range, fill, head, startH, endH, startTip, endTip };
   }
 
   function buildTools(l) {
@@ -851,16 +636,13 @@ export function mount(el, ctx) {
     }
     const itemKind = l.itemKind ?? mediaKindOfFile(l.file);
     const onAir = !l.blank;
-    const paused = onAir && !!l.paused;
-    const still = itemKind === 'image';
-    const ended = onAir && !still && liveEnded();
-    const playLabel = !onAir ? t('play') : paused ? t('resume') : still ? t('play') : ended ? t('restart') : t('pause');
+    const play = playState();
     playBtn = ctx.ui.Btn({
       class: 'md-play',
-      icon: !onAir || paused || still || ended ? 'play' : 'pause',
-      title: `${playLabel}${keyHint('media.playPause')}`,
-      disabled: still && onAir && !paused,
-      onClick: () => forward(liveEnded() ? 'restart' : 'playPause'),
+      icon: play.glyph,
+      title: `${play.label}${keyHint('media.playPause')}`,
+      disabled: play.disabled,
+      onClick: () => forward(play.ended ? 'restart' : 'playPause'),
     });
     stopBtn = ctx.ui.Btn({
       class: 'md-play stop',
@@ -884,7 +666,15 @@ export function mount(el, ctx) {
     nowEl = span({ class: 'md-now' }, formatMediaTime(0));
     durEl = span({ class: 'md-dur' }, '—');
     top.append(span({ class: 'md-time' }, nowEl, ' / ', durEl));
-    tl = buildTimeline();
+    tl = createTimeline({
+      t,
+      getSpan: timelineSpan,
+      getTrim: trimValues,
+      getPlayhead: () => (pendingSeek ? pendingSeek.value : currentElapsed()),
+      onSeek: seekTo,
+      onTrim: commitTrim,
+      onUpdate: updateTimeUi,
+    });
     transportEl.replaceChildren(top, tl.el, buildTools(l));
     updateTimeUi();
     updateTools();
@@ -952,16 +742,10 @@ export function mount(el, ctx) {
   }
 
   // ── header / channel menu ───────────────────────────────────────────
-  let rsel = null;
   // Channels are instances: one KV record channel.media.<id> each; the backend brings them up or down.
-  const putChannel = (c) => ctx.kv.put(`channel.media.${c.id}`, { name: c.name, kind: c.kind, ...(Number.isInteger(c.order) ? { order: c.order } : {}) }).catch(toastError);
-  const deleteChannel = (id) => ctx.kv.delete(`channel.media.${id}`).catch(toastError);
-  const nextChannelId = (base, list) => {
-    const stem = String(base || 'channel').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'channel';
-    let id = stem;
-    for (let i = 2; list.some((c) => c.id === id); i++) id = `${stem}-${i}`;
-    return id;
-  };
+  const putChannel = (c) => ctx.kv.write(`channel.media.${c.id}`, { name: c.name, kind: c.kind, ...(Number.isInteger(c.order) ? { order: c.order } : {}) }, { message: paramError });
+  const deleteChannel = (id) => ctx.kv.write(`channel.media.${id}`, undefined, { message: paramError });
+  const nextChannelId = (base, list) => idFrom(base, list.map((c) => c.id), { max: 40, fallback: 'channel', numericPrefix: 'layer' });
   const kindLabel = (kind) => t(`kind.${kind}`);
   const addChannel = (kind) => {
     const list = channels.val;
@@ -991,27 +775,21 @@ export function mount(el, ctx) {
     deleteChannel(ch.id);
     applyChannel(rest[0]?.id ?? null);
   };
-  const channelMenu = (anchor) => {
-    const ch = channel();
-    openMenu(
-      anchor,
-      [
-        { group: t('channel.add') },
-        ...MEDIA_CHANNEL_KINDS.map((k) => ({ icon: '＋', label: kindLabel(k), onClick: () => addChannel(k) })),
-        ...(ch
-          ? [
-              '-',
-              { icon: '✎', label: t('channel.rename'), onClick: renameChannel },
-              { group: t('channel.kind') },
-              ...MEDIA_CHANNEL_KINDS.map((k) => ({ icon: '◉', label: kindLabel(k), active: ch.kind === k, onClick: () => setChannelKind(k) })),
-              '-',
-              { icon: '✕', label: t('channel.remove'), onClick: removeChannel },
-            ]
-          : []),
-      ],
-      { fromKeyboard: true },
-    );
-  };
+  const rsel = ctx.ui.channelPicker(ctx, {
+    ext: 'media',
+    value: channelId,
+    onChange: (id) => applyChannel(id),
+    title: t('channel.title'),
+    menu: true,
+    labels: { add: t('channel.add'), rename: t('channel.rename'), remove: t('channel.remove'), menu: t('channel.menu'), error: paramError },
+    addItems: () => MEDIA_CHANNEL_KINDS.map((k) => ({ icon: 'plus', label: kindLabel(k), onClick: () => addChannel(k) })),
+    menuAfter: () => [
+      { group: t('channel.kind') },
+      ...MEDIA_CHANNEL_KINDS.map((k) => ({ icon: 'dot', label: kindLabel(k), active: channel()?.kind === k, onClick: () => setChannelKind(k) })),
+    ],
+    rename: renameChannel,
+    remove: removeChannel,
+  });
 
   // ── channel switching / watches ─────────────────────────────────────
   function watchLive() {
@@ -1047,12 +825,10 @@ export function mount(el, ctx) {
   function applyChannel(id) {
     channelId = id || null;
     ctx.state.set({ channel: channelId, dir });
-    if (rsel) rsel.value = channelId ?? '';
+    rsel.setValue(channelId);
     live.val = null;
     pendingSeek = null;
     pendingTrim = null;
-    seekDrag = null;
-    trimDrag = null;
     durationFor = null;
     watchLive();
     loadDir();
@@ -1072,19 +848,15 @@ export function mount(el, ctx) {
   });
   visible.observe(root);
 
-  // Kernel: channel list (channel.media.<id>, ordered by `order`, then name).
+  // Kernel: channel list (channel.media.<id>); the picker sorts by order, then name.
   const instanceMap = new Map();
   const setChannels = (list) => {
     const next = (Array.isArray(list) ? list : [])
       .filter((c) => c && typeof c.id === 'string' && c.id)
-      .map((c) => ({ id: c.id, name: c.name ?? c.id, kind: MEDIA_CHANNEL_KINDS.includes(c.kind) ? c.kind : 'any', order: Number.isInteger(c.order) ? c.order : undefined }))
-      .sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || a.name.localeCompare(b.name));
+      .map((c) => ({ id: c.id, name: c.name ?? c.id, kind: MEDIA_CHANNEL_KINDS.includes(c.kind) ? c.kind : 'any', order: Number.isInteger(c.order) ? c.order : undefined }));
     channels.val = next;
-    if (rsel) {
-      rsel.setOptions(next.map((c) => ({ value: c.id, label: c.name })));
-      rsel.value = channelId ?? '';
-    }
-    if (!next.some((c) => c.id === channelId) || !liveOff) applyChannel(next[0]?.id ?? null);
+    const chosen = rsel.setChannels(next, { prefer: channelId });
+    if (!liveOff || chosen !== channelId) applyChannel(chosen);
     else renderGrid();
   };
   const refreshChannels = () => setChannels([...instanceMap].map(([id, rec]) => ({ ...rec, id })));
@@ -1094,12 +866,10 @@ export function mount(el, ctx) {
     else instanceMap.delete(id);
     refreshChannels();
   });
-  rsel = ctx.header.addSelect({ title: t('channel.title'), options: [], value: channelId ?? '', onChange: (id) => applyChannel(id) });
-  ctx.header.addButton({ icon: '⋯', title: t('channel.menu'), onClick: (e) => channelMenu(e.currentTarget) });
   // The channel watch may have replayed before the selector existed.
   if (channels.val.length) setChannels(channels.val);
 
-  const backBtn = ctx.header.addButton({ icon: '‹', title: t('back'), onClick: () => enterDir(dir.split('/').slice(0, -1).join('/')) });
+  const backBtn = ctx.header.addButton({ icon: 'chevronLeft', title: t('back'), onClick: () => enterDir(dir.split('/').slice(0, -1).join('/')) });
   backBtn.el.hidden = !dir;
   const search = ctx.header.addInput({
     type: 'search',
@@ -1116,10 +886,9 @@ export function mount(el, ctx) {
     picker.value = '';
     upload(chosen);
   };
-  ctx.header.addButton({ icon: '⇪', title: t('upload'), onClick: () => picker.click() });
-  ctx.header.addButton({ icon: '⟳', title: t('refresh'), onClick: () => loadDir() });
-  ctx.header.addSeparator();
-  ctx.header.addButton({ icon: '⏮', title: t('restart'), onClick: () => forward('restart') });
+  ctx.header.addButton({ icon: 'upload', title: t('upload'), onClick: () => picker.click() });
+  ctx.header.addButton({ icon: 'refresh', title: t('refresh'), onClick: () => loadDir() });
+  ctx.header.addButton({ icon: 'skipBack', title: t('restart'), onClick: () => forward('restart') });
 
   async function upload(list) {
     if (!list?.length) return;
@@ -1201,13 +970,10 @@ export function mount(el, ctx) {
     refreshFiles.cancel?.();
   });
 
-  // The backend executes these commands (requests on command.media.<id>); this panel only says which channel
-  // it is showing. The playhead stays derived from the committed origin, so no position is sent back.
+  // The backend executes these commands; this panel only says which channel it is showing. A panel-scoped key
+  // gets that channel from ctx.commands.context; the buttons pass the same argument explicitly.
   const forward = (id) => {
-    if (!channelId) return;
-    ctx.bus.request(`command.media.${id}`, { channel: channelId }).catch(toastError);
+    if (channelId) ctx.commands.run(`media.${id}`, { channel: channelId });
   };
-  ctx.commands.handle('media.playPause', () => forward('playPause'));
-  ctx.commands.handle('media.stop', () => forward('stop'));
-  ctx.commands.handle('media.restart', () => forward('restart'));
+  ctx.commands.context(() => (channelId ? { channel: channelId } : undefined));
 }

@@ -65,9 +65,14 @@ export function mount(el, ctx) {
     setSrc(id);
     const r = sizes.get(id);
     if (r) sizeTo(r.width, r.height);
-    rsel.value = id;
+    picker.setValue(id);
   };
-  const rsel = ctx.header.addSelect({ title: t('layers.renderer'), onChange: (id) => setChannel(id) });
+  const picker = ctx.ui.channelPicker(ctx, {
+    ext: 'ograf',
+    value: channel,
+    onChange: (id) => setChannel(id),
+    title: t('layers.renderer'),
+  });
   // Checkerboard (transparency) ⇄ solid black, saved per panel. Icon-only, the icon IS the state.
   const savedSolid = !!ctx.state.get().solid;
   panel.classList.toggle('solid', savedSolid);
@@ -108,9 +113,9 @@ export function mount(el, ctx) {
   const offRenderers = O.onRenderers((rs) => {
     sizes.clear();
     for (const r of rs) sizes.set(r.id, r);
-    if (!rs.some((r) => r.id === channel)) channel = rs.some((r) => r.id === selection.get().renderer) ? selection.get().renderer : rs[0]?.id ?? null;
-    rsel.setOptions(rs.map((r) => ({ value: r.id, label: r.name })));
-    rsel.value = channel ?? '';
+    picker.setChannels(rs, { prefer: selection.get().renderer });
+    if (!channel) setChannel(picker.value);
+    else picker.setValue(channel);
     setSrc(channel);
     const r = sizes.get(channel);
     if (r) sizeTo(r.width, r.height);

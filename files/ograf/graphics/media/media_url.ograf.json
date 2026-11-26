@@ -1,6 +1,7 @@
 {
     "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
     "id": "media-url",
+    "mediaKind": "any",
     "version": "1",
     "name": "Media from URL",
     "description": "Image, video or audio from a direct URL; Auto reads the type from the address. Not a web page or YouTube link.",

@@ -10,7 +10,6 @@
  * No value is an empty payload (null). A headerless payload that is not valid JSON came from a foreign client and
  * is read leniently as UTF-8 text, then as raw bytes, so `nats pub hub.ext.restart lyrics` arrives as "lyrics".
  */
-export const JSON_TYPE = 'application/json';
 export const BYTES_TYPE = 'application/octet-stream';
 const td = new TextDecoder();
 const tdStrict = new TextDecoder('utf-8', { fatal: true });
@@ -25,9 +24,6 @@ export function encodePayload(data) {
   if (ArrayBuffer.isView(data)) return { data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength), type: BYTES_TYPE };
   return { data: JSON.stringify(data), type: null };
 }
-
-/** A value → payload data (bytes are sent as they are; mark them with encodePayload's type). */
-export const encode = (data) => encodePayload(data).data;
 
 /** KV values are JSON records. */
 export const encodeJSON = (data) => JSON.stringify(data === undefined ? null : data);

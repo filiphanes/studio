@@ -50,9 +50,9 @@ async function startHub({ state, home: reuse } = {}) {
   const ext = path.join(home, 'ext');
   await fsp.mkdir(ext, { recursive: true });
   await fsp.cp(path.join(ROOT, 'ext', 'media'), path.join(ext, 'media'), { recursive: true, force: true });
-  // The extension imports the shared media contract from the app root, two levels up.
+  // The extension's own media modules travel with it; subject rules are shared from the app root.
   await fsp.mkdir(path.join(home, 'public'), { recursive: true });
-  await fsp.cp(path.join(ROOT, 'public', 'media-channel.js'), path.join(home, 'public', 'media-channel.js'));
+  await fsp.cp(path.join(ROOT, 'public', 'subject.js'), path.join(home, 'public', 'subject.js'));
   const PORT = await freePort();
   let log = '';
   const hub = spawn(BIN, [], {

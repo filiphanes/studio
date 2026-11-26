@@ -1,34 +1,11 @@
 /**
- * JSON Schema for studio values: resolution, matching and soft validation. Pure ES module — no bus, no DOM —
- * so the browser and the tests share one implementation.
- *
- An extension describes itself in its manifest the way a W3C Web of Things Thing Description does — properties,
- * commands and events, each with a JSON Schema:
- *
- *   "properties": {                                   KV keys, by NATS pattern (`*`, `>`)
- *     "media.*.volume":  { "type": "number", "minimum": 0, "maximum": 100, "titleKey": "schemas.volume" },
- *     "channel.media.*": { "type": "object", "properties": { "name": { "$ref": "#/$defs/name" } }, "$defs": { … } },
- *     "media.*.live":    { "type": "object", "readOnly": true }
- *   },
- *   "commands": { "playPause": { "input": { "type": "object", "properties": { "channel": { "type": "string" } } }, "keys": ["k"] } },
- *   "events":  { "error": { "data": { … } }, "output": { "subject": "dmx.*.output", "data": { "contentMediaType": "application/octet-stream" } } }
- *
- * Ownership is strict: a manifest may describe its own `<id>.…` / `config.<id>.…` / `channel.<id>.…` keys and its
- * own `<id>.…` subjects. A property is a *parameter* (a key any client writes and the owning backend applies;
- * `coerce` is how the backend checks a write: types coerced, numbers clamped, blocking violations rejected) or,
- * with `readOnly: true`, a read-only property the owner derives (`lyrics.live`), which clients only read. An
- * command's `input` checks its argument the same way. An event is `event.<id>.<name>` (the event shape, `data`
- * described by its schema) unless it names a `subject`: then it is a stream published on that subject.
- *
- * The supported subset is deliberately small, and the full JSON Schema vocabulary is not implemented here:
- * type, enum, const, default, minimum/maximum, minLength/maxLength, pattern, minItems/maxItems, required,
- * properties, items, additionalProperties and local `$defs`/`$ref`. `x-ui` carries presentation hints.
- * Validation is soft: it reports what the form should flag, never writes or rejects a value by itself; only an
- * owner applying a parameter rejects (see coerce).
+ * JSON Schema subset for studio values: resolution, matching and soft validation. Pure ES module (no bus,
+ * no DOM), shared by the browser and the tests. Supports type, enum, const, default, numeric/length bounds,
+ * pattern, items, required, properties, additionalProperties and local `$defs`/`$ref`; `x-ui` carries hints.
+ * `coerce` is the owner-side check; `validate` only reports.
+ * Manifest ownership and the property/command/event vocabulary: README "Writing an extension".
  */
 import { isValidSubject, matchSubject } from './subject.js';
-
-export const VERSION = '1.0.0';
 
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
@@ -73,18 +50,23 @@ export function schemaEntries(sources = []) {
   for (const src of sources) {
     const id = src?.id;
     if (!id) continue;
+    const manifestDefs = isObj(src.$defs) ? src.$defs : {};
+    // A `#/$defs/…` ref resolves against the manifest's defs or the schema's own; the schema's wins. The root
+    // carries the schema itself too, so `deref(root, root)` sees its type and properties.
+    const rootFor = (schema) => ({ ...(isObj(schema) ? schema : {}), $defs: { ...manifestDefs, ...(isObj(schema?.$defs) ? schema.$defs : {}) } });
     for (const [pattern, schema] of Object.entries(isObj(src.properties) ? src.properties : {})) {
-      if (isObj(schema) && isValidSubject(pattern, true) && ownsKey(id, pattern)) out.push({ extId: id, kind: 'kv', pattern, schema });
+      if (isObj(schema) && isValidSubject(pattern, true) && ownsKey(id, pattern)) out.push({ extId: id, kind: 'kv', pattern, schema, root: rootFor(schema) });
     }
     for (const [name, def] of Object.entries(isObj(src.commands) ? src.commands : {})) {
-      if (NAME_RE.test(name) && isObj(def) && isObj(def.input)) out.push({ extId: id, kind: 'command', pattern: `${id}.${name}`, schema: def.input, def });
+      if (NAME_RE.test(name) && isObj(def) && isObj(def.input)) out.push({ extId: id, kind: 'command', pattern: `${id}.${name}`, schema: def.input, root: rootFor(def.input), def });
     }
     for (const [name, def] of Object.entries(isObj(src.events) ? src.events : {})) {
       if (!NAME_RE.test(name) || !isObj(def)) continue;
       const schema = isObj(def.data) ? def.data : {};
+      const root = rootFor(schema);
       if (typeof def.subject === 'string') {
-        if (isValidSubject(def.subject, true) && def.subject.startsWith(`${id}.`)) out.push({ extId: id, kind: 'bus', pattern: def.subject, schema, def });
-      } else out.push({ extId: id, kind: 'event', pattern: `event.${id}.${name}`, schema, def });
+        if (isValidSubject(def.subject, true) && def.subject.startsWith(`${id}.`)) out.push({ extId: id, kind: 'bus', pattern: def.subject, schema, root, def });
+      } else out.push({ extId: id, kind: 'event', pattern: `event.${id}.${name}`, schema, root, def });
     }
   }
   return out.sort((a, b) => a.extId.localeCompare(b.extId) || a.kind.localeCompare(b.kind) || a.pattern.localeCompare(b.pattern));
@@ -144,6 +126,30 @@ export function deref(schema, root = null, depth = 0) {
 
 /** True when a schema (or any property) marks itself read-only. */
 export const isReadOnly = (schema) => !!schema && (schema.readOnly === true || schema['x-ui']?.readOnly === true);
+
+/**
+ * Read-only KV properties whose record schema declares linkable values (`x-ui.link`) and/or a visibility
+ * value (`x-ui.visibility`): the live outputs another extension may follow. Returns
+ * `{ extId, pattern, schema, fields: [{ path, titleKey, title }], visibility }`; the consumer resolves the
+ * owner's catalogs and lists them, so a new presenter needs no consumer change.
+ */
+export function linkableRecords(entries = []) {
+  const out = [];
+  for (const entry of entries) {
+    if (entry.kind !== 'kv' || !isReadOnly(entry.schema)) continue;
+    const schema = deref(entry.schema, entry.root);
+    if (!schema || !schema.properties) continue;
+    const fields = [];
+    let visibility = null;
+    for (const [path, property] of Object.entries(schema.properties)) {
+      const p = deref(property, entry.root) ?? {};
+      if (p['x-ui']?.link === true) fields.push({ path, titleKey: p.titleKey ?? null, title: p.title ?? null });
+      if (p['x-ui']?.visibility === true) visibility = path;
+    }
+    if (fields.length || visibility) out.push({ extId: entry.extId, pattern: entry.pattern, schema, fields, visibility });
+  }
+  return out;
+}
 
 /** A default value for a schema: an object/array is always created, so a form has something to edit. */
 export function emptyValue(schema, root = schema) {

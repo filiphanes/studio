@@ -3,7 +3,7 @@ import van from 'vanjs-core';
 import { throttle } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t } from '@studio/i18n';
-import { CSS as formCss, recordForm } from '@studio/schema-form';
+import { recordForm } from '@studio/schema-form';
 import { applyAtPath, pathKey } from '@studio/schema-registry';
 import { onSchemasChange, schemaFor, schemaT } from '@studio/schemas';
 import { storeColumns, storedColumns, useStyle } from '../common.js';
@@ -14,7 +14,6 @@ const { div, button, label, pre } = van.tags;
 
 export function mount(el, ctx) {
   useStyle(ctx);
-  ctx.presenter.injectCss('schema-form', formCss); // the generated value forms use the shared sf-* styles
   const entries = new Map();
   let filter = ctx.state.get().filter ?? '';
   let changed = 0; // updates since the last render, to avoid animating a whole bulk rewrite
@@ -98,6 +97,7 @@ export function mount(el, ctx) {
       const body = div({ class: 'bi-kv-form' });
       const json = pre({ class: 'mono bi-kv-json' });
       const form = recordForm(hit.schema, row.value, {
+        root: hit.root,
         onChange: (segments, value) => queueField(key, segments, value),
         idPrefix: `kv-${ctx.instanceId}-${key.replace(/[^a-zA-Z0-9_-]+/g, '_')}`,
         t: schemaT(hit.extId),

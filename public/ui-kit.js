@@ -3,7 +3,9 @@
  *
  * Helpers:   h(tag, props, ...children), rafThrottle(fn), clamp(), fmtNum()
  * Icons:     icon(name) / iconEl(value) — the one monochrome line set for every panel and action
- * Components: Btn(), IconBtn(), Field(), Row(), Card(), Grid(), Select(), Input()
+ * Components: Btn(), IconBtn(), Field(), Card(), Grid(), Select()
+ * Popovers:  openMenu() / closeMenu(), placePicker(), pickerDismissed(), autocomplete()
+ * Channels:  channelPicker(ctx, { ext, value, onChange, … })
  * Elements:  <sc-fader>  smooth broadcast fader (vertical | horizontal)
  *            <sc-meter>  segmented level meter with peak hold
  *            <sc-toggle> tally-style latching or momentary button
@@ -17,9 +19,34 @@ import van from 'vanjs-core';
 import { icon, iconEl, ICON_NAMES } from './icons.js';
 
 export { icon, iconEl, ICON_NAMES };
-export const VERSION = '1.0.0';
-
 const PROPS = new Set(['value', 'checked', 'disabled', 'hidden', 'selected', 'textContent', 'htmlFor', 'tabIndex', 'type', 'placeholder', 'min', 'max', 'step']);
+
+/** A tiny shared selection store (the one deliberate module-level state a panel page may keep). */
+export function createStore(initial = {}, { onSet } = {}) {
+  let value = { ...initial };
+  const subs = new Set();
+  return {
+    get: () => ({ ...value }),
+    set(patch) {
+      Object.assign(value, patch);
+      onSet?.(value, patch);
+      for (const fn of [...subs]) fn({ ...value });
+    },
+    on(fn) {
+      subs.add(fn);
+      return () => subs.delete(fn);
+    },
+  };
+}
+
+/** Add one panel stylesheet to the document, once per id (a remount must not duplicate it). */
+export function injectCss(id, css) {
+  if (document.getElementById(id)) return;
+  const style = document.createElement('style');
+  style.id = id;
+  style.textContent = css;
+  document.head.append(style);
+}
 
 /** Hyperscript: h('div', { class:'x', onclick: fn, style:{…}, dataset:{…} }, child, [children]) */
 export function h(tag, props, ...children) {
@@ -53,6 +80,125 @@ export const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 
 /** Join truthy class names: cx('a', cond && 'b') → "a b". */
 export const cx = (...xs) => xs.filter(Boolean).join(' ');
+
+// ───────────────────────── popover pickers ─────────────────────────
+
+let activePicker = null;
+const pickerDismissals = new WeakMap();
+const hasFocusgroup = typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype;
+
+/** True while any picker opened with `openMenu` is open (the layout engine uses it to keep Esc local). */
+export const pickerMenuOpen = () => !!activePicker;
+
+/** True when a trigger's picker was just closed by the browser (clicking the trigger must not reopen it). */
+export function pickerDismissed(anchor, ms = 400) {
+  const at = pickerDismissals.get(anchor);
+  return at != null && performance.now() - at < ms;
+}
+
+/** Remember that the browser dismissed a trigger's picker just now. */
+export function markPickerDismissed(anchor) {
+  pickerDismissals.set(anchor, performance.now());
+}
+
+/**
+ * Place a fixed picker under its anchor, flipping above when there is no room below and clamping it
+ * inside the viewport. Call after showing it: offsetWidth/offsetHeight must be real.
+ */
+export function placePicker(anchor, picker, { align = 'start', gap = 4, margin = 8 } = {}) {
+  const r = anchor.getBoundingClientRect();
+  const w = picker.offsetWidth;
+  const h = picker.offsetHeight;
+  const left = align === 'end' ? r.right - w : r.left;
+  picker.style.left = `${Math.max(margin, Math.min(left, innerWidth - w - margin))}px`;
+  picker.style.top = `${r.bottom + gap + h > innerHeight ? Math.max(margin, r.top - gap - h) : r.bottom + gap}px`;
+}
+
+/** Close the open menu, if any. */
+export function closeMenu() {
+  activePicker?.menu.hidePopover();
+}
+
+/**
+ * Popup menu anchored to its trigger: a native popover="auto" (top layer, light dismiss, Esc),
+ * placed in JS (script fallback included), arrow-key navigation via focusgroup (script fallback
+ * without it). Keyboard opens focus the first item; closing returns focus to the trigger.
+ * items: { label, icon?, title?, active?, disabled?, onClick } | { group } | { row: [{ icon, title, onClick, active?, danger? }] } | '-'.
+ */
+export function openMenu(anchor, items, { fromKeyboard = false } = {}) {
+  // Clicking the trigger of an open menu: light dismiss already closed it on pointerdown, so don't reopen.
+  if (pickerDismissed(anchor)) return;
+  closeMenu();
+  const run = (fn) => () => {
+    menu.hidePopover();
+    fn?.();
+  };
+  const list = items.length ? items : [{ label: '—', disabled: true }];
+  const group = h(
+    'div',
+    { focusgroup: 'menu nomemory', 'aria-label': anchor.getAttribute('aria-label') || anchor.textContent.trim() },
+    list.map((it) =>
+      it === '-'
+        ? h('hr', { class: 'picker-sep' })
+        : it.row
+          ? h(
+              'div',
+              { class: 'picker-row', role: 'group' },
+              it.row.map((b) =>
+                h('button', { type: 'button', class: cx('picker-act', b.active && 'active', b.danger && 'danger'), title: b.title ?? '', 'aria-label': b.title ?? '', onclick: run(b.onClick) }, iconEl(b.icon, { size: 14 })),
+              ),
+            )
+          : it.group
+            ? h('div', { class: 'picker-group', 'aria-hidden': 'true' }, it.group)
+            : h(
+                'button',
+                { type: 'button', class: cx('picker-item', it.active && 'active'), title: it.title ?? '', disabled: !!it.disabled, onclick: run(it.onClick) },
+                h('span', { class: 'picker-ico', 'aria-hidden': 'true' }, iconEl(it.icon, { size: 14 })),
+                it.label,
+              ),
+    ),
+  );
+  const menu = h('div', { class: 'picker', popover: 'auto' }, group);
+  const items_ = () => [...group.querySelectorAll('button:not(:disabled)')];
+  if (!hasFocusgroup) {
+    group.setAttribute('role', 'menu');
+    group.querySelectorAll('button:not([role])').forEach((b) => b.setAttribute('role', 'menuitem'));
+  }
+  group.addEventListener(
+    'keydown',
+    (e) => {
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) || (hasFocusgroup && !['Home', 'End'].includes(e.key))) return;
+      const all = items_();
+      const i = all.indexOf(document.activeElement);
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (Math.max(i, 0) + (e.key === 'ArrowUp' ? -1 : 1) + all.length) % all.length;
+      e.preventDefault();
+      all[next]?.focus({ preventScroll: true });
+    },
+    true,
+  );
+  group.addEventListener('pointermove', (e) => {
+    const b = e.target.closest('button');
+    if (b && !b.disabled && document.activeElement !== b) b.focus({ focusVisible: false, preventScroll: true });
+  });
+  menu.addEventListener('toggle', (e) => {
+    anchor.setAttribute('aria-expanded', String(e.newState === 'open'));
+    if (e.newState === 'open') {
+      placePicker(anchor, menu);
+      if (fromKeyboard) (group.querySelector('.picker-item.active:not(:disabled)') ?? items_()[0])?.focus();
+      return;
+    }
+    if (activePicker?.menu === menu) activePicker = null;
+    markPickerDismissed(anchor);
+    if (menu.contains(document.activeElement) || document.activeElement === document.body) anchor.focus({ focusVisible: fromKeyboard, preventScroll: true });
+    setTimeout(() => menu.remove(), 200); // after the close transition
+  });
+  anchor.setAttribute('aria-haspopup', 'menu');
+  anchor.after(menu); // right after its trigger: no implicit aria-details
+  activePicker = { menu };
+  menu.showPopover({ source: anchor }); // `source` = implicit anchor for CSS anchor positioning
+  return () => menu.hidePopover();
+}
+
 
 /** Run at most once per `ms`; a call during the wait schedules one trailing run. */
 export function throttle(fn, ms) {
@@ -162,7 +308,7 @@ export function holdable(btn, { ms = 550, onConfirm } = {}) {
 // The DOM vocabulary every panel should use. The same names are CSS classes in styles.css;
 // extension code passes only its domain modifier (`og-*`, `rd-*`, …) on top of these.
 
-const { button: vbutton, div: vdiv, span: vspan, select: vselect, option: voption, input: vinput } = van.tags;
+const { button: vbutton, div: vdiv, span: vspan, select: vselect, option: voption } = van.tags;
 
 /**
  * Flat button. `size` is sm | xs | icon; `variant` is primary | ghost; `active` fills with the
@@ -200,17 +346,6 @@ export function Field({ label, control, hint, class: cls = '', ...rest } = {}) {
   );
 }
 
-/** Full-height list row: leading slot, title/sub main, actions slot, trailing slot. */
-export function Row({ leading, title, sub, meta, actions, trailing, class: cls = '', ...rest } = {}) {
-  return vdiv(
-    { class: cx('sc-row', cls), ...rest },
-    leading != null ? vspan({ class: 'sc-row-leading' }, leading) : null,
-    vdiv({ class: 'sc-row-main' }, title != null ? vdiv({ class: 'sc-row-title' }, title) : null, sub != null ? vdiv({ class: 'sc-row-sub' }, sub) : null, meta != null ? vdiv({ class: 'sc-row-meta' }, meta) : null),
-    actions != null ? vdiv({ class: 'sc-row-actions' }, actions) : null,
-    trailing != null ? vspan({ class: 'sc-row-trailing' }, trailing) : null,
-  );
-}
-
 /** Card frame for the shared grids; media is the thumbnail node, actions the footer controls. */
 export function Card({ media, title, sub, actions, tip, class: cls = '', ...rest } = {}, ...children) {
   return vdiv(
@@ -237,21 +372,11 @@ export function Select({ options = [], value, class: cls = '', ...rest } = {}) {
   );
 }
 
-/** Native input with the shared field styling. */
-export const Input = ({ class: cls = '', ...rest } = {}) => vinput({ class: cx('sc-input', cls), ...rest });
-
-/** keyLabel('arrowright') → '→': a short glyph for a kbd hint chip. */
-export function keyLabel(key) {
-  const k = String(key).toLowerCase();
-  const map = { arrowright: '→', arrowleft: '←', arrowup: '↑', arrowdown: '↓', space: 'Space', escape: 'Esc', enter: '↵', pageup: 'PgUp', pagedown: 'PgDn', backspace: '⌫', delete: 'Del' };
-  return map[k] ?? k.toUpperCase();
-}
-
 /**
  * inlineEdit(host): rename in place, no dialog. Replaces `host`'s children with an input;
  * Enter or blur commits (onCommit only when the value actually changed), Escape cancels.
  * Keys stay inside the input (stopPropagation) so row and panel handlers don't react mid-edit.
- */export function inlineEdit(host, { value = '', onCommit, select = true, placeholder = null } = {}) {
+ */export function inlineEdit(host, { value = '', onCommit, select = true, placeholder = null, allowEmpty = false } = {}) {
   if (!host || host.querySelector('input')) return;
   const prev = [...host.childNodes];
   const input = document.createElement('input');
@@ -268,7 +393,7 @@ export function keyLabel(key) {
     done = true;
     host.replaceChildren(...prev);
     const v = input.value.trim();
-    if (commit && v && v !== value) onCommit?.(v);
+    if (commit && (v || allowEmpty) && v !== value) onCommit?.(v);
   };
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
@@ -297,12 +422,25 @@ export function autocomplete(input, options, { onPick, max = 12 } = {}) {
   let items = [];
   let active = -1;
   let token = 0;
-  const isOpen = () => list.matches(':popover-open');
-  const close = () => {
+  const nativeOpen = () => {
     try {
-      list.hidePopover();
+      return list.matches(':popover-open');
     } catch {
-      /* never opened */
+      return false; // an engine without the selector (no Popover API): use the plain-open fallback
+    }
+  };
+  const isOpen = () => !list.hidden && (nativeOpen() || list.classList.contains('open'));
+  const close = () => {
+    list.classList.remove('open');
+    if (nativeOpen()) {
+      try {
+        list.hidePopover();
+      } catch {
+        /* never opened */
+      }
+    } else {
+      list.hidden = true;
+      list.remove();
     }
   };
   const pick = (it) => {
@@ -376,22 +514,33 @@ export function autocomplete(input, options, { onPick, max = 12 } = {}) {
     if (!items.length) return close();
     if (!isOpen()) {
       input.after(list);
+      list.hidden = false;
       try {
+        if (typeof list.showPopover !== 'function') throw new Error('popover unsupported');
         list.showPopover({ source: input });
       } catch {
-        /* popover unsupported: the list stays a plain fixed div */
+        // No Popover API: a plain fixed div on the body (styles.css `.picker.open`), outside any panel's
+        // paint containment so it cannot be clipped.
+        document.body.append(list);
+        list.classList.add('open');
       }
-      // Placed in JS, not with CSS anchor positioning (`position-area` stretches a shrink-to-fit list
-      // across its area: an input near the right edge gets a list squeezed into the few pixels left).
-      // Measured after showing, so offsetWidth/Height are real and the clamp and flip are exact.
-      const r = input.getBoundingClientRect();
-      list.style.left = `${Math.max(8, Math.min(r.left, innerWidth - list.offsetWidth - 8))}px`;
-      list.style.top = `${r.bottom + 4 + list.offsetHeight > innerHeight ? Math.max(8, r.top - 4 - list.offsetHeight) : r.bottom + 4}px`;
+      // Placed in JS (placePicker), not with CSS anchor positioning: `position-area` stretches a
+      // shrink-to-fit list across its area (an input near the right edge gets a list squeezed into
+      // the few pixels left). Measured after showing, so offsetWidth/Height are real.
+      placePicker(input, list);
+      // Some engines move focus into a freshly shown top-layer popover; the operator must keep typing.
+      if (document.activeElement !== input) input.focus({ preventScroll: true });
     }
   };
   input.addEventListener('input', refresh);
-  input.addEventListener('focus', () => {
-    if (!input.value) refresh(); // an empty field shows the whole catalog: discovery without typing
+  // Focus shows the catalog, including suggestions for the value already in a filled field (and reopens the
+  // list if a panel re-render had to replace the input while the operator was typing).
+  input.addEventListener('focus', () => refresh());
+  input.addEventListener('blur', () => {
+    // Native popovers light-dismiss on their own; the fallback also closes when focus leaves the field.
+    setTimeout(() => {
+      if (document.activeElement !== input && !list.contains(document.activeElement)) close();
+    }, 0);
   });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -411,9 +560,162 @@ export function autocomplete(input, options, { onPick, max = 12 } = {}) {
     }
   });
   list.addEventListener('toggle', (e) => {
-    if (e.newState === 'closed') setTimeout(() => !list.matches(':popover-open') && list.remove(), 200); // after the close transition
+    if (e.newState === 'closed') setTimeout(() => !nativeOpen() && !list.classList.contains('open') && list.remove(), 200); // after the close transition
   });
   return { close };
+}
+
+/**
+ * One channel picker for an extension's channel records (`channel.<ext>.<id>`): the header select,
+ * the optional add/rename/remove menu, and the order-then-name sort. The panel owns its watch and
+ * its `ctx.state`; it calls `setChannels()` with every channel list it receives and `setValue()` when
+ * another panel changes the selection. The channel stays per panel, as AGENTS.md requires.
+ *
+ *   const picker = ctx.ui.channelPicker(ctx, {
+ *     ext: 'media', value: channelId, onChange: applyChannel,
+ *     title: t('channel.title'), menu: true,
+ *     addItems: (p) => MEDIA_CHANNEL_KINDS.map((kind) => ({ icon: 'plus', label: kindLabel(kind), onClick: () => addChannel(kind) })),
+ *     menuAfter: (p) => [{ group: t('channel.kind') }, ...],
+ *     rename: renameChannel, remove: removeChannel,
+ *   });
+ *   picker.setChannels(list);
+ */
+export function channelPicker(
+  ctx,
+  {
+    ext,
+    value = null,
+    onChange,
+    title = '',
+    menu = false,
+    hideWhenSingle = false,
+    labels = {},
+    addItems = null,
+    menuBefore = null,
+    menuAfter = null,
+    rename = null,
+    remove = null,
+    save = null,
+    removeChannel = null,
+    normalize = null,
+  } = {},
+) {
+  const records = new Map(); // id → channel record
+  let list = [];
+  let current = value ?? null;
+
+  const nameOf = (c) => String(c?.name ?? c?.id ?? '');
+  const orderOf = (c) => (Number.isFinite(c?.order) ? c.order : 1e9);
+  const sort = () => [...records.values()].sort((a, b) => orderOf(a) - orderOf(b) || nameOf(a).localeCompare(nameOf(b)));
+  const keyOf = (id) => `channel.${ext}.${id}`;
+  const write = (id, patch) => {
+    if (patch === null) {
+      if (removeChannel) return removeChannel(id);
+      return ctx.kv.write(keyOf(id), undefined, { message: labels.error });
+    }
+    const next = { ...(records.get(id) ?? {}), ...patch };
+    if (save) return save(id, next);
+    return ctx.kv.write(keyOf(id), next, { message: labels.error });
+  };
+
+  const select = ctx.header.addSelect({ title, onChange: (id) => pick(id) });
+  select.el.hidden = hideWhenSingle;
+
+  function render() {
+    list = sort();
+    select.setOptions(list.map((c) => ({ value: c.id, label: nameOf(c) })));
+    select.value = current ?? '';
+    select.el.hidden = !!hideWhenSingle && list.length < 2;
+    select.el.disabled = list.length === 0;
+  }
+
+  function pick(id, { notify = true } = {}) {
+    if (!id || id === current) return;
+    current = id;
+    select.value = id;
+    if (notify) onChange?.(id);
+  }
+
+  const channelApi = {
+    get channels() {
+      return list;
+    },
+    get value() {
+      return current;
+    },
+    get channel() {
+      return records.get(current) ?? null;
+    },
+    get: (id) => records.get(id) ?? null,
+    select: (id) => pick(id),
+    save: write,
+    setChannels(next, { prefer = null, notify = true } = {}) {
+      const previous = current;
+      records.clear();
+      for (const raw of Array.isArray(next) ? next : []) {
+        if (!raw || typeof raw.id !== 'string' || !raw.id) continue;
+        records.set(raw.id, normalize ? normalize({ ...raw }, raw.id) : { ...raw });
+      }
+      if (!records.has(current)) current = (prefer && records.has(prefer) ? prefer : listEmpty()) ?? null;
+      render();
+      if (notify && current !== previous) {
+        select.value = current ?? '';
+        if (current) onChange?.(current);
+      }
+      return current;
+    },
+    setValue(id, { notify = false } = {}) {
+      if (id === current) return;
+      current = id;
+      select.value = id ?? '';
+      if (notify && id) onChange?.(id);
+    },
+  };
+
+  function listEmpty() {
+    // `list` is stale here; sort the fresh map.
+    return sort()[0]?.id ?? null;
+  }
+
+  const menuItems = () => {
+    if (!menu) return [];
+    const api = channelApi;
+    const rec = records.get(current) ?? null;
+    const items = [];
+    if (menuBefore) items.push(...(menuBefore(api) ?? []));
+    if (addItems) {
+      if (labels.add) items.push({ group: labels.add });
+      items.push(...(addItems(api) ?? []));
+    }
+    if (rec) {
+      if (items.length) items.push('-');
+      items.push({ icon: 'edit', label: labels.rename ?? 'Rename', onClick: () => (rename ? rename(rec) : defaultRename(rec)) });
+      if (menuAfter) items.push(...(menuAfter(api) ?? []));
+      items.push('-', { icon: 'close', label: labels.remove ?? 'Remove', onClick: () => (remove ? remove(rec) : defaultRemove(rec)) });
+    } else if (menuAfter) {
+      items.push(...(menuAfter(api) ?? []));
+    }
+    return items;
+  };
+
+  function defaultRename(rec) {
+    const next = prompt(labels.renamePrompt ?? 'Name', nameOf(rec));
+    if (next == null) return;
+    const name = next.trim();
+    if (name && name !== rec.name) write(rec.id, { name });
+  }
+
+  function defaultRemove(rec) {
+    const message = typeof labels.removeConfirm === 'function' ? labels.removeConfirm(nameOf(rec)) : labels.removeConfirm;
+    if (message && !confirm(message)) return;
+    write(rec.id, null);
+  }
+
+  if (menu) {
+    ctx.header.addMenu({ icon: 'more', title: labels.menu ?? title, items: menuItems });
+  }
+  render();
+  return channelApi;
 }
 
 const sheet = (css) => {
@@ -669,7 +971,6 @@ const METER_CSS = sheet(`
   clip-path: inset(calc((1 - var(--v,0)) * 100%) 0 0 0); }
 :host([orientation=horizontal]) .bar { clip-path: inset(0 calc((1 - var(--v,0)) * 100%) 0 0); }
 :host([variant=accent]) .bar { background:var(--accent,#3b82f6); }
-.segs { display:none; }
 .peak { position:absolute; left:0; right:0; height:1px; bottom:calc(var(--pk,0) * (100% - 1px)); background:var(--text,#f2f2f2); opacity:.9; }
 :host([orientation=horizontal]) .peak { top:0; bottom:0; height:auto; width:1px; left:calc(var(--pk,0) * (100% - 1px)); }
 :host(:not([peak])) .peak { display:none; }

@@ -17,7 +17,10 @@ export const CSS = `
 .lyr-folder:hover { background:var(--panel-2); }
 .lyr-fname { color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .lyr-fcount { flex:none; padding-left:8px; color:var(--text-faint); font:12px var(--mono); }
-.tb-text.lyr-hdr-title { color:var(--text); font-weight:700; font-size:13px; padding:0 2px; }
+/* The loaded song: a fixed heading above the verse list, so the operator always knows what is loaded. */
+.lyr-head { flex:none; padding:5px 9px 6px; border-bottom:1px solid var(--border); background:var(--panel);
+  font:700 13.5px/1.3 var(--sans); color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.lyr-head.empty { color:var(--text-faint); font-weight:600; }
 .lyr-v { display:flow-root; padding:5px 9px 5px 7px; border-left:3px solid transparent; border-bottom:1px solid rgba(255,255,255,.035);
   cursor:pointer; outline:none; }
 .lyr-v:hover { background:var(--panel-2); }
@@ -31,25 +34,49 @@ export const CSS = `
 /* The virtual blank slide: a low, quiet row — clicking it clears the screen before the first verse. */
 .lyr-v.empty { height:24px; padding:0 10px; }
 /* Ad-hoc song search in the header: wide enough for a title, but never pushes the transport out. */
-.tb-input.lyr-search { flex: 0 1 170px; min-width: 84px; }
-/* The promoted transport: NEXT VERSE is the control this panel exists for. Dense, marginless, unmissable. */
-.lyr-foot { display:flex; gap:1px; padding:4px 4px 5px; border-top:1px solid var(--border); background:var(--panel); }
-.lyr-foot > button { box-sizing:border-box; display:flex; align-items:center; justify-content:center; gap:9px;
-  height:46px; border-radius:0; cursor:pointer; font:700 13px/1 var(--sans); letter-spacing:.1em; }
-.lyr-foot > button:focus-visible { outline:2px solid #fff; outline-offset:2px; }
-.lyr-foot > button.lyr-next { flex:1; min-width:0; background:var(--accent); color:#fff; }
-.lyr-foot > button.lyr-next:hover { background:color-mix(in srgb, var(--accent) 80%, #fff); }
-.lyr-foot > button.lyr-next .kbd { color:#fff; border-color:rgba(255,255,255,.45); background:rgba(0,0,0,.28); }
-.lyr-foot > button.lyr-blank { flex:none; width:128px; color:var(--err); background:transparent; }
-.lyr-foot > button.lyr-blank:hover { background:color-mix(in srgb, var(--err) 12%, transparent); }
-.lyr-foot > button.lyr-blank.active { background:var(--warn); color:#1a1400; border-color:var(--warn); }
-.lyr-foot > button.lyr-blank.active .kbd { color:#1a1400; border-color:rgba(0,0,0,.35); background:rgba(255,255,255,.18); }
+.sc-input.lyr-search { flex: 0 1 170px; min-width: 84px; }
+/* The promoted transport lives in the pane header: NEXT and BLANK are the controls this panel exists for. */
+.tb-btn.lyr-next-hdr { background:var(--accent); color:#fff; padding:0 10px; }
+.tb-btn.lyr-next-hdr:hover { background:color-mix(in srgb, var(--accent) 80%, #fff); color:#fff; }
+.tb-btn.lyr-blank-hdr { color:var(--err); }
+.tb-btn.lyr-blank-hdr:hover { background:color-mix(in srgb, var(--err) 12%, transparent); color:var(--err-text); }
+.tb-btn.lyr-blank-hdr.active { background:var(--warn); color:#1a1400; }
 `;
+
+/**
+ * Autocomplete options for the lyrics search endpoint, shared by the Lyrics panels and the Rundown Cue
+ * editor (which scopes the translator to this extension's catalog). `request` defaults to the panel's bus.
+ */
+export function songSearch(ctx, { request = ctx.bus.request, t = ctx.t, limit = 12 } = {}) {
+  let timer = 0;
+  let seq = 0;
+  return (q) =>
+    new Promise((resolve) => {
+      const text = String(q).trim();
+      clearTimeout(timer);
+      if (!text) return resolve([]);
+      const me = ++seq;
+      timer = setTimeout(async () => {
+        try {
+          const r = await request('lyrics.search', { q: text, limit });
+          if (me !== seq) return;
+          const results = Array.isArray(r?.results) ? r.results : [];
+          resolve(
+            results.length
+              ? results.map((s) => ({ value: s.path, label: s.title, hint: s.folder, title: s.snippet ? `${s.path}\n${s.snippet}` : s.path }))
+              : [{ label: r?.indexed < r?.total ? t('noMatchesIndexing', { done: r.indexed, total: r.total }) : t('noMatches'), disabled: true }],
+          );
+        } catch {
+          if (me === seq) resolve([{ label: t('common.backendDown'), disabled: true }]);
+        }
+      }, 180);
+    });
+}
 
 const put = (ctx, key, value) => ctx.kv.put(key, value).catch((err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error'));
 
 export function lyrics(ctx) {
-  ctx.presenter.injectCss('lyrics-panels', CSS);
+  ctx.ui.injectCss('lyrics-panels', CSS);
   return {
     search: (q, limit) => ctx.bus.request('lyrics.search', { q, limit }),
     folders: () => ctx.bus.request('lyrics.folders'),

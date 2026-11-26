@@ -3,6 +3,7 @@
     "name": "Slideshow",
     "description": "Timed picture slideshow with cross-fades and loop.",
     "id": "slideshow",
+    "mediaKind": "image",
     "version": "1",
     "supportsRealTime": true,
     "supportsNonRealTime": false,

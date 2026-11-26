@@ -4,6 +4,7 @@
  *
  *   kv.watch(pattern, (key, value, { operation, revision, updated, initial }) => …) → unwatch()  (unwatch.ready: Promise)
  *   kv.put(key, value, { expect }) → { ok, revision }   kv.delete(key) → { ok, deleted }   kv.fetch(key) → value
+ *   kv.keys(pattern) → [key]   the bucket's matching keys, read from the server
  *   kv.set(key, value) → { ok, revision }   latest-wins put for a parameter that changes fast (a fader drag):
  *                                           one write per key in flight, only the newest waiting value follows
  *   kv.get(key) / kv.entry(key) / kv.entries(pattern)   from the watch cache
@@ -99,12 +100,20 @@ export class Kv {
     return st.promise;
   }
 
-  async delete(key) {
+  async delete(key, { expect } = {}) {
     const kv = await this._open();
     const e = await kv.get(key);
     if (!e || e.operation !== 'PUT') return { ok: true, deleted: false };
+    if (expect != null && e.revision !== expect) throw new Error(`revision mismatch on "${key}" (expected ${expect})`);
     await kv.delete(key);
     return { ok: true, deleted: true };
+  }
+
+  /** The bucket's current keys matching a pattern, read from the server (not the watch cache). */
+  async keys(pattern = '>') {
+    const out = [];
+    for await (const key of await (await this._open()).keys(pattern)) out.push(key);
+    return out;
   }
 
   async fetch(key) {
@@ -116,7 +125,8 @@ export class Kv {
     if (!isValidSubject(pattern, true)) throw new TypeError(`invalid watch pattern "${pattern}"`);
     let w = this._watches.get(pattern);
     if (!w) {
-      w = { pattern, listeners: new Set(), ready: false, everReady: false, gen: 0, msgs: null, seen: null };
+      // known: key → { revision, updated } this watch last reported, so a resync reports only what changed
+      w = { pattern, listeners: new Set(), ready: false, everReady: false, gen: 0, msgs: null, seen: null, known: new Map() };
       this._watches.set(pattern, w);
       if (this._js) this._startWatch(w);
     }
@@ -195,29 +205,44 @@ export class Kv {
     }
   }
 
+  /**
+   * One entry of the watch. In a resync (a reconnect replays the last value of every key) a listener that was
+   * already following gets only what changed while it was away, as a live write: replaying an unchanged value
+   * would be a second take (a cue fired again, a verse taken again). Revisions restart with a new bucket after a
+   * hub restart, so an entry is "unchanged" only when both its revision and its timestamp match.
+   */
   _onEntry(w, key, m, initial) {
     const op = m.headers?.get('KV-Operation') || 'PUT';
     w.seen?.add(key);
+    const known = w.known.get(key);
     if (op !== 'PUT') {
-      // In a replay a delete marker only matters for a key we still hold (deleted while we were away).
-      if (this.cache.delete(key) || !initial) for (const l of w.listeners) this._notify(l, key, undefined, { operation: 'DEL', revision: m.seq, initial: !l.ready });
+      this.cache.delete(key);
+      // In a replay a delete marker only matters for a key this watch reported (deleted while we were away).
+      if (!w.known.delete(key) && initial) return;
+      for (const l of w.listeners) this._notify(l, key, undefined, { operation: 'DEL', revision: m.seq, initial: !l.ready });
       return;
     }
     const value = decode(m.data);
     const updated = Math.round(m.info.timestampNanos / 1e6);
+    const unchanged = initial && known?.revision === m.seq && known.updated === updated;
+    w.known.set(key, { revision: m.seq, updated });
     const cur = this.cache.get(key);
-    if (!cur || cur.revision <= m.seq) this.cache.set(key, { value, revision: m.seq, updated });
-    for (const l of w.listeners) this._notify(l, key, value, { operation: 'PUT', revision: m.seq, updated, initial: !l.ready });
+    if (!cur || cur.revision <= m.seq || cur.updated < updated) this.cache.set(key, { value, revision: m.seq, updated });
+    for (const l of w.listeners) {
+      if (unchanged && l.ready) continue;
+      this._notify(l, key, value, { operation: 'PUT', revision: m.seq, updated, initial: !l.ready });
+    }
   }
 
   _watchReady(w) {
     if (w.ready) return;
     // After a resync, keys of this pattern that vanished without a trace (a new bucket) are reported deleted.
     if (w.everReady) {
-      for (const key of [...this.cache.keys()]) {
-        if (!matchSubject(w.pattern, key) || w.seen.has(key)) continue;
+      for (const key of [...w.known.keys()]) {
+        if (w.seen.has(key)) continue;
+        w.known.delete(key);
         this.cache.delete(key);
-        for (const l of w.listeners) this._notify(l, key, undefined, { operation: 'DEL', initial: true });
+        for (const l of w.listeners) this._notify(l, key, undefined, { operation: 'DEL', initial: !l.ready });
       }
     }
     w.ready = true;

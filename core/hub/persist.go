@@ -60,8 +60,8 @@ func coveredBy(key string, patterns []string) bool {
 	return false
 }
 
-// persistedLocked: core prefixes, and an extension's own keys minus the ones its schema says not to persist.
-func (p *Persist) persistedLocked(key string) bool {
+// persisted: core prefixes, and an extension's own keys minus the ones its schema says not to persist.
+func persisted(key string, exts map[string][]string) bool {
 	if hasPrefix(key, corePersist) {
 		return true
 	}
@@ -69,10 +69,15 @@ func (p *Persist) persistedLocked(key string) bool {
 	if !ok {
 		return false
 	}
-	if ephemeral, known := p.exts[extID]; known && !coveredBy(key, ephemeral) {
+	if ephemeral, known := exts[extID]; known && !coveredBy(key, ephemeral) {
 		return true
 	}
 	return false
+}
+
+// persistedLocked: persisted() against the registrations this Persist holds (the caller holds mu).
+func (p *Persist) persistedLocked(key string) bool {
+	return persisted(key, p.exts)
 }
 
 // Load reads state.json and restores the core prefixes into the KV.
@@ -170,20 +175,9 @@ func (p *Persist) Flush() {
 		exts[id] = eps
 	}
 	p.mu.Unlock()
-	persisted := func(key string) bool {
-		if hasPrefix(key, corePersist) {
-			return true
-		}
-		if extID, _, ok := strings.Cut(key, "."); ok {
-			if ephemeral, known := exts[extID]; known && !coveredBy(key, ephemeral) {
-				return true
-			}
-		}
-		return false
-	}
 	current := map[string]json.RawMessage{}
 	for _, key := range p.kv.Keys(">") {
-		if !persisted(key) {
+		if !persisted(key, exts) {
 			continue
 		}
 		if v, ok := p.kv.Get(key); ok {

@@ -1,7 +1,7 @@
 /**
  * Lyrics Library panel (./LyricsLibrary): the whole LenVerse song library.
  *
- *  - Header: search (title, folder, lyric line; diacritics ignored) and ‹ back to folders while one is open.
+ *  - Header: search (title, folder, lyric line; diacritics ignored) and chevron-left back to folders while one is open.
  *  - Without a query: browse by folder.
  *  - Click loads the song into the Verses panel; double-click loads it and goes live.
  *  - Song order lives in the Rundown; this panel is for ad-hoc songs and browsing.
@@ -20,18 +20,16 @@ export function mount(el, ctx) {
   const folders = van.state([]);
   const folder = van.state(ctx.state.get().folder ?? null);
   const folderSongs = van.state([]);
-  const offline = van.state(false);
+  const online = van.state(ctx.backend.online);
+  ctx.backend.onChange((up) => (online.val = up));
 
-  // Runs a request, tracking online/offline: a rejected fetch with no `code` means we're offline; a
-  // `code` means the backend answered with an HTTP error (surfaced to the caller).
+  // A rejected request with a `code` is the backend answering with an error (surfaced to the caller); without
+  // one the bus or the backend is down, which the shared offline state above already shows.
   const call = async (fn) => {
     try {
-      const res = await fn();
-      offline.val = false;
-      return res;
+      return await fn();
     } catch (err) {
       if (err.code) throw err; // the backend answered with an error (an HTTP problem status)
-      offline.val = true;
       return null;
     }
   };
@@ -59,7 +57,7 @@ export function mount(el, ctx) {
     div(
       { class: 'lyr-panel' },
       div({ class: 'lyr-scroll' }, () => {
-        if (offline.val) return div({ class: 'lyr-hint' }, t('common.backendDown'));
+        if (!online.val) return div({ class: 'lyr-hint' }, t('common.backendDown'));
         if (query.val.trim()) {
           const r = results.val;
           if (!r) return div({ class: 'lyr-hint' }, '…');
@@ -88,7 +86,7 @@ export function mount(el, ctx) {
     },
     onSubmit: (v) => search(v),
   });
-  const back = ctx.header.addButton({ icon: '‹', title: t('library.back'), onClick: () => openFolder(null) });
+  const back = ctx.header.addButton({ icon: 'chevronLeft', title: t('library.back'), onClick: () => openFolder(null) });
   function syncBack() {
     back.el.hidden = !folder.val || !!query.val.trim();
     back.setLabel(folder.val ?? '');

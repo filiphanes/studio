@@ -1,10 +1,9 @@
 /** web panel of the shell extension (moved from the shell's built-in panels). */
 import van from 'vanjs-core';
 import { cx } from '@studio/ui-kit';
-import { t, localized } from '@studio/i18n';
-import { outputDef } from '@studio/registry';
-import { extensionInfo } from '@studio/extensions';
-import { outputTitle, useStyle } from '../common.js';
+import { t } from '@studio/i18n';
+import { extensionOutputs, onExtensionsChange } from '@studio/extensions';
+import { useStyle } from '../common.js';
 
 export const icon = 'web'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 
@@ -24,8 +23,6 @@ export function mount(el, ctx) {
   const st = ctx.state.get();
   let url = st.url ?? '';
   let aspect = st.aspect ?? false;
-  const outputRecords = new Map();
-  const outputDefs = () => [...outputRecords].map(([id, r]) => outputDef(r, id, extensionInfo(id.split('/')[0])));
   const frame = iframe({ class: 'web-frame', allow: 'autoplay; fullscreen; clipboard-read; clipboard-write', referrerpolicy: 'no-referrer-when-downgrade' });
   const empty = div({ class: 'web-empty' });
   const stage = div({ class: cx('web-stage', aspect && 'aspect') }, frame, empty);
@@ -33,12 +30,11 @@ export function mount(el, ctx) {
 
   const outputItems = () => {
     const groups = new Map();
-    for (const o of outputDefs()) {
-      const g = localized(o, 'extensionName') ?? o.extension;
-      if (!groups.has(g)) groups.set(g, []);
-      groups.get(g).push(o);
+    for (const o of extensionOutputs()) {
+      if (!groups.has(o.group)) groups.set(o.group, []);
+      groups.get(o.group).push(o);
     }
-    return [...groups].flatMap(([g, os]) => [{ group: g }, ...os.map((o) => ({ icon: 'displays', label: outputTitle(o), title: o.url, active: o.url === url, onClick: () => go(o.url) }))]);
+    return [...groups].flatMap(([g, os]) => [{ group: g }, ...os.map((o) => ({ icon: 'displays', label: o.title, title: o.url, active: o.url === url, onClick: () => go(o.url) }))]);
   };
 
   const renderEmpty = () => {
@@ -47,7 +43,7 @@ export function mount(el, ctx) {
     empty.replaceChildren(
       div({ class: 'web-empty-title' }, t('web.emptyTitle')),
       div({ class: 'web-empty-sub' }, t('web.emptySub')),
-      div({ class: 'web-empty-list' }, [...outputDefs()].map((o) => button({ class: 'chip', title: o.url, onclick: () => go(o.url) }, `▣ ${outputTitle(o)}`))),
+      div({ class: 'web-empty-list' }, extensionOutputs().map((o) => button({ class: 'chip', title: o.url, onclick: () => go(o.url) }, `▣ ${o.title}`))),
     );
   };
 
@@ -57,8 +53,8 @@ export function mount(el, ctx) {
     address.value = url;
     if (url) frame.src = url;
     else frame.removeAttribute('src');
-    const out = outputDefs().find((o) => o.url === url);
-    ctx.setTitle(out ? outputTitle(out) : url ? url.replace(/^https?:\/\//, '').split(/[/?#]/)[0] || url : ctx.t('panels.web'));
+    const out = extensionOutputs().find((o) => o.url === url);
+    ctx.setTitle(out ? out.title : url ? url.replace(/^https?:\/\//, '').split(/[/?#]/)[0] || url : ctx.t('panels.web'));
     renderEmpty();
   };
 
@@ -77,11 +73,6 @@ export function mount(el, ctx) {
   });
   ctx.header.addButton({ icon: 'external', title: t('web.open'), onClick: () => url && window.open(new URL(url, location.href).href, '_blank', 'noopener') });
 
-  ctx.kv.watch('output.>', (key, value) => {
-    const [extId, outputId] = key.slice('output.'.length).split('.');
-    const id = `${extId}/${outputId}`;
-    value === undefined ? outputRecords.delete(id) : outputRecords.set(id, value);
-    if (!url) renderEmpty();
-  });
+  ctx.addDisposer(onExtensionsChange((_id, change) => (change.manifest || change.state || change.outputs) && !url && renderEmpty()));
   go(url);
 }

@@ -2,7 +2,8 @@
 import van from 'vanjs-core';
 import { cx, iconEl } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
-import { t, catalogVersion, localized, ownText } from '@studio/i18n';
+import { t, catalogVersion, localized } from '@studio/i18n';
+import { commandText, extensionTitle } from '@studio/extensions';
 import * as commands from '@studio/commands';
 import { storeColumns, storedColumns, useStyle } from '../common.js';
 
@@ -16,12 +17,12 @@ export function mount(el, ctx) {
   let capture = null; // command id whose shortcut is being recorded
   const panelTitle = (id) => ctx.listPanels?.().find((p) => p.id === id)?.title ?? id;
   // Command strings are locale keys `commands.<id>[.description]` in the extension's own catalog.
-  const own = (a, suffix = '') => (a.extension ? ownText(`commands.${a.id.slice(a.extension.length + 1)}${suffix}`, a.extension) : null);
+  const own = (a, suffix = '') => (a.extension ? commandText(a.id, suffix) : null);
   const titleOf = (a) =>
     own(a) ??
     (a.titleKey ? t(a.titleKey, { ...a.titleParams, ...(a.openPanel ? { panel: panelTitle(a.openPanel) } : {}) }) : localized(a, 'title') ?? a.id);
   const descOf = (a) => own(a, '.description') ?? localized(a, 'description') ?? '';
-  const groupOf = (a) => (a.group === 'Shell' ? t('group.shell') : a.group === 'Panels' ? t('group.panels') : (localized(a, 'extensionName') ?? a.group ?? '—'));
+  const groupOf = (a) => (a.extension ? extensionTitle(a.extension) : a.group === 'Shell' ? t('group.shell') : a.group === 'Panels' ? t('group.panels') : (a.group ?? '—'));
   const groupRank = (g) => {
     const first = [t('group.shell'), t('group.panels')];
     return first.includes(g) ? first.indexOf(g) : first.length;

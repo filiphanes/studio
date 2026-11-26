@@ -14,9 +14,10 @@ import {
   itemSignature,
   layoutScreens,
   matchScreen,
-  nextId,
   normalizePlan,
   normalizeScreen,
+  planFromChannels,
+  windowRecord,
   normalizeScreens,
   resolveDisplayUrl,
   screenBounds,
@@ -24,7 +25,7 @@ import {
   screenLabel,
 } from '../ext/displays/plan.js';
 import { browserCandidates, cdpArgs, findBrowser, flagsArgs, seedBraveProfile, seedFirefoxProfile } from '../ext/displays/server/browsers.js';
-import { chooseRunner } from '../ext/displays/server/manager.js';
+import { chooseRunner, Manager } from '../ext/displays/server/manager.js';
 import { parseScreensJson, parseXrandr } from '../ext/displays/server/screens.js';
 
 const builtIn = normalizeScreen(
@@ -64,7 +65,7 @@ test('normalizePlan accepts a plan and drops malformed items', () => {
   const plan = normalizePlan({
     startDelayMs: 900,
     items: [
-      { id: 'stage', name: 'Stage', url: '/ext/ograf/renderer.html?renderer=stage', screen: stage, mode: 'fullscreen', browser: 'edge', runner: 'flags', auto: true },
+      { id: 'stage', name: 'Stage', url: '/ext/ograf/renderer.html?renderer=stage', screen: stage, mode: 'fullscreen', browser: 'edge', auto: true },
       { id: 'stage', name: 'duplicate id is kept; the backend handles keying' },
       { name: 'no id' },
       null,
@@ -75,38 +76,56 @@ test('normalizePlan accepts a plan and drops malformed items', () => {
   assert.equal(plan.items[0].screen.label, 'Stage');
   assert.equal(plan.items[0].mode, 'fullscreen');
   assert.equal(plan.items[0].browser, 'edge');
-  assert.equal(plan.items[0].runner, 'flags');
+  assert.equal(plan.items[0].runner, undefined, 'a saved per-window runner override is ignored');
   assert.equal(plan.items[0].auto, true);
 });
 
 test('normalizePlan falls back to safe defaults', () => {
-  const plan = normalizePlan({ runner: 'nope', browser: 'netscape', startDelayMs: -3, items: 'no' });
+  const plan = normalizePlan({ browser: 'netscape', mode: 'nope', startDelayMs: -3, items: 'no' });
   assert.equal(plan.startDelayMs, 0);
   assert.deepEqual(plan.items, []);
   const perWindow = normalizePlan({
     items: [
       { id: 'safari', browser: 'safari' },
-      { id: 'flags', runner: 'flags' },
-      { id: 'bad', browser: 'netscape', runner: 'nope' },
+      { id: 'kiosk', mode: 'kiosk' },
+      { id: 'bad', browser: 'netscape', mode: 'nope' },
     ],
   });
   assert.equal(perWindow.items[0].browser, 'safari');
-  assert.equal(perWindow.items[0].runner, 'auto');
-  assert.equal(perWindow.items[1].runner, 'flags');
+  assert.equal(perWindow.items[1].mode, 'kiosk');
   assert.equal(perWindow.items[2].browser, 'auto');
-  assert.equal(perWindow.items[2].runner, 'auto');
+  assert.equal(perWindow.items[2].mode, 'fullscreen');
 });
 
-test('placement is auto except where kiosk or a non-Chromium browser rules out CDP', () => {
+test('windows are channel records: the plan is them in order, a record never carries its id', () => {
+  const plan = planFromChannels(
+    [
+      ['side', { name: 'Side', order: 2, url: '/b', mode: 'window' }],
+      ['stage', { name: 'Stage', order: 1, url: '/a', screen: stage }],
+      ['zz', { name: 'Unordered' }],
+      ['bad', null],
+    ],
+    500,
+  );
+  assert.equal(plan.startDelayMs, 500);
+  assert.deepEqual(plan.items.map((i) => i.id), ['stage', 'side', 'zz']);
+  assert.equal(plan.items[0].screen.label, 'Stage');
+  const rec = windowRecord(plan.items[1], 7);
+  assert.equal(rec.id, undefined);
+  assert.equal(rec.order, 7);
+  assert.equal(rec.mode, 'window');
+  assert.equal(planFromChannels([], undefined).startDelayMs, 350);
+});
+
+test('placement is CDP for Chromium except kiosk, the OS for other browsers', () => {
   const chromium = { kind: 'chromium' };
-  const window = { mode: 'fullscreen', runner: 'auto' };
+  const window = { mode: 'fullscreen' };
   assert.equal(chooseRunner(window, chromium), 'cdp');
   assert.equal(chooseRunner({ ...window, mode: 'window' }, chromium), 'cdp');
-  assert.equal(chooseRunner({ ...window, mode: 'kiosk' }, chromium), 'flags', 'kiosk forces flags even on auto');
-  assert.equal(chooseRunner({ ...window, runner: 'flags' }, chromium), 'flags', 'explicit override wins');
-  assert.equal(chooseRunner({ ...window, runner: 'cdp', mode: 'kiosk' }, chromium), 'flags');
+  assert.equal(chooseRunner({ ...window, mode: 'kiosk' }, chromium), 'flags', 'kiosk has no CDP path');
   assert.equal(chooseRunner(window, { kind: 'firefox' }), 'direct');
   assert.equal(chooseRunner(window, { kind: 'safari' }), 'direct');
+  assert.equal(chooseRunner({ mode: 'kiosk' }, { kind: 'firefox' }), 'direct');
 });
 
 test('screenBounds uses the full screen for fullscreen/kiosk and the work area for a window', () => {
@@ -171,15 +190,9 @@ test('itemSignature changes only when the window must be recreated', () => {
   assert.notEqual(itemSignature(item), itemSignature({ ...item, url: '/y' }));
   assert.notEqual(itemSignature(item), itemSignature({ ...item, mode: 'window' }));
   assert.notEqual(itemSignature(item), itemSignature({ ...item, browser: 'firefox' }));
-  assert.notEqual(itemSignature(item), itemSignature({ ...item, runner: 'flags' }));
   assert.notEqual(itemSignature(item), itemSignature({ ...item, screen: builtIn }));
 });
 
-test('nextId derives a unique slug', () => {
-  assert.equal(nextId('Window', []), 'window');
-  assert.equal(nextId('Window', [{ id: 'window' }]), 'window-2');
-  assert.equal(nextId('Stage left!', [{ id: 'stage-left' }]), 'stage-left-2');
-});
 
 test('flags runner builds per-window Chromium arguments', () => {
   const args = flagsArgs({ url: 'http://127.0.0.1:8080/x', screen: stage, mode: 'fullscreen', profile: '/tmp/p', id: 'stage', platform: 'darwin' });
@@ -201,6 +214,30 @@ test('CDP runner launches one browser with no debugging port', () => {
   assert.ok(args.includes('--no-startup-window'));
   assert.ok(!args.some((a) => a.startsWith('--remote-debugging-port')));
   assert.ok(!args.includes('http://127.0.0.1:8080/x'));
+});
+
+test('a window exit reports the runner that owned the window', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-displays-exit-'));
+  const manager = new Manager(
+    { env: {}, log() {}, params: { set() {} } },
+    { runDir: path.join(dir, 'run'), browsers: {} },
+  );
+  try {
+    manager.running.set('safari', { item: {}, runner: 'direct', runtime: {} });
+    manager.states.set('safari', { state: 'running', startedAt: Date.now() - 10_000 });
+    manager.windowExited('safari', { code: 0 });
+    assert.equal(manager.states.get('safari').runner, 'direct');
+
+    manager.running.set('kiosk', { item: {}, runner: 'flags', runtime: {} });
+    manager.states.set('kiosk', { state: 'running', startedAt: Date.now() - 10_000 });
+    manager.windowExited('kiosk', { code: 0 });
+    assert.equal(manager.states.get('kiosk').runner, 'flags');
+  } finally {
+    manager.stopped = true;
+    clearTimeout(manager.statusTimer);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('browser detection honours STUDIO_BROWSER and reports an error when it is missing', () => {

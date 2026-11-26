@@ -127,7 +127,100 @@
     "media.*.live": {
       "type": "object",
       "readOnly": true,
-      "titleKey": "schemas.live"
+      "titleKey": "schemas.live",
+      "properties": {
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.file",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "title": {
+          "type": "string",
+          "titleKey": "schemas.live.title"
+        },
+        "itemKind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.live.itemKind"
+        },
+        "blank": {
+          "type": "boolean",
+          "titleKey": "schemas.blank"
+        },
+        "paused": {
+          "type": "boolean",
+          "titleKey": "schemas.paused"
+        },
+        "position": {
+          "type": "number",
+          "minimum": 0,
+          "titleKey": "schemas.position",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "startedAt": {
+          "type": "number",
+          "titleKey": "schemas.live.startedAt"
+        },
+        "start": {
+          "type": "number",
+          "minimum": 0,
+          "titleKey": "schemas.in",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "end": {
+          "type": "number",
+          "minimum": 0,
+          "titleKey": "schemas.out",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "loop": {
+          "type": "boolean",
+          "titleKey": "schemas.loop",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "volume": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "titleKey": "schemas.volume",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 4,
+          "titleKey": "schemas.speed",
+          "x-ui": {
+            "link": true
+          }
+        },
+        "duration": {
+          "type": "number",
+          "minimum": 0,
+          "titleKey": "schemas.duration"
+        },
+        "visible": {
+          "type": "boolean",
+          "titleKey": "schemas.live.visible"
+        }
+      }
     }
   },
   "config": {
@@ -139,21 +232,26 @@
       }
     ]
   },
+  "$defs": {
+    "channelArg": {
+      "type": [
+        "object",
+        "string"
+      ],
+      "properties": {
+        "channel": {
+          "type": "string"
+        }
+      }
+    }
+  },
   "commands": {
     "playPause": {
       "keys": [
         "k"
       ],
       "input": {
-        "type": [
-          "object",
-          "string"
-        ],
-        "properties": {
-          "channel": {
-            "type": "string"
-          }
-        }
+        "$ref": "#/$defs/channelArg"
       }
     },
     "stop": {
@@ -162,28 +260,12 @@
       ],
       "idempotent": true,
       "input": {
-        "type": [
-          "object",
-          "string"
-        ],
-        "properties": {
-          "channel": {
-            "type": "string"
-          }
-        }
+        "$ref": "#/$defs/channelArg"
       }
     },
     "restart": {
       "input": {
-        "type": [
-          "object",
-          "string"
-        ],
-        "properties": {
-          "channel": {
-            "type": "string"
-          }
-        }
+        "$ref": "#/$defs/channelArg"
       }
     }
   },

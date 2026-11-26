@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"os"
@@ -36,6 +37,16 @@ func (u *uiDelivery) servePublic(w http.ResponseWriter, r *http.Request, p strin
 // serveExtension serves /ext/<id>/<rest>: the extension's files except its backend source.
 func (u *uiDelivery) serveExtension(w http.ResponseWriter, r *http.Request, idAndRest string) {
 	id, rest, _ := strings.Cut(idAndRest, "/")
+	if rest == "manifest.json" {
+		// The manifest as resolved by the hub (discovered panels, locales), not the bare file.
+		body, ok := u.ext.ManifestJSON(id)
+		if !ok {
+			sendText(w, 404, fmt.Sprintf("unknown extension %q", id))
+			return
+		}
+		serveContent(w, r, "manifest.json", fmt.Sprintf(`W/"%x"`, sha256.Sum256(body)), bytes.NewReader(body))
+		return
+	}
 	dir, deny, ok := u.ext.StaticDir(id)
 	if !ok {
 		sendText(w, 404, fmt.Sprintf("unknown extension %q", id))

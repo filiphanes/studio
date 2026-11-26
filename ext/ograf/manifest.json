@@ -33,6 +33,13 @@
   "http": [
     "/ograf/v1"
   ],
+  "outputs": [
+    {
+      "id": "renderer",
+      "channel": true,
+      "url": "renderer.html?renderer={channel}"
+    }
+  ],
   "properties": {
     "channel.ograf.*": {
       "type": "object",
@@ -101,7 +108,10 @@
         "null"
       ],
       "titleKey": "schemas.source.graphic",
-      "descriptionKey": "schemas.source.graphic.description"
+      "descriptionKey": "schemas.source.graphic.description",
+      "x-ui": {
+        "remote": true
+      }
     },
     "ograf.*.*.layer": {
       "type": "integer",
@@ -170,7 +180,10 @@
     },
     "ograf.*.*.data.*": {
       "titleKey": "schemas.source.data",
-      "descriptionKey": "schemas.source.data.description"
+      "descriptionKey": "schemas.source.data.description",
+      "x-ui": {
+        "remote": true
+      }
     },
     "ograf.*.*.link.*": {
       "type": "string",

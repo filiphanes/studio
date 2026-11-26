@@ -105,7 +105,7 @@ export function mount(el, ctx) {
       { class: 'bi-health' },
       div({ class: 'bi-section' }, t('health.extensions')),
       extTable.el,
-      button({ class: 'btn sm bi-health-manage', onclick: () => ctx.shell?.openExtensionManager() }, t('health.manage')),
+      button({ class: 'sc-btn sc-btn-sm bi-health-manage', onclick: () => ctx.shell?.openExtensionManager() }, t('health.manage')),
       div({ class: 'bi-section' }, t('health.services')),
       svcTable.el,
     ),

@@ -5,7 +5,7 @@
  *
  * The layout follows the Rundown Cue inspector: one card per window with labelled fields and the
  * open/close/remove controls in the card header. Browser belongs to the window, since not every
- * window type will be a browser; placement is automatic (an advanced override stays in the schema).
+ * window type will be a browser; placement is automatic.
  * A window checked Auto opens when the hub starts. There is no screen map — a select with the
  * detected displays is enough.
  *
@@ -14,21 +14,22 @@
  * them in `displays.status.screens`. The panel asks for a fresh read on mount and when it becomes
  * visible again; the Window Management API is only a fallback when the backend is not running.
  *
- * The plan is KV `config.displays.plan`; live state is `displays.status`.
+ * Each window is its own record `channel.displays.<id>` (one write per window, so two operators editing
+ * different windows never collide); live state is `displays.status`.
  */
 import van from 'vanjs-core';
 import { Btn, Field, IconBtn, iconEl } from '@studio/ui-kit';
-import { t, localized, ownText } from '@studio/i18n';
-import { outputDef } from '@studio/registry';
-import { extensionInfo, onExtensionsChange } from '@studio/extensions';
+import { t } from '@studio/i18n';
+import { extensionOutputs, onExtensionsChange } from '@studio/extensions';
+import { idFrom } from '@studio/subject';
 import {
   BROWSERS,
   MODES,
   defaultScreen,
   exactScreen,
   isLocalHost,
-  nextId,
-  normalizePlan,
+  planFromChannels,
+  windowRecord,
   normalizeScreens,
   screenKey,
   screenLabel,
@@ -43,13 +44,8 @@ export const icon = 'displays'; // the panel menu reads this literal (core/hub/m
 const { div, span, button, input, select, option, optgroup, label } = van.tags;
 const { 'sc-led': scLed } = van.tags;
 
-const PLAN_KEY = 'config.displays.plan';
+const WINDOW_PREFIX = 'channel.displays.';
 const STATUS_KEY = 'displays.status';
-
-const outputTitle = (o) => {
-  const id = String(o.id ?? '').split('/')[1] ?? '';
-  return ownText(`outputs.${id}`, o.extension) ?? localized(o, 'title') ?? id;
-};
 
 const errorText = (code) => {
   if (!code) return '';
@@ -76,11 +72,14 @@ const browserLabel = (id, name = '') => {
 };
 
 export function mount(el, ctx) {
-  ctx.presenter.injectCss('displays-panel', CSS);
-  let plan = normalizePlan(extensionInfo('displays')?.config ?? null);
+  ctx.ui.injectCss('displays-panel', CSS);
+  const windowRecords = new Map(); // id → channel.displays.<id> record
+  const planOf = () => planFromChannels([...windowRecords], 0);
+  const nextId = (name, items) => idFrom(name, (items ?? []).map((i) => i.id), { max: 40, fallback: 'window' });
+  let plan = planOf();
   let planJson = '';
   let status = null;
-  let backendExt = extensionInfo('displays');
+  let backendExt = ctx.backend.status;
   let screens = [];
   let localScreens = [];
   let remoteScreens = [];
@@ -90,7 +89,6 @@ export function mount(el, ctx) {
   let screenError = '';
   let detecting = false;
   let lastDetect = 0;
-  const outputs = new Map();
   const cards = new Map(); // id → { card, led, state, open, close, item, itemScreen }
   let itemScreens = new Map(); // id → the display the backend will actually use
   let alive = true;
@@ -116,7 +114,7 @@ export function mount(el, ctx) {
 
   // ── data ──────────────────────────────────────────────
 
-  const backendUp = () => !!backendExt && backendExt.enabled !== false && backendExt.status === 'running';
+  const backendUp = () => ctx.backend.online;
   /** The browser a window will use, resolved against the list the backend reports. */
   const browserInfo = (item) => {
     const id = item.browser || 'auto';
@@ -128,51 +126,47 @@ export function mount(el, ctx) {
       kind: known?.kind ?? (id === 'safari' || id === 'firefox' ? id : 'chromium'),
     };
   };
-  const outputDefs = () => [...outputs].map(([id, r]) => outputDef(r, id, extensionInfo(id.split('/')[0]))).filter(Boolean);
 
-  const savePlan = (raw) => {
-    const next = normalizePlan(raw);
-    const json = JSON.stringify(next);
-    plan = next;
-    planJson = json;
+  const save = (key, value, opts) => ctx.kv.write(key, value, { ...opts, message: (err) => t('displays.saveFailed', { err: err.message }) });
+  /** Show a local change at once; the watch confirms it (or puts back what another station wrote). */
+  const showRecords = () => {
+    plan = planOf();
+    planJson = JSON.stringify(plan);
     render();
-    pendingSave = ctx.kv.put(PLAN_KEY, next).catch((err) => ctx.toast?.(t('displays.saveFailed', { err: err.message }), 'error'));
-    return pendingSave;
   };
 
+  /** One window's change: merged into the newest record of that window only. */
   const updateItem = (id, patch) => {
-    savePlan({ ...plan, items: plan.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) });
+    const key = WINDOW_PREFIX + id;
+    const current = ctx.kv.get(key) ?? windowRecords.get(id);
+    if (!current) return;
+    const next = { ...current, ...patch };
+    windowRecords.set(id, next);
+    showRecords();
+    pendingSave = save(key, next);
   };
 
   /** The plan with the effective (repaired) screen of each item, for the next default. */
   const placedItems = () => plan.items.map((item) => ({ ...item, screen: itemScreens.get(item.id) ?? item.screen }));
 
   const addItem = () => {
-    const defs = outputDefs();
+    const defs = extensionOutputs();
     // The show output is almost always the first OGraf renderer; kiosk is the expected mode.
     const first = defs.find((o) => o.extension === 'ograf') ?? defs[0];
     const screen = defaultScreen(screens, placedItems());
     const name = `${t('displays.title')} ${plan.items.length + 1}`;
-    savePlan({
-      ...plan,
-      items: [
-        ...plan.items,
-        {
-          id: nextId(name, plan.items),
-          name,
-          url: first?.url ?? '',
-          screen: screen ? { ...screen } : null,
-          mode: 'kiosk',
-          browser: 'auto',
-          runner: 'auto',
-          auto: true,
-        },
-      ],
-    });
+    const id = nextId(name, plan.items);
+    const order = Math.max(-1, ...[...windowRecords.values()].map((r) => Number(r.order) || 0)) + 1;
+    const rec = windowRecord({ id, name, url: first?.url ?? '', screen: screen ? { ...screen } : null, mode: 'kiosk', browser: 'auto', auto: true }, order);
+    windowRecords.set(id, rec);
+    showRecords();
+    pendingSave = save(WINDOW_PREFIX + id, rec, { expect: 0 });
   };
 
   const removeItem = (id) => {
-    savePlan({ ...plan, items: plan.items.filter((i) => i.id !== id) });
+    windowRecords.delete(id);
+    showRecords();
+    pendingSave = save(WINDOW_PREFIX + id, undefined);
   };
 
   const run = (id, arg) => {
@@ -298,22 +292,20 @@ export function mount(el, ctx) {
 
   function renderNotice() {
     const messages = [];
-    if (!backendExt) {
-      messages.push(div({}, t('displays.backendMissing')));
-    } else if (backendExt.enabled === false) {
+    if (backendExt?.enabled === false) {
       messages.push(div({}, t('displays.backendDisabled')));
     } else if (!backendUp()) {
       messages.push(
         div(
           {},
-          t('displays.backendDown'),
+          t('common.backendDown'),
           ' ',
-          button({ class: 'btn xs', type: 'button', onclick: () => ctx.shell?.openExtensionManager?.() }, t('displays.openExtensions')),
+          button({ class: 'sc-btn sc-btn-xs', type: 'button', onclick: () => ctx.shell?.openExtensionManager?.() }, t('displays.openExtensions')),
         ),
       );
     }
     if (!screens.length && !backendUp()) {
-      const canFallback = !backendExt || backendExt.enabled === false;
+      const canFallback = backendExt?.enabled === false;
       if (canFallback) {
         if (!isLocalHost()) messages.push(div({}, t('displays.hostMismatch')));
         else if (!supportsScreens()) messages.push(div({}, t('displays.unsupported')));
@@ -374,7 +366,7 @@ export function mount(el, ctx) {
         : []),
     ];
     const screenSel = select(
-      { class: 'inp disp-screen-select', title: t('displays.screen') },
+      { class: 'sc-input disp-screen-select', title: t('displays.screen') },
       option({ value: '' }, screens.length ? t('displays.noScreen') : t('displays.detectFirst')),
       ...screenOptions,
     );
@@ -385,7 +377,7 @@ export function mount(el, ctx) {
       updateItem(item.id, { screen: picked ? { ...picked } : null });
     });
 
-    const defs = outputDefs();
+    const defs = extensionOutputs();
     const byExt = new Map();
     for (const o of defs) {
       if (!byExt.has(o.extension)) byExt.set(o.extension, []);
@@ -393,16 +385,16 @@ export function mount(el, ctx) {
     }
     const known = defs.some((o) => o.url === item.url);
     const urlSel = select(
-      { class: 'inp disp-output-select', title: t('displays.output') },
+      { class: 'sc-input disp-output-select', title: t('displays.output') },
       option({ value: '' }, t('displays.pickOutput')),
       ...[...byExt].map(([ext, list]) =>
-        optgroup({ label: extensionInfo(ext)?.name ?? ext }, ...list.map((o) => option({ value: o.url }, outputTitle(o)))),
+        optgroup({ label: list[0].group }, ...list.map((o) => option({ value: o.url }, o.title))),
       ),
       option({ value: '__custom' }, t('displays.customUrl')),
     );
     urlSel.value = known ? item.url : item.url ? '__custom' : '';
     const custom = input({
-      class: 'inp mono disp-url',
+      class: 'sc-input mono disp-url',
       value: item.url,
       placeholder: 'https://… or /ext/…',
       title: t('displays.url'),
@@ -422,14 +414,14 @@ export function mount(el, ctx) {
     });
 
     const modeSel = select(
-      { class: 'inp disp-mode-select', title: t('displays.mode') },
+      { class: 'sc-input disp-mode-select', title: t('displays.mode') },
       ...MODES.map((m) => option({ value: m }, t(`displays.mode.${m}`))),
     );
     modeSel.value = item.mode;
     modeSel.addEventListener('change', () => updateItem(item.id, { mode: modeSel.value }));
 
     const browserSel = select(
-      { class: 'inp disp-browser-select', title: t('displays.browserTitle') },
+      { class: 'sc-input disp-browser-select', title: t('displays.browserTitle') },
       ...BROWSERS.map((b) => option({ value: b }, browserLabel(b, status?.browsers?.find((x) => x.id === b)?.name))),
     );
     browserSel.value = item.browser || 'auto';
@@ -442,7 +434,7 @@ export function mount(el, ctx) {
     );
 
     const name = input({
-      class: 'inp disp-name',
+      class: 'sc-input disp-name',
       value: item.name,
       maxlength: 60,
       title: t('displays.name'),
@@ -502,7 +494,7 @@ export function mount(el, ctx) {
     const noBrowser = up && (!!status?.browserError || !status?.browsers?.length);
     for (const [id, ref] of cards) {
       const st = up ? status?.items?.[id] : null;
-      const [led, text] = up ? stateInfo(st?.state, st?.error) : ['off', t('displays.status.backendDown')];
+      const [led, text] = up ? stateInfo(st?.state, st?.error) : ['off', t('common.backendDown')];
       const placement = st?.placement === 'manual' ? ` · ${t('displays.manualPlacement')}` : '';
       ref.led.setAttribute('state', led);
       ref.state.textContent = text + placement;
@@ -552,8 +544,11 @@ export function mount(el, ctx) {
     }, delay);
   };
 
-  const offPlan = ctx.kv.watch(PLAN_KEY, (_key, value) => {
-    const next = normalizePlan(value ?? extensionInfo('displays')?.config ?? null);
+  const offPlan = ctx.kv.watch(`${WINDOW_PREFIX}*`, (key, value) => {
+    const id = key.slice(WINDOW_PREFIX.length);
+    if (value === undefined) windowRecords.delete(id);
+    else windowRecords.set(id, value);
+    const next = planOf();
     const json = JSON.stringify(next);
     if (json === planJson) return;
     plan = next;
@@ -573,26 +568,19 @@ export function mount(el, ctx) {
     renderHeader();
     renderNotice();
   });
-  const offOutputs = ctx.kv.watch('output.>', (key, value) => {
-    const [extId, outputId] = key.slice('output.'.length).split('.');
-    const id = `${extId}/${outputId}`;
-    if (value === undefined) outputs.delete(id);
-    else outputs.set(id, value);
-    renderList();
+  const offExt = onExtensionsChange((_id, change) => {
+    if (change.manifest || change.state || change.outputs) renderList(); // the output pages may have changed
   });
-  const offExt = onExtensionsChange(() => {
-    const next = extensionInfo('displays');
-    const changed = next?.status !== backendExt?.status || next?.enabled !== backendExt?.enabled;
-    backendExt = next;
-    if (!changed) return;
-    if (!backendUp() && setRemoteScreens([])) {
+  const offBackend = ctx.backend.onChange((up, record) => {
+    backendExt = record;
+    if (!up && setRemoteScreens([])) {
       render();
     } else {
       updateStatus();
       renderHeader();
       renderNotice();
     }
-    if (backendUp() || backendExt?.enabled === false || ['error', 'stopped'].includes(backendExt?.status)) {
+    if (up || backendExt?.enabled === false || ['error', 'stopped'].includes(backendExt?.status)) {
       scheduleAutoDetect(300);
     }
   });
@@ -611,13 +599,13 @@ export function mount(el, ctx) {
     window.removeEventListener('focus', onFocus);
     offPlan?.();
     offStatus?.();
-    offOutputs?.();
     offExt?.();
+    offBackend?.();
     screenDetails?.removeEventListener?.('screenschange', onScreensChange);
   });
 
   planJson = JSON.stringify(plan);
   render();
   scheduleAutoDetect();
-  // A backend that is still starting changes `backendExt`; onExtensionsChange retries then.
+  // A backend that is still starting changes `ctx.backend`; its onChange retries detection then.
 }

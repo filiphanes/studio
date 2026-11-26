@@ -48,12 +48,15 @@ A source's inputs are its own keys: `ograf.<r>.<s>.link.<field>` = `"<kv key>[#<
 each linked key once and applies it, so any parameter or output of any extension can feed a field. Moving a
 source rewrites nothing; a rename moves its links with the key.
 
-- Owners put linkable values (including `visible`) into their live records (`createPresenter({ derive })`);
-  OGraf does not derive them.
+- Owners put linkable values (including `visible`) into their live records (`createPresenter({ derive })`) and
+  declare them on the read-only record schema with `x-ui.link` / `x-ui.visibility`; the Inspector builds its
+  suggestions from those declarations, so a new presenter needs no OGraf change. OGraf does not derive values.
 - Text clears when the record goes off air, unless the source has a `$visible` link (then the graphic animates
   out with its last text).
 - Media links: a source linked to `media.<ch>.live#file` follows the channel's visibility and pause, and is shown
-  only when its graphic's kind matches the item. Players derive elapsed time from the channel's `startedAt` and
+  only when its graphic's kind matches the item. A graphic declares that kind with `mediaKind`
+  (`image`/`video`/`audio`/`any`/`external`, default `any`) in its `.ograf.json`; the media extension has no
+  graphic-id list. Players derive elapsed time from the channel's `startedAt` and
   the hub clock; there is no feedback subject. Each renderer page aligns its media elements to that clock every
   animation frame: a one-shot seek when the playhead moves, a small `playbackRate` nudge for remaining drift
   (never a seek per frame, which would keep long clips buffering), so several output windows stay within about

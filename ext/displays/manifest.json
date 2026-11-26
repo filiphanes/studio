@@ -12,8 +12,7 @@
   "author": "Studio",
   "backend": "backend.js",
   "config": {
-    "startDelayMs": 350,
-    "items": []
+    "startDelayMs": 350
   },
   "properties": {
     "displays.status": {
@@ -22,23 +21,73 @@
       "persist": false,
       "titleKey": "schemas.status"
     },
-    "config.displays.plan": {
+    "channel.displays.*": {
       "type": "object",
-      "titleKey": "schemas.plan",
+      "titleKey": "schemas.item",
       "properties": {
-        "startDelayMs": {
-          "type": "number",
-          "titleKey": "schemas.startDelay",
-          "minimum": 0,
-          "maximum": 10000,
-          "default": 350
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.item.name",
+          "maxLength": 60
         },
-        "items": {
-          "type": "array",
-          "titleKey": "schemas.items",
-          "items": {
-            "$ref": "#/$defs/item"
+        "order": {
+          "type": "number",
+          "titleKey": "schemas.item.order"
+        },
+        "url": {
+          "type": "string",
+          "titleKey": "schemas.item.url",
+          "maxLength": 2000
+        },
+        "screen": {
+          "$ref": "#/$defs/screen"
+        },
+        "mode": {
+          "type": "string",
+          "titleKey": "schemas.item.mode",
+          "enum": [
+            "fullscreen",
+            "kiosk",
+            "window"
+          ],
+          "default": "fullscreen",
+          "x-ui": {
+            "labels": {
+              "fullscreen": "schemas.item.mode.fullscreen",
+              "kiosk": "schemas.item.mode.kiosk",
+              "window": "schemas.item.mode.window"
+            }
           }
+        },
+        "browser": {
+          "type": "string",
+          "titleKey": "schemas.browser",
+          "enum": [
+            "auto",
+            "chrome",
+            "edge",
+            "chromium",
+            "brave",
+            "firefox",
+            "safari"
+          ],
+          "default": "auto",
+          "x-ui": {
+            "labels": {
+              "auto": "schemas.browser.auto",
+              "chrome": "schemas.browser.chrome",
+              "edge": "schemas.browser.edge",
+              "chromium": "schemas.browser.chromium",
+              "brave": "schemas.browser.brave",
+              "firefox": "schemas.browser.firefox",
+              "safari": "schemas.browser.safari"
+            }
+          }
+        },
+        "auto": {
+          "type": "boolean",
+          "titleKey": "schemas.item.auto",
+          "default": true
         }
       },
       "$defs": {
@@ -103,97 +152,6 @@
               "type": "number",
               "titleKey": "schemas.screen.devicePixelRatio",
               "minimum": 0.1
-            }
-          }
-        },
-        "item": {
-          "type": "object",
-          "titleKey": "schemas.item",
-          "required": [
-            "id"
-          ],
-          "properties": {
-            "id": {
-              "type": "string",
-              "titleKey": "schemas.item.id",
-              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
-            },
-            "name": {
-              "type": "string",
-              "titleKey": "schemas.item.name",
-              "maxLength": 60
-            },
-            "url": {
-              "type": "string",
-              "titleKey": "schemas.item.url",
-              "maxLength": 2000
-            },
-            "screen": {
-              "$ref": "#/$defs/screen"
-            },
-            "mode": {
-              "type": "string",
-              "titleKey": "schemas.item.mode",
-              "enum": [
-                "fullscreen",
-                "kiosk",
-                "window"
-              ],
-              "default": "fullscreen",
-              "x-ui": {
-                "labels": {
-                  "fullscreen": "schemas.item.mode.fullscreen",
-                  "kiosk": "schemas.item.mode.kiosk",
-                  "window": "schemas.item.mode.window"
-                }
-              }
-            },
-            "browser": {
-              "type": "string",
-              "titleKey": "schemas.browser",
-              "enum": [
-                "auto",
-                "chrome",
-                "edge",
-                "chromium",
-                "brave",
-                "firefox",
-                "safari"
-              ],
-              "default": "auto",
-              "x-ui": {
-                "labels": {
-                  "auto": "schemas.browser.auto",
-                  "chrome": "schemas.browser.chrome",
-                  "edge": "schemas.browser.edge",
-                  "chromium": "schemas.browser.chromium",
-                  "brave": "schemas.browser.brave",
-                  "firefox": "schemas.browser.firefox",
-                  "safari": "schemas.browser.safari"
-                }
-              }
-            },
-            "runner": {
-              "type": "string",
-              "titleKey": "schemas.runner",
-              "enum": [
-                "auto",
-                "cdp",
-                "flags"
-              ],
-              "default": "auto",
-              "x-ui": {
-                "labels": {
-                  "auto": "schemas.runner.auto",
-                  "cdp": "schemas.runner.cdp",
-                  "flags": "schemas.runner.flags"
-                }
-              }
-            },
-            "auto": {
-              "type": "boolean",
-              "titleKey": "schemas.item.auto",
-              "default": true
             }
           }
         }

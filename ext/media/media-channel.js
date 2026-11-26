@@ -15,10 +15,6 @@
  * per-animation-frame rule every renderer page uses to stay inside one frame of the others.
  */
 
-// Values the Inspector offers for a source field. `paused` is not one of them: the channel applies
-// it to sources linked to its file automatically (the transport is the channel's, not a field).
-export const MEDIA_VALUES = ['file', 'loop', 'volume', 'speed', 'start', 'end', 'position'];
-
 export const MEDIA_CHANNEL_KINDS = ['any', 'image', 'video', 'audio'];
 
 export const MEDIA_DEFAULTS = Object.freeze({
@@ -60,26 +56,6 @@ export const isMediaFile = (name) => mediaKindOfFile(name) !== null;
 
 /** True when a channel of `kind` accepts an item of `itemKind`. */
 export const channelAccepts = (kind, itemKind) => !kind || kind === 'any' || !itemKind || kind === itemKind;
-
-/**
- * The graphic family the existing media graphics belong to. Unknown graphics are `any`: a source
- * whose kind we cannot name is shown for every item rather than silently hidden.
- */
-const GRAPHIC_KINDS = {
-  image: 'image',
-  slideshow: 'image',
-  video: 'video',
-  'lower-clip': 'video',
-  audio: 'audio',
-  'media-url': 'any',
-  youtube: 'external',
-  'image-with-message': 'image',
-  'title-card': 'image',
-  'quote-card': 'image',
-  'logo-bug': 'image',
-};
-
-export const mediaKindOfGraphic = (graphicId) => GRAPHIC_KINDS[String(graphicId ?? '')] ?? 'any';
 
 /** Whether a channel shows something: an item that is not blanked (derived into the live record as `visible`). */
 export const mediaVisible = (live) => !!live && live.blank !== true && !!live.file;
@@ -189,19 +165,6 @@ export function mediaSync(live, now, currentTime, frameRate = 50, duration = 0) 
     if (Math.abs(drift) > frame / 2) nudge = clamp(drift, -0.08, 0.08);
   }
   return { target, drift, held, ended, playing, seek, rate: rate * (1 + nudge) };
-}
-
-/** The Inspector's link suggestion for a media channel: its live key and the values a field can take. */
-export function mediaPresenterSource(channel) {
-  return {
-    id: `media.${channel.id}`,
-    name: channel.name ?? channel.id,
-    channelId: channel.id,
-    channelKind: channel.kind ?? 'any',
-    media: true,
-    values: MEDIA_VALUES,
-    liveKey: `media.${channel.id}.live`,
-  };
 }
 
 /** "0:07" / "1:02:03" — the panel's time labels. */

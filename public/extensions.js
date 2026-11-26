@@ -1,29 +1,26 @@
 /**
- * Extensions in the browser: the live status record from KV (`ext.<id>`) merged with the extension's
- * static manifest, fetched once per revision from `/ext/<id>/manifest.json`. The hub owns discovery and
- * reads the manifests; browsers cannot read the filesystem, so the static part is served over HTTP
- * instead of being copied into every KV status value.
+ * Extensions in the browser and the one catalog of what they offer: the live `ext.<id>` status merged with
+ * the hub-resolved manifest (`/ext/<id>/manifest.json`, fetched once per rev). Panels, outputs and commands
+ * are derived, never copied into KV.
  *
- *   extensionInfo(id)      merged { id, name, description, version, author, hasBackend, panels, outputs,
- *                                  http, i18n, locales, baseUrl, enabled, status, runtime, pid, … }
- *                          (locales comes from ext.<id>: the hub derives it from the locales/ folder)
- *   extensionList()        every known extension, sorted by name
- *   onExtensionsChange(fn) status or manifest changed (the shell re-renders, catalogs reload)
- *   contributions(point)   what enabled extensions declare for a contribution point in their manifest's
- *                          "contributes": { "<ext>.<point>": { "<id>": {…} } } → [{ …entry, extension, id }]
- *   extensionsReady        all initial manifests fetched
+ *   extensionInfo(id) / extensionList() / extensionTitle(id)
+ *   extensionPanels() / extensionOutputs() / extensionCommands() / commandTitle(id)
+ *   onExtensionsChange(fn) / contributions(point) / extensionsReady
+ *
+ * The merged records and each function's fields: README "Writing an extension".
  */
 import { bus } from '@studio/bus';
+import { loadCatalogs, localized, ownText } from '@studio/i18n';
 
 const statuses = new Map(); // id → ext.<id> KV value (dynamic state only)
 const manifests = new Map(); // id → { rev, data }
 const loads = new Map(); // id → { rev, promise }
 const listeners = new Set();
 
-const notify = (id) => {
+const notify = (id, change = {}) => {
   for (const fn of [...listeners]) {
     try {
-      fn(id);
+      fn(id, change);
     } catch (err) {
       console.error('[extensions] listener failed:', err);
     }
@@ -33,6 +30,8 @@ export const onExtensionsChange = (fn) => (listeners.add(fn), () => listeners.de
 
 const baseUrl = (id) => `/ext/${encodeURIComponent(id)}/`;
 const hasBackend = (backend) => !(backend == null || backend === false || backend === '');
+const list = (v) => (Array.isArray(v) ? v : []);
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 function loadManifest(id, rev) {
   const cached = manifests.get(id);
@@ -43,16 +42,32 @@ function loadManifest(id, rev) {
   if (rev != null) url.searchParams.set('v', rev);
   const job = { rev, promise: null };
   job.promise = fetch(url, { cache: 'no-cache' })
-    .then((res) => (res.ok ? res.json() : {}))
-    .catch(() => ({}))
-    .then((data) => {
-      if (loads.get(id) === job) {
-        manifests.set(id, { rev, data });
-        loads.delete(id);
-        notify(id);
-      }
-      return data;
-    });
+    .then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    })
+    .then(
+      (data) => {
+        if (loads.get(id) === job) {
+          manifests.set(id, { rev, data });
+          loads.delete(id);
+          notify(id, { manifest: true });
+          // Titles of everything the extension declares are in its catalogs: load them with the manifest.
+          if (list(data.locales).length) loadCatalogs(id, baseUrl(id), data.locales, { rev }).then(() => notify(id, { manifest: true }));
+        }
+        return data;
+      },
+      (err) => {
+        // Not cached: retried shortly, or by the next status update.
+        console.warn(`[extensions] ${id}: manifest not loaded (${err.message}); retrying`);
+        if (loads.get(id) === job) loads.delete(id);
+        setTimeout(() => {
+          const status = statuses.get(id);
+          if (status && status.rev === rev && manifests.get(id)?.rev !== rev) loadManifest(id, rev);
+        }, 3000);
+        return cached?.data ?? {};
+      },
+    );
   loads.set(id, job);
   return job.promise;
 }
@@ -62,23 +77,120 @@ export function extensionInfo(id) {
   const status = statuses.get(id);
   if (!status) return null;
   const man = manifests.get(id)?.data ?? {};
-  const list = (items) => (Array.isArray(items) ? items : []).map((x) => (typeof x === 'string' ? { id: x } : { id: x?.id })).filter((x) => x.id);
   return {
     ...man,
     ...status,
     id,
-    name: man.name ?? status.name ?? id,
-    description: man.description ?? status.description ?? '',
-    version: man.version ?? status.version ?? '0.0.0',
-    author: man.author ?? status.author ?? '',
-    hasBackend: 'backend' in man ? hasBackend(man.backend) : !!status.hasBackend,
-    outputs: list(man.outputs ?? status.outputs),
-    http: man.http ?? status.http ?? [],
-    i18n: man.i18n ?? status.i18n ?? null,
-    locales: status.locales ?? man.locales ?? [],
-    baseUrl: status.baseUrl ?? baseUrl(id),
+    name: man.name ?? id,
+    description: man.description ?? '',
+    version: man.version ?? '0.0.0',
+    author: man.author ?? '',
+    hasBackend: hasBackend(man.backend),
+    panels: list(man.panels),
+    outputs: list(man.outputs),
+    http: list(man.http),
+    i18n: man.i18n ?? null,
+    locales: list(man.locales),
+    baseUrl: baseUrl(id),
   };
 }
+
+export function extensionList() {
+  return [...statuses.keys()].map(extensionInfo).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+const enabledList = () => extensionList().filter((ext) => ext.enabled !== false);
+
+/** The extension's localized name. */
+export const extensionTitle = (id) => (id ? (localized(extensionInfo(id), 'name') ?? id) : '');
+
+/** Panels of enabled extensions (each a plain ES module, loaded by URL and cache-busted by rev). */
+export function extensionPanels() {
+  const out = [];
+  for (const ext of enabledList()) {
+    for (const p of ext.panels) {
+      if (!isObject(p) || !p.id || !p.module) continue;
+      out.push({
+        id: `${ext.id}/${p.id}`,
+        panel: p.id,
+        extension: ext.id,
+        group: extensionTitle(ext.id),
+        icon: p.icon ?? null,
+        title: ownText(`panels.${p.id}`, ext.id) ?? p.id,
+        description: ownText(`panels.${p.id}.description`, ext.id) ?? '',
+        moduleUrl: p.module,
+        baseUrl: ext.baseUrl,
+        locales: ext.locales,
+        rev: ext.rev ?? null,
+      });
+    }
+  }
+  return out;
+}
+
+// Channel outputs follow channel.<ext>.* records: watched once something asks for outputs.
+let channelWatch = null;
+const watchChannels = () =>
+  (channelWatch ??= bus.kv.watch('channel.>', (key) => {
+    const ext = key.split('.')[1];
+    if (statuses.has(ext)) notify(ext, { outputs: true });
+  }));
+
+const resolveUrl = (url, ext) => (/^(https?:)?\/\//.test(url) ? url : `${ext.baseUrl}${String(url ?? '').replace(/^\.?\//, '')}`);
+
+/** Output pages (OBS/vMix browser sources) of enabled extensions; `"channel": true` outputs repeat per channel. */
+export function extensionOutputs() {
+  watchChannels();
+  const out = [];
+  for (const ext of enabledList()) {
+    for (const o of ext.outputs) {
+      if (!isObject(o) || !o.id || typeof o.url !== 'string' || !o.url) continue;
+      const base = { extension: ext.id, group: extensionTitle(ext.id) };
+      if (o.channel !== true) {
+        out.push({ ...base, id: `${ext.id}/${o.id}`, title: ownText(`outputs.${o.id}`, ext.id) ?? o.id, url: resolveUrl(o.url, ext) });
+        continue;
+      }
+      const prefix = `channel.${ext.id}.`;
+      const channels = bus.kv.entries(`${prefix}*`).sort((a, b) => (Number(a.value?.order) || 0) - (Number(b.value?.order) || 0) || a.key.localeCompare(b.key));
+      for (const { key, value } of channels) {
+        const channel = key.slice(prefix.length);
+        out.push({
+          ...base,
+          id: `${ext.id}/${o.id}.${channel}`,
+          title: (typeof value?.name === 'string' && value.name) || channel,
+          url: resolveUrl(o.url.replaceAll('{channel}', encodeURIComponent(channel)), ext),
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** The declared commands of every running backend (it serves them as requests on `command.<ext>.<id>`). */
+export function extensionCommands() {
+  const out = [];
+  for (const ext of enabledList()) {
+    if (ext.status !== 'running' || !isObject(ext.commands)) continue;
+    for (const [id, def] of Object.entries(ext.commands)) {
+      if (!isObject(def)) continue;
+      out.push({
+        id: `${ext.id}.${id}`,
+        extension: ext.id,
+        group: extensionTitle(ext.id),
+        keys: list(def.keys).map((k) => String(k).toLowerCase()),
+        scope: def.scope === 'panel' ? 'panel' : 'global',
+      });
+    }
+  }
+  return out;
+}
+
+/** A command's text in its extension's catalog: `commands.<id><suffix>` (id is `<ext>.<command>`), or null. */
+export const commandText = (id, suffix = '') => {
+  const dot = String(id).indexOf('.');
+  return dot > 0 ? ownText(`commands.${id.slice(dot + 1)}${suffix}`, id.slice(0, dot)) : null;
+};
+export const commandTitle = (id) => commandText(id) ?? id;
 
 /**
  * Everything enabled extensions contribute to one point (`"contributes": { "<point>": { "<id>": {…} } }` in their
@@ -87,31 +199,25 @@ export function extensionInfo(id) {
  */
 export function contributions(point) {
   const out = [];
-  for (const ext of extensionList()) {
-    if (ext.enabled === false) continue;
+  for (const ext of enabledList()) {
     const entries = ext.contributes?.[point];
-    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) continue;
-    for (const [id, entry] of Object.entries(entries)) {
-      if (entry && typeof entry === 'object' && !Array.isArray(entry)) out.push({ ...entry, extension: ext.id, id });
-    }
+    if (!isObject(entries)) continue;
+    for (const [id, entry] of Object.entries(entries)) if (isObject(entry)) out.push({ ...entry, extension: ext.id, id });
   }
   return out;
 }
 
-export function extensionList() {
-  return [...statuses.keys()].map(extensionInfo).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
-}
-
 const extWatch = bus.kv.watch('ext.>', (key, value) => {
   const id = key.slice('ext.'.length);
+  const prev = statuses.get(id);
   if (value === undefined) {
     statuses.delete(id);
     manifests.delete(id);
-  } else {
-    statuses.set(id, value);
-    loadManifest(id, value.rev);
+    return notify(id, { manifest: true, state: true });
   }
-  notify(id);
+  statuses.set(id, value);
+  loadManifest(id, value.rev);
+  notify(id, { state: !prev || prev.status !== value.status || prev.enabled !== value.enabled });
 });
 
 /** Extensions statuses are known and their manifests are loaded (boot waits for this). */

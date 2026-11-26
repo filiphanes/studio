@@ -155,25 +155,48 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
       assert.equal(transparentBack(preset.data?.colorBack), false, `${paper.id} ${preset.name}: colorBack must be opaque`);
     }
   }
+  // A graphic declares the media kind it plays; the media extension keeps no graphic-id list.
+  for (const [id, kind] of [
+    ['image', 'image'],
+    ['slideshow', 'image'],
+    ['video', 'video'],
+    ['lower-clip', 'video'],
+    ['audio', 'audio'],
+    ['media-url', 'any'],
+    ['youtube', 'external'],
+    ['image-with-message', 'image'],
+    ['title-card', 'image'],
+    ['quote-card', 'image'],
+    ['logo-bug', 'image'],
+  ]) {
+    const graphic = await request('ograf.graphic', { graphicId: id });
+    assert.equal(graphic.manifest.mediaKind, kind, `${id}: mediaKind`);
+  }
+  // The Cue editor asks the owning extension for a dynamic schema (`x-ui.remote`) instead of naming its fields.
+  const graphicSchema = await request('ograf.schema', { address: 'ograf.main.breaking-news.graphic', actions: [] });
+  assert.ok(graphicSchema.schema.enum.includes('breaking-news'), 'a graphic action lists the library');
+  const fieldSchema = await request('ograf.schema', {
+    address: 'ograf.main.breaking-news.data.label',
+    actions: [{ address: 'ograf.main.breaking-news.graphic', value: 'breaking-news' }],
+  });
+  assert.equal(fieldSchema.schema.title, 'Label', 'a data field returns its graphic field schema');
+  assert.deepEqual(fieldSchema.dependsOn, ['ograf.main.breaking-news.graphic']);
   const paperPresets = await request('ograf.presets');
   const beach = paperPresets.find((p) => p.graphic === 'paper-mesh-gradient' && p.factory && p.name === 'Mesh Gradient · Beach');
   assert.ok(beach, 'paper shader factory preset');
   assert.equal(beach.thumbnailUrl, '/files/ograf/paper-shaders/mesh-gradient/thumbnails/presets/beach.webp');
 
-  // Every renderer is registered as an output, so adding/removing a channel updates the output menus.
-  const rendererOutputs = new Map();
-  const offOutputs = bus.kv.watch('output.ograf.>', (key, value) => (value === undefined ? rendererOutputs.delete(key) : rendererOutputs.set(key, value)));
-  t.after(offOutputs);
-  await until(() => rendererOutputs.get('output.ograf.main'), { what: 'output for the default renderer' });
-  assert.deepEqual(rendererOutputs.get('output.ograf.main'), { url: 'renderer.html?renderer=main', title: 'Program' });
-  assert.equal(rendererOutputs.has('output.ograf.program'), false);
+  // Renderer outputs are declared once, per channel: stations repeat the output for every channel.ograf.<id>.
+  const manifest = await (await fetch(`http://127.0.0.1:${hub.port}/ext/ograf/manifest.json`)).json();
+  assert.deepEqual(manifest.outputs.find((o) => o.id === 'renderer'), { id: 'renderer', channel: true, url: 'renderer.html?renderer={channel}' });
+  assert.deepEqual(await bus.kv.keys('output.>'), [], 'no output records in KV');
   // Renderers are instances: writing or deleting channel.ograf.<id> adds or removes a channel.
   assert.equal(await bus.kv.fetch('config.ograf.renderers'), undefined, 'the old renderer list is not used');
   assert.equal((await bus.kv.fetch('channel.ograf.main'))?.name, 'Program');
   await bus.kv.put('channel.ograf.stage', { name: 'Stage', width: 1920, height: 1080, frameRate: 50 });
-  await until(() => rendererOutputs.get('output.ograf.stage'), { what: 'output for an added renderer' });
+  await until(async () => (await request('ograf.renderers').catch(() => [])).some?.((r) => r.id === 'stage'), { what: 'an added renderer' });
   await bus.kv.delete('channel.ograf.stage');
-  await until(() => !rendererOutputs.has('output.ograf.stage'), { what: 'removal of a deleted renderer output' });
+  await until(async () => !(await request('ograf.renderers').catch(() => [])).some?.((r) => r.id === 'stage'), { what: 'a removed renderer' });
 
   await until(
     async () => {

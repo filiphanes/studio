@@ -1,65 +1,11 @@
 /**
- * OGraf server: EBU OGraf graphics (https://ograf.ebu.io) on layered renderers, controlled by parameter writes
- * (KV), by any OGraf Controller over the standard Server API, and by the panels.
- *
- * Graphics   every *.ograf.json under files/ograf/graphics and files/ograf/paper-shaders (ordinary stored files,
- *            served under /files/ograf/; the ones that ship with Studio Hub are seeded there, and uploads and manual
- *            copies land beside them).
- * Renderers  instances: KV channel.ograf.<r> = { name, description?, width, height, frameRate, renderType, order? }
- *            — any client adds, edits or removes a channel by writing that key (the Sources panel's Channels menu
- *            does); the manifest's config.renderers seeds `main` once. A renderer is drawn by renderer.html?renderer=<r> (OBS/vMix browser source). Its
- *            RenderTargets are sources: each has a stable `key` (the slugified name) and a numeric `layer` draw
- *            order (higher on top), one GraphicInstance per source. The OGraf Server API keeps using
- *            renderTarget = { "layer": <integer> } as the specification requires.
- *
- * Parameters (KV, one key per thing an operator changes; layout and encoding in ./state.js)
- *   ograf.<r>.<s>.graphic         graphic id: loads it on source <s> (a new key creates the source; deleting clears it)
- *   ograf.<r>.<s>.layer           draw order 0…999        ograf.<r>.<s>.playing   true plays (a take), false stops
- *   ograf.<r>.<s>.visible         show / hide             ograf.<r>.<s>.label     display name
- *   ograf.<r>.<s>.transform       { x, y, w, h, rotation, opacity, crop } (null fits the frame)
- *   ograf.<r>.<s>.data.<field>    one graphic field (updateAction; writes in one burst become one update)
- *   ograf.<r>.<s>.link.<field>    "<kv key>[#<path>]": the field follows that key's value ("lyrics.live#text",
- *                                 "media.program.live#file", "dmx.main.master"); `$visible` shows/hides the source
- * Outputs (read-only)
- *   ograf.<r>.<s>.state           { graphicId, instanceId, name, step, action, loadedAt, activeAt }
- *   ograf.presets.<id>            user presets: { name, graphic, data, thumbnail?, updated }; factory presets are
- *                                 read-only `v_presets` entries in a graphic's manifest
- * Commands  command.ograf.stopAll | clearAll ("renderer id"?), playSelected | nextStep ({ renderer, key })
- * Events    event.ograf.graphics (the graphics list changed) · event.ograf.presets · event.ograf.error
- * Requests ograf.<op> (NATS endpoints for the panels and the Rundown): graphics, graphic, presets, presetSave,
- *           presetDelete, presetApply, renderers, load, update, play, stop, custom, goToTime, schedule, clear,
- *           transform, move, rename, visible, link, rescan — owner-executed operations that write the same keys.
- *
- * Modules (./server/, one OGraf server object `og` that each module extends, created in this order)
- *   library.js      the graphics library (scan, watch, manifest helpers)
- *   composition.js  renderers, sources, their KV keys, exclusive slots, renderer pages and the operations
- *   links.js        source-owned links (watch the linked keys, apply values and visibility)
- *   presets.js      factory and user presets
- *   parameters.js   parameter writes from any client → operations; the startup replay
- *   api.js          the ograf.<op> requests and the Server API routes
- *
- * Server API (EBU OGraf Server API v1, mounted by the hub at /ograf/v1)
- *   GET  /                          GET /graphics            GET|DELETE /graphics/{id}
- *   GET  /graphics/{id}/thumbnail?file=…                     GET /renderers   GET /renderers/{id}
- *   GET  /renderers/{id}/target?renderTarget={"layer":1}     POST /renderers/{id}/customActions/{action}
- *   PUT  /renderers/{id}/target/graphicInstance/clear        POST …/graphicInstance/load
- *   POST …/graphicInstance/updateAction | playAction | stopAction | customActions/{action}
- *
- *   Sources with the same layer number form an exclusive slot: playing or showing one hides and stops
- *   the others; stopping/hiding it leaves the slot empty (no automatic fallback). The backend keeps
- *   this invariant (it writes the losers' playing/visible keys); renderer pages only display the state.
- *   Numeric RenderTargets select the active source in a slot; keyed selectors address one variant.
- *   request ograf.renderer.<r>.exec { instanceId, method, params }   answered by renderer pages
- *
- * Source links (`ograf.<r>.<s>.link.<field>`) name any KV key, not a bus address. They follow a renamed
- * source and survive a clear/reload under the same key; the backend watches each linked key once and applies
- * its values and visibility (a record's derived `visible` clears linked text; a media channel's live record
- * drives playback).
- *
- * Every `ograf.` key is persisted by the hub, so compositions survive restarts: the startup replay of the
- * parameters is the composition.
+ * OGraf server: EBU OGraf graphics on layered renderers, driven by KV parameters, the Server API and the panels.
+ * Renderers are `channel.ograf.<r>` instances; their sources are `ograf.<r>.<s>.…` keys. The modules in
+ * ./server/ extend one `og` object in creation order: library, composition, links, presets, parameters, api.
+ * The Server API is mounted at `/ograf/v1`; owner requests are `ograf.<op>`.
+ * Keys, links, modules and the API: ext/ograf/README.md.
  */
-import { badRequest } from '../../public/ext-http.js';
+import { badRequest } from './server/ext-http.js';
 import { assembleRenderer } from './state.js';
 import { createLibrary } from './server/library.js';
 import { createComposition } from './server/composition.js';
@@ -124,14 +70,10 @@ export async function activate(ctx) {
   await og.startLibrary();
   unsubs.push(og.stopLibrary);
 
-  // Renderers are channel.ograf.<id> records; the manifest seeds the first.
-  await ctx.channels.ready();
-  let instanceList = ctx.channels.list(); // [[id, config]]
-  if (!instanceList.length) {
-    const seeded = normalizeDefs(Array.isArray(config.renderers) && config.renderers.length ? config.renderers : [{ id: 'main', name: 'Program' }]);
-    instanceList = seeded.map((d, i) => [d.id, instanceConfig(d, i)]);
-    for (const [id, cfg] of instanceList) await ctx.channels.put(id, cfg).catch((err) => warn(`channel.ograf.${id}: ${err.message}`));
-  }
+  // Renderers are channel.ograf.<id> records; the manifest seeds the first. seed() returns the current list,
+  // including the defaults it just wrote (the channel watch may not have delivered them yet).
+  const defs = normalizeDefs(Array.isArray(config.renderers) && config.renderers.length ? config.renderers : [{ id: 'main', name: 'Program' }]);
+  const instanceList = await ctx.channels.seed(Object.fromEntries(defs.map((d, i) => [d.id, instanceConfig(d, i)])));
   // The parameter replay is the composition: restore it, then apply every write.
   await ctx.params.start();
   // Source keys of a renderer that no longer exists (its channel was deleted while this backend was down) are
@@ -163,20 +105,14 @@ export async function activate(ctx) {
   og.startLinks();
   unsubs.push(og.stopLinks);
 
-  // Channels follow their instance records live (the Sources panel's Channels menu, or any client).
-  let instanceChain = Promise.resolve();
-  unsubs.push(
-    ctx.channels.watch((id, cfg, meta) => {
-      if (meta?.initial) return;
-      instanceChain = instanceChain.then(() => applyInstance(id, cfg)).catch(report(`channel.ograf.${id}`));
-    }),
-  );
+  // Channels follow their instance records live (the Sources panel's Channels menu, or any client); ctx.channels
+  // applies one change at a time.
+  unsubs.push(ctx.channels.watch((id, cfg, meta) => (meta?.initial ? undefined : applyInstance(id, cfg).catch(report(`channel.ograf.${id}`)))));
 
   unsubs.push(ctx.bus.subscribe('ograf.renderer.*.hello', (_d, subject) => og.lastSeen.set(subject.split('.')[2], Date.now())));
 
   log(`OGraf Server API at /ograf/v1 · renderers: ${[...renderers.keys()].join(', ')}`);
   return async () => {
     for (const off of unsubs) off?.();
-    for (const rid of [...og.outputRecords.keys()]) await og.dropRendererOutput(rid);
   };
 }

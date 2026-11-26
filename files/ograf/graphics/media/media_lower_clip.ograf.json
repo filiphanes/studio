@@ -1,6 +1,7 @@
 {
     "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
     "id": "lower-clip",
+    "mediaKind": "video",
     "version": "1",
     "name": "Lower clip",
     "description": "Video band from a file or URL across the lower screen for over-the-shoulder use.",

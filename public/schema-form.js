@@ -4,15 +4,14 @@
  * extension `schemas` entries (public/schema-registry.js). Import-mapped as `@studio/schema-form`;
  * plain DOM, no framework dependency.
  *
- *   import { CSS, fieldInfo, infoIcon, schemaEditor, shortFieldLabel, recordForm } from '@studio/schema-form';
- *   ctx.presenter.injectCss('schema-form', CSS);
- *   const ed = schemaEditor(key, p, value, { onChange, idPrefix, classes, filePicker, browseTitle });
+ *   import { fieldInfo, infoIcon, schemaEditor, shortFieldLabel, recordForm } from '@studio/schema-form';
+ *   const ed = schemaEditor(key, p, value, { onChange, idPrefix, filePicker, browseTitle });
  *   ed.el         the control (a wrapper div for the color and file kinds)
  *   ed.set(v)     refresh the value from outside — never fights the control the user is typing into
  *   ed.id         the input id, for label[for]
  *   shortFieldLabel(p, key, t) / fieldInfo(p, key, t) / infoIcon(p, key, t)  the label + hover explanation
  *
- *   const form = recordForm(schema, value, { t, onChange, widgets, idPrefix, classes, filePicker });
+ *   const form = recordForm(schema, value, { root, t, onChange, widgets, idPrefix, filePicker });
  *   form.el / form.set(value) / form.showErrors(errors)
  *   onChange(segments, value)     segments is a path: [] for the root, ['channels', 0, 'name'] inside arrays
  *
@@ -21,13 +20,10 @@
  * form displays `schema.*` messages and blocks only writes that break type/range/enum/pattern rules.
  *
  * `onChange(key, value)` (schemaEditor) and `onChange(segments, value)` (recordForm) fire on every change;
- * debounce upstream, like the panels do. Class names default to sf-* and are styled by the exported CSS;
- * pass `classes` to reuse a panel's own look (the OGraf Inspector passes its og-* classes instead).
+ * debounce upstream, like the panels do. The sf-* classes are styled in public/styles.css.
  */
 import { BLOCKING_RULES, applyAtPath, deref, emptyValue, isReadOnly, pathKey, pathStarts, validate } from './schema-registry.js';
 import { iconEl } from './icons.js';
-
-export const VERSION = '1.1.0';
 
 /** The control kind for one schema property: select | checkbox | color | number | textarea | json | file | filelist | text. */
 export const fieldKind = (p) => {
@@ -148,8 +144,8 @@ const el = (tag, attrs = {}, ...children) => {
 };
 
 /** One schema property as an editable control. Returns { el, set(value), id }. */
-export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', classes = {}, filePicker = null, browseTitle = 'Browse', placeholder = '', t = null, disabled = false } = {}) {
-  const cls = { input: 'sf-in', color: 'sf-in color', inline: 'sf-inline', mini: 'sf-mini sc-btn sc-btn-xs', ...classes };
+export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', filePicker = null, browseTitle = 'Browse', placeholder = '', t = null, disabled = false } = {}) {
+  const cls = { input: 'sc-input', color: 'sc-input color', inline: 'sf-inline', mini: 'sf-mini sc-btn sc-btn-xs' };
   // ids keep dots and dashes (valid in HTML ids, as the old inline ids did); only whitespace is unsafe
   const id = `${idPrefix}-${String(key).replace(/\s+/g, '_')}`;
   const emit = (v) => onChange?.(key, v);
@@ -168,7 +164,7 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', cl
   } else if (kind === 'checkbox') {
     // Grid items stretch: a stretched checkbox input centers its tiny square and carries a 4px UA margin,
     // so it would float mid-form instead of sitting at the shared left indent. Pin it to its natural size.
-    node = el('input', { id, type: 'checkbox', style: 'justify-self:start; align-self:center; margin:0', onchange: (e) => emit(p.type === 'string' ? String(e.target.checked) : e.target.checked) });
+    node = el('input', { id, type: 'checkbox', class: 'sf-check', style: 'justify-self:start; margin:0', onchange: (e) => emit(p.type === 'string' ? String(e.target.checked) : e.target.checked) });
     set = (v) => (node.checked = v === true || v === 'true' || v === 1 || v === '1');
   } else if (kind === 'color') {
     const text = el('input', { class: cls.input, spellcheck: false, oninput: (e) => emit(e.target.value) });
@@ -251,14 +247,13 @@ const pathId = (path) => (path.length ? path.map((p) => String(p).replace(/[^a-z
  * Returns { el, set(value), showErrors(errors) }.
  */
 export function recordForm(schema, value, opts = {}) {
-  const root = schema;
+  const root = opts.root ?? schema;
   const t = opts.t ?? null;
-  const classes = opts.classes ?? {};
   const idPrefix = opts.idPrefix ?? 'sf';
   const widgets = opts.widgets ?? {};
   const emitTo = opts.onChange ?? (() => {});
   const readOnly = !!opts.readOnly;
-  const form = el('div', { class: `sf-form${classes.form ? ` ${classes.form}` : ''}` });
+  const form = el('div', { class: 'sf-form' });
   const rootError = el('div', { class: 'sf-err', role: 'status' });
   const rowErrors = new Map();
   form.append(rootError);
@@ -294,10 +289,10 @@ export function recordForm(schema, value, opts = {}) {
   const fieldRow = (key, p, node, path, required) => {
     const labelText = shortFieldLabel(p, key, t);
     const id = node.id;
-    const labelEl = el(id ? 'label' : 'span', { class: 'sf-label sc-field-label', ...(id ? { for: id } : {}) }, el('b', {}, labelText), infoIcon(p, key, t));
+    const labelEl = el(id ? 'label' : 'span', { class: 'sc-field-label', ...(id ? { for: id } : {}) }, el('b', {}, labelText), infoIcon(p, key, t));
     const errEl = el('div', { class: 'sf-err' });
     rowErrors.set(pathKey(path), errEl);
-    return el('div', { class: `sf-field sc-field${required ? ' sf-required' : ''}` }, labelEl, el('div', { class: 'sf-control sc-field-control' }, node.el, errEl));
+    return el('div', { class: `sc-field${required ? ' sf-required' : ''}` }, labelEl, el('div', { class: 'sf-control sc-field-control' }, node.el, errEl));
   };
 
   const buildScalar = (s, v, path) => {
@@ -305,7 +300,6 @@ export function recordForm(schema, value, opts = {}) {
     const ed = schemaEditor(key, s, v, {
       onChange: (_k, next) => emit(path, next),
       idPrefix: `${idPrefix}-${pathId(path.slice(0, -1))}`,
-      classes,
       filePicker: opts.filePicker,
       browseTitle: opts.browseTitle,
       placeholder: opts.placeholder,
@@ -443,45 +437,3 @@ export function recordForm(schema, value, opts = {}) {
     },
   };
 }
-
-/** Styles for the default sf-* class names (the OGraf Inspector passes its og-* classes instead). */
-export const CSS = `
-.sf-in { box-sizing:border-box; width:100%; height:24px; padding:2px 5px; border-radius:0; border:1px solid var(--border); background:var(--bg-deep); color:var(--text); font:12.5px var(--sans); }
-.sf-in:focus { outline:none; border-color:var(--accent); }
-.sf-in:disabled { opacity:.6; cursor:default; }
-textarea.sf-in { height:auto; min-height:52px; resize:vertical; font-family:var(--sans); }
-.sf-in.color { padding:0 2px; width:40px; }
-.sf-inline { display:flex; gap:1px; align-items:stretch; }
-.sf-control .sf-mini { min-height:24px; padding:0 8px; }
-.sf-mini:disabled { opacity:.3; cursor:default; }
-.sf-mini .sc-ico { width:11px; height:11px; }
-.sf-info { flex:none; display:inline-flex; align-items:center; justify-content:center; width:12px; height:12px; border-radius:0;
-  border:1px solid var(--border-strong); color:var(--text-faint); font:600 9.5px/1 var(--sans); font-style:normal; cursor:help; user-select:none; }
-.sf-info:hover { color:var(--text); border-color:var(--accent); }
-/* whole-record forms: one row grammar, label right-aligned against the control column */
-.sf-form { display:flex; flex-direction:column; gap:0; min-width:0; }
-.sf-fields { display:flex; flex-direction:column; gap:0; min-width:0; }
-.sf-field { display:grid; grid-template-columns:clamp(64px, 30%, 148px) minmax(0,1fr); }
-.sf-field > .sf-label { min-width:0; }
-.sf-field > .sf-label b { font-weight:600; color:var(--text); }
-.sf-field.sf-required > .sf-label b::after { content:' *'; color:var(--warn); }
-.sf-control { display:flex; flex-direction:column; gap:0; min-width:0; }
-.sf-control > input[type='checkbox'] { align-self:flex-start; margin:0; }
-.sf-group { display:flex; flex-direction:column; gap:0; padding-left:7px; border-left:1px solid var(--border); min-width:0; }
-.sf-group-h { display:flex; align-items:center; gap:4px; margin-bottom:2px; font-size:12px; color:var(--text-dim); }
-.sf-group-h b { font-weight:600; color:var(--text); }
-.sf-rep-wrap { display:flex; flex-direction:column; gap:0; min-width:0; }
-.sf-rep { display:flex; flex-direction:column; gap:0; min-width:0; }
-.sf-rep-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0; align-items:start; padding:3px 4px; border:1px solid var(--border); border-radius:0; background:color-mix(in srgb, var(--panel) 55%, transparent); min-width:0; }
-.sf-rep-body { min-width:0; }
-.sf-rep-acts { display:flex; align-items:center; gap:1px; }
-.sf-add { align-self:flex-start; font:11.5px var(--sans); color:var(--text-dim); }
-.sf-add:hover, .sf-add:focus-visible { color:var(--text); background:var(--border); }
-.sf-add .sc-ico { width:10px; height:10px; }
-.sf-err { font-size:11px; color:var(--err); }
-.sf-err:empty { display:none; }
-@container (max-width: 340px) {
-  .sf-field { grid-template-columns:1fr; gap:0; }
-  .sf-field > .sf-label { justify-content:flex-start; padding-right:0; text-align:left; }
-}
-`;

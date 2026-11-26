@@ -138,8 +138,8 @@ export async function activate({ bus, kv, log, config, env, commands, params, ch
     },
     clear: (arg) => setAll(arg, 0),
   };
-  // The reply is empty: the result is in the parameters every station watches.
-  for (const [id, fn] of Object.entries(run)) await commands.register({ id, run: async (arg) => void (await fn(arg)) }); // declared in the manifest
+  // The result is in the parameters every station watches; the manifest declares no output, so the reply is null.
+  await commands.registerAll(run); // declared in the manifest
 
   // Art-Net refresh loop (simulated unless a target is set), and a once-a-second output frame for late joiners.
   const refresh = setInterval(() => {

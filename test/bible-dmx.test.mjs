@@ -141,6 +141,11 @@ function cdp(wsUrl) {
       return this;
     },
     navigate: (url) => send('Page.navigate', { url }),
+    /** Press a key in the page, as the operator would. */
+    async key(name, code, vk) {
+      for (const type of ['keyDown', 'keyUp'])
+        await send('Input.dispatchKeyEvent', { type, key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+    },
     /** eval(expr) → the JSON result of the expression (an awaitPromise expression is awaited). */
     async eval(expr) {
       const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
@@ -293,6 +298,81 @@ test('panels: the DMX faders and the Bible verses write parameters', { timeout: 
   await page.eval(`document.querySelector('.scr-v[data-n="17"]').click()`);
   await until(async () => (await bus.kv.fetch('bible.ref')) === 'jn 3,17', { what: 'the clicked verse written to bible.ref' });
   await until(async () => (await bus.kv.fetch('bible.live'))?.ref === 'John 3:17', { what: 'John 3:17 live' });
+  // The panel-scoped keys reach the backend commands: → next verse, ← previous verse.
+  await page.eval(`document.querySelector('.scr-v[data-n="17"]').focus()`);
+  await page.key('ArrowRight', 'ArrowRight', 39);
+  await until(async () => (await bus.kv.fetch('bible.live'))?.ref === 'John 3:18', { what: 'ArrowRight to the next verse' });
+  await page.key('ArrowLeft', 'ArrowLeft', 37);
+  await until(async () => (await bus.kv.fetch('bible.live'))?.ref === 'John 3:17', { what: 'ArrowLeft to the previous verse' });
+
+  // A translation changed elsewhere is visible here too: the panel reads the parameter, not a local copy.
+  await bus.kv.put('bible.translation', 'seb');
+  await until(() => page.eval(`document.querySelector('.scr-hdr select')?.value === 'seb'`), { what: 'the translation selector from KV' });
+
+  // Media: a panel-scoped key reaches the backend with the panel's channel as the argument (ctx.commands.context).
+  await running(bus, 'media');
+  await bus.kv.put('media.program.file', '/files/ograf/media/clip.webm');
+  await until(async () => (await bus.kv.fetch('media.program.live'))?.file === '/files/ograf/media/clip.webm', { what: 'the media clip on air' });
+  await page.navigate(`${base}/panel.html?panel=media/media`);
+  await until(() => page.eval(`!!document.querySelector('.md-play')`), { what: 'the media transport' });
+  await page.eval(`document.querySelector('.md-play').focus()`);
+  await page.key('k', 'KeyK', 75);
+  await until(async () => (await bus.kv.fetch('media.program.live'))?.paused === true, { what: 'the media playPause command' });
+
+  assert.deepEqual(page.errors(), []);
+  page.close();
+});
+
+test('stages: the live record blanks and shows both outputs', { timeout: 90_000, skip: (!CHROME && 'no Chrome/Brave') || (!fs.existsSync(path.join(BIBLE, 'static', 'bible')) && 'web-overlays Bible data not found') }, async (t) => {
+  const hub = await startHub({
+    seed: {
+      'lyrics.live': { index: 0, text: 'Amazing grace', name: 'Verse 1', count: 1, blank: false, visible: true },
+      'bible.live': {
+        t: 'kjv',
+        book: 'John',
+        chapter: 3,
+        verse: 16,
+        vcount: 1,
+        ref: 'John 3:16',
+        verses: [{ n: 16, text: 'For God so loved the world' }],
+        text: 'For God so loved the world',
+        blank: false,
+        visible: true,
+      },
+    },
+  });
+  const bus = connect(hub);
+  const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
+  const DEBUG_PORT = await freePort();
+  const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=' + DEBUG_PORT, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--user-data-dir=' + profile, 'about:blank']);
+  chrome.stderr.on('data', () => {});
+  t.after(async () => {
+    chrome.kill('SIGKILL');
+    bus.close();
+    await wait(200);
+    await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});
+    await hub.stop();
+  });
+  await running(bus, 'lyrics');
+  await running(bus, 'bible');
+  const target = await until(async () => (await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json()).find((x) => x.type === 'page'), { what: 'CDP page target' });
+  const page = await cdp(target.webSocketDebuggerUrl).init();
+  const base = `http://127.0.0.1:${hub.port}`;
+
+  // The stage renders `visible` from the live record: blanking clears it, unblanking brings it back.
+  await page.navigate(`${base}/ext/lyrics/output.html`);
+  await until(() => page.eval(`document.querySelector('.lyr-stage-text')?.textContent === 'Amazing grace'`), { what: 'the lyrics text' });
+  await bus.kv.put('lyrics.blank', true);
+  await until(() => page.eval(`!document.querySelector('.lyr-stage-text')?.textContent`), { what: 'the blanked lyrics' });
+  await bus.kv.put('lyrics.blank', false);
+  await until(() => page.eval(`document.querySelector('.lyr-stage-text')?.textContent === 'Amazing grace'`), { what: 'the lyrics back on air' });
+
+  await page.navigate(`${base}/ext/bible/output.html`);
+  await until(() => page.eval(`document.querySelector('.scr-ref')?.textContent.includes('John 3:16')`), { what: 'the Bible reference' });
+  await bus.kv.put('bible.blank', true);
+  await until(() => page.eval(`!document.querySelector('.scr-ref')`), { what: 'the blanked Bible output' });
+  await bus.kv.put('bible.blank', false);
+  await until(() => page.eval(`document.querySelector('.scr-ref')?.textContent.includes('John 3:16')`), { what: 'the Bible back on air' });
 
   assert.deepEqual(page.errors(), []);
   page.close();

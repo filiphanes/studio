@@ -97,8 +97,8 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
 
   await until(() => bus.status === 'online', { what: 'bus' });
   await until(async () => (await bus.kv.fetch('ext.rundown').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown engine' });
-  await until(async () => !!(await bus.kv.fetch('command.rundown.go')), { what: 'the rundown commands' });
-  await until(async () => !!(await bus.kv.fetch('command.lyrics.clear')), { what: 'the lyrics commands' });
+  // A running backend serves its declared commands (stations list them from the manifest + ext.<id>).
+  await until(async () => (await bus.kv.fetch('ext.lyrics').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'the lyrics backend' });
   bus.subscribe('probe.>', (data, subject) => fired.push({ subject, data }));
   bus.subscribe('event.rundown.error', (e) => errors.push(e));
 
@@ -218,14 +218,22 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   // Reset; the engine registered its commands (GO has Space and g by default) and serves them.
   await bus.request('command.rundown.reset');
   assert.equal((await live())?.cue, null);
-  assert.deepEqual(await bus.kv.fetch('command.rundown.go'), { keys: ['space', 'g'] }, 'the command is only its browser metadata; the key is the id');
-  assert.equal(await bus.kv.fetch('command.rundown.jump'), undefined, 'firing a cue is the rundown.cue parameter, not a command');
+  const manifest = await (await fetch(`http://127.0.0.1:${hub.port}/ext/rundown/manifest.json`)).json();
+  assert.deepEqual(manifest.commands.go.keys, ['space', 'g'], 'the declaration is the manifest');
+  assert.equal(manifest.commands.jump, undefined, 'firing a cue is the rundown.cue parameter, not a command');
+  assert.deepEqual(await bus.kv.keys('command.>'), [], 'nothing about commands is copied into KV');
   // A GO with no rundown selected fails as a request, so the operator sees it.
   await bus.kv.put('rundown.active', '');
   await assert.rejects(go(), /no rundown is selected/);
   await bus.kv.put('rundown.active', 'show');
 
-  // The hub registered both panels from the manifest, so the shell can offer them.
-  assert.ok(await bus.kv.fetch('panel.rundown.rundown'), 'Rundown panel registered');
-  assert.ok(await bus.kv.fetch('panel.rundown.cue'), 'Cue panel registered');
+  // The hub resolves panels/<id>.js into the served manifest (with their icons), so the shell can offer them.
+  const panels = Object.fromEntries(manifest.panels.map((p) => [p.id, p]));
+  assert.equal(panels.rundown?.module, 'panels/rundown.js', 'Rundown panel discovered');
+  assert.equal(panels.cue?.module, 'panels/cue.js', 'Cue panel discovered');
+  assert.ok(panels.rundown.icon, 'the icon is read from the module');
+  assert.deepEqual(manifest.locales, ['en', 'sk']);
+  // rev starts at the hub's start time, so it never repeats across hub runs (open stations cache modules by ?rev=).
+  assert.ok((await bus.kv.fetch('ext.rundown')).rev > Date.parse('2024-01-01'), 'rev is unique per hub run');
+  assert.deepEqual(await bus.kv.keys('panel.>'), [], 'nothing about panels is copied into KV');
 });

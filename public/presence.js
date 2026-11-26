@@ -18,7 +18,7 @@ const CLEANUP_MS = 5_000;
 
 const storageOf = (name) => {
   try {
-    return globalThis[name] ?? null;
+    return window[name] ?? null;
   } catch {
     return null;
   }
@@ -50,7 +50,7 @@ const write = (storage, key, value) => {
 };
 
 const id = () => {
-  const uuid = globalThis.crypto?.randomUUID?.();
+  const uuid = crypto.randomUUID?.();
   return (uuid ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`).replace(/[^a-z0-9-]/gi, '');
 };
 
@@ -106,7 +106,7 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
   };
 
   const visibility = () => {
-    if (globalThis.document?.visibilityState === 'visible') put();
+    if (document.visibilityState === 'visible') put();
   };
 
   const leave = () => remove(currentLayout);
@@ -179,11 +179,10 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
       put();
       heartbeat = setInterval(put, HEARTBEAT_MS);
       cleanupTimer = setInterval(cleanStale, CLEANUP_MS);
-      globalThis.document?.addEventListener('visibilitychange', visibility);
-      globalThis.addEventListener?.('pagehide', leave);
-      globalThis.addEventListener?.('beforeunload', leave);
-      globalThis.addEventListener?.('pageshow', restore);
-      globalThis.addEventListener?.('storage', storage);
+      document.addEventListener('visibilitychange', visibility);
+      addEventListener('pagehide', leave); // pagehide, not beforeunload: the page stays in the back/forward cache
+      addEventListener('pageshow', restore);
+      addEventListener('storage', storage);
       emit();
     },
     stop() {
@@ -193,11 +192,10 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
       clearInterval(cleanupTimer);
       offWatch?.();
       offStatus?.();
-      globalThis.document?.removeEventListener('visibilitychange', visibility);
-      globalThis.removeEventListener?.('pagehide', leave);
-      globalThis.removeEventListener?.('beforeunload', leave);
-      globalThis.removeEventListener?.('pageshow', restore);
-      globalThis.removeEventListener?.('storage', storage);
+      document.removeEventListener('visibilitychange', visibility);
+      removeEventListener('pagehide', leave);
+      removeEventListener('pageshow', restore);
+      removeEventListener('storage', storage);
       remove(currentLayout);
       entries.clear();
       emit();

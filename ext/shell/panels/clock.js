@@ -50,7 +50,7 @@ export function mount(el, ctx) {
   };
   tick();
 
-  const putTimer = (t) => ctx.kv.put('timer.onair', t).catch((err) => ctx.toast?.(err.message, 'error'));
+  const putTimer = (t) => ctx.kv.write('timer.onair', t);
   const startBtn = ctx.header.addButton({
     icon: 'play',
     label: t('clock.start'),

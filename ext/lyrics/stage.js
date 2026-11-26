@@ -18,7 +18,7 @@ const CSS = `
 .lyr-stage-text.fade { opacity:0; }
 `;
 
-export const liveText = (live) => (live && !live.blank && live.index >= 0 ? (live.text ?? '') : '');
+export const liveText = (live) => (live?.visible ? (live.text ?? '') : '');
 
 export function createStage(el, { mode = 'full', background = 'black' } = {}) {
   return createStageCore(el, {

@@ -208,20 +208,20 @@ test(
     await until(() => page.eval(`!!${rowExpr}`), { what: 'the KV row' });
     await page.eval(`(() => { const r = ${rowExpr}; r.scrollIntoView({ block: 'center' }); (r.querySelector('.kv-val') ?? r.querySelectorAll('.sc-cell')[2]).click(); })()`);
     try {
-      await until(() => page.eval(`document.querySelectorAll('.bi-kv-detail .sf-field').length >= 2`), { what: 'the generated form' });
+      await until(() => page.eval(`document.querySelectorAll('.bi-kv-detail .sc-field').length >= 2`), { what: 'the generated form' });
     } catch (err) {
       const diag = await page.eval(`JSON.stringify({
         rows: [...document.querySelectorAll('.sc-tbl-row')].map((r) => r.textContent.slice(0, 90)),
         detail: document.querySelector('.sc-tbl-detail')?.innerHTML.slice(0, 2500) ?? null,
         biDetail: document.querySelectorAll('.bi-kv-detail').length,
-        fields: document.querySelectorAll('.bi-kv-detail .sf-field').length,
+        fields: document.querySelectorAll('.bi-kv-detail .sc-field').length,
         expandable: document.querySelectorAll('.sc-expandable').length,
       })`);
       throw new Error(`${err.message}\n${diag}\nconsole errors: ${JSON.stringify(page.errors()).slice(0, 3000)}`);
     }
 
     // The instance schema's labels and the record's values are rendered.
-    const labels = await page.eval(`[...document.querySelectorAll('.bi-kv-detail .sf-label')].map((e) => e.textContent.trim())`);
+    const labels = await page.eval(`[...document.querySelectorAll('.bi-kv-detail .sc-field-label')].map((e) => e.textContent.trim())`);
     assert.ok(labels.includes('Name') && labels.includes('Kind'), JSON.stringify(labels));
     assert.equal(await page.eval(`[...document.querySelectorAll('.bi-kv-detail select')].map((s) => s.value).join(',')`), 'any');
     await page.shot('kv-01-form');
@@ -241,7 +241,7 @@ test(
     await page.eval(`[...document.querySelectorAll('.bi-kv-mode')].find((b) => b.textContent === 'JSON').click()`);
     await until(() => page.eval(`document.querySelector('.bi-kv-json')?.textContent.includes('External')`), { what: 'the JSON view' });
     await page.eval(`[...document.querySelectorAll('.bi-kv-mode')].find((b) => b.textContent === 'Form').click()`);
-    await until(() => page.eval(`document.querySelectorAll('.bi-kv-detail .sf-field').length >= 2`), { what: 'the form view again' });
+    await until(() => page.eval(`document.querySelectorAll('.bi-kv-detail .sc-field').length >= 2`), { what: 'the form view again' });
 
     // The OGraf renderer instance (numeric fields, defaults) renders from the same schema machinery.
     const renderers = `[...document.querySelectorAll('.sc-tbl-row')].find((r) => r.textContent.includes('channel.ograf.main'))`;

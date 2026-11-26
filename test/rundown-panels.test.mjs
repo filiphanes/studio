@@ -103,6 +103,12 @@ function cdp(wsUrl) {
       return this;
     },
     navigate: (url) => send('Page.navigate', { url }),
+    /** Press one key through CDP (the browser, not a synthetic DOM event). */
+    async key(key) {
+      const code = { Escape: 27, Enter: 13, Tab: 9, ArrowDown: 40, ArrowUp: 38 }[key] ?? 0;
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key, windowsVirtualKeyCode: code });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode: code });
+    },
     /** eval(expr) → the JSON result of the expression (an awaitPromise expression is awaited). */
     async eval(expr) {
       const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
@@ -252,6 +258,9 @@ test(
 
     await until(() => bus.status === 'online', { what: 'bus' });
     await until(async () => (await bus.kv.fetch('ext.rundown').catch(() => null))?.status === 'running', { what: 'rundown engine' });
+    await until(async () => (await bus.kv.fetch('ext.lyrics').catch(() => null))?.status === 'running', { what: 'lyrics backend' });
+    const lyricsErrors = [];
+    bus.subscribe('event.lyrics.error', (e) => lyricsErrors.push(e));
 
     // Attach CDP to the browser's page target.
     const page = await until(
@@ -274,8 +283,18 @@ test(
       await page1.eval(`[...document.querySelectorAll('.rd-rows .rd-cue .rd-t')].map((e) => e.textContent)`),
       ['Opening graphic', 'First song', 'Breaking news', 'Stage look', 'Sound check', 'Spare verse'],
     );
-    assert.equal(await page1.eval(`document.querySelector('.rd-go-next').textContent`), 'Next: Opening graphic');
+    assert.equal(await page1.eval(`document.querySelector('.rd-go-hdr').title`), 'Next: Opening graphic');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue.off').length`), 1, 'the disabled cue is dimmed');
+    // The row buttons are always visible (a touch station cannot hover), and the header carries no cue count.
+    assert.equal(
+      await page1.eval(`(() => { const a = document.querySelector('.rd-rows .rd-cue .rd-acts'); const s = getComputedStyle(a); return s.opacity === '1' && s.pointerEvents !== 'none' && a.querySelectorAll('.rd-act').length === 3; })()`),
+      true,
+      'the row buttons (follow · fire · menu) are visible without hover',
+    );
+    assert.equal(await page1.eval(`/\\d+ cues?/.test(document.querySelector('.pane-toolbar')?.textContent ?? '')`), false, 'no cue count in the header');
+    // Adding a cue is a list action: the button is the last row, not a header control.
+    assert.equal(await page1.eval(`document.querySelector('.rd-add')?.previousElementSibling?.className`), 'rd-rows');
+    assert.equal(await page1.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].some((b) => b.title.includes('Add an empty cue'))`), false);
     // The Cue panel's "select a cue" hint — with diagnostics on failure: the flake this catches
     // (seen twice under full-suite load) must name what the page actually showed.
     try {
@@ -295,6 +314,28 @@ test(
         .catch((e) => `eval failed: ${e.message}`);
       throw new Error(`${err.message}\npage: ${diag}\nconsole errors: ${JSON.stringify(page1.errors()).slice(0, 2000)}\nwarnings: ${JSON.stringify(page1.warnings().slice(0, 20))}`);
     }
+    // The Add cue row appends at the end and selects the new cue for the Cue panel. A new cue has no title;
+    // the list derives its name from the content (an empty cue is "Cue").
+    await page1.eval(`document.querySelector('.rd-add').click()`);
+    await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.length === 7, { what: 'the Add cue row to append a cue' });
+    await until(() => page1.eval(`document.querySelectorAll('.rd-rows .rd-cue').length === 7`), { what: 'the new cue row' });
+    assert.equal((await bus.kv.fetch('rundown.list.show')).items[6].title, undefined, 'a new cue has no title');
+    assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[6]?.querySelector('.rd-t')?.textContent`), 'Cue', 'the empty cue shows its derived name');
+    // The ⟶ toggle in the row is the "continue automatically" control (the Cue panel keeps only the wait).
+    await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].querySelector('.rd-act.follow').click()`);
+    await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.[1]?.continue === 'follow', { what: 'the follow toggle to write' });
+    assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].querySelector('.rd-act.follow').classList.contains('on')`), true, 'the toggle shows its state');
+    assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].querySelector('.rd-follow')?.textContent`), '⟶', 'the row shows the auto-continue marker');
+    // The Cue panel keeps only the wait for a following cue; the manual/follow selector is gone.
+    await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].click()`);
+    await until(() => page1.eval(`(() => { const i = document.querySelector('.rd-sec .rd-row input[type=number]'); return !!i && getComputedStyle(i.closest('.rd-row')).display !== 'none'; })()`), {
+      what: 'the wait row of a following cue',
+    });
+    assert.equal(await page1.eval(`document.querySelectorAll('.rd-sec > .rd-row select').length`), 0, 'no manual/follow select in the Cue panel');
+    await page1.shot('01a-follow-on');
+    await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].querySelector('.rd-act.follow').click()`);
+    await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.[1]?.continue === 'manual', { what: 'the follow toggle off' });
+    assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].querySelector('.rd-follow')?.hidden`), true, 'the marker is hidden again');
     await page1.shot('01-rundown-mounted');
 
     // Cue items are contributions in the extensions' manifests ("contributes": { "rundown.cue": … }); the editors
@@ -310,7 +351,7 @@ test(
     await until(() => page1.eval(`document.querySelectorAll('.rd-action').length`), { what: 'the action block to render' });
     assert.equal(await page1.eval(`document.querySelector('.rd-action-subj').textContent`), '$bus.probe.browser');
     assert.equal(await page1.eval(`[...document.querySelectorAll('.rd-action-b input')].every((i) => i.type === 'text')`), true, 'an address action edits its address and value as text');
-    assert.equal(await page1.eval(`document.querySelector('.rd-action-b input.sf-in')?.value`), '$bus.probe.browser', 'the raw editor has one Address field');
+    assert.equal(await page1.eval(`document.querySelector('.rd-action-b input.sc-input')?.value`), '$bus.probe.browser', 'the raw editor has one Address field');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-action-b [type=radio]').length`), 0, 'no Bus/KV mode radios: the address decides what the action does');
     await page1.shot('01b-address-cue');
 
@@ -318,10 +359,10 @@ test(
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].click()`);
     await until(() => page1.eval(`document.querySelector('.rd-action-subj')?.textContent === 'lyrics.song'`), { what: 'the song cue editor' });
     assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-action-subj')].map((e) => e.textContent)`), ['lyrics.song', 'lyrics.index']);
-    assert.equal(await page1.eval(`document.querySelector('.rd-action-b input.sf-in')?.value`), 'songs/test/one.txt', 'the schema form renders the song path');
+    assert.equal(await page1.eval(`document.querySelector('.rd-action-b input.sc-input')?.value`), 'songs/test/one.txt', 'the schema form renders the song path');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-action')[1].querySelector('input[type=number]')?.value`), '0', 'the verse is a number field');
     assert.deepEqual(
-      await page1.eval(`[...document.querySelectorAll('.rd-action-b .sf-label b')].map((e) => e.textContent.trim())`),
+      await page1.eval(`[...document.querySelectorAll('.rd-action-b .sc-field-label b')].map((e) => e.textContent.trim())`),
       ['Song', 'Verse'],
     );
     // A lyric-line search must survive the shared autocomplete: async sources are already filtered by
@@ -334,27 +375,49 @@ test(
         return false;
       }
     }, { what: 'the lyrics search index' });
-    await page1.eval(`(() => { const i = document.querySelector('.rd-action-b input.sf-in'); i.focus(); i.value = 'grace'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    // Clearing the song makes the action incomplete; the echoed write must patch the warning in place instead
+    // of rebuilding the card (which would take focus and the dropdown away from the input being typed in).
+    await page1.eval(`(() => { const i = document.querySelector('.rd-action-b input.sc-input'); window.__songInput = i; i.focus(); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await wait(400);
+    const focus = await page1.eval(`({ same: document.querySelector('.rd-action-b input.sc-input') === window.__songInput, active: document.activeElement?.outerHTML?.slice(0, 140) })`);
+    assert.equal(focus.same && (await page1.eval(`document.activeElement === document.querySelector('.rd-action-b input.sc-input')`)), true, `the song input survives the incomplete cue echo: ${JSON.stringify(focus)}`);
+    await page1.eval(`(() => { const i = document.querySelector('.rd-action-b input.sc-input'); i.focus(); i.value = 'grace'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(() => page1.eval(`[...document.querySelectorAll('.picker.ac .picker-item')].some((e) => e.textContent.includes('one'))`), { what: 'the lyric-line search result' });
+    assert.equal(await page1.eval(`document.activeElement === document.querySelector('.rd-action-b input.sc-input')`), true, 'the song input keeps focus while its dropdown is open');
+    assert.equal(await page1.eval(`document.querySelector('.picker.ac')?.matches(':popover-open') === true`), true, 'the song dropdown is open');
+    await until(
+      () => page1.eval(`(() => { const p = document.querySelector('.picker.ac'); const r = p.getBoundingClientRect(); return r.width > 0 && r.height > 0 && Number(getComputedStyle(p).opacity) > 0.9; })()`),
+      { what: 'the visible song dropdown' },
+    );
+    await wait(500); // the debounced cue write and its KV echo must not take focus or close the dropdown
+    assert.equal(await page1.eval(`document.activeElement === document.querySelector('.rd-action-b input.sc-input')`), true, 'the song input survives the cue echo');
+    assert.equal(await page1.eval(`document.querySelector('.picker.ac')?.matches(':popover-open') === true`), true, 'the song dropdown survives the cue echo');
     // An edit is debounced and merged into the cue record by the shared form.
-    await page1.eval(`(() => { const i = document.querySelector('.rd-action-b input.sf-in'); i.focus(); i.value = 'songs/test/two.txt'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await page1.eval(`(() => { const i = document.querySelector('.rd-action-b input.sc-input'); i.focus(); i.value = 'songs/test/two.txt'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.[1]?.actions?.[0]?.value === 'songs/test/two.txt', { what: 'the cue value write' });
     await page1.eval(`document.activeElement?.blur()`);
     await page1.shot('02-song-cue');
+
+    // Loading a song writes the read-only lyrics.current as the owner (through params), not as a client
+    // write that the SDK would reject and put back.
+    await bus.kv.put('lyrics.song', 'test/one.txt');
+    await until(async () => (await bus.kv.fetch('lyrics.current'))?.path === 'test/one.txt', { what: 'the owner-written lyrics.current' });
+    assert.deepEqual(lyricsErrors, [], 'loading a song reports no read-only rejection');
 
     // The third cue is a graphic: the graphic action, then one action per data field, each edited with the
     // graphic manifest's field schema (selects, colors, checkboxes).
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[2].click()`);
     await until(() => page1.eval(`document.querySelector('.rd-action-subj')?.textContent === 'ograf.main.breaking-news.graphic'`), { what: 'the graphic cue editor' });
-    await until(() => page1.eval(`document.querySelectorAll('.rd-action-b .sf-in').length >= 4 && document.querySelectorAll('.rd-action-b input[type=color]').length >= 1`), {
+    await until(() => page1.eval(`document.querySelectorAll('.rd-action-b .sc-input').length >= 4 && document.querySelectorAll('.rd-action-b input[type=color]').length >= 1`), {
       timeout: 20_000,
       what: 'the schema form fields for the graphic',
     });
     assert.equal(await page1.eval(`[...document.querySelectorAll('.rd-action-b select')].length >= 1`), true, 'dropdowns render as selects');
+    const formValues = await page1.eval(`[...document.querySelectorAll('.rd-action-b .sc-input')].map((i) => ({ tag: i.tagName, value: i.value, id: i.id }))`);
     assert.equal(
-      await page1.eval(`[...document.querySelectorAll('.rd-action-b .sf-in')].some((i) => i.value === 'Studio Hub takeover')`),
+      formValues.some((i) => i.value === 'Studio Hub takeover'),
       true,
-      'the seeded data reached the fields',
+      `the seeded data reached the fields: ${JSON.stringify(formValues)}`,
     );
     // Layout invariant, checked numerically (a vision review twice read the tiny boolean checkbox as
     // "centered"): every control in the form starts at the same left indent.
@@ -380,14 +443,26 @@ test(
     });
     await page1.eval(`document.activeElement?.blur()`);
 
-    // The fourth cue is a light: channel and level, the channel being part of the address.
+    // Picking another graphic replaces the data fields with that graphic's schema defaults.
+    await page1.eval(`(() => { const s = document.querySelector('.rd-action-b select'); s.value = 'title-card'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await until(async () => {
+      const actions = (await bus.kv.fetch('rundown.list.show'))?.items?.[2]?.actions ?? [];
+      return actions.some((a) => a.address === 'ograf.main.breaking-news.graphic' && a.value === 'title-card') && actions.some((a) => a.address === 'ograf.main.breaking-news.data.title');
+    }, { what: 'the new graphic data actions' });
+
+    // The fourth cue is a light: its level is the DMX schema's 0–1 value; the channel is in the address.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].click()`);
     await until(() => page1.eval(`document.querySelector('.rd-action-subj')?.textContent === 'dmx.main.ch.3'`), { what: 'the light cue editor' });
-    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-action-b input[type=number]')].map((i) => i.value)`), ['3', '0.8']);
+    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-action-b input[type=number]')].map((i) => i.value)`), ['0.8']);
+    assert.equal(await page1.eval(`document.querySelector('.rd-action-b .sc-field-label b')?.textContent`), 'Channel level');
 
     // The empty cue lists the registered cue items in menu order, with the generic Address item last.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[4].click()`);
     await until(() => page1.eval(`document.querySelectorAll('.rd-add-opt').length >= 5`), { what: 'cue items in the empty state' });
+    // An empty title is allowed: the list derives the name from the cue's content.
+    await page1.eval(`(() => { const i = document.querySelector('.rd-title-in'); i.value = ''; i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.[4]?.title === '', { what: 'the emptied cue title' });
+    assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[4].querySelector('.rd-t').textContent`), 'Cue', 'an emptied title falls back to the derived name');
     // Other extensions may register more items; these keep their relative order and Address stays last.
     const addOpts = await page1.eval(`[...document.querySelectorAll('.rd-add-opt')].map((e) => e.lastChild.textContent)`);
     const known = ['Song', 'Verse', 'Graphic', 'Light'];
@@ -402,21 +477,87 @@ test(
     await bus.request('hub.ext.toggle', { id: 'dmx', enabled: true });
     await until(() => menuHas('Light'), { what: 'the Light item back' });
 
+    // The cue menu is the shared ui-kit picker: keyboard open focuses its first item, Esc closes it and
+    // returns focus to the trigger, and the whole menu stays inside the viewport.
+    await page1.eval(`(() => { const b = document.querySelector('.rd-sec-h button.sc-btn'); b.focus(); b.click(); })()`);
+    await until(() => page1.eval(`document.querySelector('.picker:not(.ac)')?.matches(':popover-open') === true`), { what: 'the Add menu' });
+    assert.equal(await page1.eval(`document.activeElement?.classList.contains('picker-item') === true`), true, 'the first item takes focus');
+    assert.equal(
+      await page1.eval(`(() => { const r = document.querySelector('.picker:not(.ac)').getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()`),
+      true,
+      'the menu is placed inside the viewport',
+    );
+    await page1.key('ArrowDown');
+    assert.equal(await page1.eval(`document.activeElement?.classList.contains('picker-item') === true`), true, 'arrow keys move through the menu');
+    await page1.key('Escape');
+    await until(() => page1.eval(`document.querySelector('.picker:not(.ac)')?.matches(':popover-open') !== true`), { what: 'the closed Add menu' });
+    assert.equal(await page1.eval(`document.activeElement?.classList.contains('sc-btn') === true`), true, 'focus returns to the trigger');
+
     // GO through the UI drives the engine: the playhead lands on the first cue, and the row shows on air.
-    await page1.eval(`document.querySelector('.rd-go').click()`);
+    await page1.eval(`document.querySelector('.rd-go-hdr').click()`);
     await until(async () => (await bus.kv.fetch('rundown.live'))?.cue === 'cue-a', { what: 'GO to fire the first cue' });
     await until(() => page1.eval(`document.querySelector('.rd-rows .rd-cue.onair') != null`), { what: 'the on-air bar on the fired row' });
-    assert.equal(await page1.eval(`document.querySelector('.rd-go-next').textContent`), 'Next: First song');
+    assert.equal(await page1.eval(`document.querySelector('.rd-go-hdr').title`), 'Next: First song');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue.up').length`), 1, 'the next cue is marked up');
     await page1.shot('04-go-onair');
 
     // A row's ▶ fires that cue now: the panel writes the parameter rundown.cue and the engine takes it.
-    await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].querySelector('.rd-act').click()`);
+    await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].querySelector('.rd-act.fire').click()`);
     await until(async () => (await bus.kv.fetch('rundown.live'))?.cue === 'cue-l', { what: 'the row fire to take the cue' });
     assert.equal(await bus.kv.fetch('rundown.cue'), 'cue-l');
 
     // Zero console errors: hot panels must not throw.
     assert.deepEqual(page1.errors(), []);
+
+    // The Lyrics panel's transport: PREV and NEXT share one chevron family (NEXT keeps its promoted label).
+    await page1.navigate(`http://127.0.0.1:${hub.port}/panel.html?panel=lyrics/operator`);
+    await until(() => page1.eval(`!!document.querySelector('.lyr-panel')`), { what: 'the Lyrics panel' });
+    const arrows = await page1.eval(`(async () => {
+      const { icon } = await import('/icons.js');
+      const btns = [...document.querySelectorAll('.pane-toolbar .tb-btn')];
+      const prev = btns.find((b) => /^Previous/.test(b.title));
+      const next = btns.find((b) => b.querySelector('.tb-label')?.textContent === 'NEXT');
+      return {
+        prev: prev?.querySelector('svg')?.innerHTML ?? '',
+        next: next?.querySelector('svg')?.innerHTML ?? '',
+        left: icon('chevronLeft').innerHTML,
+        right: icon('chevronRight').innerHTML,
+      };
+    })()`);
+    assert.equal(arrows.prev, arrows.left, 'PREV uses the shared chevron-left icon');
+    assert.equal(arrows.next, arrows.right, 'NEXT uses the shared chevron-right icon');
+    assert.deepEqual(page1.errors(), []);
+
+    // OGraf panels mount against the shared selection/renderer watch without a missing identifier.
+    await page1.navigate(`http://127.0.0.1:${hub.port}/panel.html?panel=ograf/sources`);
+    await until(() => page1.eval(`!!document.querySelector('.og-panel')`), { what: 'the OGraf Sources panel' });
+    assert.deepEqual(page1.errors(), []);
+
+    // Without the Popover API the autocomplete must still be a visible fixed list and keep input focus.
+    assert.deepEqual(
+      await page1.eval(`(async () => {
+        const { autocomplete } = await import('/ui-kit.js');
+        const input = document.createElement('input');
+        document.body.append(input);
+        const show = HTMLElement.prototype.showPopover;
+        HTMLElement.prototype.showPopover = undefined;
+        try {
+          autocomplete(input, () => [{ value: 'one', label: 'One' }]);
+          input.focus();
+          input.value = 'o';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 50));
+          const list = document.querySelector('.picker.ac');
+          const r = list.getBoundingClientRect();
+          return { open: list.classList.contains('open'), visible: r.width > 0 && r.height > 0 && getComputedStyle(list).opacity !== '0', focus: document.activeElement === input };
+        } finally {
+          HTMLElement.prototype.showPopover = show;
+          input.remove();
+          document.querySelector('.picker.ac')?.remove();
+        }
+      })()`),
+      { open: true, visible: true, focus: true },
+    );
 
     // Best-effort, screenshots only: the OGraf Inspector on the standard /graphics layout — the
     // schema-form extraction must look exactly as it did when the editors lived in the inspector.
@@ -427,7 +568,7 @@ test(
         await page1.eval(`document.querySelector('.og-card').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
         await until(() => page1.eval(`document.querySelectorAll('.og-row').length >= 1`), { timeout: 20_000, what: 'the loaded layer row' });
         await page1.eval(`document.querySelector('.og-row').click()`);
-        await until(() => page1.eval(`document.querySelectorAll('.og-sec .og-in').length >= 4`), { timeout: 20_000, what: 'the inspector form' });
+        await until(() => page1.eval(`document.querySelectorAll('.og-sec .sc-input').length >= 4`), { timeout: 20_000, what: 'the inspector form' });
         await page1.shot('05-ograf-inspector');
       } catch (err) {
         console.log(`(skipped the OGraf inspector shot: ${err.message})`);

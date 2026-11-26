@@ -1,118 +1,45 @@
 /**
  * The panel contract, shared by the shell and the panel page (panel.html) — one implementation.
  *
- *   getPanelDef(id) / getPanels()     the panel catalog: built-in panels + KV panel.* records
- *   onRegistryChange(fn)              fired when the catalog changes (remount, re-sync commands)
+ *   getPanelDef(id) / getPanels()     the panel catalog: extensionPanels() (public/extensions.js)
+ *   onPanelsChange(fn)                fired when the catalog changes (remount, re-sync commands)
  *   loadPanelModule(def, { force })   import the panel's ES module (locales first, rev cache-busting)
  *   createExtendContext({ shell })    the ctx factory the layout engine runs panels with
- *   wireCommands()                     shortcut persistence + backend-registered command records
+ *   wireCommands()                    shortcut persistence + the declared commands of running backends
  *
- * Command records are only { keys?, scope? } under `command.<ext>.<id>`; the title and description are
- * locale keys in the extension catalog and the backend executes `command.<ext>.<id>` itself.
- *
- * Panel/output records are { module, icon? } / { url }; titles and descriptions are the locale keys
- * `panels.<id>` / `outputs.<id>` in the extension's catalog (i18n.ownText).
- * Registry records resolve their extension name,
- * translations, locales and revision from `ext.<id>` at read time, so this module keeps the KV cache
- * warm for both prefixes. `registry` is the raw record map (the shell exposes it as studio.registry).
+ * Panels and commands come from the extensions' manifests and status records (public/extensions.js), never from
+ * KV records of their own: what a disabled or crashed extension offered simply disappears. There is no built-in
+ * panel: an empty pane is a tab with no panel, which the layout engine renders as its picker.
  */
 import * as commands from '@studio/commands';
 import { bus } from '@studio/bus';
 import { createFiles } from '@studio/files';
 import * as i18n from '@studio/i18n';
 import * as presenter from '@studio/presenter';
-import { commandDef, panelDef } from '@studio/registry';
 import * as uiKit from '@studio/ui-kit';
 import van from 'vanjs-core';
-import { builtinPanels } from './builtin-panels.js';
-import { extensionInfo, extensionsReady, onExtensionsChange } from './extensions.js';
+import { commandTitle, extensionCommands, extensionInfo, extensionPanels, extensionsReady, onExtensionsChange } from './extensions.js';
 import { toast } from './toast.js';
 
-const { t, localized } = i18n;
+const { t } = i18n;
 
 // ───────────────────────── panel catalog ─────────────────────────
 
-const builtins = new Map(builtinPanels.map((p) => [p.id, { ...p, builtin: true }]));
-export const registry = new Map(); // panel id → raw KV record (panel.<ext>.<panel>)
-const regKeys = new Map(); // KV key → panel id
 const listeners = new Set();
 
-const extOf = (id) => (id ? extensionInfo(id) : null);
-const panelDefinition = (record, id) => panelDef(record, id, extOf(id.split('/')[0]));
-const commandDefinition = (record, id) => {
-  const dot = id.indexOf('.');
-  return commandDef(record, id, extOf(dot > 0 ? id.slice(0, dot) : ''));
-};
+export const getPanelDef = (id) => extensionPanels().find((d) => d.id === id) ?? null;
 
-// Titles and descriptions are locale keys in the extension catalog, not values in KV.
-const panelText = (d, suffix = '') => (d.extension && d.panel ? i18n.ownText(`panels.${d.panel}${suffix}`, d.extension) : null);
+export const getPanels = () =>
+  [...extensionPanels()].sort((a, b) => (a.group ?? '').localeCompare(b.group ?? '') || a.title.localeCompare(b.title));
 
-export const localizeDef = (d) =>
-  d && {
-    ...d,
-    title: d.titleKey ? t(d.titleKey) : panelText(d) ?? localized(d, 'title') ?? d.title ?? d.id,
-    description: d.titleKey ? t(`${d.titleKey}.desc`) : panelText(d, '.description') ?? localized(d, 'description') ?? '',
-    group: d.builtin ? t('group.shell') : localized(d, 'extensionName'),
-  };
-
-export const getPanelDef = (id) => {
-  const record = registry.get(id);
-  return localizeDef(builtins.get(id) ?? (record ? panelDefinition(record, id) : null));
-};
-
-export const getPanels = () => [
-  ...[...builtins.values()].map(localizeDef),
-  ...[...registry].map(([id, r]) => localizeDef(panelDefinition(r, id))).sort((a, b) => (a.group ?? '').localeCompare(b.group ?? '') || a.title.localeCompare(b.title)),
-];
-
-export const onRegistryChange = (fn) => (listeners.add(fn), () => listeners.delete(fn));
-const notify = () => {
-  for (const fn of [...listeners]) fn();
-};
-// Declared before any watch callback can run (extensions.js may notify during replay).
-const backendHandlers = new Map(); // command id → handler release
-const commandRecords = new Map(); // command id → KV record
-
-// ext.<id> carries the name, translations, locales and revision every registry def resolves against:
-// watching it keeps the cache warm and re-resolves defs (and command records) when it changes.
-const catalogRev = new Map();
-function ensureCatalogs(extId) {
-  if (!extId) return;
-  const ext = extensionInfo(extId);
-  if (!ext?.locales?.length || !ext.baseUrl || catalogRev.get(extId) === ext.rev) return;
-  catalogRev.set(extId, ext.rev);
-  i18n.loadCatalogs(extId, ext.baseUrl, ext.locales, { rev: ext.rev }).then(() => {
-    for (const [id, record] of commandRecords) if (id.startsWith(`${extId}.`)) defineCommandRecord(record, id);
-    notify();
-  });
-}
+export const onPanelsChange = (fn) => (listeners.add(fn), () => listeners.delete(fn));
 
 export { extensionsReady };
-onExtensionsChange((extId) => {
-  if (extId) {
-    ensureCatalogs(extId);
-    for (const [id, record] of commandRecords) if (id.startsWith(`${extId}.`)) defineCommandRecord(record, id);
-  }
-  notify();
+// Status-only updates (pid, restarts) leave the catalog alone.
+onExtensionsChange((_id, change) => {
+  if (!change.manifest && !change.state) return;
+  for (const fn of [...listeners]) fn();
 });
-
-export const registryReady = bus.kv
-  .watch('panel.>', (key, record) => {
-    const prevId = regKeys.get(key);
-    if (prevId) registry.delete(prevId);
-    if (record === undefined) regKeys.delete(key);
-    else {
-      const [extId, panelId] = key.slice('panel.'.length).split('.');
-      const id = extId && panelId ? `${extId}/${panelId}` : '';
-      if (id) {
-        registry.set(id, record);
-        regKeys.set(key, id);
-        ensureCatalogs(extId);
-      }
-    }
-    notify();
-  })
-  .ready;
 
 // ───────────────────────── loading panels ─────────────────────────
 
@@ -120,11 +47,45 @@ export const registryReady = bus.kv
 // (which the hub bumps on every UI-file save). Shared modules resolve through the import map the hub
 // injects into every page, so every panel gets the same instances.
 export async function loadPanelModule(def, { force = false } = {}) {
-  if (def.module) return def.module; // built-in panels carry their module object
   if (def.locales?.length) await i18n.loadCatalogs(def.extension, def.baseUrl, def.locales, { rev: def.rev });
   const url = new URL(def.moduleUrl, new URL(def.baseUrl, location.href)).href;
   const bust = force ? Date.now().toString(36) : def.rev ?? 0; // unchanged rev → the cached module
   return import(`${url}?rev=${bust}`);
+}
+
+/** Load the shell catalogs (both languages) before any `t()` call renders chrome. */
+export const loadShellCatalogs = () => i18n.loadCatalogs('shell', '/', Object.keys(i18n.LANGUAGES));
+
+/**
+ * The boot both pages share: the offline banner, command wiring, the bus connection, the debounced
+ * panel-catalog refresh and the language remount. `waitFor` lets the shell hold its first layout
+ * until the extensions and the layout watch have delivered (with a 3 s safety timeout).
+ */
+export async function mountWorkspace({
+  engine,
+  workspace = document.getElementById('workspace'),
+  waitFor = null,
+  registryEnabled = () => true,
+  onCatalogChange = null,
+  onLocaleChange = null,
+} = {}) {
+  van.derive(() => (workspace.dataset.offlineText = t('bus.offlineBanner')));
+  bus.on('status', (s) => document.body.classList.toggle('bus-offline', s !== 'online'));
+  wireCommands();
+  bus.connect();
+  let registryTimer = null;
+  onPanelsChange(() => {
+    onCatalogChange?.();
+    if (!registryEnabled()) return;
+    clearTimeout(registryTimer);
+    registryTimer = setTimeout(() => engine.refreshRegistry(), 60);
+  });
+  i18n.onLocaleChange(() => {
+    onLocaleChange?.();
+    engine.remountAll();
+  });
+  if (waitFor?.length) await Promise.race([Promise.all(waitFor), new Promise((resolve) => setTimeout(resolve, 3000))]);
+  if (bus.status !== 'online') toast(t('bus.notReachable'), 'warn');
 }
 
 // ───────────────────────── panel ctx ─────────────────────────
@@ -134,9 +95,48 @@ export async function loadPanelModule(def, { force = false } = {}) {
 export function createExtendContext({ shell }) {
   return (ctx, def) => {
     const scope = bus.scope({ onError: (err) => ctx.reportError(err) });
+    // A panel write is best-effort UI: toast a failure instead of leaving an unhandled rejection. `latest`
+    // coalesces a fast control (a fader); an undefined value deletes the key.
+    const write = (key, value, { latest = false, expect, message } = {}) => {
+      const done = value === undefined ? scope.kv.delete(key) : latest ? scope.kv.set(key, value) : scope.kv.put(key, value, { expect });
+      return done.catch((err) => toast(typeof message === 'function' ? message(err) : (message ?? err.message), 'error'));
+    };
+    // The owning backend's online state: `ext.<id>` says whether the hub has its process running. Panels render
+    // their offline state from this instead of guessing from a failed request or watching the record themselves.
+    const info = def.extension ? extensionInfo(def.extension) : null;
+    const hasBackend = !!info?.hasBackend;
+    let backendRecord = def.extension ? (bus.kv.get(`ext.${def.extension}`) ?? null) : null;
+    const backendListeners = new Set();
+    const backendOnline = () => !hasBackend || (bus.status === 'online' && backendRecord?.enabled !== false && backendRecord?.status === 'running');
+    const backendChanged = () => {
+      for (const fn of [...backendListeners]) fn(backendOnline(), backendRecord);
+    };
+    if (hasBackend) {
+      scope.kv.watch(`ext.${def.extension}`, (_key, value) => {
+        backendRecord = value ?? null;
+        backendChanged();
+      });
+      scope.on('status', backendChanged);
+    }
+    const backend = {
+      get online() {
+        return backendOnline();
+      },
+      get status() {
+        return backendRecord;
+      },
+      onChange(fn) {
+        backendListeners.add(fn);
+        // After the mount has finished: the callback may touch controls the panel defines below it.
+        queueMicrotask(() => backendListeners.has(fn) && fn(backendOnline(), backendRecord));
+        return () => backendListeners.delete(fn);
+      },
+    };
+    ctx.addDisposer(() => backendListeners.clear());
     Object.assign(ctx, {
       bus: scope,
-      kv: scope.kv,
+      kv: { ...scope.kv, write },
+      backend,
       ui: uiKit,
       van,
       i18n: i18n.scoped(def.extension ?? 'shell'),
@@ -150,11 +150,14 @@ export function createExtendContext({ shell }) {
     });
     // Commands: handlers are scoped to this panel (focus) and released on unmount. A panel-defined
     // command carries its extension, so its title comes from that extension's locale catalog.
-    const extRecord = def.extension ? extensionInfo(def.extension) : null;
-    const panelMeta = (meta) => ({ extension: def.extension, group: extRecord?.name ?? def.extension, i18n: extRecord?.i18n, ...meta });
+    const panelMeta = (meta) => ({ extension: def.extension, ...meta });
     ctx.commands = {
-      ...commands,
+      run: commands.run,
+      keysFor: commands.keysFor,
+      format: commands.format,
       define: (meta) => commands.define(panelMeta(meta)),
+      /** The argument a panel-scoped backend command gets from this panel (its selected channel/source). */
+      context: (fn) => commands.context(fn, { element: ctx.container }),
       handle: (id, fn) => {
         if (!commands.has(id)) commands.define(panelMeta({ id, title: id }));
         const report = (err) => ctx.reportError(err);
@@ -182,29 +185,40 @@ export function createExtendContext({ shell }) {
 /** How long an operator waits for a backend to confirm a command before it is reported as failed. */
 const COMMAND_TIMEOUT = 4000;
 
-/** A command's title: `commands.<id>` in its extension's catalog (the id without the extension), else its own title. */
-const commandTitle = (meta, id) => (meta.extension ? i18n.ownText(`commands.${id.slice(meta.extension.length + 1)}`, meta.extension) : null) ?? meta.title ?? id;
+const backendCommands = new Map(); // command id → { json, release }
 
-// Records are { keys?, scope? }; the title/description are locale keys in ext.<id>'s catalogs.
-// Executing the command is a request on command.<ext>.<id> (the same string as the KV key), served by the
-// extension backend: the reply confirms it, and a failure (no backend, a timeout, the command's own error)
-// is toasted, so an operator's GO never disappears silently. A panel handler (context adapter) takes
-// precedence when present.
-function defineCommandRecord(record, id) {
-  if (!id) return;
-  backendHandlers.get(id)?.();
-  backendHandlers.delete(id);
-  const meta = commandDefinition(record, id);
-  commands.define({ description: undefined, ...meta });
-  const handler = (_e, _combo, arg) =>
-    bus.request(`command.${id}`, arg ?? null, { timeout: COMMAND_TIMEOUT }).catch((err) => {
-      toast(i18n.t('commands.failed', { command: commandTitle(meta, id), error: err.message }), 'error');
-    });
-  backendHandlers.set(id, commands.handle(id, handler));
-  ensureCatalogs(meta.extension);
+/**
+ * Define the declared commands of running backends and drop the others. Running one is a request on
+ * `command.<ext>.<id>`, served by the extension backend: the reply confirms it, and a failure (no backend, a
+ * timeout, the command's own error) is toasted, so an operator's GO never disappears silently. A panel handler
+ * (context adapter) takes precedence when present.
+ */
+function syncCommands() {
+  const next = new Map(extensionCommands().map((c) => [c.id, c]));
+  for (const [id, cur] of backendCommands) {
+    if (next.has(id)) continue;
+    cur.release();
+    backendCommands.delete(id);
+    commands.undefine(id);
+  }
+  for (const [id, def] of next) {
+    const json = JSON.stringify(def);
+    if (backendCommands.get(id)?.json === json) continue;
+    backendCommands.get(id)?.release();
+    commands.define({ description: undefined, ...def });
+    const release = commands.handle(
+      id,
+      (_e, _combo, arg) =>
+        bus.request(`command.${id}`, arg ?? null, { timeout: COMMAND_TIMEOUT }).catch((err) => {
+          toast(t('commands.failed', { command: commandTitle(id), error: err.message }), 'error');
+        }),
+      { extension: def.extension },
+    );
+    backendCommands.set(id, { json, release });
+  }
 }
 
-/** Keyboard shortcuts and backend-registered command records: one wiring for every page with panels. */
+/** Keyboard shortcuts and the backends' commands: one wiring for every page with panels. */
 export function wireCommands() {
   commands.install();
   // Key overrides: one KV key per command, `keymap.<command id>` = [combo] (absent: the command's default keys).
@@ -213,15 +227,6 @@ export function wireCommands() {
     (keys === null ? bus.kv.delete(keymapKey(id)) : bus.kv.put(keymapKey(id), keys)).catch((err) => toast(err.message, 'error')),
   );
   bus.kv.watch('keymap.>', (key, keys) => commands.setOverride(key.slice('keymap.'.length), keys));
-  bus.kv.watch('command.>', (key, record) => {
-    const id = key.slice('command.'.length); // command.<ext>.<id> → "<ext>.<id>"
-    if (record === undefined) {
-      commandRecords.delete(id);
-      backendHandlers.get(id)?.();
-      backendHandlers.delete(id);
-      return commands.undefine(id);
-    }
-    commandRecords.set(id, record);
-    defineCommandRecord(record, id);
-  });
+  syncCommands();
+  onExtensionsChange((_id, change) => (change.manifest || change.state) && syncCommands());
 }

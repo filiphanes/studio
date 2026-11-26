@@ -9,14 +9,15 @@ import { cx } from '@studio/ui-kit';
 import { LayoutEngine, emptyPane } from '@studio/layout-engine';
 import * as i18n from '@studio/i18n';
 import * as commands from '@studio/commands';
-import { createExtendContext, extensionsReady, getPanelDef, getPanels, loadPanelModule, onRegistryChange, registry, registryReady, wireCommands } from './panel-ctx.js';
+import { createExtendContext, extensionsReady, getPanelDef, getPanels, loadPanelModule, loadShellCatalogs, mountWorkspace } from './panel-ctx.js';
 import { onEvents } from '@studio/events';
+import { idFrom } from '@studio/subject';
 import { extensionInfo, extensionList, onExtensionsChange } from './extensions.js';
 import { createPresence } from './presence.js';
 import { announce, toast } from './toast.js';
 
 const { t, localized, locale } = i18n;
-await i18n.loadCatalogs('shell', '/', Object.keys(i18n.LANGUAGES));
+await loadShellCatalogs();
 document.title = t('app.title');
 
 const { div, nav, span, button, a: link } = van.tags;
@@ -40,13 +41,11 @@ const store = {
 // ───────────────────────── reactive state ─────────────────────────
 
 const busStatus = van.state(bus.status);
-const latency = van.state(null);
 const clock = van.state(bus.clock);
 const server = van.state(null);
 const mode = van.state(store.get('studio.mode', 'tiles') === 'tabs' ? 'tabs' : 'tiles');
 const presetId = van.state(store.get('studio.preset', 'td-desk'));
 const layouts = van.state([]); // sorted layout records
-const extensions = van.state([]); // sorted extension records
 const clientName = van.state(store.get('studio.name', ''));
 const presenceList = van.state([]);
 let presence = null;
@@ -70,7 +69,7 @@ window.addEventListener('unhandledrejection', (e) => {
 
 // ───────────────────────── panels ─────────────────────────
 // The panel catalog, module loading and the panel ctx contract live in panel-ctx.js, shared with
-// the panel page (panel.html). Registry changes come through onRegistryChange.
+// the panel page (panel.html). Catalog changes come through onPanelsChange.
 
 /** Open a URL in a Web panel (an existing one, or a new tab in the focused pane). */
 const openUrl = (url) => engine.reveal('shell/web', { state: { url } });
@@ -145,14 +144,11 @@ window.addEventListener('popstate', () => {
   if (id && id !== presetId.val && layoutMap.has(id)) applyPreset(id, { push: false });
 });
 
-const slugify = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'layout';
-
 async function saveAs() {
   const current = layoutMap.get(presetId.val);
   const name = prompt(t('layouts.promptSaveAs'), t('layouts.copyName', { name: current ? layoutName(current) : t('layouts.defaultName') }))?.trim();
   if (!name) return;
-  let id = slugify(name);
-  for (let i = 2; layoutMap.has(id); i++) id = `${slugify(name)}-${i}`;
+  const id = idFrom(name, layoutMap.keys(), { fallback: 'layout' });
   const layout = { id, name, order: 50, tree: engine.getTree(), updated: Date.now() };
   flushSave();
   try {
@@ -186,17 +182,17 @@ function setMode(m) {
 }
 
 // ───────────────────────── commands ─────────────────────────
-// The registry of what an operator can do (public/commands.js). Extension backends register theirs at runtime
-// (KV command.<ext>.<id>), the layout engine defines the pane ones, and the shell defines the rest below. Keys
+// The registry of what an operator can do (public/commands.js). Extensions declare theirs in their manifests
+// (listed while the backend runs), the layout engine defines the pane ones, and the shell defines the rest below. Keys
 // are bindings of commands, stored as overrides in KV keymap.<command id> (shared by all stations).
-wireCommands();
 
 // ───────────────────────── events ─────────────────────────
 // One shape for everything that happens (public/events.js): a warn/error event from any backend, or from the hub
-// (a crashed driver), is toasted on every station.
+// (a crashed driver), is toasted on every station; so is the hub's `recovered` once a crashed backend runs again.
 onEvents(bus, 'event.>', (event, { origin, name }) => {
-  if (event.level === 'info') return;
   const who = localized(extensionInfo(origin), 'name') ?? origin;
+  if (name === 'recovered' && event.code === 'recovered') return toast(t('toast.recovered', { name: who }), 'ok', 2500);
+  if (event.level === 'info') return;
   toast(`${who}: ${event.message ?? event.code ?? name}`, event.level);
 });
 
@@ -218,7 +214,7 @@ shellCommand('shell.fullscreen', 'sc.fullscreen', 'Toggle full screen', () => (d
 // One "Open panel" command per panel (built-in and from extensions), so any panel is reachable by keyboard.
 const openCommands = new Map(); // command id → handler release
 function syncOpenCommands() {
-  const defs = getPanels().filter((d) => d.id && d.id !== 'shell/empty');
+  const defs = getPanels();
   const wanted = new Set(defs.map((d) => `open.${d.id}`));
   for (const [id, off] of openCommands) {
     if (wanted.has(id)) continue;
@@ -441,13 +437,6 @@ const LangToggle = () =>
     () => locale.val.toUpperCase(),
   );
 
-const worstExt = () => {
-  const list = extensions.val;
-  if (list.some((x) => x.status === 'crashed' || x.status === 'unreachable')) return 'err';
-  if (list.some((x) => x.status === 'restarting' || x.status === 'starting')) return 'warn';
-  return list.length ? 'ok' : '';
-};
-
 const BusIcon = () =>
   div(
     {
@@ -458,7 +447,7 @@ const BusIcon = () =>
       title: () => {
         const s = server.val;
         return [
-          `${busText(busStatus.val)}${latency.val != null && busStatus.val === 'online' ? ` · ${t('bus.rtt', { ms: latency.val.toFixed(1) })}` : ''}`,
+          `${busText(busStatus.val)}${clock.val?.rtt != null && busStatus.val === 'online' ? ` · ${t('bus.rtt', { ms: clock.val.rtt.toFixed(1) })}` : ''}`,
           s ? `${s.host}:${s.port} (${t(s.mdns ? 'bus.mdnsOn' : 'bus.mdnsOff')})` : '',
           s?.addresses?.length ? t('bus.lan', { list: s.addresses.map((a) => `${a}:${s.port}`).join(', ') }) : '',
           s ? t('bus.runtime', { runtime: s.runtime, nats: s.nats?.server?.version ?? '?' }) : '',
@@ -489,40 +478,14 @@ bus.on('status', (s) => {
   busStatus.val = s;
   document.body.classList.toggle('bus-offline', s !== 'online');
 });
-bus.on('latency', (ms) => (latency.val = ms));
 bus.on('clock', (c) => (clock.val = c));
 bus.on('hello', (s) => (server.val = s));
 
-let registryTimer = null;
-const scheduleRegistryRefresh = () => {
-  if (!booted) return;
-  clearTimeout(registryTimer);
-  registryTimer = setTimeout(() => engine.refreshRegistry(), 60);
-};
-// The catalog in panel-ctx.js watches panel.> and ext.<id> (the extension record carries the name,
-// translations, locales and rev its defs resolve against), and reports every change here.
-onRegistryChange(() => {
-  syncOpenCommands();
-  scheduleRegistryRefresh();
-});
-
 // Extensions: KV carries only their live status; the static manifest comes from /ext/<id>/manifest.json.
-const priorStatus = new Map();
+// Crashes and recoveries are events (toasted above), not status diffs.
 const refreshExtensions = () => {
-  const list = extensionList();
   extMap.clear();
-  for (const info of list) extMap.set(info.id, info);
-  for (const info of list) {
-    const prev = priorStatus.get(info.id);
-    if (booted && prev && prev !== info.status) {
-      const name = localized(info, 'name');
-      if (info.status === 'crashed') toast(t('toast.crashed', { name }), 'error');
-      else if (info.status === 'running' && (prev === 'restarting' || prev === 'crashed')) toast(t('toast.recovered', { name }), 'ok', 2500);
-    }
-    priorStatus.set(info.id, info.status);
-  }
-  for (const id of priorStatus.keys()) if (!extMap.has(id)) priorStatus.delete(id);
-  extensions.val = list;
+  for (const info of extensionList()) extMap.set(info.id, info);
 };
 onExtensionsChange(refreshExtensions);
 refreshExtensions();
@@ -555,21 +518,20 @@ const layoutWatch = bus.kv.watch('layout.>', (key, value) => {
 // ───────────────────────── boot ─────────────────────────
 
 setMode(mode.val);
-bus.connect();
-await Promise.race([Promise.all([registryReady, extensionsReady, layoutWatch.ready]), new Promise((r) => setTimeout(r, 3000))]);
+await mountWorkspace({
+  engine,
+  workspace: workspaceEl,
+  waitFor: [extensionsReady, layoutWatch.ready],
+  registryEnabled: () => booted,
+  onCatalogChange: syncOpenCommands,
+  onLocaleChange: () => (document.title = t('app.title')),
+});
 booted = true;
 {
   const fromUrl = layoutFromUrl();
   if (fromUrl && !layoutMap.has(fromUrl)) toast(t('layouts.unknown', { id: fromUrl }), 'warn');
   applyPreset(layoutMap.has(fromUrl) ? fromUrl : presetId.val, { push: false });
 }
-if (bus.status !== 'online') toast(t('bus.notReachable'), 'warn');
-
-// Language switch: header bindings re-render by themselves; panels are remounted.
-i18n.onLocaleChange(() => {
-  document.title = t('app.title');
-  engine.remountAll();
-});
 
 // Exposed for DevTools.
-Object.assign(globalThis, { studio: { bus, engine, van, uiKit, i18n, registry, layouts: layoutMap, extensions: extMap } });
+Object.assign(globalThis, { studio: { bus, engine, van, uiKit, i18n, layouts: layoutMap, extensions: extMap } });

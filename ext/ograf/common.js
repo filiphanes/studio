@@ -1,10 +1,11 @@
 /**
  * Shared by the OGraf panels (browser, sources, inspector, compositor): API client, the shared selection,
- * field subjects, lyrics/Bible links and styles. Panels of one page share this module instance, so a
- * source picked in Sources or the Compositor shows up in the Inspector right away.
+ * field subjects, declared live-record link suggestions and styles. Panels of one page share this module
+ * instance, so a source picked in Sources or the Compositor shows up in the Inspector right away.
  */
-import { mediaPresenterSource } from '@studio/media-channel';
-import { PRESENTERS } from './presenters.js';
+import { extensionTitle } from '@studio/extensions';
+import { createStore } from '@studio/ui-kit';
+import { linkRecords, onSchemasChange, schemaT } from '@studio/schemas';
 import { dataKey, formatLink, linkKey, paramKey, parseLink, watchRenderers, watchRendererState } from './state.js';
 
 export const RENDERER_PAGE = '/ext/ograf/renderer.html';
@@ -12,9 +13,6 @@ export const RENDERER_PAGE = '/ext/ograf/renderer.html';
 /** Sources of a renderer state, sorted bottom → top by their layer number (state.js assembleRenderer). */
 export const sourcesOf = (state) => state?.layers ?? [];
 
-// ── selection shared by all OGraf panels on this page ──
-const sel = { renderer: readPref('ograf.renderer') ?? 'main', instanceId: null, graphicId: null };
-const selSubs = new Set();
 function readPref(k) {
   if (typeof localStorage === 'undefined') return null;
   try {
@@ -23,33 +21,26 @@ function readPref(k) {
     return null;
   }
 }
-export const selection = {
-  get: () => ({ ...sel }),
-  set(patch) {
-    Object.assign(sel, patch);
-    if ('renderer' in patch) {
+// Selection shared by all OGraf panels on this page; the renderer preference is the one persisted bit.
+export const selection = createStore(
+  { renderer: readPref('ograf.renderer') ?? 'main', instanceId: null, graphicId: null },
+  {
+    onSet(value, patch) {
+      if (!('renderer' in patch)) return;
       try {
-        localStorage.setItem('ograf.renderer', sel.renderer);
+        localStorage.setItem('ograf.renderer', value.renderer);
       } catch {
         /* private mode */
       }
-    }
-    for (const fn of selSubs) fn({ ...sel });
+    },
   },
-  on(fn) {
-    selSubs.add(fn);
-    return () => selSubs.delete(fn);
-  },
-};
+);
 
 /** The parameter key of one graphic field: anything written there (KV) updates the field. */
 export const fieldAddress = (renderer, source, key) => dataKey(renderer, source, key);
 
-/** Link suggestions: the presenters whose live records a source field is usually linked to. */
-export { PRESENTERS };
-
 export function ograf(ctx) {
-  ctx.presenter?.injectCss?.('ograf-panels', CSS);
+  ctx.ui.injectCss('ograf-panels', CSS);
   // Owner operations are requests to the backend's NATS endpoints `ograf.<op>`. A rejection carries the
   // service error code in `.code` (400, 404, …); with no `.code` the backend is down or the bus offline.
   const api = (op, data = {}, timeout = 10_000) => ctx.bus.request(`ograf.${op}`, data, { timeout });
@@ -89,18 +80,51 @@ export function ograf(ctx) {
   ctx.bus.subscribe('event.ograf.presets', () => loadPresets());
   ctx.bus.on?.('status', (s) => s === 'online' && loadPresets());
 
-  // Media channels are presenters owned by the media extension (channel.media.<id>); the Inspector suggests
-  // them with Lyrics and the Bible. A source link is a KV key string on the source (ograf.<r>.<s>.link.<field>).
-  const mediaInstances = new Map();
+  // Link suggestions come from the read-only records extensions declare (public/schemas.js). A wildcard
+  // record such as media.*.live is one per channel.<ext>.<id> record, and the live key follows that id;
+  // a new presenter needs only its own manifest and catalog, never an OGraf change.
   const sourceSubs = new Set();
-  const mediaChannels = () => [...mediaInstances].map(([id, c]) => ({ id, name: c?.name ?? id, kind: c?.kind ?? 'any' }));
-  const allPresenters = () => [...PRESENTERS, ...mediaChannels().map(mediaPresenterSource)];
-  ctx.kv.watch('channel.media.*', (key, v) => {
-    const id = key.slice('channel.media.'.length);
-    if (v === undefined) mediaInstances.delete(id);
-    else mediaInstances.set(id, v);
+  const notifySources = () => {
     for (const fn of sourceSubs) fn();
-  });
+  };
+  const recordKeys = (rec) => {
+    if (!rec.pattern.includes('*')) return [{ key: rec.pattern }];
+    const keys = new Map(); // live key → the channel record that names it (null for a bare live key)
+    const tokens = rec.pattern.split('.');
+    if (tokens.length === 3 && tokens[1] === '*') {
+      for (const { key: channelKey, value } of ctx.kv.entries(`channel.${rec.extId}.*`)) {
+        const id = channelKey.slice(`channel.${rec.extId}.`.length);
+        keys.set(`${tokens[0]}.${id}.${tokens[2]}`, value);
+      }
+    }
+    for (const { key } of ctx.kv.entries(rec.pattern)) if (!keys.has(key)) keys.set(key, null);
+    return [...keys].map(([key, channel]) => ({ key, channel }));
+  };
+  const allPresenters = () =>
+    linkRecords().flatMap((rec) => {
+      const translate = schemaT(rec.extId);
+      const title = extensionTitle(rec.extId);
+      return recordKeys(rec).map(({ key, channel }) => ({
+        id: key,
+        liveKey: key,
+        label: rec.pattern.includes('*') && channel?.name ? `${title} · ${channel.name}` : title,
+        fields: rec.fields.map((f) => ({ path: f.path, label: f.titleKey ? translate(f.titleKey) : f.title ?? f.path })),
+        visibility: rec.visibility,
+      }));
+    });
+  const recordWatches = new Set();
+  const syncRecordWatches = () => {
+    for (const rec of linkRecords()) {
+      if (!rec.pattern.includes('*')) continue;
+      for (const pattern of [rec.pattern, `channel.${rec.extId}.*`]) {
+        if (recordWatches.has(pattern)) continue;
+        recordWatches.add(pattern);
+        ctx.kv.watch(pattern, notifySources);
+      }
+    }
+  };
+  syncRecordWatches();
+  ctx.addDisposer?.(onSchemasChange(() => (syncRecordWatches(), notifySources())));
   /** Write one parameter (a plain value change: the backend applies it). */
   const put = (key, value) => (value === undefined ? ctx.kv.delete(key) : ctx.kv.put(key, value)).catch((err) => (fail(err), null));
 
@@ -136,7 +160,7 @@ export function ograf(ctx) {
      *  selection's renderer is kept valid: it names the channel that owns the selected source. */
     onRenderers: (fn) =>
       watchRenderers(ctx.kv, (list) => {
-        if (list.length && !list.some((c) => c.id === sel.renderer)) selection.set({ renderer: list[0].id });
+        if (list.length && !list.some((c) => c.id === selection.get().renderer)) selection.set({ renderer: list[0].id });
         fn(list);
       }),
     /** Add or edit a channel (an instance record), or remove it (cfg null). */
@@ -166,7 +190,7 @@ export function ograf(ctx) {
     },
     onLinks(fn) {
       sourceSubs.add(fn);
-      // Links are source keys (ograf.<r>.<s>.link.<field>); the media channels add suggestions.
+      // Links are source keys (ograf.<r>.<s>.link.<field>); declared live records add suggestions.
       const offLinks = ctx.kv.watch('ograf.*.*.link.*', () => sourceSubs.forEach((f) => f()));
       return () => {
         sourceSubs.delete(fn);
@@ -329,24 +353,12 @@ export const CSS = `
 .og-drop.over { border-color:var(--accent); color:var(--text); }
 
 /* inspector */
+.og-panel { --field-label: clamp(58px, 30%, 120px); }
 .og-sec { padding:4px 6px 6px; border-bottom:1px solid var(--border); }
 .og-sec-h { display:flex; align-items:center; gap:7px; font:700 9.5px/1 var(--sans); letter-spacing:.14em; text-transform:uppercase; color:var(--text-faint); margin-bottom:6px; }
 /* Data fields use the shared compact label + control rows; the ⓘ carries the long schema text. */
-.og-field { display:grid; grid-template-columns:clamp(58px, 30%, 120px) minmax(0,1fr) auto; }
-.og-field > .og-label { grid-column:auto; margin:0; min-width:0; justify-content:flex-end; padding-right:5px; text-align:right; white-space:normal; overflow-wrap:anywhere; }
-.og-field > input, .og-field > select, .og-field > textarea, .og-field > .og-inline, .og-field > div:not(.picker) { width:100%; min-width:0; }
 .og-label { display:flex; align-items:center; gap:4px; font-size:12px; color:var(--text-dim); }
 .og-label b { font-weight:600; color:var(--text); }
-@container (max-width: 300px) {
-  .og-field { grid-template-columns:minmax(0,1fr) auto; gap:0; }
-  .og-field > .og-label { grid-column:1 / -1; margin-bottom:0; padding-right:0; justify-content:flex-start; text-align:left; }
-}
-.og-in { box-sizing:border-box; width:100%; height:24px; padding:2px 5px; border-radius:0; border:1px solid var(--border); background:var(--bg-deep); color:var(--text); font:12.5px var(--sans); }
-.og-in:focus { outline:none; border-color:var(--accent); }
-textarea.og-in { height:auto; min-height:56px; resize:vertical; font-family:var(--sans); }
-.og-in.color { padding:0 2px; width:44px; }
-.og-inline { display:flex; gap:1px; align-items:stretch; }
-.og-inline > .og-mini { min-height:24px; padding:0 8px; }
 .og-addr { display:flex; align-items:stretch; gap:1px; min-width:0; }
 .og-addr > .og-label { align-self:center; padding-right:5px; }
 .og-addr > .og-mini { align-self:stretch; min-height:24px; padding:0 8px; }
@@ -358,7 +370,7 @@ textarea.og-in { height:auto; min-height:56px; resize:vertical; font-family:var(
 .og-dialog-head { display:flex; align-items:baseline; gap:7px; padding:9px 10px 4px; }
 .og-dialog-head h2 { margin:0; font-size:14px; }
 .og-dialog-head span { color:var(--text-faint); font-size:12px; }
-.og-dialog-body { max-height:60vh; overflow:auto; padding:4px 10px 8px; }
+.og-dialog-body { max-height:60vh; overflow:auto; padding:4px 10px 8px; --field-label: clamp(58px, 30%, 120px); }
 .og-dialog-actions { display:flex; justify-content:flex-end; gap:1px; padding:8px 10px 9px; border-top:1px solid var(--border); }
 .og-mini.linked { color:var(--text); background:color-mix(in srgb, var(--ok) 15%, transparent); }
 

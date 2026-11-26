@@ -79,6 +79,20 @@
       "descriptionKey": "schemas.blackout.description"
     }
   },
+  "$defs": {
+    "channelArg": {
+      "type": [
+        "object",
+        "string",
+        "null"
+      ],
+      "properties": {
+        "channel": {
+          "type": "string"
+        }
+      }
+    }
+  },
   "commands": {
     "blackout": {},
     "blackoutOn": {
@@ -90,31 +104,13 @@
     "full": {
       "idempotent": true,
       "input": {
-        "type": [
-          "object",
-          "string",
-          "null"
-        ],
-        "properties": {
-          "channel": {
-            "type": "string"
-          }
-        }
+        "$ref": "#/$defs/channelArg"
       }
     },
     "clear": {
       "idempotent": true,
       "input": {
-        "type": [
-          "object",
-          "string",
-          "null"
-        ],
-        "properties": {
-          "channel": {
-            "type": "string"
-          }
-        }
+        "$ref": "#/$defs/channelArg"
       }
     }
   },

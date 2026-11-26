@@ -4,6 +4,9 @@
  *   split: { type:'split', id, direction:'horizontal'|'vertical', ratio, a, b }
  *   pane:  { type:'pane',  id, tabs:[{ id, panel, state? }], activePanel:<tab id> }
  *
+ * A tab's `panel` is an extension panel id (`<ext>/<panel>`); `null` is an empty pane, rendered as the
+ * panel picker. There is no built-in panel.
+ *
  * 'tiles' mode: compact header with a panel-type dropdown, plugin toolbar slot,
  *   split / maximize / close. Stacked tabs can be cycled.
  * 'tabs' mode: a tab strip per pane. Tabs drag between panes or onto a pane
@@ -19,7 +22,7 @@
  */
 import van from 'vanjs-core';
 import { t } from '@studio/i18n';
-import { cx, holdable, iconEl } from '@studio/ui-kit';
+import { closeMenu, cx, holdable, iconEl, openMenu, pickerMenuOpen } from '@studio/ui-kit';
 import { markUsed } from '@studio/commands';
 import * as commands from '@studio/commands';
 
@@ -27,103 +30,15 @@ const { div, button, select, option, span, pre, details, summary, input } = van.
 const uid = (prefix) => `${prefix}${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 7)}`;
 const clampRatio = (r) => (Number.isFinite(r) ? Math.min(0.95, Math.max(0.05, r)) : 0.5);
 
-let activeMenu = null;
-let lastDismiss = { anchor: null, at: 0 };
-const hasFocusgroup = typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype;
-
-export function closeMenu() {
-  activeMenu?.menu.hidePopover();
-}
-
 /**
- * Popup menu anchored to its trigger: a native popover="auto" (top layer, light dismiss, Esc),
- * placed with CSS anchor positioning (script fallback without it), arrow-key navigation via
- * focusgroup (script fallback without it). Keyboard opens focus the first item; closing returns
- * focus to the trigger.
- * items: { label, icon?, title?, active?, disabled?, onClick } | { group } | { row: [{ icon, title, onClick, active?, danger? }] } | '-'.
+ * An empty pane: one tab with no panel, which the engine renders as the panel picker.
  */
-export function openMenu(anchor, items, { fromKeyboard = false } = {}) {
-  // Clicking the trigger of an open menu: light dismiss already closed it on pointerdown, so don't reopen.
-  if (lastDismiss.anchor === anchor && performance.now() - lastDismiss.at < 400) return;
-  closeMenu();
-  const run = (fn) => () => {
-    menu.hidePopover();
-    fn?.();
-  };
-  const list = items.length ? items : [{ label: '—', disabled: true }];
-  const group = div(
-    { focusgroup: 'menu nomemory', 'aria-label': anchor.getAttribute('aria-label') || anchor.textContent.trim() },
-    list.map((it) =>
-      it === '-'
-        ? van.tags.hr({ class: 'picker-sep' })
-        : it.row
-          ? div(
-              { class: 'picker-row', role: 'group' },
-              it.row.map((b) =>
-                button({ type: 'button', class: cx('picker-act', b.active && 'active', b.danger && 'danger'), title: b.title ?? '', 'aria-label': b.title ?? '', onclick: run(b.onClick) }, iconEl(b.icon, { size: 14 })),
-              ),
-            )
-          : it.group
-            ? div({ class: 'picker-group', 'aria-hidden': 'true' }, it.group)
-            : button(
-                { type: 'button', class: cx('picker-item', it.active && 'active'), title: it.title ?? '', disabled: !!it.disabled, onclick: run(it.onClick) },
-                span({ class: 'picker-ico', 'aria-hidden': 'true' }, iconEl(it.icon, { size: 14 })),
-                it.label,
-              ),
-    ),
-  );
-  const menu = div({ class: 'picker', popover: 'auto' }, group);
-  const items_ = () => [...group.querySelectorAll('button:not(:disabled)')];
-  if (!hasFocusgroup) {
-    group.setAttribute('role', 'menu');
-    group.querySelectorAll('button:not([role])').forEach((b) => b.setAttribute('role', 'menuitem'));
-  }
-  group.addEventListener(
-    'keydown',
-    (e) => {
-      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) || (hasFocusgroup && !['Home', 'End'].includes(e.key))) return;
-      const all = items_();
-      const i = all.indexOf(document.activeElement);
-      const next = e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (Math.max(i, 0) + (e.key === 'ArrowUp' ? -1 : 1) + all.length) % all.length;
-      e.preventDefault();
-      all[next]?.focus({ preventScroll: true });
-    },
-    true,
-  );
-  group.addEventListener('pointermove', (e) => {
-    const b = e.target.closest('button');
-    if (b && !b.disabled && document.activeElement !== b) b.focus({ focusVisible: false, preventScroll: true });
-  });
-  menu.addEventListener('toggle', (e) => {
-    anchor.setAttribute('aria-expanded', String(e.newState === 'open'));
-    if (e.newState === 'open') {
-      // Positioned in JS rather than with CSS anchor positioning (`position-area`): that stretches a
-      // shrink-to-fit menu across its area in current engines, so a trigger near the right edge gets a
-      // menu squeezed into the few pixels left, and one on the left gets a menu spanning the screen.
-      const r = anchor.getBoundingClientRect();
-      menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8))}px`;
-      menu.style.top = `${r.bottom + 4 + menu.offsetHeight > innerHeight ? Math.max(8, r.top - 4 - menu.offsetHeight) : r.bottom + 4}px`;
-      if (fromKeyboard) (group.querySelector('.picker-item.active:not(:disabled)') ?? items_()[0])?.focus();
-      return;
-    }
-    if (activeMenu?.menu === menu) activeMenu = null;
-    lastDismiss = { anchor, at: performance.now() };
-    if (menu.contains(document.activeElement) || document.activeElement === document.body) anchor.focus({ focusVisible: fromKeyboard, preventScroll: true });
-    setTimeout(() => menu.remove(), 200); // after the close transition
-  });
-  anchor.setAttribute('aria-haspopup', 'menu');
-  anchor.after(menu); // right after its trigger: no implicit aria-details
-  activeMenu = { menu };
-  menu.showPopover({ source: anchor }); // `source` = implicit anchor for CSS anchor positioning
-  return () => menu.hidePopover();
-}
-
-export function emptyPane(panel = 'shell/empty') {
+export function emptyPane(panel = null) {
   const tab = { id: uid('t'), panel };
   return { type: 'pane', id: uid('p'), tabs: [tab], activePanel: tab.id };
 }
 
-/** Validate/repair a tree. Accepts `{ type:'pane', activePanel:'<panel id>', tabs:[] }` and string tabs. */
+/** Validate/repair a tree. */
 export function normalizeTree(node, seen = new Set()) {
   const fresh = (id, prefix) => {
     const v = typeof id === 'string' && id && !seen.has(id) ? id : uid(prefix);
@@ -142,14 +57,10 @@ export function normalizeTree(node, seen = new Set()) {
     };
   }
   let tabs = (Array.isArray(node.tabs) ? node.tabs : [])
-    .map((t) => (typeof t === 'string' ? { panel: t } : t))
-    .filter((t) => t && typeof t.panel === 'string')
-    .map((t) => ({ ...t, id: fresh(t.id, 't') }));
-  if (!tabs.length && typeof node.activePanel === 'string' && node.activePanel.includes('/')) {
-    tabs = [{ id: fresh(null, 't'), panel: node.activePanel }];
-  }
-  if (!tabs.length) tabs = [{ id: fresh(null, 't'), panel: 'shell/empty' }];
-  const active = tabs.find((t) => t.id === node.activePanel) ?? tabs.find((t) => t.panel === node.activePanel) ?? tabs[0];
+    .filter((t) => t && (t.panel == null || typeof t.panel === 'string'))
+    .map((t) => ({ ...t, panel: t.panel || null, id: fresh(t.id, 't') }));
+  if (!tabs.length) tabs = [{ id: fresh(null, 't'), panel: null }];
+  const active = tabs.find((t) => t.id === node.activePanel) ?? tabs[0];
   return { type: 'pane', id: fresh(node.id, 'p'), tabs, activePanel: active.id };
 }
 
@@ -290,7 +201,7 @@ export class LayoutEngine {
     const i = pane?.tabs.findIndex((t) => t.id === tabId) ?? -1;
     if (i < 0) return;
     pane.tabs.splice(i, 1);
-    if (!pane.tabs.length) pane.tabs.push({ id: uid('t'), panel: 'shell/empty' });
+    if (!pane.tabs.length) pane.tabs.push({ id: uid('t'), panel: null });
     if (pane.activePanel === tabId) pane.activePanel = pane.tabs[Math.min(i, pane.tabs.length - 1)].id;
     this.#commit();
   }
@@ -428,7 +339,7 @@ export class LayoutEngine {
   // comparisons and zero DOM writes.
 
   render() {
-    this.#closePicker();
+    closeMenu();
     const focused = document.activeElement;
     const keepFocus = focused && focused !== document.body && this.root.contains(focused) ? focused : null;
     const alive = new Set();
@@ -619,10 +530,9 @@ export class LayoutEngine {
     bar.addEventListener('pointercancel', up);
   }
 
-  #groups(skipEmpty = false) {
+  #groups() {
     const groups = new Map();
     for (const def of this.opts.getPanels()) {
-      if (skipEmpty && def.id === 'shell/empty') continue;
       const g = def.group ?? t('group.panels');
       if (!groups.has(g)) groups.set(g, []);
       groups.get(g).push(def);
@@ -636,6 +546,7 @@ export class LayoutEngine {
    */
   #panelMenu(node, active, { compact = false } = {}) {
     const def = this.opts.getPanelDef(active.panel);
+    const unknown = !def && active.panel != null; // null = the empty pane's picker
     const solo = this.solo === node.id;
     const items = () => [
       {
@@ -656,13 +567,13 @@ export class LayoutEngine {
       return button({ class: cx('hdr-btn', 'pane-menu-btn', solo && 'active'), title: t('engine.paneMenu'), 'aria-label': t('engine.paneMenu'), 'aria-haspopup': 'menu', onclick: open }, iconEl('more', { size: 14 }));
     return button(
       {
-        class: cx('panel-menu', !def && 'missing', solo && 'solo'),
+        class: cx('panel-menu', unknown && 'missing', solo && 'solo'),
         title: `${t('engine.panelType')} · ${t('engine.paneMenu')}`,
         'aria-haspopup': 'menu',
         onclick: open,
       },
-      span({ class: 'pm-ico' }, iconEl(def?.icon ?? 'panel', { size: 13 })),
-      span({ class: 'pm-title' }, def?.title ?? t('engine.unavailable', { id: active.panel })),
+      span({ class: 'pm-ico' }, iconEl(def?.icon ?? (unknown ? 'panel' : 'empty'), { size: 13 })),
+      span({ class: 'pm-title' }, def?.title ?? (unknown ? t('engine.unavailable', { id: active.panel }) : t('engine.emptyTab'))),
     );
   }
 
@@ -689,12 +600,14 @@ export class LayoutEngine {
     const clearDrop = () => this.root.querySelectorAll('.drop-overlay.show, .tab.drop-before').forEach((x) => x.classList.remove('show', 'drop-before'));
     const tabs = node.tabs.map((tab, i) => {
       const def = this.opts.getPanelDef(tab.panel);
+      const unknown = !def && tab.panel != null; // null = the empty pane's picker
+      const label = this.hosts.get(tab.id)?.title ?? def?.title ?? (unknown ? tab.panel : t('engine.emptyTab'));
       const tabEl = div(
         {
-          class: cx('tab', tab === active && 'active', !def && 'missing'),
+          class: cx('tab', tab === active && 'active', unknown && 'missing'),
           role: 'tab',
           draggable: 'true',
-          title: tab.panel,
+          title: tab.panel ?? t('engine.emptyTab'),
           'data-tab': tab.id,
           'aria-selected': String(tab === active),
           onclick: () => this.activateTab(node.id, tab.id),
@@ -724,8 +637,8 @@ export class LayoutEngine {
             this.moveTab(this.dragTab, node.id, 'strip', i);
           },
         },
-        span({ class: 'tab-ico' }, iconEl(def?.icon ?? 'panel', { size: 12 })),
-        span({ class: 'tab-title' }, this.hosts.get(tab.id)?.title ?? def?.title ?? tab.panel),
+        span({ class: 'tab-ico' }, iconEl(def?.icon ?? (unknown ? 'panel' : 'empty'), { size: 12 })),
+        span({ class: 'tab-title' }, label),
         button(
           {
             class: 'tab-close',
@@ -790,19 +703,15 @@ export class LayoutEngine {
   #openPicker(anchor, onPick, fromKeyboard = false) {
     openMenu(
       anchor,
-      [...this.#groups(true)].flatMap(([g, defs]) => [{ group: g }, ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, title: d.description ?? '', onClick: () => onPick(d.id) }))]),
+      [...this.#groups()].flatMap(([g, defs]) => [{ group: g }, ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, title: d.description ?? '', onClick: () => onPick(d.id) }))]),
       { fromKeyboard },
     );
-  }
-
-  #closePicker() {
-    closeMenu();
   }
 
   #onKey = (e) => {
     const a = document.activeElement;
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(a?.tagName ?? '') || a?.isContentEditable;
-    if (e.key === 'Escape' && this.solo && !typing && !activeMenu && !e.defaultPrevented) {
+    if (e.key === 'Escape' && this.solo && !typing && !pickerMenuOpen() && !e.defaultPrevented) {
       this.solo = null;
       this.render();
     }
@@ -865,6 +774,12 @@ export class LayoutEngine {
     host.token = token;
     host.errors = 0;
     host.toolbar.replaceChildren();
+    if (host.panelId == null) {
+      host.status = 'empty';
+      host.rev = null;
+      host.el.replaceChildren(this.#pickerCard(host));
+      return;
+    }
     const def = this.opts.getPanelDef(host.panelId);
     if (!def) {
       host.status = 'missing';
@@ -874,7 +789,7 @@ export class LayoutEngine {
           'missing',
           t('engine.missingTitle'),
           t('engine.missingMsg', { id: host.panelId }),
-          button({ class: 'btn sm', onclick: () => this.#replaceWithEmpty(host) }, t('engine.choose')),
+          button({ class: 'sc-btn sc-btn-sm', onclick: () => this.#replaceWithEmpty(host) }, t('engine.choose')),
         ),
       );
       return;
@@ -892,11 +807,11 @@ export class LayoutEngine {
     }
     if (host.token !== token || !this.hosts.has(host.tabId)) return;
 
-    const container = div({ class: 'panel-root', 'data-panel': def.id });
+    const container = div({ class: 'panel-root', 'data-panel': def.id, 'data-extension': def.extension ?? 'shell' });
     host.el.replaceChildren(container);
     const ctx = this.#createContext(host, def, container);
     try {
-      const mount = mod.mount ?? mod.default?.mount;
+      const mount = mod.mount;
       if (typeof mount !== 'function') throw new TypeError(`module for "${def.id}" does not export mount(container, ctx)`);
       const ret = await mount(container, ctx);
       if (host.token !== token) return this.#teardown({ mod, ctx, ret, container });
@@ -909,25 +824,39 @@ export class LayoutEngine {
     }
   }
 
+  /** The picker an empty pane (a tab with no panel) shows: headline plus one button per panel. */
+  #pickerCard(host) {
+    const grid = div(
+      { class: 'pane-picker-grid' },
+      ...[...this.#groups()].flatMap(([group, defs]) =>
+        defs.map((d) =>
+          button(
+            { class: 'pane-picker-item', 'data-panel': d.id, title: d.description ?? '', onclick: () => this.#replaceWith(host.tabId, d.id) },
+            span({ class: 'pane-picker-ico' }, iconEl(d.icon ?? 'panel', { size: 18 })),
+            span({ class: 'pane-picker-name' }, d.title),
+            span({ class: 'pane-picker-group' }, group),
+          ),
+        ),
+      ),
+    );
+    return div(
+      { class: 'pane-picker' },
+      div({ class: 'pane-picker-head' }, div({ class: 'pane-picker-title' }, t('empty.title')), div({ class: 'pane-picker-sub' }, t('empty.sub'))),
+      grid,
+    );
+  }
+
   #replaceWithEmpty(host) {
-    const f = this.#findTab(host.tabId);
-    if (f) this.setPanel(f.pane.id, host.tabId, 'shell/empty');
+    this.#replaceWith(host.tabId, null);
+  }
+
+  #replaceWith(tabId, panelId) {
+    const f = this.#findTab(tabId);
+    if (f) this.setPanel(f.pane.id, tabId, panelId);
   }
 
   #createContext(host, def, container) {
     const disposers = new Set();
-    const resizeListeners = new Set();
-    const ro = new ResizeObserver((entries) => {
-      for (const fn of resizeListeners) {
-        try {
-          fn(entries[0]?.contentRect);
-        } catch (err) {
-          this.#runtimeError(host, err);
-        }
-      }
-    });
-    ro.observe(container);
-    disposers.add(() => ro.disconnect());
 
     // Header API: items go into this panel's slot in the pane header (see README "Header API").
     const H = host.toolbar;
@@ -940,7 +869,6 @@ export class LayoutEngine {
     };
     const add = (el) => (H.append(el), el);
     const header = {
-      element: H,
       addButton: ({ icon, label, title, onClick, variant, active = false, disabled = false, hold = false } = {}) => {
         const ico = span({ class: 'tb-ico' }, icon ? iconEl(icon, { size: 12 }) : '');
         const lbl = span({ class: 'tb-label' }, label ?? '');
@@ -971,7 +899,7 @@ export class LayoutEngine {
       addInput: ({ value = '', placeholder = '', title = '', type = 'text', onSubmit, onInput, grow = true, mono = false } = {}) => {
         const el = add(
           input({
-            class: cx('tb-input', grow && 'grow', mono && 'mono'),
+            class: cx('sc-input', grow && 'grow', mono && 'mono'),
             type,
             value,
             placeholder,
@@ -1024,16 +952,12 @@ export class LayoutEngine {
         const el = add(span({ class: cx('tb-text', mono && 'mono'), title }, text));
         return { el, set: (v) => (el.textContent = v ?? ''), remove: () => el.remove() };
       },
-      addSeparator: () => add(span({ class: 'tb-sep' })),
       addSpacer: () => add(span({ class: 'tb-spacer' })),
       add,
-      clear: () => H.replaceChildren(),
     };
 
     const ctx = {
-      panelId: def.id,
       instanceId: host.tabId,
-      def,
       container,
       header,
       state: {
@@ -1048,12 +972,7 @@ export class LayoutEngine {
         const el = this.root.querySelector(`.tab[data-tab="${CSS.escape(host.tabId)}"] .tab-title`);
         if (el) el.textContent = title;
       },
-      onResize: (fn) => {
-        resizeListeners.add(fn);
-        return () => resizeListeners.delete(fn);
-      },
       reportError: (err) => this.#runtimeError(host, err),
-      reload: () => this.reloadHost(host.tabId),
       replaceWith: (panelId) => {
         const f = this.#findTab(host.tabId);
         if (f) this.setPanel(f.pane.id, host.tabId, panelId);
@@ -1069,7 +988,6 @@ export class LayoutEngine {
           }
         }
         disposers.clear();
-        resizeListeners.clear();
       },
     };
     this.opts.extendContext?.(ctx, def);
@@ -1085,8 +1003,7 @@ export class LayoutEngine {
       }
     };
     const r = inst.ret;
-    safely(() => (typeof r === 'function' ? r() : typeof r?.destroy === 'function' ? r.destroy() : r?.unmount?.()), 'cleanup');
-    safely(() => (inst.mod?.unmount ?? inst.mod?.default?.unmount)?.(inst.container, inst.ctx), 'unmount');
+    safely(() => (typeof r === 'function' ? r() : undefined), 'cleanup');
     safely(() => inst.ctx?.dispose(), 'dispose');
   }
 
@@ -1113,8 +1030,8 @@ export class LayoutEngine {
         err?.stack ? details({ class: 'pc-stack' }, summary(t('engine.stack')), pre({ class: 'mono' }, err.stack)) : null,
         div(
           { class: 'pc-actions' },
-          button({ class: 'btn primary sm', onclick: () => this.reloadHost(host.tabId) }, t('engine.reloadPanel')),
-          button({ class: 'btn sm', onclick: () => this.#replaceWithEmpty(host) }, t('engine.choose')),
+          button({ class: 'sc-btn sc-btn-primary sc-btn-sm', onclick: () => this.reloadHost(host.tabId) }, t('engine.reloadPanel')),
+          button({ class: 'sc-btn sc-btn-sm', onclick: () => this.#replaceWithEmpty(host) }, t('engine.choose')),
         ),
       ),
     );
@@ -1129,8 +1046,8 @@ export class LayoutEngine {
         { class: 'panel-rt-error' },
         span({ class: 'rt-ico', 'aria-hidden': 'true' }, iconEl('warning', { size: 12 })),
         span({ class: 'rt-msg' }),
-        button({ class: 'btn xs', onclick: () => this.reloadHost(host.tabId) }, t('engine.reload')),
-        button({ class: 'btn xs ghost', title: t('engine.dismiss'), onclick: () => strip.remove() }, iconEl('close', { size: 12 })),
+        button({ class: 'sc-btn sc-btn-xs', onclick: () => this.reloadHost(host.tabId) }, t('engine.reload')),
+        button({ class: 'sc-btn sc-btn-xs sc-btn-ghost', title: t('engine.dismiss'), onclick: () => strip.remove() }, iconEl('close', { size: 12 })),
       );
       host.el.prepend(strip);
     }

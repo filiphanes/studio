@@ -11,16 +11,21 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nats-io/nats.go"
 )
 
 // Manager orchestrates extensions: it discovers ext/<id>/manifest.json and, for each enabled one, restores
-// its persisted KV keys, writes its registry records and runs its backend. The parts live elsewhere:
+// its persisted KV keys and runs its backend. The parts live elsewhere:
 //
-//	manifest.go  reading and checking manifests (pure)       registry.go  registry.* records in KV
-//	process.go   a backend's process lifecycle               runtime.go   how a backend is started (Node/Python/exec)
-//	control.go   the NATS service studio-hub                 watch.go     polling the folder for hot reload
+//	manifest.go  reading and checking manifests (pure)       process.go   a backend's process lifecycle
+//	runtime.go   how a backend is started (Node/Python/exec) control.go   the NATS service studio-hub
+//	watch.go     polling the folder for hot reload
+//
+// Nothing an extension declares is copied into KV: browsers read the resolved manifest (/ext/<id>/manifest.json,
+// ManifestJSON) once per rev and derive panels, outputs and commands from it plus the status record, so a crashed
+// or disabled extension leaves no stale record behind.
 //
 // Backends are plain NATS clients of the embedded server, in any language. Their contract: environment variables
 // (process.go), ext.<id>.ready once up, ext.<id>.shutdown / stdin EOF to stop, ext.<id>.http for HTTP mounts.
@@ -39,18 +44,21 @@ type extension struct {
 	lastExit             map[string]any
 	lastError            *string
 	stderrTail           []string
-	regKeys              map[string]bool // registry keys written for it
 	opMu                 sync.Mutex
 }
 
 type Manager struct {
-	cfg      *Config
-	dir      string
-	kv       *KV
-	nc       *nats.Conn
-	log      *Logger
-	pers     *Persist
-	registry *registry
+	cfg  *Config
+	dir  string
+	kv   *KV
+	nc   *nats.Conn
+	log  *Logger
+	pers *Persist
+
+	// firstRev is every extension's rev at discovery: the hub's start time, so revs never repeat across hub runs
+	// (browsers import panel modules as ?rev=N and keep them per URL; a rev reused after a restart would hand an
+	// open station the module it loaded before).
+	firstRev int
 
 	mu           sync.RWMutex
 	exts         map[string]*extension
@@ -60,7 +68,8 @@ type Manager struct {
 }
 
 func newManager(cfg *Config, kv *KV, nc *nats.Conn, pers *Persist, log *Logger) *Manager {
-	return &Manager{cfg: cfg, dir: cfg.ExtDir, kv: kv, nc: nc, pers: pers, log: log, registry: &registry{kv: kv}, exts: map[string]*extension{}}
+	return &Manager{cfg: cfg, dir: cfg.ExtDir, kv: kv, nc: nc, pers: pers, log: log, exts: map[string]*extension{},
+		firstRev: int(time.Now().UnixMilli())}
 }
 
 func (m *Manager) Init() error {
@@ -111,7 +120,7 @@ func (m *Manager) scan(restart bool) {
 			ext.manifest, ext.dirPath, ext.dirName = rec.manifest, rec.dirPath, rec.dirName
 			ext.rev++
 		} else {
-			rec.rev, rec.status, rec.regKeys = 1, "stopped", map[string]bool{}
+			rec.rev, rec.status = m.firstRev, "stopped"
 			m.exts[rec.id] = rec
 			m.log.Info("extension discovered: %s (%s v%s)", rec.id, rec.manifest.name(rec.id), rec.manifest.version())
 		}
@@ -129,9 +138,7 @@ func (m *Manager) scan(restart bool) {
 	m.mu.RUnlock()
 	for _, ext := range removed {
 		m.stop(ext)
-		m.clearRuntime(ext.id)
 		m.mu.Lock()
-		m.registry.clear(ext)
 		delete(m.exts, ext.id)
 		m.mu.Unlock()
 		m.kv.Delete("ext." + ext.id)
@@ -160,8 +167,8 @@ func (m *Manager) isEnabled(ext *extension) bool {
 	return ext.manifest.Enabled == nil || *ext.manifest.Enabled
 }
 
-// apply brings an extension to its wanted state. Enabled: restore its saved KV keys, publish its registry
-// records, then start its backend. Disabled: stop it and remove its records.
+// apply brings an extension to its wanted state. Enabled: restore its saved KV keys, then start its backend.
+// Disabled: stop it.
 func (m *Manager) apply(ext *extension, restart bool) {
 	ext.opMu.Lock()
 	defer ext.opMu.Unlock()
@@ -172,15 +179,11 @@ func (m *Manager) apply(ext *extension, restart bool) {
 	}
 	if m.isEnabled(ext) {
 		m.pers.Restore(ext.id)
-		m.mu.Lock()
-		m.registry.sync(ext)
-		m.mu.Unlock()
 		if ext.manifest.hasBackend() {
 			if restart && ext.sup != nil && ext.sup.Running() {
 				m.stop(ext)
 			}
 			if ext.sup == nil || (!ext.sup.Running() && !ext.sup.Pending()) {
-				m.clearRuntime(ext.id) // a fresh backend registers its commands again
 				m.start(ext)
 			}
 		} else {
@@ -190,9 +193,7 @@ func (m *Manager) apply(ext *extension, restart bool) {
 		}
 	} else {
 		m.stop(ext)
-		m.clearRuntime(ext.id)
 		m.mu.Lock()
-		m.registry.clear(ext)
 		ext.status = "disabled"
 		m.mu.Unlock()
 	}
@@ -213,9 +214,6 @@ func (m *Manager) info(ext *extension) map[string]any {
 		restarts = ext.sup.Restarts()
 	}
 	rec := map[string]any{"enabled": m.isEnabled(ext), "status": ext.status, "restarts": restarts, "rev": ext.rev}
-	if lang := localeLangs(ext.dirPath); len(lang) > 0 {
-		rec["locales"] = lang
-	}
 	if ext.runtime != "" {
 		rec["runtime"] = ext.runtime
 	}
@@ -279,12 +277,33 @@ func (m *Manager) HasExtension(id string) bool {
 	return m.exts[id] != nil
 }
 
-// clearRuntime removes the records a backend registers at runtime (command.<id>.*). Backends register them again
-// when they start; the hub clears them on disable, removal and restart so no stale record survives.
-func (m *Manager) clearRuntime(id string) {
-	for _, key := range m.kv.Keys("command." + id + ".>") {
-		m.kv.Delete(key)
+// ManifestJSON is /ext/<id>/manifest.json: the file as written, with what the hub resolves from the folder —
+// "panels" (every panels/<id>.js plus manifest entries, with their icons) and "locales" (the locales/*.json
+// languages). Browsers fetch it once per rev; a UI-file save bumps rev, so a new panel or catalog shows up.
+func (m *Manager) ManifestJSON(id string) ([]byte, bool) {
+	m.mu.RLock()
+	ext := m.exts[id]
+	var dirPath string
+	if ext != nil {
+		dirPath = ext.dirPath
 	}
+	m.mu.RUnlock()
+	if ext == nil {
+		return nil, false
+	}
+	raw, err := os.ReadFile(filepath.Join(dirPath, "manifest.json"))
+	if err != nil {
+		return nil, false
+	}
+	doc := map[string]any{}
+	var man manifest
+	if json.Unmarshal(raw, &doc) != nil || json.Unmarshal(raw, &man) != nil {
+		return nil, false
+	}
+	doc["panels"] = man.panels(dirPath)
+	doc["locales"] = localeLangs(dirPath)
+	out, err := json.Marshal(doc)
+	return out, err == nil
 }
 
 // ───────────────────────── operations (used by control.go and hot reload) ─────────────────────────
@@ -338,7 +357,6 @@ func (m *Manager) Restart(id string) error {
 		ext.sup.ResetBackoff()
 	}
 	m.stop(ext)
-	m.clearRuntime(id)
 	m.start(ext)
 	return nil
 }
@@ -456,8 +474,5 @@ func (m *Manager) onFsChange(ext *extension, files []string) {
 	defer m.mu.Unlock()
 	ext.rev++
 	m.log.Info("[%s] UI changed (%s); hot-reloading panels (rev %d)", ext.id, strings.Join(files, ", "), ext.rev)
-	if m.isEnabled(ext) {
-		m.registry.sync(ext)
-	}
 	m.publish(ext)
 }

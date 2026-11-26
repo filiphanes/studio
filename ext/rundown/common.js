@@ -7,9 +7,10 @@
  * `$bus.<subject>` publishes. Presentation comes from the cue items extensions contribute in their manifests
  * (`"contributes": { "rundown.cue": … }`, or the generic kind icon); the engine knows nothing about either.
  */
-import { contributions, extensionInfo, onExtensionsChange } from '@studio/extensions';
-import { loadCatalogs, ownText } from '@studio/i18n';
+import { contributions, onExtensionsChange } from '@studio/extensions';
+import { ownText } from '@studio/i18n';
 import { isValidSubject, matchSubject } from '@studio/subject';
+import { createStore } from '@studio/ui-kit';
 import { addressKind, makeAddressCheck, targetOf } from './address.js';
 
 export { addressKind, targetOf };
@@ -140,6 +141,32 @@ export function summaryOf(item) {
     .join('\n');
 }
 
+const leafName = (path) => String(path ?? '').split('/').pop().replace(/\.[^.]+$/, '').trim();
+
+/**
+ * The name of a cue in the list, GO's tooltip and announcements: its own title, or one derived from its
+ * first action — the song, verse, graphic or media file it puts on air. A cue may have no title at all;
+ * the list still has to name it. The content wins over the contributed item's generic title ("Song").
+ */
+export function nameOf(item, t, items) {
+  const title = String(item?.title ?? '').trim();
+  if (title) return title;
+  const action = (item?.actions ?? []).find((x) => addressOfAction(x));
+  if (!action) return t('cue.newDefault');
+  const a = addressOfAction(action);
+  const cue = cueItemFor(a, items);
+  const v = action.value;
+  const text = typeof v === 'string' ? v.trim() : '';
+  let m;
+  if (a === 'lyrics.song' || /^media\.[^.]+\.file$/.test(a)) return leafName(v) || cue?.title || a;
+  if (a === 'bible.ref' || /^ograf\.[^.]+\.[^.]+\.graphic$/.test(a)) return text || cue?.title || a;
+  if ((m = /^dmx\.[^.]+\.ch\.(\d+)$/.exec(a))) return `${cue?.title ?? 'DMX'} ${m[1]}`;
+  if (/^dmx\.[^.]+\.master$/.test(a)) return cue?.title ?? a;
+  if (addressKind(a) === 'param' && text) return text;
+  const target = targetOf(a);
+  return cue?.title ?? (target.startsWith('command.') ? target.slice('command.'.length) : target);
+}
+
 /** Actions whose value names what goes on air: empty means the action does nothing useful yet. */
 const NEEDS_VALUE = [/^lyrics\.song$/, /^bible\.ref$/, /^ograf\.[^.]+\.[^.]+\.graphic$/, /^media\.[^.]+\.file$/];
 
@@ -167,37 +194,13 @@ export function newCueId(items = []) {
   return id;
 }
 
-/** A list id from a name (NATS subject token: letters, digits, dashes). */
-export const slugOf = (name) =>
-  String(name ?? '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64) || 'rundown';
-
 // ── selection shared by the Rundown and Cue panels of this page (view state, never KV) ──
-const sel = { cueId: null };
-const selSubs = new Set();
-export const selection = {
-  get: () => ({ ...sel }),
-  set(patch) {
-    Object.assign(sel, patch);
-    for (const fn of selSubs) fn({ ...sel });
-  },
-  on(fn) {
-    selSubs.add(fn);
-    return () => selSubs.delete(fn);
-  },
-};
+export const selection = createStore({ cueId: null });
 
 export function rundown(ctx) {
-  ctx.presenter.injectCss('rundown-panels', CSS);
+  ctx.ui.injectCss('rundown-panels', CSS);
   // Cross-extension reads (lyrics, OGraf) are requests to those backends' NATS endpoints.
   const request = (subject, data) => ctx.bus.request(subject, data);
-  // The engine is up while its status record says so (the hub updates it when the process starts or dies).
-  const onEngine = (fn) => ctx.kv.watch('ext.rundown', (_k, v) => fn(v?.status === 'running'));
   // Cue items are contributions in the extensions' manifests (`"contributes": { "rundown.cue": … }`): they follow
   // the extensions (enabled, manifest revision), their channels (for `{channel}`) and their catalogs (titles).
   const cueVersion = ctx.van.state(0);
@@ -223,19 +226,8 @@ export function rundown(ctx) {
   const titleOf = (e) => {
     return ownText(`contributes.rundown.cue.${e.id}`, e.extension) ?? (typeof e.title === 'string' && e.title ? e.title : null);
   };
-  const loadTitles = () => {
-    for (const id of new Set(contributions('rundown.cue').map((e) => e.extension))) {
-      const ext = extensionInfo(id);
-      if (ext?.locales?.length) loadCatalogs(id, ext.baseUrl, ext.locales, { rev: ext.rev }).then(cuesChanged, () => {});
-    }
-  };
-  ctx.addDisposer(
-    onExtensionsChange(() => {
-      loadTitles();
-      cuesChanged();
-    }),
-  );
-  loadTitles();
+  // Contributors' catalogs load with their manifests (public/extensions.js), which reports it as a change.
+  ctx.addDisposer(onExtensionsChange((_id, change) => (change.manifest || change.state) && cuesChanged()));
   const cues = {
     list: () => (cueCache ??= cueItemsFrom(contributions('rundown.cue'), { channelOf, titleOf })),
     version: cueVersion,
@@ -259,12 +251,11 @@ export function rundown(ctx) {
       .catch((err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error'));
     return queue;
   };
-  return { request, onEngine, mutate, cues };
+  return { request, mutate, cues };
 }
 
 export const CSS = `
 .rd-panel { display:flex; flex-direction:column; height:100%; min-height:0; outline:none; container-type:inline-size; }
-.pane-toolbar-slot.compact .rd-count-hdr { display:none; }
 .rd-scroll { flex:1; min-height:0; overflow:auto; }
 .rd-hint { padding:10px 8px; font-size:13px; color:var(--text-faint); }
 .rd-alert { display:flex; align-items:center; gap:6px; padding:5px 10px; font-size:12px; color:var(--err-text);
@@ -272,8 +263,8 @@ export const CSS = `
 .rd-alert .sc-ico { width:12px; height:12px; }
 .rd-alert[hidden] { display:none; }
 
-/* rows: number · kind · title/detail · follow or warning; actions overlay only on hover/focus */
-.rd-cue { position:relative; display:grid; grid-template-columns:18px 15px minmax(0,1fr) auto; align-items:center; column-gap:5px;
+/* rows: number · kind · title/detail · follow or warning · the row's buttons (always visible) */
+.rd-cue { position:relative; display:grid; grid-template-columns:18px 15px minmax(0,1fr) auto auto; align-items:center; column-gap:5px;
   padding:0 0 0 6px; min-height:28px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; user-select:none; outline:none; background:var(--panel); }
 .rd-cue:hover { background:var(--panel-2); }
 .rd-cue:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
@@ -290,6 +281,13 @@ export const CSS = `
 .rd-cue.drop-after::after { bottom:-1px; }
 .rd-cue.dragging { opacity:.4; }
 .rd-rows > .rd-cue { view-transition-name: match-element; content-visibility: auto; contain-intrinsic-size: auto 28px; scroll-margin-block: 6px; }
+/* The list's own last row: add a cue at the end, in the list rather than in the pane header. */
+.rd-add { box-sizing:border-box; display:flex; align-items:center; gap:7px; width:100%; min-height:28px; padding:0 8px;
+  border:0; border-bottom:1px solid rgba(255,255,255,.035); background:transparent; color:var(--text-faint); cursor:pointer;
+  font:600 12px var(--sans); text-align:left; }
+.rd-add:hover, .rd-add:focus-visible { background:var(--panel-2); color:var(--text); }
+.rd-add:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.rd-add .sc-ico { width:12px; height:12px; }
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none; } }
 .rd-n { font:10.5px/1 var(--mono); color:var(--text-faint); text-align:right; font-variant-numeric:tabular-nums; }
 .rd-ico { width:15px; height:15px; display:grid; place-items:center; color:var(--text-dim); font-size:13px; }
@@ -301,45 +299,35 @@ export const CSS = `
 .rd-follow { white-space:nowrap; }
 .rd-warn { display:grid; place-items:center; color:var(--warn); font-size:12px; }
 .rd-warn .sc-ico, .rd-action-warn .sc-ico { width:11px; height:11px; }
-.rd-acts { position:absolute; top:0; right:0; bottom:0; display:flex; align-items:stretch; gap:1px; padding-left:14px;
-  border-radius:0; background:inherit; opacity:0; pointer-events:none; }
-.rd-cue:hover .rd-acts, .rd-cue:focus-within .rd-acts, .rd-cue:focus .rd-acts { opacity:1; pointer-events:auto; }
+.rd-acts { display:flex; align-items:stretch; align-self:stretch; gap:1px; }
 .rd-act { width:22px; height:100%; color:var(--text-dim); background:transparent; }
 .rd-act .sc-ico { width:12px; height:12px; }
 .rd-act:hover { background:var(--header-2); color:var(--text); }
+.rd-act.on { color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }
 .rd-act.del:hover { background:color-mix(in srgb, var(--err) 30%, transparent); color:#fff; }
 .rd-act:disabled { opacity:.3; cursor:default; }
 
-/* the promoted transport: GO is the control this panel exists for */
-.rd-foot { display:flex; gap:1px; padding:4px 4px 5px; border-top:1px solid var(--border); background:var(--panel); }
-.rd-foot > button { box-sizing:border-box; display:flex; align-items:center; justify-content:center; gap:9px;
-  height:46px; padding:0 12px; border-radius:0; cursor:pointer; font:700 13px/1 var(--sans); letter-spacing:.1em; }
-.rd-foot > button:focus-visible { outline:2px solid #fff; outline-offset:2px; }
-/* scoped past the all:unset base above (like the lyrics footer's button.lyr-next), so the accents stick */
-.rd-foot > .rd-go { flex:1; min-width:0; background:var(--accent); color:#fff; }
-.rd-foot > .rd-go:hover { background:color-mix(in srgb, var(--accent) 80%, #fff); }
-.rd-foot > .rd-go .rd-go-next { flex:1; min-width:0; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; letter-spacing:0; }
-.rd-foot > .rd-go .kbd { flex:none; color:#fff; border-color:rgba(255,255,255,.45); background:rgba(0,0,0,.28); }
-.rd-foot > .rd-side { flex:none; width:46px; color:var(--text-dim); background:transparent; }
-.rd-foot > .rd-side:hover { background:var(--panel-2); color:var(--text); }
-.rd-foot > button:disabled { opacity:.4; cursor:default; background:var(--panel-2); }
+/* the promoted transport lives in the pane header: GO is the control this panel exists for */
+.tb-select.rd-picker { flex:0 1 150px; min-width:56px; max-width:150px; }
+.tb-btn.rd-go-hdr { background:var(--accent); color:#fff; padding:0 10px; letter-spacing:.12em; }
+.tb-btn.rd-go-hdr:hover { background:color-mix(in srgb, var(--accent) 80%, #fff); color:#fff; }
+.tb-btn.rd-go-hdr:disabled, .tb-btn.rd-go-hdr:disabled:hover { background:var(--panel-2); color:var(--text-faint); }
 
 /* cue editor */
-.rd-sec { padding:4px 6px 6px; border-bottom:1px solid var(--border); }
+.rd-sec { padding:4px 6px 6px; border-bottom:1px solid var(--border); --field-label: clamp(58px, 30%, 130px); }
 .rd-meta { display:flex; align-items:center; gap:7px; margin:0 0 6px; font-size:11px; color:var(--text-faint); }
 .rd-meta-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rd-meta-pos { flex:none; font:11px var(--mono); font-variant-numeric:tabular-nums; }
 .rd-sec-h { display:flex; align-items:center; gap:7px; font:700 9.5px/1 var(--sans); letter-spacing:.14em; text-transform:uppercase; color:var(--text-faint); margin-bottom:6px; }
 .rd-row { display:flex; align-items:center; gap:7px; margin-bottom:6px; }
 .rd-row:last-child { margin-bottom:0; }
-.rd-row > .sf-in { flex:1; min-width:0; }
+.rd-row > .sc-input { flex:1; min-width:0; }
 .rd-row > .sf-mini { align-self:stretch; min-height:24px; padding:0 8px; }
 .rd-row > .rd-auto { flex:1; min-width:0; max-width:240px; }
 .rd-title-in { font-weight:600; }
 .rd-label { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-dim); white-space:nowrap; }
 .rd-label b { font-weight:600; color:var(--text); }
 .rd-grow { flex:1; min-width:0; }
-.rd-inline { display:flex; gap:4px; align-items:center; }
 .rd-action { border:1px solid var(--border); border-radius:0; background:var(--panel-2); margin-bottom:6px; }
 .rd-action-h { display:flex; align-items:center; gap:4px; padding:3px 5px; border-bottom:1px solid var(--border); }
 .rd-action-kind { font:600 11px/1.4 var(--sans); color:var(--text-dim); white-space:nowrap; }
@@ -347,9 +335,6 @@ export const CSS = `
 .rd-action-warn { flex:none; color:var(--warn); font-size:12px; }
 .rd-action-b { padding:4px 6px 5px; }
 .rd-action-empty { padding:2px 0 1px; }
-.rd-field { display:grid; grid-template-columns:clamp(58px, 30%, 130px) minmax(0,1fr); }
-.rd-field > .rd-label { margin:0; min-width:0; justify-content:flex-end; padding-right:5px; text-align:right; white-space:normal; overflow-wrap:anywhere; }
-.rd-field > input:not([type=checkbox]):not([type=radio]), .rd-field > select, .rd-field > textarea, .rd-field > .sf-inline, .rd-field > div { width:100%; min-width:0; }
 .rd-check { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-dim); }
 .rd-empty { padding:2px 0 6px; font-size:12px; color:var(--text-faint); }
 .rd-add-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(96px, 1fr)); gap:1px; margin-top:4px; }
@@ -363,11 +348,7 @@ export const CSS = `
   .rd-action-subj.rd-tech { display:none; }
 }
 @container (max-width: 280px) {
-  .rd-field { grid-template-columns:1fr; gap:0; }
-  .rd-field > .rd-label { margin-bottom:0; padding-right:0; justify-content:flex-start; text-align:left; }
   .rd-row { flex-wrap:wrap; }
   .rd-row > .rd-auto { max-width:none; }
-  .rd-foot > .rd-side { width:42px; }
-  .rd-foot .rd-go-next { display:none; }
 }
 `;
