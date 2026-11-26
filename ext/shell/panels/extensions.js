@@ -45,6 +45,8 @@ export function mount(el, ctx) {
     className: 'bi-ext-table',
     label: ctx.t('panels.extensions'),
     rowKey: (x) => x.id,
+    // Stable per extension revision: the columns with their own version still refresh on status/pid changes.
+    rowVersion: (x) => `${x.id}|${x.version}`,
     rowClass: (x) => `st-${x.status}`,
     empty: t('ext.none'),
     hidden: storedColumns(ctx, 'extCols'),

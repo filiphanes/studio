@@ -31,10 +31,8 @@ func startNATS(cfg *Config, log *Logger) (*server.Server, error) {
 		StoreDir:           filepath.Join(cfg.NatsDir, "hub"), // memory-only KV: JetStream keeps just its bookkeeping here
 		JetStreamMaxMemory: -1,
 		NoSigs:             true,
-		HTTPPort:           cfg.NatsHTTPPort,
 	}
 	// Browsers speak NATS over WebSocket straight to this listener (they find the port in /api/info).
-	// /nats on the HTTP port is a byte-pipe fallback to it, for HTTPS pages or when only that port is reachable.
 	opts.Websocket = server.WebsocketOpts{Host: cfg.NatsHost, Port: cfg.NatsWSPort, NoTLS: true}
 	if cfg.LeafPort != 0 || len(cfg.LeafURLs) > 0 {
 		// Leafnodes link several hubs (or a central NATS) into one subject space. Every hub keeps its own
@@ -59,7 +57,7 @@ func startNATS(cfg *Config, log *Logger) (*server.Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("NATS: %w", err)
 	}
-	ns.SetLoggerV2(natsLogger{log: log, debug: os.Getenv("STUDIO_NATS_DEBUG") == "1"}, false, false, false)
+	ns.SetLoggerV2(natsLogger{log: log}, false, false, false)
 	go ns.Start()
 	if !ns.ReadyForConnections(15 * time.Second) {
 		ns.Shutdown()
@@ -101,14 +99,8 @@ func localNATSURL(ns *server.Server) string {
 }
 
 // inProcess opens a client connection that never touches the network stack.
-func inProcess(ns *server.Server, name string, extra ...nats.Option) (*nats.Conn, error) {
-	opts := append([]nats.Option{
-		nats.InProcessServer(ns),
-		nats.Name(name),
-		nats.MaxReconnects(-1),
-		nats.NoCallbacksAfterClientClose(),
-	}, extra...)
-	return nats.Connect("", opts...)
+func inProcess(ns *server.Server, name string) (*nats.Conn, error) {
+	return nats.Connect("", nats.InProcessServer(ns), nats.Name(name), nats.MaxReconnects(-1), nats.NoCallbacksAfterClientClose())
 }
 
 var nameRe = regexp.MustCompile(`[^A-Za-z0-9_-]+`)

@@ -13,9 +13,9 @@ export const fmtDuration = (ms) => {
   return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
 };
 
-export const STATUS_CLASS = { running: 'ok', starting: 'info', restarting: 'warn', crashed: 'err', stopped: '', disabled: '', 'ui-only': 'info', remote: 'info', unreachable: 'err' };
+export const STATUS_CLASS = { running: 'ok', starting: 'info', restarting: 'warn', crashed: 'err', stopped: '', disabled: '', 'ui-only': 'info' };
 export const statusInfo = (s) => [STATUS_CLASS[s] ?? '', s in STATUS_CLASS ? t(`status.${s}`) : String(s ?? '?').toUpperCase()];
-export const STATUS_RANK = { running: 0, starting: 1, restarting: 2, crashed: 3, stopped: 4, disabled: 5, 'ui-only': 6, remote: 7, unreachable: 8 };
+export const STATUS_RANK = { running: 0, starting: 1, restarting: 2, crashed: 3, stopped: 4, disabled: 5, 'ui-only': 6 };
 
 /** Column choices survive panel remounts and are private to each layout tab (ctx.state). */
 export const storedColumns = (ctx, key, fallback = []) => {

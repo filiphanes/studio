@@ -9,8 +9,8 @@
  * Drag&drop: cueDrag() / hasCueDrop() / cueDrop() — offer content (a song, a media file, a graphic)
  *            to the Rundown, which turns the dropped cue-item payload into a cue
  * Channels:  channelPicker(ctx, { ext, value, onChange, … })
- * Elements:  <sc-fader>  smooth broadcast fader (vertical | horizontal)
- *            <sc-meter>  segmented level meter with peak hold
+ * Elements:  <sc-fader>  smooth vertical broadcast fader
+ *            <sc-meter>  level meter
  *            <sc-toggle> tally-style latching or momentary button
  *            <sc-led>    status lamp
  *
@@ -19,9 +19,9 @@
  * extensions get the shell theme automatically.
  */
 import van from 'vanjs-core';
-import { icon, iconEl, ICON_NAMES } from './icons.js';
+import { icon, iconEl } from './icons.js';
 
-export { icon, iconEl, ICON_NAMES };
+export { icon, iconEl };
 const PROPS = new Set(['value', 'checked', 'disabled', 'hidden', 'selected', 'textContent', 'htmlFor', 'tabIndex', 'type', 'placeholder', 'min', 'max', 'step']);
 
 /** A tiny shared selection store (the one deliberate module-level state a panel page may keep). */
@@ -314,15 +314,14 @@ export function holdable(btn, { ms = 550, onConfirm } = {}) {
 const { button: vbutton, div: vdiv, span: vspan, select: vselect, option: voption } = van.tags;
 
 /**
- * Flat button. `size` is sm | xs | icon; `variant` is primary | ghost; `active` fills with the
- * accent; `danger` uses the error colour. `icon` accepts a shared icon name or legacy glyph.
- * `hold: true` uses press-and-hold and calls onClick only on completion.
+ * Flat button. `size` is sm | xs | icon; `active` fills with the accent. `icon` accepts a shared icon
+ * name or legacy glyph. `hold: true` uses press-and-hold and calls onClick only on completion.
  */
-export function Btn({ label, icon, title, size = '', variant = '', active = false, danger = false, hold = false, onClick, class: cls = '', disabled = false, type = 'button', ...rest } = {}, ...children) {
+export function Btn({ label, icon, title, size = '', active = false, hold = false, onClick, class: cls = '', disabled = false, type = 'button', ...rest } = {}, ...children) {
   const el = vbutton(
     {
       type,
-      class: cx('sc-btn', size && `sc-btn-${size}`, variant && `sc-btn-${variant}`, active && 'is-active', danger && 'is-danger', cls),
+      class: cx('sc-btn', size && `sc-btn-${size}`, active && 'is-active', cls),
       title: title ?? (typeof label === 'string' ? label : ''),
       'aria-label': title ?? (typeof label === 'string' ? label : ''),
       disabled,
@@ -341,23 +340,22 @@ export function Btn({ label, icon, title, size = '', variant = '', active = fals
 export const IconBtn = ({ size = 'icon', ...opts } = {}) => Btn({ ...opts, size });
 
 /** One right-aligned label/value row. `control` is a node (input, select, custom control). */
-export function Field({ label, control, hint, class: cls = '', ...rest } = {}) {
+export function Field({ label, control, class: cls = '', ...rest } = {}) {
   return vdiv(
     { class: cx('sc-field', cls), ...rest },
     vspan({ class: 'sc-field-label' }, label),
-    vdiv({ class: 'sc-field-control' }, ...(Array.isArray(control) ? control : [control]), hint ? vdiv({ class: 'sc-hint' }, hint) : null),
+    vdiv({ class: 'sc-field-control' }, ...(Array.isArray(control) ? control : [control])),
   );
 }
 
-/** Card frame for the shared grids; media is the thumbnail node, actions the footer controls. */
-export function Card({ media, title, sub, actions, tip, class: cls = '', ...rest } = {}, ...children) {
+/** Card frame for the shared grids; media is the thumbnail node. */
+export function Card({ media, title, tip, class: cls = '', ...rest } = {}, ...children) {
   return vdiv(
     { class: cx('sc-card', cls), ...(tip ? { title: tip } : {}), ...rest },
     media != null ? vdiv({ class: 'sc-card-media' }, media) : null,
     vdiv(
       { class: 'sc-card-body' },
-      vdiv({ class: 'sc-card-text' }, title != null ? vdiv({ class: 'sc-card-title' }, title) : null, sub != null ? vdiv({ class: 'sc-card-sub' }, sub) : null, ...children),
-      actions != null ? vdiv({ class: 'sc-card-actions' }, actions) : null,
+      vdiv({ class: 'sc-card-text' }, title != null ? vdiv({ class: 'sc-card-title' }, title) : null, ...children),
     ),
   );
 }
@@ -379,7 +377,7 @@ export function Select({ options = [], value, class: cls = '', ...rest } = {}) {
  * inlineEdit(host): rename in place, no dialog. Replaces `host`'s children with an input;
  * Enter or blur commits (onCommit only when the value actually changed), Escape cancels.
  * Keys stay inside the input (stopPropagation) so row and panel handlers don't react mid-edit.
- */export function inlineEdit(host, { value = '', onCommit, select = true, placeholder = null, allowEmpty = false } = {}) {
+ */export function inlineEdit(host, { value = '', onCommit, placeholder = null, allowEmpty = false } = {}) {
   if (!host || host.querySelector('input')) return;
   const prev = [...host.childNodes];
   const input = document.createElement('input');
@@ -389,7 +387,6 @@ export function Select({ options = [], value, class: cls = '', ...rest } = {}) {
   input.spellcheck = false;
   host.replaceChildren(input);
   input.focus();
-  if (select) input.select();
   let done = false;
   const finish = (commit) => {
     if (done) return;
@@ -466,8 +463,8 @@ function openDialog({ title, body, okLabel = 'OK', cancelLabel = 'Cancel', dange
  * promptDialog: one labelled text input in a modal. Resolves the raw string on OK (callers trim and
  * validate) or null when cancelled. The input is focused with its text selected, Enter submits.
  */
-export async function promptDialog({ title, label = '', value = '', placeholder = '', okLabel = 'OK', cancelLabel = 'Cancel' } = {}) {
-  const input = h('input', { class: 'sc-input', type: 'text', value, placeholder, autocomplete: 'off', spellcheck: false });
+export async function promptDialog({ title, label = '', value = '', okLabel = 'OK', cancelLabel = 'Cancel' } = {}) {
+  const input = h('input', { class: 'sc-input', type: 'text', value, autocomplete: 'off', spellcheck: false });
   const body = label ? h('div', { class: 'sc-field' }, h('span', { class: 'sc-field-label' }, label), h('div', { class: 'sc-field-control' }, input)) : input;
   const result = await openDialog({
     title,
@@ -501,7 +498,7 @@ export async function confirmDialog({ title, message = '', okLabel = 'Confirm', 
  * `value` fills the item's first action; `actions` replaces them verbatim (`{channel}` filled with
  * `channel`, else the contributor's first channel). The Rundown builds the cue (`cueFromDrop`).
  */
-export const CUE_DROP = 'application/x-studio-cue';
+const CUE_DROP = 'application/x-studio-cue';
 
 /** Start a cue drag. Also drags plain text (the title or value) for targets outside the hub. */
 export function cueDrag(e, payload) {
@@ -525,7 +522,7 @@ export function cueDrop(e) {
 }
 
 /**
- * autocomplete(input, options, { onPick, max = 12 }): a prefix-search dropdown under a text input.
+ * autocomplete(input, options, { onPick }): a prefix-search dropdown under a text input.
  * options(query) → items (array) or a Promise of items (an async source arrives pre-filtered):
  *   { value, label?, hint?, icon?, disabled? } — value goes into the input; label/hint/icon are display.
  * Sync lists are ranked here: every word of the query must match, startsWith beats substring,
@@ -533,7 +530,7 @@ export function cueDrop(e) {
  * focus and typing throughout. `onPick(it)` receives the item (value already in the input).
  * Returns { close() }.
  */
-export function autocomplete(input, options, { onPick, max = 12 } = {}) {
+export function autocomplete(input, options, { onPick } = {}) {
   const list = h('div', { class: 'picker ac', popover: 'auto' });
   let items = [];
   let active = -1;
@@ -626,7 +623,7 @@ export function autocomplete(input, options, { onPick, max = 12 } = {}) {
     }
     if (me !== token) return; // a newer keystroke won
     const arr = prefiltered ? (src ?? []) : Array.isArray(src) ? rank(src, input.value) : (src ?? []);
-    render(arr.slice(0, max));
+    render(arr.slice(0, 12));
     if (!items.length) return close();
     if (!isOpen()) {
       input.after(list);
@@ -704,7 +701,6 @@ export function channelPicker(
     onChange,
     title = '',
     menu = false,
-    hideWhenSingle = false,
     labels = {},
     addItems = null,
     menuBefore = null,
@@ -713,7 +709,6 @@ export function channelPicker(
     remove = null,
     save = null,
     removeChannel = null,
-    normalize = null,
   } = {},
 ) {
   const records = new Map(); // id → channel record
@@ -735,13 +730,11 @@ export function channelPicker(
   };
 
   const select = ctx.header.addSelect({ title, onChange: (id) => pick(id) });
-  select.el.hidden = hideWhenSingle;
 
   function render() {
     list = sort();
     select.setOptions(list.map((c) => ({ value: c.id, label: nameOf(c) })));
     select.value = current ?? '';
-    select.el.hidden = !!hideWhenSingle && list.length < 2;
     select.el.disabled = list.length === 0;
   }
 
@@ -774,7 +767,7 @@ export function channelPicker(
       records.clear();
       for (const raw of Array.isArray(next) ? next : []) {
         if (!raw || typeof raw.id !== 'string' || !raw.id) continue;
-        records.set(raw.id, normalize ? normalize({ ...raw }, raw.id) : { ...raw });
+        records.set(raw.id, { ...raw });
       }
       if (!records.has(current)) current = (prefer && records.has(prefer) ? prefer : listEmpty()) ?? null;
       render();
@@ -864,34 +857,23 @@ const sheet = (css) => {
 const FADER_CSS = sheet(`
 :host { --c: var(--fader-color, var(--accent, #3b82f6)); display:inline-flex; flex-direction:column; align-items:center; gap:4px;
   width:44px; height:100%; min-height:120px; user-select:none; -webkit-user-select:none; touch-action:none; outline:none; box-sizing:border-box; }
-:host([orientation=horizontal]) { flex-direction:row; width:100%; height:22px; min-height:0; min-width:100px; gap:7px; }
 :host([disabled]) { opacity:.45; pointer-events:none; }
 .tw { position:relative; flex:1; min-height:0; width:100%; display:flex; justify-content:center; padding:8px 0; box-sizing:border-box; cursor:ns-resize; }
-:host([orientation=horizontal]) .tw { padding:0 8px; height:100%; align-items:center; cursor:ew-resize; min-width:0; }
 .track { position:relative; width:4px; height:100%; border-radius:0; background:var(--bg-deep,#0d0d0d); border:1px solid var(--border-strong,#4a4a4a); }
-:host([orientation=horizontal]) .track { width:100%; height:4px; }
 .fill { position:absolute; left:0; right:0; bottom:0; height:calc(var(--p,0) * 100%); border-radius:0; background:var(--c); }
-:host([orientation=horizontal]) .fill { top:0; right:auto; height:auto; width:calc(var(--p,0) * 100%); }
 .thumb { position:absolute; left:50%; bottom:calc(var(--p,0) * 100%); width:32px; height:16px; transform:translate(-50%, 50%);
   border:1px solid var(--border-strong,#4a4a4a); border-radius:0; background:var(--header-2,#303030); cursor:grab; }
 .thumb::after { content:''; position:absolute; left:4px; right:4px; top:50%; height:2px; margin-top:-1px; border-radius:0; background:var(--c); }
-:host([orientation=horizontal]) .thumb { left:calc(var(--p,0) * 100%); top:50%; bottom:auto; width:12px; height:16px; transform:translate(-50%,-50%); }
-:host([orientation=horizontal]) .thumb::after { left:50%; right:auto; top:4px; bottom:4px; height:auto; width:2px; margin:0 0 0 -1px; }
 .dragging .thumb { cursor:grabbing; background:var(--header,#272727); }
 :host(:focus-visible) .thumb { outline:2px solid var(--c); outline-offset:1px; }
 .readout { font:600 11px/1 var(--mono, ui-monospace, monospace); color:var(--text, #f2f2f2); font-variant-numeric:tabular-nums; min-width:4ch; text-align:center; white-space:nowrap; }
-:host([orientation=horizontal]) .readout { min-width:6ch; text-align:right; }
 .label { font:600 10px/1.1 var(--sans, system-ui); letter-spacing:.06em; text-transform:uppercase; color:var(--text-dim, #a0a0a0); max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .label:empty { display:none; }
-:host([orientation=horizontal]) .label { order:-1; min-width:0; }
 `);
 
 class ScFader extends HTMLElement {
-  static observedAttributes = ['value', 'min', 'max', 'step', 'label', 'orientation', 'format', 'unit', 'decimals'];
+  static observedAttributes = ['value', 'label', 'format'];
   #value = 0;
-  #min = 0;
-  #max = 1;
-  #step = 0;
   #dragging = false;
   #holdUntil = 0;
   #pending;
@@ -929,15 +911,6 @@ class ScFader extends HTMLElement {
       case 'value':
         this.value = v;
         return;
-      case 'min':
-        this.#min = Number(v ?? 0);
-        break;
-      case 'max':
-        this.#max = Number(v ?? 1);
-        break;
-      case 'step':
-        this.#step = Number(v ?? 0);
-        break;
       case 'label':
         this.#els.label.textContent = v ?? '';
         this.setAttribute('aria-label', v ?? '');
@@ -962,23 +935,12 @@ class ScFader extends HTMLElement {
     this.#set(n, false);
   }
 
-  get #range() {
-    return this.#max - this.#min || 1;
-  }
-
   get #norm() {
-    return clamp((this.#value - this.#min) / this.#range);
-  }
-
-  #fromNorm(n) {
-    let v = this.#min + clamp(n) * this.#range;
-    if (this.#step > 0) v = Math.round(v / this.#step) * this.#step;
-    return clamp(v, Math.min(this.#min, this.#max), Math.max(this.#min, this.#max));
+    return clamp(this.#value);
   }
 
   #set(v, emit, change = false) {
-    const next = this.#step > 0 ? Math.round(v / this.#step) * this.#step : v;
-    const clamped = clamp(next, Math.min(this.#min, this.#max), Math.max(this.#min, this.#max));
+    const clamped = clamp(v);
     if (clamped === this.#value) return;
     this.#value = clamped;
     this.#render();
@@ -987,19 +949,13 @@ class ScFader extends HTMLElement {
   }
 
   #format() {
-    const v = this.#value;
-    const unit = this.getAttribute('unit') ?? '';
     switch (this.getAttribute('format')) {
       case 'dmx':
         return String(Math.round(this.#norm * 255)).padStart(3, '0');
       case 'pct':
         return `${Math.round(this.#norm * 100)}%`;
-      case 'db':
-        return v <= this.#min ? '-∞' : `${v > 0 ? '+' : ''}${v.toFixed(1)}${unit || 'dB'}`;
-      case 'int':
-        return `${Math.round(v)}${unit}`;
       default:
-        return `${v.toFixed(Number(this.getAttribute('decimals') ?? 2))}${unit}`;
+        return this.#value.toFixed(2);
     }
   }
 
@@ -1012,13 +968,9 @@ class ScFader extends HTMLElement {
   }
 
   #renderStatic() {
-    this.setAttribute('aria-valuemin', String(this.#min));
-    this.setAttribute('aria-valuemax', String(this.#max));
-    this.setAttribute('aria-orientation', this.#horizontal ? 'horizontal' : 'vertical');
-  }
-
-  get #horizontal() {
-    return this.getAttribute('orientation') === 'horizontal';
+    this.setAttribute('aria-valuemin', '0');
+    this.setAttribute('aria-valuemax', '1');
+    this.setAttribute('aria-orientation', 'vertical');
   }
 
   #onDown = (e) => {
@@ -1027,25 +979,22 @@ class ScFader extends HTMLElement {
     if (!path.includes(this.#els.tw)) return;
     e.preventDefault();
     this.focus({ preventScroll: true });
-    const horiz = this.#horizontal;
     const rect = this.#els.track.getBoundingClientRect();
-    const len = (horiz ? rect.width : rect.height) || 1;
-    const coord = (ev) => (horiz ? ev.clientX : ev.clientY);
+    const len = rect.height || 1;
     let acc = this.#norm;
     if (!path.includes(this.#els.thumb)) {
-      acc = clamp(horiz ? (e.clientX - rect.left) / len : 1 - (e.clientY - rect.top) / len);
-      this.#set(this.#fromNorm(acc), true);
+      acc = clamp(1 - (e.clientY - rect.top) / len);
+      this.#set(acc, true);
     }
-    let last = coord(e);
+    let last = e.clientY;
     this.#dragging = true;
     this.#els.tw.classList.add('dragging');
     this.setPointerCapture(e.pointerId);
     const move = (ev) => {
-      const cur = coord(ev);
-      const delta = ((horiz ? cur - last : last - cur) / len) * (ev.shiftKey ? 0.1 : 1);
-      last = cur;
+      const delta = ((last - ev.clientY) / len) * (ev.shiftKey ? 0.1 : 1);
+      last = ev.clientY;
       acc = clamp(acc + delta);
-      this.#set(this.#fromNorm(acc), true);
+      this.#set(acc, true);
     };
     const up = () => {
       this.removeEventListener('pointermove', move);
@@ -1068,12 +1017,12 @@ class ScFader extends HTMLElement {
   };
 
   #nudge(normDelta) {
-    this.#set(this.#fromNorm(this.#norm + normDelta), true, true);
+    this.#set(this.#norm + normDelta, true, true);
   }
 
   #onKey = (e) => {
     const fine = e.shiftKey ? 0.1 : 1;
-    const step = this.#step > 0 ? this.#step / this.#range : 0.01;
+    const step = 0.01;
     const map = {
       ArrowUp: step * fine,
       ArrowRight: step * fine,
@@ -1106,24 +1055,18 @@ const METER_CSS = sheet(`
   clip-path: inset(calc((1 - var(--v,0)) * 100%) 0 0 0); }
 :host([orientation=horizontal]) .bar { clip-path: inset(0 calc((1 - var(--v,0)) * 100%) 0 0); }
 :host([variant=accent]) .bar { background:var(--accent,#3b82f6); }
-.peak { position:absolute; left:0; right:0; height:1px; bottom:calc(var(--pk,0) * (100% - 1px)); background:var(--text,#f2f2f2); opacity:.9; }
-:host([orientation=horizontal]) .peak { top:0; bottom:0; height:auto; width:1px; left:calc(var(--pk,0) * (100% - 1px)); }
-:host(:not([peak])) .peak { display:none; }
 `);
 
 class ScMeter extends HTMLElement {
   static observedAttributes = ['value', 'min', 'max'];
   #v = 0;
-  #pk = 0;
-  #pkHold = 0;
-  #pkT = 0;
   #ariaT = 0;
 
   constructor() {
     super();
     const root = this.attachShadow({ mode: 'open' });
     root.adoptedStyleSheets = [METER_CSS];
-    root.innerHTML = `<div class="bar" part="bar"></div><div class="peak" part="peak"></div>`;
+    root.innerHTML = `<div class="bar" part="bar"></div>`;
   }
 
   connectedCallback() {
@@ -1145,15 +1088,7 @@ class ScMeter extends HTMLElement {
     if (!Number.isFinite(n)) return;
     this.#v = n;
     const now = performance.now();
-    if (n >= this.#pk) {
-      this.#pk = n;
-      this.#pkHold = now + 900;
-    } else if (now > this.#pkHold) {
-      this.#pk = Math.max(n, this.#pk - ((now - this.#pkT) / 1000) * 0.6);
-    }
-    this.#pkT = now;
     this.style.setProperty('--v', n.toFixed(4));
-    this.style.setProperty('--pk', this.#pk.toFixed(4));
     // Telemetry meters update up to 60×/s; keep the accessible value but refresh it at most twice a second.
     if (now - this.#ariaT > 500) {
       this.#ariaT = now;
@@ -1168,7 +1103,6 @@ const TOGGLE_CSS = sheet(`
 :host { --on: var(--accent, #3b82f6); display:inline-flex; }
 :host([variant=red]) { --on: var(--tally, #dc2626); }
 :host([variant=green]) { --on: var(--ok, #10b981); }
-:host([variant=amber]) { --on: var(--warn, #f59e0b); }
 button { all:unset; box-sizing:border-box; flex:1; display:inline-flex; align-items:center; justify-content:center; gap:6px;
   min-width:56px; height:var(--h, 24px); padding:0 9px; border-radius:0; cursor:pointer; white-space:nowrap;
   font:700 11px/1 var(--sans, system-ui); letter-spacing:.08em; text-transform:uppercase; color:var(--text-dim, #a0a0a0);
@@ -1178,13 +1112,11 @@ button:focus-visible { outline:2px solid var(--on); outline-offset:1px; }
 :host([checked]) button { color:#fff; background: var(--on); }
 .led { width:5px; height:5px; border-radius:0; background:var(--text-faint, #707070); flex:none; }
 :host([checked]) .led { background:#fff; }
-:host([momentary]) .led, :host([noled]) .led { display:none; }
+:host([momentary]) .led { display:none; }
 :host([disabled]) { opacity:.45; pointer-events:none; }
 `);
 
 class ScToggle extends HTMLElement {
-  static observedAttributes = ['label'];
-
   constructor() {
     super();
     const root = this.attachShadow({ mode: 'open' });
@@ -1202,10 +1134,6 @@ class ScToggle extends HTMLElement {
     });
   }
 
-  attributeChangedCallback(name, _o, v) {
-    if (name === 'label') this.shadowRoot.querySelector('.txt').textContent = v ?? '';
-  }
-
   get checked() {
     return this.hasAttribute('checked');
   }
@@ -1220,7 +1148,7 @@ class ScToggle extends HTMLElement {
 
 const LED_CSS = sheet(`
 :host { display:inline-block; width:6px; height:6px; border-radius:0; background:var(--text-faint,#707070); flex:none; }
-:host([state=ok]), :host([on]) { background:var(--ok,#10b981); }
+:host([state=ok]) { background:var(--ok,#10b981); }
 :host([state=warn]) { background:var(--warn,#f59e0b); }
 :host([state=err]) { background:var(--err,#ef4444); }
 :host([state=info]) { background:var(--accent,#3b82f6); }
@@ -1243,5 +1171,3 @@ for (const [name, cls] of [
 ]) {
   if (!customElements.get(name)) customElements.define(name, cls);
 }
-
-export { ScFader, ScMeter, ScToggle, ScLed };

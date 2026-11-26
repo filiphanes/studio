@@ -46,7 +46,10 @@ from the other modules at its top (destructured from modules created earlier, la
 
 A source's inputs are its own keys: `ograf.<r>.<s>.link.<field>` = `"<kv key>[#<path>]"`. The backend watches
 each linked key once and applies it, so any parameter or output of any extension can feed a field. Moving a
-source rewrites nothing; a rename moves its links with the key.
+source rewrites nothing; a rename moves its links with the key. The backend keeps an index from linked key to the
+sources that read it (rebuilt when a link is written, never per delivery) and applies deliveries once per frame,
+so a fader-driven link (60 writes/s or a burst) costs one pass and one update per source per tick, not one per KV
+delivery.
 
 - Owners put linkable values (including `visible`) into their live records (`createPresenter({ derive })`) and
   declare them on the read-only record schema with `x-ui.link` / `x-ui.visibility`; the Inspector builds its

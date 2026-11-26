@@ -15,6 +15,7 @@ export function createComposition(ctx, og) {
   // links.js is created after this module (the two call each other), so its functions are bound late.
   const applyAllLinks = (...args) => og.applyAllLinks(...args);
   const applySourceLinks = (...args) => og.applySourceLinks(...args);
+  const linkChanged = (...args) => og.linkChanged(...args);
   const syncLinkWatches = (...args) => og.syncLinkWatches(...args);
 
   // ───────────────────────── renderers and sources ─────────────────────────
@@ -242,6 +243,7 @@ export function createComposition(ctx, og) {
     const r = { ...def, instance: cfg ?? null, layers, links };
     settleExclusive(r);
     renderers.set(def.id, r);
+    linkChanged(def.id); // the restored links are the index's start (watches follow once startLinks runs)
     publish(r);
     return r;
   }
@@ -260,6 +262,7 @@ export function createComposition(ctx, og) {
         return;
       }
       r.links = {};
+      linkChanged(id);
       publish(r); // removes its remaining keys (links of cleared sources)
       renderers.delete(id);
       log(`renderer ${id} removed`);
@@ -552,6 +555,7 @@ export function createComposition(ctx, og) {
       if (r.links?.[oldKey]) {
         r.links[key] = r.links[oldKey];
         delete r.links[oldKey];
+        linkChanged(rid);
       }
     }
     publish(r);
@@ -579,6 +583,7 @@ export function createComposition(ctx, og) {
       if (r.links?.[l.key]?.[field]) {
         delete r.links[l.key][field];
         if (!Object.keys(r.links[l.key]).length) delete r.links[l.key];
+        linkChanged(rid);
         publish(r);
       }
       return { graphicInstanceId: l.instanceId, key: l.key, links: r.links?.[l.key] ?? {} };
@@ -586,6 +591,7 @@ export function createComposition(ctx, og) {
     if (!parseLink(link)) throw badRequest(`"${link}" is not a link: use "<kv key>" or "<kv key>#<path>"`);
     if (field !== '$visible' && !sourceHasField(l, field)) throw badRequest(`Source "${l.key}" has no field "${field}"`);
     ((r.links ??= {})[l.key] ??= {})[field] = link;
+    linkChanged(rid);
     publish(r);
     await applySourceLinks(r, l);
     return { graphicInstanceId: l.instanceId, key: l.key, links: r.links[l.key] };

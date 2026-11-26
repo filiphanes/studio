@@ -11,7 +11,7 @@
  * Stream
  *   dmx.<id>.output      the computed universe (Uint8Array, one byte per channel: level × master, 0 in blackout),
  *                        on every change and once a second
- * Commands command.dmx.blackout (toggle) | blackoutOn | blackoutOff | full | clear   (arg { channel }? — default all)
+ * Commands command.dmx.blackout (toggle) | full | clear   (arg { channel }? — default all)
  */
 import dgram from 'node:dgram';
 
@@ -158,8 +158,6 @@ export async function activate({ bus, kv, log, config, env, commands, params, ch
   };
   const run = {
     blackout: () => params.set('dmx.blackout', !blackout),
-    blackoutOn: () => params.set('dmx.blackout', true),
-    blackoutOff: () => params.set('dmx.blackout', false),
     full: async (arg) => {
       await setAll(arg, 1);
       if (blackout) await params.set('dmx.blackout', false);

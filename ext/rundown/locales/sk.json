@@ -98,7 +98,6 @@
   "schemas.list": "Scenár",
   "schemas.list.id": "Id",
   "schemas.list.name": "Názov",
-  "schemas.list.format": "Formát",
   "schemas.list.items": "Narážky",
   "schemas.cue.id": "Id",
   "schemas.cue.title": "Názov",

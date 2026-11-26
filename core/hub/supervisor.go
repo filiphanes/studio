@@ -8,18 +8,13 @@ import (
 )
 
 // Supervisor runs one child process: a crash restarts it after an exponential backoff, which resets once a run
-// has lasted StableAfter. Stop asks gracefully, then terminates, then kills.
+// has lasted stableAfter. Stop asks gracefully, then terminates, then kills.
 type Supervisor struct {
-	Launch             func() (*exec.Cmd, error) // a configured, not yet started command
-	OnSpawn            func(cmd *exec.Cmd, restart bool)
-	OnExit             func(ExitInfo) // called before Stop returns; must not wait for the supervisor
-	ShouldRestart      func() bool
-	Graceful           func(cmd *exec.Cmd)
-	Backoff            []time.Duration
-	StableAfter        time.Duration
-	TermAfter          time.Duration
-	KillAfter          time.Duration
-	RestartOnCleanExit bool
+	Launch        func() (*exec.Cmd, error) // a configured, not yet started command
+	OnSpawn       func(cmd *exec.Cmd, restart bool)
+	OnExit        func(ExitInfo) // called before Stop returns; must not wait for the supervisor
+	ShouldRestart func() bool
+	Graceful      func(cmd *exec.Cmd)
 
 	mu          sync.Mutex
 	cmd         *exec.Cmd
@@ -43,22 +38,14 @@ type ExitInfo struct {
 	Err    error
 }
 
-var defaultBackoff = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second}
+const (
+	stableAfter = 15 * time.Second // a run this long resets the restart backoff
+	termAfter   = 1500 * time.Millisecond
+	killAfter   = 3 * time.Second
+)
 
-func (s *Supervisor) defaults() {
-	if s.Backoff == nil {
-		s.Backoff = defaultBackoff
-	}
-	if s.StableAfter == 0 {
-		s.StableAfter = 15 * time.Second
-	}
-	if s.TermAfter == 0 {
-		s.TermAfter = 1500 * time.Millisecond
-	}
-	if s.KillAfter == 0 {
-		s.KillAfter = 3 * time.Second
-	}
-}
+// backoff between restarts of a crashing backend.
+var backoff = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second}
 
 func (s *Supervisor) Running() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.cmd != nil }
 func (s *Supervisor) Pending() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.timer != nil }
@@ -68,7 +55,6 @@ func (s *Supervisor) ResetBackoff() { s.mu.Lock(); s.attempt = 0; s.mu.Unlock() 
 // Start launches the process unless it is running or a restart is scheduled.
 func (s *Supervisor) Start() error {
 	s.mu.Lock()
-	s.defaults()
 	if s.cmd != nil || s.timer != nil || s.launching {
 		s.mu.Unlock()
 		return nil
@@ -118,14 +104,14 @@ func (s *Supervisor) wait(cmd *exec.Cmd, exited chan struct{}) {
 		s.stopping = false
 		s.lastCrashed = false
 		info.Reason = "stopped"
-	case info.Code == 0 && info.Signal == "" && !s.RestartOnCleanExit:
+	case info.Code == 0 && info.Signal == "":
 		s.lastCrashed = false
 		info.Reason = "clean"
 	default:
-		if info.Uptime > s.StableAfter {
+		if info.Uptime > stableAfter {
 			s.attempt = 0
 		}
-		info.Delay = s.Backoff[min(s.attempt, len(s.Backoff)-1)]
+		info.Delay = backoff[min(s.attempt, len(backoff)-1)]
 		s.attempt++
 		s.restarts++
 		s.lastCrashed = true
@@ -173,8 +159,8 @@ func (s *Supervisor) Stop() {
 	if s.Graceful != nil {
 		s.Graceful(cmd)
 	}
-	term := time.AfterFunc(s.TermAfter, func() { terminate(cmd) })
-	kill := time.AfterFunc(s.KillAfter, func() { cmd.Process.Kill() })
+	term := time.AfterFunc(termAfter, func() { terminate(cmd) })
+	kill := time.AfterFunc(killAfter, func() { cmd.Process.Kill() })
 	<-exited
 	term.Stop()
 	kill.Stop()

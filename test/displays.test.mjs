@@ -12,14 +12,11 @@ import {
   defaultScreen,
   exactScreen,
   itemSignature,
-  layoutScreens,
-  matchScreen,
   normalizePlan,
   normalizeScreen,
   planFromChannels,
   windowRecord,
   normalizeScreens,
-  resolveDisplayUrl,
   screenBounds,
   screenKey,
   screenLabel,
@@ -134,11 +131,9 @@ test('screenBounds uses the full screen for fullscreen/kiosk and the work area f
   assert.deepEqual(screenBounds(null, 'fullscreen'), { left: 0, top: 0, width: 1920, height: 1080, missing: true });
 });
 
-test('exactScreen refuses to silently move a missing display, matchScreen falls back to the primary', () => {
+test('exactScreen refuses to silently move a missing display', () => {
   assert.equal(exactScreen({ ...stage, left: 9999 }, [builtIn, stage])?.label, 'Stage');
   assert.equal(exactScreen({ ...stage, label: 'Gone', left: 9999 }, [builtIn, stage]), null);
-  assert.equal(matchScreen({ ...stage, label: 'Gone', left: 9999 }, [builtIn, stage])?.label, 'Stage');
-  assert.equal(matchScreen({ ...stage, label: 'Gone', left: 9999, index: 99 }, [builtIn, stage])?.label, 'Built-in');
   assert.equal(screenKey(stage), 'Stage|3024|0|1920|1080');
 });
 
@@ -164,24 +159,6 @@ test('a new window prefers an unused external display over the built-in screen',
   assert.equal(defaultScreen([builtIn, stage], [{ id: 'one', screen: stage }])?.label, 'Built-in');
   assert.equal(defaultScreen([{ ...builtIn, isInternal: true }, { ...stage, isInternal: false }], [])?.label, 'Stage');
   assert.equal(defaultScreen([], []), null);
-});
-
-test('layoutScreens keeps negative and above-primary coordinates in one scaled map', () => {
-  const left = normalizeScreen({ label: 'Left', left: -1920, top: 0, width: 1920, height: 1080 }, 0);
-  const right = normalizeScreen({ label: 'Right', left: 0, top: 0, width: 1920, height: 1080, isPrimary: true }, 1);
-  const layout = layoutScreens([left, right], { width: 600, height: 160, padding: 10 });
-  assert.ok(layout.scale > 0 && layout.scale <= 1);
-  assert.ok(layout.screens[0].x < layout.screens[1].x);
-  assert.ok(layout.screens.every((s) => s.x >= 10 && s.x + s.w <= 590));
-});
-
-test('window URLs are same-origin paths or absolute http(s); other schemes are refused', () => {
-  assert.equal(resolveDisplayUrl('/ext/lyrics/output.html', 'http://127.0.0.1:8080'), 'http://127.0.0.1:8080/ext/lyrics/output.html');
-  assert.equal(resolveDisplayUrl('panel.html?panel=shell/clock', 'http://127.0.0.1:8080/'), 'http://127.0.0.1:8080/panel.html?panel=shell/clock');
-  assert.equal(resolveDisplayUrl('https://example.test/x', 'http://127.0.0.1:8080'), 'https://example.test/x');
-  assert.equal(resolveDisplayUrl('javascript:alert(1)', 'http://127.0.0.1:8080'), null);
-  assert.equal(resolveDisplayUrl('file:///etc/passwd', 'http://127.0.0.1:8080'), null);
-  assert.equal(resolveDisplayUrl('', 'http://127.0.0.1:8080'), null);
 });
 
 test('itemSignature changes only when the window must be recreated', () => {

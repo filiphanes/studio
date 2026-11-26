@@ -27,6 +27,10 @@ func TestPersisted(t *testing.T) {
 		{"media.program.live", false},
 		{"media.program.live.nested", false},
 		{"media.program.position", false},
+		{"media.program.position.sub", false},
+		{"media.program.live2", true},
+		{"media.program", true},
+		{"presence.worship.tab", false},
 		{"unknown.key", false},
 		{"media", false},
 		{"", false},
@@ -34,6 +38,48 @@ func TestPersisted(t *testing.T) {
 	for _, c := range cases {
 		if got := persisted(c.key, exts); got != c.want {
 			t.Errorf("persisted(%q) = %v, want %v", c.key, got, c.want)
+		}
+	}
+
+	// An extension that registers no ephemeral patterns persists everything under its id prefix.
+	if !persisted("lyrics.index", map[string][]string{"lyrics": {}}) {
+		t.Error("extension with no ephemeral patterns should persist its keys")
+	}
+}
+
+// covers is the allocation-free `matchSubject(p, key) || matchSubject(p+".>", key)` the watcher uses.
+func TestCovers(t *testing.T) {
+	cases := []struct {
+		pattern, subject string
+		want             bool
+	}{
+		{"a.b", "a.b", true},
+		{"a.b", "a.b.c", true},
+		{"a.b", "a.bc", false},
+		{"a.b", "a", false},
+		{"a.*", "a.b", true},
+		{"a.*", "a.b.c", true},
+		{"a.*", "a.bc", true},
+		{"a.*", "a", false},
+		{"*.b", "a.c", false},
+		{"a.*.>", "a.b", false},
+		{"a.*.>", "a.b.c.d", true},
+		{"a.>", "a", false},
+		{"a.>", "a.b", true},
+		{"a.>", "ab.c", false},
+		{">", "a", true},
+		{">", "a.b.c", true},
+		{">", "", true}, // matchSubject's ">" shortcut matches even an empty subject; keys are never empty
+		{"media.status", "media.statuses", false},
+		{"media.status", "media.status.screens", true},
+		{"a.>.b", "a.c", true}, // a non-trailing ">" still matches anything below it, as matchSubject does
+	}
+	for _, c := range cases {
+		got := covers(c.pattern, c.subject)
+		// The pre-optimization definition, for reference.
+		want := matchSubject(c.pattern, c.subject) || matchSubject(c.pattern+".>", c.subject)
+		if got != want || got != c.want {
+			t.Errorf("covers(%q, %q) = %v, want %v (reference %v)", c.pattern, c.subject, got, c.want, want)
 		}
 	}
 }
@@ -153,6 +199,69 @@ func TestWatchUpdateCopiesValue(t *testing.T) {
 	}
 }
 
+// The early rejection is what keeps a show's write rate off the state file: an ephemeral key, a foreign key
+// and a deletion of an unknown key touch nothing, arm no save, and never look at the value (so a non-JSON
+// value there would not matter — it is only converted when it is actually kept).
+func TestWatchUpdateIgnoresUnpersisted(t *testing.T) {
+	p := &Persist{stored: map[string]json.RawMessage{}, exts: map[string][]string{"media": {"media.*.live"}},
+		every: time.Hour, log: &Logger{out: io.Discard, err: io.Discard}}
+	defer func() {
+		p.mu.Lock()
+		if p.timer != nil {
+			p.timer.Stop()
+		}
+		p.mu.Unlock()
+	}()
+	for _, c := range []struct {
+		key   string
+		value []byte
+	}{
+		{"media.main.live", []byte(`not json at all`)},
+		{"media.main.live.title", []byte(`{"at":1}`)},
+		{"presence.worship.tab1", []byte(`"alice"`)},
+		{"unknown.key", []byte(`{}`)},
+	} {
+		p.watchUpdate(c.key, c.value, false)
+	}
+	p.watchUpdate("media.ghost.value", nil, true) // deleting a key the file never held
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.stored) != 0 || p.timer != nil {
+		t.Errorf("unpersisted deliveries stored %d keys, timer %v", len(p.stored), p.timer != nil)
+	}
+}
+
+// The watcher keeps raw bytes (no JSON work on a delivery); Save encodes them: a non-JSON value written straight
+// into the bucket by a foreign client becomes a JSON string, so state.json always parses, and a JSON value is
+// stored as JSON.
+func TestWatchUpdateValueEncoding(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "state.json")
+	p := &Persist{file: file, stored: map[string]json.RawMessage{}, exts: map[string][]string{"lyrics": {}},
+		every: time.Hour, log: &Logger{out: io.Discard, err: io.Discard}}
+	p.watchUpdate("lyrics.song", []byte(`Amazing Grace`), false) // plain text, as `nats kv put` would write
+	p.watchUpdate("lyrics.index", []byte(` 3 `), false)          // already JSON
+	if got := string(p.stored["lyrics.song"]); got != `Amazing Grace` {
+		t.Errorf("watcher stored %q, want the raw bytes", got)
+	}
+	p.Save()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		KV map[string]json.RawMessage `json:"kv"`
+	}
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatalf("state.json is not valid JSON: %v\n%s", err, raw)
+	}
+	if got := string(state.KV["lyrics.song"]); got != `"Amazing Grace"` {
+		t.Errorf("plain-text value saved as %s", got)
+	}
+	if got := string(state.KV["lyrics.index"]); got != `3` {
+		t.Errorf("JSON value saved as %q, want 3", got)
+	}
+}
+
 // Save stops the pending timer and writes every stored key, so a save scheduled by a write never follows a
 // manual or shutdown save.
 func TestSaveWritesStored(t *testing.T) {
@@ -181,5 +290,40 @@ func TestSaveWritesStored(t *testing.T) {
 	}
 	if len(state.KV) != 2 || string(state.KV["lyrics.song"]) != `"Amazing Grace"` {
 		t.Errorf("state.json = %s", raw)
+	}
+}
+
+// The watcher's per-delivery cost for the writes a live show produces in bulk: none of these may allocate.
+func BenchmarkWatchUpdateForeign(b *testing.B) {
+	p := &Persist{stored: map[string]json.RawMessage{}, exts: map[string][]string{"media": {"media.*.live"}},
+		every: time.Hour, log: &Logger{out: io.Discard, err: io.Discard}}
+	value := []byte(`"alice"`)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		p.watchUpdate("presence.worship.tab1", value, false)
+	}
+}
+
+// A persisted delivery that changes nothing: the most a saved key can cost the watcher (copy + compare).
+func BenchmarkWatchUpdatePersistedNoop(b *testing.B) {
+	p := &Persist{stored: map[string]json.RawMessage{
+		"lyrics.index": json.RawMessage(`{"src":"fader","v":128}`),
+	}, exts: map[string][]string{"lyrics": {"lyrics.live"}}, every: time.Hour,
+		log: &Logger{out: io.Discard, err: io.Discard}}
+	value := []byte(`{"src":"fader","v":128}`)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		p.watchUpdate("lyrics.index", value, false)
+	}
+}
+
+func BenchmarkWatchUpdateEphemeral(b *testing.B) {
+	p := &Persist{stored: map[string]json.RawMessage{}, exts: map[string][]string{
+		"dmx": {"dmx.*.meter", "dmx.*.status", "dmx.*.ch.*.live"},
+	}, every: time.Hour, log: &Logger{out: io.Discard, err: io.Discard}}
+	value := []byte(`{"v":128}`)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		p.watchUpdate("dmx.stage.ch.12.live", value, false)
 	}
 }

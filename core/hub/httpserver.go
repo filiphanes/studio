@@ -9,8 +9,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -82,8 +80,6 @@ func (h *Hub) handler() http.Handler {
 			w.Header().Set("access-control-allow-headers", "content-type, accept, range, if-none-match")
 			w.Header().Set("access-control-max-age", "86400")
 			w.WriteHeader(204)
-		case p == "/nats":
-			h.proxy.ServeHTTP(w, r) // fallback for browsers that can't reach the NATS WebSocket port
 		case p == "/api/info":
 			h.handleInfo(w, r)
 		case strings.HasPrefix(p, "/api/"):
@@ -105,20 +101,6 @@ func (h *Hub) handler() http.Handler {
 			}
 		}
 	})
-}
-
-// natsWebSocketProxy hands /nats to nats-server's WebSocket listener. After the upgrade it only copies bytes
-// both ways: browsers speak the NATS protocol to nats-server itself, on the hub's one HTTP port.
-func natsWebSocketProxy(port int) http.Handler {
-	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", port)}
-	return &httputil.ReverseProxy{
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(target)
-			pr.Out.URL.Path, pr.Out.URL.RawPath = "/", ""
-			pr.SetXForwarded()
-		},
-		FlushInterval: -1,
-	}
 }
 
 // ───────────────────────── static files ─────────────────────────

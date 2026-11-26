@@ -65,10 +65,7 @@
       "type": "string",
       "minLength": 1,
       "titleKey": "schemas.file",
-      "descriptionKey": "schemas.file.description",
-      "x-ui": {
-        "widget": "media-file"
-      }
+      "descriptionKey": "schemas.file.description"
     },
     "media.*.paused": {
       "type": "boolean",

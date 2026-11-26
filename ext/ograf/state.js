@@ -48,15 +48,21 @@ export const linkKey = (rid, key, field) => `ograf.${rid}.${key}.link.${encodeTo
 // ── links: "<kv key>" or "<kv key>#<path>" ──
 const LINK_KEY_RE = /^[-/_=A-Za-z0-9]+(\.[-/_=A-Za-z0-9]+)*$/;
 const LINK_PATH_RE = /^[^.#]+(\.[^.#]+)*$/;
+// The same handful of link strings is parsed on every assembly and every renderer frame; the parse is pure
+// and the result is never mutated, so it is cached (bounded, cleared when an operator edits many links).
+const linkCache = new Map();
 
 /** A link string → { key, path } (path '' = the whole value), or null when it is not one. */
 export function parseLink(link) {
   if (typeof link !== 'string') return null;
+  if (linkCache.has(link)) return linkCache.get(link);
   const at = link.indexOf('#');
   const key = (at < 0 ? link : link.slice(0, at)).trim();
   const path = at < 0 ? '' : link.slice(at + 1).trim();
-  if (!LINK_KEY_RE.test(key) || (at >= 0 && !LINK_PATH_RE.test(path))) return null;
-  return { key, path };
+  const parsed = !LINK_KEY_RE.test(key) || (at >= 0 && !LINK_PATH_RE.test(path)) ? null : { key, path };
+  if (linkCache.size >= 512) linkCache.clear();
+  linkCache.set(link, parsed);
+  return parsed;
 }
 
 export const formatLink = (key, path = '') => (path ? `${key}#${path}` : key);
@@ -82,9 +88,6 @@ export function liveChannelOfLink(link) {
   const m = p && /^[^.]+\.([^.]+)\.live$/.exec(p.key);
   return m ? m[1] : null;
 }
-
-/** Alias kept for existing callers and tests; a media channel is just one live-record owner. */
-export const mediaChannelOfLink = liveChannelOfLink;
 
 /**
  * The KV entries of one source, in write order (the read-only state last, so a reader that sees a new
@@ -125,6 +128,148 @@ export function linkEntries(rid, links) {
 }
 
 /**
+ * Incremental assembler for one renderer: `update(key, value)` feeds one KV entry (undefined = deleted) and
+ * `build(config)` produces the same view `assembleRenderer` did from a full entry map. A flush touches only the
+ * rows whose keys changed — the key is split and its field decoded once per delivery, not per flush per consumer
+ * (a renderer page and each panel watching it used to re-scan every key 60 times a second).
+ *
+ * The `data` object of an unchanged source stays the same reference, so a consumer can compare by identity; the
+ * assembled state itself is cached until an entry or the config changes.
+ */
+export function createRendererAssembler(rid) {
+  const prefix = `ograf.${rid}.`;
+  const rows = new Map(); // source key → { key, fields: Map<kind, value>, data: Map<field, value>, dataVersion }
+  const links = new Map(); // source key → { fields: Map<field, link string>, version, obj }
+  let dirty = true;
+  let lastConfig;
+  let state = null;
+
+  function update(key, value) {
+    if (!key.startsWith(prefix)) return;
+    const [s, kind, ...rest] = key.slice(prefix.length).split('.');
+    if (!s || !kind) return;
+    if (kind === 'link') {
+      if (rest.length !== 1) return;
+      if (value !== undefined && !parseLink(value)) return; // an invalid link is not part of the view
+      const field = decodeToken(rest[0]);
+      let row = links.get(s);
+      if (value === undefined) {
+        if (!row || !row.fields.delete(field)) return;
+        row.version++;
+        if (!row.fields.size) links.delete(s);
+      } else {
+        if (!row) links.set(s, (row = { fields: new Map(), version: 0 }));
+        if (row.fields.get(field) === value) return;
+        row.fields.set(field, value);
+        row.version++;
+      }
+      dirty = true;
+      return;
+    }
+    const isData = kind === 'data';
+    if (isData ? rest.length !== 1 : rest.length !== 0) return;
+    const field = isData ? decodeToken(rest[0]) : kind;
+    let row = rows.get(s);
+    if (value === undefined) {
+      if (!row) return;
+      const map = isData ? row.data : row.fields;
+      if (!map.delete(field)) return;
+      if (isData) row.dataVersion++;
+      if (!row.fields.size && !row.data.size) rows.delete(s);
+    } else {
+      if (!row) rows.set(s, (row = { key: s, fields: new Map(), data: new Map(), dataVersion: 0 }));
+      const map = isData ? row.data : row.fields;
+      if (map.get(field) === value) return;
+      map.set(field, value);
+      if (isData) row.dataVersion++;
+    }
+    dirty = true;
+  }
+
+  /** The source's data object, reused while its fields and instance id are unchanged. */
+  function dataOf(row, instanceId) {
+    if (row.dataObj !== undefined && row.dataBuilt === row.dataVersion && row.dataInstance === instanceId) return row.dataObj;
+    const data = {};
+    for (const [field, value] of row.data) data[field] = value;
+    data.v_epochID = instanceId; // the per-instance runtime id, as before
+    row.dataObj = data;
+    row.dataBuilt = row.dataVersion;
+    row.dataInstance = instanceId;
+    return data;
+  }
+
+  function build(config = null) {
+    // Nothing delivered that affects the view: hand back a fresh container (consumers may sort `layers` in
+    // place) but keep the assembled sources and the data objects they reference.
+    if (!dirty && config === lastConfig) return state && { ...state, layers: [...state.layers] };
+    const sources = {};
+    const pending = [];
+    for (const row of rows.values()) {
+      const st = row.fields.get('state');
+      const stateRecord = st && typeof st === 'object' ? st : null;
+      if (!stateRecord?.instanceId) {
+        const graphic = row.fields.get('graphic');
+        if (typeof graphic === 'string' && graphic) {
+          const data = {};
+          for (const [field, value] of row.data) data[field] = value;
+          pending.push({ key: row.key, graphic, data });
+        }
+        continue;
+      }
+      const layer = row.fields.get('layer');
+      const graphicId = row.fields.get('graphic');
+      const label = row.fields.get('label');
+      const transform = row.fields.get('transform');
+      sources[row.key] = {
+        key: row.key,
+        layer: Number.isInteger(layer) ? layer : 0,
+        instanceId: stateRecord.instanceId,
+        graphicId: stateRecord.graphicId ?? graphicId,
+        name: stateRecord.name ?? stateRecord.graphicId ?? graphicId,
+        data: dataOf(row, stateRecord.instanceId),
+        playing: row.fields.get('playing') === true,
+        step: stateRecord.step ?? null,
+        action: stateRecord.action ?? null,
+        ...(label ? { label } : {}),
+        visible: row.fields.get('visible') !== false,
+        activeAt: stateRecord.activeAt ?? 0,
+        loadedAt: stateRecord.loadedAt ?? 0,
+        ...(transform ? { transform } : {}),
+      };
+    }
+    const linkView = {};
+    for (const [s, row] of links) {
+      // Same identity while unchanged, so a consumer can skip per-frame link work (renderer: media transport).
+      if (row.built !== row.version) {
+        const obj = {};
+        for (const [field, link] of row.fields) obj[field] = link;
+        row.obj = obj;
+        row.built = row.version;
+      }
+      linkView[s] = row.obj;
+    }
+    lastConfig = config;
+    dirty = false;
+    state = {
+      id: rid,
+      name: config?.name ?? rid,
+      ...(config?.description ? { description: config.description } : {}),
+      width: config?.width ?? 1920,
+      height: config?.height ?? 1080,
+      frameRate: config?.frameRate ?? 50,
+      renderType: config?.renderType === 'non-realtime' ? 'non-realtime' : 'realtime',
+      layers: Object.values(sources).sort((a, b) => a.layer - b.layer),
+      sources,
+      links: linkView,
+      pending,
+    };
+    return state;
+  }
+
+  return { update, build };
+}
+
+/**
  * Rebuild a renderer's state from its KV entries: `{ id, name, …config, layers, sources, links, pending }`.
  * `layers` is the ordered list (bottom → top) of loaded sources, `sources` the same keyed by source key,
  * `links` maps source key → field → link string, and `pending` lists keys that have parameters but nothing loaded
@@ -133,85 +278,31 @@ export function linkEntries(rid, links) {
  * @param {object|null} config  the instance record
  */
 export function assembleRenderer(rid, entries, config = null) {
-  const prefix = `ograf.${rid}.`;
-  const rows = new Map();
-  const links = {};
-  for (const [key, value] of entries) {
-    if (!key.startsWith(prefix) || value === undefined) continue;
-    const [s, kind, ...rest] = key.slice(prefix.length).split('.');
-    if (!s || !kind) continue;
-    if (kind === 'link') {
-      if (rest.length !== 1 || !parseLink(value)) continue;
-      (links[s] ??= {})[decodeToken(rest[0])] = value;
-      continue;
-    }
-    const row = rows.get(s) ?? { key: s, data: {} };
-    rows.set(s, row);
-    if (kind === 'data') {
-      if (rest.length === 1) row.data[decodeToken(rest[0])] = value;
-    } else if (!rest.length) row[kind] = value;
-  }
-  const sources = {};
-  const pending = [];
-  for (const row of rows.values()) {
-    const st = row.state && typeof row.state === 'object' ? row.state : null;
-    if (!st?.instanceId) {
-      if (typeof row.graphic === 'string' && row.graphic) pending.push({ key: row.key, graphic: row.graphic, data: row.data });
-      continue;
-    }
-    sources[row.key] = {
-      key: row.key,
-      layer: Number.isInteger(row.layer) ? row.layer : 0,
-      instanceId: st.instanceId,
-      graphicId: st.graphicId ?? row.graphic,
-      name: st.name ?? st.graphicId ?? row.graphic,
-      data: { ...row.data, v_epochID: st.instanceId },
-      playing: row.playing === true,
-      step: st.step ?? null,
-      action: st.action ?? null,
-      ...(row.label ? { label: row.label } : {}),
-      visible: row.visible !== false,
-      activeAt: st.activeAt ?? 0,
-      loadedAt: st.loadedAt ?? 0,
-      ...(row.transform ? { transform: row.transform } : {}),
-    };
-  }
-  const layers = Object.values(sources).sort((a, b) => a.layer - b.layer);
-  return {
-    id: rid,
-    name: config?.name ?? rid,
-    ...(config?.description ? { description: config.description } : {}),
-    width: config?.width ?? 1920,
-    height: config?.height ?? 1080,
-    frameRate: config?.frameRate ?? 50,
-    renderType: config?.renderType === 'non-realtime' ? 'non-realtime' : 'realtime',
-    layers,
-    sources,
-    links,
-    pending,
-  };
+  const assembler = createRendererAssembler(rid);
+  for (const [key, value] of entries) assembler.update(key, value);
+  return assembler.build(config);
 }
 
 /**
  * Follow one renderer: fn(state | null) with the assembled state (null while the renderer does not exist).
- * Writes arriving together (a take writes several keys) are coalesced into one call.
+ * Writes arriving together (a take writes several keys) are coalesced into one call. Assembly is incremental:
+ * only the keys a delivery touched are re-read, so a fast linked value costs one row update per flush.
  * @param {{ watch(pattern, fn): () => void }} kv
  */
 export function watchRendererState(kv, rid, fn, { delay = 16 } = {}) {
-  const entries = new Map();
+  const assembler = createRendererAssembler(rid);
   let config;
   let timer = 0;
   const flush = () => {
     timer = 0;
-    fn(config ? assembleRenderer(rid, entries, config) : null);
+    fn(config ? assembler.build(config) : null);
   };
   const kick = () => {
     if (!timer) timer = setTimeout(flush, delay);
   };
   const offs = [
     kv.watch(`ograf.${rid}.>`, (key, value) => {
-      if (value === undefined) entries.delete(key);
-      else entries.set(key, value);
+      assembler.update(key, value);
       kick();
     }),
     kv.watch(`channel.ograf.${rid}`, (_key, value) => {

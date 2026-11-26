@@ -6,7 +6,6 @@
  *   await files.list('backgrounds')           → [{ name, path, type:'file'|'dir', size, mtime, url }]
  *   await files.put('notes.txt', 'hello')     → { path, size, sha256, url }   (string, Blob/File, ArrayBuffer, or JSON-able object)
  *   await files.upload(fileInput.files[0], 'backgrounds')   → same, named after the File
- *   await files.text('notes.txt') / files.json('cfg.json') / files.get('a.bin') (a Response)
  *   await files.remove('notes.txt')           (files or whole folders)
  *   files.onChange(({ op, path, size }) => …) → unsubscribe; fires for writes from any client or backend
  *   files.in('shared')                        → the same API for another namespace ("shared" or another extension)
@@ -33,9 +32,6 @@ export function createFiles(namespace, { bus = null, base = '' } = {}) {
       const res = await fetch(`${url(dir)}${dir ? '/' : ''}`, { cache: 'no-store' });
       return (await (await check(res)).json()).entries;
     },
-    get: async (p, init) => check(await fetch(url(p), { cache: 'no-cache', ...init })),
-    text: async (p) => (await api.get(p)).text(),
-    json: async (p) => (await api.get(p)).json(),
     async put(p, body, { type } = {}) {
       const isRaw = typeof body === 'string' || body instanceof Blob || body instanceof ArrayBuffer || ArrayBuffer.isView(body);
       const payload = isRaw ? body : JSON.stringify(body);

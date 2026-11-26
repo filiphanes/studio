@@ -10,11 +10,11 @@ The hub is the shared nervous system: a NATS server (message bus plus a JetStrea
 
 ## Motivations (the "why" behind the big decisions)
 
-1. **A small, stable core; zero build everywhere else.** The core (bus, KV, HTTP, extension process manager) is Go: it changes rarely, has to be fast and robust, and ships as one static binary. Everything people edit at a show (the UI in `public/`, extensions, their SDKs) is zero-build: vanilla ES2024 in the browser, native ESM on Node 22+, plain Python. No TypeScript, JSX, bundler or transpiler there; every file runs exactly as written.
+1. **A small, stable core; zero build everywhere else.** The core (bus, KV, HTTP, extension process manager) is Go: it changes rarely, has to be fast and robust, and ships as one static binary. Everything people edit at a show (the UI in `public/`, extensions, their SDKs) is zero-build: vanilla ES2024 in the browser, native ESM on Node 22+. No TypeScript, JSX, bundler or transpiler there; every file runs exactly as written.
    - Show machines are not dev machines. Editing a UI or extension file and reloading must be the whole workflow; there is no toolchain to break on Sunday morning. The only build is the core's, done by CI.
    - Do not introduce a build step, a `.ts` file, or a dependency that needs one outside the core. Third-party browser code is vendored unmodified (VanJS in `public/vendor/`) so the LAN works offline. The Node SDK has no npm dependencies (it carries its own NATS client).
    - Go dependencies are few and deliberate: `nats-server` and `nats.go` (the bus), `zeroconf` (mDNS). No cgo.
-2. **Crash isolation, in any language.** A flaky Art-Net driver must not take down the lyrics on screen. Each extension backend is its own process, supervised with backoff, and may be Node, Python or a compiled binary. Browser panels have error boundaries for the same reason.
+2. **Crash isolation, in any language.** A flaky Art-Net driver must not take down the lyrics on screen. Each extension backend is its own process, supervised with backoff, and may be Node or a compiled binary. Browser panels have error boundaries for the same reason.
 3. **NATS is the core, and everyone talks to it directly.** The bus is an embedded `nats-server`, not an imitation: subject rules (`*`, `>`), request/reply, JetStream KV. Browsers (over WebSocket), extension backends in any language, the `nats` CLI, devices and other hubs (leafnodes) are all plain NATS clients; the hub translates nothing. It is also the most efficient channel that works from every language: a length-prefixed protocol with write coalescing on both sides, fan-out done by nats-server on several cores, and mature clients everywhere.
 4. **Distributed, per-role UI.** The UI is composed from panels, not pages. Layouts are data (KV `layout.*`) with their own URLs (`/worship`), shared by all stations.
 5. **Extensions are the unit of everything.** Backend, panels, output pages (OBS/vMix browser sources), commands, translations, files and HTTP endpoints are all declared by an extension's manifest. The core knows nothing about lyrics, DMX or OGraf.
@@ -27,24 +27,24 @@ The hub is the shared nervous system: a NATS server (message bus plus a JetStrea
 core/
   hub/                   The core (one package)
     hub.go               Wiring and lifecycle (startup order, shutdown), /api/info content
-    natsserver.go        Embedded nats-server: JetStream, the WebSocket listener browsers use, leafnodes, monitoring
+    natsserver.go        Embedded nats-server: JetStream, the WebSocket listener browsers use, leafnodes
     kv.go                The hub's handle on the JetStream KV bucket (official nats.go; the hub keeps no copy)
     persist.go           data/state.json (core prefixes + every extension's own keys, minus `"persist": false` properties)
     ext.go               Manager: discovery, the enable/start steps, ext.<id>, the resolved manifest, operations, hot reload
     manifest.go          Reading and checking manifest.json (panels/ discovery, properties/commands/events, outputs, http, config)
     process.go           A backend's process: environment, output, ready, exit → its status record
-    runtime.go           How a backend starts: Node host, Python, executables, per-platform commands; finding node/python
+    runtime.go           How a backend starts: Node host, executables, per-platform commands; finding node
     control.go           The NATS service studio-hub (hub.ext.*, hub.layout.reset, hub.time): extension control,
                          factory layouts and the hub clock
-    supervisor.go        Generic process supervisor (backoff, stableAfter, graceful → TERM → KILL)
+    supervisor.go        Generic process supervisor (fixed backoff, graceful → TERM → KILL)
     proc_unix.go, proc_windows.go   process groups, signals, CPU time
     watch.go             Polling hot-reload watcher (batched, debounced)
-    httpserver.go        Routing, generic static files, /api/info, the bridge to extension HTTP mounts, /nats fallback pipe
+    httpserver.go        Routing, generic static files, /api/info, the bridge to extension HTTP mounts
     ui.go                UI delivery: import map into HTML, vendored packages, layout URLs
     files.go             FileStore over HTTP (/files), event.<ns>.file: the one implementation (backends use it via HTTP)
     payload.go           Bus payloads: JSON, bytes/text marked by Content-Type (public/payload.js is the JS half)
     events.go            The event shape (event.<origin>.<name>) for the hub's own events (crashed backends, file changes)
-    busstats.go          bus totals in /api/info (on demand) and slow-consumer reports
+    busstats.go          slow-consumer reports
     mdns.go, home.go, subject.go, log.go, config.go
     default-layouts.json Seed layouts, written to KV only when absent; `hub.layout.reset` writes one back
   payload/               The app embedded by `-tags payload` (app.tar.gz is generated, not tracked)
@@ -53,7 +53,7 @@ core/
 sdk/
   node/                  host.js (runs a JS backend: the ctx on public/bus-client.js) + values.js (the KV
                          validation/echo/CAS pipeline shared by params.js and channels.js), commands.js,
-                         presenter.js, files.js (ctx.files: reads local, writes through /files)
+                         presenter.js, files.js (ctx.files: path/url/remove over /files)
 public/                  Browser: served as-is, wired by importmap.json (the hub inserts it into every HTML page)
   shell.js               System bar, layout tabs/URLs, KV watches, commands wiring, the station's own panels
   panel.html/panel-page.js  one panel as a page: /panel.html?panel=<id>&…state… (kiosk screens, monitors)
@@ -91,7 +91,6 @@ ext/<id>/               Each extension: manifest.json, backend.js, panels/<id>.j
                          media: channels, the panel and the backend; the transport contract lives in public/media-*.js
                          displays: the Displays panel + the backend that detects displays and runs the windows (plan.js shared)
 .github/workflows/       build.yml: vet, test, cross-build, smoke-test, release on v* tags
-bench/                   e2e.mjs: a real hub with real browser clients (npm run bench)
 files/                   File storage root (see "On-disk layout"). Tracked: files/ograf/graphics and files/ograf/paper-shaders (the bundled OGraf graphics)
 data/  nats/             Runtime state, gitignored. NEVER edit or delete casually
 ```
@@ -102,21 +101,21 @@ data/  nats/             Runtime state, gitignored. NEVER edit or delete casuall
 
 ```
  browser stations, output pages ─NATS/WebSocket :4223─┐                 ┌── node sdk/node/host.js   (DMX, lyrics, OGraf, …)
- nats CLI, devices, any NATS client ──NATS/TCP :4222──┤   nats-server   ├── python3 backend.py       one supervised process
- other hubs ─────────────────────────leafnode :7422───┘  (+JetStream KV) └── bin/driver               per extension, NATS/TCP
+ nats CLI, devices, any NATS client ──NATS/TCP :4222──┤   nats-server   ├── bin/driver               one supervised process, any language
+ other hubs ─────────────────────────leafnode :7422───┘  (+JetStream KV) └── (per extension)          NATS/TCP
                                                               ▲
  browsers ──HTTP :8080── HUB (Go): UI files · /api/info · /files · extension HTTP mounts · supervisor
 ```
 
-The hub owns the NATS server, the KV bucket and the HTTP server, and translates no messages. Its own components (extension manager, persistence watcher, HTTP mounts) connect to NATS in-process. Browsers learn the WebSocket port from `/api/info`; `/nats` on the HTTP port is a byte-pipe fallback. Extension backends get `STUDIO_NATS_URL` and connect over loopback TCP.
+The hub owns the NATS server, the KV bucket and the HTTP server, and translates no messages. Its own components (extension manager, persistence watcher, HTTP mounts) connect to NATS in-process. Browsers learn the WebSocket port from `/api/info`. Extension backends get `STUDIO_NATS_URL` and connect over loopback TCP.
 
 ### Bus and KV (`core/hub/{natsserver,kv}.go`, `public/{bus-client,kv,services}.js`)
 
 - **Subjects** carry ephemeral data: faders, meters, commands. Fire-and-forget; dropped when nobody listens or a client is slow.
 - **KV** is the JetStream KV bucket `studio` in **memory storage**. Each entry is `{ value, revision, updated }`; revisions are bucket sequence numbers (one counter). Every client uses the standard KV API. The browser client keeps a cache fed by its watches (`kv.get` is synchronous); each watched pattern is one ordered push consumer per page (last value per key, then changes, flow control and heartbeats), shared by every watcher of the pattern and recreated after a reconnect, a sequence gap or a missed heartbeat. The hub keeps no copy: it reads keys when it needs them, and persistence follows a watcher.
-- **Browsers** speak the NATS protocol over WebSocket straight to nats-server (port 4223 by default; the client reads it from `/api/info` with the hub info and the clock). `/nats` on the HTTP port is a byte pipe to the same listener for HTTPS pages: measured at 3× the CPU of a direct connection, so it is only a fallback. Slow consumers are NATS's: a client too far behind is disconnected, reconnects and resyncs.
+- **Browsers** speak the NATS protocol over WebSocket straight to nats-server (port 4223 by default; the client reads it from `/api/info` with the hub info and the clock). Slow consumers are NATS's: a client too far behind is disconnected, reconnects and resyncs.
 - **Request/reply** is NATS request/reply; no-responders fails a request at once.
-- **Services** use the NATS Services Framework in every runtime (nats.js `@nats-io/services`, nats.go `micro`, nats-py `nats.micro` for Python backends): each client is one service (backends are named after their extension, the hub is `studio-hub`), each `serve()` an endpoint, discoverable with `$SRV.*` / `nats micro`, with standard stats and standard errors (`Nats-Service-Error[-Code]` headers; `request()` rejects with message and code). Queue groups are disabled so broadcast-style serves (several renderer pages) keep working; nats-py cannot disable them (Python endpoints use group `q`).
+- **Services** use the NATS Services Framework in both runtimes (nats.js `@nats-io/services`, nats.go `micro`): each client is one service (backends are named after their extension, the hub is `studio-hub`), each `serve()` an endpoint, discoverable with `$SRV.*` / `nats micro`, with standard stats and standard errors (`Nats-Service-Error[-Code]` headers; `request()` rejects with message and code). Queue groups are disabled so broadcast-style serves (several renderer pages) keep working.
 - **Ordering:** bus messages and KV changes travel different paths (core NATS vs JetStream), so they are not ordered relative to each other. A backend that must have a KV change seen before its reply awaits `kv.put` first.
 - **Payloads are JSON**, on the bus and in KV alike (`public/payload.js`, `core/hub/payload.go`): one encoding everywhere, readable with `nats sub` / `nats kv get`, and what every language and device already speaks. The one exception is binary streams: a `Uint8Array` is sent as raw bytes marked `Content-Type: application/octet-stream` (a DMX universe, a meter frame), and `text/*` marks a plain string. A headerless payload that is not valid JSON came from a foreign client and is read leniently (text, then bytes), so `nats req hub.ext.restart lyrics` works. No value is an empty payload. A more compact encoding can come later behind the same header without changing the API.
 - **The hub clock:** `hub.time` (a queue-group endpoint of `studio-hub`) answers the hub's wall clock; every client samples it NTP-style (a burst on connect, then every 15 s, lowest round trip of the last 8 wins) on a monotonic local clock, so `bus.now()` in browsers and backends agrees across machines to about a millisecond on a LAN. Every time origin in KV (`startedAt`, a timer's start) is hub time.
@@ -137,7 +136,7 @@ The studio is **stateful**: what an operator or a device changes is state, and c
 - **Bus subjects** that are not commands, events or services carry streams: meters, waveforms, live telemetry. They are never the way to change state.
 - **Cue actions** (the steps a cue performs, as a Companion button's actions; not to be confused with *commands*, what an operator runs, or OGraf's spec actions such as `playAction`) use one address grammar (`ext/rundown/address.js`): a plain key is a parameter write, `$command.<ext>.<id>` runs a command, `$bus.<subject>` publishes. A rundown therefore records and replays state, and a new parameter of any extension is cue-able the moment it exists. Content a panel can offer is dragged into a rundown as a cue drop (`ctx.ui.cueDrag` → `cueFromDrop`): the payload names the contributed cue item and its values, so the song library, the media library and the OGraf Browser know only their own item, never the Rundown.
 - **Naming:** core namespaces are singular nouns (`layout.<id>`, `command.<ext>.<id>`, `event.…`, `channel.…`); a key reads as a path to one thing. Manifest keys that hold collections stay plural (`panels`, `outputs`, `schemas`), as JSON collections do.
-- **Reserved namespaces:** an extension id is a top-level namespace, so the core's own (`command`, `channel`, `config`, `event`, `ext`, `files`, `hub`, `keymap`, `layout`, `output`, `panel`, `presence`, `shared`, `studio`, `timer`) cannot be extension ids (`core/hub/manifest.go`).
+- **Reserved namespaces:** an extension id is a top-level namespace, so the core's own (`command`, `channel`, `config`, `event`, `ext`, `files`, `hub`, `keymap`, `layout`, `panel`, `presence`, `shared`, `studio`, `timer`) cannot be extension ids (`core/hub/manifest.go`).
 
 ### Extension model
 
@@ -145,11 +144,11 @@ An extension is a folder under `ext/`, described by one `manifest.json`, plus fi
 
 | Manifest key | Action |
 | --- | --- |
-| `backend` | A supervised process: `"x.js"` (Node, through `sdk/node/host.js`), `"x.py"` (Python), `"bin/x"` or `{ "command", "args", "entry" }` (any executable, per-platform map allowed). See `core/hub/runtime.go` |
+| `backend` | A supervised process: `"x.js"` (Node, through `sdk/node/host.js`), `"bin/x"` or `{ "command", "args", "entry" }` (any executable, per-platform map allowed). See `core/hub/runtime.go` |
 | `panels/` (folder) | Every `panels/<id>.js` is a panel (the hub adds it to the manifest it serves); the hub reads its icon from a literal `export const icon = '…'` without running the module (`discoverPanels` in `manifest.go`), and the title is the locale key. A manifest `panels` entry `{ id, module, icon }` is only for a module elsewhere or an override |
 | `outputs` | Browser-source pages, listed in the Web panel's ★ menu; `"channel": true` repeats one per channel, `{channel}` in its url |
 
-The hub scans `ext/*/manifest.json` (the static source of truth) and writes `ext.<id>` as **live status only** (enabled, status, runtime, pid, restarts, startedAt, lastExit, lastError, rev). Browsers merge that with the manifest they fetch from `/ext/<id>/manifest.json` once per `rev`, which the hub serves resolved: the file plus the panels found in `panels/` and the languages in `locales/` (`public/extensions.js`). **Nothing an extension declares is copied into KV:** panels exist while the extension is enabled, commands while its backend runs, and a `"channel": true` output once per `channel.<ext>.<id>`, so a crash, a disable or a deleted channel never leaves a stale record to clean up. `rev` starts at the hub's start time, so it never repeats across hub runs (open stations cache panel modules by `?rev=`).
+The hub scans `ext/*/manifest.json` (the static source of truth) and writes `ext.<id>` as **live status only** (enabled, status, pid, restarts, startedAt, lastError, rev). Browsers merge that with the manifest they fetch from `/ext/<id>/manifest.json` once per `rev`, which the hub serves resolved: the file plus the panels found in `panels/` and the languages in `locales/` (`public/extensions.js`). **Nothing an extension declares is copied into KV:** panels exist while the extension is enabled, commands while its backend runs, and a `"channel": true` output once per `channel.<ext>.<id>`, so a crash, a disable or a deleted channel never leaves a stale record to clean up. `rev` starts at the hub's start time, so it never repeats across hub runs (open stations cache panel modules by `?rev=`).
 
 | `http` | Path prefixes (e.g. `/ograf/v1`) forwarded to the backend as NATS requests on `ext.<id>.http` |
 | `properties`, `commands`, `events` | The extension's interface (a W3C Thing Description's properties/actions/events, with actions called commands), each with a small JSON Schema subset: KV keys it owns (`<id>.…`, `config.<id>.…`, `channel.<id>.…`; `readOnly` marks read-only properties, `"persist": false` keeps one of the extension's own keys out of `data/state.json`), commands (`input`, `output`, `keys`, `scope`, `safe`, `idempotent`) and events (`data`, or a `subject` for a stream). `declarationIssues` warns about broken entries |
@@ -165,7 +164,7 @@ Operator **commands** are declared in the manifest (`"commands"`: input/output s
 
 **Backend process contract** (every language): env `STUDIO_NATS_URL` (TCP) / `STUDIO_NATS_WS_URL` (WebSocket, used by the Node SDK), `STUDIO_KV_BUCKET`, `STUDIO_EXTENSION` (JSON), `STUDIO_FILES_DIR`, `STUDIO_HTTP_URL`, `STUDIO_HOME` (also the working directory); publish `ext.<id>.ready` when up; on `ext.<id>.shutdown` or stdin EOF, clean up and exit (the hub then sends SIGTERM at 1.5 s, SIGKILL at 3 s). stdout/stderr go to the hub log. A node a backend announced is shown offline everywhere when it dies: consumers derive online from the owner's status record (`ext.<id>`), so nothing has to rewrite the node.
 
-JS backend `ctx`: `params`, `channels`, `events`, `commands`, `bus`, `kv`, `files`, `config`, `env`, `log/warn/error`, `createPresenter()`. Backends in other languages use the same contract with their official NATS client (no SDK ships for them yet). Panel `ctx`: scoped `bus`/`kv` (subscriptions are released on unmount; `kv.write` toasts a failed parameter write), `backend` (the owning backend's `{ online, status }` with `onChange`), `van`, `ui`, `t`, `header`, `state`, `files`, `commands`, `presenter`, `toast`, `setTitle`, `addDisposer`, and more (built by `panel-ctx.js`'s `createExtendContext`, with `ctx.header` and the host plumbing in `layout-engine.js`). A panel's `mount()` returns its cleanup, or registers one with `ctx.addDisposer`; no other release protocol is supported.
+JS backend `ctx`: `params`, `channels`, `events`, `commands`, `bus`, `kv`, `files`, `config`, `env`, `log/warn`, `createPresenter()`. Backends in other languages use the same contract with their official NATS client (no SDK ships for them yet). Panel `ctx`: scoped `bus`/`kv` (subscriptions are released on unmount; `kv.write` toasts a failed parameter write), `backend` (the owning backend's `{ online, status }` with `onChange`), `van`, `ui`, `t`, `header`, `state`, `files`, `commands`, `presenter`, `toast`, `setTitle`, `addDisposer`, `suspended`/`onSuspend(fn)` (hidden-tab suspension, see "Things that look odd"), and more (built by `panel-ctx.js`'s `createExtendContext`, with `ctx.header` and the host plumbing in `layout-engine.js`). A panel's `mount()` returns its cleanup, or registers one with `ctx.addDisposer`; no other release protocol is supported.
 
 Hot reload: the extensions folder is polled (size + mtime, 2 s, batched and debounced). Saving a UI file bumps the extension's `rev` and open panels remount; saving any other file restarts the backend; a new folder is discovered and started.
 
@@ -221,24 +220,23 @@ Rules of thumb: *anything a browser or output page may fetch* → `files/`; *sta
 npm start                 # go run ./core/studio-hub → http://localhost:8080, NATS on :4222
 npm test                  # go vet ./... && go test ./... && the OGraf/lyrics workflow tests
 npm run build:release     # release build for this machine + smoke test
-npm run bench             # end-to-end benchmark: the Go hub with real browser clients
 node --check <file>       # the only "compiler" for UI, extension and Node SDK files
 ```
 
 ### Verification
 
 1. **Never use the user's live hub or its `data/`, `files/` and `nats/`.** Copy `public/`, `ext/`, `files/`, `sdk/` and `package.json` to a scratch directory and run the hub with `STUDIO_ROOT=<copy>` (its own `data/`, `files/`, `nats/` then live there), a spare `PORT` and a spare `NATS_PORT` (or `-1`). Do not touch whatever is on 8080 or 4222. Deleting `data/` once cost the user their saved state.
-2. Point extension configs at copies of third-party folders (`../lenverse`, `../web-overlays`) when a test writes to them; the lyrics backend's setlist API writes real LenVerse list files (the Rundown imports them).
+2. Point extension configs at copies of third-party folders (`../lenverse`, `../web-overlays`) when a test writes to them; the lyrics backend reads LenVerse song and list files (the Rundown imports setlists).
 3. Drive the UI with headless Chrome over CDP and assert on DOM and KV state, not just screenshots. Check for zero console errors. Any NATS client can assert on bus and KV directly.
 4. Core changes (`core/`) need a rebuild and hub restart; run them under `go build -race` at least once. UI and extension files hot-reload.
-5. Run `go vet ./...` and `go test ./...` for Go, `node --check` over JS you touched, `python3 -m py_compile` for Python, and JSON files through a parser.
+5. Run `go vet ./...` and `go test ./...` for Go, `node --check` over JS you touched, and JSON files through a parser.
 
 ### Conventions
 
 - **No migrations or compatibility shims (for now).** The project is in early development: when a key, format, id or URL changes, change it everywhere and delete the old one. Do not add code that converts old saved state, redirects old URLs or accepts old names; reset `data/state.json` instead.
-- **Respect the build boundary** (see Motivations). Go only in the core (`core/`); plain ESM and plain Python elsewhere, no transpile-only syntax.
+- **Respect the build boundary** (see Motivations). Go only in the core (`core/`); plain ESM elsewhere, no transpile-only syntax.
 - **Keep the layers separate.** Bus/KV in nats-server itself (configured in `natsserver.go`) and the official clients (`public/bus-client.js` and its modules wrap nats.js); manifests are read in `manifest.go` only (the hub), while browsers read the resolved `manifest.json` over HTTP and `ext.<id>` carries the live status (`public/extensions.js` derives panels, outputs and commands from the two), process exit only updates `ext.<id>`, UI delivery is `ui.go`; extension lifecycle in `ext.go`/`runtime.go`/`supervisor.go`; HTTP in `httpserver.go`/`files.go`; UI composition in `layout-engine.js`/`shell.js`. Extensions use only the public contract (env, subjects, KV, SDK `ctx`).
-- **Official NATS clients only.** nats.go in the core, nats.js (vendored unmodified; update by replacing the folder) in the browser and the Node SDK, nats-py in Python. Do not write protocol code.
+- **Official NATS clients only.** nats.go in the core, nats.js (vendored unmodified; update by replacing the folder) in the browser and the Node SDK. Do not write protocol code.
 - **One implementation per concept, per language.** Subject rules exist twice, in `public/subject.js` (browser and Node) and `core/hub/subject.go`, kept identical (`subject_test.go` mirrors the JS cases). The presenter helper lives in `sdk/node`; `Supervisor` runs every backend. Extend these instead of copying.
 - **The wire protocol is NATS.** Do not add a hub-specific protocol or a translating gateway; if a client needs something, it is a subject (a service for commands), a KV key, or (only for bootstrapping) `/api/info`. `public/bus-client.js` keeps its public API stable for panels and output pages.
 - **Panels must not keep module-level state** (two instances can be mounted at once). The deliberate exception is per-page *sharing*: the OGraf selection (`ext/ograf/common.js`) so a source picked in Sources/Compositor shows in the Inspector. The **channel is per panel** (`ctx.state`), never shared: several Sources/Compositor/Preview panels may watch different channels at once.
@@ -254,7 +252,7 @@ node --check <file>       # the only "compiler" for UI, extension and Node SDK f
 
 ### Things that look odd but are deliberate
 
-- Browsers connect to the NATS WebSocket port rather than through the hub's HTTP port: the pipe costs a second socket per delivery (measured 69 % vs 23 % CPU at 60k deliveries/s). A translating gateway was measured too and removed. Benchmark (`npm run bench`) before changing the path.
+- Browsers connect to the NATS WebSocket port directly: routing deliveries through the hub's HTTP port costs a second socket each (measured 69 % vs 23 % CPU at 60k deliveries/s), and a translating gateway was measured and removed too. Measure before changing the path.
 - The Bus Monitor hides `$`-subjects and JetStream acks by default: in NATS `>` also matches JetStream's API, advisories, KV writes and every KV watch delivery.
 - The hub keeps no copy of KV: it reads the bucket when it needs a value, and persistence follows a watcher, with one direct read of the persisted prefixes on shutdown.
 - JS endpoints complete their own stats: nats.js services time only the synchronous part of a handler, and ours are async, so `services.js` adds the real processing time and errors to the endpoint's standard stats record when the work finishes. nats.js also cannot remove a single endpoint, so stopping one rebuilds the client's service (the new one starts before the old one stops).
@@ -262,14 +260,14 @@ node --check <file>       # the only "compiler" for UI, extension and Node SDK f
 - The KV bucket is memory-only on purpose: `data/state.json` is the one persistence mechanism, and only chosen prefixes reach disk.
 - Hot reload polls instead of using file-system events: identical on every OS, no descriptor per file, catches every editor's way of saving.
 - Backends learn that the hub died from stdin EOF, which works on every OS without signals or parent-death tricks.
-- Off-screen panels stay in the DOM — `hidden`, not destroyed — in the layout engine: it is what keeps VanJS bindings alive (VanJS garbage-collects bindings on detached nodes).
+- Off-screen panels stay in the DOM — `hidden`, not destroyed — in the layout engine: it is what keeps VanJS bindings alive (VanJS garbage-collects bindings on detached nodes). They are **suspended** instead of torn down: a hidden tab's bus subscriptions and KV watches go quiet (checked before decoding a message) and replay what changed when it becomes active again (`ctx.suspended` / `ctx.onSuspend` in a panel; ephemeral streams are not replayed).
 - `public/subject.js` is imported by Node code too; do not add browser-only or Node-only APIs to it.
 - Source links are parameters of the source, `ograf.<r>.<s>.link.<field>` = `"<kv key>[#<path>]"`; OGraf watches each linked key and applies it, so any parameter or output of any extension can feed a graphic field. Owners put linkable values (including `visible`) into their live records (`createPresenter({ derive })`) instead of OGraf deriving them. Text clears when hidden unless the source has a `$visible` link (so graphics can animate out with their last text). OGraf auto-manages visibility for media-linked sources and selects only the source whose graphic kind matches the item. The Media panel itself never inspects those links.
 - Displays are browser windows launched by the hub, not tabs in the operator's browser. Only the hub process can start windows on its own monitors without a click, and the displays belong to the machine the hub runs on. CDP over `--remote-debugging-pipe` is the default because fullscreen placement needs `Browser.setWindowBounds` rather than command-line window flags, and because `Emulation.getScreenInfos` reports the machine's real displays independently of the operator browser's Window Management API (which privacy browsers can farble). Chromium gets exact placement; Firefox/Safari use a direct runner with OS-level placement where available (macOS AppleScript/System Events), and the flags runner remains for kiosk mode and platforms where CDP fullscreen is awkward. Display detection falls back to a native OS probe (NSScreen, Screen API, xrandr) when no Chromium browser is installed to report it. The pipe opens no debugging port. Each Chromium/Firefox window gets a disposable profile; for Brave it is seeded with the P3A notice acknowledged, and Firefox with its welcome wizard disabled, because fresh profiles would show those bars on every start and neither has a command-line switch for it.
 
 ## Related projects (sibling folders, not part of this repo)
 
-- `../lenverse`: song library and setlists (`songs/`, `var/list/`), read by the lyrics extension and importable into the Rundown (the backend API can still write list files).
+- `../lenverse`: song library and setlists (`songs/`, `var/list/`), read by the lyrics extension and importable into the Rundown.
 - `../web-overlays`: Bible data (`static/bible/`) used by the bible extension.
 - `../SPX-GC`: source of most bundled OGraf graphics (`ASSETS/templates/ograf/`); the rest are the official EBU examples (`files/ograf/graphics/ebu-ograf/`, from <https://github.com/ebu/ograf>) and the Paper Shaders collection (`files/ograf/paper-shaders/`, from <https://github.com/paper-design/shaders>).
 - `../web-overlays`: source of the Paper Shaders registry/presets (`static/shaders/`) and the vendored `@paper-design/shaders` build adapted into `files/ograf/paper-shaders/`.

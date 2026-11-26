@@ -95,12 +95,6 @@
   },
   "commands": {
     "blackout": {},
-    "blackoutOn": {
-      "idempotent": true
-    },
-    "blackoutOff": {
-      "idempotent": true
-    },
     "full": {
       "idempotent": true,
       "input": {

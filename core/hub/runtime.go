@@ -13,7 +13,6 @@ import (
 // How an extension backend is started. The manifest's "backend" is one of:
 //
 //	"backend.js"                       Node (.js .mjs .cjs) through sdk/node/host.js: the classic ctx API
-//	"backend.py"                       Python 3 (any NATS client, e.g. nats-py, speaks the backend contract)
 //	"bin/driver"                       any executable inside the extension folder
 //	{ "command": "bin/driver" | "deno" | { "darwin-arm64": "bin/drv-mac", "windows": "bin/drv.exe", … },
 //	  "args": ["--fast"], "entry": "main.ts" }
@@ -22,7 +21,7 @@ import (
 // Platform keys: <os>-<arch> and <os> (os: darwin|macos, linux, windows; arch: arm64, amd64), then "*".
 
 type launchSpec struct {
-	Runtime string // node | python | exec
+	Runtime string // node | exec
 	Path    string // executable
 	Args    []string
 	Entry   string // absolute script/executable inside the extension (never served over HTTP)
@@ -138,12 +137,6 @@ func scriptSpec(cfg *Config, ext *extension, entry string, args []string) (*laun
 		}
 		host := filepath.Join(cfg.Root, "sdk", "node", "host.js")
 		return &launchSpec{Runtime: "node", Path: node, Args: append([]string{host}, args...), Entry: abs}, nil
-	case ".py":
-		py, err := findPython(cfg.PythonBin)
-		if err != nil {
-			return nil, err
-		}
-		return &launchSpec{Runtime: "python", Path: py, Args: append([]string{"-u", abs}, args...), Entry: abs}, nil
 	default:
 		return &launchSpec{Runtime: "exec", Path: abs, Args: args, Entry: abs}, nil
 	}
@@ -170,17 +163,4 @@ func findNode(configured string) (string, error) {
 		return p, nil
 	}
 	return "", fmt.Errorf("Node.js is needed for JavaScript extensions: install Node 22+ or set STUDIO_NODE")
-}
-
-// findPython: the configured python (STUDIO_PYTHON), or python3 / python / py on PATH.
-func findPython(configured string) (string, error) {
-	if configured != "" {
-		return configured, nil
-	}
-	for _, name := range []string{"python3", "python", "py"} {
-		if p, err := exec.LookPath(name); err == nil {
-			return p, nil
-		}
-	}
-	return "", fmt.Errorf("Python 3 is needed for Python extensions: install it or set STUDIO_PYTHON")
 }

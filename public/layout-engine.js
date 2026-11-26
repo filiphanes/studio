@@ -17,8 +17,10 @@
  * swaps its host, and no other panel is rebuilt, moved or re-connected (no iframe reloads, no resize
  * churn, no focus loss). Hosts live in their pane's body and move only on structural edits, with
  * `moveBefore` where the engine has it; panels behind an inactive tab stay in the DOM (hidden, never
- * destroyed), so reactive bindings (VanJS) inside panels keep working. Maximize (solo) is CSS on the
- * tree as it stands, never a re-parent. Every mount runs inside an error boundary.
+ * destroyed), so reactive bindings (VanJS) inside panels keep working — and they are suspended while
+ * hidden (no bus or KV delivery to a panel nobody can see, replayed when its tab is shown again).
+ * Maximize (solo) is CSS on the tree as it stands, never a re-parent. Every mount runs inside an error
+ * boundary.
  */
 import van from 'vanjs-core';
 import { t } from '@studio/i18n';
@@ -39,7 +41,7 @@ export function emptyPane(panel = null) {
 }
 
 /** Validate/repair a tree. */
-export function normalizeTree(node, seen = new Set()) {
+function normalizeTree(node, seen = new Set()) {
   const fresh = (id, prefix) => {
     const v = typeof id === 'string' && id && !seen.has(id) ? id : uid(prefix);
     seen.add(v);
@@ -478,10 +480,16 @@ export class LayoutEngine {
    *  signature changes, so switching tabs or panels never touches the other panes. */
   #syncPane(meta, node) {
     const active = node.tabs.find((t) => t.id === node.activePanel) ?? node.tabs[0];
+    // Solo (maximize) hides every other pane with CSS; those panels are not on screen either.
+    const paneVisible = !this.solo || this.solo === node.id;
     for (let i = 0; i < node.tabs.length; i++) {
       const tab = node.tabs[i];
       const host = this.#host(tab);
       host.el.hidden = tab.id !== active.id;
+      // A tab behind another one stays mounted (its bindings must survive) but is silenced: no bus
+      // subscription, KV watch or backend listener of its panel runs while nobody can see it.
+      host.suspended = !paneVisible || tab.id !== active.id;
+      this.#applySuspension(host);
       this.#place(meta.hosts, host.el, i);
     }
     this.#trim(meta.hosts, node.tabs.length);
@@ -748,6 +756,25 @@ export class LayoutEngine {
 
   // ───────────────────────── panel hosts & error boundary ─────────────────────────
 
+  /**
+   * A hidden host's panel delivers nothing: its ctx suspends the panel's bus subscriptions and KV
+   * watches and stops calling its backend listeners; resuming replays KV state and the backend record,
+   * so the tab is current the moment it is shown. The host is never unmounted for this (hidden panels
+   * keep their VanJS bindings and their DOM, see `#syncPane`).
+   */
+  #applySuspension(host, { force = false } = {}) {
+    const on = !!host.suspended;
+    if (!force && host.suspendState === on) return;
+    host.suspendState = on;
+    const ctx = host.instance?.ctx;
+    if (!ctx?.setSuspended) return;
+    try {
+      ctx.setSuspended(on);
+    } catch (err) {
+      this.#runtimeError(host, err);
+    }
+  }
+
   #host(tab) {
     let host = this.hosts.get(tab.id);
     if (!host) {
@@ -764,6 +791,8 @@ export class LayoutEngine {
         token: null,
         errors: 0,
         mo: null,
+        suspended: false,
+        suspendState: false,
       };
       host.mo = new MutationObserver(() => host.toolbar.parentElement && this.#fitSoon(host.toolbar.parentElement));
       host.mo.observe(host.toolbar, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
@@ -848,6 +877,7 @@ export class LayoutEngine {
       if (host.token !== token) return this.#teardown({ mod, ctx, ret, container });
       host.instance = { mod, ctx, ret, container };
       host.status = 'mounted';
+      this.#applySuspension(host, { force: true }); // a hidden tab mounts already suspended
       this.#markFocusedUsed(); // async mounts finish after render(); the focused pane's panel may just have appeared
     } catch (err) {
       this.#teardown({ mod, ctx, ret: null, container });
@@ -988,10 +1018,41 @@ export class LayoutEngine {
       add,
     };
 
+    let suspendState = false;
+    let suspendGen = 0;
+    const suspendHooks = new Set();
     const ctx = {
       instanceId: host.tabId,
       container,
       header,
+      // Hidden-for-now (an inactive tab): the panel's own controls still work, but nothing is delivered.
+      // Panels may use this (or `onSuspend`) for their own timers; the automatic part lives in the ctx.
+      suspended: suspendState,
+      onSuspend: (fn) => {
+        suspendHooks.add(fn);
+        ctx.addDisposer(() => suspendHooks.delete(fn));
+        return () => suspendHooks.delete(fn);
+      },
+      setSuspended: (on) => {
+        on = !!on;
+        if (suspendState === on) return;
+        suspendState = on;
+        ctx.suspended = on;
+        // Hooks run on a microtask: this is called from render(), and a panel's replay must not
+        // re-enter the engine mid-render. Microtasks still run before the frame is painted, so a
+        // resumed tab is up to date in the same frame.
+        const gen = ++suspendGen;
+        queueMicrotask(() => {
+          if (gen !== suspendGen) return; // flipped again meanwhile
+          for (const fn of [...suspendHooks]) {
+            try {
+              fn(on);
+            } catch (err) {
+              this.#runtimeError(host, err);
+            }
+          }
+        });
+      },
       state: {
         get: () => structuredClone(host.tab.state ?? {}),
         set: (patch) => {
@@ -1005,10 +1066,6 @@ export class LayoutEngine {
         if (el) el.textContent = title;
       },
       reportError: (err) => this.#runtimeError(host, err),
-      replaceWith: (panelId) => {
-        const f = this.#findTab(host.tabId);
-        if (f) this.setPanel(f.pane.id, host.tabId, panelId);
-      },
       listPanels: () => this.opts.getPanels(),
       addDisposer: (fn) => disposers.add(fn),
       dispose: () => {
@@ -1043,6 +1100,7 @@ export class LayoutEngine {
     host.token = null;
     const inst = host.instance;
     host.instance = null;
+    host.suspendState = false; // the next ctx starts unsuspended; #mount reapplies the host's state
     if (inst) this.#teardown(inst);
     host.el.replaceChildren();
     host.toolbar.replaceChildren();

@@ -66,13 +66,6 @@
           "type": "string",
           "titleKey": "schemas.list.name"
         },
-        "format": {
-          "const": 2,
-          "titleKey": "schemas.list.format",
-          "x-ui": {
-            "readOnly": true
-          }
-        },
         "items": {
           "type": "array",
           "items": {

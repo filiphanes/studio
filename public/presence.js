@@ -67,9 +67,6 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
   const keyFor = (layoutId) => `${PREFIX}${layoutId}.${clientId}`;
   const now = () => (typeof bus.now === 'function' ? bus.now() : Date.now());
   let offWatch = null;
-  let offStatus = null;
-  let heartbeat = 0;
-  let cleanupTimer = 0;
   let started = false;
   let queued = false;
 
@@ -119,14 +116,8 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
   };
 
   return {
-    get clientId() {
-      return clientId;
-    },
     get name() {
       return currentName;
-    },
-    get layout() {
-      return currentLayout;
     },
     /** Who is on this layout, with this tab first. */
     list() {
@@ -169,7 +160,7 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
         // Heartbeats update `updated` in place; only a name, layout or membership change redraws the header.
         if (!previous || previous.name !== name || previous.layout !== layoutId) emit();
       });
-      offStatus = bus.on?.('status', (status) => status === 'online' && put()) ?? null;
+      bus.on?.('status', (status) => status === 'online' && put());
       // Once the replay is in, drop names left behind by a tab that crashed or was closed hard.
       offWatch.ready?.then(() => {
         if (!started) return;
@@ -177,27 +168,12 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
         put();
       });
       put();
-      heartbeat = setInterval(put, HEARTBEAT_MS);
-      cleanupTimer = setInterval(cleanStale, CLEANUP_MS);
+      setInterval(put, HEARTBEAT_MS);
+      setInterval(cleanStale, CLEANUP_MS);
       document.addEventListener('visibilitychange', visibility);
       addEventListener('pagehide', leave); // pagehide, not beforeunload: the page stays in the back/forward cache
       addEventListener('pageshow', restore);
       addEventListener('storage', storage);
-      emit();
-    },
-    stop() {
-      if (!started) return;
-      started = false;
-      clearInterval(heartbeat);
-      clearInterval(cleanupTimer);
-      offWatch?.();
-      offStatus?.();
-      document.removeEventListener('visibilitychange', visibility);
-      removeEventListener('pagehide', leave);
-      removeEventListener('pageshow', restore);
-      removeEventListener('storage', storage);
-      remove(currentLayout);
-      entries.clear();
       emit();
     },
   };

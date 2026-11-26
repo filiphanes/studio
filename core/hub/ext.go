@@ -1,16 +1,17 @@
 package hub
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -19,8 +20,8 @@ import (
 // Manager orchestrates extensions: it discovers ext/<id>/manifest.json and, for each known one, restores its
 // persisted KV keys and runs its backend when enabled. The parts live elsewhere:
 //
-//	manifest.go  reading and checking manifests (pure)       process.go   a backend's process lifecycle
-//	runtime.go   how a backend is started (Node/Python/exec) control.go   the NATS service studio-hub
+//	manifest.go  reading and checking manifests (pure)   process.go  a backend's process lifecycle
+//	runtime.go   how a backend is started (Node/exec)    control.go  the NATS service studio-hub
 //	watch.go     polling the folder for hot reload
 //
 // Nothing an extension declares is copied into KV: browsers read the resolved manifest (/ext/<id>/manifest.json,
@@ -40,13 +41,21 @@ type extension struct {
 	sup                  *Supervisor
 	stdin                io.WriteCloser
 	status               string
-	runtime              string
 	pid                  int
 	startedAt            int64
-	lastExit             map[string]any
 	lastError            *string
 	stderrTail           []string
 	opMu                 sync.Mutex
+
+	// enabled caches config.ext.<id>.enabled (isEnabled): the manager reads it from KV at discovery and every apply,
+	// and follows later writes with a KV watcher, so no status update needs a JetStream round trip. Guarded by m.mu.
+	enabled bool
+
+	// pubMu serializes writes of ext.<id>; pubSeq numbers each snapshot (under m.mu) and pubDone records the last
+	// one written (under pubMu), so an older record can never overwrite a newer one when the Puts race.
+	pubMu   sync.Mutex
+	pubSeq  uint64
+	pubDone uint64
 }
 
 type Manager struct {
@@ -67,6 +76,16 @@ type Manager struct {
 	shuttingDown bool
 	scanMu       sync.Mutex
 	watcher      *pollWatcher
+	cfgWatch     context.CancelFunc // stops the config.ext.<id> watcher (Shutdown)
+
+	// routes is the HTTP mount table, rebuilt under m.mu when a manifest or a status (disabled) changes and read
+	// lock-free on every request: HTTP routing never waits for the manager lock.
+	routes atomic.Pointer[[]httpRoute]
+}
+
+// httpRoute is one declared HTTP mount prefix of an extension that may serve requests.
+type httpRoute struct {
+	prefix, id, status string
 }
 
 func newManager(cfg *Config, kv *KV, nc *nats.Conn, pers *Persist, log *Logger) *Manager {
@@ -85,8 +104,47 @@ func (m *Manager) Init() error {
 		return err
 	}
 	m.scan(false)
+	m.watchConfig()
 	m.watcher = newPollWatcher(m.dir, m.cfg.WatchEvery, m.onFsChanges, m.log)
 	return nil
+}
+
+// watchConfig follows only config.ext.* so the enabled cache stays current without a KV Get on every status
+// update: a client writing the key directly (nats kv put) still takes effect, exactly as when isEnabled read it
+// per call. The watch is filtered by JetStream and raw, so a fader write or a presence heartbeat is never delivered
+// to the hub's consumer and no value is JSON-converted on arrival; only a matching config record is parsed, for
+// `enabled`. It only refreshes the cache; like before, an enable/disable happens on the next apply (toggle,
+// reload, restart).
+func (m *Manager) watchConfig() {
+	ctx, cancel := context.WithCancel(context.Background())
+	m.mu.Lock()
+	m.cfgWatch = cancel
+	m.mu.Unlock()
+	if err := m.kv.WatchRawPattern(ctx, "config.ext.>", m.onConfigChange); err != nil {
+		m.log.Warn("cannot watch config.ext.*: %v (enable state stays as read at startup)", err)
+	}
+}
+
+// onConfigChange applies one KV delivery to the enabled cache: config.ext.<id> (the whole value, or its removal →
+// enabled). The watch is filtered, so this only re-checks the shape of the key; a matching record is decoded for
+// `enabled` alone (a value that is not an object with that field means "unset" → enabled).
+func (m *Manager) onConfigChange(key string, value []byte, deleted bool) {
+	id, ok := strings.CutPrefix(key, "config.ext.")
+	if !ok || id == "" || strings.Contains(id, ".") {
+		return
+	}
+	var cfg struct {
+		Enabled *bool `json:"enabled"`
+	}
+	var enabled *bool
+	if !deleted && json.Unmarshal(value, &cfg) == nil {
+		enabled = cfg.Enabled
+	}
+	m.mu.Lock()
+	if ext := m.exts[id]; ext != nil {
+		ext.enabled = enabledValue(ext, enabled)
+	}
+	m.mu.Unlock()
 }
 
 // ───────────────────────── discovery and the enable/disable steps ─────────────────────────
@@ -118,15 +176,20 @@ func (m *Manager) scan(restart bool) {
 		}
 		found[rec.id] = true
 		m.mu.Lock()
-		if ext := m.exts[rec.id]; ext != nil {
+		ext, added := m.exts[rec.id], false
+		if ext != nil {
 			ext.manifest, ext.dirPath, ext.dirName = rec.manifest, rec.dirPath, rec.dirName
 			ext.rev++
 		} else {
 			rec.rev, rec.status = m.firstRev, "stopped"
+			rec.enabled = enabledValue(rec, nil) // unset → enabled; apply() reads config.ext.<id> right after
 			m.exts[rec.id] = rec
-			m.log.Info("extension discovered: %s (%s v%s)", rec.id, rec.manifest.name(rec.id), rec.manifest.version())
+			added = true
 		}
 		m.mu.Unlock()
+		if added {
+			m.log.Info("extension discovered: %s (%s v%s)", rec.id, rec.manifest.name(rec.id), rec.manifest.version())
+		}
 	}
 	m.mu.RLock()
 	var removed, all []*extension
@@ -142,8 +205,12 @@ func (m *Manager) scan(restart bool) {
 		m.stop(ext)
 		m.mu.Lock()
 		delete(m.exts, ext.id)
+		m.rebuildRoutesLocked()
 		m.mu.Unlock()
+		// Under pubMu, so a status write that is already in flight lands before the deletion, never after it.
+		ext.pubMu.Lock()
 		m.kv.Delete("ext." + ext.id)
+		ext.pubMu.Unlock()
 		m.log.Info("extension removed: %s", ext.id)
 	}
 	slices.SortFunc(all, func(a, b *extension) int { return strings.Compare(a.id, b.id) })
@@ -156,17 +223,54 @@ func (m *Manager) scan(restart bool) {
 // in the UI could enable it again.
 const shellExtension = "shell"
 
-func (m *Manager) isEnabled(ext *extension) bool {
+// enabledValue: the effective enable state for one config.ext.<id> value (nil when unset or unusable): the shell is
+// always enabled; otherwise the config decides, and an unset value means enabled.
+func enabledValue(ext *extension, cfg *bool) bool {
 	if ext.id == shellExtension {
 		return true
 	}
+	return cfg == nil || *cfg
+}
+
+// configEnabled reads config.ext.<id>.enabled from KV; nil when the key is absent or not shaped like it (no lock
+// held: this is a JetStream round trip).
+func (m *Manager) configEnabled(id string) *bool {
 	var cfg struct {
 		Enabled *bool `json:"enabled"`
 	}
-	if m.kv.GetInto("config.ext."+ext.id, &cfg) && cfg.Enabled != nil {
-		return *cfg.Enabled
+	if m.kv.GetInto("config.ext."+id, &cfg) {
+		return cfg.Enabled
 	}
-	return ext.manifest.Enabled == nil || *ext.manifest.Enabled
+	return nil
+}
+
+// refreshEnabled re-reads config.ext.<id> and caches it; it returns the value it cached.
+func (m *Manager) refreshEnabled(ext *extension) bool {
+	var cfg *bool
+	if ext.id != shellExtension {
+		cfg = m.configEnabled(ext.id)
+	}
+	m.mu.Lock()
+	ext.enabled = enabledValue(ext, cfg)
+	enabled := ext.enabled
+	m.mu.Unlock()
+	return enabled
+}
+
+// isEnabled is the cached enable state. The caller must not hold m.mu (a read lock taken while holding one can
+// deadlock against a waiting writer).
+func (m *Manager) isEnabled(ext *extension) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return ext.enabled
+}
+
+// manifestOf returns a snapshot of the extension's manifest: the struct is replaced (never mutated) under m.mu by
+// discovery and reload, and its slices/raw messages are immutable, so a copy read outside the lock is safe.
+func (m *Manager) manifestOf(ext *extension) manifest {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return ext.manifest
 }
 
 // apply brings an extension to its wanted state. Every known extension's saved KV keys are restored first (a
@@ -174,14 +278,15 @@ func (m *Manager) isEnabled(ext *extension) bool {
 func (m *Manager) apply(ext *extension, restart bool) {
 	ext.opMu.Lock()
 	defer ext.opMu.Unlock()
+	man := m.manifestOf(ext)
 	// Registered whether enabled or not: persistence covers every "<id>." key minus its `"persist": false` properties.
-	m.pers.Register(ext.id, ext.manifest.ephemeralPatterns(ext.id))
+	m.pers.Register(ext.id, man.ephemeralPatterns(ext.id))
 	m.pers.Restore(ext.id)
-	for _, issue := range ext.manifest.declarationIssues(ext.id) {
+	for _, issue := range man.declarationIssues(ext.id) {
 		m.log.Warn("extension %s: %s", ext.id, issue)
 	}
-	if m.isEnabled(ext) {
-		if ext.manifest.hasBackend() {
+	if m.refreshEnabled(ext) {
+		if man.hasBackend() {
 			if restart && ext.sup != nil && ext.sup.Running() {
 				m.stop(ext)
 			}
@@ -189,44 +294,39 @@ func (m *Manager) apply(ext *extension, restart bool) {
 				m.start(ext)
 			}
 		} else {
-			m.mu.Lock()
-			ext.status = "ui-only"
-			m.mu.Unlock()
+			m.setStatus(ext, "ui-only")
 		}
 	} else {
 		m.stop(ext)
-		m.mu.Lock()
-		ext.status = "disabled"
-		m.mu.Unlock()
+		m.setStatus(ext, "disabled")
 	}
-	m.mu.Lock()
 	m.publish(ext)
+}
+
+// setStatus changes the status under m.mu; the caller publishes the record afterwards (publish snapshots under the
+// lock and writes ext.<id> outside it).
+func (m *Manager) setStatus(ext *extension, status string) {
+	m.mu.Lock()
+	ext.status = status
 	m.mu.Unlock()
 }
 
 // ───────────────────────── the status record ext.<id> ─────────────────────────
 
-// info is the ext.<id> record: the backend's dynamic state, plus the catalogs derived from its locales/ folder.
-// The static manifest (name, description, version, author, panels, outputs, i18n, backend) is served at
-// /ext/<id>/manifest.json and fetched by the browser once per rev; copying it into every status update is
-// what made this value large.
+// info is the ext.<id> record: the backend's dynamic state. The static manifest (name, description, version,
+// author, panels, outputs, i18n, backend) is served at /ext/<id>/manifest.json and fetched by the browser once
+// per rev; copying it into every status update is what made this value large. m.mu held.
 func (m *Manager) info(ext *extension) map[string]any {
 	restarts := 0
 	if ext.sup != nil {
 		restarts = ext.sup.Restarts()
 	}
-	rec := map[string]any{"enabled": m.isEnabled(ext), "status": ext.status, "restarts": restarts, "rev": ext.rev}
-	if ext.runtime != "" {
-		rec["runtime"] = ext.runtime
-	}
+	rec := map[string]any{"enabled": ext.enabled, "status": ext.status, "restarts": restarts, "rev": ext.rev}
 	if ext.pid != 0 {
 		rec["pid"] = ext.pid
 	}
 	if ext.startedAt != 0 {
 		rec["startedAt"] = ext.startedAt
-	}
-	if ext.lastExit != nil {
-		rec["lastExit"] = ext.lastExit
 	}
 	if ext.lastError != nil {
 		rec["lastError"] = *ext.lastError
@@ -234,28 +334,90 @@ func (m *Manager) info(ext *extension) map[string]any {
 	return rec
 }
 
-// publish writes ext.<id>; m.mu held.
+// statusUpdate is one pending write of ext.<id>: the record as of seq, snapshotted under m.mu so that transitions
+// stay ordered, and written after unlocking by writeStatus.
+type statusUpdate struct {
+	ext *extension
+	seq uint64
+	rec map[string]any
+}
+
+// statusUpdateLocked numbers and snapshots the record, and refreshes the HTTP route table (it depends on the
+// extension's status). m.mu held.
+func (m *Manager) statusUpdateLocked(ext *extension) statusUpdate {
+	ext.pubSeq++
+	m.rebuildRoutesLocked()
+	return statusUpdate{ext: ext, seq: ext.pubSeq, rec: m.info(ext)}
+}
+
+// publish snapshots ext.<id> under the lock and writes it outside: the JetStream Put must never hold m.mu, which
+// every HTTP request reads for routing.
 func (m *Manager) publish(ext *extension) {
-	m.kv.PutValue("ext."+ext.id, m.info(ext))
+	m.mu.Lock()
+	u := m.statusUpdateLocked(ext)
+	m.mu.Unlock()
+	m.writeStatus(u)
+}
+
+// writeStatus writes one snapshot. Writes of the same extension are serialized, and a record older than the last
+// one written is dropped, so concurrent Puts can never leave an older status in KV. A removed extension's record is
+// not written at all (scan deletes the key).
+func (m *Manager) writeStatus(u statusUpdate) {
+	u.ext.pubMu.Lock()
+	defer u.ext.pubMu.Unlock()
+	if u.seq <= u.ext.pubDone {
+		return
+	}
+	m.mu.RLock()
+	current := m.exts[u.ext.id] == u.ext
+	m.mu.RUnlock()
+	if !current {
+		return
+	}
+	if _, err := m.kv.PutValue("ext."+u.ext.id, u.rec); err != nil {
+		m.log.Warn("could not write ext.%s: %v", u.ext.id, err)
+		return
+	}
+	u.ext.pubDone = u.seq
 }
 
 // ───────────────────────── lookups for the HTTP side ─────────────────────────
 
-// HTTPRoute finds the extension that declared the longest prefix of pathname ("http": ["/ograf/v1"]).
-func (m *Manager) HTTPRoute(pathname string) (id, prefix, status string, ok bool) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
+// rebuildRoutesLocked rebuilds the extension HTTP mount table (m.mu held). It is called whenever a manifest or a
+// status changes; HTTPRoute then reads it with one atomic load, so request routing never waits for m.mu.
+func (m *Manager) rebuildRoutesLocked() {
+	routes := []httpRoute{}
 	for _, ext := range m.exts {
 		if !ext.manifest.hasBackend() || ext.status == "disabled" {
 			continue
 		}
 		for _, p := range ext.manifest.httpPrefixes() {
-			if (pathname == p || strings.HasPrefix(pathname, p+"/")) && len(p) > len(prefix) {
-				id, prefix, status, ok = ext.id, p, ext.status, true
-			}
+			routes = append(routes, httpRoute{prefix: p, id: ext.id, status: ext.status})
 		}
 	}
-	return
+	// Longest prefix first: the first match is the winner.
+	slices.SortFunc(routes, func(a, b httpRoute) int {
+		if c := len(b.prefix) - len(a.prefix); c != 0 {
+			return c
+		}
+		return strings.Compare(a.prefix, b.prefix)
+	})
+	m.routes.Store(&routes)
+}
+
+// HTTPRoute finds the extension that declared the longest prefix of pathname ("http": ["/ograf/v1"]). It never
+// takes m.mu: the table is an immutable snapshot swapped by rebuildRoutesLocked.
+func (m *Manager) HTTPRoute(pathname string) (id, prefix, status string, ok bool) {
+	routes := m.routes.Load()
+	if routes == nil {
+		return "", "", "", false
+	}
+	for _, r := range *routes {
+		if pathname == r.prefix || strings.HasPrefix(pathname, r.prefix+"/") {
+			return r.id, r.prefix, r.status, true
+		}
+	}
+	return "", "", "", false
 }
 
 // StaticDir returns an extension's folder and the backend file that must not be served.
@@ -266,11 +428,7 @@ func (m *Manager) StaticDir(id string) (dir, deny string, ok bool) {
 	if ext == nil {
 		return "", "", false
 	}
-	var entry string
-	if json.Unmarshal(ext.manifest.Backend, &entry) == nil && entry != "" {
-		deny = strings.TrimPrefix(path.Clean(entry), "./")
-	}
-	return ext.dirPath, deny, true
+	return ext.dirPath, ext.manifest.backendEntry, true
 }
 
 func (m *Manager) HasExtension(id string) bool {
@@ -350,6 +508,9 @@ func (m *Manager) Toggle(id string, enabled bool) error {
 	if _, err := m.kv.PutValue(key, cfg); err != nil {
 		return err
 	}
+	m.mu.Lock()
+	ext.enabled = enabledValue(ext, &enabled) // apply re-reads it, but a concurrent publish must not show the old value
+	m.mu.Unlock()
 	if ext.sup != nil {
 		ext.sup.ResetBackoff()
 	}
@@ -363,7 +524,8 @@ func (m *Manager) Restart(id string) error {
 	if err != nil {
 		return err
 	}
-	if !ext.manifest.hasBackend() {
+	man := m.manifestOf(ext)
+	if !man.hasBackend() {
 		return fmt.Errorf("%q has no backend", id)
 	}
 	if !m.isEnabled(ext) {
@@ -403,13 +565,17 @@ func (m *Manager) Reload(id string) error {
 	if err != nil {
 		return err
 	}
-	rec, err := readManifest(ext.dirPath, ext.dirName)
+	m.mu.RLock()
+	dirPath, dirName := ext.dirPath, ext.dirName
+	m.mu.RUnlock()
+	rec, err := readManifest(dirPath, dirName)
 	if err != nil {
 		return fmt.Errorf("manifest error: %v", err)
 	}
 	m.mu.Lock()
 	ext.manifest = rec.manifest
 	ext.rev++
+	m.rebuildRoutesLocked() // the declared HTTP prefixes may have changed
 	rev := ext.rev
 	m.mu.Unlock()
 	if ext.sup != nil {
@@ -423,6 +589,10 @@ func (m *Manager) Reload(id string) error {
 func (m *Manager) Shutdown() {
 	m.mu.Lock()
 	m.shuttingDown = true
+	if m.cfgWatch != nil {
+		m.cfgWatch()
+		m.cfgWatch = nil
+	}
 	all := make([]*extension, 0, len(m.exts))
 	for _, e := range m.exts {
 		all = append(all, e)
@@ -449,8 +619,10 @@ func (m *Manager) onFsChanges(changes map[string][]string) {
 	m.mu.RLock()
 	shutting := m.shuttingDown
 	known := map[string]*extension{}
+	dirs := map[string]string{}
 	for _, e := range m.exts {
 		known[e.dirName] = e
+		dirs[e.dirName] = e.dirPath
 	}
 	m.mu.RUnlock()
 	if shutting {
@@ -458,7 +630,7 @@ func (m *Manager) onFsChanges(changes map[string][]string) {
 	}
 	rescan := false
 	for dirName := range changes {
-		if ext := known[dirName]; ext == nil || !exists(filepath.Join(ext.dirPath, "manifest.json")) {
+		if ext := known[dirName]; ext == nil || !exists(filepath.Join(dirs[dirName], "manifest.json")) {
 			rescan = true
 			delete(known, dirName)
 		}
@@ -477,20 +649,21 @@ func (m *Manager) onFsChanges(changes map[string][]string) {
 // anything else (the manifest, backend code) reloads the extension and restarts its backend.
 func (m *Manager) onFsChange(ext *extension, files []string) {
 	m.mu.RLock()
-	ui := ext.manifest.uiFiles(ext.dirPath)
+	id, ui := ext.id, ext.manifest.uiFiles(ext.dirPath) // both immutable for a rev; uiFiles is precomputed
 	m.mu.RUnlock()
 	for _, f := range files {
 		if f == "" || f == "manifest.json" || !(ui[f] || strings.HasPrefix(f, "panels/") || strings.HasPrefix(f, "locales/") || uiExtRe.MatchString(f)) {
-			m.log.Info("[%s] files changed (%s); reloading backend + UI", ext.id, strings.Join(files, ", "))
-			if err := m.Reload(ext.id); err != nil {
+			m.log.Info("[%s] files changed (%s); reloading backend + UI", id, strings.Join(files, ", "))
+			if err := m.Reload(id); err != nil {
 				m.log.Error("hot reload failed: %v", err)
 			}
 			return
 		}
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	ext.rev++
-	m.log.Info("[%s] UI changed (%s); hot-reloading panels (rev %d)", ext.id, strings.Join(files, ", "), ext.rev)
+	rev := ext.rev
+	m.mu.Unlock()
+	m.log.Info("[%s] UI changed (%s); hot-reloading panels (rev %d)", id, strings.Join(files, ", "), rev)
 	m.publish(ext)
 }

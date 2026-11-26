@@ -144,7 +144,6 @@
   "channels.mode": "Renderovanie",
   "channels.realtime": "Realtime",
   "channels.nonRealtime": "Non-realtime",
-  "channels.add": "Pridať kanál…",
   "channels.resolution": "Rozlíšenie",
   "channels.rename": "Premenovať kanál…",
   "channels.copyUrl": "Kopírovať URL pre OBS",

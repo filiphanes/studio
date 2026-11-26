@@ -82,7 +82,7 @@ const engine = new LayoutEngine(document.getElementById('workspace'), {
   getPanelDef,
   getPanels,
   loadPanelModule,
-  extendContext: createExtendContext({ shell: { openExtensionManager, openUrl, get mode() { return mode.val; } } }),
+  extendContext: createExtendContext({ shell: { openExtensionManager, openUrl } }),
   onChange: saveLayout,
 });
 

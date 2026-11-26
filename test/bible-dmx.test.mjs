@@ -194,8 +194,8 @@ test('dmx: universes are channels, channels are parameters, the output is a byte
   await bus.kv.put('dmx.main.ch.5', 'loud');
   await until(async () => (await bus.kv.fetch('dmx.main.ch.5')) === undefined, { what: 'the rejected level removed' });
 
-  // Commands reply and write parameters.
-  assert.equal(await bus.request('command.dmx.blackoutOn'), null);
+  // Commands reply and write parameters; absolute state is a parameter write.
+  await bus.kv.put('dmx.blackout', true);
   assert.equal(await bus.kv.fetch('dmx.blackout'), true);
   await until(() => frame.every((b) => b === 0), { what: 'blackout output' });
   await bus.request('command.dmx.full', { channel: 'main' });
@@ -203,6 +203,10 @@ test('dmx: universes are channels, channels are parameters, the output is a byte
   await until(() => frame.every((b) => b === 255), { what: 'all channels full' });
   await bus.request('command.dmx.clear');
   await until(() => frame.every((b) => b === 0), { what: 'all channels cleared' });
+  // The blackout command is the relative change: it toggles the parameter.
+  assert.equal(await bus.request('command.dmx.blackout'), null);
+  assert.equal(await bus.kv.fetch('dmx.blackout'), true);
+  await bus.kv.put('dmx.blackout', false);
   await assert.rejects(bus.request('command.dmx.full', { channel: 'nope' }), /unknown DMX universe/);
 
   // A second universe is a channel record; its parameters live under its id.

@@ -52,17 +52,19 @@ func hasPrefix(key string, prefixes []string) bool {
 }
 
 // coveredBy: a `"persist": false` pattern covers the matching keys and everything under them
-// ("media.*.live" covers "media.main.live" and "media.main.live.<anything>").
+// ("media.*.live" covers "media.main.live" and "media.main.live.<anything>"). covers() folds the two
+// checks into one allocation-free scan, so the watcher's per-delivery test allocates nothing.
 func coveredBy(key string, patterns []string) bool {
 	for _, p := range patterns {
-		if matchSubject(p, key) || matchSubject(p+".>", key) {
+		if covers(p, key) {
 			return true
 		}
 	}
 	return false
 }
 
-// persisted: core prefixes, and an extension's own keys minus the ones its schema says not to persist.
+// persisted: core prefixes, and an extension's own keys minus the ones its schema says not to persist. This is
+// the watcher's first per-delivery test: it runs before any value work (JSON check, comparison, copy).
 func persisted(key string, exts map[string][]string) bool {
 	if hasPrefix(key, corePersist) {
 		return true
@@ -71,10 +73,11 @@ func persisted(key string, exts map[string][]string) bool {
 	if !ok {
 		return false
 	}
-	if ephemeral, known := exts[extID]; known && !coveredBy(key, ephemeral) {
-		return true
+	ephemeral, known := exts[extID]
+	if !known {
+		return false
 	}
-	return false
+	return !coveredBy(key, ephemeral)
 }
 
 // persistedLocked: persisted() against the registrations this Persist holds (the caller holds mu).
@@ -114,29 +117,35 @@ func (p *Persist) Load() {
 }
 
 // Start follows the bucket after Load, the default-layout seeding and the extensions' restore pass, until ctx ends.
+// It watches raw values and keeps them as delivered: no JSON work happens on a delivery.
 func (p *Persist) Start(ctx context.Context) error {
-	return p.kv.Watch(ctx, p.watchUpdate)
+	return p.kv.WatchRaw(ctx, p.watchUpdate)
 }
 
 // watchUpdate applies one KV delivery to the file's content. Start runs it once for every key already in the
 // bucket, so restored values (which came from p.stored) compare equal and arm no save: a clean boot does not
 // rewrite an unchanged state file.
-func (p *Persist) watchUpdate(key string, value json.RawMessage, deleted bool) {
+//
+// The key's decision comes first and costs a few string compares with no allocation and no value scan: the
+// vast majority of writes in a live show (faders, presence heartbeats, ephemeral outputs) are not persisted
+// and stop right there. A key that is saved pays only a copy and the no-op comparison. Encoding is the save
+// boundary's job (Save runs asJSON), so an invalid value from a foreign client cannot reach state.json but
+// also costs the watcher nothing.
+func (p *Persist) watchUpdate(key string, value []byte, deleted bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.persistedLocked(key) {
 		return
 	}
-	old, ok := p.stored[key]
-	if !deleted && ok && bytes.Equal(old, value) {
-		return
-	}
 	if deleted {
-		if !ok { // a deletion of a key the file does not hold is not a change
+		if _, ok := p.stored[key]; !ok { // a deletion of a key the file does not hold is not a change
 			return
 		}
 		delete(p.stored, key)
 	} else {
+		if old, ok := p.stored[key]; ok && bytes.Equal(old, value) {
+			return
+		}
 		p.stored[key] = append(json.RawMessage(nil), value...) // the watcher reuses its message buffers
 	}
 	if p.timer == nil {
@@ -168,7 +177,8 @@ func (p *Persist) Restore(extID string) {
 	n := 0
 	for key, value := range restore {
 		if _, exists := p.kv.Get(key); !exists {
-			if _, err := p.kv.Put(key, value); err == nil {
+			// stored values are raw deliveries; put back the encoded form the file has always restored
+			if _, err := p.kv.Put(key, asJSON(value)); err == nil {
 				n++
 			}
 		}
@@ -209,8 +219,10 @@ func (p *Persist) Flush() {
 	p.Save()
 }
 
-// Save writes state.json atomically. The map is cloned under the lock and serialized outside it, so a large file
-// never blocks the KV watcher; stored values are replaced, never mutated, so sharing them with the clone is safe.
+// Save writes state.json atomically. The map is cloned under the lock and encoded and serialized outside it, so a
+// large file never blocks the KV watcher; stored values are replaced, never mutated, so sharing them with the
+// clone is safe. This is where a value becomes JSON (asJSON): the watcher stores raw bytes, and everything that
+// reaches the file is valid JSON (a plain-text foreign value becomes a string).
 func (p *Persist) Save() {
 	p.mu.Lock()
 	if p.timer != nil {
@@ -219,6 +231,9 @@ func (p *Persist) Save() {
 	}
 	stored := maps.Clone(p.stored)
 	p.mu.Unlock()
+	for key, value := range stored {
+		stored[key] = asJSON(value)
+	}
 	b, err := json.MarshalIndent(struct {
 		SavedAt string                     `json:"savedAt"`
 		KV      map[string]json.RawMessage `json:"kv"`

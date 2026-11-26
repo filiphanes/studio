@@ -93,7 +93,6 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
       Promise.resolve(off.ready).then(() => queue.then(resolve));
     }));
   return {
-    key: check,
     ready,
     watch(fn) {
       let replayed;

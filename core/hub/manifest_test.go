@@ -83,6 +83,31 @@ func TestLocaleLangs(t *testing.T) {
 	}
 }
 
+// A folder name comes from disk and becomes a KV key token (ext.<id>, config.ext.<id>, "<id>.…"): a name that
+// cannot be one token is skipped at the boundary, before any key is built from it.
+func TestFolderNameIsOneKeyToken(t *testing.T) {
+	for _, name := range []string{"a b", "a.b", "a>b", "", "../x", "a\tb"} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"name":"x"}`), 0o644)
+		if _, err := readManifest(dir, name); err == nil {
+			t.Errorf("folder name %q was accepted", name)
+		}
+	}
+	for _, name := range []string{"demo", "media-v2", "a_b", "Disk_1"} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"name":"x"}`), 0o644)
+		if _, err := readManifest(dir, name); err != nil {
+			t.Errorf("folder name %q: %v", name, err)
+		}
+	}
+	// The id a manifest declares is still checked, and is a strict subset of a key token.
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"id":"a.b"}`), 0o644)
+	if _, err := readManifest(dir, "demo"); err == nil {
+		t.Error("a dotted manifest id was accepted")
+	}
+}
+
 // An extension id is a top-level namespace, so the core's own namespaces cannot be extension ids.
 func TestReservedIDs(t *testing.T) {
 	for _, id := range []string{"config", "layout", "event", "channel", "Command", "hub", "shared"} {
@@ -189,6 +214,46 @@ func TestManifestJSONCache(t *testing.T) {
 	cached, _ := m.ManifestJSON("demo")
 	if !bytes.Equal(fresh, cached) {
 		t.Error("the resolved manifest was not cached for the new rev")
+	}
+}
+
+// The HTTP mount prefixes and the UI-file set are resolved once, when the manifest is read: the route check runs on
+// every HTTP request and the hot-reload check on every save, so neither may unmarshal the manifest or walk the
+// panels folder again.
+func TestManifestPrecomputedParts(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "panels"), 0o755)
+	os.WriteFile(filepath.Join(dir, "panels", "operator.js"), []byte("export const icon = 'grid';\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{
+		"id": "demo", "backend": "./backend.js",
+		"http": ["/ograf/v1", "/ograf/v1/", "/api/inner", "/ext/inner", "/files/inner", "not-a-prefix", "/media/*"],
+		"panels": [{"id": "extra", "module": "./extra.js"}]
+	}`), 0o644)
+	ext, err := readManifest(dir, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ext.manifest.httpPrefixes(); !slices.Equal(got, []string{"/ograf/v1", "/ograf/v1"}) {
+		t.Errorf("httpPrefixes = %v, want the two valid mounts (core paths and invalid prefixes dropped)", got)
+	}
+	if got := ext.manifest.backendEntry; got != "backend.js" {
+		t.Errorf("backendEntry = %q, want the backend source file", got)
+	}
+
+	// Resolved once: the raw field is no longer consulted, and the UI set survives the folder disappearing.
+	ext.manifest.HTTP = json.RawMessage(`"broken"`)
+	if got := ext.manifest.httpPrefixes(); !slices.Equal(got, []string{"/ograf/v1", "/ograf/v1"}) {
+		t.Errorf("httpPrefixes after the raw field changed = %v, want the precomputed list", got)
+	}
+	ui := ext.manifest.uiFiles(dir)
+	if !ui["panels/operator.js"] || !ui["extra.js"] {
+		t.Errorf("uiFiles = %v, want the discovered panel and the manifest-declared module", ui)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "panels")); err != nil {
+		t.Fatal(err)
+	}
+	if got := ext.manifest.uiFiles(dir); len(got) != len(ui) {
+		t.Errorf("uiFiles after the panels folder was removed = %v, want the precomputed set", got)
 	}
 }
 

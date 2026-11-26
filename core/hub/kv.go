@@ -42,6 +42,9 @@ func kvCtx() (context.Context, context.CancelFunc) {
 }
 
 // asJSON turns a stored value into JSON (a plain-text value written by another NATS client becomes a string).
+// It runs at trust boundaries and read paths — Get, Persist.Save (the file must always parse), Persist.Restore —
+// never per delivery: the hub's watchers (persistence, config.ext.*) keep raw bytes, and a value's JSON-ness is
+// decided when it is read or written to disk, not when it arrives on the bus.
 func asJSON(v []byte) json.RawMessage {
 	if len(v) == 0 {
 		return json.RawMessage("null")
@@ -70,10 +73,12 @@ func (s *KV) GetInto(key string, v any) bool {
 	return ok && json.Unmarshal(raw, v) == nil
 }
 
+// Put writes a value. Keys are not validated here: every hub-side caller builds its key from hub state (an
+// extension folder name, a constant prefix plus a checked id), and external clients write JetStream directly,
+// never through this method. The boundaries that do take a key from outside input validate it there
+// (hub.layout.reset's id, state.json on restore); the extension-folder-name → ext.<id> boundary is the
+// manager's.
 func (s *KV) Put(key string, value json.RawMessage) (uint64, error) {
-	if !isValidKVKey(key) {
-		return 0, fmt.Errorf("invalid KV key %q", key)
-	}
 	ctx, cancel := kvCtx()
 	defer cancel()
 	return s.kv.Put(ctx, key, value)
@@ -110,9 +115,24 @@ func (s *KV) Keys(pattern string) []string {
 	return keys
 }
 
-// Watch calls fn for every current key, then for every change, until ctx ends.
-func (s *KV) Watch(ctx context.Context, fn func(key string, value json.RawMessage, deleted bool)) error {
-	w, err := s.kv.WatchAll(ctx)
+// WatchRaw calls fn for every current key, then for every change, until ctx ends: values arrive as stored, and the
+// slice is reused by the watcher after fn returns (a caller that keeps it copies it). Persist uses it, so no
+// delivery costs a value scan; it encodes values at its save boundary instead.
+func (s *KV) WatchRaw(ctx context.Context, fn func(key string, value []byte, deleted bool)) error {
+	return s.watch(ctx, []string{allKeys}, fn)
+}
+
+// WatchRawPattern is WatchRaw over one KV key pattern ("config.ext.>"). The pattern is a JetStream consumer filter,
+// so fn is never handed a key outside it and no unrelated value is touched at all; values arrive as stored.
+func (s *KV) WatchRawPattern(ctx context.Context, pattern string, fn func(key string, value []byte, deleted bool)) error {
+	return s.watch(ctx, []string{pattern}, fn)
+}
+
+// allKeys is the pattern of the whole bucket: WatchFiltered with ">" is exactly WatchAll.
+const allKeys = ">"
+
+func (s *KV) watch(ctx context.Context, keys []string, fn func(key string, value []byte, deleted bool)) error {
+	w, err := s.kv.WatchFiltered(ctx, keys)
 	if err != nil {
 		return err
 	}
@@ -121,7 +141,7 @@ func (s *KV) Watch(ctx context.Context, fn func(key string, value json.RawMessag
 			if e == nil {
 				continue // end of the current values
 			}
-			fn(e.Key(), asJSON(e.Value()), e.Operation() != jetstream.KeyValuePut)
+			fn(e.Key(), e.Value(), e.Operation() != jetstream.KeyValuePut)
 		}
 	}()
 	return nil

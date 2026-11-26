@@ -7,7 +7,7 @@
 //	go run ./core/release --targets macos-arm64,windows-amd64
 //	go run ./core/release smoke dist/release/studio-hub-1.0.0-macos-arm64/studio-hub
 //
-// No cgo: every target builds from any OS. In GitHub Actions the archive paths go to $GITHUB_OUTPUT.
+// No cgo: every target builds from any OS.
 package main
 
 import (
@@ -112,7 +112,6 @@ func main() {
 	fmt.Printf("▸ payload: %d files, %.1f MB → %s\n", n, float64(size)/1e6, rel(root, payload))
 
 	outDir := filepath.Join(root, *out)
-	var archives []string
 	var hostExe string
 	for _, t := range targets {
 		name := fmt.Sprintf("studio-hub-%s-%s", version, t.name)
@@ -137,15 +136,9 @@ func main() {
 			die("package %s: %v", t.name, err)
 		}
 		fmt.Printf("  → %s\n", rel(root, archive))
-		archives = append(archives, archive)
 		if t.name == hostTarget() {
 			hostExe = filepath.Join(stage, exe)
 		}
-	}
-	if gh := os.Getenv("GITHUB_OUTPUT"); gh != "" {
-		f, _ := os.OpenFile(gh, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644)
-		fmt.Fprintf(f, "archives<<EOF\n%s\nEOF\n", strings.Join(archives, "\n"))
-		f.Close()
 	}
 	if *doSmoke {
 		if hostExe == "" {
@@ -319,8 +312,7 @@ Then open http://localhost:8080 (or http://<this-computer>:8080 from other machi
 
 Extensions
   JavaScript extensions (the bundled ones) need Node.js 22 or newer: install it from nodejs.org, or put a
-  node executable next to studio-hub, or set STUDIO_NODE. Python extensions need Python 3 and
-  "pip install nats-py". Compiled extensions need nothing.
+  node executable next to studio-hub, or set STUDIO_NODE. Compiled extensions need nothing.
   %-28s copy the bundled extensions to customise them
 
 Folders created next to where you start it

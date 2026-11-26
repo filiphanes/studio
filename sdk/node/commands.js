@@ -6,7 +6,7 @@
  *   const commands = createCommands(info, bus, manifest)
  *   await commands.register({ id, run })              run(arg) → result; throw to fail the command
  *   await commands.registerAll({ next: run, prev: run })
- *   commands.unregister(id) · commands.dispose()      (dispose: everything this process serves)
+ *   commands.dispose()                                (everything this process serves)
  *
  * A command is a named state transition an operator triggers (Next verse, Blackout, Stop all): `run` changes
  * state — it writes parameters (ctx.params.set) — and its return value is the reply, but only when the manifest
@@ -65,18 +65,11 @@ export function createCommands(info, bus, manifest = {}) {
     async registerAll(runs) {
       await Promise.all(Object.entries(runs).map(([id, run]) => api.register({ id, run })));
     },
-    /** Stop serving one command. */
-    unregister(id) {
-      served.get(id)?.();
-      served.delete(id);
-    },
     /** Stop serving every command (called on shutdown). */
     dispose() {
       for (const stop of served.values()) stop();
       served.clear();
     },
-    /** The ids this process serves. */
-    list: () => [...served.keys()],
   };
   return api;
 }

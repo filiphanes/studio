@@ -7,9 +7,17 @@
  * back with `expect: <revision>` — or removed when the key never had a good value — silently, so its watch
  * delivery is consumed as an own echo and never applied again. Errors are `event.<id>.error`.
  */
-import { coerce, matchSchema, schemaEntries } from '../../public/schema-registry.js';
+import { coerce, isReadOnly, matchSchema, schemaEntries } from '../../public/schema-registry.js';
 
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/** Equality for coerce: primitives and identical references are compared directly, only objects serialize. */
+const same = (a, b) => {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+};
+
+// The manifest is static for a backend's life, so a key's resolved schema is frozen after its first delivery.
+const RESOLVED_MAX = 10_000;
 
 export function createValues({ id, kv, events, properties = {}, warn = console.warn }) {
   const entries = schemaEntries([{ id, properties }]);
@@ -17,35 +25,47 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
   const echoes = new Map(); // key → [{ silent, revision, done }]: our own writes, recognized by revision when the watch delivers them
   const latest = new Map(); // key → highest revision delivered (a newer write must not be overwritten by a restore)
   const writes = new Map(); // key → the pending write chain (a restore must not interleave with a newer write)
+  const resolved = new Map(); // key → { schema, readOnly }: matchSchema's answer, resolved once (it never changes)
 
-  const write = async (key, value, silent, coalesce = false, expect = null) => {
+  /** The schema and read-only flag for a key, resolved once (an exact key or the most specific pattern, as before). */
+  const info = (key) => {
+    let it = resolved.get(key);
+    if (it === undefined) {
+      const schema = matchSchema(entries, 'kv', key)?.schema;
+      it = { schema, readOnly: isReadOnly(schema) };
+      if (resolved.size >= RESOLVED_MAX) resolved.clear();
+      resolved.set(key, it);
+    }
+    return it;
+  };
+
+  const write = (key, value, silent, coalesce = false, expect = null) => {
     const mark = { silent, revision: null, deleting: value === undefined };
-    const list = echoes.get(key) ?? [];
-    list.push(mark);
-    echoes.set(key, list);
+    const list = echoes.get(key);
+    if (list) list.push(mark);
+    else echoes.set(key, [mark]);
+    const run = async () => {
+      try {
+        let res;
+        if (value === undefined) res = expect != null ? await kv.delete(key, { expect }) : await kv.delete(key);
+        else if (coalesce && typeof kv.set === 'function') res = await kv.set(key, value);
+        else res = await kv.put(key, value, expect != null ? { expect } : undefined);
+        mark.revision = res?.revision ?? null;
+        return mark.revision;
+      } catch (err) {
+        drop(key, mark);
+        // A restore with CAS loses to a newer write: that write is the truth, so this is not an error.
+        if (expect != null) return null;
+        throw err;
+      } finally {
+        if (!coalesce && writes.get(key) === mark.done) writes.delete(key);
+      }
+    };
     // Latest-wins writes coalesce in kv.set and must not queue behind each other; ordinary writes (and a
     // restore) are serialized per key so a delete cannot land between a newer write's check and its execution.
-    const previous = coalesce ? Promise.resolve() : (writes.get(key) ?? Promise.resolve());
-    mark.done = previous
-      .catch(() => {})
-      .then(async () => {
-        try {
-          let res;
-          if (value === undefined) res = expect != null ? await kv.delete(key, { expect }) : await kv.delete(key);
-          else if (coalesce && typeof kv.set === 'function') res = await kv.set(key, value);
-          else res = await kv.put(key, value, expect != null ? { expect } : undefined);
-          mark.revision = res?.revision ?? null;
-          return mark.revision;
-        } catch (err) {
-          drop(key, mark);
-          // A restore with CAS loses to a newer write: that write is the truth, so this is not an error.
-          if (expect != null) return null;
-          throw err;
-        }
-      })
-      .finally(() => {
-        if (!coalesce && writes.get(key) === mark.done) writes.delete(key);
-      });
+    // `mark.done` exists before the put starts, so the watch delivery of our own write can always await it.
+    const previous = coalesce ? null : writes.get(key);
+    mark.done = previous ? previous.then(run, run) : Promise.resolve().then(run);
     if (!coalesce) writes.set(key, mark.done);
     return mark.done;
   };
@@ -56,15 +76,61 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
     else echoes.delete(key);
   };
 
+  /** Drop the echo at `i` of `list` in place (the acknowledged fast path: no copy of the list). */
+  const remove = (key, list, i) => {
+    list.splice(i, 1);
+    if (!list.length && echoes.get(key) === list) echoes.delete(key);
+  };
+
   /**
    * The echo of one of our writes, matched exactly by revision: a delivery can arrive before our put has been
    * acknowledged, so an unacknowledged write of this key is awaited first (handling is serialized anyway). A
    * client writing the same value meanwhile is therefore never mistaken for our own write.
+   *
+   * Returns the mark, null, or a promise of either in the rare case a put is still in flight; callers `await`
+   * it only when it is a promise (the common case allocates nothing).
    */
-  const takeEcho = async (key, revision, deleted) => {
+  const takeEcho = (key, revision, deleted) => {
+    const list = echoes.get(key);
+    if (list === undefined) return null;
+    let pending = false;
+    for (const mark of list) {
+      if (!mark.deleting && mark.revision == null) {
+        pending = true;
+        break;
+      }
+    }
+    if (!pending) {
+      // Every mark is acknowledged: scan and consume the list in place, no copy per delivery.
+      for (let i = 0; i < list.length; i++) {
+        const mark = list[i];
+        if (mark.deleting) {
+          // A deletion reports no revision: the first pending deletion of this key is ours.
+          if (deleted) {
+            remove(key, list, i);
+            return mark;
+          }
+          continue;
+        }
+        if (deleted) continue;
+        if (mark.revision === revision) {
+          remove(key, list, i);
+          return mark;
+        }
+        // Our write has a lower revision than this delivery and was never seen: forget it.
+        if (revision != null && mark.revision < revision) {
+          remove(key, list, i);
+          i--;
+        }
+      }
+      return null;
+    }
+    return takeEchoSlow(key, revision, deleted);
+  };
+
+  const takeEchoSlow = async (key, revision, deleted) => {
     for (const mark of [...(echoes.get(key) ?? [])]) {
       if (mark.deleting) {
-        // A deletion reports no revision: the first pending deletion of this key is ours.
         if (deleted) {
           drop(key, mark);
           return mark;
@@ -72,12 +138,11 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
         continue;
       }
       if (deleted) continue;
-      if (mark.revision == null) await mark.done.catch(() => {});
+      if (mark.revision == null) await mark.done?.catch(() => {});
       if (mark.revision != null && mark.revision === revision) {
         drop(key, mark);
         return mark;
       }
-      // Our write failed, or has a lower revision than this delivery and was never seen: forget it.
       if (mark.revision == null || (revision != null && mark.revision < revision)) drop(key, mark);
     }
     return null;
@@ -106,15 +171,17 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
     return write(key, previous, true, false, revision).catch((err) => warn(`${key}: ${err.message}`));
   };
 
-  const schema = (key) => matchSchema(entries, 'kv', key)?.schema;
+  /** The key's schema (resolved once; see `info`). */
+  const schema = (key) => info(key).schema;
 
   /**
    * Check a delivered write against the key's schema. A coercible value is corrected and written back silently
    * (that delivery is an own echo); a blocking violation is reported and the last good value restored, or the
    * key removed when it never had one. Returns `{ ok, value }`: `ok: false` means the caller must not apply it.
+   * `it` is the key's `info`, when the caller already resolved it.
    */
-  const check = async (key, value, revision) => {
-    const s = schema(key);
+  const check = async (key, value, revision, it) => {
+    const s = (it ?? info(key)).schema;
     if (!s || value === undefined) return { ok: true, value };
     const checked = coerce(value, s);
     if (checked.errors.length) {
@@ -133,6 +200,8 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
   return {
     events,
     schema,
+    /** The resolved `{ schema, readOnly }` for a key: one matchSchema scan per key, never per delivery. */
+    info,
     /** Remember the highest revision delivered for a key, before it is applied. */
     see: (key, revision) => {
       if (revision != null) latest.set(key, revision);

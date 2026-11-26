@@ -4,7 +4,7 @@
  * version changes, so a live table keeps focus and edits.
  *
  *   createTable({ columns, rows, rowKey, rowVersion, actions?, group?, hidden?, onColumnsChange? })
- *     → { el, setRows(rows), addRows(rows, { at, limit }), expandAll(), collapseAll() }
+ *     → { el, setRows(rows), addRows(rows, { at }), clear(), refresh(), expandAll(), collapseAll(), count }
  *   column: { id, title, width, align, mono, multiline, sortable, hideable, value, sortValue, cell,
  *             cellTitle, className, version, expand, expandable, edit }
  *
@@ -15,23 +15,33 @@ import { Btn, cx, h, iconEl, inlineEdit, markPickerDismissed, pickerDismissed, p
 
 const IGNORE_CLICK = 'button, a, input, select, textarea, label, [contenteditable="true"]';
 
+// A reorder that moves most of the rows is cheaper as one replaceChildren than as n pairwise moves.
+const BULK_REORDER_MIN = 16;
+// `view.rowVer` sentinel: "nothing rendered for this row yet" (a row object can be any value).
+const UNSET = Symbol('unset');
+
+// One collator for the whole page: `String(a).localeCompare(b, undefined, opts)` re-resolves the
+// default locale and re-reads the options on every comparison (~10× slower on 250-row sorts).
+// Same options → same ordering as localeCompare with them.
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
 const compareValues = (a, b) => {
-  if (a == null && b == null) return 0;
-  if (a == null) return 1;
+  if (a == null) return b == null ? 0 : 1; // null and undefined are both "empty" and compare equal
   if (b == null) return -1;
-  if (typeof a === 'number' && typeof b === 'number') return a - b;
-  if (typeof a === 'boolean' || typeof b === 'boolean') return Number(a) - Number(b);
-  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+  const ta = typeof a;
+  const tb = typeof b;
+  // Numbers first: `Infinity - Infinity` is NaN, exactly as before (the sort treats NaN as 0).
+  if (ta === 'number' && tb === 'number') return a - b;
+  if (a === b) return 0;
+  if (ta === 'boolean' || tb === 'boolean') return Number(a) - Number(b);
+  if (ta === 'string' && tb === 'string') return collator.compare(a, b);
+  return collator.compare(String(a), String(b));
 };
 
 /** The smallest px width one column can take (`minmax(90px, 1fr)` → 90, `1fr` → 0). */
 const minTrackPx = (width) => {
-  const w = String(width ?? '');
-  const px = w.match(/(\d*\.?\d+)\s*px/);
-  if (px) return Number(px[1]);
-  // Relative units are rare; approximate with the table's 12px font (em/rem/ch).
-  const rel = w.match(/(\d*\.?\d+)\s*(em|rem|ch)\b/);
-  return rel ? Number(rel[1]) * 12 : 0;
+  const px = String(width ?? '').match(/(\d*\.?\d+)\s*px/);
+  return px ? Number(px[1]) : 0;
 };
 
 const detailNode = (content) => (content instanceof Node ? content : h('pre', { class: 'mono' }, String(content ?? '')));
@@ -43,7 +53,6 @@ export function createTable(options = {}) {
     rowKey = (row, i) => String(row?.id ?? row?.key ?? i),
     rowVersion,
     rowClass,
-    rowTitle,
     group,
     actions = null,
     empty = '',
@@ -52,8 +61,6 @@ export function createTable(options = {}) {
     hidden = [],
     onColumnsChange,
     sort = null,
-    onSort,
-    labels = {},
     className = '',
     limit = Infinity,
   } = options;
@@ -66,7 +73,6 @@ export function createTable(options = {}) {
     expand: t('table.expand'),
     collapse: t('table.collapse'),
     edit: t('table.editHint'),
-    ...labels,
   };
 
   const columns = columnDefs.map((col, i) => ({
@@ -82,7 +88,7 @@ export function createTable(options = {}) {
   }));
   const colById = new Map(columns.map((c) => [c.id, c]));
 
-  const actionsDef = typeof actions === 'function' ? { cell: actions } : actions;
+  const actionsDef = actions;
   if (actionsDef) {
     columns.push({
       id: actionsDef.id ?? '$actions',
@@ -97,7 +103,7 @@ export function createTable(options = {}) {
     colById.set(columns.at(-1).id, columns.at(-1));
   }
 
-  const hiddenSet = new Set((Array.isArray(hidden) ? hidden : [...hidden]).filter((id) => colById.get(id)?.hideable !== false));
+  const hiddenSet = new Set(hidden.filter((id) => colById.get(id)?.hideable !== false));
   let visible = columns.filter((col) => !hiddenSet.has(col.id));
   const visibleColumns = () => visible;
   let sortState = sort && colById.get(sort.column)?.sortable ? { column: sort.column, dir: sort.dir === -1 ? -1 : 1 } : null;
@@ -105,11 +111,19 @@ export function createTable(options = {}) {
 
   const data = new Map(); // row key → row
   let order = []; // insertion order of keys (before sorting/grouping)
-  const rowEls = new Map(); // key → { el, cells, versions }
+  const rowEls = new Map(); // key → { el, cells, versions, rowVer }
   const groupEls = new Map(); // group label → element
   const groupRank = new Map();
+  const groupOf = new Map(); // key → group label (cached: group() is not called per render)
+  // Stable tie-break for equal sort values: the order in which keys entered `order` (a stable sort).
+  // Monotonic sequence numbers avoid renumbering the whole list on every prepend.
+  const seqOf = new Map(); // key → sequence
+  let seqLow = 0; // next sequence below every key
+  let seqHigh = 0; // next sequence above every key
+  let sortCache = null; // { memo, tokens: Map, keys: [] } for the active sort, kept across renders
   const expanded = new Map(); // key → { colId, el, cell }
   let editing = null; // { key, colId } while an inline editor is open
+  let emptyEl = null;
 
   const root = h('div', { class: cx('sc-tbl', fill ? 'fill' : 'auto', className) });
   const scroll = h('div', {
@@ -144,7 +158,7 @@ export function createTable(options = {}) {
   function buildHead() {
     headRow.replaceChildren(
       ...visibleColumns().map((col) => {
-        const th = h('div', { class: cx('sc-tbl-th', col.align === 'right' && 'right', col.headerClass), role: 'columnheader' });
+        const th = h('div', { class: cx('sc-tbl-th', col.align === 'right' && 'right'), role: 'columnheader' });
         if (col.sortable) {
           const active = sortState?.column === col.id;
           th.setAttribute('aria-sort', active ? (sortState.dir > 0 ? 'ascending' : 'descending') : 'none');
@@ -172,7 +186,6 @@ export function createTable(options = {}) {
     } else {
       sortState = { column: col.id, dir: 1 };
     }
-    onSort?.(sortState);
     buildHead();
     renderRows();
   }
@@ -210,10 +223,7 @@ export function createTable(options = {}) {
               }
               if (e.target.checked) hiddenSet.delete(col.id);
               else hiddenSet.add(col.id);
-              if (!e.target.checked && sortState?.column === col.id) {
-                sortState = null;
-                onSort?.(null);
-              }
+              if (!e.target.checked && sortState?.column === col.id) sortState = null;
               onColumnsChange?.([...hiddenSet]);
               applyColumns();
             },
@@ -237,12 +247,6 @@ export function createTable(options = {}) {
   });
 
   // ───────────────────────── rows ─────────────────────────
-
-  function versionOf(col, row) {
-    if (col.version) return col.version(row);
-    if (rowVersion) return rowVersion(row);
-    return row; // no version: the row object itself (a new object means new content)
-  }
 
   /** Cheap: `expandable(row)` when provided, otherwise probe the (possibly expensive) content. */
   function hasExpand(col, row) {
@@ -274,7 +278,7 @@ export function createTable(options = {}) {
 
   function buildRow(key) {
     const el = h('div', { class: 'sc-tbl-row', role: 'row' });
-    const view = { key, el, cells: new Map(), versions: new Map() };
+    const view = { key, el, cells: new Map(), versions: new Map(), rowVer: UNSET };
     for (const col of visibleColumns()) {
       const cell = h('div', { class: 'sc-cell', role: 'cell' });
       attachCell(cell, key, col);
@@ -290,7 +294,7 @@ export function createTable(options = {}) {
       col.align === 'right' && 'right',
       col.mono && 'mono',
       col.multiline && 'multiline',
-      col.cellClass ? col.cellClass(row) : typeof col.className === 'function' ? col.className(row) : col.className,
+      col.className,
       canExpand && 'sc-expandable',
       canEdit && 'sc-edit',
     );
@@ -359,21 +363,23 @@ export function createTable(options = {}) {
   function updateRowView(view, row, key) {
     const cls = cx('sc-tbl-row', rowClass?.(row));
     if (view.el.className !== cls) view.el.className = cls;
-    if (rowTitle) {
-      const title = rowTitle(row) ?? '';
-      if (view.el.title !== title) view.el.title = title;
-    }
+    // The row-level version is checked once; when it did not change, columns without their own
+    // `version` cannot have changed either, so the whole per-column walk is skipped.
+    const rv = rowVersion ? rowVersion(row) : row; // no version: the row object itself
+    const rowUnchanged = view.rowVer === rv;
+    if (!rowUnchanged) view.rowVer = rv;
     let refreshDetail = false;
     const open = expanded.get(key);
     if (open) {
       const col = colById.get(open.colId);
-      const version = col ? versionOf(col, row) : row;
+      const version = col ? (col.version ? col.version(row) : rv) : row;
       refreshDetail = view.versions.get(open.colId) !== version;
     }
     for (const col of visibleColumns()) {
+      if (rowUnchanged && !col.version) continue;
       const cell = view.cells.get(col.id);
       if (!cell) continue;
-      const version = versionOf(col, row);
+      const version = col.version ? col.version(row) : rv;
       if (view.versions.get(col.id) === version) continue;
       if (editing?.key === key && editing.colId === col.id) continue; // never pull the input out from under the user
       view.versions.set(col.id, version);
@@ -382,33 +388,83 @@ export function createTable(options = {}) {
     if (refreshDetail) updateDetail(row, key);
   }
 
-  function displayKeys() {
-    const keys = order.slice();
-    const sorted = (list) => {
-      if (!sortState) return list;
-      const col = colById.get(sortState.column);
-      if (!col) return list;
-      const value = (row) => (col.sortValue ?? col.value)?.(row);
-      const cache = new Map();
-      const val = (key) => {
-        if (!cache.has(key)) cache.set(key, value(data.get(key)));
-        return cache.get(key);
-      };
-      const dir = sortState.dir;
-      return list.sort((a, b) => compareValues(val(a), val(b)) * dir);
-    };
-    if (!group) return sorted(keys).map((key) => ({ type: 'row', key }));
+  // ───────────────────────── sorting ─────────────────────────
 
-    const buckets = new Map();
+  const sortMemo = () => (sortState ? `${sortState.column}|${sortState.dir}` : '');
+  const sortCol = () => (sortState ? colById.get(sortState.column) ?? null : null);
+  const tokenOf = (col, key) => (col.sortValue ?? col.value)?.(data.get(key));
+
+  /** The keys in display order: a cached sorted list when one is valid, `order` when unsorted. */
+  function ensureSorted() {
+    if (!sortState) {
+      sortCache = null;
+      return order;
+    }
+    const col = sortCol();
+    if (!col) return order; // a sortable column without a value function: insertion order
+    const memo = sortMemo();
+    if (sortCache?.memo === memo) return sortCache.keys;
+    const tokens = new Map();
+    const keys = order.slice();
+    const dir = sortState.dir;
+    for (const key of keys) tokens.set(key, tokenOf(col, key));
+    keys.sort((a, b) => {
+      const c = compareValues(tokens.get(a), tokens.get(b));
+      return c ? c * dir : (seqOf.get(a) ?? 0) - (seqOf.get(b) ?? 0);
+    });
+    sortCache = { memo, tokens, keys };
+    return keys;
+  }
+
+  /** Merge a batch of new keys into the cached sorted list (the existing list stays sorted). */
+  function mergeSorted(col, added) {
+    const { tokens, keys } = sortCache;
+    const dir = sortState.dir;
+    for (const key of added) tokens.set(key, tokenOf(col, key));
+    const seq = seqOf;
+    const batch = added.slice().sort((a, b) => {
+      const c = compareValues(tokens.get(a), tokens.get(b));
+      return c ? c * dir : (seq.get(a) ?? 0) - (seq.get(b) ?? 0);
+    });
+    const merged = new Array(keys.length + batch.length);
+    let o = 0;
+    let i = 0;
     for (const key of keys) {
-      const label = group(data.get(key)) ?? '';
-      if (!buckets.has(label)) buckets.set(label, []);
-      buckets.get(label).push(key);
+      while (i < batch.length) {
+        const next = batch[i];
+        const c = compareValues(tokens.get(next), tokens.get(key)) * dir;
+        if (c < 0 || (c === 0 && (seq.get(next) ?? 0) <= (seq.get(key) ?? 0))) merged[o++] = batch[i++];
+        else break;
+      }
+      merged[o++] = key;
+    }
+    while (i < batch.length) merged[o++] = batch[i++];
+    sortCache.keys = merged;
+  }
+
+  function displayKeys() {
+    const keys = ensureSorted();
+    if (!group) return keys.map((key) => ({ type: 'row', key }));
+
+    // Buckets remember their first appearance in `order` (the stable tie-break for headings with no
+    // rank); keys are appended in sorted order, so every bucket is already sorted.
+    const buckets = new Map();
+    if (keys !== order) {
+      for (const key of order) {
+        const label = groupOf.get(key) ?? '';
+        if (!buckets.has(label)) buckets.set(label, []);
+      }
+    }
+    for (const key of keys) {
+      const label = groupOf.get(key) ?? '';
+      let list = buckets.get(label);
+      if (!list) buckets.set(label, (list = []));
+      list.push(key);
     }
     const items = [];
     for (const [label, list] of [...buckets].sort(([a], [b]) => (groupRank.get(a) ?? 0) - (groupRank.get(b) ?? 0))) {
       if (label) items.push({ type: 'group', label });
-      for (const key of sorted(list)) items.push({ type: 'row', key });
+      for (const key of list) items.push({ type: 'row', key });
     }
     return items;
   }
@@ -418,6 +474,7 @@ export function createTable(options = {}) {
     const seenRows = new Set();
     const seenGroups = new Set();
     const desired = [];
+    let created = false;
 
     for (const item of items) {
       if (item.type === 'group') {
@@ -425,6 +482,7 @@ export function createTable(options = {}) {
         if (!el) {
           el = h('div', { class: 'sc-tbl-group', role: 'row' }, h('div', { class: 'sc-tbl-group-cell', role: 'cell' }, item.label));
           groupEls.set(item.label, el);
+          created = true;
         }
         seenGroups.add(item.label);
         desired.push(el);
@@ -435,6 +493,7 @@ export function createTable(options = {}) {
       if (!view) {
         view = buildRow(item.key);
         rowEls.set(item.key, view);
+        created = true;
       }
       updateRowView(view, data.get(item.key), item.key);
       desired.push(view.el);
@@ -443,7 +502,29 @@ export function createTable(options = {}) {
     }
 
     if (!items.length) {
-      desired.push(h('div', { class: 'sc-tbl-empty', role: 'row' }, h('div', { class: 'sc-tbl-empty-cell', role: 'cell' }, empty || L.empty)));
+      emptyEl ??= h('div', { class: 'sc-tbl-empty', role: 'row' }, h('div', { class: 'sc-tbl-empty-cell', role: 'cell' }, empty || L.empty));
+      desired.push(emptyEl);
+    }
+
+    // A pure reorder that moves most rows is one replaceChildren instead of n pairwise moves — but
+    // never while the operator has focus or a selection inside the table (that state must survive).
+    const n = desired.length;
+    if (!created && n > BULK_REORDER_MIN && body.children.length === n) {
+      let mismatch = 0;
+      for (let i = 0; i < n; i++) if (body.children[i] !== desired[i]) mismatch++;
+      if (mismatch > BULK_REORDER_MIN && mismatch * 4 > n && !editing && !holdsBodyState()) {
+        body.replaceChildren(...desired);
+        removeStale();
+        return;
+      }
+    }
+
+    // A trimmed oldest row sits in front of the desired list: drop leading strays first, so the
+    // rows that stay don't shift (an append with `limit` would otherwise move every row).
+    const firstChild = body.firstElementChild;
+    if (firstChild && firstChild !== desired[0] && !desired.includes(firstChild)) {
+      const desiredSet = new Set(desired);
+      for (let first = body.firstElementChild; first && !desiredSet.has(first); first = body.firstElementChild) first.remove();
     }
 
     let i = 0;
@@ -453,7 +534,8 @@ export function createTable(options = {}) {
         continue;
       }
       // New rows/groups are detached: insert a whole run in one DOM operation instead of one
-      // insertBefore per row. Moving existing rows still goes one by one (focus is preserved).
+      // insertBefore per row. Moving existing rows goes one by one (or with moveBefore, which
+      // keeps focus); that is what keeps an open editor in place on a reorder.
       if (!desired[i].isConnected) {
         let j = i + 1;
         while (j < desired.length && !desired[j].isConnected) j++;
@@ -465,21 +547,39 @@ export function createTable(options = {}) {
           continue;
         }
       }
-      body.insertBefore(desired[i], body.children[i] ?? null);
+      place(desired[i], body.children[i] ?? null);
       i++;
     }
     while (body.children.length > desired.length) body.lastElementChild.remove();
 
-    for (const key of rowEls.keys()) {
-      if (seenRows.has(key)) continue;
-      rowEls.delete(key);
-      closeDetail(key);
-      if (editing?.key === key) editing = null;
+    removeStale();
+
+    function removeStale() {
+      for (const key of rowEls.keys()) {
+        if (seenRows.has(key)) continue;
+        rowEls.delete(key);
+        closeDetail(key);
+        if (editing?.key === key) editing = null;
+      }
+      for (const label of groupEls.keys()) {
+        if (seenGroups.has(label)) continue;
+        groupEls.delete(label);
+      }
     }
-    for (const label of groupEls.keys()) {
-      if (seenGroups.has(label)) continue;
-      groupEls.delete(label);
-    }
+  }
+
+  /** True when focus or a text selection lives inside the rows (a bulk replace would drop it). */
+  function holdsBodyState() {
+    const active = document.activeElement;
+    if (active && body.contains(active)) return true;
+    const selection = typeof document.getSelection === 'function' ? document.getSelection() : null;
+    return !!selection && !selection.isCollapsed && body.contains(selection.anchorNode);
+  }
+
+  /** Move one existing row (or insert a new one); moveBefore keeps focus and selection in the row. */
+  function place(node, before) {
+    if (node.parentNode === body && typeof body.moveBefore === 'function') body.moveBefore(node, before);
+    else body.insertBefore(node, before);
   }
 
   // ───────────────────────── expand ─────────────────────────
@@ -587,6 +687,7 @@ export function createTable(options = {}) {
     const row = data.get(key);
     if (!view || !row) return;
     view.versions.delete(colId);
+    view.rowVer = UNSET; // force the version comparison for this cell even with a stable row version
     updateRowView(view, row, key);
   }
 
@@ -594,21 +695,46 @@ export function createTable(options = {}) {
 
   function setRows(nextRows) {
     const list = Array.isArray(nextRows) ? nextRows : [];
+    const prevOrder = order;
+    const nextOrder = [];
     data.clear();
-    order = [];
     groupRank.clear();
-    const seen = new Set();
+    groupOf.clear();
     const source = limit === Infinity ? list : list.slice(0, limit);
     for (const row of source) {
-      const key = String(rowKey(row, order.length));
+      const key = String(rowKey(row, data.size));
+      const fresh = !data.has(key);
       data.set(key, row);
-      if (!seen.has(key)) {
-        seen.add(key);
-        order.push(key);
-      }
+      if (fresh) nextOrder.push(key);
       if (group) {
         const label = group(row) ?? '';
+        groupOf.set(key, label);
         if (!groupRank.has(label)) groupRank.set(label, groupRank.size);
+      }
+    }
+    order = nextOrder;
+
+    // Rebuild the stable tie-break sequence for the new insertion order.
+    seqOf.clear();
+    for (let i = 0; i < order.length; i++) seqOf.set(order[i], i);
+    seqLow = 0;
+    seqHigh = order.length;
+
+    // The cached sorted list survives a refresh that kept the key order and the sort values
+    // (a live table rewriting the same records every tick should not re-sort them).
+    if (!sortState) sortCache = null;
+    else if (!sortCache || sortCache.memo !== sortMemo()) sortCache = null;
+    else {
+      const sameOrder = prevOrder.length === order.length && order.every((key, i) => prevOrder[i] === key);
+      const col = sortCol();
+      if (!sameOrder || !col) sortCache = null;
+      else {
+        for (const key of order) {
+          if (sortCache.tokens.get(key) !== tokenOf(col, key)) {
+            sortCache = null;
+            break;
+          }
+        }
       }
     }
     renderRows();
@@ -616,29 +742,70 @@ export function createTable(options = {}) {
 
   function addRows(nextRows, { at = 'end' } = {}) {
     const list = Array.isArray(nextRows) ? nextRows : [nextRows];
+    const start = at === 'start';
+    const added = [];
+    const updated = [];
+    let index = order.length; // rowKey's index, as if the keys were already in `order`
     for (const row of list) {
-      const key = String(rowKey(row, order.length));
-      if (!data.has(key)) {
-        if (at === 'start') order.unshift(key);
-        else order.push(key);
+      const key = String(rowKey(row, index));
+      if (data.has(key)) updated.push(key);
+      else {
+        added.push(key);
+        index++;
       }
       data.set(key, row);
       if (group) {
         const label = group(row) ?? '';
+        groupOf.set(key, label);
         if (!groupRank.has(label)) groupRank.set(label, groupRank.size);
       }
     }
-    while (order.length > limit) {
-      const key = at === 'start' ? order.pop() : order.shift();
-      data.delete(key);
+    if (added.length) {
+      // One concat/reverse instead of one O(n) unshift per row.
+      order = start ? added.slice().reverse().concat(order) : order.concat(added);
+      if (start) {
+        seqLow -= added.length;
+        let seq = seqLow;
+        for (let i = added.length - 1; i >= 0; i--) seqOf.set(added[i], seq++);
+      } else {
+        for (const key of added) seqOf.set(key, seqHigh++);
+      }
     }
-    renderRows();
-  }
+    let removed = null;
+    while (order.length > limit) {
+      const key = start ? order.pop() : order.shift();
+      data.delete(key);
+      seqOf.delete(key);
+      groupOf.delete(key);
+      (removed ??= []).push(key);
+    }
 
-  function removeRow(key) {
-    data.delete(key);
-    order = order.filter((k) => k !== key);
-    closeDetail(String(key));
+    // Keep the sorted list valid: the existing order only changes if a sort value of an updated
+    // row changed; new rows and trimmed ones are merged in / pruned without a full re-sort.
+    if (!sortState) sortCache = null;
+    else if (sortCache) {
+      const col = sortCol();
+      if (!col || sortCache.memo !== sortMemo()) sortCache = null;
+      else {
+        let dirty = false;
+        for (const key of updated) {
+          if (data.has(key) && sortCache.tokens.get(key) !== tokenOf(col, key)) {
+            dirty = true;
+            break;
+          }
+        }
+        if (dirty) sortCache = null;
+        else {
+          if (removed) {
+            const keep = (key) => data.has(key);
+            sortCache.keys = sortCache.keys.filter(keep);
+            for (const key of removed) sortCache.tokens.delete(key);
+          }
+          const fresh = added.filter((key) => data.has(key));
+          if (fresh.length) mergeSorted(col, fresh);
+        }
+      }
+    }
     renderRows();
   }
 
@@ -646,12 +813,26 @@ export function createTable(options = {}) {
     data.clear();
     order = [];
     groupRank.clear();
+    groupOf.clear();
+    seqOf.clear();
+    seqLow = 0;
+    seqHigh = 0;
+    sortCache = null;
     closeAllDetails();
     renderRows();
   }
 
   function refresh() {
-    for (const view of rowEls.values()) view.versions.clear();
+    // Rows may have been mutated in place: drop the sorted list and the cached group labels too.
+    sortCache = null;
+    for (const view of rowEls.values()) {
+      view.versions.clear();
+      view.rowVer = UNSET;
+    }
+    if (group) {
+      groupOf.clear();
+      for (const [key, row] of data) groupOf.set(key, group(row) ?? '');
+    }
     renderRows();
   }
 
@@ -662,19 +843,12 @@ export function createTable(options = {}) {
     el: root,
     setRows,
     addRows,
-    removeRow,
     clear,
     refresh,
     expandAll,
     collapseAll,
     get count() {
       return data.size;
-    },
-    get sort() {
-      return sortState ? { ...sortState } : null;
-    },
-    get hidden() {
-      return [...hiddenSet];
     },
   };
 }

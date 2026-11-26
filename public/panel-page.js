@@ -5,9 +5,8 @@
  *   /panel.html?panel=shell/web&url=/ext/lyrics/output.html&aspect=true
  *
  * Every query parameter besides `panel` becomes panel state (parsed as JSON when it parses, else a
- * string), and the URL follows the panel shown — switching panels in the pane's menu or with
- * ctx.replaceWith() rewrites it — so the address is shareable and reloadable: kiosk screens, spare
- * monitors, phone controllers. The panel runs with the same ctx as in the shell (bus, kv, header,
+ * string), and the URL follows the panel shown — switching panels in the pane's menu rewrites it — so
+ * the address is shareable and reloadable: kiosk screens, spare monitors, phone controllers. The panel runs with the same ctx as in the shell (bus, kv, header,
  * commands, files …).
  */
 import van from 'vanjs-core';

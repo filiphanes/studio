@@ -17,7 +17,8 @@ export function mount(el, ctx) {
     label: t('health.extensions'),
     fill: false,
     rowKey: (x) => x.id,
-    rowVersion: (x) => JSON.stringify(x),
+    // The fields these three columns render (cheaper than serializing the whole record every tick).
+    rowVersion: (x) => `${x.status}|${x.pid ?? ''}|${x.restarts ?? 0}|${localized(x, 'name')}`,
     empty: t('ext.none'),
     sort: { column: 'name', dir: 1 },
     hidden: storedColumns(ctx, 'healthExtCols'),
@@ -51,7 +52,7 @@ export function mount(el, ctx) {
     label: t('health.services'),
     fill: false,
     rowKey: (e) => `${e.service}|${e.subject}`,
-    rowVersion: (e) => JSON.stringify(e),
+    rowVersion: (e) => `${e.service}|${e.subject}|${e.num_requests ?? 0}|${e.num_errors ?? 0}|${e.average_processing_time ?? 0}|${e.last_error ?? ''}`,
     empty: t('health.svcNone'),
     sort: { column: 'service', dir: 1 },
     hidden: storedColumns(ctx, 'healthSvcCols'),

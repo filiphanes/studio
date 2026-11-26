@@ -29,17 +29,12 @@ func (l *Logger) Info(format string, a ...any)  { l.line(l.out, "", format, a...
 func (l *Logger) Warn(format string, a ...any)  { l.line(l.err, "\x1b[33m⚠\x1b[0m ", format, a...) }
 func (l *Logger) Error(format string, a ...any) { l.line(l.err, "\x1b[31m✖\x1b[0m ", format, a...) }
 
-// natsLogger routes the embedded nats-server's log into ours: warnings and errors only, unless debug is on.
+// natsLogger routes the embedded nats-server's log into ours: warnings and errors only.
 type natsLogger struct {
-	log   *Logger
-	debug bool
+	log *Logger
 }
 
-func (n natsLogger) Noticef(format string, v ...any) {
-	if n.debug {
-		n.log.Info("[nats] "+format, v...)
-	}
-}
+func (n natsLogger) Noticef(string, ...any) {}
 func (n natsLogger) Warnf(format string, v ...any) {
 	if strings.Contains(format, "not configured with TLS") {
 		return // the hub is for a trusted LAN, like the rest of the studio (no TLS, no auth)
@@ -48,9 +43,5 @@ func (n natsLogger) Warnf(format string, v ...any) {
 }
 func (n natsLogger) Fatalf(format string, v ...any) { n.log.Error("[nats] "+format, v...) }
 func (n natsLogger) Errorf(format string, v ...any) { n.log.Error("[nats] "+format, v...) }
-func (n natsLogger) Debugf(format string, v ...any) {
-	if n.debug {
-		n.log.Info("[nats] "+format, v...)
-	}
-}
-func (n natsLogger) Tracef(string, ...any) {}
+func (n natsLogger) Debugf(string, ...any)          {}
+func (n natsLogger) Tracef(string, ...any)          {}

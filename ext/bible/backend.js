@@ -90,7 +90,7 @@ function matchBooks(books, query) {
 export async function activate({ bus, log, warn, config, env, params, createPresenter }) {
   // Relative paths resolve against the hub's home (the project root, or the working directory of a single executable).
   const projectRoot = path.resolve(env.STUDIO_HOME);
-  const root = path.resolve(projectRoot, env.BIBLE_ROOT || env.SCRIPTURE_ROOT || config.webOverlaysRoot || '../web-overlays');
+  const root = path.resolve(projectRoot, env.BIBLE_ROOT || config.webOverlaysRoot || '../web-overlays');
   const bibleDir = path.resolve(root, config.bibleDir ?? 'static/bible');
   const colon = new Set(config.colonTranslations ?? ['kjv']);
 

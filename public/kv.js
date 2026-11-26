@@ -3,6 +3,8 @@
  * they keep (so `get` is synchronous for watched keys).
  *
  *   kv.watch(pattern, (key, value, { operation, revision, updated, initial }) => …) → unwatch()  (unwatch.ready: Promise)
+ *   kv.watch(pattern, fn, { active })   `active()` false: no delivery (the cache still updates); unwatch.refresh()
+ *                                       then delivers what changed while it was inactive (a suspended panel)
  *   kv.put(key, value, { expect }) → { ok, revision }   kv.delete(key) → { ok, deleted }   kv.fetch(key) → value
  *   kv.keys(pattern) → [key]   the bucket's matching keys, read from the server
  *   kv.set(key, value) → { ok, revision }   latest-wins put for a parameter that changes fast (a fader drag):
@@ -121,7 +123,15 @@ export class Kv {
     return e?.operation === 'PUT' ? decode(e.value) : undefined;
   }
 
-  watch(pattern, fn) {
+  /**
+   * Watch a pattern.
+   *
+   * `active` (optional) is a predicate: while it returns false the listener is not called, but the cache
+   * still updates and the listener's `seen` map still says what it last showed. `off.refresh()` then
+   * delivers current cache values (and deletions) for everything that changed meanwhile — how a
+   * suspended panel catches up when its tab is shown again. Nothing else about the watch changes.
+   */
+  watch(pattern, fn, { active } = {}) {
     if (!isValidSubject(pattern, true)) throw new TypeError(`invalid watch pattern "${pattern}"`);
     let w = this._watches.get(pattern);
     if (!w) {
@@ -130,7 +140,9 @@ export class Kv {
       this._watches.set(pattern, w);
       if (this._js) this._startWatch(w);
     }
-    const l = { fn, ready: false, resolveReady: null };
+    // seen: key → value this listener last got, so a replay reports only what changed (a replayed value
+    // can be a take for a listener that acts on it, not only a redraw).
+    const l = { fn, ready: false, resolveReady: null, active: active ?? null, seen: new Map() };
     const ready = new Promise((r) => (l.resolveReady = r));
     w.listeners.add(l);
     // Joining a watch already (partly) replayed: hand over what the cache holds for it.
@@ -157,11 +169,28 @@ export class Kv {
         this._watches.delete(pattern);
       }
     };
+    /** Catch a listener up after it was not called (`active` was false): current values, then deletes. */
+    off.refresh = () => {
+      if (!w.listeners.has(l)) return;
+      const present = new Set();
+      for (const [key, e] of this.cache) {
+        if (!matchSubject(pattern, key)) continue;
+        present.add(key);
+        if (l.seen.has(key) && l.seen.get(key) === e.value) continue;
+        this._notify(l, key, e.value, { operation: 'PUT', revision: e.revision, updated: e.updated, initial: true });
+      }
+      for (const key of [...l.seen.keys()]) {
+        if (!present.has(key)) this._notify(l, key, undefined, { operation: 'DEL', initial: true });
+      }
+    };
     off.ready = ready;
     return off;
   }
 
   _notify(l, key, value, meta) {
+    if (l.active && !l.active()) return;
+    if (meta.operation === 'DEL') l.seen.delete(key);
+    else l.seen.set(key, value);
     try {
       l.fn(key, value, meta);
     } catch (err) {

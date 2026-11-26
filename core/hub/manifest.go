@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -34,12 +35,8 @@ type manifest struct {
 	ID          string                    `json:"id"`
 	Name        string                    `json:"name"`
 	Version     string                    `json:"version"`
-	Description string                    `json:"description"`
-	Author      json.RawMessage           `json:"author"`
-	Enabled     *bool                     `json:"enabled"`
 	Backend     json.RawMessage           `json:"backend"`
 	Panels      json.RawMessage           `json:"panels"`
-	Outputs     json.RawMessage           `json:"outputs"`
 	Properties  json.RawMessage           `json:"properties"`
 	Commands    json.RawMessage           `json:"commands"`
 	Events      json.RawMessage           `json:"events"`
@@ -47,13 +44,19 @@ type manifest struct {
 	HTTP        json.RawMessage           `json:"http"`
 	I18n        map[string]map[string]any `json:"i18n"`
 	Config      json.RawMessage           `json:"config"`
+
+	// Decoded once by readManifest, so the per-request HTTP route lookup and the hot-reload check never unmarshal a
+	// manifest again: httpPaths (httpPrefixes), uiSet (uiFiles) and backendEntry (StaticDir's deny list).
+	httpPaths    []string
+	uiSet        map[string]bool
+	backendEntry string
 }
 
 // reservedIDs are the top-level KV and subject namespaces the core owns: an extension id is its own top-level
 // namespace (<id>.… keys and subjects, files/<id>, event.<id>.…), so it may not be one of these.
 var reservedIDs = map[string]bool{
 	"channel": true, "command": true, "config": true, "event": true, "ext": true, "files": true, "hub": true,
-	"keymap": true, "layout": true, "output": true, "panel": true, "presence": true,
+	"keymap": true, "layout": true, "panel": true, "presence": true,
 	"shared": true, "studio": true, "timer": true,
 }
 
@@ -64,6 +67,14 @@ var (
 )
 
 func readManifest(dirPath, dirName string) (*extension, error) {
+	// The folder name comes from disk and is the extension's identity (its default id, the hot-reload watcher's key,
+	// its files/<id> namespace): it becomes a KV key token (ext.<id>, config.ext.<id>, "<id>.…"), so a name that
+	// cannot be one token can never work — its status record could not even be written. Reject it here, at the
+	// boundary, instead of letting an invalid key reach the bucket; the id a manifest declares is checked below and
+	// is a strict subset of a key token (letters, digits, - and _).
+	if !isKeyToken(dirName) {
+		return nil, fmt.Errorf("folder name %q is not one KV key token (letters, digits, - and _; no dots, spaces or wildcards)", dirName)
+	}
 	raw, err := os.ReadFile(filepath.Join(dirPath, "manifest.json"))
 	if err != nil {
 		return nil, err
@@ -79,7 +90,22 @@ func readManifest(dirPath, dirName string) (*extension, error) {
 	if reservedIDs[strings.ToLower(id)] {
 		return nil, fmt.Errorf("extension id %q is reserved for the core (it is a top-level KV/subject namespace)", id)
 	}
+	// Resolve the folder-derived and per-request parts once, here: the HTTP route check runs on every request and
+	// the hot-reload check on every save.
+	man.httpPaths = man.parseHTTPPrefixes()
+	man.uiSet = man.uiFiles(dirPath) // uiSet is still nil, so this walks panels/ once and is cached on the manifest
+	man.backendEntry = backendEntry(man.Backend)
 	return &extension{id: id, dirName: dirName, dirPath: dirPath, manifest: man}, nil
+}
+
+// backendEntry is the backend's source file relative to the extension folder ("" for none): the file static
+// serving must refuse, so the backend's code is never served as a panel asset.
+func backendEntry(raw json.RawMessage) string {
+	var entry string
+	if json.Unmarshal(raw, &entry) != nil || entry == "" {
+		return ""
+	}
+	return strings.TrimPrefix(path.Clean(entry), "./")
 }
 
 func (m *manifest) hasBackend() bool {
@@ -154,16 +180,6 @@ func discoverPanels(dirPath string) []map[string]any {
 	return out
 }
 
-func (m *manifest) outputs() []map[string]any {
-	out := []map[string]any{}
-	for _, o := range objList(m.Outputs) {
-		if idRe.MatchString(str(o, "id")) && str(o, "url") != "" {
-			out = append(out, o)
-		}
-	}
-	return out
-}
-
 // ephemeralPatterns: the extension's own properties ("<id>.…", wildcards allowed) whose schema says
 // `"persist": false`. A pattern covers the matching keys and everything under them ("displays.status" covers
 // "displays.status.<anything>" too). Core-persisted keys (config.<id>.…, channel.<id>.…) cannot opt out.
@@ -182,8 +198,11 @@ func (m *manifest) ephemeralPatterns(id string) []string {
 	return out
 }
 
-// httpPrefixes: the declared HTTP mount prefixes that may be mounted (not /api, /ext or /files).
-func (m *manifest) httpPrefixes() []string {
+// httpPrefixes: the declared HTTP mount prefixes that may be mounted (not /api, /ext or /files), resolved once by
+// readManifest.
+func (m *manifest) httpPrefixes() []string { return m.httpPaths }
+
+func (m *manifest) parseHTTPPrefixes() []string {
 	out := []string{}
 	for _, p := range strList(m.HTTP) {
 		if httpPrefixRe.MatchString(p) && !strings.HasPrefix(p, "/api/") && !strings.HasPrefix(p, "/ext/") && !strings.HasPrefix(p, "/files/") {
@@ -321,8 +340,11 @@ func localRefs(v any) bool {
 }
 
 // uiFiles: the files whose change only needs a panel remount (no backend restart); everything under panels/
-// is UI too (isUIFile).
+// is UI too (isUIFile). Resolved by readManifest, so a save costs no folder walk.
 func (m *manifest) uiFiles(dirPath string) map[string]bool {
+	if m.uiSet != nil {
+		return m.uiSet
+	}
 	norm := func(f string) string { return strings.TrimPrefix(f, "./") }
 	ui := map[string]bool{}
 	for _, p := range m.panels(dirPath) {
@@ -383,24 +405,9 @@ func str(o map[string]any, k string) string {
 	return s
 }
 
-func orDefault(v any, def any) any {
-	if v == nil {
-		return def
-	}
-	return v
-}
-
 func orStr(s, def string) string {
 	if s == "" {
 		return def
 	}
 	return s
-}
-
-func nullable[T comparable](v T) any {
-	var zero T
-	if v == zero {
-		return nil
-	}
-	return v
 }

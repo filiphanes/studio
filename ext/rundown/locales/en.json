@@ -97,7 +97,6 @@
   "schemas.list": "Rundown",
   "schemas.list.id": "Id",
   "schemas.list.name": "Name",
-  "schemas.list.format": "Format",
   "schemas.list.items": "Cues",
   "schemas.cue.id": "Id",
   "schemas.cue.title": "Title",

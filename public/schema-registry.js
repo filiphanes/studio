@@ -2,21 +2,14 @@
  * JSON Schema subset for studio values: resolution, matching and soft validation. Pure ES module (no bus,
  * no DOM), shared by the browser and the tests. Supports type, enum, const, default, numeric/length bounds,
  * pattern, items, required, properties, additionalProperties and local `$defs`/`$ref`; `x-ui` carries hints.
- * `coerce` is the owner-side check; `validate` only reports.
+ * `coerce` is the owner-side check; `validate` only reports. `createValidator` memoizes `validate` for a form
+ * that re-checks a whole record after every keystroke.
  * Manifest ownership and the property/command/event vocabulary: README "Writing an extension".
  */
 import { isValidSubject, matchSubject } from './subject.js';
 
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-
-/** JSON type of a value, with `integer` distinct from `number`. */
-export function typeOf(v) {
-  if (v === null) return 'null';
-  if (Array.isArray(v)) return 'array';
-  if (typeof v === 'number') return Number.isInteger(v) ? 'integer' : 'number';
-  return typeof v;
-}
 
 const matchesType = (v, t) => {
   if (t === 'number') return typeof v === 'number' && Number.isFinite(v);
@@ -28,7 +21,7 @@ const matchesType = (v, t) => {
 };
 
 /** Deep copy of a JSON value (undefined stays undefined). */
-export const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 
 /** The extension a schema belongs to: `<id>.…`, `config.<id>.…`, or `$bus.<id>.…`. */
 const ownsKey = (id, pattern) =>
@@ -114,14 +107,30 @@ export function resolveRef(ref, root) {
   return node ?? null;
 }
 
+const derefRaw = (schema, doc, depth) => {
+  if (!isObj(schema) || typeof schema.$ref !== 'string' || depth > 20) return schema;
+  const target = resolveRef(schema.$ref, doc);
+  if (!target) return schema;
+  const { $ref, ...rest } = schema;
+  return { ...derefRaw(target, doc, depth + 1), ...rest };
+};
+
+// Schemas are static per manifest (a reload builds new objects), so a resolved `$ref` node can be reused
+// instead of allocating its merged object on every validation pass. Keyed by node → document → result.
+const derefCache = new WeakMap();
+
 /** Resolve `$ref` at the top of a schema (siblings win over the target, as in JSON Schema 2020-12). */
 export function deref(schema, root = null, depth = 0) {
   if (!isObj(schema) || typeof schema.$ref !== 'string' || depth > 20) return schema;
   const doc = root ?? schema;
-  const target = resolveRef(schema.$ref, doc);
-  if (!target) return schema;
-  const { $ref, ...rest } = schema;
-  return { ...deref(target, doc, depth + 1), ...rest };
+  if (depth !== 0 || !isObj(doc)) return derefRaw(schema, doc, depth);
+  let byDoc = derefCache.get(schema);
+  const hit = byDoc?.get(doc);
+  if (hit !== undefined) return hit;
+  const result = derefRaw(schema, doc, 0);
+  if (!byDoc) derefCache.set(schema, (byDoc = new WeakMap()));
+  byDoc.set(doc, result);
+  return result;
 }
 
 /** True when a schema (or any property) marks itself read-only. */
@@ -206,15 +215,49 @@ const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** Rules whose violation should stop a write from the form; the rest are shown but not blocking. */
 export const BLOCKING_RULES = new Set(['type', 'enum', 'const', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'pattern']);
 
+// A schema's `pattern` never changes between passes, so compile it once. A broken pattern is a manifest
+// bug (the hub warns); it stays harmless for the form, cached as `null`.
+const patternCache = new Map();
+const compiledPattern = (source) => {
+  let re = patternCache.get(source);
+  if (re === undefined) {
+    try {
+      re = new RegExp(source);
+    } catch {
+      re = null;
+    }
+    if (patternCache.size >= 1000) patternCache.clear();
+    patternCache.set(source, re);
+  }
+  return re;
+};
+
+const EMPTY_ERRORS = Object.freeze([]);
+
+const prefixError = (key, e) =>
+  'params' in e ? { path: [key, ...e.path], rule: e.rule, params: e.params } : { path: [key, ...e.path], rule: e.rule };
+
 /**
- * Soft validation: a list of `{ path, rule, params }` with the first error per path. Paths are arrays of
- * property names and array indexes; `rule` maps to a shell locale key `schema.<rule>`.
+ * Errors for one schema node with paths relative to it (`[]` is the node, `['name']` its property), in the
+ * same order `validate` reports them. `cache` (optional) memoizes a subtree by its schema node and value
+ * object, so an edit that copies only the containers along its path reuses every untouched branch; `force`
+ * is the relative path that must be re-evaluated together with its whole subtree (a widget may hand back a
+ * mutated object).
  */
-export function validate(value, schema, root = schema, path = [], out = []) {
+function collectErrors(value, schema, root, cache, force) {
+  const cacheable = cache !== null && value !== null && typeof value === 'object' && schema !== null && typeof schema === 'object';
+  if (cacheable && !(force !== null && force.length === 0)) {
+    const hit = cache.get(schema, value);
+    if (hit !== undefined) return hit;
+  }
   const s = deref(schema, root);
-  if (!isObj(s)) return out;
+  if (!isObj(s)) return EMPTY_ERRORS;
+  const out = [];
+  let own = false; // only the first failing rule of this node is reported (the old push dedupe)
   const push = (rule, params) => {
-    if (!out.some((e) => pathKey(e.path) === pathKey(path))) out.push({ path: [...path], rule, params });
+    if (own) return;
+    own = true;
+    out.push({ path: [], rule, params });
   };
   if (s.type != null) {
     const types = Array.isArray(s.type) ? s.type : [s.type];
@@ -232,32 +275,94 @@ export function validate(value, schema, root = schema, path = [], out = []) {
     if (typeof s.minLength === 'number' && value.length < s.minLength) push('minLength', { min: s.minLength });
     if (typeof s.maxLength === 'number' && value.length > s.maxLength) push('maxLength', { max: s.maxLength });
     if (typeof s.pattern === 'string') {
-      try {
-        if (!new RegExp(s.pattern).test(value)) push('pattern');
-      } catch {
-        /* a broken pattern is a manifest bug; the hub warns, the form stays usable */
-      }
+      const re = compiledPattern(s.pattern);
+      if (re && !re.test(value)) push('pattern');
     }
   }
+  let blocked = null; // direct children already reported by `required` (their own error is the same path)
   if (Array.isArray(value)) {
     if (typeof s.minItems === 'number' && value.length < s.minItems) push('minItems', { min: s.minItems });
     if (typeof s.maxItems === 'number' && value.length > s.maxItems) push('maxItems', { max: s.maxItems });
-    if (s.items) value.forEach((item, i) => validate(item, s.items, root, [...path, i], out));
+    if (s.items) {
+      for (let i = 0; i < value.length; i++) {
+        const next = force === null ? null : force.length === 0 ? force : String(force[0]) === String(i) ? force.slice(1) : null;
+        for (const e of collectErrors(value[i], s.items, root, cache, next)) out.push(prefixError(i, e));
+      }
+    }
   } else if (isObj(value)) {
     for (const key of Array.isArray(s.required) ? s.required : []) {
+      if (blocked?.has(key)) continue;
       if (!hasOwn(value, key) || value[key] === undefined) {
-        const p = [...path, key];
-        if (!out.some((e) => pathKey(e.path) === pathKey(p))) out.push({ path: p, rule: 'required' });
+        (blocked ??= new Set()).add(key);
+        out.push({ path: [key], rule: 'required' });
       }
     }
-    for (const [key, prop] of Object.entries(s.properties ?? {})) {
-      if (hasOwn(value, key)) validate(value[key], prop, root, [...path, key], out);
+    const props = s.properties;
+    if (props) {
+      // for-in rather than Object.entries: no pair array per property on a hot path (schemas are plain JSON)
+      for (const key in props) {
+        if (!hasOwn(props, key) || !hasOwn(value, key) || blocked?.has(key)) continue;
+        const next = force === null ? null : force.length === 0 ? force : String(force[0]) === String(key) ? force.slice(1) : null;
+        for (const e of collectErrors(value[key], props[key], root, cache, next)) out.push(prefixError(key, e));
+      }
     }
     if (isObj(s.additionalProperties)) {
-      for (const [key, v] of Object.entries(value)) {
-        if (!hasOwn(s.properties ?? {}, key)) validate(v, s.additionalProperties, root, [...path, key], out);
+      for (const key in value) {
+        if (!hasOwn(value, key) || hasOwn(props ?? {}, key) || blocked?.has(key)) continue;
+        const next = force === null ? null : force.length === 0 ? force : String(force[0]) === String(key) ? force.slice(1) : null;
+        for (const e of collectErrors(value[key], s.additionalProperties, root, cache, next)) out.push(prefixError(key, e));
       }
     }
+  }
+  const result = out.length ? out : EMPTY_ERRORS;
+  if (cacheable) cache.set(schema, value, result);
+  return result;
+}
+
+/**
+ * A memoizing validator for one schema document: a form validates the whole record after every keystroke, and
+ * `applyAtPath` keeps every untouched branch's identity, so only the edited branch (and its ancestors) is
+ * re-evaluated. Results are relative-path error lists, exactly what `validate` reports.
+ */
+export function createValidator(schema, root = schema) {
+  let memo = new WeakMap(); // schema node (the raw one, so a hit needs no deref) → WeakMap(value object → relative errors)
+  const cache = {
+    get(s, value) {
+      const byValue = memo.get(s);
+      return byValue ? byValue.get(value) : undefined;
+    },
+    set(s, value, errors) {
+      let byValue = memo.get(s);
+      if (!byValue) memo.set(s, (byValue = new WeakMap()));
+      byValue.set(value, errors);
+    },
+  };
+  return {
+    /** Same list as `validate(value, schema, root)`; `force` is the path that just changed. */
+    validate(value, force = null) {
+      return collectErrors(value, schema, root, cache, force);
+    },
+    /** Forget every memoized branch (an external value may have been mutated in place). */
+    clear() {
+      memo = new WeakMap();
+    },
+  };
+}
+
+/**
+ * Soft validation: a list of `{ path, rule, params }` with the first error per path. Paths are arrays of
+ * property names and array indexes; `rule` maps to a shell locale key `schema.<rule>`.
+ */
+export function validate(value, schema, root = schema, path = [], out = []) {
+  const seen = new Set();
+  for (const e of out) seen.add(pathKey(e.path));
+  const prefix = path.length ? path : null;
+  for (const e of collectErrors(value, schema, root, null, null)) {
+    const abs = prefix ? [...prefix, ...e.path] : e.path;
+    const key = pathKey(abs);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push('params' in e ? { path: abs, rule: e.rule, params: e.params } : { path: abs, rule: e.rule });
   }
   return out;
 }

@@ -91,7 +91,7 @@ export async function mountWorkspace({
 // ───────────────────────── panel ctx ─────────────────────────
 
 /** Fill a mount ctx (built by the layout engine) with the panel services. `shell` is the page's own
- *  chrome API: { openExtensionManager(), openUrl(url), mode }. */
+ *  chrome API: { openExtensionManager(), openUrl(url) }. */
 export function createExtendContext({ shell }) {
   return (ctx, def) => {
     const scope = bus.scope({ onError: (err) => ctx.reportError(err) });
@@ -133,16 +133,23 @@ export function createExtendContext({ shell }) {
       },
     };
     ctx.addDisposer(() => backendListeners.clear());
+    // A hidden tab's panel (mounted, not shown) is suspended: its bus subscriptions and KV watches
+    // deliver nothing while it is away. On resume the watches replay what changed in the cache, and the
+    // backend record (whose watch was also skipped) is read again, so the panel shows current state at once.
+    ctx.onSuspend?.((on) => {
+      scope.setSuspended(on);
+      if (on) return;
+      if (def.extension) backendRecord = bus.kv.get(`ext.${def.extension}`) ?? null;
+      backendChanged();
+    });
     Object.assign(ctx, {
       bus: scope,
       kv: { ...scope.kv, write },
       backend,
       ui: uiKit,
       van,
-      i18n: i18n.scoped(def.extension ?? 'shell'),
       t: (key, params) => t(key, params, def.extension ?? 'shell'),
       presenter,
-      extension: def.extension ? extensionInfo(def.extension) : null,
       // File storage of the panel's extension (/files/<id>/…; built-in shell panels use "shared").
       files: createFiles(def.extension ?? 'shared', { bus: scope }),
       toast,
@@ -226,7 +233,7 @@ function syncCommands() {
 }
 
 /** Keyboard shortcuts and the backends' commands: one wiring for every page with panels. */
-export function wireCommands() {
+function wireCommands() {
   commands.install();
   // Key overrides: one KV key per command, `keymap.<command id>` = [combo] (absent: the command's default keys).
   const keymapKey = (id) => `keymap.${id}`;

@@ -1,6 +1,6 @@
 // Package hub is the Studio Hub core: an embedded NATS server (bus + JetStream KV), HTTP (UI delivery, files,
-// extension mounts, /api/info), persistence, bus statistics and the extension process manager. This file
-// wires them together and runs the hub's lifecycle; each part lives in its own file.
+// extension mounts, /api/info), persistence and the extension process manager. This file wires them together
+// and runs the hub's lifecycle; each part lives in its own file.
 package hub
 
 import (
@@ -37,14 +37,11 @@ type Hub struct {
 	ui    *uiDelivery
 	mdns  []*zeroconf.Server
 	http  *http.Server
-	proxy http.Handler // /nats → the NATS WebSocket listener
-
-	startedAt time.Time
 }
 
 // Run starts the hub and blocks until ctx is cancelled, then shuts down in order.
 func Run(ctx context.Context, cfg *Config, log *Logger) error {
-	h := &Hub{cfg: cfg, log: log, startedAt: time.Now()}
+	h := &Hub{cfg: cfg, log: log}
 	for _, d := range []string{cfg.DataDir, cfg.FilesDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
@@ -77,7 +74,6 @@ func Run(ctx context.Context, cfg *Config, log *Logger) error {
 	if h.kv, err = openKV(h.nc, cfg.KVBucket); err != nil {
 		return err
 	}
-	h.proxy = natsWebSocketProxy(cfg.natsWSPort)
 
 	h.pers = newPersist(filepath.Join(cfg.DataDir, "state.json"), cfg.SaveEvery, h.kv, log)
 	h.pers.Load()
@@ -175,25 +171,18 @@ func (h *Hub) natsDisplayURL() string {
 }
 
 func (h *Hub) natsInfo() map[string]any {
-	leafs := 0
-	if h.ns != nil {
-		leafs = h.ns.NumLeafNodes()
-	}
 	return map[string]any{
 		"url": h.natsDisplayURL(), "websocketPort": h.cfg.natsWSPort, "bucket": h.cfg.KVBucket,
-		"server":    map[string]any{"id": h.ns.ID(), "name": h.ns.Name(), "version": server.VERSION},
-		"leafnodes": leafs, "leafRemotes": len(h.cfg.LeafURLs), "leafPort": h.cfg.LeafPort,
-		"domain": nullable(h.ns.JetStreamConfig().Domain),
+		"server": map[string]any{"version": server.VERSION},
 	}
 }
 
-// info is GET /api/info: how to reach NATS (the WebSocket port, the KV bucket), the clock, and the hub's identity.
+// info is GET /api/info: how to reach NATS (the WebSocket port, the KV bucket), the hub's clock and address.
 func (h *Hub) info() map[string]any {
-	host, _ := os.Hostname()
 	return map[string]any{
-		"name": "Studio Hub", "version": h.cfg.Version, "runtime": runtime.Version(), "packaged": h.cfg.Packaged,
-		"host": h.cfg.MDNSName + ".local", "port": h.cfg.Port, "mdns": len(h.mdns) > 0, "hostname": host,
-		"addresses": lanAddresses(), "pid": os.Getpid(), "startedAt": h.startedAt.UnixMilli(), "time": time.Now().UnixMilli(),
-		"nats": h.natsInfo(), "stats": h.stats(),
+		"version": h.cfg.Version, "runtime": runtime.Version(), "packaged": h.cfg.Packaged,
+		"host": h.cfg.MDNSName + ".local", "port": h.cfg.Port, "mdns": len(h.mdns) > 0,
+		"addresses": lanAddresses(), "time": time.Now().UnixMilli(),
+		"nats": h.natsInfo(),
 	}
 }

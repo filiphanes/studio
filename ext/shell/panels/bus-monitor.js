@@ -48,6 +48,7 @@ export function mount(el, ctx) {
     className: 'bi-mon',
     label: ctx.t('panels.bus-monitor'),
     rowKey: (r) => r.id,
+    rowVersion: (r) => r.id, // each message is immutable and has a unique seq: only new rows rebuild cells
     limit: MAX,
     empty: t('mon.empty'),
     hidden: storedColumns(ctx, 'busCols'),

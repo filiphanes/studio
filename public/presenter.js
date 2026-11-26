@@ -44,7 +44,6 @@ export function createStageCore(el, o) {
   const ro = new ResizeObserver(fit);
   ro.observe(el);
   const api = {
-    inner,
     update(live) {
       last = live;
       const key = o.keyOf(live);
@@ -68,15 +67,6 @@ export function createStageCore(el, o) {
       shown = '\u0000';
       api.update(last);
     },
-    setMode(mode) {
-      el.classList.toggle('full', mode === 'full');
-      el.classList.toggle('lower', mode !== 'full');
-      fit();
-    },
-    destroy() {
-      clearTimeout(timer);
-      ro.disconnect();
-    },
   };
   return api;
 }
@@ -96,7 +86,6 @@ export function outputPage({ kvKey, createStage, defaultMode = 'full', fontVar =
   const bus = new BusClient();
   bus.kv.watch(kvKey, (_key, live) => stage.update(live));
   bus.connect();
-  return { stage, bus };
 }
 
 // ───────────────────────── panel helpers ─────────────────────────

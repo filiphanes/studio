@@ -10,7 +10,11 @@ import { notFound } from './ext-http.js';
 import { uniqueKey } from '../keys.js';
 
 /** Deep equality of JSON values (key order matters, as it does for the KV records compared here). */
-export const sameValue = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+export const sameValue = (a, b) => {
+  if (a === b) return true; // the common case: strings, numbers, booleans, the same record object
+  if (a && b && typeof a === 'object' && typeof b === 'object') return JSON.stringify(a) === JSON.stringify(b);
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+};
 
 export function createLibrary(ctx, og) {
   const { kv, files, log, warn } = ctx;

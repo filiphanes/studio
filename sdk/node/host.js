@@ -1,7 +1,7 @@
 /**
  * Node extension host: runs one `backend.js` as a NATS client of the hub, imports the module and calls
  * `activate(ctx)` (`deactivate(ctx)` is optional). `ctx` services: bus, kv, params, channels, events, files,
- * commands, config/env, log/warn/error, createPresenter. Lifecycle: `ext.<id>.ready`, then shutdown on
+ * commands, config/env, log/warn, createPresenter. Lifecycle: `ext.<id>.ready`, then shutdown on
  * `ext.<id>.shutdown`, SIGTERM or stdin EOF.
  * The full backend contract: README "Writing an extension".
  */
@@ -81,7 +81,6 @@ const ctx = Object.freeze({
   commands: createCommands(info, ctxBus, declared),
   log: (...a) => console.log(...a),
   warn: (...a) => console.warn(...a),
-  error: (...a) => console.error(...a),
   /** Shared live-output logic for presentation extensions (see sdk/node/presenter.js). */
   createPresenter: (opts) => createPresenter({ bus: ctxBus, params, commands: ctx.commands, events, warn: (...a) => console.warn(...a), ...opts }),
 });

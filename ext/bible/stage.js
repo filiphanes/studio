@@ -71,11 +71,5 @@ export function createStage(el, { mode = 'lower', background = 'black', numbers 
       shrinkToFit(box, () => box.scrollHeight > box.clientHeight + 1 || box.offsetHeight > limit || [...cols()].some((c) => c.scrollHeight > box.clientHeight + 1));
     },
   });
-  return {
-    ...core,
-    setNumbers(v) {
-      numbers = !!v;
-      core.refresh();
-    },
-  };
+  return core;
 }

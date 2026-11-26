@@ -19,10 +19,10 @@
  *   events.error('error', err, { address })      (err: an Error or a message)
  *   onEvents(bus, 'event.lyrics.>', (event, { origin, name }) => …)
  */
-export const LEVELS = Object.freeze(['info', 'warn', 'error']);
+const LEVELS = Object.freeze(['info', 'warn', 'error']);
 
 /** A normalized event record. */
-export function makeEvent(fields = {}, now = Date.now()) {
+function makeEvent(fields = {}, now = Date.now()) {
   const level = LEVELS.includes(fields.level) ? fields.level : 'info';
   const out = { level, time: Number.isFinite(fields.time) ? fields.time : now };
   if (fields.message != null && fields.message !== '') out.message = String(fields.message);
@@ -42,7 +42,7 @@ export function createEvents(bus, origin) {
 }
 
 /** Parse an event.<origin>.<name> message; a bare string payload (a foreign client) is its message. */
-export function parseEvent(subject, payload) {
+function parseEvent(subject, payload) {
   const [, origin = '', ...rest] = subject.split('.');
   const name = rest.join('.');
   const fields = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : { message: payload == null ? undefined : String(payload) };

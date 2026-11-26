@@ -1,6 +1,6 @@
 # Studio Hub: broadcast & show-control
 
-A small, stable **Go core** runs the studio: an embedded NATS server (the bus, with a JetStream KV bucket for state), the web UI, file storage and the extension process manager. **Everything talks to NATS directly**: browsers over WebSocket, extensions (separate processes in any language: Node, Python, a compiled binary) over TCP, other tools and hubs as ordinary NATS clients. The **UI** stays zero-build: vanilla ES2024, no TypeScript, JSX or bundler, every file runs as written. The shell uses [VanJS](https://vanjs.org) (1 KB gzipped, vendored in `public/vendor/`, MIT); each extension can use VanJS from the shared scope, plain DOM, or anything else.
+A small, stable **Go core** runs the studio: an embedded NATS server (the bus, with a JetStream KV bucket for state), the web UI, file storage and the extension process manager. **Everything talks to NATS directly**: browsers over WebSocket, extensions (separate processes: Node or a compiled binary) over TCP, other tools and hubs as ordinary NATS clients. The **UI** stays zero-build: vanilla ES2024, no TypeScript, JSX or bundler, every file runs as written. The shell uses [VanJS](https://vanjs.org) (1 KB gzipped, vendored in `public/vendor/`, MIT); each extension can use VanJS from the shared scope, plain DOM, or anything else.
 
 ```bash
 npm start            # = go run ./core/studio-hub → http://localhost:8080 (and http://studio.local:8080), NATS on :4222 (WebSocket :4223)
@@ -8,7 +8,7 @@ npm run build        # → dist/studio-hub
 npm test             # go vet + go test + the Node tests (codec vectors, parameters, workflows)
 ```
 
-Go (the version in `go.mod`) builds the core. Node.js 22+ runs the bundled (JavaScript) extensions; Python 3 runs Python ones (with their own NATS client, e.g. `pip install nats-py`). A release executable needs no Go and carries the whole app (see [Single executable](#single-executable)).
+Go (the version in `go.mod`) builds the core. Node.js 22+ runs the bundled (JavaScript) extensions. A release executable needs no Go and carries the whole app (see [Single executable](#single-executable)).
 
 | Flag / env var | Action |
 | --- | --- |
@@ -16,13 +16,11 @@ Go (the version in `go.mod`) builds the core. Node.js 22+ runs the bundled (Java
 | `--nats-port` / `NATS_PORT`, `--nats-host` / `NATS_HOST` | NATS client port for extensions and other NATS clients (default `0.0.0.0:4222`; `-1` = random) |
 | `--leaf-port` / `NATS_LEAF_PORT`, `--leaf` / `NATS_LEAF_URL` | link hubs with NATS leafnodes (see [NATS](#nats)) |
 | `--nats-ws-port` / `NATS_WS_PORT` | NATS over WebSocket, where browsers connect (default 4223; `-1` = random) |
-| `--nats-http-port` / `NATS_HTTP_PORT` | nats-server monitoring endpoint (off by default) |
 | `--no-mdns` / `STUDIO_MDNS=0`, `STUDIO_MDNS_NAME=booth` | disable mDNS / advertise `booth.local` |
 | `--data`, `--files`, `--nats-store`, `--ext` (`STUDIO_DATA_DIR`, `STUDIO_FILES_DIR`, `STUDIO_NATS_DIR`, `STUDIO_EXT_DIR`) | override `./data`, `./files`, `./nats` and `./ext` (relative to `STUDIO_HOME`: the project folder, or the folder a release executable runs from) |
-| `STUDIO_NODE`, `STUDIO_PYTHON` | the Node / Python used for extensions (default: next to the executable, then `PATH`) |
+| `STUDIO_NODE` | the Node used for extensions (default: next to the executable, then `PATH`) |
 | `NATS_KV_BUCKET` | KV bucket name (default `studio`) |
 | `STUDIO_SAVE_MS`, `STUDIO_WATCH_MS`, `STUDIO_FILES_MAX_MB` | state.json write throttle (2000), hot-reload poll interval (2000, 0 = off), upload limit (2048) |
-| `STUDIO_PPROF=127.0.0.1:6060` | Go profiling endpoint (`go tool pprof http://127.0.0.1:6060/debug/pprof/profile`) |
 | `ARTNET_TARGET=2.0.0.255[:6454]` | make the DMX extension emit real ArtDmx UDP packets |
 
 ## Layout
@@ -30,19 +28,19 @@ Go (the version in `go.mod`) builds the core. Node.js 22+ runs the bundled (Java
 ```
 core/
   hub/                the core
-    natsserver.go     embedded nats-server (JetStream, the WebSocket listener for browsers, leafnodes, monitoring)
+    natsserver.go     embedded nats-server (JetStream, the WebSocket listener for browsers, leafnodes)
     kv.go             the hub's handle on the JetStream KV bucket (official nats.go; no copy of it)
     ext.go            orchestration: discovery, enable/disable, ext.<id>, operations, hot reload
     manifest.go       reading and checking manifest.json
     process.go        a backend's process lifecycle (environment, output, ready, exit)
-    runtime.go        how a backend starts: Node, Python, or any executable (per platform)
+    runtime.go        how a backend starts: Node or any executable (per platform)
     control.go        the NATS service studio-hub (hub.ext.*, hub.time: the hub clock)
     events.go         the event shape for the hub's own events (crashed backends, file changes)
     supervisor.go     process supervisor (backoff, stable-after reset, graceful stop → TERM → KILL)
-    httpserver.go     routing, static files, /api/info, extension HTTP mounts, /nats (fallback pipe to NATS WebSocket)
+    httpserver.go     routing, static files, /api/info, extension HTTP mounts
     ui.go             UI delivery: the import map in every page, layout URLs
     files.go          file storage over HTTP (/files)
-    busstats.go       bus totals in /api/info (on demand) and slow-consumer reports
+    busstats.go       slow-consumer reports
     persist.go        data/state.json
     payload.go        bus payloads: JSON, raw bytes / text marked by Content-Type
   payload/            the app embedded in a release executable
@@ -79,8 +77,6 @@ public/
 files/
   ograf/graphics/     the bundled OGraf graphics (tracked); uploads and media land in files/<extension>/ (ignored by git)
   ograf/paper-shaders/  the bundled Paper Shaders graphics (tracked, with the vendored shader library)
-bench/
-  e2e.mjs             real hub + browser clients (public/bus-client.js): throughput, latency, hub CPU
 ext/
   shell/              the shell's own tools as panels: Clock & on-air timer, Bus Monitor, KV Browser, System Health,
                       Extensions, Web, Commands (no backend; always enabled)
@@ -96,7 +92,7 @@ ext/
 
 ## Bible (web-overlays)
 
-The `bible` extension reads `../web-overlays/static/bible/`: the translation indexes (`{t}.json.js`), the per-book chapter files and the prebuilt full-text index (`search/{t}.binverted.bin` + `addr.bin`, decoded with web-overlays' own `binverted.mjs`). Only translations with local text are listed: ampc, bot, csp, kjv, roh, seb, sep and ssv. Book files and indexes load lazily. Change the location with `config.webOverlaysRoot` or `BIBLE_ROOT=/path` (the old `SCRIPTURE_ROOT` still works). It only reads from web-overlays and never writes there.
+The `bible` extension reads `../web-overlays/static/bible/`: the translation indexes (`{t}.json.js`), the per-book chapter files and the prebuilt full-text index (`search/{t}.binverted.bin` + `addr.bin`, decoded with web-overlays' own `binverted.mjs`). Only translations with local text are listed: ampc, bot, csp, kjv, roh, seb, sep and ssv. Book files and indexes load lazily. Change the location with `config.webOverlaysRoot` or `BIBLE_ROOT=/path`. It only reads from web-overlays and never writes there.
 
 - **Bible Operator** panel:
   - Type a reference (`Jn 3,16-18`, `jn 3:16`, `1 Kor 13`, `ž 23 1-3`, `1kor13,4`) and press Enter to go live, or click verses. Shift+click sends a range.
@@ -125,7 +121,7 @@ The `dmx` extension is an Art-Net node (simulated unless a target is set). Each 
 | `dmx.<id>.master` | grand master `0…1` |
 | `dmx.blackout` | `true`: every output to zero, the levels are kept |
 
-The computed universe is the stream `dmx.<id>.output`: raw bytes (one per channel, level × master, zero in blackout), on every change and once a second; the Faders panel's meters show it. Faders write with `kv.set` (latest-wins). The commands `command.dmx.blackout` (toggle), `blackoutOn`, `blackoutOff`, `full` and `clear` (optional `{ instance }`, default every universe) write these parameters. The single-universe `dmx.saved` record of earlier versions is migrated into `dmx.main.*` once.
+The computed universe is the stream `dmx.<id>.output`: raw bytes (one per channel, level × master, zero in blackout), on every change and once a second; the Faders panel's meters show it. Faders write with `kv.set` (latest-wins). The commands `command.dmx.blackout` (toggle), `full` and `clear` (optional `{ channel }`, default every universe) write these parameters.
 
 ## Lyrics (LenVerse)
 
@@ -138,7 +134,7 @@ The `lyrics` extension reuses LenVerse's `modules/song/format.mjs` to read the s
 - **Lyrics Library:** the whole song collection, searched by title, folder or lyric line (diacritics ignored), or browsed by folder (‹ in the header goes back to the folder list).
   - Click a song to load it; double-click to load it and go live.
   - The Library is for ad-hoc songs; there is no setlist target or add button, because song order lives in the Rundown.
-- **Song order:** the Rundown drives the service. Its header imports a LenVerse setlist as song cues (a one-time copy; later list edits do not change the rundown); edit and run those cues in the Rundown. Setlists in `var/list` are still read by the import and can be written through the `/lyrics/v1/setlists` API (LenVerse's own tools use the same files), but the hub no longer has a Setlist panel.
+- **Song order:** the Rundown drives the service. Its header imports a LenVerse setlist as song cues (a one-time copy; later list edits do not change the rundown); edit and run those cues in the Rundown. Setlists in `var/list` are still read by the import (LenVerse's own tools use the same files), but the hub no longer has a Setlist panel.
 - **Outputs:** full screen, lower third, and transparent lower third. All three appear in the Web panel's ★ Outputs menu and work as OBS/vMix browser sources (`/ext/lyrics/output.html?mode=lower&bg=transparent`).
 - **External control** is state: write the parameters `lyrics.song` (a song path: loads it into the Verses panel; the output does not change), `lyrics.index` (takes that verse of the loaded song, `-1` clears; a repeated write takes it again, e.g. after loading another song) and `lyrics.blank` (`true` hides the output). Run the commands `command.lyrics.next|prev|blank|clear` as requests. The output is the read-only record `lyrics.live`; the loaded song is `lyrics.current`. `nats kv put studio lyrics.index 2` takes the third verse.
 - **Mirroring:** with `config.mirrorToLenverse: true` the live verse is also written to LenVerse's `var/song/verse.txt`.
@@ -150,8 +146,8 @@ The `ograf` extension is an [EBU OGraf](https://ograf.ebu.io) graphics server. I
 - **Renderers and sources:**
   - A renderer is an output page: `/ext/ograf/renderer.html?renderer=main`. Use it as an OBS or vMix browser source at 1920×1080; it is also in the Web panel's ★ Outputs menu and the Displays panel's output menu. The background is black.
   - Each renderer has sources: a **stable key** (the source name slugified, e.g. `lyrics`) and a **layer number** (draw order; higher on top). The key is what parameter keys and source links use, so external apps keep working when a source changes layer. The standard OGraf Server API still calls them RenderTargets `{ "layer": n }`; when several sources share a number, a numeric target selects the active source and keyed selectors address one variant.
-  - The composition is **one KV key per thing an operator changes** (see **Parameters** below), which the hub saves in `data/state.json` (every `ograf.*` key persists by default), so it survives restarts and a renderer page that opens later rebuilds it. An older single-record composition (`ograf.renderers.<id>`) is converted into these keys once at startup.
-  - Renderers are **channels**, managed live: the Sources header's `⋯` menu adds (with a resolution), renames inline, removes (only when the channel has no sources) and copies the browser-source URL. Each channel is an instance, KV `channel.ograf.<id>` = `{ name, width, height, frameRate, renderType, description?, order? }`; any client adds, edits or removes one by writing or deleting that key (a channel that still has sources is put back, with a warning event). The manifest's `config.renderers` seeds `main` on first start, and an old `config.ograf.renderers` list is migrated once. The Sources/Compositor/Preview selectors follow changes immediately — no restart — and **each panel keeps its own channel** (saved in the layout), so two Sources or two Previews can watch Program and Stage at once; only the *selected source* is shared across panels (Inspector/Compositor follow it). A stage screen is just another channel; its output page for OBS is `renderer.html?renderer=stage`, and lyrics reach it through its own target row (Inspector → ⇠ on the stage source's text field). Every renderer is registered as an output record `output.ograf.<id>` (`{ url, title }`, with the channel's name as the title) while the extension runs, so adding or renaming a channel immediately updates the output menus; removing it removes the output too.
+  - The composition is **one KV key per thing an operator changes** (see **Parameters** below), which the hub saves in `data/state.json` (every `ograf.*` key persists by default), so it survives restarts and a renderer page that opens later rebuilds it.
+  - Renderers are **channels**, managed live: the Sources header's `⋯` menu adds (with a resolution), renames inline, removes (only when the channel has no sources) and copies the browser-source URL. Each channel is an instance, KV `channel.ograf.<id>` = `{ name, width, height, frameRate, renderType, description?, order? }`; any client adds, edits or removes one by writing or deleting that key (a channel that still has sources is put back, with a warning event). The manifest's `config.renderers` seeds `main` on first start. The Sources/Compositor/Preview selectors follow changes immediately — no restart — and **each panel keeps its own channel** (saved in the layout), so two Sources or two Previews can watch Program and Stage at once; only the *selected source* is shared across panels (Inspector/Compositor follow it). A stage screen is just another channel; its output page for OBS is `renderer.html?renderer=stage`, and lyrics reach it through its own target row (Inspector → ⇠ on the stage source's text field).
   - Each channel is **Realtime** (default) or **Non-realtime** (`⋯ → Rendering`). `renderType` is passed to every graphic's `load()`; a non-realtime channel does not autoplay, and the Inspector's **Time (ms) → Go** sends `goToTime()` to graphics that declare `supportsNonRealTime`. A source whose graphic does not support the channel's mode, or whose `renderRequirements` (resolution, frame rate, internet, engine) are not met, shows a **⚠** in its row with the reason.
   - A source row's background shows the static `actionDurations` progress of the last play/update/stop/custom action, so operators can see a 1 s lower-third animation or a 2.8 s custom action without watching the output.
 - **OGraf Browser:**
@@ -207,7 +203,7 @@ The `ograf` extension is an [EBU OGraf](https://ograf.ebu.io) graphics server. I
 
 The `media` extension puts a friendly switcher in front of the existing OGraf media graphics. It owns **media channels**, not sources: you create the output sources in OGraf, connect their media fields once, and the panel switches what they play.
 
-- **Channels:** user-named players with a kind (**Image**, **Video**, **Audio** or **Mixed**) — for example **Program** and **Background**, or one per screen. Add, rename, change the kind and remove them from the panel header. Each channel is an instance, KV `channel.media.<channel>` = `{ name, kind, order? }` (persisted; any client can add or remove one by writing or deleting the key, and an old `config.media.channels` list is migrated once at startup), so every station sees the same list. A channel's state is its read-only live record `media.<channel>.live`, derived by the backend from the channel's parameters.
+- **Channels:** user-named players with a kind (**Image**, **Video**, **Audio** or **Mixed**) — for example **Program** and **Background**, or one per screen. Add, rename, change the kind and remove them from the panel header. Each channel is an instance, KV `channel.media.<channel>` = `{ name, kind, order? }` (persisted; any client can add or remove one by writing or deleting the key), so every station sees the same list. A channel's state is its read-only live record `media.<channel>.live`, derived by the backend from the channel's parameters.
 - **Control is independent of sources:** the panel only drives the channel; it never reads OGraf state and never cares whether a source is connected. In OGraf → Inspector, the user separately links a source made with an existing media graphic (Image, Video, Audio, Lower clip, Media from URL, the URL variants…) to **Media · <channel> · File**; link **Loop**, **Volume**, **Speed**, **Start**, **End** and **Position** too if those controls are wanted. The existing media graphics expose them (the file-based video/audio/lower clip gained `currentTime`, `speed`, `start`, `end`; lower-clip also gained `loop`).
   - On the OGraf side, play/pause/stop is automatic: when a source is linked, the channel shows the compatible sources (image → image sources, video → video sources) and hides the others. Several sources can follow one channel (Program and Stage, or an image/video alternative); they share the file and transport. Sources on different layers stay independent, so a Background channel and a Program channel can run together; the normal exclusive layer numbers still apply inside a layer. Pause is part of the channel's state (`paused` in its live record), not a linkable value: every source linked to the channel's file freezes and resumes with it.
 - **Library:** images, videos and audio from the shared media store `files/ograf/media/` (`/files/ograf/media/…`), the folder the Inspector's media picker also uses. Using that content folder is not OGraf state: the panel never reads renderer/source state. Folders, search, upload, drag-and-drop and card thumbnails (images directly, video posters decoded lazily in the browser, audio lengths probed from metadata; no ffmpeg). Click a card to take it on the selected channel. The live card is red; a loaded-but-stopped item is outlined. On the OGraf side, whatever source is linked to the channel simply receives that `/files/ograf/media/…` URL in its media field.
@@ -232,7 +228,7 @@ The `media` extension puts a friendly switcher in front of the existing OGraf me
 
 ## Rundown
 
-The `rundown` extension is the show's spine: a QLab/CasparCG-style cue list where **each cue is a flat list of actions**, and an action is one **address and a value** in the grammar every extension shares: a plain key **sets that parameter** (a KV write: `lyrics.song`, `lyrics.index`, `media.main.file`, `dmx.main.ch.3`, `ograf.main.lower.playing`), `$command.<ext>.<id>` **runs a command** (a request; the value is its argument: `$command.lyrics.next`), and `$bus.<subject>` **publishes** a message. A rundown therefore records and replays state, and any extension's new parameter is cue-able the moment it exists. Cue lists live in KV (`rundown.list.<id>`, with `format: 2` marking the address grammar), so every station sees the same rundown and late joiners get it at once. The backend is the engine: it owns the playhead (KV `rundown.live`) and fires cues on GO and when `rundown.cue` is written.
+The `rundown` extension is the show's spine: a QLab/CasparCG-style cue list where **each cue is a flat list of actions**, and an action is one **address and a value** in the grammar every extension shares: a plain key **sets that parameter** (a KV write: `lyrics.song`, `lyrics.index`, `media.main.file`, `dmx.main.ch.3`, `ograf.main.lower.playing`), `$command.<ext>.<id>` **runs a command** (a request; the value is its argument: `$command.lyrics.next`), and `$bus.<subject>` **publishes** a message. A rundown therefore records and replays state, and any extension's new parameter is cue-able the moment it exists. Cue lists live in KV (`rundown.list.<id>`), so every station sees the same rundown and late joiners get it at once. The backend is the engine: it owns the playhead (KV `rundown.live`) and fires cues on GO and when `rundown.cue` is written.
 
 | Address | What it is |
 | --- | --- |
@@ -288,7 +284,7 @@ Panels build controls from `ctx.ui.Btn`, `IconBtn`, `Field`, `Card`, `Grid` and 
 
 For a name or a question, `ctx.ui.promptDialog({ title, label, value })` and `ctx.ui.confirmDialog({ title, message, danger })` return promises and render a native modal `<dialog>` in the shared theme. The page keeps running behind them (clock, meters, bus), Enter submits, Escape or a backdrop click cancels, and focus returns to the opener; never call `window.prompt`/`window.confirm` in a show, because they block the tab.
 
-Icons are semantic names from the shared monochrome set in `@studio/icons` (also re-exported by `@studio/ui-kit`): `clock`, `sources`, `play`, `trash`, `star`, … Legacy single-character glyphs still render, but new panels and manifests should use names so every surface shares one icon language; `uiKit.icon(name)` / `uiKit.iconEl(value)` render the same SVG.
+Icons are semantic names from the shared monochrome set in `public/icons.js` (re-exported by `@studio/ui-kit`): `clock`, `sources`, `play`, `trash`, `star`, … Legacy single-character glyphs still render, but new panels and manifests should use names so every surface shares one icon language; `uiKit.icon(name)` / `uiKit.iconEl(value)` render the same SVG.
 
 Prefer the header over a toolbar row inside the panel body: it costs no vertical space. When the items don't fit the pane width, buttons that have an icon drop their text label automatically (it stays in the tooltip), and whatever still doesn't fit scrolls sideways. Items with the `hidden` attribute are removed from the header layout.
 
@@ -350,7 +346,7 @@ http://studio.local:8080/panel.html?panel=lyrics/operator
 http://studio.local:8080/panel.html?panel=shell/web&url=/ext/lyrics/output.html&aspect=true
 ```
 
-Every query parameter besides `panel` becomes panel state (parsed as JSON when it parses, else a string), and the URL follows the panel shown — switching in the pane's panel menu or `ctx.replaceWith()` rewrites it — so the address is shareable and reloadable: kiosk screens, spare monitors, phone controllers. The panel runs with the same `ctx` as in the shell (bus, kv, header, commands, files …), so every panel works there unchanged, hot reload included.
+Every query parameter besides `panel` becomes panel state (parsed as JSON when it parses, else a string), and the URL follows the panel shown — switching in the pane's panel menu rewrites it — so the address is shareable and reloadable: kiosk screens, spare monitors, phone controllers. The panel runs with the same `ctx` as in the shell (bus, kv, header, commands, files …), so every panel works there unchanged, hot reload included.
 
 ### Displays (multi-screen output windows)
 
@@ -376,9 +372,9 @@ The backend detects the hub machine's **real displays automatically** and publis
 
 The UI ships in **English** and **Slovak**. The `EN`/`SK` button in the header switches the language live for this browser (stored in localStorage). The initial language follows the browser: Slovak for `sk` and `cs`, English otherwise. On a switch the header re-renders reactively and every panel is remounted. Panel state lives in the layout and KV, so nothing is lost.
 
-- `public/i18n.js` is the shared runtime (one instance per page, import-mapped as `@studio/i18n`). It provides `t(key, params)` with `{name}` interpolation and plural forms via `Intl.PluralRules` (`key.one`, `key.few`, `key.other`), plus `localized(record, field)`, `formatDate` and `formatNumber`.
+- `public/i18n.js` is the shared runtime (one instance per page, import-mapped as `@studio/i18n`). It provides `t(key, params)` with `{name}` interpolation and plural forms via `Intl.PluralRules` (`key.one`, `key.few`, `key.other`), plus `localized(record, field)` and `formatDate`.
 - Catalogs are flat JSON files: `public/locales/<lang>.json` for the shell and `ext/<id>/locales/<lang>.json` for extensions. Nothing is declared: the hub lists the files in `ext/<id>/locales/` and adds the languages to the manifest it serves (`locales`). Every page loads an extension's catalogs together with its manifest, and editing them hot-reloads like any UI file.
-- In panels, `ctx.t('key', params)` looks up the extension's catalog first, then the shell's (shared strings such as `common.onAir`), then English, then returns the key itself. `ctx.i18n` gives the rest of the API.
+- In panels, `ctx.t('key', params)` looks up the extension's catalog first, then the shell's (shared strings such as `common.backendDown`), then English, then returns the key itself.
 - **Titles of declarations** (panels, commands, outputs, contributions) are their path in the manifest: `panels.<id>`, `commands.<id>`, `outputs.<id>`, `contributes.<point>.<id>`, plus `.description` (see [Writing an extension](#writing-an-extension)). `ownText(key, ns)` reads them from the extension's own catalog only and returns `null` when missing, so a title never falls back to a shell string with the same key; the caller shows the id instead.
 - The extension's own name and description are translated in its manifest: `"i18n": { "sk": { "name": "…", "description": "…" } }`. Layouts work the same way (`i18n.sk.name`). Renaming a layout replaces its translations with your custom name.
 - To add a language, add it to `LANGUAGES` in `public/i18n.js` and drop a `<lang>.json` next to each `en.json`.
@@ -387,16 +383,16 @@ Not translated on purpose: data coming from drivers (file titles, channel names)
 
 ## Performance
 
-Measured on an Apple Silicon laptop (`npm run bench`: a real hub with real browser clients; Go 1.27, NATS 2.15; numbers vary by machine):
+Measured on an Apple Silicon laptop (a real hub with real browser clients; Go 1.27, NATS 2.15; numbers vary by machine):
 
 | | |
 | --- | --- |
 | WebSocket flood, 10 clients | 1.39M msg/s delivered, p50 1.7 ms, p99 5.7 ms |
 | Steady 60k deliveries/s (3000 pub/s × 20 clients) | p50 0.4 / p99 1.2 ms at 23 % hub CPU |
 
-- **Fan-out** is nats-server's, on several cores, straight to each browser's WebSocket. Two other designs were measured and dropped: a translating gateway in the hub (26 % CPU in the steady case) and routing browsers through the `/nats` pipe (69 %: each delivery crosses a second socket).
-- **Browser:** the client writes everything published in one task as one WebSocket message. The Bus Monitor renders incrementally (new rows only, stable striping, `content-visibility`), the Inspector applies values once per animation frame, faders and meters don't rewrite static ARIA attributes, and panel roots use CSS containment.
-- A single-client flood (about 190k msg/s) is limited by the benchmark process encoding and parsing NATS in JavaScript, not by the hub.
+- **Fan-out** is nats-server's, on several cores, straight to each browser's WebSocket. Two other designs were measured and dropped: a translating gateway in the hub (26 % CPU in the steady case) and routing browsers through an HTTP byte-pipe (69 %: each delivery crosses a second socket).
+- **Browser:** the client writes everything published in one task as one WebSocket message. The Bus Monitor renders incrementally (new rows only, stable striping, `content-visibility`), the Inspector applies values once per animation frame, faders and meters don't rewrite static ARIA attributes, and panel roots use CSS containment. A message matching several subscriptions is decoded once and shared, binary frames are zero-copy views (never mutate a received frame), and a suspended (hidden) panel gets no bus or KV dispatch at all, so per-message work scales with the visible panels, not the mounted ones.
+- A single-client flood (about 190k msg/s) is limited by the load generator encoding and parsing NATS in JavaScript, not by the hub.
 - Search paths are fast on their own: lyrics full-text 1.5 ms p50, Bible search 0.4 ms, lookups 0.2 ms.
 
 ## NATS
@@ -412,13 +408,13 @@ nats -s nats://studio.local:4222 kv get studio layout.worship
 nats -s nats://studio.local:4222 kv watch studio 'config.>'
 ```
 
-- **Browsers** (`public/bus-client.js`: the official nats.js client, vendored, with a small panel API on top) read `/api/info` on every connect, for the hub's details and the WebSocket port, then connect to `ws://<hub>:4223` directly. Pages served over HTTPS, and networks where only the HTTP port is reachable, use `/nats` on the HTTP port: a byte pipe to the same listener, with no translation, but each delivery crosses a second socket, so it costs more CPU. In other tools, connect any `nats.ws` client to either URL.
+- **Browsers** (`public/bus-client.js`: the official nats.js client, vendored, with a small panel API on top) read `/api/info` on every connect, for the hub's details and the WebSocket port, then connect to `ws://<hub>:4223` directly. In other tools, connect any `nats.ws` client to that URL.
 - **KV** is the JetStream KV bucket `studio` (memory storage). Revisions are bucket sequence numbers, `expect` is compare-and-set, and a watch replays current values and then streams changes, so any NATS client (in any language) uses the standard KV API. In the browser, each watched pattern is one JetStream consumer per page, shared by every watcher of that pattern; it resyncs after a reconnect or a gap, reporting only what changed meanwhile (an unchanged value is not delivered again, so a resync never repeats a take) and the keys deleted meanwhile. The hub keeps no copy of it: it reads what it needs and follows the persisted keys with a watcher. Persistence is unchanged: persisted keys go to `data/state.json` (see Bus & KV), so fast-changing keys never touch disk. KV keys use the JetStream alphabet: letters, digits and `- _ / = .`.
 - **Payloads are JSON**, like KV values: `nats pub my.subject '{"a":1}'`, `nats kv put studio lyrics.index 3`. Binary streams are the exception: raw bytes marked `Content-Type: application/octet-stream` (a `Uint8Array` in JavaScript is sent that way; the DMX output is one), and `text/plain` marks a string. A headerless payload that is not valid JSON is read as text (or bytes), so `nats req hub.ext.restart lyrics` works as typed.
 - **The hub clock:** `hub.time` answers the hub's wall clock in ms; every client samples it on connect and every 15 s and keeps the lowest-round-trip estimate, so `bus.now()` is the same instant on every machine to about a millisecond on a LAN. Every time origin stored in KV (a media item's `startedAt`, the on-air timer) is hub time.
 - **Linking hubs (leafnodes).** Start one hub with `--leaf-port 7422` and the others with `--leaf nats-leaf://that-host:7422`: they share one subject space (pub/sub and request/reply cross the link), while each hub keeps its own KV and extensions (each has its own JetStream domain, `STUDIO_JS_DOMAIN`, default `studio-<host>-<port>`). The same works towards a central NATS server that accepts leafnodes. Run each driver extension on one hub only.
 - **mDNS** advertises `_nats._tcp` next to the web UI, so devices can find the NATS port.
-- **Monitoring:** `--nats-http-port` enables the nats-server monitoring endpoint. The Bus Monitor panel hides NATS internals (`$JS…` API and advisories, `$KV…` writes and watch deliveries, JetStream acknowledgements) unless its pattern itself starts with `$`.
+- The Bus Monitor panel hides NATS internals (`$JS…` API and advisories, `$KV…` writes and watch deliveries, JetStream acknowledgements) unless its pattern itself starts with `$`.
 - **No authentication**, like the rest of the hub: it is for a trusted LAN.
 
 ## Single executable
@@ -462,12 +458,12 @@ go run ./core/release smoke dist/release/studio-hub-1.0.0-macos-arm64/studio-hub
   | --- | --- | --- | --- | --- |
   | Lyrics | `lyrics.song` path · `lyrics.index` verse (−1 clears) · `lyrics.blank` | `lyrics.current`, `lyrics.live` | `next`, `prev`, `blank` (arg true/false, none toggles), `clear` | `lists` (setlists changed), `error` |
   | Bible | `bible.ref` reference (a take; `""` clears) · `bible.translation` id · `bible.translation2` id or null · `bible.blank` | `bible.live` | `next`, `prev`, `blank`, `clear` | `error` |
-  | DMX (per universe `channel.dmx.<u>` = `{ name, universe, channels, target? }`) | `dmx.<u>.ch.<n>` 0…1 (n from 1) · `dmx.<u>.master` 0…1 · `dmx.blackout` (every universe) | stream `dmx.<u>.output` (bytes, one per channel) | `blackout` (toggle), `blackoutOn`, `blackoutOff`, `full`, `clear` (arg `{ instance }`, none = all) | — |
+  | DMX (per universe `channel.dmx.<u>` = `{ name, universe, channels, target? }`) | `dmx.<u>.ch.<n>` 0…1 (n from 1) · `dmx.<u>.master` 0…1 · `dmx.blackout` (every universe) | stream `dmx.<u>.output` (bytes, one per channel) | `blackout` (toggle), `full`, `clear` (arg `{ channel }`, none = all) | — |
   | OGraf (per renderer `channel.ograf.<r>` = `{ name, width, height, frameRate, renderType }`; per source key `<s>`) | `ograf.<r>.<s>.graphic` (a new key creates the source) · `.layer` · `.playing` · `.visible` · `.label` · `.transform` · `.data.<field>` · `.link.<field>` `"<kv key>[#<path>]"` | `ograf.<r>.<s>.state` (instance, step, action) | `stopAll`, `clearAll` (arg renderer id), `playSelected`, `nextStep` (arg `{ renderer, key }`) | `graphics`, `presets` (refetch), `error` |
   | Rundown | `rundown.active` list id (what GO drives) · `rundown.cue` cue id (a take: fire that cue now, even a disabled one) · lists `rundown.list.<id>` | `rundown.live` playhead `{ list, cue, index, followAt, followDuration }` | `go`, `back`, `reset` | `error` (a cue action failed; `address` names it) |
   | Media (per channel `channel.media.<ch>` = `{ name, kind, order? }`) | `media.<ch>.file` URL (a take: plays from the start) · `.paused` · `.blank` (true stops) · `.position` s (seek) · `.loop` · `.volume` 0–100 · `.speed` 0.25–4 · `.in` / `.out` s (0 = none) · `.duration` s | `media.<ch>.live` (transport record: `startedAt` on the hub clock) | `playPause`, `stop`, `restart` (arg `{ channel }`) | `error` |
 
-  Backends answer reads as NATS service endpoints (`bus.request(subject, data)`). Lyrics: `lyrics.search` `{ q, limit? }`, `lyrics.lists`, `lyrics.folders`, `lyrics.folder` `"folder"`, `lyrics.saveList` `{ id, songs }`, `lyrics.createList` `{ name }` (the Rundown imports a setlist through `lyrics.lists`). Bible: `bible.translations`, `bible.lookup` `{ q, t }` or `{ t, book, chapter }`, `bible.search` `{ q, t, limit? }`. OGraf: `ograf.<op>` (see OGraf above).
+  Backends answer reads as NATS service endpoints (`bus.request(subject, data)`). Lyrics: `lyrics.search` `{ q, limit? }`, `lyrics.lists`, `lyrics.folders`, `lyrics.folder` `"folder"` (the Rundown imports a setlist through `lyrics.lists`). Bible: `bible.translations`, `bible.lookup` `{ q, t }` or `{ t, book, chapter }`, `bible.search` `{ q, t, limit? }`. OGraf: `ograf.<op>` (see OGraf above).
 - **KV** holds all state late joiners need: the parameters and read-only properties above, `channel.<ext>.<id>`, `keymap.<command id>` (shortcut overrides), `ext.<id>` (live status only — the static manifest is `/ext/<id>/manifest.json`), `layout.<preset>`, `timer.onair`, `ograf.presets.<id>` (operator presets for graphic params), `presence.<layout>.<client>` (plain client name, ephemeral shell presence). A manifest's `properties` declare the parameters and read-only properties (see "The interface is declared"); they are static manifest data, never KV keys. `watch(pattern)` first replays the current entries and then streams changes. After a reconnect, only keys that changed in the meantime are delivered again (as live writes), and keys deleted meanwhile are reported as deletions. **The key is the unit of atomic change:** values that must change together are one record; everything else is its own key, so writes stay small and two operators editing different things never collide (`kv.put(key, value, { expect })` protects a record several clients edit). KV lives in JetStream and bus messages don't, so the two are not ordered with each other: a backend that replies to a request after changing KV, and wants the requester to see the change, should `await kv.put(…)` before replying.
 - **Slow consumers:** NATS disconnects a client that falls too far behind (64 MB pending, or a write stuck for 10 s); a browser then reconnects and its KV watches resync. The hub logs how many it disconnected.
 - `layout.*`, `config.*`, `channel.*`, `timer.*` and `keymap.*` are persisted to `data/state.json`. Delete that file to reset.
@@ -519,19 +515,18 @@ These titles are looked up in the extension's own catalog only (`ownText`, see [
 | `backend` | Runs |
 | --- | --- |
 | `"backend.js"` (`.mjs`, `.cjs`) | Node 22+ through `sdk/node/host.js`, with the `ctx` below |
-| `"backend.py"` | `python3 -u backend.py` (it speaks the contract above with nats-py) |
 | `"bin/driver"` | that executable, from the extension folder |
 | `{ "command": "bin/driver", "args": ["--fast"] }` | the same, with arguments; a bare name (`"deno"`, `"bun"`) is looked up on `PATH`, `"entry": "main.ts"` adds a script |
 | `{ "command": { "darwin-arm64": "bin/drv-mac", "windows-amd64": "bin/drv.exe", "linux": "bin/drv-linux" } }` | one binary per platform (`<os>-<arch>`, then `<os>`, then `"*"`; `macos` works as an alias of `darwin`) |
 
 The contract is the same for every language:
 
-- **Environment:** `STUDIO_NATS_URL` (connect here; `STUDIO_NATS_WS_URL` is the same server over WebSocket, which the Node SDK uses), `STUDIO_KV_BUCKET` (the KV bucket, `studio`), `STUDIO_EXTENSION` (JSON: `id`, `name`, `version`, `dir`, `backendPath`, `config`), `STUDIO_EXTENSION_ID`, `STUDIO_FILES_DIR` (your files are in `<that>/<id>`), `STUDIO_HTTP_URL`, `STUDIO_HOME`. The working directory is `STUDIO_HOME`.
+- **Environment:** `STUDIO_NATS_URL` (connect here; `STUDIO_NATS_WS_URL` is the same server over WebSocket, which the Node SDK uses), `STUDIO_KV_BUCKET` (the KV bucket, `studio`), `STUDIO_EXTENSION` (JSON: `id`, `name`, `version`, `dir`, `backendPath`, `config`), `STUDIO_FILES_DIR` (your files are in `<that>/<id>`), `STUDIO_HTTP_URL`, `STUDIO_HOME`. The working directory is `STUDIO_HOME`.
 - **Ready:** publish `ext.<id>.ready` (optionally `{ "pid": … }`) once you are up; until then the hub shows the extension as starting and its HTTP mounts answer 503.
 - **Stop:** the hub publishes `ext.<id>.shutdown` and closes your stdin at the same time; then SIGTERM after 1.5 s and SIGKILL after 3 s (Windows: kill). Exit when stdin reaches EOF: that is also how you learn the hub itself died.
 - **Logs:** stdout goes to the hub's log, stderr too (as errors); the last stderr lines become `lastError` when the process crashes.
 - **HTTP mounts** (`"http"` in the manifest) arrive as requests on `ext.<id>.http` (see below).
-- **Id:** the extension id is its namespace (`<id>.…` keys, `event.<id>.…`, `files/<id>`), so the core's namespaces are reserved: `command`, `channel`, `config`, `event`, `ext`, `files`, `hub`, `keymap`, `layout`, `output`, `panel`, `presence`, `shared`, `studio`, `timer`.
+- **Id:** the extension id is its namespace (`<id>.…` keys, `event.<id>.…`, `files/<id>`), so the core's namespaces are reserved: `command`, `channel`, `config`, `event`, `ext`, `files`, `hub`, `keymap`, `layout`, `panel`, `presence`, `shared`, `studio`, `timer`. The id is the folder name, which must be one KV key token (letters, digits, `-`, `_`; no dots, spaces or wildcards) — a folder that isn't is skipped with a log message, since its keys could never exist.
 
 The **Node** SDK wraps this (`sdk/node/host.js`, automatic for `.js` backends, on the same `public/bus-client.js` as the browser). Any other language uses its official NATS client and the contract above.
 
@@ -577,7 +572,7 @@ export async function activate({ params, commands, createPresenter }) {
 - **Commands** are what the backend serves on `command.<ext>.<id>`: `input` is the argument's schema (coerced, and an invalid argument fails with code 400 before the handler runs; the Rundown Cue editor renders it as the form for a `$command.…` action), `output` the reply's (no `output` means the reply is `null`), `keys`/`scope` the default shortcut, `safe`/`idempotent` what running it twice does. The backend only supplies the code: `ctx.commands.registerAll({ next: () => …, playPause: (arg) => … })`.
 - **Events** are `event.<ext>.<name>` notifications whose `data` the schema describes, or, with a `subject` (its own `<id>.…`), a stream published there.
 
-The hub warns about entries that cannot work at load. The supported subset is `type`, `enum`, `const`, `default`, `minimum`/`maximum`, `minLength`/`maxLength`, `pattern`, `items`, `minItems`/`maxItems`, `properties`, `required`, `additionalProperties`, `$defs`/`$ref` (at the manifest's top level or inside one schema) and `readOnly`, plus `persist` (`false` keeps one of the extension's own keys out of `data/state.json`); `x-ui` adds `widget`, `order`, `readOnly`, `labels` (locale keys), `remote` (the owner answers `<ext>.schema` for this dynamic address), and, on a read-only record, `link` (a field another extension may follow) and `visibility` (the value a `$visible` link reads), and `titleKey`/`descriptionKey` resolve in the extension's catalog (literal `title`/`description` stay for third-party GDD graphics). The KV Browser's expanded value renders the form with a `Form`/`JSON` switch; the Rundown Cue editor uses the same schemas for its parameter writes, command arguments and stream payloads. Generated writes are revision-checked (`kv.put(key, value, { expect })`): a competing edit is merged onto the fresh record, and a field that breaks a type/range/enum/pattern rule is not written. A widget named in `x-ui.widget` is supplied by the panel (`song`, `go-live` in the Rundown); an unknown widget falls back to its JSON type.
+The hub warns about entries that cannot work at load. The supported subset is `type`, `enum`, `const`, `default`, `minimum`/`maximum`, `minLength`/`maxLength`, `pattern`, `items`, `minItems`/`maxItems`, `properties`, `required`, `additionalProperties`, `$defs`/`$ref` (at the manifest's top level or inside one schema) and `readOnly`, plus `persist` (`false` keeps one of the extension's own keys out of `data/state.json`); `x-ui` adds `widget`, `order`, `readOnly`, `labels` (locale keys), `remote` (the owner answers `<ext>.schema` for this dynamic address), and, on a read-only record, `link` (a field another extension may follow) and `visibility` (the value a `$visible` link reads), and `titleKey`/`descriptionKey` resolve in the extension's catalog (literal `title`/`description` stay for third-party GDD graphics). The KV Browser's expanded value renders the form with a `Form`/`JSON` switch; the Rundown Cue editor uses the same schemas for its parameter writes, command arguments and stream payloads. Generated writes are revision-checked (`kv.put(key, value, { expect })`): a competing edit is merged onto the fresh record, and a field that breaks a type/range/enum/pattern rule is not written. A widget named in `x-ui.widget` is supplied by the panel (`song` in the Rundown); an unknown widget falls back to its JSON type.
 
 **File storage.** Every extension gets its own folder, `files/<extension id>/` (next to `data/`), served over HTTP at `/files/<extension id>/…`. There is also `shared` for files that several extensions use. Use it for media and assets people upload: backgrounds, logos, videos, fonts, imports. Stored files can be used directly in `<img>`, `<video>` (seeking works through Range requests), CSS or output pages.
 
@@ -586,12 +581,11 @@ The hub warns about entries that cannot work at load. The supported subset is `t
   const { url } = await ctx.files.upload(fileInput.files[0], 'backgrounds');   // → /files/my-ext/backgrounds/sunset.jpg
   await ctx.files.put('settings.json', { theme: 'dark' });                      // string, Blob/File, ArrayBuffer or JSON-able object
   const items = await ctx.files.list('backgrounds');                            // [{ name, path, type, size, mtime, url }]
-  const cfg = await ctx.files.json('settings.json');                            // also text(), get() → Response
   await ctx.files.remove('backgrounds/old.jpg');                                // files or whole folders
   ctx.files.onChange(({ op, path }) => refresh());                              // any client or backend; released on unmount
   ctx.files.in('shared').url('logo.png');                                       // another namespace
   ```
-- **Backend** (`ctx.files`, the same folder): `dir` and `path(p)` (on disk, for reading directly), `url(p)`, `list(dir)`, `read(p, encoding?)`, `write(p, data | stream)`, `remove(p)`. A backend runs on the hub machine, so `read` is local disk I/O (a missing file rejects with `status: 404`); writes, listings and deletions go through the hub's `/files` API, so the rules (atomic writes, limits, change events) live only in the hub.
+- **Backend** (`ctx.files`, the same folder): `path(p)` (on disk, for reading with `node:fs`), `url(p)`, `remove(p)`, `onChange(fn)`. Reads are local disk I/O; writes and deletions go through the hub's `/files` API, so the rules (atomic writes, limits, change events) live only in the hub.
 - **Change events:** every write or delete publishes the event `event.<namespace>.file` with `data: { op: 'put' | 'delete', path, size? }` (`ctx.files.onChange(fn)` receives the `data`).
 - **Details:**
   - Writes are atomic (temp file, then rename), and folders are created as needed.
@@ -675,11 +669,12 @@ const res = await ctx.bus.request('lyrics.search', { q: 'grace', limit: 20 });
 **Panel `ctx`** has these members (plus `van`, the shared VanJS instance, and `presenter`):
 
 - `bus` / `kv`: a scoped view of the shared bus. Every subscription is released on unmount, and an exception in a callback shows an error strip instead of breaking the shell. `kv.write(key, value, { latest })` is the way a panel changes a parameter: it toasts a failed write instead of leaving it silent (`latest` coalesces a fast control, and `undefined` deletes the key).
+- `suspended` / `onSuspend(fn)`: a hidden tab (or a pane hidden by Solo) is suspended — its bus subscriptions and KV watches go quiet and resume with a replay of what changed (a KV watch's listener also accepts `{ active }` and its `off.refresh()` triggers the replay by hand). Ephemeral bus streams are not replayed: a resumed panel takes the next frame. Use the hook to stop a panel's own timers or animations while it cannot be seen.
 - `backend`: the owning backend's live state, `{ online, status }`, with `onChange(fn)` for a panel that has to re-enable controls when its process comes back; the shared offline message is `common.backendDown`.
 - `ui`: the shared uiKit.
 - `header.addButton/addToggle/addInput/addSelect/addMenu/addText(…)`: controls in the pane header (see Header API).
 - `state.get/set`: per-instance state, saved inside the layout.
-- `setTitle`, `replaceWith(panelId)`, `toast`.
+- `setTitle`, `toast`.
 - `files`: the extension's file storage (see File storage above).
 - `commands`: the narrow panel registry — `run`, `keysFor`, `format`, `titleFor`, `onChange`, and `handle`/`define` scoped to this panel and released on unmount (see [Commands and keyboard shortcuts](#commands-and-keyboard-shortcuts) for the API).
 - `t(key, params)`: the extension's catalog (then the shell's, then English); `addDisposer(fn)` for anything else to release on unmount. A panel's `mount()` may also return a cleanup function; that and `addDisposer` are the only release hooks.
@@ -699,15 +694,14 @@ Controlling the hub is the NATS service `studio-hub` (`nats micro info studio-hu
 | `hub.ext.reload` | extension id, or `null` to rescan the extensions folder |
 | `hub.ext.restart`, `hub.ext.kill` | extension id (kill = SIGKILL, to test crash recovery) |
 | `hub.ext.toggle` | `{ "id", "enabled" }` |
-| `hub.layout.reset` | `{ "id": "<built-in layout id>" }` → the embedded factory record, written back to `layout.<id>` |
+| `hub.layout.reset` | `{ "id": "<built-in layout id>" }` → the embedded factory record, written back to `layout.<id>` (400 when the id is not one key token) |
 | `hub.time` | none → the hub's wall clock in ms (µs precision); a queue-group endpoint, so linked hubs answer only once |
 
 HTTP is for what a browser needs before it reaches NATS, and for what has to be HTTP:
 
 | Method | Path | Body |
 | --- | --- | --- |
-| GET | `/api/info` | hub details, the NATS WebSocket port, the KV bucket, the clock, stats |
-| GET (WebSocket) | `/nats` | the NATS protocol, piped to NATS's WebSocket listener (fallback; browsers normally use port 4223) |
+| GET | `/api/info` | hub details, the NATS WebSocket port, the KV bucket, the clock |
 | GET | `/files/<ns>/<path>` | a stored file (ETag, Range) |
 | GET | `/files/<ns>/<dir>/` | JSON listing `{ path, entries }` (empty if the folder doesn't exist) |
 | PUT | `/files/<ns>/<path>` | raw file body → `{ path, size, sha256, url }` |

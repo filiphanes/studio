@@ -7,7 +7,7 @@ import { decodeToken, parseLink, sourcePrefix } from '../state.js';
 
 export function createParameters(ctx, og) {
   const { warn } = ctx;
-  const { bump, clear, inflight, jsonOf, load, move, play, publish, renderers, setSourceLink, setTransform, setVisible, stop, syncLinkWatches, update, written } = og;
+  const { bump, clear, inflight, jsonOf, linkChanged, load, move, play, publish, renderers, setSourceLink, setTransform, setVisible, stop, update, written } = og;
 
   // ───────────────────────── parameters (KV writes from any client) ─────────────────────────
   // A write is a take: graphic loads, playing true plays from the first step, data fields update the graphic.
@@ -88,7 +88,7 @@ export function createParameters(ctx, og) {
           delete r.links[s]?.[field];
           if (r.links[s] && !Object.keys(r.links[s]).length) delete r.links[s];
         } else (r.links[s] ??= {})[field] = value;
-        syncLinkWatches();
+        linkChanged(rid);
         return;
       }
       return attempt(() => setSourceLink(rid, { key: s }, field, value ?? null));

@@ -68,13 +68,12 @@ func (m *Manager) supervisor(ext *extension) *Supervisor {
 			}
 			setProcAttr(cmd)
 			m.mu.Lock()
-			ext.stdin, ext.runtime = stdin, spec.Runtime
+			ext.stdin = stdin
 			m.mu.Unlock()
 			return cmd, nil
 		},
 		OnSpawn: func(cmd *exec.Cmd, restart bool) {
 			m.mu.Lock()
-			defer m.mu.Unlock()
 			ext.status = "starting"
 			if restart {
 				ext.status = "restarting"
@@ -82,13 +81,15 @@ func (m *Manager) supervisor(ext *extension) *Supervisor {
 			ext.stderrTail = nil
 			ext.startedAt = time.Now().UnixMilli()
 			ext.pid = cmd.Process.Pid
-			m.publish(ext)
+			u := m.statusUpdateLocked(ext)
+			m.mu.Unlock()
+			m.writeStatus(u)
 		},
 		OnExit: func(e ExitInfo) { m.onExit(ext, e) },
 		ShouldRestart: func() bool {
 			m.mu.RLock()
 			defer m.mu.RUnlock()
-			return !m.shuttingDown && m.exts[ext.id] == ext && m.isEnabled(ext)
+			return !m.shuttingDown && m.exts[ext.id] == ext && ext.enabled
 		},
 		Graceful: func(cmd *exec.Cmd) {
 			m.nc.Publish("ext."+ext.id+".shutdown", nil)
@@ -104,14 +105,17 @@ func (m *Manager) supervisor(ext *extension) *Supervisor {
 }
 
 func (m *Manager) childEnv(ext *extension, spec *launchSpec) []string {
+	m.mu.RLock() // the manifest is replaced by discovery and reload: copy the parts used here
+	man, dirPath := ext.manifest, ext.dirPath
+	m.mu.RUnlock()
 	var config any = map[string]any{}
-	if len(ext.manifest.Config) > 0 {
-		config = ext.manifest.Config
+	if len(man.Config) > 0 {
+		config = man.Config
 	}
 	info, _ := json.Marshal(map[string]any{
-		"id": ext.id, "name": ext.manifest.name(ext.id), "version": ext.manifest.version(),
-		"dir": ext.dirPath, "backendPath": spec.Entry, "runtime": spec.Runtime, "config": config,
-		"i18n": ext.manifest.I18n, "locales": localeLangs(ext.dirPath),
+		"id": ext.id, "name": man.name(ext.id), "version": man.version(),
+		"dir": dirPath, "backendPath": spec.Entry, "runtime": spec.Runtime, "config": config,
+		"i18n": man.I18n, "locales": localeLangs(dirPath),
 	})
 	env := []string{}
 	for _, kv := range os.Environ() {
@@ -121,7 +125,6 @@ func (m *Manager) childEnv(ext *extension, spec *launchSpec) []string {
 	}
 	env = append(env,
 		"STUDIO_EXTENSION="+string(info),
-		"STUDIO_EXTENSION_ID="+ext.id,
 		"STUDIO_NATS_URL="+m.cfg.natsURL,
 		fmt.Sprintf("STUDIO_NATS_WS_URL=ws://127.0.0.1:%d", m.cfg.natsWSPort),
 		"STUDIO_KV_BUCKET="+m.cfg.KVBucket,
@@ -148,59 +151,76 @@ func (m *Manager) onReady(msg *nats.Msg) {
 	}
 	json.Unmarshal(payloadJSON(msg.Data, msg.Header.Get("Content-Type")), &body)
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	ext := m.exts[id]
 	if ext == nil || (ext.status != "starting" && ext.status != "restarting") || (body.PID != 0 && ext.pid != 0 && body.PID != ext.pid) {
+		m.mu.Unlock()
 		return
 	}
 	recovered := ext.status == "restarting" // the supervisor relaunched it after a crash
 	ext.status = "running"
-	m.log.Info("[%s] backend running (pid %d, %s)", ext.id, ext.pid, ext.runtime)
-	m.publish(ext)
+	pid := ext.pid
+	u := m.statusUpdateLocked(ext)
+	m.mu.Unlock()
+	m.log.Info("[%s] backend running (pid %d)", id, pid)
+	m.writeStatus(u)
 	if recovered {
-		publishEvent(m.nc, ext.id, "recovered", Event{Level: "info", Code: "recovered", Message: "backend running again", Address: "ext." + ext.id})
+		publishEvent(m.nc, id, "recovered", Event{Level: "info", Code: "recovered", Message: "backend running again", Address: "ext." + id})
 	}
 }
 
 func (m *Manager) onExit(ext *extension, e ExitInfo) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if e.Reason == "failed" {
-		ext.status = "crashed"
 		msg := e.Err.Error()
+		m.mu.Lock()
+		ext.status = "crashed"
 		ext.lastError = &msg
 		ext.pid = 0
+		u := m.statusUpdateLocked(ext)
+		m.mu.Unlock()
 		m.log.Error("[%s] %s", ext.id, msg)
-		m.publish(ext)
+		m.writeStatus(u)
 		publishEvent(m.nc, ext.id, "crashed", Event{Level: "error", Code: "start-failed", Message: msg, Address: "ext." + ext.id})
 		return
 	}
+	m.mu.Lock()
 	ext.stdin = nil
 	ext.pid = 0
-	ext.lastExit = map[string]any{"code": e.Code, "signal": nullable(e.Signal), "at": time.Now().UnixMilli()}
+	shutting := m.shuttingDown
+	write := true
+	why, how := "", ""
 	switch {
-	case e.Reason == "stopped" || m.shuttingDown:
+	case e.Reason == "stopped" || shutting:
 		ext.status = "stopped"
-		if !m.isEnabled(ext) {
+		if !ext.enabled {
 			ext.status = "disabled"
 		}
-		if !m.shuttingDown {
-			m.publish(ext)
-		}
+		write = !shutting
 	case e.Reason == "clean":
 		ext.status = "stopped"
-		m.log.Info("[%s] backend exited cleanly", ext.id)
-		m.publish(ext)
 	default:
 		ext.status = "crashed"
-		why := strings.Join(ext.stderrTail[max(0, len(ext.stderrTail)-12):], "\n")
-		how := orStr(e.Signal, fmt.Sprintf("exit code %d", e.Code))
+		why = strings.Join(ext.stderrTail[max(0, len(ext.stderrTail)-12):], "\n")
+		how = orStr(e.Signal, fmt.Sprintf("exit code %d", e.Code))
 		if why == "" {
 			why = "terminated by " + how
 		}
 		ext.lastError = &why
+	}
+	var u statusUpdate
+	if write {
+		u = m.statusUpdateLocked(ext)
+	}
+	m.mu.Unlock()
+	if write {
+		m.writeStatus(u)
+	}
+	switch {
+	case e.Reason == "stopped" || shutting:
+		// Stop is the normal path: the status write above is all there is to do.
+	case e.Reason == "clean":
+		m.log.Info("[%s] backend exited cleanly", ext.id)
+	default:
 		m.log.Warn("[%s] backend crashed (%s); restarting in %v", ext.id, how, e.Delay)
-		m.publish(ext)
 		publishEvent(m.nc, ext.id, "crashed", Event{Level: "error", Code: "crashed", Address: "ext." + ext.id,
 			Message: fmt.Sprintf("backend crashed (%s); restarting in %v", how, e.Delay.Round(time.Millisecond)),
 			Data:    map[string]any{"stderr": why, "restartIn": e.Delay.Milliseconds()}})

@@ -15,7 +15,7 @@
  *   form.el / form.set(value) / form.showErrors(errors)
  *   onChange(segments, value)     segments is a path: [] for the root, ['channels', 0, 'name'] inside arrays
  *
- *   const filePicker = createFilePicker(files, { dir: 'media', onError });
+ *   const filePicker = createFilePicker(files, { onError });
  *   filePicker(anchor, (url) => …)              the menu handler for the `filePicker` option above
  *
  * A whole record is one form: nested objects become field groups, arrays become repeaters, and `x-ui.widget`
@@ -25,7 +25,7 @@
  * `onChange(key, value)` (schemaEditor) and `onChange(segments, value)` (recordForm) fire on every change;
  * debounce upstream, like the panels do. The sf-* classes are styled in public/styles.css.
  */
-import { BLOCKING_RULES, applyAtPath, deref, emptyValue, isReadOnly, pathKey, pathStarts, validate } from './schema-registry.js';
+import { BLOCKING_RULES, applyAtPath, createValidator, deref, emptyValue, isReadOnly, pathKey, pathStarts } from './schema-registry.js';
 import { iconEl } from './icons.js';
 
 /** The control kind for one schema property: select | checkbox | color | number | textarea | json | file | filelist | text. */
@@ -48,7 +48,7 @@ export const fieldKind = (p) => {
 };
 
 /** Enum options: SPX items first, then GDD labels, then `x-ui.labels` (locale keys) over plain enum values. */
-export const optionsOf = (p, t = null) => {
+const optionsOf = (p, t = null) => {
   if (Array.isArray(p.v_procue?.items)) return p.v_procue.items.map((i) => ({ value: i.value, label: i.text ?? String(i.value) }));
   const gddLabels = p.gddOptions?.labels ?? {};
   const uiLabels = p['x-ui']?.labels ?? {};
@@ -104,7 +104,7 @@ export function shortFieldLabel(p, key, t = null) {
 }
 
 /** The full explanation for the ⓘ: the schema title plus its description when that adds anything. */
-export function fieldInfo(p, key, t = null) {
+function fieldInfo(p, key, t = null) {
   const fullTitle = String(titleOf(p, t) ?? '').trim();
   const description = String(descriptionOf(p, t) ?? '').trim();
   const sameAsShort = words(fullTitle).toLowerCase() === words(shortFieldLabel(p, key, t)).toLowerCase();
@@ -225,24 +225,24 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
 }
 
 /**
- * The file menu behind a schema `file` field: `(anchor, onPick)` opens a popover listing `dir` with an
- * upload item; a picked or uploaded file calls `onPick(url)`. `files` is a `ctx.files`-style API
+ * The file menu behind a schema `file` field: `(anchor, onPick)` opens a popover listing the media folder
+ * with an upload item; a picked or uploaded file calls `onPick(url)`. `files` is a `ctx.files`-style API
  * (public/files.js), scoped to the owner of the folder (`ctx.files.in(extId)` for another extension's schema).
  */
-export function createFilePicker(files, { dir = 'media', accept = 'image/*,video/*,audio/*,application/pdf', uploadLabel = 'Upload…', groupLabel = 'Media', onError = null } = {}) {
+export function createFilePicker(files, { uploadLabel = 'Upload…', groupLabel = 'Media', onError = null } = {}) {
   return async (anchor, onPick) => {
     let items = [];
     try {
-      items = (await files.list(dir)).filter((f) => f.type === 'file');
+      items = (await files.list('media')).filter((f) => f.type === 'file');
     } catch {
       /* an empty folder and an unreachable backend both leave only the upload item */
     }
-    const picker = Object.assign(document.createElement('input'), { type: 'file', accept, hidden: true });
+    const picker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,video/*,audio/*,application/pdf', hidden: true });
     picker.onchange = async () => {
       const file = picker.files?.[0];
       if (!file) return;
       try {
-        onPick?.((await files.upload(file, dir)).url);
+        onPick?.((await files.upload(file, 'media')).url);
       } catch (err) {
         onError?.(err);
       }
@@ -288,7 +288,6 @@ export function recordForm(schema, value, opts = {}) {
   const idPrefix = opts.idPrefix ?? 'sf';
   const widgets = opts.widgets ?? {};
   const emitTo = opts.onChange ?? (() => {});
-  const readOnly = !!opts.readOnly;
   const form = el('div', { class: 'sf-form' });
   const rootError = el('div', { class: 'sf-err', role: 'status' });
   const rowErrors = new Map();
@@ -297,23 +296,34 @@ export function recordForm(schema, value, opts = {}) {
   let current = value;
   let rootNode = null;
 
+  // Whole-record validation after every keystroke: the memo makes it re-evaluate only the edited branch,
+  // since applyAtPath copies just the containers along the edited path and leaves every other branch intact.
+  const validator = createValidator(root);
+
+  // Rows already showing a message, so a keystroke only touches the rows whose error state changed.
+  let shown = new Map(); // pathKey → { holder, msg }
+
   const showErrors = (errors) => {
-    rootError.textContent = '';
-    for (const e of rowErrors.values()) e.textContent = '';
+    const next = new Map();
+    let rootMsg = '';
     for (const err of errors) {
-      const holder = rowErrors.get(pathKey(err.path));
+      const key = pathKey(err.path);
+      if (next.has(key)) continue; // validate reports one error per path
+      const holder = rowErrors.get(key);
       const msg = t ? t(`schema.${err.rule}`, err.params) : err.rule;
-      if (holder) {
-        if (!holder.textContent) holder.textContent = msg;
-      } else if (!rootError.textContent) {
-        rootError.textContent = msg;
-      }
+      if (holder) next.set(key, { holder, msg });
+      else if (!rootMsg) rootMsg = msg;
     }
+    for (const [key, prev] of shown) if (!next.has(key) && prev.holder.textContent) prev.holder.textContent = '';
+    for (const cur of next.values()) if (cur.holder.textContent !== cur.msg) cur.holder.textContent = cur.msg;
+    if (rootError.textContent !== rootMsg) rootError.textContent = rootMsg;
+    shown = next;
   };
 
   const emit = (path, v) => {
     const next = applyAtPath(current, path, v);
-    const errors = validate(next, root);
+    if (!path.length) validator.clear(); // a whole-value replace may reuse a mutated object
+    const errors = validator.validate(next, path);
     showErrors(errors);
     // A wrong type/range/pattern would corrupt the record for its consumers; required and length
     // warnings are shown but do not stop an edit mid-way (typing, clearing a field to replace it).
@@ -340,7 +350,7 @@ export function recordForm(schema, value, opts = {}) {
       browseTitle: opts.browseTitle,
       placeholder: opts.placeholder,
       t,
-      disabled: readOnly || isReadOnly(s),
+      disabled: isReadOnly(s),
     });
     return { el: ed.el, set: ed.set, id: ed.id, scalar: true };
   };
@@ -353,7 +363,7 @@ export function recordForm(schema, value, opts = {}) {
       path,
       id,
       t,
-      readOnly: readOnly || isReadOnly(s),
+      readOnly: isReadOnly(s),
       emit: (next) => emit(path, next),
     });
     const node = w?.el ?? w;
@@ -388,7 +398,7 @@ export function recordForm(schema, value, opts = {}) {
   };
 
   const buildArray = (s, v, path) => {
-    const isRO = readOnly || isReadOnly(s);
+    const isRO = isReadOnly(s);
     const itemSchema = deref(s.items ?? {}, root);
     const wrap = el('div', { class: 'sf-rep-wrap' });
     const rows = el('div', { class: 'sf-rep' });
@@ -460,7 +470,7 @@ export function recordForm(schema, value, opts = {}) {
 
   rootNode = buildNode(root, current ?? emptyValue(root, root), []);
   form.append(rootNode.group || rootNode.repeater || !(root?.titleKey || root?.title) ? rootNode.el : fieldRow('value', deref(root, root), rootNode, [], false));
-  showErrors(validate(current ?? emptyValue(root, root), root));
+  showErrors(validator.validate(current ?? emptyValue(root, root)));
 
   return {
     el: form,
@@ -469,7 +479,8 @@ export function recordForm(schema, value, opts = {}) {
       current = next;
       const concrete = next ?? emptyValue(root, root);
       rootNode.set(concrete);
-      showErrors(validate(concrete, root));
+      validator.clear(); // an external value may have been mutated in place
+      showErrors(validator.validate(concrete));
     },
   };
 }

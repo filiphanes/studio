@@ -11,29 +11,43 @@
  * accepts only the owner. Keys without a handler are cached for `get`.
  * The state model and validation rules: README "Bus & KV" and "Writing an extension".
  */
-import { isReadOnly } from '../../public/schema-registry.js';
 import { matchSubject } from '../../public/subject.js';
 import { createValues } from './values.js';
 
 export function createParams({ id, kv, events, properties = {}, warn = console.warn }) {
   const state = createValues({ id, kv, events, properties, warn });
   const handlers = new Set(); // { pattern, fn }
-  let queue = Promise.resolve();
+  const handlerCache = new Map(); // key → the handlers matching it (registrations are rare; cleared when they change)
+  const jobs = []; // deliveries in KV order, drained one at a time
+  let head = 0;
+  let running = null;
   let started = null;
   let off = null;
 
-  const handlersFor = (key) => [...handlers].filter((h) => matchSubject(h.pattern, key));
+  // The manifest never changes while the backend runs, so a key's handler list is resolved once (matching
+  // handlers run in registration order, exactly as the full scan would).
+  const handlersFor = (key) => {
+    let hs = handlerCache.get(key);
+    if (hs === undefined) {
+      hs = [];
+      for (const h of handlers) if (matchSubject(h.pattern, key)) hs.push(h);
+      if (handlerCache.size >= 10_000) handlerCache.clear();
+      handlerCache.set(key, hs);
+    }
+    return hs;
+  };
 
   async function apply(key, value, meta) {
     const hs = handlersFor(key);
-    const echo = await state.takeEcho(key, meta.revision, value === undefined);
+    let echo = state.takeEcho(key, meta.revision, value === undefined);
+    if (echo && typeof echo.then === 'function') echo = await echo;
     if (echo?.silent) return;
     const previous = state.get(key);
-    const schema = state.schema(key);
+    const info = state.info(key);
     // Read-only properties belong to their owner. The owner's own writes (params.set) and the startup replay
     // are accepted; a client's write is the owner's last value put back, with an event. A deletion falls
     // through: a channel being removed takes its output with it.
-    if (value !== undefined && isReadOnly(schema) && !echo && !meta.initial) {
+    if (value !== undefined && info.readOnly && !echo && !meta.initial) {
       events?.error('error', `${key} is read-only`, { code: 'read-only', address: key, data: { value } });
       await state.restore(key, previous, meta.revision);
       return;
@@ -45,7 +59,7 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
       return;
     }
     if (value !== undefined) {
-      const checked = await state.check(key, value, meta.revision);
+      const checked = await state.check(key, value, meta.revision, info);
       if (!checked.ok) return;
       value = checked.value;
     }
@@ -66,11 +80,43 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
     }
   }
 
+  /** Resolves once every delivery queued so far has been applied. */
+  const idle = () => running ?? Promise.resolve();
+
+  /**
+   * Drain the queued deliveries one at a time, in order: one loop for a burst instead of a promise chain link
+   * per write. A handler still finishes before the next delivery, and a failing one is reported and skipped
+   * exactly as before (`apply` restores the last good value itself).
+   */
+  const pump = () => {
+    if (running) return;
+    running = (async () => {
+      try {
+        while (head < jobs.length) {
+          const job = jobs[head++];
+          try {
+            await apply(job.key, job.value, job.meta);
+          } catch (err) {
+            warn(`${job.key}: ${err.message}`);
+          }
+        }
+      } finally {
+        jobs.length = 0;
+        head = 0;
+        running = null;
+      }
+    })().catch(() => {});
+  };
+
   const api = {
     on(pattern, fn) {
       const h = { pattern, fn };
       handlers.add(h);
-      return () => handlers.delete(h);
+      handlerCache.clear();
+      return () => {
+        handlers.delete(h);
+        handlerCache.clear();
+      };
     },
     get: (key) => state.get(key),
     set: (key, value, opts) => state.write(key, value, false, opts?.latest === true),
@@ -79,9 +125,10 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
       return (started ??= new Promise((resolve) => {
         off = kv.watch(`${id}.>`, (key, value, meta) => {
           state.see(key, meta.revision);
-          queue = queue.then(() => apply(key, value, meta)).catch((err) => warn(`${key}: ${err.message}`));
+          jobs.push({ key, value, meta });
+          pump();
         });
-        Promise.resolve(off.ready).then(() => queue.then(resolve));
+        Promise.resolve(off.ready).then(() => idle().then(resolve));
       }));
     },
     stop() {

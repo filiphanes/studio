@@ -37,8 +37,6 @@ export async function createPresenter({ bus, params, commands, warn = console.wa
   }
 
   const p = {
-    kvKey,
-    blankKey: hasBlank ? blankKey : null,
     get live() {
       return live;
     },

@@ -176,7 +176,6 @@
     }
   },
   "events": {
-    "error": {},
-    "lists": {}
+    "error": {}
   }
 }

@@ -20,21 +20,19 @@ type Config struct {
 	MDNS     bool
 	MDNSName string
 
-	NatsHost     string
-	NatsPort     int // -1: random
-	NatsHTTPPort int // monitoring endpoint, 0 = off
-	NatsWSPort   int // NATS over WebSocket: browsers connect here directly (-1: random)
-	LeafPort     int // accept leafnode connections from other hubs, 0 = off
-	LeafURLs     []string
-	JSDomain     string
-	KVBucket     string
+	NatsHost   string
+	NatsPort   int // -1: random
+	NatsWSPort int // NATS over WebSocket: browsers connect here directly (-1: random)
+	LeafPort   int // accept leafnode connections from other hubs, 0 = off
+	LeafURLs   []string
+	JSDomain   string
+	KVBucket   string
 
 	FilesMaxBytes int64
 	SaveEvery     time.Duration
 	WatchEvery    time.Duration
 	NodeBin       string
-	PythonBin     string
 
 	natsURL    string // filled at start: what extension backends connect to
-	natsWSPort int    // filled at start: the NATS WebSocket listener behind /nats
+	natsWSPort int    // filled at start: the NATS WebSocket listener browsers connect to
 }

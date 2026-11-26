@@ -99,6 +99,13 @@ func addControlService(nc *nats.Conn, version string, m *Manager) error {
 			req.Error("400", `the payload is { "id" }`, nil)
 			return
 		}
+		// The id comes from any NATS client and becomes part of a KV key: one token, nothing that could name
+		// another key or a different level of the bucket. (Only embedded layouts get past builtInLayout; this
+		// is the boundary check that keeps the key shape honest.)
+		if !isKeyToken(body.ID) {
+			req.Error("400", "the id must be one key token (no dots, wildcards or spaces)", nil)
+			return
+		}
 		layout, ok := builtInLayout(body.ID)
 		if !ok {
 			req.Error("404", "not a built-in layout", nil)

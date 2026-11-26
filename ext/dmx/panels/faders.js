@@ -134,7 +134,6 @@ export function mount(container, ctx) {
     value: id,
     onChange: (next) => select(next),
     title: t('universeTitle'),
-    hideWhenSingle: false,
     menu: true,
     labels: {
       rename: t('universe.rename'),

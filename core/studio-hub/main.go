@@ -10,8 +10,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"net/http"
-	_ "net/http/pprof"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -68,11 +66,10 @@ Usage: studio-hub [options]
   --leaf-port <n>           accept leafnode links from other hubs on this port (env NATS_LEAF_PORT; usually 7422)
   --leaf <url>              link this hub as a leafnode to another hub or NATS (repeatable, env NATS_LEAF_URL)
   --nats-ws-port <n>        NATS over WebSocket: browsers connect here directly (default 4223, -1 random, env NATS_WS_PORT)
-  --nats-http-port <n>      nats-server monitoring endpoint (env NATS_HTTP_PORT)
   --no-mdns                 do not advertise <name>.local (env STUDIO_MDNS=0)
   --version, --help
 Relative paths in extension configs (e.g. ../lenverse) resolve against the working folder (env STUDIO_HOME).
-JavaScript extensions need Node.js 22+ (on PATH or STUDIO_NODE), Python ones Python 3 (STUDIO_PYTHON).
+JavaScript extensions need Node.js 22+ (on PATH or STUDIO_NODE).
 `
 
 func main() {
@@ -90,7 +87,6 @@ func main() {
 	var leafs listFlag = splitList(os.Getenv("NATS_LEAF_URL"))
 	fs.Var(&leafs, "leaf", "")
 	wsPort := fs.Int("nats-ws-port", envInt("NATS_WS_PORT", 4223), "")
-	httpPort := fs.Int("nats-http-port", envInt("NATS_HTTP_PORT", 0), "")
 	noMDNS := fs.Bool("no-mdns", os.Getenv("STUDIO_MDNS") == "0", "")
 	showVersion := fs.Bool("version", false, "")
 	fs.Bool("v", false, "")
@@ -141,12 +137,12 @@ func main() {
 		ExtDir: abs(*extDir, filepath.Join(root, "ext")),
 		Port:   *port, Bind: env("HOST", "0.0.0.0"),
 		MDNS: !*noMDNS, MDNSName: strings.ToLower(env("STUDIO_MDNS_NAME", "studio")),
-		NatsHost: *natsHost, NatsPort: *natsPort, NatsHTTPPort: *httpPort, NatsWSPort: *wsPort,
+		NatsHost: *natsHost, NatsPort: *natsPort, NatsWSPort: *wsPort,
 		LeafPort: *leafPort, LeafURLs: leafs, JSDomain: env("STUDIO_JS_DOMAIN", ""), KVBucket: env("NATS_KV_BUCKET", "studio"),
 		FilesMaxBytes: int64(envInt("STUDIO_FILES_MAX_MB", 2048)) * 1024 * 1024,
 		SaveEvery:     time.Duration(envInt("STUDIO_SAVE_MS", 2000)) * time.Millisecond,
 		WatchEvery:    time.Duration(envInt("STUDIO_WATCH_MS", 2000)) * time.Millisecond,
-		NodeBin:       os.Getenv("STUDIO_NODE"), PythonBin: os.Getenv("STUDIO_PYTHON"),
+		NodeBin:       os.Getenv("STUDIO_NODE"),
 	}
 	if cfg.JSDomain == "" {
 		host, _ := os.Hostname()
@@ -158,9 +154,6 @@ func main() {
 		}, host)) + "-" + strconv.Itoa(cfg.Port) // unique per hub, also for several hubs on one machine
 	}
 
-	if addr := os.Getenv("STUDIO_PPROF"); addr != "" { // e.g. 127.0.0.1:6060 → go tool pprof http://127.0.0.1:6060/debug/pprof/profile
-		go http.ListenAndServe(addr, nil)
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-ctx.Done()

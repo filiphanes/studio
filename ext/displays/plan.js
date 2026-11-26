@@ -140,16 +140,6 @@ export function exactScreen(saved, screens) {
   return screens.find((s) => same(s, saved)) ?? null;
 }
 
-/** Exact geometry + label, then label + size, then index + size, then the primary screen. */
-export function matchScreen(saved, screens) {
-  if (!saved || !Array.isArray(screens) || !screens.length) return null;
-  const found = exactScreen(saved, screens);
-  if (found) return found;
-  const byIndex = screens.find((s) => s.index === saved.index && s.width === saved.width && s.height === saved.height);
-  if (byIndex) return byIndex;
-  return screens.find((s) => s.isPrimary) ?? screens[0];
-}
-
 /** Window/geometry a window uses, in the coordinates Chrome expects. */
 export function screenBounds(screen, mode = 'fullscreen') {
   if (!screen) return { left: 0, top: 0, width: 1920, height: 1080, missing: true };
@@ -160,33 +150,6 @@ export function screenBounds(screen, mode = 'fullscreen') {
     width: num(windowed ? screen.availWidth : screen.width, 1920),
     height: num(windowed ? screen.availHeight : screen.height, 1080),
     missing: false,
-  };
-}
-
-/** A scaled snapshot of the physical arrangement for the panel's screen map. */
-export function layoutScreens(screens, { width = 640, height = 160, padding = 10, maxScale = 1 } = {}) {
-  const list = (Array.isArray(screens) ? screens : []).filter(Boolean);
-  if (!list.length) return { scale: 1, width: 0, height: 0, screens: [] };
-  const minX = Math.min(...list.map((s) => s.left));
-  const minY = Math.min(...list.map((s) => s.top));
-  const maxX = Math.max(...list.map((s) => s.left + s.width));
-  const maxY = Math.max(...list.map((s) => s.top + s.height));
-  const boxW = Math.max(1, width - padding * 2);
-  const boxH = Math.max(1, height - padding * 2);
-  const scale = Math.max(0.02, Math.min(boxW / Math.max(1, maxX - minX), boxH / Math.max(1, maxY - minY), maxScale));
-  const offX = padding + (boxW - (maxX - minX) * scale) / 2;
-  const offY = padding + (boxH - (maxY - minY) * scale) / 2;
-  return {
-    scale,
-    width: (maxX - minX) * scale,
-    height: (maxY - minY) * scale,
-    screens: list.map((s) => ({
-      screen: s,
-      x: offX + (s.left - minX) * scale,
-      y: offY + (s.top - minY) * scale,
-      w: Math.max(1, s.width * scale),
-      h: Math.max(1, s.height * scale),
-    })),
   };
 }
 
@@ -228,20 +191,6 @@ export function planFromChannels(entries, startDelayMs) {
 export function windowRecord(item, order) {
   const { id: _id, ...rec } = normalizeItem(item) ?? {};
   return { ...rec, order: num(order, num(item?.order, 0)) };
-}
-
-/** Only http(s) URLs are window targets; a path is resolved against the hub's own base URL. */
-export function resolveDisplayUrl(url, base) {
-  const raw = str(url, 2000).trim();
-  if (!raw) return null;
-  try {
-    const b = base || globalThis.location?.origin;
-    if (!b) return null;
-    const u = new URL(raw, b);
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
-  } catch {
-    return null;
-  }
 }
 
 /** The parts that force a window restart when they change. */

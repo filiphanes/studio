@@ -260,6 +260,8 @@ export class BusClient {
       callback: (err, m) => {
         if (err) return console.warn(`[bus] subscription "${s.subject}": ${err.message}`);
         try {
+          // A suspended scope (a hidden tab's panel) drops the message before it is decoded.
+          if (s.active && !s.active()) return;
           s.fn(decodeMsg(m), m.subject, m.reply || undefined);
         } catch (e) {
           console.error(`[bus] subscriber for "${s.subject}" threw`, e);
@@ -268,15 +270,24 @@ export class BusClient {
     });
   }
 
-  subscribe(subject, fn) {
+  /**
+   * The subscription itself. `active` (when given) is a predicate checked before a message is decoded
+   * and dispatched; false drops it, which is what a suspended scope uses. Messages are ephemeral, so
+   * nothing needs replaying when the predicate turns true again.
+   */
+  _subscribe(subject, fn, active = null) {
     if (!isValidSubject(subject, true)) throw new TypeError(`invalid subject "${subject}"`);
-    const s = { subject, fn, sub: null };
+    const s = { subject, fn, active, sub: null };
     this._subs.add(s);
     if (this.nc) this._attach(s);
     return () => {
       if (!this._subs.delete(s)) return;
       s.sub?.unsubscribe();
     };
+  }
+
+  subscribe(subject, fn) {
+    return this._subscribe(subject, fn);
   }
 
   /**
@@ -322,10 +333,21 @@ export class BusClient {
     return this.status === 'online' ? listServices(this.nc, opts) : [];
   }
 
-  /** A tracked view of the bus. dispose() releases every subscription it created. */
+  /**
+   * A tracked view of the bus. dispose() releases every subscription it created.
+   *
+   * setSuspended(true) silences the scope: bus subscriptions drop messages before decoding, KV watches
+   * stop delivering to this scope's listeners (the page-level cache keeps updating) and `on` handlers
+   * keep working (status is rare and a panel must not miss a transition). setSuspended(false) replays
+   * each watch from the cache — only keys whose value changed while suspended — so a panel returns to
+   * an up-to-date tab at once. A panel host that is mounted but hidden (an inactive tab) is suspended
+   * by the layout engine; nothing about mount/unmount or the panel's own state changes.
+   */
   scope({ onError } = {}) {
     const self = this;
     const disposers = new Set();
+    let suspended = false;
+    const watches = new Set(); // off.refresh of every KV watch of this scope
     const guard = (fn) => (...args) => {
       try {
         return fn(...args);
@@ -344,21 +366,10 @@ export class BusClient {
       return wrapped;
     };
     return {
-      get status() {
-        return self.status;
-      },
-      get server() {
-        return self.server;
-      },
-      get clock() {
-        return self.clock;
-      },
       now: () => self.now(),
-      publish: (subject, data, opts) => self.publish(subject, data, opts),
       request: (subject, data, opts) => self.request(subject, data, opts),
       services: (opts) => self.services(opts),
-      serve: (subject, fn) => track(self.serve(subject, guard(fn))),
-      subscribe: (subject, fn) => track(self.subscribe(subject, guard(fn))),
+      subscribe: (subject, fn) => track(self._subscribe(subject, guard(fn), () => !suspended)),
       on: (event, fn) => track(self.on(event, guard(fn))),
       kv: {
         get: (k) => self.kv.get(k),
@@ -368,9 +379,34 @@ export class BusClient {
         set: (k, v) => self.kv.set(k, v),
         delete: (k) => self.kv.delete(k),
         fetch: (k) => self.kv.fetch(k),
-        watch: (p, fn) => track(self.kv.watch(p, guard(fn))),
+        watch: (p, fn) => {
+          const off = self.kv.watch(p, guard(fn), { active: () => !suspended });
+          watches.add(off.refresh);
+          const release = () => {
+            watches.delete(off.refresh);
+            off();
+          };
+          release.ready = off.ready;
+          return track(release);
+        },
+      },
+      /** Suspend (a hidden host) or resume this scope's delivery. */
+      setSuspended(on) {
+        on = !!on;
+        if (suspended === on) return;
+        suspended = on;
+        if (on) return;
+        for (const refresh of [...watches]) {
+          try {
+            refresh();
+          } catch (err) {
+            if (onError) onError(err);
+            else console.error('[bus] KV watch replay threw', err);
+          }
+        }
       },
       dispose() {
+        watches.clear();
         for (const d of [...disposers]) {
           try {
             d();

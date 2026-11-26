@@ -19,7 +19,7 @@
 import van from 'vanjs-core';
 
 export const LANGUAGES = { en: 'English', sk: 'Slovenčina' };
-export const FALLBACK = 'en';
+const FALLBACK = 'en';
 
 const catalogs = new Map(); // ns → Map(lang → messages)
 const loads = new Map(); // `${ns}|${base}` → { rev, promise }
@@ -141,20 +141,3 @@ export function ownText(key, ns) {
 export const localized = (obj, field) => obj?.i18n?.[locale.val]?.[field] ?? obj?.[field];
 
 export const formatDate = (d, opts) => new Date(d).toLocaleDateString(locale.val, opts);
-export const formatNumber = (n, opts) => new Intl.NumberFormat(locale.val, opts).format(n);
-
-/** A namespaced view for one extension: { t, localized, locale, lang, formatDate, formatNumber, onLocaleChange }. */
-export function scoped(ns) {
-  return {
-    t: (key, params) => t(key, params, ns),
-    localized,
-    locale,
-    get lang() {
-      return locale.val;
-    },
-    languages: LANGUAGES,
-    formatDate,
-    formatNumber,
-    onLocaleChange,
-  };
-}

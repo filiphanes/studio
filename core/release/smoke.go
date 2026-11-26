@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"syscall"
 	"time"
 
@@ -30,7 +29,7 @@ func freePort() int {
 
 // smoke starts a built executable in an empty folder and checks what a fresh install must do: serve the UI,
 // unpack and seed the bundled files, run the bundled extension backends (needs Node.js), answer the OGraf
-// API, carry bus and KV traffic over WebSocket, and stop cleanly.
+// API, carry bus and KV traffic over the WebSocket listener browsers use, and stop cleanly.
 func smoke(exe string) bool {
 	exe, _ = filepath.Abs(exe)
 	home, _ := os.MkdirTemp("", "studio-smoke-")
@@ -73,7 +72,8 @@ func smoke(exe string) bool {
 		Version  string `json:"version"`
 		Packaged bool   `json:"packaged"`
 		Nats     struct {
-			Bucket string `json:"bucket"`
+			Bucket        string `json:"bucket"`
+			WebsocketPort int    `json:"websocketPort"`
 		} `json:"nats"`
 	}
 	started := false
@@ -91,6 +91,8 @@ func smoke(exe string) bool {
 		}
 	}
 	check("hub answers /api/info", started && info.Nats.Bucket != "", "v"+info.Version)
+	ws := fmt.Sprintf("ws://127.0.0.1:%d", info.Nats.WebsocketPort)
+	check("/api/info names the WebSocket port", info.Nats.WebsocketPort > 0, ws)
 	check("runs from the embedded app", info.Packaged, "")
 	for _, p := range []string{"/", "/worship", "/shell.js", "/vendor/van-1.6.1.js"} {
 		res, err := http.Get(base + p)
@@ -110,7 +112,7 @@ func smoke(exe string) bool {
 	} else {
 		// Extension status records are KV entries (ext.<id>); read them like any NATS client would.
 		status := func(id string) string {
-			nc, err := nats.Connect(strings.Replace(base, "http", "ws", 1)+"/nats", nats.Timeout(3*time.Second))
+			nc, err := nats.Connect(ws, nats.Timeout(3*time.Second))
 			if err != nil {
 				return "?"
 			}
@@ -144,15 +146,15 @@ func smoke(exe string) bool {
 		check("OGraf Server API with the bundled graphics", len(graphics.Graphics) > 0, fmt.Sprintf("%d graphics", len(graphics.Graphics)))
 	}
 
-	// Browsers speak NATS over WebSocket at /nats: do the same with nats.go.
-	nc, err := nats.Connect(strings.Replace(base, "http", "ws", 1)+"/nats", nats.Timeout(5*time.Second))
+	// Browsers speak NATS over WebSocket straight to the listener from /api/info: do the same with nats.go.
+	nc, err := nats.Connect(ws, nats.Timeout(5*time.Second))
 	if err != nil {
-		check("NATS over WebSocket /nats", false, err.Error())
+		check("NATS over WebSocket (direct)", false, err.Error())
 	} else {
 		sub, _ := nc.SubscribeSync("smoke.>")
 		nc.Publish("smoke.ping", []byte(`{"n":1}`))
 		msg, err := sub.NextMsg(3 * time.Second)
-		check("NATS over WebSocket /nats: pub/sub", err == nil && string(msg.Data) == `{"n":1}`, "")
+		check("NATS over WebSocket (direct): pub/sub", err == nil && string(msg.Data) == `{"n":1}`, "")
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		js, _ := jetstream.New(nc)
 		kvOK := false
@@ -170,7 +172,7 @@ func smoke(exe string) bool {
 			}
 		}
 		cancel()
-		check("JetStream KV over /nats: put, watch, default layouts", kvOK, "")
+		check("JetStream KV over WebSocket: put, watch, default layouts", kvOK, "")
 		nc.Close()
 	}
 

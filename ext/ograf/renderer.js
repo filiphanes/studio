@@ -112,7 +112,7 @@ function createInstance(l, info, { autoplay }) {
   inner.className = 'inner';
   wrap.append(inner);
   stage.append(wrap);
-  const inst = { id: l.instanceId, key: l.key, graphicId: l.graphicId, wrap, inner, el: null, chain: null, lastData: l.data ?? {} };
+  const inst = { id: l.instanceId, key: l.key, graphicId: l.graphicId, wrap, inner, el: null, chain: null, dataRef: l.data ?? {} };
   inst.ready = (async () => {
     try {
       const supported = renderType === 'non-realtime' ? info.supportsNonRealTime === true : info.supportsRealTime !== false;
@@ -147,24 +147,36 @@ async function removeInstance(inst) {
 }
 
 function applyLayout(inst, l) {
-  const t = l.transform ?? { x: 0, y: 0, w: W, h: H, rotation: 0, opacity: 1, crop: {} };
-  const c = { l: 0, t: 0, r: 0, b: 0, ...(t.crop ?? {}) };
+  const t = l.transform ?? null;
+  const visible = l.visible !== false;
+  // Reconcile runs on every coalesced state change (16 ms); most of them do not touch this layer's layout. Only
+  // a changed layer number, visibility, key, transform (a new object when the key was written) or renderer size
+  // writes inline styles, which would otherwise invalidate style/layout for every layer every frame.
+  if (inst.layoutLayer === l.layer && inst.layoutVisible === visible && inst.layoutKey === l.key && inst.layoutTransform === t && inst.layoutW === W && inst.layoutH === H) return;
+  inst.layoutLayer = l.layer;
+  inst.layoutVisible = visible;
+  inst.layoutKey = l.key;
+  inst.layoutTransform = t;
+  inst.layoutW = W;
+  inst.layoutH = H;
+  const frame = t ?? { x: 0, y: 0, w: W, h: H, rotation: 0, opacity: 1, crop: {} };
+  const c = { l: 0, t: 0, r: 0, b: 0, ...(frame.crop ?? {}) };
   const s = inst.wrap.style;
-  s.left = `${t.x}px`;
-  s.top = `${t.y}px`;
-  s.width = `${t.w}px`;
-  s.height = `${t.h}px`;
-  s.transform = t.rotation ? `rotate(${t.rotation}deg)` : '';
-  s.opacity = String(t.opacity ?? 1);
+  s.left = `${frame.x}px`;
+  s.top = `${frame.y}px`;
+  s.width = `${frame.w}px`;
+  s.height = `${frame.h}px`;
+  s.transform = frame.rotation ? `rotate(${frame.rotation}deg)` : '';
+  s.opacity = String(frame.opacity ?? 1);
   s.zIndex = String(l.layer);
   inst.wrap.dataset.layer = String(l.layer);
   if (l.key) inst.wrap.dataset.source = l.key;
-  s.display = l.visible === false ? 'none' : '';
+  s.display = visible ? '' : 'none';
   const srcW = Math.max(1, W - c.l - c.r);
   const srcH = Math.max(1, H - c.t - c.b);
   inst.inner.style.width = `${W}px`;
   inst.inner.style.height = `${H}px`;
-  inst.inner.style.transform = `scale(${t.w / srcW}, ${t.h / srcH}) translate(${-c.l}px, ${-c.t}px)`;
+  inst.inner.style.transform = `scale(${frame.w / srcW}, ${frame.h / srcH}) translate(${-c.l}px, ${-c.t}px)`;
 }
 
 // ── thumbnail mode: one graphic, default data, no bus ──
@@ -209,7 +221,7 @@ if (thumbId) {
       if (next.width && next.height && (next.width !== W || next.height !== H)) ((W = next.width), (H = next.height), fit());
       frameRate = next.frameRate ?? frameRate;
     }
-    const layers = layerList(next).sort((a, b) => a.layer - b.layer);
+    const layers = layerList(next); // the assembler's order (state.js: sorted by layer)
     const wanted = new Set(layers.map((l) => l.instanceId));
     for (const inst of [...instances.values()]) if (!wanted.has(inst.id)) removeInstance(inst);
     for (const l of layers) {
@@ -221,10 +233,11 @@ if (thumbId) {
           console.error(`[ograf] graphic "${l.graphicId}" unavailable`, err);
           continue;
         }
-      } else if (JSON.stringify(inst.lastData) !== JSON.stringify(l.data)) {
+      } else if (inst.dataRef !== l.data) {
         // The exec request (updateAction) may have been missed — a reconnect window, a backend restart.
-        // KV is the truth: re-apply data on reconcile so the page converges by itself.
-        inst.lastData = l.data ?? {};
+        // KV is the truth: re-apply data on reconcile so the page converges by itself. The assembler keeps the
+        // data object's identity while the source's fields are unchanged, so this is a reference compare.
+        inst.dataRef = l.data ?? {};
         inst.chain = inst.chain
           .then(() => inst.el?.updateAction?.({ data: structuredClone(l.data ?? {}) }))
           .catch((err) => console.error(`[ograf] data reconcile failed`, err))
@@ -238,8 +251,13 @@ if (thumbId) {
       // Shown again after a stop/hide: its element is stale, so treat the next frame like a
       // freshly joined window instead of waiting for a rate nudge to close the gap.
       if (!wasPlaying && inst.playing) inst.follower?.reset();
-      inst.liveKey = mediaLiveOf(l.key);
-      watchChannel(inst.liveKey);
+      // The link row keeps its identity while the source's links are unchanged (state.js assembler).
+      const linkRow = next?.links?.[l.key] ?? null;
+      if (linkRow !== inst.linkRow) {
+        inst.linkRow = linkRow;
+        inst.liveKey = mediaLiveOf(linkRow);
+        watchChannel(inst.liveKey);
+      }
       applyLayout(inst, l);
     }
     const used = new Set([...instances.values()].map((i) => i.liveKey).filter(Boolean));
@@ -291,8 +309,8 @@ if (thumbId) {
   let syncRetry = 0;
 
   /** The live record whose file feeds a source (a `<ext>.<ch>.live#file` link), or null. */
-  function mediaLiveOf(key) {
-    for (const link of Object.values(state?.links?.[key] ?? {})) {
+  function mediaLiveOf(links) {
+    for (const link of Object.values(links ?? {})) {
       const p = parseLink(link);
       if (p?.path === 'file' && liveChannelOfLink(p)) return p.key;
     }

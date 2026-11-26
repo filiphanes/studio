@@ -1,7 +1,7 @@
 /**
  * Lyrics backend over the LenVerse song library and setlists (config paths, LYRICS_ROOT override).
- * Requests: lyrics.search, lists, saveList, createList, folders, folder. Parameters: lyrics.song|index|blank.
- * Outputs: lyrics.current|live. Commands: command.lyrics.next|prev|blank|clear. Events: event.lyrics.*.
+ * Requests: lyrics.search, lists, folders, folder. Parameters: lyrics.song|index|blank.
+ * Outputs: lyrics.current|live. Commands: command.lyrics.next|prev|blank|clear. Events: event.lyrics.error.
  * Library layout and parameters: README "Lyrics (LenVerse)".
  */
 import fs from 'node:fs';
@@ -56,7 +56,7 @@ function toSections(model) {
   return out;
 }
 
-export async function activate({ bus, log, warn, config, env, params, events, createPresenter }) {
+export async function activate({ bus, log, warn, config, env, params, createPresenter }) {
   // Relative paths resolve against the hub's home (the project root, or the working directory of a single executable).
   const projectRoot = path.resolve(env.STUDIO_HOME);
   const root = path.resolve(projectRoot, env.LYRICS_ROOT || config.lenverseRoot || '../lenverse');
@@ -118,7 +118,6 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
     library = found;
     byPath = new Map(library.map((s) => [s.path, s]));
     log(`indexed ${library.length} songs in ${Date.now() - t0} ms; building full-text index…`);
-    events.emit('lists'); // setlists resolve against the index
     fullText.clear();
     for (let i = 0; i < library.length; i += 16) {
       if (run !== indexing) return; // superseded by a newer reindex
@@ -165,14 +164,8 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
     return [...titleHits, ...textHits].slice(0, limit).map(({ s, snippet }) => ({ path: s.path, title: s.title, folder: s.folder, ...(snippet ? { snippet } : {}) }));
   }
 
-  // ── setlists: LenVerse list files (one song path per line), editable unless *.readonly.txt ──
+  // ── setlists: LenVerse list files (one song path per line) ──
   const listIdOf = (dir, file) => `${path.basename(dir)}/${file}`;
-  function listFile(id) {
-    const [dirName, file] = String(id ?? '').split('/');
-    const dir = listDirs.find((d) => path.basename(d) === dirName);
-    if (!dir || !file || !/^[^/\\]+\.txt$/.test(file)) throw new Error(`unknown setlist "${id}"`);
-    return { dir, file, abs: path.join(dir, file), readonly: file.endsWith('.readonly.txt') };
-  }
 
   async function readLists() {
     const lists = [];
@@ -194,47 +187,14 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
         lists.push({
           id: listIdOf(dir, f),
           name: f.replace(/\.txt$/, '').replace(/\.readonly$/, ''),
-          readonly: f.endsWith('.readonly.txt'),
-          // unresolved lines are kept (marked missing) so saving never drops them
           songs: lines.map((p) => {
             const s = byPath.get(p);
-            return s ? { path: p, title: s.title, folder: s.folder } : { path: p, title: path.basename(p).replace(SONG_RE, ''), folder: path.dirname(p), missing: true };
+            return s ? { path: p, title: s.title, folder: s.folder } : { path: p, title: path.basename(p).replace(SONG_RE, ''), folder: path.dirname(p) };
           }),
         });
       }
     }
     return lists;
-  }
-
-  async function writeAtomic(abs, text) {
-    const tmp = `${abs}.tmp-${process.pid}`;
-    await fsp.writeFile(tmp, text);
-    await fsp.rename(tmp, abs);
-  }
-
-  async function saveList({ id, songs }) {
-    const f = listFile(id);
-    if (f.readonly) throw new Error(`setlist "${id}" is read-only`);
-    if (!Array.isArray(songs) || songs.some((p) => typeof p !== 'string' || p.includes('\n'))) throw new Error('songs must be an array of song paths');
-    await writeAtomic(f.abs, songs.length ? `${songs.join('\n')}\n` : '');
-    events.emit('lists', { data: id });
-    return { ok: true, id, count: songs.length };
-  }
-
-  async function createList(d) {
-    const name = typeof d === 'string' ? d : d?.name;
-    const base = String(name ?? '').trim().replace(/[\\/:*?"<>|\n]+/g, '-').replace(/\.txt$/i, '').slice(0, 80);
-    if (!base) throw new Error('a setlist name is required');
-    const dir = listDirs[0];
-    await fsp.mkdir(dir, { recursive: true });
-    const abs = path.join(dir, `${base}.txt`);
-    try {
-      await fsp.writeFile(abs, '', { flag: 'wx' }); // never overwrite an existing list
-    } catch (err) {
-      throw new Error(err.code === 'EEXIST' ? `setlist "${base}" already exists` : err.message);
-    }
-    events.emit('lists', { data: listIdOf(dir, `${base}.txt`) });
-    return { ok: true, id: listIdOf(dir, `${base}.txt`) };
   }
 
   const folders = () => {
@@ -307,18 +267,16 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
   };
   // blank/clear/next/prev are registered by the presenter (keys, scope and input: the manifest's "commands").
 
-  // Reads and setlist writes over the LenVerse library: NATS endpoints of this backend's service.
+  // Reads over the LenVerse library: NATS endpoints of this backend's service.
   const requests = {
     search: (d) => ({ results: search(d?.q, d?.limit != null ? Number(d.limit) : undefined), indexed: fullText.size, total: library.length }),
     lists: () => readLists(),
     folders: () => folders(),
     folder: (f) => library.filter((x) => x.folder === f).map(({ path: p, title, folder }) => ({ path: p, title, folder })),
-    saveList: (d) => saveList({ id: d?.id, songs: d?.songs }),
-    createList: (d) => createList(d?.name ?? d),
   };
   for (const [op, fn] of Object.entries(requests)) bus.serve(`lyrics.${op}`, fn);
 
-  // Reindex when the library changes. Notify UIs when setlists change.
+  // Reindex when the library changes.
   const watchers = [];
   let reindexTimer = null;
   const watch = (dir, fn) => {
@@ -330,9 +288,8 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
   };
   watch(songsDir, () => {
     clearTimeout(reindexTimer);
-    reindexTimer = setTimeout(() => buildIndex().then(() => events.emit('lists')), 1500);
+    reindexTimer = setTimeout(() => buildIndex(), 1500);
   });
-  for (const d of listDirs) watch(d, () => events.emit('lists'));
 
   buildIndex().catch((err) => warn(`indexing failed: ${err.message}`));
   log(`lyrics ready: songs=${songsDir}`);

@@ -6,7 +6,6 @@
     "@studio/extensions": "/extensions.js",
     "@studio/files": "/files.js",
     "@studio/i18n": "/i18n.js",
-    "@studio/icons": "/icons.js",
     "@studio/layout-engine": "/layout-engine.js",
     "@studio/media-channel": "/media-channel.js",
     "@studio/media-follower": "/media-follower.js",
