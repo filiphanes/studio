@@ -101,14 +101,23 @@ export function outputPage({ kvKey, createStage, defaultMode = 'full', fontVar =
 
 // ───────────────────────── panel helpers ─────────────────────────
 
-/** ◀ ▶ BLANK ⌫ in the pane header. Titles: common.prevTitle/nextTitle/blankTitle (extensions may override).
+/** ◀ ▶ BLANK ⌫ in the pane header. Titles: common.prevTitle/nextTitle/blankTitle (extensions may override),
+ *  each with its live shortcut (titleFor; follows keymap overrides).
  *  BLANK is instant on purpose — it is the panic control (hide the output NOW); ⌫ CLEAR is held. */
 export function transport(ctx, id) {
   const { t } = ctx;
   const run = (command) => ctx.commands.run(`${id}.${command}`);
-  ctx.header.addButton({ icon: 'chevronLeft', title: t('common.prevTitle'), onClick: () => run('prev') });
-  ctx.header.addButton({ icon: 'play', label: t('common.next'), title: t('common.nextTitle'), onClick: () => run('next') });
+  const prev = ctx.header.addButton({ icon: 'chevronLeft', title: t('common.prevTitle'), onClick: () => run('prev') });
+  const next = ctx.header.addButton({ icon: 'play', label: t('common.next'), title: t('common.nextTitle'), onClick: () => run('next') });
   const blank = ctx.header.addButton({ icon: 'stop', label: t('common.blank'), title: t('common.blankTitle'), variant: 'danger', onClick: () => run('blank') });
-  ctx.header.addButton({ icon: 'trash', title: t('common.clear'), hold: true, onClick: () => run('clear') });
+  const clear = ctx.header.addButton({ icon: 'trash', title: t('common.clear'), hold: true, onClick: () => run('clear') });
+  const syncTitles = () => {
+    prev.setTitle(ctx.commands.titleFor(t('common.prevTitle'), `${id}.prev`));
+    next.setTitle(ctx.commands.titleFor(t('common.nextTitle'), `${id}.next`));
+    blank.setTitle(ctx.commands.titleFor(t('common.blankTitle'), `${id}.blank`));
+    clear.setTitle(ctx.commands.titleFor(t('common.clear'), `${id}.clear`));
+  };
+  syncTitles();
+  ctx.commands.onChange(syncTitles); // released with the panel's ctx
   return { setBlank: (v) => blank.setActive(!!v) };
 }

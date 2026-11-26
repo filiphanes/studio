@@ -170,6 +170,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
 
   // Commands are the declared commands of running backends (manifest + ext.<id>, nothing in KV). Running one is
   // a request, and a failure (here the command's own error) is toasted on the station.
+  const catalog = (expr) => page.eval(`(async () => { const x = await import('/extensions.js'); return ${expr}; })()`);
   const hasCommand = (id) => page.eval(`(async () => (await import('/commands.js')).has(${JSON.stringify(id)}))()`);
   await until(async () => (await bus.kv.fetch('ext.media').catch(() => null))?.status === 'running', { timeout: 20_000, what: 'the media backend' });
   await until(() => hasCommand('media.playPause'), { what: 'a declared command of a running backend' });
@@ -181,8 +182,10 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   // A disabled extension's commands disappear at once, and come back with it.
   await bus.request('hub.ext.toggle', { id: 'media', enabled: false });
   await until(async () => !(await hasCommand('media.playPause')), { what: 'commands of a disabled extension removed' });
+  assert.equal(await catalog(`x.extensionPanel('media/media')`), null, 'the cached panel catalog drops a disabled extension at once');
   await bus.request('hub.ext.toggle', { id: 'media', enabled: true });
   await until(() => hasCommand('media.playPause'), { timeout: 20_000, what: 'commands back once the backend runs' });
+  assert.ok(await catalog(`x.extensionPanel('media/media')`), 'the panel catalog includes the extension again');
 
   // A crash is one error toast (the hub's event), and the restart is reported once the backend runs again.
   await until(async () => (await bus.kv.fetch('ext.media').catch(() => null))?.status === 'running', { timeout: 20_000, what: 'media running before the crash' });
@@ -192,8 +195,9 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   assert.equal(await page.eval(`[...document.querySelectorAll('.toast')].filter((el) => /crashed|spadol/.test(el.textContent)).length`), 1, 'one toast per crash');
 
   // Panels and output pages come from the resolved manifests too; a `"channel": true` output repeats per channel.
-  const catalog = (expr) => page.eval(`(async () => { const x = await import('/extensions.js'); return ${expr}; })()`);
   assert.ok(await catalog(`x.extensionPanels().some((p) => p.id === 'rundown/cue' && p.icon === 'cue' && p.title !== 'cue')`), 'a discovered panel, titled from its catalog');
+  assert.equal(await catalog(`x.extensionPanel('rundown/cue') === x.extensionPanels().find((p) => p.id === 'rundown/cue')`), true, 'a panel lookup finds the cached catalog entry');
+  assert.equal(await catalog(`x.extensionPanels() === x.extensionPanels()`), true, 'the derived panel catalog is cached between calls');
   const rendererUrl = (id) => `/ext/ograf/renderer.html?renderer=${id}`;
   await until(() => catalog(`x.extensionOutputs().some((o) => o.url === ${JSON.stringify(rendererUrl('main'))} && o.title === 'Program')`), { what: 'the renderer output of channel.ograf.main' });
   await bus.kv.put('channel.ograf.side', { name: 'Side screen', width: 1920, height: 1080, frameRate: 50 });
@@ -213,6 +217,209 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   assert.deepEqual(await bus.kv.fetch('keymap.shell.layout1'), ['ctrl+1'], 'other overrides are untouched');
   await bus.kv.delete('keymap.shell.layout1');
   await until(async () => (await keysOf('shell.layout1'))?.[0] === 'alt+1', { what: 'the defaults back' });
+
+  // The command palette (Ctrl/Cmd+K): a searchable list of every active command. Enter and click both
+  // close the dialog before running the command, so its own panel or dialog is not hidden behind it.
+  assert.deepEqual(await keysOf('shell.palette'), ['ctrl+k', 'meta+k'], 'the palette has the Ctrl/Cmd+K chord');
+  await page.eval(`(async () => {
+    const c = await import('/commands.js');
+    window.__paletteProbe = 0;
+    c.define({ id: 'test.paletteProbe', title: 'Palette probe', group: 'Shell', keys: [], scope: 'global' });
+    window.__paletteOff = c.handle('test.paletteProbe', () => window.__paletteProbe++);
+  })()`);
+  // A chord works while a panel input has focus (typing only blocks unmodified keys).
+  await page.eval(`(() => {
+    const input = document.createElement('input');
+    input.className = 'sc-input';
+    input.id = 'palette-focus-probe';
+    (document.querySelector('.panel-root') ?? document.body).append(input);
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true, cancelable: true }));
+  })()`);
+  await until(() => page.eval(`!!document.querySelector('dialog.sc-palette[open]')`), { what: 'the palette from Ctrl+K' });
+  assert.equal(await page.eval(`document.activeElement?.classList.contains('sc-palette-search')`), true, 'the search input takes focus');
+  assert.equal(await page.eval(`[...document.querySelectorAll('.sc-palette-row')].some((r) => r.dataset.command === 'shell.palette')`), false, 'the palette does not list itself');
+  assert.ok(await page.eval(`document.querySelectorAll('.sc-palette-row').length > 3`), 'every active command is listed');
+  await page.eval(`(() => {
+    const input = document.querySelector('.sc-palette-search');
+    input.value = 'palette probe';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await until(() => page.eval(`document.querySelectorAll('.sc-palette-row').length === 1`), { what: 'one ranked palette row' });
+  const paletteGroup = await page.eval(`(async () => (await import('/i18n.js')).t('group.shell'))()`);
+  assert.deepEqual(
+    await page.eval(`(() => {
+      const r = document.querySelector('.sc-palette-row');
+      return { command: r?.dataset.command, group: r?.querySelector('.sc-palette-group')?.textContent, title: r?.querySelector('.sc-palette-title')?.textContent, selected: r?.getAttribute('aria-selected') };
+    })()`),
+    { command: 'test.paletteProbe', group: paletteGroup, title: 'Palette probe', selected: 'true' },
+    'the row shows the group, the title and is active',
+  );
+  await page.eval(`(() => {
+    const input = document.querySelector('.sc-palette-search');
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  })()`);
+  await until(() => page.eval(`window.__paletteProbe === 1`), { what: 'the palette command ran from Enter' });
+  await until(() => page.eval(`!document.querySelector('dialog.sc-palette')`), { what: 'the palette closed before running' });
+  // The same path with a click on the row.
+  await page.eval(`(async () => (await import('/commands.js')).run('shell.palette'))()`);
+  await until(() => page.eval(`!!document.querySelector('dialog.sc-palette[open]')`), { what: 'the palette reopened' });
+  await page.eval(`(() => {
+    const input = document.querySelector('.sc-palette-search');
+    input.value = 'palette probe';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await until(() => page.eval(`document.querySelectorAll('.sc-palette-row').length === 1`), { what: 'the clicked palette row' });
+  await page.eval(`document.querySelector('.sc-palette-row').click()`);
+  await until(() => page.eval(`window.__paletteProbe === 2`), { what: 'the palette command ran from a click' });
+  await until(() => page.eval(`!document.querySelector('dialog.sc-palette')`), { what: 'the clicked palette closed' });
+  await page.eval(`(async () => {
+    document.getElementById('palette-focus-probe')?.remove();
+    window.__paletteOff?.();
+    delete window.__paletteOff;
+    delete window.__paletteProbe;
+    (await import('/commands.js')).undefine('test.paletteProbe');
+  })()`);
+
+  // Layout Lock is per station (localStorage) and protects the shared layout.<id> record from accidental
+  // edits. The seeded built-ins already give the strip several tabs; one more layout joins them.
+  await bus.kv.put('layout.shell-extra', {
+    id: 'shell-extra',
+    name: 'Shell extra',
+    order: 10,
+    tree: { type: 'pane', id: 'p-extra', tabs: [{ id: 't-extra', panel: 'shell/health' }], activePanel: 't-extra' },
+  });
+  await until(() => page.eval(`!!document.querySelector('.ltab[data-layout="shell-extra"]')`), { what: 'the second layout tab' });
+  assert.ok(await page.eval(`document.querySelector('.ltab.active .ltab-x') != null`), 'the active layout tab has a delete button');
+  assert.equal(await page.eval(`(async () => (await import('/commands.js')).has('shell.lockLayout'))()`), true, 'the lock command is registered');
+
+  await page.eval(`(async () => (await import('/commands.js')).run('shell.lockLayout'))()`);
+  await until(() => page.eval(`document.body.classList.contains('layout-locked')`), { what: 'the locked station class' });
+  assert.equal(await page.eval(`studio.engine.locked`), true, 'the engine is locked');
+  assert.equal(await page.eval(`getComputedStyle(document.querySelector('.ltab-add')).display`), 'none', 'the layout add button is hidden');
+  assert.equal(await page.eval(`getComputedStyle(document.querySelector('.ltab.active .ltab-x')).display`), 'none', 'the layout delete button is hidden');
+  assert.equal(await page.eval(`document.querySelector('.ltab[data-layout="shell-test"]').draggable`), false, 'layout tabs are not draggable');
+  assert.equal(await page.eval(`document.querySelector('.lock-btn')?.getAttribute('aria-pressed')`), 'true', 'the lock button reports its pressed state');
+  assert.equal(await page.eval(`localStorage.getItem('studio.locked')`), '1', 'the lock is stored for the station');
+
+  // Switching layouts stays available (a view change, not an edit), and so does switching back.
+  await page.eval(`document.querySelector('.ltab[data-layout="shell-extra"]').click()`);
+  await until(() => page.eval(`location.pathname === '/shell-extra'`), { what: 'switching layout tabs while locked' });
+  await page.eval(`document.querySelector('.ltab[data-layout="shell-test"]').click()`);
+  await until(() => page.eval(`location.pathname === '/shell-test'`), { what: 'switching back while locked' });
+
+  // A deterministic split with two stacked tabs: structural edits must leave it exactly as it is.
+  const lockTree = {
+    type: 'split',
+    id: 'lock-s',
+    direction: 'horizontal',
+    ratio: 0.35,
+    a: {
+      type: 'pane',
+      id: 'lock-p1',
+      tabs: [
+        { id: 'lock-t1', panel: 'shell/clock' },
+        { id: 'lock-t2', panel: 'shell/bus-monitor' },
+      ],
+      activePanel: 'lock-t1',
+    },
+    b: { type: 'pane', id: 'lock-p2', tabs: [{ id: 'lock-t3', panel: 'shell/health' }], activePanel: 'lock-t3' },
+  };
+  await page.eval(`studio.engine.setTree(${JSON.stringify(lockTree)})`);
+  await until(() => page.eval(`!!document.querySelector('.splitter') && document.querySelectorAll('.pane').length === 2`), { what: 'the split test layout' });
+  const lockedTree = await page.eval(`studio.engine.getTree()`);
+  await page.eval(`(() => {
+    const e = studio.engine;
+    e.closePane('lock-p1');
+    e.splitPane('lock-p1', 'vertical');
+    e.setPanel('lock-p1', 'lock-t1', 'shell/health');
+    e.addTab('lock-p1', 'shell/health');
+    e.closeTab('lock-p1', 'lock-t2');
+    e.moveTab('lock-t2', 'lock-p2', 'strip', 0);
+  })()`);
+  assert.deepEqual(await page.eval(`studio.engine.getTree()`), lockedTree, 'close/split/switch/add/close-tab/move are blocked while locked');
+
+  // Solo and cycling existing tabs are view controls, not layout edits: both keep working while locked.
+  await page.eval(`studio.engine.toggleSolo('lock-p1')`);
+  assert.equal(await page.eval(`document.querySelector('.pane[data-pane="lock-p1"]').classList.contains('solo')`), true, 'Solo works while locked');
+  await page.eval(`studio.engine.toggleSolo('lock-p1')`);
+  assert.equal(await page.eval(`document.querySelector('.pane[data-pane="lock-p1"]').classList.contains('solo')`), false, 'Solo toggles back while locked');
+  const activeBefore = await page.eval(`studio.engine.getTree().a.activePanel`);
+  await page.eval(`studio.engine.cycleTab('lock-p1', 1)`);
+  const activeAfter = await page.eval(`studio.engine.getTree().a.activePanel`);
+  assert.notEqual(activeAfter, activeBefore, 'cycling stacked tabs works while locked');
+  await page.eval(`studio.engine.cycleTab('lock-p1', -1)`);
+  assert.equal(await page.eval(`studio.engine.getTree().a.activePanel`), activeBefore, 'cycling back returns to the first tab');
+
+  // The splitter cannot be dragged or double-click-reset while locked.
+  await page.eval(`(() => { const b = document.querySelector('.splitter'); const r = b.getBoundingClientRect(); b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 1, clientX: r.left + 2, clientY: r.top + 10 })); })()`);
+  await wait(80);
+  assert.equal(await page.eval(`studio.engine.getTree().ratio`), 0.35, 'a splitter pointerdown cannot resize while locked');
+  await page.eval(`document.querySelector('.splitter').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+  await wait(80);
+  assert.equal(await page.eval(`studio.engine.getTree().ratio`), 0.35, 'the splitter double-click reset is blocked');
+
+  // The pane menu keeps Maximize enabled but disables split, close and the panel switch list.
+  await page.eval(`document.querySelector('.pane[data-pane="lock-p1"] .panel-menu').click()`);
+  await until(() => page.eval(`document.querySelector('.picker:not(.ac)')?.matches(':popover-open') === true`), { what: 'the pane menu' });
+  const paneMenu = await page.eval(`(() => {
+    const menu = document.querySelector('.picker:not(.ac)');
+    return {
+      acts: [...menu.querySelectorAll('.picker-act')].map((b) => b.disabled),
+      items: [...menu.querySelectorAll('.picker-item')].map((b) => b.disabled),
+    };
+  })()`);
+  assert.deepEqual(paneMenu.acts, [true, true, false, true], 'split side-by-side, split top/bottom and close disabled; Maximize enabled');
+  assert.ok(paneMenu.items.length > 0 && paneMenu.items.every(Boolean), 'the panel switch list is disabled while locked');
+  await page.eval(`document.querySelector('.picker:not(.ac)')?.hidePopover()`);
+  await wait(250);
+
+  // Right-clicking a custom layout tab offers Rename, Duplicate and Delete; all edits are off while locked.
+  await page.eval(`document.querySelector('.ltab[data-layout="shell-test"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))`);
+  await until(() => page.eval(`document.querySelector('.picker:not(.ac)')?.matches(':popover-open') === true`), { what: 'the layout tab context menu' });
+  const tabMenu = await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].map((b) => ({ label: b.textContent.trim(), disabled: b.disabled }))`);
+  assert.equal(tabMenu.length, 3, 'Rename, Duplicate and Delete in the layout tab menu');
+  assert.deepEqual(tabMenu.map((m) => m.disabled), [true, true, true], 'layout edits are disabled while locked');
+  assert.ok(tabMenu.every((m) => m.label), 'every context menu item is labelled');
+  await page.eval(`document.querySelector('.picker:not(.ac)')?.hidePopover()`);
+  await wait(250);
+
+  // Unlock restores the edit affordances and the structural API.
+  await page.eval(`(async () => (await import('/commands.js')).run('shell.lockLayout'))()`);
+  await until(() => page.eval(`!document.body.classList.contains('layout-locked')`), { what: 'the unlocked station class' });
+  assert.equal(await page.eval(`studio.engine.locked`), false, 'the engine is unlocked');
+  assert.notEqual(await page.eval(`getComputedStyle(document.querySelector('.ltab-add')).display`), 'none', 'the layout add button is back');
+  assert.notEqual(await page.eval(`getComputedStyle(document.querySelector('.ltab.active .ltab-x')).display`), 'none', 'the layout delete button is back');
+  assert.equal(await page.eval(`document.querySelector('.ltab[data-layout="shell-test"]').draggable`), true, 'layout tabs are draggable again');
+  assert.equal(await page.eval(`document.querySelector('.lock-btn')?.getAttribute('aria-pressed')`), 'false', 'the lock button is released');
+  assert.equal(await page.eval(`localStorage.getItem('studio.locked')`), '0', 'the unlocked state is stored for the station');
+  await page.eval(`studio.engine.closePane('lock-p1')`);
+  const afterClose = await page.eval(`studio.engine.getTree()`);
+  assert.equal(afterClose.type, 'pane', 'closePane works after unlock');
+  await page.eval(`studio.engine.splitPane(${JSON.stringify(afterClose.id)}, 'horizontal')`);
+  assert.equal(await page.eval(`studio.engine.getTree().type`), 'split', 'splitPane works after unlock');
+
+  // Built-in layouts can be restored from the hub's embedded factory record. The context menu item uses the
+  // hub.layout.reset service; the reply is the factory record and KV is left with that record for every station.
+  const desk = await bus.kv.fetch('layout.td-desk');
+  assert.equal(desk?.builtIn, true, 'td-desk is a built-in layout');
+  await bus.kv.put('layout.td-desk', {
+    ...desk,
+    name: 'Broken desk',
+    tree: { type: 'pane', id: 'broken-desk', tabs: [{ id: 'broken-t', panel: 'shell/clock' }], activePanel: 'broken-t' },
+  });
+  await until(async () => (await bus.kv.fetch('layout.td-desk'))?.name === 'Broken desk', { what: 'the broken built-in layout' });
+  await page.eval(`document.querySelector('.ltab[data-layout="td-desk"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))`);
+  await until(() => page.eval(`document.querySelector('.picker:not(.ac)')?.matches(':popover-open') === true`), { what: 'the built-in layout menu' });
+  const builtInMenu = await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].map((b) => b.textContent.trim())`);
+  assert.equal(builtInMenu.length, 4, 'Rename, Duplicate, Reset and Delete for a built-in layout');
+  await page.eval(`document.querySelectorAll('.picker:not(.ac) .picker-item')[2].click()`);
+  await until(() => page.eval(`!!document.querySelector('dialog.sc-dialog[open]')`), { what: 'the factory reset confirmation' });
+  await page.eval(`document.querySelector('dialog.sc-dialog[open] button[type="submit"]')?.click()`);
+  await until(async () => (await bus.kv.fetch('layout.td-desk'))?.name === desk.name, { what: 'the factory layout restored' });
+  assert.deepEqual((await bus.kv.fetch('layout.td-desk')).tree, desk.tree, 'the reset restores the factory tree');
+  assert.notEqual(await page.eval(`document.querySelector('.ltab[data-layout="td-desk"] .ltab-name')?.textContent`), 'Broken desk', 'the tab name follows the reset');
 
   // Displays: every window is its own channel record, so two stations adding or editing windows never collide.
   await page.navigate(`http://127.0.0.1:${PORT}/panel.html?panel=displays/displays`);

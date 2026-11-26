@@ -1,12 +1,19 @@
 /**
- * DMX Faders panel: one universe (a channel `channel.dmx.<id>`, picked in the header when there are several).
+ * DMX Faders panel: one universe (a channel `channel.dmx.<id>`, picked in the header).
  *
  * State is the interface: a fader writes its parameter (`dmx.<id>.ch.<n>`, `dmx.<id>.master`) latest-wins
- * (latest-wins), BLACKOUT writes `dmx.blackout`; FULL/CLEAR are backend commands. The faders follow the parameter
- * keys (so every station shows the same levels) and the meters follow the backend's computed output stream
- * `dmx.<id>.output` (one byte per channel). Several copies of the panel can run side by side.
+ * (latest-wins), BLACKOUT writes `dmx.blackout`; FULL/CLEAR are backend commands. FULL and CLEAR move the whole
+ * rig, so they live once, in the master column, behind a press-and-hold sweep; BLACKOUT is the instant panic
+ * toggle. The header's universe picker adds, configures and removes universes (the record follows the manifest's
+ * `channel.dmx.*` schema). The faders follow the parameter keys (so every station shows the same levels) and the
+ * meters follow the backend's computed output stream `dmx.<id>.output` (one byte per channel). Several copies of
+ * the panel can run side by side.
  */
 export const icon = 'faders'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+import { applyAtPath, validate } from '@studio/schema-registry';
+import { recordForm } from '@studio/schema-form';
+import { schemaFor, schemaT } from '@studio/schemas';
+import { idFrom } from '@studio/subject';
 
 const CSS = `
 .dmx { display:flex; height:100%; min-height:220px; container-type:size; position:relative; }
@@ -24,6 +31,8 @@ const CSS = `
 .dmx-master sc-toggle { --h:32px; }
 .dmx-master sc-toggle[variant=red] { --h:44px; }
 .dmx-btnrow { display:flex; gap:1px; } .dmx-btnrow sc-toggle { flex:1; }
+/* Press-and-hold sweep on the shadow button (ui-kit holdable paints --hold and adds .holding). */
+.dmx-master sc-toggle.holding::part(button) { color:#fff; background: color-mix(in srgb, var(--err) calc(var(--hold, 0) * 65%), var(--header-2)); }
 .dmx-gm { flex:1; min-height:90px; display:flex; justify-content:center; padding-top:4px; }
 .dmx-gm sc-fader { --fader-color:var(--accent); height:100%; }
 .dmx-offline { position:absolute; left:6px; right:6px; top:6px; z-index:3; display:none; align-items:center; gap:7px; padding:5px 8px; border-radius:0;
@@ -76,14 +85,23 @@ export function mount(container, ctx) {
     }
   };
 
-  // Blackout is a parameter (an absolute change): the toggle writes it; FULL/CLEAR are relative → commands.
+  // Blackout is a parameter (an absolute change): the toggle writes it, instantly (the panic control).
+  // FULL/CLEAR are relative changes of the whole rig → commands, behind a press-and-hold so a misclick cannot
+  // drive every channel of the universe.
   const boToggle = h('sc-toggle', { variant: 'red', title: t('blackoutTitle') }, t('blackout'));
   boToggle.addEventListener('change', (e) => ctx.kv.write('dmx.blackout', !!e.detail.checked));
   const runAll = (command) => ctx.commands.run(`dmx.${command}`, { channel: id });
-  const fullBtn = h('sc-toggle', { momentary: '', variant: 'green', title: t('fullTitle') }, t('full'));
-  fullBtn.addEventListener('press', () => runAll('full'));
-  const clearBtn = h('sc-toggle', { momentary: '', title: t('clearTitle') }, t('clear'));
-  clearBtn.addEventListener('press', () => runAll('clear'));
+  const fullBtn = h('sc-toggle', { momentary: '', variant: 'green', title: t('fullTitle'), 'data-dmx': 'full' }, t('full'));
+  ctx.ui.holdable(fullBtn, { onConfirm: () => runAll('full') });
+  const clearBtn = h('sc-toggle', { momentary: '', title: t('clearTitle'), 'data-dmx': 'clear' }, t('clear'));
+  ctx.ui.holdable(clearBtn, { onConfirm: () => runAll('clear') });
+  // FULL/CLEAR have no default keys but can be assigned in the Commands panel; their tooltips follow.
+  const syncTitles = () => {
+    fullBtn.setAttribute('title', ctx.commands.titleFor(t('fullTitle'), 'dmx.full'));
+    clearBtn.setAttribute('title', ctx.commands.titleFor(t('clearTitle'), 'dmx.clear'));
+  };
+  syncTitles();
+  ctx.commands.onChange(syncTitles); // released with the panel's ctx
   const gm = h('sc-fader', { label: t('gm'), format: 'pct', default: '1', value: '1', wheel: '' });
   const sendGm = rafThrottle((v) => ctx.kv.write(`dmx.${id}.master`, v, { latest: true }));
   gm.addEventListener('input', (e) => sendGm(e.detail.value));
@@ -108,17 +126,151 @@ export function mount(container, ctx) {
   );
   container.append(root);
 
-  // Header: the universe picker (only with several universes), then quick full/clear. Blackout lives only in the
-  // master column — one control for one meaning, big and red, not duplicated where a misclick finds it.
+  // Header: the universe picker. One control for one meaning — FULL/CLEAR exist only in the master column,
+  // where their press-and-hold sweep protects the whole rig. The picker menu adds, configures and removes
+  // universes (channel.dmx.<id>), so a rig is set up without opening the KV Browser.
   const picker = ctx.ui.channelPicker(ctx, {
     ext: 'dmx',
     value: id,
     onChange: (next) => select(next),
     title: t('universeTitle'),
-    hideWhenSingle: true,
+    hideWhenSingle: false,
+    menu: true,
+    labels: {
+      rename: t('universe.rename'),
+      renamePrompt: t('universe.name'),
+      remove: t('universe.remove'),
+      menu: t('universe.menu'),
+      error: t('writeError'),
+    },
+    addItems: () => [{ icon: 'plus', label: t('universe.add'), onClick: addUniverse }],
+    menuAfter: (api) => [{ icon: 'sliders', label: t('universe.configure'), onClick: () => configureUniverse(api.get(api.value)) }],
+    rename: renameUniverse,
+    remove: removeUniverse,
   });
-  ctx.header.addButton({ icon: 'arrowUp', label: t('full'), title: t('fullTitle'), onClick: () => runAll('full') });
-  ctx.header.addButton({ icon: 'reset', label: t('clear'), title: t('clearTitle'), onClick: () => runAll('clear') });
+
+  /** The manifest's four fields, without the picker's synthetic id and without an empty Art-Net target. */
+  function channelRecord(record, base = {}) {
+    const out = {
+      ...base,
+      name: String(record.name ?? '').trim(),
+      universe: Math.max(0, Math.min(32767, Math.round(Number(record.universe) || 0))),
+      channels: Math.max(1, Math.min(512, Math.round(Number(record.channels) || 8))),
+    };
+    const target = String(record.target ?? '').trim();
+    if (target) out.target = target;
+    else delete out.target;
+    return out;
+  }
+
+  /** One dialog for add and configure: the manifest's `channel.dmx.*` schema rendered by the shared form. */
+  function openUniverseDialog({ title, okLabel, record, onConfirm }) {
+    const hit = schemaFor('channel.dmx.main');
+    if (!hit) return void ctx.toast(t('universe.noSchema'), 'error');
+    let value = { ...record };
+    const form = recordForm(hit.schema, value, {
+      root: hit.root,
+      t: schemaT('dmx'),
+      idPrefix: `dmx-universe-${ctx.instanceId}`,
+      onChange: (segments, next) => (value = applyAtPath(value, segments, next)),
+    });
+    const titleId = `dmx-universe-${ctx.instanceId}-title`;
+    const cancel = h('button', { type: 'button', class: 'sc-btn', onclick: () => dlg.close() }, t('common.cancel'));
+    const ok = h('button', { type: 'submit', class: 'sc-btn sc-btn-primary' }, okLabel);
+    const dlg = h(
+      'dialog',
+      { class: 'sc-dialog', 'aria-labelledby': titleId },
+      h(
+        'form',
+        { method: 'dialog', class: 'sc-dialog-form' },
+        h('div', { class: 'sc-dialog-head' }, h('h2', { id: titleId }, title)),
+        h('div', { class: 'sc-dialog-body' }, form.el),
+        h('div', { class: 'sc-dialog-actions' }, cancel, ok),
+      ),
+    );
+    dlg.firstElementChild.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = String(value.name ?? '').trim();
+      const errors = validate(value, hit.schema, hit.root);
+      if (!name) errors.push({ path: ['name'], rule: 'required' });
+      if (errors.length) return form.showErrors(errors);
+      onConfirm({ ...value, name });
+      dlg.close();
+    });
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    const first = form.el.querySelector('input');
+    first?.focus();
+    first?.select();
+  }
+
+  function nextUniverse(list) {
+    return list.reduce((max, c) => Math.max(max, Number(c.universe) + 1 || 0), 0);
+  }
+
+  function addUniverse() {
+    const list = picker.channels;
+    const universe = nextUniverse(list);
+    openUniverseDialog({
+      title: t('universe.add'),
+      okLabel: t('universe.create'),
+      record: { name: t('universe.defaultName', { n: Math.max(1, universe) }), universe, channels: 8 },
+      onConfirm: (record) => {
+        const uid = idFrom(record.name, list.map((c) => c.id), { max: 40, fallback: 'universe' });
+        const next = channelRecord(record);
+        ctx.kv.write(`channel.dmx.${uid}`, next, { message: t('writeError') });
+        // Select it before the channel watch delivers: the picker carries the record and `select` follows.
+        picker.setChannels([...list, { ...next, id: uid }]);
+        picker.select(uid);
+      },
+    });
+  }
+
+  function configureUniverse(rec) {
+    if (!rec) return;
+    const { id: _id, ...base } = rec;
+    openUniverseDialog({
+      title: t('universe.configure'),
+      okLabel: t('common.save'),
+      record: base,
+      onConfirm: (record) => ctx.kv.write(`channel.dmx.${rec.id}`, channelRecord(record, base), { message: t('writeError') }),
+    });
+  }
+
+  async function renameUniverse(rec) {
+    const name = await ctx.ui.promptDialog({
+      title: t('universe.rename'),
+      label: t('universe.name'),
+      value: rec.name ?? '',
+      okLabel: t('common.save'),
+      cancelLabel: t('common.cancel'),
+    });
+    if (name == null) return;
+    const trimmed = name.trim();
+    if (!trimmed || trimmed === rec.name) return;
+    const { id: _id, ...base } = rec;
+    ctx.kv.write(`channel.dmx.${rec.id}`, { ...base, name: trimmed }, { message: t('writeError') });
+  }
+
+  async function removeUniverse(rec) {
+    const list = picker.channels;
+    if (list.length <= 1) return void ctx.toast(t('universe.keepOne'), 'warn');
+    const ok = await ctx.ui.confirmDialog({
+      title: t('universe.remove'),
+      message: t('universe.removeConfirm', { name: rec.name || rec.id }),
+      okLabel: t('common.remove'),
+      cancelLabel: t('common.cancel'),
+      danger: true,
+    });
+    if (!ok) return;
+    const rest = list.filter((c) => c.id !== rec.id);
+    await ctx.kv.write(`channel.dmx.${rec.id}`, undefined, { message: t('writeError') });
+    if (rec.id === id && rest[0]) {
+      picker.setValue(rest[0].id);
+      select(rest[0].id);
+    }
+  }
 
   const refreshOutput = () => {
     for (let i = 0; i < CH; i++) {
@@ -141,6 +293,7 @@ export function mount(container, ctx) {
 
   /** Follow one universe: its config, its parameter keys and its output stream. */
   function select(next) {
+    if (!next) return;
     for (const off of offs.splice(0)) off();
     id = next;
     ctx.state.set({ channel: id });

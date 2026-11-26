@@ -4,7 +4,10 @@
  * Helpers:   h(tag, props, ...children), rafThrottle(fn), clamp(), fmtNum()
  * Icons:     icon(name) / iconEl(value) — the one monochrome line set for every panel and action
  * Components: Btn(), IconBtn(), Field(), Card(), Grid(), Select()
+ * Dialogs:   promptDialog() / confirmDialog() — native <dialog>, non-blocking
  * Popovers:  openMenu() / closeMenu(), placePicker(), pickerDismissed(), autocomplete()
+ * Drag&drop: cueDrag() / hasCueDrop() / cueDrop() — offer content (a song, a media file, a graphic)
+ *            to the Rundown, which turns the dropped cue-item payload into a cue
  * Channels:  channelPicker(ctx, { ext, value, onChange, … })
  * Elements:  <sc-fader>  smooth broadcast fader (vertical | horizontal)
  *            <sc-meter>  segmented level meter with peak hold
@@ -145,7 +148,7 @@ export function openMenu(anchor, items, { fromKeyboard = false } = {}) {
               'div',
               { class: 'picker-row', role: 'group' },
               it.row.map((b) =>
-                h('button', { type: 'button', class: cx('picker-act', b.active && 'active', b.danger && 'danger'), title: b.title ?? '', 'aria-label': b.title ?? '', onclick: run(b.onClick) }, iconEl(b.icon, { size: 14 })),
+                h('button', { type: 'button', class: cx('picker-act', b.active && 'active', b.danger && 'danger'), title: b.title ?? '', 'aria-label': b.title ?? '', disabled: !!b.disabled, onclick: run(b.onClick) }, iconEl(b.icon, { size: 14 })),
               ),
             )
           : it.group
@@ -408,6 +411,119 @@ export function Select({ options = [], value, class: cls = '', ...rest } = {}) {
   input.addEventListener('blur', () => finish(true));
 }
 
+// ───────────────────────── modal dialogs ─────────────────────────
+// Native <dialog> in the shared square graphite theme (styles.css `.sc-dialog`). `showModal()` keeps the
+// page live — clock, meters, media playhead and the bus keep running — unlike window.prompt/confirm,
+// which block the tab's main thread and can drop fullscreen focus. Escape and a backdrop click cancel,
+// Enter submits the form, and the element is removed after it closes; the browser restores focus.
+
+let dialogSeq = 0;
+
+/** Build and show one modal; resolves 'ok' when the form is submitted, null on any kind of cancel. */
+function openDialog({ title, body, okLabel = 'OK', cancelLabel = 'Cancel', danger = false, onOpen = null }) {
+  return new Promise((resolve) => {
+    const titleId = `sc-dialog-title-${++dialogSeq}`;
+    const ok = h('button', { type: 'submit', class: cx('sc-btn', danger ? 'is-danger' : 'sc-btn-primary'), value: 'ok' }, okLabel);
+    const cancel = h('button', { type: 'button', class: 'sc-btn', onclick: () => dlg.close('cancel') }, cancelLabel);
+    const dlg = h(
+      'dialog',
+      { class: 'sc-dialog', 'aria-labelledby': titleId },
+      h(
+        'form',
+        { method: 'dialog', class: 'sc-dialog-form' },
+        h('div', { class: 'sc-dialog-head' }, h('h2', { id: titleId }, title)),
+        h('div', { class: 'sc-dialog-body' }, body),
+        h('div', { class: 'sc-dialog-actions' }, cancel, ok),
+      ),
+    );
+    // A backdrop click light-dismisses like Escape; a click inside the form never reaches the dialog.
+    dlg.addEventListener('click', (e) => e.target === dlg && dlg.close('cancel'));
+    // Explicit (the platform already does this): make the cancel path close with a known returnValue.
+    dlg.addEventListener('cancel', () => dlg.close('cancel'));
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    dlg.addEventListener('close', () => {
+      finish(dlg.returnValue === 'ok' ? 'ok' : null);
+      dlg.remove();
+    });
+    document.body.append(dlg);
+    try {
+      dlg.showModal();
+    } catch {
+      dlg.remove();
+      return finish(null);
+    }
+    if (onOpen) onOpen();
+    else (danger ? cancel : ok).focus();
+  });
+}
+
+/**
+ * promptDialog: one labelled text input in a modal. Resolves the raw string on OK (callers trim and
+ * validate) or null when cancelled. The input is focused with its text selected, Enter submits.
+ */
+export async function promptDialog({ title, label = '', value = '', placeholder = '', okLabel = 'OK', cancelLabel = 'Cancel' } = {}) {
+  const input = h('input', { class: 'sc-input', type: 'text', value, placeholder, autocomplete: 'off', spellcheck: false });
+  const body = label ? h('div', { class: 'sc-field' }, h('span', { class: 'sc-field-label' }, label), h('div', { class: 'sc-field-control' }, input)) : input;
+  const result = await openDialog({
+    title,
+    body,
+    okLabel,
+    cancelLabel,
+    onOpen: () => {
+      input.focus();
+      input.select();
+    },
+  });
+  return result === 'ok' ? input.value : null;
+}
+
+/**
+ * confirmDialog: a question with Cancel / OK. Resolves true only on OK. `danger` marks the action
+ * destructive (red label) and focuses Cancel, so a stray Enter does not fire it.
+ */
+export async function confirmDialog({ title, message = '', okLabel = 'Confirm', cancelLabel = 'Cancel', danger = false } = {}) {
+  const result = await openDialog({ title, body: h('p', { class: 'sc-dialog-message' }, message), okLabel, cancelLabel, danger });
+  return result === 'ok';
+}
+
+// ───────────────────────── cue drag & drop ─────────────────────────
+
+/**
+ * One drag payload for "this content is a cue item": a panel that offers content for the Rundown (the
+ * song library, the media library, the OGraf Browser) drags the contributed cue item it fills
+ * (`"<ext>.<id>"` of a manifest `"contributes": { "rundown.cue": … }` entry) plus its values:
+ *   { item, channel?, value?, title?, actions? }
+ * `value` fills the item's first action; `actions` replaces them verbatim (`{channel}` filled with
+ * `channel`, else the contributor's first channel). The Rundown builds the cue (`cueFromDrop`).
+ */
+export const CUE_DROP = 'application/x-studio-cue';
+
+/** Start a cue drag. Also drags plain text (the title or value) for targets outside the hub. */
+export function cueDrag(e, payload) {
+  e.dataTransfer.setData(CUE_DROP, JSON.stringify(payload));
+  e.dataTransfer.setData('text/plain', String(payload?.title ?? payload?.value ?? ''));
+  e.dataTransfer.effectAllowed = 'copy';
+}
+
+/** Is this drag a cue drop? Data is unreadable during dragover, so only the type is checked. */
+export const hasCueDrop = (e) => !!e.dataTransfer?.types?.includes(CUE_DROP);
+
+/** The dropped cue payload ({ item, … }), or null. */
+export function cueDrop(e) {
+  try {
+    const raw = e.dataTransfer?.getData(CUE_DROP);
+    const p = raw ? JSON.parse(raw) : null;
+    return p && typeof p === 'object' && typeof p.item === 'string' && p.item ? p : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * autocomplete(input, options, { onPick, max = 12 }): a prefix-search dropdown under a text input.
  * options(query) → items (array) or a Promise of items (an async source arrives pre-filtered):
@@ -637,6 +753,10 @@ export function channelPicker(
   }
 
   const channelApi = {
+    /** The header select's element (an inline rename swaps it for an input). */
+    get el() {
+      return select.el;
+    },
     get channels() {
       return list;
     },
@@ -691,23 +811,38 @@ export function channelPicker(
       if (items.length) items.push('-');
       items.push({ icon: 'edit', label: labels.rename ?? 'Rename', onClick: () => (rename ? rename(rec) : defaultRename(rec)) });
       if (menuAfter) items.push(...(menuAfter(api) ?? []));
-      items.push('-', { icon: 'close', label: labels.remove ?? 'Remove', onClick: () => (remove ? remove(rec) : defaultRemove(rec)) });
+      items.push('-', { icon: 'trash', label: labels.remove ?? 'Remove', onClick: () => (remove ? remove(rec) : defaultRemove(rec)) });
     } else if (menuAfter) {
       items.push(...(menuAfter(api) ?? []));
     }
     return items;
   };
 
-  function defaultRename(rec) {
-    const next = prompt(labels.renamePrompt ?? 'Name', nameOf(rec));
+  async function defaultRename(rec) {
+    const next = await promptDialog({
+      title: labels.rename ?? 'Rename',
+      label: labels.renamePrompt ?? 'Name',
+      value: nameOf(rec),
+      okLabel: labels.ok ?? 'OK',
+      cancelLabel: labels.cancel ?? 'Cancel',
+    });
     if (next == null) return;
     const name = next.trim();
     if (name && name !== rec.name) write(rec.id, { name });
   }
 
-  function defaultRemove(rec) {
+  async function defaultRemove(rec) {
     const message = typeof labels.removeConfirm === 'function' ? labels.removeConfirm(nameOf(rec)) : labels.removeConfirm;
-    if (message && !confirm(message)) return;
+    if (message) {
+      const ok = await confirmDialog({
+        title: labels.remove ?? 'Remove',
+        message,
+        okLabel: labels.remove ?? 'Remove',
+        cancelLabel: labels.cancel ?? 'Cancel',
+        danger: true,
+      });
+      if (!ok) return;
+    }
     write(rec.id, null);
   }
 

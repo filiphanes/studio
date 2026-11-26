@@ -18,9 +18,19 @@ export const CSS = `
 .lyr-fname { color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .lyr-fcount { flex:none; padding-left:8px; color:var(--text-faint); font:12px var(--mono); }
 /* The loaded song: a fixed heading above the verse list, so the operator always knows what is loaded. */
-.lyr-head { flex:none; padding:5px 9px 6px; border-bottom:1px solid var(--border); background:var(--panel);
-  font:700 13.5px/1.3 var(--sans); color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.lyr-head { display:flex; align-items:center; gap:1px; flex:none; padding:5px 9px 6px; border-bottom:1px solid var(--border);
+  background:var(--panel); font:700 13.5px/1.3 var(--sans); color:var(--text); white-space:nowrap; overflow:hidden; }
+.lyr-title { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .lyr-head.empty { color:var(--text-faint); font-weight:600; }
+/* A compact single-item tally: red = on air elsewhere, amber = the output is blanked. Clicking returns. */
+.lyr-tally { flex:none; max-width:46%; height:18px; padding:0 5px; border:1px solid var(--tally); border-radius:0;
+  background:var(--tally); color:#fff; font:700 10px/1 var(--sans); letter-spacing:.07em; text-transform:uppercase;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
+.lyr-tally:hover { border-color:color-mix(in srgb, var(--tally) 78%, #fff); background:color-mix(in srgb, var(--tally) 84%, #fff); }
+.lyr-tally:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.lyr-tally.blank { border-color:var(--warn); background:var(--warn); color:#1a1400; }
+.lyr-tally.blank:hover { border-color:color-mix(in srgb, var(--warn) 78%, #fff); background:color-mix(in srgb, var(--warn) 84%, #fff); }
+.lyr-tally[hidden] { display:none; }
 .lyr-v { display:flow-root; padding:5px 9px 5px 7px; border-left:3px solid transparent; border-bottom:1px solid rgba(255,255,255,.035);
   cursor:pointer; outline:none; }
 .lyr-v:hover { background:var(--panel-2); }

@@ -17,7 +17,7 @@ import {
   mediaEnded,
   mediaKindOfFile,
   mediaTitle,
-} from '../media-channel.js';
+} from '@studio/media-channel';
 import { MIN_TRIM, createTimeline, round1 } from '../timeline.js';
 
 const CSS = `
@@ -111,7 +111,7 @@ export function mount(el, ctx) {
   let query = '';
   let liveOff = null;
   let lastVolume = Math.max(0, Math.min(100, Number(ctx.state.get().volume) || 100));
-  const posters = new Map(); // url → { src, duration } | { error: true }
+  const posters = new Map(); // url → probe task { kind, run, listeners, src?, duration?, error? }
   const durations = new Map(); // url → seconds, from a metadata-only probe of the live file
   const posterQueue = [];
   const durationPending = new Set();
@@ -119,7 +119,8 @@ export function mount(el, ctx) {
   let posterActive = 0;
   const posterVideos = new Set();
   const audioProbes = new Set();
-  const thumbs = new Set();
+  let thumbObserver = null;
+  let thumbStarts = new WeakMap(); // card element → the queueing step its observation runs
   let disposed = false;
 
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -141,52 +142,121 @@ export function mount(el, ctx) {
     return fileEntries().filter((x) => (!ch || channelAccepts(ch.kind, kindOf(x))) && (!q || x.name.toLowerCase().includes(q)));
   };
 
+  let dirLoads = 0; // only the newest listing may render; a stale one must not leave its probes behind
   async function loadDir() {
+    const run = ++dirLoads;
     loading.val = true;
+    resetThumbs();
+    cancelQueuedThumbTasks();
     try {
       const list = await files.list(currentPath());
+      if (run !== dirLoads) return;
       entries.val = (Array.isArray(list) ? list : []).sort((a, b) => Number(isDir(b)) - Number(isDir(a)) || a.name.localeCompare(b.name, undefined, { numeric: true }));
     } catch {
+      if (run !== dirLoads) return;
       entries.val = [];
     } finally {
-      loading.val = false;
-      renderGrid();
+      if (run === dirLoads) {
+        loading.val = false;
+        renderGrid();
+      }
     }
   }
 
-  // ── video posters (lazy, no ffmpeg) ─────────────────────────────────
-  function queuePoster(url) {
-    if (posters.has(url)) return posters.get(url);
-    const task = { url };
+  // ── poster / duration probes (lazy, no ffmpeg) ──────────────────────
+  // One shared queue runs at most two probes at once; cards subscribe to a task and are called back when
+  // it settles, so no card polls. Audio only needs the metadata probe; video also captures a frame.
+  const POSTER_CACHE_MAX = 150;
+  const PROBE_ACTIVE_MAX = 2;
+
+  // Cap the data-URL cache; never evict a running probe or the file the playhead reads.
+  function trimPosters() {
+    if (posters.size <= POSTER_CACHE_MAX) return;
+    for (const [url, task] of posters) {
+      if (posters.size <= POSTER_CACHE_MAX) return;
+      if (url === liveFile()) continue; // the playhead still reads this duration
+      if (task.src || task.duration || task.error) posters.delete(url);
+    }
+  }
+
+  function queueThumbTask(url, kind) {
+    const cached = posters.get(url);
+    if (cached) return cached;
+    const task = {
+      url,
+      kind,
+      run: kind === 'video' ? capturePoster : (u) => probeFileDuration(u, 'audio'),
+      listeners: new Set(),
+    };
     posters.set(url, task);
+    trimPosters();
     posterQueue.push(task);
-    pumpPosters();
+    pumpThumbTasks();
     return task;
   }
 
-  function pumpPosters() {
-    while (!disposed && posterActive < 2 && posterQueue.length) {
+  function pumpThumbTasks() {
+    while (!disposed && posterActive < PROBE_ACTIVE_MAX && posterQueue.length) {
       const task = posterQueue.shift();
       posterActive++;
-      capturePoster(task.url)
-        .then((result) => Object.assign(task, result))
-        .catch(() => Object.assign(task, { error: true }))
+      Promise.resolve()
+        .then(() => task.run(task.url))
+        .then(
+          (result) => settleThumbTask(task, typeof result === 'number' ? { duration: result } : result),
+          () => settleThumbTask(task, { error: true }),
+        )
         .finally(() => {
           posterActive--;
-          pumpPosters();
+          pumpThumbTasks();
         });
     }
   }
 
-  // Audio has no thumbnail, but a length badge still helps while scanning the library.
-  function queueAudioDuration(url) {
-    if (posters.has(url)) return posters.get(url);
-    const task = { url };
-    posters.set(url, task);
-    probeFileDuration(url, 'audio')
-      .then((duration) => Object.assign(task, { duration }))
-      .catch(() => Object.assign(task, { error: true }));
-    return task;
+  function settleThumbTask(task, patch) {
+    Object.assign(task, patch);
+    if (!disposed) {
+      for (const fn of task.listeners) {
+        try {
+          fn(task);
+        } catch {
+          /* a card listener must not stall the queue */
+        }
+      }
+    }
+    task.listeners.clear();
+    trimPosters();
+  }
+
+  // Sync runs now when the task already settled, else on completion. An in-flight probe may still finish
+  // into a card that a re-render detached; that result stays cached for the card that replaced it.
+  function attachThumbTask(task, box, sync) {
+    if (task.src || task.duration || task.error) {
+      sync(task);
+      return;
+    }
+    task.listeners.add((done) => {
+      if (box.isConnected) sync(done);
+    });
+  }
+
+  function observeThumb(target, start) {
+    if (!start) return;
+    if (!thumbObserver) {
+      start(); // no IntersectionObserver: queue as soon as the card is built
+      return;
+    }
+    thumbStarts.set(target, start);
+    thumbObserver.observe(target);
+  }
+
+  // A folder change drops probes that have not started; in-flight probes finish without touching detached cards.
+  function cancelQueuedThumbTasks() {
+    for (const task of posterQueue) {
+      task.listeners.clear();
+      if (posters.get(task.url) === task) posters.delete(task.url);
+    }
+    posterQueue.length = 0;
+    trimPosters();
   }
 
   // Metadata only: a live URL may be cross-origin, so no canvas and no frame decode. This is also
@@ -295,57 +365,39 @@ export function mount(el, ctx) {
   function thumbFor(entry) {
     const kind = kindOf(entry);
     const box = div({ class: 'md-thumb' });
+    const image = (src) => van.tags.img({ src, alt: '', loading: 'lazy', decoding: 'async' });
+    let start = null;
     if (kind === 'image') {
-      box.append(van.tags.img({ src: entry.url, alt: '', loading: 'lazy', decoding: 'async' }));
+      box.append(image(entry.url));
     } else if (kind === 'video') {
       const icon = div({ class: 'md-icon' }, iconEl('play', { size: 22 }));
-      box.append(icon);
       const badge = span({ class: 'md-badge', hidden: true });
-      box.append(badge);
-      const task = queuePoster(entry.url);
-      const sync = () => {
-        if (task.src) {
-          icon.remove();
-          box.prepend(van.tags.img({ src: task.src, alt: '', loading: 'lazy', decoding: 'async' }));
-          if (task.duration) {
-            badge.textContent = formatMediaTime(task.duration);
-            badge.hidden = false;
-          }
+      box.append(icon, badge);
+      const sync = (task) => {
+        if (!task.src) return;
+        icon.remove();
+        box.prepend(image(task.src));
+        if (task.duration) {
+          badge.textContent = formatMediaTime(task.duration);
+          badge.hidden = false;
         }
       };
-      if (task.src) sync();
-      else {
-        const timer = setInterval(() => {
-          sync();
-          if (task.src || task.error) {
-            clearInterval(timer);
-            thumbs.delete(timer);
-          }
-        }, 350);
-        thumbs.add(timer);
-      }
+      const cached = posters.get(entry.url);
+      if (cached) attachThumbTask(cached, box, sync);
+      else start = () => attachThumbTask(queueThumbTask(entry.url, 'video'), box, sync);
     } else if (kind === 'audio') {
       const badge = span({ class: 'md-badge', hidden: true });
       box.append(div({ class: 'md-icon' }, iconEl('lyrics', { size: 22 })), badge);
-      const task = queueAudioDuration(entry.url);
-      const sync = () => {
+      const sync = (task) => {
         if (!task.duration) return;
         badge.textContent = formatMediaTime(task.duration);
         badge.hidden = false;
       };
-      if (task.duration) sync();
-      else {
-        const timer = setInterval(() => {
-          sync();
-          if (task.duration || task.error) {
-            clearInterval(timer);
-            thumbs.delete(timer);
-          }
-        }, 350);
-        thumbs.add(timer);
-      }
+      const cached = posters.get(entry.url);
+      if (cached) attachThumbTask(cached, box, sync);
+      else start = () => attachThumbTask(queueThumbTask(entry.url, 'audio'), box, sync);
     }
-    return box;
+    return { el: box, start };
   }
 
   // ── channel parameters ──────────────────────────────────────────────
@@ -684,6 +736,23 @@ export function mount(el, ctx) {
   // ── library grid ────────────────────────────────────────────────────
   const grid = ctx.ui.Grid({ min: '132px', class: 'md-grid', role: 'listbox', 'aria-label': t('library') });
   const empty = div({ class: 'md-empty md-off' });
+  const scrollEl = div({ class: 'md-scroll' }, empty, grid);
+  // One panel-wide observer queues a card's probe only once the card is near the viewport. The queue and
+  // the cache outlive a render; the observations do not (renderGrid disconnects them first).
+  if (typeof IntersectionObserver === 'function') {
+    thumbObserver = new IntersectionObserver(
+      (list) => {
+        for (const entry of list) {
+          if (!entry.isIntersecting) continue;
+          thumbObserver.unobserve(entry.target);
+          const start = thumbStarts.get(entry.target);
+          thumbStarts.delete(entry.target);
+          start?.();
+        }
+      },
+      { root: scrollEl, rootMargin: '200px' },
+    );
+  }
 
   const Card = (entry) => {
     if (isDir(entry)) {
@@ -708,11 +777,14 @@ export function mount(el, ctx) {
     }
     const url = entry.url;
     const current = liveFile() === url;
+    const thumb = thumbFor(entry);
     const card = ctx.ui.Card({
       class: `md-card${current && !live.val?.blank ? ' live' : current ? ' loaded' : ''}`,
-      media: thumbFor(entry),
+      media: thumb.el,
       title: mediaTitle(entry.name),
       tip: `${entry.name}\n${t('takeHint')}`,
+      draggable: 'true', // drag into the Rundown to make it a cue on this channel
+      ondragstart: (e) => ctx.ui.cueDrag(e, { item: 'media.media', channel: channelId ?? undefined, value: entry.url, title: mediaTitle(entry.name) }),
       role: 'option',
       tabindex: '0',
       'aria-current': current ? 'true' : 'false',
@@ -730,10 +802,17 @@ export function mount(el, ctx) {
         }
       },
     });
+    observeThumb(card, thumb.start);
     return card;
   };
 
+  function resetThumbs() {
+    thumbObserver?.disconnect();
+    thumbStarts = new WeakMap();
+  }
+
   function renderGrid() {
+    resetThumbs();
     const dirs = dirEntries().filter((x) => !query || x.name.toLowerCase().includes(query.toLowerCase()));
     const files = visibleFiles();
     grid.replaceChildren(...dirs.map(Card), ...files.map(Card));
@@ -755,22 +834,37 @@ export function mount(el, ctx) {
     putChannel({ id, name, kind, order });
     applyChannel(id);
   };
-  const renameChannel = () => {
+  const renameChannel = async () => {
     const ch = channel();
     if (!ch) return;
-    const name = prompt(t('renamePrompt'), ch.name);
+    const name = await ctx.ui.promptDialog({
+      title: t('channel.rename'),
+      label: t('renamePrompt'),
+      value: ch.name,
+      okLabel: t('common.save'),
+      cancelLabel: t('common.cancel'),
+    });
     if (!name || name.trim() === ch.name) return;
-    putChannel({ ...ch, name: name.trim().slice(0, 60) });
+    const current = channel();
+    if (current?.id !== ch.id) return; // the selected channel changed while the dialog was open
+    putChannel({ ...current, name: name.trim().slice(0, 60) });
   };
   const setChannelKind = (kind) => {
     const ch = channel();
     if (!ch || kind === ch.kind) return;
     putChannel({ ...ch, kind });
   };
-  const removeChannel = () => {
+  const removeChannel = async () => {
     const ch = channel();
     if (!ch) return;
-    if (!confirm(t('removeConfirm', { name: ch.name }))) return;
+    const ok = await ctx.ui.confirmDialog({
+      title: t('channel.remove'),
+      message: t('removeConfirm', { name: ch.name }),
+      okLabel: t('common.remove'),
+      cancelLabel: t('common.cancel'),
+      danger: true,
+    });
+    if (!ok) return;
     const rest = channels.val.filter((c) => c.id !== ch.id);
     deleteChannel(ch.id);
     applyChannel(rest[0]?.id ?? null);
@@ -838,7 +932,7 @@ export function mount(el, ctx) {
 
   // ── startup ─────────────────────────────────────────────────────────
   const root = div({ class: 'md-panel' });
-  const main = div({ class: 'md-main' }, div({ class: 'md-scroll' }, empty, grid), transportEl);
+  const main = div({ class: 'md-main' }, scrollEl, transportEl);
   root.append(main);
   van.add(el, root);
   // A parked panel (inactive tab, display:none) loses its animation frame; restart the playhead
@@ -886,9 +980,10 @@ export function mount(el, ctx) {
     picker.value = '';
     upload(chosen);
   };
+  // Transport first, then the library utilities: upload and refresh act on the folder.
+  ctx.header.addButton({ icon: 'skipBack', title: t('restart'), onClick: () => forward('restart') });
   ctx.header.addButton({ icon: 'upload', title: t('upload'), onClick: () => picker.click() });
   ctx.header.addButton({ icon: 'refresh', title: t('refresh'), onClick: () => loadDir() });
-  ctx.header.addButton({ icon: 'skipBack', title: t('restart'), onClick: () => forward('restart') });
 
   async function upload(list) {
     if (!list?.length) return;
@@ -896,7 +991,16 @@ export function mount(el, ctx) {
     let done = 0;
     for (const file of list) {
       if (!isMediaFile(file.name)) continue;
-      if (known.has(file.name) && !confirm(t('overwrite', { name: file.name }))) continue;
+      if (known.has(file.name)) {
+        const ok = await ctx.ui.confirmDialog({
+          title: t('overwriteTitle'),
+          message: t('overwrite', { name: file.name }),
+          okLabel: t('overwriteOk'),
+          cancelLabel: t('common.cancel'),
+          danger: true,
+        });
+        if (!ok) continue;
+      }
       try {
         await files.upload(file, currentPath());
         done++;
@@ -945,7 +1049,8 @@ export function mount(el, ctx) {
     offChannels?.();
     offFiles?.();
     liveOff?.();
-    for (const t of thumbs) clearInterval(t);
+    resetThumbs();
+    cancelQueuedThumbTasks();
     visible.disconnect();
     for (const v of posterVideos) {
       try {

@@ -1,10 +1,12 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,25 +113,35 @@ func (p *Persist) Load() {
 	p.log.Info("restored %d persisted KV entries from %s", n, filepath.Base(p.file))
 }
 
-// Start follows the bucket (after Load and the default-layout seeding) until ctx ends.
+// Start follows the bucket after Load, the default-layout seeding and the extensions' restore pass, until ctx ends.
 func (p *Persist) Start(ctx context.Context) error {
-	return p.kv.Watch(ctx, func(key string, value json.RawMessage, deleted bool) {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if !p.persistedLocked(key) {
+	return p.kv.Watch(ctx, p.watchUpdate)
+}
+
+// watchUpdate applies one KV delivery to the file's content. Start runs it once for every key already in the
+// bucket, so restored values (which came from p.stored) compare equal and arm no save: a clean boot does not
+// rewrite an unchanged state file.
+func (p *Persist) watchUpdate(key string, value json.RawMessage, deleted bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.persistedLocked(key) {
+		return
+	}
+	old, ok := p.stored[key]
+	if !deleted && ok && bytes.Equal(old, value) {
+		return
+	}
+	if deleted {
+		if !ok { // a deletion of a key the file does not hold is not a change
 			return
 		}
-		if old, ok := p.stored[key]; deleted || !ok || string(old) != string(value) {
-			if deleted {
-				delete(p.stored, key)
-			} else {
-				p.stored[key] = value
-			}
-			if p.timer == nil {
-				p.timer = time.AfterFunc(p.every, p.Save)
-			}
-		}
-	})
+		delete(p.stored, key)
+	} else {
+		p.stored[key] = append(json.RawMessage(nil), value...) // the watcher reuses its message buffers
+	}
+	if p.timer == nil {
+		p.timer = time.AfterFunc(p.every, p.Save)
+	}
 }
 
 // Register records an extension's `"persist": false` key patterns. Every discovered extension is registered (enabled or
@@ -197,18 +209,20 @@ func (p *Persist) Flush() {
 	p.Save()
 }
 
-// Save writes state.json atomically.
+// Save writes state.json atomically. The map is cloned under the lock and serialized outside it, so a large file
+// never blocks the KV watcher; stored values are replaced, never mutated, so sharing them with the clone is safe.
 func (p *Persist) Save() {
 	p.mu.Lock()
 	if p.timer != nil {
 		p.timer.Stop()
 		p.timer = nil
 	}
+	stored := maps.Clone(p.stored)
+	p.mu.Unlock()
 	b, err := json.MarshalIndent(struct {
 		SavedAt string                     `json:"savedAt"`
 		KV      map[string]json.RawMessage `json:"kv"`
-	}{time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), p.stored}, "", "  ")
-	p.mu.Unlock()
+	}{time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), stored}, "", "  ")
 	if err == nil {
 		err = writeFileAtomic(p.file, b)
 	}

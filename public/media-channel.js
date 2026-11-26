@@ -1,12 +1,12 @@
 /**
- * Media channel contract, shared by the media extension and OGraf.
+ * Media channel transport contract, shared by the media extension, OGraf and any other renderer.
  *
  * A media channel is an instance (`channel.media.<channel>`) whose transport is state: clients write
  * its parameters (`media.<channel>.file|paused|blank|position|loop|volume|speed|in|out|duration`) and
  * the media backend derives the read-only live record `media.<channel>.live` (MEDIA_DEFAULTS is its
  * shape, plus the derived `visible`); OGraf source links decide which fields take those values. Nothing
  * here touches the bus, the DOM or the filesystem, so both browser panels and Node backends import the
- * same rules.
+ * same rules, and a live record with the same shape from any extension is a timed transport.
  *
  * A source field link is the string `media.<channel>.live#file` (or `#loop`, `#volume`, …): OGraf watches
  * the channel's live record and applies the values; a `#file` link also follows the channel's visibility
@@ -59,6 +59,14 @@ export const channelAccepts = (kind, itemKind) => !kind || kind === 'any' || !it
 
 /** Whether a channel shows something: an item that is not blanked (derived into the live record as `visible`). */
 export const mediaVisible = (live) => !!live && live.blank !== true && !!live.file;
+
+/**
+ * Whether a live record is a timed media transport: it carries the played file and the playback
+ * origin or transport flags. The owning extension's id does not matter; OGraf treats any record of
+ * this shape like a media channel.
+ */
+export const isMediaTransport = (live) =>
+  !!live && typeof live === 'object' && !Array.isArray(live) && 'file' in live && ('startedAt' in live || 'itemKind' in live || 'paused' in live);
 
 /** The item kind of a live record, falling back to the file extension. */
 export const mediaItemKind = (live) => live?.itemKind ?? mediaKindOfFile(live?.file);
@@ -176,5 +184,5 @@ export function formatMediaTime(seconds) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}` : `${m}:${String(r).padStart(2, '0')}`;
 }
 
-/** Strip a file extension for a cleaner card title. */
-export const mediaTitle = (name) => String(name ?? '').split('/').pop().replace(/\.[^.]+$/, '');
+/** The file name a media item is shown by: extension included, the way the library lists its files. */
+export const mediaTitle = (name) => String(name ?? '').split('/').pop();

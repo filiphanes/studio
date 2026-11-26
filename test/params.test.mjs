@@ -6,25 +6,35 @@ import { createChannels } from '../sdk/node/channels.js';
 import { createParams } from '../sdk/node/params.js';
 import { createPresenter } from '../sdk/node/presenter.js';
 
-/** An in-memory stand-in for the bus KV: ordered asynchronous watch deliveries, revisions, replay. */
+/** An in-memory stand-in for the bus KV: ordered asynchronous watch deliveries, revisions, replay, CAS. */
 function fakeKv() {
   const store = new Map();
+  const revs = new Map(); // key → revision of its last put or delete (a delete leaves a tombstone)
   const watchers = new Set();
   let rev = 0;
+  const revisionOf = (key) => revs.get(key) ?? 0;
+  const mismatch = (key, expect) => new Error(`revision mismatch on "${key}" (expected ${expect})`);
   const deliver = (key, value, revision) => {
     for (const w of watchers) if (matchSubject(w.pattern, key)) queueMicrotask(() => w.fn(key, value, { operation: value === undefined ? 'DEL' : 'PUT', revision, initial: false }));
   };
   return {
     store,
     async put(key, value, { expect } = {}) {
-      if (expect === 0 && store.has(key)) throw new Error('key exists');
+      if (expect === 0) {
+        if (store.has(key)) throw new Error('key exists');
+      } else if (expect != null && revisionOf(key) !== expect) throw mismatch(key, expect);
       store.set(key, structuredClone(value));
-      deliver(key, structuredClone(value), ++rev);
-      return { ok: true, revision: rev };
+      const revision = ++rev;
+      revs.set(key, revision);
+      deliver(key, structuredClone(value), revision);
+      return { ok: true, revision };
     },
-    async delete(key) {
+    async delete(key, { expect } = {}) {
+      if (expect != null && revisionOf(key) !== expect) throw mismatch(key, expect);
       const had = store.delete(key);
-      deliver(key, undefined, ++rev);
+      const revision = ++rev;
+      revs.set(key, revision);
+      deliver(key, undefined, revision);
       return { ok: true, deleted: had };
     },
     async get(key) {
@@ -35,11 +45,11 @@ function fakeKv() {
     },
     watch(pattern, fn) {
       const w = { pattern, fn };
-      const initial = [...store].filter(([k]) => matchSubject(pattern, k));
+      const initial = [...store].filter(([k]) => matchSubject(pattern, k)).map(([k, v]) => [k, v, revisionOf(k)]);
       let resolve;
       const ready = new Promise((r) => (resolve = r));
       queueMicrotask(() => {
-        for (const [k, v] of initial) fn(k, structuredClone(v), { operation: 'PUT', revision: 0, initial: true });
+        for (const [k, v, revision] of initial) fn(k, structuredClone(v), { operation: 'PUT', revision, initial: true });
         watchers.add(w);
         resolve();
       });
@@ -264,6 +274,67 @@ test('channels: a deleted channel takes its parameters with it, unless a listene
   assert.equal(kv.store.get('demo.ab.file'), 'z.mp4');
   assert.equal(kv.store.get('demo.keep.file'), 'y.mp4');
   assert.deepEqual(kv.store.get('channel.demo.keep'), { name: 'Keep' });
+});
+
+test('channels: an invalid record is rejected against the manifest schema and restored', async () => {
+  const kv = fakeKv();
+  const events = [];
+  const inst = createChannels({
+    id: 'demo',
+    kv,
+    properties: {
+      'channel.demo.*': {
+        type: 'object',
+        required: ['name'],
+        properties: { name: { type: 'string' }, width: { type: 'integer', minimum: 16, maximum: 7680 } },
+      },
+    },
+    events: { error: (name, message, fields) => events.push({ name, message, ...fields }) },
+    warn: () => {},
+  });
+  const seen = [];
+  inst.watch((instanceId, config) => seen.push([instanceId, config]));
+  await inst.ready();
+  await inst.put('main', { name: 'Main', width: 1920 });
+  await settle();
+  assert.deepEqual(kv.store.get('channel.demo.main'), { name: 'Main', width: 1920 });
+
+  await kv.put('channel.demo.main', { name: 'Main', width: 'wide' }); // width is not a number: blocking type error
+  for (let i = 0; i < 4; i++) await settle();
+  assert.deepEqual(kv.store.get('channel.demo.main'), { name: 'Main', width: 1920 });
+  assert.deepEqual(seen, [['main', { name: 'Main', width: 1920 }]]); // no invalid record, no restore echo
+  assert.equal(events.length, 1);
+  assert.equal(events[0].address, 'channel.demo.main');
+  assert.equal(events[0].code, 'invalid');
+});
+
+test('channels: a listener that throws on deletion puts the record back and keeps its parameters', async () => {
+  const kv = fakeKv();
+  await kv.put('demo.main.file', 'clip.mp4');
+  await kv.put('demo.main.volume', 50);
+  const events = [];
+  const inst = createChannels({
+    id: 'demo',
+    kv,
+    properties: { 'channel.demo.*': { type: 'object', properties: { name: { type: 'string' } } } },
+    events: { error: (name, message, fields) => events.push({ name, message, ...fields }) },
+    warn: () => {},
+  });
+  inst.watch((_id, config, meta) => {
+    if (!meta.initial && config === undefined) throw new Error('still open');
+  });
+  await inst.ready();
+  await inst.put('main', { name: 'Main' });
+  await settle();
+
+  await kv.delete('channel.demo.main');
+  for (let i = 0; i < 4; i++) await settle();
+  assert.deepEqual(kv.store.get('channel.demo.main'), { name: 'Main' });
+  assert.equal(kv.store.get('demo.main.file'), 'clip.mp4');
+  assert.equal(kv.store.get('demo.main.volume'), 50);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].address, 'channel.demo.main');
+  assert.match(String(events[0].message), /still open/);
 });
 
 test('params: own writes are recognized by revision, not by value', async () => {

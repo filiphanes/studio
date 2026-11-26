@@ -21,9 +21,22 @@ export function mount(el, ctx) {
   const O = ograf(ctx);
 
   let filter = ctx.state.get().filter ?? '';
+  // Type/category filter: 'all', 'graphics', 'presets' or 'category:<folder>' (a value from clientInfo.category).
+  let category = ctx.state.get().category ?? 'all';
+  let categories = [];
   let graphics = [];
   let presets = [];
   let state = null;
+  const CATEGORY_PREFIX = 'category:';
+  const categoryName = (v) => (v.startsWith(CATEGORY_PREFIX) ? v.slice(CATEGORY_PREFIX.length) : '');
+  const categoryOptions = () => [
+    { value: 'all', label: t('browser.catAll') },
+    { value: 'graphics', label: t('browser.catGraphics') },
+    { value: 'presets', label: t('browser.catPresets') },
+    ...categories.map((c) => ({ value: `${CATEGORY_PREFIX}${c}`, label: c })),
+  ];
+  const categoryAvailable = (v) =>
+    v === 'all' || v === 'graphics' || v === 'presets' || (v.startsWith(CATEGORY_PREFIX) && categories.includes(categoryName(v)));
   const online = van.state(ctx.backend.online);
   const grid = ctx.ui.Grid({ min: '150px', class: 'og-grid', role: 'listbox', 'aria-label': t('browser.title') });
   const empty = div({ class: 'og-hint' });
@@ -31,6 +44,13 @@ export function mount(el, ctx) {
   const select = (card) => {
     grid.querySelectorAll('.og-card.sel').forEach((c) => c.classList.remove('sel'));
     card.classList.add('sel');
+  };
+
+  /** Focus the next card still visible under the filter: filtered-out cards stay in the DOM, hidden. */
+  const focusSibling = (card, step) => {
+    let next = step > 0 ? card.nextElementSibling : card.previousElementSibling;
+    while (next && next.hidden) next = step > 0 ? next.nextElementSibling : next.previousElementSibling;
+    next?.focus();
   };
 
   const loadOn = async (g, layer) => {
@@ -63,12 +83,13 @@ export function mount(el, ctx) {
         onkeydown: (e) => {
           if (e.target !== card) return; // card buttons handle their own keys
           if (e.key === 'Enter') loadOn(g, O.nextLayer(state));
-          else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') card.nextElementSibling?.focus();
-          else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') card.previousElementSibling?.focus();
+          else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') focusSibling(card, 1);
+          else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') focusSibling(card, -1);
           else return;
           e.preventDefault();
         },
         ondragstart: (e) => {
+          ctx.ui.cueDrag(e, { item: 'ograf.graphic', channel: selection.get().renderer ?? undefined, value: g.id, title: g.name });
           e.dataTransfer.setData('application/x-ograf-graphic', g.id);
           e.dataTransfer.setData('text/plain', g.id);
           e.dataTransfer.effectAllowed = 'copy';
@@ -117,7 +138,7 @@ export function mount(el, ctx) {
     if (p.factory) {
       return [
         {
-          icon: '⧉',
+          icon: 'copy',
           label: t('presets.copy'),
           onClick: () =>
             O.presetSave({ name: p.name, graphic: p.graphic, data: p.data, ...(p.thumbnailUrl ? { thumbnail: p.thumbnailUrl } : {}) })
@@ -128,10 +149,10 @@ export function mount(el, ctx) {
     }
     const selected = selection.get();
     return [
-      { icon: '✎', label: t('presets.rename'), onClick: () => renamePreset(p, card) },
+      { icon: 'edit', label: t('presets.rename'), onClick: () => renamePreset(p, card) },
       ...(selected.instanceId && selected.graphicId === p.graphic
         ? [{
-            icon: '⟳',
+            icon: 'refresh',
             label: t('presets.update'),
             onClick: () =>
               O.presetSave({ presetKey: p.key, renderer: selected.renderer, graphicInstanceId: selected.instanceId })
@@ -139,14 +160,21 @@ export function mount(el, ctx) {
                 .catch(O.fail),
           }]
         : []),
-      { icon: '▧', label: t('presets.setThumbnail'), onClick: () => chooseThumbnail(p) },
-      ...(p.thumbnailUrl ? [{ icon: '⌫', label: t('presets.removeThumbnail'), onClick: () => O.presetSave({ presetKey: p.key, thumbnail: null }).catch(O.fail) }] : []),
+      { icon: 'grid', label: t('presets.setThumbnail'), onClick: () => chooseThumbnail(p) },
+      ...(p.thumbnailUrl ? [{ icon: 'trash', label: t('presets.removeThumbnail'), onClick: () => O.presetSave({ presetKey: p.key, thumbnail: null }).catch(O.fail) }] : []),
       '-',
       {
-        icon: '✕',
+        icon: 'trash',
         label: t('presets.delete'),
-        onClick: () => {
-          if (!confirm(t('presets.deleteConfirm', { name: p.name }))) return;
+        onClick: async () => {
+          const ok = await ctx.ui.confirmDialog({
+            title: t('presets.deleteTitle'),
+            message: t('presets.deleteConfirm', { name: p.name }),
+            okLabel: t('common.delete'),
+            cancelLabel: t('common.cancel'),
+            danger: true,
+          });
+          if (!ok) return;
           O.presetDelete({ presetKey: p.key })
             .then(() => ctx.toast?.(t('presets.deleted', { name: p.name }), 'info'))
             .catch(O.fail);
@@ -181,13 +209,24 @@ export function mount(el, ctx) {
         onkeydown: (e) => {
           if (e.target !== card) return;
           if (e.key === 'Enter' && p.available) loadPreset(p, O.nextLayer(state));
-          else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') card.nextElementSibling?.focus();
-          else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') card.previousElementSibling?.focus();
+          else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') focusSibling(card, 1);
+          else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') focusSibling(card, -1);
           else return;
           e.preventDefault();
         },
         ondragstart: (e) => {
           if (!p.available) return e.preventDefault();
+          // Into the Rundown: the preset becomes a cue that carries its graphic and its data.
+          ctx.ui.cueDrag(e, {
+            item: 'ograf.graphic',
+            channel: selection.get().renderer ?? undefined,
+            title: p.name,
+            actions: [
+              { address: 'ograf.{channel}.cue.graphic', value: p.graphic },
+              { address: 'ograf.{channel}.cue.playing', value: true },
+              ...Object.entries(p.data ?? {}).map(([field, value]) => ({ address: `ograf.{channel}.cue.data.${field}`, value })),
+            ],
+          });
           e.dataTransfer.setData('application/x-ograf-preset', JSON.stringify({ graphic: p.graphic, data: p.data, name: p.name }));
           e.dataTransfer.setData('application/x-ograf-graphic', p.graphic);
           e.dataTransfer.setData('text/plain', p.name);
@@ -208,35 +247,65 @@ export function mount(el, ctx) {
     return card;
   };
 
+  // Cards are cached (one element per kind + id) and only rebuilt when the lists change: filtering
+  // toggles `hidden` on the existing nodes, so a keystroke never reloads an <img>/<iframe> thumbnail.
+  let cards = []; // the base item list in sorted order: [{ kind, item, name, text, el }]
+  let cardsDirty = true;
+
+  const buildCards = () => {
+    cards = [
+      ...graphics.map((g) => ({ kind: 'graphic', item: g, name: g.name, text: `${g.name} ${g.id} ${g.description ?? ''}` })),
+      ...presets.map((p) => ({ kind: 'preset', item: p, name: p.name, text: `${p.name} ${p.graphicName} ${p.graphic} ${p.description ?? ''}` })),
+    ]
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || (a.kind === b.kind ? 0 : a.kind === 'graphic' ? -1 : 1))
+      .map((it) => ({ ...it, el: it.kind === 'graphic' ? Card(it.item) : PresetCard(it.item) }));
+    grid.replaceChildren(...cards.map((c) => c.el));
+    cardsDirty = false;
+  };
+
   const render = () => {
     if (!online.val) {
       grid.replaceChildren();
+      cards = [];
+      cardsDirty = true; // come back online with cards for the lists as they are then
       empty.textContent = t('common.backendDown');
       empty.hidden = false;
       return;
     }
+    if (cardsDirty) buildCards();
     const q = filter.toLowerCase();
-    const items = [
-      ...graphics.map((g) => ({ kind: 'graphic', item: g, name: g.name, text: `${g.name} ${g.id} ${g.description ?? ''}` })),
-      ...presets.map((p) => ({ kind: 'preset', item: p, name: p.name, text: `${p.name} ${p.graphicName} ${p.graphic} ${p.description ?? ''}` })),
-    ];
-    const shown = items
-      .filter((it) => !q || it.text.toLowerCase().includes(q))
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || (a.kind === b.kind ? 0 : a.kind === 'graphic' ? -1 : 1));
-    grid.replaceChildren(...shown.map((it) => (it.kind === 'graphic' ? Card(it.item) : PresetCard(it.item))));
-    empty.textContent = graphics.length + presets.length ? (shown.length ? '' : t('browser.noMatch')) : t('browser.empty');
-    empty.hidden = !!shown.length;
+    // A preset belongs to the category of its graphic; a preset whose graphic is gone is 'other'.
+    const graphicCategory = new Map(graphics.map((g) => [g.id, g.category || 'other']));
+    const categoryOf = (it) =>
+      it.kind === 'graphic' ? it.item.category || 'other' : graphicCategory.get(it.item.graphic) || 'other';
+    const inCategory = (it) =>
+      category === 'all'
+        ? true
+        : category === 'graphics'
+          ? it.kind === 'graphic'
+          : category === 'presets'
+            ? it.kind === 'preset'
+            : categoryOf(it) === categoryName(category);
+    let shown = 0;
+    for (const it of cards) {
+      it.el.hidden = !(inCategory(it) && (!q || it.text.toLowerCase().includes(q)));
+      if (!it.el.hidden) shown++;
+    }
+    empty.textContent = graphics.length + presets.length ? (shown ? '' : t('browser.noMatch')) : t('browser.empty');
+    empty.hidden = !!shown;
     scaleThumbs();
   };
 
   ctx.backend.onChange((up) => {
     online.val = up;
+    cardsDirty = true; // availability changed: the cards may have been detached while offline
     render();
   });
 
-  // iframe thumbnails render at 1920×1080 and are scaled to the card width
+  // iframe thumbnails render at 1920×1080 and are scaled to the card width (measure a visible card:
+  // a filtered-out one has no layout box)
   const scaleThumbs = () => {
-    const box = grid.querySelector('.og-thumb');
+    const box = grid.querySelector('.og-card:not([hidden]) .og-thumb');
     if (box) grid.style.setProperty('--og-s', String(box.clientWidth / 1920));
   };
   const ro = new ResizeObserver(scaleThumbs);
@@ -245,21 +314,18 @@ export function mount(el, ctx) {
   van.add(el, div({ class: 'og-panel' }, div({ class: 'og-scroll' }, empty, grid)));
 
   // ── header ──
-  // View mode: cards or compact rows with small thumbnails, saved per panel. The icon is the state.
-  const rowsMode = ctx.state.get().rows === true;
-  grid.classList.toggle('rows', rowsMode);
-  const viewToggle = ctx.header.addToggle({
-    icon: rowsMode ? '☰' : '▦',
-    title: t(rowsMode ? 'browser.cardsView' : 'browser.rowsView'),
-    value: rowsMode,
+  // Type/category before the text filter: 190 cards become a short list without knowing a filename.
+  const categorySelect = ctx.header.addSelect({
+    options: categoryOptions(),
+    value: category,
+    title: t('browser.categoryTitle'),
     onChange: (v) => {
-      grid.classList.toggle('rows', v);
-      ctx.state.set({ rows: v });
-      viewToggle.setIcon(v ? '☰' : '▦');
-      viewToggle.setTitle(t(v ? 'browser.cardsView' : 'browser.rowsView'));
-      scaleThumbs();
+      category = v;
+      ctx.state.set({ category });
+      render();
     },
   });
+  categorySelect.el.setAttribute('aria-label', t('browser.categoryTitle'));
   ctx.header.addInput({
     value: filter,
     type: 'search',
@@ -271,7 +337,21 @@ export function mount(el, ctx) {
       render();
     },
   });
-  ctx.header.addButton({ icon: '⟳', title: t('browser.rescan'), onClick: () => O.api('rescan').catch(O.fail) });
+  // View mode: cards or compact rows with small thumbnails, saved per panel. The icon is the state.
+  const rowsMode = ctx.state.get().rows === true;
+  grid.classList.toggle('rows', rowsMode);
+  const viewToggle = ctx.header.addToggle({
+    icon: rowsMode ? 'list' : 'grid',
+    title: t(rowsMode ? 'browser.cardsView' : 'browser.rowsView'),
+    value: rowsMode,
+    onChange: (v) => {
+      grid.classList.toggle('rows', v);
+      ctx.state.set({ rows: v });
+      viewToggle.setIcon(v ? 'list' : 'grid');
+      viewToggle.setTitle(t(v ? 'browser.cardsView' : 'browser.rowsView'));
+      scaleThumbs();
+    },
+  });
   const picker = Object.assign(document.createElement('input'), { type: 'file', multiple: true, hidden: true });
   picker.addEventListener('change', async () => {
     const chosen = [...picker.files];
@@ -287,16 +367,27 @@ export function mount(el, ctx) {
     }
   });
   el.append(picker);
-  ctx.header.addButton({ icon: '⇪', label: t('browser.upload'), title: t('browser.uploadTitle'), onClick: () => picker.click() });
+  ctx.header.addButton({ icon: 'upload', label: t('browser.upload'), title: t('browser.uploadTitle'), onClick: () => picker.click() });
+  ctx.header.addButton({ icon: 'refresh', title: t('browser.rescan'), onClick: () => O.api('rescan').catch(O.fail) });
 
   const offGraphics = O.onGraphics((g, err) => {
     graphics = [...g].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    categories = [...new Set(graphics.map((x) => x.category || 'other'))].sort((a, b) => a.localeCompare(b));
+    // A category that disappeared from the library falls back to all rather than hiding every card.
+    if (!categoryAvailable(category)) {
+      category = 'all';
+      ctx.state.set({ category });
+    }
+    categorySelect.setOptions(categoryOptions());
+    categorySelect.value = category;
     if (err) empty.textContent = t('common.backendDown');
+    cardsDirty = true;
     render();
   });
   const offPresets = O.onPresets((p, err) => {
     presets = p;
     if (err) empty.textContent = t('common.backendDown');
+    cardsDirty = true;
     render();
   });
   // The Browser loads into the channel of the selected source (selection.renderer). onRenderers keeps that

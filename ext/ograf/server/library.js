@@ -147,6 +147,9 @@ export function createLibrary(ctx, og) {
     version: g.manifest.version ?? null,
     stepCount: g.manifest.stepCount ?? 1,
     file: g.file,
+    // The Browser's type/category filter: the manifest may name one, else the folder under the graphics root
+    // (`graphics/<category>/…`) or the paper-shaders root. Never derived a second time in a panel.
+    category: g.manifest.v_category || (g.file.startsWith('paper-shaders/') ? 'paper-shaders' : g.file.split('/')[1] || 'other'),
     baseUrl: g.baseUrl,
     mainUrl: absUrl(g, g.manifest.main),
     thumbnailUrl: g.manifest.thumbnails?.[0]?.file ? absUrl(g, g.manifest.thumbnails[0].file) : null,

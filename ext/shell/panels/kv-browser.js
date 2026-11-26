@@ -3,7 +3,7 @@ import van from 'vanjs-core';
 import { throttle } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t } from '@studio/i18n';
-import { recordForm } from '@studio/schema-form';
+import { createFilePicker, recordForm } from '@studio/schema-form';
 import { applyAtPath, pathKey } from '@studio/schema-registry';
 import { onSchemasChange, schemaFor, schemaT } from '@studio/schemas';
 import { storeColumns, storedColumns, useStyle } from '../common.js';
@@ -101,6 +101,12 @@ export function mount(el, ctx) {
         onChange: (segments, value) => queueField(key, segments, value),
         idPrefix: `kv-${ctx.instanceId}-${key.replace(/[^a-zA-Z0-9_-]+/g, '_')}`,
         t: schemaT(hit.extId),
+        filePicker: createFilePicker(ctx.files.in(hit.extId), {
+          uploadLabel: t('kv.upload'),
+          groupLabel: t('kv.media'),
+          onError: (err) => ctx.toast?.(err.message, 'error'),
+        }),
+        browseTitle: t('kv.pickFile'),
       });
       const formBtn = button({ type: 'button', class: 'bi-kv-mode', 'aria-pressed': 'true' }, t('kv.form'));
       const jsonBtn = button({ type: 'button', class: 'bi-kv-mode', 'aria-pressed': 'false' }, t('kv.json'));

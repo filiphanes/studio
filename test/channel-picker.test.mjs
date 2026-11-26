@@ -117,6 +117,11 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   await send('Runtime.enable');
   await send('Page.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send('Emulation.setLocaleOverride', { locale: 'en-US' });
+  // Pin the UI language before any panel loads: the assertions below read English strings.
+  await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/panel.html?panel=shell/clock` });
+  await until(() => evaluate(`!!document.querySelector('.panel-root')`), { what: 'the clock panel' });
+  await evaluate(`localStorage.setItem('studio.lang', 'en')`);
 
   const open = async (panel) => {
     await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/panel.html?panel=${panel}` });
@@ -126,6 +131,7 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   const selectInfo = () =>
     evaluate(`(() => { const s = document.querySelector('.pane-toolbar select.tb-select'); return s ? { value: s.value, hidden: s.hidden, options: [...s.options].map((o) => o.value) } : null; })()`);
   const clickChannelMenu = async () => {
+    await wait(450); // a menu just closed suppresses an immediate reopen (openMenu's pickerDismissed guard)
     const clicked = await evaluate(`(async () => {
       const { icon } = await import('/icons.js');
       const svg = icon('more').innerHTML;
@@ -151,6 +157,25 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   const ografChannel = (await selectInfo()).value;
   assert.notEqual(ografChannel, 'main', 'the new channel is selected');
   assert.ok((await bus.kv.keys('channel.ograf.*')).includes(`channel.ograf.${ografChannel}`));
+
+  // Rename it inline: the select swaps for an input and the record gets the new name (regression:
+  // the picker's element was undefined and the rename threw).
+  await clickChannelMenu();
+  await pickMenuItem('Rename');
+  const diag = await evaluate(`(() => ({
+    lang: document.documentElement.lang,
+    menu: [...document.querySelectorAll('.picker:not(.ac) .picker-item')].map((e) => e.textContent),
+    toolbar: document.querySelector('.pane-toolbar')?.innerHTML?.slice(0, 400) ?? null,
+  }))()`);
+  const renameStarted = await evaluate(`(() => {
+    const input = document.querySelector('.pane-toolbar input.sc-input');
+    if (!input) return false;
+    input.value = 'Renamed';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    return true;
+  })()`);
+  assert.equal(renameStarted, true, `the rename input replaces the select; diag: ${JSON.stringify(diag)} errors: ${JSON.stringify(errors)}`);
+  await until(async () => (await bus.kv.fetch(`channel.ograf.${ografChannel}`))?.name === 'Renamed', { what: 'the renamed OGraf channel' });
 
   // Preview and Compositor follow the selected and then explicitly changed channel.
   await open('ograf/preview');
@@ -179,6 +204,13 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   assert.equal((await selectInfo()).hidden, false, 'the universe picker appears with two universes');
   await evaluate(`(() => { const s = document.querySelector('.pane-toolbar select.tb-select'); s.value = 'second'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await until(async () => (await evaluate(`document.querySelectorAll('.dmx-strip').length`)) === 4, { what: 'the second universe faders' });
+
+  // Displays: the panel reads its own catalog (no raw keys such as "displays.add").
+  await open('displays/displays');
+  await until(() => evaluate(`!!document.querySelector('.disp-add')`), { what: 'the Displays add button' });
+  assert.equal(await evaluate(`document.querySelector('.disp-add').textContent.trim()`), 'Add window');
+  const emptyText = await evaluate(`document.querySelector('.disp-empty')?.textContent ?? ''`);
+  assert.ok(emptyText.includes('No windows yet'), `the empty list is localized, got: ${emptyText}`);
 
   assert.deepEqual(errors, []);
 });

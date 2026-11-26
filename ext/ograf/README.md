@@ -14,7 +14,7 @@ reference is the OGraf section of the top-level `README.md`. This file is for pe
 | `server/links.js` | Source-owned links: watch the linked keys, apply values and visibility |
 | `server/presets.js` | Factory (`v_presets`) and user (`ograf.presets.<id>`) presets |
 | `server/parameters.js` | Parameter writes from any client → operations; the startup replay |
-| `server/api.js` | NATS requests `ograf.<op>` and the Server API routes |
+| `server/api.js` | NATS requests `ograf.<op>` (reads, presets, transport, rescan) and the Server API routes |
 | `state.js` | The one implementation of the key layout; assembles the ordered view (backend, panels, renderer pages) |
 | `renderer.html` / `renderer.js` | The renderer page (an OBS/vMix browser source) |
 | `panels/` | Browser, Sources, Compositor, Inspector, Preview |
@@ -51,12 +51,16 @@ source rewrites nothing; a rename moves its links with the key.
 - Owners put linkable values (including `visible`) into their live records (`createPresenter({ derive })`) and
   declare them on the read-only record schema with `x-ui.link` / `x-ui.visibility`; the Inspector builds its
   suggestions from those declarations, so a new presenter needs no OGraf change. OGraf does not derive values.
+  A linked field shows its link as a `⇠ …` badge under the manual control, which turns read-only while the link
+  owns the value, so a typed value is never silently overwritten.
 - Text clears when the record goes off air, unless the source has a `$visible` link (then the graphic animates
   out with its last text).
-- Media links: a source linked to `media.<ch>.live#file` follows the channel's visibility and pause, and is shown
-  only when its graphic's kind matches the item. A graphic declares that kind with `mediaKind`
-  (`image`/`video`/`audio`/`any`/`external`, default `any`) in its `.ograf.json`; the media extension has no
-  graphic-id list. Players derive elapsed time from the channel's `startedAt` and
+- Timed transport links: a source linked to a channel live record's `#file` (e.g. `media.<ch>.live#file`) follows
+  that channel's visibility and pause, and is shown only when its graphic's kind matches the item. The check is
+  the link key shape (`<ext>.<channel>.live`) or the record shape (`file` plus `startedAt`/`itemKind`/`paused`),
+  so a live record from any extension works and the media extension's id is not special. A graphic declares the
+  kind it plays with `mediaKind` (`image`/`video`/`audio`/`any`/`external`, default `any`) in its `.ograf.json`;
+  the media extension has no graphic-id list. Players derive elapsed time from the channel's `startedAt` and
   the hub clock; there is no feedback subject. Each renderer page aligns its media elements to that clock every
   animation frame: a one-shot seek when the playhead moves, a small `playbackRate` nudge for remaining drift
   (never a seek per frame, which would keep long clips buffering), so several output windows stay within about
@@ -82,3 +86,8 @@ source rewrites nothing; a rename moves its links with the key.
   `v_presets`; OGraf's source transform is authoritative, so the shaders' `sizing` fields are not exposed).
 - Presets: factory presets are the manifest's `v_presets` (read-only); operator presets live in
   `ograf.presets.<id>`. Applying one never overwrites linked fields: the links are reapplied after it.
+- `clientInfo` carries `category` (`v_category` in the manifest, else the folder under `graphics/`, or
+  `paper-shaders`); the Browser's type/category header select filters Graphics, Presets and those categories
+  without a second category source in the panel.
+- The Inspector keeps Transform/Crop collapsed for a full-frame source (open when it has a non-default
+  transform or the operator opened it) and keeps the internal instance id in the graphic row's tooltip.

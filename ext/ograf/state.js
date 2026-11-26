@@ -72,12 +72,19 @@ export function resolveLink(value, path = '') {
   return v;
 }
 
-/** The media channel whose live record a link reads (`media.<ch>.live…`), or null. */
-export function mediaChannelOfLink(link) {
+/**
+ * The channel whose live record a link reads (`<ext>.<channel>.live…`, e.g. `media.program.live#file`),
+ * or null. The extension id is deliberately not checked: any channel's live record is a timed
+ * transport when its shape says so (`isMediaTransport` in public/media-channel.js).
+ */
+export function liveChannelOfLink(link) {
   const p = typeof link === 'string' ? parseLink(link) : link;
-  const m = p && /^media\.([^.]+)\.live$/.exec(p.key);
+  const m = p && /^[^.]+\.([^.]+)\.live$/.exec(p.key);
   return m ? m[1] : null;
 }
+
+/** Alias kept for existing callers and tests; a media channel is just one live-record owner. */
+export const mediaChannelOfLink = liveChannelOfLink;
 
 /**
  * The KV entries of one source, in write order (the read-only state last, so a reader that sees a new

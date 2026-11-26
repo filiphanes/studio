@@ -50,9 +50,11 @@ async function startHub({ state, home: reuse } = {}) {
   const ext = path.join(home, 'ext');
   await fsp.mkdir(ext, { recursive: true });
   await fsp.cp(path.join(ROOT, 'ext', 'media'), path.join(ext, 'media'), { recursive: true, force: true });
-  // The extension's own media modules travel with it; subject rules are shared from the app root.
+  // The extension folder is self-contained except for public/ modules (subject rules, transport contract).
   await fsp.mkdir(path.join(home, 'public'), { recursive: true });
-  await fsp.cp(path.join(ROOT, 'public', 'subject.js'), path.join(home, 'public', 'subject.js'));
+  for (const file of ['subject.js', 'media-channel.js', 'media-follower.js', 'media-play.js']) {
+    await fsp.cp(path.join(ROOT, 'public', file), path.join(home, 'public', file));
+  }
   const PORT = await freePort();
   let log = '';
   const hub = spawn(BIN, [], {
@@ -120,7 +122,7 @@ test('media transport keeps its position and restarts at the out point', { timeo
   assert.equal(started.position, 0);
   assert.equal(started.paused, false);
   assert.equal(started.itemKind, 'video');
-  assert.equal(started.title, 'clip');
+  assert.equal(started.title, 'clip.webm');
   await set('duration', 10);
   await changed((l) => Number(l.duration) === 10);
 

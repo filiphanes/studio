@@ -48,7 +48,16 @@ export function mount(el, ctx) {
 
   const Song = (s) =>
     div(
-      { class: 'lyr-song', tabindex: '0', title: t('library.songTitle', { path: `${s.folder}/${s.title}` }), onclick: () => L.load(s.path), ondblclick: () => L.loadAndGo(s.path), onkeydown: (e) => e.key === 'Enter' && L.load(s.path) },
+      {
+        class: 'lyr-song',
+        tabindex: '0',
+        title: t('library.songTitle', { path: `${s.folder}/${s.title}` }),
+        draggable: 'true', // drag into the Rundown to make it a cue
+        ondragstart: (e) => ctx.ui.cueDrag(e, { item: 'lyrics.song', value: s.path, title: s.title }),
+        onclick: () => L.load(s.path),
+        ondblclick: () => L.loadAndGo(s.path),
+        onkeydown: (e) => e.key === 'Enter' && L.load(s.path),
+      },
       div({ class: 'lyr-main' }, div({ class: 'lyr-t' }, s.title), s.snippet ? div({ class: 'lyr-snip' }, `“${s.snippet}”`) : div({ class: 'lyr-f' }, s.folder || '—')),
     );
 
@@ -74,6 +83,8 @@ export function mount(el, ctx) {
   );
 
   // ── header ──
+  // Back before the search, like the Media panel: navigation, then filters.
+  const back = ctx.header.addButton({ icon: 'chevronLeft', title: t('library.back'), onClick: () => openFolder(null) });
   const searchBox = ctx.header.addInput({
     value: query.val,
     type: 'search',
@@ -86,7 +97,6 @@ export function mount(el, ctx) {
     },
     onSubmit: (v) => search(v),
   });
-  const back = ctx.header.addButton({ icon: 'chevronLeft', title: t('library.back'), onClick: () => openFolder(null) });
   function syncBack() {
     back.el.hidden = !folder.val || !!query.val.trim();
     back.setLabel(folder.val ?? '');

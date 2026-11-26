@@ -29,6 +29,9 @@ let persist = null;
 const listeners = new Set();
 const lastUsed = new WeakMap(); // element → timestamp of last interaction
 const contexts = new WeakMap(); // .panel-root → () => arg for the panel's backend commands
+// Element-scoped handlers whose element is not a .panel-root (a panel's tally button, shell chrome). A
+// pointerdown on a panel marks its root once; only these need their own contains() check.
+const customElements = new Map(); // element → number of handlers using it
 let lastPanel = null; // the panel element the operator last interacted with
 export const state = { capturing: false };
 
@@ -57,7 +60,15 @@ export function handle(id, fn, { element = null, extension = null } = {}) {
   if (!commands.has(id)) define({ id, title: id });
   const h = { fn, element, extension };
   commands.get(id).handlers.add(h);
-  return () => commands.get(id)?.handlers.delete(h);
+  const custom = element && !element.classList?.contains('panel-root');
+  if (custom) customElements.set(element, (customElements.get(element) ?? 0) + 1);
+  return () => {
+    if (!commands.get(id)?.handlers.delete(h)) return;
+    if (!custom) return;
+    const n = (customElements.get(element) ?? 1) - 1;
+    if (n > 0) customElements.set(element, n);
+    else customElements.delete(element);
+  };
 }
 
 /** Where a panel's backend command gets its argument (its selected channel/source). */
@@ -123,6 +134,13 @@ export function format(combo) {
   const parts = combo.split('+');
   const key = parts.pop();
   return parts.map((m) => MODS[m] ?? `${m}+`).join('') + (PRETTY[key] ?? (key.length === 1 ? key.toUpperCase() : key));
+}
+
+/** A button tooltip with its command's live shortcut: `Next (→)`; the label alone when it has no key.
+ *  Panels read it on every commands.onChange so a keymap.<id> override updates the tooltip. */
+export function titleFor(label, id) {
+  const key = keysFor(id)[0];
+  return key ? `${label} (${format(key)})` : label;
 }
 
 const typingTarget = (el) => el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
@@ -199,7 +217,8 @@ export function install() {
   window.addEventListener(
     'pointerdown',
     (e) => {
-      for (const a of commands.values()) for (const h of a.handlers) if (h.element?.contains(e.target)) lastUsed.set(h.element, performance.now());
+      markUsed(panelOf(e.target));
+      for (const element of customElements.keys()) if (element.contains(e.target)) lastUsed.set(element, performance.now());
     },
     true,
   );
@@ -207,11 +226,11 @@ export function install() {
     'keydown',
     (e) => {
       if (state.capturing || e.defaultPrevented || e.isComposing) return;
-      const combo = comboFromEvent(e);
-      if (!combo) return;
       const t = e.target;
       // While typing, only chorded shortcuts (Ctrl/Alt/Meta) apply; never inside open menus.
-      if ((typingTarget(t) && !/(^|\+)(ctrl|alt|meta)\+/.test(combo)) || t.closest?.('.picker')) return;
+      if ((typingTarget(t) && !e.ctrlKey && !e.altKey && !e.metaKey) || t?.closest?.('.picker')) return;
+      const combo = comboFromEvent(e);
+      if (!combo) return;
       let best = null;
       let bestRank = -1;
       for (const a of commands.values()) {

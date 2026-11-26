@@ -28,7 +28,7 @@ test('idFrom is the one name-to-id helper: slug, fallback, numeric prefix, dupli
 });
 
 test('source links are KV key strings: "<key>" or "<key>#<path>"', async () => {
-  const { assembleRenderer, formatLink, linkKey, mediaChannelOfLink, parseLink, resolveLink } = await import('../ext/ograf/state.js');
+  const { assembleRenderer, formatLink, linkKey, liveChannelOfLink, mediaChannelOfLink, parseLink, resolveLink } = await import('../ext/ograf/state.js');
   assert.deepEqual(parseLink('lyrics.live#text'), { key: 'lyrics.live', path: 'text' });
   assert.deepEqual(parseLink('dmx.main.master'), { key: 'dmx.main.master', path: '' });
   assert.deepEqual(parseLink('probe.rec#a.b'), { key: 'probe.rec', path: 'a.b' });
@@ -40,6 +40,9 @@ test('source links are KV key strings: "<key>" or "<key>#<path>"', async () => {
   assert.equal(resolveLink(5, ''), 5);
   assert.equal(mediaChannelOfLink('media.program.live#file'), 'program');
   assert.equal(mediaChannelOfLink('lyrics.live#text'), null);
+  // The extension id is not part of the rule: any channel's live record is a timed transport.
+  assert.equal(liveChannelOfLink('stage.audio.live#file'), 'audio');
+  assert.equal(liveChannelOfLink('lyrics.live#text'), null);
   assert.equal(linkKey('main', 'texty', '$visible'), 'ograf.main.texty.link.=24visible');
   // Only well-formed link strings are assembled.
   const st = assembleRenderer('main', new Map([

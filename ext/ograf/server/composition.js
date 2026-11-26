@@ -247,7 +247,9 @@ export function createComposition(ctx, og) {
   }
 
   /** Apply one channel.ograf.<id> change live: a new channel appears, an edit applies, an empty one goes.
-   *  A channel still holding sources is put back, so it never becomes unreachable. */
+   *  The record has already been checked against the manifest's `channel.ograf.*` schema; a throw from here
+   *  makes ctx.channels put the previous record back. A channel still holding sources is put back, so it
+   *  never becomes unreachable. */
   async function applyInstance(id, cfg) {
     const r = renderers.get(id);
     if (cfg === undefined) {
@@ -264,10 +266,9 @@ export function createComposition(ctx, og) {
       return;
     }
     const def = rendererDef(id, cfg);
-    if (!def) {
-      ctx.events.warn('error', `channel.ograf.${id} is not a valid renderer`, { code: 'invalid', address: `channel.ograf.${id}` });
-      return;
-    }
+    // Ids that would collide with other `ograf.<token>` keys cannot be expressed in the schema: refuse them,
+    // so the channel record is rolled back instead of leaving an unreachable renderer.
+    if (!def) throw Object.assign(new Error(`channel.ograf.${id} is not a valid renderer`), { code: 'invalid' });
     if (!r) {
       await addRenderer(def, cfg);
       log(`renderer ${id} added (${def.width}×${def.height})`);
@@ -479,16 +480,6 @@ export function createComposition(ctx, og) {
     return resultOf(r, l, await exec(r, l, 'goToTime', { timestamp }));
   }
 
-  async function schedule(rid, sel, list) {
-    const r = getRenderer(rid);
-    const l = findSource(r, sel);
-    if (!Array.isArray(list)) throw badRequest('"schedule" must be an array');
-    if (r.renderType !== 'non-realtime') throw badRequest(`Renderer "${rid}" is not in non-realtime mode`);
-    const manifest = graphics.get(l.graphicId)?.manifest;
-    if (manifest?.supportsNonRealTime !== true) throw badRequest(`Graphic "${l.graphicId}" does not support non-realtime rendering`);
-    return resultOf(r, l, await exec(r, l, 'setActionsSchedule', { schedule: list }));
-  }
-
   async function clear(rid, filters = []) {
     const r = getRenderer(rid);
     // A filter matches only when every property it declares matches (OGraf Server API). An empty
@@ -630,7 +621,6 @@ export function createComposition(ctx, og) {
     stop,
     custom,
     goToTime,
-    schedule,
     clear,
     setTransform,
     move,

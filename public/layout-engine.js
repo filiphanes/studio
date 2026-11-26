@@ -91,6 +91,7 @@ export class LayoutEngine {
     this.tree = emptyPane();
     this.mode = 'tiles';
     this.solo = null;
+    this.locked = false;
     this.hosts = new Map();
     this.dom = new Map(); // tree node id → persistent DOM meta { kind, el, … }
     this.hoverPane = null;
@@ -134,6 +135,17 @@ export class LayoutEngine {
     this.render();
   }
 
+  /**
+   * Layout Lock (per station, shell's `shell.lockLayout`): while locked no structural edit reaches the
+   * shared `layout.<id>` KV record. View-only operations (switching tabs, cycling, Solo/maximize) stay live.
+   */
+  setLocked(locked) {
+    const v = !!locked;
+    if (this.locked === v) return;
+    this.locked = v;
+    this.render();
+  }
+
   /** Registry changed: mount newly available panels, show "missing" cards, hot-reload bumped revisions. */
   refreshRegistry() {
     for (const host of this.hosts.values()) {
@@ -165,6 +177,7 @@ export class LayoutEngine {
   }
 
   splitPane(paneId, direction) {
+    if (this.locked) return;
     const f = this.#find(paneId);
     if (!f || f.node.type !== 'pane') return;
     const active = f.node.tabs.find((t) => t.id === f.node.activePanel);
@@ -174,12 +187,14 @@ export class LayoutEngine {
   }
 
   closePane(paneId) {
+    if (this.locked) return;
     this.#removePane(paneId);
     if (this.solo === paneId) this.solo = null;
     this.#commit();
   }
 
   setPanel(paneId, tabId, panelId) {
+    if (this.locked) return;
     const tab = this.#find(paneId)?.node?.tabs?.find((t) => t.id === tabId);
     if (!tab || tab.panel === panelId) return;
     tab.panel = panelId;
@@ -188,6 +203,7 @@ export class LayoutEngine {
   }
 
   addTab(paneId, panelId, state) {
+    if (this.locked) return;
     const pane = this.#find(paneId)?.node;
     if (!pane) return;
     const tab = { id: uid('t'), panel: panelId, ...(state ? { state } : {}) };
@@ -197,6 +213,7 @@ export class LayoutEngine {
   }
 
   closeTab(paneId, tabId) {
+    if (this.locked) return;
     const pane = this.#find(paneId)?.node;
     const i = pane?.tabs.findIndex((t) => t.id === tabId) ?? -1;
     if (i < 0) return;
@@ -254,6 +271,7 @@ export class LayoutEngine {
 
   /** zone: 'strip' | 'center' | 'left' | 'right' | 'top' | 'bottom' */
   moveTab(tabId, targetPaneId, zone = 'center', index = null) {
+    if (this.locked) return;
     const src = this.#findTab(tabId);
     const target = this.#find(targetPaneId)?.node;
     if (!src || !target || target.type !== 'pane') return;
@@ -348,12 +366,14 @@ export class LayoutEngine {
     this.#trim(this.root, 1);
     for (const [id, host] of this.hosts) {
       if (alive.has(id)) continue;
+      host.mo?.disconnect();
+      host.mo = null;
       this.#unmount(host);
       host.el.remove();
       this.hosts.delete(id);
     }
     this.#pruneDom();
-    this.root.className = cx('workspace', this.mode === 'tabs' ? 'mode-tabs' : 'mode-tiles', this.solo && 'has-solo');
+    this.root.className = cx('workspace', this.mode === 'tabs' ? 'mode-tabs' : 'mode-tiles', this.solo && 'has-solo', this.locked && 'locked');
     this.#markFocusedUsed();
     if (keepFocus?.isConnected) keepFocus.focus({ preventScroll: true }); // moving nodes drops focus
   }
@@ -416,6 +436,7 @@ export class LayoutEngine {
     el.append(bar, b);
     bar.addEventListener('pointerdown', (e) => this.#dragSplitter(e, node.id, el, a, b, bar));
     bar.addEventListener('dblclick', () => {
+      if (this.locked) return;
       const n = this.#find(node.id)?.node;
       if (!n) return;
       n.ratio = 0.5;
@@ -467,6 +488,7 @@ export class LayoutEngine {
 
     const sig = [
       this.mode,
+      this.locked,
       this.solo === node.id,
       node.activePanel,
       ...node.tabs.map((t) => {
@@ -497,6 +519,7 @@ export class LayoutEngine {
   }
 
   #dragSplitter(e, nodeId, el, a, b, bar) {
+    if (this.locked) return;
     const node = this.#find(nodeId)?.node;
     if (!node || e.button !== 0) return;
     e.preventDefault();
@@ -548,18 +571,19 @@ export class LayoutEngine {
     const def = this.opts.getPanelDef(active.panel);
     const unknown = !def && active.panel != null; // null = the empty pane's picker
     const solo = this.solo === node.id;
+    const locked = this.locked;
     const items = () => [
       {
         row: [
-          { icon: 'splitH', title: t('engine.splitH'), onClick: () => this.splitPane(node.id, 'horizontal') },
-          { icon: 'splitV', title: t('engine.splitV'), onClick: () => this.splitPane(node.id, 'vertical') },
+          { icon: 'splitH', title: t('engine.splitH'), disabled: locked, onClick: () => this.splitPane(node.id, 'horizontal') },
+          { icon: 'splitV', title: t('engine.splitV'), disabled: locked, onClick: () => this.splitPane(node.id, 'vertical') },
           { icon: solo ? 'restore' : 'maximize', title: t(solo ? 'engine.restore' : 'engine.maximize'), active: solo, onClick: () => this.toggleSolo(node.id) },
-          { icon: 'close', title: t('engine.close'), danger: true, onClick: () => this.closePane(node.id) },
+          { icon: 'close', title: t('engine.close'), danger: true, disabled: locked, onClick: () => this.closePane(node.id) },
         ],
       },
       ...[...this.#groups()].flatMap(([g, defs]) => [
         { group: g },
-        ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, title: d.description ?? '', active: d.id === active.panel, onClick: () => this.setPanel(node.id, active.id, d.id) })),
+        ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, title: d.description ?? '', active: d.id === active.panel, disabled: locked, onClick: () => this.setPanel(node.id, active.id, d.id) })),
       ]),
     ];
     const open = (e) => openMenu(e.currentTarget, items(), { fromKeyboard: e.detail === 0 });
@@ -606,13 +630,17 @@ export class LayoutEngine {
         {
           class: cx('tab', tab === active && 'active', unknown && 'missing'),
           role: 'tab',
-          draggable: 'true',
+          draggable: !this.locked,
           title: tab.panel ?? t('engine.emptyTab'),
           'data-tab': tab.id,
           'aria-selected': String(tab === active),
           onclick: () => this.activateTab(node.id, tab.id),
           onauxclick: (e) => e.button === 1 && this.closeTab(node.id, tab.id),
           ondragstart: (e) => {
+            if (this.locked) {
+              e.preventDefault();
+              return;
+            }
             this.dragTab = tab.id;
             e.dataTransfer.setData('application/x-studio-tab', tab.id);
             e.dataTransfer.effectAllowed = 'move';
@@ -624,14 +652,14 @@ export class LayoutEngine {
             clearDrop();
           },
           ondragover: (e) => {
-            if (!this.dragTab) return;
+            if (this.locked || !this.dragTab) return;
             e.preventDefault();
             e.stopPropagation();
             tabEl.classList.add('drop-before');
           },
           ondragleave: () => tabEl.classList.remove('drop-before'),
           ondrop: (e) => {
-            if (!this.dragTab) return;
+            if (this.locked || !this.dragTab) return;
             e.preventDefault();
             e.stopPropagation();
             this.moveTab(this.dragTab, node.id, 'strip', i);
@@ -659,9 +687,9 @@ export class LayoutEngine {
         {
           class: 'tab-strip',
           role: 'tablist',
-          ondragover: (e) => this.dragTab && e.preventDefault(),
+          ondragover: (e) => !this.locked && this.dragTab && e.preventDefault(),
           ondrop: (e) => {
-            if (!this.dragTab) return;
+            if (this.locked || !this.dragTab) return;
             e.preventDefault();
             this.moveTab(this.dragTab, node.id, 'strip', node.tabs.length);
           },
@@ -684,7 +712,7 @@ export class LayoutEngine {
       return x < 0.25 ? 'left' : x > 0.75 ? 'right' : y < 0.25 ? 'top' : y > 0.75 ? 'bottom' : 'center';
     };
     body.addEventListener('dragover', (e) => {
-      if (!this.dragTab) return;
+      if (this.locked || !this.dragTab) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
       zone = calc(e);
@@ -693,7 +721,7 @@ export class LayoutEngine {
     });
     body.addEventListener('dragleave', (e) => !body.contains(e.relatedTarget) && overlay.classList.remove('show'));
     body.addEventListener('drop', (e) => {
-      if (!this.dragTab) return;
+      if (this.locked || !this.dragTab) return;
       e.preventDefault();
       overlay.classList.remove('show');
       this.moveTab(this.dragTab, paneId, zone);
@@ -701,6 +729,7 @@ export class LayoutEngine {
   }
 
   #openPicker(anchor, onPick, fromKeyboard = false) {
+    if (this.locked) return;
     openMenu(
       anchor,
       [...this.#groups()].flatMap(([g, defs]) => [{ group: g }, ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, title: d.description ?? '', onClick: () => onPick(d.id) }))]),
@@ -734,8 +763,10 @@ export class LayoutEngine {
         title: null,
         token: null,
         errors: 0,
+        mo: null,
       };
-      new MutationObserver(() => host.toolbar.parentElement && this.#fitSoon(host.toolbar.parentElement)).observe(host.toolbar, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+      host.mo = new MutationObserver(() => host.toolbar.parentElement && this.#fitSoon(host.toolbar.parentElement));
+      host.mo.observe(host.toolbar, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
       this.hosts.set(tab.id, host);
       this.#mount(host);
     } else {
@@ -851,6 +882,7 @@ export class LayoutEngine {
   }
 
   #replaceWith(tabId, panelId) {
+    if (this.locked) return;
     const f = this.#findTab(tabId);
     if (f) this.setPanel(f.pane.id, tabId, panelId);
   }

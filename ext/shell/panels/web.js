@@ -60,7 +60,7 @@ export function mount(el, ctx) {
 
   ctx.header.addMenu({ icon: 'star', label: t('web.outputs'), title: t('web.outputsTitle'), items: outputItems });
   const address = ctx.header.addInput({ value: url, placeholder: t('web.placeholder'), title: t('web.address'), mono: true, onSubmit: (v) => go(v) });
-  ctx.header.addButton({ icon: 'refresh', title: t('web.reload'), onClick: () => url && (frame.src = url) });
+  // View options before the action buttons: reload and open act on the address.
   ctx.header.addToggle({
     icon: '16:9',
     title: t('web.aspect'),
@@ -71,6 +71,7 @@ export function mount(el, ctx) {
       stage.classList.toggle('aspect', v);
     },
   });
+  ctx.header.addButton({ icon: 'refresh', title: t('web.reload'), onClick: () => url && (frame.src = url) });
   ctx.header.addButton({ icon: 'external', title: t('web.open'), onClick: () => url && window.open(new URL(url, location.href).href, '_blank', 'noopener') });
 
   ctx.addDisposer(onExtensionsChange((_id, change) => (change.manifest || change.state || change.outputs) && !url && renderEmpty()));

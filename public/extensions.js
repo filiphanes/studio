@@ -4,18 +4,33 @@
  * are derived, never copied into KV.
  *
  *   extensionInfo(id) / extensionList() / extensionTitle(id)
- *   extensionPanels() / extensionOutputs() / extensionCommands() / commandTitle(id)
+ *   extensionPanels() / extensionPanel(id) / extensionOutputs() / extensionCommands() / commandTitle(id)
  *   onExtensionsChange(fn) / contributions(point) / extensionsReady
  *
  * The merged records and each function's fields: README "Writing an extension".
  */
 import { bus } from '@studio/bus';
-import { loadCatalogs, localized, ownText } from '@studio/i18n';
+import { catalogVersion, loadCatalogs, locale, localized, ownText } from '@studio/i18n';
 
 const statuses = new Map(); // id → ext.<id> KV value (dynamic state only)
 const manifests = new Map(); // id → { rev, data }
 const loads = new Map(); // id → { rev, promise }
 const listeners = new Set();
+
+// The panel catalog is derived from statuses + manifests + the active locale + loaded catalogs; a render
+// asks for it many times, so it is built once per input revision.
+let catalogRev = 0; // bumped by every status or manifest change
+let panelsList = null;
+let panelsById = null;
+let panelsCatalogRev = -1;
+let panelsLocale = null;
+let panelsCatalogVersion = -1;
+
+const invalidatePanels = () => {
+  catalogRev++;
+  panelsList = null;
+  panelsById = null;
+};
 
 const notify = (id, change = {}) => {
   for (const fn of [...listeners]) {
@@ -51,6 +66,7 @@ function loadManifest(id, rev) {
         if (loads.get(id) === job) {
           manifests.set(id, { rev, data });
           loads.delete(id);
+          invalidatePanels();
           notify(id, { manifest: true });
           // Titles of everything the extension declares are in its catalogs: load them with the manifest.
           if (list(data.locales).length) loadCatalogs(id, baseUrl(id), data.locales, { rev }).then(() => notify(id, { manifest: true }));
@@ -106,6 +122,13 @@ export const extensionTitle = (id) => (id ? (localized(extensionInfo(id), 'name'
 
 /** Panels of enabled extensions (each a plain ES module, loaded by URL and cache-busted by rev). */
 export function extensionPanels() {
+  if (
+    panelsList &&
+    panelsCatalogRev === catalogRev &&
+    panelsLocale === locale.val &&
+    panelsCatalogVersion === catalogVersion.val
+  )
+    return panelsList;
   const out = [];
   for (const ext of enabledList()) {
     for (const p of ext.panels) {
@@ -125,8 +148,16 @@ export function extensionPanels() {
       });
     }
   }
+  panelsList = out;
+  panelsById = new Map(out.map((d) => [d.id, d]));
+  panelsCatalogRev = catalogRev;
+  panelsLocale = locale.val;
+  panelsCatalogVersion = catalogVersion.val;
   return out;
 }
+
+/** One panel by its `<extension>/<panel>` id, from the same cached catalog. */
+export const extensionPanel = (id) => (extensionPanels(), panelsById.get(id) ?? null);
 
 // Channel outputs follow channel.<ext>.* records: watched once something asks for outputs.
 let channelWatch = null;
@@ -213,9 +244,11 @@ const extWatch = bus.kv.watch('ext.>', (key, value) => {
   if (value === undefined) {
     statuses.delete(id);
     manifests.delete(id);
+    invalidatePanels();
     return notify(id, { manifest: true, state: true });
   }
   statuses.set(id, value);
+  invalidatePanels();
   loadManifest(id, value.rev);
   notify(id, { state: !prev || prev.status !== value.status || prev.enabled !== value.enabled });
 });

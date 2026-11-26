@@ -25,7 +25,7 @@ const RENDERER_ACTIONS = [
 
 export function createApi(ctx, og) {
   const { bus, kv, files, warn } = ctx;
-  const { absUrl, activeSourceAt, applyPreset, clear, clientInfo, custom, deletePreset, getGraphic, getRenderer, goToTime, graphics, hidden, layerNo, listInfo, load, move, play, presetsList, rename, rendererPages, renderers, savePreset, scan, schedule, setSourceLink, setTransform, setVisible, stop, update, visibleGraphics } = og;
+  const { absUrl, activeSourceAt, applyPreset, clear, clientInfo, custom, deletePreset, getGraphic, getRenderer, goToTime, graphics, hidden, layerNo, listInfo, load, move, play, presetsList, rename, rendererPages, renderers, savePreset, scan, stop, update, visibleGraphics } = og;
 
   // ───────────────────────── requests (panels, Rundown): ograf.<op> ─────────────────────────
 
@@ -82,20 +82,13 @@ export function createApi(ctx, og) {
     presetSave: (d) => savePreset(d),
     presetDelete: (d) => deletePreset(d),
     presetApply: (d) => applyPreset(d),
-    renderers: () => [...renderers.values()].map(({ layers, links, instance, ...r }) => ({ ...r, layers: layers.length })),
     load: (d) => load(d.renderer, d, d.graphicId, { data: d.data, label: d.label }),
-    update: (d) => update(d.renderer, d, { data: d.data, skipAnimation: d.skipAnimation }),
     play: (d) => play(d.renderer, d, d),
-    stop: (d) => stop(d.renderer, d, d),
     custom: (d) => custom(d.renderer, d, d.actionId, d),
     goToTime: (d) => goToTime(d.renderer, d, d.timestamp),
-    schedule: (d) => schedule(d.renderer, d, d.schedule),
     clear: (d) => clear(d.renderer, d.filters ?? (d.graphicInstanceId ? [{ graphicInstanceId: d.graphicInstanceId }] : d.key ? [{ key: d.key }] : d.layer != null ? [{ layer: d.layer }] : [])),
-    transform: (d) => setTransform(d.renderer, d, d.transform),
     move: (d) => move(d.renderer, d, d.to, { swap: d.swap === true }),
     rename: (d) => rename(d.renderer, d, d.label),
-    visible: (d) => setVisible(d.renderer, d, d.visible),
-    link: (d) => setSourceLink(d.renderer, d, d.field, d.link ?? null),
     rescan: async () => (await scan(), { graphics: graphics.size }),
   };
   // ───────────────────────── OGraf Server API (HTTP) ─────────────────────────

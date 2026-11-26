@@ -42,6 +42,12 @@
         },
         "index": {
           "type": "integer"
+        },
+        "followAt": {
+          "type": "number"
+        },
+        "followDuration": {
+          "type": "number"
         }
       }
     },

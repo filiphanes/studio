@@ -18,7 +18,7 @@ import * as i18n from '@studio/i18n';
 import * as presenter from '@studio/presenter';
 import * as uiKit from '@studio/ui-kit';
 import van from 'vanjs-core';
-import { commandTitle, extensionCommands, extensionInfo, extensionPanels, extensionsReady, onExtensionsChange } from './extensions.js';
+import { commandTitle, extensionCommands, extensionInfo, extensionPanel, extensionPanels, extensionsReady, onExtensionsChange } from './extensions.js';
 import { toast } from './toast.js';
 
 const { t } = i18n;
@@ -27,7 +27,7 @@ const { t } = i18n;
 
 const listeners = new Set();
 
-export const getPanelDef = (id) => extensionPanels().find((d) => d.id === id) ?? null;
+export const getPanelDef = (id) => extensionPanel(id);
 
 export const getPanels = () =>
   [...extensionPanels()].sort((a, b) => (a.group ?? '').localeCompare(b.group ?? '') || a.title.localeCompare(b.title));
@@ -155,6 +155,13 @@ export function createExtendContext({ shell }) {
       run: commands.run,
       keysFor: commands.keysFor,
       format: commands.format,
+      titleFor: commands.titleFor,
+      /** Listen for registry or keymap changes; released with the panel. */
+      onChange: (fn) => {
+        const off = commands.onChange(fn);
+        ctx.addDisposer(off);
+        return off;
+      },
       define: (meta) => commands.define(panelMeta(meta)),
       /** The argument a panel-scoped backend command gets from this panel (its selected channel/source). */
       context: (fn) => commands.context(fn, { element: ctx.container }),

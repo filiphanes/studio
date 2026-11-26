@@ -2,8 +2,8 @@
  * Source-owned links: a field of a source follows any KV key (`ograf.<r>.<s>.link.<field>` =
  * "<kv key>[#<path>]"). The backend watches each linked key once and applies its values and visibility.
  */
-import { mediaItemKind, mediaVisible } from '../../media/media-channel.js';
-import { mediaChannelOfLink, parseLink, resolveLink } from '../state.js';
+import { isMediaTransport, mediaItemKind, mediaVisible } from '../../../public/media-channel.js';
+import { liveChannelOfLink, parseLink, resolveLink } from '../state.js';
 import { sameValue } from './library.js';
 
 export function createLinks(ctx, og) {
@@ -38,8 +38,9 @@ export function createLinks(ctx, og) {
   /**
    * Apply every link of one source from the current values of the linked keys. Text from a record that is off
    * air is cleared, unless the source has a `$visible` link (then the graphic animates out with its last text).
-   * A link to a media channel's file keeps the field ready, follows the channel's visibility and pause, and only
-   * shows the source when its graphic can play the item's kind.
+   * A link to a timed transport's file keeps the field ready, follows the transport's visibility and pause, and
+   * only shows the source when its graphic can play the item's kind. Any channel live record counts (the
+   * extension id is not media-specific); a record of that shape from a plain key counts too.
    */
   async function applySourceLinks(r, l) {
     const links = r.links?.[l.key];
@@ -56,7 +57,8 @@ export function createLinks(ctx, og) {
       if (!p || !linkValues.has(p.key)) continue;
       const rec = linkValues.get(p.key);
       let next = resolveLink(rec, p.path);
-      if (mediaChannelOfLink(p) && p.path === 'file') {
+      const transport = !!liveChannelOfLink(p) || isMediaTransport(rec);
+      if (transport && p.path === 'file') {
         const itemKind = mediaItemKind(rec);
         const declaredKind = graphics.get(l.graphicId)?.manifest?.mediaKind;
         const sourceKind = typeof declaredKind === 'string' && declaredKind ? declaredKind : 'any';
@@ -64,7 +66,7 @@ export function createLinks(ctx, og) {
         fileOk = sourceKind === 'any' || !itemKind || sourceKind === itemKind;
         if (!fileOk) continue;
         next ??= '';
-      } else if (!mediaChannelOfLink(p) && !recordOn(rec)) {
+      } else if (!transport && !recordOn(rec)) {
         if (visLink) continue; // keep the last text so the graphic can animate out
         next = '';
       }
@@ -112,9 +114,9 @@ export function createLinks(ctx, og) {
     else linkValues.set(key, value);
     const run = async () => {
       for (const [r, l] of linkedSources(key)) {
-        // A removed media channel deletes its live record: take its sources off air rather than leave a picture
+        // A removed channel deletes its live record: take its sources off air rather than leave a picture
         // running with no surface (the links reattach if the channel comes back).
-        if (gone && mediaChannelOfLink(parseLink(key))) await hideSource(r, l);
+        if (gone && liveChannelOfLink(parseLink(key))) await hideSource(r, l);
         else await applySourceLinks(r, l);
       }
     };

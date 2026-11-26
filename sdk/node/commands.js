@@ -61,9 +61,9 @@ export function createCommands(info, bus, manifest = {}) {
       served.set(id, stop);
       await stop.ready;
     },
-    /** Register several: `{ id: run }`. */
+    /** Register several concurrently: `{ id: run }`. */
     async registerAll(runs) {
-      for (const [id, run] of Object.entries(runs)) await api.register({ id, run });
+      await Promise.all(Object.entries(runs).map(([id, run]) => api.register({ id, run })));
     },
     /** Stop serving one command. */
     unregister(id) {

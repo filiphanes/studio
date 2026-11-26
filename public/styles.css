@@ -525,6 +525,18 @@ code {
   outline: 2px solid var(--accent);
 }
 
+/* Layout Lock (per station): the layout is shared in KV, so its structural controls disappear. */
+.layout-locked .ltab-x,
+.layout-locked .ltab-add {
+  display: none;
+}
+.lock-btn[aria-pressed='true'] {
+  color: var(--accent);
+}
+.lock-btn[aria-pressed='true']:hover {
+  background: color-mix(in srgb, var(--accent) 18%, var(--header-2));
+}
+
 /* right side: mode toggle + icons */
 .sb-right {
   display: flex;
@@ -775,6 +787,24 @@ body.resizing-v * {
 body.resizing .panel-host {
   pointer-events: none;
 }
+/* Layout Lock: no splitter resizing, no tab closing/adding; switching tabs and Solo stay live. */
+.workspace.locked .splitter {
+  pointer-events: none;
+  cursor: default;
+}
+.workspace.locked .tab-close,
+.workspace.locked .tab-add {
+  display: none;
+}
+.workspace.locked .pane-picker-item {
+  opacity: 0.55;
+  cursor: default;
+}
+.workspace.locked .pane-picker-item:hover,
+.workspace.locked .pane-picker-item:focus-visible {
+  border-color: var(--border);
+  background: var(--panel);
+}
 
 /* ───────────────────────── panes ───────────────────────── */
 
@@ -941,6 +971,139 @@ input[type='search']::-webkit-search-cancel-button {
 .ltab .inline-edit {
   width: 130px;
   color: #fff;
+}
+/* modal dialogs (ui-kit promptDialog / confirmDialog): a native <dialog>, square graphite chrome */
+.sc-dialog {
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--text);
+}
+.sc-dialog::backdrop {
+  background: #0008;
+}
+.sc-dialog-form {
+  display: flex;
+  flex-direction: column;
+}
+.sc-dialog-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 9px 10px 4px;
+}
+.sc-dialog-head h2 {
+  margin: 0;
+  font-size: 14px;
+}
+.sc-dialog-body {
+  max-height: 60vh;
+  overflow: auto;
+  padding: 4px 10px 8px;
+  --field-label: clamp(58px, 30%, 120px);
+}
+.sc-dialog-message {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.sc-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 1px;
+  padding: 8px 10px 9px;
+  border-top: 1px solid var(--border);
+}
+.sc-dialog .sc-field {
+  border-bottom: 0;
+}
+/* command palette (Ctrl/Cmd+K in the shell): search over every active command, one row per command */
+.sc-palette {
+  width: min(560px, calc(100vw - 32px));
+  overflow: hidden;
+}
+.sc-palette-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 9px 10px 5px;
+  border-bottom: 1px solid var(--border);
+}
+.sc-palette-head h2 {
+  margin: 0;
+  font-size: 14px;
+}
+.sc-palette-hint {
+  margin-left: auto;
+  font: 600 11px var(--mono);
+  color: var(--text-faint);
+}
+.sc-palette-body {
+  padding: 7px;
+}
+.sc-palette-list {
+  max-height: min(52vh, 460px);
+  overflow: auto;
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.sc-palette-row {
+  display: grid;
+  grid-template-columns: minmax(70px, max-content) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  padding: 3px 7px;
+  border-left: 5px solid transparent;
+  cursor: pointer;
+}
+.sc-palette-row:hover {
+  background: var(--header-2);
+}
+.sc-palette-row.active {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.sc-palette-group {
+  overflow: hidden;
+  color: var(--text-faint);
+  font: 600 10.5px/1 var(--sans);
+  letter-spacing: 0.06em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.sc-palette-title {
+  overflow: hidden;
+  color: var(--text);
+  font: 12.5px var(--sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sc-palette-row.active .sc-palette-title {
+  color: #fff;
+}
+.sc-palette-key {
+  min-width: 20px;
+  padding: 2px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+  background: var(--bg-deep);
+  color: var(--text);
+  font: 600 11.5px/1.2 var(--mono);
+  text-align: center;
+  white-space: nowrap;
+}
+.sc-palette-empty {
+  padding: 16px 8px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  text-align: center;
 }
 .tb-ico {
   display: grid;
@@ -2087,4 +2250,13 @@ body.dragging-tab .panel-root {
 .picker-act.danger:hover {
   background: color-mix(in srgb, var(--err) 30%, transparent);
   color: #fff;
+}
+.picker-act:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.picker-act:disabled:hover,
+.picker-act:disabled:focus {
+  background: transparent;
+  color: var(--text-dim);
 }

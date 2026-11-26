@@ -64,7 +64,8 @@ try {
 } catch {
   /* no manifest */
 }
-const params = createParams({ id: info.id, kv: rawKv, events, properties: declared.properties ?? {}, warn: (...a) => console.warn(...a) });
+const properties = declared.properties ?? {};
+const params = createParams({ id: info.id, kv: rawKv, events, properties, warn: (...a) => console.warn(...a) });
 
 const ctx = Object.freeze({
   extension: info,
@@ -73,7 +74,8 @@ const ctx = Object.freeze({
   bus: ctxBus,
   kv,
   params,
-  channels: createChannels({ id: info.id, kv: rawKv, warn: (...a) => console.warn(...a) }),
+  // Channels ride on the params pipeline: same manifest schema, echo tracking and CAS restores.
+  channels: createChannels({ id: info.id, kv: rawKv, params, events, warn: (...a) => console.warn(...a) }),
   events,
   files: backendFiles(info.id, { root: process.env.STUDIO_FILES_DIR || path.resolve('files'), hub: process.env.STUDIO_HTTP_URL, bus: ctxBus }),
   commands: createCommands(info, ctxBus, declared),

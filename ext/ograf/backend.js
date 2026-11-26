@@ -106,8 +106,8 @@ export async function activate(ctx) {
   unsubs.push(og.stopLinks);
 
   // Channels follow their instance records live (the Sources panel's Channels menu, or any client); ctx.channels
-  // applies one change at a time.
-  unsubs.push(ctx.channels.watch((id, cfg, meta) => (meta?.initial ? undefined : applyInstance(id, cfg).catch(report(`channel.ograf.${id}`)))));
+  // applies one change at a time and puts a record back when applyInstance throws.
+  unsubs.push(ctx.channels.watch((id, cfg, meta) => (meta?.initial ? undefined : applyInstance(id, cfg))));
 
   unsubs.push(ctx.bus.subscribe('ograf.renderer.*.hello', (_d, subject) => og.lastSeen.set(subject.split('.')[2], Date.now())));
 

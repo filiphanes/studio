@@ -4,7 +4,7 @@
  * Commands: command.media.playPause|stop|restart. Events: event.media.error.
  * Keys and playback semantics: README "Media".
  */
-import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from './media-channel.js';
+import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '../../public/media-channel.js';
 import { idFrom } from '../../public/subject.js';
 
 const PARAMS = ['file', 'paused', 'blank', 'position', 'loop', 'volume', 'speed', 'in', 'out', 'duration'];

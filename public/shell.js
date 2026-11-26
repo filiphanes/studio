@@ -12,7 +12,7 @@ import * as commands from '@studio/commands';
 import { createExtendContext, extensionsReady, getPanelDef, getPanels, loadPanelModule, loadShellCatalogs, mountWorkspace } from './panel-ctx.js';
 import { onEvents } from '@studio/events';
 import { idFrom } from '@studio/subject';
-import { extensionInfo, extensionList, onExtensionsChange } from './extensions.js';
+import { commandText, extensionInfo, extensionList, extensionTitle, onExtensionsChange } from './extensions.js';
 import { createPresence } from './presence.js';
 import { announce, toast } from './toast.js';
 
@@ -44,6 +44,7 @@ const busStatus = van.state(bus.status);
 const clock = van.state(bus.clock);
 const server = van.state(null);
 const mode = van.state(store.get('studio.mode', 'tiles') === 'tabs' ? 'tabs' : 'tiles');
+const locked = van.state(store.get('studio.locked', '0') === '1');
 const presetId = van.state(store.get('studio.preset', 'td-desk'));
 const layouts = van.state([]); // sorted layout records
 const clientName = van.state(store.get('studio.name', ''));
@@ -84,6 +85,16 @@ const engine = new LayoutEngine(document.getElementById('workspace'), {
   extendContext: createExtendContext({ shell: { openExtensionManager, openUrl, get mode() { return mode.val; } } }),
   onChange: saveLayout,
 });
+
+// Layout Lock is per station and stays in localStorage: `layout.<id>` is shared, so locking is never in KV.
+function setLocked(value) {
+  const v = !!value;
+  locked.val = v;
+  store.set('studio.locked', v ? '1' : '0');
+  document.body.classList.toggle('layout-locked', v);
+  engine.setLocked(v);
+}
+setLocked(locked.val);
 
 let saveTimer = null;
 let savePending = null;
@@ -144,12 +155,21 @@ window.addEventListener('popstate', () => {
   if (id && id !== presetId.val && layoutMap.has(id)) applyPreset(id, { push: false });
 });
 
-async function saveAs() {
-  const current = layoutMap.get(presetId.val);
-  const name = prompt(t('layouts.promptSaveAs'), t('layouts.copyName', { name: current ? layoutName(current) : t('layouts.defaultName') }))?.trim();
+async function saveAs(source = null) {
+  if (locked.val) return;
+  const current = source ?? layoutMap.get(presetId.val);
+  const name = (
+    await uiKit.promptDialog({
+      title: t('layouts.add'),
+      label: t('layouts.name'),
+      value: t('layouts.copyName', { name: current ? layoutName(current) : t('layouts.defaultName') }),
+      okLabel: t('common.save'),
+      cancelLabel: t('common.cancel'),
+    })
+  )?.trim();
   if (!name) return;
   const id = idFrom(name, layoutMap.keys(), { fallback: 'layout' });
-  const layout = { id, name, order: 50, tree: engine.getTree(), updated: Date.now() };
+  const layout = { id, name, order: 50, tree: source?.tree ? structuredClone(source.tree) : engine.getTree(), updated: Date.now() };
   flushSave();
   try {
     layoutMap.set(id, layout);
@@ -161,17 +181,53 @@ async function saveAs() {
 }
 
 function renameLayout(layout, name) {
-  if (!name || name === layoutName(layout)) return;
+  if (locked.val || !name || name === layoutName(layout)) return;
   flushSave();
   // A custom name replaces the built-in translations.
   bus.kv.put(`layout.${layout.id}`, { ...layoutMap.get(layout.id), name, i18n: null, updated: Date.now() }).catch((err) => toast(err.message, 'error'));
 }
 
 async function deleteLayout(layout) {
-  if (layoutMap.size <= 1 || !confirm(t('layouts.confirmDelete', { name: layoutName(layout) }))) return;
+  if (locked.val || layoutMap.size <= 1) return;
+  const ok = await uiKit.confirmDialog({
+    title: t('layouts.delete'),
+    message: t('layouts.confirmDelete', { name: layoutName(layout) }),
+    okLabel: t('common.delete'),
+    cancelLabel: t('common.cancel'),
+    danger: true,
+  });
+  if (!ok) return;
+  if (layoutMap.size <= 1 || !layoutMap.has(layout.id)) return;
   clearTimeout(saveTimer);
   savePending = null;
   await bus.kv.delete(`layout.${layout.id}`).catch((err) => toast(err.message, 'error'));
+}
+
+/** Restore one built-in layout to the hub's embedded factory record, for every station. */
+async function resetBuiltInLayout(layout) {
+  if (locked.val || !layout.builtIn) return;
+  const ok = await uiKit.confirmDialog({
+    title: t('layouts.resetBuiltIn'),
+    message: t('layouts.resetConfirm', { name: layoutName(layout) }),
+    okLabel: t('layouts.resetBuiltIn'),
+    cancelLabel: t('common.cancel'),
+    danger: true,
+  });
+  if (!ok) return;
+  flushSave();
+  clearTimeout(saveTimer);
+  savePending = null;
+  try {
+    const rec = await bus.request('hub.layout.reset', { id: layout.id });
+    if (!rec || typeof rec !== 'object' || !rec.tree) throw new Error(t('layouts.resetNoReply'));
+    layoutMap.set(layout.id, rec);
+    storedJson.set(layout.id, JSON.stringify(rec.tree));
+    layouts.val = sortLayouts();
+    if (presetId.val === layout.id) applyPreset(layout.id, { push: false });
+    toast(t('layouts.resetDone', { name: layoutName(rec) }), 'ok');
+  } catch (err) {
+    toast(t('layouts.resetFailed', { error: err.message }), 'error');
+  }
 }
 
 function setMode(m) {
@@ -208,8 +264,132 @@ const stepLayout = (delta) => {
 shellCommand('shell.layoutNext', 'sc.layoutNext', 'Next layout', () => stepLayout(1));
 shellCommand('shell.layoutPrev', 'sc.layoutPrev', 'Previous layout', () => stepLayout(-1));
 shellCommand('shell.mode', 'sc.mode', 'Toggle tiling / docking', () => setMode(mode.val === 'tabs' ? 'tiles' : 'tabs'));
+shellCommand('shell.lockLayout', 'sc.lockLayout', 'Lock / unlock layout', () => setLocked(!locked.val));
 shellCommand('shell.language', 'sc.language', 'Switch language', () => i18n.setLocale(langs[(langs.indexOf(locale.val) + 1) % langs.length]));
 shellCommand('shell.fullscreen', 'sc.fullscreen', 'Toggle full screen', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()));
+
+// ───────────────────────── command palette ─────────────────────────
+
+// Ctrl/Cmd+K: every active command, ranked like an autocomplete (all lowercased words present; a title
+// start beats a title hit, which beats an id/group hit) with its group and live shortcut chip. It is a
+// view over commands.list(), not a second registry.
+const palettePanelTitle = (id) => getPanels().find((p) => p.id === id)?.title ?? id;
+const paletteTitle = (c) =>
+  (c.extension ? commandText(c.id) : null) ??
+  (c.titleKey ? t(c.titleKey, { ...c.titleParams, ...(c.openPanel ? { panel: palettePanelTitle(c.openPanel) } : {}) }) : (localized(c, 'title') ?? c.title ?? c.id));
+const paletteGroup = (c) => (c.extension ? extensionTitle(c.extension) : c.group === 'Shell' ? t('group.shell') : c.group === 'Panels' ? t('group.panels') : (c.group ?? '—'));
+
+function paletteMatches(query) {
+  const text = query.trim().toLowerCase();
+  const words = text ? text.split(/\s+/) : [];
+  const rows = [];
+  for (const c of commands.list()) {
+    if (!c.active || c.id === 'shell.palette') continue;
+    const title = paletteTitle(c);
+    const group = paletteGroup(c);
+    const lowTitle = title.toLowerCase();
+    if (!words.every((w) => `${lowTitle} ${c.id.toLowerCase()} ${group.toLowerCase()}`.includes(w))) continue;
+    rows.push({
+      id: c.id,
+      title,
+      group,
+      key: c.keys[0] ? commands.format(c.keys[0]) : '',
+      rank: !text ? 0 : lowTitle.startsWith(text) ? 0 : lowTitle.includes(text) ? 1 : 2,
+    });
+  }
+  return rows.sort((a, b) => a.rank - b.rank || a.group.localeCompare(b.group) || a.title.localeCompare(b.title, undefined, { numeric: true }));
+}
+
+let paletteDialog = null;
+
+function openPalette() {
+  if (paletteDialog?.open) {
+    paletteDialog.querySelector('.sc-palette-search')?.focus();
+    return;
+  }
+  const h = uiKit.h;
+  const input = h('input', {
+    class: 'sc-input sc-palette-search',
+    type: 'search',
+    placeholder: t('sc.palettePlaceholder'),
+    'aria-label': t('sc.palette'),
+    role: 'combobox',
+    'aria-autocomplete': 'list',
+    'aria-expanded': 'true',
+    'aria-controls': 'sc-palette-list',
+    autocomplete: 'off',
+    spellcheck: false,
+  });
+  const list = h('div', { class: 'sc-palette-list', role: 'listbox', id: 'sc-palette-list', 'aria-label': t('sc.palette') });
+  const empty = h('div', { class: 'sc-palette-empty', hidden: true });
+  const shortcut = commands.keysFor('shell.palette')[0];
+  const dlg = h(
+    'dialog',
+    { class: 'sc-dialog sc-palette', 'aria-labelledby': 'sc-palette-title' },
+    h('div', { class: 'sc-palette-head' }, h('h2', { id: 'sc-palette-title' }, t('sc.palette')), shortcut ? h('span', { class: 'sc-palette-hint' }, commands.format(shortcut)) : null),
+    h('div', { class: 'sc-palette-body' }, input, list, empty),
+  );
+  let rows = [];
+  let selected = -1;
+  const setActive = (i) => {
+    selected = rows.length ? (i + rows.length) % rows.length : -1;
+    rows.forEach((row, j) => {
+      row.el.classList.toggle('active', j === selected);
+      row.el.setAttribute('aria-selected', String(j === selected));
+    });
+    if (selected < 0) return input.removeAttribute('aria-activedescendant');
+    input.setAttribute('aria-activedescendant', rows[selected].el.id);
+    rows[selected].el.scrollIntoView({ block: 'nearest' });
+  };
+  const runRow = (i) => {
+    const row = rows[i];
+    if (!row) return;
+    dlg.close(); // close first: a command that opens a panel or dialog must not be hidden behind the palette
+    commands.run(row.id);
+  };
+  const render = () => {
+    const matched = paletteMatches(input.value);
+    const els = matched.map((row, i) =>
+      h(
+        'div',
+        { class: 'sc-palette-row', role: 'option', id: `sc-palette-opt-${i}`, 'data-command': row.id, 'aria-selected': 'false', onclick: () => runRow(i) },
+        h('span', { class: 'sc-palette-group' }, row.group),
+        h('span', { class: 'sc-palette-title' }, row.title),
+        row.key ? h('kbd', { class: 'sc-palette-key' }, row.key) : null,
+      ),
+    );
+    rows = matched.map((row, i) => ({ ...row, el: els[i] }));
+    list.replaceChildren(...els);
+    list.hidden = !rows.length;
+    empty.hidden = rows.length > 0;
+    empty.textContent = input.value.trim() ? t('sc.paletteNoResults') : t('sc.paletteEmpty');
+    setActive(0);
+  };
+  input.addEventListener('input', render);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (rows.length) setActive(selected + (e.key === 'ArrowDown' ? 1 : -1));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      runRow(selected);
+    } else if (e.key === 'Escape') {
+      // A type=search field would use the first Escape to clear itself; close right away instead.
+      e.preventDefault();
+      dlg.close();
+    }
+  });
+  dlg.addEventListener('close', () => {
+    dlg.remove(); // focus goes back to the page by the dialog's own close steps
+    if (paletteDialog === dlg) paletteDialog = null;
+  });
+  paletteDialog = dlg;
+  document.body.append(dlg);
+  dlg.showModal();
+  render();
+  input.focus();
+}
+shellCommand('shell.palette', 'sc.palette', 'Command palette', () => openPalette(), { keys: ['ctrl+k', 'meta+k'] });
 
 // One "Open panel" command per panel (built-in and from extensions), so any panel is reachable by keyboard.
 const openCommands = new Map(); // command id → handler release
@@ -285,7 +465,7 @@ let lastDragEnd = 0;
 const clearDropMarks = () => document.querySelectorAll('.ltab.drop-before, .ltab.drop-after').forEach((el) => el.classList.remove('drop-before', 'drop-after'));
 
 function reorderLayouts(dragId, targetId, after) {
-  if (!dragId || !targetId || dragId === targetId) return false;
+  if (locked.val || !dragId || !targetId || dragId === targetId) return false;
   const list = [...layouts.val];
   const from = list.findIndex((l) => l.id === dragId);
   if (from < 0) return false;
@@ -314,6 +494,29 @@ function reorderLayouts(dragId, targetId, after) {
   return true;
 }
 
+/** Context menu on a layout tab: rename this tab, duplicate it, or delete it (off while locked / last one). */
+function openLayoutMenu(anchor, layout, fromKeyboard = false) {
+  uiKit.openMenu(
+    anchor,
+    [
+      {
+        icon: 'edit',
+        label: t('layouts.rename'),
+        disabled: locked.val,
+        onClick: () => {
+          const nameEl = anchor.querySelector('.ltab-name');
+          if (nameEl) uiKit.inlineEdit(nameEl, { value: layoutName(layout), onCommit: (name) => renameLayout(layout, name) });
+        },
+      },
+      { icon: 'copy', label: t('layouts.duplicate'), disabled: locked.val, onClick: () => saveAs(layout) },
+      ...(layout.builtIn ? [{ icon: 'reset', label: t('layouts.resetBuiltIn'), disabled: locked.val, onClick: () => resetBuiltInLayout(layout) }] : []),
+      '-',
+      { icon: 'trash', label: t('layouts.delete'), disabled: locked.val || layouts.val.length <= 1, onClick: () => deleteLayout(layout) },
+    ],
+    { fromKeyboard },
+  );
+}
+
 const LayoutTabs = () =>
   nav(
     { class: 'ltabs', 'aria-label': () => t('layouts.aria') },
@@ -328,22 +531,35 @@ const LayoutTabs = () =>
               role: 'tab',
               href: layoutUrl(l.id), // real links: middle-click opens the layout in a new browser tab
               'aria-selected': String(active),
-              draggable: 'true',
+              draggable: () => !locked.val,
               'data-layout': l.id,
-              title: `${active ? t('layouts.renameHint') : t('layouts.switchTo', { name: layoutName(l), n: i + 1 })}\n${t('layouts.dragHint')}`,
+              title: () => {
+                const hint = active ? t('layouts.renameHint') : t('layouts.switchTo', { name: layoutName(l), n: i + 1 });
+                return `${hint}\n${locked.val ? t('layouts.lockedHint') : t('layouts.dragHint')}`;
+              },
               onclick: (e) => {
                 if (performance.now() - lastDragEnd < 250) return;
                 if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
                 e.preventDefault();
                 if (!active) applyPreset(l.id);
               },
+              oncontextmenu: (e) => {
+                e.preventDefault();
+                openLayoutMenu(e.currentTarget, l);
+              },
               ondblclick: (e) => {
-                if (e.target.closest('.ltab-x')) return;
+                if (locked.val || e.target.closest('.ltab-x')) return;
                 // Rename in place: the tab name becomes an input; Enter or blur commits, Escape cancels.
                 uiKit.inlineEdit(e.currentTarget.querySelector('.ltab-name'), { value: layoutName(l), onCommit: (name) => renameLayout(l, name) });
               },
               onkeydown: (e) => {
-                if (!e.altKey || !e.shiftKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+                if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openLayoutMenu(e.currentTarget, l, true);
+                  return;
+                }
+                if (locked.val || !e.altKey || !e.shiftKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
                 e.preventDefault();
                 e.stopPropagation();
                 const step = e.key === 'ArrowRight' ? 1 : -1;
@@ -354,7 +570,7 @@ const LayoutTabs = () =>
                 }
               },
               ondragstart: (e) => {
-                if (e.target.closest('.ltab-x')) {
+                if (locked.val || e.target.closest('.ltab-x')) {
                   e.preventDefault();
                   return;
                 }
@@ -370,7 +586,7 @@ const LayoutTabs = () =>
                 clearDropMarks();
               },
               ondragover: (e) => {
-                if (!draggingLayout || draggingLayout === l.id) return;
+                if (locked.val || !draggingLayout || draggingLayout === l.id) return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = 'move';
                 const r = e.currentTarget.getBoundingClientRect();
@@ -380,7 +596,7 @@ const LayoutTabs = () =>
               },
               ondragleave: (e) => e.currentTarget.classList.remove('drop-before', 'drop-after'),
               ondrop: (e) => {
-                if (!draggingLayout) return;
+                if (locked.val || !draggingLayout) return;
                 e.preventDefault();
                 const after = e.currentTarget.classList.contains('drop-after');
                 const from = draggingLayout;
@@ -398,6 +614,7 @@ const LayoutTabs = () =>
                     role: 'button',
                     title: t('layouts.delete'),
                     onclick: (e) => {
+                      e.preventDefault(); // the tab is an <a>: deleting must not navigate away mid-dialog
                       e.stopPropagation();
                       deleteLayout(l);
                     },
@@ -408,7 +625,7 @@ const LayoutTabs = () =>
           );
         }),
       ),
-    button({ class: 'ltab-add', title: () => t('layouts.add'), onclick: saveAs }, uiKit.iconEl('plus', { size: 13 })),
+    button({ class: 'ltab-add', title: () => t('layouts.add'), onclick: () => saveAs() }, uiKit.iconEl('plus', { size: 13 })),
   );
 
 const ModeToggle = () =>
@@ -423,6 +640,18 @@ const ModeToggle = () =>
       mode.val === 'tabs'
         ? uiKit.icon('tabs', { size: 15 })
         : uiKit.icon('tiles', { size: 15 }),
+  );
+
+const LockToggle = () =>
+  button(
+    {
+      class: 'sb-btn lock-btn',
+      'aria-pressed': () => String(locked.val),
+      title: () => t(locked.val ? 'lock.unlockTitle' : 'lock.lockTitle'),
+      'aria-label': () => t(locked.val ? 'lock.unlock' : 'lock.lock'),
+      onclick: () => setLocked(!locked.val),
+    },
+    () => uiKit.icon(locked.val ? 'lock' : 'unlock', { size: 15 }),
   );
 
 const langs = Object.keys(i18n.LANGUAGES);
@@ -467,7 +696,7 @@ van.add(
   document.getElementById('sysbar'),
   div({ class: 'brand', title: () => t('brand.title') }, span({ class: 'brand-dot' }), 'STUDIO'),
   LayoutTabs(),
-  div({ class: 'sb-right' }, WhoStrip(), ModeToggle(), LangToggle(), BusIcon()),
+  div({ class: 'sb-right' }, WhoStrip(), ModeToggle(), LockToggle(), LangToggle(), BusIcon()),
 );
 const workspaceEl = document.getElementById('workspace');
 van.derive(() => (workspaceEl.dataset.offlineText = t('bus.offlineBanner')));

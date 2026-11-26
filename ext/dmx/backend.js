@@ -16,18 +16,17 @@
 import dgram from 'node:dgram';
 
 const MAX_CH = 512;
+const ARTDMX_LEN = 18 + MAX_CH;
 const clamp = (v) => Math.max(0, Math.min(1, Number(v) || 0));
 
-function artDmxPacket(sequence, universe, data) {
-  const buf = Buffer.alloc(18 + 512);
+/** One ArtDmx packet per universe: the header is fixed, the sequence byte and data bytes are rewritten per send. */
+function artDmxBuffer() {
+  const buf = Buffer.alloc(ARTDMX_LEN);
   buf.write('Art-Net\0', 0, 'ascii');
   buf.writeUInt16LE(0x5000, 8); // OpDmx
   buf.writeUInt16BE(14, 10); // protocol version
-  buf[12] = sequence;
   buf[13] = 0; // physical
-  buf.writeUInt16LE(universe, 14);
-  buf.writeUInt16BE(512, 16);
-  Buffer.from(data.buffer, data.byteOffset, data.byteLength).copy(buf, 18);
+  buf.writeUInt16BE(MAX_CH, 16);
   return buf;
 }
 
@@ -40,9 +39,10 @@ function createArtNetSender(target, log) {
   });
   let seq = 0;
   return {
-    send(universe, data) {
+    send(packet) {
       seq = (seq % 255) + 1;
-      socket.send(artDmxPacket(seq, universe, data), Number(port), host);
+      packet[12] = seq;
+      socket.send(packet, Number(port), host);
     },
     close: () => socket.close(),
   };
@@ -54,16 +54,34 @@ export async function activate({ bus, kv, log, config, env, commands, params, ch
   await channels.seed({ main: { name: 'Main', universe: config.universe ?? 0, channels: config.channels ?? 8 } });
 
   // Universe state, created lazily: parameters may be replayed before their instance record arrives.
-  const universes = new Map(); // id → { config, levels, master, data, sender, target }
+  // `dirty` means u.data and the packet's channel bytes are stale; an idle universe keeps both.
+  const universes = new Map(); // id → { config, levels, master, data, packet, dirty, sender, target }
   let blackout = false;
   const uni = (id) => {
     let u = universes.get(id);
-    if (!u) universes.set(id, (u = { config: null, levels: new Float32Array(MAX_CH), master: 1, data: new Uint8Array(MAX_CH), sender: null, target: null }));
+    if (!u) {
+      universes.set(
+        id,
+        (u = {
+          config: null,
+          levels: new Float32Array(MAX_CH),
+          master: 1,
+          data: new Uint8Array(MAX_CH),
+          packet: artDmxBuffer(),
+          dirty: true,
+          sender: null,
+          target: null,
+        }),
+      );
+    }
     return u;
   };
   const channelsOf = (u) => Math.max(1, Math.min(MAX_CH, Number(u.config?.channels) || 8));
   const compute = (u) => {
+    if (!u.dirty) return;
+    u.dirty = false;
     for (let i = 0; i < MAX_CH; i++) u.data[i] = blackout ? 0 : Math.round(u.levels[i] * u.master * 255);
+    u.packet.set(u.data, 18);
   };
   const publishOutput = (id) => {
     const u = universes.get(id);
@@ -91,6 +109,7 @@ export async function activate({ bus, kv, log, config, env, commands, params, ch
     }
     const u = uni(id);
     u.config = cfg;
+    u.dirty = true; // a universe-number or channel-count change still needs a fresh output frame
     setTarget(id, u);
     publishOutput(id);
   });
@@ -100,16 +119,21 @@ export async function activate({ bus, kv, log, config, env, commands, params, ch
     const [, id, , n] = key.split('.');
     const i = Number(n) - 1;
     if (!Number.isInteger(i) || i < 0 || i >= MAX_CH) throw new Error(`no DMX channel ${n} (1…${MAX_CH})`);
-    uni(id).levels[i] = deleted ? 0 : clamp(value);
+    const u = uni(id);
+    u.levels[i] = deleted ? 0 : clamp(value);
+    u.dirty = true;
     changed(id);
   });
   params.on('dmx.*.master', (value, { key, deleted }) => {
     const id = key.split('.')[1];
-    uni(id).master = deleted ? 1 : clamp(value);
+    const u = uni(id);
+    u.master = deleted ? 1 : clamp(value);
+    u.dirty = true;
     changed(id);
   });
   params.on('dmx.blackout', (value) => {
     blackout = !!value;
+    for (const u of universes.values()) u.dirty = true;
     changed();
   });
 
@@ -123,10 +147,14 @@ export async function activate({ bus, kv, log, config, env, commands, params, ch
     return [...universes].filter(([, u]) => u.config).map(([uid]) => uid);
   };
   const setAll = async (arg, level) => {
-    for (const id of targets(arg)) {
-      const u = universes.get(id);
-      for (let n = 1; n <= channelsOf(u); n++) await params.set(`dmx.${id}.ch.${n}`, level);
-    }
+    await Promise.all(
+      targets(arg).map((id) => {
+        const u = universes.get(id);
+        const writes = [];
+        for (let n = 1; n <= channelsOf(u); n++) writes.push(params.set(`dmx.${id}.ch.${n}`, level));
+        return Promise.all(writes);
+      }),
+    );
   };
   const run = {
     blackout: () => params.set('dmx.blackout', !blackout),
@@ -141,12 +169,15 @@ export async function activate({ bus, kv, log, config, env, commands, params, ch
   // The result is in the parameters every station watches; the manifest declares no output, so the reply is null.
   await commands.registerAll(run); // declared in the manifest
 
-  // Art-Net refresh loop (simulated unless a target is set), and a once-a-second output frame for late joiners.
+  // Art-Net refresh loop (simulated unless a target is set): every universe is refreshed at HZ, as Art-Net nodes
+  // expect, while an unchanged universe only re-sends its cached packet. The output frame goes out once a second
+  // for late joiners.
   const refresh = setInterval(() => {
     for (const u of universes.values()) {
       if (!u.sender || !u.config) continue;
       compute(u);
-      u.sender.send(Number(u.config.universe) || 0, u.data);
+      u.packet.writeUInt16LE(Number(u.config.universe) || 0, 14);
+      u.sender.send(u.packet);
     }
   }, Math.round(1000 / HZ));
   const keepalive = setInterval(() => changed(), 1000);

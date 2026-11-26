@@ -13,14 +13,16 @@
  */
 export const icon = 'sliders'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { openMenu } from '@studio/ui-kit';
-import { infoIcon, recordForm, schemaEditor, shortFieldLabel } from '@studio/schema-form';
+import { createFilePicker, infoIcon, recordForm, schemaEditor, shortFieldLabel } from '@studio/schema-form';
 import { applyAtPath, emptyValue, validate } from '@studio/schema-registry';
 import { copy, fieldAddress, ograf, selection, sourcesOf } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
-  const { div, span, button, input, label, b } = van.tags;
+  const { div, span, button, input, label, b, details, summary } = van.tags;
   const O = ograf(ctx);
+  /** Folder menu: files in the ograf media folder, plus upload. */
+  const fileMenu = createFilePicker(ctx.files, { uploadLabel: t('inspector.upload'), groupLabel: t('inspector.media'), onError: O.fail });
 
   let state = null;
   let layer = null;
@@ -52,27 +54,6 @@ export function mount(el, ctx) {
       browseTitle: t('inspector.pickFile'),
       placeholder: '/files/ograf/media/…',
     });
-
-  /** Folder menu: files in the ograf media folder, plus upload. */
-  async function fileMenu(anchor, onPick) {
-    let items = [];
-    try {
-      items = (await ctx.files.list('media')).filter((f) => f.type === 'file');
-    } catch {
-      /* none yet */
-    }
-    const picker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,video/*,audio/*,application/pdf' });
-    picker.onchange = async () => {
-      const f = picker.files[0];
-      if (!f) return;
-      try {
-        onPick((await ctx.files.upload(f, 'media')).url);
-      } catch (err) {
-        O.fail(err);
-      }
-    };
-    openMenu(anchor, [{ icon: '⇪', label: t('inspector.upload'), onClick: () => picker.click() }, ...(items.length ? ['-', { group: t('inspector.media') }] : []), ...items.map((f) => ({ icon: '▪', label: f.name, title: f.url, onClick: () => onPick(f.url) }))]);
-  }
 
   /**
    * A custom action with a payload schema opens a small native dialog with the shared record form.
@@ -130,18 +111,26 @@ export function mount(el, ctx) {
       if (visibility) {
         if (!s.visibility) return []; // records without a visibility value (media) follow their own transport
         const link = O.formatLink(s.liveKey, s.visibility);
-        return [{ icon: '◉', label: s.label, active: current?.link === link, onClick: () => setLink(field, link) }];
+        return [{ icon: 'dot', label: s.label, active: current?.link === link, onClick: () => setLink(field, link) }];
       }
       return [
         { group: s.label },
         ...s.fields.map((f) => {
           const link = O.formatLink(s.liveKey, f.path);
-          return { icon: '⇠', label: f.label, title: link, active: current?.link === link, onClick: () => setLink(field, link) };
+          return { icon: 'arrowLeft', label: f.label, title: link, active: current?.link === link, onClick: () => setLink(field, link) };
         }),
       ];
     });
-    const other = () => {
-      const answer = prompt(t('inspector.linkPrompt'), current?.link ?? '')?.trim();
+    const other = async () => {
+      const answer = (
+        await ctx.ui.promptDialog({
+          title: t('inspector.linkKey'),
+          label: t('inspector.linkPrompt'),
+          value: current?.link ?? '',
+          okLabel: t('common.ok'),
+          cancelLabel: t('inspector.cancel'),
+        })
+      )?.trim();
       if (answer == null) return;
       if (!answer) return setLink(field, null);
       if (!O.parseLink(answer)) return O.fail(new Error(t('inspector.linkInvalid', { link: answer })));
@@ -150,8 +139,8 @@ export function mount(el, ctx) {
     return [
       ...items,
       '-',
-      { icon: '⌁', label: t('inspector.linkKey'), title: current && !current.presenter ? current.link : t('inspector.linkKeyTitle'), active: !!current && !current.presenter, onClick: other },
-      { icon: '✕', label: t('inspector.unlink'), disabled: !current, onClick: () => setLink(field, null) },
+      { icon: 'actions', label: t('inspector.linkKey'), title: current && !current.presenter ? current.link : t('inspector.linkKeyTitle'), active: !!current && !current.presenter, onClick: other },
+      { icon: 'unlink', label: t('inspector.unlink'), disabled: !current, onClick: () => setLink(field, null) },
     ];
   };
 
@@ -198,7 +187,7 @@ export function mount(el, ctx) {
     btn.onclick = (e) => {
       if (!state || !layer) return;
       const address = fieldAddress(state.id, layer.key, field);
-      openMenu(e.currentTarget, [{ icon: '⧉', label: t('inspector.copy'), onClick: () => copy(ctx, address) }, '-', ...linkItems(field)], { fromKeyboard: e.detail === 0 });
+      openMenu(e.currentTarget, [{ icon: 'copy', label: t('inspector.copy'), onClick: () => copy(ctx, address) }, '-', ...linkItems(field)], { fromKeyboard: e.detail === 0 });
     };
     sync();
     linkSyncs.push(sync);
@@ -232,6 +221,27 @@ export function mount(el, ctx) {
       ...(key === 'opacity' ? { min: 0, max: 1 } : {}),
       oninput: (e) => e.target.value !== '' && sendTransform(crop ? { crop: { [key]: Number(e.target.value) } } : { [key]: Number(e.target.value) }),
     });
+  // Full frame (the renderer's own size, no rotation/opacity/crop) needs no Transform/Crop section; a source
+  // the Compositor moved or cropped opens it by default. Absent values are the renderer defaults.
+  const num = (v, fallback) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : fallback);
+  const eq = (a, b) => Math.abs(a - b) < 1e-6;
+  const fullFrame = (l, st) => {
+    const tr = l?.transform;
+    if (!tr || typeof tr !== 'object') return true;
+    const w = num(st?.width, 1920);
+    const h = num(st?.height, 1080);
+    return (
+      eq(num(tr.x, 0), 0) &&
+      eq(num(tr.y, 0), 0) &&
+      eq(num(tr.w, w), w) &&
+      eq(num(tr.h, h), h) &&
+      eq(num(tr.rotation, 0), 0) &&
+      eq(num(tr.opacity, 1), 1) &&
+      ['l', 't', 'r', 'b'].every((k) => eq(num(tr.crop?.[k], 0), 0))
+    );
+  };
+  let tfBox = null;
+  let tfDot = null;
 
   function renderForm() {
     editors.clear();
@@ -245,10 +255,34 @@ export function mount(el, ctx) {
     const fields = props.map(([key, p]) => {
       const ed = Editor(key, p ?? {}, layer.data?.[key]);
       editors.set(key, ed);
+      // A linked field is driven by its KV key: show what drives it and keep the manual control out of the way
+      // (standard inputs become read-only, selects/buttons/checkboxes inert). Unlinking restores them.
+      const controls = ed.el.matches('input, textarea, select, button') ? [ed.el] : [...ed.el.querySelectorAll('input, textarea, select, button')];
+      const base = controls.map((c) => ({ readOnly: c.readOnly, disabled: c.disabled }));
+      const badge = button({ class: 'og-link-badge', type: 'button', hidden: true });
+      const wrap = div({ class: 'og-field-control sc-field-control' }, ed.el, badge);
+      const sync = () => {
+        const l = linkOf(key);
+        wrap.classList.toggle('linked', !!l);
+        badge.hidden = !l;
+        badge.textContent = l ? `⇠ ${linkText(l, false)}` : '';
+        badge.title = l ? l.link : '';
+        controls.forEach((c, i) => {
+          const textual = c.localName === 'textarea' || (c.localName === 'input' && !['checkbox', 'radio', 'color', 'file', 'range'].includes(c.type));
+          if (textual) c.readOnly = !!l || base[i].readOnly;
+          else c.disabled = !!l || base[i].disabled;
+        });
+      };
+      badge.onclick = (e) => {
+        if (!state || !layer) return;
+        openMenu(badge, linkItems(key), { fromKeyboard: e.detail === 0 });
+      };
+      sync();
+      linkSyncs.push(sync);
       return div(
         { class: 'sc-field' },
         label({ class: 'sc-field-label', for: ed.id }, b(shortFieldLabel(p, key)), infoIcon(p, key)),
-        ed.el,
+        wrap,
         AddrMenu(key),
       );
     });
@@ -285,29 +319,56 @@ export function mount(el, ctx) {
     );
     TF_FIELDS.forEach(([k]) => (tf[k] = TfInput(k)));
     CROP.forEach(([k]) => (tf[`crop.${k}`] = TfInput(k, true)));
+    const transformed = !fullFrame(layer, state);
+    const savedOpen = ctx.state.get().transformOpen;
+    const open = typeof savedOpen === 'boolean' ? savedOpen : transformed;
+    let lastOpen = open;
+    tfDot = span({ class: 'og-sec-dot', title: t('inspector.transformActive'), hidden: !transformed });
+    tfBox = details(
+      {
+        class: 'og-sec og-collapsible',
+        open,
+        ontoggle: (e) => {
+          // Only a real open/close is a user preference; the rendered default is not.
+          if (e.currentTarget.open === lastOpen) return;
+          lastOpen = e.currentTarget.open;
+          ctx.state.set({ transformOpen: e.currentTarget.open });
+        },
+      },
+      summary(
+        { class: 'og-sec-h' },
+        t('inspector.transform'),
+        tfDot,
+        span({ style: 'flex:1' }),
+        button(
+          {
+            class: 'og-mini sc-btn sc-btn-xs',
+            title: t('inspector.fitTitle'),
+            onclick: (e) => (e.preventDefault(), e.stopPropagation(), O.setTransform(state.id, layer, null)),
+          },
+          t('inspector.fit'),
+        ),
+      ),
+      ...TF_FIELDS.map(([k, name]) => div({ class: 'sc-field' }, span({ class: 'sc-field-label' }, name), tf[k])),
+      div({ class: 'og-sec-h', style: 'margin:8px 0 4px' }, t('inspector.crop')),
+      ...CROP.map(([k, name]) => div({ class: 'sc-field' }, span({ class: 'sc-field-label' }, name), tf[`crop.${k}`])),
+    );
     body.replaceChildren(
       div(
         { class: 'og-sec' },
         div({ class: 'og-sec-h' }, t('inspector.graphic')),
         div({ class: 'og-row-t' }, layer.label ?? layer.name),
-        div({ class: 'og-row-s' }, `${g.id} · ${layer.key} · ${t('layers.layerN', { n: layer.layer })} · ${layer.instanceId}`),
+        // The instance id is internal (a graphic handle, not a setting): tooltip only, never visible text.
+        div(
+          { class: 'og-row-s', title: t('inspector.instanceId', { id: layer.instanceId }) },
+          `${g.id} · ${layer.key} · ${t('layers.layerN', { n: layer.layer })}`,
+        ),
         div({ class: 'og-addr', style: 'margin-top:8px' }, span({ class: 'og-label' }, t('inspector.showWith')), LinkButton('$visible', { visibility: true })),
         div({ class: 'og-addr', style: 'margin-top:6px' }, span({ class: 'og-label' }, t('inspector.layer')), layerInput),
         timeRow,
       ),
       div({ class: 'og-sec' }, div({ class: 'og-sec-h' }, t('inspector.data'), span({ style: 'flex:1' }), button({ class: 'og-mini sc-btn sc-btn-xs', title: t('inspector.resetDataTitle'), onclick: resetData }, t('inspector.resetData'))), fields.length ? fields : div({ class: 'og-hint' }, t('inspector.noFields'))),
-      div(
-        { class: 'og-sec' },
-        div(
-          { class: 'og-sec-h' },
-          t('inspector.transform'),
-          span({ style: 'flex:1' }),
-          button({ class: 'og-mini sc-btn sc-btn-xs', title: t('inspector.fitTitle'), onclick: () => O.setTransform(state.id, layer, null) }, t('inspector.fit')),
-        ),
-        ...TF_FIELDS.map(([k, name]) => div({ class: 'sc-field' }, span({ class: 'sc-field-label' }, name), tf[k])),
-        div({ class: 'og-sec-h', style: 'margin:8px 0 4px' }, t('inspector.crop')),
-        ...CROP.map(([k, name]) => div({ class: 'sc-field' }, span({ class: 'sc-field-label' }, name), tf[`crop.${k}`])),
-      ),
+      tfBox,
     );
     syncValues();
     renderActionButtons();
@@ -394,14 +455,14 @@ export function mount(el, ctx) {
     return [
       ...(presets.length
         ? presets.map((p) => ({
-            icon: p.factory ? '▪' : '★',
+            icon: p.factory ? 'dot' : 'star',
             label: p.name,
             title: p.factory ? t('presets.factory') : t('presets.user'),
             onClick: () => applyPresetItem(p),
           }))
         : [{ label: t('presets.none'), disabled: true }]),
       '-',
-      { icon: '＋', label: t('presets.save'), disabled: !layer, onClick: () => openPresetDialog() },
+      { icon: 'plus', label: t('presets.save'), disabled: !layer, onClick: () => openPresetDialog() },
     ];
   };
 
@@ -411,6 +472,7 @@ export function mount(el, ctx) {
     const tr = layer.transform ?? {};
     for (const [k] of TF_FIELDS) if (tf[k] && document.activeElement !== tf[k]) tf[k].value = k === 'opacity' ? (tr[k] ?? 1) : Math.round((tr[k] ?? 0) * 100) / 100;
     for (const [k] of CROP) if (tf[`crop.${k}`] && document.activeElement !== tf[`crop.${k}`]) tf[`crop.${k}`].value = tr.crop?.[k] ?? 0;
+    if (tfDot) tfDot.hidden = fullFrame(layer, state);
     playBtn.setActive(!!layer.playing);
     if (timeRow) timeRow.hidden = !(g?.supportsNonRealTime && state?.renderType === 'non-realtime');
     linkSyncs.forEach((f) => f());
@@ -442,9 +504,9 @@ export function mount(el, ctx) {
 
   // ── header ──
   const act = (op, extra) => layer && O.run(op, { ...selOf(layer), ...extra });
-  const playBtn = ctx.header.addButton({ icon: '▶', title: t('inspector.playTitle'), onClick: () => act('play') });
-  ctx.header.addButton({ icon: '■', title: t('inspector.stopTitle'), onClick: () => layer && O.set(state.id, layer.key, 'playing', false) });
-  ctx.header.addMenu({ icon: '★', title: t('presets.title'), items: presetMenuItems });
+  const playBtn = ctx.header.addButton({ icon: 'play', title: t('inspector.playTitle'), onClick: () => act('play') });
+  ctx.header.addButton({ icon: 'stop', title: t('inspector.stopTitle'), onClick: () => layer && O.set(state.id, layer.key, 'playing', false) });
+  ctx.header.addMenu({ icon: 'star', title: t('presets.title'), items: presetMenuItems });
   const offPresets = O.onPresets(() => {});
 
   let offState = null;

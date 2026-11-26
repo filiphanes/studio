@@ -101,8 +101,19 @@ export function mount(el, ctx) {
           if (e.key === 'ArrowDown') row.nextElementSibling?.focus(), row.nextElementSibling?.click();
           else if (e.key === 'ArrowUp') row.previousElementSibling?.focus(), row.previousElementSibling?.click();
           else if (e.key === ' ') (l.playing ? param(l, 'playing', false) : run('play', l));
-          else if (e.key === 'Delete' || e.key === 'Backspace') confirm(t('layers.clearConfirm', { name: l.label ?? l.name })) && clearSource(l);
-          else return;
+          else if (e.key === 'Delete' || e.key === 'Backspace') {
+            e.preventDefault();
+            ctx.ui
+              .confirmDialog({
+                title: t('layers.clearTitle'),
+                message: t('layers.clearConfirm', { name: l.label ?? l.name }),
+                okLabel: t('common.remove'),
+                cancelLabel: t('common.cancel'),
+                danger: true,
+              })
+              .then((ok) => ok && clearSource(l));
+            return;
+          } else return;
           e.preventDefault();
         },
         ondragstart: (e) => {
@@ -168,7 +179,9 @@ export function mount(el, ctx) {
         ),
         div({ class: 'og-row-s' }, `${l.key} · ${l.graphicId}${stepText}`),
       ),
-      ctx.ui.IconBtn({ class: 'og-act del', icon: 'close', title: t('layers.clear'), onClick: (e) => (e.stopPropagation(), clearSource(l)) }),
+      // On air, clearing is destructive: press-and-hold, like Stop all/Clear all. An idle source clears on click.
+      // holdable fires the handler without an event, so stopPropagation only when there is one.
+      ctx.ui.IconBtn({ class: 'og-act del', icon: 'stop', title: t('layers.clear'), hold: !!playing, onClick: (e) => (e?.stopPropagation(), clearSource(l)) }),
     );
     return row;
   };
@@ -269,9 +282,16 @@ export function mount(el, ctx) {
     rename: () => renameChannel(),
   });
   ctx.header.addSpacer();
-  ctx.header.addButton({ icon: '■', label: t('layers.stopAll'), title: t('layers.stopAllTitle'), hold: true, onClick: () => ctx.commands.run('ograf.stopAll') });
-  ctx.header.addButton({ icon: '⌫', title: t('layers.clearAll'), hold: true, onClick: () => ctx.commands.run('ograf.clearAll') });
-  ctx.header.addButton({ icon: '↗', title: t('layers.openOutput'), onClick: () => window.open(`${RENDERER_PAGE}?renderer=${encodeURIComponent(channel ?? '')}`, '_blank', 'noopener') });
+  const stopAllBtn = ctx.header.addButton({ icon: 'stop', label: t('layers.stopAll'), title: t('layers.stopAllTitle'), hold: true, onClick: () => ctx.commands.run('ograf.stopAll') });
+  const clearAllBtn = ctx.header.addButton({ icon: 'stop', title: t('layers.clearAll'), hold: true, onClick: () => ctx.commands.run('ograf.clearAll') });
+  // The shortcut hint is assigned in the Commands panel (ograf.stopAll/clearAll have no default keys).
+  const syncTitles = () => {
+    stopAllBtn.setTitle(ctx.commands.titleFor(t('layers.stopAllTitle'), 'ograf.stopAll'));
+    clearAllBtn.setTitle(ctx.commands.titleFor(t('layers.clearAll'), 'ograf.clearAll'));
+  };
+  syncTitles();
+  ctx.commands.onChange(syncTitles); // released with the panel's ctx
+  ctx.header.addButton({ icon: 'external', title: t('layers.openOutput'), onClick: () => window.open(`${RENDERER_PAGE}?renderer=${encodeURIComponent(channel ?? '')}`, '_blank', 'noopener') });
 
   // Commands are executed by the backend. A panel-scoped key gets the selected source as its argument (the
   // selection is shared with the Inspector and Compositor).

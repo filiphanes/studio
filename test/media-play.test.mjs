@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { playMedia } from '../ext/media/media-play.js';
+import { playMedia } from '../public/media-play.js';
 
 /** A media element stand-in: play() rejects until it is muted, like an autoplay policy. */
 function element({ muted = false, block = true } = {}) {

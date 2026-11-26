@@ -18,7 +18,7 @@ import { BusClient } from '/bus-client.js';
 import { mediaKindOfFile } from '@studio/media-channel';
 import { MediaFollower } from '@studio/media-follower';
 import { playMedia } from '@studio/media-play';
-import { mediaChannelOfLink, parseLink, watchRendererState } from './state.js';
+import { liveChannelOfLink, parseLink, watchRendererState } from './state.js';
 
 const q = new URLSearchParams(location.search);
 const thumbId = q.get('thumb');
@@ -238,16 +238,16 @@ if (thumbId) {
       // Shown again after a stop/hide: its element is stale, so treat the next frame like a
       // freshly joined window instead of waiting for a rate nudge to close the gap.
       if (!wasPlaying && inst.playing) inst.follower?.reset();
-      inst.channel = mediaChannelOf(l.key);
-      watchChannel(inst.channel);
+      inst.liveKey = mediaLiveOf(l.key);
+      watchChannel(inst.liveKey);
       applyLayout(inst, l);
     }
-    const used = new Set([...instances.values()].map((i) => i.channel).filter(Boolean));
-    for (const [channel, off] of channelOffs) {
-      if (used.has(channel)) continue;
+    const used = new Set([...instances.values()].map((i) => i.liveKey).filter(Boolean));
+    for (const [liveKey, off] of liveOffs) {
+      if (used.has(liveKey)) continue;
       off();
-      channelOffs.delete(channel);
-      mediaLive.delete(channel);
+      liveOffs.delete(liveKey);
+      mediaLive.delete(liveKey);
     }
     stateWaiters.splice(0).forEach((fn) => fn());
     requestSync();
@@ -279,30 +279,30 @@ if (thumbId) {
   }
 
   // ── media transport sync ────────────────────────────────────────────
-  // A media channel stores the moment playback began, not a stream of elapsed reports. Every page
+  // A timed transport stores the moment playback began, not a stream of elapsed reports. Every page
   // derives the same position from that origin and the hub clock, so two windows and a fresh page
-  // converge without feedback. The per-element state machine lives in ext/media/media-follower.js:
+  // converge without feedback. The per-element state machine lives in public/media-follower.js:
   // this loop only snapshots the element, steps its follower and applies the actions. A target
   // command gets one seek; smaller drift is smoothed with a small playbackRate nudge; a held item
   // is frozen on its frame. It never seeks per frame or forces play.
-  const mediaLive = new Map(); // channel → live record
-  const channelOffs = new Map(); // channel → kv.watch unsubscribe
+  const mediaLive = new Map(); // live record key → record
+  const liveOffs = new Map(); // live record key → kv.watch unsubscribe
   let syncRaf = 0;
   let syncRetry = 0;
 
-  /** The media channel whose file feeds a source (a `media.<ch>.live#file` link), or null. */
-  function mediaChannelOf(key) {
+  /** The live record whose file feeds a source (a `<ext>.<ch>.live#file` link), or null. */
+  function mediaLiveOf(key) {
     for (const link of Object.values(state?.links?.[key] ?? {})) {
       const p = parseLink(link);
-      if (p?.path === 'file' && mediaChannelOfLink(p)) return mediaChannelOfLink(p);
+      if (p?.path === 'file' && liveChannelOfLink(p)) return p.key;
     }
     return null;
   }
-  function watchChannel(channel) {
-    if (!channel || channelOffs.has(channel)) return;
-    channelOffs.set(channel, bus.kv.watch(`media.${channel}.live`, (_k, v) => {
-      if (v === undefined) mediaLive.delete(channel);
-      else mediaLive.set(channel, v);
+  function watchChannel(liveKey) {
+    if (!liveKey || liveOffs.has(liveKey)) return;
+    liveOffs.set(liveKey, bus.kv.watch(liveKey, (_k, v) => {
+      if (v === undefined) mediaLive.delete(liveKey);
+      else mediaLive.set(liveKey, v);
       requestSync();
     }));
   }
@@ -372,8 +372,8 @@ if (thumbId) {
     let playing = false;
     let waiting = false;
     for (const inst of instances.values()) {
-      if (!inst.channel || inst.playing !== true) continue;
-      const live = mediaLive.get(inst.channel);
+      if (!inst.liveKey || inst.playing !== true) continue;
+      const live = mediaLive.get(inst.liveKey);
       if (!live?.file) continue;
       if ((live.itemKind ?? mediaKindOfFile(live.file)) === 'image') continue;
       const el = mediaElement(inst);

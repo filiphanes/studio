@@ -19,7 +19,6 @@
  */
 import van from 'vanjs-core';
 import { Btn, Field, IconBtn, iconEl } from '@studio/ui-kit';
-import { t } from '@studio/i18n';
 import { extensionOutputs, onExtensionsChange } from '@studio/extensions';
 import { idFrom } from '@studio/subject';
 import {
@@ -47,32 +46,34 @@ const { 'sc-led': scLed } = van.tags;
 const WINDOW_PREFIX = 'channel.displays.';
 const STATUS_KEY = 'displays.status';
 
-const errorText = (code) => {
-  if (!code) return '';
-  const key = `displays.error.${code}`;
-  const v = t(key);
-  return v === key ? String(code) : v;
-};
-
-const stateInfo = (state, error) => {
-  if (state === 'starting') return ['info', t('displays.status.starting')];
-  if (state === 'running') return ['ok', t('displays.status.running')];
-  if (state === 'error') return ['err', `${t('displays.status.error')}${error ? ` — ${errorText(error)}` : ''}`];
-  if (state === 'closed') return ['off', t('displays.status.closed')];
-  return ['off', t('displays.status.idle')];
-};
-
 const sameScreen = (a, b) => !!a && !!b && screenKey(a) === screenKey(b);
 const usableScreen = (screen) => !!screen && Number(screen.width) > 1 && Number(screen.height) > 1;
 
-const browserLabel = (id, name = '') => {
-  if (id === 'auto') return t('displays.browser.auto');
-  if (id === 'safari' || id === 'firefox') return name || id.charAt(0).toUpperCase() + id.slice(1);
-  return name || id.charAt(0).toUpperCase() + id.slice(1);
-};
-
 export function mount(el, ctx) {
   ctx.ui.injectCss('displays-panel', CSS);
+  // The extension's own catalog (`displays.*`); ctx.t falls back to the shell catalog.
+  const t = ctx.t;
+
+  const errorText = (code) => {
+    if (!code) return '';
+    const key = `displays.error.${code}`;
+    const v = t(key);
+    return v === key ? String(code) : v;
+  };
+
+  const stateInfo = (state, error) => {
+    if (state === 'starting') return ['info', t('displays.status.starting')];
+    if (state === 'running') return ['ok', t('displays.status.running')];
+    if (state === 'error') return ['err', `${t('displays.status.error')}${error ? ` — ${errorText(error)}` : ''}`];
+    if (state === 'closed') return ['off', t('displays.status.closed')];
+    return ['off', t('displays.status.idle')];
+  };
+
+  const browserLabel = (id, name = '') => {
+    if (id === 'auto') return t('displays.browser.auto');
+    if (id === 'safari' || id === 'firefox') return name || id.charAt(0).toUpperCase() + id.slice(1);
+    return name || id.charAt(0).toUpperCase() + id.slice(1);
+  };
   const windowRecords = new Map(); // id → channel.displays.<id> record
   const planOf = () => planFromChannels([...windowRecords], 0);
   const nextId = (name, items) => idFrom(name, (items ?? []).map((i) => i.id), { max: 40, fallback: 'window' });
@@ -453,7 +454,7 @@ export function mount(el, ctx) {
       },
     });
     const close = IconBtn({ class: 'disp-act', icon: 'stop', title: t('displays.closeTitle'), onClick: () => run('displays.close', item.id) });
-    const remove = IconBtn({ class: 'disp-act del', icon: 'close', title: t('displays.removeTitle'), hold: true, onClick: () => removeItem(item.id) });
+    const remove = IconBtn({ class: 'disp-act del', icon: 'trash', title: t('displays.removeTitle'), hold: true, onClick: () => removeItem(item.id) });
 
     const card = div(
       { class: 'disp-card sc-card' },

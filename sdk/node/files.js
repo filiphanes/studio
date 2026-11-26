@@ -8,8 +8,10 @@
  *
  * Writes, listings and deletions go through the hub's /files API (public/files.js, the same client panels use), so
  * the rules live in one place, the hub: atomic writes, size limit, hidden names refused, and the
- * event.<id>.file event. `data` is a string, Buffer/typed array, a JSON-able object, or a readable stream.
+ * event.<id>.file event. Reads go straight to disk (`read`), since a backend is on the hub machine; `data` is a
+ * string, Buffer/typed array, a JSON-able object, or a readable stream.
  */
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { createFiles } from '../../public/files.js';
 
@@ -28,8 +30,12 @@ export function backendFiles(namespace, { root, hub, bus }) {
     url: (rel = '') => `/files/${namespace}/${segments(rel).map(encodeURIComponent).join('/')}`,
     list: (d = '') => http.list(d),
     async read(rel, encoding) {
-      const buf = Buffer.from(await (await http.get(rel)).arrayBuffer());
-      return encoding ? buf.toString(encoding) : buf;
+      try {
+        return await fsp.readFile(path.join(dir, ...segments(rel)), encoding || null);
+      } catch (err) {
+        if (err.code === 'ENOENT') throw Object.assign(new Error('not found'), { status: 404 });
+        throw err;
+      }
     },
     async write(rel, data) {
       if (data && typeof data[Symbol.asyncIterator] === 'function' && !ArrayBuffer.isView(data)) {

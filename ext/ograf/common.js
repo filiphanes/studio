@@ -4,7 +4,7 @@
  * instance, so a source picked in Sources or the Compositor shows up in the Inspector right away.
  */
 import { extensionTitle } from '@studio/extensions';
-import { createStore } from '@studio/ui-kit';
+import { createStore, promptDialog } from '@studio/ui-kit';
 import { linkRecords, onSchemasChange, schemaT } from '@studio/schemas';
 import { dataKey, formatLink, linkKey, paramKey, parseLink, watchRenderers, watchRendererState } from './state.js';
 
@@ -276,7 +276,12 @@ export async function copy(ctx, text) {
     await navigator.clipboard.writeText(text);
     ctx.toast?.(ctx.t('copied', { text }), 'info');
   } catch {
-    prompt(ctx.t('copyPrompt'), text);
+    await promptDialog({
+      title: ctx.t('copyPrompt'),
+      value: text,
+      okLabel: ctx.t('common.ok'),
+      cancelLabel: ctx.t('common.cancel'),
+    });
   }
 }
 
@@ -299,6 +304,8 @@ export const CSS = `
 .og-card:hover { border-color:var(--border-strong); }
 .og-card:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .og-card.sel { border-color:var(--accent); }
+/* Filtering keeps the card nodes (and their live thumbnail iframes); it only hides the non-matches. */
+.og-card[hidden] { display:none; }
 .og-thumb { position:relative; aspect-ratio:16/9; overflow:hidden; container-type:inline-size; background-color:#1b1d22;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpath fill='%2323262c' d='M0 0h8v8H0zM8 8h8v8H8z'/%3E%3C/svg%3E");
   background-size:16px 16px; }
@@ -373,6 +380,25 @@ export const CSS = `
 .og-dialog-body { max-height:60vh; overflow:auto; padding:4px 10px 8px; --field-label: clamp(58px, 30%, 120px); }
 .og-dialog-actions { display:flex; justify-content:flex-end; gap:1px; padding:8px 10px 9px; border-top:1px solid var(--border); }
 .og-mini.linked { color:var(--text); background:color-mix(in srgb, var(--ok) 15%, transparent); }
+/* Linked data fields: the control cell stacks the manual control over the live-link badge, and the control
+   dims and goes read-only while the owner keeps overwriting it. */
+.og-field-control { display:flex; flex-direction:column; justify-content:center; min-width:0; }
+.og-field-control.linked > :not(.og-link-badge) { opacity:.55; }
+.og-link-badge { min-width:0; margin-top:1px; padding:1px 5px; border:0; border-top:1px solid var(--border); border-radius:0;
+  background:color-mix(in srgb, var(--ok) 12%, transparent); color:var(--text); font:11px/1.45 var(--sans);
+  text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
+.og-link-badge[hidden] { display:none; }
+.og-link-badge:hover, .og-link-badge:focus-visible { background:color-mix(in srgb, var(--ok) 24%, transparent); outline:none; }
+/* Transform/Crop is a native disclosure: closed for a full-frame source, open when it has been moved/cropped
+   or the operator opened it; the dot marks a non-default transform at a glance. */
+.og-sec.og-collapsible > summary.og-sec-h { margin-bottom:0; padding:2px 0 4px; cursor:pointer; list-style:none; }
+.og-sec.og-collapsible > summary.og-sec-h::-webkit-details-marker { display:none; }
+.og-sec.og-collapsible > summary.og-sec-h::before { content:'▸'; font-size:10px; line-height:1; }
+.og-sec.og-collapsible[open] > summary.og-sec-h::before { content:'▾'; }
+.og-sec.og-collapsible[open] > summary.og-sec-h { margin-bottom:6px; }
+.og-sec.og-collapsible > summary.og-sec-h:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.og-sec-dot { flex:none; width:5px; height:5px; border-radius:50%; background:var(--warn); }
+.og-sec-dot[hidden] { display:none; }
 
 /* compositor */
 .og-comp { position:relative; flex:1; min-height:0; overflow:hidden; background:#0b0c0e; outline:none; }

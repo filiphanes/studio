@@ -283,7 +283,7 @@ test(
       await page1.eval(`[...document.querySelectorAll('.rd-rows .rd-cue .rd-t')].map((e) => e.textContent)`),
       ['Opening graphic', 'First song', 'Breaking news', 'Stage look', 'Sound check', 'Spare verse'],
     );
-    assert.equal(await page1.eval(`document.querySelector('.rd-go-hdr').title`), 'Next: Opening graphic');
+    assert.equal(await page1.eval(`document.querySelector('.rd-go-hdr').title`), 'Next: Opening graphic (Space)');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue.off').length`), 1, 'the disabled cue is dimmed');
     // The row buttons are always visible (a touch station cannot hover), and the header carries no cue count.
     assert.equal(
@@ -497,7 +497,7 @@ test(
     await page1.eval(`document.querySelector('.rd-go-hdr').click()`);
     await until(async () => (await bus.kv.fetch('rundown.live'))?.cue === 'cue-a', { what: 'GO to fire the first cue' });
     await until(() => page1.eval(`document.querySelector('.rd-rows .rd-cue.onair') != null`), { what: 'the on-air bar on the fired row' });
-    assert.equal(await page1.eval(`document.querySelector('.rd-go-hdr').title`), 'Next: First song');
+    assert.equal(await page1.eval(`document.querySelector('.rd-go-hdr').title`), 'Next: First song (Space)');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue.up').length`), 1, 'the next cue is marked up');
     await page1.shot('04-go-onair');
 
@@ -505,6 +505,120 @@ test(
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].querySelector('.rd-act.fire').click()`);
     await until(async () => (await bus.kv.fetch('rundown.live'))?.cue === 'cue-l', { what: 'the row fire to take the cue' });
     assert.equal(await bus.kv.fetch('rundown.cue'), 'cue-l');
+
+    // A follow cue publishes its schedule on the hub clock: the on-air row carries the countdown sweep, offset
+    // for a station that joins mid-wait (negative delay). Back cancels it everywhere; a tap on Reset does
+    // nothing while a held press resets the playhead.
+    const listRec = await bus.kv.fetch('rundown.list.show');
+    await bus.kv.put('rundown.list.show', {
+      ...listRec,
+      items: listRec.items.map((x) => (x.id === 'cue-n' ? { ...x, continue: 'follow', postWait: 10000 } : x)),
+    });
+    await bus.kv.put('rundown.cue', 'cue-n');
+    await until(
+      async () => {
+        const rec = await bus.kv.fetch('rundown.live');
+        return rec?.cue === 'cue-n' && rec.followAt > 0 ? rec : null;
+      },
+      { what: 'the follow schedule to publish' },
+    );
+    const sweep = await until(
+      () =>
+        page1.eval(`(() => {
+          const bar = document.querySelector('.rd-rows .rd-cue.onair .rd-progress:not([hidden])');
+          if (!bar) return null;
+          const timing = bar.getAnimations()[0]?.effect?.getTiming();
+          return { duration: timing?.duration ?? 0, delay: timing?.delay ?? 0, aria: bar.getAttribute('aria-hidden'), text: bar.textContent };
+        })()`),
+      { what: 'the countdown sweep on the on-air row' },
+    );
+    assert.ok(sweep.duration > 0, `the sweep has a positive animation duration (${JSON.stringify(sweep)})`);
+    assert.ok(sweep.delay < 0, `a station joining mid-wait offsets the sweep (${sweep.delay} ms)`);
+    assert.equal(sweep.aria, 'true', 'the sweep is decorative for assistive tech');
+    assert.equal(sweep.text, '', 'the sweep carries no text');
+    await page1.shot('04b-follow-sweep');
+
+    // A station that joins mid-wait mounts the same countdown already part-way through (negative delay).
+    await wait(1200);
+    await page1.navigate(`http://127.0.0.1:${hub.port}/panel.html?panel=rundown/rundown`);
+    await until(() => page1.eval(`document.querySelectorAll('.rd-rows .rd-cue').length === 7`), { what: 'the remounted cue rows' });
+    const midSweep = await until(
+      () =>
+        page1.eval(`(() => {
+          const bar = document.querySelector('.rd-cue.onair .rd-progress:not([hidden])');
+          const timing = bar?.getAnimations()[0]?.effect?.getTiming();
+          return timing && timing.delay < -800 ? { duration: timing.duration, delay: timing.delay } : null;
+        })()`),
+      { what: 'the sweep offset on a station that joined mid-wait' },
+    );
+    assert.ok(midSweep.duration > 0, `the mid-wait sweep keeps its duration (${JSON.stringify(midSweep)})`);
+    assert.ok(midSweep.delay >= -midSweep.duration, `the mid-wait sweep keeps its remaining time (${midSweep.delay} ms)`);
+
+    // Back cancels the shared schedule: every station's sweep stops with it.
+    await bus.request('command.rundown.back');
+    await until(
+      async () => {
+        const rec = await bus.kv.fetch('rundown.live');
+        return rec?.cue === 'cue-l' && rec.followAt === 0 && rec.followDuration === 0;
+      },
+      { what: 'the cancelled follow schedule' },
+    );
+    await until(() => page1.eval(`document.querySelector('.rd-rows .rd-progress:not([hidden])') == null`), { what: 'the sweep to clear' });
+
+    const resetBtn = `[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title.startsWith('Playhead to the top'))`;
+    await until(() => page1.eval(`(() => { const b = ${resetBtn}; return !!b && !b.disabled; })()`), { what: 'the enabled Reset button' });
+    const tap = await page1.eval(`(() => {
+      const b = ${resetBtn};
+      if (!b) return null;
+      b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+      return b.title;
+    })()`);
+    assert.ok(tap, 'the Reset header button exists');
+    await wait(800);
+    assert.equal((await bus.kv.fetch('rundown.live')).cue, 'cue-l', 'a tap on Reset does not reset the show');
+    await page1.eval(`(() => { const b = ${resetBtn}; window.__resetBtn = b; b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); })()`);
+    await wait(250);
+    assert.equal((await bus.kv.fetch('rundown.live')).cue, 'cue-l', 'Reset fires only when the hold completes');
+    await until(async () => (await bus.kv.fetch('rundown.live'))?.cue == null, { what: 'the held Reset to fire' });
+    await page1.eval(`window.__resetBtn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))`);
+    const afterReset = await bus.kv.fetch('rundown.live');
+    assert.equal(afterReset.cue, null);
+    assert.equal(afterReset.index, -1);
+    assert.equal(afterReset.followAt, 0);
+    assert.equal(afterReset.followDuration, 0);
+
+    // Drag & drop: a cue-item payload from another panel (the song library, the media library, the
+    // OGraf Browser) is inserted where it lands; one dropped on the Add row appends.
+    await page1.eval(`(() => {
+      const drop = (target, payload) => {
+        const dt = new DataTransfer();
+        dt.setData('application/x-studio-cue', JSON.stringify(payload));
+        const r = target.getBoundingClientRect();
+        target.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, clientY: r.top + 1 }));
+      };
+      drop(document.querySelector('.rd-rows .rd-cue'), { item: 'lyrics.song', value: 'songs/test/three.txt', title: 'Third song' });
+      drop(document.querySelector('.rd-add'), { item: 'media.media', channel: 'aux', value: '/files/ograf/media/Intro.mp4' });
+      drop(document.querySelector('.rd-add'), { item: 'ograf.graphic', channel: 'main', title: 'Lower third', actions: [
+        { address: 'ograf.{channel}.cue.graphic', value: 'lower-third' },
+        { address: 'ograf.{channel}.cue.playing', value: true },
+        { address: 'ograf.{channel}.cue.data.name', value: 'Ada' },
+      ] });
+    })()`);
+    await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.length === 10, { what: 'the dropped cues' });
+    const dropped = (await bus.kv.fetch('rundown.list.show')).items;
+    assert.equal(dropped[0].title, 'Third song', 'a cue dropped on a row lands there');
+    assert.deepEqual(dropped[0].actions, [{ address: 'lyrics.song', value: 'songs/test/three.txt' }, { address: 'lyrics.index', value: 0 }]);
+    const mediaCue = dropped.find((x) => x.actions?.[0]?.address === 'media.aux.file');
+    assert.deepEqual(mediaCue?.actions, [{ address: 'media.aux.file', value: '/files/ograf/media/Intro.mp4' }]);
+    const lower = dropped.find((x) => x.title === 'Lower third');
+    assert.deepEqual(lower?.actions, [
+      { address: 'ograf.main.cue.graphic', value: 'lower-third' },
+      { address: 'ograf.main.cue.playing', value: true },
+      { address: 'ograf.main.cue.data.name', value: 'Ada' },
+    ]);
+    const rowNames = await page1.eval(`[...document.querySelectorAll('.rd-rows .rd-cue .rd-t')].map((e) => e.textContent)`);
+    assert.deepEqual([rowNames[0], ...rowNames.slice(-2)], ['Third song', 'Intro.mp4', 'Lower third'], 'dropped cues are named by their content');
 
     // Zero console errors: hot panels must not throw.
     assert.deepEqual(page1.errors(), []);

@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -123,6 +124,71 @@ func TestDiscoverPanels(t *testing.T) {
 	}
 	if ui := man.uiFiles(dir); !ui["panels/operator.js"] || !ui["extra.js"] {
 		t.Errorf("uiFiles = %v", ui)
+	}
+}
+
+// The resolved manifest is immutable for one rev: the cache avoids re-reading the file and every panel module,
+// and a rev bump (a UI-file save or a reload) is what invalidates it.
+func TestManifestJSONCache(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"id":"demo","name":"Demo"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(dir, "panels"), 0o755)
+	os.WriteFile(filepath.Join(dir, "panels", "one.js"), []byte("export const icon = 'grid';\n"), 0o644)
+	os.MkdirAll(filepath.Join(dir, "locales"), 0o755)
+	for _, lang := range []string{"en", "sk"} {
+		if err := os.WriteFile(filepath.Join(dir, "locales", lang+".json"), []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ext := &extension{id: "demo", dirName: "demo", dirPath: dir, rev: 1}
+	m := &Manager{exts: map[string]*extension{"demo": ext}}
+
+	resolved := func() (doc struct {
+		Panels  []map[string]any `json:"panels"`
+		Locales []string         `json:"locales"`
+	}) {
+		raw, ok := m.ManifestJSON("demo")
+		if !ok {
+			t.Fatal("ManifestJSON(demo) did not resolve")
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("manifest is not valid JSON: %v", err)
+		}
+		return doc
+	}
+
+	doc := resolved()
+	if len(doc.Panels) != 1 || str(doc.Panels[0], "id") != "one" || str(doc.Panels[0], "icon") != "grid" {
+		t.Fatalf("panels = %v", doc.Panels)
+	}
+	if !slices.Equal(doc.Locales, []string{"en", "sk"}) {
+		t.Fatalf("locales = %v", doc.Locales)
+	}
+
+	// Same rev: a file added meanwhile is not discovered; the cached bytes come back unchanged.
+	os.WriteFile(filepath.Join(dir, "panels", "two.js"), []byte("export const icon = 'play';\n"), 0o644)
+	first, _ := m.ManifestJSON("demo")
+	again, ok := m.ManifestJSON("demo")
+	if !ok || !bytes.Equal(first, again) {
+		t.Error("a manifest at the same rev was resolved again")
+	}
+	if got := resolved(); len(got.Panels) != 1 {
+		t.Fatalf("cached panels = %v, want the one from before the file change", got.Panels)
+	}
+
+	// A UI-file save bumps rev (ext.go), which is the cache key.
+	m.mu.Lock()
+	ext.rev++
+	m.mu.Unlock()
+	if got := resolved(); len(got.Panels) != 2 {
+		t.Fatalf("panels after rev bump = %v, want both module files", got.Panels)
+	}
+	fresh, _ := m.ManifestJSON("demo")
+	cached, _ := m.ManifestJSON("demo")
+	if !bytes.Equal(fresh, cached) {
+		t.Error("the resolved manifest was not cached for the new rev")
 	}
 }
 

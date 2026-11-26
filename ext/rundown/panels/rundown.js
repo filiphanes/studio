@@ -7,7 +7,9 @@
  *  - Rows: numbered; click selects (the Cue panel follows the page-shared selection), Enter or
  *    double-click fires that cue now (jump), the row's buttons fire, toggle "continue automatically",
  *    and open the ⋯ quick menu (rename in place, enable, duplicate, remove); drag or Alt+↑/↓ reorders
- *    (including below the last row), Delete removes. A cue with no title is named by its content.
+ *    (including below the last row), Delete removes. A cue dropped from another panel (the song
+ *    library, the media library, the OGraf Browser) is inserted where it lands. A cue with no title
+ *    is named by its content.
  *    The last row is Add cue: it appends an empty cue and opens it in the Cue panel.
  *    The detail line names the content (song path, verse, graphic, level); ⚠ marks an incomplete
  *    action and ⟶ the auto-continue wait. Red bar = playhead, green = next, blue = selection.
@@ -20,7 +22,7 @@
  */
 export const icon = 'list'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { openMenu } from '@studio/ui-kit';
-import { inlineEdit } from '@studio/ui-kit';
+import { cueDrop, hasCueDrop, inlineEdit } from '@studio/ui-kit';
 import { idFrom } from '@studio/subject';
 import { cueIncomplete, detailOf, iconOf, nameOf, newCueId, rundown, selection, summaryOf } from '../common.js';
 
@@ -91,17 +93,71 @@ export function mount(el, ctx) {
   const offSel = selection.on((s) => (selId.val = s.cueId ?? null));
 
   // ── playhead math (on the local mirror of the list; the engine is authoritative) ──
-  const liveIdx = () => {
-    if (!live.val || live.val.list !== activeId.val) return -1;
+  // One memoized pass per state change: each row's class binding then compares ids (O(1)) instead of
+  // scanning the cue array several times for every row.
+  let playheadCache = null;
+  const playhead = () => {
+    const key = [lists.val, activeId.val, live.val, bump.val];
+    if (playheadCache && playheadCache.key.every((v, i) => v === key[i])) return playheadCache;
     const arr = items();
-    const i = arr.findIndex((x) => x.id === live.val.cue);
-    if (i >= 0 || !live.val.cue) return i;
-    return Number.isInteger(live.val.index) && live.val.index >= 0 && live.val.index < arr.length ? live.val.index : -1;
+    let liveIndex = -1;
+    if (live.val && live.val.list === activeId.val) {
+      const found = arr.findIndex((x) => x.id === live.val.cue);
+      // The cue id is the reliable address; the engine's index is only the fallback for a playhead whose
+      // cue is gone from a list that changed elsewhere.
+      liveIndex =
+        found >= 0 || !live.val.cue
+          ? found
+          : Number.isInteger(live.val.index) && live.val.index >= 0 && live.val.index < arr.length
+            ? live.val.index
+            : -1;
+    }
+    let nextIndex = -1;
+    for (let i = liveIndex + 1; i < arr.length; i++) {
+      if (arr[i]?.enabled !== false) {
+        nextIndex = i;
+        break;
+      }
+    }
+    playheadCache = {
+      key,
+      liveIndex,
+      liveId: liveIndex >= 0 ? arr[liveIndex]?.id ?? null : null,
+      nextIndex,
+      nextId: nextIndex >= 0 ? arr[nextIndex]?.id ?? null : null,
+    };
+    return playheadCache;
   };
-  const nextIdx = () => {
-    const arr = items();
-    for (let i = liveIdx() + 1; i < arr.length; i++) if (arr[i]?.enabled !== false) return i;
-    return -1;
+  const liveIdx = () => playhead().liveIndex;
+  const nextIdx = () => playhead().nextIndex;
+
+  /**
+   * The auto-continue countdown behind the on-air row. The schedule is in `rundown.live` on the hub clock, so
+   * a station that joins mid-wait offsets its sweep with a negative animation delay and lands in step; the
+   * bar is gone as soon as the next cue lands or a manual command cancels the chain. No text, no space.
+   * The span is always in the row (VanJS drops a binding whose first value is null); `hidden` shows it only
+   * while this cue's follow is pending.
+   */
+  const progressBar = (c) => {
+    const waiting = () => {
+      const l = live.val;
+      if (!l || l.list !== activeId.val || l.cue !== c.id) return null;
+      const duration = Math.max(0, Number(l.followDuration) || 0);
+      const followAt = Number(l.followAt) || 0;
+      const now = ctx.bus.now();
+      return duration > 0 && followAt > now ? { duration, followAt, now } : null;
+    };
+    return span({
+      class: 'rd-progress',
+      'aria-hidden': 'true',
+      hidden: () => !waiting(),
+      style: () => {
+        const w = waiting();
+        if (!w) return '';
+        const elapsed = Math.min(w.duration, Math.max(0, w.now - (w.followAt - w.duration)));
+        return `animation-duration:${w.duration}ms;animation-delay:-${elapsed}ms`;
+      },
+    });
   };
 
   // ── row-preserving DOM edits (the setlist pattern): reorder nodes in place, save through the queue ──
@@ -135,6 +191,7 @@ export function mount(el, ctx) {
     if (from < 0 || from >= arr.length || to < 0 || to >= arr.length || from === to) return;
     const [c] = arr.splice(from, 1);
     arr.splice(to, 0, c);
+    bump.val++; // the local mirror changed in place: derive the playhead again (the KV echo is skipped)
     const order = arr.map((x) => x.id);
     const all = rows();
     const node = all[from];
@@ -157,14 +214,27 @@ export function mount(el, ctx) {
       return rec;
     });
   };
-  const removeAt = (i) => {
+  const removeAt = async (i) => {
+    const c = items()[i];
+    if (!c) return;
+    if (live.val?.list === activeId.val && liveIdx() === i) {
+      const ok = await ctx.ui.confirmDialog({
+        title: t('cue.removeLiveTitle'),
+        message: t('cue.confirmDeleteLive', { title: cueName(c) }),
+        okLabel: t('cue.remove'),
+        cancelLabel: t('common.cancel'),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    // The dialog does not stop other stations: re-resolve the cue by id when it closes.
     const arr = items();
-    if (i < 0 || i >= arr.length) return;
-    const c = arr[i];
-    if (live.val?.list === activeId.val && liveIdx() === i && !confirm(t('cue.confirmDeleteLive', { title: cueName(c) }))) return;
-    const fallback = arr[i + 1] ?? arr[i - 1] ?? null;
-    arr.splice(i, 1);
-    const node = rows()[i];
+    const at = arr.findIndex((x) => x.id === c.id);
+    if (at < 0) return;
+    const fallback = arr[at + 1] ?? arr[at - 1] ?? null;
+    arr.splice(at, 1);
+    bump.val++; // the local mirror changed in place: derive the playhead again (the KV echo is skipped)
+    const node = rows()[at];
     const next = node?.nextElementSibling ?? node?.previousElementSibling;
     reorderDom(() => {
       node?.remove();
@@ -219,6 +289,24 @@ export function mount(el, ctx) {
     status.textContent = t('cue.added', { title: cueName(c) });
   };
 
+  /**
+   * A cue dropped from another panel (the song library, the media library, the OGraf Browser): the payload
+   * names the cue item it fills (common.js cueFromDrop) and the cue lands where it was dropped (at = -1
+   * appends). Dropped over nothing in particular — the empty list, the Add row — it appends.
+   */
+  const dropCue = (e, at) => {
+    const built = R.cueFrom(cueDrop(e));
+    if (!built) return;
+    if (!active()) return void ctx.toast?.(t('rundown.pick'), 'warn');
+    const c = { id: newCueId(items()), ...built };
+    R.mutate(activeId.val, (rec) => {
+      rec.items.splice(Math.max(0, Math.min(at < 0 ? rec.items.length : at, rec.items.length)), 0, c);
+      return rec;
+    });
+    selection.set({ cueId: c.id });
+    status.textContent = t('cue.added', { title: cueName(c) });
+  };
+
   /** Fire a cue now: a write of the parameter rundown.cue (a write is a take: the engine fires it). */
   const fire = (c) => {
     if (engineDown.val) return ctx.toast?.(t('common.backendDown'), 'error');
@@ -242,7 +330,6 @@ export function mount(el, ctx) {
   const Row = (c, i0) => {
     let row;
     const idx = () => (row ? rows().indexOf(row) : i0);
-    const at = () => items().findIndex((x) => x.id === c.id);
     const detail = detailOf(c, t, R.cues.list());
     const tech = summaryOf(c);
     const incomplete = cueIncomplete(c);
@@ -250,13 +337,13 @@ export function mount(el, ctx) {
     const tooltip = () =>
       [cueName(c), tech, followTitle(), incomplete ? t('cue.incompleteCue') : '', !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
     const classes = () => {
-      bump.val; // re-evaluate when a cue was patched locally (the echo is suppressed to keep row nodes)
+      const p = playhead(); // one shared derivation; also re-evaluates on local cue patches (bump)
       return cx(
         'rd-cue',
         c.enabled === false && 'off',
         selId.val === c.id && 'sel',
-        liveIdx() >= 0 && at() === liveIdx() && 'onair',
-        at() >= 0 && at() === nextIdx() && 'up',
+        p.liveId === c.id && 'onair',
+        p.nextId === c.id && 'up',
       );
     };
     const rename = () =>
@@ -275,12 +362,12 @@ export function mount(el, ctx) {
       openMenu(
         e.currentTarget,
         [
-          { icon: '▶', label: t('cue.fire'), onClick: () => fire(c) },
-          { icon: '✎', label: t('cue.rename'), onClick: rename },
-          { icon: c.enabled === false ? '◉' : '◌', label: c.enabled === false ? t('cue.enable') : t('cue.disable'), onClick: () => patchCueById(c.id, { enabled: c.enabled === false }) },
-          { icon: '⧉', label: t('cue.duplicate'), onClick: () => duplicate(idx()) },
+          { icon: 'play', label: t('cue.fire'), onClick: () => fire(c) },
+          { icon: 'edit', label: t('cue.rename'), onClick: rename },
+          { icon: c.enabled === false ? 'dot' : 'empty', label: c.enabled === false ? t('cue.enable') : t('cue.disable'), onClick: () => patchCueById(c.id, { enabled: c.enabled === false }) },
+          { icon: 'copy', label: t('cue.duplicate'), onClick: () => duplicate(idx()) },
           '-',
-          { icon: '✕', label: t('cue.remove'), onClick: () => removeAt(idx()) },
+          { icon: 'trash', label: t('cue.remove'), onClick: () => removeAt(idx()) },
         ],
         { fromKeyboard: e.detail === 0 },
       );
@@ -352,23 +439,28 @@ export function mount(el, ctx) {
           dragFrom = -1;
         },
         ondragover: (e) => {
-          if (dragFrom < 0) return;
+          const drop = dragFrom < 0 && hasCueDrop(e); // a cue dragged in from another panel
+          if (dragFrom < 0 && !drop) return;
           e.preventDefault();
-          e.dataTransfer.dropAction = 'move'; // Safari rejects drops without a matching dropAction
+          e.dataTransfer.dropAction = drop ? 'copy' : 'move'; // Safari rejects drops without a matching dropAction
+          e.dataTransfer.dropEffect = drop ? 'copy' : 'move';
           const after = afterOf(e);
           e.currentTarget.classList.toggle('drop-after', after);
           e.currentTarget.classList.toggle('drop-before', !after);
         },
         ondragleave: (e) => e.currentTarget.classList.remove('drop-before', 'drop-after'),
         ondrop: (e) => {
-          if (dragFrom < 0) return;
+          const drop = dragFrom < 0 && hasCueDrop(e);
+          if (dragFrom < 0 && !drop) return;
           e.preventDefault();
           const i = idx();
           let to = afterOf(e) ? i + 1 : i;
+          if (drop) return dropCue(e, to); // a cue from another panel lands where it dropped
           if (dragFrom < to) to -= 1; // dropping below the last row now works as well
           move(dragFrom, to);
         },
       },
+      progressBar(c),
       span({ class: 'rd-n' }, String(i0 + 1)),
       span({ class: 'rd-ico' }, ctx.ui.iconEl(iconOf(c, R.cues.list()), { size: 12 })),
       div({ class: 'rd-main' }, div({ class: 'rd-t' }, cueName(c)), detail ? div({ class: 'rd-s' }, detail) : null),
@@ -399,7 +491,20 @@ export function mount(el, ctx) {
       status,
       div({ class: 'rd-alert', role: 'status', hidden: () => !engineDown.val }, ctx.ui.iconEl('warning', { size: 12 }), t('common.backendDown')),
       div(
-        { class: 'rd-scroll' },
+        {
+          class: 'rd-scroll',
+          // A cue dropped between rows or on the Add row / empty list appends to the end.
+          ondragover: (e) => {
+            if (e.target.closest?.('.rd-cue') || !hasCueDrop(e)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+          },
+          ondrop: (e) => {
+            if (e.target.closest?.('.rd-cue') || !hasCueDrop(e)) return;
+            e.preventDefault();
+            dropCue(e, -1);
+          },
+        },
         () => {
           R.cues.version.val; // a backend registered a cue item: row icons and detail lines follow
           if (!lists.val.length) return div({ class: 'rd-hint' }, t('rundown.none'));
@@ -424,18 +529,18 @@ export function mount(el, ctx) {
   });
   picker.el.classList.add('rd-picker');
   ctx.header.addButton({
-    icon: '⋯',
+    icon: 'more',
     title: t('rundown.manage'),
     onClick: (e, h) => {
       const kb = e.detail === 0;
       openMenu(
         h.el,
         [
-          { icon: '＋', label: t('rundown.newList'), onClick: newList },
-          { icon: '⇪', label: t('rundown.import'), onClick: () => importSetlist(h.el, kb) },
-          { icon: '✎', label: t('rundown.rename'), disabled: !active(), onClick: renameList },
+          { icon: 'plus', label: t('rundown.newList'), onClick: newList },
+          { icon: 'upload', label: t('rundown.import'), onClick: () => importSetlist(h.el, kb) },
+          { icon: 'edit', label: t('rundown.rename'), disabled: !active(), onClick: renameList },
           '-',
-          { icon: '✕', label: t('rundown.delete'), disabled: !active(), onClick: deleteList },
+          { icon: 'trash', label: t('rundown.delete'), disabled: !active(), onClick: deleteList },
         ],
         { fromKeyboard: kb },
       );
@@ -443,19 +548,24 @@ export function mount(el, ctx) {
   });
   // No cue count: the list itself shows how long the rundown is.
   // The promoted transport: only GO carries a label; back and reset are icons, and the next cue's title
-  // is GO's tooltip (the header has no room for a second line).
+  // is GO's tooltip (the header has no room for a second line). Back comes first, like PREV/NEXT.
+  ctx.header.addSpacer();
+  const backBtn = ctx.header.addButton({ icon: 'chevronLeft', title: t('rundown.backTitle'), disabled: true, onClick: () => ctx.commands.run('rundown.back') });
   const goBtn = ctx.header.addButton({ label: 'GO', title: t('rundown.atEnd'), disabled: true, onClick: () => ctx.commands.run('rundown.go') });
   goBtn.el.classList.add('rd-go-hdr');
-  const backBtn = ctx.header.addButton({ icon: 'chevronLeft', title: t('rundown.backTitle'), disabled: true, onClick: () => ctx.commands.run('rundown.back') });
-  const resetBtn = ctx.header.addButton({ icon: 'arrowUp', title: t('rundown.resetTitle'), disabled: true, onClick: () => ctx.commands.run('rundown.reset') });
+  const resetBtn = ctx.header.addButton({ icon: 'arrowUp', title: t('rundown.resetTitle'), disabled: true, hold: true, onClick: () => ctx.commands.run('rundown.reset') });
   function syncTransport() {
     const down = engineDown.val;
     const i = nextIdx();
     goBtn.setDisabled(down || i < 0);
-    goBtn.setTitle(i >= 0 ? t('rundown.next', { title: cueName(items()[i]) }) : t('rundown.atEnd'));
+    // The shortcut follows a keymap override; the dynamic target ("Next: …") stays in front of it.
+    goBtn.setTitle(ctx.commands.titleFor(i >= 0 ? t('rundown.next', { title: cueName(items()[i]) }) : t('rundown.atEnd'), 'rundown.go'));
     backBtn.setDisabled(down);
+    backBtn.setTitle(ctx.commands.titleFor(t('rundown.backTitle'), 'rundown.back'));
     resetBtn.setDisabled(down);
+    resetBtn.setTitle(ctx.commands.titleFor(t('rundown.resetTitle'), 'rundown.reset'));
   }
+  const offCommands = ctx.commands.onChange(syncTransport);
   function syncHeader() {
     picker.setOptions(lists.val.map((l) => ({ value: l.id, label: l.name ?? l.id })));
     if (activeId.val) picker.value = activeId.val;
@@ -471,14 +581,30 @@ export function mount(el, ctx) {
     return id;
   }
   const newList = async () => {
-    const name = prompt(t('rundown.promptName'))?.trim();
+    const name = (
+      await ctx.ui.promptDialog({
+        title: t('rundown.promptName'),
+        label: t('rundown.nameLabel'),
+        okLabel: t('rundown.create'),
+        cancelLabel: t('common.cancel'),
+      })
+    )?.trim();
     if (name) await createList(name, []);
   };
   const renameList = async () => {
     const list = active();
     if (!list) return;
-    const name = prompt(t('rundown.promptRename'), list.name ?? '')?.trim();
+    const name = (
+      await ctx.ui.promptDialog({
+        title: t('rundown.promptRename'),
+        label: t('rundown.nameLabel'),
+        value: list.name ?? '',
+        okLabel: t('rundown.save'),
+        cancelLabel: t('common.cancel'),
+      })
+    )?.trim();
     if (!name || name === list.name) return;
+    if (activeId.val !== list.id) return; // the active rundown changed while the dialog was open
     list.name = name; // local: the echo is then identical and skips re-rendering
     syncHeader();
     R.mutate(activeId.val, (rec) => ((rec.name = name), rec));
@@ -486,7 +612,14 @@ export function mount(el, ctx) {
   const deleteList = async () => {
     const list = active();
     if (!list) return;
-    if (!confirm(t('rundown.confirmDelete', { name: list.name ?? list.id }))) return;
+    const ok = await ctx.ui.confirmDialog({
+      title: t('rundown.deleteTitle'),
+      message: t('rundown.confirmDelete', { name: list.name ?? list.id }),
+      okLabel: t('rundown.deleteOk'),
+      cancelLabel: t('common.cancel'),
+      danger: true,
+    });
+    if (!ok) return;
     await ctx.kv.write(`rundown.list.${list.id}`, undefined);
     if (activeId.val === list.id) {
       const next = lists.val.find((l) => l.id !== list.id);
@@ -504,7 +637,7 @@ export function mount(el, ctx) {
     openMenu(
       anchor,
       res.map((l) => ({
-        icon: '☰',
+        icon: 'list',
         label: `${l.name} (${l.songs?.length ?? 0})`,
         onClick: async () => {
           const used = new Set();
@@ -537,5 +670,6 @@ export function mount(el, ctx) {
     offActive();
     offLists();
     offHeader();
+    offCommands();
   };
 }

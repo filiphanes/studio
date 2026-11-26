@@ -16,8 +16,8 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-// Manager orchestrates extensions: it discovers ext/<id>/manifest.json and, for each enabled one, restores
-// its persisted KV keys and runs its backend. The parts live elsewhere:
+// Manager orchestrates extensions: it discovers ext/<id>/manifest.json and, for each known one, restores its
+// persisted KV keys and runs its backend when enabled. The parts live elsewhere:
 //
 //	manifest.go  reading and checking manifests (pure)       process.go   a backend's process lifecycle
 //	runtime.go   how a backend is started (Node/Python/exec) control.go   the NATS service studio-hub
@@ -35,6 +35,8 @@ type extension struct {
 	id, dirName, dirPath string
 	manifest             manifest
 	rev                  int
+	manifestJSON         []byte // the resolved /ext/<id>/manifest.json, immutable for one rev
+	manifestRev          int    // the rev manifestJSON was resolved from
 	sup                  *Supervisor
 	stdin                io.WriteCloser
 	status               string
@@ -167,18 +169,18 @@ func (m *Manager) isEnabled(ext *extension) bool {
 	return ext.manifest.Enabled == nil || *ext.manifest.Enabled
 }
 
-// apply brings an extension to its wanted state. Enabled: restore its saved KV keys, then start its backend.
-// Disabled: stop it.
+// apply brings an extension to its wanted state. Every known extension's saved KV keys are restored first (a
+// disabled one's state stays visible in KV, cues and links); an enabled one then gets its backend started.
 func (m *Manager) apply(ext *extension, restart bool) {
 	ext.opMu.Lock()
 	defer ext.opMu.Unlock()
 	// Registered whether enabled or not: persistence covers every "<id>." key minus its `"persist": false` properties.
 	m.pers.Register(ext.id, ext.manifest.ephemeralPatterns(ext.id))
+	m.pers.Restore(ext.id)
 	for _, issue := range ext.manifest.declarationIssues(ext.id) {
 		m.log.Warn("extension %s: %s", ext.id, issue)
 	}
 	if m.isEnabled(ext) {
-		m.pers.Restore(ext.id)
 		if ext.manifest.hasBackend() {
 			if restart && ext.sup != nil && ext.sup.Running() {
 				m.stop(ext)
@@ -279,18 +281,24 @@ func (m *Manager) HasExtension(id string) bool {
 
 // ManifestJSON is /ext/<id>/manifest.json: the file as written, with what the hub resolves from the folder —
 // "panels" (every panels/<id>.js plus manifest entries, with their icons) and "locales" (the locales/*.json
-// languages). Browsers fetch it once per rev; a UI-file save bumps rev, so a new panel or catalog shows up.
+// languages). Browsers fetch it once per rev; a UI-file save bumps rev, so a new panel or catalog shows up. A
+// resolved manifest is immutable for one rev, so it is cached: every request after the first is a copy of the
+// slice header, no disk reads and no panel-folder walk.
 func (m *Manager) ManifestJSON(id string) ([]byte, bool) {
 	m.mu.RLock()
 	ext := m.exts[id]
-	var dirPath string
-	if ext != nil {
-		dirPath = ext.dirPath
-	}
-	m.mu.RUnlock()
 	if ext == nil {
+		m.mu.RUnlock()
 		return nil, false
 	}
+	if ext.manifestJSON != nil && ext.manifestRev == ext.rev {
+		out := ext.manifestJSON
+		m.mu.RUnlock()
+		return out, true
+	}
+	dirPath, rev := ext.dirPath, ext.rev
+	m.mu.RUnlock()
+
 	raw, err := os.ReadFile(filepath.Join(dirPath, "manifest.json"))
 	if err != nil {
 		return nil, false
@@ -303,7 +311,17 @@ func (m *Manager) ManifestJSON(id string) ([]byte, bool) {
 	doc["panels"] = man.panels(dirPath)
 	doc["locales"] = localeLangs(dirPath)
 	out, err := json.Marshal(doc)
-	return out, err == nil
+	if err != nil {
+		return nil, false
+	}
+	m.mu.Lock()
+	// Cache only if this is still the same extension at the same rev: a reload during the reads above bumps rev,
+	// and its own call resolves the new manifest.
+	if m.exts[id] == ext && ext.rev == rev {
+		ext.manifestJSON, ext.manifestRev = out, rev
+	}
+	m.mu.Unlock()
+	return out, true
 }
 
 // ───────────────────────── operations (used by control.go and hot reload) ─────────────────────────

@@ -126,8 +126,8 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   await until(
     async () => {
       try {
-        const rs = await request('ograf.renderers', { timeout: 500 });
-        return Array.isArray(rs) && rs.some((r) => r.id === 'main');
+        const gs = await request('ograf.graphics', { timeout: 500 });
+        return Array.isArray(gs) && gs.length > 0;
       } catch {
         return false;
       }
@@ -136,9 +136,17 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   );
 
   // The second graphics root is scanned too: Paper Shaders live in files/ograf/paper-shaders.
-  const paperGraphics = (await request('ograf.graphics')).filter((g) => g.id.startsWith('paper-'));
+  const graphicsList = await request('ograf.graphics');
+  const paperGraphics = graphicsList.filter((g) => g.id.startsWith('paper-'));
   assert.equal(paperGraphics.length, 26);
+  // Every card carries its category for the Browser's type/category filter: the folder under graphics/,
+  // the paper-shaders root, or the manifest's v_category.
+  assert.ok(graphicsList.every((g) => typeof g.category === 'string' && g.category), 'every graphic has a category');
+  assert.equal(graphicsList.find((g) => g.id === 'text').category, 'media');
+  assert.ok(graphicsList.some((g) => g.category === 'scripture'));
+  assert.ok(paperGraphics.every((g) => g.category === 'paper-shaders'));
   const paperMesh = await request('ograf.graphic', { graphicId: 'paper-mesh-gradient' });
+  assert.equal(paperMesh.category, 'paper-shaders');
   assert.equal(paperMesh.baseUrl, '/files/ograf/paper-shaders/mesh-gradient/');
   assert.equal(paperMesh.mainUrl, '/files/ograf/paper-shaders/mesh-gradient/mesh-gradient.mjs');
   assert.equal(paperMesh.thumbnailUrl, '/files/ograf/paper-shaders/mesh-gradient/thumbnails/paper-mesh-gradient.webp');
@@ -194,9 +202,9 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   assert.equal(await bus.kv.fetch('config.ograf.renderers'), undefined, 'the old renderer list is not used');
   assert.equal((await bus.kv.fetch('channel.ograf.main'))?.name, 'Program');
   await bus.kv.put('channel.ograf.stage', { name: 'Stage', width: 1920, height: 1080, frameRate: 50 });
-  await until(async () => (await request('ograf.renderers').catch(() => [])).some?.((r) => r.id === 'stage'), { what: 'an added renderer' });
+  await until(async () => (await bus.kv.fetch('channel.ograf.stage'))?.name === 'Stage', { what: 'an added renderer' });
   await bus.kv.delete('channel.ograf.stage');
-  await until(async () => !(await request('ograf.renderers').catch(() => [])).some?.((r) => r.id === 'stage'), { what: 'a removed renderer' });
+  await until(async () => (await bus.kv.fetch('channel.ograf.stage')) === undefined, { what: 'a removed renderer' });
 
   await until(
     async () => {
@@ -233,7 +241,7 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   lyricId = loaded.graphicInstanceId;
   const renamed = await request('ograf.rename', { renderer: 'main', graphicInstanceId: loaded.graphicInstanceId, layer: 2, label: 'Lyrics' });
   assert.equal(renamed.key, 'lyrics');
-  await request('ograf.link', { renderer: 'main', key: 'lyrics', field: 'text', link: 'lyrics.live#text' });
+  await bus.kv.put('ograf.main.lyrics.link.text', 'lyrics.live#text');
   await bus.kv.put('ograf.main.lyrics.link.=24visible', 'lyrics.live#visible'); // a link is a parameter write too
 
   const folders = await request('lyrics.folders');
@@ -338,8 +346,8 @@ test('sources with the same layer number are exclusive', { timeout: 60_000 }, as
   await until(
     async () => {
       try {
-        const rs = await request('ograf.renderers', { timeout: 500 });
-        return Array.isArray(rs) && rs.some((r) => r.id === 'main');
+        const gs = await request('ograf.graphics', { timeout: 500 });
+        return Array.isArray(gs) && gs.length > 0;
       } catch {
         return false;
       }
@@ -381,26 +389,26 @@ test('sources with the same layer number are exclusive', { timeout: 60_000 }, as
   await waitFor(async () => (await src('lyrics'))?.data?.text === 'PARAM', 'data parameter on the source');
 
   // Showing the other variant takes the slot without playing it.
-  await request('ograf.visible', { renderer: 'main', key: 'scripture', visible: true });
+  await bus.kv.put('ograf.main.scripture.visible', true);
   await waitFor(async () => (await src('scripture'))?.visible !== false, 'scripture shown');
   assert.equal((await src('scripture')).playing, false);
   assert.equal((await src('lyrics')).visible, false);
 
   // Play always makes its source visible, even after it was hidden.
-  await request('ograf.visible', { renderer: 'main', key: 'scripture', visible: false });
+  await bus.kv.put('ograf.main.scripture.visible', false);
   await waitFor(async () => (await src('scripture'))?.visible === false, 'scripture hidden');
   await request('ograf.play', { renderer: 'main', key: 'scripture' });
   await waitFor(async () => (await src('scripture'))?.playing && (await src('scripture'))?.visible !== false, 'scripture played');
   assert.equal((await src('lyrics')).visible, false);
 
   // Stopping the slot owner leaves the slot empty; there is no automatic fallback.
-  await request('ograf.stop', { renderer: 'main', key: 'scripture' });
+  await bus.kv.put('ograf.main.scripture.playing', false);
   await waitFor(async () => (await src('scripture'))?.visible === false && !(await src('scripture'))?.playing, 'scripture off');
   assert.equal((await src('lyrics')).visible, false);
   assert.equal((await src('lyrics')).playing, false);
 
   // Loading by layer number replaces the active source only; the sibling variant stays.
-  await request('ograf.visible', { renderer: 'main', key: 'lyrics', visible: true });
+  await bus.kv.put('ograf.main.lyrics.visible', true);
   await waitFor(async () => (await src('lyrics'))?.visible !== false, 'lyrics shown for replace');
   const before = (await at(2)).length;
   const loaded = await request('ograf.load', { renderer: 'main', layer: 2, graphicId: 'scripture' });
@@ -424,8 +432,8 @@ test('a swap move exchanges layer numbers instead of merging slots', { timeout: 
   await until(
     async () => {
       try {
-        const rs = await request('ograf.renderers', { timeout: 500 });
-        return Array.isArray(rs) && rs.some((r) => r.id === 'main');
+        const gs = await request('ograf.graphics', { timeout: 500 });
+        return Array.isArray(gs) && gs.length > 0;
       } catch {
         return false;
       }
@@ -529,8 +537,8 @@ test('parameter writes take a graphic, move and stop it', { timeout: 60_000 }, a
   await until(
     async () => {
       try {
-        const rs = await request('ograf.renderers', { timeout: 500 });
-        return Array.isArray(rs) && rs.some((r) => r.id === 'main');
+        const gs = await request('ograf.graphics', { timeout: 500 });
+        return Array.isArray(gs) && gs.length > 0;
       } catch {
         return false;
       }
@@ -602,8 +610,8 @@ test('parameter writes take a graphic, move and stop it', { timeout: 60_000 }, a
   await bus.kv.delete('ograf.main.clip.graphic');
   await until(async () => !(await byKey('clip')), { what: 'source cleared' });
   assert.doesNotMatch(hub.logs(), /activation failed|panic/i);
-  const rs = await request('ograf.renderers', { timeout: 2000 });
-  assert.ok(Array.isArray(rs) && rs.some((r) => r.id === 'main'));
+  const gs = await request('ograf.graphics', { timeout: 2000 });
+  assert.ok(Array.isArray(gs) && gs.length > 0);
 });
 
 test('media channels switch only the compatible linked sources and drive transport fields', { timeout: 60_000 }, async (t) => {
@@ -618,8 +626,8 @@ test('media channels switch only the compatible linked sources and drive transpo
   await until(
     async () => {
       try {
-        const rs = await request('ograf.renderers', { timeout: 500 });
-        return Array.isArray(rs) && rs.some((r) => r.id === 'main');
+        const gs = await request('ograf.graphics', { timeout: 500 });
+        return Array.isArray(gs) && gs.length > 0;
       } catch {
         return false;
       }
@@ -645,7 +653,7 @@ test('media channels switch only the compatible linked sources and drive transpo
     ['program-video', 'start', 'start'],
     ['program-video', 'end', 'end'],
   ]) {
-    await request('ograf.link', { renderer: 'main', key, field, link: `media.program.live#${value}` });
+    await bus.kv.put(`ograf.main.${key}.link.${field}`, `media.program.live#${value}`);
   }
 
   // Wait for the channel to apply its parameters (the first take also creates its live record).
@@ -705,8 +713,8 @@ test('Server API clear, step, duration, custom action and epoch details follow t
   await until(
     async () => {
       try {
-        const rs = await request('ograf.renderers', { timeout: 500 });
-        return Array.isArray(rs) && rs.some((r) => r.id === 'main');
+        const gs = await request('ograf.graphics', { timeout: 500 });
+        return Array.isArray(gs) && gs.length > 0;
       } catch {
         return false;
       }
@@ -812,8 +820,8 @@ test('a stepCount 0 graphic is on air until stopped', { timeout: 60_000 }, async
   await until(
     async () => {
       try {
-        const rs = await request('ograf.renderers', { timeout: 500 });
-        return Array.isArray(rs) && rs.some((r) => r.id === 'main');
+        const gs = await request('ograf.graphics', { timeout: 500 });
+        return Array.isArray(gs) && gs.length > 0;
       } catch {
         return false;
       }
@@ -873,8 +881,8 @@ test('graphic presets: factory v_presets and KV user presets', { timeout: 60_000
   await until(
     async () => {
       try {
-        const rs = await request('ograf.renderers', { timeout: 500 });
-        return Array.isArray(rs) && rs.some((r) => r.id === 'main');
+        const gs = await request('ograf.graphics', { timeout: 500 });
+        return Array.isArray(gs) && gs.length > 0;
       } catch {
         return false;
       }
@@ -928,7 +936,7 @@ test('graphic presets: factory v_presets and KV user presets', { timeout: 60_000
   const loaded = await request('ograf.load', { renderer: 'main', layer: 2, graphicId: 'text', data: { text: 'Saved text', color: '#123456', junk: 'nope' } });
   await until(async () => Object.values((await state())?.sources ?? {}).some((l) => l.instanceId === loaded.graphicInstanceId), { what: 'text source' });
   const loadedSource = Object.values((await state()).sources).find((l) => l.instanceId === loaded.graphicInstanceId);
-  await request('ograf.link', { renderer: 'main', key: loadedSource.key, field: 'text', link: 'lyrics.live#text' });
+  await bus.kv.put(`ograf.main.${loadedSource.key}.link.text`, 'lyrics.live#text');
 
   const saved = await request('ograf.presetSave', { name: 'Welcome', renderer: 'main', graphicInstanceId: loaded.graphicInstanceId });
   assert.ok(saved.key);

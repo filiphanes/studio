@@ -7,6 +7,7 @@
  * Keys (panel focused, outside inputs): → ↓ Space next · ← ↑ previous · B blank · Esc clear.
  */
 export const icon = 'bible'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+import * as commands from '@studio/commands';
 const CSS = `
 .scr { display:flex; flex-direction:column; height:100%; min-height:0; outline:none; container-type:inline-size; }
 .scr-hdr { display:contents; }
@@ -19,8 +20,18 @@ const CSS = `
 .scr-seg button.on { background:var(--accent); color:#fff; }
 .scr-seg button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .scr-status { display:flex; align-items:center; gap:1px; padding:3px 6px; border-bottom:1px solid var(--border); min-width:0; }
-.scr-h { font-weight:700; font-size:14px; white-space:nowrap; }
+.scr-h { font-weight:700; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:none; max-width:50%; }
 .scr-chaps { display:flex; gap:0; overflow-x:auto; min-width:0; flex:1; scrollbar-width:thin; }
+/* The passage on air, pinned right while the operator browses elsewhere. Red = live, amber = blanked. */
+.scr-tally { flex:none; max-width:42%; height:18px; padding:0 5px; border:1px solid var(--tally); border-radius:0;
+  background:var(--tally); color:#fff; font:700 10px/1 var(--sans); letter-spacing:.06em; text-transform:uppercase;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
+.scr-tally:hover { border-color:color-mix(in srgb, var(--tally) 78%, #fff); background:color-mix(in srgb, var(--tally) 84%, #fff); }
+.scr-tally:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.scr-tally.blank { border-color:var(--warn); background:var(--warn); color:#1a1400; }
+.scr-tally.blank:hover { border-color:color-mix(in srgb, var(--warn) 78%, #fff); background:color-mix(in srgb, var(--warn) 84%, #fff); }
+.scr-tally.neutral { border-color:var(--border-strong); background:var(--bg-deep); color:var(--text-dim); }
+.scr-tally[hidden] { display:none; }
 .scr-chip { flex:none; min-width:22px; text-align:center; font:600 11.5px var(--mono); color:var(--text-dim); background:var(--bg-deep); }
 .scr-chip:hover { color:var(--text); background:var(--panel-2); }
 .scr-chip.on { background:var(--accent); color:#fff; }
@@ -154,6 +165,17 @@ export function mount(el, ctx) {
     if (view.val) lookup({ book: view.val.book, chapter: view.val.chapter });
   };
 
+  // The live passage tally: return the panel to it without touching bible.ref, so a blanked output
+  // stays blanked and an on-air passage keeps its range.
+  const returnLive = () => {
+    const l = live.val;
+    if (!l?.book) return;
+    mode.val = 'ref';
+    ctx.state.set({ mode: 'ref' });
+    if (l.t && l.t !== t.val) setTranslation(l.t, 1);
+    lookup({ book: l.book, chapter: l.chapter });
+  };
+
   // ── views ──
   const qInput = input({
     class: 'scr-q',
@@ -212,8 +234,36 @@ export function mount(el, ctx) {
     ),
   ];
 
+  // One persistent tally node: the Status row re-renders around it, the node and its keyboard handler stay.
+  const tally = button({ type: 'button', class: 'scr-tally', hidden: true, onclick: () => returnLive() });
+  const syncTally = () => {
+    const l = live.val;
+    tally.hidden = !l?.verses?.length;
+    if (tally.hidden) return;
+    tally.className = cx('scr-tally', l.blank && 'blank', !l.blank && l.visible && 'live', !l.blank && !l.visible && 'neutral');
+    tally.textContent = l.ref;
+    const label = msg(l.blank ? 'tally.blankTitle' : 'tally.onAirTitle', { ref: l.ref });
+    tally.title = label;
+    tally.setAttribute('aria-label', label);
+  };
+  const hadNext = commands.has('bible.next');
+  const offNext = commands.handle(
+    'bible.next',
+    (_e, combo) => {
+      if (combo === 'space') return returnLive();
+      // Arrows stay NEXT while the tally holds focus; only Space activates the tally itself.
+      return ctx.bus.request('command.bible.next', null).catch((err) => ctx.toast?.(msg('commands.failed', { command: msg('commands.next'), error: err.message }), 'error'));
+    },
+    { element: tally },
+  );
+  ctx.addDisposer(() => {
+    offNext();
+    if (!hadNext) commands.undefine('bible.next');
+  });
+
   const Status = () => {
     const v = view.val;
+    syncTally();
     return div(
       { class: 'scr-status' },
       v ? span({ class: 'scr-h' }, `${v.bookName} ${v.chapter}`) : span({ class: 'scr-h' }, msg(mode.val === 'ref' ? 'books' : 'search')),
@@ -225,6 +275,7 @@ export function mount(el, ctx) {
             ),
           )
         : div({ class: 'scr-chaps' }),
+      tally,
     );
   };
 

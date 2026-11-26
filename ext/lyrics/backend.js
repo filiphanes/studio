@@ -73,7 +73,7 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
   if (!fs.existsSync(songsDir)) warn(`songs directory not found: ${songsDir} (set config.lenverseRoot or LYRICS_ROOT)`);
 
   // ── library index ──
-  let library = []; // [{ path, title, folder, key }]
+  let library = []; // [{ path, title, folder, key, foldedTitle }]
   let byPath = new Map();
   const fullText = new Map(); // path → { plain, folded }
   let indexing = 0;
@@ -92,7 +92,7 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
       if (e.isDirectory()) out.push(...(await walk(path.join(dir, e.name), r)));
       else if (SONG_RE.test(e.name)) {
         const title = e.name.replace(SONG_RE, '');
-        out.push({ path: r, title, folder: rel, key: fold(`${title} ${rel}`) });
+        out.push({ path: r, title, folder: rel, key: fold(`${title} ${rel}`), foldedTitle: fold(title) });
       }
     }
     return out;
@@ -113,25 +113,33 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
   async function buildIndex() {
     const run = ++indexing;
     const t0 = Date.now();
-    library = (await walk(songsDir)).sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+    const found = (await walk(songsDir)).sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+    if (run !== indexing) return; // superseded by a newer reindex
+    library = found;
     byPath = new Map(library.map((s) => [s.path, s]));
     log(`indexed ${library.length} songs in ${Date.now() - t0} ms; building full-text index…`);
     events.emit('lists'); // setlists resolve against the index
     fullText.clear();
-    for (let i = 0; i < library.length; i++) {
+    for (let i = 0; i < library.length; i += 16) {
       if (run !== indexing) return; // superseded by a newer reindex
-      const s = library[i];
-      try {
-        const plain = toSections((await readModel(s.path)).model)
-          .map((x) => x.text)
-          .join('\n')
-          .slice(0, 6000);
-        fullText.set(s.path, { plain, folded: fold(plain) });
-      } catch {
-        /* unreadable or malformed file: title search still works */
-      }
-      if (i % 200 === 0) await new Promise((r) => setImmediate(r));
+      await Promise.all(
+        library.slice(i, i + 16).map(async (s) => {
+          if (run !== indexing) return;
+          try {
+            const plain = toSections((await readModel(s.path)).model)
+              .map((x) => x.text)
+              .join('\n')
+              .slice(0, 6000);
+            if (run !== indexing) return; // a newer reindex owns the index now
+            fullText.set(s.path, { plain, folded: fold(plain) });
+          } catch {
+            /* unreadable or malformed file: title search still works */
+          }
+        }),
+      );
+      await new Promise((r) => setImmediate(r));
     }
+    if (run !== indexing) return;
     log(`full-text index ready (${fullText.size} songs, ${Date.now() - t0} ms)`);
   }
 
@@ -142,7 +150,7 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
     const textHits = [];
     for (const s of library) {
       if (tokens.every((t) => s.key.includes(t))) {
-        titleHits.push({ s, score: fold(s.title).startsWith(tokens[0]) ? 0 : 1 });
+        titleHits.push({ s, score: s.foldedTitle.startsWith(tokens[0]) ? 0 : 1 });
         continue;
       }
       const ft = fullText.get(s.path);

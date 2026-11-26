@@ -20,7 +20,7 @@
  */
 export const icon = 'cue'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { openMenu } from '@studio/ui-kit';
-import { recordForm } from '@studio/schema-form';
+import { createFilePicker, recordForm } from '@studio/schema-form';
 import { applyAtPath, isReadOnly, pathKey } from '@studio/schema-registry';
 import { commandSchemaFor, busSchemaFor, onSchemasChange, schemaFor, schemaList, schemaT } from '@studio/schemas';
 import { autocomplete } from '@studio/ui-kit';
@@ -163,25 +163,12 @@ export function mount(el, ctx) {
   };
 
   /** Folder menu for a file field: the schema owner's `media` folder, plus upload. */
-  const fileMenu = (ext) => async (anchor, onPick) => {
-    let items = [];
-    try {
-      items = (await ctx.files.in(ext).list('media')).filter((f) => f.type === 'file');
-    } catch {
-      /* none yet */
-    }
-    const picker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,video/*,audio/*,application/pdf' });
-    picker.onchange = async () => {
-      const f = picker.files[0];
-      if (!f) return;
-      try {
-        onPick((await ctx.files.in(ext).upload(f, 'media')).url);
-      } catch (err) {
-        ctx.toast?.(ctx.t('error', { error: err.message }), 'error');
-      }
-    };
-    openMenu(anchor, [{ icon: '⇪', label: t('cue.upload'), onClick: () => picker.click() }, ...(items.length ? ['-', { group: t('cue.media') }] : []), ...items.map((f) => ({ icon: '▪', label: f.name, title: f.url, onClick: () => onPick(f.url) }))]);
-  };
+  const fileMenu = (ext) =>
+    createFilePicker(ctx.files.in(ext), {
+      uploadLabel: t('cue.upload'),
+      groupLabel: t('cue.media'),
+      onError: (err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error'),
+    });
 
   // ── dynamic schemas: an extension answers `<ext>.schema { address, actions }` for `x-ui.remote` actions ──
   const actionsKey = (actions = []) => JSON.stringify(actions.map((action) => [addressOfAction(action), action?.value ?? null]));
@@ -390,7 +377,7 @@ export function mount(el, ctx) {
         span({ class: 'rd-grow' }),
         ctx.ui.IconBtn({ class: 'rd-act', icon: 'arrowUp', disabled: i === 0, title: t('cue.up'), onClick: () => moveAction(i, -1) }),
         ctx.ui.IconBtn({ class: 'rd-act', icon: 'arrowDown', disabled: i === total - 1, title: t('cue.down'), onClick: () => moveAction(i, 1) }),
-        ctx.ui.IconBtn({ class: 'rd-act del', icon: 'close', title: t('cue.removeAction'), onClick: () => removeAction(i) }),
+        ctx.ui.IconBtn({ class: 'rd-act del', icon: 'trash', title: t('cue.removeAction'), onClick: () => removeAction(i) }),
       ),
       div({ class: 'rd-action-b' }, actionBody(action, i)),
     );
@@ -509,8 +496,8 @@ export function mount(el, ctx) {
 
   // ── wiring ──
   van.add(el, div({ class: 'rd-panel' }, status, div({ class: 'rd-alert', role: 'status', hidden: () => !engineDown.val }, ctx.ui.iconEl('warning', { size: 12 }), t('common.backendDown')), body));
-  const enabledBtn = ctx.header.addToggle({ icon: '◉', label: t('cue.enabled'), title: t('cue.enabledTitle'), value: false, disabled: true, onChange: (v) => now() && patchCue({ enabled: v }) });
-  const fireBtn = ctx.header.addButton({ icon: '▶', label: t('cue.fire'), title: t('cue.fireTitle'), disabled: true, onClick: fireSelected });
+  const enabledBtn = ctx.header.addToggle({ icon: 'dot', label: t('cue.enabled'), title: t('cue.enabledTitle'), value: false, disabled: true, onChange: (v) => now() && patchCue({ enabled: v }) });
+  const fireBtn = ctx.header.addButton({ icon: 'play', label: t('cue.fire'), title: t('cue.fireTitle'), disabled: true, onClick: fireSelected });
   const offEngine = ctx.backend.onChange((up) => {
     if (disposed) return;
     engineDown.val = !up;

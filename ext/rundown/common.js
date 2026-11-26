@@ -31,7 +31,8 @@ const actionOf = (e) => {
  * Contributed cue items ([{ extension, id, icon?, address, value? | actions: [{ address, value }], match?, order? }])
  * → the items the Add menu and the cue lookups use. `{channel}` in an address is the contributor's first channel
  * (channelOf(ext)); an item whose extension has no channel yet is left out. The title is the contributor's locale
- * key `contributes.rundown.cue.<id>` in its own catalog (titleOf), else the id.
+ * key `contributes.rundown.cue.<id>` in its own catalog (titleOf), else the id. `template` keeps the unfilled
+ * actions, so a cue dropped from another panel can fill `{channel}` with the channel it was dragged from.
  */
 export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => null } = {}) {
   const out = [];
@@ -40,7 +41,11 @@ export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => 
     if (!extension || !id) continue;
     const channel = channelOf(extension);
     const fill = (a) => (typeof a !== 'string' || !a.includes('{channel}') ? a : channel ? a.replaceAll('{channel}', channel) : null);
-    const actions = (Array.isArray(e.actions) ? e.actions : [e]).map((action) => actionOf({ ...action, address: fill(action?.address) }));
+    const raw = (Array.isArray(e.actions) ? e.actions : [e]).map((action) => {
+      const address = typeof action?.address === 'string' ? action.address.trim() : '';
+      return Object.hasOwn(action ?? {}, 'value') ? { address, value: action.value } : { address };
+    });
+    const actions = raw.map((action) => actionOf({ ...action, address: fill(action.address) }));
     if (!actions.length || actions.some((action) => !action)) continue;
     const match = typeof e.match === 'string' && e.match.trim() ? fill(e.match.trim()) : actions[0].address;
     if (!match || !isValidSubject(match, true)) continue;
@@ -48,15 +53,42 @@ export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => 
       id: `${extension}.${id}`,
       extension,
       title: String(titleOf(e) ?? id),
-      icon: typeof e.icon === 'string' && e.icon ? e.icon : '⌁',
+      icon: typeof e.icon === 'string' && e.icon ? e.icon : 'actions',
       address: actions[0].address,
       actions,
+      template: raw,
       match,
       order: e.order != null && Number.isFinite(Number(e.order)) ? Number(e.order) : CUE_ORDER,
     });
   }
   out.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
   return out;
+}
+
+/**
+ * The cue a drag & drop payload names (`{ item, channel?, value?, title?, actions? }`, see ui-kit's
+ * `cueDrag`): the contributed cue item's actions, filled from the drop. `value` fills the item's first
+ * action; `actions` replaces them verbatim. `{channel}` fills with the payload's channel (the one the
+ * operator dragged from) or else the contributor's first channel, like the item's own addresses.
+ * Null when the payload names no known item or nothing can be filled.
+ */
+export function cueFromDrop(payload, { items, channelOf = () => null } = {}) {
+  const item = (items ?? []).find((x) => x.id === payload?.item) ?? null;
+  if (!item) return null;
+  const channel = String(payload?.channel ?? '').trim() || channelOf(item.extension);
+  const fill = (a) => (typeof a !== 'string' || !a.includes('{channel}') ? a : channel ? a.replaceAll('{channel}', channel) : null);
+  const build = (a) => actionOf({ ...a, address: fill(addressOfAction(a)) });
+  const actions = (
+    Array.isArray(payload?.actions) && payload.actions.length
+      ? payload.actions.map(build)
+      : (Array.isArray(item.template) && item.template.length ? item.template : item.actions).map((a, i) => {
+          const built = build(a);
+          return built && i === 0 && payload?.value != null ? { ...built, value: payload.value } : built;
+        })
+  ).filter(Boolean); // one that cannot be filled is left out
+  if (!actions.length) return null;
+  const title = typeof payload?.title === 'string' ? payload.title.trim().slice(0, 80) : '';
+  return { ...(title ? { title } : {}), actions };
 }
 
 /** The address of an action ('' for a fresh action). */
@@ -158,7 +190,9 @@ export function nameOf(item, t, items) {
   const v = action.value;
   const text = typeof v === 'string' ? v.trim() : '';
   let m;
-  if (a === 'lyrics.song' || /^media\.[^.]+\.file$/.test(a)) return leafName(v) || cue?.title || a;
+  if (a === 'lyrics.song') return leafName(v) || cue?.title || a;
+  // A media cue is named by its file name, extension included — the library and the transport show it the same way.
+  if (/^media\.[^.]+\.file$/.test(a)) return String(v ?? '').split('/').pop().trim() || cue?.title || a;
   if (a === 'bible.ref' || /^ograf\.[^.]+\.[^.]+\.graphic$/.test(a)) return text || cue?.title || a;
   if ((m = /^dmx\.[^.]+\.ch\.(\d+)$/.exec(a))) return `${cue?.title ?? 'DMX'} ${m[1]}`;
   if (/^dmx\.[^.]+\.master$/.test(a)) return cue?.title ?? a;
@@ -251,7 +285,13 @@ export function rundown(ctx) {
       .catch((err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error'));
     return queue;
   };
-  return { request, mutate, cues };
+  return {
+    request,
+    mutate,
+    cues,
+    /** The cue a dropped payload names (ui-kit's `cueDrop`), or null when it names no cue item. */
+    cueFrom: (payload) => cueFromDrop(payload, { items: cues.list(), channelOf }),
+  };
 }
 
 export const CSS = `
@@ -270,9 +310,15 @@ export const CSS = `
 .rd-cue:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .rd-cue.sel { background:var(--select); }
 .rd-cue.onair { background:color-mix(in srgb, var(--tally) 12%, var(--panel)); }
-.rd-cue.onair::before, .rd-cue.up::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; pointer-events:none; }
+.rd-cue.onair::before, .rd-cue.up::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:2; pointer-events:none; }
 .rd-cue.onair::before { background:var(--tally); }
 .rd-cue.up::before { background:color-mix(in srgb, var(--ok) 65%, transparent); }
+/* Auto-continue countdown behind the on-air row: the sweep's width is time left before the next cue fires. */
+.rd-cue > :not(.rd-progress) { position:relative; z-index:1; }
+.rd-progress { position:absolute; inset:0; z-index:0; pointer-events:none; transform-origin:left;
+  background:color-mix(in srgb, var(--tally) 16%, transparent); animation:rd-follow-progress linear forwards; }
+@keyframes rd-follow-progress { from { transform:scaleX(1); } to { transform:scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .rd-progress { animation:none; } }
 .rd-cue.onair .rd-n { color:var(--err-text); }
 .rd-cue.up .rd-n { color:var(--ok); }
 .rd-cue.off .rd-main, .rd-cue.off .rd-flags { opacity:.45; }

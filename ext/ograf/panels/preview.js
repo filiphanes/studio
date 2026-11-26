@@ -103,8 +103,9 @@ export function mount(el, ctx) {
   });
   muteToggle.el.setAttribute('aria-label', t(muted ? 'preview.unmute' : 'preview.mute'));
   muteToggle.el.setAttribute('aria-pressed', String(muted));
-  ctx.header.addButton({ icon: '↻', title: t('compositor.reloadPreview'), onClick: () => frame.contentWindow?.location.reload() });
-  ctx.header.addButton({ icon: '↗', title: t('layers.openOutput'), onClick: () => window.open(`${RENDERER_PAGE}?renderer=${encodeURIComponent(channel ?? '')}`, '_blank', 'noopener') });
+  ctx.header.addSpacer();
+  ctx.header.addButton({ icon: 'refresh', title: t('compositor.reloadPreview'), onClick: () => frame.contentWindow?.location.reload() });
+  ctx.header.addButton({ icon: 'external', title: t('layers.openOutput'), onClick: () => window.open(`${RENDERER_PAGE}?renderer=${encodeURIComponent(channel ?? '')}`, '_blank', 'noopener') });
 
   setSrc(channel);
 

@@ -117,7 +117,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
           { address: '', value: null }, // an action still being written: skipped
         ],
       },
-      { id: 'cue-b', title: 'B', actions: [{ address: '$bus.probe.b' }], continue: 'follow', postWait: 250 },
+      { id: 'cue-b', title: 'B', actions: [{ address: '$bus.probe.b' }], continue: 'follow', postWait: 1000 },
       { id: 'cue-c', title: 'C', actions: [{ address: '$bus.probe.c', value: { n: 3 } }] },
       { id: 'cue-d', title: 'D', enabled: false, actions: [{ address: '$bus.probe.d' }] },
       { id: 'cue-e', title: 'E', actions: [{ address: '$bus.probe.e' }] },
@@ -141,7 +141,10 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   // GO → cue-a: the parameter write, the publish and the command all happened, playhead on cue-a.
   await bus.kv.put('lyrics.index', 5);
   await go();
-  assert.equal((await live())?.cue, 'cue-a');
+  const first = await live();
+  assert.equal(first?.cue, 'cue-a');
+  assert.equal(first.followAt, 0, 'a manual cue publishes no follow schedule');
+  assert.equal(first.followDuration, 0);
   assert.equal(await bus.kv.fetch('rundown.probe'), 'written');
   assert.equal(await bus.kv.fetch('lyrics.index'), -1, 'the lyrics clear command moved its parameter');
   assert.equal(count('probe.a'), 1);
@@ -149,12 +152,28 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   assert.equal((await live()).index, 0);
   assert.equal((await live()).list, 'show');
 
-  // GO → cue-b; its follow chain fires cue-c by itself after 250 ms.
+  // GO → cue-b; the live record publishes the scheduled follow (hub clock), then the chain fires cue-c.
   await go();
   assert.equal((await live())?.cue, 'cue-b');
+  const scheduled = await until(
+    async () => {
+      const rec = await live();
+      return rec?.cue === 'cue-b' && rec.followAt > 0 ? rec : null;
+    },
+    { what: 'the follow schedule in rundown.live' },
+  );
+  assert.equal(scheduled.followDuration, 1000, 'the wait is the published schedule duration');
+  const remaining = scheduled.followAt - bus.now();
+  assert.ok(remaining > 0 && remaining <= 1100, `the follow deadline is ahead of the hub clock (${remaining} ms left)`);
   await until(() => count('probe.b') === 1, { what: 'probe.b' });
   assert.ok(fired.find((f) => f.subject === 'probe.b')?.data == null, 'no payload arrives as null');
-  await until(async () => (await live())?.cue === 'cue-c', { timeout: 5000, what: 'the chain to fire cue-c' });
+  await until(
+    async () => {
+      const rec = await live();
+      return rec?.cue === 'cue-c' && rec.followAt === 0 && rec.followDuration === 0 ? rec : null;
+    },
+    { timeout: 5000, what: 'the chain to fire cue-c and clear its schedule' },
+  );
   await until(() => count('probe.c') === 1, { what: 'probe.c' });
   assert.deepEqual(fired.find((f) => f.subject === 'probe.c')?.data, { n: 3 });
 
@@ -204,8 +223,14 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   assert.equal((await live())?.cue, 'cue-b');
   const probeC = count('probe.c');
   await bus.request('command.rundown.back');
-  assert.equal((await live())?.cue, 'cue-a');
-  await wait(700);
+  await until(
+    async () => {
+      const rec = await live();
+      return rec?.cue === 'cue-a' && rec.followAt === 0 && rec.followDuration === 0 ? rec : null;
+    },
+    { what: 'the cancelled follow schedule to clear' },
+  );
+  await wait(1200);
   assert.equal(count('probe.c'), probeC, 'the cancelled chain did not fire');
 
   // Taking an unknown cue fails without moving the playhead (the event names the parameter).
@@ -217,7 +242,10 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
 
   // Reset; the engine registered its commands (GO has Space and g by default) and serves them.
   await bus.request('command.rundown.reset');
-  assert.equal((await live())?.cue, null);
+  const resetLive = await live();
+  assert.equal(resetLive?.cue, null);
+  assert.equal(resetLive.followAt, 0);
+  assert.equal(resetLive.followDuration, 0);
   const manifest = await (await fetch(`http://127.0.0.1:${hub.port}/ext/rundown/manifest.json`)).json();
   assert.deepEqual(manifest.commands.go.keys, ['space', 'g'], 'the declaration is the manifest');
   assert.equal(manifest.commands.jump, undefined, 'firing a cue is the rundown.cue parameter, not a command');

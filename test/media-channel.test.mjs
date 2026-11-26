@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   channelAccepts,
   formatMediaTime,
+  isMediaTransport,
   mediaElapsed,
   mediaEnded,
   mediaKindOfFile,
@@ -10,7 +11,7 @@ import {
   mediaSync,
   mediaTitle,
   mediaVisible,
-} from '../ext/media/media-channel.js';
+} from '../public/media-channel.js';
 
 test('media files map to the channel kinds', () => {
   assert.equal(mediaKindOfFile('/files/ograf/media/loop.MP4?x=1'), 'video');
@@ -27,6 +28,15 @@ test('media visibility follows the file and the blank state', () => {
   assert.equal(mediaVisible(live), true);
   assert.equal(mediaVisible({ ...live, blank: true }), false);
   assert.equal(mediaVisible({ ...live, file: null }), false);
+});
+
+test('a live record shape is a timed transport whatever extension owns it', () => {
+  assert.equal(isMediaTransport({ file: 'clip.mp4', startedAt: 1000 }), true);
+  assert.equal(isMediaTransport({ file: 'clip.mp4', itemKind: 'video' }), true);
+  assert.equal(isMediaTransport({ file: 'clip.mp4', paused: true }), true);
+  assert.equal(isMediaTransport({ file: 'clip.mp4' }), false);
+  assert.equal(isMediaTransport({ text: 'lyrics', visible: true }), false);
+  assert.equal(isMediaTransport(null), false);
 });
 
 test('elapsed comes from the playback origin, not from reports', () => {
@@ -46,7 +56,7 @@ test('time and title helpers stay compact', () => {
   assert.equal(formatMediaTime(7), '0:07');
   assert.equal(formatMediaTime(62), '1:02');
   assert.equal(formatMediaTime(3661), '1:01:01');
-  assert.equal(mediaTitle('/files/ograf/media/My Loop.mp4'), 'My Loop');
+  assert.equal(mediaTitle('/files/ograf/media/My Loop.mp4'), 'My Loop.mp4');
 });
 
 test('the playhead holds at, or loops inside, the file end', () => {

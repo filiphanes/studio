@@ -94,6 +94,8 @@ const ICONS = {
   skipBack: '<path d="M19 20 9 12l10-8v16Z" fill="currentColor" stroke="none"/><path d="M5 19V5"/>',
   labels: '<path d="M4 5h16M4 12h10M4 19h13"/>',
   circle: '<circle cx="12" cy="12" r="8"/>',
+  lock: '<rect x="4" y="10.5" width="16" height="10"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/>',
+  unlock: '<rect x="4" y="10.5" width="16" height="10"/><path d="M8 10.5V7a4 4 0 0 1 7.9-1"/>',
 };
 
 // Friendly aliases for names third-party panels tend to guess.
@@ -112,7 +114,7 @@ Object.assign(ICONS, {
 });
 
 const GLYPH_ICONS = {
-  '⌫': 'trash', '↺': 'reset', '↻': 'refresh', '⟳': 'refresh', '▶': 'play', '▷': 'play', '❚❚': 'pause', '●': 'record',
+  '⌫': 'trash', '↺': 'reset', '⟲': 'reset', '↻': 'refresh', '⟳': 'refresh', '▶': 'play', '▷': 'play', '❚❚': 'pause', '●': 'record',
   '■': 'stop', '★': 'star', '☆': 'star', '↗': 'external', '⊞': 'expand', '⊟': 'collapse', '×': 'close', '✕': 'close',
   '＋': 'plus', '+': 'plus', '−': 'minus', '▲': 'arrowUp', '▼': 'arrowDown', '◀': 'chevronLeft',
   '◫': 'splitH', '⛶': 'maximize', '⧉': 'copy', '⌖': 'crosshair', '⇪': 'upload', '◉': 'dot',

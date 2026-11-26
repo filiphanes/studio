@@ -88,10 +88,6 @@ func Run(ctx context.Context, cfg *Config, log *Logger) error {
 			h.kv.Put("layout."+id, layout)
 		}
 	}
-	if err := h.pers.Start(ctx); err != nil {
-		return err
-	}
-
 	h.ext = newManager(cfg, h.kv, h.nc, h.pers, log)
 	h.files = &FileStore{root: cfg.FilesDir, maxBytes: cfg.FilesMaxBytes, nc: h.nc, isNamespace: func(ns string) bool {
 		return ns == "shared" || h.ext.HasExtension(ns)
@@ -105,6 +101,11 @@ func Run(ctx context.Context, cfg *Config, log *Logger) error {
 		}
 	}()
 	if err := h.ext.Init(); err != nil {
+		return err
+	}
+	// Persistence follows the bucket only after every extension's saved keys are back in KV: its watcher's first
+	// pass sees the values Load already holds, so restoring at boot arms no save and echoes nothing.
+	if err := h.pers.Start(ctx); err != nil {
 		return err
 	}
 	h.startMDNS()

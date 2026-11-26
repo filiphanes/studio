@@ -15,6 +15,9 @@
  *   form.el / form.set(value) / form.showErrors(errors)
  *   onChange(segments, value)     segments is a path: [] for the root, ['channels', 0, 'name'] inside arrays
  *
+ *   const filePicker = createFilePicker(files, { dir: 'media', onError });
+ *   filePicker(anchor, (url) => …)              the menu handler for the `filePicker` option above
+ *
  * A whole record is one form: nested objects become field groups, arrays become repeaters, and `x-ui.widget`
  * names a control the panel supplies (unknown widgets fall back to the schema type). Validation is soft: the
  * form displays `schema.*` messages and blocks only writes that break type/range/enum/pattern rules.
@@ -219,6 +222,39 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
     node.setAttribute('aria-readonly', 'true');
   }
   return { el: node, set, id };
+}
+
+/**
+ * The file menu behind a schema `file` field: `(anchor, onPick)` opens a popover listing `dir` with an
+ * upload item; a picked or uploaded file calls `onPick(url)`. `files` is a `ctx.files`-style API
+ * (public/files.js), scoped to the owner of the folder (`ctx.files.in(extId)` for another extension's schema).
+ */
+export function createFilePicker(files, { dir = 'media', accept = 'image/*,video/*,audio/*,application/pdf', uploadLabel = 'Upload…', groupLabel = 'Media', onError = null } = {}) {
+  return async (anchor, onPick) => {
+    let items = [];
+    try {
+      items = (await files.list(dir)).filter((f) => f.type === 'file');
+    } catch {
+      /* an empty folder and an unreachable backend both leave only the upload item */
+    }
+    const picker = Object.assign(document.createElement('input'), { type: 'file', accept, hidden: true });
+    picker.onchange = async () => {
+      const file = picker.files?.[0];
+      if (!file) return;
+      try {
+        onPick?.((await files.upload(file, dir)).url);
+      } catch (err) {
+        onError?.(err);
+      }
+    };
+    // schema-form is imported by Node tests too, where ui-kit's vanjs-core import cannot resolve.
+    const { openMenu } = await import('./ui-kit.js');
+    openMenu(anchor, [
+      { icon: 'upload', label: uploadLabel, onClick: () => picker.click() },
+      ...(items.length ? ['-', { group: groupLabel }] : []),
+      ...items.map((f) => ({ icon: 'dot', label: f.name, title: f.url, onClick: () => onPick?.(f.url) })),
+    ]);
+  };
 }
 
 // ───────────────────────── whole-record forms ─────────────────────────

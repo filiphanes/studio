@@ -7,7 +7,7 @@
  * while scrubbing does not lose the drag.
  */
 import { clamp } from '@studio/ui-kit';
-import { formatMediaTime } from './media-channel.js';
+import { formatMediaTime } from '@studio/media-channel';
 
 /** Seconds; neither marker may cross the other. */
 export const MIN_TRIM = 0.2;

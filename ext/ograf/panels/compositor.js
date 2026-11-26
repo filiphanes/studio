@@ -313,16 +313,16 @@ export function mount(el, ctx) {
     const above = slots.find((n) => n > l.layer);
     const below = [...slots].reverse().find((n) => n < l.layer);
     openMenu(anchor, [
-      { icon: '⛶', label: t('compositor.fit'), onClick: () => set(null) },
-      { icon: '✛', label: t('compositor.center'), onClick: () => set({ x: (W - tr.w) / 2, y: (H - tr.h) / 2 }) },
-      { icon: '↔', label: t('compositor.centerH'), onClick: () => set({ x: (W - tr.w) / 2 }) },
-      { icon: '↕', label: t('compositor.centerV'), onClick: () => set({ y: (H - tr.h) / 2 }) },
-      { icon: '⟲', label: t('compositor.resetRotation'), disabled: !tr.rotation, onClick: () => set({ rotation: 0 }) },
-      { icon: '✂', label: t('compositor.resetCrop'), disabled: !Object.values(tr.crop).some(Boolean), onClick: () => set({ crop: { l: 0, t: 0, r: 0, b: 0 }, w: tr.w * (W / Math.max(1, W - tr.crop.l - tr.crop.r)), h: tr.h * (H / Math.max(1, H - tr.crop.t - tr.crop.b)) }) },
+      { icon: 'maximize', label: t('compositor.fit'), onClick: () => set(null) },
+      { icon: 'crosshair', label: t('compositor.center'), onClick: () => set({ x: (W - tr.w) / 2, y: (H - tr.h) / 2 }) },
+      { icon: 'arrowLeftRight', label: t('compositor.centerH'), onClick: () => set({ x: (W - tr.w) / 2 }) },
+      { icon: 'arrowUpDown', label: t('compositor.centerV'), onClick: () => set({ y: (H - tr.h) / 2 }) },
+      { icon: 'reset', label: t('compositor.resetRotation'), disabled: !tr.rotation, onClick: () => set({ rotation: 0 }) },
+      { icon: 'crop', label: t('compositor.resetCrop'), disabled: !Object.values(tr.crop).some(Boolean), onClick: () => set({ crop: { l: 0, t: 0, r: 0, b: 0 }, w: tr.w * (W / Math.max(1, W - tr.crop.l - tr.crop.r)), h: tr.h * (H / Math.max(1, H - tr.crop.t - tr.crop.b)) }) },
       '-',
       // forward/backward exchange the whole slot with the nearest one above/below, or step one number when there is none
-      { icon: '▲', label: t('compositor.forward'), disabled: l.layer >= 999, onClick: () => O.run('move', { renderer: channel, graphicInstanceId: l.instanceId, key: l.key, layer: l.layer, to: above ?? l.layer + 1, swap: true }) },
-      { icon: '▼', label: t('compositor.backward'), disabled: l.layer === 0, onClick: () => O.run('move', { renderer: channel, graphicInstanceId: l.instanceId, key: l.key, layer: l.layer, to: below ?? l.layer - 1, swap: true }) },
+      { icon: 'arrowUp', label: t('compositor.forward'), disabled: l.layer >= 999, onClick: () => O.run('move', { renderer: channel, graphicInstanceId: l.instanceId, key: l.key, layer: l.layer, to: above ?? l.layer + 1, swap: true }) },
+      { icon: 'arrowDown', label: t('compositor.backward'), disabled: l.layer === 0, onClick: () => O.run('move', { renderer: channel, graphicInstanceId: l.instanceId, key: l.key, layer: l.layer, to: below ?? l.layer - 1, swap: true }) },
     ]);
     setTimeout(() => anchor.remove(), 0);
   });
@@ -347,7 +347,7 @@ export function mount(el, ctx) {
     title: t('layers.renderer'),
   });
   ctx.header.addToggle({
-    icon: '⌖',
+    icon: 'crosshair',
     label: t('compositor.snap'),
     title: t('compositor.snapTitle'),
     value: snap,
@@ -357,7 +357,7 @@ export function mount(el, ctx) {
     },
   });
   ctx.header.addToggle({
-    icon: '▭',
+    icon: 'frame',
     label: t('compositor.safe'),
     title: t('compositor.safeTitle'),
     value: safe,
@@ -368,8 +368,8 @@ export function mount(el, ctx) {
     },
   });
   ctx.header.addSpacer();
-  ctx.header.addButton({ icon: '↻', title: t('compositor.reloadPreview'), onClick: () => frame.contentWindow?.location.reload() });
-  ctx.header.addButton({ icon: '↗', title: t('layers.openOutput'), onClick: () => window.open(`${RENDERER_PAGE}?renderer=${encodeURIComponent(channel ?? '')}`, '_blank', 'noopener') });
+  ctx.header.addButton({ icon: 'refresh', title: t('compositor.reloadPreview'), onClick: () => frame.contentWindow?.location.reload() });
+  ctx.header.addButton({ icon: 'external', title: t('layers.openOutput'), onClick: () => window.open(`${RENDERER_PAGE}?renderer=${encodeURIComponent(channel ?? '')}`, '_blank', 'noopener') });
 
   let offState = null;
   const watch = (rid) => {
