@@ -1,12 +1,12 @@
 /** kv-browser panel of the shell extension (moved from the shell's built-in panels). */
 import van from 'vanjs-core';
-import { throttle } from '@studio/ui-kit';
+import { openMenu, throttle } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t } from '@studio/i18n';
-import { createFilePicker, recordForm } from '@studio/schema-form';
+import { createFilePicker, linkString, recordForm } from '@studio/schema-form';
 import { applyAtPath, pathKey } from '@studio/schema-registry';
 import { onSchemasChange, schemaFor, schemaT } from '@studio/schemas';
-import { storeColumns, storedColumns, useStyle } from '../common.js';
+import { copyText, storeColumns, storedColumns, useStyle } from '../common.js';
 
 export const icon = 'kv'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 
@@ -89,6 +89,27 @@ export function mount(el, ctx) {
     timers.set(key, setTimeout(() => flush(key), 220));
   };
 
+  /** The ⌁ per-field menu: the strings other tools consume — the record's key and its "<key>#<path>" link. */
+  const fieldMenu = (key, path) => {
+    const btn = button({ type: 'button', class: 'sf-mini sc-btn sc-btn-xs', title: t('kv.refTitle') }, ctx.ui.iconEl('actions', { size: 11 }));
+    btn.onclick = (e) => {
+      const link = linkString(key, path.map(String).join('.'));
+      openMenu(
+        e.currentTarget,
+        [
+          { icon: 'copy', label: t('kv.copyKey'), title: key, onClick: () => copyRef(key) },
+          ...(link === key ? [] : [{ icon: 'copy', label: t('kv.copyLink'), title: link, onClick: () => copyRef(link) }]),
+        ],
+        { fromKeyboard: e.detail === 0 },
+      );
+    };
+    return btn;
+  };
+  const copyRef = async (text) => {
+    const ok = await copyText(text);
+    ctx.toast?.(ok ? t('table.copied') : t('table.copyFailed'), ok ? 'ok' : 'error', 1500);
+  };
+
   const formOf = (key, row) => {
     const hit = schemaFor(key);
     if (!hit) return null;
@@ -99,6 +120,7 @@ export function mount(el, ctx) {
       const form = recordForm(hit.schema, row.value, {
         root: hit.root,
         onChange: (segments, value) => queueField(key, segments, value),
+        fieldActions: (_fieldKey, path) => fieldMenu(key, path),
         idPrefix: `kv-${ctx.instanceId}-${key.replace(/[^a-zA-Z0-9_-]+/g, '_')}`,
         t: schemaT(hit.extId),
         filePicker: createFilePicker(ctx.files.in(hit.extId), {

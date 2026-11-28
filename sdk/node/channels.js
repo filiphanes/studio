@@ -20,10 +20,35 @@
  * value. A deleted channel takes its parameters with it: once the listeners have run, every key under
  * `<ext>.<id>.` is deleted — unless a listener kept the channel by writing its record back (OGraf refuses to
  * remove a renderer that still has sources), and never when the deletion was rejected or restored.
+ *
+ * Some ids are not channels at all: every literal second segment of the manifest's `<id>.…` property patterns
+ * is reserved (see `reservedChannelIds`) because it names an extension-level collection — `input` in
+ * `playout.input.>`, `presets` in `ograf.presets.*`. A channel of that name would have its purge delete the
+ * collection, so a write to `channel.<id>.<reserved>` is rejected before any listener runs (the record is
+ * removed, `event.<id>.error` with `code: "reserved"`), and the purge never touches `<id>.<reserved>.>`.
  */
 import { createValues } from './values.js';
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+
+/**
+ * The channel ids a manifest reserves (a `Set` of strings): for every `properties` pattern `<id>.<seg>.…`
+ * whose second segment `<seg>` is a literal (not `*` or `>`), `<seg>` is reserved. Exported for panels, which
+ * hold the same resolved manifest (`/ext/<id>/manifest.json`) and must not offer a reserved name.
+ */
+export function reservedChannelIds(manifest) {
+  const out = new Set();
+  const id = manifest?.id;
+  const properties = manifest?.properties;
+  if (typeof id !== 'string' || !id || typeof properties !== 'object' || properties === null) return out;
+  for (const pattern of Object.keys(properties)) {
+    const segs = String(pattern).split('.');
+    const seg = segs[1];
+    if (segs[0] !== id || segs.length < 2 || !seg || seg === '*' || seg === '>') continue;
+    out.add(seg);
+  }
+  return out;
+}
 
 export function createChannels({ id, kv, warn = console.warn, properties = {}, events, params }) {
   const prefix = `channel.${id}.`;
@@ -31,6 +56,7 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
   // entries, own-write echoes and CAS restores. A standalone caller passes `properties`/`events` instead.
   const state = params?.values ?? params ?? createValues({ id, kv, events, properties, warn });
   const report = events ?? state.events;
+  const reserved = reservedChannelIds({ id, properties }); // ids naming `<id>.<seg>.…` collections, never channels
   const listeners = new Set();
   let queue = Promise.resolve();
   let started = null;
@@ -56,6 +82,7 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
   };
   /** A deleted channel's parameters go with it, unless a listener put the record back. */
   const purge = async (instanceId) => {
+    if (reserved.has(instanceId)) return; // `<id>.<reserved>.>` is the extension's own collection, not parameters
     if ((await kv.get(`${prefix}${instanceId}`)) !== undefined) return;
     const keys = await kv.keys(`${id}.${instanceId}.>`);
     await Promise.allSettled(keys.map((key) => kv.delete(key)));
@@ -64,6 +91,16 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
     const instanceId = key.slice(prefix.length);
     const echo = await state.takeEcho(key, meta.revision, value === undefined);
     if (echo?.silent) return;
+    // A reserved id names an extension-level collection: reject before any listener runs, exactly as an
+    // invalid record — the value is put back (here: the record removed, it never had a good value), with an
+    // event. A deletion of such a record is the desired state and passes silently: no listener, no purge.
+    if (reserved.has(instanceId)) {
+      if (value !== undefined) {
+        report?.error('error', `${key} is a reserved channel id`, { code: 'reserved', address: key, data: { value } });
+        await state.restore(key, state.get(key), meta.revision);
+      }
+      return;
+    }
     const previous = state.get(key);
     if (value !== undefined) {
       const checked = await state.check(key, value, meta.revision);

@@ -96,12 +96,6 @@
   "inspector.resetDataTitle": "Nastaviť všetky polia na predvolené hodnoty grafiky",
   "inspector.addrTitle": "Adresa na zbernici: zverejnením jednoduchej hodnoty sem nastavíte toto pole (funguje aj z ľubovoľného klienta NATS)",
   "inspector.copy": "Skopírovať adresu",
-  "inspector.unlink": "Zrušiť prepojenie",
-  "inspector.linkTitle": "Napĺňať toto pole z kľúča KV: piesne, Biblia, mediálny kanál alebo iná hodnota",
-  "inspector.linkKey": "Iný kľúč KV…",
-  "inspector.linkKeyTitle": "Prepojiť ľubovoľný kľúč KV: \"<kľúč>\" alebo \"<kľúč>#<cesta>\"",
-  "inspector.linkPrompt": "Kľúč KV na prepojenie (\"<kľúč>\" alebo \"<kľúč>#<cesta>\", napr. lyrics.live#text); prázdne zruší prepojenie:",
-  "inspector.linkInvalid": "„{link}“ nie je prepojenie na kľúč KV",
   "inspector.showWith": "Zobraziť / skryť s",
   "inspector.showWithNone": "— (ručne)",
   "inspector.layer": "Vrstva",
@@ -199,5 +193,6 @@
   "schemas.source.state": "Načítaná inštancia",
   "schemas.source.state.description": "Zapisuje backend OGraf: načítaná grafika, id inštancie a krok",
   "contributes.rundown.cue.graphic": "Grafika",
-  "outputs.renderer": "Renderer"
+  "outputs.renderer": "Renderer",
+  "outputs.key": "Renderer (priehľadný)"
 }

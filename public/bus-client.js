@@ -54,12 +54,16 @@ function wire(data) {
 
 export class BusClient {
   /**
-   * @param {string|null} url  a fixed NATS WebSocket URL; null (default) discovers it from the hub
-   * @param {{ hub?: string, name?: string, service?: { name, version?, description? } }} opts
+   * @param {string|null} url  a fixed NATS URL; null (default) discovers the WebSocket URL from the hub
+   * @param {{ hub?: string, name?: string, service?: { name, version?, description? }, connect?: Function }} opts
    *   hub: the hub's HTTP origin (default: this page's) · service: how this client's serve() endpoints are announced
+   *   connect: the nats.js connect function matching `url` (default wsconnect). Node backends pass the TCP
+   *   transport's (sdk/node/vendor/nats-transport-node.js) with the hub's nats:// URL; this file stays
+   *   browser-safe because it never imports a Node module itself.
    */
-  constructor(url = null, { hub, name = 'studio-browser', service = {} } = {}) {
+  constructor(url = null, { hub, name = 'studio-browser', service = {}, connect = wsconnect } = {}) {
     this._fixedUrl = url;
+    this._connect = connect;
     this.hub = hub ?? pageOrigin();
     this.name = name;
     this.url = url;
@@ -201,7 +205,10 @@ export class BusClient {
     this.url = url;
     let nc;
     try {
-      nc = await wsconnect({ servers: url, name: this.name, maxReconnectAttempts: -1, reconnectTimeWait: 1000, pingInterval: 3000, maxPingOut: 3, ignoreClusterUpdates: true });
+      // noAsyncTraces: nats.js otherwise builds two Error objects (stack captures) for every request — every
+      // KV put — in case it fails; with it the same errors are created only when one does. request() below
+      // gives failures its own messages anyway.
+      nc = await this._connect({ servers: url, name: this.name, maxReconnectAttempts: -1, reconnectTimeWait: 1000, pingInterval: 3000, maxPingOut: 3, ignoreClusterUpdates: true, noAsyncTraces: true });
     } catch (err) {
       console.warn(`[bus] cannot connect to ${url}: ${err.message}`);
       return this._retryLater();

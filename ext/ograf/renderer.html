@@ -5,7 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>OGraf Renderer</title>
     <!-- OBS / vMix browser source: renderer.html?renderer=main at the renderer's size (1920×1080 by default).
-         The background is black; graphics are keyed over your program. -->
+         The background is black; graphics are keyed over your program. &bg=transparent (the "Renderer
+         (transparent)" output) makes the page transparent instead: alpha survives to the canvas, for
+         browser sources that composite it (wpesrc draw-background=false, cefsrc). -->
+    <!-- The transparent class lands on <html> before the first paint, hence this inline script (renderer.js
+         is a deferred module and would run after parsing). -->
+    <script>
+      if (new URLSearchParams(location.search).get('bg') === 'transparent') document.documentElement.classList.add('transparent');
+    </script>
     <style>
       html,
       body {
@@ -18,6 +25,12 @@
       /* Preview mode stays transparent: the consumer paints the backdrop — checkerboard in the Preview
          panel, black behind the Compositor's canvas. The program output uses the black default above. */
       html.preview body {
+        background: transparent;
+      }
+      /* The transparent output (?bg=transparent): the root element too — its background is the canvas —
+         so the page keeps alpha all the way out. */
+      html.transparent,
+      html.transparent body {
         background: transparent;
       }
       #stage {

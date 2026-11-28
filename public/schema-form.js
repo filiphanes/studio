@@ -11,12 +11,20 @@
  *   ed.id         the input id, for label[for]
  *   shortFieldLabel(p, key, t) / fieldInfo(p, key, t) / infoIcon(p, key, t)  the label + hover explanation
  *
- *   const form = recordForm(schema, value, { root, t, onChange, widgets, idPrefix, filePicker });
+ *   const form = recordForm(schema, value, { root, t, onChange, widgets, idPrefix, filePicker, fieldActions });
  *   form.el / form.set(value) / form.showErrors(errors)
  *   onChange(segments, value)     segments is a path: [] for the root, ['channels', 0, 'name'] inside arrays
+ *   fieldActions(key, path, node) a trailing cell element per field (the inspector's address menu)
  *
  *   const filePicker = createFilePicker(files, { onError });
  *   filePicker(anchor, (url) => …)              the menu handler for the `filePicker` option above
+ *
+ * The inspector field row (fieldRow) is one implementation of the label + control + trailing grammar; with a
+ * `link` option it also renders the live-link chrome shared by link-capable inspectors: a ⇠ badge naming the
+ * KV key that feeds the field (linkString/matchLink/describeLink over the declared values of schemas.js
+ * `linkTargets`), the link menu (linkMenuItems: the suggestions, "Other KV key…", Unlink), and the manual
+ * control locked while the field is linked. Link strings are "<key>" or "<key>#<path>"; the kit only renders
+ * and copies them — parsing and validation belong to the extension whose link parameters carry them.
  *
  * A whole record is one form: nested objects become field groups, arrays become repeaters, and `x-ui.widget`
  * names a control the panel supplies (unknown widgets fall back to the schema type). Validation is soft: the
@@ -257,6 +265,131 @@ export function createFilePicker(files, { uploadLabel = 'Upload…', groupLabel 
   };
 }
 
+// ───────────────────────── inspector field rows and live links ─────────────────────────
+
+/**
+ * The link string of a value: "<key>" or "<key>#<path>". This is only how the kit renders and copies link
+ * strings; the grammar itself (parsing and validation) is owned by the extension whose link parameters carry
+ * it (ext/ograf/state.js) — keep the two shapes in sync.
+ */
+export const linkString = (key, path = '') => (path ? `${key}#${path}` : key);
+
+/** A link string split for display: { key, path } (path '' = the whole value). Never a validation. */
+const splitLink = (link) => {
+  const at = String(link ?? '').indexOf('#');
+  return at < 0 ? { key: String(link ?? ''), path: '' } : { key: String(link).slice(0, at), path: String(link).slice(at + 1) };
+};
+
+/** The declared value a link points at ({ target, field }), or null when it names something else. */
+export function matchLink(link, targets = []) {
+  const { key, path } = splitLink(link);
+  const target = targets.find((x) => x.liveKey === key);
+  return target ? { target, field: target.fields.find((f) => f.path === path) ?? { path } } : null;
+}
+
+/** A link in a few words: "Lyrics · Text" for a declared value, else the link string itself. */
+export function describeLink(link, targets = [], { visibility = false } = {}) {
+  const m = matchLink(link, targets);
+  if (!m) return String(link ?? '');
+  if (visibility || !m.field.path) return m.target.label;
+  return `${m.target.label} · ${m.field.label ?? m.field.path}`;
+}
+
+/**
+ * The menu of one field's live link — the option bag `linkMenuItems` and `fieldRow`'s `link` share:
+ *   get()               the field's current link string, or null
+ *   set(link)           write it (null unlinks): the owner's link parameter
+ *   targets()           the declared linkable values (schemas.js `linkTargets(kv)`)
+ *   t, prompt           labels and the "Other KV key…" dialog; validate/onError check what it returns
+ */
+export function linkMenuItems(link, { visibility = false } = {}) {
+  const { get, set, targets = () => [], t = (k) => k, prompt, validate = () => true, onError = null } = link;
+  const items = targets().flatMap((target) => {
+    if (visibility) {
+      if (!target.visibility) return []; // records without a visibility value (media) follow their own transport
+      const str = linkString(target.liveKey, target.visibility);
+      return [{ icon: 'dot', label: target.label, active: get() === str, onClick: () => set(str) }];
+    }
+    return [
+      { group: target.label },
+      ...target.fields.map((f) => {
+        const str = linkString(target.liveKey, f.path);
+        return { icon: 'arrowLeft', label: f.label ?? f.path, title: str, active: get() === str, onClick: () => set(str) };
+      }),
+    ];
+  });
+  const other = async () => {
+    const ask = prompt ?? (await import('./ui-kit.js')).promptDialog;
+    const answer = (
+      await ask({
+        title: t('link.other'),
+        label: t('link.prompt'),
+        value: get() ?? '',
+        okLabel: t('common.ok'),
+        cancelLabel: t('common.cancel'),
+      })
+    )?.trim();
+    if (answer == null) return;
+    if (!answer) return set(null);
+    if (!validate(answer)) return onError?.(new Error(t('link.invalid', { link: answer })));
+    set(answer);
+  };
+  return [
+    ...items,
+    '-',
+    {
+      icon: 'actions',
+      label: t('link.other'),
+      title: get() && !matchLink(get(), targets()) ? get() : t('link.otherTitle'),
+      active: !!get() && !matchLink(get(), targets()),
+      onClick: other,
+    },
+    { icon: 'unlink', label: t('link.unlink'), disabled: !get(), onClick: () => set(null) },
+  ];
+}
+
+/**
+ * One inspector field row: the shared `sc-field` grammar (label + ⓘ, control cell, trailing cell) with the
+ * per-field chrome an inspector adds — `actions` in the trailing cell (the address menu) and `link` (a ⇠
+ * badge under the control naming the KV key that feeds the field, with the manual control locked while it
+ * does). Returns { el, sync }; call sync() when the link changes. recordForm builds every row with this.
+ */
+export function fieldRow(key, p, node, { t = null, required = false, actions = null, error = null, link = null } = {}) {
+  const id = node.id;
+  const labelEl = el(id ? 'label' : 'span', { class: 'sc-field-label', ...(id ? { for: id } : {}) }, el('b', {}, shortFieldLabel(p, key, t)), infoIcon(p, key, t));
+  const cell = el('div', { class: 'sf-control sc-field-control' }, node.el);
+  let sync = () => {};
+  if (link) {
+    const badge = el('button', { class: 'sf-link-badge', type: 'button', hidden: true });
+    cell.append(badge);
+    // Locked while linked: textual controls go read-only, the rest disabled — each keeps its own state.
+    const controls = node.el.matches('input, textarea, select, button') ? [node.el] : [...node.el.querySelectorAll('input, textarea, select, button')];
+    const base = controls.map((c) => ({ readOnly: c.readOnly, disabled: c.disabled }));
+    badge.onclick = async (e) => {
+      // schema-form is imported by Node tests too, where ui-kit's vanjs-core import cannot resolve.
+      const { openMenu } = await import('./ui-kit.js');
+      openMenu(badge, linkMenuItems(link), { fromKeyboard: e.detail === 0 });
+    };
+    sync = () => {
+      const current = link.get();
+      cell.classList.toggle('sf-linked', !!current);
+      badge.hidden = !current;
+      if (current) {
+        badge.textContent = `⇠ ${describeLink(current, link.targets?.() ?? [])}`;
+        badge.title = current;
+      }
+      controls.forEach((c, i) => {
+        const textual = c.localName === 'textarea' || (c.localName === 'input' && !['checkbox', 'radio', 'color', 'file', 'range'].includes(c.type));
+        if (textual) c.readOnly = !!current || base[i].readOnly;
+        else c.disabled = !!current || base[i].disabled;
+      });
+    };
+    sync();
+  }
+  if (error) cell.append(error);
+  return { el: el('div', { class: `sc-field${required ? ' sf-required' : ''}` }, labelEl, cell, actions), sync };
+}
+
 // ───────────────────────── whole-record forms ─────────────────────────
 
 const valueText = (v, p, t) => {
@@ -332,13 +465,11 @@ export function recordForm(schema, value, opts = {}) {
     emitTo(path, v);
   };
 
-  const fieldRow = (key, p, node, path, required) => {
-    const labelText = shortFieldLabel(p, key, t);
-    const id = node.id;
-    const labelEl = el(id ? 'label' : 'span', { class: 'sc-field-label', ...(id ? { for: id } : {}) }, el('b', {}, labelText), infoIcon(p, key, t));
+  const fieldActions = opts.fieldActions ?? null;
+  const row = (key, p, node, path, required) => {
     const errEl = el('div', { class: 'sf-err' });
     rowErrors.set(pathKey(path), errEl);
-    return el('div', { class: `sc-field${required ? ' sf-required' : ''}` }, labelEl, el('div', { class: 'sf-control sc-field-control' }, node.el, errEl));
+    return fieldRow(key, p, node, { t, required, error: errEl, actions: fieldActions ? fieldActions(key, path, node) : null }).el;
   };
 
   const buildScalar = (s, v, path) => {
@@ -385,7 +516,7 @@ export function recordForm(schema, value, opts = {}) {
       const p = deref(raw, root);
       const node = buildNode(p, obj[key], [...path, key]);
       nodes.set(key, node);
-      box.append(node.group ? node.el : fieldRow(key, p, node, [...path, key], required.has(key)));
+      box.append(node.group ? node.el : row(key, p, node, [...path, key], required.has(key)));
     }
     return {
       el: box,
@@ -469,7 +600,7 @@ export function recordForm(schema, value, opts = {}) {
   };
 
   rootNode = buildNode(root, current ?? emptyValue(root, root), []);
-  form.append(rootNode.group || rootNode.repeater || !(root?.titleKey || root?.title) ? rootNode.el : fieldRow('value', deref(root, root), rootNode, [], false));
+  form.append(rootNode.group || rootNode.repeater || !(root?.titleKey || root?.title) ? rootNode.el : row('value', deref(root, root), rootNode, [], false));
   showErrors(validator.validate(current ?? emptyValue(root, root)));
 
   return {

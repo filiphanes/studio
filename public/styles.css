@@ -247,6 +247,7 @@ textarea.sc-input {
 /* schema-form: the shared record editor used by the Rundown, KV Browser and Inspector. */
 .sf-inline { display: flex; gap: 1px; align-items: stretch; }
 .sf-control .sf-mini { min-height: 24px; padding: 0 8px; }
+.sc-field > .sf-mini { align-self: stretch; min-height: 24px; padding: 0 8px; }
 .sf-mini:disabled { opacity: 0.3; cursor: default; }
 .sf-mini .sc-ico { width: 11px; height: 11px; }
 .sf-info {
@@ -268,7 +269,28 @@ textarea.sc-input {
 .sf-form { display: flex; flex-direction: column; gap: 0; min-width: 0; }
 .sf-fields { display: flex; flex-direction: column; gap: 0; min-width: 0; }
 .sf-required > .sc-field-label b::after { content: ' *'; color: var(--warn); }
-.sf-control { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.sf-control { display: flex; flex-direction: column; justify-content: center; gap: 0; min-width: 0; }
+/* Linked fields (fieldRow's `link`): the control cell stacks the manual control over the ⇠ badge naming the
+   KV key that feeds the field, and the control dims and goes read-only while the link drives it. */
+.sf-control.sf-linked > :not(.sf-link-badge) { opacity: .55; }
+.sf-link-badge {
+  min-width: 0;
+  margin-top: 1px;
+  padding: 1px 5px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--text);
+  font: 11px/1.45 var(--sans);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.sf-link-badge[hidden] { display: none; }
+.sf-link-badge:hover, .sf-link-badge:focus-visible { background: color-mix(in srgb, var(--ok) 24%, transparent); outline: none; }
 .sf-check { align-self: center; }
 .sf-control > .sf-check { align-self: flex-start; }
 .sf-group { display: flex; flex-direction: column; gap: 0; padding-left: 7px; border-left: 1px solid var(--border); min-width: 0; }

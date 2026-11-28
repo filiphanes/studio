@@ -38,6 +38,11 @@
       "id": "renderer",
       "channel": true,
       "url": "renderer.html?renderer={channel}"
+    },
+    {
+      "id": "key",
+      "channel": true,
+      "url": "renderer.html?renderer={channel}&bg=transparent"
     }
   ],
   "properties": {

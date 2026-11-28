@@ -15,17 +15,22 @@ import { backendFiles } from './files.js';
 import { createChannels } from './channels.js';
 import { createParams } from './params.js';
 import { createPresenter } from './presenter.js';
+import { connect as tcpConnect } from './vendor/nats-transport-node.js';
 
 const info = JSON.parse(process.env.STUDIO_EXTENSION || '{}');
-if (!info.id || !process.env.STUDIO_NATS_WS_URL) {
-  console.error('sdk/node/host.js is started by the hub (STUDIO_EXTENSION and STUDIO_NATS_WS_URL are missing)');
+if (!info.id || !(process.env.STUDIO_NATS_URL || process.env.STUDIO_NATS_WS_URL)) {
+  console.error('sdk/node/host.js is started by the hub (STUDIO_EXTENSION and STUDIO_NATS_URL are missing)');
   process.exit(1);
 }
 
-// The same bus client as the browser (the official nats.js over WebSocket), so ctx.bus behaves exactly like a
-// panel's bus. The hub's NATS WebSocket listener is on loopback; /api/info gives the clock and the bucket.
-// Its serve() endpoints form the NATS service "<extension id>" (see `nats micro ls`).
-const bus = new BusClient(process.env.STUDIO_NATS_WS_URL, {
+// The same bus client as the browser, so ctx.bus behaves exactly like a panel's bus, but over the hub's loopback
+// TCP listener with the official Node transport (a length-prefixed stream straight into nats-server) instead of
+// WebSocket framing and masking; STUDIO_NATS_WS_URL remains the fallback for a hub that gives no TCP URL.
+// /api/info gives the clock and the bucket. Its serve() endpoints form the NATS service "<extension id>"
+// (see `nats micro ls`).
+const tcp = !!process.env.STUDIO_NATS_URL;
+const bus = new BusClient(tcp ? process.env.STUDIO_NATS_URL : process.env.STUDIO_NATS_WS_URL, {
+  connect: tcp ? tcpConnect : undefined,
   hub: process.env.STUDIO_HTTP_URL,
   name: `ext:${info.id}`,
   service: { name: info.id, version: /^\d+\.\d+\.\d+/.test(info.version ?? '') ? info.version : '0.0.0', description: info.name ?? '' },
@@ -74,8 +79,9 @@ const ctx = Object.freeze({
   bus: ctxBus,
   kv,
   params,
-  // Channels ride on the params pipeline: same manifest schema, echo tracking and CAS restores.
-  channels: createChannels({ id: info.id, kv: rawKv, params, events, warn: (...a) => console.warn(...a) }),
+  // Channels ride on the params pipeline: same manifest schema, echo tracking and CAS restores. The
+  // properties give the channel id guard its reserved ids (sdk/node/channels.js).
+  channels: createChannels({ id: info.id, kv: rawKv, params, properties, events, warn: (...a) => console.warn(...a) }),
   events,
   files: backendFiles(info.id, { root: process.env.STUDIO_FILES_DIR || path.resolve('files'), hub: process.env.STUDIO_HTTP_URL, bus: ctxBus }),
   commands: createCommands(info, ctxBus, declared),

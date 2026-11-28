@@ -96,12 +96,6 @@
   "inspector.resetDataTitle": "Reset every field to the graphic's default",
   "inspector.addrTitle": "Bus address: publish a plain value here to set this field (any NATS client works too)",
   "inspector.copy": "Copy the address",
-  "inspector.unlink": "Unlink",
-  "inspector.linkTitle": "Feed this field from a KV key: lyrics, the Bible, a media channel or any other value",
-  "inspector.linkKey": "Other KV key…",
-  "inspector.linkKeyTitle": "Link any KV key: \"<key>\" or \"<key>#<path>\"",
-  "inspector.linkPrompt": "KV key to link (\"<key>\" or \"<key>#<path>\", e.g. lyrics.live#text); empty unlinks:",
-  "inspector.linkInvalid": "\"{link}\" is not a KV key link",
   "inspector.showWith": "Show / hide with",
   "inspector.showWithNone": "— (manual)",
   "inspector.layer": "Layer",
@@ -199,5 +193,6 @@
   "schemas.source.state": "Loaded instance",
   "schemas.source.state.description": "Written by the OGraf backend: the loaded graphic, its instance id and step",
   "contributes.rundown.cue.graphic": "Graphic",
-  "outputs.renderer": "Renderer"
+  "outputs.renderer": "Renderer",
+  "outputs.key": "Renderer (transparent)"
 }

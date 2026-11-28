@@ -3,11 +3,12 @@
  *
  *   path(p)             where the file is on disk (read it directly, e.g. to scan a folder)
  *   url(p)              /files/<id>/<p>, for browsers and output pages
+ *   put(p, body, opts)  write through the hub's /files API (string, ArrayBuffer or JSON-able object)
  *   remove(p)
  *   onChange(fn({ op, path }))   every change in this namespace (the event event.<id>.file)
  *
- * Deletions go through the hub's /files API (public/files.js, the same client panels use), so the rules live in
- * one place, the hub: size limit, hidden names refused, and the event.<id>.file event.
+ * Writes and deletions go through the hub's /files API (public/files.js, the same client panels use), so the rules
+ * live in one place, the hub: size limit, hidden names refused, and the event.<id>.file event.
  */
 import path from 'node:path';
 import { createFiles } from '../../public/files.js';
@@ -23,6 +24,7 @@ export function backendFiles(namespace, { root, hub, bus }) {
   return Object.freeze({
     path: (rel) => path.join(dir, ...segments(rel)),
     url: (rel = '') => `/files/${namespace}/${segments(rel).map(encodeURIComponent).join('/')}`,
+    put: (rel, body, opts) => http.put(rel, body, opts),
     remove: (rel) => http.remove(rel),
     onChange: (fn) => http.onChange(fn),
   });

@@ -3,10 +3,9 @@
  * field subjects, declared live-record link suggestions and styles. Panels of one page share this module
  * instance, so a source picked in Sources or the Compositor shows up in the Inspector right away.
  */
-import { extensionTitle } from '@studio/extensions';
 import { createStore, promptDialog } from '@studio/ui-kit';
-import { linkRecords, onSchemasChange, schemaT } from '@studio/schemas';
-import { dataKey, formatLink, linkKey, paramKey, parseLink, watchRenderers, watchRendererState } from './state.js';
+import { linkRecords, linkTargets, onSchemasChange } from '@studio/schemas';
+import { dataKey, linkKey, paramKey, parseLink, watchRenderers, watchRendererState } from './state.js';
 
 export const RENDERER_PAGE = '/ext/ograf/renderer.html';
 
@@ -80,38 +79,14 @@ export function ograf(ctx) {
   ctx.bus.subscribe('event.ograf.presets', () => loadPresets());
   ctx.bus.on?.('status', (s) => s === 'online' && loadPresets());
 
-  // Link suggestions come from the read-only records extensions declare (public/schemas.js). A wildcard
-  // record such as media.*.live is one per channel.<ext>.<id> record, and the live key follows that id;
-  // a new presenter needs only its own manifest and catalog, never an OGraf change.
+  // Link suggestions come from the read-only records extensions declare; public/schemas.js resolves them to
+  // concrete keys (a wildcard record such as media.*.live is one per channel), so a new presenter needs only
+  // its own manifest and catalog, never an OGraf change.
   const sourceSubs = new Set();
   const notifySources = () => {
     for (const fn of sourceSubs) fn();
   };
-  const recordKeys = (rec) => {
-    if (!rec.pattern.includes('*')) return [{ key: rec.pattern }];
-    const keys = new Map(); // live key → the channel record that names it (null for a bare live key)
-    const tokens = rec.pattern.split('.');
-    if (tokens.length === 3 && tokens[1] === '*') {
-      for (const { key: channelKey, value } of ctx.kv.entries(`channel.${rec.extId}.*`)) {
-        const id = channelKey.slice(`channel.${rec.extId}.`.length);
-        keys.set(`${tokens[0]}.${id}.${tokens[2]}`, value);
-      }
-    }
-    for (const { key } of ctx.kv.entries(rec.pattern)) if (!keys.has(key)) keys.set(key, null);
-    return [...keys].map(([key, channel]) => ({ key, channel }));
-  };
-  const allPresenters = () =>
-    linkRecords().flatMap((rec) => {
-      const translate = schemaT(rec.extId);
-      const title = extensionTitle(rec.extId);
-      return recordKeys(rec).map(({ key, channel }) => ({
-        id: key,
-        liveKey: key,
-        label: rec.pattern.includes('*') && channel?.name ? `${title} · ${channel.name}` : title,
-        fields: rec.fields.map((f) => ({ path: f.path, label: f.titleKey ? translate(f.titleKey) : f.title ?? f.path })),
-        visibility: rec.visibility,
-      }));
-    });
+  const allPresenters = () => linkTargets(ctx.kv);
   const recordWatches = new Set();
   const syncRecordWatches = () => {
     for (const rec of linkRecords()) {
@@ -179,14 +154,9 @@ export function ograf(ctx) {
       // A drag writes many times a second: latest-wins (one write in flight per key).
       return (ctx.kv.set ?? ctx.kv.put)(paramKey(renderer, l.key, 'transform'), value).catch((err) => (fail(err), null));
     },
-    /** { link, key, path, presenter?, value? } feeding one source field, or null: `presenter`/`value` name the
-     *  suggestion the link matches (`<liveKey>#<value>`), when it matches one. */
+    /** The link string feeding one source field ("<key>" or "<key>#<path>"), or null. */
     linkOf(state, key, field) {
-      const link = state?.links?.[key]?.[field];
-      const p = parseLink(link);
-      if (!p) return null;
-      const s = allPresenters().find((x) => x.liveKey === p.key);
-      return { link, ...p, ...(s ? { presenter: s, value: p.path } : {}) };
+      return state?.links?.[key]?.[field] ?? null;
     },
     onLinks(fn) {
       sourceSubs.add(fn);
@@ -201,7 +171,6 @@ export function ograf(ctx) {
     link(renderer, key, field, link) {
       return put(linkKey(renderer, key, field), link || undefined);
     },
-    formatLink,
     parseLink,
     /** Next free layer number above the highest one. */
     nextLayer: (state) => (sourcesOf(state).length ? Math.max(...sourcesOf(state).map((l) => l.layer)) + 1 : 1),
@@ -379,16 +348,9 @@ export const CSS = `
 .og-dialog-head span { color:var(--text-faint); font-size:12px; }
 .og-dialog-body { max-height:60vh; overflow:auto; padding:4px 10px 8px; --field-label: clamp(58px, 30%, 120px); }
 .og-dialog-actions { display:flex; justify-content:flex-end; gap:1px; padding:8px 10px 9px; border-top:1px solid var(--border); }
+/* Linked data fields: the shared row chrome (public/schema-form.js fieldRow) dims and locks the control while
+   its link drives it; .og-mini.linked is the link button in the Show/hide row. */
 .og-mini.linked { color:var(--text); background:color-mix(in srgb, var(--ok) 15%, transparent); }
-/* Linked data fields: the control cell stacks the manual control over the live-link badge, and the control
-   dims and goes read-only while the owner keeps overwriting it. */
-.og-field-control { display:flex; flex-direction:column; justify-content:center; min-width:0; }
-.og-field-control.linked > :not(.og-link-badge) { opacity:.55; }
-.og-link-badge { min-width:0; margin-top:1px; padding:1px 5px; border:0; border-top:1px solid var(--border); border-radius:0;
-  background:color-mix(in srgb, var(--ok) 12%, transparent); color:var(--text); font:11px/1.45 var(--sans);
-  text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
-.og-link-badge[hidden] { display:none; }
-.og-link-badge:hover, .og-link-badge:focus-visible { background:color-mix(in srgb, var(--ok) 24%, transparent); outline:none; }
 /* Transform/Crop is a native disclosure: closed for a full-frame source, open when it has been moved/cropped
    or the operator opened it; the dot marks a non-default transform at a glance. */
 .og-sec.og-collapsible > summary.og-sec-h { margin-bottom:0; padding:2px 0 4px; cursor:pointer; list-style:none; }

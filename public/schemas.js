@@ -8,13 +8,14 @@
  *   commandSchemaFor('media.playPause')  → { extId: 'media', kind: 'command', pattern, schema, def } | null (its input)
  *   busSchemaFor('dmx.main.output')      → { extId: 'dmx', kind: 'bus', pattern, schema } | null   (a stream)
  *   linkRecords()                        → read-only records whose fields can feed another extension's links
+ *   linkTargets(kv)                      → those records resolved to concrete keys (the link menu's suggestions)
  *   schemaT(extId)                       → (key, params) => translated label in the owner's catalog
  *   onSchemasChange(fn)                  → schemas (or their catalogs) changed; re-render open forms
  *
  * `extensions.js` loads an extension's locale catalogs when its manifest arrives, so `schemaT` can resolve
  * `titleKey`/`descriptionKey` from the schema owner even in a shell panel (the KV Browser).
  */
-import { extensionList, onExtensionsChange } from './extensions.js';
+import { extensionList, extensionTitle, onExtensionsChange } from './extensions.js';
 import { t } from './i18n.js';
 import { linkableRecords, matchSchema, schemaEntries } from './schema-registry.js';
 
@@ -60,6 +61,41 @@ export const busSchemaFor = (subject) => matchSchema(entries, 'bus', subject);
  * `media.*.live`. The owner declares which fields are useful links; a consumer never hard-codes them.
  */
 export const linkRecords = () => linkableRecords(entries);
+
+/**
+ * The declared linkable values resolved to concrete keys: one target per live record,
+ * `{ liveKey, label, fields: [{ path, label }], visibility }`. A wildcard record (`media.*.live`) becomes one
+ * target per `channel.<ext>.<id>` record, named with that channel; labels resolve in the owner's catalog.
+ * This is the suggestion list a link menu shows (public/schema-form.js), so a new presenter — a live record
+ * with `x-ui.link` fields — needs no change here or in any inspector.
+ */
+export function linkTargets(kv) {
+  return linkRecords().flatMap((rec) => {
+    const translate = schemaT(rec.extId);
+    const title = extensionTitle(rec.extId);
+    return recordKeys(kv, rec).map(({ key, channel }) => ({
+      liveKey: key,
+      label: rec.pattern.includes('*') && channel?.name ? `${title} · ${channel.name}` : title,
+      fields: rec.fields.map((f) => ({ path: f.path, label: f.titleKey ? translate(f.titleKey) : f.title ?? f.path })),
+      visibility: rec.visibility,
+    }));
+  });
+}
+
+/** The concrete keys one linkable record covers: its pattern, or one key per channel record for a wildcard. */
+function recordKeys(kv, rec) {
+  if (!rec.pattern.includes('*')) return [{ key: rec.pattern }];
+  const keys = new Map(); // live key → the channel record that names it (null for a bare live key)
+  const tokens = rec.pattern.split('.');
+  if (tokens.length === 3 && tokens[1] === '*') {
+    for (const { key: channelKey, value } of kv.entries(`channel.${rec.extId}.*`)) {
+      const id = channelKey.slice(`channel.${rec.extId}.`.length);
+      keys.set(`${tokens[0]}.${id}.${tokens[2]}`, value);
+    }
+  }
+  for (const { key } of kv.entries(rec.pattern)) if (!keys.has(key)) keys.set(key, null);
+  return [...keys].map(([key, channel]) => ({ key, channel }));
+}
 
 /** A translator scoped to the schema owner's catalogs (falls back to the shell, like every panel). */
 export const schemaT = (extId) => (key, params) => t(key, params, extId);

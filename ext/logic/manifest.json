@@ -1,0 +1,94 @@
+{
+  "id": "logic",
+  "name": "Logic",
+  "version": "1.0.0",
+  "description": "Reactive functions over the studio's state: read KV keys and bus subjects through input[...], return KV writes or bus messages, and the backend registers the dependencies on the first run. One folding editor lists every function.",
+  "i18n": {
+    "sk": {
+      "name": "Logika",
+      "description": "Reaktívne funkcie nad stavom štúdia: čítajte KV kľúče a zbernicové subjekty cez input[...], vracajte zápisy do KV alebo správy na zbernicu a backend pri prvom behu zaregistruje závislosti. Jeden skladací editor zobrazuje všetky funkcie."
+    }
+  },
+  "author": "Studio",
+  "backend": "backend.js",
+  "config": {
+    "timeoutMs": 50,
+    "debounceMs": 0,
+    "maxRules": 200,
+    "maxDeps": 64,
+    "maxOutputs": 64,
+    "maxRunsPerSecond": 100
+  },
+  "properties": {
+    "logic.rule.*": {
+      "type": "object",
+      "titleKey": "schemas.rule",
+      "descriptionKey": "schemas.rule.description",
+      "required": [
+        "name",
+        "enabled",
+        "code"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "titleKey": "schemas.rule.name"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "titleKey": "schemas.rule.enabled"
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 20000,
+          "titleKey": "schemas.rule.code"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "ruleArg": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      }
+    }
+  },
+  "commands": {
+    "run": {
+      "descriptionKey": "commands.run.description",
+      "titleKey": "commands.run",
+      "input": {
+        "$ref": "#/$defs/ruleArg"
+      },
+      "output": {
+        "type": "object"
+      }
+    },
+    "test": {
+      "descriptionKey": "commands.test.description",
+      "titleKey": "commands.test",
+      "safe": true,
+      "idempotent": true,
+      "input": {
+        "$ref": "#/$defs/ruleArg"
+      },
+      "output": {
+        "type": "object"
+      }
+    }
+  },
+  "events": {
+    "error": {}
+  }
+}

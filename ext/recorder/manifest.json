@@ -1,0 +1,157 @@
+{
+  "id": "recorder",
+  "name": "Recorder",
+  "version": "1.0.0",
+  "description": "Universal KV recorder: watch any NATS key patterns, record a take of their changes, replay it or save it as JSON, and inspect it in a live event table. It knows nothing about lyrics, DMX or timelines.",
+  "i18n": {
+    "sk": {
+      "name": "Záznamník",
+      "description": "Univerzálny záznamník KV: sleduje ľubovoľné vzory NATS kľúčov, zaznamenáva zmeny do záznamu, prehrá ho alebo uloží ako JSON a zobrazuje udalosti v živej tabuľke. O textoch, DMX ani časových osiach nič nevie."
+    }
+  },
+  "author": "Studio",
+  "backend": "backend.js",
+  "config": {
+    "maxEvents": 20000
+  },
+  "properties": {
+    "recorder.patterns": {
+      "type": "array",
+      "titleKey": "schemas.patterns",
+      "descriptionKey": "schemas.patterns.description",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255
+      },
+      "default": [
+        "lyrics.>",
+        "dmx.>",
+        "media.>",
+        "ograf.>",
+        "rundown.>"
+      ]
+    },
+    "recorder.state": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.state",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "recording",
+            "playing"
+          ],
+          "titleKey": "schemas.state.status"
+        },
+        "startedAt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "titleKey": "schemas.state.startedAt"
+        },
+        "endedAt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "titleKey": "schemas.state.endedAt"
+        },
+        "duration": {
+          "type": "number",
+          "minimum": 0,
+          "titleKey": "schemas.state.duration"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "titleKey": "schemas.state.count"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "titleKey": "schemas.state.epoch"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.state.error"
+        },
+        "playStartedAt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "titleKey": "schemas.state.playStartedAt"
+        },
+        "playEndedAt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "titleKey": "schemas.state.playEndedAt"
+        },
+        "playDuration": {
+          "type": "number",
+          "minimum": 0,
+          "titleKey": "schemas.state.playDuration"
+        }
+      }
+    }
+  },
+  "commands": {
+    "start": {
+      "idempotent": true
+    },
+    "stop": {
+      "idempotent": true
+    },
+    "play": {
+      "idempotent": true
+    },
+    "stopPlayback": {
+      "idempotent": true
+    },
+    "save": {
+      "output": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "clear": {
+      "input": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "events": {
+    "error": {}
+  }
+}

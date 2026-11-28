@@ -3,7 +3,9 @@
  *
  *  - Header: ▶ play, ■ stop, ⏭ next step (multi-step graphics), custom actions from the manifest.
  *  - Data: a form generated from the manifest schema (OGraf GDD types, plus SPX `v_procue` field types and
- *    plain JSON-schema types as fallbacks). Edits are applied live (updateAction).
+ *    plain JSON-schema types as fallbacks). Edits are applied live (updateAction). The field rows and the
+ *    live-link chrome are the shared inspector kit (public/schema-form.js): label + ⓘ, the ⇠ badge naming the
+ *    KV key that feeds a linked field (its manual control locked), and the ⌁ address menu per field.
  *  - Every field has its parameter key (ograf.<renderer>.<source>.data.<field>): anything writing a plain
  *    value there updates the field. "⇠" links a field to a KV key (ograf.<r>.<s>.link.<field> =
  *    "<key>#<path>"): the menu suggests the values read-only records declare (`x-ui.link`) and takes any
@@ -13,7 +15,7 @@
  */
 export const icon = 'sliders'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { openMenu } from '@studio/ui-kit';
-import { createFilePicker, infoIcon, recordForm, schemaEditor, shortFieldLabel } from '@studio/schema-form';
+import { createFilePicker, describeLink, fieldRow, linkMenuItems, recordForm, schemaEditor } from '@studio/schema-form';
 import { applyAtPath, emptyValue, validate } from '@studio/schema-registry';
 import { copy, fieldAddress, ograf, selection, sourcesOf } from '../common.js';
 
@@ -53,6 +55,7 @@ export function mount(el, ctx) {
       filePicker: fileMenu,
       browseTitle: t('inspector.pickFile'),
       placeholder: '/files/ograf/media/…',
+      t,
     });
 
   /**
@@ -98,51 +101,19 @@ export function mount(el, ctx) {
     run.focus();
   }
 
+  /** The field's link string ("<key>#<path>"), or null. */
   const linkOf = (field) => (state && layer ? O.linkOf(state, layer.key, field) : null);
-  const fieldLabel = (presenter, path) => presenter.fields.find((f) => f.path === path)?.label ?? path;
-  /** A link in a few words: "Lyrics · Text" for a suggestion, else the link string itself. */
-  const linkText = (l, visibility) => (l.presenter ? `${l.presenter.label}${visibility || !l.value ? '' : ` · ${fieldLabel(l.presenter, l.value)}`}` : l.link);
   const setLink = (field, link) => O.link(state.id, layer.key, field, link);
-
-  /** The menu both link buttons share: suggested presenter values, any KV key, unlink. */
-  const linkItems = (field, visibility = false) => {
-    const current = linkOf(field);
-    const items = O.presenters().flatMap((s) => {
-      if (visibility) {
-        if (!s.visibility) return []; // records without a visibility value (media) follow their own transport
-        const link = O.formatLink(s.liveKey, s.visibility);
-        return [{ icon: 'dot', label: s.label, active: current?.link === link, onClick: () => setLink(field, link) }];
-      }
-      return [
-        { group: s.label },
-        ...s.fields.map((f) => {
-          const link = O.formatLink(s.liveKey, f.path);
-          return { icon: 'arrowLeft', label: f.label, title: link, active: current?.link === link, onClick: () => setLink(field, link) };
-        }),
-      ];
-    });
-    const other = async () => {
-      const answer = (
-        await ctx.ui.promptDialog({
-          title: t('inspector.linkKey'),
-          label: t('inspector.linkPrompt'),
-          value: current?.link ?? '',
-          okLabel: t('common.ok'),
-          cancelLabel: t('inspector.cancel'),
-        })
-      )?.trim();
-      if (answer == null) return;
-      if (!answer) return setLink(field, null);
-      if (!O.parseLink(answer)) return O.fail(new Error(t('inspector.linkInvalid', { link: answer })));
-      setLink(field, answer);
-    };
-    return [
-      ...items,
-      '-',
-      { icon: 'actions', label: t('inspector.linkKey'), title: current && !current.presenter ? current.link : t('inspector.linkKeyTitle'), active: !!current && !current.presenter, onClick: other },
-      { icon: 'unlink', label: t('inspector.unlink'), disabled: !current, onClick: () => setLink(field, null) },
-    ];
-  };
+  /** The live-link bag the field rows and the link buttons share (public/schema-form.js linkMenuItems). */
+  const linkFor = (field) => ({
+    get: () => linkOf(field),
+    set: (l) => setLink(field, l),
+    targets: () => O.presenters(),
+    t,
+    prompt: ctx.ui.promptDialog,
+    validate: (s) => !!O.parseLink(s),
+    onError: O.fail,
+  });
 
   let actionButtons = [];
   /** One header button per custom action, so frequent actions are never buried in a menu. */
@@ -164,16 +135,16 @@ export function mount(el, ctx) {
 
   /** "⇠ source" button: link one source field to a presenter value. */
   function LinkButton(field, { visibility = false } = {}) {
-    const btn = button({ class: 'og-mini sc-btn sc-btn-xs', title: t('inspector.linkTitle') });
+    const btn = button({ class: 'og-mini sc-btn sc-btn-xs', title: t('link.title') });
     const sync = () => {
-      const l = linkOf(field);
-      btn.className = `og-mini sc-btn sc-btn-xs${l ? ' linked' : ''}`;
-      btn.textContent = l ? `⇠ ${linkText(l, visibility)}` : visibility ? t('inspector.showWithNone') : '⇠';
-      btn.title = l ? l.link : t('inspector.linkTitle');
+      const link = linkOf(field);
+      btn.className = `og-mini sc-btn sc-btn-xs${link ? ' linked' : ''}`;
+      btn.textContent = link ? `⇠ ${describeLink(link, O.presenters(), { visibility })}` : visibility ? t('inspector.showWithNone') : '⇠';
+      btn.title = link ?? t('link.title');
     };
     btn.onclick = (e) => {
       if (!state || !layer) return;
-      openMenu(e.currentTarget, linkItems(field, visibility), { fromKeyboard: e.detail === 0 });
+      openMenu(e.currentTarget, linkMenuItems(linkFor(field), { visibility }), { fromKeyboard: e.detail === 0 });
     };
     sync();
     linkSyncs.push(sync);
@@ -187,7 +158,7 @@ export function mount(el, ctx) {
     btn.onclick = (e) => {
       if (!state || !layer) return;
       const address = fieldAddress(state.id, layer.key, field);
-      openMenu(e.currentTarget, [{ icon: 'copy', label: t('inspector.copy'), onClick: () => copy(ctx, address) }, '-', ...linkItems(field)], { fromKeyboard: e.detail === 0 });
+      openMenu(e.currentTarget, [{ icon: 'copy', label: t('inspector.copy'), onClick: () => copy(ctx, address) }, '-', ...linkMenuItems(linkFor(field))], { fromKeyboard: e.detail === 0 });
     };
     sync();
     linkSyncs.push(sync);
@@ -255,36 +226,11 @@ export function mount(el, ctx) {
     const fields = props.map(([key, p]) => {
       const ed = Editor(key, p ?? {}, layer.data?.[key]);
       editors.set(key, ed);
-      // A linked field is driven by its KV key: show what drives it and keep the manual control out of the way
-      // (standard inputs become read-only, selects/buttons/checkboxes inert). Unlinking restores them.
-      const controls = ed.el.matches('input, textarea, select, button') ? [ed.el] : [...ed.el.querySelectorAll('input, textarea, select, button')];
-      const base = controls.map((c) => ({ readOnly: c.readOnly, disabled: c.disabled }));
-      const badge = button({ class: 'og-link-badge', type: 'button', hidden: true });
-      const wrap = div({ class: 'og-field-control sc-field-control' }, ed.el, badge);
-      const sync = () => {
-        const l = linkOf(key);
-        wrap.classList.toggle('linked', !!l);
-        badge.hidden = !l;
-        badge.textContent = l ? `⇠ ${linkText(l, false)}` : '';
-        badge.title = l ? l.link : '';
-        controls.forEach((c, i) => {
-          const textual = c.localName === 'textarea' || (c.localName === 'input' && !['checkbox', 'radio', 'color', 'file', 'range'].includes(c.type));
-          if (textual) c.readOnly = !!l || base[i].readOnly;
-          else c.disabled = !!l || base[i].disabled;
-        });
-      };
-      badge.onclick = (e) => {
-        if (!state || !layer) return;
-        openMenu(badge, linkItems(key), { fromKeyboard: e.detail === 0 });
-      };
-      sync();
-      linkSyncs.push(sync);
-      return div(
-        { class: 'sc-field' },
-        label({ class: 'sc-field-label', for: ed.id }, b(shortFieldLabel(p, key)), infoIcon(p, key)),
-        wrap,
-        AddrMenu(key),
-      );
+      // The shared row chrome (public/schema-form.js): the ⇠ badge names the KV key feeding a linked field and
+      // locks its manual control; "⌁" carries the field's parameter key and the link menu.
+      const row = fieldRow(key, p ?? {}, ed, { t, link: linkFor(key), actions: AddrMenu(key) });
+      linkSyncs.push(row.sync);
+      return row.el;
     });
     const layerInput = input({
       class: 'sc-input',

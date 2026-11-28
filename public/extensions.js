@@ -181,12 +181,15 @@ export function extensionOutputs() {
       }
       const prefix = `channel.${ext.id}.`;
       const channels = bus.kv.entries(`${prefix}*`).sort((a, b) => (Number(a.value?.order) || 0) - (Number(b.value?.order) || 0) || a.key.localeCompare(b.key));
+      // The output's own title says which page it is ("Renderer (transparent)"); `title` stays the channel's name.
+      const detail = ownText(`outputs.${o.id}`, ext.id) || undefined;
       for (const { key, value } of channels) {
         const channel = key.slice(prefix.length);
         out.push({
           ...base,
           id: `${ext.id}/${o.id}.${channel}`,
           title: (typeof value?.name === 'string' && value.name) || channel,
+          detail,
           url: resolveUrl(o.url.replaceAll('{channel}', encodeURIComponent(channel)), ext),
         });
       }

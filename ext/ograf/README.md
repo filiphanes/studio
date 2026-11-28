@@ -16,7 +16,7 @@ reference is the OGraf section of the top-level `README.md`. This file is for pe
 | `server/parameters.js` | Parameter writes from any client → operations; the startup replay |
 | `server/api.js` | NATS requests `ograf.<op>` (reads, presets, transport, rescan) and the Server API routes |
 | `state.js` | The one implementation of the key layout; assembles the ordered view (backend, panels, renderer pages) |
-| `renderer.html` / `renderer.js` | The renderer page (an OBS/vMix browser source) |
+| `renderer.html` / `renderer.js` | The renderer page (an OBS/vMix browser source; two outputs per renderer: black and transparent) |
 | `panels/` | Browser, Sources, Compositor, Inspector, Preview |
 
 The server modules share one object, `og`: each module adds its functions to it, and lists the names it uses
@@ -76,6 +76,11 @@ delivery.
 - Stay compatible with the specification: the step model, `ReturnPayload`, problem documents.
 - Renderer pages reconcile from KV `ograf.<r>.>` and execute graphic methods on request
   (`ograf.renderer.<r>.exec`), in order, after `load()` resolves.
+- Each renderer is offered as two outputs: the black program page (`renderer.html?renderer={channel}`) and the
+  transparent one (`…&bg=transparent`, the `key` output). `bg=transparent` adds the class `transparent` to
+  `<html>` before the first paint (an inline head script — `renderer.js` is a deferred module), so the page keeps
+  alpha to the canvas for browser sources that composite it (`wpesrc draw-background=false`, `cefsrc`). The
+  default stays black and preview mode is unchanged.
 - A custom action or `playAction` may return schema-shaped state in `ReturnPayload.result`; the backend adopts
   the schema-declared fields into the source's `data` (or an explicit `result.v_data` patch), so KV stays the
   source of truth for counters such as a scoreboard's score.

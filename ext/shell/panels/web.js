@@ -28,13 +28,16 @@ export function mount(el, ctx) {
   const stage = div({ class: cx('web-stage', aspect && 'aspect') }, frame, empty);
   van.add(el, div({ class: 'web' }, stage));
 
+  // The channel's name is the output's title; a channel output also says which page it is.
+  const outputLabel = (o) => (o.detail ? `${o.title} · ${o.detail}` : o.title);
+
   const outputItems = () => {
     const groups = new Map();
     for (const o of extensionOutputs()) {
       if (!groups.has(o.group)) groups.set(o.group, []);
       groups.get(o.group).push(o);
     }
-    return [...groups].flatMap(([g, os]) => [{ group: g }, ...os.map((o) => ({ icon: 'displays', label: o.title, title: o.url, active: o.url === url, onClick: () => go(o.url) }))]);
+    return [...groups].flatMap(([g, os]) => [{ group: g }, ...os.map((o) => ({ icon: 'displays', label: outputLabel(o), title: o.url, active: o.url === url, onClick: () => go(o.url) }))]);
   };
 
   const renderEmpty = () => {
@@ -43,7 +46,7 @@ export function mount(el, ctx) {
     empty.replaceChildren(
       div({ class: 'web-empty-title' }, t('web.emptyTitle')),
       div({ class: 'web-empty-sub' }, t('web.emptySub')),
-      div({ class: 'web-empty-list' }, extensionOutputs().map((o) => button({ class: 'chip', title: o.url, onclick: () => go(o.url) }, `▣ ${o.title}`))),
+      div({ class: 'web-empty-list' }, extensionOutputs().map((o) => button({ class: 'chip', title: o.url, onclick: () => go(o.url) }, `▣ ${outputLabel(o)}`))),
     );
   };
 
