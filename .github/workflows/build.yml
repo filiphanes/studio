@@ -22,8 +22,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    name: Vet and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
   build:
     name: ${{ matrix.targets }}
+    needs: test
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -44,10 +61,6 @@ jobs:
         if: matrix.smoke
         with:
           node-version: '24'
-
-      - name: Vet and test
-        shell: bash
-        run: go vet ./... && go test ./...
 
       - name: Build ${{ matrix.targets }}${{ matrix.smoke && ' + smoke test' || '' }}
         shell: bash
