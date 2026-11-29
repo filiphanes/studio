@@ -39,6 +39,10 @@ func TestDeclarationIssues(t *testing.T) {
 		{"contribution", `{"contributes": {"rundown.cue": {"media": {"address": "media.{channel}.file"}}}}`, 0},
 		{"contribution point without an owner", `{"contributes": {"cue": {"media": {}}}}`, 1},
 		{"contribution entry is not an object", `{"contributes": {"rundown.cue": {"media": "x", "a.b": {}}}}`, 2},
+		{"enabled on", `{"enabled": true}`, 0},
+		{"enabled off", `{"enabled": false}`, 0},
+		{"enabled is not a boolean", `{"enabled": "yes"}`, 1},
+		{"enabled is null", `{"enabled": null}`, 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

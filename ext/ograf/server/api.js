@@ -4,7 +4,7 @@
  */
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { handle, ApiError, notFound, badRequest } from './ext-http.js';
+import { handle, ApiError, notFound, badRequest } from '../../../sdk/node/ext-http.js';
 import { slugify } from '../keys.js';
 
 const SERVER_INFO = {

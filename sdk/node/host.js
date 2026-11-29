@@ -47,6 +47,7 @@ const kv = {
   set: (key, value) => handled(bus.kv.set(key, value), `kv.set ${key}`),
   delete: (key, opts) => handled(bus.kv.delete(key, opts), `kv.delete ${key}`),
   get: (key) => bus.kv.fetch(key), // backends read the bucket directly (async); panels read their watch cache
+  keys: (pattern) => bus.kv.keys(pattern), // the bucket's matching key names, read from the server
   watch: (pattern, fn) => bus.kv.watch(pattern, fn),
 };
 const ctxBus = {

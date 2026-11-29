@@ -2,9 +2,11 @@ package hub
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // newTestManager builds a manager over extensions read from real folders (so manifests carry their precomputed
@@ -159,6 +161,145 @@ func TestEnabledCache(t *testing.T) {
 	no := false
 	if enabledValue(&extension{id: "x"}, &no) {
 		t.Error("enabled:false disables an extension")
+	}
+
+	// The manifest's "enabled" default is the fallback when no config key exists (gst and playout ship disabled).
+	off := &extension{id: "off", manifest: manifest{Enabled: json.RawMessage(`false`)}}
+	if enabledValue(off, nil) {
+		t.Error("a manifest with enabled:false must disable an extension without a config key")
+	}
+	yes := true
+	if !enabledValue(off, &yes) {
+		t.Error("config.ext.<id> enabled:true must win over the manifest default")
+	}
+	if !enabledValue(&extension{id: shellExtension, manifest: manifest{Enabled: json.RawMessage(`false`)}}, nil) {
+		t.Error("the shell can never be disabled, not even by its manifest")
+	}
+}
+
+// A manifest's "enabled" default is the whole state when no config.ext.<id> key exists: an extension shipped
+// disabled (gst, playout on machines without GStreamer) stays off until an operator enables it, and deleting the
+// key falls back to the manifest default again.
+func TestManifestEnabledDefault(t *testing.T) {
+	kv, nc := startTestKV(t)
+	log := &Logger{out: io.Discard, err: io.Discard}
+	p := newPersist(filepath.Join(t.TempDir(), "state.json"), time.Hour, kv, log)
+	m := newManager(&Config{}, kv, nc, p, log)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"id":"gst","enabled":false}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ext, err := readManifest(dir, "gst")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.exts["gst"] = ext
+
+	status := func() (enabled bool, status string) {
+		var rec struct {
+			Enabled bool   `json:"enabled"`
+			Status  string `json:"status"`
+		}
+		if !kv.GetInto("ext.gst", &rec) {
+			t.Fatal("ext.gst was not published")
+		}
+		return rec.Enabled, rec.Status
+	}
+
+	m.apply(ext, false) // no config.ext.gst: the manifest default decides
+	if ext.status != "disabled" {
+		t.Errorf("status = %q, want disabled (the manifest's enabled:false default)", ext.status)
+	}
+	if enabled, got := status(); enabled || got != "disabled" {
+		t.Errorf("ext.gst = {enabled: %v, status: %q}, want {false, disabled}", enabled, got)
+	}
+
+	// The watch is the one Init starts, after the first scan: a write takes effect at once, with no toggle, reload or
+	// restart.
+	m.watchConfig()
+	t.Cleanup(m.Shutdown)
+	if _, err := kv.PutValue("config.ext.gst", map[string]any{"enabled": true}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "config.ext.gst enabled:true starts the extension", func() bool {
+		enabled, got := status()
+		return enabled && got != "disabled"
+	})
+
+	if err := kv.Delete("config.ext.gst"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "deleting config.ext.gst returns the manifest default", func() bool {
+		enabled, got := status()
+		return !enabled && got == "disabled"
+	})
+}
+
+// A config write reports whether the effective enable state changed, and that is what asks for an apply: a repeat of
+// the same state, a deleted key whose default is already in force, or a key for an extension that is not discovered
+// yet asks for nothing.
+func TestConfigChangeReportsTheEffectiveState(t *testing.T) {
+	media := &extension{id: "media", enabled: true}
+	shell := &extension{id: shellExtension, enabled: true}
+	m := &Manager{exts: map[string]*extension{"media": media, "shell": shell}}
+
+	check := func(key, value string, deleted bool, wantID string, wantChanged bool) {
+		t.Helper()
+		id, changed := m.onConfigChange(key, []byte(value), deleted)
+		if id != wantID || changed != wantChanged {
+			t.Errorf("%s %s: got (%q, %v), want (%q, %v)", key, value, id, changed, wantID, wantChanged)
+		}
+	}
+	check("config.ext.media", `{"enabled":true}`, false, "media", false)
+	check("config.ext.media", `{"enabled":false}`, false, "media", true)
+	check("config.ext.media", `{"enabled":false}`, false, "media", false)
+	check("config.ext.media", "", true, "media", true) // deleted: the manifest default (enabled) is in force again
+	check("config.ext.media", "", true, "media", false)
+	check("config.ext.shell", `{"enabled":false}`, false, "shell", false) // the shell is always enabled
+	check("config.ext.lyrics", `{"enabled":false}`, false, "", false)     // not discovered yet
+	check("config.ext.media.x", `{"enabled":false}`, false, "", false)    // not an extension's own key
+}
+
+// Shutdown ends the lifecycle: an apply that comes later (a config write still in flight, a reload) starts nothing
+// and writes no status, so no backend is left running behind a stopped hub.
+func TestShutdownStopsApplies(t *testing.T) {
+	kv, nc := startTestKV(t)
+	log := &Logger{out: io.Discard, err: io.Discard}
+	p := newPersist(filepath.Join(t.TempDir(), "state.json"), time.Hour, kv, log)
+	m := newManager(&Config{}, kv, nc, p, log)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"id":"ui","enabled":false}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ext, err := readManifest(dir, "ui")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.exts["ui"] = ext
+	m.apply(ext, false)
+	m.Shutdown()
+
+	if _, err := kv.PutValue("config.ext.ui", map[string]any{"enabled": true}); err != nil {
+		t.Fatal(err)
+	}
+	m.apply(ext, false)
+	var rec struct {
+		Status string `json:"status"`
+	}
+	if !kv.GetInto("ext.ui", &rec) || rec.Status != "disabled" {
+		t.Errorf("ext.ui status = %q after Shutdown, want it left disabled", rec.Status)
+	}
+}
+
+// waitFor polls until cond holds and fails the test after a few seconds.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out: %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

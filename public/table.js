@@ -3,7 +3,7 @@
  * expandable multiline cells and inline action buttons. Rows are keyed and re-rendered only when their
  * version changes, so a live table keeps focus and edits.
  *
- *   createTable({ columns, rows, rowKey, rowVersion, actions?, group?, hidden?, onColumnsChange? })
+ *   createTable({ columns, rows, rowKey, rowVersion, rowSelected?, onRowClick?, actions?, group?, hidden?, onColumnsChange? })
  *     → { el, setRows(rows), addRows(rows, { at }), clear(), refresh(), expandAll(), collapseAll(), count }
  *   column: { id, title, width, align, mono, multiline, sortable, hideable, value, sortValue, cell,
  *             cellTitle, className, version, expand, expandable, edit }
@@ -13,7 +13,7 @@
 import { t } from './i18n.js';
 import { Btn, cx, h, iconEl, inlineEdit, markPickerDismissed, pickerDismissed, placePicker } from './ui-kit.js';
 
-const IGNORE_CLICK = 'button, a, input, select, textarea, label, [contenteditable="true"]';
+const IGNORE_CLICK = 'button, a, input, select, textarea, label, [contenteditable="true"], sc-toggle, sc-fader, sc-meter';
 
 // A reorder that moves most of the rows is cheaper as one replaceChildren than as n pairwise moves.
 const BULK_REORDER_MIN = 16;
@@ -53,6 +53,8 @@ export function createTable(options = {}) {
     rowKey = (row, i) => String(row?.id ?? row?.key ?? i),
     rowVersion,
     rowClass,
+    rowSelected,
+    onRowClick,
     group,
     actions = null,
     empty = '',
@@ -279,6 +281,18 @@ export function createTable(options = {}) {
   function buildRow(key) {
     const el = h('div', { class: 'sc-tbl-row', role: 'row' });
     const view = { key, el, cells: new Map(), versions: new Map(), rowVer: UNSET };
+    if (onRowClick) {
+      el.tabIndex = 0;
+      el.addEventListener('click', (e) => {
+        if (e.target.closest(IGNORE_CLICK)) return;
+        onRowClick(data.get(key), e);
+      });
+      el.addEventListener('keydown', (e) => {
+        if (e.target !== el || (e.key !== 'Enter' && e.key !== ' ')) return;
+        e.preventDefault();
+        onRowClick(data.get(key), e);
+      });
+    }
     for (const col of visibleColumns()) {
       const cell = h('div', { class: 'sc-cell', role: 'cell' });
       attachCell(cell, key, col);
@@ -361,8 +375,13 @@ export function createTable(options = {}) {
   }
 
   function updateRowView(view, row, key) {
-    const cls = cx('sc-tbl-row', rowClass?.(row));
+    const selected = !!rowSelected?.(row);
+    const cls = cx('sc-tbl-row', onRowClick && 'selectable', selected && 'sel', rowClass?.(row));
     if (view.el.className !== cls) view.el.className = cls;
+    if (rowSelected) {
+      if (selected) view.el.setAttribute('aria-current', 'true');
+      else view.el.removeAttribute('aria-current');
+    }
     // The row-level version is checked once; when it did not change, columns without their own
     // `version` cannot have changed either, so the whole per-column walk is skipped.
     const rv = rowVersion ? rowVersion(row) : row; // no version: the row object itself

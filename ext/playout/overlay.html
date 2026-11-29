@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Playout overlay</title>
+    <!-- The multiview overlay (GSTREAMER.md §3 T33): a transparent browser-source page over a grid channel
+         (`overlay.html?channel=<c>`). It draws a labelled box per visible layer from the layer keys the `grid`
+         command writes, tally borders from `playout.input.*.tally`, the layer and master meters from
+         `playout.<c>.meter`, and the hub clock. It never touches the picture: a page producer in the channel
+         (layer 17) carries it, so the cells, the labels and the meters stay in sync with the same channel. -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+      }
+      body {
+        color: #fff;
+        font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      #overlay {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+      }
+      .box {
+        position: absolute;
+        box-sizing: border-box;
+        overflow: hidden;
+        border: clamp(2px, 0.35vh, 6px) solid rgba(255, 255, 255, 0.18);
+        background: transparent;
+      }
+      .box.program {
+        border-color: #e03131;
+      }
+      .box.preview {
+        border-color: #2f9e44;
+      }
+      .label {
+        position: absolute;
+        left: 0;
+        top: 0;
+        max-width: calc(100% - 8px);
+        padding: 0.45vh 0.8vh;
+        overflow: hidden;
+        color: #fff;
+        background: rgba(0, 0, 0, 0.64);
+        font-size: clamp(12px, 1.75vh, 28px);
+        font-weight: 700;
+        line-height: 1.15;
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .meter {
+        position: absolute;
+        left: 0.6vh;
+        right: 0.6vh;
+        bottom: 0.6vh;
+        display: flex;
+        flex-direction: column;
+        gap: 0.25vh;
+      }
+      .meter i {
+        display: block;
+        width: 100%;
+        height: clamp(2px, 0.5vh, 7px);
+        background: rgba(255, 255, 255, 0.18);
+      }
+      .meter i > b {
+        display: block;
+        width: 0;
+        height: 100%;
+        background: #63e6be;
+      }
+      #clock {
+        position: absolute;
+        top: 0.8vh;
+        right: 0.8vh;
+        padding: 0.45vh 0.9vh;
+        color: #fff;
+        background: rgba(0, 0, 0, 0.64);
+        font-size: clamp(14px, 2.2vh, 36px);
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.1;
+      }
+      #master {
+        position: absolute;
+        right: 0.8vh;
+        bottom: 0.8vh;
+        width: min(15vw, 22vh);
+        padding: 0.6vh;
+        background: rgba(0, 0, 0, 0.64);
+      }
+      #master .meter {
+        position: static;
+      }
+      #notice {
+        position: absolute;
+        left: 50%;
+        bottom: 1.2vh;
+        transform: translateX(-50%);
+        padding: 0.5vh 1.2vh;
+        color: #d8d8d8;
+        background: rgba(0, 0, 0, 0.64);
+        font-size: clamp(12px, 1.6vh, 24px);
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        white-space: nowrap;
+      }
+      #notice[hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="overlay">
+      <div id="cells"></div>
+      <div id="master" aria-hidden="true">
+        <div class="meter"><i><b id="master-l"></b></i><i><b id="master-r"></b></i></div>
+      </div>
+      <div id="clock" role="timer" aria-live="off"></div>
+      <div id="notice" role="status" aria-live="polite"></div>
+    </div>
+    <script type="module">
+      import { BusClient } from '@studio/bus';
+      import { loadCatalogs, ownText, onLocaleChange } from '@studio/i18n';
+      import { parseMeterFrame } from './audio.js';
+      import { FULL_FRAME, isOverlayPage, producerLabel } from './multiview.js';
+
+      // The same id rule as the channel records (`server/interface.js`), so a hand-edited URL cannot make an
+      // invalid NATS subject and take the page down.
+      const CHANNEL_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+      const requested = (new URLSearchParams(location.search).get('channel') ?? '').replace(/^\/+|\/+$/g, '');
+      const channel = CHANNEL_ID.test(requested) ? requested : '';
+      const layerPrefix = `playout.${channel}.layer.`;
+      const cellsEl = document.getElementById('cells');
+      const clockEl = document.getElementById('clock');
+      const noticeEl = document.getElementById('notice');
+      const masterL = document.getElementById('master-l');
+      const masterR = document.getElementById('master-r');
+
+      const layers = new Map(); // layer number → Map(prop → value)
+      const inputs = new Map(); // input id → `playout.input.<i>` (names for labels)
+      const channels = new Map(); // channel id → `channel.playout.<c>` (names for route labels)
+      const tallies = new Map(); // input id → `playout.input.<i>.tally`
+      const channelLive = new Map(); // channel id → `playout.<c>.live` (for route tally)
+      let frames = []; // the last parsed `playout.<c>.meter` frame (one level per element, master last)
+      let status = 'connecting';
+      let noticeKey = null;
+      const meterRefs = new Map(); // layer number → { l, r } fills of the current render
+
+      const bus = new BusClient(null, { hub: location.origin }).connect();
+      const offs = [];
+
+      const translate = () => {
+        if (noticeKey) noticeEl.textContent = ownText(noticeKey, 'playout') ?? '';
+      };
+      void loadCatalogs('playout', new URL('./', location.href).href, ['en', 'sk']).then(translate);
+      onLocaleChange(translate);
+
+      const byLayer = (a, b) => a - b;
+      const layerNumbers = () => [...layers.keys()].sort(byLayer);
+      const liveOf = (props) => (props?.get('live') && typeof props.get('live') === 'object' ? props.get('live') : null);
+      const producerOf = (props) => {
+        // The live record is what is on air (the front side); the producer key is the take's target and covers
+        // a layer the machine has not reported yet.
+        const live = liveOf(props);
+        if (live && 'producer' in live) return live.producer && typeof live.producer === 'object' ? live.producer : null;
+        const producer = props?.get('producer');
+        return producer && typeof producer === 'object' ? producer : null;
+      };
+      const labelOf = (props, producer) => {
+        const label = props?.get('label');
+        if (typeof label === 'string' && label) return label;
+        return producerLabel(producer, {
+          inputName: (id) => inputs.get(id)?.name ?? null,
+          channelName: (id) => channels.get(id)?.name ?? null,
+        });
+      };
+      const visible = (props, producer) => {
+        if (!producer || isOverlayPage(producer)) return false;
+        if (props?.get('on') === false) return false;
+        const live = liveOf(props);
+        return live?.visible !== false;
+      };
+
+      /**
+       * The input ids a producer currently puts on screen. An input is exact; a route uses the routed channel's
+       * on-air set (`playout.<c>.live.onAir`), which is exact for a whole-channel route and the routed channel's
+       * superset for a layer/range route — the overlay has no per-range mix to ask, and the tally records are the
+       * source of truth for what is program/preview.
+       */
+      function inputsOf(producer) {
+        if (producer?.type === 'input') return [producer.input];
+        if (producer?.type === 'route') return Array.isArray(channelLive.get(producer.channel)?.onAir) ? channelLive.get(producer.channel).onAir : [];
+        return [];
+      }
+
+      /**
+       * `program` (red), `preview` (green) or `''` (neutral) for a cell producer, read literally from
+       * `playout.input.*.tally`. A channel that carries a multiview grid should set `tally: false`: a tally
+       * channel feeds its visible cells into the input tally (by design), which would make every cell program.
+       */
+      function tallyOf(producer) {
+        let preview = false;
+        for (const id of inputsOf(producer)) {
+          const tally = tallies.get(id);
+          if (!tally) continue;
+          if (Array.isArray(tally.program) && tally.program.length) return 'program';
+          if (Array.isArray(tally.preview) && tally.preview.length) preview = true;
+        }
+        return preview ? 'preview' : '';
+      }
+
+      function bar(fill, db) {
+        const value = Number.isFinite(db) ? Math.min(1, Math.max(0, (db + 60) / 60)) : 0;
+        fill.style.width = `${(value * 100).toFixed(1)}%`;
+      }
+
+      function updateMeters() {
+        const numbers = layerNumbers();
+        // The graph's meter lists every layer in ascending order and the master last; a frame from a graph
+        // built for another layer set is ignored for the cells (the master is still the last element).
+        const aligned = frames.length === numbers.length + 1;
+        for (const [n, ref] of meterRefs) {
+          const index = numbers.indexOf(n);
+          const level = aligned && index >= 0 ? frames[index] : null;
+          bar(ref.l, level?.peakL);
+          bar(ref.r, level?.peakR);
+        }
+        const master = frames.length ? frames[frames.length - 1] : null;
+        bar(masterL, master?.peakL);
+        bar(masterR, master?.peakR);
+      }
+
+      function layerBox(n, props, producer) {
+        const transform = props?.get('transform') && typeof props.get('transform') === 'object' ? props.get('transform') : FULL_FRAME;
+        const x = Number.isFinite(transform.x) ? transform.x : 0;
+        const y = Number.isFinite(transform.y) ? transform.y : 0;
+        const width = Number.isFinite(transform.width) ? Math.max(0, transform.width) : 1;
+        const height = Number.isFinite(transform.height) ? Math.max(0, transform.height) : 1;
+        const box = document.createElement('div');
+        box.className = `box ${tallyOf(producer)}`.trim();
+        box.dataset.layer = String(n);
+        box.style.left = `${x * 100}%`;
+        box.style.top = `${y * 100}%`;
+        box.style.width = `${width * 100}%`;
+        box.style.height = `${height * 100}%`;
+        const label = document.createElement('span');
+        label.className = 'label';
+        label.textContent = labelOf(props, producer);
+        const meter = document.createElement('div');
+        meter.className = 'meter';
+        const l = document.createElement('i');
+        const r = document.createElement('i');
+        const lf = document.createElement('b');
+        const rf = document.createElement('b');
+        l.append(lf);
+        r.append(rf);
+        meter.append(l, r);
+        box.append(label, meter);
+        meterRefs.set(n, { l: lf, r: rf });
+        return box;
+      }
+
+      function render() {
+        meterRefs.clear();
+        const boxes = [];
+        for (const n of layerNumbers()) {
+          const props = layers.get(n);
+          const producer = producerOf(props);
+          if (!visible(props, producer)) continue;
+          boxes.push(layerBox(n, props, producer));
+        }
+        cellsEl.replaceChildren(...boxes);
+        updateMeters();
+        updateNotice(boxes.length > 0);
+      }
+
+      function updateNotice(hasLayers) {
+        let key = null;
+        if (!channel) key = 'overlay.noChannel';
+        else if (status !== 'online') key = 'overlay.offline';
+        else if (!hasLayers) key = 'overlay.empty';
+        noticeKey = key;
+        noticeEl.hidden = !key;
+        if (key) noticeEl.textContent = ownText(key, 'playout') ?? '';
+      }
+
+      function tickClock() {
+        const date = new Date(bus.now());
+        const pad = (n) => String(n).padStart(2, '0');
+        clockEl.textContent = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+      }
+      tickClock();
+      const clockTimer = setInterval(tickClock, 1000);
+
+      bus.on('status', (next) => {
+        status = next;
+        updateNotice(cellsEl.childElementCount > 0);
+      });
+
+      if (channel) {
+        offs.push(
+          bus.subscribe(`playout.${channel}.meter`, (data) => {
+            if (!(data instanceof Uint8Array)) return;
+            const parsed = parseMeterFrame(data);
+            if (!parsed) return;
+            frames = parsed;
+            updateMeters();
+          }),
+        );
+        offs.push(bus.kv.watch(`${layerPrefix}>`, (key, value) => {
+          const m = /^playout\.[^.]+\.layer\.([1-9][0-9]{0,8})\.(.+)$/.exec(key);
+          if (!m) return;
+          const n = Number(m[1]);
+          let props = layers.get(n);
+          if (value === undefined) {
+            if (!props) return;
+            props.delete(m[2]);
+            if (!props.size) layers.delete(n);
+          } else {
+            if (!props) layers.set(n, (props = new Map()));
+            props.set(m[2], value);
+          }
+          render();
+        }));
+        offs.push(bus.kv.watch('playout.input.*', (key, value) => {
+          const id = key.slice('playout.input.'.length);
+          if (value === undefined) inputs.delete(id);
+          else inputs.set(id, value);
+          render();
+        }));
+        offs.push(bus.kv.watch('playout.input.*.tally', (key, value) => {
+          const id = key.slice('playout.input.'.length, -'.tally'.length);
+          if (value === undefined) tallies.delete(id);
+          else tallies.set(id, value);
+          render();
+        }));
+        offs.push(bus.kv.watch('channel.playout.*', (key, value) => {
+          const id = key.slice('channel.playout.'.length);
+          if (value === undefined) channels.delete(id);
+          else channels.set(id, value);
+          render();
+        }));
+        offs.push(bus.kv.watch('playout.*.live', (key, value) => {
+          const m = /^playout\.([^.]+)\.live$/.exec(key);
+          if (!m) return;
+          if (value === undefined) channelLive.delete(m[1]);
+          else channelLive.set(m[1], value);
+          render();
+        }));
+      }
+      updateNotice(false);
+      render();
+
+      function cleanup() {
+        for (const off of offs) {
+          try {
+            off();
+          } catch {
+            /* already released */
+          }
+        }
+        clearInterval(clockTimer);
+        bus.close();
+      }
+      window.addEventListener('pagehide', cleanup, { once: true });
+    </script>
+  </body>
+</html>

@@ -57,7 +57,7 @@ public/
                       plus tweetnacl), vendored unmodified in npm layout so browsers (import map) and Node resolve it alike
   shell.js            VanJS system bar (layout tabs, tiling/docking toggle, language, extensions, bus icon), URL routing
   layout-engine.js    recursive split tree, splitters, Blender headers, tab docking, error boundaries
-  bus-client.js       the bus: official nats.js over WebSocket with the panel API (the shell-wide singleton; Node backends too),
+  bus-client.js       the bus: official nats.js with the panel API (WebSocket in browsers, TCP in Node backends; the shell-wide singleton),
                       composed of kv.js, services.js, hub-info.js and payload.js (JSON payloads)
   events.js           the event shape (event.<origin>.<name>): emit, parse, subscribe
   commands.js         the command registry (@studio/commands): handlers, run(), shortcuts and their keymap.* overrides
@@ -86,8 +86,19 @@ ext/
   ograf/              EBU OGraf server (/ograf/v1) with renderer pages; the server modules are in server/ (README.md there)
   media/              media channels: switch images/videos into linked OGraf sources (the transport contract
                       and renderer helpers live in public/media-*.js)
+  recorder/           universal KV recorder: configurable NATS key patterns, a live event table and the
+                      recorder.events read endpoint (no domain knowledge)
+  logic/              reactive JavaScript functions over KV/bus values (one folding panel; dependencies
+                      discovered from input[...], compiled by V8 in one backend, run/test commands)
   displays/           the Displays panel, and the backend that detects the hub machine's displays (OS level) and
                       launches and supervises the browser windows; plan.js is shared by both
+  playout/            playout server (Node): channels, layers, takes, transitions, tally, audio and outputs;
+                      derives gst.graph.* from its own KV state (server/*.js), has the layers/switcher/multiview/
+                      audio/inputs/outputs/inspector panels and WHEP previews, and serves /playout/whep
+                      (server/whep.js, view.html) and the grid overlay (multiview.js, overlay.html)
+  gst/                GStreamer engine (Rust gst-host, ext/gst/engine): reconciles gst.graph.*, GL mixer, taps/meters,
+                      loudness, RTSP mounts, the gst.webrtc.* session service, the read-only gst-launch export
+                      and the statically linked stromdsp-* audio elements
 ```
 
 ## Bible (web-overlays)
@@ -159,7 +170,7 @@ The `ograf` extension is an [EBU OGraf](https://ograf.ebu.io) graphics server. I
 - **OGraf Inspector:**
   - The selected source's data, as a form built from the manifest schema. It understands OGraf GDD types, SPX field types and plain JSON-schema types, including a file picker that uploads to `files/ograf/media/`.
   - **Media from URL** shows a direct image, video or audio address without uploading anything. **Auto** takes the type from the address's extension; **Type** overrides it for extensionless URLs. Image, Video, Audio and Lower clip sources also accept a pasted URL in their media field, but the URL cue makes it explicit and auto-detects the element.
-  - Data fields use compact label + control rows like the cue editor. The label is the short schema title; the **ⓘ** next to it holds the full schema explanation (title and description) on hover, so long field explanations do not take permanent space.
+  - Data fields use compact label + control rows like the cue editor. The label is the short schema title, and its native tooltip holds the full schema explanation (title and description) plus whether the field is required, so long field explanations do not take permanent space.
   - Edits are applied live. The header has icon-only **Play** and **Stop** and one button per custom action (no action menu); an action with a `schema` opens a parameter form and sends the payload to `customAction()`. An action can declare an optional `v_icon` vendor field for its header icon; without one the button is label-only. A custom action (and `playAction`) may return updated state in `ReturnPayload.result`; schema-declared fields are adopted into the source's `data`, or an explicit `result.v_data` patch is used, so counter actions such as the scoreboard's Goal buttons update the Inspector and every station. Graphics that support non-realtime rendering get a **Time (ms) → Go** row (`goToTime()`) when the channel is non-realtime. Below the form are numeric transform fields.
   - **Every field is a parameter key**, e.g. `ograf.main.lyrics.data.line_one` (the ⌁ menu copies it). Anything that writes a value there updates the field, including `nats kv put studio ograf.main.lyrics.data.line_one 'Hello'`.
   - **⇠** links a field to a lyrics, Bible or media-channel value (text, song title, section, reference, translation, file, loop, volume, speed, start/end or position). **Show / hide with** plays the source when that presenter goes on air and stops it when it is blanked or cleared. The link is stored on the source; moving it to another layer or renaming it does not rewrite anything, and clearing/reloading the same source key reattaches it.
@@ -226,6 +237,70 @@ The `media` extension puts a friendly switcher in front of the existing OGraf me
 - **Commands and rundown:** the Commands panel lists **Play / pause the media channel** (`K` by default), **Stop the media channel** (`Shift+K`) and **Restart the media item**; the backend serves them, and a Media panel supplies the channel it is showing, so the effect is the same for every station. Everything else is a parameter write, which a rundown cue records directly, e.g. `media.program.file` with a file URL.
 - **State:** channel names/kinds and the live records (including `position` and `startedAt`) persist in `data/state.json`; the source links are OGraf parameters, `ograf.<renderer>.<source>.link.<field>` (`"media.<channel>.live#file"`). The panel keeps only its channel and folder as panel view state.
 
+## Playout and GStreamer
+
+`playout` is a CasparCG-style playout and mixing server; `gst` is its GStreamer engine. They are two extensions, both
+off by default (`config.ext.gst = { "enabled": true }`, then `config.ext.playout = { "enabled": true }`), because
+they need GStreamer 1.24+ on the machine. The engine is a Rust binary, `ext/gst/bin/<target>/gst-host`; playout is a
+Node backend. The full contract is [PLAYOUT.md](PLAYOUT.md) (keys, graph spec, units); this section is the operator's
+view.
+
+- **Install:** macOS `brew install gstreamer rustup`, then `rustup-init`; Debian/Ubuntu
+  `apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev libgstrtspserver-1.0-dev gstreamer1.0-tools gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav gstreamer1.0-nice mesa-vulkan-drivers`
+  and rustup; Windows the GStreamer MSVC runtime + devel MSI, `PKG_CONFIG_PATH=%GSTREAMER_1_0_ROOT_MSVC_X86_64%lib\pkgconfig`
+  and the MSVC rustup toolchain. Build the engine with `node ext/gst/install.mjs` (Rust 1.92+; it links Strom's
+  `stromdsp-*` DSP elements statically, see [ext/gst/README.md](ext/gst/README.md)).
+- **Channels and layers:** `channel.playout.<c>` (the seeded `main` is 1920×1080@50, 48 kHz stereo, tally), and
+  `playout.<c>.layer.<n>.*` for layers by z-order. A layer plays a **producer** — a colour, a media file (under
+  `files/`), a browser page, a live input, a media-channel `live` transport, another channel or layer, or a range
+  of layers (`route`, video only) — plus `next` preloaded behind it. Writing `producer` is a take: it cuts or runs
+  the layer's `transition` (style, duration, easing, wipe, swap); the wipes are SMPTE 1–8/21–24 and Strom's 101–116 masks in a `glshader` pass, and the master FX styles (`glitch`, `flash`, `whipLeft`/`whipRight`, `punch`, `pixelate`, `zoomBlur`, `spin`, `roll`, `negative`, `ripple`) run a post-mix `glshader` over the effect's base transition (ST07); `command.playout.play|cut|stop|pause|clear` are
+  the relative operations, and the switcher's T-bar writes `…layer.<n>.mix` (0…1). A layer also has `on`/`fade`,
+  `transform` (normalized position/size, crop, rotation), `blend`, `key`, `levels`, `volume` and the audio strip
+  records (`gate`, `comp`, `eq`), and its read-only `live` record.
+- **Routes and clean feeds:** a `route` producer shows `channel:<c2>` whole (background included), one `layer` of
+  it, or a `[min, max]` range through a sub-mix graph (`gst.graph.playout=sub=<c>=<min>=<max>`); a range is video
+  only. A cycle is refused at the write (`event.playout.error`, `code: cycle`). An output with `layers: [min, max]`
+  uses the sub-mix as its video and keeps the channel's audio (a clean feed). The tally resolves routes, so a PiP
+  composition channel's inputs are on program of the channel that routes it.
+- **Stingers:** `playout.<c>.stinger` = `{ file, layout, cutPoint, mix, layer, beneath }` and
+  `command.playout.stinger` play the clip on reserved layer 2000 and take the program beneath it at the analyzed cut
+  point; a track-matte clip is cropped and played as classic until T34's matte pass.
+- **Audio:** the channel's `master` dB and `masterProcessor` (`ebu-r128`, `atsc-a85`, `streaming`, `speech`) drive a
+  master `volume` → `stromdsp-broadcastprocessor` → `stromdsp-meter` → `level` chain. Each layer side has gate →
+  compressor → EQ → fader; a neutral record (all disabled) changes no sound. Meter frames arrive at 25 Hz on
+  `playout.<c>.meter` (four bytes per layer in layer order, then the master); loudness JSON arrives at 2 Hz on
+  `playout.<c>.loudness` (`momentary`, `shortTerm`, `integrated`, `range`, `truePeak`, `samplePeak`, `rms`,
+  `correlation`, `channels`, `time`; silence is −200). The broadcast processor adds 5.60 ms in `standard` mode at
+  48 kHz, inside the one-frame budget at 50p.
+- **Inputs and outputs:** `playout.input.<i>` is a shared live source (SRT/RTSP/URI/device/NDI/DeckLink). An input
+  runs while a layer references it or its record says `always` (a listener or WHIP input defaults to always). An
+  output is `playout.<c>.output.<o>` = `{ kind: srt|rtsp|rtmp|record|ndi|screen|decklink, url, mode, … }`, running
+  while its `.on` is true; its `.status` is `starting` → `live` → `retry`/`error`, or `unavailable` when an
+  optional runtime is missing. `layers: [min, max]` makes a clean feed: the sub-mix as video, the channel's full
+  audio. The engine builds SRT, RTSP (serve/push), RTMP, NDI, DeckLink and a native `screen` output: the
+  playout picture in a window or full screen on a chosen monitor of the hub machine, with local audio, no
+  browser in the path. A media file is probed once so a silent clip gets a video-only graph. NDI needs the NDI
+  runtime, DeckLink Blackmagic Desktop Video; neither is bundled, and a missing plugin (or no window server for a
+  screen output) leaves the rest of the channel running (`ext/playout/README.md`).
+- **Previews and multiview:** the `switcher` panel shows two WHEP previews, the channel mix and the bus layer's
+  back side; the Layers panel is rows only, and a layer's transform is edited in the Inspector. `command.playout.grid`
+  writes layers 1…n as the cells of `2x2`…`2+8` and adds `overlay.html` on layer 17 (labels, tally, meters, clock);
+  the `multiview` panel shows the channel over WHEP and clicks write the target layer's `next`. The Inputs table
+  lists state and tally only.
+- **Panels:** `layers`, `switcher`, `multiview`, `audio`, `inputs`, `outputs` and `inspector` are the operator views;
+  drops from the Media library and output pages write `next`/`producer`. Inputs, Outputs, Layers and Audio select an
+  item, and the `inspector` edits it (the input/output record, a layer's transform/key/levels/transition/audio strip,
+  or the master processor); selection is shared per page and carries its channel. The `view` output page is a WHEP
+  player (`/playout/whep/<channel>`, with `whep-client.js`).
+- **Where the state lives:** KV under `playout.*` and `channel.playout.*`, derived `gst.graph.*` (`persist:false`),
+  and streams/events (`playout.<c>.meter`, `.loudness`, `gst.event`, `event.playout.*`). The engine replays
+  `gst.graph.>` after a restart; playout re-derives its keys from the KV state after a crash, and a hub restart
+  restores the persisted playout keys.
+- **Debug export:** `nats req gst.graph.launch '{"graph":"<g>"}'` replies `{ launch }`, the graph as one
+  `gst-launch-1.0` command to paste after `gst-launch-1.0 -v`. It reads the KV key (or takes a GraphSpec object) and
+  renders; it writes nothing and runs no pipeline. See [ext/gst/README.md](ext/gst/README.md) for the rendering rules.
+
 ## Rundown
 
 The `rundown` extension is the show's spine: a QLab/CasparCG-style cue list where **each cue is a flat list of actions**, and an action is one **address and a value** in the grammar every extension shares: a plain key **sets that parameter** (a KV write: `lyrics.song`, `lyrics.index`, `media.main.file`, `dmx.main.ch.3`, `ograf.main.lower.playing`), `$command.<ext>.<id>` **runs a command** (a request; the value is its argument: `$command.lyrics.next`), and `$bus.<subject>` **publishes** a message. A rundown therefore records and replays state, and any extension's new parameter is cue-able the moment it exists. Cue lists live in KV (`rundown.list.<id>`), so every station sees the same rundown and late joiners get it at once. The backend is the engine: it owns the playhead (KV `rundown.live`) and fires cues on GO and when `rundown.cue` is written.
@@ -251,6 +326,35 @@ The `rundown` extension is the show's spine: a QLab/CasparCG-style cue list wher
 - **Cue items are contributions:** an extension declares what the Add menu offers in its manifest, `"contributes": { "rundown.cue": { "<id>": { icon?, address, value? | actions: [{ address, value }], match?, order? } } }`, with the title in its own catalog as `contributes.rundown.cue.<id>`. `{channel}` in an address is the extension's first channel (`ograf.{channel}.cue.graphic` → `ograf.main.cue.graphic`); `match` (default: the first address) is the address pattern the item represents in existing cues (its icon and title). Items follow the extension: disabling it removes them from the menu. An action with no contributed item still works through the Address editor.
 - **External control:** run the commands (`nats req command.rundown.go ''`), or write the parameters (`nats kv put studio rundown.cue '"cue-id"'`).
 - The playhead is restored after a restart; auto-continue chains are not resumed.
+
+## Recorder
+
+The `recorder` extension is a universal KV recorder: it captures every change under one or more NATS key patterns and keeps the take in memory for the Recorder table. It knows nothing about lyrics, DMX or timelines; a feature that needs a take reads the event log and decides what to do with it.
+
+- **Patterns** are ordinary KV state, `recorder.patterns` (an array of NATS patterns such as `lyrics.>`, `dmx.>`, `channel.>` or `>`). `*` matches one token and `>` the rest. The Recorder panel's Patterns toggle opens the list, where the array is edited in place; the backend validates it and restores the previous list on an invalid write. Patterns can change while recording: the watchers restart and the current values of newly matched keys join the take at that point. The defaults are `lyrics.>`, `dmx.>`, `media.>`, `ograf.>` and `rundown.>`; the recorder never records its own `recorder.` keys.
+- **Recording** is commands, not a parameter: `command.recorder.start` starts a new take (discarding the previous one), `stop` freezes it and `clear` discards it while stopped. With a `{ query }` argument, `clear` removes only the events whose key/value text contains that query; without it, it clears the whole take. Each matching key is recorded at start as its current value (`initial: true`), then every revision after it, including a write that repeats the same value. An event is `{ seq, at, key, value, op, revision, initial }`: `at` is milliseconds since the take started, `op` is `put` or `del`, and deletion carries `value: null`.
+- **Playback** is `command.recorder.play`; it replays the take from the beginning by writing the recorded KV puts and deletes at their recorded offsets. `recorder.state.status` is `playing` while it runs, and `command.recorder.stopPlayback` stops it. Recording, playback and clearing are mutually exclusive; a manual stop waits for already-queued writes before returning to idle.
+- **The take is in memory**, not in KV: a backend restart loses it. `config.maxEvents` (default 20000) bounds it; at the cap the backend stops with `event.recorder.error` (`code: "overflow"`) and keeps what it captured. The event log is read through the NATS service endpoint `recorder.events` `{ since?, limit? }` → `{ epoch, seq, first, reset, events, state }`; `since` is the last sequence the caller saw, `reset` says the caller's window is too old and should clear. **Save** (`command.recorder.save`) writes the full take as JSON to `files/recorder/recordings/` and returns `{ file, url, count }`, so it can outlive the backend or be consumed by another tool.
+- **Panel:** Record/Stop and Play/Stop playback are the transport; the header also has a key/value filter, follow-new-events, a Patterns toggle, Save and a held Clear. There is no event counter. The table shows time, key and value (click a value for pretty JSON; the revision column is hidden by default) and keeps the latest 5000 rows; `recorder.events` can be paged by `since` for more. The row's crosshair filters the table to that key. With a filter active, the held clear removes every matching event (not only the loaded rows); with no filter it clears the take. Save always writes the full take; the filter only affects the table and Clear. The Patterns toggle folds the watched-key list into the panel: click a pattern to rename it inline, add from the strip's header and remove from the row. `recorder.state` is the read-only live status `{ status, startedAt, endedAt, duration, count, epoch, error, playStartedAt, playEndedAt, playDuration }` and is ephemeral (`persist: false`).
+
+## Logic
+
+The `logic` extension is a small reactive layer: a function reads studio state through `input[...]`, and the backend discovers and watches the keys it reads. All functions live in one folding panel; a collapsed row is just its name and Run button.
+
+```js
+{
+  name: 'House follows the stage fader',
+  enabled: true,
+  code: "return { 'dmx.stage.master': input['dmx.stage.ch.1'] * 0.7 };"
+}
+```
+
+- **Inputs are discovered, not declared.** `input["lyrics.index"]` reads a KV key; `input["bus:media.main.live"]` (or `$media.main.live`) reads the last message on a bus subject. The first evaluation registers every key the body reads. A dependency needs a value before an automatic run: a missing KV key or a bus dependency with no message yet keeps the function waiting; the Run button still executes it. If the code branch changes the keys it reads, the dependency set follows on the next run.
+- **Outputs are the returned object.** Its keys are KV keys by default and `bus:subject` / `$subject` publishes. Values of `undefined` are skipped. There is no output table and no alias: the actual address is the key, so integration with cues, the recorder and the KV Browser needs no separate declaration.
+- **Reactive runs:** enabled functions run once after loading, then whenever a discovered dependency changes. Disabled functions still run a dry discovery so their dependencies are visible, but never write or react. The per-function Run button (and `command.logic.run`) executes immediately even when disabled; Test (`command.logic.test`) is a dry run with the same dependencies, outputs and `ctx.log`.
+- **Execution:** V8 compiles the body once per record revision (`vm.compileFunction`) in a context without `process`, `require` or `fetch`; `eval`/`new Function` are disabled. `now` is hub time in ms and `ctx` carries `ctx.log`/`ctx.rule`. The timeout is `config.timeoutMs` (50 ms default). More than `config.maxRunsPerSecond` (100) runs in one second pauses the function as a possible loop, and a direct write back to the same input with the same value is ignored for 250 ms.
+- **The panel** folds every function to its name and Run button. Opening one shows the code editor (line numbers, Tab indentation, Ctrl/Cmd+Enter to run, Ctrl/Cmd+S to save), the discovered `input[...]` dependencies with their current values, and the last written outputs. The backend status is in memory (`logic.status`), never in KV; the panel polls it once a second. A conflict from another station offers Reload or Overwrite.
+- **External API:** `command.logic.run` and `command.logic.test` take `{ id }`; the `logic.status` endpoint returns dependencies, run counts, last outputs and errors. `logic.rule.<id>` is the record `{ name, enabled, code }` and persists with the extension's other keys.
 
 ## Shell
 
@@ -311,6 +415,8 @@ const table = createTable({
       edit: (r) => ({ value: JSON.stringify(r.value), onCommit: (v) => save(r, v) }) },
   ],
   rows, rowKey: (r) => r.id, rowVersion: (r) => r.revision,
+  rowSelected: (r) => r.id === selected, // optional: blue "selection" row (aria-current)
+  onRowClick: (r) => (selected = r.id),  // optional: row pick by click, Enter or Space
   actions: { width: '54px', cell: (r) => [{ icon: 'trash', title: 'Delete', onClick: () => del(r) }] },
   group: (r) => r.group,               // optional section headings
 });
@@ -324,6 +430,7 @@ table.expandAll(); table.collapseAll();
 - **Column menu:** the ▦ button in the table corner opens native checkboxes for every hideable column. Persist `onColumnsChange` in `ctx.state` to remember the choice per tab.
 - **Expandable cells:** `expand(row)` returning text or a Node adds a caret; clicking the cell (or Enter/Space with it focused) shows the content in a full-width detail row. String content is shown in a `<pre>`. Add `expandable(row)` when producing that content is expensive: it decides the caret cheaply and the content is built only when opened.
 - **Inline editing:** `edit(row)` returns `{ value, onCommit, placeholder? }`; double-click or F2 opens an input in place. Enter/blur commit, Escape cancels.
+- **Row selection:** `onRowClick(row)` makes the row a pick target (click, Enter/Space) without stealing clicks from buttons, links and form controls; `rowSelected(row)` marks the picked row with the shared blue selection background and `aria-current`. The row's own data is unchanged — a panel keeps the selection in KV or in a shared store (see `ext/playout/selection.js`).
 - **Inline row actions:** `actions.cell(row)` returns `{ icon|label, title, onClick, danger?, disabled?, hold? }` buttons in the last column (`hold: true` makes the button press-and-hold, for destructive actions).
 - **Efficiency:** rows are only re-rendered when `rowVersion(row)` (or a column's `version(row)`) changes, and `addRows(..., { at: 'start' })` prepends a batch without rebuilding the list. Without a version function the row object itself is the version, so pass new row objects when content changes (the Bus Monitor appends immutable rows).
 
@@ -462,6 +569,8 @@ go run ./core/release smoke dist/release/studio-hub-1.0.0-macos-arm64/studio-hub
   | OGraf (per renderer `channel.ograf.<r>` = `{ name, width, height, frameRate, renderType }`; per source key `<s>`) | `ograf.<r>.<s>.graphic` (a new key creates the source) · `.layer` · `.playing` · `.visible` · `.label` · `.transform` · `.data.<field>` · `.link.<field>` `"<kv key>[#<path>]"` | `ograf.<r>.<s>.state` (instance, step, action) | `stopAll`, `clearAll` (arg renderer id), `playSelected`, `nextStep` (arg `{ renderer, key }`) | `graphics`, `presets` (refetch), `error` |
   | Rundown | `rundown.active` list id (what GO drives) · `rundown.cue` cue id (a take: fire that cue now, even a disabled one) · lists `rundown.list.<id>` | `rundown.live` playhead `{ list, cue, index, followAt, followDuration }` | `go`, `back`, `reset` | `error` (a cue action failed; `address` names it) |
   | Media (per channel `channel.media.<ch>` = `{ name, kind, order? }`) | `media.<ch>.file` URL (a take: plays from the start) · `.paused` · `.blank` (true stops) · `.position` s (seek) · `.loop` · `.volume` 0–100 · `.speed` 0.25–4 · `.in` / `.out` s (0 = none) · `.duration` s | `media.<ch>.live` (transport record: `startedAt` on the hub clock) | `playPause`, `stop`, `restart` (arg `{ channel }`) | `error` |
+  | Recorder | `recorder.patterns` array of NATS key patterns | `recorder.state` live take status `{ status, startedAt, endedAt, duration, count, epoch, error, playStartedAt, playEndedAt, playDuration }` | `start`, `stop`, `play`, `stopPlayback`, `save`, `clear` (optional `{ query }` removes only matching events) | `error` (overflow or an invalid pattern) |
+  | Logic | `logic.rule.<id>` one function record `{ name, enabled, code }` | service `logic.status` (in-memory dependencies, runs, outputs and errors; not KV) | `run`, `test` (arg `{ id }`) | `error` (compile/run/write failure; `address` is the rule key) |
 
   Backends answer reads as NATS service endpoints (`bus.request(subject, data)`). Lyrics: `lyrics.search` `{ q, limit? }`, `lyrics.lists`, `lyrics.folders`, `lyrics.folder` `"folder"` (the Rundown imports a setlist through `lyrics.lists`). Bible: `bible.translations`, `bible.lookup` `{ q, t }` or `{ t, book, chapter }`, `bible.search` `{ q, t, limit? }`. OGraf: `ograf.<op>` (see OGraf above).
 - **KV** holds all state late joiners need: the parameters and read-only properties above, `channel.<ext>.<id>`, `keymap.<command id>` (shortcut overrides), `ext.<id>` (live status only — the static manifest is `/ext/<id>/manifest.json`), `layout.<preset>`, `timer.onair`, `ograf.presets.<id>` (operator presets for graphic params), `presence.<layout>.<client>` (plain client name, ephemeral shell presence). A manifest's `properties` declare the parameters and read-only properties (see "The interface is declared"); they are static manifest data, never KV keys. `watch(pattern)` first replays the current entries and then streams changes. After a reconnect, only keys that changed in the meantime are delivered again (as live writes), and keys deleted meanwhile are reported as deletions. **The key is the unit of atomic change:** values that must change together are one record; everything else is its own key, so writes stay small and two operators editing different things never collide (`kv.put(key, value, { expect })` protects a record several clients edit). KV lives in JetStream and bus messages don't, so the two are not ordered with each other: a backend that replies to a request after changing KV, and wants the requester to see the change, should `await kv.put(…)` before replying.
@@ -486,6 +595,7 @@ ext/my-ext/
 | `id`, `name`, `version`, `description`, `author` | Identity. The id is the folder name and the extension's namespace (see **Id** below) |
 | `i18n` | `{ "<lang>": { "name", "description" } }`: the extension's own name and description in other languages |
 | `backend` | How to start its process (see the table below); omit it for a UI-only extension |
+| `enabled` | Default enable state (absent = `true`); `false` keeps the extension off until an operator enables it in `config.ext.<id>` (the shell is always enabled) |
 | `config` | Defaults passed to the backend (`ctx.config`) |
 | `properties` | Its KV keys with JSON Schemas: parameters, read-only properties (`readOnly`), keys kept out of `data/state.json` (`"persist": false`) |
 | `commands` | What an operator can run: `{ "<id>": { input?, output?, keys?, scope?, safe?, idempotent? } }` (see [Commands](#commands-and-keyboard-shortcuts)) |
@@ -521,7 +631,7 @@ These titles are looked up in the extension's own catalog only (`ownText`, see [
 
 The contract is the same for every language:
 
-- **Environment:** `STUDIO_NATS_URL` (connect here; `STUDIO_NATS_WS_URL` is the same server over WebSocket, which the Node SDK uses), `STUDIO_KV_BUCKET` (the KV bucket, `studio`), `STUDIO_EXTENSION` (JSON: `id`, `name`, `version`, `dir`, `backendPath`, `config`), `STUDIO_FILES_DIR` (your files are in `<that>/<id>`), `STUDIO_HTTP_URL`, `STUDIO_HOME`. The working directory is `STUDIO_HOME`.
+- **Environment:** `STUDIO_NATS_URL` (connect here, loopback TCP; the Node SDK uses it too; `STUDIO_NATS_WS_URL` is the same server over WebSocket), `STUDIO_KV_BUCKET` (the KV bucket, `studio`), `STUDIO_EXTENSION` (JSON: `id`, `name`, `version`, `dir`, `backendPath`, `config`), `STUDIO_FILES_DIR` (your files are in `<that>/<id>`), `STUDIO_HTTP_URL`, `STUDIO_HOME`. The working directory is `STUDIO_HOME`.
 - **Ready:** publish `ext.<id>.ready` (optionally `{ "pid": … }`) once you are up; until then the hub shows the extension as starting and its HTTP mounts answer 503.
 - **Stop:** the hub publishes `ext.<id>.shutdown` and closes your stdin at the same time; then SIGTERM after 1.5 s and SIGKILL after 3 s (Windows: kill). Exit when stdin reaches EOF: that is also how you learn the hub itself died.
 - **Logs:** stdout goes to the hub's log, stderr too (as errors); the last stderr lines become `lastError` when the process crashes.
@@ -572,7 +682,7 @@ export async function activate({ params, commands, createPresenter }) {
 - **Commands** are what the backend serves on `command.<ext>.<id>`: `input` is the argument's schema (coerced, and an invalid argument fails with code 400 before the handler runs; the Rundown Cue editor renders it as the form for a `$command.…` action), `output` the reply's (no `output` means the reply is `null`), `keys`/`scope` the default shortcut, `safe`/`idempotent` what running it twice does. The backend only supplies the code: `ctx.commands.registerAll({ next: () => …, playPause: (arg) => … })`.
 - **Events** are `event.<ext>.<name>` notifications whose `data` the schema describes, or, with a `subject` (its own `<id>.…`), a stream published there.
 
-The hub warns about entries that cannot work at load. The supported subset is `type`, `enum`, `const`, `default`, `minimum`/`maximum`, `minLength`/`maxLength`, `pattern`, `items`, `minItems`/`maxItems`, `properties`, `required`, `additionalProperties`, `$defs`/`$ref` (at the manifest's top level or inside one schema) and `readOnly`, plus `persist` (`false` keeps one of the extension's own keys out of `data/state.json`); `x-ui` adds `widget`, `order`, `readOnly`, `labels` (locale keys), `remote` (the owner answers `<ext>.schema` for this dynamic address), and, on a read-only record, `link` (a field another extension may follow) and `visibility` (the value a `$visible` link reads), and `titleKey`/`descriptionKey` resolve in the extension's catalog (literal `title`/`description` stay for third-party GDD graphics). The KV Browser's expanded value renders the form with a `Form`/`JSON` switch; the Rundown Cue editor uses the same schemas for its parameter writes, command arguments and stream payloads. Generated writes are revision-checked (`kv.put(key, value, { expect })`): a competing edit is merged onto the fresh record, and a field that breaks a type/range/enum/pattern rule is not written. A widget named in `x-ui.widget` is supplied by the panel (`song` in the Rundown); an unknown widget falls back to its JSON type.
+The hub warns about entries that cannot work at load. The supported subset is `type`, `enum`, `const`, `default`, `minimum`/`maximum`, `minLength`/`maxLength`, `pattern`, `items`, `minItems`/`maxItems`, `properties`, `required`, `additionalProperties`, `$defs`/`$ref` (at the manifest's top level or inside one schema) and `readOnly`, plus `persist` (`false` keeps one of the extension's own keys out of `data/state.json`); `x-ui` adds `widget`, `order`, `readOnly`, `labels` (locale keys), `remote` (the owner answers `<ext>.schema` for this dynamic address), and, on a read-only record, `link` (a field another extension may follow) and `visibility` (the value a `$visible` link reads), and `titleKey`/`descriptionKey` resolve in the extension's catalog (literal `title`/`description` stay for third-party GDD graphics). The KV Browser's expanded value renders the form with a `Form`/`JSON` switch and a per-field ⌁ menu that copies the record's key or the field's `"<key>#<path>"` link — the reference a source link, a cue action or `nats kv` uses; the Rundown Cue editor uses the same schemas for its parameter writes, command arguments and stream payloads. Generated writes are revision-checked (`kv.put(key, value, { expect })`): a competing edit is merged onto the fresh record, and a field that breaks a type/range/enum/pattern rule is not written. A widget named in `x-ui.widget` is supplied by the panel (`song` in the Rundown); an unknown widget falls back to its JSON type.
 
 **File storage.** Every extension gets its own folder, `files/<extension id>/` (next to `data/`), served over HTTP at `/files/<extension id>/…`. There is also `shared` for files that several extensions use. Use it for media and assets people upload: backgrounds, logos, videos, fonts, imports. Stored files can be used directly in `<img>`, `<video>` (seeking works through Range requests), CSS or output pages.
 
@@ -585,7 +695,7 @@ The hub warns about entries that cannot work at load. The supported subset is `t
   ctx.files.onChange(({ op, path }) => refresh());                              // any client or backend; released on unmount
   ctx.files.in('shared').url('logo.png');                                       // another namespace
   ```
-- **Backend** (`ctx.files`, the same folder): `path(p)` (on disk, for reading with `node:fs`), `url(p)`, `remove(p)`, `onChange(fn)`. Reads are local disk I/O; writes and deletions go through the hub's `/files` API, so the rules (atomic writes, limits, change events) live only in the hub.
+- **Backend** (`ctx.files`, the same folder): `path(p)` (on disk, for reading with `node:fs`), `url(p)`, `put(p, body)`, `remove(p)`, `onChange(fn)`. Reads are local disk I/O; writes and deletions go through the hub's `/files` API, so the rules (atomic writes, limits, change events) live only in the hub.
 - **Change events:** every write or delete publishes the event `event.<namespace>.file` with `data: { op: 'put' | 'delete', path, size? }` (`ctx.files.onChange(fn)` receives the `data`).
 - **Details:**
   - Writes are atomic (temp file, then rename), and folders are created as needed.

@@ -4,8 +4,9 @@
  *  - Header: ▶ play, ■ stop, ⏭ next step (multi-step graphics), custom actions from the manifest.
  *  - Data: a form generated from the manifest schema (OGraf GDD types, plus SPX `v_procue` field types and
  *    plain JSON-schema types as fallbacks). Edits are applied live (updateAction). The field rows and the
- *    live-link chrome are the shared inspector kit (public/schema-form.js): label + ⓘ, the ⇠ badge naming the
- *    KV key that feeds a linked field (its manual control locked), and the ⌁ address menu per field.
+ *    live-link chrome are the shared inspector kit (public/schema-form.js): the label (whose title carries the
+ *    full schema text), the ⇠ badge naming the KV key that feeds a linked field (its manual control locked),
+ *    and the ⌁ address menu per field.
  *  - Every field has its parameter key (ograf.<renderer>.<source>.data.<field>): anything writing a plain
  *    value there updates the field. "⇠" links a field to a KV key (ograf.<r>.<s>.link.<field> =
  *    "<key>#<path>"): the menu suggests the values read-only records declare (`x-ui.link`) and takes any

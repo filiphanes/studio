@@ -1,0 +1,588 @@
+{
+  "id": "gst",
+  "name": "GStreamer Engine",
+  "version": "0.1.0",
+  "description": "The GStreamer engine of the playout server: a declarative pipeline host behind the gst.* keys. Desired graphs and element properties are written as parameters and the engine reconciles its running pipelines to them, reporting status, devices and streams; an appsink marked with a display is presented in a native window on a monitor of the hub machine. The Rust backend gst-host needs GStreamer 1.24+ and stays off until an operator enables it.",
+  "i18n": {
+    "sk": {
+      "name": "GStreamer engine",
+      "description": "GStreamer engine playout servera: deklaratívny hostiteľ pipeline za kľúčmi gst.*. Žiadané grafy a vlastnosti prvkov sa zapisujú ako parametre a engine ich premieta do bežiacich pipeline, pričom hlási stav, zariadenia a prúdy; appsink označený displejom sa zobrazí v natívnom okne na monitore počítača hubu. Rustový backend gst-host potrebuje GStreamer 1.24+ a zostane vypnutý, kým ho operátor nepovolí."
+    }
+  },
+  "author": "Studio",
+  "enabled": false,
+  "backend": {
+    "command": {
+      "darwin-arm64": "bin/darwin-arm64/gst-host",
+      "linux-amd64": "bin/linux-amd64/gst-host",
+      "linux-arm64": "bin/linux-arm64/gst-host",
+      "windows-amd64": "bin/windows-amd64/gst-host"
+    }
+  },
+  "config": {
+    "rtspPort": 8554,
+    "gpu": "auto"
+  },
+  "$defs": {
+    "scalar": {
+      "type": ["boolean", "number", "string"]
+    },
+    "link": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*(\\.[A-Za-z0-9_%]+)?$"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "element": {
+      "type": "object",
+      "titleKey": "schemas.graph.element",
+      "properties": {
+        "factory": {
+          "type": "string",
+          "titleKey": "schemas.graph.element.factory",
+          "descriptionKey": "schemas.graph.element.factory.description",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "maxLength": 64
+        },
+        "props": {
+          "type": "object",
+          "titleKey": "schemas.graph.element.props",
+          "descriptionKey": "schemas.graph.element.props.description",
+          "additionalProperties": {
+            "$ref": "#/$defs/scalar"
+          }
+        },
+        "tap": {
+          "$ref": "#/$defs/tap"
+        },
+        "meter": {
+          "$ref": "#/$defs/meter"
+        },
+        "display": {
+          "$ref": "#/$defs/display"
+        }
+      },
+      "required": ["factory"]
+    },
+    "display": {
+      "type": "object",
+      "titleKey": "schemas.graph.element.display",
+      "descriptionKey": "schemas.graph.element.display.description",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "titleKey": "schemas.graph.element.display.mode",
+          "enum": ["window", "fullscreen"],
+          "default": "fullscreen",
+          "x-ui": {
+            "labels": {
+              "window": "display.mode.window",
+              "fullscreen": "display.mode.fullscreen"
+            }
+          }
+        },
+        "display": {
+          "type": "integer",
+          "titleKey": "schemas.graph.element.display.display",
+          "descriptionKey": "schemas.graph.element.display.display.description",
+          "minimum": 0,
+          "default": 0
+        },
+        "width": {
+          "type": "integer",
+          "titleKey": "schemas.graph.element.display.width",
+          "minimum": 16,
+          "maximum": 7680
+        },
+        "height": {
+          "type": "integer",
+          "titleKey": "schemas.graph.element.display.height",
+          "minimum": 16,
+          "maximum": 7680
+        },
+        "title": {
+          "type": "string",
+          "titleKey": "schemas.graph.element.display.title",
+          "maxLength": 200
+        }
+      },
+      "required": ["mode", "display"]
+    },
+    "tap": {
+      "type": "object",
+      "titleKey": "schemas.graph.tap",
+      "descriptionKey": "schemas.graph.tap.description",
+      "properties": {
+        "subject": {
+          "type": "string",
+          "titleKey": "schemas.graph.tap.subject",
+          "maxLength": 200
+        },
+        "kind": {
+          "type": "string",
+          "titleKey": "schemas.graph.tap.kind",
+          "enum": ["jpeg"],
+          "default": "jpeg"
+        },
+        "fps": {
+          "type": "number",
+          "titleKey": "schemas.graph.tap.fps",
+          "default": 2,
+          "minimum": 0,
+          "maximum": 60
+        },
+        "width": {
+          "type": "integer",
+          "titleKey": "schemas.graph.tap.width",
+          "minimum": 16,
+          "maximum": 4096
+        }
+      },
+      "required": ["subject"]
+    },
+    "meter": {
+      "type": "object",
+      "titleKey": "schemas.graph.meter",
+      "descriptionKey": "schemas.graph.meter.description",
+      "properties": {
+        "subject": {
+          "type": "string",
+          "titleKey": "schemas.graph.meter.subject",
+          "maxLength": 200
+        },
+        "elements": {
+          "type": "array",
+          "titleKey": "schemas.graph.meter.elements",
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
+        }
+      },
+      "required": ["subject", "elements"]
+    },
+    "graphSpec": {
+      "type": "object",
+      "titleKey": "schemas.graph",
+      "descriptionKey": "schemas.graph.description",
+      "properties": {
+        "owner": {
+          "type": "string",
+          "titleKey": "schemas.graph.owner",
+          "descriptionKey": "schemas.graph.owner.description",
+          "maxLength": 64
+        },
+        "state": {
+          "type": ["string", "null"],
+          "titleKey": "schemas.graph.state",
+          "descriptionKey": "schemas.graph.state.description",
+          "enum": ["playing", "paused", "null", null],
+          "default": "playing"
+        },
+        "mount": {
+          "type": "string",
+          "titleKey": "schemas.graph.mount",
+          "descriptionKey": "schemas.graph.mount.description",
+          "pattern": "^/[a-zA-Z0-9_=/-]*$",
+          "maxLength": 200
+        },
+        "elements": {
+          "type": "object",
+          "titleKey": "schemas.graph.elements",
+          "descriptionKey": "schemas.graph.elements.description",
+          "additionalProperties": {
+            "$ref": "#/$defs/element"
+          }
+        },
+        "links": {
+          "type": "array",
+          "titleKey": "schemas.graph.links",
+          "descriptionKey": "schemas.graph.links.description",
+          "items": {
+            "$ref": "#/$defs/link"
+          }
+        }
+      },
+      "required": ["owner", "state", "elements"]
+    },
+    "propGroup": {
+      "type": "object",
+      "titleKey": "schemas.propGroup",
+      "descriptionKey": "schemas.propGroup.description",
+      "properties": {
+        "values": {
+          "type": "object",
+          "titleKey": "schemas.propGroup.values",
+          "additionalProperties": {
+            "$ref": "#/$defs/scalar"
+          }
+        },
+        "tween": {
+          "$ref": "#/$defs/tween"
+        }
+      },
+      "required": ["values"]
+    },
+    "tween": {
+      "type": "object",
+      "titleKey": "schemas.propGroup.tween",
+      "descriptionKey": "schemas.propGroup.tween.description",
+      "properties": {
+        "startedAt": {
+          "type": "number",
+          "titleKey": "schemas.propGroup.tween.startedAt",
+          "descriptionKey": "schemas.propGroup.tween.startedAt.description"
+        },
+        "duration": {
+          "type": "number",
+          "titleKey": "schemas.propGroup.tween.duration",
+          "minimum": 0
+        },
+        "easing": {
+          "type": "string",
+          "titleKey": "schemas.propGroup.tween.easing",
+          "descriptionKey": "schemas.propGroup.tween.easing.description",
+          "default": "linear",
+          "enum": [
+            "linear",
+            "easeInQuad",
+            "easeInCubic",
+            "easeInQuart",
+            "easeInQuint",
+            "easeInSine",
+            "easeInExpo",
+            "easeInCirc",
+            "easeInElastic",
+            "easeInBack",
+            "easeInBounce",
+            "easeOutQuad",
+            "easeOutCubic",
+            "easeOutQuart",
+            "easeOutQuint",
+            "easeOutSine",
+            "easeOutExpo",
+            "easeOutCirc",
+            "easeOutElastic",
+            "easeOutBack",
+            "easeOutBounce",
+            "easeInOutQuad",
+            "easeInOutCubic",
+            "easeInOutQuart",
+            "easeInOutQuint",
+            "easeInOutSine",
+            "easeInOutExpo",
+            "easeInOutCirc",
+            "easeInOutElastic",
+            "easeInOutBack",
+            "easeInOutBounce",
+            "easeOutInQuad",
+            "easeOutInCubic",
+            "easeOutInQuart",
+            "easeOutInQuint",
+            "easeOutInSine",
+            "easeOutInExpo",
+            "easeOutInCirc",
+            "easeOutInElastic",
+            "easeOutInBack",
+            "easeOutInBounce"
+          ]
+        },
+        "from": {
+          "type": "object",
+          "titleKey": "schemas.propGroup.tween.from",
+          "descriptionKey": "schemas.propGroup.tween.from.description",
+          "additionalProperties": {
+            "type": "number"
+          }
+        }
+      },
+      "required": ["startedAt", "duration"]
+    },
+    "transport": {
+      "type": "object",
+      "titleKey": "schemas.transport",
+      "descriptionKey": "schemas.transport.description",
+      "properties": {
+        "paused": {
+          "type": "boolean",
+          "titleKey": "schemas.transport.paused",
+          "default": false
+        },
+        "position": {
+          "type": "number",
+          "titleKey": "schemas.transport.position",
+          "minimum": 0,
+          "default": 0
+        },
+        "startedAt": {
+          "type": "number",
+          "titleKey": "schemas.transport.startedAt",
+          "descriptionKey": "schemas.transport.startedAt.description",
+          "default": 0
+        },
+        "speed": {
+          "type": "number",
+          "titleKey": "schemas.transport.speed",
+          "minimum": 0.25,
+          "maximum": 4,
+          "default": 1
+        },
+        "loop": {
+          "type": "boolean",
+          "titleKey": "schemas.transport.loop",
+          "default": false
+        },
+        "start": {
+          "type": "number",
+          "titleKey": "schemas.transport.start",
+          "minimum": 0,
+          "default": 0
+        },
+        "end": {
+          "type": "number",
+          "titleKey": "schemas.transport.end",
+          "minimum": 0,
+          "default": 0
+        },
+        "duration": {
+          "type": "number",
+          "titleKey": "schemas.transport.duration",
+          "minimum": 0
+        }
+      },
+      "required": ["paused", "position", "startedAt", "speed", "loop", "start", "end"]
+    },
+    "graphStatus": {
+      "type": "object",
+      "titleKey": "schemas.graphStatus",
+      "properties": {
+        "state": {
+          "type": ["string", "null"],
+          "titleKey": "schemas.graphStatus.state",
+          "descriptionKey": "schemas.graph.state.description",
+          "enum": ["playing", "paused", "null", "idle", "error", null]
+        },
+        "error": {
+          "type": "object",
+          "titleKey": "schemas.graphStatus.error",
+          "properties": {
+            "message": {
+              "type": "string",
+              "titleKey": "schemas.graphStatus.error.message"
+            },
+            "element": {
+              "type": "string",
+              "titleKey": "schemas.graphStatus.error.element"
+            }
+          },
+          "required": ["message"]
+        },
+        "since": {
+          "type": "number",
+          "titleKey": "schemas.graphStatus.since",
+          "descriptionKey": "schemas.graphStatus.since.description"
+        },
+        "latency": {
+          "type": "number",
+          "titleKey": "schemas.graphStatus.latency",
+          "minimum": 0
+        },
+        "position": {
+          "type": "number",
+          "titleKey": "schemas.graphStatus.position",
+          "minimum": 0
+        },
+        "duration": {
+          "type": "number",
+          "titleKey": "schemas.graphStatus.duration",
+          "minimum": 0
+        },
+        "eos": {
+          "type": "boolean",
+          "titleKey": "schemas.graphStatus.eos"
+        }
+      },
+      "required": ["state", "since"]
+    },
+    "engineStatus": {
+      "type": "object",
+      "titleKey": "schemas.status",
+      "properties": {
+        "version": {
+          "type": "string",
+          "titleKey": "schemas.status.version"
+        },
+        "gstreamer": {
+          "type": "string",
+          "titleKey": "schemas.status.gstreamer"
+        },
+        "gpu": {
+          "type": "object",
+          "titleKey": "schemas.status.gpu",
+          "properties": {
+            "backend": {
+              "type": "string",
+              "titleKey": "schemas.status.gpu.backend",
+              "enum": ["metal", "dx12", "vulkan", "gl"]
+            },
+            "adapter": {
+              "type": "string",
+              "titleKey": "schemas.status.gpu.adapter"
+            },
+            "software": {
+              "type": "boolean",
+              "titleKey": "schemas.status.gpu.software"
+            }
+          },
+          "required": ["backend", "software"]
+        },
+        "browser": {
+          "type": ["string", "null"],
+          "titleKey": "schemas.status.browser",
+          "enum": ["wpe", "cef", null]
+        },
+        "display": {
+          "type": "object",
+          "titleKey": "schemas.status.display",
+          "descriptionKey": "schemas.status.display.description",
+          "properties": {
+            "available": {
+              "type": "boolean",
+              "titleKey": "schemas.status.display.available"
+            }
+          },
+          "required": ["available"]
+        },
+        "elements": {
+          "type": "object",
+          "titleKey": "schemas.status.elements",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "encoders": {
+          "type": "object",
+          "titleKey": "schemas.status.encoders",
+          "properties": {
+            "video": {
+              "type": "array",
+              "titleKey": "schemas.status.encoders.video",
+              "items": {
+                "type": "string"
+              }
+            },
+            "audio": {
+              "type": "array",
+              "titleKey": "schemas.status.encoders.audio",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": ["video", "audio"]
+        },
+        "clock": {
+          "type": "object",
+          "titleKey": "schemas.status.clock",
+          "properties": {
+            "offset": {
+              "type": "number",
+              "titleKey": "schemas.status.clock.offset",
+              "descriptionKey": "schemas.status.clock.offset.description"
+            },
+            "rtt": {
+              "type": "number",
+              "titleKey": "schemas.status.clock.rtt",
+              "minimum": 0
+            }
+          },
+          "required": ["offset", "rtt"]
+        }
+      },
+      "required": ["version", "gstreamer", "gpu", "browser", "display", "elements", "encoders", "clock"]
+    },
+    "device": {
+      "type": "object",
+      "titleKey": "schemas.devices.device",
+      "properties": {
+        "id": {
+          "type": "string",
+          "titleKey": "schemas.devices.device.id"
+        },
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.devices.device.name"
+        },
+        "class": {
+          "type": "string",
+          "titleKey": "schemas.devices.device.class",
+          "descriptionKey": "schemas.devices.device.class.description"
+        },
+        "element": {
+          "type": "string",
+          "titleKey": "schemas.devices.device.element",
+          "descriptionKey": "schemas.devices.device.element.description"
+        },
+        "props": {
+          "type": "object",
+          "titleKey": "schemas.devices.device.props",
+          "additionalProperties": {
+            "$ref": "#/$defs/scalar"
+          }
+        },
+        "caps": {
+          "type": "array",
+          "titleKey": "schemas.devices.device.caps",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": ["id", "name", "class", "element"]
+    },
+    "devices": {
+      "type": "array",
+      "titleKey": "schemas.devices",
+      "descriptionKey": "schemas.devices.description",
+      "items": {
+        "$ref": "#/$defs/device"
+      }
+    }
+  },
+  "properties": {
+    "gst.graph.*": {
+      "$ref": "#/$defs/graphSpec",
+      "persist": false
+    },
+    "gst.graph.*.prop.*.*": {
+      "$ref": "#/$defs/propGroup",
+      "persist": false
+    },
+    "gst.graph.*.prop.*.*.*": {
+      "$ref": "#/$defs/propGroup",
+      "persist": false
+    },
+    "gst.graph.*.transport": {
+      "$ref": "#/$defs/transport",
+      "persist": false
+    },
+    "gst.graph.*.status": {
+      "$ref": "#/$defs/graphStatus",
+      "persist": false,
+      "readOnly": true
+    },
+    "gst.status": {
+      "$ref": "#/$defs/engineStatus",
+      "persist": false,
+      "readOnly": true
+    },
+    "gst.devices": {
+      "$ref": "#/$defs/devices",
+      "persist": false,
+      "readOnly": true
+    }
+  }
+}

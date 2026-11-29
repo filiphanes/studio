@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { ApiError, notFound, badRequest } from './ext-http.js';
+import { ApiError, notFound, badRequest } from '../../../sdk/node/ext-http.js';
 import { slugify, uniqueKey } from '../keys.js';
 import { linkEntries, parseLink, RESERVED_RENDERERS, sourceEntries } from '../state.js';
 

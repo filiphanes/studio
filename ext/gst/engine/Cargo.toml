@@ -1,0 +1,57 @@
+# gst-host: the GStreamer engine of the `gst` extension (PLAYOUT §2.3). The binary is built by
+# ../install.mjs and installed to ../bin/<goos>-<goarch>/gst-host[.exe].
+[package]
+name = "gst-host"
+version = "0.1.0"
+edition = "2024"
+# The statically linked plugins set the floor: gst-plugin-stromdsp (and gstreamer-rs 0.25, which it
+# and the engine share) needs 1.92; the strom-dsp library alone would take 1.89 (STROM.md ST01).
+rust-version = "1.92"
+
+[dependencies]
+# gstreamer-rs 0.25: the version gst-plugin-* 0.15 depends on, so one copy ends up in the graph.
+gstreamer = { version = "0.25", features = ["v1_24"] }
+gstreamer-app = "0.25"
+gstreamer-video = "0.25"
+gstreamer-audio = "0.25"
+gstreamer-controller = "0.25"
+gstreamer-rtsp-server = "0.25"
+gstreamer-webrtc = { version = "0.25", features = ["v1_24"] }
+gstreamer-sdp = "0.25"
+# Rust plugins, linked statically and registered in main.rs (their lib names are gstrsinter,
+# gstlivesync and gstfallbackswitch; each plugin_define! exports plugin_register_static()).
+gst-plugin-inter = "0.15.2"
+gst-plugin-livesync = "0.15.0"
+gst-plugin-fallbackswitch = "0.15.4"
+# Strom's audio DSP elements (STROM.md ST01): gate, compressor, equalizer, limiter, ducker, deesser,
+# delay, stereo, cleanup, declipper, meter and broadcast processor, from the crate's git revision (it is
+# `publish = false` upstream). It pulls `strom-dsp` 0.2.4 in itself. The library name is `gststromdsp`,
+# and it is registered statically in main.rs like the plugins above. Never a branch: a revision.
+gst-plugin-stromdsp = { git = "https://github.com/Eyevinn/strom-dsp", rev = "3309b00f360a4094b7bc9aae48c229e74febfe81" }
+async-nats = "0.53"
+# Not on PLAYOUT T04's dependency list, but required to consume async-nats subscriptions at all:
+# its Subscriber is only a futures Stream (no inherent recv/next), and async-nats documents
+# futures_util::StreamExt for it. See the T04 report; remove if the list is amended.
+futures-util = "0.3"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+# `layermixer` (PLAYOUT §2.4, T17): the Aggregator subclass traits come from gstreamer-base (gstreamer-video
+# re-exports it too), and the element renders with wgpu. Also used by examples/s1_layermixer.rs; the S1
+# versions are recorded in the S1 section of ../README.md.
+gstreamer-base = "0.25"
+glib = "0.22"
+wgpu = "30"
+pollster = "1"
+bytemuck = { version = "1", features = ["derive"] }
+# The local window of a `screen` output (T53): winit opens and places it on a chosen monitor and
+# wgpu presents the frames. winit's event loop runs on the process's main thread (macOS requires it).
+winit = "0.30"
+
+# gstreamer-controller, -rtsp-server and -webrtc are on PLAYOUT T04's dependency list for T11–T17 and
+# are not referenced by the skeleton yet.
+[lints.cargo]
+unused_dependencies = "allow"

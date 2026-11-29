@@ -1,0 +1,1219 @@
+[
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150003000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 5,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150000000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 2,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150000250,
+    "duration": 0,
+    "expected": {
+      "elapsed": 2.25,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764149995000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 2,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 0,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150050000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 2,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "paused": false,
+      "position": 2,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150005000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 2,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": true,
+      "position": 3.5,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150060000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 3.5,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": true,
+      "paused": false,
+      "position": 3.5,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150060000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 3.5,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": null,
+      "title": "",
+      "itemKind": null,
+      "blank": false,
+      "paused": false,
+      "position": 9,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150005000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 10,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {},
+    "now": 1764150000000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 0,
+      "limit": 0,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": -3,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150001000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 0,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "position": 2,
+      "startedAt": 1764150000000,
+      "paused": false
+    },
+    "now": 1764150003000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 5,
+      "limit": 0,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 2,
+      "duration": 10
+    },
+    "now": 1764150003000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 8,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 0.5,
+      "duration": 10
+    },
+    "now": 1764150003000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 3.5,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 0.25,
+      "duration": 10
+    },
+    "now": 1764150003000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 2.75,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 4,
+      "duration": 100
+    },
+    "now": 1764150003000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 14,
+      "limit": 100,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 10,
+      "duration": 100
+    },
+    "now": 1764150003000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 14,
+      "limit": 100,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 0,
+      "duration": 10
+    },
+    "now": 1764150003000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 2.75,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": -1,
+      "duration": 10
+    },
+    "now": 1764150003000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 2.75,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": true,
+      "position": 3,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 3,
+      "duration": 10
+    },
+    "now": 1764150003000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 3,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 2.5,
+      "duration": 0
+    },
+    "now": 1764150003000,
+    "duration": 30,
+    "expected": {
+      "elapsed": 9.5,
+      "limit": 30,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 8,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": true,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150004000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 2,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 5,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": true,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150005000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 0,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 8,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": true,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150032000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 0,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 2,
+      "end": 6,
+      "loop": true,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150003000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 5,
+      "limit": 6,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 2,
+      "end": 6,
+      "loop": true,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150005000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 3,
+      "limit": 6,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 2,
+      "end": 6,
+      "loop": true,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150004000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 2,
+      "limit": 6,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 8,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": true,
+      "volume": 100,
+      "speed": 1,
+      "duration": 0
+    },
+    "now": 1764150004000,
+    "duration": 10,
+    "expected": {
+      "elapsed": 2,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": true,
+      "position": 4,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": true,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150004000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 4,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 1,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": true,
+      "volume": 100,
+      "speed": 1,
+      "duration": 0
+    },
+    "now": 1764150100000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 101,
+      "limit": 0,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 1,
+      "startedAt": 1764150000000,
+      "start": 5,
+      "end": 3,
+      "loop": true,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150003000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 5,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 2,
+      "end": 6,
+      "loop": true,
+      "volume": 100,
+      "speed": 2,
+      "duration": 10
+    },
+    "now": 1764150002000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 2,
+      "limit": 6,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 2,
+      "end": 6,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150001000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 3,
+      "limit": 6,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 0,
+      "startedAt": 1764150000000,
+      "start": 2,
+      "end": 6,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150001000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 2,
+      "limit": 6,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 20,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150001000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 3,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 20,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 0
+    },
+    "now": 1764150001000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 3,
+      "limit": 20,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 1,
+      "startedAt": 1764150000000,
+      "start": 3,
+      "end": 3,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150001000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 3,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 1,
+      "startedAt": 1764150000000,
+      "start": 5,
+      "end": 3,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150001000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 5,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 4,
+      "startedAt": 1764150000000,
+      "start": 2,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150001000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 5,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": true,
+      "position": 4,
+      "startedAt": 1764150000000,
+      "start": 2,
+      "end": 6,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150001000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 4,
+      "limit": 6,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": true,
+      "position": 0,
+      "startedAt": 1764150000000,
+      "start": 2,
+      "end": 6,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150001000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 0,
+      "limit": 6,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 2,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 20,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 0
+    },
+    "now": 1764150001000,
+    "duration": 10,
+    "expected": {
+      "elapsed": 3,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 9,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150005000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 10,
+      "limit": 10,
+      "ended": true
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": true,
+      "position": 10,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150005000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 10,
+      "limit": 10,
+      "ended": true
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": true,
+      "position": 9.9995,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150005000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 9.9995,
+      "limit": 10,
+      "ended": true
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": true,
+      "position": 9.998,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150005000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 9.998,
+      "limit": 10,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 5,
+      "startedAt": 1764150000000,
+      "start": 2,
+      "end": 6,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150003000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 6,
+      "limit": 6,
+      "ended": true
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 4.5,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 0
+    },
+    "now": 1764150001000,
+    "duration": 5,
+    "expected": {
+      "elapsed": 5,
+      "limit": 5,
+      "ended": true
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 4,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 0
+    },
+    "now": 1764150100000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 104,
+      "limit": 0,
+      "ended": false
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": true,
+      "paused": false,
+      "position": 10,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150005000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 10,
+      "limit": 10,
+      "ended": true
+    }
+  },
+  {
+    "live": {
+      "file": "clip.mp4",
+      "title": "Clip",
+      "itemKind": "video",
+      "blank": false,
+      "paused": false,
+      "position": 9,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150001000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 10,
+      "limit": 10,
+      "ended": true
+    }
+  },
+  {
+    "live": {
+      "file": null,
+      "title": "",
+      "itemKind": null,
+      "blank": false,
+      "paused": false,
+      "position": 10,
+      "startedAt": 1764150000000,
+      "start": 0,
+      "end": 0,
+      "loop": false,
+      "volume": 100,
+      "speed": 1,
+      "duration": 10
+    },
+    "now": 1764150005000,
+    "duration": 0,
+    "expected": {
+      "elapsed": 10,
+      "limit": 10,
+      "ended": false
+    }
+  }
+]

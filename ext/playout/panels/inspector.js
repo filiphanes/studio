@@ -1,0 +1,353 @@
+/**
+ * Playout Inspector panel: the item selected in Inputs, Outputs, Layers or Audio.
+ *
+ * Selection is shared by the playout panels (../selection.js): an input, one output of a channel, a layer or a
+ * channel's master. A layer picked in Layers or Audio is the same item, so its picture and sound are edited in
+ * one place. Every editor is the manifest's record schema (public/schema-form.js), merged into the record now
+ * in KV at write time and debounced per key, so an operator edits the selected item in one place and a station that
+ * connects later converges on the same KV state. The panel owns no state beyond its pending edits: it watches
+ * the selected keys, and a selection change replaces the editors at once.
+ */
+export const icon = 'sliders'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+import { applyAtPath, deref, emptyValue, pathKey } from '@studio/schema-registry';
+import { fieldRow, recordForm, schemaEditor } from '@studio/schema-form';
+import { schemaFor } from '@studio/schemas';
+import { clearSelection, selection } from '../selection.js';
+
+/** The layer records the Inspector edits, picture first and sound second (the selecting panel flips the order). */
+const LAYER_RECORDS = ['transform', 'key', 'levels', 'transition', 'gate', 'comp', 'eq'];
+const AUDIO_RECORDS = ['gate', 'comp', 'eq'];
+
+const CSS = `
+.px { display:flex; flex-direction:column; height:100%; min-height:0; --field-label: clamp(64px, 34%, 138px); }
+.px-head { flex:none; display:flex; align-items:center; gap:6px; padding:4px 6px; min-height:28px;
+  border-bottom:1px solid var(--border); min-width:0; }
+.px-head[hidden] { display:none; }
+.px-kind { flex:none; padding:3px 5px; background:var(--bg-deep); color:var(--text-faint);
+  font:700 9px/1 var(--sans); letter-spacing:.08em; text-transform:uppercase; white-space:nowrap; }
+.px-name { min-width:0; font:700 12px/1.2 var(--sans); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.px-sub { flex:none; margin-left:auto; max-width:55%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font:10.5px/1.2 var(--mono); color:var(--text-faint); }
+.px-sub.live { color:var(--tally); font-weight:700; }
+.px-sub.preview { color:var(--ok); font-weight:700; }
+.px-sub.error { color:var(--err-text); }
+.px-scroll { flex:1; min-height:0; overflow:auto; }
+.px-sec { padding:4px 6px 6px; border-bottom:1px solid var(--border); }
+.px-sec h4 { margin:0 0 3px; font:700 9.5px/1 var(--sans); letter-spacing:.12em; text-transform:uppercase; color:var(--text-faint); }
+.px-hint { padding:10px 8px; font:12px/1.5 var(--sans); color:var(--text-dim); }
+.px-hint b { color:var(--text); font-weight:600; }
+.px-empty { padding:10px 8px; font:12px/1.5 var(--sans); color:var(--text-dim); }
+`;
+
+const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+
+/** A status state in the panel's language; an unknown state falls back to its token, not a locale key. */
+function stateLabel(t, state) {
+  const key = `state.${state}`;
+  const text = t(key);
+  return text === key ? String(state) : text;
+}
+
+export function mount(container, ctx) {
+  const { h } = ctx.ui;
+  const { t } = ctx;
+  let sel = selection.get();
+  let devices = [];
+  const records = new Map(); // key → value (the selected item's records and its channel)
+  const editors = new Map(); // key → { set(value) } (one schema form or the label field)
+  const pending = new Map(); // key → { value, edits } (a debounced form write)
+  let offs = [];
+  let disposed = false;
+
+  const headKind = h('span', { class: 'px-kind' });
+  const headName = h('span', { class: 'px-name' });
+  const headSub = h('span', { class: 'px-sub' });
+  const head = h('div', { class: 'px-head' }, headKind, headName, headSub);
+  const body = h('div', { class: 'px-scroll' });
+  const root = h('div', { class: 'px' }, h('style', {}, CSS), head, body);
+  container.append(root);
+
+  const write = (key, value, opts = {}) => ctx.kv.write(key, value, { message: t('inspector.writeError'), ...opts });
+
+  /** A form's pending value as a write: its edited fields merged into the record now in KV, if any. */
+  const mergedValue = (key, entry) => {
+    const latest = ctx.kv.get(key);
+    let out = isObj(latest) ? structuredClone(latest) : structuredClone(entry.value);
+    for (const edit of entry.edits.values()) out = applyAtPath(out, edit.segments, edit.next);
+    return out;
+  };
+  const flushPending = () => {
+    for (const [key, entry] of pending) {
+      if (entry.value === undefined) continue;
+      if (entry.scalar) write(key, entry.value, { latest: true });
+      else write(key, mergedValue(key, entry));
+    }
+    pending.clear();
+  };
+  const sanitize = (s) => String(s).replace(/[^a-z0-9_-]+/gi, '-');
+
+  const channelName = () => {
+    const rec = records.get(`channel.playout.${sel.channel}`);
+    return isObj(rec) && rec.name ? String(rec.name) : sel.channel ?? '';
+  };
+
+  function updateHead() {
+    head.hidden = !sel.kind;
+    headSub.className = 'px-sub';
+    headSub.replaceChildren();
+    if (!sel.kind) return;
+    let kind = '';
+    let name = '';
+    let sub = '';
+    if (sel.kind === 'input') {
+      const key = `playout.input.${sel.id}`;
+      const rec = records.get(key);
+      const status = records.get(`${key}.status`);
+      const tally = records.get(`${key}.tally`);
+      kind = t('schemas.input');
+      name = String(rec?.name ?? sel.id ?? '');
+      const state = isObj(status) && typeof status.state === 'string' ? status.state : null;
+      const tallyNow = tallyOf(tally);
+      sub = [isObj(rec) && rec.kind ? t(`kind.${rec.kind}`) : null, state ? stateLabel(t, state) : null, tallyNow.text].filter(Boolean).join(' · ');
+      if (state === 'error' || state === 'lost') headSub.classList.add('error');
+      else if (tallyNow.level) headSub.classList.add(tallyNow.level);
+    } else if (sel.kind === 'output') {
+      const key = `playout.${sel.channel}.output.${sel.id}`;
+      const rec = records.get(key);
+      const status = records.get(`${key}.status`);
+      const on = records.get(`${key}.on`) === true;
+      kind = t('schemas.output');
+      name = String(rec?.name ?? sel.id ?? '');
+      const state = isObj(status) && typeof status.state === 'string' ? status.state : on ? 'starting' : 'idle';
+      const kbps = Number(status?.kbps);
+      sub = [channelName(), isObj(rec) && rec.kind ? t(`kind.${rec.kind}`) : null, stateLabel(t, state), on ? t('outputs.on') : null].filter(Boolean).join(' · ');
+      if (Number.isFinite(kbps)) sub += ` · ${t('outputs.kbps', { kbps: Math.round(kbps) })}`;
+      if (state === 'error' || state === 'unavailable') headSub.classList.add('error');
+      else if (state === 'live') headSub.classList.add('live');
+    } else if (sel.kind === 'layer') {
+      kind = `${t('inspector.layer')} ${sel.id}`;
+      const label = records.get(`playout.${sel.channel}.layer.${sel.id}.label`);
+      name = typeof label === 'string' ? label.trim() : '';
+      sub = channelName();
+    } else if (sel.kind === 'master') {
+      kind = t('audio.master');
+      name = channelName();
+      const db = records.get(`playout.${sel.channel}.master`);
+      sub = Number.isFinite(Number(db)) ? `${Number(db) > 0 ? '+' : ''}${Number(db).toFixed(1)} dB` : '';
+    }
+    headKind.textContent = kind;
+    headName.textContent = name;
+    if (sub) headSub.textContent = sub;
+  }
+
+  /** The PGM/PVW halves of `playout.input.<i>.tally` in the panel's short labels, with the live colour. */
+  function tallyOf(tally) {
+    if (!isObj(tally)) return { text: '', level: null };
+    const program = Array.isArray(tally.program) ? tally.program.filter(Boolean) : [];
+    const preview = Array.isArray(tally.preview) ? tally.preview.filter(Boolean) : [];
+    if (program.length) return { text: `${t('switcher.pgm')} ${program.join(', ')}`, level: 'live' };
+    if (preview.length) return { text: `${t('switcher.pvw')} ${preview.join(', ')}`, level: 'preview' };
+    return { text: '', level: null };
+  }
+
+  /** Follow one KV key: its value feeds the matching editor and the head's readout. */
+  function watch(key, { set = true, clear = false } = {}) {
+    offs.push(
+      ctx.kv.watch(key, (_key, value) => {
+        if (clear && value === undefined) {
+          pending.clear(); // the item is gone: never recreate it from a debounced edit
+          return clearSelection();
+        }
+        records.set(key, value);
+        if (set && value !== undefined && !pending.has(key)) editors.get(key)?.set(value);
+        updateHead();
+      }),
+    );
+  }
+
+  /** Follow every key of one record prefix (a layer's parameters, its live record included). */
+  function watchPrefix(prefix) {
+    offs.push(
+      ctx.kv.watch(`${prefix}.>`, (key, value) => {
+        records.set(key, value);
+        if (value !== undefined && !pending.has(key)) editors.get(key)?.set(value);
+        updateHead();
+      }),
+    );
+  }
+
+  /** One section with a schema form over one record key; edits merge into the latest record. */
+  function recordSection(key, title, { transform = null } = {}) {
+    const sec = h('section', { class: 'px-sec', 'data-inspector-record': key, ...(title ? { 'aria-label': title } : {}) });
+    if (title) sec.append(h('h4', {}, title));
+    const hit = schemaFor(key);
+    if (!hit) {
+      sec.append(h('div', { class: 'px-hint' }, t('inspector.noSchema')));
+      body.append(sec);
+      return;
+    }
+    const resolved = deref(hit.schema, hit.root);
+    let formSchema = { ...resolved, $defs: hit.root.$defs };
+    if (transform) formSchema = transform(formSchema) ?? formSchema;
+    // The section heading names the record; drop the schema's own root title so the form does not render a
+    // second label around every field.
+    delete formSchema.titleKey;
+    delete formSchema.title;
+    delete formSchema.descriptionKey;
+    delete formSchema.description;
+    let value = ctx.kv.get(key);
+    value = isObj(value) ? structuredClone(value) : emptyValue(formSchema, formSchema);
+    const commit = ctx.ui.debounce(() => {
+      const entry = pending.get(key);
+      if (!entry) return;
+      pending.delete(key);
+      write(key, mergedValue(key, entry));
+    }, 180);
+    const form = recordForm(formSchema, value, {
+      root: formSchema,
+      t,
+      idPrefix: `px-${sanitize(ctx.instanceId)}-${sanitize(key)}`,
+      onChange: (segments, next) => {
+        value = applyAtPath(value, segments, next);
+        const entry = pending.get(key) ?? { value, edits: new Map() };
+        entry.value = value;
+        entry.edits.set(pathKey(segments), { segments, next });
+        pending.set(key, entry);
+        commit();
+      },
+    });
+    sec.append(form.el);
+    body.append(sec);
+    editors.set(key, {
+      set(next) {
+        value = next;
+        form.set(next);
+      },
+    });
+  }
+
+  /** The layer's label: a plain string field, written latest-wins while typing. */
+  function labelSection(key) {
+    const hit = schemaFor(key);
+    const sec = h('section', { class: 'px-sec', 'data-inspector-record': key });
+    if (!hit) {
+      sec.append(h('div', { class: 'px-hint' }, t('inspector.noSchema')));
+      body.append(sec);
+      return;
+    }
+    let value = ctx.kv.get(key);
+    value = typeof value === 'string' ? value : '';
+    const commit = ctx.ui.debounce(() => {
+      const entry = pending.get(key);
+      if (!entry?.scalar) return;
+      pending.delete(key);
+      write(key, entry.value, { latest: true });
+    }, 180);
+    const p = deref(hit.schema, hit.root);
+    const ed = schemaEditor('label', p, value, {
+      idPrefix: `px-${sanitize(ctx.instanceId)}-${sanitize(key)}`,
+      t,
+      onChange: (_k, next) => {
+        value = next;
+        pending.set(key, { value, scalar: true });
+        commit();
+      },
+    });
+    sec.append(fieldRow('label', p, ed, { t }).el);
+    body.append(sec);
+    editors.set(key, {
+      set(next) {
+        value = typeof next === 'string' ? next : '';
+        ed.set(value);
+      },
+    });
+  }
+
+  /** The input's record form: the backend's capture-device catalog becomes the device field's enum when known. */
+  function inputSection(key) {
+    recordSection(key, t('inputs.details'), {
+      transform(formSchema) {
+        if (!devices.length || !isObj(formSchema.properties?.device)) return formSchema;
+        return {
+          ...formSchema,
+          properties: {
+            ...formSchema.properties,
+            device: {
+              ...formSchema.properties.device,
+              enum: devices.map((d) => d.id),
+              gddOptions: { labels: Object.fromEntries(devices.map((d) => [d.id, String(d.name || d.id)])) },
+            },
+          },
+        };
+      },
+    });
+  }
+
+  function renderSelection() {
+    flushPending();
+    for (const off of offs.splice(0)) off();
+    records.clear();
+    editors.clear();
+    pending.clear();
+    sel = selection.get();
+    body.replaceChildren();
+    updateHead();
+    if (!sel.kind) {
+      body.append(h('div', { class: 'px-empty' }, h('b', {}, t('inspector.none')), h('div', {}, t('inspector.noneHint'))));
+      return;
+    }
+    if (sel.kind === 'input') {
+      const key = `playout.input.${sel.id}`;
+      watch(key, { clear: true });
+      watch(`${key}.status`, { set: false });
+      watch(`${key}.tally`, { set: false });
+      inputSection(key);
+      return;
+    }
+    // The rest of the items belong to a channel: its name is part of the head's readout. A removed channel
+    // takes its selection with it (there is nothing left to edit).
+    watch(`channel.playout.${sel.channel}`, { set: false, clear: true });
+    if (sel.kind === 'output') {
+      const key = `playout.${sel.channel}.output.${sel.id}`;
+      watch(key, { clear: true });
+      watch(`${key}.on`, { set: false });
+      watch(`${key}.status`, { set: false });
+      recordSection(key, t('outputs.details'));
+    } else if (sel.kind === 'layer') {
+      if (!Number.isInteger(sel.id) || sel.id < 1) return;
+      const prefix = `playout.${sel.channel}.layer.${sel.id}`;
+      watchPrefix(prefix);
+      labelSection(`${prefix}.label`);
+      // A layer picked in Audio opens on its sound first; the same layer picked in Layers opens on its picture.
+      const order = sel.focus === 'audio' ? [...AUDIO_RECORDS, ...LAYER_RECORDS.filter((p) => !AUDIO_RECORDS.includes(p))] : LAYER_RECORDS;
+      for (const prop of order) recordSection(`${prefix}.${prop}`, t(`schemas.layer.${prop}`));
+    } else if (sel.kind === 'master') {
+      watch(`playout.${sel.channel}.master`, { set: false });
+      watch(`playout.${sel.channel}.masterProcessor`);
+      recordSection(`playout.${sel.channel}.masterProcessor`, t('schemas.masterProcessor'));
+    }
+    updateHead();
+  }
+
+  // The capture devices are the backend's catalog; a form already open when they arrive is rebuilt only if the
+  // operator is not typing in it (a rebuild would drop focus).
+  ctx.bus
+    .request('playout.schema', {}, { timeout: 2000 })
+    .then((reply) => {
+      if (disposed || !Array.isArray(reply?.devices)) return;
+      devices = reply.devices.filter((d) => isObj(d) && typeof d.id === 'string' && d.id);
+      if (selection.get().kind === 'input' && !body.contains(document.activeElement)) renderSelection();
+    })
+    .catch(() => {});
+
+  const offSelection = selection.on(() => renderSelection());
+  renderSelection();
+  // The returned cleanup runs before the ctx disposes the scoped bus: release the selection and watches, and
+  // write the last debounced edit while the scope is still alive.
+  return () => {
+    disposed = true;
+    offSelection();
+    for (const off of offs.splice(0)) off();
+    flushPending();
+  };
+}

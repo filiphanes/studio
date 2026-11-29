@@ -22,19 +22,28 @@
  * remove a renderer that still has sources), and never when the deletion was rejected or restored.
  *
  * Some ids are not channels at all: every literal second segment of the manifest's `<id>.…` property patterns
- * is reserved (see `reservedChannelIds`) because it names an extension-level collection — `input` in
- * `playout.input.>`, `presets` in `ograf.presets.*`. A channel of that name would have its purge delete the
- * collection, so a write to `channel.<id>.<reserved>` is rejected before any listener runs (the record is
- * removed, `event.<id>.error` with `code: "reserved"`), and the purge never touches `<id>.<reserved>.>`.
+ * (and of a per-channel stream subject `<id>.<seg>.*`) is reserved (see `reservedChannelIds`) because it names
+ * an extension-level collection — `input` in `playout.input.>`, `presets` in `ograf.presets.*`. A channel of
+ * that name would have its purge delete the collection, so a write to
+ * `channel.<id>.<reserved>` is rejected before any listener runs (the record is removed, `event.<id>.error` with
+ * `code: "reserved"`), and the purge never touches `<id>.<reserved>.>`.
  */
 import { createValues } from './values.js';
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
 /**
- * The channel ids a manifest reserves (a `Set` of strings): for every `properties` pattern `<id>.<seg>.…`
- * whose second segment `<seg>` is a literal (not `*` or `>`), `<seg>` is reserved. Exported for panels, which
- * hold the same resolved manifest (`/ext/<id>/manifest.json`) and must not offer a reserved name.
+ * The channel ids a manifest reserves (a `Set` of strings).
+ *
+ * - Every `properties` pattern `<id>.<seg>.…` whose second segment `<seg>` is a literal (not `*` or `>`):
+ *   `<seg>` names an extension-level collection (`playout.input.>`, `ograf.presets.*`), so a channel of
+ *   that name would have its purge delete the collection.
+ * - Every stream `events.<name>.subject` pattern `<id>.<seg>.<field>` whose second segment is a literal and
+ *   whose third is a wildcard: the stream is per-`<seg>`, so a channel named `<seg>` would share the
+ *   namespace. An extension-wide stream with two tokens (`playout.stats`) does not reserve a channel id.
+ *
+ * Exported for panels, which hold the same resolved manifest (`/ext/<id>/manifest.json`) and must not offer
+ * a reserved name.
  */
 export function reservedChannelIds(manifest) {
   const out = new Set();
@@ -46,6 +55,18 @@ export function reservedChannelIds(manifest) {
     const seg = segs[1];
     if (segs[0] !== id || segs.length < 2 || !seg || seg === '*' || seg === '>') continue;
     out.add(seg);
+  }
+  const events = manifest?.events;
+  if (typeof events === 'object' && events !== null) {
+    for (const event of Object.values(events)) {
+      const subject = event?.subject;
+      if (typeof subject !== 'string') continue;
+      const segs = subject.split('.');
+      const seg = segs[1];
+      const perChannel = segs.length >= 3 && (segs[2] === '*' || segs[2] === '>');
+      if (segs[0] !== id || !seg || seg === '*' || seg === '>' || !perChannel) continue;
+      out.add(seg);
+    }
   }
   return out;
 }

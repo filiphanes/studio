@@ -15,9 +15,13 @@
 const toBase64 = (bytes) => (typeof Buffer !== 'undefined' ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64') : btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')));
 const fromBase64 = (text) => (typeof Buffer !== 'undefined' ? new Uint8Array(Buffer.from(text, 'base64')) : Uint8Array.from(atob(text), (c) => c.charCodeAt(0)));
 
-/** A handler's result → the reply record. */
+/** A handler's result → the reply record. A handler may return a full record (`status` number, `headers`). */
 function reply(out) {
-  if (out?.redirect || out?.bodyBase64 != null) return out;
+  const response =
+    out != null &&
+    typeof out === 'object' &&
+    (typeof out.status === 'number' || (out.headers != null && typeof out.headers === 'object') || out.redirect || out.bodyBase64 != null);
+  if (response) return out;
   if (out?.body instanceof Uint8Array) {
     const { body, ...rest } = out;
     return { status: 200, ...rest, bodyBase64: toBase64(body) };

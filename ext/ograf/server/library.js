@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { notFound } from './ext-http.js';
+import { notFound } from '../../../sdk/node/ext-http.js';
 import { uniqueKey } from '../keys.js';
 
 /** Deep equality of JSON values (key order matters, as it does for the KV records compared here). */

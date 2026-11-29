@@ -47,8 +47,9 @@ type extension struct {
 	stderrTail           []string
 	opMu                 sync.Mutex
 
-	// enabled caches config.ext.<id>.enabled (isEnabled): the manager reads it from KV at discovery and every apply,
-	// and follows later writes with a KV watcher, so no status update needs a JetStream round trip. Guarded by m.mu.
+	// enabled caches the effective enable state (isEnabled): config.ext.<id>.enabled when the key exists, the
+	// manifest's "enabled" default otherwise. The manager reads it from KV at discovery and every apply, and
+	// follows later writes with a KV watcher, so no status update needs a JetStream round trip. Guarded by m.mu.
 	enabled bool
 
 	// pubMu serializes writes of ext.<id>; pubSeq numbers each snapshot (under m.mu) and pubDone records the last
@@ -109,29 +110,52 @@ func (m *Manager) Init() error {
 	return nil
 }
 
-// watchConfig follows only config.ext.* so the enabled cache stays current without a KV Get on every status
-// update: a client writing the key directly (nats kv put) still takes effect, exactly as when isEnabled read it
-// per call. The watch is filtered by JetStream and raw, so a fader write or a presence heartbeat is never delivered
+// watchConfig follows config.ext.* so the enabled cache stays current without a KV Get on every status update, and
+// a write takes effect at once: a client writing the key directly (nats kv put) starts or stops the extension, as the
+// toggle does. The watch is filtered by JetStream and raw, so a fader write or a presence heartbeat is never delivered
 // to the hub's consumer and no value is JSON-converted on arrival; only a matching config record is parsed, for
-// `enabled`. It only refreshes the cache; like before, an enable/disable happens on the next apply (toggle,
-// reload, restart).
+// `enabled`. A change of the effective state goes to one worker, so a slow stop never holds up the watch, and the
+// changes are applied in the order they arrived.
 func (m *Manager) watchConfig() {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.mu.Lock()
 	m.cfgWatch = cancel
 	m.mu.Unlock()
-	if err := m.kv.WatchRawPattern(ctx, "config.ext.>", m.onConfigChange); err != nil {
+	changes := make(chan string, 64)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case id := <-changes:
+				m.applyConfig(id)
+			}
+		}
+	}()
+	err := m.kv.WatchRawPattern(ctx, "config.ext.>", func(key string, value []byte, deleted bool) {
+		id, changed := m.onConfigChange(key, value, deleted)
+		if !changed {
+			return
+		}
+		select {
+		case changes <- id:
+		case <-ctx.Done():
+		}
+	})
+	if err != nil {
+		cancel()
 		m.log.Warn("cannot watch config.ext.*: %v (enable state stays as read at startup)", err)
 	}
 }
 
-// onConfigChange applies one KV delivery to the enabled cache: config.ext.<id> (the whole value, or its removal →
-// enabled). The watch is filtered, so this only re-checks the shape of the key; a matching record is decoded for
-// `enabled` alone (a value that is not an object with that field means "unset" → enabled).
-func (m *Manager) onConfigChange(key string, value []byte, deleted bool) {
+// onConfigChange updates the enabled cache from one KV delivery of config.ext.<id>: the whole value, or its removal
+// (→ the manifest default). It returns the extension's id and whether its effective state changed, which is what asks
+// for an apply. The watch is filtered, so this only re-checks the shape of the key; a matching record is decoded for
+// `enabled` alone (a value that is not an object with that field means "unset" → the manifest default).
+func (m *Manager) onConfigChange(key string, value []byte, deleted bool) (string, bool) {
 	id, ok := strings.CutPrefix(key, "config.ext.")
 	if !ok || id == "" || strings.Contains(id, ".") {
-		return
+		return "", false
 	}
 	var cfg struct {
 		Enabled *bool `json:"enabled"`
@@ -141,10 +165,26 @@ func (m *Manager) onConfigChange(key string, value []byte, deleted bool) {
 		enabled = cfg.Enabled
 	}
 	m.mu.Lock()
-	if ext := m.exts[id]; ext != nil {
-		ext.enabled = enabledValue(ext, enabled)
+	defer m.mu.Unlock()
+	ext := m.exts[id]
+	if ext == nil {
+		return "", false // not discovered yet: the scan reads the key when it finds the extension
 	}
-	m.mu.Unlock()
+	next := enabledValue(ext, enabled)
+	changed := next != ext.enabled
+	ext.enabled = next
+	return id, changed
+}
+
+// applyConfig applies a config.ext.<id> change. apply reads the key again, so writes that arrive close together
+// converge on the last one.
+func (m *Manager) applyConfig(id string) {
+	m.mu.RLock()
+	ext := m.exts[id]
+	m.mu.RUnlock()
+	if ext != nil {
+		m.apply(ext, false)
+	}
 }
 
 // ───────────────────────── discovery and the enable/disable steps ─────────────────────────
@@ -182,7 +222,7 @@ func (m *Manager) scan(restart bool) {
 			ext.rev++
 		} else {
 			rec.rev, rec.status = m.firstRev, "stopped"
-			rec.enabled = enabledValue(rec, nil) // unset → enabled; apply() reads config.ext.<id> right after
+			rec.enabled = enabledValue(rec, nil) // unset → the manifest default; apply() reads config.ext.<id> right after
 			m.exts[rec.id] = rec
 			added = true
 		}
@@ -224,12 +264,16 @@ func (m *Manager) scan(restart bool) {
 const shellExtension = "shell"
 
 // enabledValue: the effective enable state for one config.ext.<id> value (nil when unset or unusable): the shell is
-// always enabled; otherwise the config decides, and an unset value means enabled.
+// always enabled; otherwise the config decides, and an unset value falls back to the manifest's "enabled" default
+// (true when absent).
 func enabledValue(ext *extension, cfg *bool) bool {
 	if ext.id == shellExtension {
 		return true
 	}
-	return cfg == nil || *cfg
+	if cfg != nil {
+		return *cfg
+	}
+	return ext.manifest.enabledDefault()
 }
 
 // configEnabled reads config.ext.<id>.enabled from KV; nil when the key is absent or not shaped like it (no lock
@@ -278,6 +322,12 @@ func (m *Manager) manifestOf(ext *extension) manifest {
 func (m *Manager) apply(ext *extension, restart bool) {
 	ext.opMu.Lock()
 	defer ext.opMu.Unlock()
+	m.mu.RLock()
+	down := m.shuttingDown
+	m.mu.RUnlock()
+	if down {
+		return // Shutdown has begun and stops every backend: nothing starts after it (see Shutdown)
+	}
 	man := m.manifestOf(ext)
 	// Registered whether enabled or not: persistence covers every "<id>." key minus its `"persist": false` properties.
 	m.pers.Register(ext.id, man.ephemeralPatterns(ext.id))
@@ -604,7 +654,14 @@ func (m *Manager) Shutdown() {
 	var wg sync.WaitGroup
 	for _, e := range all {
 		wg.Add(1)
-		go func() { defer wg.Done(); m.stop(e) }()
+		go func() {
+			defer wg.Done()
+			// opMu orders this stop against an apply in flight: one that holds the lock is stopped here, and one that
+			// gets it later sees shuttingDown and starts nothing.
+			e.opMu.Lock()
+			defer e.opMu.Unlock()
+			m.stop(e)
+		}()
 	}
 	wg.Wait()
 }

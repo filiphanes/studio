@@ -2,7 +2,7 @@
  * Graphic presets: factory presets from a graphic's manifest (`v_presets`, read-only) and user presets in KV
  * `ograf.presets.<key>`, shared by every station.
  */
-import { ApiError, notFound, badRequest } from './ext-http.js';
+import { ApiError, notFound, badRequest } from '../../../sdk/node/ext-http.js';
 import { uniqueKey } from '../keys.js';
 
 export function createPresets(ctx, og) {

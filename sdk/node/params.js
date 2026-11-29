@@ -64,7 +64,9 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
       value = checked.value;
     }
     state.commit(key, value);
-    const full = { key, revision: meta.revision, initial: !!meta.initial, own: !!echo, deleted: value === undefined, previous };
+    // `updated` is the KV write time (hub ms): the origin of a tween (GSTREAMER.md §2.3), so an owner does not
+    // have to stamp arrivals and a replayed key keeps the time it was written.
+    const full = { key, revision: meta.revision, updated: meta.updated, initial: !!meta.initial, own: !!echo, deleted: value === undefined, previous };
     for (const h of hs) {
       try {
         await h.fn(value, full);

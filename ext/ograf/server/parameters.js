@@ -2,7 +2,7 @@
  * Parameter writes from any client (`ograf.<r>.<s>.…`): a write is a take. Data fields written in one burst
  * become one updateAction; the startup replay is collected in `restored` and becomes the composition.
  */
-import { notFound, badRequest } from './ext-http.js';
+import { notFound, badRequest } from '../../../sdk/node/ext-http.js';
 import { decodeToken, parseLink, sourcePrefix } from '../state.js';
 
 export function createParameters(ctx, og) {

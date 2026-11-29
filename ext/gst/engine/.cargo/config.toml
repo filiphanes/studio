@@ -1,0 +1,3 @@
+# Keep the build output inside the extension folder (gitignored), next to the sources that made it.
+[build]
+target-dir = ".target"

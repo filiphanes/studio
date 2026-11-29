@@ -332,7 +332,7 @@ export const CSS = `
 .og-panel { --field-label: clamp(58px, 30%, 120px); }
 .og-sec { padding:4px 6px 6px; border-bottom:1px solid var(--border); }
 .og-sec-h { display:flex; align-items:center; gap:7px; font:700 9.5px/1 var(--sans); letter-spacing:.14em; text-transform:uppercase; color:var(--text-faint); margin-bottom:6px; }
-/* Data fields use the shared compact label + control rows; the ⓘ carries the long schema text. */
+/* Data fields use the shared compact label + control rows; the label's title carries the long schema text. */
 .og-label { display:flex; align-items:center; gap:4px; font-size:12px; color:var(--text-dim); }
 .og-label b { font-weight:600; color:var(--text); }
 .og-addr { display:flex; align-items:stretch; gap:1px; min-width:0; }

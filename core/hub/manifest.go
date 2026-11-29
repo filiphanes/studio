@@ -20,7 +20,7 @@ import (
 //	commands   { "<id>": { input?, output?, keys?, scope?, safe?, idempotent? } } what an operator can run
 //	events     { "<name>": { data?, subject? } }                                  what it announces / streams
 //	contributes { "<ext>.<point>": { "<id>": { … } } }                         what it offers another extension
-//	backend, http, config, i18n
+//	backend, http, config, i18n, enabled (absent = on)
 //
 // properties/commands/events are the extension's interface (state, the named changes an operator can run, and
 // notifications), each with a JSON Schema (the subset in public/schema-registry.js). Locales are not declared: an
@@ -35,6 +35,7 @@ type manifest struct {
 	ID          string                    `json:"id"`
 	Name        string                    `json:"name"`
 	Version     string                    `json:"version"`
+	Enabled     json.RawMessage           `json:"enabled"`
 	Backend     json.RawMessage           `json:"backend"`
 	Panels      json.RawMessage           `json:"panels"`
 	Properties  json.RawMessage           `json:"properties"`
@@ -110,6 +111,24 @@ func backendEntry(raw json.RawMessage) string {
 
 func (m *manifest) hasBackend() bool {
 	return len(m.Backend) > 0 && !bytes.Equal(m.Backend, []byte("null")) && !bytes.Equal(m.Backend, []byte(`""`)) && !bytes.Equal(m.Backend, []byte("false"))
+}
+
+// enabledDefault is the manifest's default enable state, what enabledValue falls back to when no config.ext.<id>
+// key decides: an absent "enabled" means true, and a value that is not a boolean is ignored as true
+// (declarationIssues warns about it).
+func (m *manifest) enabledDefault() bool {
+	b, ok := enabledBool(m.Enabled)
+	return !ok || b
+}
+
+// enabledBool decodes the manifest's optional top-level "enabled": ok is false when it is absent or not exactly
+// true or false (then the default applies and declarationIssues warns).
+func enabledBool(raw json.RawMessage) (b, ok bool) {
+	var v any
+	if len(raw) > 0 && json.Unmarshal(raw, &v) == nil {
+		b, ok = v.(bool)
+	}
+	return b, ok
 }
 
 func (m *manifest) name(id string) string { return orStr(m.Name, id) }
@@ -217,13 +236,18 @@ var (
 	commandKV  = map[string]bool{"input": true, "output": true, "keys": true, "scope": true, "safe": true, "idempotent": true, "titleKey": true, "descriptionKey": true}
 )
 
-// declarationIssues checks "properties", "commands" and "events" without rejecting the extension: a broken entry
-// is a warning (the browser and the SDK drop it too). Properties must be the extension's own KV keys ("<id>.…",
-// "config.<id>.…", "channel.<id>.…"), a stream event's subject its own ("<id>.…"), and every $ref must stay
-// inside its schema.
+// declarationIssues checks "properties", "commands", "events" and the top-level "enabled" without rejecting the
+// extension: a broken entry is a warning (the browser and the SDK drop it too). Properties must be the extension's
+// own KV keys ("<id>.…", "config.<id>.…", "channel.<id>.…"), a stream event's subject its own ("<id>.…"), and
+// every $ref must stay inside its schema.
 func (m *manifest) declarationIssues(id string) []string {
 	issues := []string{}
 	add := func(format string, a ...any) { issues = append(issues, fmt.Sprintf(format, a...)) }
+	if len(m.Enabled) > 0 {
+		if _, ok := enabledBool(m.Enabled); !ok {
+			add(`"enabled" ignored: it must be true or false`)
+		}
+	}
 	objects := func(field string, raw json.RawMessage) map[string]json.RawMessage {
 		out := map[string]json.RawMessage{}
 		if len(raw) > 0 && !bytes.Equal(raw, []byte("null")) && json.Unmarshal(raw, &out) != nil {

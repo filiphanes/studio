@@ -1,0 +1,312 @@
+/**
+ * Playout Inputs panel: every shared live source (`playout.input.<i>`, GSTREAMER.md §2.5).
+ *
+ * Inputs are global, not per channel: a source is opened once and every layer that names it reads the same
+ * graph. The table follows the records and the backend's read-only `.status` / `.tally`; a row is added from
+ * the header menu by kind and removed with a press-and-hold. Clicking a row selects the input for the Inspector
+ * (../selection.js), which edits its schema form; the panel itself only lists and operates. The red row bar is
+ * program tally, the green one preview. The panel keeps no mirror: the table renders what the watch delivers.
+ */
+export const icon = 'sources'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+import { defaultsFor } from '@studio/schema-registry';
+import { schemaFor } from '@studio/schemas';
+import { idFrom } from '@studio/subject';
+import { createTable } from '@studio/table';
+import { clearSelection, isSelected, selectInput, selection } from '../selection.js';
+
+const INPUT_KEY = /^playout\.input\.([^.]+)(?:\.(status|tally))?$/;
+const INPUT_KINDS = ['srt', 'rtsp', 'uri', 'device', 'ndi', 'whip', 'decklink'];
+const LED_STATE = { idle: '', connecting: 'warn', live: 'ok', lost: 'warn', error: 'err', unavailable: 'warn' };
+
+const CSS = `
+.pi { display:flex; flex-direction:column; height:100%; min-height:0; position:relative; }
+.pi-banner { flex:none; display:none; align-items:center; gap:7px; padding:5px 8px;
+  background:color-mix(in srgb, var(--warn) 16%, var(--bg)); border-bottom:1px solid color-mix(in srgb, var(--warn) 55%, transparent);
+  color:var(--warn); font:700 11px/1.2 var(--sans); letter-spacing:.04em; }
+.pi-banner.show { display:flex; }
+.pi-body { flex:1; min-height:0; display:flex; flex-direction:column; }
+.pi.offline .pi-body { opacity:.65; }
+.pi-tbl .sc-tbl-body > .sc-tbl-row { position:relative; }
+.pi-tbl .sc-tbl-body > .sc-tbl-row.pgm::before,
+.pi-tbl .sc-tbl-body > .sc-tbl-row.pvw::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:1; pointer-events:none; }
+.pi-tbl .sc-tbl-body > .sc-tbl-row.pgm::before { background:var(--tally); }
+.pi-tbl .sc-tbl-body > .sc-tbl-row.pvw::before { background:var(--ok); }
+.pi-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pi-state { display:flex; flex-direction:column; justify-content:center; gap:1px; min-width:0; }
+.pi-state-line { display:flex; align-items:center; gap:5px; min-width:0; }
+.pi-state-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-dim); }
+.pi-state.error .pi-state-text, .pi-state.lost .pi-state-text { color:var(--err-text); }
+.pi-error { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:10px/1.15 var(--mono); color:var(--err-text); }
+.pi-tally { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:600 10.5px/1.2 var(--mono); }
+.pi-tally.pgm { color:var(--tally); }
+.pi-tally.pvw { color:var(--ok); }
+.pi-tally.none { color:var(--text-faint); }
+`;
+
+const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+const listOf = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
+
+/** A status state in the panel's language; an unknown state falls back to its token, not a locale key. */
+function stateLabel(t, state) {
+  const key = `state.${state}`;
+  const text = t(key);
+  return text === key ? String(state) : text;
+}
+function engineLabel(t, state) {
+  const key = `engine.${state}`;
+  const text = t(key);
+  return text === key ? String(state ?? '—') : text;
+}
+
+export function mount(container, ctx) {
+  const { h } = ctx.ui;
+  const { t } = ctx;
+  const records = new Map(); // input id → { value } (the record; status and tally are separate maps)
+  const statuses = new Map(); // input id → `playout.input.<i>.status`
+  const tallies = new Map(); // input id → `playout.input.<i>.tally`
+  const devices = []; // `playout.schema` catalog: the default capture device of a new device input
+  let backendOnline = ctx.backend.online;
+
+  const write = (key, value) => ctx.kv.write(key, value, { message: t('inputs.writeError') });
+
+  // ── engine banner: the backend, then `playout.engine` (state and GPU) ──
+  const banner = h('div', { class: 'pi-banner', role: 'status' }, h('sc-led', { state: 'warn', pulse: '' }), h('span', {}));
+  const bannerText = banner.lastElementChild;
+  function updateBanner() {
+    const engine = ctx.kv.get('playout.engine');
+    let text = '';
+    if (!backendOnline) text = t('offline');
+    else if (isObj(engine) && engine.state !== 'running') text = t('io.engineNotRunning', { state: engineLabel(t, engine.state) });
+    else if (isObj(engine) && engine.gpu?.software === true) text = t('io.engineSoftware');
+    bannerText.textContent = text;
+    banner.classList.toggle('show', !!text);
+  }
+
+  // ── table ──
+  const table = createTable({
+    className: 'pi-tbl',
+    label: t('panels.inputs'),
+    empty: t('inputs.empty'),
+    rowKey: (r) => r.id,
+    rowVersion: (r) => r.id,
+    rowSelected: (r) => isSelected(selection.get(), 'input', null, r.id),
+    onRowClick: (r) => {
+      if (!isSelected(selection.get(), 'input', null, r.id)) selectInput(r.id);
+    },
+    rowClass: (r) => {
+      const program = listOf(r.tally?.program);
+      if (program.length) return 'pgm';
+      return listOf(r.tally?.preview).length ? 'pvw' : '';
+    },
+    columns: [
+      {
+        id: 'name',
+        title: t('schemas.name'),
+        width: 'minmax(120px, 1.2fr)',
+        sortable: true,
+        value: (r) => r.record?.name ?? r.id,
+        cell: (r) =>
+          h(
+            'span',
+            { class: 'pi-name', 'data-input-name': r.id, title: `${r.record?.name ?? r.id} · ${r.id}` },
+            String(r.record?.name ?? r.id),
+          ),
+        version: (r) => r.record?.name ?? '',
+      },
+      {
+        id: 'kind',
+        title: t('schemas.kind'),
+        width: '92px',
+        sortable: true,
+        value: (r) => t(`kind.${r.record?.kind}`),
+        cell: (r) => t(`kind.${r.record?.kind}`),
+        version: (r) => r.record?.kind ?? '',
+      },
+      {
+        id: 'status',
+        title: t('schemas.state'),
+        width: 'minmax(108px, .9fr)',
+        sortable: true,
+        value: (r) => r.status?.state ?? 'idle',
+        cell: (r) => statusCell(r.status),
+        version: (r) => JSON.stringify(r.status ?? null),
+      },
+      {
+        id: 'tally',
+        title: t('schemas.input.tally'),
+        width: 'minmax(92px, .8fr)',
+        sortable: false,
+        value: (r) => [...listOf(r.tally?.program), ...listOf(r.tally?.preview)].join(' '),
+        cell: (r) => tallyCell(r.tally),
+        version: (r) => JSON.stringify(r.tally ?? null),
+      },
+    ],
+    actions: {
+      width: '32px',
+      title: '',
+      version: (r) => r.id,
+      cell: (r) => [
+        {
+          icon: 'trash',
+          title: t('inputs.remove'),
+          danger: true,
+          hold: true,
+          onClick: () => removeInput(r.id),
+        },
+      ],
+    },
+  });
+
+  const root = h('div', { class: 'pi' }, h('style', {}, CSS), banner, h('div', { class: 'pi-body' }, table.el));
+  container.append(root);
+
+  function statusCell(status) {
+    const state = isObj(status) && typeof status.state === 'string' ? status.state : 'idle';
+    const ledState = LED_STATE[state] ?? '';
+    const led = h('sc-led', { ...(ledState ? { state: ledState } : {}), ...(state === 'connecting' ? { pulse: '' } : {}) });
+    const line = h('div', { class: 'pi-state-line' }, led, h('span', { class: 'pi-state-text' }, stateLabel(t, state)));
+    const cell = h('div', { class: `pi-state ${state}`, title: isObj(status) && status.error ? String(status.error) : stateLabel(t, state) }, line);
+    if (isObj(status) && status.error) cell.append(h('div', { class: 'pi-error', title: String(status.error) }, String(status.error)));
+    return cell;
+  }
+
+  function tallyCell(tally) {
+    const program = listOf(tally?.program);
+    const preview = listOf(tally?.preview);
+    if (program.length) return h('span', { class: 'pi-tally pgm', title: `${t('switcher.program')}: ${program.join(', ')}` }, `${t('switcher.pgm')} ${program.join(', ')}`);
+    if (preview.length) return h('span', { class: 'pi-tally pvw', title: `${t('switcher.preview')}: ${preview.join(', ')}` }, `${t('switcher.pvw')} ${preview.join(', ')}`);
+    return h('span', { class: 'pi-tally none', title: t('schemas.input.tally.description') }, '—');
+  }
+
+  /** The rows the table renders: records sorted by `order`, then name. Status and tally may lag a record. */
+  function rows() {
+    return [...records.entries()]
+      .filter(([, entry]) => isObj(entry.value))
+      .sort(([a, ra], [b, rb]) => {
+        const order = (Number(ra.value.order) || 0) - (Number(rb.value.order) || 0);
+        return order || String(ra.value.name ?? a).localeCompare(String(rb.value.name ?? b)) || a.localeCompare(b);
+      })
+      .map(([id, entry]) => ({ id, record: entry.value, status: statuses.get(id), tally: tallies.get(id) }));
+  }
+  let scheduled = false;
+  function render() {
+    scheduled = false;
+    table.setRows(rows());
+  }
+  const schedule = () => {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(render);
+  };
+
+  function onKey(key, value) {
+    const m = INPUT_KEY.exec(key);
+    if (!m) return;
+    const id = m[1];
+    const prop = m[2] ?? null;
+    if (!prop) {
+      if (value === undefined) {
+        records.delete(id);
+        statuses.delete(id);
+        tallies.delete(id);
+        if (isSelected(selection.get(), 'input', null, id)) clearSelection();
+      } else records.set(id, { value });
+    } else if (prop === 'status') {
+      if (value === undefined) statuses.delete(id);
+      else statuses.set(id, value);
+    } else if (prop === 'tally') {
+      if (value === undefined) tallies.delete(id);
+      else tallies.set(id, value);
+    }
+    schedule();
+  }
+
+  /** A fresh id from the name; the backend checks it again, but a duplicate never reaches it. */
+  function nextId(name) {
+    const taken = new Set(records.keys());
+    const id = idFrom(name, taken, { max: 40, fallback: 'input' });
+    return taken.has(id) ? null : id;
+  }
+
+  function defaultName(kind) {
+    const label = t(`kind.${kind}`);
+    const names = new Set([...records.values()].map((entry) => entry.value?.name).filter(Boolean));
+    const nameOf = (n) => t('inputs.defaultName', { kind: label, n });
+    let n = 1;
+    while (names.has(nameOf(n))) n++;
+    return nameOf(n);
+  }
+
+  const nextOrder = () => [...records.values()].reduce((max, entry) => Math.max(max, Number(entry.value?.order) + 1 || 0), 0);
+
+  /** The next free SRT port, so two listener defaults do not fight over the same socket. */
+  function nextSrtPort() {
+    const used = new Set();
+    for (const { value } of records.values()) {
+      const m = /^srt:\/\/[^/?#]*:(\d+)/i.exec(String(value?.uri ?? ''));
+      if (m) used.add(Number(m[1]));
+    }
+    let port = 9000;
+    while (used.has(port)) port++;
+    return port;
+  }
+
+  /** Sensible, schema-valid defaults per kind. A listener is always on in the backend, so `always` stays out. */
+  function kindDefaults(kind, name = '') {
+    if (kind === 'srt') return { uri: `srt://0.0.0.0:${nextSrtPort()}`, mode: 'listener' };
+    if (kind === 'rtsp') return { uri: 'rtsp://127.0.0.1:8554/live' };
+    if (kind === 'uri') return { uri: 'udp://0.0.0.0:5000' };
+    // An NDI record needs a name or an address; the generated name is a starting point the operator edits.
+    if (kind === 'ndi') return { ndiName: name };
+    return {};
+  }
+
+  function addInput(kind) {
+    const name = defaultName(kind);
+    const id = nextId(name);
+    if (!id) return void ctx.toast(t('inputs.duplicate'), 'warn');
+    const key = `playout.input.${id}`;
+    const hit = schemaFor(key);
+    const base = hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : { audio: { gain: 0, delay: 0 } };
+    const record = { ...base, name, order: nextOrder(), kind, ...kindDefaults(kind, name) };
+    if (kind === 'device' && devices.length) record.device = devices[0].id;
+    write(key, record).then(() => selectInput(id));
+  }
+
+  function removeInput(id) {
+    ctx.kv.write(`playout.input.${id}`, undefined, { message: t('inputs.deleteError') });
+  }
+
+  // ── header: utilities last (an input is global, so there is no channel picker) ──
+  ctx.header.addSpacer();
+  ctx.header.addMenu({
+    icon: 'plus',
+    title: t('inputs.add'),
+    items: () => [
+      { group: t('inputs.add') },
+      ...INPUT_KINDS.map((kind) => ({ icon: 'plus', label: t(`kind.${kind}`), onClick: () => addInput(kind) })),
+    ],
+  });
+
+  // Watches: every input record and its read-only records; `playout.engine` is the notice above the table.
+  ctx.kv.watch('playout.input.>', onKey);
+  ctx.kv.watch('playout.engine', updateBanner);
+  const offSelection = selection.on(schedule);
+  ctx.backend.onChange((up) => {
+    backendOnline = up;
+    root.classList.toggle('offline', !up);
+    updateBanner();
+  });
+  // The capture device picker is the backend's catalog, not a list hard-coded here.
+  ctx.bus
+    .request('playout.schema', {}, { timeout: 2000 })
+    .then((reply) => {
+      if (!Array.isArray(reply?.devices)) return;
+      devices.splice(0, devices.length, ...reply.devices.filter((d) => isObj(d) && typeof d.id === 'string' && d.id));
+    })
+    .catch(() => {});
+
+  render();
+  // The ctx releases the watches; selection and editing belong to the Inspector.
+  return () => offSelection();
+}

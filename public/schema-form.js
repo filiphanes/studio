@@ -4,12 +4,12 @@
  * extension `schemas` entries (public/schema-registry.js). Import-mapped as `@studio/schema-form`;
  * plain DOM, no framework dependency.
  *
- *   import { fieldInfo, infoIcon, schemaEditor, shortFieldLabel, recordForm } from '@studio/schema-form';
+ *   import { fieldInfo, schemaEditor, shortFieldLabel, recordForm } from '@studio/schema-form';
  *   const ed = schemaEditor(key, p, value, { onChange, idPrefix, filePicker, browseTitle });
  *   ed.el         the control (a wrapper div for the color and file kinds)
  *   ed.set(v)     refresh the value from outside — never fights the control the user is typing into
  *   ed.id         the input id, for label[for]
- *   shortFieldLabel(p, key, t) / fieldInfo(p, key, t) / infoIcon(p, key, t)  the label + hover explanation
+ *   shortFieldLabel(p, key, t) / fieldInfo(p, key, t)  the short label and its hover explanation
  *
  *   const form = recordForm(schema, value, { root, t, onChange, widgets, idPrefix, filePicker, fieldActions });
  *   form.el / form.set(value) / form.showErrors(errors)
@@ -100,8 +100,8 @@ const descriptionOf = (p, t) => {
 /**
  * A short field name: the first clause of the schema title ("Safe area (% inset…)" → "Safe area"),
  * camelCase split ("AnimationName" → "Animation Name"), or the humanized key when the title is a
- * sentence ("Loop back to the first headline" + key "loop" → "Loop"). The full explanation stays in
- * `fieldInfo()` behind the ⓘ.
+ * sentence ("Loop back to the first headline" + key "loop" → "Loop"). The full explanation is
+ * `fieldInfo()`, shown as the label's title.
  */
 export function shortFieldLabel(p, key, t = null) {
   const title = String(titleOf(p, t) ?? '').trim();
@@ -111,27 +111,14 @@ export function shortFieldLabel(p, key, t = null) {
   return fromKey || first || String(key ?? '');
 }
 
-/** The full explanation for the ⓘ: the schema title plus its description when that adds anything. */
-function fieldInfo(p, key, t = null) {
+/** The full explanation (a label's title): the schema title plus its description when that adds anything. */
+export function fieldInfo(p, key, t = null) {
   const fullTitle = String(titleOf(p, t) ?? '').trim();
   const description = String(descriptionOf(p, t) ?? '').trim();
   const sameAsShort = words(fullTitle).toLowerCase() === words(shortFieldLabel(p, key, t)).toLowerCase();
   if (!fullTitle) return description;
-  if (sameAsShort) return description; // a short schema title needs the ⓘ only for its description
+  if (sameAsShort) return description; // a short schema title needs the title only for its description
   return description && !fullTitle.includes(description) ? `${fullTitle} — ${description}` : fullTitle;
-}
-
-/** The hover explanation as a small ⓘ next to a short field name (native tooltip, no tab stop). */
-export function infoIcon(p, key, t = null) {
-  const short = shortFieldLabel(p, key, t);
-  const info = fieldInfo(p, key, t);
-  if (!info || info === short) return null;
-  const icon = document.createElement('span');
-  icon.className = 'sf-info';
-  icon.title = info;
-  icon.setAttribute('aria-hidden', 'true');
-  icon.textContent = 'i';
-  return icon;
 }
 
 const el = (tag, attrs = {}, ...children) => {
@@ -349,14 +336,18 @@ export function linkMenuItems(link, { visibility = false } = {}) {
 }
 
 /**
- * One inspector field row: the shared `sc-field` grammar (label + ⓘ, control cell, trailing cell) with the
+ * One inspector field row: the shared `sc-field` grammar (label, control cell, trailing cell) with the
  * per-field chrome an inspector adds — `actions` in the trailing cell (the address menu) and `link` (a ⇠
  * badge under the control naming the KV key that feeds the field, with the manual control locked while it
- * does). Returns { el, sync }; call sync() when the link changes. recordForm builds every row with this.
+ * does). The label's title carries the full schema explanation and, for a required field, that requirement.
+ * Returns { el, sync }; call sync() when the link changes. recordForm builds every row with this.
  */
 export function fieldRow(key, p, node, { t = null, required = false, actions = null, error = null, link = null } = {}) {
   const id = node.id;
-  const labelEl = el(id ? 'label' : 'span', { class: 'sc-field-label', ...(id ? { for: id } : {}) }, el('b', {}, shortFieldLabel(p, key, t)), infoIcon(p, key, t));
+  const requiredText = required ? (t ? t('schema.required') : 'Required') : '';
+  // Append the requirement to the full explanation; a field with no schema text still names itself.
+  const help = [fieldInfo(p, key, t) || (requiredText ? shortFieldLabel(p, key, t) : ''), requiredText].filter(Boolean).join('\n');
+  const labelEl = el(id ? 'label' : 'span', { class: 'sc-field-label', title: help || null, ...(id ? { for: id } : {}) }, el('b', {}, shortFieldLabel(p, key, t)));
   const cell = el('div', { class: 'sf-control sc-field-control' }, node.el);
   let sync = () => {};
   if (link) {
@@ -387,7 +378,7 @@ export function fieldRow(key, p, node, { t = null, required = false, actions = n
     sync();
   }
   if (error) cell.append(error);
-  return { el: el('div', { class: `sc-field${required ? ' sf-required' : ''}` }, labelEl, cell, actions), sync };
+  return { el: el('div', { class: 'sc-field' }, labelEl, cell, actions), sync };
 }
 
 // ───────────────────────── whole-record forms ─────────────────────────
@@ -505,7 +496,7 @@ export function recordForm(schema, value, opts = {}) {
     const obj = v != null && typeof v === 'object' && !Array.isArray(v) ? v : {};
     const box = el('div', { class: path.length ? 'sf-group' : 'sf-fields' });
     if (path.length && typeof path[path.length - 1] === 'string' && (s.titleKey || s.title)) {
-      box.append(el('div', { class: 'sf-group-h' }, el('b', {}, shortFieldLabel(s, path[path.length - 1], t)), infoIcon(s, path[path.length - 1], t)));
+      box.append(el('div', { class: 'sf-group-h', title: fieldInfo(s, path[path.length - 1], t) || null }, el('b', {}, shortFieldLabel(s, path[path.length - 1], t))));
     }
     const required = new Set(Array.isArray(s.required) ? s.required : []);
     const props = Object.entries(s.properties ?? {});

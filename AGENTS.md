@@ -51,9 +51,10 @@ core/
   studio-hub/            The hub executable: flags/env → hub.Config, finds the app (checkout or embedded payload)
   release/               Release builds: payload, cross-compile, package, smoke test (go run ./core/release)
 sdk/
-  node/                  host.js (runs a JS backend: the ctx on public/bus-client.js) + values.js (the KV
+  node/                  host.js (runs a JS backend: the ctx on public/bus-client.js, over TCP through vendor/nats-transport-node.js) + values.js (the KV
                          validation/echo/CAS pipeline shared by params.js and channels.js), commands.js,
-                         presenter.js, files.js (ctx.files: path/url/remove over /files)
+                         presenter.js, files.js (ctx.files: path/url/put/remove over /files),
+                         ext-http.js (the ext.<id>.http router every backend with an HTTP mount serves)
 public/                  Browser: served as-is, wired by importmap.json (the hub inserts it into every HTML page)
   shell.js               System bar, layout tabs/URLs, KV watches, commands wiring, the station's own panels
   panel.html/panel-page.js  one panel as a page: /panel.html?panel=<id>&…state… (kiosk screens, monitors)
@@ -75,8 +76,11 @@ public/                  Browser: served as-is, wired by importmap.json (the hub
   media-follower.js      MediaFollower: per-element seek/nudge/pause decision for renderer pages
   media-play.js          playMedia(): autoplay after a refresh with no user gesture
   schema-registry.js     JSON Schema subset: pattern matching, local $refs, soft validation, parameter coerce (pure)
-  schema-form.js         One field and whole-record forms (objects, array repeaters, x-ui widgets)
-  schemas.js             Manifest properties/commands/events → resolvable entries + the owner's translations
+  schema-form.js         One field and whole-record forms (objects, array repeaters, x-ui widgets), the
+                         inspector field row (address menu, ⇠ link badge, read-only-while-linked) and the
+                         link menu over the declared linkable values
+  schemas.js             Manifest properties/commands/events → resolvable entries + the owner's translations,
+                         and linkTargets(kv): the declared linkable values as a link menu's suggestions
   presence.js            Client name per tab/layout: plain KV `presence.<layout>.<client>` values, heartbeat, cleanup
   commands.js            Command registry: what an operator can do, handlers, run(), shortcut bindings
   i18n.js, files.js      Translations; the file-storage client
@@ -85,11 +89,18 @@ public/                  Browser: served as-is, wired by importmap.json (the hub
   table.js               createTable(): one sortable table for panels, column menu, expandable/editable cells, row actions
   locales/{en,sk}.json   Shell catalogs
 ext/<id>/               Each extension: manifest.json, backend.js, panels/<id>.js, locales/
-  shell  dmx  lyrics  bible  ograf  media  rundown  displays
+  shell  dmx  lyrics  bible  ograf  media  rundown  recorder  logic  displays  playout  gst
                          shell: the shell's own tools as panels (Clock, Bus Monitor, KV Browser, Health, Extensions, Web,
                          Commands); no backend, always enabled (it holds the Extensions panel)
                          media: channels, the panel and the backend; the transport contract lives in public/media-*.js
+                         recorder: generic KV capture, playback and JSON export (patterns + event table); other tools read recorder.events
+                         logic: reactive functions over KV/bus values (one V8-compiled backend, one folding panel; dependencies discovered from input[...])
                          displays: the Displays panel + the backend that detects displays and runs the windows (plan.js shared)
+                         playout: the playout server (Node): channels, layers, takes, transitions, tally, audio, outputs;
+                         it derives gst.graph.* from its own persisted keys (server/graphs.js, derive.js, layer.js)
+                         gst: the Rust GStreamer engine (gst-host): reconciles gst.graph.* to pipelines, taps/meters,
+                         RTSP mounts, the channel mixer (with its wipe and master FX glshader passes), native
+                         screen windows (a `display` on an appsink) and the statically linked stromdsp-* audio elements
 .github/workflows/       build.yml: vet, test, cross-build, smoke-test, release on v* tags
 files/                   File storage root (see "On-disk layout"). Tracked: files/ograf/graphics and files/ograf/paper-shaders (the bundled OGraf graphics)
 data/  nats/             Runtime state, gitignored. NEVER edit or delete casually
@@ -145,6 +156,7 @@ An extension is a folder under `ext/`, described by one `manifest.json`, plus fi
 | Manifest key | Action |
 | --- | --- |
 | `backend` | A supervised process: `"x.js"` (Node, through `sdk/node/host.js`), `"bin/x"` or `{ "command", "args", "entry" }` (any executable, per-platform map allowed). See `core/hub/runtime.go` |
+| `enabled` | Default enable state: absent means `true`; `false` keeps the extension off until an operator writes `config.ext.<id>` (the shell is always enabled) |
 | `panels/` (folder) | Every `panels/<id>.js` is a panel (the hub adds it to the manifest it serves); the hub reads its icon from a literal `export const icon = '…'` without running the module (`discoverPanels` in `manifest.go`), and the title is the locale key. A manifest `panels` entry `{ id, module, icon }` is only for a module elsewhere or an override |
 | `outputs` | Browser-source pages, listed in the Web panel's ★ menu; `"channel": true` repeats one per channel, `{channel}` in its url |
 
@@ -162,7 +174,7 @@ Operator **commands** are declared in the manifest (`"commands"`: input/output s
 
 **Control** is the NATS service `studio-hub`: `hub.ext.reload|restart|kill|toggle` (replies `{ ok }`, failures are service errors), `hub.layout.reset` (writes one embedded built-in layout back to KV and replies with the record) and `hub.time` (the hub clock); the Extensions panel uses it like any NATS client could, and the Health panel lists every service's endpoint stats. HTTP keeps only `/api/info`.
 
-**Backend process contract** (every language): env `STUDIO_NATS_URL` (TCP) / `STUDIO_NATS_WS_URL` (WebSocket, used by the Node SDK), `STUDIO_KV_BUCKET`, `STUDIO_EXTENSION` (JSON), `STUDIO_FILES_DIR`, `STUDIO_HTTP_URL`, `STUDIO_HOME` (also the working directory); publish `ext.<id>.ready` when up; on `ext.<id>.shutdown` or stdin EOF, clean up and exit (the hub then sends SIGTERM at 1.5 s, SIGKILL at 3 s). stdout/stderr go to the hub log. A node a backend announced is shown offline everywhere when it dies: consumers derive online from the owner's status record (`ext.<id>`), so nothing has to rewrite the node.
+**Backend process contract** (every language): env `STUDIO_NATS_URL` (loopback TCP, what the Node SDK uses too) / `STUDIO_NATS_WS_URL` (the same server over WebSocket, a fallback), `STUDIO_KV_BUCKET`, `STUDIO_EXTENSION` (JSON), `STUDIO_FILES_DIR`, `STUDIO_HTTP_URL`, `STUDIO_HOME` (also the working directory); publish `ext.<id>.ready` when up; on `ext.<id>.shutdown` or stdin EOF, clean up and exit (the hub then sends SIGTERM at 1.5 s, SIGKILL at 3 s). stdout/stderr go to the hub log. A node a backend announced is shown offline everywhere when it dies: consumers derive online from the owner's status record (`ext.<id>`), so nothing has to rewrite the node.
 
 JS backend `ctx`: `params`, `channels`, `events`, `commands`, `bus`, `kv`, `files`, `config`, `env`, `log/warn`, `createPresenter()`. Backends in other languages use the same contract with their official NATS client (no SDK ships for them yet). Panel `ctx`: scoped `bus`/`kv` (subscriptions are released on unmount; `kv.write` toasts a failed parameter write), `backend` (the owning backend's `{ online, status }` with `onChange`), `van`, `ui`, `t`, `header`, `state`, `files`, `commands`, `presenter`, `toast`, `setTitle`, `addDisposer`, `suspended`/`onSuspend(fn)` (hidden-tab suspension, see "Things that look odd"), and more (built by `panel-ctx.js`'s `createExtendContext`, with `ctx.header` and the host plumbing in `layout-engine.js`). A panel's `mount()` returns its cleanup, or registers one with `ctx.addDisposer`; no other release protocol is supported.
 
@@ -177,7 +189,7 @@ Hot reload: the extensions folder is polled (size + mtime, 2 s, batched and debo
 - **Routing.** Each layout has a URL (`/worship`); the server falls back to `index.html` for such paths. Layout changes are saved to KV `layout.<id>` (skipped when unchanged).
 - **Presence and tab order.** Each tab writes its operator name to plain KV `presence.<layout>.<client>` (the value is the name; heartbeat via the KV timestamp, never persisted), so the shell can list who is on the current layout and clean up stale tabs. Layout tab order is the shared `order` field of `layout.<id>`, changed by dragging or `Alt+Shift+←/→`.
 - **Commands and shortcuts.** The registry is of *commands* (what an operator can do); shortcuts are key bindings of commands, never the other way round. Declare extension commands in the manifest and serve them from the backend (`ctx.commands.registerAll`; stations list them while the backend runs, nothing is in KV); running one is a request on `command.<ext>.<id>` that the backend serves, and the shell toasts a failure. Panels **call** commands (`ctx.commands.run`) instead of executing them, and a panel that needs context (selected channel/source) supplies it with `ctx.commands.context(...)` (keys) or `run(id, arg)` (buttons). Scope is `global` (anywhere but typing) or `panel` (focus inside). Panel-only conveniences (focus an input, toggle a view) live in the panel with `define()`/`handle()` and are not in KV. User key overrides live in KV `keymap.<command id>` (one key per command; absent = the defaults). Every new capability an operator might want should be registered as a command.
-- **Value schemas.** A manifest's `properties` (KV keys), `commands` (`input`/`output`) and `events` (`data`; streams by `subject`) carry a small JSON Schema subset. `public/schema-registry.js` is the one implementation of pattern matching, manifest-wide and local `$defs`/`$ref` and soft validation; `public/schema-form.js` renders a field and a whole record (objects, array repeaters); `public/schemas.js` binds manifests to addresses and the owner's catalogs. The KV Browser's expanded value and the Rundown Cue's parameter, command-argument and payload editors render these forms. Forms write with revision CAS (`kv.put(…, { expect })`) and merge only the edited path; a widget named by `x-ui.widget` is supplied by the consuming panel, so shared code never learns an extension's UI. A read-only record declares its linkable fields with `x-ui.link` and its visibility value with `x-ui.visibility`, and an address whose schema depends on its value marks it `x-ui.remote` (the owner answers `<ext>.schema`), so consumers build forms and suggestions from the schemas. Never hard-code a record shape in a panel when the extension can declare it.
+- **Value schemas.** A manifest's `properties` (KV keys), `commands` (`input`/`output`) and `events` (`data`; streams by `subject`) carry a small JSON Schema subset. `public/schema-registry.js` is the one implementation of pattern matching, manifest-wide and local `$defs`/`$ref` and soft validation; `public/schema-form.js` renders a field and a whole record (objects, array repeaters) and owns the inspector field row: the label (its title carries the full schema text and the required state), the trailing address menu, and the ⇠ link badge with the manual control locked while a link feeds the field (link strings are `"<key>[#<path>]"`; the kit renders and copies them, the owner's link parameters parse and validate them). `public/schemas.js` binds manifests to addresses and the owner's catalogs, and resolves `x-ui.link`/`x-ui.visibility` declarations into a link menu's suggestions (`linkTargets`). The KV Browser's expanded value and the Rundown Cue's parameter, command-argument and payload editors render these forms. Forms write with revision CAS (`kv.put(…, { expect })`) and merge only the edited path; a widget named by `x-ui.widget` is supplied by the consuming panel, so shared code never learns an extension's UI. A read-only record declares its linkable fields with `x-ui.link` and its visibility value with `x-ui.visibility`, and an address whose schema depends on its value marks it `x-ui.remote` (the owner answers `<ext>.schema`), so consumers build forms and suggestions from the schemas. Never hard-code a record shape in a panel when the extension can declare it.
 - **i18n.** English and Slovak. Shell strings are in `public/locales/*.json`, extension strings in `ext/<id>/locales/*.json`, looked up extension → shell → `en`. Plural keys use `.one/.few/.other` suffixes. **Titles of declarations are their path in the manifest**: in an extension's catalog, `panels.<id>`, `commands.<id>`, `outputs.<id>` and `contributes.<point>.<id>` (plus `.description`), with no extension prefix (the catalog is the namespace) and plural like the manifest's collections, unlike the singular KV namespaces (`command.<ext>.<id>` is the request and record, `commands.<id>` its title). They are looked up in the extension's own catalog only (`ownText`), so a missing title falls back to the id, never to a shell string. **Every user-visible string goes through `t()` and exists in both catalogs.** Schema labels use `titleKey`/`descriptionKey`, resolved in the schema owner's catalog (literal `title`/`description` for third-party GDD graphics).
 - **Platform features.** Prefer native web platform APIs (popover menus, anchor positioning, `moveBefore`, view transitions, `ariaNotify`) with a fallback where support is not baseline. The repo was reviewed with the modern-web-guidance skill; keep that bar.
 
@@ -195,6 +207,22 @@ Anything that puts a "live" record on screen follows one pattern: a backend pres
 ### OGraf (`ext/ograf`)
 
 An [EBU OGraf](https://ograf.ebu.io) server on layered renderers, and the extension that shows how far the state model goes: a composition is nothing but parameter keys (`ograf.<r>.<s>.graphic|layer|playing|visible|data.<field>|link.<field>`), so panels, cues, the Server API and any NATS client drive it the same way, and the startup replay is the composition. Two rules matter beyond it: sources with the same layer number are **exclusive** (the backend keeps that invariant, renderer pages only display state), and a source's inputs are **its own link keys** naming any KV key, so the owner of the value knows nothing about OGraf. A graphic declares the media kind it plays with `mediaKind` in its manifest, and a media-linked source matches the channel's item kind from that metadata, not from a list in the media extension. Stay compatible with the OGraf specification (step model, `ReturnPayload`, problem documents). Code map, key layout, links, media sync and the bundled graphics: `ext/ograf/README.md`.
+
+### Playout and GStreamer (`ext/playout`, `ext/gst`)
+
+Two extensions, one contract: playout owns the operator state (`playout.<c>.layer.<n>.*`, inputs, outputs, audio
+records) and derives `gst.graph.*` GraphSpecs; the Rust `gst-host` engine reconciles those to GStreamer pipelines,
+reports `gst.graph.<g>.status`, taps, meters and loudness, and serves RTSP mounts. Playout never drives GStreamer
+directly: a take is a layer machine transition (server/layer.js) that writes the layer's `live` record and the
+mixer's prop groups; the engine applies the groups and reports back. The channel mixer is `glvideomixer` with
+`glshader` passes (GSTREAMER.md A11); the custom wgpu `layermixer` stays only as the comparison baseline. Audio is
+the **only** new code dependency (`strom-dsp`, pinned by revision, statically linked); its twelve `stromdsp-*`
+elements give the master broadcast processor/loudness meter and the per-layer gate/compressor/EQ. Graphs are
+declarative KV, no request changes a pipeline except the WebRTC SDP handshake; output never depends on the
+browser. Media files are probed once for audio because `uridecodebin3` cannot be asked for an audio pad a file does
+not have (the graph would not preroll); a silent clip gets a video-only graph. State and recovery follow the normal
+rules: playout re-derives after a crash, the engine replays `gst.graph.>` after a restart, and the hub replays the
+persisted playout keys after a hub restart.
 
 ### On-disk layout
 
@@ -236,10 +264,10 @@ node --check <file>       # the only "compiler" for UI, extension and Node SDK f
 - **No migrations or compatibility shims (for now).** The project is in early development: when a key, format, id or URL changes, change it everywhere and delete the old one. Do not add code that converts old saved state, redirects old URLs or accepts old names; reset `data/state.json` instead.
 - **Respect the build boundary** (see Motivations). Go only in the core (`core/`); plain ESM elsewhere, no transpile-only syntax.
 - **Keep the layers separate.** Bus/KV in nats-server itself (configured in `natsserver.go`) and the official clients (`public/bus-client.js` and its modules wrap nats.js); manifests are read in `manifest.go` only (the hub), while browsers read the resolved `manifest.json` over HTTP and `ext.<id>` carries the live status (`public/extensions.js` derives panels, outputs and commands from the two), process exit only updates `ext.<id>`, UI delivery is `ui.go`; extension lifecycle in `ext.go`/`runtime.go`/`supervisor.go`; HTTP in `httpserver.go`/`files.go`; UI composition in `layout-engine.js`/`shell.js`. Extensions use only the public contract (env, subjects, KV, SDK `ctx`).
-- **Official NATS clients only.** nats.go in the core, nats.js (vendored unmodified; update by replacing the folder) in the browser and the Node SDK. Do not write protocol code.
+- **Official NATS clients only.** nats.go in the core, nats.js (vendored unmodified; update by replacing the folder) in the browser and the Node SDK. Do not write protocol code. Node backends use the official TCP transport (`sdk/node/vendor/nats-transport-node.js`: @nats-io/transport-node converted from CommonJS to ESM so it shares the vendored nats-core; redo that conversion when nats.js is updated). Tune nats.js with its own options (`BusClient` sets `noAsyncTraces`), not by patching the vendored files; profiling the Logic backend put all of nats.js at ~11% of its busy CPU.
 - **One implementation per concept, per language.** Subject rules exist twice, in `public/subject.js` (browser and Node) and `core/hub/subject.go`, kept identical (`subject_test.go` mirrors the JS cases). The presenter helper lives in `sdk/node`; `Supervisor` runs every backend. Extend these instead of copying.
 - **The wire protocol is NATS.** Do not add a hub-specific protocol or a translating gateway; if a client needs something, it is a subject (a service for commands), a KV key, or (only for bootstrapping) `/api/info`. `public/bus-client.js` keeps its public API stable for panels and output pages.
-- **Panels must not keep module-level state** (two instances can be mounted at once). The deliberate exception is per-page *sharing*: the OGraf selection (`ext/ograf/common.js`) so a source picked in Sources/Compositor shows in the Inspector. The **channel is per panel** (`ctx.state`), never shared: several Sources/Compositor/Preview panels may watch different channels at once.
+- **Panels must not keep module-level state** (two instances can be mounted at once). The deliberate exception is per-page *sharing*: the OGraf selection (`ext/ograf/common.js`) and the playout selection (`ext/playout/selection.js`), so a picked source or item shows in that extension's Inspector. The **channel is per panel** (`ctx.state`), never shared: several Sources/Compositor/Preview panels may watch different channels at once.
 - **Release resources on unmount** (`ctx.bus`/`ctx.kv` are scoped and auto-released; use `ctx.addDisposer` for the rest).
 - **Choose the right channel:** a change of state → a parameter write (KV, under the owner's id; `kv.set` when it is fast); a derived result → an output key; a named relative change → a command (request); something that happened → an event; a high-rate stream nobody needs later (meters) → a bus subject; a read or owner operation a panel asks its backend for → a request on `<ext>.<op>`; something offered to another extension (a cue item in its menu) → a `"contributes"` entry in the manifest, never a runtime registry in KV; must survive restart → KV under the extension's own id prefix (opt momentary keys out with `"persist": false` in their schema; on-air outputs such as `*.live` stay persisted so a restart resumes them), or `ctx.files` for files people upload.
 - **State is the source of truth; commands only change it.** A show-affecting control keeps its current value in KV; its button writes the parameter (or, for a relative change, calls the command with `ctx.commands.run`) and the backend applies it, so every station and every panel instance converge on the same state. Panels render from that state, never from a local mirror. This is what lets a station that connects after the command see the same blackout, live item, translation or layer. Anything that changes what the audience sees must end in KV; panel-local `ctx.state` is only for view preferences.

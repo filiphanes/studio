@@ -250,25 +250,8 @@ textarea.sc-input {
 .sc-field > .sf-mini { align-self: stretch; min-height: 24px; padding: 0 8px; }
 .sf-mini:disabled { opacity: 0.3; cursor: default; }
 .sf-mini .sc-ico { width: 11px; height: 11px; }
-.sf-info {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 12px;
-  height: 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: 0;
-  color: var(--text-faint);
-  font: 600 9.5px/1 var(--sans);
-  font-style: normal;
-  cursor: help;
-  user-select: none;
-}
-.sf-info:hover { color: var(--text); border-color: var(--accent); }
 .sf-form { display: flex; flex-direction: column; gap: 0; min-width: 0; }
 .sf-fields { display: flex; flex-direction: column; gap: 0; min-width: 0; }
-.sf-required > .sc-field-label b::after { content: ' *'; color: var(--warn); }
 .sf-control { display: flex; flex-direction: column; justify-content: center; gap: 0; min-width: 0; }
 /* Linked fields (fieldRow's `link`): the control cell stacks the manual control over the ⇠ badge naming the
    KV key that feeds the field, and the control dims and goes read-only while the link drives it. */
@@ -1886,6 +1869,16 @@ body.dragging-tab .panel-root {
 }
 .sc-tbl-body > .sc-tbl-row:hover {
   background: var(--panel-2);
+}
+.sc-tbl-body > .sc-tbl-row.selectable {
+  cursor: pointer;
+}
+.sc-tbl-body > .sc-tbl-row.sel {
+  background: var(--select);
+}
+.sc-tbl-body > .sc-tbl-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .sc-cell {
   min-height: 24px;

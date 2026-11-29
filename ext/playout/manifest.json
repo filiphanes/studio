@@ -1,0 +1,2931 @@
+{
+  "id": "playout",
+  "name": "Playout",
+  "version": "0.1.0",
+  "description": "A playout and mixing server in the CasparCG mould on the gst engine: channels of numbered layers that play colours, clips, web pages, live inputs and other channels, with transitions, a T-bar, keys, transforms and audio, plus SRT/RTSP/RTMP, NDI, DeckLink and local screen outputs. Switchers are ways of operating its layers. Needs the GStreamer engine (gst) and stays off until an operator enables it.",
+  "i18n": {
+    "sk": {
+      "name": "Playout",
+      "description": "Server pre playout a mixovanie v štýle CasparCG nad enginom gst: kanály s číslovanými vrstvami, ktoré prehrávajú farby, klipy, webové stránky, živé vstupy a iné kanály, s prechodmi, T-barom, kľúčmi, transformáciami a zvukom a s výstupmi SRT/RTSP/RTMP, NDI, DeckLink a miestnymi výstupmi na obrazovku. Strižne sú spôsoby ovládania jeho vrstiev. Potrebuje GStreamer engine (gst) a zostane vypnutý, kým ho operátor nepovolí."
+    }
+  },
+  "author": "Studio",
+  "enabled": false,
+  "contributes": {
+    "rundown.cue": {
+      "play": {
+        "icon": "play",
+        "address": "playout.{channel}.layer.10.producer",
+        "value": {
+          "type": "color",
+          "color": "#000000"
+        },
+        "match": "playout.*.layer.*.producer",
+        "order": 40
+      },
+      "next": {
+        "icon": "chevronRight",
+        "address": "playout.{channel}.layer.10.next",
+        "value": {
+          "type": "color",
+          "color": "#000000"
+        },
+        "match": "playout.*.layer.*.next",
+        "order": 41
+      },
+      "take": {
+        "icon": "arrowRight",
+        "address": "$command.playout.play",
+        "value": {
+          "layer": 10
+        },
+        "match": "$command.playout.play",
+        "order": 42
+      },
+      "layerOn": {
+        "icon": "circle",
+        "address": "playout.{channel}.layer.10.on",
+        "value": true,
+        "match": "playout.*.layer.*.on",
+        "order": 43
+      },
+      "move": {
+        "icon": "frame",
+        "address": "playout.{channel}.layer.10.transform",
+        "value": {
+          "x": 0,
+          "y": 0,
+          "width": 1,
+          "height": 1,
+          "anchorX": 0,
+          "anchorY": 0,
+          "rotation": 0,
+          "crop": {
+            "left": 0,
+            "top": 0,
+            "right": 0,
+            "bottom": 0
+          },
+          "opacity": 1
+        },
+        "match": "playout.*.layer.*.transform",
+        "order": 44
+      },
+      "output": {
+        "icon": "upload",
+        "address": "playout.{channel}.output.stream.on",
+        "value": true,
+        "match": "playout.*.output.*.on",
+        "order": 45
+      }
+    }
+  },
+  "backend": "backend.js",
+  "http": [
+    "/playout/whep"
+  ],
+  "outputs": [
+    {
+      "id": "view",
+      "channel": true,
+      "url": "view.html?channel={channel}"
+    }
+  ],
+  "properties": {
+    "channel.playout.*": {
+      "type": "object",
+      "titleKey": "schemas.channel",
+      "descriptionKey": "schemas.channel.description",
+      "properties": {
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.name",
+          "maxLength": 80
+        },
+        "order": {
+          "type": "integer",
+          "titleKey": "schemas.order",
+          "minimum": 0,
+          "default": 0
+        },
+        "width": {
+          "type": "integer",
+          "titleKey": "schemas.width",
+          "minimum": 16,
+          "maximum": 7680,
+          "default": 1920
+        },
+        "height": {
+          "type": "integer",
+          "titleKey": "schemas.height",
+          "minimum": 16,
+          "maximum": 7680,
+          "default": 1080
+        },
+        "frameRate": {
+          "type": "number",
+          "titleKey": "schemas.frameRate",
+          "minimum": 1,
+          "maximum": 240,
+          "default": 50
+        },
+        "sampleRate": {
+          "type": "integer",
+          "titleKey": "schemas.channel.sampleRate",
+          "enum": [
+            44100,
+            48000,
+            96000
+          ],
+          "default": 48000
+        },
+        "audioChannels": {
+          "type": "integer",
+          "titleKey": "schemas.channel.audioChannels",
+          "enum": [
+            2,
+            8,
+            16
+          ],
+          "default": 2
+        },
+        "background": {
+          "type": "string",
+          "titleKey": "schemas.channel.background",
+          "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
+          "x-ui": {
+            "widget": "color"
+          },
+          "default": "#000000"
+        },
+        "tally": {
+          "type": "boolean",
+          "titleKey": "schemas.channel.tally",
+          "descriptionKey": "schemas.channel.tally.description",
+          "default": false
+        }
+      },
+      "required": [
+        "name",
+        "order",
+        "width",
+        "height",
+        "frameRate",
+        "sampleRate",
+        "audioChannels",
+        "background",
+        "tally"
+      ]
+    },
+    "playout.*.layer.*.producer": {
+      "$ref": "#/$defs/producer",
+      "titleKey": "schemas.layer.producer",
+      "descriptionKey": "schemas.layer.producer.description",
+      "x-ui": {
+        "remote": true
+      }
+    },
+    "playout.*.layer.*.next": {
+      "$ref": "#/$defs/producer",
+      "titleKey": "schemas.layer.next",
+      "descriptionKey": "schemas.layer.next.description",
+      "x-ui": {
+        "remote": true
+      }
+    },
+    "playout.*.layer.*.transition": {
+      "$ref": "#/$defs/transition",
+      "titleKey": "schemas.layer.transition",
+      "descriptionKey": "schemas.layer.transition.description"
+    },
+    "playout.*.layer.*.mix": {
+      "type": "number",
+      "titleKey": "schemas.layer.mix",
+      "descriptionKey": "schemas.layer.mix.description",
+      "minimum": 0,
+      "maximum": 1,
+      "persist": false
+    },
+    "playout.*.layer.*.paused": {
+      "type": "boolean",
+      "titleKey": "schemas.layer.paused"
+    },
+    "playout.*.layer.*.position": {
+      "type": "number",
+      "titleKey": "schemas.layer.position",
+      "descriptionKey": "schemas.layer.position.description",
+      "minimum": 0
+    },
+    "playout.*.layer.*.loop": {
+      "type": "boolean",
+      "titleKey": "schemas.layer.loop"
+    },
+    "playout.*.layer.*.speed": {
+      "type": "number",
+      "titleKey": "schemas.layer.speed",
+      "minimum": 0.25,
+      "maximum": 4,
+      "default": 1
+    },
+    "playout.*.layer.*.in": {
+      "type": "number",
+      "titleKey": "schemas.layer.in",
+      "descriptionKey": "schemas.layer.in.description",
+      "minimum": 0
+    },
+    "playout.*.layer.*.out": {
+      "type": "number",
+      "titleKey": "schemas.layer.out",
+      "descriptionKey": "schemas.layer.out.description",
+      "minimum": 0
+    },
+    "playout.*.layer.*.on": {
+      "type": "boolean",
+      "titleKey": "schemas.layer.on",
+      "descriptionKey": "schemas.layer.on.description"
+    },
+    "playout.*.layer.*.fade": {
+      "$ref": "#/$defs/timing",
+      "titleKey": "schemas.layer.fade",
+      "descriptionKey": "schemas.layer.fade.description"
+    },
+    "playout.*.layer.*.transform": {
+      "type": "object",
+      "titleKey": "schemas.layer.transform",
+      "descriptionKey": "schemas.layer.transform.description",
+      "properties": {
+        "x": {
+          "type": "number",
+          "titleKey": "schemas.transform.x",
+          "default": 0
+        },
+        "y": {
+          "type": "number",
+          "titleKey": "schemas.transform.y",
+          "default": 0
+        },
+        "width": {
+          "type": "number",
+          "titleKey": "schemas.width",
+          "minimum": 0,
+          "default": 1
+        },
+        "height": {
+          "type": "number",
+          "titleKey": "schemas.height",
+          "minimum": 0,
+          "default": 1
+        },
+        "anchorX": {
+          "type": "number",
+          "titleKey": "schemas.transform.anchorX",
+          "default": 0
+        },
+        "anchorY": {
+          "type": "number",
+          "titleKey": "schemas.transform.anchorY",
+          "default": 0
+        },
+        "rotation": {
+          "type": "number",
+          "titleKey": "schemas.transform.rotation",
+          "descriptionKey": "schemas.transform.rotation.description",
+          "default": 0
+        },
+        "perspective": {
+          "type": "object",
+          "titleKey": "schemas.transform.perspective",
+          "descriptionKey": "schemas.transform.perspective.description",
+          "properties": {
+            "tl": {
+              "type": "array",
+              "titleKey": "schemas.transform.perspective.tl",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "tr": {
+              "type": "array",
+              "titleKey": "schemas.transform.perspective.tr",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "br": {
+              "type": "array",
+              "titleKey": "schemas.transform.perspective.br",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "bl": {
+              "type": "array",
+              "titleKey": "schemas.transform.perspective.bl",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "tl",
+            "tr",
+            "br",
+            "bl"
+          ]
+        },
+        "crop": {
+          "type": "object",
+          "titleKey": "schemas.transform.crop",
+          "descriptionKey": "schemas.transform.crop.description",
+          "properties": {
+            "left": {
+              "type": "number",
+              "titleKey": "schemas.transform.left",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0
+            },
+            "top": {
+              "type": "number",
+              "titleKey": "schemas.transform.top",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0
+            },
+            "right": {
+              "type": "number",
+              "titleKey": "schemas.transform.right",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0
+            },
+            "bottom": {
+              "type": "number",
+              "titleKey": "schemas.transform.bottom",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0
+            }
+          }
+        },
+        "clip": {
+          "type": "object",
+          "titleKey": "schemas.transform.clip",
+          "descriptionKey": "schemas.transform.clip.description",
+          "properties": {
+            "x": {
+              "type": "number",
+              "titleKey": "schemas.transform.x"
+            },
+            "y": {
+              "type": "number",
+              "titleKey": "schemas.transform.y"
+            },
+            "width": {
+              "type": "number",
+              "titleKey": "schemas.width",
+              "minimum": 0
+            },
+            "height": {
+              "type": "number",
+              "titleKey": "schemas.height",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "width",
+            "height"
+          ]
+        },
+        "opacity": {
+          "type": "number",
+          "titleKey": "schemas.transform.opacity",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1
+        },
+        "tween": {
+          "$ref": "#/$defs/timing",
+          "titleKey": "schemas.tween",
+          "descriptionKey": "schemas.tween.description"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height",
+        "anchorX",
+        "anchorY",
+        "rotation",
+        "crop",
+        "opacity"
+      ]
+    },
+    "playout.*.layer.*.blend": {
+      "type": "string",
+      "titleKey": "schemas.layer.blend",
+      "default": "normal",
+      "enum": [
+        "normal",
+        "add",
+        "subtract",
+        "multiply",
+        "screen",
+        "overlay",
+        "softLight",
+        "hardLight",
+        "colorDodge",
+        "colorBurn",
+        "darken",
+        "lighten",
+        "difference",
+        "exclusion",
+        "hue",
+        "saturation",
+        "color",
+        "luminosity"
+      ],
+      "x-ui": {
+        "labels": {
+          "normal": "blend.normal",
+          "add": "blend.add",
+          "subtract": "blend.subtract",
+          "multiply": "blend.multiply",
+          "screen": "blend.screen",
+          "overlay": "blend.overlay",
+          "softLight": "blend.softLight",
+          "hardLight": "blend.hardLight",
+          "colorDodge": "blend.colorDodge",
+          "colorBurn": "blend.colorBurn",
+          "darken": "blend.darken",
+          "lighten": "blend.lighten",
+          "difference": "blend.difference",
+          "exclusion": "blend.exclusion",
+          "hue": "blend.hue",
+          "saturation": "blend.saturation",
+          "color": "blend.color",
+          "luminosity": "blend.luminosity"
+        }
+      }
+    },
+    "playout.*.layer.*.key": {
+      "type": "object",
+      "titleKey": "schemas.layer.key",
+      "descriptionKey": "schemas.layer.key.description",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "titleKey": "schemas.key.mode",
+          "default": "none",
+          "enum": [
+            "none",
+            "luma",
+            "chroma",
+            "matte"
+          ],
+          "x-ui": {
+            "labels": {
+              "none": "key.none",
+              "luma": "key.luma",
+              "chroma": "key.chroma",
+              "matte": "key.matte"
+            }
+          }
+        },
+        "color": {
+          "type": "string",
+          "titleKey": "schemas.key.color",
+          "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
+          "x-ui": {
+            "widget": "color"
+          }
+        },
+        "similarity": {
+          "type": "number",
+          "titleKey": "schemas.key.similarity",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "smoothness": {
+          "type": "number",
+          "titleKey": "schemas.key.smoothness",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "spill": {
+          "type": "number",
+          "titleKey": "schemas.key.spill",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "clip": {
+          "type": "number",
+          "titleKey": "schemas.key.clip",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "gain": {
+          "type": "number",
+          "titleKey": "schemas.key.gain",
+          "minimum": 0
+        },
+        "invert": {
+          "type": "boolean",
+          "titleKey": "schemas.key.invert"
+        }
+      },
+      "required": [
+        "mode"
+      ]
+    },
+    "playout.*.layer.*.levels": {
+      "type": "object",
+      "titleKey": "schemas.layer.levels",
+      "descriptionKey": "schemas.layer.levels.description",
+      "properties": {
+        "brightness": {
+          "type": "number",
+          "titleKey": "schemas.levels.brightness",
+          "minimum": 0,
+          "default": 1
+        },
+        "contrast": {
+          "type": "number",
+          "titleKey": "schemas.levels.contrast",
+          "minimum": 0,
+          "default": 1
+        },
+        "saturation": {
+          "type": "number",
+          "titleKey": "schemas.levels.saturation",
+          "minimum": 0,
+          "default": 1
+        },
+        "gamma": {
+          "type": "number",
+          "titleKey": "schemas.levels.gamma",
+          "minimum": 0.01,
+          "default": 1
+        },
+        "inMin": {
+          "type": "number",
+          "titleKey": "schemas.levels.inMin",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0
+        },
+        "inMax": {
+          "type": "number",
+          "titleKey": "schemas.levels.inMax",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1
+        },
+        "outMin": {
+          "type": "number",
+          "titleKey": "schemas.levels.outMin",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0
+        },
+        "outMax": {
+          "type": "number",
+          "titleKey": "schemas.levels.outMax",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1
+        },
+        "tween": {
+          "$ref": "#/$defs/timing",
+          "titleKey": "schemas.tween",
+          "descriptionKey": "schemas.tween.description"
+        }
+      },
+      "required": [
+        "brightness",
+        "contrast",
+        "saturation",
+        "gamma",
+        "inMin",
+        "inMax",
+        "outMin",
+        "outMax"
+      ]
+    },
+    "playout.*.layer.*.gate": {
+      "type": "object",
+      "titleKey": "schemas.layer.gate",
+      "descriptionKey": "schemas.layer.gate.description",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "titleKey": "schemas.gate.enabled",
+          "default": false
+        },
+        "mode": {
+          "type": "string",
+          "titleKey": "schemas.gate.mode",
+          "enum": [
+            "gate",
+            "expander"
+          ],
+          "default": "gate",
+          "x-ui": {
+            "labels": {
+              "gate": "schemas.gate.mode.gate",
+              "expander": "schemas.gate.mode.expander"
+            }
+          }
+        },
+        "openThreshold": {
+          "type": "number",
+          "titleKey": "schemas.gate.openThreshold",
+          "minimum": -120,
+          "maximum": 0,
+          "default": -40
+        },
+        "closeThreshold": {
+          "type": "number",
+          "titleKey": "schemas.gate.closeThreshold",
+          "descriptionKey": "schemas.gate.closeThreshold.description",
+          "minimum": -120,
+          "maximum": 0,
+          "default": -50
+        },
+        "attack": {
+          "type": "number",
+          "titleKey": "schemas.gate.attack",
+          "minimum": 0,
+          "maximum": 500,
+          "default": 5
+        },
+        "hold": {
+          "type": "number",
+          "titleKey": "schemas.gate.hold",
+          "minimum": 0,
+          "maximum": 5000,
+          "default": 50
+        },
+        "release": {
+          "type": "number",
+          "titleKey": "schemas.gate.release",
+          "minimum": 0,
+          "maximum": 5000,
+          "default": 150
+        },
+        "reduction": {
+          "type": "number",
+          "titleKey": "schemas.gate.reduction",
+          "descriptionKey": "schemas.gate.reduction.description",
+          "minimum": -120,
+          "maximum": 0,
+          "default": 0
+        },
+        "ratio": {
+          "type": "number",
+          "titleKey": "schemas.gate.ratio",
+          "descriptionKey": "schemas.gate.ratio.description",
+          "minimum": 1,
+          "maximum": 20,
+          "default": 1
+        }
+      },
+      "required": [
+        "enabled",
+        "mode",
+        "openThreshold",
+        "closeThreshold",
+        "attack",
+        "hold",
+        "release",
+        "reduction",
+        "ratio"
+      ]
+    },
+    "playout.*.layer.*.comp": {
+      "type": "object",
+      "titleKey": "schemas.layer.comp",
+      "descriptionKey": "schemas.layer.comp.description",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "titleKey": "schemas.comp.enabled",
+          "default": false
+        },
+        "threshold": {
+          "type": "number",
+          "titleKey": "schemas.comp.threshold",
+          "descriptionKey": "schemas.comp.threshold.description",
+          "minimum": -60,
+          "maximum": 0,
+          "default": 0
+        },
+        "ratio": {
+          "type": "number",
+          "titleKey": "schemas.comp.ratio",
+          "minimum": 1,
+          "maximum": 20,
+          "default": 1
+        },
+        "attack": {
+          "type": "number",
+          "titleKey": "schemas.comp.attack",
+          "minimum": 0,
+          "maximum": 500,
+          "default": 10
+        },
+        "release": {
+          "type": "number",
+          "titleKey": "schemas.comp.release",
+          "minimum": 0,
+          "maximum": 5000,
+          "default": 100
+        },
+        "makeupGain": {
+          "type": "number",
+          "titleKey": "schemas.comp.makeupGain",
+          "descriptionKey": "schemas.comp.makeupGain.description",
+          "minimum": 0,
+          "maximum": 24,
+          "default": 0
+        },
+        "knee": {
+          "type": "number",
+          "titleKey": "schemas.comp.knee",
+          "minimum": 0,
+          "maximum": 12,
+          "default": 0
+        }
+      },
+      "required": [
+        "enabled",
+        "threshold",
+        "ratio",
+        "attack",
+        "release",
+        "makeupGain",
+        "knee"
+      ]
+    },
+    "playout.*.layer.*.eq": {
+      "type": "object",
+      "titleKey": "schemas.layer.eq",
+      "descriptionKey": "schemas.layer.eq.description",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "titleKey": "schemas.eq.enabled",
+          "default": false
+        },
+        "bands": {
+          "type": "array",
+          "titleKey": "schemas.eq.bands",
+          "descriptionKey": "schemas.eq.bands.description",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "titleKey": "schemas.eq.band",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "titleKey": "schemas.eq.band.enabled",
+                "default": false
+              },
+              "type": {
+                "type": "string",
+                "titleKey": "schemas.eq.band.type",
+                "enum": [
+                  "off",
+                  "lowPass",
+                  "highPass",
+                  "bandPass",
+                  "bandPassPeak",
+                  "notch",
+                  "allPass",
+                  "peaking",
+                  "lowShelf",
+                  "highShelf"
+                ],
+                "default": "off",
+                "x-ui": {
+                  "labels": {
+                    "off": "schemas.eq.type.off",
+                    "lowPass": "schemas.eq.type.lowPass",
+                    "highPass": "schemas.eq.type.highPass",
+                    "bandPass": "schemas.eq.type.bandPass",
+                    "bandPassPeak": "schemas.eq.type.bandPassPeak",
+                    "notch": "schemas.eq.type.notch",
+                    "allPass": "schemas.eq.type.allPass",
+                    "peaking": "schemas.eq.type.peaking",
+                    "lowShelf": "schemas.eq.type.lowShelf",
+                    "highShelf": "schemas.eq.type.highShelf"
+                  }
+                }
+              },
+              "frequency": {
+                "type": "number",
+                "titleKey": "schemas.eq.band.frequency",
+                "minimum": 20,
+                "maximum": 20000,
+                "default": 100
+              },
+              "gain": {
+                "type": "number",
+                "titleKey": "schemas.eq.band.gain",
+                "minimum": -24,
+                "maximum": 24,
+                "default": 0
+              },
+              "q": {
+                "type": "number",
+                "titleKey": "schemas.eq.band.q",
+                "minimum": 0.1,
+                "maximum": 10,
+                "default": 1
+              }
+            },
+            "required": [
+              "enabled",
+              "type",
+              "frequency",
+              "gain",
+              "q"
+            ]
+          },
+          "default": [
+            {
+              "enabled": false,
+              "type": "off",
+              "frequency": 100,
+              "gain": 0,
+              "q": 1
+            },
+            {
+              "enabled": false,
+              "type": "off",
+              "frequency": 500,
+              "gain": 0,
+              "q": 1
+            },
+            {
+              "enabled": false,
+              "type": "off",
+              "frequency": 2000,
+              "gain": 0,
+              "q": 1
+            },
+            {
+              "enabled": false,
+              "type": "off",
+              "frequency": 8000,
+              "gain": 0,
+              "q": 1
+            }
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "bands"
+      ]
+    },
+    "playout.*.layer.*.volume": {
+      "type": "number",
+      "titleKey": "schemas.layer.volume",
+      "descriptionKey": "schemas.volume.description",
+      "maximum": 12,
+      "default": 0
+    },
+    "playout.*.layer.*.label": {
+      "type": "string",
+      "titleKey": "schemas.layer.label",
+      "maxLength": 80
+    },
+    "playout.*.layer.*.live": {
+      "type": "object",
+      "titleKey": "schemas.layer.live",
+      "descriptionKey": "schemas.layer.live.description",
+      "readOnly": true,
+      "properties": {
+        "producer": {
+          "$ref": "#/$defs/producer",
+          "titleKey": "schemas.layer.producer"
+        },
+        "next": {
+          "$ref": "#/$defs/producer",
+          "titleKey": "schemas.layer.next"
+        },
+        "visible": {
+          "type": "boolean",
+          "titleKey": "schemas.live.visible"
+        },
+        "inputs": {
+          "type": "array",
+          "titleKey": "schemas.live.inputs",
+          "items": {
+            "type": "string"
+          }
+        },
+        "transition": {
+          "titleKey": "schemas.live.transition",
+          "descriptionKey": "schemas.live.transition.description",
+          "properties": {
+            "style": {
+              "type": "string",
+              "titleKey": "schemas.transition.style"
+            },
+            "startedAt": {
+              "type": "number",
+              "titleKey": "schemas.startedAt"
+            },
+            "duration": {
+              "type": "number",
+              "titleKey": "schemas.duration",
+              "minimum": 0
+            },
+            "easing": {
+              "$ref": "#/$defs/easing"
+            },
+            "manual": {
+              "type": "boolean",
+              "titleKey": "schemas.live.manual"
+            }
+          }
+        },
+        "fade": {
+          "titleKey": "schemas.live.fade",
+          "properties": {
+            "from": {
+              "titleKey": "schemas.live.from"
+            },
+            "to": {
+              "titleKey": "schemas.live.to"
+            },
+            "startedAt": {
+              "type": "number",
+              "titleKey": "schemas.startedAt"
+            },
+            "duration": {
+              "type": "number",
+              "titleKey": "schemas.duration",
+              "minimum": 0
+            },
+            "easing": {
+              "$ref": "#/$defs/easing"
+            }
+          }
+        },
+        "tweens": {
+          "type": "object",
+          "titleKey": "schemas.live.tweens",
+          "properties": {
+            "transform": {
+              "titleKey": "schemas.layer.transform",
+              "properties": {
+                "from": {
+                  "titleKey": "schemas.live.from"
+                },
+                "to": {
+                  "titleKey": "schemas.live.to"
+                },
+                "startedAt": {
+                  "type": "number",
+                  "titleKey": "schemas.startedAt"
+                },
+                "duration": {
+                  "type": "number",
+                  "titleKey": "schemas.duration",
+                  "minimum": 0
+                },
+                "easing": {
+                  "$ref": "#/$defs/easing"
+                }
+              }
+            },
+            "levels": {
+              "titleKey": "schemas.layer.levels",
+              "properties": {
+                "from": {
+                  "titleKey": "schemas.live.from"
+                },
+                "to": {
+                  "titleKey": "schemas.live.to"
+                },
+                "startedAt": {
+                  "type": "number",
+                  "titleKey": "schemas.startedAt"
+                },
+                "duration": {
+                  "type": "number",
+                  "titleKey": "schemas.duration",
+                  "minimum": 0
+                },
+                "easing": {
+                  "$ref": "#/$defs/easing"
+                }
+              }
+            }
+          }
+        },
+        "file": {
+          "type": "string",
+          "titleKey": "schemas.producer.file"
+        },
+        "paused": {
+          "type": "boolean",
+          "titleKey": "schemas.layer.paused"
+        },
+        "position": {
+          "type": "number",
+          "titleKey": "schemas.layer.position",
+          "minimum": 0
+        },
+        "startedAt": {
+          "type": "number",
+          "titleKey": "schemas.startedAt"
+        },
+        "start": {
+          "type": "number",
+          "titleKey": "schemas.layer.in",
+          "minimum": 0
+        },
+        "end": {
+          "type": "number",
+          "titleKey": "schemas.layer.out",
+          "minimum": 0
+        },
+        "loop": {
+          "type": "boolean",
+          "titleKey": "schemas.layer.loop"
+        },
+        "speed": {
+          "type": "number",
+          "titleKey": "schemas.layer.speed"
+        },
+        "duration": {
+          "type": "number",
+          "titleKey": "schemas.live.duration",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "producer",
+        "next",
+        "visible",
+        "inputs",
+        "transition",
+        "fade",
+        "tweens"
+      ]
+    },
+    "playout.*.stinger": {
+      "type": "object",
+      "titleKey": "schemas.stinger",
+      "descriptionKey": "schemas.stinger.description",
+      "properties": {
+        "file": {
+          "type": "string",
+          "titleKey": "schemas.producer.file",
+          "descriptionKey": "schemas.stinger.file.description",
+          "minLength": 1
+        },
+        "layout": {
+          "type": "string",
+          "titleKey": "schemas.stinger.layout",
+          "descriptionKey": "schemas.stinger.layout.description",
+          "enum": [
+            "auto",
+            "classic",
+            "matte"
+          ],
+          "default": "auto",
+          "x-ui": {
+            "labels": {
+              "auto": "schemas.stinger.layout.auto",
+              "classic": "schemas.stinger.layout.classic",
+              "matte": "schemas.stinger.layout.matte"
+            }
+          }
+        },
+        "cutPoint": {
+          "type": "integer",
+          "titleKey": "schemas.stinger.cutPoint",
+          "descriptionKey": "schemas.stinger.cutPoint.description",
+          "minimum": 0
+        },
+        "mix": {
+          "type": "number",
+          "titleKey": "schemas.stinger.mix",
+          "descriptionKey": "schemas.stinger.mix.description",
+          "minimum": 0,
+          "default": 0
+        },
+        "layer": {
+          "type": "integer",
+          "titleKey": "schemas.stinger.layer",
+          "descriptionKey": "schemas.stinger.layer.description",
+          "minimum": 1,
+          "maximum": 1999,
+          "default": 10
+        },
+        "beneath": {
+          "$ref": "#/$defs/producer",
+          "titleKey": "schemas.stinger.beneath",
+          "descriptionKey": "schemas.stinger.beneath.description"
+        }
+      },
+      "required": [
+        "file"
+      ]
+    },
+    "playout.*.master": {
+      "type": "number",
+      "titleKey": "schemas.master",
+      "descriptionKey": "schemas.volume.description",
+      "maximum": 12,
+      "default": 0
+    },
+    "playout.*.masterProcessor": {
+      "type": "object",
+      "titleKey": "schemas.masterProcessor",
+      "descriptionKey": "schemas.masterProcessor.description",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "titleKey": "schemas.masterProcessor.enabled",
+          "default": false
+        },
+        "preset": {
+          "type": "string",
+          "titleKey": "schemas.masterProcessor.preset",
+          "enum": [
+            "ebu-r128",
+            "atsc-a85",
+            "streaming",
+            "speech"
+          ],
+          "default": "ebu-r128",
+          "x-ui": {
+            "labels": {
+              "ebu-r128": "schemas.masterProcessor.preset.ebu-r128",
+              "atsc-a85": "schemas.masterProcessor.preset.atsc-a85",
+              "streaming": "schemas.masterProcessor.preset.streaming",
+              "speech": "schemas.masterProcessor.preset.speech"
+            }
+          }
+        },
+        "inputGain": {
+          "type": "number",
+          "titleKey": "schemas.masterProcessor.inputGain",
+          "minimum": -24,
+          "maximum": 24,
+          "default": 0
+        }
+      },
+      "required": [
+        "enabled",
+        "preset",
+        "inputGain"
+      ]
+    },
+    "playout.*.live": {
+      "type": "object",
+      "titleKey": "schemas.channelLive",
+      "descriptionKey": "schemas.channelLive.description",
+      "readOnly": true,
+      "properties": {
+        "layers": {
+          "type": "array",
+          "titleKey": "schemas.channelLive.layers",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "onAir": {
+          "type": "array",
+          "titleKey": "schemas.channelLive.onAir",
+          "items": {
+            "type": "string"
+          }
+        },
+        "next": {
+          "type": "array",
+          "titleKey": "schemas.channelLive.next",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "layers",
+        "onAir",
+        "next"
+      ]
+    },
+    "playout.*.output.*": {
+      "type": "object",
+      "titleKey": "schemas.output",
+      "descriptionKey": "schemas.output.description",
+      "properties": {
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.name",
+          "maxLength": 80
+        },
+        "kind": {
+          "type": "string",
+          "titleKey": "schemas.kind",
+          "default": "srt",
+          "enum": [
+            "srt",
+            "rtsp",
+            "rtmp",
+            "record",
+            "ndi",
+            "screen",
+            "decklink"
+          ],
+          "x-ui": {
+            "labels": {
+              "srt": "kind.srt",
+              "rtsp": "kind.rtsp",
+              "rtmp": "kind.rtmp",
+              "record": "kind.record",
+              "ndi": "kind.ndi",
+              "screen": "kind.screen",
+              "decklink": "kind.decklink"
+            }
+          }
+        },
+        "url": {
+          "type": "string",
+          "titleKey": "schemas.output.url",
+          "descriptionKey": "schemas.output.url.description"
+        },
+        "mode": {
+          "type": "string",
+          "titleKey": "schemas.mode",
+          "enum": [
+            "caller",
+            "listener",
+            "rendezvous",
+            "serve",
+            "push"
+          ],
+          "x-ui": {
+            "labels": {
+              "caller": "mode.caller",
+              "listener": "mode.listener",
+              "rendezvous": "mode.rendezvous",
+              "serve": "mode.serve",
+              "push": "mode.push"
+            }
+          }
+        },
+        "key": {
+          "type": "string",
+          "titleKey": "schemas.output.key",
+          "descriptionKey": "schemas.output.key.description"
+        },
+        "latency": {
+          "type": "integer",
+          "titleKey": "schemas.latency",
+          "minimum": 0
+        },
+        "passphrase": {
+          "type": "string",
+          "titleKey": "schemas.output.passphrase",
+          "descriptionKey": "schemas.output.passphrase.description",
+          "maxLength": 79
+        },
+        "pbkeylen": {
+          "type": "integer",
+          "titleKey": "schemas.pbkeylen",
+          "descriptionKey": "schemas.pbkeylen.description",
+          "enum": [
+            16,
+            24,
+            32
+          ]
+        },
+        "autoReconnect": {
+          "type": "boolean",
+          "titleKey": "schemas.output.autoReconnect",
+          "descriptionKey": "schemas.output.autoReconnect.description"
+        },
+        "waitForConnection": {
+          "type": "boolean",
+          "titleKey": "schemas.output.waitForConnection",
+          "descriptionKey": "schemas.output.waitForConnection.description"
+        },
+        "video": {
+          "type": "object",
+          "titleKey": "schemas.output.video",
+          "properties": {
+            "bitrate": {
+              "type": "integer",
+              "titleKey": "schemas.bitrate",
+              "minimum": 1,
+              "default": 6000
+            },
+            "keyint": {
+              "type": "integer",
+              "titleKey": "schemas.output.keyint",
+              "descriptionKey": "schemas.output.keyint.description",
+              "minimum": 1,
+              "default": 50
+            }
+          },
+          "required": [
+            "bitrate",
+            "keyint"
+          ]
+        },
+        "audio": {
+          "type": "object",
+          "titleKey": "schemas.output.audio",
+          "properties": {
+            "bitrate": {
+              "type": "integer",
+              "titleKey": "schemas.bitrate",
+              "minimum": 1,
+              "default": 128
+            }
+          },
+          "required": [
+            "bitrate"
+          ]
+        },
+        "layers": {
+          "type": "array",
+          "titleKey": "schemas.output.layers",
+          "descriptionKey": "schemas.output.layers.description",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "display": {
+          "type": "integer",
+          "titleKey": "schemas.display",
+          "descriptionKey": "schemas.display.description",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "fullscreen": {
+          "type": "boolean",
+          "titleKey": "schemas.fullscreen",
+          "descriptionKey": "schemas.fullscreen.description"
+        },
+        "width": {
+          "type": "integer",
+          "titleKey": "schemas.windowWidth",
+          "descriptionKey": "schemas.windowWidth.description",
+          "minimum": 16,
+          "maximum": 7680
+        },
+        "height": {
+          "type": "integer",
+          "titleKey": "schemas.windowHeight",
+          "descriptionKey": "schemas.windowHeight.description",
+          "minimum": 16,
+          "maximum": 7680
+        },
+        "ndiName": {
+          "type": "string",
+          "titleKey": "schemas.ndiName",
+          "descriptionKey": "schemas.output.ndiName.description",
+          "maxLength": 255
+        },
+        "stream": {
+          "$ref": "#/$defs/streamMode"
+        },
+        "deviceNumber": {
+          "type": "integer",
+          "titleKey": "schemas.deviceNumber",
+          "descriptionKey": "schemas.deviceNumber.description",
+          "minimum": 0
+        },
+        "decklinkMode": {
+          "$ref": "#/$defs/decklinkMode"
+        },
+        "videoFormat": {
+          "$ref": "#/$defs/decklinkVideoFormat"
+        },
+        "connection": {
+          "$ref": "#/$defs/decklinkConnection"
+        },
+        "audioChannels": {
+          "type": "integer",
+          "titleKey": "schemas.channel.audioChannels",
+          "descriptionKey": "schemas.output.audioChannels.description",
+          "enum": [
+            2,
+            8,
+            16
+          ]
+        },
+        "keyer": {
+          "type": "string",
+          "titleKey": "schemas.keyer",
+          "descriptionKey": "schemas.keyer.description",
+          "enum": [
+            "off",
+            "internal",
+            "external"
+          ],
+          "x-ui": {
+            "labels": {
+              "off": "keyer.off",
+              "internal": "keyer.internal",
+              "external": "keyer.external"
+            }
+          }
+        },
+        "genlock": {
+          "type": "boolean",
+          "titleKey": "schemas.genlock",
+          "descriptionKey": "schemas.genlock.description"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "video",
+        "audio"
+      ]
+    },
+    "playout.*.output.*.on": {
+      "type": "boolean",
+      "titleKey": "schemas.output.on",
+      "descriptionKey": "schemas.output.on.description"
+    },
+    "playout.*.output.*.status": {
+      "type": "object",
+      "titleKey": "schemas.output.status",
+      "readOnly": true,
+      "persist": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "titleKey": "schemas.state",
+          "enum": [
+            "idle",
+            "starting",
+            "live",
+            "retry",
+            "error",
+            "unavailable"
+          ],
+          "x-ui": {
+            "labels": {
+              "idle": "state.idle",
+              "starting": "state.starting",
+              "live": "state.live",
+              "retry": "state.retry",
+              "error": "state.error",
+              "unavailable": "state.unavailable"
+            }
+          }
+        },
+        "since": {
+          "type": "number",
+          "titleKey": "schemas.since"
+        },
+        "device": {
+          "type": "integer",
+          "titleKey": "schemas.status.device",
+          "descriptionKey": "schemas.status.device.description",
+          "minimum": 0
+        },
+        "mode": {
+          "type": "string",
+          "titleKey": "schemas.status.mode",
+          "descriptionKey": "schemas.status.mode.description"
+        },
+        "kbps": {
+          "type": "number",
+          "titleKey": "schemas.kbps",
+          "minimum": 0
+        },
+        "error": {
+          "type": "string",
+          "titleKey": "schemas.error"
+        },
+        "code": {
+          "type": "string",
+          "titleKey": "schemas.code",
+          "descriptionKey": "schemas.code.description"
+        }
+      },
+      "required": [
+        "state",
+        "since"
+      ]
+    },
+    "playout.input.*": {
+      "type": "object",
+      "titleKey": "schemas.input",
+      "descriptionKey": "schemas.input.description",
+      "x-ui": {
+        "remote": true
+      },
+      "properties": {
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.name",
+          "maxLength": 80
+        },
+        "order": {
+          "type": "integer",
+          "titleKey": "schemas.order",
+          "minimum": 0,
+          "default": 0
+        },
+        "kind": {
+          "type": "string",
+          "titleKey": "schemas.kind",
+          "default": "srt",
+          "enum": [
+            "srt",
+            "rtsp",
+            "uri",
+            "device",
+            "ndi",
+            "whip",
+            "decklink",
+            "page"
+          ],
+          "x-ui": {
+            "labels": {
+              "srt": "kind.srt",
+              "rtsp": "kind.rtsp",
+              "uri": "kind.uri",
+              "device": "kind.device",
+              "ndi": "kind.ndi",
+              "whip": "kind.whip",
+              "decklink": "kind.decklink",
+              "page": "kind.page"
+            }
+          }
+        },
+        "always": {
+          "type": "boolean",
+          "titleKey": "schemas.input.always",
+          "descriptionKey": "schemas.input.always.description"
+        },
+        "audio": {
+          "type": "object",
+          "titleKey": "schemas.input.audio",
+          "properties": {
+            "gain": {
+              "type": "number",
+              "titleKey": "schemas.input.gain",
+              "descriptionKey": "schemas.input.gain.description",
+              "maximum": 24,
+              "default": 0
+            },
+            "delay": {
+              "type": "number",
+              "titleKey": "schemas.input.delay",
+              "descriptionKey": "schemas.input.delay.description",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          "required": [
+            "gain",
+            "delay"
+          ]
+        },
+        "uri": {
+          "type": "string",
+          "titleKey": "schemas.input.uri",
+          "descriptionKey": "schemas.input.uri.description"
+        },
+        "mode": {
+          "type": "string",
+          "titleKey": "schemas.mode",
+          "enum": [
+            "caller",
+            "listener",
+            "rendezvous"
+          ],
+          "x-ui": {
+            "labels": {
+              "caller": "mode.caller",
+              "listener": "mode.listener",
+              "rendezvous": "mode.rendezvous"
+            }
+          }
+        },
+        "latency": {
+          "type": "integer",
+          "titleKey": "schemas.latency",
+          "descriptionKey": "schemas.input.latency.description",
+          "minimum": 0
+        },
+        "passphrase": {
+          "type": "string",
+          "titleKey": "schemas.input.passphrase",
+          "descriptionKey": "schemas.input.passphrase.description",
+          "maxLength": 79
+        },
+        "pbkeylen": {
+          "type": "integer",
+          "titleKey": "schemas.pbkeylen",
+          "descriptionKey": "schemas.pbkeylen.description",
+          "enum": [
+            16,
+            24,
+            32
+          ]
+        },
+        "streamid": {
+          "type": "string",
+          "titleKey": "schemas.input.streamid",
+          "maxLength": 512
+        },
+        "transport": {
+          "type": "string",
+          "titleKey": "schemas.input.transport",
+          "enum": [
+            "udp",
+            "tcp"
+          ],
+          "x-ui": {
+            "labels": {
+              "udp": "transport.udp",
+              "tcp": "transport.tcp"
+            }
+          }
+        },
+        "device": {
+          "type": "string",
+          "titleKey": "schemas.input.device",
+          "descriptionKey": "schemas.input.device.description",
+          "x-ui": {
+            "remote": true
+          }
+        },
+        "ndiName": {
+          "type": "string",
+          "titleKey": "schemas.ndiName",
+          "descriptionKey": "schemas.input.ndiName.description",
+          "maxLength": 255
+        },
+        "url": {
+          "type": "string",
+          "titleKey": "schemas.input.ndiUrl",
+          "descriptionKey": "schemas.input.ndiUrl.description",
+          "maxLength": 255
+        },
+        "pageUrl": {
+          "type": "string",
+          "titleKey": "schemas.input.pageUrl",
+          "descriptionKey": "schemas.input.pageUrl.description"
+        },
+        "width": {
+          "type": "integer",
+          "titleKey": "schemas.width",
+          "minimum": 16,
+          "maximum": 7680,
+          "default": 1920
+        },
+        "height": {
+          "type": "integer",
+          "titleKey": "schemas.height",
+          "minimum": 16,
+          "maximum": 7680,
+          "default": 1080
+        },
+        "frameRate": {
+          "type": "number",
+          "titleKey": "schemas.frameRate",
+          "minimum": 1,
+          "maximum": 240,
+          "default": 50
+        },
+        "bandwidth": {
+          "type": "integer",
+          "titleKey": "schemas.bandwidth",
+          "descriptionKey": "schemas.bandwidth.description",
+          "minimum": -10,
+          "maximum": 100
+        },
+        "stream": {
+          "$ref": "#/$defs/streamMode"
+        },
+        "deviceNumber": {
+          "type": "integer",
+          "titleKey": "schemas.deviceNumber",
+          "descriptionKey": "schemas.deviceNumber.description",
+          "minimum": 0
+        },
+        "decklinkMode": {
+          "$ref": "#/$defs/decklinkMode"
+        },
+        "videoFormat": {
+          "$ref": "#/$defs/decklinkVideoFormat"
+        },
+        "connection": {
+          "$ref": "#/$defs/decklinkConnection"
+        },
+        "audioChannels": {
+          "type": "integer",
+          "titleKey": "schemas.channel.audioChannels",
+          "descriptionKey": "schemas.input.audioChannels.description",
+          "enum": [
+            2,
+            8,
+            16
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "order",
+        "kind",
+        "audio"
+      ]
+    },
+    "playout.input.*.status": {
+      "type": "object",
+      "titleKey": "schemas.input.status",
+      "readOnly": true,
+      "persist": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "titleKey": "schemas.state",
+          "enum": [
+            "idle",
+            "connecting",
+            "live",
+            "lost",
+            "error",
+            "unavailable"
+          ],
+          "x-ui": {
+            "labels": {
+              "idle": "state.idle",
+              "connecting": "state.connecting",
+              "live": "state.live",
+              "lost": "state.lost",
+              "error": "state.error",
+              "unavailable": "state.unavailable"
+            }
+          }
+        },
+        "video": {
+          "titleKey": "schemas.input.status.video",
+          "properties": {
+            "width": {
+              "type": "integer",
+              "titleKey": "schemas.width"
+            },
+            "height": {
+              "type": "integer",
+              "titleKey": "schemas.height"
+            },
+            "frameRate": {
+              "type": "number",
+              "titleKey": "schemas.frameRate"
+            },
+            "format": {
+              "type": "string",
+              "titleKey": "schemas.input.status.format"
+            }
+          }
+        },
+        "audio": {
+          "titleKey": "schemas.input.status.audio",
+          "properties": {
+            "sampleRate": {
+              "type": "integer",
+              "titleKey": "schemas.channel.sampleRate"
+            },
+            "channels": {
+              "type": "integer",
+              "titleKey": "schemas.channel.audioChannels"
+            }
+          }
+        },
+        "since": {
+          "type": "number",
+          "titleKey": "schemas.since"
+        },
+        "device": {
+          "type": "integer",
+          "titleKey": "schemas.status.device",
+          "descriptionKey": "schemas.status.device.description",
+          "minimum": 0
+        },
+        "mode": {
+          "type": "string",
+          "titleKey": "schemas.status.mode",
+          "descriptionKey": "schemas.status.mode.description"
+        },
+        "error": {
+          "type": "string",
+          "titleKey": "schemas.error"
+        },
+        "code": {
+          "type": "string",
+          "titleKey": "schemas.code",
+          "descriptionKey": "schemas.code.description"
+        }
+      },
+      "required": [
+        "state",
+        "since"
+      ]
+    },
+    "playout.input.*.tally": {
+      "type": "object",
+      "titleKey": "schemas.input.tally",
+      "descriptionKey": "schemas.input.tally.description",
+      "readOnly": true,
+      "persist": false,
+      "properties": {
+        "program": {
+          "type": "array",
+          "titleKey": "schemas.input.tally.program",
+          "items": {
+            "type": "string"
+          }
+        },
+        "preview": {
+          "type": "array",
+          "titleKey": "schemas.input.tally.preview",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "program",
+        "preview"
+      ]
+    },
+    "playout.engine": {
+      "type": "object",
+      "titleKey": "schemas.engine",
+      "descriptionKey": "schemas.engine.description",
+      "readOnly": true,
+      "persist": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "titleKey": "schemas.state",
+          "descriptionKey": "schemas.engine.state.description",
+          "enum": [
+            "missing",
+            "disabled",
+            "starting",
+            "running",
+            "restarting",
+            "stopped",
+            "crashed",
+            "ui-only"
+          ],
+          "x-ui": {
+            "labels": {
+              "missing": "engine.missing",
+              "disabled": "engine.disabled",
+              "starting": "engine.starting",
+              "running": "engine.running",
+              "restarting": "engine.restarting",
+              "stopped": "engine.stopped",
+              "crashed": "engine.crashed",
+              "ui-only": "engine.ui-only"
+            }
+          }
+        },
+        "enabled": {
+          "type": "boolean",
+          "titleKey": "schemas.engine.enabled"
+        },
+        "restarts": {
+          "type": "integer",
+          "titleKey": "schemas.engine.restarts",
+          "minimum": 0
+        },
+        "lastError": {
+          "type": "string",
+          "titleKey": "schemas.error"
+        },
+        "version": {
+          "type": "string",
+          "titleKey": "schemas.engine.version"
+        },
+        "gstreamer": {
+          "type": "string",
+          "titleKey": "schemas.engine.gstreamer"
+        },
+        "gpu": {
+          "titleKey": "schemas.engine.gpu",
+          "descriptionKey": "schemas.engine.gpu.description",
+          "properties": {
+            "backend": {
+              "type": "string",
+              "titleKey": "schemas.engine.gpu.backend"
+            },
+            "adapter": {
+              "type": "string",
+              "titleKey": "schemas.engine.gpu.adapter"
+            },
+            "software": {
+              "type": "boolean",
+              "titleKey": "schemas.engine.gpu.software"
+            }
+          }
+        },
+        "browser": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.engine.browser"
+        },
+        "display": {
+          "titleKey": "schemas.engine.display",
+          "descriptionKey": "schemas.engine.display.description",
+          "properties": {
+            "available": {
+              "type": "boolean",
+              "titleKey": "schemas.engine.display.available"
+            }
+          }
+        },
+        "elements": {
+          "type": "object",
+          "titleKey": "schemas.engine.elements",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "encoders": {
+          "type": "object",
+          "titleKey": "schemas.engine.encoders",
+          "properties": {
+            "video": {
+              "type": "array",
+              "titleKey": "schemas.engine.encoders.video",
+              "items": {
+                "type": "string"
+              }
+            },
+            "audio": {
+              "type": "array",
+              "titleKey": "schemas.engine.encoders.audio",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "clock": {
+          "titleKey": "schemas.engine.clock",
+          "properties": {
+            "offset": {
+              "type": "number",
+              "titleKey": "schemas.engine.clock.offset"
+            },
+            "rtt": {
+              "type": "number",
+              "titleKey": "schemas.engine.clock.rtt",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "required": [
+        "state",
+        "enabled"
+      ]
+    }
+  },
+  "config": {
+    "channels": [
+      {
+        "id": "main",
+        "name": "Program",
+        "width": 1920,
+        "height": 1080,
+        "frameRate": 50,
+        "sampleRate": 48000,
+        "audioChannels": 2,
+        "background": "#000000",
+        "tally": true
+      }
+    ]
+  },
+  "$defs": {
+    "streamMode": {
+      "type": "string",
+      "titleKey": "schemas.stream",
+      "descriptionKey": "schemas.stream.description",
+      "enum": [
+        "audio_video",
+        "video",
+        "audio"
+      ],
+      "x-ui": {
+        "labels": {
+          "audio_video": "stream.audio_video",
+          "video": "stream.video",
+          "audio": "stream.audio"
+        }
+      }
+    },
+    "decklinkMode": {
+      "type": "string",
+      "titleKey": "schemas.decklinkMode",
+      "descriptionKey": "schemas.decklinkMode.description",
+      "enum": [
+        "auto",
+        "ntsc",
+        "ntsc2398",
+        "pal",
+        "ntsc-p",
+        "pal-p",
+        "1080p2398",
+        "1080p24",
+        "1080p25",
+        "1080p2997",
+        "1080p30",
+        "1080i50",
+        "1080i5994",
+        "1080i60",
+        "1080p50",
+        "1080p5994",
+        "1080p60",
+        "720p50",
+        "720p5994",
+        "720p60",
+        "1556p2398",
+        "1556p24",
+        "1556p25",
+        "2kdcip2398",
+        "2kdcip24",
+        "2kdcip25",
+        "2kdcip2997",
+        "2kdcip30",
+        "2kdcip50",
+        "2kdcip5994",
+        "2kdcip60",
+        "2160p2398",
+        "2160p24",
+        "2160p25",
+        "2160p2997",
+        "2160p30",
+        "2160p50",
+        "2160p5994",
+        "2160p60",
+        "ntsc-widescreen",
+        "ntsc2398-widescreen",
+        "pal-widescreen",
+        "ntsc-p-widescreen",
+        "pal-p-widescreen",
+        "4kdcip2398",
+        "4kdcip24",
+        "4kdcip25",
+        "4kdcip2997",
+        "4kdcip30",
+        "4kdcip50",
+        "4kdcip5994",
+        "4kdcip60",
+        "8kp2398",
+        "8kp24",
+        "8kp25",
+        "8kp2997",
+        "8kp30",
+        "8kp50",
+        "8kp5994",
+        "8kp60",
+        "8kdcip2398",
+        "8kdcip24",
+        "8kdcip25",
+        "8kdcip2997",
+        "8kdcip30",
+        "8kdcip50",
+        "8kdcip5994",
+        "8kdcip60",
+        "640x480p60",
+        "800x600p60",
+        "1440x900p50",
+        "1440x900p60",
+        "1440x1080p50",
+        "1440x1080p60",
+        "1600x1200p50",
+        "1600x1200p60",
+        "1920x1200p50",
+        "1920x1200p60",
+        "1920x1440p50",
+        "1920x1440p60",
+        "2560x1440p50",
+        "2560x1440p60",
+        "2560x1600p50",
+        "2560x1600p60"
+      ]
+    },
+    "decklinkVideoFormat": {
+      "type": "string",
+      "titleKey": "schemas.videoFormat",
+      "descriptionKey": "schemas.videoFormat.description",
+      "enum": [
+        "auto",
+        "8bit-yuv",
+        "10bit-yuv",
+        "8bit-argb",
+        "8bit-bgra",
+        "10bit-rgb"
+      ],
+      "x-ui": {
+        "labels": {
+          "auto": "decklinkFormat.auto",
+          "8bit-yuv": "decklinkFormat.8bitYuv",
+          "10bit-yuv": "decklinkFormat.10bitYuv",
+          "8bit-argb": "decklinkFormat.8bitArgb",
+          "8bit-bgra": "decklinkFormat.8bitBgra",
+          "10bit-rgb": "decklinkFormat.10bitRgb"
+        }
+      }
+    },
+    "decklinkConnection": {
+      "type": "string",
+      "titleKey": "schemas.connection",
+      "descriptionKey": "schemas.connection.description",
+      "enum": [
+        "auto",
+        "sdi",
+        "hdmi",
+        "optical-sdi",
+        "component",
+        "composite",
+        "svideo"
+      ],
+      "x-ui": {
+        "labels": {
+          "auto": "decklinkConnection.auto",
+          "sdi": "decklinkConnection.sdi",
+          "hdmi": "decklinkConnection.hdmi",
+          "optical-sdi": "decklinkConnection.opticalSdi",
+          "component": "decklinkConnection.component",
+          "composite": "decklinkConnection.composite",
+          "svideo": "decklinkConnection.svideo"
+        }
+      }
+    },
+    "easing": {
+      "type": "string",
+      "titleKey": "schemas.easing",
+      "descriptionKey": "schemas.easing.description",
+      "enum": [
+        "linear",
+        "easeInQuad",
+        "easeOutQuad",
+        "easeInOutQuad",
+        "easeOutInQuad",
+        "easeInCubic",
+        "easeOutCubic",
+        "easeInOutCubic",
+        "easeOutInCubic",
+        "easeInQuart",
+        "easeOutQuart",
+        "easeInOutQuart",
+        "easeOutInQuart",
+        "easeInQuint",
+        "easeOutQuint",
+        "easeInOutQuint",
+        "easeOutInQuint",
+        "easeInSine",
+        "easeOutSine",
+        "easeInOutSine",
+        "easeOutInSine",
+        "easeInExpo",
+        "easeOutExpo",
+        "easeInOutExpo",
+        "easeOutInExpo",
+        "easeInCirc",
+        "easeOutCirc",
+        "easeInOutCirc",
+        "easeOutInCirc",
+        "easeInElastic",
+        "easeOutElastic",
+        "easeInOutElastic",
+        "easeOutInElastic",
+        "easeInBack",
+        "easeOutBack",
+        "easeInOutBack",
+        "easeOutInBack",
+        "easeInBounce",
+        "easeOutBounce",
+        "easeInOutBounce",
+        "easeOutInBounce"
+      ],
+      "default": "linear"
+    },
+    "timing": {
+      "type": "object",
+      "titleKey": "schemas.timing",
+      "properties": {
+        "duration": {
+          "type": "number",
+          "titleKey": "schemas.duration",
+          "minimum": 0,
+          "default": 0
+        },
+        "easing": {
+          "$ref": "#/$defs/easing"
+        }
+      },
+      "required": [
+        "duration"
+      ]
+    },
+    "transition": {
+      "type": "object",
+      "titleKey": "schemas.transition",
+      "descriptionKey": "schemas.transition.description",
+      "properties": {
+        "style": {
+          "type": "string",
+          "titleKey": "schemas.transition.style",
+          "default": "mix",
+          "enum": [
+            "cut",
+            "mix",
+            "dip",
+            "wipe",
+            "push",
+            "slide",
+            "sting",
+            "glitch",
+            "flash",
+            "whipLeft",
+            "whipRight",
+            "punch",
+            "pixelate",
+            "zoomBlur",
+            "spin",
+            "roll",
+            "negative",
+            "ripple"
+          ],
+          "x-ui": {
+            "labels": {
+              "cut": "style.cut",
+              "mix": "style.mix",
+              "dip": "style.dip",
+              "wipe": "style.wipe",
+              "push": "style.push",
+              "slide": "style.slide",
+              "sting": "style.sting",
+              "glitch": "style.glitch",
+              "flash": "style.flash",
+              "whipLeft": "style.whipLeft",
+              "whipRight": "style.whipRight",
+              "punch": "style.punch",
+              "pixelate": "style.pixelate",
+              "zoomBlur": "style.zoomBlur",
+              "spin": "style.spin",
+              "roll": "style.roll",
+              "negative": "style.negative",
+              "ripple": "style.ripple"
+            }
+          }
+        },
+        "duration": {
+          "type": "number",
+          "titleKey": "schemas.duration",
+          "minimum": 0,
+          "default": 500
+        },
+        "easing": {
+          "$ref": "#/$defs/easing"
+        },
+        "color": {
+          "type": "string",
+          "titleKey": "schemas.transition.color",
+          "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
+          "x-ui": {
+            "widget": "color"
+          },
+          "descriptionKey": "schemas.transition.color.description"
+        },
+        "wipe": {
+          "type": "object",
+          "titleKey": "schemas.transition.wipe",
+          "descriptionKey": "schemas.transition.wipe.description",
+          "properties": {
+            "pattern": {
+              "type": "integer",
+              "titleKey": "schemas.transition.wipe.pattern",
+              "descriptionKey": "schemas.transition.wipe.pattern.description",
+              "minimum": 0,
+              "default": 1
+            },
+            "softness": {
+              "type": "number",
+              "titleKey": "schemas.transition.wipe.softness",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "border": {
+              "type": "number",
+              "titleKey": "schemas.transition.wipe.border",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "borderColor": {
+              "type": "string",
+              "titleKey": "schemas.transition.wipe.borderColor",
+              "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
+              "x-ui": {
+                "widget": "color"
+              }
+            },
+            "reverse": {
+              "type": "boolean",
+              "titleKey": "schemas.transition.wipe.reverse"
+            }
+          }
+        },
+        "sting": {
+          "type": "object",
+          "titleKey": "schemas.transition.sting",
+          "descriptionKey": "schemas.transition.sting.description",
+          "properties": {
+            "mask": {
+              "type": "string",
+              "titleKey": "schemas.transition.sting.mask",
+              "minLength": 1
+            },
+            "overlay": {
+              "type": "string",
+              "titleKey": "schemas.transition.sting.overlay"
+            },
+            "trigger": {
+              "type": "number",
+              "titleKey": "schemas.transition.sting.trigger",
+              "descriptionKey": "schemas.transition.sting.trigger.description",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "mask"
+          ]
+        },
+        "swap": {
+          "type": "boolean",
+          "titleKey": "schemas.transition.swap",
+          "descriptionKey": "schemas.transition.swap.description"
+        }
+      },
+      "required": [
+        "style",
+        "duration",
+        "easing"
+      ]
+    },
+    "producer": {
+      "titleKey": "schemas.producer",
+      "descriptionKey": "schemas.producer.description",
+      "properties": {
+        "type": {
+          "type": "string",
+          "titleKey": "schemas.producer.type",
+          "default": "color",
+          "enum": [
+            "color",
+            "media",
+            "page",
+            "input",
+            "transport",
+            "route"
+          ],
+          "x-ui": {
+            "labels": {
+              "color": "producer.color",
+              "media": "producer.media",
+              "page": "producer.page",
+              "input": "producer.input",
+              "transport": "producer.transport",
+              "route": "producer.route"
+            }
+          }
+        },
+        "color": {
+          "type": "string",
+          "titleKey": "schemas.producer.color",
+          "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
+          "x-ui": {
+            "widget": "color"
+          },
+          "descriptionKey": "schemas.producer.color.description"
+        },
+        "file": {
+          "type": "string",
+          "titleKey": "schemas.producer.file",
+          "descriptionKey": "schemas.producer.file.description",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "titleKey": "schemas.producer.url",
+          "descriptionKey": "schemas.producer.url.description",
+          "minLength": 1
+        },
+        "width": {
+          "type": "integer",
+          "titleKey": "schemas.width",
+          "minimum": 16,
+          "maximum": 7680
+        },
+        "height": {
+          "type": "integer",
+          "titleKey": "schemas.height",
+          "minimum": 16,
+          "maximum": 7680
+        },
+        "frameRate": {
+          "type": "number",
+          "titleKey": "schemas.frameRate",
+          "minimum": 1,
+          "maximum": 240
+        },
+        "input": {
+          "type": "string",
+          "titleKey": "schemas.producer.input",
+          "descriptionKey": "schemas.producer.input.description",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "x-ui": {
+            "remote": true
+          }
+        },
+        "live": {
+          "type": "string",
+          "titleKey": "schemas.producer.live",
+          "descriptionKey": "schemas.producer.live.description",
+          "pattern": "^[^.*>\\s]+(\\.[^.*>\\s]+)*$"
+        },
+        "channel": {
+          "type": "string",
+          "titleKey": "schemas.producer.channel",
+          "descriptionKey": "schemas.producer.channel.description",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+        },
+        "layer": {
+          "type": "integer",
+          "titleKey": "schemas.producer.layer",
+          "descriptionKey": "schemas.producer.layer.description",
+          "minimum": 1
+        },
+        "background": {
+          "type": "boolean",
+          "titleKey": "schemas.producer.background",
+          "descriptionKey": "schemas.producer.background.description"
+        },
+        "layers": {
+          "type": "array",
+          "titleKey": "schemas.producer.layers",
+          "descriptionKey": "schemas.producer.layers.description",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "transition": {
+          "$ref": "#/$defs/transition"
+        },
+        "auto": {
+          "type": "boolean",
+          "titleKey": "schemas.producer.auto",
+          "descriptionKey": "schemas.producer.auto.description"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    "layerArg": {
+      "type": "object",
+      "titleKey": "schemas.layerArg",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "titleKey": "schemas.layerArg.channel",
+          "descriptionKey": "schemas.layerArg.channel.description",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+        },
+        "layer": {
+          "type": "integer",
+          "titleKey": "schemas.layerArg.layer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "layer"
+      ]
+    }
+  },
+  "commands": {
+    "play": {
+      "keys": [
+        "a"
+      ],
+      "scope": "panel",
+      "input": {
+        "type": "object",
+        "titleKey": "schemas.layerArg",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.layerArg.channel",
+            "descriptionKey": "schemas.layerArg.channel.description",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+          },
+          "layer": {
+            "type": "integer",
+            "titleKey": "schemas.layerArg.layer",
+            "minimum": 1
+          },
+          "transition": {
+            "$ref": "#/$defs/transition",
+            "descriptionKey": "schemas.playArg.transition.description"
+          }
+        },
+        "required": [
+          "layer"
+        ]
+      }
+    },
+    "cut": {
+      "keys": [
+        "c"
+      ],
+      "scope": "panel",
+      "input": {
+        "$ref": "#/$defs/layerArg"
+      }
+    },
+    "stop": {
+      "idempotent": true,
+      "input": {
+        "$ref": "#/$defs/layerArg"
+      }
+    },
+    "pause": {
+      "input": {
+        "$ref": "#/$defs/layerArg"
+      }
+    },
+    "clear": {
+      "idempotent": true,
+      "input": {
+        "$ref": "#/$defs/layerArg",
+        "type": [
+          "object",
+          "null"
+        ],
+        "required": []
+      }
+    },
+    "grid": {
+      "idempotent": true,
+      "input": {
+        "type": "object",
+        "titleKey": "schemas.grid",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.layerArg.channel",
+            "descriptionKey": "schemas.layerArg.channel.description",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+          },
+          "layout": {
+            "type": "string",
+            "titleKey": "schemas.grid.layout",
+            "descriptionKey": "schemas.grid.layout.description",
+            "minLength": 1
+          },
+          "cells": {
+            "type": "array",
+            "titleKey": "schemas.grid.cells",
+            "descriptionKey": "schemas.grid.cells.description",
+            "items": {
+              "$ref": "#/$defs/producer"
+            }
+          },
+          "overlay": {
+            "type": "boolean",
+            "titleKey": "schemas.grid.overlay",
+            "descriptionKey": "schemas.grid.overlay.description"
+          }
+        },
+        "required": [
+          "channel",
+          "layout",
+          "cells"
+        ]
+      }
+    },
+    "stopOutputs": {
+      "idempotent": true,
+      "input": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.layerArg.channel",
+            "descriptionKey": "schemas.layerArg.channel.description",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+          }
+        }
+      }
+    },
+    "stinger": {
+      "input": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "titleKey": "schemas.stingerArg",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.layerArg.channel",
+            "descriptionKey": "schemas.layerArg.channel.description",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "titleKey": "schemas.stingerResult",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.layerArg.channel"
+          },
+          "state": {
+            "type": "string",
+            "titleKey": "schemas.state",
+            "enum": [
+              "started"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "titleKey": "schemas.producer.file"
+          },
+          "cutPoint": {
+            "type": "integer",
+            "titleKey": "schemas.stinger.cutPoint",
+            "minimum": 0
+          },
+          "durationMs": {
+            "type": "integer",
+            "titleKey": "schemas.stinger.duration",
+            "minimum": 0
+          },
+          "startedAt": {
+            "type": "number",
+            "titleKey": "schemas.startedAt"
+          }
+        },
+        "required": [
+          "channel",
+          "state",
+          "file"
+        ]
+      }
+    }
+  },
+  "events": {
+    "error": {},
+    "input": {
+      "data": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "titleKey": "schemas.producer.input"
+          },
+          "state": {
+            "type": "string",
+            "titleKey": "schemas.state",
+            "enum": [
+              "lost",
+              "back"
+            ]
+          }
+        },
+        "required": [
+          "input",
+          "state"
+        ]
+      }
+    },
+    "output": {
+      "data": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.layerArg.channel"
+          },
+          "output": {
+            "type": "string",
+            "titleKey": "schemas.output"
+          },
+          "state": {
+            "type": "string",
+            "titleKey": "schemas.state",
+            "enum": [
+              "connected",
+              "retrying",
+              "failed"
+            ]
+          },
+          "error": {
+            "type": "string",
+            "titleKey": "schemas.error"
+          }
+        },
+        "required": [
+          "channel",
+          "output",
+          "state"
+        ]
+      }
+    },
+    "ended": {
+      "data": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.layerArg.channel"
+          },
+          "layer": {
+            "type": "integer",
+            "titleKey": "schemas.layerArg.layer"
+          },
+          "file": {
+            "type": "string",
+            "titleKey": "schemas.producer.file"
+          }
+        },
+        "required": [
+          "channel",
+          "layer"
+        ]
+      }
+    },
+    "meter": {
+      "subject": "playout.*.meter",
+      "data": {
+        "type": "string",
+        "contentMediaType": "application/octet-stream",
+        "descriptionKey": "events.meter.description"
+      }
+    },
+    "loudness": {
+      "subject": "playout.*.loudness",
+      "data": {
+        "type": "object",
+        "descriptionKey": "events.loudness.description",
+        "properties": {
+          "momentary": {
+            "type": "number",
+            "titleKey": "schemas.loudness.momentary"
+          },
+          "shortTerm": {
+            "type": "number",
+            "titleKey": "schemas.loudness.shortTerm"
+          },
+          "integrated": {
+            "type": "number",
+            "titleKey": "schemas.loudness.integrated"
+          },
+          "range": {
+            "type": "number",
+            "titleKey": "schemas.loudness.range",
+            "minimum": 0
+          },
+          "truePeak": {
+            "type": "number",
+            "titleKey": "schemas.loudness.truePeak"
+          },
+          "samplePeak": {
+            "type": "number",
+            "titleKey": "schemas.loudness.samplePeak"
+          },
+          "rms": {
+            "type": "array",
+            "titleKey": "schemas.loudness.rms",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 1,
+            "maxItems": 16
+          },
+          "correlation": {
+            "type": "number",
+            "titleKey": "schemas.loudness.correlation",
+            "minimum": -1,
+            "maximum": 1
+          },
+          "channels": {
+            "type": "integer",
+            "titleKey": "schemas.loudness.channels",
+            "minimum": 1,
+            "maximum": 16
+          },
+          "time": {
+            "type": "integer",
+            "titleKey": "schemas.loudness.time",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "momentary",
+          "shortTerm",
+          "integrated",
+          "range",
+          "truePeak",
+          "samplePeak",
+          "rms",
+          "correlation",
+          "channels",
+          "time"
+        ]
+      }
+    },
+    "stats": {
+      "subject": "playout.stats",
+      "data": {
+        "type": "object",
+        "descriptionKey": "events.stats.description"
+      }
+    },
+    "stinger": {
+      "data": {
+        "type": "object",
+        "descriptionKey": "events.stinger.description",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.layerArg.channel"
+          },
+          "state": {
+            "type": "string",
+            "titleKey": "schemas.state",
+            "enum": [
+              "played",
+              "cancelled",
+              "failed"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "titleKey": "schemas.producer.file"
+          },
+          "cutPoint": {
+            "type": "integer",
+            "titleKey": "schemas.stinger.cutPoint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "channel",
+          "state",
+          "file"
+        ]
+      }
+    }
+  }
+}

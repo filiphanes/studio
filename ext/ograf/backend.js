@@ -5,7 +5,7 @@
  * The Server API is mounted at `/ograf/v1`; owner requests are `ograf.<op>`.
  * Keys, links, modules and the API: ext/ograf/README.md.
  */
-import { badRequest } from './server/ext-http.js';
+import { badRequest } from '../../sdk/node/ext-http.js';
 import { assembleRenderer } from './state.js';
 import { createLibrary } from './server/library.js';
 import { createComposition } from './server/composition.js';
@@ -20,7 +20,8 @@ export async function activate(ctx) {
   const og = {};
   for (const create of [createLibrary, createComposition, createLinks, createPresets, createParameters, createApi]) Object.assign(og, create(ctx, og));
   const { renderers, getRenderer, findSource, play, stop, clear, load, normalizeDefs, instanceConfig, rendererDef, addRenderer, applyInstance, validSources, validLinks, restored } = og;
-  const unsubs = [...og.serve(), og.presetWatch];
+  const unsubs = [];
+  unsubs.push(og.presetWatch);
   await og.presetWatch.ready;
 
   // ───────────────────────── commands ─────────────────────────
@@ -97,6 +98,9 @@ export async function activate(ctx) {
     await addRenderer(def, cfg, { layers: validSources(st.layers), links: validLinks(st.links) });
   }
   restored.clear();
+  // The service starts only now: a request that arrives during activation must not see a half-built renderer
+  // list (ograf.graphics answered before the seeded channel existed, and clear/load then failed with 404).
+  unsubs.push(...og.serve());
   og.markBooted();
   // A graphic written while the backend was down (no loaded state yet) is taken now.
   for (const p of pendingLoads) load(p.rid, { key: p.key }, p.graphic, { data: p.data }).catch(report(`load ${p.rid}/${p.key}`));
