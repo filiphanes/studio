@@ -46,10 +46,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, targets: macos-arm64, smoke: true }
-          - { os: windows-latest, targets: windows-amd64, smoke: true }
-          - { os: ubuntu-latest, targets: linux-amd64, smoke: true }
-          - { os: ubuntu-latest, targets: 'linux-arm64,macos-amd64', smoke: false }
+          - { os: macos-latest, targets: macos-arm64, smoke: true, artifact: macos-arm64 }
+          - { os: windows-latest, targets: windows-amd64, smoke: true, artifact: windows-amd64 }
+          - { os: ubuntu-latest, targets: linux-amd64, smoke: true, artifact: linux-amd64 }
+          - { os: ubuntu-latest, targets: 'linux-arm64,macos-amd64', smoke: false, artifact: linux-arm64-macos-amd64 }
     steps:
       - uses: actions/checkout@v5
 
@@ -60,7 +60,7 @@ jobs:
       - uses: actions/setup-node@v5
         if: matrix.smoke
         with:
-          node-version: '24'
+          node-version: '26'
 
       - name: Build ${{ matrix.targets }}${{ matrix.smoke && ' + smoke test' || '' }}
         shell: bash
@@ -68,7 +68,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: studio-hub-${{ strategy.job-index }}
+          name: studio-hub-${{ matrix.artifact }}
           path: |
             dist/release/*.zip
             dist/release/*.tar.gz
