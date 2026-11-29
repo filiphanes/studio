@@ -6,6 +6,7 @@
 //	go run ./core/release --targets host --smoke   this machine only, then smoke-test it
 //	go run ./core/release --targets macos-arm64,windows-amd64
 //	go run ./core/release smoke dist/release/studio-hub-1.0.0-macos-arm64/studio-hub
+//	go run ./core/release pack release                    archive downloaded build folders (release job)
 //
 // No cgo: every target builds from any OS.
 package main
@@ -61,9 +62,16 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 2 && os.Args[1] == "pack" {
+		if err := packDir(os.Args[2]); err != nil {
+			die("pack: %v", err)
+		}
+		return
+	}
 	targetsFlag := flag.String("targets", "all", `"all", "host" or a comma-separated list (`+names()+`)`)
 	versionFlag := flag.String("version", "", "version (default: package.json)")
 	doSmoke := flag.Bool("smoke", false, "smoke-test the executable built for this machine")
+	noArchives := flag.Bool("no-archives", false, "leave the built folders as-is (CI uploads them as artifacts)")
 	out := flag.String("out", "dist/release", "output folder")
 	flag.Parse()
 
@@ -131,11 +139,13 @@ func main() {
 		st, _ := os.Stat(filepath.Join(stage, exe))
 		fmt.Printf("▸ %s: %s (%.1f MB, %s)\n", t.name, rel(root, filepath.Join(stage, exe)), float64(st.Size())/1e6, time.Since(start).Round(100*time.Millisecond))
 		os.WriteFile(filepath.Join(stage, "QUICKSTART.txt"), []byte(quickstart(version, t, exe)), 0o644)
-		archive, err := pack(outDir, name, t.goos)
-		if err != nil {
-			die("package %s: %v", t.name, err)
+		if !*noArchives {
+			archive, err := pack(outDir, name, t.goos)
+			if err != nil {
+				die("package %s: %v", t.name, err)
+			}
+			fmt.Printf("  → %s\n", rel(root, archive))
 		}
-		fmt.Printf("  → %s\n", rel(root, archive))
 		if t.name == hostTarget() {
 			hostExe = filepath.Join(stage, exe)
 		}
@@ -281,6 +291,44 @@ func pack(outDir, name, goos string) (string, error) {
 	}
 	sum := sha256.Sum256(buf.Bytes())
 	return archive, os.WriteFile(archive+".sha256", []byte(hex.EncodeToString(sum[:])+"  "+filepath.Base(archive)+"\n"), 0o644)
+}
+
+// packDir archives the staged build folders downloaded from CI artifacts, leaving only the release
+// archives (and their checksums) behind for the release job to publish.
+func packDir(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	found := 0
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "studio-hub-") {
+			continue
+		}
+		var goos string
+		for _, t := range allTargets {
+			if strings.HasSuffix(e.Name(), "-"+t.name) {
+				goos = t.goos
+				break
+			}
+		}
+		if goos == "" {
+			continue
+		}
+		archive, err := pack(dir, e.Name(), goos)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("▸ %s\n", rel(dir, archive))
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			return err
+		}
+		found++
+	}
+	if found == 0 {
+		return fmt.Errorf("no staged builds found in %s", dir)
+	}
+	return nil
 }
 
 func quickstart(version string, t target, exe string) string {

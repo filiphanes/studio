@@ -1,7 +1,7 @@
 # Single-executable releases of Studio Hub: the Go core with NATS (JetStream) and the app embedded.
 #
-#   push / pull request   vet + test, build every target, smoke-test each native one; archives kept as artifacts
-#   tag v*                also publish a GitHub release with the archives and their .sha256 files
+#   push / pull request   vet + test, build every target, smoke-test each native one; built folders kept as artifacts
+#   tag v*                pack the downloaded folders and publish the archives with their .sha256 files
 #
 # Go cross-compiles without cgo, so any runner can build any target; the native runners also run the smoke
 # test (with Node.js installed, since the bundled extensions are JavaScript).
@@ -60,21 +60,17 @@ jobs:
       - uses: actions/setup-node@v5
         if: matrix.smoke
         with:
-          node-version: '26'
+          node-version: '26.13.1' # latest stable LTS (27 is still alpha)
 
       - name: Build ${{ matrix.targets }}${{ matrix.smoke && ' + smoke test' || '' }}
         shell: bash
-        run: go run ./core/release --targets '${{ matrix.targets }}' ${{ matrix.smoke && '--smoke' || '' }}
+        run: go run ./core/release --targets '${{ matrix.targets }}' --no-archives ${{ matrix.smoke && '--smoke' || '' }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: studio-hub-${{ matrix.artifact }}
-          path: |
-            dist/release/*.zip
-            dist/release/*.tar.gz
-            dist/release/*.sha256
+          path: dist/release/
           if-no-files-found: error
-          compression-level: 0 # already compressed
 
   release:
     name: GitHub release
@@ -84,10 +80,19 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/download-artifact@v8
         with:
           path: release
           merge-multiple: true
+
+      - name: Pack the downloaded builds
+        run: go run ./core/release pack release
 
       - name: Publish
         env:
