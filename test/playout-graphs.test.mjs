@@ -34,6 +34,7 @@ import {
   srtQueueTime,
   subGraph,
 } from '../ext/playout/server/graphs.js';
+import { inputHold, inputTransport, inputTransportKey, inputVolumeKey } from '../ext/playout/server/transport.js';
 import { layerPad } from '../ext/playout/server/names.js';
 
 const SOURCE = fs.readFileSync(new URL('../ext/playout/server/graphs.js', import.meta.url), 'utf8');
@@ -184,6 +185,110 @@ test('srt input options (ST12): rendezvous, passphrase, pbkeylen, streamid; the 
   throwsCode(() => inputGraph('web', { kind: 'uri', uri: 'srt://host:5000?latency=x' }, MAC), 'invalid');
 });
 
+test('media input: uridecodebin3 on its media channel’s file, its transport, and no graph without a file', () => {
+  const live = { file: '/files/ograf/media/clip.mp4', paused: false, position: 2, startedAt: 1000, loop: true, start: 0, end: 0, duration: 10 };
+  const list = inputGraph('playback', { kind: 'media', channel: 'main' }, MAC, [], { filesDir: '/tmp/files', live, hasAudio: true });
+  assert.equal(list[0].key, 'gst.graph.playout=in=playback');
+  const spec = one(list);
+  const source = Object.values(spec.elements).find((e) => e.factory === 'uridecodebin3');
+  assert.ok(source, 'a uridecodebin3 source');
+  assert.equal(source.props.uri, 'file:///tmp/files/ograf/media/clip.mp4');
+  assert.equal(spec.elements.vout.props['producer-name'], 'in=playback=v');
+  assert.equal(spec.elements.aout.props['producer-name'], 'in=playback=a');
+  // A still or a silent clip has no decoder audio pad (the backend's probe says so), so the graph publishes
+  // silence: the layer's audio side always looks for `in=<i>=a`.
+  const silent = one(inputGraph('still', { kind: 'media', channel: 'main' }, MAC, [], { filesDir: '/tmp/files', live: { ...live, file: 'ograf/media/still.jpg' }, hasAudio: false }));
+  assert.equal(silent.elements.silence.factory, 'audiotestsrc');
+  assert.equal(silent.elements.aout.props['producer-name'], 'in=still=a');
+  // A still image has no transport: imagefreeze turns its single frame into a live stream, so a viewer that
+  // connects after the decode still gets a picture (and a blank still has no graph).
+  const stillLive = { ...live, file: 'ograf/media/still.png', itemKind: 'image', duration: 0, start: 0, end: 0, loop: false };
+  const still = one(inputGraph('image', { kind: 'media', channel: 'main' }, MAC, [], { filesDir: '/tmp/files', live: stillLive, hasAudio: false }));
+  const freeze = Object.values(still.elements).find((e) => e.factory === 'imagefreeze');
+  assert.ok(freeze, 'an imagefreeze for a still');
+  assert.equal(freeze.props['is-live'], true);
+  assert.equal(still.elements.vout.props['producer-name'], 'in=image=v');
+  assert.equal(still.elements.aout.props['producer-name'], 'in=image=a');
+  const blank = one(inputGraph('blank', { kind: 'media', channel: 'main' }, MAC, [], { filesDir: '/tmp/files', live: { ...stillLive, blank: true }, hasAudio: false }));
+  assert.ok(Object.values(blank.elements).some((e) => e.factory === 'videotestsrc' && e.props['foreground-color'] === 0xff000000), 'a blank still is black');
+  assert.equal(blank.elements.vout.props['producer-name'], 'in=blank=v');
+  // An audio file (MP3) has no video pad: a black picture keeps the layer's video side and the Multiview connected.
+  const audioLive = { ...live, file: 'ograf/media/song.mp3', itemKind: 'audio', duration: 120 };
+  const audio = one(inputGraph('music', { kind: 'media', channel: 'main' }, MAC, [], { filesDir: '/tmp/files', live: audioLive, hasAudio: true }));
+  assert.ok(Object.values(audio.elements).some((e) => e.factory === 'uridecodebin3'), 'the audio decoder');
+  assert.ok(Object.values(audio.elements).some((e) => e.factory === 'videotestsrc' && e.props['foreground-color'] === 0xff000000), 'a black picture');
+  assert.equal(audio.elements.vout.props['producer-name'], 'in=music=v');
+  assert.equal(audio.elements.aout.props['producer-name'], 'in=music=a');
+  assert.ok(audio.links.some(([from, to]) => from.endsWith('.audio') && to === 'aconv'), 'the decoder audio into the audio branch');
+  // No file (a blank channel, or no live record): no graph at all, so the input stays idle.
+  assert.deepEqual(inputGraph('empty', { kind: 'media', channel: 'main' }, MAC, [], { filesDir: '/tmp/files', live: { ...live, file: null }, hasAudio: false }), []);
+  assert.deepEqual(inputGraph('empty', { kind: 'media', channel: 'main' }, MAC, [], { filesDir: '/tmp/files' }), []);
+  // The record needs a media channel id; the channel's existence is a runtime condition, not a write check.
+  assert.equal(inputRecordProblem({ kind: 'media', channel: 'main' }), null);
+  assert.match(inputRecordProblem({ kind: 'media' }) ?? '', /media channel/);
+  assert.match(inputRecordProblem({ kind: 'media', channel: 'bad id' }) ?? '', /media channel/);
+});
+
+test('colour input: a live solid colour in a 16:9 frame, with silence for the layer audio branch', () => {
+  const list = inputGraph('red', { kind: 'color', color: '#ff0000' }, MAC);
+  assert.equal(list[0].key, 'gst.graph.playout=in=red');
+  const spec = one(list);
+  const src = spec.elements.src_color;
+  assert.equal(src.factory, 'videotestsrc');
+  assert.equal(src.props.pattern, 'solid-color');
+  assert.equal(src.props['foreground-color'], 0xffff0000);
+  assert.equal(src.props['is-live'], true);
+  assert.equal(spec.elements.caps_color.props.caps, 'video/x-raw,format=BGRA,width=320,height=180,framerate=50/1');
+  assert.equal(spec.elements.vout.props['producer-name'], 'in=red=v');
+  assert.equal(spec.elements.silence.factory, 'audiotestsrc');
+  assert.equal(spec.elements.silence.props.wave, 'silence');
+  assert.equal(spec.elements.aout.props['producer-name'], 'in=red=a');
+  // The record needs a valid colour; the schema checks the shape, the graph builder the value.
+  assert.equal(inputRecordProblem({ kind: 'color', color: '#00ff0080' }), null);
+  assert.match(inputRecordProblem({ kind: 'color' }) ?? '', /colour/);
+  assert.match(inputRecordProblem({ kind: 'color', color: 'red' }) ?? '', /colour/);
+});
+
+test('media input transport: the channel’s live record, blank folded into paused, on the input graph’s key', () => {
+  const live = { file: '/files/ograf/media/clip.mp4', blank: true, position: 3, startedAt: 5, speed: 2, loop: true, start: 1, end: 8, duration: 9 };
+  assert.deepEqual(inputTransport({ kind: 'media' }, live), {
+    file: '/files/ograf/media/clip.mp4',
+    paused: true,
+    position: 3,
+    startedAt: 5,
+    speed: 2,
+    loop: true,
+    start: 1,
+    end: 8,
+    duration: 9,
+  });
+  assert.equal(inputTransport({ kind: 'srt' }, live), null);
+  assert.equal(inputTransport({ kind: 'media' }, { file: null }), null);
+  // A still has no playhead: no transport, so the engine never seeks a zero-length media.
+  assert.equal(inputTransport({ kind: 'media' }, { file: '/files/ograf/media/still.png', itemKind: 'image' }), null);
+  assert.equal(inputTransport({ kind: 'media' }, { file: '/files/ograf/media/still.png' }), null);
+  // An audio file does play: it keeps its transport (the black picture is live, the sound is driven).
+  assert.ok(inputTransport({ kind: 'media' }, { file: '/files/ograf/media/song.mp3', itemKind: 'audio', paused: false, position: 0, startedAt: 1, loop: false, start: 0, end: 0, duration: 120 }));
+  assert.equal(inputTransportKey('cam'), 'gst.graph.playout=in=cam.transport');
+  // A non-looping video at its out point holds its last frame by looping a short tail, with the original origin
+  // (so the derived transport is stable); the graph's own fader mutes that tail.
+  const now = 20_000;
+  const ended = { file: '/files/ograf/media/clip.mp4', itemKind: 'video', paused: false, position: 0, startedAt: 5_000, loop: false, start: 0, end: 0, duration: 10 };
+  assert.equal(inputHold({ kind: 'media' }, ended, now), true);
+  const hold = inputTransport({ kind: 'media' }, ended, now);
+  assert.equal(hold.loop, true);
+  assert.equal(hold.start, 9.96);
+  assert.equal(hold.end, 10);
+  assert.equal(hold.position, 9.96);
+  assert.equal(hold.startedAt, 5_000, 'the original origin keeps the derived record stable');
+  assert.equal(hold.paused, false);
+  assert.equal(inputHold({ kind: 'media' }, { ...ended, loop: true }, now), false);
+  assert.equal(inputHold({ kind: 'media' }, { ...ended, paused: true }, now), false);
+  assert.equal(inputHold({ kind: 'media' }, { ...ended, itemKind: 'audio' }, now), false);
+  assert.equal(inputHold({ kind: 'media' }, { ...ended, startedAt: now }, now), false, 'still playing');
+  assert.equal(inputVolumeKey('playback'), 'gst.graph.playout=in=playback.prop.avol.audio');
+});
+
 test('device input: the device element with its props, video or audio by class', () => {
   const devices = [
     { id: 'v4l2-dev-video0', name: 'Cam', class: 'Video/Source', element: 'v4l2src', props: { device: '/dev/video0' }, caps: [] },
@@ -197,6 +302,17 @@ test('device input: the device element with its props, video or audio by class',
     ['vcaps', 'vout'],
   ]);
   assert.equal(video.elements.vout.props['producer-name'], 'in=cam=v');
+  const mode = one(inputGraph('cam', { kind: 'device', device: 'v4l2-dev-video0', deviceMode: '1920x1080@30' }, LINUX, devices));
+  assert.deepEqual(mode.elements.mode, {
+    factory: 'capsfilter',
+    props: { caps: 'video/x-raw,width=1920,height=1080,framerate=30/1' },
+  });
+  assert.deepEqual(mode.links.slice(0, 4), [
+    ['src', 'mode'],
+    ['mode', 'vconv'],
+    ['vconv', 'vcaps'],
+    ['vcaps', 'vout'],
+  ]);
   const audio = one(inputGraph('mic', { kind: 'device', device: 'mic' }, LINUX, devices));
   assert.deepEqual(factories(audio), { src: 'pulsesrc', aconv: 'audioconvert', ares: 'audioresample', aout: 'intersink' });
   assert.equal(audio.elements.aout.props['producer-name'], 'in=mic=a');
@@ -535,6 +651,25 @@ test('page producer: wpesrc on Linux, cefsrc + cefdemux on macOS and Windows, BG
   throwsCode(() => producerGraph('main', 20, 'a', page, { ...LINUX, browser: null }, { httpUrl: 'http://h' }), 'no-browser');
   throwsCode(() => producerGraph('main', 20, 'a', page, LINUX, {}), 'no-http-url');
   assert.equal(pageUrl('http://x/y', undefined), 'http://x/y');
+});
+
+test('page input: a browser page as a shared input, with its channel size and a silent audio branch', () => {
+  const record = { kind: 'page', pageUrl: '/ext/ograf/renderer.html?renderer=main', width: 1280, height: 720, frameRate: 25 };
+  const wpe = one(inputGraph('gfx', record, LINUX, [], { httpUrl: 'http://127.0.0.1:8090' }));
+  assert.deepEqual(factories(wpe), { src: 'wpesrc', caps: 'capsfilter', out: 'intersink', silence: 'audiotestsrc', aconv: 'audioconvert', ares: 'audioresample', aout: 'intersink' });
+  assert.deepEqual(wpe.elements.src.props, { location: 'http://127.0.0.1:8090/ext/ograf/renderer.html?renderer=main', 'draw-background': false });
+  assert.equal(wpe.elements.caps.props.caps, 'video/x-raw,format=BGRA,width=1280,height=720,framerate=25/1,pixel-aspect-ratio=1/1');
+  assert.equal(wpe.elements.out.props['producer-name'], 'in=gfx=v');
+  assert.deepEqual(wpe.elements.silence.props, { wave: 'silence', 'is-live': true });
+  assert.equal(wpe.elements.aout.props['producer-name'], 'in=gfx=a');
+  const cef = one(inputGraph('gfx', record, MAC, [], { httpUrl: 'http://127.0.0.1:8090' }));
+  assert.deepEqual(factories(cef), { src: 'cefsrc', caps: 'capsfilter', demux: 'cefdemux', out: 'intersink', silence: 'audiotestsrc', aconv: 'audioconvert', ares: 'audioresample', aout: 'intersink' });
+  assert.deepEqual(cef.links.slice(0, 3), [['src', 'caps'], ['caps', 'demux'], ['demux.video', 'out']]);
+  assert.equal(cef.elements.out.props['producer-name'], 'in=gfx=v');
+  assert.equal(cef.elements.aout.props['producer-name'], 'in=gfx=a');
+  throwsCode(() => inputGraph('gfx', { ...record, pageUrl: '' }, MAC, [], { httpUrl: 'http://h' }), 'invalid');
+  throwsCode(() => inputGraph('gfx', record, MAC, [], {}), 'no-http-url');
+  throwsCode(() => inputGraph('gfx', record, { ...MAC, browser: null }, [], { httpUrl: 'http://h' }), 'no-browser');
 });
 
 test('a media producer without audio builds a video-only graph (a silent clip never prerolls with an audio branch)', () => {
@@ -1172,9 +1307,9 @@ test('every link endpoint of every graph built here names an element of that gra
   for (const { key, value, opts } of built) checkSpec(key, value, opts);
 });
 
-test('graphs.js does no I/O: its imports are the pure names, audio, layer and route helpers, and it touches no fs, process, network or timers', () => {
+test('graphs.js does no I/O: its imports are the pure names, audio, layer, route and media helpers, and it touches no fs, process, network or timers', () => {
   const imports = [...SOURCE.matchAll(/^\s*import\s[^;]*?from\s+['"]([^'"]+)['"]/gm)].map((m) => m[1]);
-  assert.deepEqual(imports, ['./names.js', '../audio.js', './layers.js', './routes.js']);
+  assert.deepEqual(imports, ['./names.js', '../audio.js', '../../../public/media-channel.js', './layers.js', './routes.js']);
   // The code without its comments (which name `process.platform` as what a caller passes); `://` in strings stays.
   const code = SOURCE.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
   const pure = [

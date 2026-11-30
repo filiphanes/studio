@@ -6,7 +6,7 @@
  */
 import { coerce, deref, isReadOnly, matchSchema, schemaEntries } from '../../../public/schema-registry.js';
 import { isValidSubject } from '../../../public/subject.js';
-import { outputRecordProblem, inputRecordProblem } from './graphs.js';
+import { deviceModes, outputRecordProblem, inputRecordProblem } from './graphs.js';
 import { routeCycleProblem } from './routes.js';
 
 export { inputRecordProblem, outputRecordProblem };
@@ -186,13 +186,20 @@ export function producerSchema(manifest, prop, type, { inputs = [], channels = [
   return base;
 }
 
-/** The input record editor: the manifest's schema with the device picker filled from `gst.devices`. */
-export function inputSchema(manifest, { devices = [] } = {}) {
+/** The input record editor: the manifest's schema with the device and media-channel pickers filled. */
+export function inputSchema(manifest, { devices = [], media = [] } = {}) {
   const base = clone(deref(manifest.properties['playout.input.*'], { $defs: manifest.$defs }));
   const list = (Array.isArray(devices) ? devices : []).filter((d) => isObj(d) && typeof d.id === 'string' && d.id);
   if (list.length) {
     base.properties.device.enum = list.map((d) => d.id);
     base.properties.device.gddOptions = { labels: Object.fromEntries(list.map((d) => [d.id, String(d.name || d.id)])) };
+    const modes = [...new Set(list.flatMap((d) => deviceModes(d.caps)))];
+    if (modes.length) base.properties.deviceMode.enum = modes;
+  }
+  const channels = (Array.isArray(media) ? media : []).filter(([id]) => typeof id === 'string' && id);
+  if (channels.length) {
+    base.properties.channel.enum = channels.map(([id]) => id);
+    base.properties.channel.gddOptions = { labels: Object.fromEntries(channels.map(([id, rec]) => [id, String(rec?.name || id)])) };
   }
   return base;
 }
@@ -217,13 +224,16 @@ export function schemaReply(manifest, req, state = {}) {
   return null;
 }
 
-/** Every id a picker may offer: inputs, channels with their layers, devices and the fields per producer type. */
-export function catalog({ inputs = [], channels = [], devices = [], layers = new Map() } = {}) {
+/** Every id a picker may offer: inputs, channels with their layers, devices, media channels and the fields per producer type. */
+export function catalog({ inputs = [], channels = [], devices = [], layers = new Map(), media = [] } = {}) {
   return {
     extId: 'playout',
     inputs: [...inputs].sort(byOrder).map(([id, rec]) => ({ id, name: String(rec?.name || id), kind: rec?.kind ?? null })),
     channels: [...channels].sort(byOrder).map(([id, rec]) => ({ id, name: String(rec?.name || id), layers: [...(layers.get(id)?.keys() ?? [])].map(Number).sort((a, b) => a - b) })),
-    devices: (Array.isArray(devices) ? devices : []).filter(isObj).map((d) => ({ id: d.id, name: d.name, class: d.class })),
+    devices: (Array.isArray(devices) ? devices : [])
+      .filter(isObj)
+      .map((d) => ({ id: d.id, name: d.name, class: d.class, modes: deviceModes(d.caps) })),
+    media: [...media].sort(byOrder).map(([id, rec]) => ({ id, name: String(rec?.name || id) })),
     producers: PRODUCER_FIELDS,
   };
 }

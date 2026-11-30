@@ -11,9 +11,10 @@ import { createDerive } from '../ext/playout/server/derive.js';
 import { GraphError } from '../ext/playout/server/graphs.js';
 import { matchSubject } from '../public/subject.js';
 import { handle } from '../sdk/node/ext-http.js';
-import { createWhep, parseTarget, resolveTarget, sdpOf, wrGraph, wrGraphId, wrGraphKey, whepRoutes } from '../ext/playout/server/whep.js';
+import { createWhep, parseTarget, resolveTarget, sdpOf, videoPt, wrGraph, wrGraphId, wrGraphKey, whepRoutes } from '../ext/playout/server/whep.js';
 
 const SDP = 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\n';
+const SDP_96 = 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n';
 const STATUS = { elements: { x264enc: true, opusenc: true }, gpu: { backend: 'metal', software: false } };
 const CHANNEL = { name: 'Program', width: 1920, height: 1080, frameRate: 50 };
 
@@ -41,11 +42,12 @@ function manualTimers() {
 }
 
 /** The dependencies `createWhep` takes, recorded, over a fake graph key set. */
-function harness({ engine = null } = {}) {
+function harness({ engine = null, inputs = {}, requestInput = null } = {}) {
   const timers = manualTimers();
   const puts = [];
   const deletes = [];
   const requests = [];
+  const inputRequests = [];
   const store = new Map();
   const answer = (payload) => (payload.sdp.includes('audio') ? { session: `s${requests.length}`, sdp: 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\n' } : { session: `s${requests.length}`, sdp: 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\n' });
   const whep = createWhep({
@@ -64,13 +66,41 @@ function harness({ engine = null } = {}) {
     },
     waitForGraph: async () => true,
     status: () => STATUS,
-    state: () => ({ channel: (id) => (id === 'main' ? CHANNEL : undefined), layer: () => undefined, input: () => undefined }),
+    state: () => ({ channel: (id) => (id === 'main' ? CHANNEL : undefined), layer: () => undefined, input: (id) => inputs[id] }),
+    requestInput: async (id) => {
+      inputRequests.push(id);
+      if (requestInput) await requestInput(id);
+    },
     schedule: timers.schedule,
     cancel: timers.cancel,
     removeDelayMs: 10_000,
   });
-  return { whep, timers, puts, deletes, requests, store };
+  return { whep, timers, puts, deletes, requests, inputRequests, store };
 }
+
+test('a direct input viewer starts the input before the wr graph reads it', async () => {
+  const order = [];
+  const { whep, inputRequests, timers } = harness({
+    inputs: { cam1: { name: 'Camera 1' } },
+    requestInput: async () => order.push('input'),
+    engine: async (subject) => {
+      order.push(subject);
+      return { session: 's1', sdp: 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\n' };
+    },
+  });
+  await whep.open('input/cam1', SDP);
+  assert.deepEqual(inputRequests, ['cam1']);
+  assert.deepEqual(order, ['input', 'gst.webrtc.offer'], 'the input is brought up before the offer');
+  assert.deepEqual([...whep.activeInputs()], ['cam1'], 'the input graph is a reference while the viewer is attached');
+  // An unknown input is 404 and is never requested.
+  await assert.rejects(whep.open('input/nope', SDP), (err) => err.status === 404);
+  assert.deepEqual(inputRequests, ['cam1']);
+  // Closing the last session releases the reference after the graph grace period.
+  await whep.close('s1');
+  assert.deepEqual([...whep.activeInputs()], ['cam1'], 'the graph grace keeps the input up for a reconnect');
+  timers.run();
+  assert.deepEqual([...whep.activeInputs()], [], 'the input is released when its WHEP graph goes');
+});
 
 test('targets parse as the four §2.5 forms and nothing else', () => {
   assert.deepEqual(parseTarget('main'), { kind: 'channel', channel: 'main', path: 'main' });
@@ -113,6 +143,13 @@ test('channel and input targets use the names playout already publishes', () => 
   assert.deepEqual(resolveTarget(parseTarget('main'), state), { video: 'ch=main=v', audio: 'ch=main=a' });
   assert.deepEqual(resolveTarget(parseTarget('input/cam1'), state), { video: 'in=cam1=v', audio: 'in=cam1=a' });
   assert.equal(resolveTarget(parseTarget('input/nope'), state), null);
+});
+
+test('the WHEP graph uses the offer’s H.264 payload type, not the first video format (VP8)', () => {
+  assert.equal(videoPt(SDP), 102);
+  assert.equal(videoPt(SDP_96), 96);
+  assert.equal(videoPt('v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 102\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:102 H264/90000\r\n'), 102);
+  assert.equal(videoPt('v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n'), null);
 });
 
 test('the wr graph is the §2.5 encode chain with both tees', () => {
@@ -181,6 +218,25 @@ test('the session table keeps one graph for every viewer and removes it 10 s aft
   assert.equal(await h.whep.close('nope'), false);
 });
 
+test('a second payload type gets its own graph, so another viewer can watch the same target', async () => {
+  const h = harness();
+  const first = await h.whep.open('main', SDP);
+  const second = await h.whep.open('main', SDP_96);
+  assert.equal(h.puts.length, 2, 'the other PT gets its own graph');
+  assert.deepEqual(h.puts.map((p) => p.key), ['gst.graph.playout=wr=main', 'gst.graph.playout=wr=main_96']);
+  assert.deepEqual(h.requests.map((r) => r.payload.graph), ['playout=wr=main', 'playout=wr=main_96']);
+  assert.equal(h.requests[1].payload.sdp, SDP_96);
+  assert.notEqual(first.session, second.session);
+  assert.equal(h.puts[1].value.elements.pay.props.pt, 96);
+
+  await h.whep.close(first.session);
+  await h.whep.close(second.session);
+  assert.equal(h.timers.pending(), 2, 'each graph has its own removal timer');
+  h.timers.run();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(h.deletes.sort(), ['gst.graph.playout=wr=main', 'gst.graph.playout=wr=main_96']);
+});
+
 test('a viewer reconnecting inside the grace period cancels the removal', async () => {
   const h = harness();
   const first = await h.whep.open('main', SDP);
@@ -208,6 +264,19 @@ test('unknown targets are 404 and an engine rejection keeps its code', async () 
   rejecting.timers.run();
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(rejecting.deletes, ['gst.graph.playout=wr=main']);
+});
+
+test('a changed media source invalidates its WHEP viewers and leaves the others alone', async () => {
+  const h = harness({ inputs: { cam1: { name: 'Cam', kind: 'srt' } } });
+  await h.whep.open('main', SDP);
+  await h.whep.open('input/cam1', SDP);
+  assert.equal(h.puts.length, 2);
+  const before = h.deletes.length;
+  assert.equal(await h.whep.invalidateSources(['ch=main=v']), 1);
+  assert.deepEqual(h.deletes.slice(before), ['gst.graph.playout=wr=main']);
+  assert.equal(h.whep.graphs.has('playout=wr=input_cam1'), true, 'the input viewer stays');
+  assert.equal(await h.whep.invalidateSources(['in=cam1=v']), 1);
+  assert.equal(h.whep.graphs.has('playout=wr=input_cam1'), false);
 });
 
 test('the startup sweep removes only the previous run\'s wr graphs', async () => {

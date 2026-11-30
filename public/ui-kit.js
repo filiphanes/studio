@@ -684,6 +684,11 @@ export function autocomplete(input, options, { onPick } = {}) {
  * its `ctx.state`; it calls `setChannels()` with every channel list it receives and `setValue()` when
  * another panel changes the selection. The channel stays per panel, as AGENTS.md requires.
  *
+ * A panel with a saved selection passes `{ keep: true }` while its initial KV replay is still arriving:
+ * a saved channel that is not in the list yet must not be replaced by the first one (the panel's own
+ * settle step picks a fallback once the replay is complete). This is what makes a refresh keep the
+ * operator's channel.
+ *
  *   const picker = ctx.ui.channelPicker(ctx, {
  *     ext: 'media', value: channelId, onChange: applyChannel,
  *     title: t('channel.title'), menu: true,
@@ -762,14 +767,22 @@ export function channelPicker(
     get: (id) => records.get(id) ?? null,
     select: (id) => pick(id),
     save: write,
-    setChannels(next, { prefer = null, notify = true } = {}) {
+    /**
+     * `keep`: leave the current selection alone when it is not in `next` yet (the initial KV replay delivers
+     * channels one at a time; a panel must not fall back to the first before its saved channel arrives). The
+     * panel's own settle step picks a fallback once the replay is complete.
+     */
+    setChannels(next, { prefer = null, notify = true, keep = false } = {}) {
       const previous = current;
       records.clear();
       for (const raw of Array.isArray(next) ? next : []) {
         if (!raw || typeof raw.id !== 'string' || !raw.id) continue;
         records.set(raw.id, { ...raw });
       }
-      if (!records.has(current)) current = (prefer && records.has(prefer) ? prefer : listEmpty()) ?? null;
+      if (!records.has(current)) {
+        if (prefer && records.has(prefer)) current = prefer;
+        else if (!keep) current = listEmpty() ?? null;
+      }
       render();
       if (notify && current !== previous) {
         select.value = current ?? '';

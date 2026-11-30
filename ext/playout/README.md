@@ -13,13 +13,25 @@ it needs `gst` enabled too for anything to reach the screen.
 - **Channel** `channel.playout.<c>`: one mixed output with its format (`width`, `height`, `frameRate`,
   `sampleRate`, `audioChannels`), `background` and `tally`. Managed with `ctx.channels`; deleting one purges
   `playout.<c>.>`. `main` (Program, 1920×1080, 50 fps, 48 kHz stereo, tally) is seeded from `config.channels`.
+  The `channels` panel adds one at a common format and removes one with a press-and-hold; a click selects the
+  record for the Inspector, which edits its whole schema form (name, order, format, background, tally), and a
+  double-click edits the writable cell in place (name, format numbers, sample rate, audio channels, tally). The
+  channel pickers of the other panels only choose among the records.
 - **Layer** `playout.<c>.layer.<n>.*`: `n` is the z-order, an integer ≥ 1. A layer exists while any of its keys does.
 - **Producer**: what a layer plays, one object with a `type` (`color`, `media`, `page`, `input`, `transport`,
   `route`) and an optional `transition`. A write to `…layer.<n>.producer` is a take; `…next` is preloaded.
 - **Route**: a producer that shows another part of playout instead of opening a source: a whole channel (its
   background included), one layer's picture, or a `[min, max]` range through a sub-mix graph. Routes are video
   only; a route that closes a cycle is refused with `event.playout.error` (`code: cycle`).
-- **Input** `playout.input.<i>`: a live source opened once and shared by every channel.
+- **Input** `playout.input.<i>`: a live source opened once and shared by every channel — a network stream, a
+  capture device, NDI/DeckLink, a browser page (`kind: "page"`, `pageUrl`), which is how an OGraf renderer
+  output becomes an input, a **media channel** (`kind: "media"`, `channel`), which follows the Media
+  extension's `media.<channel>.live` record (file, playhead, pause, loop) so the multiview and the switcher
+  show the same playhead as the Media panel, or a **solid colour** (`kind: "color"`, `color`), a named
+  colour source for slates and backgrounds. A device input can force a capture mode with `deviceMode`
+  (`1920x1080@30`); the Inputs Inspector fills the choices from the device caps, and `aspect` is the source
+  width÷height hint the grid uses to contain the picture (the capture mode and device caps are used when it is
+  absent).
 - **Output** `playout.<c>.output.<o>`: a stream of a channel (SRT, RTSP, RTMP, NDI, DeckLink, a native screen
   window…), running while its `.on` is true.
 - **Engine** `playout.engine`: a read-only mirror of `ext.gst` (the extension's status, as `state`) and `gst.status`.
@@ -88,8 +100,8 @@ channel pickers filled) or the input record with the devices of `gst.devices`; w
 | `overlay.html` | the transparent multiview overlay page: labels, tally borders, meters and the hub clock |
 | `view.html` | the per-channel output page: a full-viewport muted autoplay video over WHEP |
 | `easing.js`, `audio.js` | the 41 tween easings (T05) and the audio contract (ST02) |
-| `selection.js` | the item selection shared by the panels: an input, an output, a layer or a channel's master |
-| `panels/` | `layers`, `switcher` (T2C, T2D), `multiview` (T33), `audio` (ST05), `inputs` and `outputs` (T2B), `inspector` |
+| `selection.js` | the item selection shared by the panels: an input, a channel, an output, a layer or a channel's master |
+| `panels/` | `layers`, `switcher` (T2C, T2D), `multiview` (T33), `audio` (ST05), `inputs` and `outputs` (T2B), `channels`, `inspector` |
 | `locales/` | en and sk |
 
 ## Built
@@ -100,8 +112,8 @@ The channel mixer is `glvideomixer`: the engine translates the layer groups into
 (`xpos`, `ypos`, `width`, `height`, `crop-*`, `alpha`, the blend pair and the two sides' `zorder`), so a
 layer's transform, opacity, visibility, blend and cut/mix/dip transition act on the picture, and a
 transition's alpha follows the tween's easing (see `ext/gst/README.md`, "The channel mixer mapping").
-Inputs run while a layer references them (or `always`/listener/WHIP); tally and channel live are computed from
-the layer live records; `play`/`cut`/`stop`/`pause`/`clear`/`stopOutputs` are served. The channel graph has
+Inputs run while a layer references them (or `always`/listener/WHIP, or a WHEP viewer watches `input/<i>`); tally and channel live are computed from
+the layer live records; `play`/`cut`/`stop`/`pause`/`clear`/`stopOutputs` and `multiview` are served. The channel graph has
 the master processor chain and per-layer strip when the engine reports the `stromdsp-*` elements (ST03/ST04):
 `stromdsp-broadcastprocessor` → `stromdsp-meter` (the `playout.<c>.loudness` stream) → `level`, and gate →
 compressor → EQ → fader on every audio side. Layer and master gains are volume prop groups; the meter frame
@@ -111,10 +123,13 @@ audio-bearing one gets both branches. Layer and master gains are volume prop gro
 keeps four bytes per element, layer order then master. The broadcast processor adds 269 frames in `standard`
 mode at 48 kHz (5.60 ms; 133 in `low`), inside the one-frame budget at 50p (20 ms).
 
-**Inspector.** Inputs, Outputs, Layers and Audio operate; the `inspector` panel edits what they select. A click
-on an input or output row, a layer row or a layer/master strip writes the shared selection (`selection.js`), and
-the Inspector replaces its forms at once: the input or output record, a layer's label, transform, key, levels,
-transition and audio strip (gate, compressor, EQ), or the master processor. Selection carries the owner channel,
+**Inspector.** Inputs, Channels, Outputs, Layers and Audio operate; the `inspector` panel edits what they select.
+A click on an input, channel or output row, a layer row or a layer/master strip writes the shared selection
+(`selection.js`), and the Inspector replaces its forms at once: the input, channel or output record, a layer's
+label, transform, key, levels, transition and audio strip (gate, compressor, EQ), or the master processor.
+A double-click on a writable cell of the Channels, Inputs, Outputs or Layers table edits just that field in place
+(the Layers table's Label column; the layer's transform, key, levels, transition and audio strip stay in the Inspector).
+Selection carries the owner channel,
 so the Inspector keeps editing a layer after the panel that picked it switches channels; a removed record clears
 the selection in its list panel. A layer picked in Layers is the same item Audio's strip picks, so the picture and
 sound of one layer are edited in one place. A layer picked in Audio opens on its sound sections (gate,
@@ -123,24 +138,51 @@ compressor, EQ) and the same layer picked in Layers opens on its picture section
 **Previews (T31).** The `switcher` panel shows two WHEP previews through `preview.js`: the channel mix for
 program (`<c>`) and the bus layer's back side for preview (`<c>/<n>/next`). A preview releases its session
 when the tab is suspended, the backend is offline, the pane is too small or the panel is unmounted. The
-`layers` panel has no preview: its rows are the whole panel, and the large program picture comes from the
+`layers` panel has no preview: its table is the whole panel, and the large program picture comes from the
 shell Web panel with the registered `view` output (or any WHEP target). A layer's `transform` is edited
 numerically in the Inspector.
 
-**Switcher colour presets.** The Switcher's presets are panel state (`ctx.state.presets`), not playout keys:
-each is a saved solid-colour producer with a label and a swatch. A take writes the ordinary layer
-`producer`/`next` colour record. The setup menu (and a right-click on a preset source button) renames,
-recolours or removes a preset. They are not inputs and cannot grade a camera feed.
+**Switcher AUTO/CUT.** The bus transition swaps: AUTO (`command.playout.play`) and CUT (`command.playout.cut`)
+send the panel's transition explicitly with `swap: true`, and the panel seeds the bus layer with
+`{ style: "mix", duration: 500, easing: "linear", swap: true }` when it has none. CUT still cuts, but the explicit
+`swap` keeps the bus rule even when the staged producer carries an old take's transition. The picture a take
+replaces therefore goes to preview, and its source keeps the green preview tally.
 
-**Multiview (T33).** `command.playout.grid` writes layers 1…n of a channel as the cells of a layout (`2x2`,
-`3x3`, `4x4`, `1+4`, `1+5`, `2+8`), with each cell's producer, `label` and normalized `transform`; a null cell
-clears its layer, and `overlay: true` adds the transparent `overlay.html?channel=<c>` page on layer 17 (above
-the cells, below the switcher's default keys and black, and below the stinger layer 2000). The overlay page
-draws a labelled box per visible cell, red/green tally borders from `playout.input.*.tally`, the layer and
-master meters from `playout.<c>.meter`, and the hub clock. The `multiview` panel shows the channel over WHEP
-with hit regions from the same layout: a click writes the target layer's `next`, a double-click runs `cut`, and
-Build runs `grid` for the selected layout. A hub monitor gets the same picture through the channel's `view`
-output (`view.html?channel=<c>`).
+**Multiview (T33).** The `multiview` panel has two views, chosen in the header: **Inputs** (the default) and
+**Composed**. The Inputs view is the switching multiview: one live WHEP preview per `playout.input.<i>`
+(`input/<i>` is its own WHEP target), in operator order and arranged in the selected layout's cells
+(`2x2`…`4x4`, `1+4`, `1+5`, `2+8`; the layout select works in both views). Each cell shows the input's status and
+a red/green bar when it is the target layer's program/next; inputs beyond the layout's cells are counted in a
+warning above the grid. A card click stages that input on the target layer and a double-click cuts it. A take
+changes the producer, not the layer's `transform`: a layer reused after a grid build can still carry a cell's
+scale, rotation or crop, so the Multiview options menu has **Reset target layer transform** (full frame) and
+**Clear grid** (removes the selected channel's grid cells and its own overlay). A direct input viewer is a
+reference: the backend brings the input up and keeps it running (`WHEP → requestInput`), so cameras stay warm
+for switching even when no layer references them.
+
+**Compose** runs `command.playout.multiview` and switches the panel to the Composed view. The command reuses
+the dedicated channel (`mv`/`multiview`, created when missing), chooses a layout that fits every input when the
+selected one is too small, and runs `grid` with all `playout.input.*` records in operator order plus the overlay
+page. That channel is an ordinary GStreamer composition: the panel's one WHEP stream, `view.html?channel=<c>`,
+a native screen output or any SRT/NDI/RTMP/RTSP/record output all carry the same composed picture. Add those in
+the **Outputs** panel; the Web panel's ★ menu lists the channel's `view` page. The Composed view is the
+composition view:
+`command.playout.grid` writes layers 1…n of a channel as the cells of a layout (`2x2`, `3x3`, `4x4`, `1+4`,
+`1+5`, `2+8`), with each cell's producer, `label` and normalized `transform`; a null cell clears its layer, and
+`overlay: true` adds the transparent `overlay.html?channel=<c>` page on layer 17 (above the cells, below the
+switcher's default keys and black, and below the stinger layer 2000). The overlay page draws a labelled box per
+visible cell, red/green tally borders from `playout.input.*.tally`, the layer and master meters from
+`playout.<c>.meter`, and the hub clock. The page needs an engine browser source (`gst.status.browser` is `cef` or
+`wpe`); without one, Build/Compose omit the page and the panel draws the same labels and tally borders over the
+WHEP picture itself (the meters and clock stay in `overlay.html` and need a browser source). The channel is shown over WHEP with hit regions from the same layout: a
+click writes the target layer's `next`, a double-click runs `cut`, and Build runs `grid` for the selected layout.
+Build takes the channel's existing cell layers first and fills the
+empty cells with the unused `playout.input.*` records in their operator order, so a fresh multiview channel
+shows every input that fits; if more inputs remain, the panel says to pick a larger layout. A cell layer is
+turned on when it is built, and building into a channel whose program/key/black layers sit above the grid asks
+for confirmation first — a multiview belongs in its own channel, and a fresh panel opens on the channel whose
+id or name says multiview (`mv`, `multiview`) when one exists. A hub monitor gets the same picture through the
+channel's `view` output (`view.html?channel=<c>`).
 
 **Master FX (STROM.md ST07).** The channel graph carries the post-mix `glshader` `vfx` (after the mixer,
 before `gldownload`/the queue) and every sync writes its complete `fx` group: `none`, or the take's effect,
@@ -189,16 +231,17 @@ so that preview needs a reconnect to follow the new front; the channel target al
 
 Tests: the pure suites, `test/playout-backend.test.mjs` (fake KV), `test/playout-workflow.test.mjs`
 (scratch hub + engine: colour, groups, media take, loudness, meters, an SRT listener output, a PiP composition
-routed into `main`), `test/playout-stinger.test.mjs` (record, layout and cut-point rules) and
+routed into `main`, a media input following a clip, a JPEG/PNG still and an MP3), `test/playout-stinger.test.mjs` (record, layout and cut-point rules) and
 `test/playout-stinger-workflow.test.mjs` (generated classic and track-matte clips through the real
 `gst.stinger.analyze`, the cut on the clip clock, the matte crop and a cancellation), `test/playout-srt-workflow.test.mjs` (a caller output survives a listener restart, a bad URI is refused with
 an event, passphrases, the RTMP retry), `test/playout-whep.test.mjs` (targets,
 graph, sessions, routes) and `test/playout-whep-browser.test.mjs` (headless Chromium: `view.html` plays,
-`framesDecoded` grows, DELETE closes the session, the graph goes after 10 s; skipped without a browser).
-`test/playout-preview.test.mjs` (the switcher preview targets, writes and session release), `test/playout-presets.test.mjs`
-(the right-click edit/remove of a colour preset and its layout state), `test/playout-multiview.test.mjs`
+`framesDecoded` grows, a still media input has a picture at `input/<i>`, DELETE closes the session, the graph goes after 10 s; skipped without a browser).
+`test/playout-preview.test.mjs` (the switcher preview targets, writes and session release), `test/playout-colours.test.mjs`
+(a colour input added in the Inputs panel, recoloured in the Inspector and taken in the Switcher), `test/playout-multiview.test.mjs`
 (layouts and the `grid` command) and `test/playout-multiview-panel.test.mjs` (cell hits, Build, overlay.html)
-cover T31/T33.
+cover T31/T33; `test/playout-io-panels.test.mjs` covers the Inputs/Outputs panels, including an OGraf renderer
+output added as a `page` input.
 The NDI/DeckLink graph shapes, record checks and unavailable paths are in `test/playout-graphs.test.mjs`;
 `test/playout-io-hardware.test.mjs` runs real NDI/DeckLink pipelines only with `PLAYOUT_IO_HARDWARE=1` and
 skips with the missing runtime/hardware otherwise (see the sections below).
@@ -291,6 +334,34 @@ switches to its dummy stream (black and silence), it restarts the source 2 s lat
 (`retry-timeout` is about 104 days, effectively forever), so a sender that drops is waited for, not lost.
 RTSP is `rtspsrc` plus a `decodebin` on each RTP stream, with no fallback picture (A10): the engine's retry
 (2/5/10 s) reconnects it, and the channel mixer holds the last frame it had until then.
+
+**Page inputs.** The Inputs panel's Add menu lists the other extensions' output pages under **From output
+page**: picking an OGraf renderer writes a `kind: "page"` input with its `pageUrl` and the renderer channel's
+`width`/`height`/`frameRate`, so the engine browser opens at the same viewport. The engine runs it through
+`wpesrc` (Linux) or `cefsrc` + `cefdemux` (macOS/Windows), the same page source as a page producer. A page
+carries no sound: the input supplies silence at `in=<i>=a`, which keeps a layer's audio source connected.
+
+**Media inputs.** A `kind: "media"` input follows one media channel: its record names the channel (`channel`),
+and the input reads that channel's `media.<channel>.live` record for the file, the playhead, pause and loop.
+The Add menu's **From media channel** group lists the channels (the Media extension's `channel.media.<id>`
+records); the Inspector repoints an input to another one. The graph is `uridecodebin3` → `in=<i>=v|a`; the live
+record also becomes the input graph's transport (`gst.graph.playout=in=<i>.transport`), so the engine seeks with
+the channel, holds the last frame at EOS, or loops while the channel's `loop` is on. A **still image** has no
+transport: `imagefreeze` turns its single decoded frame into a live stream, so a viewer that connects after the
+decode (the Multiview's input cell, a WHEP page) still gets the picture; a blanked still shows black instead. An
+**audio file** (MP3) decodes its sound into `in=<i>=a` and publishes a black picture on `in=<i>=v`, so a layer
+and the Multiview still connect while the transport drives the playhead. A silent clip or still also publishes
+silence at `in=<i>=a`, because a layer always looks for its audio branch.
+A media input is an ordinary input in every other way — the Switcher lists it as a source and the Multiview Inputs
+view previews it through `input/<i>`, so the operator sees the clip or still while switching. The input's audio
+reaches the channel through the layer's strip and volume; the media channel's own `volume` is not applied.
+
+**Colour inputs.** A `kind: "color"` input is a named solid colour (`color`, `#RRGGBB[AA]`), created from
+the Inputs panel's Add menu and edited in the Inspector like any other input. It is an ordinary input in
+every other way: the Switcher lists it as a source with a swatch, the Multiview previews it through
+`input/<i>`, and a take writes the normal `{ type: "input", input: "<i>" }` producer. The graph is a live
+`videotestsrc pattern=solid-color` in a 16:9 frame at the record's `frameRate` (50 by default), plus silence
+at `in=<i>=a`; a colour input is therefore also a cheap way to fill a cell or a layer without a capture.
 
 **Invalid options** throw `GraphError` code `invalid`. A client write to an output or input record is checked
 by `writeProblem` (`server/interface.js`), so it is refused and restored with `event.playout.error`, `address`

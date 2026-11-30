@@ -40,6 +40,10 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
   };
 
   const write = (key, value, silent, coalesce = false, expect = null) => {
+    // A read-only record is the owner's output, and its echo must be exact. A coalesced latest-wins put can be
+    // overwritten before it is acknowledged, leaving an intermediate revision no mark names; the watch would then
+    // read the owner's own write as a client write to a read-only key. So read-only keys never coalesce.
+    const latest = coalesce && !info(key).readOnly;
     const mark = { silent, revision: null, deleting: value === undefined };
     const list = echoes.get(key);
     if (list) list.push(mark);
@@ -48,7 +52,7 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
       try {
         let res;
         if (value === undefined) res = expect != null ? await kv.delete(key, { expect }) : await kv.delete(key);
-        else if (coalesce && typeof kv.set === 'function') res = await kv.set(key, value);
+        else if (latest && typeof kv.set === 'function') res = await kv.set(key, value);
         else res = await kv.put(key, value, expect != null ? { expect } : undefined);
         mark.revision = res?.revision ?? null;
         return mark.revision;
@@ -58,15 +62,15 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
         if (expect != null) return null;
         throw err;
       } finally {
-        if (!coalesce && writes.get(key) === mark.done) writes.delete(key);
+        if (!latest && writes.get(key) === mark.done) writes.delete(key);
       }
     };
     // Latest-wins writes coalesce in kv.set and must not queue behind each other; ordinary writes (and a
     // restore) are serialized per key so a delete cannot land between a newer write's check and its execution.
     // `mark.done` exists before the put starts, so the watch delivery of our own write can always await it.
-    const previous = coalesce ? null : writes.get(key);
+    const previous = latest ? null : writes.get(key);
     mark.done = previous ? previous.then(run, run) : Promise.resolve().then(run);
-    if (!coalesce) writes.set(key, mark.done);
+    if (!latest) writes.set(key, mark.done);
     return mark.done;
   };
 

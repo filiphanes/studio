@@ -37,6 +37,7 @@
  */
 import { AUDIO_MIXER, channelGraphId, inputGraphId, layerGraphId, layerPad, MIXER, outputGraphId, subGraphId } from './names.js';
 import { compElementProps, eqElementProps, gateElementProps, masterProcessorElementProps, neutralComp, neutralEq, neutralGate, neutralMasterProcessor } from '../audio.js';
+import { mediaKindOfFile } from '../../../public/media-channel.js';
 import { layerProps } from './layers.js';
 import { directRouteCycle, routeSourceName } from './routes.js';
 
@@ -145,7 +146,7 @@ export function fileUri(root, file) {
 /** An absolute page URL: `http(s)://…` as given, anything else resolved against the hub's HTTP URL (`STUDIO_HTTP_URL`). */
 export function pageUrl(url, httpUrl) {
   const u = String(url ?? '').trim();
-  if (!u) fail('invalid', 'a page producer needs "url"');
+  if (!u) fail('invalid', 'a page needs a URL');
   if (/^[a-z][a-z0-9+.-]*:/i.test(u)) return u;
   if (typeof httpUrl !== 'string' || !httpUrl) fail('no-http-url', `page "${u}" is relative and the hub URL (STUDIO_HTTP_URL) is not known`);
   return new URL(u, httpUrl).href;
@@ -807,18 +808,52 @@ function videoOut(elements, links, from, producer, { prefix = 'v', caps = LAYER_
   links.push([from, `${prefix}conv`], [`${prefix}conv`, `${prefix}caps`], [`${prefix}caps`, `${prefix}out`]);
 }
 
-/** An audio branch into an intersink: `<from>` → audioconvert → audioresample → intersink `<producer>`. */
-function audioOut(elements, links, from, producer, { prefix = 'a' } = {}) {
+/** An audio branch into an intersink: `<from>` → audioconvert → audioresample → [volume] → intersink `<producer>`. */
+function audioOut(elements, links, from, producer, { prefix = 'a', volume = false } = {}) {
   elements[`${prefix}conv`] = el('audioconvert');
   elements[`${prefix}res`] = el('audioresample');
+  // gst-inspect intersink: "producer-name : Producer Name to use" String.
   elements[`${prefix}out`] = el('intersink', { 'producer-name': producer });
-  links.push([from, `${prefix}conv`], [`${prefix}conv`, `${prefix}res`], [`${prefix}res`, `${prefix}out`]);
+  links.push([from, `${prefix}conv`], [`${prefix}conv`, `${prefix}res`]);
+  if (volume) {
+    // A media input's own fader: derive writes 0 while the last frame is held, so the held segment is silent.
+    elements[`${prefix}vol`] = el('volume');
+    links.push([`${prefix}res`, `${prefix}vol`], [`${prefix}vol`, `${prefix}out`]);
+  } else {
+    links.push([`${prefix}res`, `${prefix}out`]);
+  }
+}
+
+/**
+ * A browser page as a video source: Linux `wpesrc`, macOS/Windows `cefsrc` + `cefdemux`, capped BGRA into the
+ * intersink `producer`. The `page` producer and the `page` input share it; `status.browser` says which engine
+ * source exists (`wpe`/`cef`), and without one the graph fails `no-browser`.
+ */
+function pageVideo(elements, links, status, url, { producer, width, height, rate }) {
+  const caps = `video/x-raw,format=BGRA,width=${width},height=${height},framerate=${rate},pixel-aspect-ratio=1/1`;
+  if (status?.browser === 'wpe') {
+    // docs 1.28 wpesrc: "location" gchararray "The URL to display"; "draw-background" gboolean "Whether to draw the WebView background".
+    elements.src = el('wpesrc', { location: url, 'draw-background': false });
+    elements.caps = el('capsfilter', { caps });
+    elements.out = el('intersink', { 'producer-name': producer });
+    links.push(['src.video', 'caps'], ['caps', 'out']);
+  } else if (status?.browser === 'cef') {
+    // gstcefsrc (not installed here; from its README): `cefsrc url=… ! video/x-raw,width=…,height=…,framerate=… ! cefdemux name=d d.video ! …`.
+    // cefsrc outputs BGRA video carrying the page's audio as meta; cefdemux splits it into 'video' and audio pads.
+    elements.src = el('cefsrc', { url });
+    elements.caps = el('capsfilter', { caps });
+    elements.demux = el('cefdemux');
+    elements.out = el('intersink', { 'producer-name': producer });
+    links.push(['src', 'caps'], ['caps', 'demux'], ['demux.video', 'out']);
+  } else {
+    fail('no-browser', 'the engine has no browser source (gst.status.browser is neither wpe nor cef)');
+  }
 }
 
 // ── inputs (playout=in=<i>) ──
 
 /** The input kinds `inputGraph` builds; `whip` comes with T30 and is `unsupported` here. */
-export const INPUT_KINDS = Object.freeze(['rtsp', 'srt', 'uri', 'device', 'ndi', 'decklink']);
+export const INPUT_KINDS = Object.freeze(['rtsp', 'srt', 'uri', 'device', 'ndi', 'decklink', 'page', 'media', 'color']);
 
 /** The latency (ms) of an srt or rtsp input whose record has none (A10). */
 const DEFAULT_LATENCY = 200;
@@ -874,6 +909,17 @@ export function inputUri(input) {
   return raw;
 }
 
+/** A short stable tag of a file path, used in a media input's source element name (a new file is a new decoder). */
+function fileTag(file) {
+  let hash = 2166136261;
+  const text = String(file);
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 /**
  * The graph of input `id` (`playout.input.<i>`): its video at intersink `in=<i>=v`, its audio at `in=<i>=a`.
  * - `rtsp`: rtspsrc itself (A10): the record's latency (200 ms by default), a decodebin on each stream, and the
@@ -884,9 +930,57 @@ export function inputUri(input) {
  *   selects the sender, `bandwidth` its receive mode, `stream` drops one branch.
  * - `decklink`: decklinkvideosrc (always, also for audio-only, drained to a fakesink) and decklinkaudiosrc on the
  *   same device; `stream` drops one branch. See `decklinkSettings`.
+ * - `page`: a browser page (`pageUrl`, `width`, `height`, `frameRate`) through the engine's `wpesrc`/`cefsrc`,
+ *   e.g. an OGraf renderer output. The page has no sound, so the input publishes silence at `in=<i>=a` (a layer
+ *   that uses an input always looks for its audio branch).
+ * - `media`: a media channel's file (`channel`), through `uridecodebin3`; the channel's `live` record also becomes
+ *   the input graph's transport (`opts.live`, `opts.hasAudio`), so the engine holds the last frame at EOS or loops.
+ *   A still image has no transport: `imagefreeze` makes its one frame a live stream, and a blank still is black.
+ *   An audio file (MP3) decodes into `in=<i>=a` with a black picture on `in=<i>=v`.
+ * - `color`: a solid colour (`color`) from a live `videotestsrc` (a 16:9 frame, so the Multiview shows a full
+ *   picture), plus silence at `in=<i>=a` for a layer's audio branch.
  * `whip` comes with T30 (GraphError `unsupported`).
  */
-export function inputGraph(id, input, status, devices = []) {
+/**
+ * The capture modes a device's caps offer, as `1920x1080@30` / `1920x1080` strings: 16:9 modes first, then
+ * the largest and fastest. A mode is only listed when its framerate is a whole number (the capture-mode field's
+ * grammar); ranges and fractional NTSC rates are skipped.
+ */
+export function deviceModes(caps) {
+  const modes = new Map();
+  for (const text of Array.isArray(caps) ? caps : []) {
+    const w = /(?:^|,)\s*width=(?:\(int\))?(\d+)/.exec(String(text));
+    const h = /(?:^|,)\s*height=(?:\(int\))?(\d+)/.exec(String(text));
+    if (!w || !h) continue;
+    const width = Number(w[1]);
+    const height = Number(h[1]);
+    if (!(width > 0) || !(height > 0)) continue;
+    const f = /(?:^|,)\s*framerate=(?:\(fraction\))?(\d+)\/(\d+)/.exec(String(text));
+    let fps = null;
+    if (f) {
+      const value = Number(f[1]) / Number(f[2]);
+      if (!Number.isFinite(value) || !Number.isInteger(value) || value <= 0) continue;
+      fps = value;
+    }
+    const key = `${width}x${height}${fps ? `@${fps}` : ''}`;
+    modes.set(key, { width, height, fps, wide: Math.abs(width / height - 16 / 9) < 0.02 });
+  }
+  return [...modes]
+    .sort(([, a], [, b]) => Number(b.wide) - Number(a.wide) || b.width * b.height - a.width * a.height || (b.fps ?? 0) - (a.fps ?? 0))
+    .map(([key]) => key);
+}
+
+/** `1920x1080@30` → `{ width: 1920, height: 1080, frameRate: 30 }`; null when empty or malformed. */
+export function parseDeviceMode(value) {
+  const m = /^(\d{2,4})x(\d{2,4})(?:@(\d{1,3}))?$/.exec(String(value ?? '').trim());
+  if (!m) return null;
+  const width = Number(m[1]);
+  const height = Number(m[2]);
+  const frameRate = m[3] ? Number(m[3]) : null;
+  return width > 0 && height > 0 ? { width, height, frameRate } : null;
+}
+
+export function inputGraph(id, input, status, devices = [], opts = {}) {
   if (!isObj(input)) fail('invalid', `input "${id}" has no record`);
   const key = graphKey(inputGraphId(id));
   const elements = {};
@@ -937,8 +1031,18 @@ export function inputGraph(id, input, status, devices = []) {
     if (typeof device.element !== 'string' || !device.element) fail('no-device', `input "${id}": device "${device.id}" names no element`);
     elements.src = el(device.element, isObj(device.props) ? { ...device.props } : undefined);
     const cls = String(device.class ?? '');
-    if (cls.startsWith('Video/')) videoOut(elements, links, 'src', `in=${id}=v`);
-    else if (cls.startsWith('Audio/')) audioOut(elements, links, 'src', `in=${id}=a`);
+    if (cls.startsWith('Video/')) {
+      const mode = parseDeviceMode(input.deviceMode);
+      if (mode) {
+        elements.mode = el('capsfilter', {
+          caps: `video/x-raw,width=${mode.width},height=${mode.height}${mode.frameRate ? `,framerate=${mode.frameRate}/1` : ''}`,
+        });
+        links.push(['src', 'mode']);
+        videoOut(elements, links, 'mode', `in=${id}=v`);
+      } else {
+        videoOut(elements, links, 'src', `in=${id}=v`);
+      }
+    } else if (cls.startsWith('Audio/')) audioOut(elements, links, 'src', `in=${id}=a`);
     else fail('no-device', `input "${id}": device "${device.id}" is a ${cls || 'device of no class'}, not a video or audio source`);
   } else if (input.kind === 'ndi') {
     const where = `input "${id}"`;
@@ -994,6 +1098,74 @@ export function inputGraph(id, input, status, devices = []) {
       });
       audioOut(elements, links, 'asrc', `in=${id}=a`);
     }
+  } else if (input.kind === 'page') {
+    const url = pageUrl(input.pageUrl, opts.httpUrl);
+    const width = Number.isInteger(input.width) ? input.width : 1920;
+    const height = Number.isInteger(input.height) ? input.height : 1080;
+    const rate = fraction(input.frameRate ?? 50);
+    pageVideo(elements, links, status, url, { producer: `in=${id}=v`, width, height, rate });
+    // A page carries no sound: silence keeps the layer's audio source (`in=<id>=a`) connected.
+    elements.silence = el('audiotestsrc', { wave: 'silence', 'is-live': true });
+    audioOut(elements, links, 'silence', `in=${id}=a`);
+  } else if (input.kind === 'media') {
+    // A media input follows a media channel's live record: the file is the channel's, the transport (play, pause,
+    // seek, loop) is its `gst.graph.playout=in=<i>.transport`, and the engine holds the last frame at EOS or loops
+    // while the channel loops. Without a file there is nothing to play.
+    const file = isObj(opts.live) ? opts.live.file : null;
+    if (typeof file !== 'string' || !file) return [];
+    const image = opts.live.itemKind === 'image' || mediaKindOfFile(file) === 'image';
+    const audioOnly = opts.live.itemKind === 'audio' || mediaKindOfFile(file) === 'audio';
+    // A blanked still shows black, not its last picture; it still needs a live branch for a layer's audio side.
+    if (image && opts.live.blank === true) {
+      colourSource(elements, links, 'blank', '#000000', fraction(50), { width: 320, height: 180 });
+      elements.q_blank = el('queue');
+      videoOut(elements, links, 'q_blank', `in=${id}=v`);
+      elements.silence = el('audiotestsrc', { wave: 'silence', 'is-live': true });
+      audioOut(elements, links, 'silence', `in=${id}=a`, { volume: true });
+      return [{ key, value: graph(elements, links) }];
+    }
+    // The source element is named after the file: a new file is a new decoder, never a `uri` swapped under a
+    // running (or EOS-ed) `uridecodebin3`, which would keep the old stream. The graph id and its status stay.
+    const src = `src_${fileTag(file)}`;
+    elements[src] = el('uridecodebin3', { uri: fileUri(opts.filesDir, file) });
+    if (audioOnly) {
+      // An audio file has no video pad: publish a black picture so a layer's video side and the Multiview cell
+      // connect, and let the transport drive the sound.
+      colourSource(elements, links, 'audio', '#000000', fraction(50), { width: 320, height: 180 });
+      elements.q_audio = el('queue');
+      videoOut(elements, links, 'q_audio', `in=${id}=v`);
+      if (opts.hasAudio !== false) audioOut(elements, links, `${src}.audio`, `in=${id}=a`, { volume: true });
+      else {
+        elements.silence = el('audiotestsrc', { wave: 'silence', 'is-live': true });
+        audioOut(elements, links, 'silence', `in=${id}=a`, { volume: true });
+      }
+      return [{ key, value: graph(elements, links) }];
+    }
+    if (image) {
+      // A still has no transport (see `inputTransport`): imagefreeze turns its one decoded frame into a live
+      // stream, so a viewer that connects after the decode still gets a picture (the Multiview's input cell).
+      elements[`${src}_freeze`] = el('imagefreeze', { 'is-live': true });
+      links.push([`${src}.video`, `${src}_freeze`]);
+      videoOut(elements, links, `${src}_freeze`, `in=${id}=v`);
+    } else {
+      videoOut(elements, links, `${src}.video`, `in=${id}=v`);
+    }
+    // The backend probes the file: a still or a silent clip has no audio pad, and asking for one would not preroll.
+    // A layer that uses the input always looks for its audio branch, so the graph publishes silence instead.
+    if (opts.hasAudio !== false) audioOut(elements, links, `${src}.audio`, `in=${id}=a`, { volume: true });
+    else {
+      elements.silence = el('audiotestsrc', { wave: 'silence', 'is-live': true });
+      audioOut(elements, links, 'silence', `in=${id}=a`, { volume: true });
+    }
+  } else if (input.kind === 'color') {
+    // A solid colour as a live source. 320×180 keeps it 16:9 (the Multiview card and a WHEP viewer show a full
+    // frame) at almost no bandwidth; the mixer scales it like any input. Silence keeps a layer's audio branch
+    // connected, exactly as a page input does.
+    colourSource(elements, links, 'color', input.color, fraction(input.frameRate ?? 50), { width: 320, height: 180 });
+    elements.q_color = el('queue');
+    videoOut(elements, links, 'q_color', `in=${id}=v`);
+    elements.silence = el('audiotestsrc', { wave: 'silence', 'is-live': true });
+    audioOut(elements, links, 'silence', `in=${id}=a`);
   } else {
     fail('unsupported', `input "${id}": kind "${input.kind}" is not supported yet`);
   }
@@ -1056,26 +1228,9 @@ export function producerGraph(c, n, side, producer, status, opts = {}) {
   const width = producer.width ?? ch.width ?? 1920;
   const height = producer.height ?? ch.height ?? 1080;
   const rate = fraction(producer.frameRate ?? ch.frameRate ?? 50);
-  const caps = `video/x-raw,format=BGRA,width=${width},height=${height},framerate=${rate},pixel-aspect-ratio=1/1`;
   const elements = {};
   const links = [];
-  if (status?.browser === 'wpe') {
-    // docs 1.28 wpesrc: "location" gchararray "The URL to display"; "draw-background" gboolean "Whether to draw the WebView background".
-    elements.src = el('wpesrc', { location: url, 'draw-background': false });
-    elements.caps = el('capsfilter', { caps });
-    elements.out = el('intersink', { 'producer-name': `${name}=v` });
-    links.push(['src.video', 'caps'], ['caps', 'out']);
-  } else if (status?.browser === 'cef') {
-    // gstcefsrc (not installed here; from its README): `cefsrc url=… ! video/x-raw,width=…,height=…,framerate=… ! cefdemux name=d d.video ! …`.
-    // cefsrc outputs BGRA video carrying the page's audio as meta; cefdemux splits it into 'video' and audio pads.
-    elements.src = el('cefsrc', { url });
-    elements.caps = el('capsfilter', { caps });
-    elements.demux = el('cefdemux');
-    elements.out = el('intersink', { 'producer-name': `${name}=v` });
-    links.push(['src', 'caps'], ['caps', 'demux'], ['demux.video', 'out']);
-  } else {
-    fail('no-browser', 'the engine has no browser source (gst.status.browser is neither wpe nor cef)');
-  }
+  pageVideo(elements, links, status, url, { producer: `${name}=v`, width, height, rate });
   return [{ key, value: graph(elements, links) }];
 }
 
@@ -1105,12 +1260,13 @@ function sideSource(c, n, side, producer, kind, opts = {}) {
  * capsfilter (the mixer scales the frame to its pad) → queue `q_<sfx>`. A `color` layer and the channel's background
  * are built the same way.
  */
-function colourSource(elements, links, sfx, color, rate) {
+function colourSource(elements, links, sfx, color, rate, { width = 16, height = 16 } = {}) {
   // gst-inspect videotestsrc: "pattern" Enum (solid-color); "foreground-color : Foreground color to use (big-endian
   // ARGB)" Unsigned Integer; "is-live : Whether to act as a live source" Boolean. A small BGRA frame carries the
-  // colour and its alpha (checked: 0x80FF8000 → bytes 00 80 ff 80); the mixer scales it to the layer.
+  // colour and its alpha (checked: 0x80FF8000 → bytes 00 80 ff 80); the mixer scales it to the layer. A colour
+  // input uses a 16:9 frame so the Multiview card is a full picture, not a square.
   elements[`src_${sfx}`] = el('videotestsrc', { pattern: 'solid-color', 'foreground-color': colorArgb(color), 'is-live': true });
-  elements[`caps_${sfx}`] = el('capsfilter', { caps: `video/x-raw,format=BGRA,width=16,height=16,framerate=${rate}` });
+  elements[`caps_${sfx}`] = el('capsfilter', { caps: `video/x-raw,format=BGRA,width=${width},height=${height},framerate=${rate}` });
   links.push([`src_${sfx}`, `caps_${sfx}`], [`caps_${sfx}`, `q_${sfx}`]);
 }
 
@@ -1622,6 +1778,17 @@ export function inputRecordProblem(record) {
     if (['srt', 'rtsp', 'uri'].includes(record.kind)) inputUri(record);
     else if (record.kind === 'ndi') ndiSettings(record, { mode: 'input', where: 'ndi input' });
     else if (record.kind === 'decklink') decklinkSettings(record, { where: 'decklink input' });
+    else if (record.kind === 'page') pageUrl(record.pageUrl, 'http://localhost');
+    else if (record.kind === 'media') {
+      // The media channel the input follows; the file and the transport come from `media.<channel>.live`.
+      if (typeof record.channel !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(record.channel)) {
+        fail('invalid', 'a media input needs a media channel id in "channel"');
+      }
+    } else if (record.kind === 'color') {
+      // The solid colour the input produces; `rgba` refuses a malformed value before a graph is built.
+      if (typeof record.color !== 'string' || !record.color) fail('invalid', 'a color input needs a colour in "color"');
+      rgba(record.color);
+    }
   } catch (err) {
     if (err instanceof GraphError) return err.message;
     throw err;

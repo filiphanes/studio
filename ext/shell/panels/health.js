@@ -4,7 +4,7 @@ import { fmtNum } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t, localized } from '@studio/i18n';
 import { extensionList, onExtensionsChange } from '@studio/extensions';
-import { STATUS_RANK, statusInfo, storeColumns, storedColumns, useStyle } from '../common.js';
+import { STATUS_RANK, statusInfo, useStyle } from '../common.js';
 
 export const icon = 'health'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 
@@ -21,8 +21,8 @@ export function mount(el, ctx) {
     rowVersion: (x) => `${x.status}|${x.pid ?? ''}|${x.restarts ?? 0}|${localized(x, 'name')}`,
     empty: t('ext.none'),
     sort: { column: 'name', dir: 1 },
-    hidden: storedColumns(ctx, 'healthExtCols'),
-    onColumnsChange: storeColumns(ctx, 'healthExtCols'),
+    state: ctx.state,
+    store: 'healthExtCols',
     columns: [
       {
         id: 'status',
@@ -55,8 +55,8 @@ export function mount(el, ctx) {
     rowVersion: (e) => `${e.service}|${e.subject}|${e.num_requests ?? 0}|${e.num_errors ?? 0}|${e.average_processing_time ?? 0}|${e.last_error ?? ''}`,
     empty: t('health.svcNone'),
     sort: { column: 'service', dir: 1 },
-    hidden: storedColumns(ctx, 'healthSvcCols'),
-    onColumnsChange: storeColumns(ctx, 'healthSvcCols'),
+    state: ctx.state,
+    store: 'healthSvcCols',
     columns: [
       {
         id: 'status',

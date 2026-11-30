@@ -158,6 +158,9 @@ export function mount(el, ctx) {
     rowClass: (r) => (r.op === 'del' ? 'rec-del' : r.initial ? 'rec-initial' : ''),
     limit: LIMIT,
     empty: t('recorder.empty'),
+    hidden: ['rev'],
+    state: ctx.state,
+    store: 'recorderCols',
     columns: [
       { id: 'time', title: t('recorder.time'), width: '92px', mono: true, sortable: true, value: (r) => r.at, cell: (r) => stamp(r.at), className: 'rec-time' },
       { id: 'key', title: t('recorder.key'), width: 'minmax(150px, 34%)', mono: true, sortable: true, value: (r) => r.key, cell: (r) => r.key, className: 'rec-key' },
@@ -176,7 +179,6 @@ export function mount(el, ctx) {
       },
       { id: 'rev', title: t('recorder.rev'), width: '58px', mono: true, sortable: true, value: (r) => r.revision ?? 0, cell: (r) => `r${r.revision || '?'}`, className: 'rec-rev' },
     ],
-    hidden: ['rev'],
     actions: {
       width: '38px',
       title: '',

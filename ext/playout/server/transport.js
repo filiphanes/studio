@@ -18,10 +18,14 @@
  *   transport keys do not apply. Its `blank` is folded into `paused` (`mediaElapsed` holds a blank record at its
  *   position exactly like a paused one), so the engine's playhead stays on the source channel's. Without a record
  *   there is no transport.
+ * - **`media` input:** a `playout.input.<i>` of kind `media` follows its media channel's `live` record exactly as
+ *   the `transport` producer does (`inputTransport`), on the input graph's own key. The engine's EOS rule then
+ *   applies to the input: loop while the channel loops, otherwise hold the last frame. A still image has no
+ *   transport at all: its graph is an `imagefreeze` stream, so a viewer that connects after the decode still sees it.
  * - **any other producer** (or none) has no transport.
  */
-import { MEDIA_DEFAULTS } from '../../../public/media-channel.js';
-import { layerGraphId } from './names.js';
+import { MEDIA_DEFAULTS, mediaEnded, mediaKindOfFile, mediaLimit } from '../../../public/media-channel.js';
+import { inputGraphId, layerGraphId } from './names.js';
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const num = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
@@ -29,6 +33,63 @@ const bool = (v, fallback) => (typeof v === 'boolean' ? v : fallback);
 
 /** The transport key of a layer side's producer graph. */
 export const transportKey = (channel, layer, side) => `gst.graph.${layerGraphId(channel, layer, side)}.transport`;
+/** The transport key of an input graph (a media input follows its media channel's live record). */
+export const inputTransportKey = (input) => `gst.graph.${inputGraphId(input)}.transport`;
+/** The media input's own audio fader (the graph's `avol` element), used to mute a held last frame. */
+export const inputVolumeKey = (input) => `gst.graph.${inputGraphId(input)}.prop.avol.audio`;
+/** How much of the tail a held video loops (s): about two frames at 50 fps. */
+export const INPUT_HOLD_SECONDS = 0.04;
+
+/**
+ * Whether a media input has reached the end of a non-looping video: its last frame must be held for every viewer
+ * (a paused graph keeps the frame only for consumers already attached, so a new Multiview cell or a channel
+ * rebuild would see black). Stills are excluded (imagefreeze) and audio files end normally.
+ */
+export function inputHold(input, live, now = Date.now()) {
+  if (!isObj(input) || input.kind !== 'media' || !isObj(live)) return false;
+  if (live.itemKind === 'image' || mediaKindOfFile(live.file) === 'image') return false;
+  if (live.itemKind === 'audio' || mediaKindOfFile(live.file) === 'audio') return false;
+  if (live.loop === true || live.paused === true || live.blank === true) return false;
+  return mediaEnded(live, now);
+}
+
+/**
+ * A media-channel live record as the engine's Transport record, or null when it plays no file. The record already
+ * has the field names the engine reads; `blank` is folded into `paused`, as on a `transport` producer.
+ */
+function liveTransport(live) {
+  if (!isObj(live) || typeof live.file !== 'string' || !live.file) return null;
+  const rec = {
+    file: live.file,
+    paused: live.paused === true || live.blank === true,
+    position: num(live.position, MEDIA_DEFAULTS.position),
+    startedAt: num(live.startedAt, MEDIA_DEFAULTS.startedAt),
+    speed: num(live.speed, MEDIA_DEFAULTS.speed),
+    loop: live.loop === true,
+    start: num(live.start, MEDIA_DEFAULTS.start),
+    end: num(live.end, MEDIA_DEFAULTS.end),
+  };
+  if (num(live.duration, 0) > 0) rec.duration = live.duration;
+  return rec;
+}
+
+/**
+ * The transport of a media input (`playout.input.<i>` kind `media`), or null for any other input / no file.
+ * A non-looping video at its out point holds its last frame by looping a short tail (the graph's audio is muted
+ * by `inputVolumeKey` while it holds); the transport keeps the original `startedAt`, so the derived value is
+ * stable until the Media channel changes.
+ */
+export function inputTransport(input, live, now = Date.now()) {
+  if (!isObj(input) || input.kind !== 'media' || !isObj(live)) return null;
+  // A still has no playhead: its graph is an `imagefreeze` stream (see `inputGraph`), and a transport would make
+  // the engine seek a media that ends at 0 s. A blanked still is a black frame in that graph.
+  if (live.itemKind === 'image' || mediaKindOfFile(live.file) === 'image') return null;
+  const base = liveTransport(live);
+  if (!base || !inputHold(input, live, now)) return base;
+  const limit = mediaLimit(live);
+  const start = Math.max(0, limit - INPUT_HOLD_SECONDS);
+  return { ...base, paused: false, position: start, loop: true, start, end: limit };
+}
 
 /**
  * The Transport record of a layer side, or null when its producer has none.
@@ -59,16 +120,8 @@ export function transportRecord(producer, layer = {}, { startedAt, duration, liv
   }
   if (producer.type === 'transport') {
     if (!isObj(live)) return null;
-    const rec = {
-      file: typeof live.file === 'string' ? live.file : MEDIA_DEFAULTS.file,
-      paused: live.paused === true || live.blank === true,
-      position: num(live.position, MEDIA_DEFAULTS.position),
-      startedAt: num(live.startedAt, MEDIA_DEFAULTS.startedAt),
-      speed: num(live.speed, MEDIA_DEFAULTS.speed),
-      loop: live.loop === true,
-      start: num(live.start, MEDIA_DEFAULTS.start),
-      end: num(live.end, MEDIA_DEFAULTS.end),
-    };
+    const rec = liveTransport(live);
+    if (!rec) return null;
     const own = num(live.duration, 0) > 0 ? live.duration : known;
     if (own !== undefined) rec.duration = own;
     return rec;

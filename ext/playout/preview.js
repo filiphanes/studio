@@ -51,7 +51,7 @@ export function frameRect(el, aspect) {
  * @returns {{
  *   stage: HTMLDivElement, video: HTMLVideoElement, overlay: HTMLDivElement,
  *   setTarget: (target: string|null) => void, setEnabled: (on: boolean) => void,
- *   retry: () => void, state: () => string, target: () => string|null
+ *   retry: () => void, dispose: () => void, state: () => string, target: () => string|null
  * }}
  */
 export function createPreview(ctx, { target = null, label = '', className = '' } = {}) {
@@ -163,14 +163,17 @@ export function createPreview(ctx, { target = null, label = '', className = '' }
   });
   ro.observe(stage);
 
-  ctx.addDisposer(() => {
+  /** Release this preview now (a panel that removes its surface before unmount); idempotent. */
+  const dispose = () => {
+    if (disposed) return;
     disposed = true;
     ro.disconnect();
     const old = client;
     client = null;
     if (old) void old.stop().catch(() => {});
     if (video.srcObject) video.srcObject = null;
-  });
+  };
+  ctx.addDisposer(dispose);
 
   void sync();
   return {
@@ -180,6 +183,7 @@ export function createPreview(ctx, { target = null, label = '', className = '' }
     setTarget,
     setEnabled,
     retry,
+    dispose,
     state: () => stage.dataset.previewState ?? 'stopped',
     target: () => current,
   };

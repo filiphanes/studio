@@ -384,6 +384,10 @@ test(
       await page.eval(`document.querySelector('.sw-cut').click()`);
       await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam2', { timeout: 5000, what: 'CUT to take the preview' });
       await until(() => page.eval(`document.querySelector('.sw-bus.program .sw-src[data-source="input:cam2"]').classList.contains('on-air')`), { what: 'the CUT tally' });
+      // The CUT still swaps: the picture it replaced is the new preview (the program click's own cut transition
+      // must not travel with that picture and turn the next CUT into a consume).
+      await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.next?.input === 'cam1', { what: 'the CUT stages the replaced picture' });
+      await until(() => page.eval(`document.querySelector('.sw-bus.preview .sw-src[data-source="input:cam1"]').classList.contains('is-next')`), { what: 'the preview tally after CUT' });
 
       // The same input in program and preview keeps both tallies.
       await page.eval(`document.querySelector('.sw-bus.preview .sw-src[data-source="input:cam2"]').click()`);
@@ -428,6 +432,176 @@ test(
       await until(async () => (await bus.kv.fetch('playout.main.layer.20.producer')) === undefined, { timeout: 5000, what: 'the held clear' });
     }
 
+    assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
+  },
+);
+
+test(
+  'playout channels: add one, edit its record in the Inspector, remove it with a hold',
+  { timeout: 120_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined },
+  async (t) => {
+    const tree = {
+      type: 'split',
+      id: 's1',
+      direction: 'horizontal',
+      ratio: 0.6,
+      a: { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'playout/channels' }], activePanel: 't1' },
+      b: { type: 'pane', id: 'p2', tabs: [{ id: 't2', panel: 'playout/inspector' }], activePanel: 't2' },
+    };
+    const hub = await startHub({
+      seed: {
+        'config.ext.playout': { enabled: true },
+        'layout.playout-channels': { id: 'playout-channels', name: 'Playout channels', order: 0, tree },
+        'channel.playout.main': channel,
+      },
+    });
+    const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+    const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
+    const DEBUG_PORT = await freePort();
+    const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=' + DEBUG_PORT, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--user-data-dir=' + profile, 'about:blank']);
+    chrome.stderr.on('data', () => {});
+    t.after(async () => {
+      chrome.kill('SIGKILL');
+      bus.close();
+      await wait(200);
+      await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});
+      await hub.stop();
+    });
+
+    await until(() => bus.status === 'online', { what: 'bus' });
+    await until(async () => (await bus.kv.fetch('ext.playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
+    const page0 = await until(async () => {
+      const targets = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json();
+      return targets.find((x) => x.type === 'page');
+    }, { what: 'CDP page target' });
+    const page = await cdp(page0.webSocketDebuggerUrl).init();
+    await page.navigate(`http://127.0.0.1:${hub.port}/`);
+    await until(() => page.eval(`document.readyState === 'complete'`), { what: 'the first page load' });
+    await page.eval(`localStorage.setItem('studio.lang', 'en')`);
+    await page.navigate(`http://127.0.0.1:${hub.port}/playout-channels`);
+
+    // The seeded channel is the one row, with its format.
+    await until(() => page.eval(`document.querySelectorAll('[data-channel-name]').length === 1`), { timeout: 20_000, what: 'the seeded channel row' });
+    assert.equal(await page.eval(`document.querySelector('[data-channel-name]').textContent`), 'Program');
+    assert.equal(await page.eval(`document.querySelector('[data-channel-width]').textContent`), '1920');
+    assert.equal(await page.eval(`document.querySelector('[data-channel-height]').textContent`), '1080');
+    assert.equal(await page.eval(`document.querySelector('[data-channel-frame-rate]').textContent`), '50');
+    assert.equal(await page.eval(`document.querySelector('[data-channel-sample-rate]').textContent`), '48000');
+    assert.equal(await page.eval(`document.querySelector('[data-channel-audio-channels]').textContent`), '2');
+
+    // Add one at the first preset: a full schema-valid record, named from the catalog.
+    await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Add channel').click()`);
+    await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === '1920 × 1080')`), { what: 'the add-channel menu' });
+    await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === '1920 × 1080').click()`);
+    const key = await until(async () => (await bus.kv.keys('channel.playout.>')).find((k) => k !== 'channel.playout.main'), { timeout: 10_000, what: 'the new channel record' });
+    const record = await bus.kv.fetch(key);
+    assert.equal(record.name, 'Channel 1');
+    assert.equal(record.order, 1);
+    assert.equal(record.width, 1920);
+    assert.equal(record.height, 1080);
+    assert.equal(record.frameRate, 50);
+    assert.equal(record.sampleRate, 48000);
+    assert.equal(record.audioChannels, 2);
+    assert.equal(record.background, '#000000');
+    assert.equal(record.tally, false);
+
+    // The new channel is selected for the Inspector, whose form edits the whole record.
+    await until(() => page.eval(`document.querySelectorAll('[data-channel-name]').length === 2`), { what: 'two channel rows' });
+    await until(() => page.eval(`document.querySelector('.ch-tbl .sc-tbl-row.sel [data-channel-name]')?.textContent === 'Channel 1'`), { what: 'the selected channel row' });
+    await until(() => page.eval(`!!document.querySelector('[data-inspector-record="${key}"] input[id$="-name"]')`), { timeout: 10_000, what: 'the channel form in the Inspector' });
+    await page.eval(`(() => { const i = document.querySelector('[data-inspector-record="${key}"] input[id$="-name"]'); i.value = 'Stage'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(async () => (await bus.kv.fetch(key))?.name === 'Stage', { timeout: 5000, what: 'the channel name write' });
+    await until(() => page.eval(`[...document.querySelectorAll('[data-channel-name]')].some((e) => e.textContent === 'Stage')`), { what: 'the renamed row' });
+
+    // Removal is destructive and held, like an input or a layer.
+    await page.eval(`(() => {
+      const row = [...document.querySelectorAll('.ch-tbl .sc-tbl-row')].find((r) => r.querySelector('[data-channel-name]')?.textContent === 'Stage');
+      row.querySelector('.sc-row-actions button').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+    })()`);
+    await wait(900);
+    await page.eval(`(() => {
+      const row = [...document.querySelectorAll('.ch-tbl .sc-tbl-row')].find((r) => r.querySelector('[data-channel-name]')?.textContent === 'Stage');
+      row?.querySelector('.sc-row-actions button')?.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }));
+    })()`);
+    await until(async () => (await bus.kv.fetch(key)) === undefined, { timeout: 5000, what: 'the held channel remove' });
+    await until(() => page.eval(`document.querySelectorAll('[data-channel-name]').length === 1`), { what: 'the remaining channel row' });
+    assert.equal(await page.eval(`document.querySelector('[data-channel-name]').textContent`), 'Program');
+
+    assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
+  },
+);
+
+test(
+  'playout channels survive a refresh: the selected channel and the records are still there',
+  { timeout: 120_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined },
+  async (t) => {
+    const tree = {
+      type: 'split',
+      id: 's1',
+      direction: 'horizontal',
+      ratio: 0.55,
+      a: { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'playout/layers' }], activePanel: 't1' },
+      b: { type: 'pane', id: 'p2', tabs: [{ id: 't2', panel: 'playout/channels' }], activePanel: 't2' },
+    };
+    const hub = await startHub({
+      seed: {
+        'config.ext.playout': { enabled: true },
+        'layout.playout-refresh': { id: 'playout-refresh', name: 'Playout refresh', order: 0, tree },
+        'channel.playout.main': channel,
+        'channel.playout.side': { ...channel, name: 'Side', order: 1, tally: false },
+      },
+    });
+    const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+    const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
+    const DEBUG_PORT = await freePort();
+    const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=' + DEBUG_PORT, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--user-data-dir=' + profile, 'about:blank']);
+    chrome.stderr.on('data', () => {});
+    t.after(async () => {
+      chrome.kill('SIGKILL');
+      bus.close();
+      await wait(200);
+      await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});
+      await hub.stop();
+    });
+
+    await until(() => bus.status === 'online', { what: 'bus' });
+    await until(async () => (await bus.kv.fetch('ext.playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
+    const page0 = await until(async () => {
+      const targets = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json();
+      return targets.find((x) => x.type === 'page');
+    }, { what: 'CDP page target' });
+    const page = await cdp(page0.webSocketDebuggerUrl).init();
+    await page.navigate(`http://127.0.0.1:${hub.port}/`);
+    await until(() => page.eval(`document.readyState === 'complete'`), { what: 'the first page load' });
+    await page.eval(`localStorage.setItem('studio.lang', 'en')`);
+    await page.navigate(`http://127.0.0.1:${hub.port}/playout-refresh`);
+
+    // Both channels are in the Layers picker and the Channels table.
+    await until(() => page.eval(`(() => {
+      const s = [...document.querySelectorAll('.pane-toolbar select')].find((el) => [...el.options].some((o) => o.textContent === 'Side'));
+      return !!s && [...s.options].some((o) => o.textContent === 'Program');
+    })()`), { timeout: 20_000, what: 'the Layers channel picker' });
+    await until(() => page.eval(`[...document.querySelectorAll('[data-channel-name]')].some((e) => e.textContent === 'Side')`), { timeout: 20_000, what: 'the Side channel row' });
+
+    // Select Side and refresh at once: the panel state is flushed on pagehide, not only after the debounce.
+    await page.eval(`(() => {
+      const s = [...document.querySelectorAll('.pane-toolbar select')].find((el) => [...el.options].some((o) => o.textContent === 'Side'));
+      s.value = 'side';
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await page.navigate(`http://127.0.0.1:${hub.port}/playout-refresh`);
+    await until(() => page.eval(`document.readyState === 'complete'`), { what: 'the refreshed page load' });
+    await until(() => page.eval(`[...document.querySelectorAll('[data-channel-name]')].some((e) => e.textContent === 'Side')`), { timeout: 20_000, what: 'the Side channel row after refresh' });
+    await until(() => page.eval(`(() => {
+      const s = [...document.querySelectorAll('.pane-toolbar select')].find((el) => [...el.options].some((o) => o.textContent === 'Side'));
+      return s?.value === 'side';
+    })()`), { timeout: 20_000, what: 'Side still selected after refresh' });
+    const saved = await until(async () => {
+      const rec = await bus.kv.fetch('layout.playout-refresh');
+      return rec?.tree?.a?.tabs?.[0]?.state?.channel === 'side' && rec;
+    }, { timeout: 10_000, what: 'the layout tab state with channel side' });
+    assert.equal(saved.tree.a.tabs[0].state.channel, 'side');
+    assert.ok(await bus.kv.fetch('channel.playout.side'), 'the Side channel record survives');
     assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
   },
 );

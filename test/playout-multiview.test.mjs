@@ -222,6 +222,7 @@ test('backend grid: cells become layers 1…n with labels, transforms and the ov
     'playout.main.layer.1.transform': { x: 0.1, y: 0.1, width: 0.2, height: 0.2, rotation: 45, crop: { left: 0.1, top: 0, right: 0, bottom: 0 }, opacity: 0.5 },
     'playout.main.layer.2.producer': { type: 'color', color: '#ff0000' },
     'playout.main.layer.2.label': 'stale',
+    'playout.main.layer.3.on': false,
   });
   try {
     await b.run('grid', {
@@ -233,6 +234,8 @@ test('backend grid: cells become layers 1…n with labels, transforms and the ov
     // Cell 1: the producer is a take, the label the input's name and the transform the layout rect with the
     // layer's other fields preserved and opacity forced to 1.
     assert.deepEqual(b.kv.store.get('playout.main.layer.1.producer'), input('cam1'));
+    assert.equal(b.kv.store.get('playout.main.layer.1.on'), true, 'a built cell is visible');
+    assert.equal(b.kv.store.get('playout.main.layer.3.on'), true, 'a cell left off by an earlier take is turned on');
     assert.equal(b.kv.store.get('playout.main.layer.1.label'), 'Camera 1');
     assert.deepEqual(b.kv.store.get('playout.main.layer.1.transform'), {
       x: 0,
@@ -289,6 +292,74 @@ test('backend grid: cells become layers 1…n with labels, transforms and the ov
     near(layer2.height, 1 / 4, 'cell 2 height');
     assert.equal(layer2.opacity, 1);
     assert.equal(b.kv.store.get('playout.main.layer.2.label'), 'color');
+  } finally {
+    b.stop();
+  }
+});
+
+test('backend grid: a known source aspect is contained in its cell instead of stretched', async () => {
+  const b = await startBackend({
+    'channel.playout.main': CHANNEL,
+    'playout.input.portrait': { name: 'Portrait', order: 0, kind: 'rtsp', uri: 'rtsp://example/portrait', audio: { gain: 0, delay: 0 }, aspect: 9 / 16 },
+  });
+  try {
+    await b.run('grid', { channel: 'main', layout: '2x2', cells: [input('portrait')], overlay: false });
+    const t = b.kv.store.get('playout.main.layer.1.transform');
+    // 9:16 inside a 16:9 cell: full height, centred, 81/256 of the cell width.
+    near(t.height, 0.5, 'the portrait fills the cell height');
+    near(t.width, 0.5 * (9 / 16) / (16 / 9), 'the portrait keeps its aspect');
+    near(t.x, (0.5 - 0.5 * (9 / 16) / (16 / 9)) / 2, 'the portrait is centred horizontally');
+    near(t.y, 0, 'the portrait starts at the cell top');
+    near(t.opacity, 1, 'opacity');
+  } finally {
+    b.stop();
+  }
+});
+
+test('backend grid: the capture mode wins over a stale source-aspect hint', async () => {
+  const b = await startBackend({
+    'channel.playout.main': CHANNEL,
+    'gst.devices': [{ id: 'cam0', name: 'FaceTime', class: 'Video/Source', element: 'avfvideosrc', props: {}, caps: ['video/x-raw,width=1920,height=1080,framerate=30/1'] }],
+    'playout.input.cam': { name: 'Cam', order: 0, kind: 'device', device: 'cam0', deviceMode: '1920x1080@30', aspect: 9 / 16, audio: { gain: 0, delay: 0 } },
+  });
+  try {
+    await b.run('grid', { channel: 'main', layout: '2x2', cells: [input('cam')], overlay: false });
+    const t = b.kv.store.get('playout.main.layer.1.transform');
+    near(t.width, 0.5, 'the 16:9 capture mode fills a 16:9 cell');
+    near(t.height, 0.5, 'the 16:9 capture mode fills a 16:9 cell');
+    near(t.x, 0, 'no stale pillarbox');
+    near(t.y, 0, 'no stale pillarbox');
+  } finally {
+    b.stop();
+  }
+});
+
+test('backend multiview: composes every input into a dedicated channel and fits the layout', async () => {
+  const seed = { 'channel.playout.main': CHANNEL };
+  for (let i = 1; i <= 5; i += 1) seed[`playout.input.cam${i}`] = { name: `Camera ${i}`, order: i - 1, kind: 'rtsp', uri: `rtsp://example/${i}`, audio: { gain: 0, delay: 0 } };
+  const b = await startBackend(seed);
+  try {
+    const result = await b.run('multiview', {});
+    assert.equal(result.channel, 'multiview');
+    assert.equal(result.layout, '1+4', 'five inputs fit the one-main + four layout');
+    assert.equal(result.inputs, 5);
+    assert.equal(result.layers, 5);
+    assert.equal(result.overlay, true);
+    const channel = b.kv.store.get('channel.playout.multiview');
+    assert.equal(channel.name, 'Multiview');
+    assert.equal(channel.tally, false);
+    assert.equal(channel.order, 1);
+    for (let i = 1; i <= 5; i += 1) {
+      assert.deepEqual(b.kv.store.get(`playout.multiview.layer.${i}.producer`), input(`cam${i}`));
+      assert.equal(b.kv.store.get(`playout.multiview.layer.${i}.label`), `Camera ${i}`);
+    }
+    assert.deepEqual(b.kv.store.get('playout.multiview.layer.17.producer'), { type: 'page', url: '/ext/playout/overlay.html?channel=multiview' });
+
+    // A caller can choose a channel and layout; the existing dedicated channel is reused, not replaced.
+    const again = await b.run('multiview', { channel: 'multiview', layout: '2x2', overlay: false });
+    assert.equal(again.layout, '2x2');
+    assert.equal(again.inputs, 4);
+    assert.equal(b.kv.store.has('playout.multiview.layer.17.producer'), false, 'overlay false clears the grid overlay');
   } finally {
     b.stop();
   }

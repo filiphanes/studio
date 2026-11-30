@@ -86,7 +86,8 @@ public/                  Browser: served as-is, wired by importmap.json (the hub
   i18n.js, files.js      Translations; the file-storage client
   ui-kit.js              h(), Btn/IconBtn/Field/Row/Card/Grid/Select, channelPicker, <sc-fader>/<sc-meter>/<sc-toggle>/<sc-led>
   icons.js               One monochrome line-icon set: icon(name) / iconEl(value), legacy glyph fallback (also re-exported by ui-kit)
-  table.js               createTable(): one sortable table for panels, column menu, expandable/editable cells, row actions
+  table.js               createTable(): one sortable table for panels, resizable/reorderable columns, column menu, saved setup,
+                         schema-driven editable cells, expandable/editable cells, row actions
   locales/{en,sk}.json   Shell catalogs
 ext/<id>/               Each extension: manifest.json, backend.js, panels/<id>.js, locales/
   shell  dmx  lyrics  bible  ograf  media  rundown  recorder  logic  displays  playout  gst

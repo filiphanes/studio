@@ -1,12 +1,12 @@
 /**
- * Playout Inspector panel: the item selected in Inputs, Outputs, Layers or Audio.
+ * Playout Inspector panel: the item selected in Inputs, Channels, Outputs, Layers or Audio.
  *
- * Selection is shared by the playout panels (../selection.js): an input, one output of a channel, a layer or a
- * channel's master. A layer picked in Layers or Audio is the same item, so its picture and sound are edited in
- * one place. Every editor is the manifest's record schema (public/schema-form.js), merged into the record now
- * in KV at write time and debounced per key, so an operator edits the selected item in one place and a station that
- * connects later converges on the same KV state. The panel owns no state beyond its pending edits: it watches
- * the selected keys, and a selection change replaces the editors at once.
+ * Selection is shared by the playout panels (../selection.js): an input, a channel's record, one output of a
+ * channel, a layer or a channel's master. A layer picked in Layers or Audio is the same item, so its picture and
+ * sound are edited in one place. Every editor is the manifest's record schema (public/schema-form.js), merged
+ * into the record now in KV at write time and debounced per key, so an operator edits the selected item in one
+ * place and a station that connects later converges on the same KV state. The panel owns no state beyond its
+ * pending edits: it watches the selected keys, and a selection change replaces the editors at once.
  */
 export const icon = 'sliders'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { applyAtPath, deref, emptyValue, pathKey } from '@studio/schema-registry';
@@ -53,6 +53,7 @@ export function mount(container, ctx) {
   const { t } = ctx;
   let sel = selection.get();
   let devices = [];
+  const mediaChannels = new Map(); // media channel id → record (the media input's `channel` picker)
   const records = new Map(); // key → value (the selected item's records and its channel)
   const editors = new Map(); // key → { set(value) } (one schema form or the label field)
   const pending = new Map(); // key → { value, edits } (a debounced form write)
@@ -66,6 +67,15 @@ export function mount(container, ctx) {
   const body = h('div', { class: 'px-scroll' });
   const root = h('div', { class: 'px' }, h('style', {}, CSS), head, body);
   container.append(root);
+
+  // The media channels a media input can follow; a change rebuilds an open input form unless the operator is typing.
+  const offMedia = ctx.kv.watch('channel.media.*', (key, value) => {
+    const m = /^channel\.media\.([^.]+)$/.exec(key);
+    if (!m) return;
+    if (value === undefined) mediaChannels.delete(m[1]);
+    else mediaChannels.set(m[1], value);
+    if (!disposed && selection.get().kind === 'input' && !body.contains(document.activeElement)) renderSelection();
+  });
 
   const write = (key, value, opts = {}) => ctx.kv.write(key, value, { message: t('inspector.writeError'), ...opts });
 
@@ -99,7 +109,17 @@ export function mount(container, ctx) {
     let kind = '';
     let name = '';
     let sub = '';
-    if (sel.kind === 'input') {
+    if (sel.kind === 'channel') {
+      const rec = records.get(`channel.playout.${sel.channel}`);
+      kind = t('schemas.channel');
+      name = String(rec?.name ?? sel.channel ?? '');
+      const format = [];
+      if (Number.isInteger(rec?.width) && Number.isInteger(rec?.height)) format.push(`${rec.width}×${rec.height}`);
+      if (Number.isFinite(rec?.frameRate)) format.push(`${rec.frameRate} fps`);
+      if (Number.isFinite(rec?.sampleRate)) format.push(`${rec.sampleRate / 1000} kHz`);
+      if (Number.isInteger(rec?.audioChannels)) format.push(`${rec.audioChannels} ch`);
+      sub = format.join(' · ');
+    } else if (sel.kind === 'input') {
       const key = `playout.input.${sel.id}`;
       const rec = records.get(key);
       const status = records.get(`${key}.status`);
@@ -267,18 +287,39 @@ export function mount(container, ctx) {
   function inputSection(key) {
     recordSection(key, t('inputs.details'), {
       transform(formSchema) {
-        if (!devices.length || !isObj(formSchema.properties?.device)) return formSchema;
-        return {
-          ...formSchema,
-          properties: {
-            ...formSchema.properties,
-            device: {
-              ...formSchema.properties.device,
-              enum: devices.map((d) => d.id),
-              gddOptions: { labels: Object.fromEntries(devices.map((d) => [d.id, String(d.name || d.id)])) },
-            },
-          },
-        };
+        const record = ctx.kv.get(key);
+        const properties = { ...formSchema.properties };
+        let changed = false;
+        if (devices.length && isObj(properties.device)) {
+          const device = devices.find((d) => d.id === record?.device);
+          // The selected device's modes first; the rest stay available when the device field changes.
+          const modes = [...new Set([...(device?.modes ?? []), ...devices.flatMap((d) => d.modes ?? [])])];
+          if (record?.deviceMode && !modes.includes(record.deviceMode)) modes.unshift(record.deviceMode);
+          properties.device = {
+            ...properties.device,
+            enum: devices.map((d) => d.id),
+            gddOptions: { labels: Object.fromEntries(devices.map((d) => [d.id, String(d.name || d.id)])) },
+          };
+          if (modes.length) properties.deviceMode = { ...properties.deviceMode, enum: modes };
+          changed = true;
+        }
+        // The media channels a media input can follow; the picker lists the channel records the Media extension
+        // owns. It is built from the catalog and the `channel.media.*` watch, not from the record, so it exists
+        // before the record's first watch delivery.
+        if (isObj(properties.channel)) {
+          const list = [...mediaChannels.entries()].sort(
+            ([a, ra], [b, rb]) => (Number(ra?.order) || 0) - (Number(rb?.order) || 0) || String(ra?.name || a).localeCompare(String(rb?.name || b)) || a.localeCompare(b),
+          );
+          const ids = list.map(([id]) => id);
+          if (typeof record?.channel === 'string' && record.channel && !ids.includes(record.channel)) ids.unshift(record.channel);
+          const labels = Object.fromEntries(list.map(([id, rec]) => [id, String(rec?.name || id)]));
+          if (typeof record?.channel === 'string' && record.channel && !labels[record.channel]) labels[record.channel] = `${record.channel} (${t('inputs.missingChannel')})`;
+          if (ids.length) {
+            properties.channel = { ...properties.channel, enum: ids, gddOptions: { labels } };
+            changed = true;
+          }
+        }
+        return changed ? { ...formSchema, properties } : formSchema;
       },
     });
   }
@@ -296,6 +337,13 @@ export function mount(container, ctx) {
       body.append(h('div', { class: 'px-empty' }, h('b', {}, t('inspector.none')), h('div', {}, t('inspector.noneHint'))));
       return;
     }
+    if (sel.kind === 'channel') {
+      const key = `channel.playout.${sel.channel}`;
+      if (!sel.channel) return;
+      watch(key, { clear: true });
+      recordSection(key, t('schemas.channel'));
+      return;
+    }
     if (sel.kind === 'input') {
       const key = `playout.input.${sel.id}`;
       watch(key, { clear: true });
@@ -304,8 +352,8 @@ export function mount(container, ctx) {
       inputSection(key);
       return;
     }
-    // The rest of the items belong to a channel: its name is part of the head's readout. A removed channel
-    // takes its selection with it (there is nothing left to edit).
+    // Outputs, layers and the master belong to a channel: its name is part of the head's readout. A removed
+    // channel takes its selection with it (there is nothing left to edit).
     watch(`channel.playout.${sel.channel}`, { set: false, clear: true });
     if (sel.kind === 'output') {
       const key = `playout.${sel.channel}.output.${sel.id}`;
@@ -334,8 +382,11 @@ export function mount(container, ctx) {
   ctx.bus
     .request('playout.schema', {}, { timeout: 2000 })
     .then((reply) => {
-      if (disposed || !Array.isArray(reply?.devices)) return;
-      devices = reply.devices.filter((d) => isObj(d) && typeof d.id === 'string' && d.id);
+      if (disposed) return;
+      if (Array.isArray(reply?.devices)) devices = reply.devices.filter((d) => isObj(d) && typeof d.id === 'string' && d.id);
+      if (Array.isArray(reply?.media)) {
+        for (const m of reply.media) if (isObj(m) && typeof m.id === 'string' && m.id && !mediaChannels.has(m.id)) mediaChannels.set(m.id, { name: m.name });
+      }
       if (selection.get().kind === 'input' && !body.contains(document.activeElement)) renderSelection();
     })
     .catch(() => {});
@@ -347,6 +398,7 @@ export function mount(container, ctx) {
   return () => {
     disposed = true;
     offSelection();
+    offMedia();
     for (const off of offs.splice(0)) off();
     flushPending();
   };

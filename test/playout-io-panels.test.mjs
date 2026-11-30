@@ -179,8 +179,11 @@ test(
     const hub = await startHub({
       seed: {
         'config.ext.playout': { enabled: true },
+        'config.ext.ograf': { enabled: true },
         'layout.playout-io': { id: 'playout-io', name: 'Playout I/O', order: 0, tree },
         'channel.playout.main': channel,
+        'channel.media.main': { name: 'Playback', order: 0 },
+        'channel.ograf.main': { name: 'Program', width: 1920, height: 1080, frameRate: 50, order: 0 },
       },
     });
     const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
@@ -238,6 +241,53 @@ test(
     await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record^="playout.input."] input[id$="-name"]')`), { what: 'the input form in the Inspector' });
     await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record^="playout.input."] input[id$="-name"]'); i.value = 'Camera 1'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch(inputKey))?.name === 'Camera 1', { timeout: 5000, what: 'the input name write' });
+
+    // ── an extension output page as an input: the OGraf renderer through the Add menu ──
+    await wait(500); // the Add menu's trigger ignores a click right after its own menu was dismissed
+    await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Add input').click()`);
+    await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'Program · Renderer')`), { timeout: 15_000, what: 'the OGraf renderer output item' });
+    await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'Program · Renderer').click()`);
+    const pageInput = await until(async () => {
+      for (const key of await bus.kv.keys('playout.input.>')) {
+        const rec = await bus.kv.fetch(key);
+        if (rec?.kind === 'page') return { key, rec };
+      }
+      return null;
+    }, { timeout: 10_000, what: 'the page input record' });
+    assert.equal(pageInput.rec.kind, 'page');
+    assert.match(pageInput.rec.pageUrl, /\/ext\/ograf\/renderer\.html\?renderer=main$/);
+    assert.equal(pageInput.rec.width, 1920, 'the renderer channel size becomes the browser viewport');
+    assert.equal(pageInput.rec.height, 1080);
+    assert.equal(pageInput.rec.frameRate, 50);
+    assert.deepEqual(pageInput.rec.audio, { gain: 0, delay: 0 });
+    await until(() => page.eval(`[...document.querySelectorAll('.pi-tbl .pi-name')].some((e) => e.textContent === 'Program · Renderer')`), { what: 'the page input row' });
+    await wait(400); // the closed input menu leaves the DOM after its 200 ms transition
+
+    // ── a media input: the Add menu lists the media channels; the record follows the chosen one ──
+    await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Add input').click()`);
+    await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'Playback')`), { timeout: 10_000, what: 'the media channel item' });
+    await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'Playback').click()`);
+    const mediaInput = await until(async () => {
+      for (const key of await bus.kv.keys('playout.input.>')) {
+        const rec = await bus.kv.fetch(key);
+        if (rec?.kind === 'media') return { key, rec };
+      }
+      return null;
+    }, { timeout: 10_000, what: 'the media input record' });
+    assert.equal(mediaInput.rec.channel, 'main');
+    assert.equal(mediaInput.rec.name, 'Playback');
+    assert.deepEqual(mediaInput.rec.audio, { gain: 0, delay: 0 });
+    // The Inspector's channel picker offers the media channels.
+    await until(() => page.eval(`[...document.querySelectorAll('.pi-tbl .pi-name')].some((e) => e.textContent === 'Playback')`), { timeout: 10_000, what: 'the media input row' });
+    await page.eval(`(() => {
+      const row = [...document.querySelectorAll('.pi-tbl .sc-tbl-row')].find((r) => r.querySelector('.pi-name')?.textContent === 'Playback');
+      row.querySelector('.pi-name').click();
+    })()`);
+    await until(() => page.eval(`(() => {
+      const s = document.querySelector('.px [data-inspector-record^="playout.input."] select[id$="-channel"]');
+      return !!s && [...s.options].some((o) => o.textContent === 'Playback');
+    })()`), { timeout: 10_000, what: 'the media channel picker' });
+    await wait(400); // the closed input menu leaves the DOM after its 200 ms transition
 
     // ── outputs: add an SRT output, turn it on with a press and off with a hold ──
     await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Add output').click()`);

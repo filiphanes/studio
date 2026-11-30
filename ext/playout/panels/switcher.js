@@ -96,14 +96,6 @@ function normalizeKeys(value, fallback) {
   return [...new Set(value.filter((n) => Number.isInteger(n) && n >= 1))].sort((a, b) => a - b);
 }
 
-/** A saved preset is usable when it names a producer the panel can write. */
-function normalizePresets(value) {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((p) => isObj(p) && isObj(p.producer) && typeof p.producer.type === 'string')
-    .map((p) => ({ label: String(p.label ?? '').slice(0, 80), producer: p.producer }));
-}
-
 export function mount(el, ctx) {
   const { h, rafThrottle } = ctx.ui;
   const { t } = ctx;
@@ -113,7 +105,6 @@ export function mount(el, ctx) {
     bus: integer(saved.bus, 10),
     keys: normalizeKeys(saved.keys, [20, 30]),
     black: integer(saved.black, 1000),
-    presets: normalizePresets(saved.presets),
     showPreview: saved.showPreview !== false,
   };
   const channels = new Map(); // channel id → record
@@ -125,6 +116,7 @@ export function mount(el, ctx) {
   let sourceList = []; // [{ id, label, producer, colour? }]
   let sourceRefs = []; // [{ source, program, preview }]
   let transitionValue = { ...DEFAULT_TRANSITION };
+  let transitionSeeded = false;
   let transitionTimer = null;
   let blackToggle = null;
   let ticker = 0;
@@ -220,16 +212,6 @@ export function mount(el, ctx) {
       { icon: 'sources', label: t('switcher.busMenu', { n: model.bus }), onClick: editBus },
       { icon: 'list', label: t('switcher.keysMenu', { keys: model.keys.length ? model.keys.join(', ') : '—' }), onClick: editKeys },
       { icon: 'circle', label: t('switcher.blackMenu', { n: model.black }), onClick: editBlack },
-      '-',
-      { group: t('switcher.presetsGroup') },
-      { icon: 'plus', label: t('switcher.addPreset'), onClick: addPreset },
-      ...model.presets.flatMap((p, i) => {
-        const name = p.label || t('switcher.presetN', { n: i + 1 });
-        return [
-          { icon: 'square', label: `${t('switcher.editPreset')}: ${name}`, onClick: () => editPreset(i) },
-          { icon: 'trash', label: `${t('switcher.removePreset')}: ${name}`, onClick: () => removePreset(i) },
-        ];
-      }),
     ],
   });
 
@@ -239,7 +221,6 @@ export function mount(el, ctx) {
       bus: model.bus,
       keys: [...model.keys],
       black: model.black,
-      presets: model.presets.map((p) => ({ label: p.label, producer: p.producer })),
       showPreview: model.showPreview,
     });
   }
@@ -268,6 +249,7 @@ export function mount(el, ctx) {
     watchOff = null;
     model.channel = id ?? null;
     layers.clear();
+    transitionSeeded = false;
     ctx.state.set({ channel: model.channel, showPreview: model.showPreview });
     picker.setValue(model.channel);
     if (model.channel) watchOff = ctx.kv.watch(`playout.${model.channel}.layer.>`, onLayerKey);
@@ -298,23 +280,15 @@ export function mount(el, ctx) {
   const schedule = rafThrottle(updateAll);
 
   function rebuildSources() {
-    const list = [
-      ...[...inputs.entries()]
-        .sort(([a, ra], [b, rb]) => (Number(ra.order) || 0) - (Number(rb.order) || 0) || String(ra.name ?? a).localeCompare(String(rb.name ?? b)))
-        .map(([id, rec]) => ({
-          id: `input:${id}`,
-          label: String(rec.name || id),
-          producer: { type: 'input', input: id },
-          title: rec.kind ? t(`kind.${rec.kind}`) : '',
-        })),
-      ...model.presets.map((p, i) => ({
-        id: `preset:${i}`,
-        preset: i,
-        label: p.label || t('switcher.presetN', { n: i + 1 }),
-        producer: p.producer,
-        colour: isObj(p.producer) && p.producer.type === 'color' ? p.producer.color : null,
-      })),
-    ];
+    const list = [...inputs.entries()]
+      .sort(([a, ra], [b, rb]) => (Number(ra.order) || 0) - (Number(rb.order) || 0) || String(ra.name ?? a).localeCompare(String(rb.name ?? b)))
+      .map(([id, rec]) => ({
+        id: `input:${id}`,
+        label: String(rec.name || id),
+        producer: { type: 'input', input: id },
+        title: rec.kind ? t(`kind.${rec.kind}`) : '',
+        colour: rec.kind === 'color' ? rec.color : null,
+      }));
     sourceList = list;
     sourceRefs = [];
     programSrcs.replaceChildren();
@@ -345,14 +319,6 @@ export function mount(el, ctx) {
       );
       program.addEventListener('click', () => takeProgram(source));
       preview.addEventListener('click', () => setPreview(source));
-      if (source.preset !== undefined) {
-        for (const button of [program, preview]) {
-          button.addEventListener('contextmenu', (event) => {
-            event.preventDefault();
-            openPresetMenu(button, source.preset);
-          });
-        }
-      }
       programSrcs.append(program);
       previewSrcs.append(preview);
       sourceRefs.push({ source, program, preview });
@@ -414,7 +380,17 @@ export function mount(el, ctx) {
       transitionValue = { ...DEFAULT_TRANSITION };
     } else {
       const rec = ctx.kv.get(transitionKey());
-      transitionValue = isObj(rec) ? { ...rec } : { ...DEFAULT_TRANSITION };
+      if (isObj(rec)) {
+        transitionValue = { ...rec };
+      } else {
+        // A switcher bus always swaps: the picture an AUTO replaces belongs on preview. Seed the record when
+        // the layer has none (a fresh bus otherwise defaults to a cut, and the old picture is consumed).
+        transitionValue = { ...DEFAULT_TRANSITION, swap: true };
+        if (!transitionSeeded) {
+          transitionSeeded = true;
+          write(transitionKey(), transitionValue);
+        }
+      }
     }
     const style = typeof transitionValue.style === 'string' && transitionValue.style ? transitionValue.style : DEFAULT_TRANSITION.style;
     styleSel.value = style;
@@ -554,7 +530,11 @@ export function mount(el, ctx) {
   // ── commands ──
   function sendCommand(name) {
     if (!model.channel) return;
-    const ok = ctx.commands.run(`playout.${name}`, { channel: model.channel, layer: model.bus });
+    // CUT and AUTO are bus transitions: both always put the picture they replace on preview. Passing the panel's
+    // transition explicitly covers a layer with no transition record yet, and a staged producer that carries an
+    // old take's transition (CUT still cuts, but keeps the bus `swap`).
+    const arg = { channel: model.channel, layer: model.bus, transition: { ...transitionValue, swap: true } };
+    const ok = ctx.commands.run(`playout.${name}`, arg);
     if (!ok) ctx.toast(t('switcher.notRunning'), 'warn');
   }
   const syncTitles = () => {
@@ -593,6 +573,7 @@ export function mount(el, ctx) {
     if (!Number.isInteger(n) || n < 1) return void ctx.toast(t('switcher.invalidLayer'), 'warn');
     model.bus = n;
     persist();
+    transitionSeeded = false;
     syncTransition();
     applyPreviews();
     updateAll();
@@ -633,91 +614,6 @@ export function mount(el, ctx) {
     updateAll();
   }
 
-  async function addPreset() {
-    const label = await ctx.ui.promptDialog({
-      title: t('switcher.addPreset'),
-      label: t('switcher.presetName'),
-      value: t('switcher.presetN', { n: model.presets.length + 1 }),
-      okLabel: t('common.save'),
-      cancelLabel: t('common.cancel'),
-    });
-    if (label == null) return;
-    const name = String(label).trim();
-    if (!name) return;
-    const colour = await ctx.ui.promptDialog({
-      title: t('switcher.addPreset'),
-      label: t('switcher.presetColour'),
-      value: '#ff0000',
-      okLabel: t('common.save'),
-      cancelLabel: t('common.cancel'),
-    });
-    if (colour == null) return;
-    const value = String(colour).trim();
-    if (!/^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$/.test(value)) return void ctx.toast(t('switcher.invalidColour'), 'warn');
-    model.presets.push({ label: name.slice(0, 80), producer: { type: 'color', color: value } });
-    persist();
-    rebuildSources();
-  }
-
-  /** The edit/remove menu of one colour preset (right-click on its source button). */
-  function openPresetMenu(anchor, index) {
-    const preset = model.presets[index];
-    if (!preset) return;
-    const name = preset.label || t('switcher.presetN', { n: index + 1 });
-    ctx.ui.openMenu(anchor, [
-      { icon: 'square', label: `${t('switcher.editPreset')}: ${name}`, onClick: () => editPreset(index) },
-      { icon: 'trash', label: `${t('switcher.removePreset')}: ${name}`, onClick: () => removePreset(index) },
-    ]);
-  }
-
-  /** Rename/recolour a preset. It is panel state (`ctx.state.presets`), not a playout key. */
-  async function editPreset(index) {
-    const preset = model.presets[index];
-    if (!preset) return;
-    const label = await ctx.ui.promptDialog({
-      title: t('switcher.editPreset'),
-      label: t('switcher.presetName'),
-      value: preset.label || t('switcher.presetN', { n: index + 1 }),
-      okLabel: t('common.save'),
-      cancelLabel: t('common.cancel'),
-    });
-    if (label == null) return;
-    const name = String(label).trim();
-    if (!name) return;
-    const colour = await ctx.ui.promptDialog({
-      title: t('switcher.editPreset'),
-      label: t('switcher.presetColour'),
-      value: isObj(preset.producer) && preset.producer.type === 'color' ? String(preset.producer.color ?? '#ff0000') : '#ff0000',
-      okLabel: t('common.save'),
-      cancelLabel: t('common.cancel'),
-    });
-    if (colour == null) return;
-    const value = String(colour).trim();
-    if (!/^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$/.test(value)) return void ctx.toast(t('switcher.invalidColour'), 'warn');
-    model.presets[index] = { label: name.slice(0, 80), producer: { type: 'color', color: value } };
-    persist();
-    rebuildSources();
-    ctx.toast(t('switcher.presetChanged'), 'info');
-  }
-
-  async function removePreset(index) {
-    const preset = model.presets[index];
-    if (!preset) return;
-    const name = preset.label || t('switcher.presetN', { n: index + 1 });
-    const ok = await ctx.ui.confirmDialog({
-      title: t('switcher.removePreset'),
-      message: name,
-      okLabel: t('common.remove'),
-      cancelLabel: t('common.cancel'),
-      danger: true,
-    });
-    if (!ok) return;
-    model.presets.splice(index, 1);
-    persist();
-    rebuildSources();
-    ctx.toast(t('switcher.presetRemoved'), 'info');
-  }
-
   // ── watches: channels, inputs and the selected channel's layers ──
   const channelList = () => [...channels.values()].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.name ?? a.id).localeCompare(String(b.name ?? b.id)));
   const channelsSettled = () => {
@@ -730,7 +626,7 @@ export function mount(el, ctx) {
     const id = key.slice('channel.playout.'.length);
     if (value === undefined) channels.delete(id);
     else channels.set(id, { ...value, id });
-    picker.setChannels(channelList());
+    picker.setChannels(channelList(), { notify: false, keep: !channelsReady });
     // The initial replay has no order; wait for its end before choosing the first channel by order.
     if (channelsReady) {
       if (!model.channel || !channels.has(model.channel)) channelsSettled();
@@ -751,10 +647,7 @@ export function mount(el, ctx) {
 
   ctx.backend.onChange((up) => root.classList.toggle('offline', !up));
 
-  // Presets are sources too: show them before the inputs' initial replay delivers a key (a channel with no inputs
-  // would otherwise keep an empty source list until the first input write).
-  rebuildSources();
-  ctx.state.set({ channel: model.channel, bus: model.bus, keys: [...model.keys], black: model.black, presets: model.presets, showPreview: model.showPreview });
+  ctx.state.set({ channel: model.channel, bus: model.bus, keys: [...model.keys], black: model.black, showPreview: model.showPreview });
   rebuildKeys();
   if (model.channel) selectChannel(model.channel);
   else {

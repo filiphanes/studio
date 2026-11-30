@@ -188,6 +188,7 @@ export function extensionOutputs() {
         out.push({
           ...base,
           id: `${ext.id}/${o.id}.${channel}`,
+          channel,
           title: (typeof value?.name === 'string' && value.name) || channel,
           detail,
           url: resolveUrl(o.url.replaceAll('{channel}', encodeURIComponent(channel)), ext),

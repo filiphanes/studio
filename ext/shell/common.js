@@ -17,13 +17,6 @@ export const STATUS_CLASS = { running: 'ok', starting: 'info', restarting: 'warn
 export const statusInfo = (s) => [STATUS_CLASS[s] ?? '', s in STATUS_CLASS ? t(`status.${s}`) : String(s ?? '?').toUpperCase()];
 export const STATUS_RANK = { running: 0, starting: 1, restarting: 2, crashed: 3, stopped: 4, disabled: 5, 'ui-only': 6 };
 
-/** Column choices survive panel remounts and are private to each layout tab (ctx.state). */
-export const storedColumns = (ctx, key, fallback = []) => {
-  const v = ctx.state.get()[key];
-  return Array.isArray(v) ? v : fallback;
-};
-export const storeColumns = (ctx, key) => (hidden) => ctx.state.set({ [key]: hidden });
-
 export const copyText = async (text) => {
   try {
     await navigator.clipboard.writeText(text);

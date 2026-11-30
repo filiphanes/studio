@@ -31,7 +31,7 @@ import { audioGroup, layerProps, masterPropKey, volumePropKey } from './layers.j
 import { channelFx, masterFxGroup } from './master-fx.js';
 import { AUDIO_MIXER, layerGraphId, layerPad, channelGraphId } from './names.js';
 import { routeCycleProblem, routeRange } from './routes.js';
-import { layerTransport, transportKey } from './transport.js';
+import { layerTransport, transportKey, inputHold, inputTransport, inputTransportKey, inputVolumeKey } from './transport.js';
 import { DB_FLOOR, linearToDb, compElementProps, eqElementProps, gateElementProps, masterProcessorElementProps, neutralComp, neutralEq, neutralGate, neutralMasterProcessor } from '../audio.js';
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
@@ -120,8 +120,9 @@ function readState(snapshot) {
  * `opts`: `filesDir` and `httpUrl` (media and page producers), `platform` (the encoder table, default from gst.status),
  * `mixers` (see the header).
  */
-export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, activeInputs, mediaAudio } = {}) {
+export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, activeInputs, mediaAudio, now = Date.now } = {}) {
   const st = readState(snapshot);
+  const at = now();
   const status = snapshot.get('gst.status')?.value ?? null;
   const devices = snapshot.get('gst.devices')?.value ?? [];
   // T25: an input runs while a layer references it (or it is `always`); `activeInputs` undefined means every
@@ -255,7 +256,19 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
   for (const [id, entry] of st.inputs) {
     if (active && !active.has(id)) continue;
     const where = { kind: 'input', address: `playout.input.${id}`, statusKey: `playout.input.${id}.status`, updated: entry.updated };
-    for (const g of build(where, () => inputGraph(id, entry.value, status, devices))) put(g.key, g.value);
+    const record = entry.value;
+    // A media input follows a media channel's live record: its file becomes the source, its transport the graph's
+    // (the engine holds the last frame at EOS or loops while the channel loops).
+    const live = isObj(record) && record.kind === 'media' && typeof record.channel === 'string' ? snapshot.get(`media.${record.channel}.live`)?.value : undefined;
+    const file = isObj(live) ? live.file : undefined;
+    const hasAudio = mediaAudio ? (typeof file === 'string' && mediaAudio.get(file) === true) : true;
+    for (const g of build(where, () => inputGraph(id, record, status, devices, { httpUrl, filesDir, live, hasAudio }))) put(g.key, g.value);
+    const t = inputTransport(record, live, at);
+    if (t) {
+      put(inputTransportKey(id), t);
+      // The input graph's own fader: 0 while a video holds its last frame, so the held tail is silent.
+      put(inputVolumeKey(id), { values: { volume: inputHold(record, live, at) ? 0 : 1 } });
+    }
   }
 
   for (const [c, outs] of st.outputs) {
@@ -427,7 +440,7 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
   }
 
   async function syncNow(snapshot, mixers, activeInputs, mediaAudio) {
-    const { entries, problems } = desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, activeInputs, mediaAudio });
+    const { entries, problems } = desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, activeInputs, mediaAudio, now });
     for (const p of problems) {
       if (!p.statusKey) continue;
       const prev = errorSince.get(p.statusKey);
@@ -481,7 +494,7 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
       await kv.delete(target.key);
       return { key: target.key, deleted: true };
     }
-    const status = { ...(target.kind === 'input' ? inputStatus(value) : outputStatus(value)), ...statusInfo(record, target.kind) };
+    const status = { ...(target.kind === 'input' ? inputStatus(value, record) : outputStatus(value)), ...statusInfo(record, target.kind) };
     await kv.put(target.key, status);
     return { key: target.key, status };
   }
@@ -489,6 +502,10 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
   return {
     sync: (snapshot, { mixers, activeInputs, mediaAudio } = {}) => inOrder(() => syncNow(snapshot, mixers, activeInputs, mediaAudio)),
     route: (gstKey, value, record) => inOrder(() => routeNow(gstKey, value, record)),
+    /** Forget keys this instance wrote, so the next sync writes them again even if their desired value is unchanged. */
+    forget: (keys) => {
+      for (const key of keys) written.delete(key);
+    },
   };
 }
 
@@ -522,12 +539,14 @@ const sinceOf = (gs) => (Number.isFinite(gs?.since) ? gs.since : 0);
 /**
  * An engine graph status → `playout.input.<i>.status` (§2.5). A playing graph is live; a failed one is an error (the
  * engine rebuilds it); a graph whose optional runtime is missing is `unavailable` (derive writes that one itself).
- * The engine reports no connecting or lost state, so those are not derived here.
+ * A media input paused by its media channel (or holding the last frame at EOS) still shows a picture, so it stays
+ * `live`. The engine reports no connecting or lost state, so those are not derived here.
  */
-export function inputStatus(gs) {
+export function inputStatus(gs, record = null) {
   if (gs?.state === 'unavailable') return { state: 'unavailable', since: sinceOf(gs), error: errorText(gs.error) };
   if (gs?.state === 'error') return { state: 'error', since: sinceOf(gs), error: errorText(gs.error) };
-  return { state: gs?.state === 'playing' ? 'live' : 'idle', since: sinceOf(gs) };
+  const playing = gs?.state === 'playing' || (record?.kind === 'media' && gs?.state === 'paused');
+  return { state: playing ? 'live' : 'idle', since: sinceOf(gs) };
 }
 
 /**

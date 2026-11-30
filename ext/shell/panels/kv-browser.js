@@ -4,9 +4,9 @@ import { openMenu, throttle } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t } from '@studio/i18n';
 import { createFilePicker, linkString, recordForm } from '@studio/schema-form';
-import { applyAtPath, pathKey } from '@studio/schema-registry';
+import { applyAtPath, isReadOnly, pathKey } from '@studio/schema-registry';
 import { onSchemasChange, schemaFor, schemaT } from '@studio/schemas';
-import { copyText, storeColumns, storedColumns, useStyle } from '../common.js';
+import { copyText, useStyle } from '../common.js';
 
 export const icon = 'kv'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 
@@ -153,29 +153,41 @@ export function mount(el, ctx) {
   };
 
   const editOf = (row) => {
+    const hit = schemaFor(row.key);
+    if (hit && isReadOnly(hit.schema)) return null;
+    const schema = hit?.schema ?? null;
     const isString = typeof row.value === 'string';
     const raw = isString ? row.value : (JSON.stringify(row.value) ?? 'null');
-    return {
-      value: raw,
-      placeholder: isString ? t('kv.value') : 'JSON',
-      onCommit: async (text) => {
-        let next;
-        if (isString) next = text;
-        else {
-          try {
-            next = JSON.parse(text);
-          } catch {
-            ctx.toast?.(t('kv.invalidJson'), 'error');
-            return;
-          }
-        }
+    const commit = async (next) => {
+      let value = next;
+      if (!schema && !isString) {
         try {
-          await ctx.kv.put(row.key, next, { expect: row.revision });
-          ctx.toast?.(t('toast.kvSaved', { key: row.key }), 'ok', 1500);
-        } catch (err) {
-          ctx.toast?.(err.message, 'error');
+          value = JSON.parse(next);
+        } catch {
+          ctx.toast?.(t('kv.invalidJson'), 'error');
+          return;
         }
-      },
+      }
+      try {
+        await ctx.kv.put(row.key, value, { expect: row.revision });
+        ctx.toast?.(t('toast.kvSaved', { key: row.key }), 'ok', 1500);
+      } catch (err) {
+        ctx.toast?.(err.message, 'error');
+      }
+    };
+    if (!schema) return { value: raw, placeholder: isString ? t('kv.value') : 'JSON', onCommit: commit };
+    return {
+      schema,
+      root: hit.root ?? hit.schema,
+      value: row.value,
+      t: schemaT(hit.extId),
+      filePicker: createFilePicker(ctx.files.in(hit.extId), {
+        uploadLabel: t('kv.upload'),
+        groupLabel: t('kv.media'),
+        onError: (err) => ctx.toast?.(err.message, 'error'),
+      }),
+      browseTitle: t('kv.pickFile'),
+      onCommit: commit,
     };
   };
 
@@ -187,8 +199,8 @@ export function mount(el, ctx) {
     rowClass: (r) => (r.flash ? 'flash' : ''),
     empty: t('kv.none'),
     sort: { column: 'key', dir: 1 },
-    hidden: storedColumns(ctx, 'kvCols'),
-    onColumnsChange: storeColumns(ctx, 'kvCols'),
+    state: ctx.state,
+    store: 'kvCols',
     columns: [
       {
         id: 'key',

@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { matchSubject } from '../public/subject.js';
-import { createDerive, desiredKeys, eventFor, statusInfo, statusTarget } from '../ext/playout/server/derive.js';
+import { createDerive, desiredKeys, eventFor, inputStatus, statusInfo, statusTarget } from '../ext/playout/server/derive.js';
 
 /** An in-memory KV with revisions: the injected kv of derive.js. Every write is logged, in order. */
 function fakeKv() {
@@ -89,6 +89,56 @@ test('the desired keys hold the graphs, transports and layer groups of a clip', 
   assert.equal(entries.get('gst.graph.playout=ly=main=10=a.transport').value.file, 'ograf/media/clip.mp4');
   assert.equal(entries.get('gst.graph.playout=ch=main.prop.mix.sink_20.transform').fast, true, 'a layer group is written with set');
   assert.equal([...entries.keys()].some((k) => k.includes('sink_21')), false, 'side b has no picture, so no pad');
+});
+
+test('a media input follows its channel: the graph and the transport; no file means no graph', () => {
+  const input = at({ name: 'Playback', order: 0, kind: 'media', channel: 'main', audio: { gain: 0, delay: 0 } }, 1300);
+  const live = at({ file: '/files/ograf/media/clip.mp4', paused: false, position: 0, startedAt: 0, loop: false, start: 0, end: 0 }, 1200);
+  const { entries, problems } = desiredKeys(base({ 'playout.input.playback': input, 'media.main.live': live }), OPTS);
+  assert.deepEqual(problems, []);
+  assert.ok(entries.has('gst.graph.playout=in=playback'));
+  const transport = entries.get('gst.graph.playout=in=playback.transport');
+  assert.equal(transport.value.file, '/files/ograf/media/clip.mp4');
+  assert.equal(transport.value.loop, false);
+  assert.equal(transport.fast, false, 'a transport is written like a graph, not a fast group');
+  // The file is a /files/ URL; fileUri resolves it under the files root.
+  const spec = entries.get('gst.graph.playout=in=playback').value;
+  const source = Object.values(spec.elements).find((e) => e.factory === 'uridecodebin3');
+  assert.equal(source.props.uri, 'file:///studio/files/ograf/media/clip.mp4');
+  // A blank channel (no file) builds neither graph nor transport.
+  const empty = desiredKeys(base({ 'playout.input.playback': input, 'media.main.live': at({ ...live.value, file: null }, 1200) }), OPTS);
+  assert.equal(empty.entries.has('gst.graph.playout=in=playback'), false);
+  assert.equal(empty.entries.has('gst.graph.playout=in=playback.transport'), false);
+  // The channel's loop reaches the transport, so the engine loops the whole clip.
+  const looped = desiredKeys(base({ 'playout.input.playback': input, 'media.main.live': at({ ...live.value, loop: true }, 1200) }), OPTS);
+  assert.equal(looped.entries.get('gst.graph.playout=in=playback.transport').value.loop, true);
+  // A non-looping video at its out point holds its last frame: the transport loops a short tail and the input
+  // graph's own fader mutes it, so the program and a late Multiview viewer keep the picture.
+  const ended = at({ ...live.value, itemKind: 'video', startedAt: 1000, duration: 10 }, 1200);
+  const held = desiredKeys(base({ 'playout.input.playback': input, 'media.main.live': ended }), { ...OPTS, now: () => 20_000 });
+  const heldTransport = held.entries.get('gst.graph.playout=in=playback.transport').value;
+  assert.equal(heldTransport.loop, true);
+  assert.equal(heldTransport.start, 9.96);
+  assert.equal(heldTransport.end, 10);
+  assert.equal(held.entries.get('gst.graph.playout=in=playback.prop.avol.audio').value.values.volume, 0);
+});
+
+test('a media input paused by its channel is still live; other inputs keep the playing/idle mapping', () => {
+  assert.deepEqual(inputStatus({ state: 'paused', since: 5 }, { kind: 'media' }), { state: 'live', since: 5 });
+  assert.deepEqual(inputStatus({ state: 'paused', since: 5 }, { kind: 'srt' }), { state: 'idle', since: 5 });
+});
+
+test('forget makes the next sync rewrite a graph key deleted under it', async () => {
+  const kv = fakeKv();
+  const derive = createDerive(kv, OPTS);
+  await derive.sync(base());
+  const key = 'gst.graph.playout=ch=main';
+  assert.ok(kv.data.has(key));
+  derive.forget([key]);
+  await kv.delete(key);
+  const again = await derive.sync(base());
+  assert.ok(again.written.includes(key), 'the forgotten graph key is written again');
+  assert.ok(kv.data.has(key));
 });
 
 test('an unchanged state writes nothing', async () => {

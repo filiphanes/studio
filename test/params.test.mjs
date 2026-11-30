@@ -218,6 +218,35 @@ test('params: read-only outputs accept the owner and revert clients', async () =
   assert.equal(kv.store.get('demo.live').text, 'owner again');
 });
 
+test('params: a read-only output never uses the coalescing latest path', async () => {
+  const base = fakeKv();
+  let sets = 0;
+  const kv = { ...base, async set(key, value) { sets += 1; return base.put(key, value); } };
+  const events = [];
+  const params = createParams({
+    id: 'demo',
+    kv,
+    events: { error: (name, message, fields) => events.push({ name, message, ...fields }) },
+    properties: {
+      'demo.live': { type: 'object', readOnly: true },
+      'demo.speed': { type: 'number' },
+    },
+    warn: () => {},
+  });
+  await params.start();
+  await params.set('demo.live', { text: 'owner' }, { latest: true });
+  await settle();
+  await settle();
+  assert.equal(sets, 0, 'a read-only owner write is a plain put: its echo revision must be exact');
+  assert.equal(kv.store.get('demo.live').text, 'owner');
+  assert.deepEqual(events, []);
+  await params.set('demo.speed', 0.5, { latest: true });
+  await settle();
+  await settle();
+  assert.equal(sets, 1, 'a writable fast parameter still coalesces');
+  assert.equal(kv.store.get('demo.speed'), 0.5);
+});
+
 test('channels: seed only when none exist, watch replays and follows', async () => {
   const kv = fakeKv();
   const inst = createChannels({ id: 'demo', kv });

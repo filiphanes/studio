@@ -150,6 +150,57 @@ test('next, then play with swap: the old picture goes to next when the take ends
   assert.equal(live.transition, null);
 });
 
+test('two AUTO takes with the bus transition: each take stages the outgoing picture as next', () => {
+  const L = layer({ transition: { value: SWAP, updated: T } });
+  L.step({ type: 'write', prop: 'producer', value: media('a.mp4') }, T);
+  L.ready(T + 10);
+  L.step({ type: 'write', prop: 'next', value: media('b.mp4') }, T + 20);
+  L.ready(T + 40);
+  L.step({ type: 'command', name: 'play' }, T + 100);
+  const first = L.step({ type: 'tick' }, T + 600);
+  assert.equal(find(first, 'producer').value.file, 'b.mp4');
+  assert.equal(find(first, 'next').value.file, 'a.mp4', 'the first AUTO puts the old program on next');
+  assert.equal(find(first, 'live').value.next.file, 'a.mp4');
+  L.ready(T + 610);
+  L.step({ type: 'write', prop: 'next', value: media('c.mp4') }, T + 620);
+  L.ready(T + 640);
+  L.step({ type: 'command', name: 'play' }, T + 700);
+  const second = L.step({ type: 'tick' }, T + 1200);
+  assert.equal(find(second, 'producer').value.file, 'c.mp4');
+  assert.equal(find(second, 'next').value.file, 'b.mp4', 'the second AUTO stages the picture it replaced');
+  assert.equal(find(second, 'live').value.next.file, 'b.mp4');
+});
+
+test('repeated CUTs keep the staged picture: the outgoing take does not carry its transition into next', () => {
+  const L = layer({ transition: { value: SWAP, updated: T } });
+  // A program click writes the source with its own cut transition (no `swap`), as the Switcher's PGM buttons do.
+  L.step({ type: 'write', prop: 'producer', value: media('a.mp4', { style: 'cut', duration: 0, easing: 'linear' }) }, T);
+  L.ready(T + 10);
+  L.step({ type: 'write', prop: 'next', value: media('b.mp4') }, T + 20);
+  L.ready(T + 30);
+
+  const first = L.step({ type: 'command', name: 'cut' }, T + 100);
+  assert.equal(L.state.air.producer.file, 'b.mp4', 'the first CUT takes next');
+  assert.equal(find(first, 'next').value.file, 'a.mp4', 'the replaced picture goes to preview');
+  assert.equal(find(first, 'next').value.transition, undefined, 'the old take config is not part of the source');
+
+  // The second CUT must swap too: the bus transition, not the old program take's `cut`.
+  L.ready(T + 110);
+  const second = L.step({ type: 'command', name: 'cut' }, T + 200);
+  assert.equal(L.state.air.producer.file, 'a.mp4', 'the second CUT takes the staged picture');
+  assert.equal(find(second, 'next').value.file, 'b.mp4', 'and stages the one it replaced: preview does not vanish');
+});
+
+test('a CUT can be given its transition explicitly, for a stage that carries one', () => {
+  const L = layer();
+  L.step({ type: 'write', prop: 'producer', value: color('#000000') }, T);
+  L.step({ type: 'write', prop: 'next', value: { ...media('b.mp4'), transition: { style: 'mix', duration: 400, easing: 'linear' } } }, T + 10);
+  L.ready(T + 20);
+  L.step({ type: 'command', name: 'cut', arg: { transition: { ...SWAP, style: 'dip' } } }, T + 100);
+  assert.equal(L.state.air.producer.file, 'b.mp4', 'a cut lands at once even with a transition argument');
+  assert.equal(L.state.back.producer.color, '#000000', 'the bus swap still stages the replaced picture');
+});
+
 test('auto: the end of the picture takes next, and nothing happens without auto', () => {
   const L = layer();
   L.step({ type: 'write', prop: 'producer', value: media('a.mp4') }, T);

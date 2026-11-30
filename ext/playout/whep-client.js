@@ -19,7 +19,6 @@ import { playMedia } from '@studio/media-play';
 const GATHER_TIMEOUT_MS = 2000;
 /** Retry delays after a failed session or a lost connection, in ms (the last one repeats). */
 const RETRY_DELAYS = [1000, 2000, 4000, 8000, 10000];
-
 /** Resolves when the peer's ICE gathering is complete, or after `timeout` ms. */
 function gathered(pc, timeout = GATHER_TIMEOUT_MS) {
   if (pc.iceGatheringState === 'complete') return Promise.resolve();

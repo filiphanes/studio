@@ -1,13 +1,14 @@
 /**
- * Selection shared by the playout panels (Inputs, Outputs, Layers, Audio, Inspector).
+ * Selection shared by the playout panels (Inputs, Channels, Outputs, Layers, Audio, Inspector).
  *
  * The one deliberate module-level state a playout panel page keeps, like OGraf's source selection: an item is
- * an input (`kind: 'input'`), a channel's output (`kind: 'output'`), one of its layers (`kind: 'layer'`) or its
- * master (`kind: 'master'`). Panels of one page share this module instance, so a row picked in Inputs, Outputs,
- * Layers or Audio shows up in the Inspector at once. The channel belongs to the selection, so the Inspector
- * follows the item even when the panel that picked it switches channels; a panel's own channel stays its own
- * (`ctx.state`). `focus` is the selecting domain of a layer (`video` from Layers, `audio` from Audio), which only
- * decides which group of the Inspector's layer sections comes first.
+ * an input (`kind: 'input'`), a channel's record (`kind: 'channel'`), a channel's output (`kind: 'output'`),
+ * one of its layers (`kind: 'layer'`) or its master (`kind: 'master'`). Panels of one page share this module
+ * instance, so a row picked in Inputs, Channels, Outputs, Layers or Audio shows up in the Inspector at once.
+ * The channel belongs to the selection, so the Inspector follows the item even when the panel that picked it
+ * switches channels; a panel's own channel stays its own (`ctx.state`). `focus` is the selecting domain of a
+ * layer (`video` from Layers, `audio` from Audio), which only decides which group of the Inspector's layer
+ * sections comes first.
  */
 import { createStore } from '@studio/ui-kit';
 
@@ -15,6 +16,9 @@ export const selection = createStore({ kind: null, channel: null, id: null, focu
 
 /** Pick a shared input (inputs are global; no channel). */
 export const selectInput = (id) => selection.set({ kind: 'input', channel: null, id: id ?? null, focus: 'video' });
+
+/** Pick a channel's record (the Channels panel); the Inspector edits its format, order and tally. */
+export const selectChannel = (channel) => selection.set({ kind: 'channel', channel: channel ?? null, id: null, focus: 'video' });
 
 /** Pick one output of a channel. */
 export const selectOutput = (channel, id) => selection.set({ kind: 'output', channel: channel ?? null, id: id ?? null, focus: 'video' });

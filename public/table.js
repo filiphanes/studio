@@ -1,16 +1,29 @@
 /**
- * One data table for every panel: sortable columns, a column show/hide menu, inline-editable cells,
- * expandable multiline cells and inline action buttons. Rows are keyed and re-rendered only when their
- * version changes, so a live table keeps focus and edits.
+ * One data table for every panel: sortable and resizable columns, drag reordering, a column show/hide
+ * menu, inline-editable cells, expandable multiline cells and inline action buttons. Rows are keyed and
+ * re-rendered only when their version changes, so a live table keeps focus and edits.
  *
- *   createTable({ columns, rows, rowKey, rowVersion, rowSelected?, onRowClick?, actions?, group?, hidden?, onColumnsChange? })
+ *   createTable({ columns, rows, rowKey, rowVersion, rowSelected?, onRowClick?, rowClass?, rowAttrs?, actions?,
+ *                 group?, hidden?, state?, store?, sort? })
  *     → { el, setRows(rows), addRows(rows, { at }), clear(), refresh(), expandAll(), collapseAll(), count }
- *   column: { id, title, width, align, mono, multiline, sortable, hideable, value, sortValue, cell,
- *             cellTitle, className, version, expand, expandable, edit }
+ *   column: { id, title, width, minWidth, align, mono, multiline, sortable, hideable, value, sortValue,
+ *             cell, cellTitle, className, version, expand, expandable, edit }
+ *   edit(row) → { value, placeholder?, onCommit }                    plain inline text/JSON
+ *             | { schema, root?, value, t?, filePicker?, widgets?, onCommit }  schema control
+ *
+ * A schema edit is refused when the schema is read-only. Scalar kinds edit inline (text, number, select,
+ * checkbox, color); textarea/file/object/array open a popover, with object/array using `recordForm()`.
+ *
+ * `width` is a grid track ('1fr', '120px', 'minmax(120px, 1fr)', 'auto'). Dragging a header edge fixes
+ * that column's pixel width and lets the flexible tracks reflow; the minimum is the header label plus
+ * `minWidth`. `state` (the panel's ctx.state) and `store` (a key in it) remember column order, widths,
+ * hidden columns and sort in the workspace layout.
  *
  * Example and column details: README "Data tables (for panels)".
  */
 import { t } from './i18n.js';
+import { fieldKind, recordForm, schemaEditor } from './schema-form.js';
+import { applyAtPath, deref, isReadOnly } from './schema-registry.js';
 import { Btn, cx, h, iconEl, inlineEdit, markPickerDismissed, pickerDismissed, placePicker } from './ui-kit.js';
 
 const IGNORE_CLICK = 'button, a, input, select, textarea, label, [contenteditable="true"], sc-toggle, sc-fader, sc-meter';
@@ -19,6 +32,9 @@ const IGNORE_CLICK = 'button, a, input, select, textarea, label, [contenteditabl
 const BULK_REORDER_MIN = 16;
 // `view.rowVer` sentinel: "nothing rendered for this row yet" (a row object can be any value).
 const UNSET = Symbol('unset');
+
+// Schema editor ids are per table instance so two tables never share a label target.
+let tableSeq = 0;
 
 // One collator for the whole page: `String(a).localeCompare(b, undefined, opts)` re-resolves the
 // default locale and re-reads the options on every comparison (~10× slower on 250-row sorts).
@@ -38,13 +54,32 @@ const compareValues = (a, b) => {
   return collator.compare(String(a), String(b));
 };
 
-/** The smallest px width one column can take (`minmax(90px, 1fr)` → 90, `1fr` → 0). */
+/** The smallest px width one column can take (`90` → 90, `minmax(90px, 1fr)` → 90, `1fr` → 0). */
 const minTrackPx = (width) => {
+  if (typeof width === 'number') return width;
   const px = String(width ?? '').match(/(\d*\.?\d+)\s*px/);
   return px ? Number(px[1]) : 0;
 };
 
+/** The minimum a `minmax(90px, …)` track declares; a plain `90px` is only the initial width. */
+const minmaxPx = (width) => {
+  if (typeof width === 'number') return 0;
+  const px = String(width ?? '').match(/minmax\(\s*(\d*\.?\d+)\s*px/i);
+  return px ? Number(px[1]) : 0;
+};
+
 const detailNode = (content) => (content instanceof Node ? content : h('pre', { class: 'mono' }, String(content ?? '')));
+
+/** Did a schema edit change the value? Objects are compared by their JSON shape (their values are JSON). */
+const sameValue = (a, b) => {
+  if (Object.is(a, b)) return true;
+  if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') return false;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+};
 
 export function createTable(options = {}) {
   const {
@@ -53,6 +88,7 @@ export function createTable(options = {}) {
     rowKey = (row, i) => String(row?.id ?? row?.key ?? i),
     rowVersion,
     rowClass,
+    rowAttrs,
     rowSelected,
     onRowClick,
     group,
@@ -61,10 +97,11 @@ export function createTable(options = {}) {
     fill = true,
     label = '',
     hidden = [],
-    onColumnsChange,
     sort = null,
     className = '',
     limit = Infinity,
+    state: layoutState = null,
+    store: layoutKey = null,
   } = options;
 
   const L = {
@@ -75,9 +112,14 @@ export function createTable(options = {}) {
     expand: t('table.expand'),
     collapse: t('table.collapse'),
     edit: t('table.editHint'),
+    resize: t('table.resize'),
+    resizeColumn: t('table.resizeColumn'),
+    save: t('common.save'),
+    cancel: t('common.cancel'),
   };
+  const instanceId = ++tableSeq;
 
-  const columns = columnDefs.map((col, i) => ({
+  let columns = columnDefs.map((col, i) => ({
     id: col.id ?? `col${i}`,
     title: col.title ?? '',
     width: col.width ?? '1fr',
@@ -98,6 +140,7 @@ export function createTable(options = {}) {
       width: actionsDef.width ?? '7em',
       sortable: false,
       hideable: actionsDef.hideable === true,
+      pinned: true,
       cell: (row) => actionsCell(row, actionsDef.cell),
       version: actionsDef.version,
       className: 'sc-actions',
@@ -105,11 +148,63 @@ export function createTable(options = {}) {
     colById.set(columns.at(-1).id, columns.at(-1));
   }
 
-  const hiddenSet = new Set(hidden.filter((id) => colById.get(id)?.hideable !== false));
+  // Setup saved in the workspace layout: one `{ hidden, order, widths, sort }` record under `store` in
+  // the panel tab's state. A missing or malformed record simply falls back to the declared defaults.
+  const saved = (() => {
+    if (!layoutState?.get || !layoutKey) return null;
+    try {
+      const value = layoutState.get()?.[layoutKey];
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+    } catch {
+      return null;
+    }
+  })();
+
+  /** Put saved columns in their remembered order; columns added since then follow, pinned columns last. */
+  if (Array.isArray(saved?.order)) {
+    const rank = new Map();
+    for (const id of saved.order) {
+      if (colById.has(id) && !colById.get(id).pinned && !rank.has(id)) rank.set(id, rank.size);
+    }
+    const movable = columns.filter((col) => !col.pinned);
+    const pinned = columns.filter((col) => col.pinned);
+    movable.sort((a, b) => {
+      const ra = rank.get(a.id);
+      const rb = rank.get(b.id);
+      if (ra != null && rb != null) return ra - rb;
+      return ra != null ? -1 : rb != null ? 1 : 0;
+    });
+    columns = [...movable, ...pinned];
+  }
+
+  const hideable = new Set(columns.filter((col) => col.hideable).map((col) => col.id));
+  const hiddenSet = new Set((Array.isArray(saved?.hidden) ? saved.hidden : hidden).filter((id) => hideable.has(id)));
   let visible = columns.filter((col) => !hiddenSet.has(col.id));
   const visibleColumns = () => visible;
-  let sortState = sort && colById.get(sort.column)?.sortable ? { column: sort.column, dir: sort.dir === -1 ? -1 : 1 } : null;
+
+  const widths = new Map(); // column id → fixed px width after a resize
+  if (saved?.widths && typeof saved.widths === 'object' && !Array.isArray(saved.widths)) {
+    for (const [id, value] of Object.entries(saved.widths)) {
+      const px = Number(value);
+      if (colById.has(id) && !colById.get(id).pinned && Number.isFinite(px) && px > 0) widths.set(id, Math.round(px));
+    }
+  }
+
+  const initialSort = (value) => (value && colById.get(value.column)?.sortable ? { column: value.column, dir: value.dir === -1 ? -1 : 1 } : null);
+  let sortState = saved && Object.prototype.hasOwnProperty.call(saved, 'sort') ? initialSort(saved.sort) : initialSort(sort);
   if (sortState && hiddenSet.has(sortState.column)) sortState = null;
+
+  function saveSettings() {
+    if (!layoutState?.set || !layoutKey) return;
+    layoutState.set({
+      [layoutKey]: {
+        hidden: [...hiddenSet],
+        order: columns.filter((col) => !col.pinned).map((col) => col.id),
+        widths: Object.fromEntries(widths),
+        sort: sortState ? { column: sortState.column, dir: sortState.dir } : null,
+      },
+    });
+  }
 
   const data = new Map(); // row key → row
   let order = []; // insertion order of keys (before sorting/grouping)
@@ -140,15 +235,45 @@ export function createTable(options = {}) {
   scroll.append(head, body);
   root.append(scroll);
 
+  // Big schema values (records, arrays, textareas, files) edit in one popover anchored to the cell.
+  const editPop = h('div', { class: 'picker sc-tbl-edit-pop', popover: 'auto' });
+  let popoverEdit = null; // { key, colId, draft, initial, onCommit, cancelOnClose, changed() }
+  let editorSeq = 0;
+  editPop.addEventListener('toggle', (e) => {
+    if (e.newState !== 'closed') return;
+    const state = popoverEdit;
+    if (!state) return;
+    popoverEdit = null;
+    if (editing === state) editing = null;
+    finishPopover(state, !state.cancelOnClose);
+  });
+  editPop.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && popoverEdit && e.target?.localName !== 'select') popoverEdit.cancelOnClose = true;
+  });
+  root.append(editPop);
+
   // ───────────────────────── columns ─────────────────────────
+
+  let dragCol = null; // column id while a header name is being dragged
+  let lastDragAt = -Infinity; // a drag's click must not also cycle the sort
+
+  const trackOf = (col) => {
+    const px = widths.get(col.id);
+    if (px != null) return `${px}px`;
+    return typeof col.width === 'number' ? `${col.width}px` : col.width || '1fr';
+  };
+
+  function applyTracks() {
+    root.style.setProperty('--sc-cols', visible.map(trackOf).join(' ') || '1fr');
+    // Rows must be at least as wide as the tracks they lay out: paint containment (content-visibility
+    // on rows) clips anything beyond the row's own box, which made scrolled-in columns blank.
+    root.style.setProperty('--sc-min-w', `${visible.reduce((sum, col) => sum + (widths.get(col.id) ?? minTrackPx(col.width)), 0)}px`);
+  }
 
   function applyColumns() {
     visible = columns.filter((col) => !hiddenSet.has(col.id));
-    root.style.setProperty('--sc-cols', visible.map((col) => col.width).join(' ') || '1fr');
-    // Rows must be at least as wide as the tracks they lay out: paint containment (content-visibility
-    // on rows) clips anything beyond the row's own box, which made scrolled-in columns blank.
-    root.style.setProperty('--sc-min-w', `${visible.reduce((sum, col) => sum + minTrackPx(col.width), 0)}px`);
-    editing = null;
+    applyTracks();
+    closeActiveEditor();
     buildHead();
     closeAllDetails();
     rowEls.clear();
@@ -157,23 +282,206 @@ export function createTable(options = {}) {
     renderRows();
   }
 
+  /** The smallest width a column may be dragged to: its header label, its declared minimum and `minWidth`. */
+  function minWidthFor(th, col, current = Infinity) {
+    const label = th.querySelector('.sc-tbl-label');
+    const header = Math.ceil((label?.scrollWidth ?? 0) + 14 + (col.sortable ? 15 : 0) + (th === headRow.lastElementChild ? 10 : 0));
+    const declared = Math.max(minmaxPx(col.width), minTrackPx(col.minWidth));
+    return Math.max(24, declared, Math.min(current, header));
+  }
+
+  function setWidth(col, px) {
+    widths.set(col.id, Math.max(1, Math.round(px)));
+    applyTracks();
+  }
+
+  function minimizeWidth(th, col) {
+    setWidth(col, minWidthFor(th, col, Infinity));
+    saveSettings();
+  }
+
+  function startResize(e, th, col, grip) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = th.getBoundingClientRect().width;
+    const min = minWidthFor(th, col, startWidth);
+    let pending = null;
+    let frame = 0;
+    const draw = () => {
+      frame = 0;
+      if (pending == null) return;
+      widths.set(col.id, pending);
+      applyTracks();
+    };
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      pending = Math.max(Math.round(min), Math.round(startWidth + ev.clientX - startX));
+      if (!frame) frame = requestAnimationFrame(draw);
+    };
+    const up = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (frame) cancelAnimationFrame(frame);
+      if (pending != null) {
+        widths.set(col.id, pending);
+        applyTracks();
+      }
+      grip.classList.remove('active');
+      grip.removeAttribute('aria-valuenow');
+      document.body.classList.remove('resizing-col');
+      try {
+        grip.releasePointerCapture(e.pointerId);
+      } catch {
+        /* synthetic or already released */
+      }
+      if (pending != null) saveSettings();
+      pending = null;
+    };
+    try {
+      grip.setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic pointer: pointermove still reaches the window */
+    }
+    grip.classList.add('active');
+    grip.setAttribute('aria-valuenow', String(Math.round(startWidth)));
+    document.body.classList.add('resizing-col');
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  }
+
+  function columnResizer(col, th) {
+    const grip = h('span', {
+      class: 'sc-tbl-resizer',
+      role: 'separator',
+      'aria-orientation': 'vertical',
+      'aria-label': `${L.resizeColumn}: ${col.title || col.id}`,
+      title: L.resize,
+      tabIndex: 0,
+    });
+    grip.addEventListener('pointerdown', (e) => startResize(e, th, col, grip));
+    grip.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      minimizeWidth(th, col);
+    });
+    grip.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Home') {
+        minimizeWidth(th, col);
+        return;
+      }
+      const current = th.getBoundingClientRect().width;
+      const min = minWidthFor(th, col, current);
+      const step = e.shiftKey ? 24 : 8;
+      setWidth(col, Math.max(min, Math.round(current + (e.key === 'ArrowRight' ? step : -step))));
+      saveSettings();
+    });
+    return grip;
+  }
+
+  function clearDropMarks() {
+    for (const el of headRow.querySelectorAll('.sc-tbl-th.drop-before, .sc-tbl-th.drop-after')) {
+      el.classList.remove('drop-before', 'drop-after');
+    }
+  }
+
+  function endDrag() {
+    dragCol = null;
+    lastDragAt = performance.now();
+    document.body.classList.remove('dragging-col');
+    for (const el of headRow.querySelectorAll('.sc-tbl-th.dragging')) el.classList.remove('dragging');
+    clearDropMarks();
+  }
+
+  function attachColumnDrag(label, col) {
+    label.addEventListener('dragstart', (e) => {
+      dragCol = col.id;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('application/x-studio-column', col.id);
+      e.dataTransfer.setData('text/plain', col.title || col.id);
+      label.closest('.sc-tbl-th')?.classList.add('dragging');
+      document.body.classList.add('dragging-col');
+    });
+    label.addEventListener('dragend', endDrag);
+  }
+
+  function attachColumnDrop(th, col) {
+    th.addEventListener('dragover', (e) => {
+      if (!dragCol) return;
+      if (dragCol === col.id) {
+        clearDropMarks();
+        return;
+      }
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const rect = th.getBoundingClientRect();
+      const after = e.clientX > rect.left + rect.width / 2;
+      clearDropMarks();
+      th.classList.add(after ? 'drop-after' : 'drop-before');
+    });
+    th.addEventListener('dragleave', (e) => {
+      if (!th.contains(e.relatedTarget)) th.classList.remove('drop-before', 'drop-after');
+    });
+    th.addEventListener('drop', (e) => {
+      if (!dragCol || dragCol === col.id) return;
+      e.preventDefault();
+      const after = th.classList.contains('drop-after');
+      const from = dragCol;
+      endDrag();
+      moveColumn(from, col.id, after);
+    });
+  }
+
+  function moveColumn(id, targetId, after) {
+    const from = columns.findIndex((col) => col.id === id);
+    if (from < 0 || colById.get(id)?.pinned) return;
+    const [col] = columns.splice(from, 1);
+    let at = columns.findIndex((entry) => entry.id === targetId);
+    if (at < 0) {
+      columns.splice(from, 0, col);
+      return;
+    }
+    if (after) at++;
+    columns.splice(at, 0, col);
+    saveSettings();
+    applyColumns();
+  }
+
   function buildHead() {
     headRow.replaceChildren(
       ...visibleColumns().map((col) => {
-        const th = h('div', { class: cx('sc-tbl-th', col.align === 'right' && 'right'), role: 'columnheader' });
+        const title = col.title || (col.pinned ? L.actions : '');
+        const th = h('div', { class: cx('sc-tbl-th', col.align === 'right' && 'right'), role: 'columnheader', title });
+        const label = h(
+          'span',
+          { class: 'sc-tbl-label', title, draggable: col.pinned ? 'false' : 'true' },
+          col.title || (col.pinned ? L.actions : ''),
+        );
+        if (!col.pinned) attachColumnDrag(label, col);
         if (col.sortable) {
           const active = sortState?.column === col.id;
           th.setAttribute('aria-sort', active ? (sortState.dir > 0 ? 'ascending' : 'descending') : 'none');
           th.append(
             h(
               'button',
-              { type: 'button', class: 'sc-tbl-sort', title: L.sort, onclick: () => cycleSort(col) },
-              h('span', { class: 'sc-tbl-label' }, col.title || col.id),
-              h('span', { class: 'sc-caret', 'aria-hidden': 'true' }, iconEl(active ? (sortState.dir > 0 ? 'arrowUp' : 'arrowDown') : 'arrowUpDown', { size: 10 })),
+              { type: 'button', class: 'sc-tbl-sort', title: col.title ? `${col.title} · ${L.sort}` : L.sort, onclick: () => cycleSort(col) },
+              label,
+              active ? h('span', { class: 'sc-caret', 'aria-hidden': 'true' }, iconEl(sortState.dir > 0 ? 'arrowUp' : 'arrowDown', { size: 10 })) : null,
             ),
           );
         } else {
-          th.append(h('span', { class: 'sc-tbl-label' }, col.title || ''));
+          th.append(label);
+        }
+        if (!col.pinned) {
+          attachColumnDrop(th, col);
+          th.append(columnResizer(col, th));
         }
         return th;
       }),
@@ -181,13 +489,14 @@ export function createTable(options = {}) {
   }
 
   function cycleSort(col) {
-    if (!col.sortable) return;
+    if (!col.sortable || performance.now() - lastDragAt < 250) return;
     if (sortState?.column === col.id) {
       if (sortState.dir > 0) sortState = { column: col.id, dir: -1 };
       else sortState = null;
     } else {
       sortState = { column: col.id, dir: 1 };
     }
+    saveSettings();
     buildHead();
     renderRows();
   }
@@ -226,7 +535,7 @@ export function createTable(options = {}) {
               if (e.target.checked) hiddenSet.delete(col.id);
               else hiddenSet.add(col.id);
               if (!e.target.checked && sortState?.column === col.id) sortState = null;
-              onColumnsChange?.([...hiddenSet]);
+              saveSettings();
               applyColumns();
             },
           });
@@ -262,7 +571,7 @@ export function createTable(options = {}) {
     return h('div', { class: 'sc-row-actions' }, ...(cell?.(row) ?? []).map((a) => {
       if (!a) return null;
       if (a === '-') return h('span', { class: 'sc-act-sep', 'aria-hidden': 'true' });
-      return Btn({
+      const btn = Btn({
         class: cx('sc-act', a.danger && 'danger', a.active && 'active'),
         label: a.label,
         icon: a.label == null ? a.icon : null,
@@ -275,12 +584,15 @@ export function createTable(options = {}) {
           a.onClick?.(e);
         },
       });
+      if (a.data) Object.assign(btn.dataset, a.data);
+      if (a.attrs) for (const [name, value] of Object.entries(a.attrs)) btn.setAttribute(name, value);
+      return btn;
     }));
   }
 
   function buildRow(key) {
     const el = h('div', { class: 'sc-tbl-row', role: 'row' });
-    const view = { key, el, cells: new Map(), versions: new Map(), rowVer: UNSET };
+    const view = { key, el, cells: new Map(), versions: new Map(), rowVer: UNSET, attrs: new Set() };
     if (onRowClick) {
       el.tabIndex = 0;
       el.addEventListener('click', (e) => {
@@ -381,6 +693,17 @@ export function createTable(options = {}) {
     if (rowSelected) {
       if (selected) view.el.setAttribute('aria-current', 'true');
       else view.el.removeAttribute('aria-current');
+    }
+    if (rowAttrs) {
+      const attrs = new Set();
+      for (const [name, value] of Object.entries(rowAttrs(row) ?? {})) {
+        if (value == null) continue;
+        const text = String(value);
+        if (view.el.getAttribute(name) !== text) view.el.setAttribute(name, text);
+        attrs.add(name);
+      }
+      for (const name of view.attrs) if (!attrs.has(name)) view.el.removeAttribute(name);
+      view.attrs = attrs;
     }
     // The row-level version is checked once; when it did not change, columns without their own
     // `version` cannot have changed either, so the whole per-column walk is skipped.
@@ -578,7 +901,7 @@ export function createTable(options = {}) {
         if (seenRows.has(key)) continue;
         rowEls.delete(key);
         closeDetail(key);
-        if (editing?.key === key) editing = null;
+        if (editing?.key === key) closeActiveEditor();
       }
       for (const label of groupEls.keys()) {
         if (seenGroups.has(label)) continue;
@@ -672,13 +995,166 @@ export function createTable(options = {}) {
 
   // ───────────────────────── inline edit ─────────────────────────
 
-  function beginEdit(key, colId) {
-    if (editing) return;
-    const row = data.get(key);
-    const col = colById.get(colId);
-    const ed = col?.edit?.(row);
-    const host = rowEls.get(key)?.cells.get(colId)?.querySelector('.sc-cell-main');
-    if (!ed || !host) return;
+  /** Discard any open editor (the rows are being rebuilt or the edited row is gone). */
+  function closeActiveEditor() {
+    const state = popoverEdit;
+    popoverEdit = null;
+    editing = null;
+    if (state && editPop.matches(':popover-open')) editPop.hidePopover();
+  }
+
+  function finishPopover(state, commit) {
+    const done = () => refreshCell(state.key, state.colId);
+    if (commit && state.changed()) {
+      Promise.resolve()
+        .then(() => state.onCommit?.(state.draft))
+        .catch(() => {}) // the owner toasts its own write failure; the cell must stay usable
+        .finally(done);
+    } else done();
+  }
+
+  /** Close the popover from its own buttons: the toggle handler must not finish it a second time. */
+  function finishPopoverNow(commit) {
+    const state = popoverEdit;
+    if (!state) return;
+    popoverEdit = null;
+    if (editing === state) editing = null;
+    if (editPop.matches(':popover-open')) editPop.hidePopover();
+    finishPopover(state, commit);
+  }
+
+  function beginPopoverEdit(key, colId, col, ed, schema, cell) {
+    const hasProps = !!schema?.properties && Object.keys(schema.properties).length > 0;
+    const recordish = schema?.type === 'array' || !!schema?.items || (hasProps && (schema.type === 'object' || !schema.type));
+    const state = {
+      key,
+      colId,
+      draft: ed.value,
+      initial: ed.value,
+      onCommit: ed.onCommit,
+      cancelOnClose: false,
+      changed: () => !sameValue(state.draft, state.initial),
+    };
+    let body;
+    if (recordish) {
+      const form = recordForm(schema, ed.value, {
+        root: ed.root ?? schema,
+        t: ed.t ?? null,
+        widgets: ed.widgets,
+        filePicker: ed.filePicker,
+        browseTitle: ed.browseTitle,
+        idPrefix: `sc-tbl-${instanceId}-${++editorSeq}`,
+        onChange: (segments, next) => (state.draft = applyAtPath(state.draft, segments, next)),
+      });
+      body = form.el;
+    } else {
+      const control = schemaEditor(colId, schema, ed.value, {
+        onChange: (_key, next) => (state.draft = next),
+        t: ed.t ?? null,
+        filePicker: ed.filePicker,
+        browseTitle: ed.browseTitle,
+        placeholder: ed.placeholder,
+        idPrefix: `sc-tbl-${instanceId}-${++editorSeq}`,
+      });
+      body = h('div', { class: 'sc-tbl-edit-field' }, control.el);
+    }
+    editPop.replaceChildren(
+      h('div', { class: 'sc-tbl-edit-head' }, col.title || col.id),
+      h('div', { class: 'sc-tbl-edit-body' }, body),
+      h(
+        'div',
+        { class: 'sc-tbl-edit-actions' },
+        h('button', { type: 'button', class: 'sc-btn sc-btn-sm', onclick: () => finishPopoverNow(false) }, L.cancel),
+        h('button', { type: 'button', class: 'sc-btn sc-btn-primary sc-btn-sm', onclick: () => finishPopoverNow(true) }, L.save),
+      ),
+    );
+    popoverEdit = state;
+    editing = state;
+    editPop.setAttribute('role', 'dialog');
+    editPop.setAttribute('aria-label', col.title || col.id);
+    try {
+      editPop.showPopover({ source: cell });
+    } catch {
+      /* no Popover API: the editor is still fixed near the cell */
+    }
+    placePicker(cell, editPop, { align: 'start' });
+    queueMicrotask(() => {
+      if (popoverEdit !== state) return;
+      const first = body.querySelector('input, select, textarea, button');
+      if (!recordish) first?.setAttribute('aria-label', col.title || col.id);
+      first?.focus({ preventScroll: true });
+    });
+  }
+
+  function beginSchemaEdit(key, colId, col, ed, host, schema, cell) {
+    const kind = fieldKind(schema);
+    const hasProps = !!schema?.properties && Object.keys(schema.properties).length > 0;
+    const recordish = schema?.type === 'array' || !!schema?.items || (hasProps && (schema.type === 'object' || !schema.type));
+    if (recordish || kind === 'textarea' || kind === 'file' || kind === 'filelist' || kind === 'json') {
+      beginPopoverEdit(key, colId, col, ed, schema, cell);
+      return;
+    }
+
+    const state = {
+      key,
+      colId,
+      draft: ed.value,
+      initial: ed.value,
+      onCommit: ed.onCommit,
+      changed: () => !sameValue(state.draft, state.initial),
+    };
+    editing = state;
+    let settled = false;
+    const settle = (commit) => {
+      if (settled) return;
+      settled = true;
+      if (editing === state) editing = null;
+      const done = () => refreshCell(key, colId);
+      if (commit && state.changed()) {
+        Promise.resolve()
+          .then(() => state.onCommit?.(state.draft))
+          .catch(() => {})
+          .finally(done);
+      } else done();
+    };
+    const control = schemaEditor(colId, schema, ed.value, {
+      onChange: (_key, next) => {
+        state.draft = next;
+        if (kind === 'select' || kind === 'checkbox') settle(true);
+      },
+      t: ed.t ?? null,
+      filePicker: ed.filePicker,
+      browseTitle: ed.browseTitle,
+      placeholder: ed.placeholder,
+      idPrefix: `sc-tbl-${instanceId}-${++editorSeq}`,
+    });
+    host.replaceChildren(control.el);
+    const first = control.el.matches('input, select, textarea, button') ? control.el : control.el.querySelector('input, select, textarea, button');
+    first?.setAttribute('aria-label', col.title || col.id);
+    first?.focus({ preventScroll: true });
+    host.addEventListener(
+      'keydown',
+      (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          settle(true);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          settle(false);
+        }
+      },
+      { capture: true },
+    );
+    host.addEventListener('focusout', (e) => {
+      if (host.contains(e.relatedTarget)) return;
+      queueMicrotask(() => {
+        if (!settled && !host.contains(document.activeElement)) settle(true);
+      });
+    });
+  }
+
+  function beginLegacyEdit(key, colId, ed, host) {
     editing = { key, colId };
     let settled = false;
     const settle = () => {
@@ -699,6 +1175,21 @@ export function createTable(options = {}) {
       },
     });
     host.querySelector('input')?.addEventListener('blur', () => setTimeout(settle, 0), { once: true });
+  }
+
+  function beginEdit(key, colId) {
+    if (editing) return;
+    const row = data.get(key);
+    const col = colById.get(colId);
+    const ed = col?.edit?.(row);
+    const cell = rowEls.get(key)?.cells.get(colId);
+    const host = cell?.querySelector('.sc-cell-main');
+    if (!ed || !host || ed.editable === false) return;
+    const schema = ed.schema && typeof ed.schema === 'object' ? deref(ed.schema, ed.root ?? ed.schema) : null;
+    if (schema ? isReadOnly(schema) : ed.readOnly) return;
+    if (expanded.get(key)) closeDetail(key); // a double-click also emits the first click (expand)
+    if (schema) beginSchemaEdit(key, colId, col, ed, host, schema, cell);
+    else beginLegacyEdit(key, colId, ed, host);
   }
 
   function refreshCell(key, colId) {
@@ -837,6 +1328,7 @@ export function createTable(options = {}) {
     seqLow = 0;
     seqHigh = 0;
     sortCache = null;
+    closeActiveEditor();
     closeAllDetails();
     renderRows();
   }

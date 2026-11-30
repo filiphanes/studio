@@ -94,7 +94,7 @@ ext/
                       launches and supervises the browser windows; plan.js is shared by both
   playout/            playout server (Node): channels, layers, takes, transitions, tally, audio and outputs;
                       derives gst.graph.* from its own KV state (server/*.js), has the layers/switcher/multiview/
-                      audio/inputs/outputs/inspector panels and WHEP previews, and serves /playout/whep
+                      audio/inputs/outputs/channels/inspector panels and WHEP previews, and serves /playout/whep
                       (server/whep.js, view.html) and the grid overlay (multiview.js, overlay.html)
   gst/                GStreamer engine (Rust gst-host, ext/gst/engine): reconciles gst.graph.*, GL mixer, taps/meters,
                       loudness, RTSP mounts, the gst.webrtc.* session service, the read-only gst-launch export
@@ -273,8 +273,12 @@ view.
   `playout.<c>.loudness` (`momentary`, `shortTerm`, `integrated`, `range`, `truePeak`, `samplePeak`, `rms`,
   `correlation`, `channels`, `time`; silence is −200). The broadcast processor adds 5.60 ms in `standard` mode at
   48 kHz, inside the one-frame budget at 50p.
-- **Inputs and outputs:** `playout.input.<i>` is a shared live source (SRT/RTSP/URI/device/NDI/DeckLink). An input
-  runs while a layer references it or its record says `always` (a listener or WHIP input defaults to always). An
+- **Inputs and outputs:** `playout.input.<i>` is a shared live source (SRT/RTSP/URI/device/NDI/DeckLink, a browser page, a media channel, or a solid colour). An input
+  runs while a layer references it or its record says `always` (a listener or WHIP input defaults to always). The
+  Inputs panel's **Add input** menu also lists the other extensions' output pages under **From output page**, so
+  an OGraf renderer (or any output page) becomes a page input in one click, and the media channels under **From
+  media channel**, so a clip or still in the Media panel becomes a switcher/multiview source that follows the
+  channel's playhead and holds its last frame (or loops) at the end. An
   output is `playout.<c>.output.<o>` = `{ kind: srt|rtsp|rtmp|record|ndi|screen|decklink, url, mode, … }`, running
   while its `.on` is true; its `.status` is `starting` → `live` → `retry`/`error`, or `unavailable` when an
   optional runtime is missing. `layers: [min, max]` makes a clean feed: the sub-mix as video, the channel's full
@@ -284,14 +288,21 @@ view.
   runtime, DeckLink Blackmagic Desktop Video; neither is bundled, and a missing plugin (or no window server for a
   screen output) leaves the rest of the channel running (`ext/playout/README.md`).
 - **Previews and multiview:** the `switcher` panel shows two WHEP previews, the channel mix and the bus layer's
-  back side; the Layers panel is rows only, and a layer's transform is edited in the Inspector. `command.playout.grid`
-  writes layers 1…n as the cells of `2x2`…`2+8` and adds `overlay.html` on layer 17 (labels, tally, meters, clock);
-  the `multiview` panel shows the channel over WHEP and clicks write the target layer's `next`. The Inputs table
-  lists state and tally only.
-- **Panels:** `layers`, `switcher`, `multiview`, `audio`, `inputs`, `outputs` and `inspector` are the operator views;
-  drops from the Media library and output pages write `next`/`producer`. Inputs, Outputs, Layers and Audio select an
-  item, and the `inspector` edits it (the input/output record, a layer's transform/key/levels/transition/audio strip,
-  or the master processor); selection is shared per page and carries its channel. The `view` output page is a WHEP
+  back side; the Layers panel is a control table (no preview), and a layer's transform is edited in the Inspector. `command.playout.grid`
+  writes layers 1…n as the cells of `2x2`…`2+8` and adds `overlay.html` on layer 17 (labels, tally, meters, clock;
+  without an engine browser source the panel draws the labels and tally borders over the WHEP instead).
+  The `multiview` panel opens on its **Inputs** view: one live WHEP preview per input, arranged in the selected
+  layout's cells for switching (a click stages the target layer's `next`, a double-click cuts); **Compose** runs
+  `command.playout.multiview` to build all inputs as one real GStreamer channel (grid layers + `overlay.html`,
+  created/reused as `mv`/`multiview`, layout auto-fitted when needed) and switches to its **Composed** view. That
+  channel is then watchable in the panel, through its `view.html` page, or as a screen/SRT/NDI/… output added in
+  Outputs. The Composed view also runs Build, which fills empty cells from the inputs and asks before building
+  under a channel's program layers. The Inputs table lists state and tally only.
+- **Panels:** `layers`, `switcher`, `multiview`, `audio`, `inputs`, `outputs`, `channels` and `inspector` are the
+  operator views; drops from the Media library and output pages write `next`/`producer`. Channels adds and removes
+  the mix channels; Inputs, Channels, Outputs, Layers and Audio select an item, and the `inspector` edits it (a
+  channel's format/order/tally, the input/output record, a layer's transform/key/levels/transition/audio strip, or
+  the master processor); selection is shared per page and carries its channel. The `view` output page is a WHEP
   player (`/playout/whep/<channel>`, with `whep-client.js`).
 - **Where the state lives:** KV under `playout.*` and `channel.playout.*`, derived `gst.graph.*` (`persist:false`),
   and streams/events (`playout.<c>.meter`, `.loudness`, `gst.event`, `event.playout.*`). The engine replays
@@ -395,7 +406,7 @@ Prefer the header over a toolbar row inside the panel body: it costs no vertical
 What the bundled panels put there:
 
 - **Bus Monitor:** subject pattern, msg/s, pause, clear.
-- **KV Browser:** key filter, key count, expand all / collapse all.
+- **KV Browser:** key filter, key count, expand all / collapse all; double-click a writable value to edit it with its schema control (read-only values stay view-only).
 - **DMX Faders:** the always-visible universe picker (add / configure / remove universes), then Full and Clear in the master column behind press-and-hold; Blackout, the grand master and the Art-Net target (simulated or the configured IP) are in the master column.
 - **Bible Operator:** translation, parallel translation, reference/search input, REFERENCE/WORDS switch, then the transport.
 - **Lyrics Verses:** song search, ¶ labels and the transport in the header; the loaded song's title is a heading above the verses (folder, format and verse count in its tooltip).
@@ -411,7 +422,7 @@ import { createTable } from '@studio/table';
 const table = createTable({
   columns: [
     { id: 'name', title: 'Name', width: '1fr', sortable: true, value: (r) => r.name, cell: (r) => r.name },
-    { id: 'data', title: 'Data', width: '2fr', expand: (r) => JSON.stringify(r.value, null, 2),
+    { id: 'data', title: 'Data', width: '2fr', minWidth: 80, expand: (r) => JSON.stringify(r.value, null, 2),
       edit: (r) => ({ value: JSON.stringify(r.value), onCommit: (v) => save(r, v) }) },
   ],
   rows, rowKey: (r) => r.id, rowVersion: (r) => r.revision,
@@ -419,6 +430,7 @@ const table = createTable({
   onRowClick: (r) => (selected = r.id),  // optional: row pick by click, Enter or Space
   actions: { width: '54px', cell: (r) => [{ icon: 'trash', title: 'Delete', onClick: () => del(r) }] },
   group: (r) => r.group,               // optional section headings
+  state: ctx.state, store: 'items',  // remember this table's setup in the panel tab
 });
 host.append(table.el);
 table.setRows(rows);                    // keyed diff; unchanged cells keep focus
@@ -426,12 +438,18 @@ table.addRows(rows, { at: 'start' });   // live logs; `limit` trims the oldest
 table.expandAll(); table.collapseAll();
 ```
 
-- **Sortable columns:** a column with `sortable: true` and `value(row)` cycles ascending → descending → unsorted.
-- **Column menu:** the ▦ button in the table corner opens native checkboxes for every hideable column. Persist `onColumnsChange` in `ctx.state` to remember the choice per tab.
+- **Sortable columns:** a column with `sortable: true` and `value(row)` cycles ascending → descending → unsorted. The sort is part of the saved table setup.
+- **Column menu:** the ▦ button in the table corner opens native checkboxes for every hideable column.
+- **Column widths:** drag a header's right edge to make it a fixed pixel width; the `1fr`/`minmax()` columns reflow around it. Dragging cannot go below the header label's own width (or `minWidth`; `minmax(90px, …)` is a declared minimum too), and the full name is on the header's hover title — a tight column crops instead of showing an ellipsis. Double-click the edge (or press Home on it) to shrink the column to its minimum width; arrow keys resize by 8px (Shift: 24px). `width: 'auto'` sizes a column to its content.
+- **Column order:** drag a column name onto another header to move it before or after that column; the actions column stays pinned last.
+- **Narrow panels:** header labels crop rather than ellipsize, and hovering one shows its full name; header text itself never forces the table to overflow.
 - **Expandable cells:** `expand(row)` returning text or a Node adds a caret; clicking the cell (or Enter/Space with it focused) shows the content in a full-width detail row. String content is shown in a `<pre>`. Add `expandable(row)` when producing that content is expensive: it decides the caret cheaply and the content is built only when opened.
-- **Inline editing:** `edit(row)` returns `{ value, onCommit, placeholder? }`; double-click or F2 opens an input in place. Enter/blur commit, Escape cancels.
+- **Inline editing:** `edit(row)` returns `{ value, onCommit, placeholder? }`; double-click or F2 opens a plain input in place. Enter/blur commit, Escape cancels.
+- **Schema editing:** `edit(row)` may instead return `{ schema, root?, value, t?, filePicker?, widgets?, onCommit }`. The table renders the JSON-schema control for the field and refuses to edit when `isReadOnly(schema)` is true. Text, number, enum select, checkbox and color edit inline; textarea, file, object and array values open a small popover (objects and arrays use `recordForm()`, so nested groups and repeaters work) where Save/click-outside commits and Escape/Cancel discards. The owner's `onCommit(value)` writes the value; the KV Browser and the playout Channels, Inputs and Outputs tables use this.
 - **Row selection:** `onRowClick(row)` makes the row a pick target (click, Enter/Space) without stealing clicks from buttons, links and form controls; `rowSelected(row)` marks the picked row with the shared blue selection background and `aria-current`. The row's own data is unchanged — a panel keeps the selection in KV or in a shared store (see `ext/playout/selection.js`).
 - **Inline row actions:** `actions.cell(row)` returns `{ icon|label, title, onClick, danger?, disabled?, hold? }` buttons in the last column (`hold: true` makes the button press-and-hold, for destructive actions).
+- **Row hooks:** `rowClass(row)` adds classes (on-air, selected) and `rowAttrs(row)` adds row attributes such as `data-layer` for a panel's drag/drop delegate.
+- **Saved setup:** pass the panel's `state` and a unique `store` key. Column order, widths, hidden columns and the sort are written to the tab's state (so they travel in `layout.<id>` in KV) and restored when the panel remounts or the layout is opened again.
 - **Efficiency:** rows are only re-rendered when `rowVersion(row)` (or a column's `version(row)`) changes, and `addRows(..., { at: 'start' })` prepends a batch without rebuilding the list. Without a version function the row object itself is the version, so pass new row objects when content changes (the Bus Monitor appends immutable rows).
 
 ### Output pages

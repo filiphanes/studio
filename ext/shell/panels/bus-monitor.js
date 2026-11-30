@@ -4,7 +4,7 @@ import { throttle } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t } from '@studio/i18n';
 import { isInternal } from '@studio/bus';
-import { copyText, pad, storeColumns, storedColumns, useStyle } from '../common.js';
+import { copyText, pad, useStyle } from '../common.js';
 
 export const icon = 'bus'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 
@@ -51,8 +51,8 @@ export function mount(el, ctx) {
     rowVersion: (r) => r.id, // each message is immutable and has a unique seq: only new rows rebuild cells
     limit: MAX,
     empty: t('mon.empty'),
-    hidden: storedColumns(ctx, 'busCols'),
-    onColumnsChange: storeColumns(ctx, 'busCols'),
+    state: ctx.state,
+    store: 'busCols',
     columns: [
       { id: 'time', title: t('mon.time'), width: '106px', mono: true, sortable: true, value: (r) => r.id, cell: (r) => r.ts, className: 'mon-time' },
       { id: 'subject', title: t('mon.subject'), width: 'minmax(90px, 28%)', mono: true, sortable: true, value: (r) => r.subject, cell: (r) => r.subject, className: 'mon-subject' },

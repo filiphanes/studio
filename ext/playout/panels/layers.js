@@ -3,16 +3,20 @@
  *
  * State is the monitor: a layer is its keys (`playout.<c>.layer.<n>.*`, §2.5) plus the backend's read-only
  * `…live` record, and every control writes the key the manifest declares — `on`, `blend`, `volume` and the
- * transport keys. Clicking a row selects the layer for the Inspector (../selection.js), which edits `transform`,
- * `key`, `levels`, `transition` and the audio strip; the panel keeps only operation. Play, stop and clear are
- * the layer commands (`command.playout.*`), clear behind a press-and-hold. A media library item or an output
- * page dropped on a row becomes the layer's `next` (`ctx.ui.cueDrop`), never a local mirror. The red bar is on
- * air (a visible layer of a `tally` channel), the green next line is the preloaded producer. The program
- * picture lives in the shell's Web panel / an output page; the panel itself is the layer list.
+ * transport keys. The list is the shared data table (`@studio/table`), so columns can be hidden, resized,
+ * reordered and their setup is saved in the workspace layout. Clicking a row selects the layer for the
+ * Inspector (../selection.js), which edits `transform`, `key`, `levels`, `transition` and the audio strip;
+ * double-clicking the label edits it in place. Play, stop and clear are the layer commands
+ * (`command.playout.*`), clear behind a press-and-hold. A media library item or an output page dropped on a
+ * row becomes the layer's `next` (`ctx.ui.cueDrop`), never a local mirror. The red bar is on air (a visible
+ * layer of a `tally` channel), the green next line is the preloaded producer. The program picture lives in
+ * the shell's Web panel / an output page; the panel itself is the layer list.
  */
 export const icon = 'sources'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { formatMediaTime, mediaElapsed, mediaKindOfFile, mediaLimit, mediaTitle } from '@studio/media-channel';
 import { schemaFor } from '@studio/schemas';
+import { createTable } from '@studio/table';
+import { valueEdit } from '../fields.js';
 import { clearSelection, selectLayer as selectShared, selection } from '../selection.js';
 
 const LAYER_KEY = /^playout\.([^.]+)\.layer\.([1-9][0-9]{0,8})\.(.+)$/;
@@ -24,50 +28,33 @@ const VOL_MAX = 12;
 const SILENT = -200;
 
 const CSS = `
-.pl { display:flex; flex-direction:column; height:100%; min-height:0; position:relative; container-type:size; }
-.pl-scroll { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:1px; }
-.pl-row { position:relative; display:flex; flex-wrap:wrap; align-items:stretch; gap:1px; min-height:78px;
-  background:var(--panel); border:1px solid var(--border); border-radius:0; cursor:pointer; }
-.pl-row::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; background:transparent; pointer-events:none; }
-.pl-row.air::before { background:var(--tally); }
-.pl-row.drop { outline:1px dashed var(--accent); outline-offset:-1px; background:color-mix(in srgb, var(--accent) 10%, var(--panel)); }
-.pl-z { flex:none; width:28px; display:flex; align-items:center; justify-content:center; background:var(--panel-2);
-  border-right:1px solid var(--border); font:700 12px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; }
-.pl-main { flex:1 1 150px; min-width:0; display:flex; flex-direction:column; justify-content:center; gap:2px; padding:4px 6px; }
-.pl-line { display:flex; align-items:center; gap:5px; min-width:0; }
-.pl-label { font:700 12px/1.2 var(--sans); color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.pl-prod { display:flex; align-items:center; gap:4px; min-width:0; font:11px/1.2 var(--mono); color:var(--text-dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.pl-prod .sc-ico { flex:none; color:var(--text-faint); }
-.pl-next { display:flex; align-items:center; gap:4px; min-width:0; padding-left:4px; border-left:2px solid transparent;
-  font:10.5px/1.2 var(--mono); color:var(--text-faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.pl-next.loaded { border-left-color:var(--ok); color:var(--ok); }
-.pl-side { flex:0 1 auto; display:flex; flex-wrap:wrap; align-items:center; gap:1px; padding:1px; }
-.pl-side sc-toggle { --h:24px; min-width:46px; }
-.pl-transport { display:flex; flex-direction:column; gap:1px; width:154px; min-width:0; padding:0 3px; }
-.pl-tp-line { display:flex; align-items:center; gap:4px; min-width:0; }
-.pl-tp-line .sc-btn { flex:none; }
-.pl-seek { flex:1; min-width:44px; height:14px; margin:0; accent-color:var(--accent); cursor:pointer; }
-.pl-time { font:10px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
-.pl-blend { width:104px; height:24px; }
-.pl-vol { flex:none; width:46px; display:flex; flex-direction:column; align-items:center; gap:0; padding:1px 0; }
-.pl-vol sc-fader { width:40px; height:62px; min-height:0; }
-.pl-db { font:9.5px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
-.pl-acts { flex:none; display:flex; flex-direction:column; gap:1px; width:24px; padding:1px; align-self:stretch; }
-.pl-acts .sc-btn { width:22px; min-width:22px; flex:1 1 0; height:auto; padding:0; }
-.pl-row.sel { background:var(--select); }
-.pl-row:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.pl-hint { padding:10px; font:12px/1.5 var(--sans); color:var(--text-dim); }
-.pl-hint b { color:var(--text); font-weight:600; }
+.pl { display:flex; flex-direction:column; height:100%; min-height:0; position:relative; }
 .pl-offline { flex:none; display:none; align-items:center; gap:7px; padding:5px 8px;
   background:color-mix(in srgb, var(--warn) 16%, var(--bg)); border-bottom:1px solid color-mix(in srgb, var(--warn) 55%, transparent);
   color:var(--warn); font:700 11px/1.2 var(--sans); letter-spacing:.04em; }
 .pl.offline .pl-offline { display:flex; }
-.pl.offline .pl-scroll { opacity:.65; }
-@container (max-width: 640px) {
-  .pl-side { flex-wrap:wrap; }
-  .pl-transport { width:132px; }
-  .pl-blend { width:88px; }
-}
+.pl.offline .pl-tbl { opacity:.65; }
+.pl-tbl { flex:1; min-height:0; height:auto; }
+.pl-tbl .sc-cell { min-height:28px; }
+.pl-row { position:relative; }
+.pl-row::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:1; background:transparent; pointer-events:none; }
+.pl-row.air::before { background:var(--tally); }
+.pl-row.drop { outline:1px dashed var(--accent); outline-offset:-1px; background:color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.pl-z { font:700 12px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; }
+.pl-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:700 12px/1.2 var(--sans); color:var(--text); }
+.pl-prod, .pl-next { display:flex; align-items:center; gap:4px; min-width:0; font:11px/1.2 var(--mono); color:var(--text-dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pl-prod .sc-ico, .pl-next .sc-ico { flex:none; color:var(--text-faint); }
+.pl-next.loaded { color:var(--ok); }
+.pl-next.loaded .sc-ico { color:var(--ok); }
+.pl-transport { display:flex; flex-direction:column; gap:1px; width:100%; min-width:0; }
+.pl-tp-line { display:flex; align-items:center; gap:4px; min-width:0; }
+.pl-tp-line .sc-btn { flex:none; }
+.pl-seek { flex:1; min-width:44px; height:14px; margin:0; accent-color:var(--accent); cursor:pointer; }
+.pl-time { font:10px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.pl-blend { width:100%; height:24px; }
+.pl-vol { display:flex; align-items:center; gap:6px; width:100%; min-width:0; }
+.pl-vol-slider { flex:1; min-width:32px; height:14px; margin:0; accent-color:var(--accent); cursor:pointer; }
+.pl-db { flex:none; width:50px; text-align:right; font:9.5px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
 `;
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
@@ -138,28 +125,19 @@ function producerFromDrop(payload) {
 export function mount(container, ctx) {
   const { h, iconEl, rafThrottle } = ctx.ui;
   const { t } = ctx;
+  const cx = ctx.ui.cx;
   const saved = ctx.state.get() ?? {};
   let channel = typeof saved.channel === 'string' && saved.channel ? saved.channel : null;
   let cfg = null;
   const channels = new Map(); // channel id → its record
   const layers = new Map(); // layer number → Map(prop → value)
-  const rows = new Map(); // layer number → the row's live references
-  let lastSig = '';
+  const rendered = new Set(); // layer numbers currently in the table (to clear a selection when one goes)
+  const transportRefs = new Map(); // layer number → its transport controls (live updates without a rebuild)
+  const volumeRefs = new Map(); // layer number → its horizontal fader
+  const volumeDragging = new Set();
   let ticker = 0;
   let watchOff = null;
   let channelsReady = false; // the channel watch's initial replay is complete
-
-  const scroll = h('div', { class: 'pl-scroll' });
-  const root = h(
-    'div',
-    { class: 'pl' },
-    h('style', {}, CSS),
-    h('div', { class: 'pl-offline' }, h('sc-led', { state: 'warn', pulse: '' }), t('offline')),
-    scroll,
-  );
-  const empty = h('div', { class: 'pl-hint' });
-  scroll.append(empty);
-  container.append(root);
 
   const layerKey = (n, prop) => `playout.${channel}.layer.${n}.${prop}`;
   const write = (key, value, opts = {}) => ctx.kv.write(key, value, { message: t('layers.writeError'), ...opts });
@@ -168,6 +146,126 @@ export function mount(container, ctx) {
     const sel = selection.get();
     return sel.kind === 'layer' && sel.channel === channel && Number.isInteger(sel.id) ? sel.id : null;
   };
+
+  // ── table ──
+  const table = createTable({
+    className: 'pl-tbl',
+    label: t('panels.layers'),
+    rowKey: (r) => r.n,
+    rowVersion: (r) => String(r.n),
+    rowSelected: (r) => r.n === selectedLayer(),
+    onRowClick: (r) => selectLayer(r.n),
+    rowClass: (r) => cx('pl-row', r.air && 'air'),
+    rowAttrs: (r) => ({ 'data-layer': r.n }),
+    state: ctx.state,
+    store: 'layerCols',
+    empty: t('layers.empty'),
+    columns: [
+      {
+        id: 'z',
+        title: '#',
+        width: '34px',
+        align: 'right',
+        mono: true,
+        value: (r) => r.n,
+        cell: (r) => h('span', { class: 'pl-z', 'data-layer-z': r.n }, String(r.n)),
+        version: (r) => String(r.n),
+      },
+      {
+        id: 'label',
+        title: t('schemas.layer.label'),
+        width: 'minmax(110px, 1fr)',
+        value: (r) => r.label,
+        cell: (r) => h('span', { class: 'pl-label', title: r.label }, r.label),
+        version: (r) => r.label,
+        edit: (r) => valueEdit(ctx, { key: layerKey(r.n, 'label'), value: r.label, message: t('layers.writeError') }),
+      },
+      {
+        id: 'producer',
+        title: t('schemas.layer.producer'),
+        width: 'minmax(120px, 1.4fr)',
+        value: (r) => r.producerText,
+        cell: (r) =>
+          h(
+            'span',
+            { class: 'pl-prod', title: r.producerText },
+            iconEl(PRODUCER_ICON[r.producerType] ?? 'circle', { size: 11 }),
+            h('span', {}, r.producerText),
+          ),
+        version: (r) => r.producerText,
+      },
+      {
+        id: 'next',
+        title: t('schemas.layer.next'),
+        width: 'minmax(120px, 1.2fr)',
+        value: (r) => r.nextText,
+        cell: (r) =>
+          h(
+            'span',
+            { class: cx('pl-next', r.nextText && 'loaded'), title: r.nextText },
+            ...(r.nextText ? [iconEl(PRODUCER_ICON[r.nextType] ?? 'circle', { size: 10 }), h('span', {}, r.nextText)] : []),
+          ),
+        version: (r) => r.nextText,
+      },
+      {
+        id: 'on',
+        title: t('schemas.layer.on'),
+        width: '54px',
+        value: (r) => r.on,
+        cell: (r) => onCell(r),
+        version: (r) => String(r.on),
+      },
+      {
+        id: 'transport',
+        title: t('layers.transport'),
+        width: '160px',
+        cell: (r) => transportCell(r),
+        version: (r) => (r.media ? 'media' : ''),
+      },
+      {
+        id: 'blend',
+        title: t('schemas.layer.blend'),
+        width: '104px',
+        value: (r) => r.blend,
+        cell: (r) => blendCell(r),
+        version: (r) => r.blend,
+      },
+      {
+        id: 'volume',
+        title: t('schemas.layer.volume'),
+        width: '112px',
+        value: (r) => r.volume,
+        cell: (r) => volumeCell(r),
+        version: () => 'volume',
+      },
+    ],
+    actions: {
+      width: '70px',
+      title: '',
+      version: (r) => String(r.n),
+      cell: (r) => [
+        { icon: 'play', title: t('layers.take'), data: { layerAction: 'play' }, onClick: () => ctx.commands.run('playout.play', { channel, layer: r.n }) },
+        { icon: 'stop', title: t('layers.stop'), data: { layerAction: 'stop' }, onClick: () => ctx.commands.run('playout.stop', { channel, layer: r.n }) },
+        {
+          icon: 'trash',
+          title: t('layers.clear'),
+          danger: true,
+          hold: true,
+          data: { layerAction: 'clear' },
+          onClick: () => ctx.commands.run('playout.clear', { channel, layer: r.n }),
+        },
+      ],
+    },
+  });
+
+  const root = h(
+    'div',
+    { class: 'pl' },
+    h('style', {}, CSS),
+    h('div', { class: 'pl-offline' }, h('sc-led', { state: 'warn', pulse: '' }), t('offline')),
+    table.el,
+  );
+  container.append(root);
 
   // ── header: channel picker, then the add-layer menu (utilities last) ──
   const picker = ctx.ui.channelPicker(ctx, {
@@ -195,9 +293,11 @@ export function mount(container, ctx) {
     ctx.state.set({ channel });
     cfg = channel ? (channels.get(channel) ?? null) : null;
     layers.clear();
-    rows.clear();
-    lastSig = '';
-    scroll.replaceChildren(empty);
+    rendered.clear();
+    transportRefs.clear();
+    volumeRefs.clear();
+    volumeDragging.clear();
+    table.clear();
     picker.setValue(channel);
     if (channel) watchOff = ctx.kv.watch(`playout.${channel}.layer.>`, onLayerKey);
     render();
@@ -257,167 +357,136 @@ export function mount(container, ctx) {
     return (isObj(p) && (p.type === 'media' || p.type === 'transport')) || !!props.get('live')?.file;
   }
 
-  /** One row's HTML; `refs` are patched by updateRow when only values change. */
-  function buildRow(n) {
+  function rowOf(n) {
     const props = layers.get(n) ?? new Map();
     const live = props.get('live');
-    const media = hasMedia(props);
-    const air = isAir(props);
-    const refs = { n, row: null, label: null, prod: null, next: null, on: null, blend: null, fader: null, db: null, pause: null, seek: null, time: null };
-    const label = h('span', { class: 'pl-label' });
-    const prod = h('span', { class: 'pl-prod' });
-    const next = h('span', { class: 'pl-next' });
-    refs.label = label;
-    refs.prod = prod;
-    refs.next = next;
+    const producer = props.get('producer');
+    const next = isObj(live?.next) ? live.next : props.get('next');
+    return {
+      n,
+      props,
+      live,
+      producer,
+      producerType: producer?.type,
+      producerText: producerSummary(producer, t),
+      next,
+      nextType: next?.type,
+      nextText: next ? `${t('schemas.layer.next')} · ${producerSummary(next, t)}` : '',
+      label: props.get('label') || t('layers.layerN', { n }),
+      on: props.get('on') !== false,
+      blend: props.get('blend') ?? 'normal',
+      volume: props.has('volume') ? Number(props.get('volume')) : 0,
+      media: hasMedia(props),
+      air: isAir(props),
+    };
+  }
 
-    const onToggle = h('sc-toggle', { 'data-layer-on': '', title: t('schemas.layer.on.description') }, t('layers.on'));
-    onToggle.addEventListener('change', (e) => write(layerKey(n, 'on'), !!e.detail.checked));
-    refs.on = onToggle;
+  function onCell(r) {
+    const toggle = h('sc-toggle', { 'data-layer-on': '', title: t('schemas.layer.on.description') }, t('layers.on'));
+    toggle.checked = r.on;
+    toggle.addEventListener('change', (e) => write(layerKey(r.n, 'on'), !!e.detail.checked));
+    return toggle;
+  }
 
-    const transport = media
-      ? (() => {
-          const pause = ctx.ui.IconBtn({ size: 'xs', icon: 'pause', title: t('layers.pause'), 'data-playpause': '' });
-          const seek = h('input', { type: 'range', class: 'pl-seek', 'data-seek': '', min: '0', max: '1', step: '0.01', value: '0', title: t('schemas.layer.position') });
-          const time = h('span', { class: 'pl-time' });
-          let dragging = false;
-          pause.addEventListener('click', () => {
-            const props = layers.get(n);
-            const paused = props?.has('paused') ? props.get('paused') === true : props?.get('live')?.paused === true;
-            write(layerKey(n, 'paused'), !paused);
-          });
-          seek.addEventListener('pointerdown', () => (dragging = true));
-          const settle = () => setTimeout(() => (dragging = false), 350);
-          seek.addEventListener('pointerup', settle);
-          seek.addEventListener('pointercancel', settle);
-          seek.addEventListener('blur', settle);
-          seek.addEventListener('input', () => {
-            dragging = true;
-            const v = Math.max(0, Number(seek.value) || 0);
-            const l = layers.get(n)?.get('live');
-            time.textContent = `${formatMediaTime(v)}${Number(l?.duration) > 0 ? ` / ${formatMediaTime(l.duration)}` : ''}`;
-            write(layerKey(n, 'position'), v, { latest: true });
-          });
-          seek.addEventListener('change', () => write(layerKey(n, 'position'), Math.max(0, Number(seek.value) || 0), { latest: true }));
-          Object.assign(refs, { pause, seek, time, dragging: () => dragging });
-          return h('div', { class: 'pl-transport' }, h('div', { class: 'pl-tp-line' }, pause, seek), h('div', { class: 'pl-time' }, time));
-        })()
-      : null;
-
-    const blend = h('select', { class: 'sc-select pl-blend', 'data-blend': '', title: t('schemas.layer.blend') });
-    const hit = schemaFor(`playout.${channel}.layer.${n}.blend`);
-    const blendSchema = hit?.schema;
-    if (blendSchema) {
-      const labels = blendSchema['x-ui']?.labels ?? {};
-      blend.append(...(blendSchema.enum ?? ['normal']).map((v) => h('option', { value: v }, labels[v] ? t(labels[v]) : String(v))));
-    } else {
-      blend.append(h('option', { value: 'normal' }, 'normal'));
+  function blendCell(r) {
+    const select = h('select', { class: 'sc-select pl-blend', 'data-blend': '', title: t('schemas.layer.blend') });
+    const hit = schemaFor(layerKey(r.n, 'blend'));
+    const schema = hit?.schema;
+    const labels = schema?.['x-ui']?.labels ?? {};
+    for (const value of schema?.enum ?? ['normal']) {
+      select.append(h('option', { value }, labels[value] ? t(labels[value]) : String(value)));
     }
-    blend.addEventListener('change', () => write(layerKey(n, 'blend'), blend.value));
-    refs.blend = blend;
+    select.value = r.blend;
+    select.addEventListener('change', () => write(layerKey(r.n, 'blend'), select.value));
+    return select;
+  }
 
-    const fader = h('sc-fader', { format: 'pct', wheel: '', 'data-volume': '', style: 'height:62px;min-height:0', title: t('schemas.layer.volume') });
-    const db = h('span', { class: 'pl-db' });
-    fader.addEventListener('input', (e) => {
-      const value = normToVol(e.detail.value);
+  /** Compact transport: pause/play, the seek rail and the playhead time for media layers. */
+  function transportCell(r) {
+    if (!r.media) {
+      transportRefs.delete(r.n);
+      return h('span', { class: 'pl-time' }, '—');
+    }
+    const n = r.n;
+    const pause = ctx.ui.IconBtn({ size: 'xs', icon: 'pause', title: t('layers.pause') });
+    pause.dataset.playpause = '';
+    const seek = h('input', { type: 'range', class: 'pl-seek', 'data-seek': '', min: '0', max: '1', step: '0.01', value: '0', title: t('schemas.layer.position') });
+    const time = h('span', { class: 'pl-time' });
+    let dragging = false;
+    const settle = () => setTimeout(() => {
+      dragging = false;
+      syncTransports();
+    }, 350);
+    pause.addEventListener('click', () => {
+      const props = layers.get(n);
+      const paused = props?.has('paused') ? props.get('paused') === true : props?.get('live')?.paused === true;
+      write(layerKey(n, 'paused'), !paused);
+    });
+    seek.addEventListener('pointerdown', () => (dragging = true));
+    seek.addEventListener('pointerup', settle);
+    seek.addEventListener('pointercancel', settle);
+    seek.addEventListener('blur', settle);
+    seek.addEventListener('input', () => {
+      dragging = true;
+      const v = Math.max(0, Number(seek.value) || 0);
+      const live = layers.get(n)?.get('live');
+      time.textContent = `${formatMediaTime(v)}${Number(live?.duration) > 0 ? ` / ${formatMediaTime(live.duration)}` : ''}`;
+      write(layerKey(n, 'position'), v, { latest: true });
+    });
+    seek.addEventListener('change', () => write(layerKey(n, 'position'), Math.max(0, Number(seek.value) || 0), { latest: true }));
+    transportRefs.set(n, { pause, seek, time, dragging: () => dragging });
+    syncTransports();
+    return h('div', { class: 'pl-transport' }, h('div', { class: 'pl-tp-line' }, pause, seek), h('div', { class: 'pl-time' }, time));
+  }
+
+  /** Compact horizontal volume fader with its dB readout. */
+  function volumeCell(r) {
+    const n = r.n;
+    const slider = h('input', {
+      type: 'range',
+      class: 'pl-vol-slider',
+      'data-volume': '',
+      min: '0',
+      max: '1',
+      step: '0.01',
+      value: String(volToNorm(r.volume)),
+      title: t('schemas.layer.volume'),
+    });
+    const db = h('span', { class: 'pl-db' }, formatDb(r.volume));
+    const settle = () =>
+      setTimeout(() => {
+        volumeDragging.delete(n);
+        syncVolumes();
+      }, 350);
+    slider.addEventListener('pointerdown', () => volumeDragging.add(n));
+    slider.addEventListener('pointerup', settle);
+    slider.addEventListener('pointercancel', settle);
+    slider.addEventListener('blur', settle);
+    slider.addEventListener('input', (e) => {
+      volumeDragging.add(n);
+      const norm = Number.isFinite(Number(e.detail?.value)) && e.detail?.value != null ? Number(e.detail.value) : Number(slider.value);
+      slider.value = String(clamp01(norm));
+      const value = normToVol(norm);
       db.textContent = formatDb(value);
       write(layerKey(n, 'volume'), value, { latest: true });
     });
-    refs.fader = fader;
-    refs.db = db;
-
-    const play = ctx.ui.IconBtn({ size: 'xs', icon: 'play', title: t('layers.take'), onClick: () => ctx.commands.run('playout.play', { channel, layer: n }) });
-    const stop = ctx.ui.IconBtn({ size: 'xs', icon: 'stop', title: t('layers.stop'), onClick: () => ctx.commands.run('playout.stop', { channel, layer: n }) });
-    // Clear removes the layer's keys: press-and-hold, like every destructive control.
-    const clear = ctx.ui.IconBtn({
-      size: 'xs',
-      icon: 'trash',
-      hold: true,
-      title: t('layers.clear'),
-      onClick: () => ctx.commands.run('playout.clear', { channel, layer: n }),
+    slider.addEventListener('change', () => {
+      write(layerKey(n, 'volume'), normToVol(Number(slider.value)), { latest: true });
+      settle();
     });
-    for (const b of [play, stop, clear]) b.classList.add('pl-act');
-    play.dataset.layerAction = 'play';
-    stop.dataset.layerAction = 'stop';
-    clear.dataset.layerAction = 'clear';
-
-    const side = h(
-      'div',
-      { class: 'pl-side' },
-      onToggle,
-      transport,
-      blend,
-      h('div', { class: 'pl-vol' }, fader, db),
-      h('div', { class: 'pl-acts' }, play, stop, clear),
-    );
-    const row = h(
-      'div',
-      { class: 'pl-row', 'data-layer': n, tabindex: '0' },
-      h('div', { class: 'pl-z' }, String(n)),
-      h('div', { class: 'pl-main' }, h('div', { class: 'pl-line' }, label, prod), h('div', { class: 'pl-line' }, next)),
-      side,
-    );
-    refs.row = row;
-    if (air) row.classList.add('air');
-    row.addEventListener('click', (e) => {
-      if (e.target.closest('button, select, input, sc-toggle, sc-fader, [data-handle]')) return;
-      selectLayer(n);
-    });
-    row.addEventListener('keydown', (e) => {
-      if (e.target !== row || (e.key !== 'Enter' && e.key !== ' ')) return;
-      e.preventDefault();
-      selectLayer(n);
-    });
-    row.addEventListener('dragover', (e) => {
-      if (!ctx.ui.hasCueDrop(e)) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'copy';
-      row.classList.add('drop');
-    });
-    row.addEventListener('dragleave', () => row.classList.remove('drop'));
-    row.addEventListener('drop', (e) => {
-      e.preventDefault();
-      row.classList.remove('drop');
-      const producer = producerFromDrop(ctx.ui.cueDrop(e));
-      if (!producer) return void ctx.toast(t('layers.dropUnsupported'), 'warn');
-      write(layerKey(n, 'next'), producer);
-    });
-    updateRow(refs, props, live);
-    return refs;
+    volumeRefs.set(n, { slider, db, dragging: () => volumeDragging.has(n) });
+    return h('div', { class: 'pl-vol' }, slider, db);
   }
 
-  function updateRow(refs, props, live) {
-    const n = refs.n;
-    const label = props.get('label') || t('layers.layerN', { n });
-    if (refs.label.textContent !== label) refs.label.textContent = label;
-    const producer = props.get('producer');
-    const prodText = producerSummary(producer, t);
-    if (refs.prod.dataset.text !== prodText) {
-      refs.prod.dataset.text = prodText;
-      refs.prod.replaceChildren(iconEl(PRODUCER_ICON[producer?.type] ?? 'circle', { size: 11 }), h('span', {}, prodText));
-      refs.prod.title = prodText;
-    }
-    const next = isObj(live?.next) ? live.next : props.get('next');
-    const nextText = next ? `${t('schemas.layer.next')} · ${producerSummary(next, t)}` : '';
-    const loaded = !!next;
-    if (refs.next.dataset.text !== nextText) {
-      refs.next.dataset.text = nextText;
-      refs.next.replaceChildren(...(next ? [iconEl(PRODUCER_ICON[next.type] ?? 'circle', { size: 10 }), h('span', {}, nextText)] : []));
-      refs.next.title = nextText;
-    }
-    refs.next.classList.toggle('loaded', loaded);
-    refs.row.classList.toggle('air', isAir(props));
-    markSelected(refs, label);
-
-    const on = props.get('on') !== false;
-    if (refs.on.checked !== on) refs.on.checked = on;
-    const blend = props.get('blend') ?? 'normal';
-    if (document.activeElement !== refs.blend && refs.blend.value !== blend) refs.blend.value = blend;
-    const vol = props.has('volume') ? Number(props.get('volume')) : 0;
-    refs.fader.value = volToNorm(vol);
-    refs.db.textContent = formatDb(vol);
-
-    if (refs.pause && refs.seek) {
+  /** Update only the live transport internals, so a seek drag survives the KV echoes. */
+  function syncTransports() {
+    for (const [n, refs] of transportRefs) {
+      const props = layers.get(n);
+      if (!props) {
+        transportRefs.delete(n);
+        continue;
+      }
+      const live = props.get('live');
       const mediaLive = isObj(live) ? live : null;
       const playing = !!mediaLive?.file && mediaLive.paused !== true;
       const glyph = playing ? 'pause' : 'play';
@@ -428,32 +497,29 @@ export function mount(container, ctx) {
         refs.pause.title = title;
         refs.pause.setAttribute('aria-label', title);
       }
-      if (!refs.dragging()) {
-        const limit = mediaLimit(mediaLive, Number(mediaLive?.duration) || 0);
-        const max = limit > 0 ? limit : Math.max(1, Number(mediaLive?.duration) || 0);
-        refs.seek.max = String(max);
-        refs.seek.disabled = !mediaLive?.file;
-        const pos = mediaLive?.file ? mediaElapsed(mediaLive, ctx.bus.now(), Number(mediaLive.duration) || 0) : 0;
-        refs.seek.value = String(Math.min(pos, max));
-        refs.time.textContent = mediaLive?.file ? formatMediaTime(pos) : '—';
-      }
+      if (refs.dragging()) continue;
+      const limit = mediaLimit(mediaLive, Number(mediaLive?.duration) || 0);
+      const max = limit > 0 ? limit : Math.max(1, Number(mediaLive?.duration) || 0);
+      refs.seek.max = String(max);
+      refs.seek.disabled = !mediaLive?.file;
+      const pos = mediaLive?.file ? mediaElapsed(mediaLive, ctx.bus.now(), Number(mediaLive.duration) || 0) : 0;
+      refs.seek.value = String(Math.min(pos, max));
+      refs.time.textContent = mediaLive?.file ? formatMediaTime(pos) : '—';
     }
   }
 
-  /** The row's picked state, kept out of the value updates so a selection never snaps a fader back. */
-  function markSelected(refs, label = refs.label?.textContent ?? '') {
-    const selected = refs.n === selectedLayer();
-    refs.row.classList.toggle('sel', selected);
-    if (selected) refs.row.setAttribute('aria-current', 'true');
-    else refs.row.removeAttribute('aria-current');
-    const layerName = t('layers.layerN', { n: refs.n });
-    refs.row.setAttribute('aria-label', label === layerName ? label : `${layerName} · ${label}`);
-  }
-
-  function refreshTransports() {
-    for (const refs of rows.values()) {
-      const props = layers.get(refs.n);
-      if (props) updateRow(refs, props, props.get('live'));
+  /** Update the horizontal faders from the record, never while the operator is dragging one. */
+  function syncVolumes() {
+    for (const [n, refs] of volumeRefs) {
+      const props = layers.get(n);
+      if (!props) {
+        volumeRefs.delete(n);
+        continue;
+      }
+      if (refs.dragging()) continue;
+      const volume = props.has('volume') ? Number(props.get('volume')) : 0;
+      refs.slider.value = String(volToNorm(volume));
+      refs.db.textContent = formatDb(volume);
     }
   }
 
@@ -467,7 +533,7 @@ export function mount(container, ctx) {
 
   function tick() {
     ticker = 0;
-    refreshTransports();
+    syncTransports();
     if (playingLayers()) ticker = requestAnimationFrame(tick);
   }
 
@@ -488,34 +554,52 @@ export function mount(container, ctx) {
 
   function render() {
     // A layer cleared under the selection takes the selection with it; a layer picked before its first key
-    // arrived is not in `rows` yet and is left alone.
+    // arrived is not in the list yet and is left alone.
     const picked = selectedLayer();
-    if (picked != null && !layers.has(picked) && rows.has(picked)) clearSelection();
     const nums = [...layers.keys()].sort((a, b) => b - a);
-    // Rebuild only when the row structure can change; value echoes patch the rows in place, so a
-    // fader drag or a focused field is never torn down by its own write.
-    const sig = JSON.stringify([channel, nums, nums.map((n) => hasMedia(layers.get(n)))]);
-    if (sig !== lastSig) {
-      lastSig = sig;
-      const built = nums.map((n) => buildRow(n));
-      for (const r of built) rows.set(r.n, r);
-      for (const n of [...rows.keys()]) if (!layers.has(n)) rows.delete(n);
-      scroll.replaceChildren(empty, ...built.map((r) => r.row));
-    } else {
-      for (const [n, refs] of rows) {
-        const props = layers.get(n);
-        if (props) updateRow(refs, props, props.get('live'));
-      }
+    const next = new Set(nums);
+    if (picked != null && !next.has(picked) && rendered.has(picked)) clearSelection();
+    for (const n of rendered) if (!next.has(n)) {
+      transportRefs.delete(n);
+      volumeRefs.delete(n);
+      volumeDragging.delete(n);
     }
-    const hasChannel = !!channel;
-    empty.hidden = hasChannel && nums.length > 0;
-    empty.replaceChildren(
-      ...(hasChannel
-        ? [h('b', {}, t('layers.empty')), h('div', {}, t('layers.emptyHint'))]
-        : [h('b', {}, t('layers.noChannels'))]),
-    );
+    rendered.clear();
+    for (const n of nums) rendered.add(n);
+    table.setRows(nums.map(rowOf));
+    syncTransports();
+    syncVolumes();
     syncTicker();
   }
+
+  // A cue item dropped on a row becomes its `next`; the table row carries the layer number.
+  const rowAt = (e) => e.target.closest?.('.sc-tbl-row[data-layer]') ?? null;
+  const clearDrop = () => {
+    for (const el of table.el.querySelectorAll('.pl-row.drop')) el.classList.remove('drop');
+  };
+  table.el.addEventListener('dragover', (e) => {
+    const rowEl = rowAt(e);
+    if (!rowEl || !ctx.ui.hasCueDrop(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    clearDrop();
+    rowEl.classList.add('drop');
+  });
+  table.el.addEventListener('dragleave', (e) => {
+    const rowEl = rowAt(e);
+    if (rowEl && !rowEl.contains(e.relatedTarget)) rowEl.classList.remove('drop');
+  });
+  table.el.addEventListener('drop', (e) => {
+    const rowEl = rowAt(e);
+    if (!rowEl) return;
+    e.preventDefault();
+    rowEl.classList.remove('drop');
+    const n = Number(rowEl.dataset.layer);
+    if (!Number.isInteger(n)) return;
+    const producer = producerFromDrop(ctx.ui.cueDrop(e));
+    if (!producer) return void ctx.toast(t('layers.dropUnsupported'), 'warn');
+    write(layerKey(n, 'next'), producer);
+  });
 
   // Channel records feed the picker; a deletion selects the next channel by order.
   const channelList = () => [...channels.values()].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.name ?? a.id).localeCompare(String(b.name ?? b.id)));
@@ -529,7 +613,7 @@ export function mount(container, ctx) {
     const id = key.slice('channel.playout.'.length);
     if (value === undefined) channels.delete(id);
     else channels.set(id, { ...value, id });
-    picker.setChannels(channelList());
+    picker.setChannels(channelList(), { notify: false, keep: !channelsReady });
     if (id === channel) cfg = channels.get(id) ?? null;
     // The initial replay has no order; wait for its end before choosing the first channel by order.
     if (channelsReady) channelsSettled();
@@ -539,9 +623,7 @@ export function mount(container, ctx) {
     channelsSettled();
   });
   ctx.backend.onChange((up) => root.classList.toggle('offline', !up));
-  const offSelection = selection.on(() => {
-    for (const refs of rows.values()) markSelected(refs);
-  });
+  const offSelection = selection.on(() => render());
 
   /** Ask for a layer number (1…): the first free ten-step slot, like a switcher's bus. */
   async function askLayer(title) {
@@ -591,7 +673,7 @@ export function mount(container, ctx) {
 
   if (channel) select(channel);
   else render();
-  // The ctx releases the scoped watches; editing belongs to the Inspector.
+  // The ctx releases the scoped watches; the Inspector edits the layer forms.
   return () => {
     offSelection();
     watchOff?.();

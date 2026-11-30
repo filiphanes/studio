@@ -5,7 +5,7 @@ import { createTable } from '@studio/table';
 import { t, catalogVersion, localized } from '@studio/i18n';
 import { commandText, extensionTitle } from '@studio/extensions';
 import * as commands from '@studio/commands';
-import { storeColumns, storedColumns, useStyle } from '../common.js';
+import { useStyle } from '../common.js';
 
 export const icon = 'actions'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 
@@ -73,8 +73,9 @@ export function mount(el, ctx) {
     rowClass: (a) => (a.active ? '' : 'tr-inactive'),
     empty: t('sc.none'),
     sort: { column: 'title', dir: 1 },
-    hidden: storedColumns(ctx, 'commandCols', ['id']),
-    onColumnsChange: storeColumns(ctx, 'commandCols'),
+    hidden: ['id'],
+    state: ctx.state,
+    store: 'commandCols',
     columns: [
       {
         id: 'run',

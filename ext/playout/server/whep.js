@@ -64,10 +64,19 @@ export function parseTarget(spec) {
 }
 
 /** The graph id of a target: `playout=wr=<target with / as _>` (one key token, §2.3). */
-export function wrGraphId(target) {
-  const id = `${OWNER}=wr=${target.path.replace(/\//g, '_')}`;
+export function wrGraphId(target, pt = null) {
+  const base = `${OWNER}=wr=${target.path.replace(/\//g, '_')}`;
+  // The engine's rtph264pay fixes its payload type from the first offer of a graph. A viewer that offers
+  // another PT gets its own graph (`wr=main_102` beside `wr=main`) instead of a 415 "only the first viewer".
+  const id = pt ? `${base}_${pt}` : base;
   if (!GRAPH_ID.test(id)) throw new WhepError(400, `target ${JSON.stringify(target.path)} is not a graph id`);
   return id;
+}
+
+/** The H.264 payload type of an SDP offer (`a=rtpmap:<pt> H264/90000`), or null. */
+export function videoPt(sdp) {
+  const m = /^a=rtpmap:(\d+)\s+H264\/90000/mi.exec(String(sdp ?? ''));
+  return m ? Number(m[1]) : null;
 }
 
 /** `gst.graph.<id>` of a target. */
@@ -129,13 +138,13 @@ export function whepEncoder(status, platform) {
  * `tee name=ta` when the target carries audio and the engine has opusenc. Returns `{ id, key, value,
  * video: 't', audio: 'ta'|null }`; throws a `GraphError` (`no-encoder`) when the engine has no H.264.
  */
-export function wrGraph(target, sources, { status = null, platform } = {}) {
+export function wrGraph(target, sources, { status = null, platform, pt = 102, id = null } = {}) {
   const encoder = whepEncoder(status, platform);
   if (!encoder) {
     throw new GraphError('no-encoder', 'no H.264 encoder is installed for the WHEP graph (x264enc, vtenc_h264_hw, …)');
   }
-  const id = wrGraphId(target);
-  const key = `gst.graph.${id}`;
+  const graphId = id ?? wrGraphId(target);
+  const key = `gst.graph.${graphId}`;
   const elements = {
     src: { factory: 'intersrc', props: { 'producer-name': sources.video } },
     conv: { factory: 'videoconvert' },
@@ -144,8 +153,8 @@ export function wrGraph(target, sources, { status = null, platform } = {}) {
     vparse: { factory: 'h264parse', props: { 'config-interval': -1 } },
     vcaps: { factory: 'capsfilter', props: { caps: 'video/x-h264,profile=constrained-baseline' } },
     // gst-inspect rtph264pay: "config-interval" Integer (-1 = with every IDR), "pt" Unsigned Integer.
-    // The engine aligns pt with the first offer (webrtcbin never rewrites it, S6); 102 is Chrome's H264 PT.
-    pay: { factory: 'rtph264pay', props: { 'config-interval': -1, pt: 102 } },
+    // The engine aligns pt with the first offer (webrtcbin never rewrites it, S6); the offer's PT is passed in.
+    pay: { factory: 'rtph264pay', props: { 'config-interval': -1, pt } },
     t: { factory: 'tee', props: { 'allow-not-linked': true } },
   };
   if (encoder.factory === 'x264enc') {
@@ -173,8 +182,9 @@ export function wrGraph(target, sources, { status = null, platform } = {}) {
     links.push(['asrc', 'aconv'], ['aconv', 'ares'], ['ares', 'acaps'], ['acaps', 'aenc'], ['aenc', 'apay'], ['apay', 'ta']);
   }
   return {
-    id,
+    id: graphId,
     key,
+    payPt: pt,
     value: { owner: OWNER, state: 'playing', elements, links },
     video: 't',
     audio: opus ? 'ta' : null,
@@ -205,6 +215,8 @@ const engineFailure = (err) => {
  * - `waitForGraph(id)`: resolves when the engine reports the graph playing/paused, rejects when it errors;
  * - `status()`: `gst.status`, for the encoder table;
  * - `state()`: `{ channel(id), layer(channel, layer), input(id) }` for the live records;
+ * - `requestInput(id)`: brings a directly viewed input up (an `input/<i>` viewer is a reference);
+ * - `onInputsChange()`: a viewer set changed; the backend re-derives the active inputs;
  * - `schedule(fn, ms)` / `cancel(handle)`: the removal timer;
  * - `removeDelayMs`: the grace period.
  */
@@ -216,6 +228,8 @@ export function createWhep({
   status = () => null,
   platform,
   state = () => ({ channel: () => undefined, layer: () => undefined, input: () => undefined }),
+  requestInput = async () => {},
+  onInputsChange = () => {},
   schedule = (fn, ms) => setTimeout(fn, ms),
   cancel = (handle) => clearTimeout(handle),
   removeDelayMs = WHEP_GRAPH_GRACE_MS,
@@ -224,9 +238,18 @@ export function createWhep({
   const sessions = new Map(); // engine session id → { graph, location }
   const graphs = new Map(); // graph id → { id, key, target, plan, sessions: Set, timer }
   const creating = new Map(); // graph id → the in-flight creation
+  const pendingInputs = new Set(); // `input/<i>` viewers whose graph is still being opened
+
+  /** The inputs that are running because a WHEP viewer watches them (pending or with a graph). */
+  function activeInputs() {
+    const out = new Set(pendingInputs);
+    for (const graph of graphs.values()) if (graph.target?.kind === 'input') out.add(graph.target.input);
+    return out;
+  }
 
   async function removeGraph(graph) {
     graphs.delete(graph.id);
+    onInputsChange();
     try {
       await deleteKey(graph.key);
       log(`whep: removed ${graph.key} after its last viewer left`);
@@ -253,14 +276,24 @@ export function createWhep({
     graph.timer = null;
   }
 
-  async function ensureGraph(target, sources) {
-    const id = wrGraphId(target);
-    const existing = graphs.get(id);
-    if (existing) return existing;
-    const inflight = creating.get(id);
-    if (inflight) return inflight;
+  async function ensureGraph(target, sources, pt = 102) {
+    const wanted = Number.isInteger(pt) ? pt : 102;
+    const base = wrGraphId(target);
+    const suffixed = wrGraphId(target, wanted);
+    // A graph made for this payload type is shared; another PT gets its own graph.
+    for (const id of new Set([base, suffixed])) {
+      const graph = graphs.get(id);
+      if (graph && (graph.plan.payPt ?? 102) === wanted) return graph;
+      const inflight = creating.get(id);
+      if (inflight) {
+        const made = await inflight;
+        if ((made.plan.payPt ?? 102) === wanted) return made;
+      }
+    }
+    // The first graph keeps the plain target id; a second payload type takes the suffixed id.
+    const id = graphs.has(base) || creating.has(base) ? suffixed : base;
     const promise = (async () => {
-      const plan = wrGraph(target, sources, { status: status(), platform });
+      const plan = wrGraph(target, sources, { status: status(), platform, pt: wanted, id });
       await put(plan.key, plan.value);
       try {
         await waitForGraph(id);
@@ -270,6 +303,7 @@ export function createWhep({
       }
       const graph = { id, key: plan.key, target, plan, sessions: new Set(), timer: null };
       graphs.set(id, graph);
+      onInputsChange();
       log(`whep: ${plan.key} runs for ${target.path}`);
       return graph;
     })().finally(() => creating.delete(id));
@@ -284,31 +318,52 @@ export function createWhep({
   async function open(spec, sdp) {
     const target = parseTarget(spec);
     if (!target) throw new WhepError(404, `no WHEP target ${JSON.stringify(String(spec ?? ''))}`);
-    const sources = resolveTarget(target, state());
-    if (!sources) throw new WhepError(404, `target ${target.path} has no running stream`);
-    const graph = await ensureGraph(target, sources);
-    disarmRemoval(graph);
-    let answer;
+    const pt = videoPt(sdp);
+    // A direct input viewer is a reference: the backend brings the input up before the `wr` graph reads it.
+    const pending = target.kind === 'input' ? target.input : null;
+    if (pending) {
+      if (!state().input?.(pending)) throw new WhepError(404, `target ${target.path} has no running stream`);
+      pendingInputs.add(pending);
+      try {
+        await requestInput(pending);
+      } catch (err) {
+        pendingInputs.delete(pending);
+        onInputsChange();
+        throw err;
+      }
+    }
     try {
-      answer = await request('gst.webrtc.offer', {
-        graph: graph.id,
-        video: graph.plan.video,
-        ...(graph.plan.audio ? { audio: graph.plan.audio } : {}),
-        sdp,
-      });
-    } catch (err) {
-      if (!graph.sessions.size) armRemoval(graph);
-      throw engineFailure(err);
+      const sources = resolveTarget(target, state());
+      if (!sources) throw new WhepError(404, `target ${target.path} has no running stream`);
+      const graph = await ensureGraph(target, sources, pt);
+      disarmRemoval(graph);
+      let answer;
+      try {
+        answer = await request('gst.webrtc.offer', {
+          graph: graph.id,
+          video: graph.plan.video,
+          ...(graph.plan.audio ? { audio: graph.plan.audio } : {}),
+          sdp,
+        });
+      } catch (err) {
+        if (!graph.sessions.size) armRemoval(graph);
+        throw engineFailure(err);
+      }
+      const session = answer?.session;
+      if (typeof session !== 'string' || !session) {
+        if (!graph.sessions.size) armRemoval(graph);
+        throw new WhepError(502, 'the engine answered without a session id');
+      }
+      sessions.set(session, { graph: graph.id, location: `${WHEP_PREFIX}/session/${session}` });
+      graph.sessions.add(session);
+      log(`whep: session ${session} on ${graph.id}`);
+      return { session, sdp: String(answer.sdp ?? ''), location: `${WHEP_PREFIX}/session/${session}` };
+    } finally {
+      if (pending) {
+        pendingInputs.delete(pending);
+        onInputsChange();
+      }
     }
-    const session = answer?.session;
-    if (typeof session !== 'string' || !session) {
-      if (!graph.sessions.size) armRemoval(graph);
-      throw new WhepError(502, 'the engine answered without a session id');
-    }
-    sessions.set(session, { graph: graph.id, location: `${WHEP_PREFIX}/session/${session}` });
-    graph.sessions.add(session);
-    log(`whep: session ${session} on ${graph.id}`);
-    return { session, sdp: String(answer.sdp ?? ''), location: `${WHEP_PREFIX}/session/${session}` };
   }
 
   /** Closes one session; true when it existed. The graph follows after the grace period. */
@@ -346,10 +401,29 @@ export function createWhep({
       disarmRemoval(graph);
       graphs.delete(graph.id);
     }
+    pendingInputs.clear();
+    onInputsChange();
     if (deleteGraphs) {
       for (const graph of owned) await deleteKey(graph.key).catch(() => {});
     }
     return ids.length;
+  }
+
+  /** Closes the viewers of graphs whose intersrc reads one of `sources`, and removes those graphs. */
+  async function invalidateSources(sources) {
+    const wanted = new Set(sources);
+    let closed = 0;
+    for (const graph of [...graphs.values()]) {
+      const src = graph.plan?.value?.elements?.src?.props?.['producer-name'];
+      if (!wanted.has(src)) continue;
+      for (const session of [...graph.sessions]) {
+        await close(session);
+        closed += 1;
+      }
+      disarmRemoval(graph);
+      await removeGraph(graph);
+    }
+    return closed;
   }
 
   /** Deletes stale `wr` graphs of a previous backend run (their sessions died with it). */
@@ -363,7 +437,7 @@ export function createWhep({
     return removed;
   }
 
-  return { open, close, closeAll, sweep, sessions, graphs };
+  return { open, close, closeAll, sweep, invalidateSources, sessions, graphs, activeInputs };
 }
 
 /** The route table for `sdk/node/ext-http.js`'s `handle()` behind the `/playout/whep` mount. */

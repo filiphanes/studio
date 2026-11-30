@@ -4,8 +4,9 @@
  * An output runs only while its `.on` is true; turning it on is a plain press and turning it off is held,
  * because stopping a stream is destructive. The row follows the record, the read-only `.status` (state, kbps
  * and the error text a failed graph reports) and the toggle writes `.on`. Clicking a row selects the output for
- * the Inspector (../selection.js), which edits the whole output record. The channel is per panel (`ctx.state`),
- * chosen in the header, and outputs never write another channel's keys.
+ * the Inspector (../selection.js), which edits the whole output record; double-clicking the name or kind cell
+ * edits that writable field in place. The channel is per panel (`ctx.state`), chosen in the header, and outputs
+ * never write another channel's keys.
  */
 export const icon = 'upload'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { defaultsFor } from '@studio/schema-registry';
@@ -13,6 +14,7 @@ import { schemaFor } from '@studio/schemas';
 import { idFrom } from '@studio/subject';
 import { createTable } from '@studio/table';
 import { clearSelection, isSelected, selectOutput, selection } from '../selection.js';
+import { fieldEdit } from '../fields.js';
 
 const OUTPUT_KEY = /^playout\.([^.]+)\.output\.([^.]+)(?:\.(on|status))?$/;
 const OUTPUT_KINDS = ['srt', 'rtsp', 'rtmp', 'record', 'ndi', 'screen', 'decklink'];
@@ -65,6 +67,7 @@ export function mount(container, ctx) {
 
   const keyOf = (id) => `playout.${channel}.output.${id}`;
   const write = (key, value) => ctx.kv.write(key, value, { message: t('outputs.writeError') });
+  const editField = (r, prop) => channel && fieldEdit(ctx, { key: keyOf(r.id), record: r.record, prop, message: t('outputs.writeError') });
 
   // ── engine banner: the backend, then `playout.engine` (state and GPU) ──
   const banner = h('div', { class: 'po-banner', role: 'status' }, h('sc-led', { state: 'warn', pulse: '' }), h('span', {}));
@@ -148,6 +151,8 @@ export function mount(container, ctx) {
     onRowClick: (r) => {
       if (!isSelected(selection.get(), 'output', channel, r.id)) selectOutput(channel, r.id);
     },
+    state: ctx.state,
+    store: 'outputCols',
     columns: [
       {
         id: 'name',
@@ -157,6 +162,7 @@ export function mount(container, ctx) {
         value: (r) => r.record?.name ?? r.id,
         cell: (r) => h('span', { class: 'po-name', title: `${r.record?.name ?? r.id} · ${r.id}` }, String(r.record?.name ?? r.id)),
         version: (r) => r.record?.name ?? '',
+        edit: (r) => editField(r, 'name'),
       },
       {
         id: 'kind',
@@ -166,6 +172,7 @@ export function mount(container, ctx) {
         value: (r) => t(`kind.${r.record?.kind}`),
         cell: (r) => t(`kind.${r.record?.kind}`),
         version: (r) => r.record?.kind ?? '',
+        edit: (r) => editField(r, 'kind'),
       },
       {
         id: 'status',
@@ -354,7 +361,7 @@ export function mount(container, ctx) {
     const id = key.slice('channel.playout.'.length);
     if (value === undefined) channels.delete(id);
     else channels.set(id, { ...value, id });
-    picker.setChannels(channelList(), { notify: false });
+    picker.setChannels(channelList(), { notify: false, keep: !channelsReady });
     // The initial replay has no order; wait for its end before choosing the first channel by order.
     if (channelsReady) channelsSettled();
   });
@@ -372,7 +379,7 @@ export function mount(container, ctx) {
 
   if (channel) select(channel);
   else render();
-  // The ctx releases the selected-channel watch; selection and editing belong to the Inspector.
+  // The ctx releases the selected-channel watch; selection belongs to the Inspector, writable table cells edit in place.
   return () => {
     offSelection();
     watchOff?.();

@@ -18,13 +18,17 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { isReadOnly } from '../../public/schema-registry.js';
 import { handle } from '../../sdk/node/ext-http.js';
+import { mediaElapsed, mediaKindOfFile, mediaLimit } from '../../public/media-channel.js';
 import { ease } from './easing.js';
 import { createDerive, eventFor, statusTarget } from './server/derive.js';
-import { createSchemas, engineRecord, LAYER_RE, parseKey, schemaReply, seedChannels, writeProblem } from './server/interface.js';
+import { parseDeviceMode } from './server/graphs.js';
+import { createSchemas, DEFAULT_CHANNEL, engineRecord, ID_RE, LAYER_RE, parseKey, schemaReply, seedChannels, writeProblem } from './server/interface.js';
 import { FULL_FRAME, isLayout, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel } from './multiview.js';
 import { startLayer, stepLayer } from './server/layer.js';
+import { channelGraphId, outputGraphId } from './server/names.js';
 import { planStinger, StingerError, stingerRecordProblem, stingerRelative, STINGER_BUS_LAYER, STINGER_LAYER } from './server/stinger.js';
 import { diffOutputs, tallyOutputs } from './server/tally.js';
+import { inputHold } from './server/transport.js';
 import { createWhep, WhepError, whepRoutes } from './server/whep.js';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
@@ -72,6 +76,7 @@ export async function activate(ctx) {
 
   /** The playout state this instance reads, by KV key: `{ value, updated }` (`updated` is hub ms). */
   const snapshot = new Map();
+  let whep = null; // the WHEP session table (created below); its input viewers are references too
   const setSnapshot = (key, value, updated = now()) => {
     if (value === undefined) snapshot.delete(key);
     else snapshot.set(key, { value: copy(value), updated });
@@ -82,6 +87,7 @@ export async function activate(ctx) {
   const machines = new Map(); // `<c>.<n>` → { channel, layer, state, mixer }
   const graphStates = new Map(); // `<c>.<n>.<side>` → `{ state, duration }` from statuses that arrived before the machine
   const mediaAudio = new Map(); // file (under the files root) → true when it carries audio, false for a silent clip
+  const mediaLiveFiles = new Map(); // media channel id → the live file last seen (a changed file rebuilds its input graphs)
   const probing = new Set(); // files whose probe is running
   const stingers = new Map(); // channel id → the active stinger (ST09)
   const stingerGenerations = new Map(); // channel id → the newest command's generation (a slow analysis cannot win)
@@ -92,6 +98,7 @@ export async function activate(ctx) {
   let stopped = false;
   let timer = null;
   let startTimer = null;
+  let mediaEndTimer = null;
   const pendingStart = new Set();
   let syncPending = false;
   let queue = Promise.resolve();
@@ -311,7 +318,82 @@ export async function activate(ctx) {
     }, 0);
   }
 
-  /** T25: an input runs while a layer references it, or when its record says it must (`always`, a listener, WHIP). */
+  /**
+   * A media channel's live file changed. The engine's intersrc/intersink pair does not reattach to a producer
+   * graph rebuilt under the same name, so rebuild every graph that carries the input: the input graph, the
+   * channel graphs whose layers use it, their outputs, and the WHEP viewers. The derive is told to forget the
+   * keys so it writes them again; the viewers reconnect to the new graphs.
+   */
+  async function rebuildMedia(channel) {
+    const inputIds = [];
+    for (const [key, entry] of snapshot) {
+      if (!/^playout\.input\.[^.]+$/.test(key) || !isObj(entry.value)) continue;
+      if (entry.value.kind === 'media' && entry.value.channel === channel) inputIds.push(key.split('.')[2]);
+    }
+    if (!inputIds.length) return;
+    const channels = new Set();
+    for (const [key, entry] of snapshot) {
+      const m = /^playout\.([^.]+)\.layer\.[^.]+\.(producer|next)$/.exec(key);
+      if (!m || !isObj(entry.value)) continue;
+      if (entry.value.type === 'input' && inputIds.includes(entry.value.input)) channels.add(m[1]);
+    }
+    // The input graph itself is not deleted: its source element changes in place, so its status stays and the
+    // engine can rebuild just that branch. The channel graphs and their outputs are recreated, because their
+    // intersrc elements must attach to the new input graph.
+    const graphKeys = [];
+    for (const c of channels) {
+      graphKeys.push(`gst.graph.${channelGraphId(c)}`);
+      for (const [key, entry] of snapshot) {
+        const m = /^playout\.([^.]+)\.output\.([^.]+)\.on$/.exec(key);
+        if (m && m[1] === c && entry.value === true) graphKeys.push(`gst.graph.${outputGraphId(c, m[2])}`);
+      }
+    }
+    derive.forget(graphKeys);
+    for (const key of graphKeys) await kv.delete(key).catch(() => {});
+    await whep?.invalidateSources([...new Set([...inputIds.map((id) => `in=${id}=v`), ...[...channels].map((c) => `ch=${c}=v`)])]).catch(() => {});
+    // The serial queue has no other sync in flight here; write the graphs again before the viewers reconnect.
+    await syncNow();
+    log(`playout: media ${channel} changed file; rebuilding ${graphKeys.length} graph(s)`);
+  }
+
+  /**
+   * A non-looping video media input holds its last frame by looping a short tail (derive's `inputTransport`). The
+   * derive only runs on a change, so arm one timer for the earliest out point of the active media inputs; when it
+   * fires, the derive writes the hold transport and the input graph's fader goes to 0.
+   */
+  function scheduleMediaEnd(active) {
+    if (mediaEndTimer) {
+      clearTimeout(mediaEndTimer);
+      mediaEndTimer = null;
+    }
+    let soonest = Infinity;
+    for (const id of active) {
+      const record = snapshotValue(`playout.input.${id}`);
+      if (!isObj(record) || record.kind !== 'media' || typeof record.channel !== 'string') continue;
+      const live = snapshotValue(`media.${record.channel}.live`);
+      if (!isObj(live) || typeof live.file !== 'string' || !live.file) continue;
+      if (live.loop === true || live.paused === true || live.blank === true) continue;
+      if (live.itemKind === 'image' || mediaKindOfFile(live.file) === 'image') continue;
+      if (live.itemKind === 'audio' || mediaKindOfFile(live.file) === 'audio') continue;
+      if (inputHold(record, live, now())) continue; // already at the end; the derive writes the hold now
+      const limit = mediaLimit(live);
+      if (!(limit > 0)) continue;
+      const remaining = Math.max(0, limit - mediaElapsed(live, now()));
+      const speed = Math.min(4, Math.max(0.25, Number(live.speed) || 1));
+      const at = now() + (remaining * 1000) / speed + 100; // a small margin so the derive sees the end
+      soonest = Math.min(soonest, at);
+    }
+    if (!Number.isFinite(soonest)) return;
+    mediaEndTimer = setTimeout(() => {
+      mediaEndTimer = null;
+      scheduleSync();
+    }, Math.max(0, soonest - now()));
+  }
+
+  /**
+   * T25: an input runs while a layer references it, when its record says it must (`always`, a listener, WHIP),
+   * or while a WHEP viewer watches it directly (the Inputs multiview).
+   */
   function activeInputs() {
     const active = new Set();
     for (const [key, entry] of snapshot) {
@@ -325,6 +407,7 @@ export async function activate(ctx) {
       const rec = entry.value;
       if (rec.always === true || (rec.kind === 'srt' && rec.mode === 'listener') || rec.kind === 'whip') active.add(id);
     }
+    for (const id of whep?.activeInputs?.() ?? []) if (isObj(snapshotValue(`playout.input.${id}`))) active.add(id);
     return active;
   }
 
@@ -344,6 +427,7 @@ export async function activate(ctx) {
   }
 
   let lastTally = new Map();
+  let tallySeeded = false;
   let lastCycles = new Set();
 
   /** The current state of every layer, as tally.js reads it (`on`, `visibility`, the LayerLive record). */
@@ -378,6 +462,12 @@ export async function activate(ctx) {
 
   async function runTally() {
     const { outputs, errors } = tallyOutputs(tallyState());
+    if (!tallySeeded) {
+      // The first run after a backend restart: the bucket still holds the previous outputs. Seed the diff from
+      // them, so an unchanged live/tally record is not rewritten (and a read-only owner write is not churned).
+      tallySeeded = true;
+      for (const [key, entry] of snapshot) if (outputs.has(key)) lastTally.set(key, entry.value);
+    }
     const { writes, deletes } = diffOutputs(lastTally, outputs);
     for (const { key, value } of writes) {
       try {
@@ -406,7 +496,7 @@ export async function activate(ctx) {
     lastCycles = cycles;
   }
 
-  /** The media files the layer sides play, for the audio probe (a file with audio gets the audio branch). */
+  /** The media files the layer sides and media inputs play, for the audio probe (a file with audio gets the audio branch). */
   function mediaFiles() {
     const files = new Set();
     for (const [key, entry] of snapshot) {
@@ -419,7 +509,27 @@ export async function activate(ctx) {
         if (isObj(live) && typeof live.file === 'string') files.add(live.file);
       }
     }
+    for (const [key, entry] of snapshot) {
+      if (!/^playout\.input\.[^.]+$/.test(key) || !isObj(entry.value)) continue;
+      const record = entry.value;
+      if (record.kind !== 'media' || typeof record.channel !== 'string') continue;
+      const live = snapshotValue(`media.${record.channel}.live`);
+      if (isObj(live) && typeof live.file === 'string') files.add(live.file);
+    }
     return files;
+  }
+
+  /** A file or `/files/` URL as a path under the files root, or null when it is not one. */
+  function probePath(file) {
+    let rel = String(file ?? '').trim();
+    if (rel.startsWith('/files/')) {
+      try {
+        rel = decodeURIComponent(rel.slice('/files/'.length).split(/[?#]/)[0]);
+      } catch {
+        return null;
+      }
+    }
+    return rel;
   }
 
   /**
@@ -431,8 +541,9 @@ export async function activate(ctx) {
     const root = path.resolve(filesDir);
     for (const file of mediaFiles()) {
       if (mediaAudio.has(file) || probing.has(file)) continue;
-      const abs = path.resolve(root, file);
-      if (!abs.startsWith(root + path.sep)) {
+      const rel = probePath(file);
+      const abs = rel ? path.resolve(root, rel) : '';
+      if (!rel || !abs.startsWith(root + path.sep)) {
         mediaAudio.set(file, false);
         continue;
       }
@@ -458,9 +569,17 @@ export async function activate(ctx) {
     if (stopped) return;
     probeMediaFiles();
     const active = activeInputs();
+    scheduleMediaEnd(active);
     // T25/T26: a graph that is being brought up has a status before the engine reports it, so a panel never shows
     // a live source or output as idle while its pipeline starts; `starting`/`connecting` exist only here.
     for (const id of active) {
+      const record = snapshotValue(`playout.input.${id}`);
+      // A media input with no file (the channel is blank, or its live record is gone) has no graph and stays idle;
+      // it is not "connecting" forever.
+      if (isObj(record) && record.kind === 'media') {
+        const live = typeof record.channel === 'string' ? snapshotValue(`media.${record.channel}.live`) : undefined;
+        if (!isObj(live) || typeof live.file !== 'string' || !live.file) continue;
+      }
       const key = `playout.input.${id}.status`;
       if (!snapshot.has(key)) await params.set(key, { state: 'connecting', since: now() }).catch(() => {});
     }
@@ -805,6 +924,9 @@ export async function activate(ctx) {
       setSnapshot('gst.devices', Array.isArray(value) ? value : [], finite(meta?.updated) ?? now());
       scheduleSync();
     }),
+    // The Media extension's channel records: the input picker's catalog (`playout.schema`) and the Inputs
+    // Inspector read them; a media input itself follows `media.<ch>.live`, which the `*.live` watches below carry.
+    kv.watch('channel.media.*', (key, value, meta) => setSnapshot(key, value, finite(meta?.updated) ?? now())),
     // A transport producer reads a media-channel live record (a KV key outside playout). Keep it in the snapshot
     // for derive and feed it to the layer machines (`{ type: 'source' }`).
     kv.watch('*.live', liveSource),
@@ -815,6 +937,14 @@ export async function activate(ctx) {
   // The engine's stream of facts: a layer's EOS drives `auto`, an input/output event becomes a playout event.
   function liveSource(key, value, meta) {
     if (String(key).startsWith('playout.')) return;
+    const media = /^media\.([^.]+)\.live$/.exec(String(key));
+    if (media) {
+      const channel = media[1];
+      const file = typeof value?.file === 'string' && value.file ? value.file : null;
+      const previous = mediaLiveFiles.get(channel);
+      mediaLiveFiles.set(channel, file);
+      if (previous && previous !== file) void enqueue(() => rebuildMedia(channel));
+    }
     setSnapshot(key, value, finite(meta?.updated) ?? now());
     void enqueue(async () => {
       for (const m of [...machines.values()]) {
@@ -928,15 +1058,95 @@ export async function activate(ctx) {
       channelName: (id) => channels.get(id)?.name ?? null,
     });
 
-  /** The cell's transform: the layout rectangle over the layer's other transform fields, opacity forced to 1. */
-  function gridTransform(c, n, rect) {
+  /** The first width/height in a device's caps strings (`video/x-raw,width=1920,height=1080,…`). */
+  function capsSize(caps) {
+    for (const text of Array.isArray(caps) ? caps : []) {
+      const w = /(?:^|,)\s*width=(?:\(int\))?(\d+)/.exec(String(text));
+      const h = /(?:^|,)\s*height=(?:\(int\))?(\d+)/.exec(String(text));
+      if (w && h) return { width: Number(w[1]), height: Number(h[1]) };
+    }
+    return null;
+  }
+
+  /** The producer's source aspect (width / height), when the record or the engine tells it. */
+  function sourceAspect(producer) {
+    if (!isObj(producer)) return null;
+    if (producer.type === 'page') {
+      if (Number.isInteger(producer.width) && Number.isInteger(producer.height) && producer.width > 0 && producer.height > 0) {
+        return producer.width / producer.height;
+      }
+      return null;
+    }
+    if (producer.type === 'route') {
+      const channel = channels.get(producer.channel);
+      if (isObj(channel) && Number.isInteger(channel.width) && Number.isInteger(channel.height) && channel.width > 0 && channel.height > 0) {
+        return channel.width / channel.height;
+      }
+      return null;
+    }
+    if (producer.type !== 'input' || typeof producer.input !== 'string') return null;
+    const status = snapshotValue(`playout.input.${producer.input}.status`);
+    const video = isObj(status?.video) ? status.video : null;
+    if (Number.isFinite(video?.width) && Number.isFinite(video?.height) && video.width > 0 && video.height > 0) {
+      return video.width / video.height;
+    }
+    const record = snapshotValue(`playout.input.${producer.input}`);
+    if (!isObj(record)) return null;
+    // The capture mode is the explicit source shape; a stale aspect hint must not override it.
+    if (record.kind === 'device') {
+      const mode = parseDeviceMode(record.deviceMode);
+      if (mode) return mode.width / mode.height;
+    }
+    if (Number.isFinite(record.aspect) && record.aspect > 0) return record.aspect;
+    // A colour input is a 16:9 frame (the graph's capsfilter), live or not.
+    if (record.kind === 'color') return 16 / 9;
+    if (record.kind === 'page' && Number.isInteger(record.width) && Number.isInteger(record.height) && record.width > 0 && record.height > 0) {
+      return record.width / record.height;
+    }
+    if (record.kind === 'device') {
+      const devices = Array.isArray(snapshotValue('gst.devices')) ? snapshotValue('gst.devices') : [];
+      const device = devices.find((d) => isObj(d) && d.id === record.device);
+      const size = capsSize(device?.caps);
+      if (size) return size.width / size.height;
+    }
+    return null;
+  }
+
+  /**
+   * The cell transform: the layout rectangle, contained to the producer's source aspect (pillarbox/letterbox)
+   * over the layer's other transform fields, opacity forced to 1. Without a known aspect it fills the cell, as
+   * before; a vertical camera therefore no longer stretches to a 16:9 cell.
+   */
+  function gridTransform(c, n, rect, producer) {
     const previous = snapshotValue(`${layerPrefix(c, n)}transform`);
+    const channel = channels.get(c);
+    const W = Number.isFinite(channel?.width) ? channel.width : 1920;
+    const H = Number.isFinite(channel?.height) ? channel.height : 1080;
+    const aspect = sourceAspect(producer);
+    let fit = rect;
+    if (aspect && aspect > 0) {
+      const cellAspect = (rect.width * W) / (rect.height * H);
+      if (cellAspect > 0) {
+        let width = rect.width;
+        let height = rect.height;
+        if (aspect > cellAspect) height = rect.height * (cellAspect / aspect);
+        else width = rect.width * (aspect / cellAspect);
+        if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
+          fit = {
+            x: rect.x + (rect.width - width) / 2,
+            y: rect.y + (rect.height - height) / 2,
+            width,
+            height,
+          };
+        }
+      }
+    }
     return {
       ...(isObj(previous) ? copy(previous) : {}),
-      x: rect.x,
-      y: rect.y,
-      width: rect.width,
-      height: rect.height,
+      x: fit.x,
+      y: fit.y,
+      width: fit.width,
+      height: fit.height,
       opacity: 1,
     };
   }
@@ -964,8 +1174,10 @@ export async function activate(ctx) {
           continue;
         }
         await step(c, n, { type: 'take', producer: cell });
+        // A built cell is visible: a layer left off by an earlier take must not stay black in the grid.
+        await step(c, n, { type: 'set', prop: 'on', value: true });
         await step(c, n, { type: 'set', prop: 'label', value: gridLabel(cell) });
-        await step(c, n, { type: 'set', prop: 'transform', value: gridTransform(c, n, rects[i]) });
+        await step(c, n, { type: 'set', prop: 'transform', value: gridTransform(c, n, rects[i], cell) });
       }
       const overlayLayer = String(OVERLAY_LAYER);
       if (arg.overlay === true) {
@@ -981,8 +1193,53 @@ export async function activate(ctx) {
     return { channel: c, layout: arg.layout, layers: rects.length, overlay: arg.overlay === true };
   }
 
+  /**
+   * `multiview` (§3 T33): build a real channel composition of all inputs in component order. It creates a
+   * dedicated `multiview` channel when none exists, chooses a layout that fits when the caller does not name
+   * one, and runs `grid` with the inputs as cells plus the overlay page. The channel is an ordinary playout
+   * channel: its `view` WHEP page, screen output or any stream output sees the one composed picture.
+   */
+  const FIT_LAYOUTS = ['2x2', '1+4', '1+5', '3x3', '2+8', '4x4']; // enough cells, smallest first
+  function fittingLayout(count) {
+    return FIT_LAYOUTS.find((name) => layoutCells(name).length >= count) ?? '4x4';
+  }
+
+  async function runMultiview(arg) {
+    const wanted = typeof arg?.channel === 'string' && arg.channel ? arg.channel : 'multiview';
+    if (!ID_RE.test(wanted)) throw Object.assign(new Error(`invalid channel id "${wanted}"`), { code: 'invalid-id' });
+    if (arg?.layout !== undefined && !isLayout(arg.layout)) {
+      throw Object.assign(new Error(`unknown layout ${JSON.stringify(arg.layout)} (one of ${layoutNames.join(', ')})`), { code: 400 });
+    }
+    const inputs = [...snapshot]
+      .filter(([key]) => /^playout\.input\.[^.]+$/.test(key))
+      .map(([key, entry]) => ({ id: key.slice('playout.input.'.length), record: entry.value }))
+      .filter(({ record }) => isObj(record))
+      .sort(
+        (a, b) =>
+          (Number(a.record.order) || 0) - (Number(b.record.order) || 0) ||
+          String(a.record.name ?? a.id).localeCompare(String(b.record.name ?? b.id)) ||
+          a.id.localeCompare(b.id),
+      );
+    let record = channels.get(wanted);
+    if (!record) {
+      const order = [...channels.values()].reduce((max, c) => Math.max(max, Number.isInteger(c?.order) ? c.order + 1 : 0), 0);
+      record = { ...DEFAULT_CHANNEL, name: wanted === 'multiview' ? 'Multiview' : wanted, tally: false, order };
+      await ctx.channels.put(wanted, record);
+      // The command may run before the channel watch has delivered the new record; the composition is built
+      // from this same record, so use it now. The watch later confirms it.
+      channels.set(wanted, record);
+    }
+    const layout = isLayout(arg?.layout) ? arg.layout : fittingLayout(inputs.length);
+    const rects = layoutCells(layout);
+    const cells = rects.map((_, i) => (i < inputs.length ? { type: 'input', input: inputs[i].id } : null));
+    const overlay = arg?.overlay !== false;
+    await runGrid({ channel: wanted, layout, cells, overlay });
+    return { channel: wanted, layout, inputs: Math.min(inputs.length, rects.length), layers: rects.length, overlay };
+  }
+
   const commandRuns = {
     grid: runGrid,
+    multiview: runMultiview,
     play: (arg) => layerCommand('play', arg),
     cut: (arg) => layerCommand('cut', arg),
     stop: (arg) => layerCommand('stop', arg),
@@ -1025,7 +1282,10 @@ export async function activate(ctx) {
       layers.get(m[2]).add(m[3]);
     }
     const devices = Array.isArray(snapshotValue('gst.devices')) ? snapshotValue('gst.devices') : [];
-    return { inputs, channels: [...channels], devices, layers: byLayer };
+    const media = [...snapshot]
+      .filter(([key]) => /^channel\.media\.[^.]+$/.test(key))
+      .map(([key, entry]) => [key.split('.')[2], entry.value]);
+    return { inputs, channels: [...channels], devices, layers: byLayer, media };
   };
   const stopSchema = bus.serve('playout.schema', (req) => schemaReply(manifest, req, schemaState()));
   await stopSchema.ready;
@@ -1048,7 +1308,7 @@ export async function activate(ctx) {
     throw new WhepError(503, `the WHEP graph ${id} did not start`);
   }
 
-  const whep = createWhep({
+  whep = createWhep({
     put: (key, value) => kv.put(key, value),
     deleteKey: (key) => kv.delete(key),
     request: (subject, payload) => bus.request(subject, payload),
@@ -1060,6 +1320,13 @@ export async function activate(ctx) {
       layer: (channel, layer) => machines.get(machineKey(channel, layer))?.mixer,
       input: (id) => snapshotValue(`playout.input.${id}`),
     }),
+    // A direct input preview is a reference: keep that input running while the multiview watches it. The WHEP
+    // table owns the viewer set (pending while a graph opens, then the graph itself), so it is released again
+    // when the last viewer leaves instead of keeping every camera running for the backend's life.
+    requestInput: async () => {
+      await serial(syncNow);
+    },
+    onInputsChange: () => scheduleSync(),
     log: (message) => log(message),
   });
   // A previous backend run's `wr` graphs have no viewers: their sessions died with it.

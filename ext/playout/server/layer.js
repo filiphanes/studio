@@ -38,8 +38,9 @@
  *   transition runs: the mixer's `transition-position` tweens from where it stands to 1 over the take's duration and
  *   easing. A cut (style `cut`, no duration) or a take onto an empty layer completes at once.
  * - Completion: the back side becomes the front. The `producer` key holds the take's producer; with `swap` the old
- *   producer goes to `next`; a take of `next` (`play`, `cut`, `auto`, the fader) consumes it. A producer write keeps
- *   `next` and preloads it again, since its side is free once the take ends.
+ *   producer goes to `next` (without the take-only `transition` that put it on air, so the next take uses the layer
+ *   transition); a take of `next` (`play`, `cut`, `auto`, the fader) consumes it. A producer write keeps `next` and
+ *   preloads it again, since its side is free once the take ends.
  * - `mix`: a fader writes the transition position directly (no tween). Reaching 1 completes the take; going back to 0
  *   cancels it (the layer keeps `next`, and a producer write is undone). A fader moved during a timed take takes it over.
  * - `on` and `fade`: the visibility fades over `fade` from wherever it stands. The visibility group itself is derived
@@ -83,6 +84,16 @@ const needsGraph = (p) => isObj(p) && OWN_GRAPH_TYPES.includes(p.type);
 const stripAuto = (p) => {
   if (!isObj(p)) return null;
   const { auto: _auto, ...rest } = p;
+  return rest;
+};
+/**
+ * A picture as a source for `next`: the `transition` of the take that put it on air is an instruction for that take,
+ * not a property of the source. Letting it travel with the producer makes the next take use the old take's settings
+ * (a program click's `cut` has no `swap`, so the CUT that follows would consume `next` instead of refilling it).
+ */
+const stripTake = (p) => {
+  if (!isObj(p)) return null;
+  const { transition: _transition, ...rest } = p;
   return rest;
 };
 /** The first frame of a clip: its trim in-point (`in`, 0 when unset). */
@@ -299,7 +310,7 @@ function complete(s, at, changes) {
   syncAirKeys(s, changes);
 
   let staged;
-  if (t.config.swap) staged = outgoing;
+  if (t.config.swap) staged = stripTake(outgoing);
   else if (t.fromNext && canon(nextBefore) === t.nextRef) staged = null; // `next` was taken and nothing replaced it
   else staged = nextBefore;
   if (!sameValue(s.keys.next, staged)) {
@@ -426,7 +437,9 @@ function command(s, name, arg, at, changes) {
       if (next) takeTo(s, stripAuto(next), true, takeConfig(arg?.transition ?? next.transition ?? s.keys.transition), at, opts);
       return;
     case 'cut':
-      if (next) takeTo(s, stripAuto(next), true, takeConfig(next.transition ?? s.keys.transition, { cut: true }), at, opts);
+      // A caller may give the transition explicitly (the Switcher sends its bus transition, whose `swap` keeps
+      // the replaced picture on preview); otherwise the staged producer's own transition is the take's.
+      if (next) takeTo(s, stripAuto(next), true, takeConfig(arg?.transition ?? next.transition ?? s.keys.transition, { cut: true }), at, opts);
       return;
     case 'stop':
       takeTo(s, null, false, takeConfig(arg?.transition ?? s.keys.transition), at);

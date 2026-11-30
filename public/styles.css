@@ -1801,6 +1801,7 @@ body.dragging-tab .panel-root {
   overflow: hidden;
 }
 .sc-tbl-th {
+  position: relative;
   height: 22px;
   padding-top: 0;
   padding-bottom: 0;
@@ -1823,7 +1824,54 @@ body.dragging-tab .panel-root {
 .sc-tbl-label {
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sc-tbl-label[draggable='true'] {
+  cursor: grab;
+}
+.sc-tbl-th.dragging {
+  opacity: 0.45;
+}
+.sc-tbl-th.drop-before {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.sc-tbl-th.drop-after {
+  box-shadow: inset -2px 0 0 var(--accent);
+}
+.sc-tbl-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sc-tbl-resizer::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 3px;
+  bottom: 4px;
+  width: 1px;
+  background: transparent;
+}
+.sc-tbl-resizer:hover::after,
+.sc-tbl-resizer.active::after,
+.sc-tbl-resizer:focus-visible::after {
+  background: var(--accent);
+}
+.sc-tbl-resizer:focus-visible {
+  outline: none;
+}
+body.resizing-col,
+body.resizing-col * {
+  user-select: none !important;
+  cursor: col-resize !important;
+}
+body.dragging-col {
+  user-select: none;
 }
 .sc-tbl-sort {
   all: unset;
@@ -2015,6 +2063,50 @@ body.dragging-tab .panel-root {
   margin: 0;
   accent-color: var(--accent);
   flex: none;
+}
+/* Schema-edited table cells: the editor popover and the controls that replace a cell's content. */
+.sc-tbl-edit-pop {
+  min-width: 280px;
+  max-width: min(440px, calc(100vw - 16px));
+  padding: 8px;
+}
+.sc-tbl-edit-head {
+  padding: 0 0 6px;
+  font: 700 10px/1 var(--sans);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.sc-tbl-edit-body {
+  min-width: 0;
+}
+.sc-tbl-edit-body .sf-form {
+  min-width: 260px;
+}
+.sc-tbl-edit-field {
+  min-width: 260px;
+}
+.sc-tbl-edit-field .sc-input {
+  width: 100%;
+}
+.sc-tbl-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 1px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.sc-cell-main > .sc-input,
+.sc-cell-main > .sc-select {
+  width: 100%;
+  min-width: 0;
+}
+.sc-cell.right .sc-cell-main > .sc-input {
+  text-align: right;
+}
+.sc-cell-main > .sf-inline {
+  width: 100%;
 }
 .sc-row-actions {
   display: flex;

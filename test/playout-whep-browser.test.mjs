@@ -273,3 +273,92 @@ test('WHEP: view.html plays the channel, getStats decodes frames, DELETE closes,
     throw err;
   }
 });
+
+test('WHEP: a still media input has a picture at input/<i>', { timeout: 180_000, skip: SKIP }, async (t) => {
+  const hub = await startHub();
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'whep-still-test' }).connect();
+  const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
+  const DEBUG_PORT = await freePort();
+  const chrome = spawn(CHROME, [
+    '--headless=new',
+    '--remote-debugging-port=' + DEBUG_PORT,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--autoplay-policy=no-user-gesture-required',
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+    '--user-data-dir=' + profile,
+    'about:blank',
+  ]);
+  chrome.stderr.on('data', () => {});
+  let page = null;
+  t.after(async () => {
+    page?.close();
+    chrome.kill('SIGKILL');
+    bus.close();
+    await wait(200);
+    await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});
+    await hub.stop();
+  });
+
+  await until(() => bus.status === 'online', { timeout: 20_000, what: 'bus online' });
+  await fsp.mkdir(path.join(hub.home, 'files', 'ograf', 'media'), { recursive: true });
+  await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'graphics', 'ebu-ograf', 'headline', 'thumbnails', '1280x720.png'), path.join(hub.home, 'files', 'ograf', 'media', 'still.png'));
+  await bus.kv.put('config.ext.gst', { enabled: true });
+  await until(async () => (await bus.kv.fetch('ext.gst'))?.status === 'running', { timeout: 30_000, what: 'ext.gst running' });
+  await until(async () => (await bus.kv.fetch('gst.status'))?.elements, { timeout: 30_000, what: 'gst.status' });
+  await bus.kv.put('config.ext.playout', { enabled: true });
+  await until(async () => (await bus.kv.fetch('ext.playout'))?.status === 'running', { timeout: 30_000, what: 'ext.playout running' });
+  // Disable Media so this test writes the live record the media input follows (the same shape the Media panel writes).
+  await bus.kv.put('config.ext.media', { enabled: false });
+  await until(async () => (await bus.kv.fetch('ext.media'))?.status === 'disabled', { timeout: 10_000, what: 'ext.media disabled' });
+
+  const liveKey = 'media.main.live';
+  const inputKey = 'playout.input.playback';
+  const graphKey = 'gst.graph.playout=in=playback';
+  await bus.kv.put('channel.media.main', { name: 'Playback', order: 0 });
+  await bus.kv.put(liveKey, {
+    file: '/files/ograf/media/still.png',
+    title: 'Still',
+    itemKind: 'image',
+    blank: false,
+    paused: false,
+    position: 0,
+    startedAt: bus.now(),
+    start: 0,
+    end: 0,
+    loop: false,
+    duration: 0,
+  });
+  await bus.kv.put(inputKey, { name: 'Playback', order: 0, kind: 'media', channel: 'main', always: true, audio: { gain: 0, delay: 0 } });
+  await until(async () => { const s = await bus.kv.fetch(`${graphKey}.status`); return s?.state === 'playing' && !s.eos; }, { timeout: 30_000, what: 'the still input playing (imagefreeze)' });
+  await until(async () => (await bus.kv.fetch(`${inputKey}.status`))?.state === 'live', { timeout: 10_000, what: 'the still input live' });
+
+  const target = await until(
+    async () => {
+      const targets = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json();
+      return targets.find((x) => x.type === 'page');
+    },
+    { timeout: 15_000, what: 'CDP page target' },
+  );
+  page = await cdp(target.webSocketDebuggerUrl).init();
+  await page.navigate(`http://127.0.0.1:${hub.port}/ext/playout/view.html?target=input/playback`);
+  try {
+    await until(() => page.eval(`document.readyState === 'complete'`), { timeout: 10_000, what: 'the page load' });
+    const picture = await until(() => page.eval(`(() => { const v = document.querySelector('video'); return v && v.videoWidth > 0 && v.readyState >= 2 ? { w: v.videoWidth, h: v.videoHeight } : null; })()`), {
+      timeout: 20_000,
+      what: 'the still picture at input/playback',
+    });
+    assert.ok(picture.w > 0 && picture.h > 0, `the still has a picture (${JSON.stringify(picture)})`);
+    const stats = await page.eval(`(async () => {
+      const report = [...(await window.whep.stats())];
+      return report.filter((s) => s.type === 'inbound-rtp' && s.kind === 'video').map((s) => s.framesDecoded);
+    })()`);
+    assert.ok(stats[0] > 0, `the still frame is decoded (${JSON.stringify(stats)})`);
+    assert.deepEqual(page.errors(), [], `no console errors: ${page.errors().join(' | ')}`);
+  } catch (err) {
+    err.message += `\n--- hub log (tail) ---\n${hub.logs().slice(-6000)}`;
+    throw err;
+  }
+});

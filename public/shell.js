@@ -120,6 +120,10 @@ function saveLayout(tree) {
 }
 
 const flushSave = () => savePending?.();
+// A panel's channel and other state live in the layout's tab records; flush the debounced save when the page
+// goes away (a refresh right after selecting a channel must not lose it).
+window.addEventListener('pagehide', flushSave);
+window.addEventListener('beforeunload', flushSave);
 // Built-in layouts that were never renamed (no `i18n` field at all) also get a name from the shell catalog.
 const layoutName = (l) => {
   if (l?.builtIn && l.i18n === undefined) {

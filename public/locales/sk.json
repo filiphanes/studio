@@ -84,6 +84,8 @@
   "table.expand": "Kliknutím rozbalíte",
   "table.collapse": "Kliknutím zbalíte",
   "table.editHint": "Dvojklikom upravíte",
+  "table.resize": "Potiahnutím zmeníte šírku · dvojklikom na minimálnu šírku",
+  "table.resizeColumn": "Zmeniť šírku stĺpca",
   "table.copy": "Kopírovať",
   "table.copied": "Skopírované",
   "table.copyFailed": "Kopírovanie zlyhalo",

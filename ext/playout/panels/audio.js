@@ -467,7 +467,7 @@ export function mount(container, ctx) {
     const id = key.slice('channel.playout.'.length);
     if (value === undefined) channels.delete(id);
     else channels.set(id, { ...value, id });
-    picker.setChannels(channelList(), { notify: false });
+    picker.setChannels(channelList(), { notify: false, keep: !channelsReady });
     // The initial replay has no order: wait for its end before choosing, or an auxiliary channel delivered
     // first would become the selection and its (possibly empty) layer set would stay.
     if (channelsReady) channelsSettled();

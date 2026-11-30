@@ -103,7 +103,7 @@ test('manifest: every §2.5 key pattern is declared, with readOnly and persist a
 });
 
 test('manifest: commands, events and streams of §2.5', () => {
-  assert.deepEqual(Object.keys(manifest.commands).sort(), ['clear', 'cut', 'grid', 'pause', 'play', 'stinger', 'stop', 'stopOutputs']);
+  assert.deepEqual(Object.keys(manifest.commands).sort(), ['clear', 'cut', 'grid', 'multiview', 'pause', 'play', 'stinger', 'stop', 'stopOutputs']);
   assert.deepEqual(manifest.commands.play.keys, ['a']);
   assert.equal(manifest.commands.play.scope, 'panel');
   assert.deepEqual(manifest.commands.cut.keys, ['c']);
@@ -124,7 +124,7 @@ test('manifest: commands, events and streams of §2.5', () => {
   assert.deepEqual(manifest.events.stinger.data.required, ['channel', 'state', 'file']);
   assert.deepEqual(manifest.properties['playout.*.stinger'].required, ['file']);
   const kinds = schemaEntries([manifest]).reduce((acc, e) => ({ ...acc, [e.kind]: (acc[e.kind] ?? 0) + 1 }), {});
-  assert.deepEqual(kinds, { kv: 34, command: 8, event: 5, bus: 3 });
+  assert.deepEqual(kinds, { kv: 34, command: 9, event: 5, bus: 3 });
 });
 
 test('schemas: no oneOf/anyOf anywhere; a union is one object with a type enum', () => {
@@ -162,7 +162,7 @@ test('locales: every titleKey, descriptionKey, enum label and declaration title 
   for (const id of Object.keys(manifest.commands)) keys.add(`commands.${id}`).add(`commands.${id}.description`);
   for (const o of manifest.outputs) keys.add(`outputs.${o.id}`);
   for (const id of Object.keys(manifest.contributes['rundown.cue'])) keys.add(`contributes.rundown.cue.${id}`);
-  for (const id of ['layers', 'switcher', 'multiview', 'inputs', 'outputs', 'audio']) keys.add(`panels.${id}`);
+  for (const id of ['layers', 'switcher', 'multiview', 'inputs', 'outputs', 'audio', 'channels']) keys.add(`panels.${id}`);
   for (const key of keys) {
     assert.ok(typeof en[key] === 'string' && en[key], `en: ${key}`);
     assert.ok(typeof sk[key] === 'string' && sk[key], `sk: ${key}`);
@@ -207,6 +207,10 @@ test('producers: the fields per type, null and the schema subset', () => {
   const bad = ['loud', 3, { color: '#000000' }, { type: 'gif' }, { type: 'media' }, { type: 'color', color: 'red' }, { type: 'transport', live: 'media.*.live' }, { type: 'route', channel: 'aux', layers: [9, 1] }, { type: 'color', color: '#000000', transition: { style: 'zoom', duration: 1, easing: 'linear' } }];
   for (const p of bad) assert.ok(writeProblem(schemas, 'playout.main.layer.10.producer', p), JSON.stringify(p));
   assert.ok(producerProblem({ type: 'page' }));
+  // A page input is an output page opened in the engine browser; it needs a URL.
+  const pageInput = { name: 'Gfx', order: 0, kind: 'page', audio: { gain: 0, delay: 0 }, pageUrl: '/ext/ograf/renderer.html?renderer=main', width: 1280, height: 720, frameRate: 25 };
+  assert.equal(writeProblem(schemas, 'playout.input.gfx', pageInput), null);
+  assert.equal(writeProblem(schemas, 'playout.input.gfx', { ...pageInput, pageUrl: '' })?.code, 'invalid');
 });
 
 test('outputs and inputs: an invalid SRT or RTMP URI is refused at the write (ST12)', () => {
@@ -269,7 +273,7 @@ test('playout.engine: the mirror validates against its schema, with or without t
 });
 
 test('playout.schema: producer fields per type, the pickers and the catalog', () => {
-  const state = { inputs: [['cam2', { name: 'Cam 2', order: 1, kind: 'srt' }], ['cam1', { name: 'Cam 1', order: 0, kind: 'rtsp' }]], channels: [['main', { name: 'Program', order: 0 }]], devices: [{ id: 'dev0', name: 'FaceTime', class: 'Video/Source' }], layers: new Map([['main', new Map([['10', new Set(['producer'])], ['2', new Set(['on'])]])]]) };
+  const state = { inputs: [['cam2', { name: 'Cam 2', order: 1, kind: 'srt' }], ['cam1', { name: 'Cam 1', order: 0, kind: 'rtsp' }]], channels: [['main', { name: 'Program', order: 0 }]], devices: [{ id: 'dev0', name: 'FaceTime', class: 'Video/Source', caps: ['video/x-raw,width=1920,height=1080,framerate=30/1', 'video/x-raw,width=1280,height=720,framerate=60/1', 'video/x-raw,width=1080,height=1920,framerate=30/1'] }], layers: new Map([['main', new Map([['10', new Set(['producer'])], ['2', new Set(['on'])]])]]), media: [['main', { name: 'Playback', order: 0 }]] };
   const address = 'playout.main.layer.10.producer';
   const all = schemaReply(manifest, { address, actions: [] }, state);
   assert.equal(all.extId, 'playout');
@@ -285,12 +289,15 @@ test('playout.schema: producer fields per type, the pickers and the catalog', ()
   assert.deepEqual(Object.keys(next.properties).sort(), ['auto', 'frameRate', 'height', 'transition', 'type', 'url', 'width']);
   const rec = schemaReply(manifest, { address: 'playout.input.cam1' }, state).schema;
   assert.deepEqual(rec.properties.device.enum, ['dev0']);
+  assert.deepEqual(rec.properties.deviceMode.enum, ['1920x1080@30', '1280x720@60', '1080x1920@30']);
+  assert.deepEqual(rec.properties.channel.enum, ['main'], 'the media channel picker');
   assert.equal(schemaReply(manifest, { address: 'playout.input.master' }, state), null);
   assert.equal(schemaReply(manifest, { address: 'playout.main.master' }, state), null);
   const cat = schemaReply(manifest, {}, state);
   assert.deepEqual(cat.inputs.map((i) => i.id), ['cam1', 'cam2']);
   assert.deepEqual(cat.channels, [{ id: 'main', name: 'Program', layers: [2, 10] }]);
-  assert.deepEqual(cat.devices, [{ id: 'dev0', name: 'FaceTime', class: 'Video/Source' }]);
+  assert.deepEqual(cat.devices, [{ id: 'dev0', name: 'FaceTime', class: 'Video/Source', modes: ['1920x1080@30', '1280x720@60', '1080x1920@30'] }]);
+  assert.deepEqual(cat.media, [{ id: 'main', name: 'Playback' }]);
   assert.deepEqual(Object.keys(cat.producers), PRODUCER_TYPES);
 });
 

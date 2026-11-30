@@ -4,18 +4,21 @@
  * Inputs are global, not per channel: a source is opened once and every layer that names it reads the same
  * graph. The table follows the records and the backend's read-only `.status` / `.tally`; a row is added from
  * the header menu by kind and removed with a press-and-hold. Clicking a row selects the input for the Inspector
- * (../selection.js), which edits its schema form; the panel itself only lists and operates. The red row bar is
- * program tally, the green one preview. The panel keeps no mirror: the table renders what the watch delivers.
+ * (../selection.js), which edits its schema form; double-clicking the name or kind cell edits that writable field
+ * in place. The red row bar is program tally, the green one preview. The panel keeps no mirror: the table renders
+ * what the watch delivers.
  */
 export const icon = 'sources'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { defaultsFor } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
+import { extensionOutputs } from '@studio/extensions';
 import { idFrom } from '@studio/subject';
 import { createTable } from '@studio/table';
 import { clearSelection, isSelected, selectInput, selection } from '../selection.js';
+import { fieldEdit } from '../fields.js';
 
 const INPUT_KEY = /^playout\.input\.([^.]+)(?:\.(status|tally))?$/;
-const INPUT_KINDS = ['srt', 'rtsp', 'uri', 'device', 'ndi', 'whip', 'decklink'];
+const INPUT_KINDS = ['color', 'srt', 'rtsp', 'uri', 'device', 'ndi', 'whip', 'decklink'];
 const LED_STATE = { idle: '', connecting: 'warn', live: 'ok', lost: 'warn', error: 'err', unavailable: 'warn' };
 
 const CSS = `
@@ -65,9 +68,11 @@ export function mount(container, ctx) {
   const statuses = new Map(); // input id → `playout.input.<i>.status`
   const tallies = new Map(); // input id → `playout.input.<i>.tally`
   const devices = []; // `playout.schema` catalog: the default capture device of a new device input
+  const mediaChannels = new Map(); // media channel id → `channel.media.<id>` (the media input's link)
   let backendOnline = ctx.backend.online;
 
   const write = (key, value) => ctx.kv.write(key, value, { message: t('inputs.writeError') });
+  const editField = (r, prop) => fieldEdit(ctx, { key: `playout.input.${r.id}`, record: r.record, prop, message: t('inputs.writeError') });
 
   // ── engine banner: the backend, then `playout.engine` (state and GPU) ──
   const banner = h('div', { class: 'pi-banner', role: 'status' }, h('sc-led', { state: 'warn', pulse: '' }), h('span', {}));
@@ -98,6 +103,8 @@ export function mount(container, ctx) {
       if (program.length) return 'pgm';
       return listOf(r.tally?.preview).length ? 'pvw' : '';
     },
+    state: ctx.state,
+    store: 'inputCols',
     columns: [
       {
         id: 'name',
@@ -112,6 +119,7 @@ export function mount(container, ctx) {
             String(r.record?.name ?? r.id),
           ),
         version: (r) => r.record?.name ?? '',
+        edit: (r) => editField(r, 'name'),
       },
       {
         id: 'kind',
@@ -121,6 +129,7 @@ export function mount(container, ctx) {
         value: (r) => t(`kind.${r.record?.kind}`),
         cell: (r) => t(`kind.${r.record?.kind}`),
         version: (r) => r.record?.kind ?? '',
+        edit: (r) => editField(r, 'kind'),
       },
       {
         id: 'status',
@@ -239,6 +248,14 @@ export function mount(container, ctx) {
 
   const nextOrder = () => [...records.values()].reduce((max, entry) => Math.max(max, Number(entry.value?.order) + 1 || 0), 0);
 
+  /** A name no input uses yet (the media channel's name, numbered when taken). */
+  function uniqueName(base) {
+    const names = new Set([...records.values()].map((entry) => entry.value?.name).filter(Boolean));
+    let name = String(base || '').trim().slice(0, 80) || t('kind.media');
+    for (let n = 2; names.has(name); n++) name = `${String(base || t('kind.media')).slice(0, 76)} ${n}`;
+    return name;
+  }
+
   /** The next free SRT port, so two listener defaults do not fight over the same socket. */
   function nextSrtPort() {
     const used = new Set();
@@ -253,6 +270,7 @@ export function mount(container, ctx) {
 
   /** Sensible, schema-valid defaults per kind. A listener is always on in the backend, so `always` stays out. */
   function kindDefaults(kind, name = '') {
+    if (kind === 'color') return { color: '#ff0000' };
     if (kind === 'srt') return { uri: `srt://0.0.0.0:${nextSrtPort()}`, mode: 'listener' };
     if (kind === 'rtsp') return { uri: 'rtsp://127.0.0.1:8554/live' };
     if (kind === 'uri') return { uri: 'udp://0.0.0.0:5000' };
@@ -269,8 +287,81 @@ export function mount(container, ctx) {
     const hit = schemaFor(key);
     const base = hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : { audio: { gain: 0, delay: 0 } };
     const record = { ...base, name, order: nextOrder(), kind, ...kindDefaults(kind, name) };
-    if (kind === 'device' && devices.length) record.device = devices[0].id;
+    if (kind === 'device' && devices.length) {
+      record.device = devices[0].id;
+      const modes = Array.isArray(devices[0].modes) ? devices[0].modes : [];
+      const wide = modes.find((m) => {
+        const p = /^(\d+)x(\d+)/.exec(m);
+        return p && Math.abs(Number(p[1]) / Number(p[2]) - 16 / 9) < 0.02;
+      });
+      if (wide) record.deviceMode = wide;
+    }
     write(key, record).then(() => selectInput(id));
+  }
+
+  const outputLabel = (o) => (o.detail ? `${o.title} · ${o.detail}` : o.title);
+
+  /** An input that follows a media channel: the channel's file, playhead, pause and loop (a still holds at EOS). */
+  function addMediaInput(channel) {
+    const label = String(mediaChannels.get(channel)?.name || channel);
+    const name = uniqueName(label);
+    const id = nextId(name);
+    if (!id) return void ctx.toast(t('inputs.duplicate'), 'warn');
+    const key = `playout.input.${id}`;
+    const hit = schemaFor(key);
+    const base = hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : { audio: { gain: 0, delay: 0 } };
+    const record = { ...base, name, order: nextOrder(), kind: 'media', channel };
+    write(key, record).then(() => selectInput(id));
+  }
+
+  /** The media channels the Add menu offers: the input follows the selected channel's live record. */
+  function mediaItems() {
+    const list = [...mediaChannels.entries()].sort(
+      ([a, ra], [b, rb]) => (Number(ra?.order) || 0) - (Number(rb?.order) || 0) || String(ra?.name || a).localeCompare(String(rb?.name || b)) || a.localeCompare(b),
+    );
+    return [
+      { group: t('inputs.fromMedia') },
+      ...(list.length
+        ? list.map(([id, rec]) => ({ icon: 'media', label: String(rec?.name || id), title: `media.${id}.live`, onClick: () => addMediaInput(id) }))
+        : [{ label: t('inputs.noMediaChannels'), disabled: true }]),
+    ];
+  }
+
+  /** An input that opens an extension's output page (an OGraf renderer, a multiview page, …) in the engine browser. */
+  function addPageInput(output) {
+    const name = outputLabel(output).slice(0, 80);
+    const id = nextId(name);
+    if (!id) return void ctx.toast(t('inputs.duplicate'), 'warn');
+    const key = `playout.input.${id}`;
+    const hit = schemaFor(key);
+    const base = hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : { audio: { gain: 0, delay: 0 } };
+    const record = { ...base, name, order: nextOrder(), kind: 'page', pageUrl: output.url };
+    // A channel output names the size its page is laid out for; open the browser at that viewport.
+    const channel = output.channel ? ctx.kv.get(`channel.${output.extension}.${output.channel}`) : null;
+    if (isObj(channel)) {
+      if (Number.isInteger(channel.width)) record.width = channel.width;
+      if (Number.isInteger(channel.height)) record.height = channel.height;
+      if (Number.isFinite(channel.frameRate)) record.frameRate = channel.frameRate;
+    }
+    write(key, record).then(() => selectInput(id));
+  }
+
+  /** The output pages of the other enabled extensions, grouped by extension (playout's own view pages would loop). */
+  function outputItems() {
+    const groups = new Map();
+    for (const o of extensionOutputs()) {
+      if (o.extension === 'playout') continue;
+      if (!groups.has(o.group)) groups.set(o.group, []);
+      groups.get(o.group).push(o);
+    }
+    if (!groups.size) return [];
+    return [
+      { group: t('inputs.fromOutput') },
+      ...[...groups].flatMap(([group, list]) => [
+        { group },
+        ...list.map((o) => ({ icon: 'web', label: outputLabel(o), title: o.url, onClick: () => addPageInput(o) })),
+      ]),
+    ];
   }
 
   function removeInput(id) {
@@ -284,13 +375,22 @@ export function mount(container, ctx) {
     title: t('inputs.add'),
     items: () => [
       { group: t('inputs.add') },
-      ...INPUT_KINDS.map((kind) => ({ icon: 'plus', label: t(`kind.${kind}`), onClick: () => addInput(kind) })),
+      ...INPUT_KINDS.map((kind) => ({ icon: kind === 'color' ? 'square' : 'plus', label: t(`kind.${kind}`), onClick: () => addInput(kind) })),
+      ...mediaItems(),
+      ...outputItems(),
     ],
   });
 
   // Watches: every input record and its read-only records; `playout.engine` is the notice above the table.
   ctx.kv.watch('playout.input.>', onKey);
   ctx.kv.watch('playout.engine', updateBanner);
+  // The media channels the Add menu can link an input to (the Media extension's `channel.media.<id>` records).
+  ctx.kv.watch('channel.media.*', (key, value) => {
+    const m = /^channel\.media\.([^.]+)$/.exec(key);
+    if (!m) return;
+    if (value === undefined) mediaChannels.delete(m[1]);
+    else mediaChannels.set(m[1], value);
+  });
   const offSelection = selection.on(schedule);
   ctx.backend.onChange((up) => {
     backendOnline = up;
@@ -307,6 +407,6 @@ export function mount(container, ctx) {
     .catch(() => {});
 
   render();
-  // The ctx releases the watches; selection and editing belong to the Inspector.
+  // The ctx releases the watches; selection belongs to the Inspector, writable table cells edit in place.
   return () => offSelection();
 }

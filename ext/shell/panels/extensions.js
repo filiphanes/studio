@@ -4,7 +4,7 @@ import { cx, holdable } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t, localized, ownText } from '@studio/i18n';
 import { extensionList, extensionOutputs, onExtensionsChange } from '@studio/extensions';
-import { STATUS_RANK, statusInfo, storeColumns, storedColumns, useStyle } from '../common.js';
+import { STATUS_RANK, statusInfo, useStyle } from '../common.js';
 
 export const icon = 'extensions'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 
@@ -49,8 +49,8 @@ export function mount(el, ctx) {
     rowVersion: (x) => `${x.id}|${x.version}`,
     rowClass: (x) => `st-${x.status}`,
     empty: t('ext.none'),
-    hidden: storedColumns(ctx, 'extCols'),
-    onColumnsChange: storeColumns(ctx, 'extCols'),
+    state: ctx.state,
+    store: 'extCols',
     columns: [
       {
         id: 'status',
