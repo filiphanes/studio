@@ -834,24 +834,6 @@
           "descriptionKey": "schemas.stinger.file.description",
           "minLength": 1
         },
-        "layout": {
-          "type": "string",
-          "titleKey": "schemas.stinger.layout",
-          "descriptionKey": "schemas.stinger.layout.description",
-          "enum": [
-            "auto",
-            "classic",
-            "matte"
-          ],
-          "default": "auto",
-          "x-ui": {
-            "labels": {
-              "auto": "schemas.stinger.layout.auto",
-              "classic": "schemas.stinger.layout.classic",
-              "matte": "schemas.stinger.layout.matte"
-            }
-          }
-        },
         "cutPoint": {
           "type": "integer",
           "titleKey": "schemas.stinger.cutPoint",

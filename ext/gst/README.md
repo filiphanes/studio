@@ -540,37 +540,6 @@ All sizes are the same stripped release profile (`install.mjs`'s `cargo build --
 build after the dependency is added also fetches and compiles the `strom-dsp` crate and its DSP/FFT
 dependencies (`ebur128`, `realfft`, `rustfft`, `fearless_simd`); that is included in the 32.4 s.
 
-## Stinger analysis (STROM.md ST08)
-
-A stinger clip is analyzed once, off the streaming path, and the result is what a take plans from
-(PLAYOUT.md T50). `engine/src/stinger/` has two halves:
-
-- **Layout** (`stinger/mod.rs`): `detect_layout(width, height, has_alpha, looks_grey)` reads the clip's shape
-  (16:9, 4:3, 9:16, their side-by-side and stacked doubles). No I/O, no GStreamer. Planning a take from the
-  analysis and the operator's record is playout's (`ext/playout/server/stinger.js`).
-- **Analysis** (`stinger/analysis.rs`): `uridecodebin3` → `videoconvert` → `appsink` with RGBA caps; every
-  eighth pixel of every frame is sampled for alpha coverage, luma and chroma. The result is
-  `StingerClipInfo` (`width`, `height`, `framerateNum/Den`, `frames`, `durationMs`, `hasAlpha`,
-  `detectedLayout`, `coverPeakMs`, `coverPeak`, `matteStartMs`, `matteMidpointMs`, `matteEndMs`,
-  `analysisMs`). A decode is capped at 60 s. Results and failures are cached by path, mtime and length, so
-  re-selecting a clip does not decode it again.
-
-The NATS service `gst` exposes `gst.stinger.analyze` with `{ file }`, a path under `STUDIO_FILES_DIR`. A
-relative path may not contain `..`; an absolute path must canonicalize under the folder (symlinks included);
-a missing file is 404 and a clip no decoder can read is 422, both standard NATS service errors. The endpoint
-is registered and its subscription flushed before `ext.gst.ready`, so the first request finds it. The decode
-runs on `spawn_blocking`, one task per request, so it never occupies the runtime or a channel's bus thread.
-
-Tests generate their own PNGs with `videotestsrc ! videoconvert ! caps ! pngenc ! filesink` in a scratch
-folder (classic with alpha, side-by-side, stacked and mask-only), check the detected layout and the shape,
-analyze a multi-frame PNG-in-MOV clip whose full-cover plateau puts the cut point on its middle frame, prove
-the cache and the mtime invalidation, analyse a generated one-minute WebM within the 60 s timeout, and feed
-a corrupt file to the handler and (when `nats-server` is on PATH) to a real service request. They skip with
-a message when `pngenc`/`uridecodebin3` (or `vp9enc`/WebM) is not installed.
-
-Ported from Strom's `backend/src/stinger/{mod,analysis}.rs` and `types/src/stinger.rs` at `b06d0a9`
-(MIT OR Apache-2.0); see [`THIRD_PARTY.md`](THIRD_PARTY.md).
-
 ## Debugging a pipeline (was STROM.md ST16)
 
 The `gst.graph.launch` request and the exporter behind it went with the reconciler: there is no service that
@@ -596,8 +565,7 @@ plays a channel through it. The browser test
 after the grace period. No glass-to-glass latency is claimed for the service.
 
 **Service.** `src/webrtc.rs` registers two endpoints on the `gst` service, in a per-process queue group
-like the stinger analysis (every hub's engine receives leafnode requests; its own hub's playout must be
-answered locally):
+(every hub's engine receives leafnode requests; its own hub's playout must be answered locally):
 
 - `gst.webrtc.offer` `{ graph, video: "t", audio?: "ta", sdp }` → `{ session, sdp }`;
 - `gst.webrtc.close` `{ session }` → `{ released }` (idempotent; playout turns an unknown id into 404).

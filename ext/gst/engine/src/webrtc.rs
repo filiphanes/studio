@@ -49,7 +49,20 @@ use gstreamer_webrtc as gst_webrtc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use crate::stinger::analysis::ServiceFailure;
+/// A service rejection: the HTTP-like code and the message that go in the standard service error headers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceFailure {
+    pub code: u16,
+    pub message: String,
+}
+
+impl std::fmt::Display for ServiceFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for ServiceFailure {}
 
 /// The offer request: `{ graph, video, audio?, sdp }` (§2.3).
 pub const OFFER_SUBJECT: &str = "gst.webrtc.offer";
@@ -879,14 +892,14 @@ pub struct WebRtcService {
 }
 
 /// Registers the two endpoints and waits for their subscriptions, so a request after `ext.gst.ready` finds
-/// them (the stinger service's rule).
+/// them.
 pub async fn start(
     client: async_nats::Client,
     registry: Arc<Registry>,
 ) -> anyhow::Result<WebRtcService> {
     // A per-process queue group: in a leafnode subject space every hub's engine receives a request, and
     // its own hub's playout has to be answered locally. async-nats rejects an empty group, so the engine
-    // uses one no other process shares (the stinger service does the same).
+    // uses one no other process shares.
     let queue_group = format!("gst-webrtc-{}", std::process::id());
     let service = client
         .service_builder()

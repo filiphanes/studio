@@ -33,25 +33,6 @@ const until = async (fn, { timeout = 2000, interval = 20, what = 'condition' } =
   throw new Error(`timed out after ${timeout} ms waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
 };
 
-/** A `gst.stinger.analyze` reply (`StingerClipInfo`). */
-const stingerInfo = (over = {}) => ({
-  width: 1920,
-  height: 1080,
-  framerateNum: 50,
-  framerateDen: 1,
-  frames: 15,
-  durationMs: 300,
-  hasAlpha: true,
-  detectedLayout: 'classic',
-  coverPeakMs: 100,
-  coverPeak: 1,
-  matteMidpointMs: null,
-  matteStartMs: null,
-  matteEndMs: null,
-  analysisMs: 1,
-  ...over,
-});
-
 /** A scratch files folder with one dummy clip (the analysis is faked, so the bytes do not matter). */
 async function stingerFiles() {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'playout-stinger-'));
@@ -122,7 +103,7 @@ async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: exi
   const params = createParams({ id: 'playout', kv, events: ev, properties: manifest.properties, warn: () => {} });
   const channels = createChannels({ id: 'playout', kv, params, properties: manifest.properties, events: ev, warn: () => {} });
   const served = new Map();
-  const handlers = new Map(); // request subjects a test answers (`gst.stinger.analyze`)
+  const handlers = new Map(); // request subjects a test answers
   const published = [];
   const subscriptions = new Map();
   const bus = {
@@ -396,23 +377,16 @@ test('backend: a route reads a whole channel or one layer; a cycle or a range is
 test('backend: a stinger plays on layer 2000 and the program takes beneath it at the cut point', async () => {
   const dir = await stingerFiles();
   const b = await startBackend({ 'channel.playout.main': CHANNEL }, { filesDir: dir });
-  let calls = 0;
-  b.handlers.set('gst.stinger.analyze', (req) => {
-    calls += 1;
-    assert.equal(req.file, 'stingers/classic.mov');
-    return stingerInfo({ durationMs: 2000, coverPeakMs: 1000, frames: 100 });
-  });
   try {
-    await b.write('playout.main.stinger', { file: 'stingers/classic.mov', layout: 'auto', mix: 0, beneath: { type: 'color', color: '#00ff00' } });
-    // The record write analyzes in the background; the take still waits for the same (or the finished) request.
+    await b.write('playout.main.stinger', { file: 'stingers/classic.mov', mix: 0, beneath: { type: 'color', color: '#00ff00' } });
     const started = b.run('stinger', { channel: 'main' });
     // The clip is a media producer on the empty stinger layer: its take preloads on the back side (front a).
     await until(() => b.kv.store.has('gst.producer.ly=main=2000=b'), { what: 'the stinger producer graph' });
-    await b.write('gst.producer.ly=main=2000=b.status', { state: 'paused', since: Date.now(), duration: 0.3 });
+    await b.write('gst.producer.ly=main=2000=b.status', { state: 'paused', since: Date.now(), duration: 2 });
     const result = await started;
     assert.equal(result.channel, 'main');
     assert.equal(result.state, 'started');
-    assert.equal(result.cutPoint, 1000);
+    assert.equal(result.cutPoint, 1000, 'without a cut point the middle of the clip is used');
     assert.equal(result.durationMs, 2000);
     assert.ok(Number.isFinite(result.startedAt));
     assert.deepEqual(b.kv.store.get('playout.main.layer.2000.producer'), {
@@ -427,29 +401,18 @@ test('backend: a stinger plays on layer 2000 and the program takes beneath it at
     await until(() => b.kv.store.get('playout.main.layer.10.producer')?.color === '#00ff00', { timeout: 5000, what: 'the program take beneath the stinger' });
     await until(() => !b.kv.store.has('playout.main.layer.2000.producer') && !b.kv.store.has('playout.main.layer.2000.live'), { timeout: 5000, what: 'the stinger layer cleared' });
     await until(() => b.events.some((e) => e.name === 'stinger' && e.data?.state === 'played'), { what: 'event.playout.stinger played' });
-    assert.equal(calls, 1, 'the background analysis warmed the cache and the take reused it');
-
-    // A second take of the same record uses the cached analysis, not another decode.
-    const again = b.run('stinger', { channel: 'main' });
-    await settle(80);
-    assert.equal((await again).state, 'started');
-    await until(() => b.events.filter((e) => e.name === 'stinger' && e.data?.state === 'played').length === 2, { what: 'the second played event' });
-    assert.equal(calls, 1, 'no re-analysis on every take');
   } finally {
     b.stop();
     await fs.promises.rm(dir, { recursive: true, force: true });
   }
 });
 
-test('backend: an analysis failure is a command error and a failed event, never a black program', async () => {
+test('backend: a missing stinger clip is a command error and a failed event, never a black program', async () => {
   const dir = await stingerFiles();
   const b = await startBackend({ 'channel.playout.main': CHANNEL }, { filesDir: dir });
-  b.handlers.set('gst.stinger.analyze', () => {
-    throw Object.assign(new Error('no such file: stingers/classic.mov'), { code: 404 });
-  });
   try {
-    await b.write('playout.main.stinger', { file: 'stingers/classic.mov', beneath: { type: 'color', color: '#00ff00' } });
-    await assert.rejects(b.run('stinger', { channel: 'main' }), (err) => err.code === 404 && /no such file/.test(err.message));
+    await b.write('playout.main.stinger', { file: 'stingers/missing.mov', beneath: { type: 'color', color: '#00ff00' } });
+    await assert.rejects(b.run('stinger', { channel: 'main' }), (err) => err.code === 404 && /no such stinger file/.test(err.message));
     assert.equal(b.kv.store.has('playout.main.layer.2000.producer'), false, 'nothing was put on the stinger layer');
     assert.equal(b.kv.store.has('playout.main.layer.2000.live'), false);
     assert.equal(b.kv.store.has('playout.main.layer.10.producer'), false, 'the program did not change');
@@ -463,7 +426,6 @@ test('backend: an analysis failure is a command error and a failed event, never 
 test('backend: stop on the stinger layer cancels the pending cut and clears the clip', async () => {
   const dir = await stingerFiles();
   const b = await startBackend({ 'channel.playout.main': CHANNEL }, { filesDir: dir });
-  b.handlers.set('gst.stinger.analyze', () => stingerInfo({ durationMs: 1000, coverPeakMs: 500, frames: 50 }));
   try {
     await b.write('playout.main.stinger', { file: 'stingers/classic.mov', beneath: { type: 'color', color: '#00ff00' } });
     const started = b.run('stinger', { channel: 'main' });
@@ -483,7 +445,6 @@ test('backend: stop on the stinger layer cancels the pending cut and clears the 
 test('backend: a client take on the program layer wins over the stinger and clears its clip', async () => {
   const dir = await stingerFiles();
   const b = await startBackend({ 'channel.playout.main': CHANNEL }, { filesDir: dir });
-  b.handlers.set('gst.stinger.analyze', () => stingerInfo({ durationMs: 1000, coverPeakMs: 500, frames: 50 }));
   try {
     await b.write('playout.main.stinger', { file: 'stingers/classic.mov', beneath: { type: 'color', color: '#00ff00' } });
     const started = b.run('stinger', { channel: 'main' });
@@ -517,9 +478,8 @@ test('backend: the stinger layer (2000 and above) is reserved for the command', 
 test('backend: a stinger without beneath takes the program layer next as it stood', async () => {
   const dir = await stingerFiles();
   const b = await startBackend({ 'channel.playout.main': CHANNEL, 'playout.main.layer.10.next': { type: 'color', color: '#8844cc' } }, { filesDir: dir });
-  b.handlers.set('gst.stinger.analyze', () => stingerInfo({ durationMs: 500, coverPeakMs: 200, frames: 25 }));
   try {
-    await b.write('playout.main.stinger', { file: 'stingers/classic.mov', layout: 'auto', mix: 0, beneath: null });
+    await b.write('playout.main.stinger', { file: 'stingers/classic.mov', mix: 0, beneath: null });
     const started = b.run('stinger'); // no argument: the first channel by order
     await until(() => b.kv.store.has('gst.producer.ly=main=2000=b'), { what: 'the stinger producer graph' });
     await b.write('gst.producer.ly=main=2000=b.status', { state: 'paused', since: Date.now(), duration: 0.5 });

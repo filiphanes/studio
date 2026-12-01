@@ -57,7 +57,7 @@ it needs `gst` enabled too for anything to reach the screen.
 | `…layer.<n>.volume` / `…master` | dB, at most +12 (no lower limit: JSON has no −∞, a very low value is silence) |
 | `…layer.<n>.label` | string |
 | `…layer.<n>.live` | LayerLive (RO) |
-| `…stinger` | `{ file, layout: auto\|classic\|matte, cutPoint?, mix?, layer?, beneath? }`: a compound-take preset |
+| `…stinger` | `{ file, cutPoint?, mix?, layer?, beneath? }`: a compound-take preset |
 | `…live` | `{ layers, onAir, next }` (RO) |
 | `…output.<o>` / `.on` / `.status` | the output record / boolean / status (RO, not persisted) |
 | `playout.input.<i>` / `.status` / `.tally` | the input record / status (RO, not persisted) / tally (RO, not persisted) |
@@ -94,7 +94,7 @@ channel pickers filled) or the input record with the devices of `gst.devices`; w
 | `server/transport.js` | pure: layer transport → `gst.producer.<id>.transport` |
 | `server/derive.js` | pure/stateful: desired `gst.producer.*` / `gst.channel.*` / `gst.consumer.*` keys, status and event routing |
 | `server/layer.js` | pure: one layer state machine (take, mix, next, auto, fade, transport) |
-| `server/stinger.js` | pure: the stinger record, layout and cut-point resolution and the take plan (ST09) |
+| `server/stinger.js` | pure: the stinger record, its cut point and the take plan (ST09) |
 | `server/tally.js` | pure: `playout.<c>.live` and `playout.input.<i>.tally` |
 | `server/whep.js` | pure/session: WHEP targets, the `playout=wr=<target>` graph, the session table and the `/playout/whep` routes |
 | `whep-client.js` | the browser WHEP client: recvonly video + audio, DELETE, retry with backoff |
@@ -197,25 +197,23 @@ highest live layer's FX; a finished effect resets the group to `none`. The engin
 reference frames are documented in `ext/gst/README.md`; the graph shape is tested in
 `test/playout-templates.test.mjs`, the mapping in `test/playout-master-fx.test.mjs`.
 
-**Stingers (ST09).** `playout.<c>.stinger` is a persisted preset: a clip, a layout (`auto`, `classic`,
-`matte`), an optional cut point and mix, the program layer (10 by default) and the Producer the program cuts
-to (`beneath`, or null for the layer's own `next`, taken with `play`). `command.playout.stinger` (channel optional, first by
-order) analyzes the clip through `gst.stinger.analyze` (cached by path, size and mtime; the record write warms
-it), plays it as a `media` producer on the reserved top layer 2000, stages `beneath` as the program layer's
-`next` so its graph preloads, then schedules the take beneath at the clip's `startedAt + cutPoint` and the
-clear at `startedAt + durationMs`. A `mix` is a `transition` tween with `startedAt` at the cut point, so the
-engine plays it on the clip clock; a cut is applied on the next engine frame. `stop`/`clear` on the stinger or
-program layer, or a producer take on either, cancels the pending cut and clears the clip; a new command
-replaces the old. The outcome is `event.playout.stinger` (`played`, `cancelled` or `failed`) and the command
-replies once the clip is on air. A missing record, file or analysis is a command error and a `failed` event;
-the program is not touched.
+**Stingers (ST09).** `playout.<c>.stinger` is a persisted preset: a clip, an optional cut point and mix, the
+program layer (10 by default) and the Producer the program cuts to (`beneath`, or null for the layer's own
+`next`, taken with `play`). `command.playout.stinger` (channel optional, first by order) checks the clip under
+the files folder, plays it as a `media` producer on the reserved top layer 2000, stages `beneath` as the
+program layer's `next` so its graph preloads, and waits for the clip's live record: the engine reports its
+duration, so the cut is scheduled at `startedAt + cutPoint` (the middle of the clip when the record has none)
+and the clear at `startedAt + durationMs`. A `mix` is a `transition` tween with `startedAt` at the cut point,
+so the engine plays it on the clip clock; a cut is applied on the next engine frame. `stop`/`clear` on the
+stinger or program layer, or a producer take on either, cancels the pending cut and clears the clip; a new
+command replaces the old. The outcome is `event.playout.stinger` (`played`, `cancelled` or `failed`) and the
+command replies once the clip is on air. A missing record or file is a command error and a `failed` event; the
+program is not touched.
 
-The matte half is not composited yet: the mixer's per-pixel `sting` transition is T34. A side-by-side or
-stacked clip is cropped to its graphic half (left or top) and played as the classic take it downgrades to,
-cutting at `matteMidpointMs`; a mask-only clip is refused. A backend restart clears a stinger layer restored
-by the startup replay after two seconds instead of resuming the cut. A cold analysis of a long clip can
-outlast a command request's 5 s timeout; the record write starts the analysis in the background, so a take
-normally finds it cached.
+The clip's length is the engine's media duration; without one (a source it cannot probe) the command fails
+instead of leaving the clip on air. The matte compositor is T34; a track-matte clip is a whole picture until
+then. A backend restart clears a stinger layer restored by the startup replay after two seconds instead of
+resuming the cut.
 
 **WHEP (T30).** The hub mount `/playout/whep` is served from `ext.playout.http` (the same `sdk/node/ext-http.js`
 router as the OGraf Server API): `POST /playout/whep/<target>` takes an SDP offer and answers 201 with the
@@ -234,9 +232,8 @@ so that preview needs a reconnect to follow the new front; the channel target al
 
 Tests: the pure suites, `test/playout-backend.test.mjs` (fake KV), `test/playout-workflow.test.mjs`
 (scratch hub + engine: colour, groups, media take, loudness, meters, an SRT listener output, a PiP composition
-routed into `main`, a media input following a clip, a JPEG/PNG still and an MP3), `test/playout-stinger.test.mjs` (record, layout and cut-point rules) and
-`test/playout-stinger-workflow.test.mjs` (generated classic and track-matte clips through the real
-`gst.stinger.analyze`, the cut on the clip clock, the matte crop and a cancellation), `test/playout-srt-workflow.test.mjs` (a caller output survives a listener restart, a bad URI is refused with
+routed into `main`, a media input following a clip, a JPEG/PNG still and an MP3), `test/playout-stinger.test.mjs` (record and cut-point rules) and
+`test/playout-stinger-workflow.test.mjs` (a generated classic clip, the cut on the clip clock and a cancellation), `test/playout-srt-workflow.test.mjs` (a caller output survives a listener restart, a bad URI is refused with
 an event, passphrases, the RTMP retry), `test/playout-whep.test.mjs` (targets,
 graph, sessions, routes) and `test/playout-whep-browser.test.mjs` (headless Chromium: `view.html` plays,
 `framesDecoded` grows, a still media input has a picture at `input/<i>`, DELETE closes the session, the graph goes after 10 s; skipped without a browser).
@@ -553,10 +550,9 @@ GSTREAMER.md tasks that remain (they do not block the MVP above):
   the hardware acceptance runs on a machine with the NDI runtime / a DeckLink card (`PLAYOUT_IO_HARDWARE=1`).
 - ST06 wipes are built: every layer side carries the self-animating `glshader`, and `transition.wipe` selects the
   SMPTE 1–8 and 21–24 masks or Strom's 101–116 set through the engine's `uniforms`. ST07's master FX is built.
-  ST08's analysis service is served by the engine (`gst.stinger.analyze`, `ext/gst/README.md`), and ST09's playback
-  is wired through `command.playout.stinger` (see "Stingers"): classic clips, and track-matte clips played as
-  classic at the matte midpoint, cut beneath on the clip clock. The per-pixel matte compositor and mask-only clips
-  wait for T34's `sting` transition. The channel mixer mapping covers `cut`, `mix`, `dip` (dip through
-  transparency), `push`, `slide` and `wipe`; perspective, clip, levels and keys are not declared until T34.
-  ST07's master FX is a post-mix pass (see above), not a pad mapping.
+  ST09's playback is wired through `command.playout.stinger` (see "Stingers"): a classic clip, cut beneath on
+  the clip clock. The per-pixel matte compositor and mask-only clips wait for T34's `sting` transition. The
+  channel mixer mapping covers `cut`, `mix`, `dip` (dip through transparency), `push`, `slide` and `wipe`;
+  perspective, clip, levels and keys are not declared until T34. ST07's master FX is a post-mix pass (see
+  above), not a pad mapping.
 

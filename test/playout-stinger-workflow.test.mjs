@@ -1,14 +1,13 @@
 /**
- * Stinger playback end to end (STROM.md ST09, PLAYOUT.md T50): a scratch hub with the real engine, two generated
- * clips (a classic RGBA PNG-in-MOV and a side-by-side track matte), the real `gst.stinger.analyze` service, and
- * the playout command. Checks the clip on the reserved layer, the program take beneath at the analyzed cut
- * point (within one 50p frame), the clip's clear at its duration, the matte crop, the cancellation and the
- * `event.playout.stinger` record.
+ * Stinger playback end to end (STROM.md ST09, PLAYOUT.md T50): a scratch hub with the real engine, a generated
+ * classic RGBA PNG-in-MOV clip, and the playout command. Checks the clip on the reserved layer, the program take
+ * beneath at the record's cut point (within one 50p frame), the clip's clear at its duration, the cancellation
+ * and the `event.playout.stinger` record.
  *
  *   node --test test/playout-stinger-workflow.test.mjs
  *
  * Skipped when the hub, the engine binary or GStreamer's clip writers are missing. Generate the clips with
- * `gst-launch-1.0` (pngenc, qtmux, compositor): a classic RGBA clip and the OBS side-by-side layout.
+ * `gst-launch-1.0` (pngenc, qtmux).
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -36,7 +35,7 @@ function engineBinary() {
 }
 const ENGINE = engineBinary();
 const Gst = spawnSync('gst-launch-1.0', ['--version'], { encoding: 'utf8' });
-const tools = ['pngenc', 'qtmux', 'compositor'].every((name) => spawnSync('gst-inspect-1.0', [name], { stdio: 'ignore' }).status === 0);
+const tools = ['pngenc', 'qtmux'].every((name) => spawnSync('gst-inspect-1.0', [name], { stdio: 'ignore' }).status === 0);
 const SKIP = !fs.existsSync(HUB)
   ? `${HUB} not found; run npm run build`
   : !ENGINE || !fs.existsSync(ENGINE)
@@ -44,7 +43,7 @@ const SKIP = !fs.existsSync(HUB)
     : Gst.status !== 0
       ? 'gst-launch-1.0 is not installed'
       : !tools
-        ? 'GStreamer is missing pngenc, qtmux or compositor'
+        ? 'GStreamer is missing pngenc or qtmux'
         : undefined;
 
 const LIMIT = { hub: 15_000, online: 10_000, engine: 30_000, playing: 20_000, take: 5_000, disable: 10_000 };
@@ -107,7 +106,7 @@ async function startHub() {
   };
 }
 
-/** Writes the two clips with gst-launch: a classic RGBA clip and a 2×16:9 side-by-side (graphic | ball matte). */
+/** Writes two classic RGBA clips with gst-launch: 500 ms and 1 s. */
 function writeClips(dir) {
   const run = (args) => {
     const r = spawnSync('gst-launch-1.0', ['-q', ...args], { timeout: 60_000, encoding: 'utf8' });
@@ -124,16 +123,9 @@ function writeClips(dir) {
     'video/x-raw,format=RGBA,width=640,height=360,framerate=50/1', '!', 'pngenc', '!', 'qtmux', '!',
     'filesink', `location=${path.join(dir, 'classic-long.mov')}`,
   ]);
-  run([
-    'compositor', 'name=c', 'background=black', 'sink_0::xpos=0', 'sink_1::xpos=640', '!',
-    'video/x-raw,format=RGBA,width=1280,height=360,framerate=50/1', '!', 'pngenc', '!', 'qtmux', '!',
-    'filesink', `location=${path.join(dir, 'matte.mov')}`,
-    'videotestsrc', 'num-buffers=25', 'pattern=smpte', '!', 'video/x-raw,width=640,height=360,framerate=50/1', '!', 'videoconvert', '!', 'c.sink_0',
-    'videotestsrc', 'num-buffers=25', 'pattern=ball', 'background-color=0x000000ff', 'foreground-color=0xffffffff', '!', 'video/x-raw,width=640,height=360,framerate=50/1', '!', 'videoconvert', '!', 'c.sink_1',
-  ]);
 }
 
-test('stinger workflow: a classic and a matte clip cut the program on the clip clock', { timeout: 180_000, skip: SKIP }, async (t) => {
+test('stinger workflow: the clip cuts the program on the clip clock', { timeout: 180_000, skip: SKIP }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'stinger-workflow' }).connect();
   const offs = [];
@@ -162,7 +154,6 @@ test('stinger workflow: a classic and a matte clip cut the program on the clip c
   const live = new Map();
   offs.push(bus.kv.watch('playout.main.layer.10.live', (key, value) => live.set('program', value)));
   offs.push(bus.kv.watch('playout.main.layer.2000.live', (key, value) => live.set('stinger', value)));
-  offs.push(bus.kv.watch('playout.main.layer.2000.transform', (key, value) => live.set('transform', value)));
   offs.push(bus.subscribe('event.playout.stinger', (payload) => events.push(payload)));
   const layerKeys = async (n) => (await bus.kv.keys(`playout.main.layer.${n}.>`)).length;
 
@@ -176,32 +167,24 @@ test('stinger workflow: a classic and a matte clip cut the program on the clip c
     return;
   }
 
-  // 1. Enable the engine and playout; read the two clips' analyses from the real service.
+  // 1. Enable the engine and playout.
   await bus.kv.put('config.ext.gst', { enabled: true });
   await until(async () => (await bus.kv.fetch('ext.gst'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext.gst running' }).catch(fail);
   await bus.kv.put('config.ext.playout', { enabled: true });
   await until(async () => (await bus.kv.fetch('ext.playout'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext.playout running' }).catch(fail);
-  const classicInfo = await bus.request('gst.stinger.analyze', { file: 'stingers/classic.mov' }, { timeout: 30_000 });
-  const matteInfo = await bus.request('gst.stinger.analyze', { file: 'stingers/matte.mov' }, { timeout: 30_000 });
-  assert.equal(classicInfo.detectedLayout, 'classic');
-  assert.equal(classicInfo.hasAlpha, true);
-  assert.equal(classicInfo.durationMs, 500);
-  assert.equal(matteInfo.detectedLayout, 'side_by_side');
-  assert.equal(matteInfo.durationMs, 500);
-  t.diagnostic(`classic ${classicInfo.durationMs} ms, cut ${classicInfo.coverPeakMs}; matte ${matteInfo.durationMs} ms, cut ${matteInfo.coverPeakMs}, midpoint ${matteInfo.matteMidpointMs}`);
 
   // 2. A program colour on the bus layer.
   await bus.kv.put('playout.main.layer.10.producer', { type: 'color', color: '#c02020' });
   await until(() => live.get('program')?.producer?.color === '#c02020', { timeout: LIMIT.playing, what: 'program colour live' }).catch(fail);
 
-  /** Run one stinger and wait for its clip's live record; returns the clip's startedAt and the take's transition. */
+  /** Run one stinger and wait for its clip's live record; returns the command result and the take's transition. */
   async function take(record, expectedCut) {
     live.delete('stinger');
-    live.delete('transform');
     const before = events.length;
     await bus.kv.put('playout.main.stinger', record);
     const result = await bus.request('command.playout.stinger', { channel: 'main' }).catch(fail);
     assert.equal(result.state, 'started');
+    const planCut = Number.isInteger(expectedCut) ? expectedCut : result.cutPoint;
     const stinger = await until(() => {
       const rec = live.get('stinger');
       return rec && Number.isFinite(rec.startedAt) ? rec : null;
@@ -211,33 +194,27 @@ test('stinger workflow: a classic and a matte clip cut the program on the clip c
       return rec?.transition?.startedAt != null && rec.transition.startedAt >= stinger.startedAt ? rec.transition : null;
     }, { timeout: LIMIT.take, what: 'the program take beneath' }).catch(fail);
     const offset = transition.startedAt - stinger.startedAt;
-    assert.ok(Math.abs(offset - expectedCut) <= FRAME_MS, `cut ${offset} ms vs analysed ${expectedCut} ms (one 50p frame is ${FRAME_MS.toFixed(1)} ms)`);
-    t.diagnostic(`cut at ${offset.toFixed(1)} ms (analysed ${expectedCut} ms)`);
+    assert.ok(Math.abs(offset - planCut) <= FRAME_MS, `cut ${offset} ms vs the plan's ${planCut} ms (one 50p frame is ${FRAME_MS.toFixed(1)} ms)`);
+    t.diagnostic(`cut at ${offset.toFixed(1)} ms (plan ${planCut} ms)`);
     return { result, stinger, transition, before };
   }
 
-  // 3. Classic: the clip is on layer 2000, the program takes the record's producer at the cover peak, the clip
+  // 3. The clip is on layer 2000, the program takes the record's producer at the middle of the clip, the clip
   //    clears at its duration and the take is reported played.
-  const classic = await take({ file: 'stingers/classic.mov', layout: 'auto', mix: 100, beneath: { type: 'color', color: '#2a6fdb' } }, classicInfo.coverPeakMs);
+  const classic = await take({ file: 'stingers/classic.mov', mix: 100, beneath: { type: 'color', color: '#2a6fdb' } });
+  assert.equal(classic.result.durationMs, 500);
+  assert.ok(Math.abs(classic.result.cutPoint - Math.floor(classic.result.durationMs / 2)) <= 1, 'the default cut is the middle of the clip');
   assert.deepEqual(live.get('stinger').producer, { type: 'media', file: 'stingers/classic.mov', transition: { style: 'cut', duration: 0, easing: 'linear' } });
   await until(async () => (await layerKeys(2000)) === 0, { timeout: LIMIT.take, what: 'the stinger layer cleared' }).catch(fail);
   await until(() => events.slice(classic.before).some((e) => e.data?.state === 'played'), { timeout: LIMIT.take, what: 'event.playout.stinger played' }).catch(fail);
   assert.equal(live.get('program').producer.color, '#2a6fdb', 'the program is the take beneath the clip');
 
-  // 4. Matte: the side-by-side clip is detected, its graphic half is cropped out, and the cut is the matte
-  //    midpoint (or the cover peak when the matte has no midpoint, as this generated ball matte).
-  const matteCut = matteInfo.matteMidpointMs ?? matteInfo.coverPeakMs;
-  await take({ file: 'stingers/matte.mov', layout: 'auto', mix: 100, beneath: { type: 'color', color: '#1e9e55' } }, matteCut);
-  const transform = live.get('transform');
-  assert.deepEqual(transform.crop, { left: 0, top: 0, right: 0.5, bottom: 0 }, 'the side-by-side graphic (left half) fills the layer');
-  await until(async () => (await layerKeys(2000)) === 0, { timeout: LIMIT.take, what: 'the matte stinger cleared' }).catch(fail);
-  assert.equal(live.get('program').producer.color, '#1e9e55');
-
-  // 5. Stop before the cut: the program stays where it was and the clip layer is cleared.
+  // 4. Stop before the cut: the program stays where it was and the clip layer is cleared.
   const before = live.get('program').producer.color;
   live.delete('stinger');
-  await bus.kv.put('playout.main.stinger', { file: 'stingers/classic-long.mov', layout: 'auto', cutPoint: 800, mix: 0, beneath: { type: 'color', color: '#f0a020' } });
-  await bus.request('command.playout.stinger', { channel: 'main' }).catch(fail);
+  await bus.kv.put('playout.main.stinger', { file: 'stingers/classic-long.mov', cutPoint: 800, mix: 0, beneath: { type: 'color', color: '#f0a020' } });
+  const stopped = await bus.request('command.playout.stinger', { channel: 'main' }).catch(fail);
+  assert.equal(stopped.cutPoint, 800);
   await until(() => Number.isFinite(live.get('stinger')?.startedAt), { timeout: LIMIT.take, what: 'the stopped clip starts' }).catch(fail);
   const cancelledFrom = events.length;
   await bus.request('command.playout.stop', { channel: 'main', layer: 2000 }).catch(fail);

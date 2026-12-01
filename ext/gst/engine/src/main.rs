@@ -10,7 +10,7 @@
 //! (`devices.rs`) and `gst.status` (`probe.rs`) complete the engine.
 //!
 //! It writes `gst.status` and `gst.devices`, watches the owners' status records (`ext.<id>`, idling their units),
-//! serves the `gst` service's WebRTC, stinger and RTSP work, announces `ext.gst.ready` once the initial replay
+//! serves the `gst` service's WebRTC and RTSP work, announces `ext.gst.ready` once the initial replay
 //! of the three namespaces is in its queue, and exits cleanly on `ext.gst.shutdown` or stdin EOF with every
 //! pipeline at NULL. Native screen windows (`display.rs`) need winit on the process's main thread, so `main`
 //! runs the window event loop there and the engine on a Tokio runtime beside it. Everything is logged to stderr
@@ -34,10 +34,6 @@ mod producer;
 mod props;
 mod rtsp;
 mod spec_error;
-// STROM.md ST08 exposes the analysis service; the planner and its settings are ST09's inputs. Until a take
-// uses them they are exercised by this module's tests.
-#[cfg_attr(not(test), allow(dead_code))]
-mod stinger;
 mod streams;
 mod transport;
 mod tween;
@@ -260,9 +256,6 @@ async fn engine_main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot open the KV bucket {bucket}"))?;
 
-    // The stinger analysis request (STROM.md ST08): a decode runs on a blocking thread, never on the
-    // runtime or a channel's bus thread. Registration is awaited so a request sent once the engine is ready
-    // finds the endpoint; without a files folder the engine simply does not serve it.
     // The WHEP service (§2.3, T30): playout's HTTP mount forwards a viewer's SDP offer here, and the
     // engine publishes each running Consumer's tees so a session can attach to it. Starting before the
     // domain engine means a request that arrives with `ext.gst.ready` finds the endpoint; a Consumer that has
@@ -277,22 +270,6 @@ async fn engine_main() -> anyhow::Result<()> {
             });
         }
         Err(err) => tracing::error!(%err, "cannot start the WebRTC service"),
-    }
-
-    match std::env::var_os("STUDIO_FILES_DIR") {
-        Some(dir) => {
-            match stinger::analysis::start(client.clone(), std::path::PathBuf::from(dir)).await {
-                Ok(service) => {
-                    tokio::spawn(async move {
-                        if let Err(err) = service.run().await {
-                            tracing::error!(%err, "the stinger analysis service stopped");
-                        }
-                    });
-                }
-                Err(err) => tracing::error!(%err, "cannot start the stinger analysis service"),
-            }
-        }
-        None => tracing::warn!("STUDIO_FILES_DIR is not set; gst.stinger.analyze is not served"),
     }
 
     // The channel mixer renders on its GL context (A11): there is no adapter to select and no software fallback,

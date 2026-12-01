@@ -45,27 +45,6 @@ Note: the plugin's own GStreamer descriptor declares the license string `MIT/X11
 
 ## Copied or ported routines
 
-### `Eyevinn/strom` stinger analysis and planning (STROM.md ST08)
-
-| | |
-| --- | --- |
-| Upstream | <https://github.com/Eyevinn/strom> |
-| Pinned revision | `b06d0a99bfad93d633a8fe6e653d124cb55a1209` (2026-11-27, *fix(pipeline): run stop drains on graceful shutdown (#1313)*) |
-| Source paths | `backend/src/stinger/mod.rs` (`detect_layout`, `plan_clip`, `ClipPlan`), `types/src/stinger.rs` (`StingerLayout`, `StingerVariant`, `StingerBeneath`, `StingerClipSettings`, `StingerClipInfo`) and `backend/src/stinger/analysis.rs` (sampling, timeout, cache, `summarize`, `plateau_middle`, `matte_marks`) |
-| Ported into | [`engine/src/stinger/mod.rs`](engine/src/stinger/mod.rs) and [`engine/src/stinger/analysis.rs`](engine/src/stinger/analysis.rs) |
-| License | **MIT OR Apache-2.0**, at the choice of the user. The revision carries `LICENSE-MIT` and `LICENSE-APACHE`; their verbatim copies are [`third_party/strom/LICENSE-MIT`](third_party/strom/LICENSE-MIT) and [`third_party/strom/LICENSE-APACHE`](third_party/strom/LICENSE-APACHE). |
-| Copyright | `Copyright (c) 2025 Eyevinn Technology` (the line in `LICENSE-MIT`) |
-| Notice | the pinned revision has no `NOTICE` file |
-
-These are **ports, not pastes**: the logic is rewritten against the engine's own types and JSON shape
-(`StingerClipInfo` with camelCase fields, no `strom-types` dependency). The layout thresholds (16:9, 4:3 and
-9:16 at ±4 %, and their doubled and halved shapes), the cut-point rules (a held cover peak's middle, the
-matte's half-way crossing, the middle-third fallback), the 8-pixel sampling grid, the 230 opaque threshold,
-the 0.02 matte-still threshold and the 60 s timeout follow upstream. Strom's hardware/software decoder
-fallback, SRT URI checks, media-player file stamp, streaming-thread priority reset and per-file in-flight
-coordination are not ported; the cache here is keyed by path, mtime and length only. Each ported file keeps
-the upstream attribution in its module header.
-
 ### `Eyevinn/strom` wipe GLSL and timing (STROM.md ST06)
 
 | | |

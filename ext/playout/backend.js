@@ -25,7 +25,7 @@ import { parseDeviceMode } from './server/templates.js';
 import { createSchemas, DEFAULT_CHANNEL, engineRecord, ID_RE, LAYER_RE, parseKey, schemaReply, seedChannels, writeProblem } from './server/interface.js';
 import { FULL_FRAME, isLayout, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel } from './multiview.js';
 import { startLayer, stepLayer } from './server/layer.js';
-import { planStinger, StingerError, stingerRecordProblem, stingerRelative, STINGER_BUS_LAYER, STINGER_LAYER } from './server/stinger.js';
+import { planStinger, StingerError, stingerProducer, stingerRecordProblem, stingerRelative, STINGER_BUS_LAYER, STINGER_LAYER } from './server/stinger.js';
 import { diffOutputs, tallyOutputs } from './server/tally.js';
 import { inputHold } from './server/transport.js';
 import { createWhep, WhepError, whepRoutes } from './server/whep.js';
@@ -86,9 +86,7 @@ export async function activate(ctx) {
   const mediaLiveFiles = new Map(); // media channel id → the live file last seen (a changed file rebuilds its input graphs)
   const probing = new Set(); // files whose probe is running
   const stingers = new Map(); // channel id → the active stinger (ST09)
-  const stingerGenerations = new Map(); // channel id → the newest command's generation (a slow analysis cannot win)
-  const analyses = new Map(); // stinger file → { mtimeMs, size, info } (the engine caches the decode as well)
-  const analysisPending = new Map(); // stinger file → the analysis request in flight
+  const stingerGenerations = new Map(); // channel id → the newest command's generation (a slow start cannot win)
   const reportedEvents = new Map(); // input/output address → the last state + error reported for it
 
   let derive;
@@ -201,11 +199,6 @@ export async function activate(ctx) {
       return;
     }
     if (key === 'playout.engine') return; // this owner's mirror
-    // A stinger record is a preset: analyze its file in the background so the first take is quick (the engine
-    // caches the decode too, and `analyses` keeps the result for this run). A bad file reports an error now.
-    if (k?.kind === 'channel' && k.prop === 'stinger' && !meta.initial && isObj(value) && !stingerRecordProblem(value)) {
-      void analyzeStinger(value.file).catch((err) => events?.error?.('error', err, { code: 'invalid', address: key }));
-    }
     scheduleSync();
   });
 
@@ -615,7 +608,6 @@ export async function activate(ctx) {
   // and schedules the program take beneath it at the clip's cut point. The layer machine does every take; this
   // block only resolves the plan, waits for the clip's hub-clock origin and runs the two timers.
   const stingerLayer = (c) => String(STINGER_LAYER);
-  const stingerFile = (file) => stingerRelative(file);
   function clearStingerTimers(token) {
     for (const timer of token.timers ?? []) clearTimeout(timer);
     token.timers = [];
@@ -634,12 +626,9 @@ export async function activate(ctx) {
     if (code) fields.code = code;
     events?.emit?.('stinger', fields);
   }
-  /**
-   * The analysis of a clip: cached by path, modification time and size, deduplicated while a request is in flight.
-   * `gst.stinger.analyze` is the engine's service (ST08); a service error keeps its HTTP-like code.
-   */
-  async function analyzeStinger(file) {
-    const rel = stingerFile(file);
+  /** The clip's path under the files folder: 400 for a path outside it, 404 for a missing file. */
+  async function checkStingerFile(file) {
+    const rel = stingerRelative(file);
     const root = path.resolve(filesDir);
     const abs = path.resolve(root, rel);
     if (!abs.startsWith(root + path.sep)) throw new StingerError(400, `file ${JSON.stringify(file)} is outside the files folder`);
@@ -650,28 +639,7 @@ export async function activate(ctx) {
       throw new StingerError(404, `no such stinger file: ${file}`);
     }
     if (!stat.isFile()) throw new StingerError(404, `no such stinger file: ${file}`);
-    const cached = analyses.get(rel);
-    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.info;
-    let pending = analysisPending.get(rel);
-    if (!pending) {
-      pending = (async () => {
-        if (typeof bus.request !== 'function') throw new StingerError(503, 'the bus cannot answer gst.stinger.analyze');
-        let info;
-        try {
-          info = await bus.request('gst.stinger.analyze', { file: rel }, { timeout: 70_000 });
-        } catch (err) {
-          const code = Number.isInteger(err?.code) ? err.code : /no responders/i.test(String(err?.message)) ? 503 : /timed out/i.test(String(err?.message)) ? 504 : 502;
-          throw new StingerError(code, err?.message ?? 'the stinger analysis failed');
-        }
-        if (!isObj(info) || !Number.isFinite(info.durationMs) || info.durationMs <= 0) {
-          throw new StingerError(422, 'the stinger analysis returned no clip length');
-        }
-        analyses.set(rel, { mtimeMs: stat.mtimeMs, size: stat.size, info });
-        return info;
-      })().finally(() => analysisPending.delete(rel));
-      analysisPending.set(rel, pending);
-    }
-    return pending;
+    return rel;
   }
   /** Drops the active stinger: its timers, its map entry and a `cancelled`/`failed` event. Does not touch the layer. */
   function dropStinger(c, layer = null, state = 'cancelled', opts = {}) {
@@ -691,8 +659,8 @@ export async function activate(ctx) {
   function cancelStingerFor(c, layer = null, state = 'cancelled', opts = {}) {
     const token = dropStinger(c, layer, state, opts);
     if (!token) {
-      // A start still analyzing has no token yet: a take on the clip layer, on the program layer the preset names,
-      // or a clear of all layers is its cancellation. The newest command wins even if its analysis is slower.
+      // A start still checking its file has no token yet: a take on the clip layer, on the program layer the
+      // preset names, or a clear of all layers is its cancellation. The newest command wins even if it is slower.
       const record = snapshotValue(`playout.${c}.stinger`);
       const target = Number.isInteger(record?.layer) ? record.layer : STINGER_BUS_LAYER;
       if (layer === null || Number(layer) === STINGER_LAYER || Number(layer) === target) {
@@ -708,16 +676,25 @@ export async function activate(ctx) {
     }).catch(() => {});
     return true;
   }
-  /** Waits for the clip's `live` record to carry its hub-clock first frame (`startedAt`). */
+  /** Waits for the clip's `live` record to carry its hub-clock first frame and its duration. */
   async function waitForStingerLive(c, token) {
     const end = Date.now() + 4500;
     while (Date.now() < end) {
       if (stingers.get(c) !== token) throw new StingerError(409, 'the stinger was cancelled');
       const live = snapshotValue(`playout.${c}.layer.${STINGER_LAYER}.live`);
-      if (isObj(live) && Number.isFinite(live.startedAt) && isObj(live.producer) && live.producer.type === 'media') return live;
+      if (
+        isObj(live) &&
+        Number.isFinite(live.startedAt) &&
+        isObj(live.producer) &&
+        live.producer.type === 'media' &&
+        Number.isFinite(live.duration) &&
+        live.duration > 0
+      ) {
+        return live;
+      }
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    throw new StingerError(504, 'the stinger clip did not start');
+    throw new StingerError(504, 'the stinger clip did not report its length');
   }
   /** A failure of the active stinger: clear the clip, emit `failed` once, and leave the program as it was. */
   async function failStinger(token, err) {
@@ -784,14 +761,14 @@ export async function activate(ctx) {
     stingerEvent(token, 'played');
   }
   /**
-   * `command.playout.stinger`: analyze the record's clip, stage its `beneath` on the program layer, play the clip
-   * on the reserved top layer, then schedule the cut and the clear on the clip's hub-clock origin. Returns once
-   * the clip is on air (the cut and the clear run on timers).
+   * `command.playout.stinger`: check the record's clip, stage its `beneath` on the program layer, play the clip
+   * on the reserved top layer, then plan the cut and the clear from the clip's live duration and origin. Returns
+   * once the clip is on air (the cut and the clear run on timers).
    */
   async function startStinger(arg) {
     const c = commandChannel(arg);
     if (!c) throw Object.assign(new Error('no playout channel'), { code: 404 });
-    // The newest invocation wins even when an older one is still analyzing a clip.
+    // The newest invocation wins even when an older one is still checking a file or waiting for its clip.
     const generation = (stingerGenerations.get(c) ?? 0) + 1;
     stingerGenerations.set(c, generation);
     const current = () => stingerGenerations.get(c) === generation;
@@ -802,7 +779,13 @@ export async function activate(ctx) {
     if (bad) throw Object.assign(new Error(`playout.${c}.stinger: ${bad}`), { code: 400 });
     let plan;
     try {
-      plan = planStinger(record, await analyzeStinger(record.file));
+      await checkStingerFile(record.file);
+      plan = {
+        file: record.file,
+        layer: Number.isInteger(record.layer) ? record.layer : STINGER_BUS_LAYER,
+        beneath: record.beneath ?? null,
+        producer: stingerProducer(record.file),
+      };
     } catch (err) {
       const e = err instanceof StingerError ? err : new StingerError(502, err?.message ?? 'the stinger failed');
       stingerEvent({ channel: c, file: record.file, plan: null }, 'failed', { message: e.message, code: 'stinger-failed' });
@@ -830,7 +813,6 @@ export async function activate(ctx) {
         if (!current()) throw new StingerError(409, 'the stinger was cancelled');
         await clearStingerLayer(c);
         if (!current()) throw new StingerError(409, 'the stinger was cancelled');
-        await step(c, stingerLayer(c), { type: 'set', prop: 'transform', value: plan.transform });
         await step(c, stingerLayer(c), { type: 'take', producer: plan.producer });
         if (!current()) throw new StingerError(409, 'the stinger was cancelled');
         await syncNow();
@@ -865,10 +847,18 @@ export async function activate(ctx) {
       await failStinger(token, err);
       throw Object.assign(new Error(err.message), { code: Number.isInteger(err?.code) ? err.code : 504 });
     }
+    try {
+      plan = planStinger(record, { durationMs: Math.round(live.duration * 1000), startedAt: live.startedAt });
+    } catch (err) {
+      const e = err instanceof StingerError ? err : new StingerError(502, err?.message ?? 'the stinger failed');
+      await failStinger(token, e);
+      throw Object.assign(new Error(e.message), { code: e.code });
+    }
+    token.plan = plan;
     token.startedAt = live.startedAt;
     token.phase = 'playing';
-    token.cutAt = live.startedAt + plan.cutPoint;
-    token.endAt = live.startedAt + plan.durationMs;
+    token.cutAt = plan.cutAt;
+    token.endAt = plan.endAt;
     scheduleStingerTimer(token, token.cutAt, () => enqueue(() => runStingerCut(token)));
     scheduleStingerTimer(token, token.endAt, () => enqueue(() => finishStinger(token)));
     return { channel: c, state: 'started', file: plan.file, cutPoint: plan.cutPoint, durationMs: plan.durationMs, startedAt: live.startedAt };
