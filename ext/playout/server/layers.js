@@ -1,11 +1,10 @@
 /**
- * Layer keys → prop groups on the channel graph's `glvideomixer` pads (GSTREAMER.md §2.3 PropGroup, §2.4 pad
- * properties, §2.5 layer keys, T22). Pure: every function returns plain values or `{ key, value }` lists and does
- * no I/O; the hub time of a write is a parameter, never read here.
+ * Layer keys → the typed runtime record of a channel layer (GSTREAMER.md §2.3/§2.4 pad properties, §2.5 layer
+ * keys, T22). Pure: every function returns plain values and does no I/O; the hub time of a write is a parameter,
+ * never read here.
  *
- * A layer side `s` of layer `n` on channel `c` is the pad `layerPad(n, s)` of the mixer `MIXER` in the channel
- * `channelId(c)`, so its groups are `gst.channel.<c>.prop.mix.sink_<k>.<group>`. The groups are
- * named after what feeds them:
+ * A layer side `s` of layer `n` is the pad `layerPad(n, s)` of the mixer `MIXER`; its groups are the pad groups
+ * of `gst.channel.<c>.layer.<n>`. The groups are named after what feeds them:
  *
  * | group        | from the layer keys              | engine pad properties (§2.4)                                    |
  * | ------------ | -------------------------------- | --------------------------------------------------------------- |
@@ -37,12 +36,9 @@
  * the whole pattern set (`wipe.glsl`). The T34 pad properties (perspective, clip, levels, keys and the other
  * blends) are not declared in the manifest until the engine can set them.
  */
-import { channelId, layerPad, MIXER } from './names.js';
+import { layerPad, MIXER } from './names.js';
 import { baseTransition, isMasterFx } from './master-fx.js';
 import { dbToLinear } from '../audio.js';
-
-/** The groups, in the order `layerProps` lists them. `transition` exists on `a` pads only (§2.4). */
-export const GROUPS = Object.freeze(['transform', 'look', 'visibility', 'transition']);
 
 /** The full frame (§2.5 transform default), in the playout record's field names. */
 export const TRANSFORM_DEFAULTS = Object.freeze({
@@ -75,18 +71,6 @@ export function colorToUint(color, fallback = 0x000000ff) {
   if (!m) return fallback;
   return parseInt(m[1], 16) * 256 + (m[2] ? parseInt(m[2], 16) : 0xff);
 }
-
-/** The prop-group key of a layer side's mixer pad: `gst.channel.<c>.prop.<MIXER>.<layerPad(n, side)>.<group>`. */
-export const propKey = (channel, layer, side, group) => `gst.channel.${channelId(channel)}.prop.${MIXER}.${layerPad(Number(layer), side)}.${group}`;
-
-/** The prop-group key of a layer side's wipe `glshader` (ST06): `gst.channel.<c>.prop.wipe_<n>_<side>.wipe`. */
-export const wipePropKey = (channel, layer, side) => `gst.channel.${channelId(channel)}.prop.wipe_${Number(layer)}_${side}.wipe`;
-
-/** The prop-group key of a layer side's `volume` element (T28): the gain is linear for the element. */
-export const volumePropKey = (channel, layer, side) => `gst.channel.${channelId(channel)}.prop.vol_${Number(layer)}_${side}.audio`;
-
-/** The prop-group key of the channel's master `volume` element (T28). */
-export const masterPropKey = (channel) => `gst.channel.${channelId(channel)}.prop.master.audio`;
 
 /**
  * The `audio` group of a `volume` element: dB in playout, linear in the element (`dbToLinear`, so the −200 floor is
@@ -225,37 +209,44 @@ export function wipeGroup(transition, writtenAt) {
 }
 
 /**
- * Every prop group of one layer, as `{ key, value }`: `transform`, `look` and `visibility` on each side's pad,
- * `transition` on the identity-`a` pad only: the pad of graph side `front` (default `a`), which carries the
- * picture the transition starts from. The mixer reads the transition from that pad (§2.4 identity), so after a
- * take swaps the sides (`front` = `b`) the transition moves with the picture.
- *
- * The `wipe` group is written on both sides' shader elements: the incoming side (`back`) gets the take's
- * pattern and timing, the picture side (`front`) the identity, so a shader whose side became the picture
- * after a take cannot keep a half-revealed mask. The group is always complete.
- *
- * - `state`: the layer's keys by prop (`transform`, `blend`, `on`, `fade`), plus `transition`, the mixer
- *   transition (see `transitionGroup`). Other props (`producer`, `volume`, `label`, …) are not pad properties.
- * - `times`: the hub ms of the write behind each tween origin: `transform`, `on`, `transition`.
- * - `sides`: the pads to address (both by default); `front`: the graph side of identity `a`.
+ * The typed runtime record of one layer: every group of its mixer pads and of its wipe, volume and audio-strip
+ * elements in one value. `pads` is keyed by element (`mix`) then pad; `elements` by element then group.
+ * `volume[side]` is `{ db, tween? }`; `strip[side]` is `{ gate, comp, eq }` (the engine element properties).
+ * A side with no picture is absent, so the engine removes the groups of a side that went away.
  */
-export function layerProps(channel, layer, state = {}, times = {}, { sides = ['a', 'b'], front = 'a' } = {}) {
+export function layerRuntime(channel, layer, state = {}, times = {}, { sides = ['a', 'b'], front = 'a', volume = {}, strip = null } = {}) {
   const s = isObj(state) ? state : {};
   const at = isObj(times) ? times : {};
   const back = front === 'b' ? 'a' : 'b';
-  const out = [];
-  // The wipe groups first: the incoming side's shader must have its mask before the transition group on the
-  // picture pad can raise `b`'s alpha (the same sync's writes arrive one at a time), so a take cannot show
-  // one unmasked incoming frame.
+  const n = Number(layer);
+  const pads = {};
+  const elements = {};
   for (const side of sides) {
-    out.push({ key: wipePropKey(channel, layer, side), value: wipeGroup(side === back ? s.transition : null, at.transition) });
+    pads[layerPad(n, side)] = {
+      identity: { values: { layer: n, side: side === front ? 'a' : 'b' } },
+      transform: transformGroup(s.transform, at.transform),
+      look: lookGroup(s.transform, s.blend, at.transform),
+      visibility: visibilityGroup(s.on, s.fade, at.on),
+      ...(side === front ? { transition: transitionGroup(s.transition, at.transition) } : {}),
+    };
+    elements[`wipe_${n}_${side}`] = { wipe: wipeGroup(side === back ? s.transition : null, at.transition) };
+    if (volume[side] !== undefined) elements[`vol_${n}_${side}`] = { audio: audioGroup(volume[side].db, volume[side].tween) };
+    if (isObj(strip?.[side])) {
+      elements[`gate_${n}_${side}`] = { gate: { values: strip[side].gate } };
+      elements[`comp_${n}_${side}`] = { comp: { values: strip[side].comp } };
+      elements[`eq_${n}_${side}`] = { eq: { values: strip[side].eq } };
+    }
   }
-  for (const side of sides) {
-    const put = (name, value) => out.push({ key: propKey(channel, layer, side, name), value });
-    put('transform', transformGroup(s.transform, at.transform));
-    put('look', lookGroup(s.transform, s.blend, at.transform));
-    put('visibility', visibilityGroup(s.on, s.fade, at.on));
-    if (side === front) put('transition', transitionGroup(s.transition, at.transition));
-  }
-  return out;
+  return { front, pads: { [MIXER]: pads }, elements };
+}
+
+/** The typed runtime record of a channel's master chain: volume, the master FX group and the processor. */
+export function masterRuntime({ volume = 0, fx, processor } = {}) {
+  return {
+    elements: {
+      master: { audio: audioGroup(volume) },
+      ...(fx ? { vfx: { fx } } : {}),
+      ...(processor ? { mfx: { audio: { values: processor } } } : {}),
+    },
+  };
 }

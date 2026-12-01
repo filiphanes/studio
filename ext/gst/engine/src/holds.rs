@@ -32,29 +32,6 @@ pub struct PropTarget {
 }
 
 impl PropTarget {
-    /// The target of a key below a graph: `prop.<el>.<group>` (an element) or `prop.<el>.<pad>.<group>` (a
-    /// pad), told apart by the number of tokens. Any other key (`transport`, `status`) is not a group.
-    pub fn parse(below_graph: &str) -> Option<Self> {
-        let rest = below_graph.strip_prefix("prop.")?;
-        let tokens: Vec<&str> = rest.split('.').collect();
-        if tokens.iter().any(|token| token.is_empty()) {
-            return None;
-        }
-        match tokens[..] {
-            [element, group] => Some(Self {
-                element: element.into(),
-                pad: None,
-                group: group.into(),
-            }),
-            [element, pad, group] => Some(Self {
-                element: element.into(),
-                pad: Some(pad.into()),
-                group: group.into(),
-            }),
-            _ => None,
-        }
-    }
-
     /// Whether two targets set the same object (the same element, or the same pad of it).
     fn same_object(&self, other: &Self) -> bool {
         self.element == other.element && self.pad == other.pad
@@ -500,29 +477,6 @@ mod tests {
             element: element.into(),
             pad: pad.map(str::to_string),
             group: group.into(),
-        }
-    }
-
-    #[test]
-    fn keys_below_a_graph_tell_element_from_pad_by_their_tokens() {
-        assert_eq!(
-            PropTarget::parse("prop.vb.look"),
-            Some(target("vb", None, "look"))
-        );
-        assert_eq!(
-            PropTarget::parse("prop.mix.sink_0.xform"),
-            Some(target("mix", Some("sink_0"), "xform"))
-        );
-        for other in [
-            "transport",
-            "status",
-            "prop",
-            "prop.vb",
-            "prop.a.b.c.d",
-            "prop..x",
-            "props.vb.look",
-        ] {
-            assert_eq!(PropTarget::parse(other), None, "{other}");
         }
     }
 

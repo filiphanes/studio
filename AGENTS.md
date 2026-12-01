@@ -223,9 +223,9 @@ outputs, audio records) and derives three domain primitives — `gst.producer.<i
 `gst.consumer.<id>` (an output pipeline or a native screen window). The Rust `gst-host` engine reconciles each
 spec to its own GStreamer pipeline, reports `<key>.status`, publishes meters/loudness, serves RTSP mounts and
 WHEP sessions, and never diffs element/link graphs. A changed Producer or Consumer is replaced; a Channel
-hot-plugs only changed layer branches, and both sides of a layer stay attached so TAKE is a prop-group update.
+hot-plugs only changed layer branches, and both sides of a layer stay attached so TAKE is a runtime-record update.
 Playout never drives GStreamer directly: a take is a layer machine transition (server/layer.js) that writes the
-layer's `live` record and the mixer's prop groups; the engine applies the groups and reports back. The channel
+layer's `live` record and the channel layer's typed runtime record; the engine applies it and reports back. The channel
 mixer is `glvideomixer` with `glshader` passes (GSTREAMER.md A11). Audio is the **only** new code dependency
 (`strom-dsp`, pinned by revision, statically
 linked); its twelve `stromdsp-*` elements give the master broadcast processor/loudness meter and the per-layer

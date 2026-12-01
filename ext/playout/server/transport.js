@@ -35,8 +35,8 @@ const bool = (v, fallback) => (typeof v === 'boolean' ? v : fallback);
 export const transportKey = (channel, layer, side) => `gst.producer.${layerProducerId(channel, layer, side)}.transport`;
 /** The transport key of an input graph (a media input follows its media channel's live record). */
 export const inputTransportKey = (input) => `gst.producer.${inputProducerId(input)}.transport`;
-/** The media input's own audio fader (the graph's `avol` element), used to mute a held last frame. */
-export const inputVolumeKey = (input) => `gst.producer.${inputProducerId(input)}.prop.fader.audio`;
+/** The media input's own audio fader (the graph's `fader` element), used to mute a held last frame. */
+export const inputVolumeKey = (input) => `gst.producer.${inputProducerId(input)}.volume`;
 /** How much of the tail a held video loops (s): about two frames at 50 fps. */
 export const INPUT_HOLD_SECONDS = 0.04;
 

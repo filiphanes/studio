@@ -88,9 +88,11 @@ test('the desired keys are one producer, one channel and its runtime groups', ()
   assert.deepEqual(channel.layers, [{ layer: 10, front: 'a', a: { source: 'prod=ly=main=10=a', audio: true } }]);
   assert.equal(channel.meter, 'playout.main.meter');
   assert.equal(channel.loudness, 'playout.main.loudness');
-  assert.equal(entries.get('gst.channel.main.prop.mix.sink_20.identity').value.values.layer, 10);
-  assert.equal(entries.get('gst.channel.main.prop.mix.sink_20.transform').fast, true, 'a layer group is written with set');
-  assert.equal([...entries.keys()].some((k) => k.includes('sink_21')), false, 'side b has no picture');
+  const runtime = entries.get('gst.channel.main.layer.10');
+  assert.equal(runtime.fast, true, 'the layer runtime is written with set');
+  assert.equal(runtime.value.pads.mix.sink_20.identity.values.layer, 10);
+  assert.equal(runtime.value.pads.mix.sink_20.transform.values.x, 0);
+  assert.equal('sink_21' in runtime.value.pads.mix, false, 'side b has no picture');
 });
 
 test('a media input follows its channel: a producer, its transport and its fader', () => {
@@ -100,7 +102,7 @@ test('a media input follows its channel: a producer, its transport and its fader
   assert.deepEqual(problems, []);
   assert.equal(entries.get('gst.producer.in=playback').value.pipeline, 'uridecodebin3 uri="file:///studio/files/ograf/media/clip.mp4"');
   assert.equal(entries.get('gst.producer.in=playback.transport').value.file, '/files/ograf/media/clip.mp4');
-  assert.equal(entries.get('gst.producer.in=playback.prop.fader.audio').value.values.volume, 1);
+  assert.equal(entries.get('gst.producer.in=playback.volume').value, 1);
   const empty = desiredKeys(base({ 'playout.input.playback': input, 'media.main.live': at({ ...live.value, file: null }, 1200) }), OPTS);
   assert.equal(empty.entries.has('gst.producer.in=playback'), false);
   assert.equal(empty.entries.has('gst.producer.in=playback.transport'), false);
@@ -113,7 +115,7 @@ test('a media input follows its channel: a producer, its transport and its fader
   const heldTransport = held.entries.get('gst.producer.in=playback.transport').value;
   assert.equal(heldTransport.loop, true);
   assert.equal(heldTransport.start, 9.96);
-  assert.equal(held.entries.get('gst.producer.in=playback.prop.fader.audio').value.values.volume, 0);
+  assert.equal(held.entries.get('gst.producer.in=playback.volume').value, 0);
 });
 
 test('forget makes the next sync rewrite a primitive key deleted under it', async () => {
@@ -150,8 +152,8 @@ test('a single transform change writes exactly one group with set', async () => 
   kv.takeWrites();
   await derive.sync(base({ 'playout.main.layer.10.transform': at({ x: 0.25 }, 2000) }));
   const writes = kv.takeWrites();
-  assert.deepEqual(writes.map(({ op, key }) => ({ op, key })), [{ op: 'set', key: 'gst.channel.main.prop.mix.sink_20.transform' }]);
-  assert.equal(writes[0].value.values.x, 0.25);
+  assert.deepEqual(writes.map(({ op, key }) => ({ op, key })), [{ op: 'set', key: 'gst.channel.main.layer.10' }]);
+  assert.equal(writes[0].value.pads.mix.sink_20.transform.values.x, 0.25);
 });
 
 test('a removed layer deletes its producer, groups and transport', async () => {
@@ -159,8 +161,8 @@ test('a removed layer deletes its producer, groups and transport', async () => {
   const derive = createDerive(kv, OPTS);
   await derive.sync(base({ 'playout.main.layer.11.producer': at(clip('ograf/media/second.mp4')) }));
   kv.takeWrites();
-  const layer11 = [...kv.data.keys()].filter((k) => /ly=main=11=|\.sink_22\.|\.vol_11_|\.wipe_11_/.test(k)).sort();
-  assert.ok(layer11.length > 5);
+  const layer11 = [...kv.data.keys()].filter((k) => /ly=main=11=|\.layer\.11$/.test(k)).sort();
+  assert.ok(layer11.length >= 3);
   await derive.sync(base());
   const writes = kv.takeWrites();
   assert.deepEqual(writes.filter((w) => w.op === 'delete').map((w) => w.key).sort(), layer11);
@@ -272,8 +274,9 @@ test('the machine’s sides become the channel’s two layer sides', () => {
   assert.equal(entries.get('gst.producer.ly=main=10=a.transport').value.paused, true);
   const layers = entries.get('gst.channel.main').value.layers;
   assert.deepEqual(layers.map((l) => l.front), ['b']);
-  assert.equal(entries.get('gst.channel.main.prop.mix.sink_21.identity').value.values.side, 'a', 'the front is identity a');
-  assert.equal(entries.get('gst.channel.main.prop.mix.sink_21.transition').value.values['transition-position'], 0.5);
+  const runtime = entries.get('gst.channel.main.layer.10').value;
+  assert.equal(runtime.pads.mix.sink_21.identity.values.side, 'a', 'the front is identity a');
+  assert.equal(runtime.pads.mix.sink_21.transition.values['transition-position'], 0.5);
 });
 
 // ── routes ──

@@ -1,18 +1,6 @@
 {
   "name": "GStreamer engine",
   "description": "GStreamer engine playout servera: Producers, Channels a Consumers za kľúčmi gst.producer.*, gst.channel.* a gst.consumer.*. Engine spúšťa každý spec v izolovanej pipeline na jednom spoločnom clocku a GL kontexte, za behu pripája vetvy vrstiev, publikuje stav, merače a zariadenia, servíruje RTSP mounty a WHEP a otvára natívne okná na monitore. Rustový backend gst-host potrebuje GStreamer 1.24+ a zostane vypnutý, kým ho operátor nepovolí.",
-  "schemas.propGroup": "Skupina vlastností",
-  "schemas.propGroup.description": "Hodnoty pre jeden prvok alebo pad. S animáciou sa číselné hodnoty animujú zo svojej aktuálnej hodnoty (alebo from) na values, počnúc časom hubu startedAt.",
-  "schemas.propGroup.values": "Hodnoty",
-  "schemas.propGroup.tween": "Animácia",
-  "schemas.propGroup.tween.description": "Číselné hodnoty sa animujú počas trvania; ostatné hodnoty sa použijú na začiatku.",
-  "schemas.propGroup.tween.startedAt": "Začiatok",
-  "schemas.propGroup.tween.startedAt.description": "Čas hubu v ms, keď sa animácia začne.",
-  "schemas.propGroup.tween.duration": "Trvanie",
-  "schemas.propGroup.tween.easing": "Priebeh",
-  "schemas.propGroup.tween.easing.description": "Krivka priebehu: jeden zo 41 názvov kriviek (§2.4).",
-  "schemas.propGroup.tween.from": "Od",
-  "schemas.propGroup.tween.from.description": "Voliteľné počiatočné hodnoty; bez nich sa animácia začína na aktuálnych hodnotách.",
   "schemas.transport": "Transport",
   "schemas.transport.description": "Transport klipu s tvarom a významom ako v media-channel.js.",
   "schemas.transport.paused": "Pozastavené",
@@ -99,5 +87,8 @@
   "schemas.consumer.stream": "Prúd",
   "schemas.consumer.kind": "Druh",
   "schemas.consumer.pipeline": "Pipeline",
-  "schemas.consumer.mount": "RTSP mount"
+  "schemas.consumer.mount": "RTSP mount",
+  "schemas.channel.layerRuntime": "Beh vrstvy",
+  "schemas.channel.masterRuntime": "Beh hlavného výstupu",
+  "schemas.producer.volume": "Hlasitosť (lineárna)"
 }

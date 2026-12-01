@@ -1,18 +1,6 @@
 {
   "name": "GStreamer Engine",
   "description": "The GStreamer engine of the playout server: Producers, Channels and Consumers behind gst.producer.*, gst.channel.* and gst.consumer.*. The engine runs each spec in an isolated pipeline on one shared clock and GL context, hot-plugs layer branches, publishes status, meters and devices, serves RTSP mounts and WHEP, and opens native screen windows. The Rust backend gst-host needs GStreamer 1.24+ and stays off until an operator enables it.",
-  "schemas.propGroup": "Property group",
-  "schemas.propGroup.description": "Values for one element or pad. With a tween the numeric values animate from their current value (or from) to values, starting at hub time startedAt.",
-  "schemas.propGroup.values": "Values",
-  "schemas.propGroup.tween": "Tween",
-  "schemas.propGroup.tween.description": "Numeric values animate over duration; other values apply at the start.",
-  "schemas.propGroup.tween.startedAt": "Started at",
-  "schemas.propGroup.tween.startedAt.description": "Hub time in ms when the tween starts.",
-  "schemas.propGroup.tween.duration": "Duration",
-  "schemas.propGroup.tween.easing": "Easing",
-  "schemas.propGroup.tween.easing.description": "The easing curve: one of the 41 easing names (§2.4).",
-  "schemas.propGroup.tween.from": "From",
-  "schemas.propGroup.tween.from.description": "Optional start values; without them the animation starts at the current values.",
   "schemas.transport": "Transport",
   "schemas.transport.description": "The clip transport, with the shape and meaning of media-channel.js.",
   "schemas.transport.paused": "Paused",
@@ -99,5 +87,8 @@
   "schemas.consumer.stream": "Stream",
   "schemas.consumer.kind": "Kind",
   "schemas.consumer.pipeline": "Pipeline",
-  "schemas.consumer.mount": "RTSP mount"
+  "schemas.consumer.mount": "RTSP mount",
+  "schemas.channel.layerRuntime": "Layer runtime",
+  "schemas.channel.masterRuntime": "Master runtime",
+  "schemas.producer.volume": "Volume (linear)"
 }

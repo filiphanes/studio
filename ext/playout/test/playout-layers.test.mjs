@@ -1,5 +1,5 @@
 /**
- * The layer mapping of GSTREAMER.md §3 T22: layer keys → prop groups on the channel mixer's pads (layers.js) and
+ * The layer mapping of GSTREAMER.md §3 T22: layer keys → the channel layer runtime record (`layers.js`) and
  * the clip transport → the engine's Transport record (transport.js). Pure functions, no hub.
  *
  *   node --test ext/playout/test/playout-layers.test.mjs
@@ -9,19 +9,26 @@ import test from 'node:test';
 import { mediaElapsed } from '../../../public/media-channel.js';
 import {
   colorToUint,
-  GROUPS,
-  layerProps,
+  layerRuntime,
   lookGroup,
-  propKey,
   transformGroup,
   transitionGroup,
   visibilityGroup,
   wipeGroup,
-  wipePropKey,
 } from '../server/layers.js';
 import { layerTransport, transportKey, transportRecord } from '../server/transport.js';
 
 const T = 1764150000000.5; // a hub ms write time
+const GROUPS = ['transform', 'look', 'visibility', 'transition'];
+
+/** The runtime record flattened to `{ key: '<pad|element>.<group>', value }` for the assertions below. */
+function flatten(runtime) {
+  const out = [];
+  for (const [pad, groups] of Object.entries(runtime.pads.mix)) for (const [group, value] of Object.entries(groups)) out.push({ key: `${pad}.${group}`, value });
+  for (const [element, groups] of Object.entries(runtime.elements)) for (const [group, value] of Object.entries(groups)) out.push({ key: `${element}.${group}`, value });
+  return out;
+}
+const layerGroups = (channel, layer, state, times, opts) => flatten(layerRuntime(channel, layer, state, times, opts));
 
 /** The value names the groups may write: the pad properties the engine implements (GSTREAMER.md §2.4). */
 const ENGINE_PAD_PROPS = new Set([
@@ -31,29 +38,24 @@ const ENGINE_PAD_PROPS = new Set([
   'transition-style', 'transition-position', 'transition-color', 'wipe-pattern', 'wipe-softness', 'wipe-border', 'wipe-border-color', 'transition-reverse',
 ]);
 
-test('key shape: gst.channel.<c>.prop.mix.<pad>.<group>, pads sink_2n (a) and sink_2n+1 (b)', () => {
-  assert.equal(propKey('main', 10, 'a', 'transform'), 'gst.channel.main.prop.mix.sink_20.transform');
-  assert.equal(propKey('main', 10, 'b', 'look'), 'gst.channel.main.prop.mix.sink_21.look');
-  assert.equal(propKey('aux', '3', 'a', 'transition'), 'gst.channel.aux.prop.mix.sink_6.transition');
-  const keys = layerProps('main', 10).map((e) => e.key);
-  assert.deepEqual(keys, [
-    'gst.channel.main.prop.wipe_10_a.wipe',
-    'gst.channel.main.prop.wipe_10_b.wipe',
-    'gst.channel.main.prop.mix.sink_20.transform',
-    'gst.channel.main.prop.mix.sink_20.look',
-    'gst.channel.main.prop.mix.sink_20.visibility',
-    'gst.channel.main.prop.mix.sink_20.transition',
-    'gst.channel.main.prop.mix.sink_21.transform',
-    'gst.channel.main.prop.mix.sink_21.look',
-    'gst.channel.main.prop.mix.sink_21.visibility',
-  ]);
-  assert.deepEqual([...new Set(keys.map((k) => k.split('.').pop()))].sort(), [...GROUPS, 'wipe'].sort());
-  // Only the a pad carries the transition (§2.4), the b side carries the wipe uniforms, and `sides` narrows the pads.
-  assert.deepEqual(layerProps('main', 2, {}, {}, { sides: ['b'] }).map((e) => e.key.split('.').slice(-2).join('.')), ['wipe_2_b.wipe', 'sink_5.transform', 'sink_5.look', 'sink_5.visibility']);
+test('key shape: pads sink_2n (a) and sink_2n+1 (b), wipe and audio elements by layer and side', () => {
+  const runtime = layerRuntime('main', 10);
+  assert.ok(runtime.pads.mix.sink_20.transform);
+  assert.ok(runtime.pads.mix.sink_21.look);
+  assert.ok(runtime.elements.wipe_10_a.wipe);
+  const keys = layerGroups('main', 10).map((e) => e.key);
+  assert.deepEqual(keys.sort(), [
+    'sink_20.identity', 'sink_20.transform', 'sink_20.look', 'sink_20.visibility', 'sink_20.transition',
+    'sink_21.identity', 'sink_21.transform', 'sink_21.look', 'sink_21.visibility',
+    'wipe_10_a.wipe', 'wipe_10_b.wipe',
+  ].sort());
+  assert.deepEqual([...new Set(keys.map((k) => k.split('.').pop()))].sort(), [...GROUPS, 'wipe', 'identity'].sort());
+  // Only the front pad carries the transition (§2.4), and `sides` narrows the pads.
+  assert.deepEqual(layerGroups('main', 2, {}, {}, { sides: ['b'] }).map((e) => e.key), ['sink_5.identity', 'sink_5.transform', 'sink_5.look', 'sink_5.visibility', 'wipe_2_b.wipe']);
 });
 
 test('every property is a §2.4 engine name and belongs to exactly one group', () => {
-  const full = layerProps('main', 1, {
+  const full = layerGroups('main', 1, {
     transform: { x: 0.1, y: 0.2, width: 0.5, height: 0.5, anchorX: 0.5, anchorY: 0.5, rotation: 45, crop: { left: 0.1, top: 0, right: 0, bottom: 0 }, opacity: 0.5 },
     blend: 'screen',
     on: true,
@@ -62,7 +64,7 @@ test('every property is a §2.4 engine name and belongs to exactly one group', (
   const owner = new Map();
   for (const { key, value } of full) {
     const group = key.split('.').pop();
-    if (group === 'wipe') continue; // the shader's uniforms, not a pad property (§2.4 ST06)
+    if (group === 'wipe' || group === 'identity') continue; // the shader's uniforms and the identity are not §2.4 pad properties
     for (const prop of Object.keys(value.values)) {
       assert.ok(ENGINE_PAD_PROPS.has(prop), `${prop} is a §2.4 pad property`);
       assert.ok(!owner.has(prop), `${prop} is in ${owner.get(prop)} and ${group}`);
@@ -98,7 +100,7 @@ test('look: opacity (from transform) and blend; visibility is its own group from
   assert.deepEqual(visibilityGroup(false), { values: { visibility: 0 } });
   assert.deepEqual(visibilityGroup(false, { duration: 300, easing: 'easeOutQuad' }, T), { values: { visibility: 0 }, tween: { startedAt: T, duration: 300, easing: 'easeOutQuad' } });
   assert.deepEqual(visibilityGroup(true, { duration: 300 }, T).tween, { startedAt: T, duration: 300, easing: 'linear' });
-  const [, , look, vis] = layerProps('main', 1, { transform: { opacity: 0.6 }, blend: 'add', on: false }, {}, { sides: ['a'] });
+  const [, , look, vis] = layerGroups('main', 1, { transform: { opacity: 0.6 }, blend: 'add', on: false }, {}, { sides: ['a'] });
   assert.deepEqual(look.value.values, { opacity: 0.6, blend: 'add' });
   assert.deepEqual(vis.value.values, { visibility: 0 });
 });
@@ -126,12 +128,12 @@ test('transition: style, position, color as 0xRRGGBBAA; wipe-* only for wipe, pu
 
 test('tween origins: startedAt is the write time the caller passes, and nothing else', () => {
   const times = { transform: T, on: T + 2000, transition: T + 3000 };
-  const out = Object.fromEntries(layerProps('main', 10, {
+  const out = Object.fromEntries(layerGroups('main', 10, {
     transform: { x: 0.5, opacity: 0.5, tween: { duration: 500, easing: 'easeInOutSine' } },
     on: true,
     fade: { duration: 750, easing: 'easeInQuad' },
     transition: { style: 'mix', position: 1, duration: 1000, easing: 'easeOutInCubic', startedAt: 42 },
-  }, times, { sides: ['a'] }).filter(({ key }) => !key.endsWith('.wipe')).map(({ key, value }) => [key.split('.').pop(), value.tween]));
+  }, times, { sides: ['a'] }).filter(({ key }) => !key.endsWith('.wipe') && !key.endsWith('.identity')).map(({ key, value }) => [key.split('.').pop(), value.tween]));
   assert.deepEqual(out, {
     transform: { startedAt: T, duration: 500, easing: 'easeInOutSine' },
     look: { startedAt: T, duration: 500, easing: 'easeInOutSine' }, // opacity tweens with its transform write
@@ -152,8 +154,9 @@ test('tween origins: startedAt is the write time the caller passes, and nothing 
 });
 
 test('defaults (decision: a group is always complete): a layer with no keys writes the full frame, opacity 1, visible, a resting cut', () => {
-  const out = Object.fromEntries(layerProps('main', 1, {}, {}, { sides: ['a'] }).map(({ key, value }) => [key.split('.').pop(), value]));
+  const out = Object.fromEntries(layerGroups('main', 1, {}, {}, { sides: ['a'] }).map(({ key, value }) => [key.split('.').pop(), value]));
   assert.deepEqual(out, {
+    identity: { values: { layer: 1, side: 'a' } },
     transform: {
       values: {
         x: 0, y: 0, width: 1, height: 1, 'anchor-x': 0, 'anchor-y': 0, rotation: 0,
@@ -178,9 +181,9 @@ test('defaults (decision: a group is always complete): a layer with no keys writ
   assert.equal(partial.width, 1);
   assert.equal(partial['crop-right'], 0);
   // A cleared key writes the same group as a layer that never had one.
-  assert.deepEqual(layerProps('main', 1, { transform: undefined }), layerProps('main', 1, {}));
-  // The group shape of every entry is a PropGroup: { values } (+ tween only when there is one).
-  for (const { value } of layerProps('main', 1)) assert.deepEqual(Object.keys(value), ['values']);
+  assert.deepEqual(layerGroups('main', 1, { transform: undefined }), layerGroups('main', 1, {}));
+  // The group shape of every entry is { values } (+ tween only when there is one).
+  for (const { value } of layerGroups('main', 1)) assert.deepEqual(Object.keys(value), ['values']);
 });
 
 test('transport: a media producer maps every field (layer keys, in/out → start/end, the caller\'s startedAt, duration)', () => {
@@ -229,26 +232,26 @@ test('transport: a transport producer takes file and transport from its live rec
 
 test('the transition sits on the picture pad: identity a, which is graph side `front` once a take has swapped the sides', () => {
   const state = { transition: { style: 'mix', position: 0.25, color: '#000000' } };
-  const onA = layerProps('main', 10, state, {}, { sides: ['a', 'b'] });
-  assert.deepEqual(onA.filter((e) => e.key.endsWith('.transition')).map((e) => e.key), ['gst.channel.main.prop.mix.sink_20.transition']);
-  const onB = layerProps('main', 10, state, {}, { sides: ['a', 'b'], front: 'b' });
-  assert.deepEqual(onB.filter((e) => e.key.endsWith('.transition')).map((e) => e.key), ['gst.channel.main.prop.mix.sink_21.transition']);
+  const onA = layerGroups('main', 10, state, {}, { sides: ['a', 'b'] });
+  assert.deepEqual(onA.filter((e) => e.key.endsWith('.transition')).map((e) => e.key), ['sink_20.transition']);
+  const onB = layerGroups('main', 10, state, {}, { sides: ['a', 'b'], front: 'b' });
+  assert.deepEqual(onB.filter((e) => e.key.endsWith('.transition')).map((e) => e.key), ['sink_21.transition']);
   assert.equal(onB.find((e) => e.key.endsWith('sink_21.transition')).value.values['transition-position'], 0.25);
   // The wipe shader groups are on both sides: the picture side the identity, the incoming one the wipe.
-  assert.deepEqual(onA.filter((e) => e.key.includes('.wipe_')).map((e) => e.key), ['gst.channel.main.prop.wipe_10_a.wipe', 'gst.channel.main.prop.wipe_10_b.wipe']);
-  assert.deepEqual(onB.filter((e) => e.key.includes('.wipe_')).map((e) => e.key), ['gst.channel.main.prop.wipe_10_a.wipe', 'gst.channel.main.prop.wipe_10_b.wipe']);
+  assert.deepEqual(onA.filter((e) => e.key.startsWith('wipe_')).map((e) => e.key), ['wipe_10_a.wipe', 'wipe_10_b.wipe']);
+  assert.deepEqual(onB.filter((e) => e.key.startsWith('wipe_')).map((e) => e.key), ['wipe_10_a.wipe', 'wipe_10_b.wipe']);
   // With a wipe style the back side's shader gets the pattern and the picture side's the identity.
   const wiping = { transition: { style: 'wipe', position: 0.5, duration: 300, wipe: { pattern: 7 } } };
-  const wipeA = layerProps('main', 10, wiping, {}, { sides: ['a', 'b'] });
+  const wipeA = layerGroups('main', 10, wiping, {}, { sides: ['a', 'b'] });
   assert.equal(wipeA.find((e) => e.key.endsWith('wipe_10_a.wipe')).value.values.u_position, 1, 'front a: identity');
   assert.equal(wipeA.find((e) => e.key.endsWith('wipe_10_b.wipe')).value.values.u_pattern, 7, 'back b: the take');
-  const wipeB = layerProps('main', 10, wiping, {}, { sides: ['a', 'b'], front: 'b' });
+  const wipeB = layerGroups('main', 10, wiping, {}, { sides: ['a', 'b'], front: 'b' });
   assert.equal(wipeB.find((e) => e.key.endsWith('wipe_10_b.wipe')).value.values.u_position, 1, 'front b: identity');
   assert.equal(wipeB.find((e) => e.key.endsWith('wipe_10_a.wipe')).value.values.u_pattern, 7, 'back a: the take');
 });
 
 test('wipe uniforms: SMPTE pattern, edge, border, colour, timing and reverse; the identity when not wiping', () => {
-  assert.equal(wipePropKey('main', 10, 'b'), 'gst.channel.main.prop.wipe_10_b.wipe');
+  assert.deepEqual(layerRuntime('main', 10, {}, {}, { sides: ['b'] }).elements.wipe_10_b, { wipe: wipeGroup(null) });
   assert.deepEqual(wipeGroup({ style: 'wipe', position: 0.5, duration: 500, wipe: { pattern: 21, softness: 0.2, border: 0.01, borderColor: '#FF8000', reverse: true } }, T), {
     values: {
       u_pattern: 21, u_softness: 0.2, u_border: 0.01, u_border_color: 0xff8000ff,

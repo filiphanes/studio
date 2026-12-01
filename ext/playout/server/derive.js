@@ -6,8 +6,8 @@
  *   Channel   `gst.channel.<c>`                                        a stage and mixer
  *   Consumer  `gst.consumer.out=<c>=<o>`                                 an output
  *
- * Below a spec: `.transport` (producers), `.prop.<element>[.<pad>].<group>` (the mixer pads, wipes, faders and
- * the audio strip). The engine writes `.status`; derive never touches it.
+ * Below a spec: `.transport` and `.volume` (producers), `.layer.<n>` and `.master` (channels, the typed mixer
+ * runtime). The engine writes `.status`; derive never touches it.
  *
  * Pure: `desiredKeys`, `statusTarget`, `inputStatus`, `outputStatus` and `eventFor`. Everything else is
  * `createDerive(kv)`, which writes through an injected KV-like object:
@@ -30,9 +30,9 @@ import {
   sideSource,
 } from './templates.js';
 import { LAYER_RE } from './interface.js';
-import { audioGroup, layerProps, masterPropKey, volumePropKey } from './layers.js';
+import { layerRuntime, masterRuntime } from './layers.js';
 import { channelFx, masterFxGroup } from './master-fx.js';
-import { channelId, layerPad, layerProducerId } from './names.js';
+import { layerPad, layerProducerId, layerRuntimeKey, masterRuntimeKey } from './names.js';
 import { routeCycleProblem, routeSourceName } from './routes.js';
 import { layerTransport, transportKey, inputHold, inputTransport, inputTransportKey, inputVolumeKey } from './transport.js';
 import { DB_FLOOR, linearToDb, compElementProps, eqElementProps, gateElementProps, masterProcessorElementProps, neutralComp, neutralEq, neutralGate, neutralMasterProcessor } from '../audio.js';
@@ -43,8 +43,6 @@ const num = (v, fallback) => (Number.isFinite(v) ? v : fallback);
 const copy = (v) => JSON.parse(JSON.stringify(v));
 /** Every key the engine's primitives may hold; `sync` filters it with `derivedKey`. */
 const GRAPH_STORE = 'gst.>';
-/** The channel element a prop group belongs to: `gst.channel.<c>.prop.<element>.<group>`. */
-const elementGroupKey = (channel, element, group) => `gst.channel.${channelId(channel)}.prop.${element}.${group}`;
 const stripOf = (status) =>
   status?.elements?.['stromdsp-gate'] === true && status?.elements?.['stromdsp-compressor'] === true && status?.elements?.['stromdsp-equalizer'] === true;
 const masterFxOf = (status) => status?.elements?.['stromdsp-broadcastprocessor'] === true;
@@ -66,7 +64,7 @@ function primitiveKey(key) {
 }
 
 /** The keys below a primitive derive may write (never `.status`, the engine's). */
-const isDerivedRest = (rest) => rest === '' || rest === 'transport' || rest === 'prop.' || rest.startsWith('prop.');
+const isDerivedRest = (rest) => rest === '' || rest === 'transport' || rest === 'volume' || rest === 'master' || rest.startsWith('layer.');
 
 /**
  * A key derive writes and may delete. WHEP consumers (`wr=…`) are owned by the backend's session table, and
@@ -231,7 +229,7 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
     const t = inputTransport(record, live, at);
     if (t) {
       put(inputTransportKey(id), t);
-      put(inputVolumeKey(id), { values: { volume: inputHold(record, live, at) ? 0 : 1 } });
+      put(inputVolumeKey(id), inputHold(record, live, at) ? 0 : 1);
     }
   }
 
@@ -312,58 +310,53 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
 
     for (const { layer, props, mixer, front, sides, state, times } of plans) {
       const value = (name) => props.get(name)?.value;
-      const when = (name) => finite(props.get(name)?.updated);
       const withPicture = ['a', 'b'].filter((side) => pads.has(layerPad(layer, side)));
-      // Every pad the mixer manages needs its identity group (channel.rs reads it to know the layer and the
-      // side): the front side is identity a, the preloaded side b.
-      for (const side of withPicture) {
-        put(`gst.channel.${channelId(c)}.prop.mix.${layerPad(layer, side)}.identity`, { values: { layer, side: side === front ? 'a' : 'b' } });
-      }
-      if (withPicture.length) for (const g of layerProps(c, layer, state, times, { sides: withPicture, front })) put(g.key, g.value, true);
-
       const volumeDb = value('on') === false ? DB_FLOOR : num(value('volume'), 0);
       const transition = isObj(mixer.transition) ? mixer.transition : null;
       const position = Math.min(1, Math.max(0, num(transition?.position, 0)));
       const at = finite(mixer.at);
       const duration = num(transition?.duration, 0);
       const running = duration > 0 && at !== undefined && transition?.style !== 'cut';
+      const volume = {};
+      const strip = {};
       for (const side of ['a', 'b']) {
         const producer = sides[side];
         if (!producer || !['media', 'transport', 'input'].includes(producer.type)) continue;
         if (running) {
           const incoming = side !== front;
-          put(
-            volumePropKey(c, layer, side),
-            incoming
-              ? audioGroup(volumeDb, { startedAt: at, duration, easing: transition.easing, fromDb: DB_FLOOR })
-              : audioGroup(DB_FLOOR, { startedAt: at, duration, easing: transition.easing, fromDb: volumeDb }),
-            true,
-          );
+          volume[side] = {
+            db: incoming ? volumeDb : DB_FLOOR,
+            tween: { startedAt: at, duration, easing: transition.easing, fromDb: incoming ? DB_FLOOR : volumeDb },
+          };
         } else {
           const gain = side === front ? dbGain(volumeDb) * (1 - position) : dbGain(volumeDb) * position;
-          put(volumePropKey(c, layer, side), audioGroup(linearToDb(gain)), true);
+          volume[side] = { db: linearToDb(gain) };
         }
         if (stripReady) {
-          const sfx = `${layer}_${side}`;
           const gate = { ...neutralGate(), ...(isObj(value('gate')) ? value('gate') : {}) };
           const comp = { ...neutralComp(), ...(isObj(value('comp')) ? value('comp') : {}) };
           const eq = isObj(value('eq')) && Array.isArray(value('eq').bands) && value('eq').bands.length === 4 ? value('eq') : neutralEq();
           const { 'num-bands': _numBands, ...eqRuntime } = eqElementProps(eq);
-          put(elementGroupKey(c, `gate_${sfx}`, 'gate'), { values: gateElementProps(gate) }, true);
-          put(elementGroupKey(c, `comp_${sfx}`, 'comp'), { values: compElementProps(comp) }, true);
-          put(elementGroupKey(c, `eq_${sfx}`, 'eq'), { values: eqRuntime }, true);
+          strip[side] = { gate: gateElementProps(gate), comp: compElementProps(comp), eq: eqRuntime };
         }
       }
+      // One write per layer: the pads and the wipe, volume and strip elements are one runtime record, so a take
+      // cannot show a half-applied state (the old per-group keys arrived one at a time).
+      put(layerRuntimeKey(c, layer), layerRuntime(c, layer, state, times, { sides: withPicture, front, volume, strip }), true);
     }
 
-    put(elementGroupKey(c, 'vfx', 'fx'), masterFxGroup(channelFx(plans)), true);
-    put(masterPropKey(c), audioGroup(num(snapshot.get(`playout.${c}.master`)?.value, 0)), true);
+    let processor;
     if (masterFxReady) {
       const record = snapshot.get(`playout.${c}.masterProcessor`)?.value;
       const master = { ...neutralMasterProcessor(), ...(isObj(record) ? record : {}) };
       const { 'latency-mode': _latency, 'num-bands': _bands, ...runtime } = masterProcessorElementProps(master);
-      put(elementGroupKey(c, 'mfx', 'audio'), { values: runtime }, true);
+      processor = runtime;
     }
+    put(
+      masterRuntimeKey(c),
+      masterRuntime({ volume: num(snapshot.get(`playout.${c}.master`)?.value, 0), fx: masterFxGroup(channelFx(plans)), processor }),
+      true,
+    );
   }
   return { entries, problems };
 }

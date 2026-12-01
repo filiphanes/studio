@@ -9,15 +9,14 @@ isolated `gst::Pipeline`s on one shared `SystemClock`, base time and GL display/
 | `gst.channel.<id>` | a **Channel** (`channel.rs`) | one fixed `glvideomixer`/`audiomixer` backbone with hot-plugged layer branches, normalized to `ch=<id>=v` / `=a` | `gst.channel.<id>.status` |
 | `gst.consumer.<id>` | a **Consumer** (`consumer.rs`) | one output chain reading a channel (`ch=<id>=v|a`) | `gst.consumer.<id>.status` |
 
-Below a spec: `.transport` (producers: `{ paused, position, startedAt, speed, loop, start, end, duration }`) and
-`.prop.<element>[.<pad>].<group>` (prop groups applied by `holds.rs`; the mixer pads, the wipe and master-FX
-`glshader`s, faders and the audio strip). Everything else below a primitive is the engine's own status and is
-ignored. An owner (`ext.<id>`) that is `disabled` or `stopped` idles its units; a failed unit goes to NULL and is
+Below a spec: `.transport` and `.volume` (producers) and the typed runtime records
+`gst.channel.<c>.layer.<n>` and `gst.channel.<c>.master` (channels; see "Layer runtime and tweens"). Everything
+else below a primitive is the engine's own status and is ignored. An owner (`ext.<id>`) that is `disabled` or `stopped` idles its units; a failed unit goes to NULL and is
 retried after 2, 5, then 10 s while the others run. A spec that cannot be parsed or validated is reported once and
 not retried: only a new value can fix it.
 
 A changed Producer or Consumer is **replaced** (NULL, drop, spawn); a Channel hot-plugs only the layer branches
-whose source changed, and both sides of a layer stay attached, so a TAKE is a front-swap/alpha/wipe prop-group
+whose source changed, and both sides of a layer stay attached, so a TAKE is a front-swap/alpha/wipe runtime
 update, never a relink. A Channel that reads a replaced Producer also re-plugs the branches of that producer: a
 branch left waiting at the old producer's hold or EOS is not reliably re-attached to the new `intersink`, which
 would freeze the channel after a media file change. The inter plugin keeps the consumers of a released producer
@@ -50,27 +49,42 @@ NULL (a mount is unmounted) and reports `idle`; `starting`, `restarting` and `cr
 `running`, or the record being deleted, builds them again. A spec written while its owner is idle is kept and
 reported `idle`.
 
-**Held prop groups** are kept by primitive key and target (`<el>.<group>` or `<el>.<pad>.<group>`) with their KV
-revision whether or not the element exists; the prop-group section below has the rules. RTSP mounts do not get
-held groups.
+**Runtime records** are kept by channel and layer whether or not the elements exist, and applied when a
+branch or element appears; the section below has the shape and the rules. RTSP mounts do not take one.
 
-## Prop groups and tweens (T13)
+## Layer runtime and tweens (T13)
 
 **Owner decision (A9):** a generic tween keeps its two control points and adds samples of its easing between
 them, because two points alone make cubic interpolation linear (`GSTREAMER.md` §2.1a). The 41 easings therefore
 work on ordinary elements and pads.
 
-`gst.producer.<id>.prop.<el>.<group>`, `gst.channel.<c>.prop.<el>.<group>` and `gst.consumer.<o>.prop.<el>.<group>`
-(elements) and the same with `<el>.<pad>.<group>` (pads) are told apart by their number of tokens; any other key
-below a primitive record is not a group. A written group is held (`holds.rs`) and, when its element runs,
-applied at once; a deleted key is only forgotten, so its properties keep their last values (another group that
-sets the same property is not applied again until the element is built again).
+One write per layer, applied as one value:
 
-- **Precedence** is per property: of the groups of one element or pad that set a property, the one with the
-  higher KV revision wins, in whatever order they arrive or are applied.
-- **Held groups** apply to an element as it appears (a build, or a branch a Channel hot-plugs). A pad group
-  whose pad does not exist yet waits, and is applied after the change that makes the pad (a mixer pad a
-  branch requests). Pads that appear later by themselves (`pad-added`) are not watched.
+```json
+"gst.channel.<c>.layer.<n>": {
+  "front": "a",
+  "pads": { "mix": { "sink_<k>": {
+    "identity": { "values": { "layer": 1, "side": "a" } },
+    "transform": { "values": {…}, "tween": {…} },
+    "look": { "values": {…} },
+    "visibility": { "values": {…} },
+    "transition": { "values": {…} } } } },
+  "elements": {
+    "wipe_<n>_<side>": { "wipe": { "values": {…} } },
+    "vol_<n>_<side>": { "audio": { "values": {…} } },
+    "gate_<n>_<side>": { "gate": { "values": {…} } },
+    "comp_<n>_<side>": { "comp": { "values": {…} } },
+    "eq_<n>_<side>": { "eq": { "values": {…} } } } }
+```
+
+`gst.channel.<c>.master` has the same `elements` map with `master` (`audio`), `vfx` (`fx`) and `mfx`
+(`audio`). The engine expands a record into its internal groups and applies it: a group that replaces an older
+one on the same target keeps the old value for a tween's start; targets a record no longer names are removed. A
+new record therefore replaces the layer's runtime as a whole, whether or not its branch or a pad exists yet, and
+a branch a Channel hot-plugs gets the current record when it appears. `gst.producer.<id>.volume` is a producer's
+linear fader (`0..10`, 1 when deleted). Pad `sink_<k>` is `2·n` for side `a` and `2·n+1` for side `b`; the
+`front` side carries identity `a`.
+
 - **Values** go through the property's GParamSpec (`props.rs`). Without `tween`, or with a tween that has run
   out (`startedAt + duration` before now), the values are set now. With a tween, numeric values animate and the
   other values are set at once (when the group is applied, also for a `startedAt` in the future). Without a
@@ -113,7 +127,7 @@ engine's own "at the limit" is `mediaEnded` without its `file` check (a transpor
   failed seek (a live source) is retried on each tick.
 - **Building with a transport.** A Producer whose transport exists when it is built starts at PAUSED; once it
   has prerolled it seeks, then plays. The PAUSED of that preroll is not reported. A transport written before
-  its Producer (the replay order) is kept, like a held prop group.
+  its Producer (the replay order) is kept, like a runtime record.
 - **Paused** (or `blank`, which freezes `mediaElapsed` too) runs a playing spec at PAUSED, on the committed
   frame. The status then says `paused`. A replaced spec keeps that rule (the target state uses the same
   effective state).
@@ -190,8 +204,8 @@ ends with `Got EOS` once 100 buffers arrived.
 
 ## The channel mixer mapping (T17 on `glvideomixer`, A11; wipes ST06)
 
-The channel uses `glvideomixer`; playout writes §2.4's semantic layer groups on its pads
-(`gst.channel.<c>.prop.mix.sink_<p>.<group>`), and the engine translates them to the element's own pad
+The channel uses `glvideomixer`; playout writes §2.4's semantic layer groups in the layer runtime record
+(`gst.channel.<c>.layer.<n>.pads.mix.sink_<p>`), and the engine translates them to the element's own pad
 properties (`src/mixer/props.rs`, applied by `Holds::apply_mixer`). The element's pads do not
 understand `x`, `opacity`, `transition-style` or a crop in fractions; the engine does, and it has what
 the mapping needs: the output size (the mixer's src caps) and each source's size (the sink pad's caps).
@@ -234,7 +248,7 @@ intersrc/color → queue → glupload → glcolorconvert → glshader (wipe) →
 
 The pass is on **both** sides, not only the channel's `b`: a take's incoming side is whichever side the
 layer machine is not showing, and `front` flips after every take (T24), so the other side is the back on
-the next take. Each side carries a `wipe` prop group on every sync (`layers.js`, `wipeGroup`): the back
+the next take. Each side carries a `wipe` group in the layer runtime on every sync (`layers.js`, `wipeGroup`): the back
 gets the take's pattern and timing, the front the identity. `channel.rs` builds the shader with the fragment
 from `src/mixer/wipe.glsl` (one source of truth, no GLSL in KV) and the identity uniforms. `glupload` before
 the shader is required: a `glshader` reading system memory builds its own GL context and its GLMemory cannot
@@ -327,7 +341,7 @@ glvideomixer → glshader (vfx) → gldownload → capsfilter (RGBA) → queue �
 one source of truth. The `gldownload` is required because a standalone `glshader` emits GLMemory and the
 channel's capsfilter intersink takes system memory (every Consumer can read that today).
 
-The group is `gst.channel.<c>.prop.vfx.fx` (the element is `vfx`):
+The group is `gst.channel.<c>.master.elements.vfx.fx` (the element is `vfx`):
 
 | Value | Type | Meaning |
 | --- | --- | --- |
@@ -381,10 +395,10 @@ against hardware.
 (`dist/studio-hub`, a free port, a temporary home): it enables `gst`, writes `gst.producer.test=bars`
 (live `videotestsrc` SMPTE bars) and `gst.channel.test` (layer 1 reads `prod=test=bars`), waits for
 `playing`, and writes `gst.consumer.out=test=frames` (the channel picture to a JPEG file). A 320×180 layer
-produces JPEGs; then the mixer pad's `look` group (`gst.channel.test.prop.mix.sink_2.look`,
+produces JPEGs; then the layer runtime's `look` group (`gst.channel.test.layer.1.pads.mix.sink_2.look`,
 `{ values: { opacity: 0 } }`) hides it, and the file's growth drops. Then `gst-host` gets SIGKILL:
 `ext.gst` must go through `crashed`/`restarting` to `running` with a new pid, the three primitives and the
-prop group are replayed from KV (the test writes nothing after the kill), and frames flow again. Each wait
+layer runtime are replayed from KV (the test writes nothing after the kill), and frames flow again. Each wait
 has its own limit; a run takes about 12 s. The file is skipped when `bin/<goos>-<goarch>/gst-host` is missing;
 `GST_HOST_BIN` overrides the path checked, while the hub always starts the manifest's binary. The engine
 binds `config.rtspPort` (8554) as usual; when another RTSP server holds it the test is unaffected (the

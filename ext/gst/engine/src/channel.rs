@@ -24,7 +24,7 @@
 //!
 //! Layer audio is a console strip per side (gate → compressor → EQ → fader) with a `level` on the layer bus,
 //! and the master has its own fader, broadcast processor and loudness meter. The runtime values of every
-//! element are prop groups (`.prop.<element>.<group>`), held by the engine, so the graph shape never changes
+//! element are groups in the layer runtime record, held by the engine, so the graph shape never changes
 //! when an operator edits them.
 
 use std::collections::{BTreeMap, HashMap, HashSet};

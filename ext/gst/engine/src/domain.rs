@@ -8,9 +8,9 @@
 //! | `gst.channel.<id>` | a stage and mixer (`channel.rs`) | `gst.channel.<id>.status` |
 //! | `gst.consumer.<id>` | an output or a WHEP relay (`consumer.rs`) | `gst.consumer.<id>.status` |
 //!
-//! Below each spec: `.transport` (a producer's play/pause/seek record, `transport.rs`) and
-//! `.prop.<element>[.<pad>].<group>` (a prop group, `holds.rs`). Nothing else is read: the engine writes its
-//! own `.status` keys, and their own changes are ignored here.
+//! Below each spec: `.transport` and `.volume` (producers) and `.layer.<n>` / `.master` (a channel's typed
+//! runtime records). Nothing else is read: the engine writes its own `.status` keys, and their own changes are
+//! ignored here.
 //!
 //! Reconciliation is domain-level, never a graph diff: a Producer or Consumer whose spec changed is replaced
 //! (NULL, drop, spawn), and a Channel hot-plugs only the layer branches whose source changed (`Channel::reconcile`).
@@ -108,6 +108,52 @@ fn retry_delay(failures: u32) -> Duration {
 /// A spec error the engine reports once: retrying the same value cannot help.
 fn invalid_spec(err: impl std::fmt::Display) -> anyhow::Error {
     SpecError(err.to_string()).into()
+}
+
+/// Expands a typed channel runtime record into the internal prop groups: `pads` is element → pad → group, and
+/// `elements` is element → group. Both map to the same targets the engine applies to live elements and pads.
+fn expand_runtime(value: &Json) -> BTreeMap<PropTarget, Json> {
+    let mut out = BTreeMap::new();
+    if let Some(pads) = value.get("pads").and_then(Json::as_object) {
+        for (element, pad_map) in pads {
+            let Some(pad_map) = pad_map.as_object() else {
+                continue;
+            };
+            for (pad, groups) in pad_map {
+                let Some(groups) = groups.as_object() else {
+                    continue;
+                };
+                for (group, group_value) in groups {
+                    out.insert(
+                        PropTarget {
+                            element: element.clone(),
+                            pad: Some(pad.clone()),
+                            group: group.clone(),
+                        },
+                        group_value.clone(),
+                    );
+                }
+            }
+        }
+    }
+    if let Some(elements) = value.get("elements").and_then(Json::as_object) {
+        for (element, groups) in elements {
+            let Some(groups) = groups.as_object() else {
+                continue;
+            };
+            for (group, group_value) in groups {
+                out.insert(
+                    PropTarget {
+                        element: element.clone(),
+                        pad: None,
+                        group: group.clone(),
+                    },
+                    group_value.clone(),
+                );
+            }
+        }
+    }
+    out
 }
 
 /// Which primitive a key names, with its id.
@@ -247,6 +293,11 @@ pub struct Engine {
     units: BTreeMap<UnitKey, Unit>,
     /// The transport record of every producer, kept whether or not it runs.
     transports: BTreeMap<String, Follow>,
+    /// The typed `gst.producer.<id>.volume` of each producer, kept whether or not it runs.
+    volumes: BTreeMap<String, f64>,
+    /// The targets the last runtime record of each channel layer (or master) expanded to, so a changed record
+    /// removes the groups of a side that went away.
+    runtime_targets: BTreeMap<String, BTreeSet<PropTarget>>,
     epochs: u64,
     generation: u64,
     inputs: mpsc::UnboundedSender<Input>,
@@ -277,6 +328,8 @@ impl Engine {
         Self {
             units: BTreeMap::new(),
             transports: BTreeMap::new(),
+            volumes: BTreeMap::new(),
+            runtime_targets: BTreeMap::new(),
             epochs: 0,
             generation: 0,
             inputs,
@@ -290,6 +343,64 @@ impl Engine {
             webrtc,
             transport_drift,
         }
+    }
+
+    /// A producer's typed volume key: the linear fader of its audio tail, kept for a later build.
+    fn producer_volume(&mut self, id: &str, value: Option<Json>) {
+        let volume = value
+            .as_ref()
+            .and_then(Json::as_f64)
+            .filter(|volume| volume.is_finite())
+            .map(|volume| volume.clamp(0.0, 10.0))
+            .unwrap_or(1.0);
+        self.volumes.insert(id.to_string(), volume);
+        if let Some(Live::Producer(producer)) = self
+            .units
+            .get(&UnitKey::Producer(id.to_string()))
+            .and_then(|unit| unit.live.as_ref())
+            && let Err(err) = producer.set_volume(volume)
+        {
+            tracing::warn!(producer = id, %err, "cannot set the producer volume");
+        }
+    }
+
+    /// A channel layer or master runtime record (one atomic value): expand its groups into `Holds`, remove the
+    /// ones the record no longer names, and apply them to the running channel. A missing record forgets them.
+    fn channel_runtime(&mut self, key: &UnitKey, slot: &str, revision: u64, value: Option<Json>) {
+        let UnitKey::Channel(id) = key else {
+            return;
+        };
+        let graph = key.spec_key();
+        let slot_key = format!("{id}/{slot}");
+        let old = self.runtime_targets.remove(&slot_key).unwrap_or_default();
+        let new = value.as_ref().map(expand_runtime).unwrap_or_default();
+        for target in old.difference(&new.keys().cloned().collect()) {
+            self.holds.remove(&graph, target);
+        }
+        for (target, group) in &new {
+            self.holds
+                .put(&graph, target.clone(), revision, group.clone());
+        }
+        self.runtime_targets
+            .insert(slot_key, new.keys().cloned().collect());
+        let elements = self
+            .units
+            .get(key)
+            .filter(|unit| !unit.errored && !unit.idle)
+            .and_then(|unit| unit.elements())
+            .cloned();
+        let Some(elements) = elements else {
+            return;
+        };
+        let timeline = self.timeline();
+        for target in new.keys().filter(|target| target.pad.is_none()) {
+            if let Some(element) = elements.get(&target.element) {
+                self.holds
+                    .apply_target(&graph, target, element, timeline.as_ref());
+            }
+        }
+        self.holds
+            .apply_mixers(&graph, &elements, timeline.as_ref());
     }
 
     /// Applies one input. `ready` fires at the KV replay marker of the last watch.
@@ -322,7 +433,7 @@ impl Engine {
         true
     }
 
-    /// One KV change: a spec, a transport (producers only) or a prop group.
+    /// One KV change: a spec, a producer transport or volume, or a channel runtime record.
     fn change(&mut self, change: Change) {
         let Some((key, below)) = UnitKey::parse(&change.key) else {
             return;
@@ -337,9 +448,20 @@ impl Engine {
                     self.transport(id, change.value);
                 }
             }
+            Some("volume") => {
+                if let UnitKey::Producer(id) = &key {
+                    self.producer_volume(id, change.value);
+                }
+            }
             Some(below) => {
-                if let Some(target) = PropTarget::parse(below) {
-                    self.prop_group(&key, target, change.revision, change.value);
+                if matches!(key, UnitKey::Channel(_)) {
+                    if let Some(layer) = below.strip_prefix("layer.") {
+                        if layer.parse::<u32>().is_ok() {
+                            self.channel_runtime(&key, below, change.revision, change.value);
+                        }
+                    } else if below == "master" {
+                        self.channel_runtime(&key, "master", change.revision, change.value);
+                    }
                 }
             }
         }
@@ -564,6 +686,9 @@ impl Engine {
                     .map_err(|err| invalid_spec(format!("invalid producer spec: {err}")))?;
                 parsed.validate().map_err(invalid_spec)?;
                 let producer = Producer::spawn(&parsed)?;
+                if let Some(volume) = self.volumes.get(id) {
+                    producer.set_volume(*volume)?;
+                }
                 let pipeline = producer.pipeline().clone();
                 self.watch(key, &pipeline, generation, unit);
                 let elements: Vec<(String, gst::Element)> = producer
@@ -719,38 +844,6 @@ impl Engine {
         self.teardown(key);
         if let UnitKey::Producer(id) = key {
             self.transports.remove(id);
-        }
-    }
-
-    /// A prop group was written or deleted. A write is held for every later build and applied now when the
-    /// element runs; a deletion only forgets the group (the properties keep their last values).
-    fn prop_group(
-        &mut self,
-        key: &UnitKey,
-        target: PropTarget,
-        revision: u64,
-        value: Option<Json>,
-    ) {
-        let owner_key = key.spec_key();
-        let Some(group) = value else {
-            self.holds.remove(&owner_key, &target);
-            return;
-        };
-        self.holds.put(&owner_key, target.clone(), revision, group);
-        let timeline = self.timeline();
-        let Some(unit) = self.units.get(key) else {
-            return;
-        };
-        if unit.errored || unit.idle {
-            return;
-        }
-        if let Some(element) = unit
-            .elements()
-            .and_then(|elements| elements.get(&target.element))
-            .cloned()
-        {
-            self.holds
-                .apply_target(&owner_key, &target, &element, timeline.as_ref());
         }
     }
 

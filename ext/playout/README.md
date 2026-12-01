@@ -90,7 +90,7 @@ channel pickers filled) or the input record with the devices of `gst.devices`; w
 | `server/interface.js` | pure: key parsing and id rules, producer checks, seeds, schema replies, the engine record |
 | `server/templates.js` | pure: input, producer, channel and output ProducerSpec/ChannelSpec/ConsumerSpec builders; the encoder table |
 | `server/routes.js` | pure: route source names and the cycle check (T32) |
-| `server/layers.js` | pure: layer keys → mixer pad prop groups; audio groups |
+| `server/layers.js` | pure: layer keys → the typed mixer runtime record; audio groups |
 | `server/transport.js` | pure: layer transport → `gst.producer.<id>.transport` |
 | `server/derive.js` | pure/stateful: desired `gst.producer.*` / `gst.channel.*` / `gst.consumer.*` keys, status and event routing |
 | `server/layer.js` | pure: one layer state machine (take, mix, next, auto, fade, transport) |
@@ -110,7 +110,8 @@ channel pickers filled) or the input record with the devices of `gst.devices`; w
 ## Built
 
 The playout MVP is wired end to end: a layer write runs the state machine, the derive step writes the channel,
-producer and output graphs (and their prop groups), the engine plays them, and the read-only records follow.
+producer and output graphs and the layer/master runtime records, the engine plays them, and the read-only
+records follow.
 The channel mixer is `glvideomixer`: the engine translates the layer groups into the element's own pads
 (`xpos`, `ypos`, `width`, `height`, `crop-*`, `alpha`, the blend pair and the two sides' `zorder`), so a
 layer's transform, opacity, visibility, blend and cut/mix/dip transition act on the picture, and a
@@ -119,7 +120,7 @@ Inputs run while a layer references them (or `always`/listener/WHIP, or a WHEP v
 the layer live records; `play`/`cut`/`stop`/`pause`/`clear`/`stopOutputs` and `multiview` are served. The channel graph has
 the master processor chain and per-layer strip when the engine reports the `stromdsp-*` elements (ST03/ST04):
 `stromdsp-broadcastprocessor` → `stromdsp-meter` (the `playout.<c>.loudness` stream) → `level`, and gate →
-compressor → EQ → fader on every audio side. Layer and master gains are volume prop groups; the meter frame
+compressor → EQ → fader on every audio side. Layer and master gains are in the runtime records; the meter frame
 keeps four bytes per element, layer order then master. A media file is probed once with
 `gst-discoverer-1.0`; a silent clip gets a video-only graph (an audio branch would never preroll), an
 audio-bearing one gets both branches. The broadcast processor adds 269 frames in `standard`

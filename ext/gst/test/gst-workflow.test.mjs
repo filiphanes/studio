@@ -40,8 +40,7 @@ const PRODUCER = 'test=bars';
 const PRODUCER_KEY = `gst.producer.${PRODUCER}`;
 const CHANNEL_KEY = 'gst.channel.test';
 const CONSUMER_KEY = 'gst.consumer.out=test=frames';
-const IDENTITY_KEY = 'gst.channel.test.prop.mix.sink_2.identity';
-const LOOK_KEY = 'gst.channel.test.prop.mix.sink_2.look';
+const RUNTIME_KEY = 'gst.channel.test.layer.1';
 const LIMIT = { hub: 15_000, online: 10_000, engine: 30_000, playing: 15_000, restart: 15_000, disable: 10_000 };
 
 function freePort() {
@@ -185,9 +184,14 @@ test('gst: a producer/channel/consumer chain plays, takes a pad group, and is re
   const before = size();
   t.diagnostic(`frames: ${before} bytes`);
 
-  // The mixer pad, hidden over the black background: the JPEGs of black frames are much smaller.
-  const { revision: identityRev } = await bus.kv.put(IDENTITY_KEY, { values: { layer: 1, side: 'a' } });
-  const { revision: lookRev } = await bus.kv.put(LOOK_KEY, { values: { opacity: 0, blend: 'normal' } });
+  // The mixer pad, hidden over the black background: the JPEGs of black frames are much smaller. The whole
+  // layer runtime is one record, applied in one step.
+  const runtime = (opacity) => ({
+    front: 'a',
+    pads: { mix: { sink_2: { identity: { values: { layer: 1, side: 'a' } }, look: { values: { opacity, blend: 'normal' } } } } },
+    elements: {},
+  });
+  const { revision: runtimeRev } = await bus.kv.put(RUNTIME_KEY, runtime(0));
   await wait(300);
   const hiddenStart = size();
   await wait(1200);
@@ -195,7 +199,7 @@ test('gst: a producer/channel/consumer chain plays, takes a pad group, and is re
   t.diagnostic(`frames hidden: ${hiddenGrowth} bytes/s (before ${before} bytes)`);
   assert.ok(hiddenGrowth < 150_000, `a hidden 320×180 layer still writes ${hiddenGrowth} bytes/s of picture`);
   // And visible again.
-  await bus.kv.put(LOOK_KEY, { values: { opacity: 1, blend: 'normal' } });
+  const { revision: visibleRev } = await bus.kv.put(RUNTIME_KEY, runtime(1));
   await wait(800);
 
   // 4. Kill the engine: everything must be replayed from KV, and the statuses must come back.
@@ -220,6 +224,5 @@ test('gst: a producer/channel/consumer chain plays, takes a pad group, and is re
   assert.equal((await kv.get(PRODUCER_KEY)).revision, producerRev, 'the producer spec was not rewritten');
   assert.equal((await kv.get(CHANNEL_KEY)).revision, channelRev, 'the channel spec was not rewritten');
   assert.equal((await kv.get(CONSUMER_KEY)).revision, consumerRev, 'the consumer spec was not rewritten');
-  assert.equal((await kv.get(IDENTITY_KEY)).revision, identityRev, 'the identity group was replayed');
-  assert.ok((await kv.get(LOOK_KEY)).revision >= lookRev, 'the look group is still in KV');
+  assert.equal((await kv.get(RUNTIME_KEY)).revision, visibleRev, 'the runtime record was replayed, not rewritten');
 });

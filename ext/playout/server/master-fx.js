@@ -11,7 +11,7 @@
  * - `fade` effects (`flash`, `negative`, `ripple`) cross-dissolve under the effect;
  * - `whipLeft`/`whipRight` are a push in that direction under a directional motion blur.
  *
- * The effect itself is a channel-level prop group on the post-mix `vfx` shader (`masterFxGroup`), which
+ * The effect itself is a group in the master runtime record on the post-mix `vfx` shader (`masterFxGroup`), which
  * derive.js writes from the layer machine's transition. Pure: no I/O, no clock.
  */
 
@@ -80,7 +80,7 @@ export function channelFx(plans) {
 }
 
 /**
- * The `fx` prop group of the post-mix shader (ST07): always complete, so a take that ends cannot leave
+ * The `fx` group of the post-mix shader (ST07): always complete, so a take that ends cannot leave
  * the last effect installed. `master-fx: none` is the identity (the shader's `u_fx = 0`).
  *
  * `fx` is `channelFx`'s result or null. A timed take writes `master-fx-start` (hub ms) and

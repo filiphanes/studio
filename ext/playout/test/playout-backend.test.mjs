@@ -174,8 +174,8 @@ test('backend: a producer on a layer writes the channel graph, the producer grap
     // The first take puts the picture on the mixer's back side and swaps: graph side b carries identity `a`
     // (the side assignment, not the graph, is what a take swaps).
     assert.deepEqual(ch.layers[0].b, { source: 'color=#102030', audio: false });
-    assert.deepEqual(store.get('gst.channel.main.prop.mix.sink_21.identity').values, { layer: 10, side: 'a' });
-    assert.equal(store.get('gst.channel.main.prop.mix.sink_21.transform').values.width, 1);
+    assert.deepEqual(store.get('gst.channel.main.layer.10').pads.mix.sink_21.identity.values, { layer: 10, side: 'a' });
+    assert.equal(store.get('gst.channel.main.layer.10').pads.mix.sink_21.transform.values.width, 1);
     // A colour has no graph of its own: it lives in the channel graph.
     assert.equal(store.has('gst.producer.ly=main=10=a'), false);
     // The layer live record names the picture.
@@ -201,8 +201,8 @@ test('backend: a restart rebuilds the picture on the side it was on', async () =
     await until(() => second.kv.store.get('playout.main.layer.10.live')?.front === 'b', { what: 'the restored picture side' });
     assert.equal(second.kv.store.get('playout.main.layer.10.live').front, 'b');
     assert.deepEqual(second.kv.store.get('gst.channel.main').layers[0].b, { source: 'color=#102030', audio: false }, 'the picture stays on side b');
-    assert.equal(second.kv.store.has('gst.channel.main.prop.mix.sink_20.identity'), false, 'nothing is moved to side a');
-    assert.deepEqual(second.kv.store.get('gst.channel.main.prop.mix.sink_21.identity').values, { layer: 10, side: 'a' });
+    assert.equal(second.kv.store.get('gst.channel.main.layer.10')?.pads.mix.sink_20, undefined, 'nothing is moved to side a');
+    assert.deepEqual(second.kv.store.get('gst.channel.main.layer.10').pads.mix.sink_21.identity.values, { layer: 10, side: 'a' });
   } finally {
     if (second) second.stop();
     else if (!stopped) first.stop();
@@ -227,8 +227,8 @@ test('backend: cut takes a staged next and swaps the side; play/cut commands run
     assert.deepEqual(live.producer, media('media/clip.mp4'));
     assert.equal(live.transition, null);
     // The front flipped to a (the media's side); the identity group follows.
-    assert.equal(b.kv.store.get('gst.channel.main.prop.mix.sink_20.identity').values.side, 'a');
-    assert.equal(b.kv.store.has('gst.channel.main.prop.mix.sink_21.identity'), false);
+    assert.equal(b.kv.store.get('gst.channel.main.layer.10').pads.mix.sink_20.identity.values.side, 'a');
+    assert.equal(b.kv.store.get('gst.channel.main.layer.10')?.pads.mix.sink_21, undefined);
   } finally {
     b.stop();
   }
@@ -255,22 +255,22 @@ test('backend: layer and master gains reach the volume elements as linear values
   const b = await startBackend({ 'channel.playout.main': CHANNEL });
   try {
     await b.write('playout.main.master', -3);
-    const master = b.kv.store.get('gst.channel.main.prop.master.audio');
+    const master = b.kv.store.get('gst.channel.main.master').elements.master.audio;
     assert.ok(Math.abs(master.values.volume - 10 ** (-3 / 20)) < 1e-9);
     // A colour has no audio, so its take writes no volume group.
     await b.write('playout.main.layer.10.producer', color('#202020'));
-    assert.equal(b.kv.store.has('gst.channel.main.prop.vol_10_b.audio'), false);
+    assert.equal(b.kv.store.get('gst.channel.main.layer.10')?.elements.vol_10_b, undefined);
     await b.write('playout.main.layer.10.next', media('media/clip.mp4'));
     // The preloaded next is silent until the take starts: the back-side volume is 0.
-    const preloaded = b.kv.store.get('gst.channel.main.prop.vol_10_a.audio');
+    const preloaded = b.kv.store.get('gst.channel.main.layer.10').elements.vol_10_a.audio;
     assert.equal(preloaded.values.volume, 0);
     await b.write('playout.main.layer.10.volume', -6);
-    assert.equal(b.kv.store.get('gst.channel.main.prop.vol_10_a.audio').values.volume, 0);
+    assert.equal(b.kv.store.get('gst.channel.main.layer.10').elements.vol_10_a.audio.values.volume, 0);
     // A timed take crossfades the incoming audio up with the transition.
     await b.write('playout.main.layer.10.transition', { style: 'mix', duration: 500, easing: 'linear' });
     await b.write('gst.producer.ly=main=10=a.status', { state: 'paused', since: Date.now(), duration: 10 });
     await b.run('play', { channel: 'main', layer: 10 });
-    const run = b.kv.store.get('gst.channel.main.prop.vol_10_a.audio');
+    const run = b.kv.store.get('gst.channel.main.layer.10').elements.vol_10_a.audio;
     assert.ok(run?.tween, 'the incoming side tweens up');
     assert.equal(run.values.volume, 10 ** (-6 / 20));
     assert.equal(run.tween.from.volume, 0);
@@ -280,7 +280,7 @@ test('backend: layer and master gains reach the volume elements as linear values
   }
 });
 
-test('backend: with strom-dsp the strip and master processor records become element prop groups', async () => {
+test('backend: with strom-dsp the strip and master processor records become runtime groups', async () => {
   const status = {
     version: '0.1.0',
     gstreamer: '1.28.9',
@@ -293,22 +293,22 @@ test('backend: with strom-dsp the strip and master processor records become elem
   try {
     await b.write('playout.main.layer.10.producer', media('media/clip.mp4'));
     await b.write('playout.main.layer.10.gate', { enabled: true, mode: 'expander', openThreshold: -30, closeThreshold: -40, attack: 5, hold: 50, release: 150, reduction: -12, ratio: 2 });
-    const gate = b.kv.store.get('gst.channel.main.prop.gate_10_b.gate');
+    const gate = b.kv.store.get('gst.channel.main.layer.10').elements.gate_10_b.gate;
     assert.equal(gate.values.enabled, true);
     assert.equal(gate.values.mode, 'expander');
     assert.equal(gate.values['open-threshold'], -30);
     await b.write('playout.main.layer.10.comp', { enabled: true, threshold: -18, ratio: 4, attack: 10, release: 100, makeupGain: 6, knee: 0 });
-    const comp = b.kv.store.get('gst.channel.main.prop.comp_10_b.comp');
+    const comp = b.kv.store.get('gst.channel.main.layer.10').elements.comp_10_b.comp;
     assert.ok(Math.abs(comp.values.threshold - 10 ** (-18 / 20)) < 1e-12, 'threshold is linear in the element');
     assert.ok(Math.abs(comp.values['makeup-gain'] - 10 ** (6 / 20)) < 1e-12);
     const partial = { enabled: true, bands: [{ enabled: true, type: 'peaking', frequency: 2000, gain: 3, q: 1 }, { enabled: false, type: 'off', frequency: 100, gain: 0, q: 1 }, { enabled: false, type: 'off', frequency: 500, gain: 0, q: 1 }, { enabled: false, type: 'off', frequency: 8000, gain: 0, q: 1 }] };
     await b.write('playout.main.layer.10.eq', partial);
-    const eq = b.kv.store.get('gst.channel.main.prop.eq_10_b.eq');
+    const eq = b.kv.store.get('gst.channel.main.layer.10').elements.eq_10_b.eq;
     assert.equal(eq.values['num-bands'], undefined, 'READY-only num-bands is set at construction, not in the live group');
     assert.equal(eq.values['band0-type'], 7);
     assert.equal(eq.values['band1-type'], 0);
     await b.write('playout.main.masterProcessor', { enabled: true, preset: 'speech', inputGain: -2 });
-    const mfx = b.kv.store.get('gst.channel.main.prop.mfx.audio');
+    const mfx = b.kv.store.get('gst.channel.main.master').elements.mfx.audio;
     assert.equal(mfx.values.enabled, true);
     assert.equal(mfx.values.preset, 'speech');
     assert.equal(mfx.values['latency-mode'], undefined, 'READY-only latency-mode is set at construction');

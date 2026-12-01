@@ -219,6 +219,20 @@ impl Producer {
         self.targets.linked()
     }
 
+    /// The audio fader of the producer's `=a` tail, linear 0..=10 (a held input mutes it).
+    pub fn set_volume(&self, linear: f64) -> anyhow::Result<()> {
+        ensure!(
+            linear.is_finite() && (0.0..=10.0).contains(&linear),
+            "volume {linear} is not 0..10"
+        );
+        let fader = self
+            .pipeline
+            .by_name("fader")
+            .ok_or_else(|| anyhow!("producer {:?}: no audio fader", self.spec.id))?;
+        fader.set_property("volume", linear);
+        Ok(())
+    }
+
     /// Every element of the producer by name (the user pipeline's and the tails').
     pub fn elements(&self) -> &BTreeMap<String, gst::Element> {
         &self.elements

@@ -2,11 +2,11 @@
   "id": "gst",
   "name": "GStreamer Engine",
   "version": "0.1.0",
-  "description": "The GStreamer engine of the playout server: a declarative pipeline host behind the gst.* keys. Desired graphs and element properties are written as parameters and the engine reconciles its running pipelines to them, reporting status, devices and streams; an appsink marked with a display is presented in a native window on a monitor of the hub machine. The Rust backend gst-host needs GStreamer 1.24+ and stays off until an operator enables it.",
+  "description": "The GStreamer engine of the playout server: a declarative pipeline host behind the gst.* keys. Desired graphs and element properties are written as parameters and the engine reconciles its running pipelines to them, reporting status, devices and streams. The Rust backend gst-host needs GStreamer 1.24+ and stays off until an operator enables it.",
   "i18n": {
     "sk": {
       "name": "GStreamer engine",
-      "description": "GStreamer engine playout servera: deklaratívny hostiteľ pipeline za kľúčmi gst.*. Žiadané grafy a vlastnosti prvkov sa zapisujú ako parametre a engine ich premieta do bežiacich pipeline, pričom hlási stav, zariadenia a prúdy; appsink označený displejom sa zobrazí v natívnom okne na monitore počítača hubu. Rustový backend gst-host potrebuje GStreamer 1.24+ a zostane vypnutý, kým ho operátor nepovolí."
+      "description": "GStreamer engine playout servera: deklaratívny hostiteľ pipeline za kľúčmi gst.*. Žiadané grafy a vlastnosti prvkov sa zapisujú ako parametre a engine ich premieta do bežiacich pipeline, pričom hlási stav, zariadenia a prúdy. Rustový backend gst-host potrebuje GStreamer 1.24+ a zostane vypnutý, kým ho operátor nepovolí."
     }
   },
   "author": "Studio",
@@ -21,7 +21,6 @@
   },
   "config": {
     "rtspPort": 8554,
-    "gpu": "auto",
     "transportDrift": false
   },
   "$defs": {
@@ -30,104 +29,6 @@
         "boolean",
         "number",
         "string"
-      ]
-    },
-    "propGroup": {
-      "type": "object",
-      "titleKey": "schemas.propGroup",
-      "descriptionKey": "schemas.propGroup.description",
-      "properties": {
-        "values": {
-          "type": "object",
-          "titleKey": "schemas.propGroup.values",
-          "additionalProperties": {
-            "$ref": "#/$defs/scalar"
-          }
-        },
-        "tween": {
-          "$ref": "#/$defs/tween"
-        }
-      },
-      "required": [
-        "values"
-      ]
-    },
-    "tween": {
-      "type": "object",
-      "titleKey": "schemas.propGroup.tween",
-      "descriptionKey": "schemas.propGroup.tween.description",
-      "properties": {
-        "startedAt": {
-          "type": "number",
-          "titleKey": "schemas.propGroup.tween.startedAt",
-          "descriptionKey": "schemas.propGroup.tween.startedAt.description"
-        },
-        "duration": {
-          "type": "number",
-          "titleKey": "schemas.propGroup.tween.duration",
-          "minimum": 0
-        },
-        "easing": {
-          "type": "string",
-          "titleKey": "schemas.propGroup.tween.easing",
-          "descriptionKey": "schemas.propGroup.tween.easing.description",
-          "default": "linear",
-          "enum": [
-            "linear",
-            "easeInQuad",
-            "easeInCubic",
-            "easeInQuart",
-            "easeInQuint",
-            "easeInSine",
-            "easeInExpo",
-            "easeInCirc",
-            "easeInElastic",
-            "easeInBack",
-            "easeInBounce",
-            "easeOutQuad",
-            "easeOutCubic",
-            "easeOutQuart",
-            "easeOutQuint",
-            "easeOutSine",
-            "easeOutExpo",
-            "easeOutCirc",
-            "easeOutElastic",
-            "easeOutBack",
-            "easeOutBounce",
-            "easeInOutQuad",
-            "easeInOutCubic",
-            "easeInOutQuart",
-            "easeInOutQuint",
-            "easeInOutSine",
-            "easeInOutExpo",
-            "easeInOutCirc",
-            "easeInOutElastic",
-            "easeInOutBack",
-            "easeInOutBounce",
-            "easeOutInQuad",
-            "easeOutInCubic",
-            "easeOutInQuart",
-            "easeOutInQuint",
-            "easeOutInSine",
-            "easeOutInExpo",
-            "easeOutInCirc",
-            "easeOutInElastic",
-            "easeOutInBack",
-            "easeOutInBounce"
-          ]
-        },
-        "from": {
-          "type": "object",
-          "titleKey": "schemas.propGroup.tween.from",
-          "descriptionKey": "schemas.propGroup.tween.from.description",
-          "additionalProperties": {
-            "type": "number"
-          }
-        }
-      },
-      "required": [
-        "startedAt",
-        "duration"
       ]
     },
     "transport": {
@@ -625,7 +526,7 @@
         "kind"
       ]
     },
-"consumerKind": {
+    "consumerKind": {
       "type": "object",
       "required": [
         "type",
@@ -644,18 +545,11 @@
           "titleKey": "schemas.consumer.mount"
         }
       }
-    }  },
+    }
+  },
   "properties": {
     "gst.producer.*": {
       "$ref": "#/$defs/producerSpec",
-      "persist": false
-    },
-    "gst.producer.*.prop.*.*": {
-      "$ref": "#/$defs/propGroup",
-      "persist": false
-    },
-    "gst.producer.*.prop.*.*.*": {
-      "$ref": "#/$defs/propGroup",
       "persist": false
     },
     "gst.producer.*.transport": {
@@ -671,14 +565,6 @@
       "$ref": "#/$defs/channelSpec",
       "persist": false
     },
-    "gst.channel.*.prop.*.*": {
-      "$ref": "#/$defs/propGroup",
-      "persist": false
-    },
-    "gst.channel.*.prop.*.*.*": {
-      "$ref": "#/$defs/propGroup",
-      "persist": false
-    },
     "gst.channel.*.status": {
       "$ref": "#/$defs/graphStatus",
       "persist": false,
@@ -686,14 +572,6 @@
     },
     "gst.consumer.*": {
       "$ref": "#/$defs/consumerSpec",
-      "persist": false
-    },
-    "gst.consumer.*.prop.*.*": {
-      "$ref": "#/$defs/propGroup",
-      "persist": false
-    },
-    "gst.consumer.*.prop.*.*.*": {
-      "$ref": "#/$defs/propGroup",
       "persist": false
     },
     "gst.consumer.*.status": {
@@ -710,6 +588,23 @@
       "$ref": "#/$defs/devices",
       "persist": false,
       "readOnly": true
+    },
+    "gst.producer.*.volume": {
+      "type": "number",
+      "titleKey": "schemas.producer.volume",
+      "minimum": 0,
+      "maximum": 10,
+      "persist": false
+    },
+    "gst.channel.*.layer.*": {
+      "type": "object",
+      "titleKey": "schemas.channel.layerRuntime",
+      "persist": false
+    },
+    "gst.channel.*.master": {
+      "type": "object",
+      "titleKey": "schemas.channel.masterRuntime",
+      "persist": false
     }
   }
 }

@@ -5,7 +5,7 @@
 //! `SystemClock`, base time and GL display/context (`engine_context.rs`). Producers (`producer.rs`) wrap a
 //! `gst-launch` source and publish normalized `prod=<id>=v|a`; Channels (`channel.rs`) own a fixed
 //! `glvideomixer`/`audiomixer` backbone and hot-plug layer branches; Consumers (`consumer.rs`) read a channel's
-//! mix into an output chain or a native window. The manager is `domain.rs`; prop groups (`holds.rs`), transports
+//! mix into an output chain. The manager is `domain.rs`; runtime groups (`holds.rs`), transports
 //! (`transport.rs`), meters/loudness (`streams.rs`), RTSP mounts (`rtsp.rs`), WebRTC (`webrtc.rs`), devices
 //! (`devices.rs`) and `gst.status` (`probe.rs`) complete the engine.
 //!
@@ -60,7 +60,6 @@ struct ExtensionInfo {
 #[derive(Debug, PartialEq, Eq)]
 struct EngineConfig {
     rtsp_port: u16,
-    gpu: String,
     /// Re-seek a producer whose pipeline drifts from its transport record (off by default: a show does not want
     /// a playback jump from a late position query).
     transport_drift: bool,
@@ -70,7 +69,6 @@ impl Default for EngineConfig {
     fn default() -> Self {
         Self {
             rtsp_port: 8554,
-            gpu: "auto".to_string(),
             transport_drift: false,
         }
     }
@@ -89,9 +87,6 @@ fn parse_config(extension_json: &str) -> EngineConfig {
         && let Ok(rtsp_port) = u16::try_from(port)
     {
         config.rtsp_port = rtsp_port;
-    }
-    if let Some(gpu) = info.config.get("gpu").and_then(serde_json::Value::as_str) {
-        config.gpu = gpu.to_string();
     }
     if let Some(drift) = info
         .config
@@ -163,11 +158,23 @@ async fn wait_for_shutdown(client: &async_nats::Client) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// macOS needs an NSApplication before GStreamer creates its GL context or a hardware encoder. There is no native
+/// window any more (Displays opens browser windows), but the process is still an application.
+#[cfg(target_os = "macos")]
+fn macos_application() -> objc2::rc::Retained<objc2_app_kit::NSApplication> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    let marker = MainThreadMarker::new().expect("main runs on the main thread");
+    NSApplication::sharedApplication(marker)
+}
+
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .init();
 
+    #[cfg(target_os = "macos")]
+    let _application = macos_application();
     gst::init().context("GStreamer failed to initialise")?;
     tracing::info!(
         gstreamer = gst::version_string().as_str(),
@@ -226,7 +233,7 @@ async fn engine_main() -> anyhow::Result<()> {
         "STUDIO_KV_BUCKET is not set (the hub always passes it to a backend)"
     );
     let config = parse_config(&std::env::var("STUDIO_EXTENSION").unwrap_or_default());
-    tracing::info!(nats = %nats_url, bucket = %bucket, rtsp_port = config.rtsp_port, gpu = %config.gpu, transport_drift = config.transport_drift, "gst-host starting");
+    tracing::info!(nats = %nats_url, bucket = %bucket, rtsp_port = config.rtsp_port, transport_drift = config.transport_drift, "gst-host starting");
 
     let client = async_nats::connect(nats_url.as_str())
         .await
@@ -252,11 +259,6 @@ async fn engine_main() -> anyhow::Result<()> {
         Err(err) => tracing::error!(%err, "cannot start the WebRTC service"),
     }
 
-    // The channel mixer renders on its GL context (A11): there is no adapter to select and no software fallback,
-    // so `config.gpu` other than `auto` cannot be honoured and is logged.
-    if config.gpu != "auto" {
-        tracing::warn!(gpu = %config.gpu, "config.gpu is not \"auto\": the channel mixer renders on its GL context (A11), so the setting is ignored");
-    }
     // Creating the GL context can take a moment on some drivers, so it runs on a blocking thread.
     let gpu = tokio::task::spawn_blocking(probe::gpu_info).await?;
     if gpu.is_none() {
@@ -388,13 +390,12 @@ mod tests {
     }
 
     #[test]
-    fn config_reads_rtsp_port_and_gpu() {
-        let json = r#"{"id":"gst","config":{"rtspPort":9554,"gpu":"software","more":"ignored"}}"#;
+    fn config_reads_rtsp_port() {
+        let json = r#"{"id":"gst","config":{"rtspPort":9554,"more":"ignored"}}"#;
         assert_eq!(
             parse_config(json),
             EngineConfig {
                 rtsp_port: 9554,
-                gpu: "software".to_string(),
                 transport_drift: false,
             }
         );
@@ -403,7 +404,7 @@ mod tests {
         let config = parse_config(json);
         assert!(config.transport_drift);
         // Odd values fall back per field instead of failing the whole record.
-        let json = r#"{"config":{"rtspPort":"8554","gpu":7,"transportDrift":"yes"}}"#;
+        let json = r#"{"config":{"rtspPort":"8554","transportDrift":"yes"}}"#;
         assert_eq!(parse_config(json), EngineConfig::default());
     }
 

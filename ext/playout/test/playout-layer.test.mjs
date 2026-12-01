@@ -548,8 +548,9 @@ test('through derive: a cut, then next and play with swap reach the engine as gs
   await r.advance(100);
   assert.equal(r.L.state.air.producer.file, 'a.mp4', 'the engine preloaded it, so it cut in');
   const frontA = r.L.state.front;
-  const pad = (side) => `gst.channel.main.prop.mix.${layerPad(10, side)}.transition`;
-  assert.equal(r.store.get(pad(frontA)).value.values['transition-style'], 'cut', 'the transition is on the picture pad');
+  const runtime = () => r.store.get('gst.channel.main.layer.10')?.value;
+  const pad = (side) => runtime()?.pads?.mix?.[layerPad(10, side)]?.transition;
+  assert.equal(pad(frontA).values['transition-style'], 'cut', 'the transition is on the picture pad');
 
   await r.write('next', media('b.mp4', SWAP));
   await r.advance(100);
@@ -558,16 +559,16 @@ test('through derive: a cut, then next and play with swap reach the engine as gs
 
   await r.command('play');
   await r.advance(200);
-  const running = r.store.get(pad(frontA)).value.values;
+  const running = pad(frontA).values;
   assert.equal(running['transition-position'], 1, 'the transition tweens to the incoming side');
-  assert.equal(r.store.get(pad(frontA)).value.tween.duration, 500);
+  assert.equal(pad(frontA).tween.duration, 500);
   assert.equal(r.store.get(`${r.ids(other(frontA))}.status`).value.state, 'playing', 'the incoming plays');
 
   await r.advance(400);
   const frontB = other(frontA);
   assert.equal(r.L.state.front, frontB, 'the sides swapped');
-  assert.equal(r.store.get(pad(frontB)).value.values['transition-position'], 0, 'the picture pad rests at 0');
-  assert.equal(r.store.get(pad(frontA)), undefined, 'the old picture pad no longer carries the transition');
+  assert.equal(pad(frontB).values['transition-position'], 0, 'the picture pad rests at 0');
+  assert.equal(pad(frontA), undefined, 'the old picture pad no longer carries the transition');
   assert.equal(r.store.get(`${r.ids(frontB)}.status`).value.state, 'playing', 'the new picture is on the swapped side');
   assert.equal(r.store.get(`${r.ids(frontA)}.status`).value.state, 'paused', 'and the old one preloads paused on the other');
   assert.equal(r.keysOf().producer.file, 'b.mp4');

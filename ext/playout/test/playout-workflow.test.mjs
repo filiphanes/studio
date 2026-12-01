@@ -163,14 +163,16 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
 
   // 4. The mixer groups: the layer's transform and the master gain exist and are being driven.
   const groups = await until(async () => {
-    const transform = await bus.kv.fetch(`${CHANNEL_GRAPH}.prop.mix.sink_21.transform`);
-    const master = await bus.kv.fetch(`${CHANNEL_GRAPH}.prop.master.audio`);
-    return transform && master && { transform, master };
-  }, { timeout: 5000, what: 'mixer prop groups' }).catch(fail);
+    const runtime = await bus.kv.fetch(`${CHANNEL_GRAPH}.layer.10`);
+    const master = await bus.kv.fetch(`${CHANNEL_GRAPH}.master`);
+    const transform = runtime?.pads?.mix?.sink_21?.transform;
+    const audio = master?.elements?.master?.audio;
+    return transform && audio && { transform, audio };
+  }, { timeout: 5000, what: 'the mixer runtime records' }).catch(fail);
   assert.equal(groups.transform.values.width, 1);
-  assert.equal(groups.master.values.volume, 1);
+  assert.equal(groups.audio.values.volume, 1);
   await bus.kv.put('playout.main.layer.10.transform', { x: 0.25, y: 0.25, width: 0.5, height: 0.5, anchorX: 0, anchorY: 0, rotation: 0, crop: { left: 0, top: 0, right: 0, bottom: 0 }, opacity: 1 });
-  await until(async () => (await bus.kv.fetch(`${CHANNEL_GRAPH}.prop.mix.sink_21.transform`))?.values.x === 0.25, { timeout: 5000, what: 'the transform group follows' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`${CHANNEL_GRAPH}.layer.10`))?.pads?.mix?.sink_21?.transform?.values.x === 0.25, { timeout: 5000, what: 'the transform follows' }).catch(fail);
   assert.equal(statuses.at(-1)?.state, 'playing', 'the transform did not stop the graph');
 
   // 5. A media take: the clip preloads on the free side, `play` mixes to it, and the layer becomes the clip.
@@ -404,7 +406,7 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
     return s?.state === 'playing' && !s.eos && s;
   }, { timeout: LIMIT.playing, what: 'the held tail playing (no EOS)' }).catch(fail);
   assert.equal(heldGraph.state, 'playing');
-  await until(async () => (await bus.kv.fetch(`${graphKey}.prop.fader.audio`))?.values?.volume === 0, { timeout: 5000, what: 'the held tail muted' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`${graphKey}.volume`)) === 0, { timeout: 5000, what: 'the held tail muted' }).catch(fail);
 
   // Loop: the channel's loop reaches the transport, the engine loops the whole clip, and the volume returns.
   await bus.kv.put(liveKey, live({ loop: true, startedAt: bus.now() }));
@@ -413,7 +415,7 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
     const s = await bus.kv.fetch(`${graphKey}.status`);
     return s && !s.eos;
   }, { timeout: LIMIT.playing, what: 'the loop restart (no EOS)' }).catch(fail);
-  await until(async () => (await bus.kv.fetch(`${graphKey}.prop.fader.audio`))?.values?.volume === 1, { timeout: 5000, what: 'the audio back on' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`${graphKey}.volume`)) === 1, { timeout: 5000, what: 'the audio back on' }).catch(fail);
 
   // A still: imagefreeze turns its one frame into a live stream, so a viewer that connects after the decode
   // still sees it; a still has no transport (nothing to seek).
