@@ -34,6 +34,7 @@ mod probe;
 mod producer;
 mod props;
 mod rtsp;
+mod spec_error;
 // STROM.md ST08 exposes the analysis service; the planner and its settings are ST09's inputs. Until a take
 // uses them they are exercised by this module's tests.
 #[cfg_attr(not(test), allow(dead_code))]

@@ -40,6 +40,7 @@ use crate::kv::{Change, Event, Publish, Streams, send_stream};
 use crate::owner::{self, Owners};
 use crate::producer::Producer;
 use crate::rtsp::{self, MountSpec};
+use crate::spec_error::SpecError;
 use crate::streams::{Loudness, METER_PERIOD, Meter, level_db};
 use crate::transport::{self, Follow};
 use crate::tween::Timeline;
@@ -103,6 +104,11 @@ const RETRY_DELAYS: [Duration; 3] = [
 
 fn retry_delay(failures: u32) -> Duration {
     RETRY_DELAYS[(failures.max(1) as usize - 1).min(RETRY_DELAYS.len() - 1)]
+}
+
+/// A spec error the engine reports once: retrying the same value cannot help.
+fn invalid_spec(err: impl std::fmt::Display) -> anyhow::Error {
+    SpecError(err.to_string()).into()
 }
 
 /// Which primitive a key names, with its id.
@@ -499,7 +505,8 @@ impl Engine {
         if let Some(old) = self.units.get(&key) {
             old.stop.store(true, Ordering::SeqCst);
         }
-        // A typed parse first: an invalid spec is reported once and never retried (only a new value fixes it).
+        // A typed parse first: an invalid spec is reported once and never retried (only a new value fixes it);
+        // a missing factory or a failed start is retried after 2, 5, then every 10 s.
         let owner = spec["owner"].as_str().map(str::to_string);
         let mut unit = Unit::new(spec.clone(), owner.clone(), generation, failures);
         let built = self.build(&key, &spec, &mut unit, generation);
@@ -525,14 +532,19 @@ impl Engine {
             }
             Err(err) => {
                 let message = format!("{err:#}");
-                tracing::warn!(unit = %key.spec_key(), %message, failures, "the unit failed to build");
+                let permanent = err.downcast_ref::<SpecError>().is_some();
+                tracing::warn!(unit = %key.spec_key(), %message, failures, permanent, "the unit failed to build");
                 self.event(&key, "error", Some(&message), None);
                 let since = self.since();
                 unit.failures = failures + 1;
                 unit.errored = true;
                 self.units.insert(key.clone(), unit);
                 self.report(&key, error_status(message, None, since));
-                self.schedule_retry(&key, generation, failures + 1);
+                if permanent {
+                    tracing::warn!(unit = %key.spec_key(), "the spec is invalid; waiting for a new value");
+                } else {
+                    self.schedule_retry(&key, generation, failures + 1);
+                }
             }
         }
     }
@@ -549,8 +561,8 @@ impl Engine {
         match key {
             UnitKey::Producer(id) => {
                 let parsed: crate::producer::ProducerSpec = serde_json::from_value(spec.clone())
-                    .map_err(|err| anyhow::anyhow!("invalid producer spec: {err}"))?;
-                parsed.validate()?;
+                    .map_err(|err| invalid_spec(format!("invalid producer spec: {err}")))?;
+                parsed.validate().map_err(invalid_spec)?;
                 let producer = Producer::spawn(&parsed)?;
                 let pipeline = producer.pipeline().clone();
                 self.watch(key, &pipeline, generation, unit);
@@ -579,7 +591,8 @@ impl Engine {
             }
             UnitKey::Channel(id) => {
                 let parsed: crate::channel::ChannelSpec = serde_json::from_value(spec.clone())
-                    .map_err(|err| anyhow::anyhow!("invalid channel spec: {err}"))?;
+                    .map_err(|err| invalid_spec(format!("invalid channel spec: {err}")))?;
+                parsed.validate().map_err(invalid_spec)?;
                 let channel = Channel::new(&parsed)?;
                 let pipeline = channel.pipeline().clone();
                 self.watch(key, &pipeline, generation, unit);
@@ -612,7 +625,8 @@ impl Engine {
             }
             UnitKey::Consumer(id) => {
                 let parsed: crate::consumer::ConsumerSpec = serde_json::from_value(spec.clone())
-                    .map_err(|err| anyhow::anyhow!("invalid consumer spec: {err}"))?;
+                    .map_err(|err| invalid_spec(format!("invalid consumer spec: {err}")))?;
+                parsed.validate().map_err(invalid_spec)?;
                 let consumer = Consumer::spawn(&parsed)?;
                 if let Some((path, pipeline)) = consumer.mount_pipeline() {
                     let rtsp = self
@@ -1562,5 +1576,27 @@ mod tests {
             &json!({ "state": "playing", "since": 1, "eos": true }),
             &json!({ "state": "playing", "since": 1 })
         ));
+    }
+
+    #[test]
+    fn an_invalid_spec_is_a_permanent_build_error() {
+        assert!(
+            invalid_spec("bad json")
+                .downcast_ref::<SpecError>()
+                .is_some()
+        );
+        gst::init().unwrap();
+        let spec: crate::producer::ProducerSpec = serde_json::from_value(
+            json!({ "id": "test", "pipeline": "there-is-no-such-gst-element" }),
+        )
+        .unwrap();
+        let err = match crate::producer::Producer::spawn(&spec) {
+            Ok(_) => panic!("an unknown element must fail the parse"),
+            Err(err) => err,
+        };
+        assert!(
+            err.downcast_ref::<SpecError>().is_some(),
+            "a pipeline syntax error must not be retried: {err:#}"
+        );
     }
 }

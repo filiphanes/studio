@@ -546,6 +546,9 @@ function liveOf(s) {
   const rec = {
     producer: s.air.producer ?? null,
     next: s.back.producer ?? null,
+    // The graph side the picture sits on. A restart rebuilds the same sides instead of moving every
+    // picture to `a` (which would replace both producers and briefly drop the picture).
+    front: s.front,
     visible: s.keys.on !== false,
     inputs: [...new Set(inputs)],
     transition: t?.phase === 'run' ? { style: t.shape.style, startedAt: t.start, duration: t.config.duration, easing: t.config.easing } : t?.phase === 'manual' ? { manual: true } : null,
@@ -575,7 +578,8 @@ function emitLive(s, changes) {
 
 /**
  * Restores a layer from its stored keys at hub ms `at`. The LayerLive record, when there is one, says what is on air and
- * on the back side and what is running; it is read before the keys, which hold the take's target and `next`.
+ * on the back side, which graph side carries the picture and what is running; it is read before the keys, which hold
+ * the take's target and `next`.
  */
 export function startLayer(stored = {}, at, { front = 'a' } = {}) {
   assertTime(at);
@@ -589,6 +593,9 @@ export function startLayer(stored = {}, at, { front = 'a' } = {}) {
   const changes = [];
   if (live) {
     s.shown = clone(live);
+    // The picture keeps the side it was on: the caller's `front` is only the fallback for a record written
+    // before LayerLive carried it.
+    if (live.front === 'a' || live.front === 'b') s.front = live.front;
     if (live.duration > 0) s.graphs[s.front] = { duration: live.duration }; // the picture's duration until the engine reports it
     s.air.producer = live.producer ?? null;
     s.air.transport = isMedia(s.air.producer) ? { paused: live.paused === true, position: num(live.position, 0), origin: num(live.startedAt, 0) } : null;

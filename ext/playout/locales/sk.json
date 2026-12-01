@@ -335,6 +335,7 @@
   "schemas.layer.label": "Popis",
   "schemas.layer.live": "Vysielanie vrstvy",
   "schemas.layer.live.description": "Čo vrstva práve ukazuje, jej bežiaci prechod, roztmievanie a animácie; klienti interpolujú od časov začiatku",
+  "schemas.live.front": "Predná strana",
   "schemas.live.visible": "Viditeľné",
   "schemas.live.inputs": "Vstupy",
   "schemas.live.transition": "Bežiaci prechod",

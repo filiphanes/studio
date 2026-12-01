@@ -98,11 +98,11 @@ impl Producer {
         engine_context::configure_pipeline(&pipeline);
 
         let user = gst::parse::bin_from_description(&spec.pipeline, false).map_err(|err| {
-            anyhow!(
+            crate::spec_error::SpecError(format!(
                 "producer {:?}: cannot parse the pipeline: {}",
                 spec.id,
                 parse_error(&err)
-            )
+            ))
         })?;
         if user.name().as_str().starts_with("pipeline") {
             // `parse::bin_from_description` names the bin "pipelineN"; give it the producer's id in logs.

@@ -255,11 +255,11 @@ fn build_pipeline(
     // registry adds a viewer's queue and webrtcbin to the pipeline and links them to the template's tees,
     // and pads of two nested bins cannot be linked.
     let parsed = gst::parse::launch(description).map_err(|err| {
-        anyhow!(
+        crate::spec_error::SpecError(format!(
             "consumer {:?}: cannot parse the pipeline: {}",
             spec.id,
             parse_error(&err)
-        )
+        ))
     })?;
     // A one-element description parses as that element rather than a pipeline; wrap it so every consumer is
     // one pipeline, like the templates that end in a muxer and a sink.
@@ -277,19 +277,19 @@ fn build_pipeline(
     let (video, audio) = sources(spec);
     let mut elements = BTreeMap::new();
     collect(pipeline.upcast_ref(), &mut elements);
-    if spec.video() {
-        ensure!(
-            elements.contains_key("in_v"),
+    if spec.video() && !elements.contains_key("in_v") {
+        return Err(crate::spec_error::SpecError(format!(
             "consumer {:?}: the pipeline has no \"in_v\" entry element for the video",
             spec.id
-        );
+        ))
+        .into());
     }
-    if spec.audio() {
-        ensure!(
-            elements.contains_key("in_a"),
+    if spec.audio() && !elements.contains_key("in_a") {
+        return Err(crate::spec_error::SpecError(format!(
             "consumer {:?}: the pipeline has no \"in_a\" entry element for the audio",
             spec.id
-        );
+        ))
+        .into());
     }
     if spec.video() {
         link_input(&pipeline, &spec.id, "v", &video, &elements["in_v"], "in_v")?;
@@ -407,8 +407,12 @@ fn build_screen(
         pipeline.add_many([&src, &queue, &convert, &resample, &sink])?;
         gst::Element::link_many([&src, &queue, &convert, &resample, &sink])?;
     }
-    let guard =
-        guard.ok_or_else(|| anyhow!("consumer {:?}: a screen output has no video", spec.id))?;
+    let guard = guard.ok_or_else(|| {
+        crate::spec_error::SpecError(format!(
+            "consumer {:?}: a screen output has no video",
+            spec.id
+        ))
+    })?;
     Ok((pipeline, elements, guard))
 }
 

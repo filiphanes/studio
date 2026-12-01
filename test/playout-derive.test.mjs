@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { matchSubject } from '../public/subject.js';
-import { createDerive, desiredKeys, eventFor, inputStatus, statusInfo, statusTarget } from '../ext/playout/server/derive.js';
+import { createDerive, desiredKeys, eventFor, eventNews, inputStatus, statusInfo, statusTarget } from '../ext/playout/server/derive.js';
 
 function fakeKv() {
   const data = new Map();
@@ -196,6 +196,19 @@ test('an engine event routes to event.playout.input and event.playout.output', (
   assert.equal(eventFor({ kind: 'consumer', id: 'out=main=srt1', owner: 'playout', type: 'state', message: 'playing', time: 9000 }, 0).payload.data.state, 'connected');
   assert.equal(eventFor({ kind: 'producer', id: 'ly=main=10=a', owner: 'playout', type: 'error', message: 'x', time: 1 }, 0), null);
   assert.equal(eventFor({ kind: 'producer', id: 'in=cam1', owner: 'other', type: 'error', message: 'x', time: 1 }, 0), null);
+});
+
+test('a repeated engine failure is only news once', () => {
+  const reported = new Map();
+  const error = (id = 'in=cam1', message = 'Could not read from resource') =>
+    eventFor({ kind: 'producer', id, owner: 'playout', type: 'error', message, time: 1 }, 0);
+  assert.equal(eventNews(reported, error()), true, 'the first failure is news');
+  assert.equal(eventNews(reported, error()), false, 'a retry with the same state and message is not');
+  assert.equal(eventNews(reported, error('in=cam1', 'Timed out')), true, 'a new message is news');
+  assert.equal(eventNews(reported, error('in=cam2')), true, 'another input is independent');
+  const back = eventFor({ kind: 'producer', id: 'in=cam1', owner: 'playout', type: 'state', message: 'playing', time: 1 }, 0);
+  assert.equal(eventNews(reported, back), true, 'a recovery is news');
+  assert.equal(eventNews(reported, back), false, 'a repeated recovery is not');
 });
 
 test('at startup the matching keys are kept and stale playout keys deleted', async () => {

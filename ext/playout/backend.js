@@ -20,7 +20,7 @@ import { isReadOnly } from '../../public/schema-registry.js';
 import { handle } from '../../sdk/node/ext-http.js';
 import { mediaElapsed, mediaKindOfFile, mediaLimit } from '../../public/media-channel.js';
 import { ease } from './easing.js';
-import { createDerive, eventFor, statusTarget } from './server/derive.js';
+import { createDerive, eventFor, eventNews, statusTarget } from './server/derive.js';
 import { parseDeviceMode } from './server/templates.js';
 import { createSchemas, DEFAULT_CHANNEL, engineRecord, ID_RE, LAYER_RE, parseKey, schemaReply, seedChannels, writeProblem } from './server/interface.js';
 import { FULL_FRAME, isLayout, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel } from './multiview.js';
@@ -89,6 +89,7 @@ export async function activate(ctx) {
   const stingerGenerations = new Map(); // channel id → the newest command's generation (a slow analysis cannot win)
   const analyses = new Map(); // stinger file → { mtimeMs, size, info } (the engine caches the decode as well)
   const analysisPending = new Map(); // stinger file → the analysis request in flight
+  const reportedEvents = new Map(); // input/output address → the last state + error reported for it
 
   let derive;
   let stopped = false;
@@ -177,6 +178,13 @@ export async function activate(ctx) {
   params.on('playout.>', (value, meta) => {
     const key = meta.key;
     const at = finite(meta.updated) ?? now();
+    if (value === undefined) {
+      // A record that goes away starts over: its next failure is news again.
+      const input = /^playout\.input\.([^.]+)$/.exec(key);
+      if (input) reportedEvents.delete(`playout.input.${input[1]}`);
+      const output = /^playout\.([^.]+)\.output\.([^.]+)$/.exec(key);
+      if (output) reportedEvents.delete(`playout.${output[1]}.output.${output[2]}`);
+    }
     setSnapshot(key, value, at);
     const k = parseKey(key);
     if (k?.kind === 'layer' && k.prop !== 'live') {
@@ -951,7 +959,7 @@ export async function activate(ctx) {
           void enqueue(async () => {
             if (layer && payload.type === 'eos') await step(layer.channel, layer.layer, { type: 'eos', side: layer.side });
             const ev = eventFor(payload, now());
-            if (ev) bus.publish(ev.subject, ev.payload);
+            if (ev && eventNews(reportedEvents, ev)) bus.publish(ev.subject, ev.payload);
           });
         })
       : () => {};

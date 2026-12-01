@@ -569,6 +569,18 @@ export function outputStatus(gs) {
 }
 
 /**
+ * Whether an engine event is news for `reported` (an input/output address → the state and error last
+ * published). The engine emits an error on every retry (2, 5, then every 10 s); only a new state or message
+ * is news, so a dead camera does not toast on every station every 10 s.
+ */
+export function eventNews(reported, ev) {
+  const signature = `${ev.payload.data.state}\n${ev.payload.data.error ?? ''}`;
+  if (reported.get(ev.payload.address) === signature) return false;
+  reported.set(ev.payload.address, signature);
+  return true;
+}
+
+/**
  * An engine `gst.event` → the playout event it becomes, `{ subject, payload }`, or null. Only the input and
  * output primitives are routed: a producer `in=<i>` failure is `lost`, a consumer `out=<c>=<o>` failure is
  * `retrying`; a unit that settles in `playing` is `back`/`connected`.

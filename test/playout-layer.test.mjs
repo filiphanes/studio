@@ -280,6 +280,7 @@ test('restart: a running take that ran out completes; one still running resumes 
       value: {
         producer: media('a.mp4'),
         next: media('b.mp4', SWAP),
+        front: 'a',
         visible: true,
         inputs: [],
         transition: { style: 'mix', startedAt: T, duration: 500, easing: 'linear' },
@@ -319,7 +320,7 @@ test('restart: a running take that ran out completes; one still running resumes 
 test('restart: a producer key that differs from the picture is restored, not taken', () => {
   const stored = {
     producer: { value: media('new.mp4'), updated: T - 100 },
-    live: { value: { producer: media('a.mp4'), next: null, visible: true, inputs: [], transition: null, fade: null, tweens: {} }, updated: T - 200 },
+    live: { value: { producer: media('a.mp4'), next: null, front: 'a', visible: true, inputs: [], transition: null, fade: null, tweens: {} }, updated: T - 200 },
   };
   const L = layer(stored, T);
   assert.equal(L.state.air.producer.file, 'a.mp4', 'the picture stays');
@@ -332,6 +333,22 @@ test('restart: the picture on side b keeps its side (the front is the caller\'s)
   assert.equal(L.mixer.front, 'b');
   assert.equal(L.mixer.sides.b.producer.color, '#123456');
   assert.equal(L.mixer.sides.a.producer, null);
+});
+
+test('restart: LayerLive remembers the side the picture was on', () => {
+  const stored = {
+    producer: { value: color('#123456'), updated: T },
+    live: {
+      value: { producer: color('#123456'), next: null, front: 'b', visible: true, inputs: [], transition: null, fade: null, tweens: {} },
+      updated: T,
+    },
+  };
+  // The caller's default is a: the stored side must win, or the restart would re-plug both producers.
+  const L = layer(stored, T);
+  assert.equal(L.mixer.front, 'b');
+  assert.equal(L.mixer.sides.b.producer.color, '#123456');
+  assert.equal(L.mixer.sides.a.producer, null);
+  assert.deepEqual(L.changes, [], 'a restart that changes nothing writes nothing');
 });
 
 test('a new take interrupts one that runs: the newest take wins and the transition holds where it stands', () => {

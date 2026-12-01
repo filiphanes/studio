@@ -927,6 +927,14 @@
           "$ref": "#/$defs/producer",
           "titleKey": "schemas.layer.next"
         },
+        "front": {
+          "type": "string",
+          "enum": [
+            "a",
+            "b"
+          ],
+          "titleKey": "schemas.live.front"
+        },
         "visible": {
           "type": "boolean",
           "titleKey": "schemas.live.visible"

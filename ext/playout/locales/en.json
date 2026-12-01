@@ -335,6 +335,7 @@
   "schemas.layer.label": "Label",
   "schemas.layer.live": "Layer live",
   "schemas.layer.live.description": "What the layer shows now, its running transition, fade and tweens; clients interpolate from the start times",
+  "schemas.live.front": "Front side",
   "schemas.live.visible": "Visible",
   "schemas.live.inputs": "Inputs",
   "schemas.live.transition": "Running transition",

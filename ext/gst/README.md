@@ -13,7 +13,8 @@ Below a spec: `.transport` (producers: `{ paused, position, startedAt, speed, lo
 `.prop.<element>[.<pad>].<group>` (prop groups applied by `holds.rs`; the mixer pads, the wipe and master-FX
 `glshader`s, faders and the audio strip). Everything else below a primitive is the engine's own status and is
 ignored. An owner (`ext.<id>`) that is `disabled` or `stopped` idles its units; a failed unit goes to NULL and is
-retried after 2, 5, then 10 s while the others run.
+retried after 2, 5, then 10 s while the others run. A spec that cannot be parsed or validated is reported once and
+not retried: only a new value can fix it.
 
 A changed Producer or Consumer is **replaced** (NULL, drop, spawn); a Channel hot-plugs only the layer branches
 whose source changed, and both sides of a layer stay attached, so a TAKE is a front-swap/alpha/wipe prop-group
@@ -163,10 +164,11 @@ seek plan, the loop wrap and the held limit (`src/transport.rs`).
   are ordinary Consumers. The dead code waits for a per-element tap declaration.
 - **Telemetry:** `gst.event` (JSON) on every error, warning, end of stream and reported state change of a unit,
   `{ kind, id, owner, type, message?, element?, time }` (`kind`/`id` are the primitive and its id, `type` the
-  message kind, `owner` from the spec and `null` when it has none). A missing element, an invalid pipeline or a
-  failed start is a `gst.event` of type `error` plus the unit's `.status` with `state: "error"` and the message,
-  then retries after 2, 5 and then every 10 s. `event.gst.error` is the engine's own failures; today that is an
-  RTSP port that cannot be bound, with `code: "rtsp-port"`.
+  message kind, `owner` from the spec and `null` when it has none). A missing element or a failed start is a
+  `gst.event` of type `error` plus the unit's `.status` with `state: "error"` and the message, then retries after
+  2, 5 and then every 10 s. An invalid spec (bad JSON, an invalid id, an unparseable pipeline) is reported once
+  and not retried; writing a new spec is the only fix. `event.gst.error` is the engine's own failures; today that
+  is an RTSP port that cannot be bound, with `code: "rtsp-port"`.
 - **Delivery:** the engine's KV writes and its messages (`gst.event`, `event.gst.error`) go through one ordered
   writer (`kv::write_all`); meter and loudness frames use a bounded queue of 64 beside it and are dropped when
   it is full, never queued for a slow connection.
