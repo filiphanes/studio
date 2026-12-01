@@ -246,7 +246,7 @@ fn color_argb(color: &str) -> anyhow::Result<u32> {
     } else {
         0xff
     };
-    Ok(((alpha << 24) | rgb) & 0xffff_ffff)
+    Ok((alpha << 24) | rgb)
 }
 
 fn video_name(source: &str) -> &str {
@@ -298,10 +298,9 @@ pub struct Channel {
     spec: ChannelSpec,
     pipeline: gst::Pipeline,
     mix: gst::Element,
+    #[cfg_attr(not(test), allow(dead_code))]
     vfx: gst::Element,
-    vout: gst::Element,
     amix: gst::Element,
-    master: gst::Element,
     /// Every element the prop groups may target, by the name playout uses.
     elements: BTreeMap<String, gst::Element>,
     branches: HashMap<(u32, Side), Branch>,
@@ -448,9 +447,7 @@ impl Channel {
             pipeline,
             mix,
             vfx,
-            vout,
             amix,
-            master,
             elements,
             branches: HashMap::new(),
             buses: HashMap::new(),
@@ -460,18 +457,11 @@ impl Channel {
         Ok(channel)
     }
 
-    pub fn spec(&self) -> &ChannelSpec {
-        &self.spec
-    }
-
-    pub fn id(&self) -> &str {
-        &self.spec.id
-    }
-
     pub fn pipeline(&self) -> &gst::Pipeline {
         &self.pipeline
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn start(&self) -> anyhow::Result<()> {
         self.pipeline
             .set_state(gst::State::Playing)
@@ -479,6 +469,7 @@ impl Channel {
         Ok(())
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn set_state(&self, state: gst::State) -> anyhow::Result<()> {
         self.pipeline
             .set_state(state)
@@ -490,12 +481,9 @@ impl Channel {
         &self.elements
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn vfx(&self) -> &gst::Element {
         &self.vfx
-    }
-
-    pub fn master(&self) -> &gst::Element {
-        &self.master
     }
 
     /// Whether a changed spec needs a new pipeline rather than hot-plugged branches.
@@ -834,7 +822,7 @@ impl Channel {
             return Ok(());
         }
         let amix = gst::ElementFactory::make("audiomixer")
-            .name(&format!("amix_{layer}"))
+            .name(format!("amix_{layer}"))
             .property("force-live", true)
             .build()
             .map_err(|_| anyhow!("the channel needs audiomixer"))?;
@@ -927,7 +915,6 @@ impl Channel {
     /// at once. Waiting for them one after another could take `count × 1 s` on a stalled stream.
     fn detach_branches(&mut self, keys: &[(u32, Side)]) -> anyhow::Result<()> {
         struct Blocked {
-            key: (u32, Side),
             pad: gst::Pad,
             probe: gst::PadProbeId,
             idle: Receiver<()>,
@@ -962,7 +949,6 @@ impl Channel {
                     )
                     .ok_or_else(|| anyhow!("{}: cannot block the branch", pad.name()))?;
                 blocked.push(Blocked {
-                    key,
                     pad,
                     probe,
                     idle: rx,
@@ -986,8 +972,7 @@ impl Channel {
             );
         }
         for wait in blocked {
-            let _ = wait.pad.remove_probe(wait.probe);
-            let _ = wait.key;
+            wait.pad.remove_probe(wait.probe);
         }
         for &key in keys {
             self.remove_branch(key);
@@ -1095,16 +1080,16 @@ fn set_pad(
 }
 
 fn live_queue(queue: &gst::Element) {
-    let _ = queue.set_property("max-size-buffers", 2u32);
-    let _ = queue.set_property("max-size-bytes", 0u32);
-    let _ = queue.set_property("max-size-time", 0u64);
+    queue.set_property("max-size-buffers", 2u32);
+    queue.set_property("max-size-bytes", 0u32);
+    queue.set_property("max-size-time", 0u64);
 }
 
 fn leaky_queue(queue: &gst::Element) {
-    let _ = queue.set_property_from_str("leaky", "downstream");
-    let _ = queue.set_property("max-size-buffers", 2u32);
-    let _ = queue.set_property("max-size-bytes", 0u32);
-    let _ = queue.set_property("max-size-time", 0u64);
+    queue.set_property_from_str("leaky", "downstream");
+    queue.set_property("max-size-buffers", 2u32);
+    queue.set_property("max-size-bytes", 0u32);
+    queue.set_property("max-size-time", 0u64);
 }
 
 fn raw_video_caps(
@@ -1412,9 +1397,7 @@ mod tests {
                 .pipeline()
                 .by_name("glup_1_a")
                 .expect("the branch uploader");
-            let sink = upload
-                .static_pad("sink")
-                .expect("the uploader's sink pad");
+            let sink = upload.static_pad("sink").expect("the uploader's sink pad");
             let seen = Arc::new(Mutex::new(None::<String>));
             let frames = Arc::new(AtomicUsize::new(0));
             let (got, count) = (seen.clone(), frames.clone());
@@ -1574,17 +1557,11 @@ mod tests {
             "the B branch is the same bin"
         );
         assert!(
-            std::ptr::eq(
-                mix.static_pad("sink_2").unwrap().as_ptr(),
-                pad_a.as_ptr()
-            ),
+            std::ptr::eq(mix.static_pad("sink_2").unwrap().as_ptr(), pad_a.as_ptr()),
             "the A mixer pad is the same pad"
         );
         assert!(
-            std::ptr::eq(
-                mix.static_pad("sink_3").unwrap().as_ptr(),
-                pad_b.as_ptr()
-            ),
+            std::ptr::eq(mix.static_pad("sink_3").unwrap().as_ptr(), pad_b.as_ptr()),
             "the B mixer pad is the same pad"
         );
         assert!(
@@ -1600,7 +1577,6 @@ mod tests {
     #[test]
     fn a_channel_keeps_rendering_when_a_producer_is_replaced() {
         use gstreamer_app as gst_app;
-        use std::sync::Mutex;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         gst::init().unwrap();
@@ -1692,7 +1668,9 @@ mod tests {
             return;
         }
         let source = |pattern: &str, buffers: Option<i32>| {
-            let count = buffers.map(|n| format!(" num-buffers={n}")).unwrap_or_default();
+            let count = buffers
+                .map(|n| format!(" num-buffers={n}"))
+                .unwrap_or_default();
             gst::parse::launch(&format!(
                 "videotestsrc is-live=true{count} pattern={pattern} ! video/x-raw,format=RGBA,width=160,height=90,framerate=25/1 \
                  ! queue ! intersink producer-name=prod=in=swap=v"
@@ -1768,7 +1746,10 @@ mod tests {
             .expect("a video branch")
             .bin
             .clone();
-        assert!(channel.reset_source("in=swap").unwrap(), "the matching branch is reset");
+        assert!(
+            channel.reset_source("in=swap").unwrap(),
+            "the matching branch is reset"
+        );
         let after = channel.branches[&(1, Side::A)]
             .video
             .as_ref()
@@ -1779,7 +1760,10 @@ mod tests {
             !std::ptr::eq(before.as_ptr(), after.as_ptr()),
             "the branch is a new bin"
         );
-        assert!(!channel.reset_source("in=other").unwrap(), "no branch reads it");
+        assert!(
+            !channel.reset_source("in=other").unwrap(),
+            "no branch reads it"
+        );
         channel.set_state(gst::State::Null).unwrap();
     }
 

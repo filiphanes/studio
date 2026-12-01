@@ -285,10 +285,10 @@ test(
     // Clicking a layer selects it; the Inspector edits the manifest forms.
     await page.eval(`document.querySelector('.pl-row[data-layer="10"] .pl-label').click()`);
     await until(() => page.eval(`document.querySelector('.pl-row[data-layer="10"]').classList.contains('sel')`), { what: 'the selected layer row' });
-    await until(() => page.eval(`document.querySelectorAll('.px-sec').length === 8`), { what: 'the layer forms in the Inspector' });
+    await until(() => page.eval(`document.querySelectorAll('.px-sec').length === 6`), { what: 'the layer forms in the Inspector' });
     assert.deepEqual(
       await page.eval(`[...document.querySelectorAll('.px-sec h4')].map((e) => e.textContent)`),
-      ['Transform', 'Key', 'Levels', 'Transition', 'Gate', 'Compressor', 'Equalizer'],
+      ['Transform', 'Transition', 'Gate', 'Compressor', 'Equalizer'],
     );
     await page.shot('02-layers-inspector');
     await page.eval(`(() => { const i = document.querySelector('[data-inspector-record="playout.main.layer.10.label"] input'); i.value = 'Overture'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);

@@ -7,8 +7,7 @@
 //! `easeOut*` and `easeIn*`. Expo uses the clean Penner forms, without Tweener's ±0.001 fudge, so the
 //! ends are exact. The values match `test/vectors/easing.json` (written from the JS module) within 1e-9.
 //!
-//! Pure and standalone: the `layermixer` `tween` signal uses it, and so can the engine's generic
-//! property tweens (T13).
+//! Pure and standalone: the engine's generic property tweens use it (T13).
 
 /// The 41 names of §2.4, in family order.
 pub const EASINGS: [&str; 41] = [

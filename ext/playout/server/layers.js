@@ -9,9 +9,8 @@
  *
  * | group        | from the layer keys              | engine pad properties (§2.4)                                    |
  * | ------------ | -------------------------------- | --------------------------------------------------------------- |
- * | `transform`  | `transform` (minus `opacity`)    | `x` `y` `width` `height` `anchor-x` `anchor-y` `rotation`, `crop-*`, `perspective` + `corner-*`, `clip-*` |
+ * | `transform`  | `transform` (minus `opacity`)    | `x` `y` `width` `height` `anchor-x` `anchor-y` `rotation`, `crop-*` |
  * | `look`       | `transform.opacity`, `blend`     | `opacity`, `blend`                                              |
- * | `levels`     | `levels`                         | `brightness` `contrast` `saturation` `gamma` `in-min` `in-max` `out-min` `out-max` |
  * | `visibility` | `on`, `fade`                     | `visibility` (the engine multiplies it with `opacity`)          |
  * | `transition` | the mixer transition (T24), a pad only | `transition-style` `transition-position` `transition-color`, `wipe-*`, `transition-reverse` |
  * | `wipe`       | the mixer transition (T24), the shader only | `u_pattern` `u_softness` `u_border` `u_border_color` `u_start` `u_duration` `u_invert` `u_position` |
@@ -21,32 +20,29 @@
  *
  * **Defaults rule: a group is always complete.** Every property a group owns is written, with its default when
  * the layer key or field is missing (the full frame: `x`/`y` 0, `width`/`height` 1, anchors 0, rotation 0, crop
- * 0, opacity 1, blend `normal`, neutral levels, visible). A pad is reused by every producer the layer side ever
- * shows (its name is a function of the layer and side alone) and deleting a group key leaves a property at its
- * last value (§2.3), so a missing field cannot mean "keep the engine's value": the group is a function of the
- * current keys only, and a cleared transform or levels key puts the pad back to the defaults. The two
- * exceptions are values that only matter behind a switch: the corner pin (`corner-*`) is written only while
- * `perspective` is on (`perspective: false` is always written), and the `wipe-*` properties only for the styles
- * that use them (`wipe`, `push`, `slide`).
+ * 0, opacity 1, blend `normal`, visible). A pad is reused by every producer the layer side ever shows (its name
+ * is a function of the layer and side alone) and deleting a group key leaves a property at its last value
+ * (§2.3), so a missing field cannot mean "keep the engine's value": the group is a function of the current
+ * keys only, and a cleared transform key puts the pad back to the defaults. The one exception is values that
+ * only matter behind a switch: the `wipe-*` properties only for the styles that use them (`wipe`, `push`,
+ * `slide`).
  *
- * **Tweens.** A layer key's `tween` (`transform.tween`, `levels.tween`) or the `fade` of `on` becomes the group's
+ * **Tweens.** A layer key's `tween` (`transform.tween`) or the `fade` of `on` becomes the group's
  * `tween: { startedAt, duration, easing }`, where `startedAt` is the hub ms of the write that carried it, passed
  * in by the caller (`times`), and nothing else. A tween with no duration (0, the `timing` default) or without a
  * known write time is left out, so the values apply at once.
  *
- * **Engine support.** The engine implements identity, transform without perspective, crop, opacity,
- * visibility, blends `normal`/`add`/`multiply`/`screen`, transitions `cut`/`mix`/`dip`/`push`/`slide` and,
- * from ST06, `wipe` with the whole T34 pattern set (`wipe.glsl`). `perspective` and `corner-*`, `clip-*`,
- * the whole `levels` group, the key modes and the other blend modes are still T34; until then the engine
- * logs that it cannot set them and applies the rest of the group (each value is set on its own,
- * `holds.rs`). The `wipe` group itself is always applied when the shader exists.
+ * **Engine support.** The engine implements identity, transform, crop, opacity, visibility, blends
+ * `normal`/`add`/`multiply`/`screen`, transitions `cut`/`mix`/`dip`/`push`/`slide` and, from ST06, `wipe` with
+ * the whole pattern set (`wipe.glsl`). The T34 pad properties (perspective, clip, levels, keys and the other
+ * blends) are not declared in the manifest until the engine can set them.
  */
 import { channelId, layerPad, MIXER } from './names.js';
 import { baseTransition, isMasterFx } from './master-fx.js';
 import { dbToLinear } from '../audio.js';
 
 /** The groups, in the order `layerProps` lists them. `transition` exists on `a` pads only (§2.4). */
-export const GROUPS = Object.freeze(['transform', 'look', 'levels', 'visibility', 'transition']);
+export const GROUPS = Object.freeze(['transform', 'look', 'visibility', 'transition']);
 
 /** The full frame (§2.5 transform default), in the playout record's field names. */
 export const TRANSFORM_DEFAULTS = Object.freeze({
@@ -60,9 +56,6 @@ export const TRANSFORM_DEFAULTS = Object.freeze({
   crop: Object.freeze({ left: 0, top: 0, right: 0, bottom: 0 }),
   opacity: 1,
 });
-
-/** Neutral levels (the manifest defaults), in the playout record's field names. */
-export const LEVELS_DEFAULTS = Object.freeze({ brightness: 1, contrast: 1, saturation: 1, gamma: 1, inMin: 0, inMax: 1, outMin: 0, outMax: 1 });
 
 /** The resting transition of a layer: `a` only, a cut, black dip colour (the engine's defaults). */
 export const TRANSITION_DEFAULTS = Object.freeze({ style: 'cut', position: 0, color: '#000000' });
@@ -123,8 +116,8 @@ const group = (values, tween) => (tween ? { values, tween } : { values });
 
 /**
  * The `transform` group: position, size, anchor and rotation (normalized to the output frame, rotation in
- * degrees clockwise), crop (fractions of the source at each edge, amendment A4), corner pin and clip. `opacity`
- * is in `look`. `writtenAt` is the hub ms of the `transform` write (the origin of its `tween`).
+ * degrees clockwise) and crop (fractions of the source at each edge, amendment A4). `opacity` is in `look`.
+ * `writtenAt` is the hub ms of the `transform` write (the origin of its `tween`).
  */
 export function transformGroup(transform, writtenAt) {
   const t = isObj(transform) ? transform : {};
@@ -143,30 +136,6 @@ export function transformGroup(transform, writtenAt) {
     'crop-right': num(crop.right, d.crop.right),
     'crop-bottom': num(crop.bottom, d.crop.bottom),
   };
-  // Corner pin and clip: applied by the engine from T34 (§2.4: glshader passes).
-  const p = isObj(t.perspective) ? t.perspective : null;
-  values.perspective = !!p;
-  if (p) {
-    const corner = (c, i, fallback) => num(Array.isArray(p[c]) ? p[c][i] : undefined, fallback);
-    Object.assign(values, {
-      'corner-tl-x': corner('tl', 0, 0),
-      'corner-tl-y': corner('tl', 1, 0),
-      'corner-tr-x': corner('tr', 0, 1),
-      'corner-tr-y': corner('tr', 1, 0),
-      'corner-br-x': corner('br', 0, 1),
-      'corner-br-y': corner('br', 1, 1),
-      'corner-bl-x': corner('bl', 0, 0),
-      'corner-bl-y': corner('bl', 1, 1),
-    });
-  }
-  // No clip is a clip of width 0 (§2.4), written so that removing a clip removes it from the pad too.
-  const clip = isObj(t.clip) ? t.clip : {};
-  Object.assign(values, {
-    'clip-x': num(clip.x, 0),
-    'clip-y': num(clip.y, 0),
-    'clip-width': num(clip.width, 0),
-    'clip-height': num(clip.height, 0),
-  });
   return group(values, tweenOf(t.tween, writtenAt));
 }
 
@@ -178,23 +147,6 @@ export function lookGroup(transform, blend, writtenAt) {
   const t = isObj(transform) ? transform : {};
   const values = { opacity: num(t.opacity, TRANSFORM_DEFAULTS.opacity), blend: typeof blend === 'string' && blend ? blend : 'normal' };
   return group(values, tweenOf(t.tween, writtenAt));
-}
-
-/** The `levels` group (applied by the engine from T34). `writtenAt` is the hub ms of the `levels` write. */
-export function levelsGroup(levels, writtenAt) {
-  const l = isObj(levels) ? levels : {};
-  const d = LEVELS_DEFAULTS;
-  const values = {
-    brightness: num(l.brightness, d.brightness),
-    contrast: num(l.contrast, d.contrast),
-    saturation: num(l.saturation, d.saturation),
-    gamma: num(l.gamma, d.gamma),
-    'in-min': num(l.inMin, d.inMin),
-    'in-max': num(l.inMax, d.inMax),
-    'out-min': num(l.outMin, d.outMin),
-    'out-max': num(l.outMax, d.outMax),
-  };
-  return group(values, tweenOf(l.tween, writtenAt));
 }
 
 /**
@@ -273,8 +225,8 @@ export function wipeGroup(transition, writtenAt) {
 }
 
 /**
- * Every prop group of one layer, as `{ key, value }`: `transform`, `look`, `levels` and `visibility` on each side's
- * pad, `transition` on the identity-`a` pad only: the pad of graph side `front` (default `a`), which carries the
+ * Every prop group of one layer, as `{ key, value }`: `transform`, `look` and `visibility` on each side's pad,
+ * `transition` on the identity-`a` pad only: the pad of graph side `front` (default `a`), which carries the
  * picture the transition starts from. The mixer reads the transition from that pad (§2.4 identity), so after a
  * take swaps the sides (`front` = `b`) the transition moves with the picture.
  *
@@ -282,9 +234,9 @@ export function wipeGroup(transition, writtenAt) {
  * pattern and timing, the picture side (`front`) the identity, so a shader whose side became the picture
  * after a take cannot keep a half-revealed mask. The group is always complete.
  *
- * - `state`: the layer's keys by prop (`transform`, `blend`, `levels`, `on`, `fade`), plus `transition`, the mixer
+ * - `state`: the layer's keys by prop (`transform`, `blend`, `on`, `fade`), plus `transition`, the mixer
  *   transition (see `transitionGroup`). Other props (`producer`, `volume`, `label`, …) are not pad properties.
- * - `times`: the hub ms of the write behind each tween origin: `transform`, `levels`, `on`, `transition`.
+ * - `times`: the hub ms of the write behind each tween origin: `transform`, `on`, `transition`.
  * - `sides`: the pads to address (both by default); `front`: the graph side of identity `a`; `graph`: the graph id
  *   the pads belong to (`channelGraphId` by default; `subGraphId` for a sub-mix's one-pad-per-layer mixer);
  *   `transition`: write the `transition` group on the front pad (true by default; a sub-mix has no second side).
@@ -304,7 +256,6 @@ export function layerProps(channel, layer, state = {}, times = {}, { sides = ['a
     const put = (name, value) => out.push({ key: propKey(channel, layer, side, name, graph), value });
     put('transform', transformGroup(s.transform, at.transform));
     put('look', lookGroup(s.transform, s.blend, at.transform));
-    put('levels', levelsGroup(s.levels, at.levels));
     put('visibility', visibilityGroup(s.on, s.fade, at.on));
     if (transition && side === front) put('transition', transitionGroup(s.transition, at.transition));
   }

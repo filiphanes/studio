@@ -52,8 +52,8 @@ it needs `gst` enabled too for anything to reach the screen.
 | `…layer.<n>.mix` | 0..1, the T-bar (not persisted) |
 | `…layer.<n>.paused` `position` `loop` `speed` `in` `out` | clip transport, as `media.<ch>.*` |
 | `…layer.<n>.on` / `fade` | boolean / `{ duration, easing }` |
-| `…layer.<n>.transform` | `{ x, y, width, height, anchorX, anchorY, rotation, perspective?, crop, clip?, opacity, tween? }`, fractions of the frame |
-| `…layer.<n>.blend` `key` `levels` | blend mode, key, levels |
+| `…layer.<n>.transform` | `{ x, y, width, height, anchorX, anchorY, rotation, crop, opacity, tween? }`, fractions of the frame |
+| `…layer.<n>.blend` | blend mode (`normal`, `add`, `multiply`, `screen`) |
 | `…layer.<n>.volume` / `…master` | dB, at most +12 (no lower limit: JSON has no −∞, a very low value is silence) |
 | `…layer.<n>.label` | string |
 | `…layer.<n>.live` | LayerLive (RO) |
@@ -122,16 +122,15 @@ the master processor chain and per-layer strip when the engine reports the `stro
 compressor → EQ → fader on every audio side. Layer and master gains are volume prop groups; the meter frame
 keeps four bytes per element, layer order then master. A media file is probed once with
 `gst-discoverer-1.0`; a silent clip gets a video-only graph (an audio branch would never preroll), an
-audio-bearing one gets both branches. Layer and master gains are volume prop groups; the meter frame
-keeps four bytes per element, layer order then master. The broadcast processor adds 269 frames in `standard`
+audio-bearing one gets both branches. The broadcast processor adds 269 frames in `standard`
 mode at 48 kHz (5.60 ms; 133 in `low`), inside the one-frame budget at 50p (20 ms).
 
 **Inspector.** Inputs, Channels, Outputs, Layers and Audio operate; the `inspector` panel edits what they select.
 A click on an input, channel or output row, a layer row or a layer/master strip writes the shared selection
 (`selection.js`), and the Inspector replaces its forms at once: the input, channel or output record, a layer's
-label, transform, key, levels, transition and audio strip (gate, compressor, EQ), or the master processor.
+label, transform, transition and audio strip (gate, compressor, EQ), or the master processor.
 A double-click on a writable cell of the Channels, Inputs, Outputs or Layers table edits just that field in place
-(the Layers table's Label column; the layer's transform, key, levels, transition and audio strip stay in the Inspector).
+(the Layers table's Label column; the layer's transform, transition and audio strip stay in the Inspector).
 Selection carries the owner channel,
 so the Inspector keeps editing a layer after the panel that picked it switches channels; a removed record clears
 the selection in its list panel. A layer picked in Layers is the same item Audio's strip picks, so the picture and
@@ -278,7 +277,7 @@ same visited set, so a PiP composition channel of two input layers routed into `
 program of `main`; only `tally: true` channels feed `playout.input.<i>.tally`.
 
 Limitations: a route and a range sub-mix carry no audio (a routed clip is silent until its routing layer gets sound
-another way), and a range reproduces the layers' transforms, blend, levels and visibility but not a running
+another way), and a range reproduces the layers' transforms, blend and visibility but not a running
 transition on the routed channel (a whole-channel route does, since it reads `ch=`). A layer route reads a layer
 producer graph, so a layer whose producer is a `color` (inside its channel's mixer), an `input` (`in=`, not `ly=`)
 or another `route` must be routed as a whole channel or a range.
@@ -549,8 +548,9 @@ broken chain is reported on the record's status like any other graph error.
 
 GSTREAMER.md tasks that remain (they do not block the MVP above):
 
-- T34 mixer v2 (keys, levels, perspective, clip, the full blend set and the `sting` transition). ST07's master
-  FX pass is built (above). T31 previews and T33 `grid`/overlay/`multiview` are built (see above and
+- T34 mixer v2 (the `sting` transition). Keys, levels, perspective, clip and the extended blend set are not
+  declared in the manifest or the Inspector until the engine can apply them. ST07's master FX pass is built
+  (above). T31 previews and T33 `grid`/overlay/`multiview` are built (see above and
   `test/playout-preview.test.mjs`, `test/playout-multiview*.test.mjs`).
 - T26 outputs: the SRT/RTSP/RTMP graphs, the MPEG-TS file recording and the `starting` → `live`/`retry` statuses exist; the SRT output is read
   end to end in `test/playout-workflow.test.mjs`, and ST12 adds the caller/listener/rendezvous options, the leaky
@@ -560,11 +560,11 @@ GSTREAMER.md tasks that remain (they do not block the MVP above):
 - ST10/ST11 NDI and DeckLink are built (graphs, fields, validation, `unavailable` paths, skipped hardware tests);
   the hardware acceptance runs on a machine with the NDI runtime / a DeckLink card (`PLAYOUT_IO_HARDWARE=1`).
 - ST06 wipes are built: every layer side carries the self-animating `glshader`, and `transition.wipe` selects the
-  SMPTE 1–8 and 21–24 masks or Strom's 101–116 set through the engine's `uniforms`. ST07 master FX is not started.
+  SMPTE 1–8 and 21–24 masks or Strom's 101–116 set through the engine's `uniforms`. ST07's master FX is built.
   ST08's analysis service is served by the engine (`gst.stinger.analyze`, `ext/gst/README.md`), and ST09's playback
   is wired through `command.playout.stinger` (see "Stingers"): classic clips, and track-matte clips played as
   classic at the matte midpoint, cut beneath on the clip clock. The per-pixel matte compositor and mask-only clips
-  wait for T34's `sting` transition. The channel mixer mapping covers `cut`, `mix`, `dip` (dip through transparency),
-  `push`, `slide` and `wipe`; rotation, perspective, clip, levels and keys wait for T34. ST07's master FX is a
-  post-mix pass (see above), not a pad mapping.
+  wait for T34's `sting` transition. The channel mixer mapping covers `cut`, `mix`, `dip` (dip through
+  transparency), `push`, `slide` and `wipe`; perspective, clip, levels and keys are not declared until T34.
+  ST07's master FX is a post-mix pass (see above), not a pad mapping.
 

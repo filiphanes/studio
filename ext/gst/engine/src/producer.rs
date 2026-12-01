@@ -77,13 +77,13 @@ impl ProducerSpec {
     }
 }
 
-/// A built Producer: its pipeline, the user bin, the fader element and the pads it linked.
+/// A built Producer: its pipeline, the user bin and the pads it linked.
 pub struct Producer {
     spec: ProducerSpec,
     pipeline: gst::Pipeline,
     user: gst::Bin,
-    fader: gst::Element,
     /// The live tail targets; `linked()` reads them when asked (a dynamic pad links after spawn).
+    #[cfg_attr(not(test), allow(dead_code))]
     targets: Arc<Targets>,
     /// Every element of the producer by name: the user bin's elements and the tails, for prop groups.
     elements: BTreeMap<String, gst::Element>,
@@ -167,45 +167,18 @@ impl Producer {
             spec: spec.clone(),
             pipeline,
             user,
-            fader,
             targets,
             elements,
         };
         Ok(producer)
     }
 
-    pub fn spec(&self) -> &ProducerSpec {
-        &self.spec
-    }
-
-    pub fn id(&self) -> &str {
-        &self.spec.id
-    }
-
     pub fn pipeline(&self) -> &gst::Pipeline {
         &self.pipeline
     }
 
-    /// The user's bin (the pipeline string as built).
-    pub fn user_bin(&self) -> &gst::Bin {
-        &self.user
-    }
-
-    /// The producer's audio fader (linear, 0..=10): transport follows it, a hold group can drive it.
-    pub fn fader(&self) -> &gst::Element {
-        &self.fader
-    }
-
-    pub fn set_volume(&self, linear: f64) -> anyhow::Result<()> {
-        ensure!(
-            linear.is_finite() && (0.0..=10.0).contains(&linear),
-            "volume {linear} is not 0..10"
-        );
-        self.fader.set_property("volume", linear);
-        Ok(())
-    }
-
     /// Starts the producer. It is live: the tails pace everything downstream.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn start(&self) -> anyhow::Result<()> {
         self.pipeline
             .set_state(gst::State::Playing)
@@ -241,6 +214,7 @@ impl Producer {
     }
 
     /// The pads the harness linked, by kind (`video`, `audio`). A dynamic pad appears here once it is known.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn linked(&self) -> BTreeMap<&'static str, gst::Pad> {
         self.targets.linked()
     }
@@ -251,6 +225,7 @@ impl Producer {
     }
 
     /// Stops everything and lets go of the pipeline.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn teardown(self) {
         let _ = self.pipeline.set_state(gst::State::Null);
     }
@@ -315,6 +290,7 @@ struct Targets {
 }
 
 impl Targets {
+    #[cfg_attr(not(test), allow(dead_code))]
     fn linked(&self) -> BTreeMap<&'static str, gst::Pad> {
         let mut linked = BTreeMap::new();
         if let Some(pad) = self
@@ -839,9 +815,7 @@ mod tests {
             "audiotestsrc",
             "avenc_aac",
         ] {
-            if gst::ElementFactory::find(factory).is_none() {
-                return None;
-            }
+            gst::ElementFactory::find(factory)?;
         }
         let path = dir.join("av.mp4");
         let pipeline = gst::parse::launch(&format!(

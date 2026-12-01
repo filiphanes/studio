@@ -27,7 +27,6 @@ mod engine_context;
 mod gl;
 mod holds;
 mod kv;
-mod layermixer;
 mod mixer;
 mod owner;
 mod probe;
@@ -122,7 +121,6 @@ fn register_plugins() -> anyhow::Result<()> {
     // revision: gate, compressor, equalizer, limiter, ducker, deesser, delay, stereo, cleanup,
     // declipper, meter and broadcast processor.
     gststromdsp::plugin_register_static().context("cannot register the stromdsp plugin")?;
-    layermixer::register().context("cannot register the layermixer element")?;
     Ok(())
 }
 

@@ -143,7 +143,7 @@ function blankState(front) {
     take: null, // the running take: see `takeTo`
     mixPos: 0, // the fader's position while a manual take runs
     fade: null, // `{ from, to, startedAt, duration, easing }` of the visibility
-    tweens: {}, // `transform` and `levels` tweens in progress: `{ from, to, startedAt, duration, easing }`
+    tweens: {}, // `transform` tweens in progress: `{ from, to, startedAt, duration, easing }`
     shown: null, // the LayerLive record last written
   };
 }
@@ -410,8 +410,7 @@ function write(s, prop, value, at, changes) {
     case 'fade':
       s.keys.fade = value;
       return;
-    case 'transform':
-    case 'levels': {
+    case 'transform': {
       const prev = s.keys[prop];
       s.keys[prop] = value;
       const timing = isObj(value) ? value.tween : undefined;
@@ -497,10 +496,8 @@ function settle(s, at, changes) {
     else break;
   }
   if (s.fade && at >= s.fade.startedAt + s.fade.duration) s.fade = null;
-  for (const k of ['transform', 'levels']) {
-    const tw = s.tweens[k];
-    if (tw && at >= tw.startedAt + tw.duration) delete s.tweens[k];
-  }
+  const transform = s.tweens.transform;
+  if (transform && at >= transform.startedAt + transform.duration) delete s.tweens.transform;
 }
 
 /** The mixer's entry for derive.js: the picture's side, the transition, and what each side holds and runs. */
@@ -539,10 +536,8 @@ function liveOf(s) {
   const air = recOf(s, 'air');
   const inputs = [s.air.producer, s.back.producer].filter((p) => p?.type === 'input' && p.input).map((p) => p.input);
   const tweens = {};
-  for (const k of ['transform', 'levels']) {
-    const tw = s.tweens[k];
-    if (tw) tweens[k] = { from: tw.from, to: tw.to, startedAt: tw.startedAt, duration: tw.duration, easing: tw.easing };
-  }
+  const transform = s.tweens.transform;
+  if (transform) tweens.transform = { from: transform.from, to: transform.to, startedAt: transform.startedAt, duration: transform.duration, easing: transform.easing };
   const rec = {
     producer: s.air.producer ?? null,
     next: s.back.producer ?? null,
@@ -615,9 +610,7 @@ export function startLayer(stored = {}, at, { front = 'a' } = {}) {
     if (isObj(live.fade) && Number.isFinite(live.fade.startedAt) && live.fade.duration > 0) {
       s.fade = { from: num(live.fade.from, 0), to: num(live.fade.to, 0), startedAt: live.fade.startedAt, duration: live.fade.duration, easing: live.fade.easing ?? 'linear' };
     }
-    if (isObj(live.tweens)) {
-      for (const k of ['transform', 'levels']) if (isObj(live.tweens[k])) s.tweens[k] = clone(live.tweens[k]);
-    }
+    if (isObj(live.tweens) && isObj(live.tweens.transform)) s.tweens.transform = clone(live.tweens.transform);
     if (!s.take) placeBack(s, s.keys.next ?? null, at);
   } else {
     s.air.producer = s.keys.producer ?? null;

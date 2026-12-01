@@ -173,8 +173,8 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
       mixer,
       front,
       sides,
-      times: { transform: finite(props.get('transform')?.updated), levels: finite(props.get('levels')?.updated), on: finite(props.get('on')?.updated), transition: finite(mixer.at) },
-      state: { transform: value('transform'), blend: value('blend'), levels: value('levels'), on: value('on'), fade: value('fade'), transition: mixer.transition ?? null },
+      times: { transform: finite(props.get('transform')?.updated), on: finite(props.get('on')?.updated), transition: finite(mixer.at) },
+      state: { transform: value('transform'), blend: value('blend'), on: value('on'), fade: value('fade'), transition: mixer.transition ?? null },
     };
   };
   for (const c of st.channels.keys()) {

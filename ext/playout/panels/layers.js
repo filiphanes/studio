@@ -5,7 +5,7 @@
  * `…live` record, and every control writes the key the manifest declares — `on`, `blend`, `volume` and the
  * transport keys. The list is the shared data table (`@studio/table`), so columns can be hidden, resized,
  * reordered and their setup is saved in the workspace layout. Clicking a row selects the layer for the
- * Inspector (../selection.js), which edits `transform`, `key`, `levels`, `transition` and the audio strip;
+ * Inspector (../selection.js), which edits `transform`, `transition` and the audio strip;
  * double-clicking the label edits it in place. Play, stop and clear are the layer commands
  * (`command.playout.*`), clear behind a press-and-hold. A media library item or an output page dropped on a
  * row becomes the layer's `next` (`ctx.ui.cueDrop`), never a local mirror. The red bar is on air (a visible

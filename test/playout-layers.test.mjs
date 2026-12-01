@@ -11,7 +11,6 @@ import {
   colorToUint,
   GROUPS,
   layerProps,
-  levelsGroup,
   lookGroup,
   propKey,
   transformGroup,
@@ -24,13 +23,11 @@ import { layerTransport, transportKey, transportRecord } from '../ext/playout/se
 
 const T = 1764150000000.5; // a hub ms write time
 
-/** The value names the T22 groups may write: the pad properties of GSTREAMER.md §2.4, the T34 names included. */
+/** The value names the groups may write: the pad properties the engine implements (GSTREAMER.md §2.4). */
 const ENGINE_PAD_PROPS = new Set([
   'x', 'y', 'width', 'height', 'anchor-x', 'anchor-y', 'rotation',
-  'corner-tl-x', 'corner-tl-y', 'corner-tr-x', 'corner-tr-y', 'corner-br-x', 'corner-br-y', 'corner-bl-x', 'corner-bl-y', 'perspective',
-  'crop-left', 'crop-top', 'crop-right', 'crop-bottom', 'clip-x', 'clip-y', 'clip-width', 'clip-height',
+  'crop-left', 'crop-top', 'crop-right', 'crop-bottom',
   'opacity', 'visibility', 'blend',
-  'brightness', 'contrast', 'saturation', 'gamma', 'in-min', 'in-max', 'out-min', 'out-max',
   'transition-style', 'transition-position', 'transition-color', 'wipe-pattern', 'wipe-softness', 'wipe-border', 'wipe-border-color', 'transition-reverse',
 ]);
 
@@ -44,24 +41,21 @@ test('key shape: gst.channel.<c>.prop.mix.<pad>.<group>, pads sink_2n (a) and si
     'gst.channel.main.prop.wipe_10_b.wipe',
     'gst.channel.main.prop.mix.sink_20.transform',
     'gst.channel.main.prop.mix.sink_20.look',
-    'gst.channel.main.prop.mix.sink_20.levels',
     'gst.channel.main.prop.mix.sink_20.visibility',
     'gst.channel.main.prop.mix.sink_20.transition',
     'gst.channel.main.prop.mix.sink_21.transform',
     'gst.channel.main.prop.mix.sink_21.look',
-    'gst.channel.main.prop.mix.sink_21.levels',
     'gst.channel.main.prop.mix.sink_21.visibility',
   ]);
   assert.deepEqual([...new Set(keys.map((k) => k.split('.').pop()))].sort(), [...GROUPS, 'wipe'].sort());
   // Only the a pad carries the transition (§2.4), the b side carries the wipe uniforms, and `sides` narrows the pads.
-  assert.deepEqual(layerProps('main', 2, {}, {}, { sides: ['b'] }).map((e) => e.key.split('.').slice(-2).join('.')), ['wipe_2_b.wipe', 'sink_5.transform', 'sink_5.look', 'sink_5.levels', 'sink_5.visibility']);
+  assert.deepEqual(layerProps('main', 2, {}, {}, { sides: ['b'] }).map((e) => e.key.split('.').slice(-2).join('.')), ['wipe_2_b.wipe', 'sink_5.transform', 'sink_5.look', 'sink_5.visibility']);
 });
 
 test('every property is a §2.4 engine name and belongs to exactly one group', () => {
   const full = layerProps('main', 1, {
-    transform: { x: 0.1, y: 0.2, width: 0.5, height: 0.5, anchorX: 0.5, anchorY: 0.5, rotation: 45, perspective: { tl: [0, 0], tr: [1, 0], br: [1, 1], bl: [0, 1] }, crop: { left: 0.1, top: 0, right: 0, bottom: 0 }, clip: { x: 0, y: 0, width: 1, height: 1 }, opacity: 0.5 },
+    transform: { x: 0.1, y: 0.2, width: 0.5, height: 0.5, anchorX: 0.5, anchorY: 0.5, rotation: 45, crop: { left: 0.1, top: 0, right: 0, bottom: 0 }, opacity: 0.5 },
     blend: 'screen',
-    levels: { brightness: 1, contrast: 1, saturation: 1, gamma: 1, inMin: 0, inMax: 1, outMin: 0, outMax: 1 },
     on: true,
     transition: { style: 'wipe', position: 0.5, color: '#ff0000', wipe: { pattern: 2 } },
   }, {}, { sides: ['a'] });
@@ -78,50 +72,35 @@ test('every property is a §2.4 engine name and belongs to exactly one group', (
   assert.equal(owner.size, ENGINE_PAD_PROPS.size, `every pad property is mapped: missing ${[...ENGINE_PAD_PROPS].filter((p) => !owner.has(p))}`);
 });
 
-test('transform: every field → its engine name (normalized, degrees, crop fractions, corner pin, clip)', () => {
+test('transform: every field → its engine name (normalized, degrees, crop fractions)', () => {
   const g = transformGroup({
     x: 0.25, y: -0.1, width: 0.5, height: 0.4, anchorX: 0.5, anchorY: 1, rotation: -30,
-    perspective: { tl: [0.1, 0.2], tr: [0.9, 0.05], br: [0.95, 0.85], bl: [0.02, 0.99] },
     crop: { left: 0.1, top: 0.2, right: 0.3, bottom: 0.4 },
-    clip: { x: 0.05, y: 0.06, width: 0.7, height: 0.8 },
     opacity: 0.3,
   });
   assert.deepEqual(g, {
     values: {
       x: 0.25, y: -0.1, width: 0.5, height: 0.4, 'anchor-x': 0.5, 'anchor-y': 1, rotation: -30,
       'crop-left': 0.1, 'crop-top': 0.2, 'crop-right': 0.3, 'crop-bottom': 0.4,
-      perspective: true,
-      'corner-tl-x': 0.1, 'corner-tl-y': 0.2, 'corner-tr-x': 0.9, 'corner-tr-y': 0.05,
-      'corner-br-x': 0.95, 'corner-br-y': 0.85, 'corner-bl-x': 0.02, 'corner-bl-y': 0.99,
-      'clip-x': 0.05, 'clip-y': 0.06, 'clip-width': 0.7, 'clip-height': 0.8,
     },
   });
   assert.ok(!('opacity' in g.values), 'opacity is in look, not transform');
-  // Without a corner pin: perspective off, no corner values; without a clip: a clip of width 0 (no clip).
   const flat = transformGroup({ x: 0, y: 0, width: 1, height: 1, anchorX: 0, anchorY: 0, rotation: 0, crop: { left: 0, top: 0, right: 0, bottom: 0 }, opacity: 1 });
-  assert.equal(flat.values.perspective, false);
-  assert.ok(!Object.keys(flat.values).some((k) => k.startsWith('corner-')));
-  assert.deepEqual([flat.values['clip-x'], flat.values['clip-y'], flat.values['clip-width'], flat.values['clip-height']], [0, 0, 0, 0]);
+  assert.deepEqual(flat.values, { x: 0, y: 0, width: 1, height: 1, 'anchor-x': 0, 'anchor-y': 0, rotation: 0, 'crop-left': 0, 'crop-top': 0, 'crop-right': 0, 'crop-bottom': 0 });
 });
 
 test('look: opacity (from transform) and blend; visibility is its own group from on/fade', () => {
   assert.deepEqual(lookGroup({ opacity: 0.4 }, 'multiply'), { values: { opacity: 0.4, blend: 'multiply' } });
-  for (const blend of ['normal', 'add', 'subtract', 'multiply', 'screen', 'overlay', 'softLight', 'luminosity']) {
+  for (const blend of ['normal', 'add', 'multiply', 'screen']) {
     assert.equal(lookGroup({}, blend).values.blend, blend);
   }
   assert.deepEqual(visibilityGroup(true), { values: { visibility: 1 } });
   assert.deepEqual(visibilityGroup(false), { values: { visibility: 0 } });
   assert.deepEqual(visibilityGroup(false, { duration: 300, easing: 'easeOutQuad' }, T), { values: { visibility: 0 }, tween: { startedAt: T, duration: 300, easing: 'easeOutQuad' } });
   assert.deepEqual(visibilityGroup(true, { duration: 300 }, T).tween, { startedAt: T, duration: 300, easing: 'linear' });
-  const [, , look, , vis] = layerProps('main', 1, { transform: { opacity: 0.6 }, blend: 'add', on: false }, {}, { sides: ['a'] });
+  const [, , look, vis] = layerProps('main', 1, { transform: { opacity: 0.6 }, blend: 'add', on: false }, {}, { sides: ['a'] });
   assert.deepEqual(look.value.values, { opacity: 0.6, blend: 'add' });
   assert.deepEqual(vis.value.values, { visibility: 0 });
-});
-
-test('levels: every field → in-min/in-max/out-min/out-max and the rest by name', () => {
-  assert.deepEqual(levelsGroup({ brightness: 1.2, contrast: 0.8, saturation: 0, gamma: 2.2, inMin: 0.1, inMax: 0.9, outMin: 0.05, outMax: 0.95 }), {
-    values: { brightness: 1.2, contrast: 0.8, saturation: 0, gamma: 2.2, 'in-min': 0.1, 'in-max': 0.9, 'out-min': 0.05, 'out-max': 0.95 },
-  });
 });
 
 test('transition: style, position, color as 0xRRGGBBAA; wipe-* only for wipe, push and slide', () => {
@@ -146,10 +125,9 @@ test('transition: style, position, color as 0xRRGGBBAA; wipe-* only for wipe, pu
 });
 
 test('tween origins: startedAt is the write time the caller passes, and nothing else', () => {
-  const times = { transform: T, levels: T + 1000, on: T + 2000, transition: T + 3000 };
+  const times = { transform: T, on: T + 2000, transition: T + 3000 };
   const out = Object.fromEntries(layerProps('main', 10, {
     transform: { x: 0.5, opacity: 0.5, tween: { duration: 500, easing: 'easeInOutSine' } },
-    levels: { brightness: 2, tween: { duration: 250, easing: 'easeOutBack' } },
     on: true,
     fade: { duration: 750, easing: 'easeInQuad' },
     transition: { style: 'mix', position: 1, duration: 1000, easing: 'easeOutInCubic', startedAt: 42 },
@@ -157,7 +135,6 @@ test('tween origins: startedAt is the write time the caller passes, and nothing 
   assert.deepEqual(out, {
     transform: { startedAt: T, duration: 500, easing: 'easeInOutSine' },
     look: { startedAt: T, duration: 500, easing: 'easeInOutSine' }, // opacity tweens with its transform write
-    levels: { startedAt: T + 1000, duration: 250, easing: 'easeOutBack' },
     visibility: { startedAt: T + 2000, duration: 750, easing: 'easeInQuad' },
     transition: { startedAt: T + 3000, duration: 1000, easing: 'easeOutInCubic' }, // not the state's own startedAt
   });
@@ -167,7 +144,6 @@ test('tween origins: startedAt is the write time the caller passes, and nothing 
   assert.equal(transformGroup({ x: 1, tween: { duration: 0, easing: 'linear' } }, T).tween, undefined);
   assert.equal(transformGroup({ x: 1, tween: { duration: 500 } }, undefined).tween, undefined);
   assert.equal(transformGroup({ x: 1, tween: { duration: 500 } }, Number.NaN).tween, undefined);
-  assert.equal(levelsGroup({ brightness: 1 }, T).tween, undefined, 'a record without a tween applies now');
   assert.equal(visibilityGroup(false, undefined, T).tween, undefined, 'no fade: a cut');
   assert.equal(transitionGroup({ style: 'mix', position: 0.4 }, T).tween, undefined, 'a mix (T-bar) write sets the position directly');
   // The same record written at another time only moves the origin.
@@ -175,18 +151,16 @@ test('tween origins: startedAt is the write time the caller passes, and nothing 
   assert.equal(transformGroup({ x: 1, tween: { duration: 500 } }, T + 5).tween.startedAt, T + 5);
 });
 
-test('defaults (decision: a group is always complete): a layer with no keys writes the full frame, opacity 1, neutral levels, visible, a resting cut', () => {
+test('defaults (decision: a group is always complete): a layer with no keys writes the full frame, opacity 1, visible, a resting cut', () => {
   const out = Object.fromEntries(layerProps('main', 1, {}, {}, { sides: ['a'] }).map(({ key, value }) => [key.split('.').pop(), value]));
   assert.deepEqual(out, {
     transform: {
       values: {
         x: 0, y: 0, width: 1, height: 1, 'anchor-x': 0, 'anchor-y': 0, rotation: 0,
         'crop-left': 0, 'crop-top': 0, 'crop-right': 0, 'crop-bottom': 0,
-        perspective: false, 'clip-x': 0, 'clip-y': 0, 'clip-width': 0, 'clip-height': 0,
       },
     },
     look: { values: { opacity: 1, blend: 'normal' } },
-    levels: { values: { brightness: 1, contrast: 1, saturation: 1, gamma: 1, 'in-min': 0, 'in-max': 1, 'out-min': 0, 'out-max': 1 } },
     visibility: { values: { visibility: 1 } },
     transition: { values: { 'transition-style': 'cut', 'transition-position': 0, 'transition-color': 0x000000ff } },
     wipe: {
@@ -204,7 +178,7 @@ test('defaults (decision: a group is always complete): a layer with no keys writ
   assert.equal(partial.width, 1);
   assert.equal(partial['crop-right'], 0);
   // A cleared key writes the same group as a layer that never had one.
-  assert.deepEqual(layerProps('main', 1, { transform: undefined, levels: null }), layerProps('main', 1, {}));
+  assert.deepEqual(layerProps('main', 1, { transform: undefined }), layerProps('main', 1, {}));
   // The group shape of every entry is a PropGroup: { values } (+ tween only when there is one).
   for (const { value } of layerProps('main', 1)) assert.deepEqual(Object.keys(value), ['values']);
 });

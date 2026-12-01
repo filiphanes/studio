@@ -143,28 +143,6 @@ impl Holds {
         }
     }
 
-    /// Applies the groups that wait for a pad of an element in `elements`, once that pad exists.
-    pub fn apply_waiting(
-        &mut self,
-        graph: &str,
-        elements: &BTreeMap<String, gst::Element>,
-        timeline: Option<&Timeline>,
-    ) {
-        let waiting: Vec<PropTarget> = self
-            .graphs
-            .get(graph)
-            .into_iter()
-            .flatten()
-            .filter(|(_, held)| held.waiting)
-            .map(|(target, _)| target.clone())
-            .collect();
-        for target in waiting {
-            if let Some(element) = elements.get(&target.element) {
-                self.apply_target(graph, &target, element, timeline);
-            }
-        }
-    }
-
     /// Applies one held group to `element` (or its pad): each property the group wins (no other group of
     /// the same element or pad with a higher revision sets it). A missing pad makes the group wait.
     /// A `glvideomixer` pad is translated from playout's §2.4 names instead (see `apply_mixer`); a `wipe`
@@ -606,10 +584,6 @@ mod tests {
             1.0,
             "held while the pad was missing"
         );
-        let elements = BTreeMap::from([("mix".to_string(), mix.clone())]);
-        holds.apply_waiting("g", &elements, None);
-        assert_eq!(pad.property::<f64>("alpha"), 0.25);
-
         holds.remove("g", &target("mix", Some("sink_0"), "a"));
         assert!(holds.of_element("g", "mix").is_empty());
     }

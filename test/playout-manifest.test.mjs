@@ -38,8 +38,6 @@ const KEYS = {
   'playout.*.layer.*.fade': [false, true],
   'playout.*.layer.*.transform': [false, true],
   'playout.*.layer.*.blend': [false, true],
-  'playout.*.layer.*.key': [false, true],
-  'playout.*.layer.*.levels': [false, true],
   'playout.*.layer.*.gate': [false, true],
   'playout.*.layer.*.comp': [false, true],
   'playout.*.layer.*.eq': [false, true],
@@ -113,9 +111,8 @@ test('manifest: commands, events and streams of §2.5', () => {
   assert.deepEqual(manifest.$defs.layerArg.properties.layer.type, 'integer');
   assert.deepEqual(manifest.$defs.layerArg.required, ['layer']);
   for (const id of ['cut', 'stop', 'pause', 'clear']) assert.equal(manifest.commands[id].input.$ref, '#/$defs/layerArg', id);
-  for (const name of ['error', 'input', 'output', 'ended', 'stinger']) assert.ok(manifest.events[name] && !manifest.events[name].subject, `event.playout.${name}`);
+  for (const name of ['error', 'input', 'output', 'stinger']) assert.ok(manifest.events[name] && !manifest.events[name].subject, `event.playout.${name}`);
   assert.equal(manifest.events.meter.subject, 'playout.*.meter');
-  assert.equal(manifest.events.stats.subject, 'playout.stats');
   // ST09: a stinger is a compound take, so its command takes only the channel and its event carries the result.
   assert.deepEqual(Object.keys(manifest.commands.stinger.input.properties), ['channel']);
   assert.equal(manifest.commands.stinger.input.required, undefined);
@@ -124,7 +121,7 @@ test('manifest: commands, events and streams of §2.5', () => {
   assert.deepEqual(manifest.events.stinger.data.required, ['channel', 'state', 'file']);
   assert.deepEqual(manifest.properties['playout.*.stinger'].required, ['file']);
   const kinds = schemaEntries([manifest]).reduce((acc, e) => ({ ...acc, [e.kind]: (acc[e.kind] ?? 0) + 1 }), {});
-  assert.deepEqual(kinds, { kv: 34, command: 9, event: 5, bus: 3 });
+  assert.deepEqual(kinds, { kv: 32, command: 9, event: 4, bus: 2 });
 });
 
 test('schemas: no oneOf/anyOf anywhere; a union is one object with a type enum', () => {

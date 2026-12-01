@@ -983,7 +983,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-nats",
- "bytemuck",
  "futures-util",
  "glib",
  "gst-plugin-fallbackswitch",
@@ -992,7 +991,6 @@ dependencies = [
  "gst-plugin-stromdsp",
  "gstreamer",
  "gstreamer-app",
- "gstreamer-audio",
  "gstreamer-base",
  "gstreamer-controller",
  "gstreamer-gl",

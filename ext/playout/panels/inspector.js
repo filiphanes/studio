@@ -15,7 +15,7 @@ import { schemaFor } from '@studio/schemas';
 import { clearSelection, selection } from '../selection.js';
 
 /** The layer records the Inspector edits, picture first and sound second (the selecting panel flips the order). */
-const LAYER_RECORDS = ['transform', 'key', 'levels', 'transition', 'gate', 'comp', 'eq'];
+const LAYER_RECORDS = ['transform', 'transition', 'gate', 'comp', 'eq'];
 const AUDIO_RECORDS = ['gate', 'comp', 'eq'];
 
 const CSS = `

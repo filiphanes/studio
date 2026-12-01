@@ -16,8 +16,7 @@ use crate::kv;
 pub const STATUS_KEY: &str = "gst.status";
 
 /// The factories the playout graphs use (§2.5), the browser sources (§2.1, decision 8), the WebRTC
-/// and RTSP paths (§2.2, §2.3) and the channel mixer (`glvideomixer`, A11). `layermixer` is the wgpu
-/// comparison baseline (A11): it is reported too, but no graph uses it. Each is reported in `elements`.
+/// and RTSP paths (§2.2, §2.3) and the channel mixer (`glvideomixer`, A11). Each is reported in `elements`.
 const ELEMENTS: &[&str] = &[
     "videotestsrc",
     "audiotestsrc",
@@ -36,12 +35,9 @@ const ELEMENTS: &[&str] = &[
     "livesync",
     "fallbackswitch",
     "level",
-    "jpegenc",
     "glvideomixer",
     "glshader",
-    "gltransformation",
     "glupload",
-    "layermixer",
     "wpesrc",
     "cefsrc",
     "cefdemux",
@@ -276,20 +272,15 @@ mod tests {
             gpu,
             browser: None,
             display: false,
-            elements: BTreeMap::from([
-                ("videotestsrc", true),
-                ("glvideomixer", true),
-                ("layermixer", false),
-            ]),
+            elements: BTreeMap::from([("videotestsrc", true), ("glvideomixer", true)]),
             encoders_video: vec!["x264enc"],
             encoders_audio: vec![],
         }
     }
 
     #[test]
-    fn the_mixer_is_listed_and_the_comparison_baseline_is_reported_too() {
+    fn the_mixer_is_listed() {
         assert!(ELEMENTS.contains(&"glvideomixer"));
-        assert!(ELEMENTS.contains(&"layermixer"));
     }
 
     /// STROM.md ST01: the twelve `stromdsp-*` factories are in the probe list, so `gst.status.elements`
@@ -351,7 +342,6 @@ mod tests {
         );
         assert_eq!(before["elements"]["videotestsrc"], true);
         assert_eq!(before["elements"]["glvideomixer"], true);
-        assert_eq!(before["elements"]["layermixer"], false);
 
         let after = engine_status(
             &st,

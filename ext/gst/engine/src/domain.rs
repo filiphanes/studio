@@ -89,7 +89,6 @@ pub enum PipelineMessage {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Write {
     Put { key: String, value: Json },
-    Delete { key: String },
     Publish(Publish),
 }
 
@@ -264,6 +263,7 @@ pub struct Engine {
 }
 
 impl Engine {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         inputs: mpsc::UnboundedSender<Input>,
         writes: mpsc::UnboundedSender<Write>,
@@ -368,7 +368,9 @@ impl Engine {
         // re-plug their branches so a branch that was left waiting at the old producer's hold/EOS attaches to
         // the new one.
         let replaced = match &key {
-            UnitKey::Producer(id) if self.units.get(&key).is_some_and(|unit| unit.live.is_some()) => {
+            UnitKey::Producer(id)
+                if self.units.get(&key).is_some_and(|unit| unit.live.is_some()) =>
+            {
                 Some(id.clone())
             }
             _ => None,
@@ -513,12 +515,10 @@ impl Engine {
         match built {
             Ok(target) => {
                 self.units.insert(key.clone(), unit);
-                if let Some(state) = target {
-                    // The bus watch was attached before the start, so its first state arrives after this.
-                    if let Err(err) = state {
-                        self.fail(&key, generation, format!("{err:#}"), None);
-                        return;
-                    }
+                // The bus watch was attached before the start, so its first state arrives after this.
+                if let Some(Err(err)) = target {
+                    self.fail(&key, generation, format!("{err:#}"), None);
+                    return;
                 }
                 self.publish_webrtc(&key);
                 if self
@@ -585,7 +585,7 @@ impl Engine {
                     }
                     None => gst::State::Playing,
                 };
-                producer.set_state(target).map_err(anyhow::Error::from)?;
+                producer.set_state(target)?;
                 unit.live = Some(Live::Producer(producer));
                 Ok(Some(Ok(())))
             }
@@ -666,7 +666,7 @@ impl Engine {
                 let start = if unit.mount.is_some() {
                     Ok(())
                 } else {
-                    consumer.start().map(|()| ())
+                    consumer.start()
                 };
                 unit.live = Some(Live::Consumer(consumer));
                 let _ = id;
@@ -783,10 +783,8 @@ impl Engine {
         match message {
             PipelineMessage::State(state) => {
                 let prerolled = matches!(state, gst::State::Playing | gst::State::Paused);
-                if prerolled {
-                    if let Some(unit) = self.units.get_mut(key) {
-                        unit.failures = 0;
-                    }
+                if prerolled && let Some(unit) = self.units.get_mut(key) {
+                    unit.failures = 0;
                 }
                 if prerolled
                     && let UnitKey::Producer(id) = key
@@ -822,10 +820,10 @@ impl Engine {
             if let Some(follow) = self.transports.get_mut(id) {
                 follow.at_end = true;
             }
-            if let Some(unit) = self.units.get_mut(key) {
-                if let Some(pipeline) = unit.pipeline() {
-                    let _ = pipeline.set_state(gst::State::Paused);
-                }
+            if let Some(unit) = self.units.get_mut(key)
+                && let Some(pipeline) = unit.pipeline()
+            {
+                let _ = pipeline.set_state(gst::State::Paused);
             }
             let since = self.since();
             self.event(key, "eos", None, None);
@@ -901,8 +899,7 @@ impl Engine {
         if matches!(state, "playing" | "paused")
             && let Some(unit) = self.units.get(key)
         {
-            let elements: Option<BTreeMap<String, gst::Element>> =
-                unit.elements().map(|elements| elements.clone());
+            let elements: Option<BTreeMap<String, gst::Element>> = unit.elements().cloned();
             let timeline = self.timeline();
             if let Some(elements) = elements {
                 self.holds
@@ -1253,11 +1250,6 @@ impl Engine {
         let owner = self.units.get(key).and_then(|unit| unit.owner.clone());
         let event = unit_event(key, owner.as_deref(), kind, message, element, self.now());
         self.write(Write::Publish(Publish::json(EVENT_SUBJECT, &event)));
-    }
-
-    fn engine_error(&self, message: &str, code: &str, key: &UnitKey) {
-        let event = engine_error(message, code, Some(&key.spec_key()), self.now());
-        self.write(Write::Publish(Publish::json(ENGINE_ERROR_SUBJECT, &event)));
     }
 
     fn write(&self, write: Write) {

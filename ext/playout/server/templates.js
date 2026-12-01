@@ -544,7 +544,6 @@ export const DECKLINK_KEYERS = Object.freeze(['off', 'internal', 'external']);
 /** The default mode of an output (and the mode of an audio-only output's black filler) and its pixel format. */
 export const DECKLINK_DEFAULT_OUTPUT_MODE = '1080p25';
 export const DECKLINK_AUDIO_ONLY_MODE = DECKLINK_DEFAULT_OUTPUT_MODE;
-export const DECKLINK_AUDIO_ONLY_FORMAT = '8bit-yuv';
 
 /** `videoFormat` nick → the raw format a capsfilter pins for the sink (none for `auto`: the card negotiates). */
 const DECKLINK_FORMAT_CAPS = Object.freeze({ '8bit-yuv': 'UYVY', '10bit-yuv': 'v210', '8bit-argb': 'ARGB', '8bit-bgra': 'BGRA', '10bit-rgb': 'r210' });

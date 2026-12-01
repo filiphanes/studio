@@ -280,6 +280,7 @@ impl Follow {
     }
 
     /// The graph holds still: the record is paused (or blank), or it has stopped at its limit.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn holds(&self) -> bool {
         media_held(&self.record) || self.at_end
     }
@@ -294,25 +295,8 @@ pub fn effective(target: gst::State, holds: bool) -> gst::State {
     }
 }
 
-fn seconds(time: gst::ClockTime) -> f64 {
-    time.nseconds() as f64 / 1e9
-}
-
 fn clock_time(seconds: f64) -> gst::ClockTime {
     gst::ClockTime::from_nseconds((seconds.max(0.0) * 1e9).round() as u64)
-}
-
-/// The media position (s) the pipeline reports.
-pub fn position(pipeline: &gst::Pipeline) -> Option<f64> {
-    pipeline.query_position::<gst::ClockTime>().map(seconds)
-}
-
-/// The media duration (s) the pipeline reports.
-pub fn duration(pipeline: &gst::Pipeline) -> Option<f64> {
-    pipeline
-        .query_duration::<gst::ClockTime>()
-        .map(seconds)
-        .filter(|duration| *duration > 0.0)
 }
 
 /// Gives the sink pads of every sink of the pipeline the running-time offset `offset` (ns).

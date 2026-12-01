@@ -172,7 +172,6 @@ pub async fn write_all(
                 let Some(write) = write else { break };
                 let result = match &write {
                     Write::Put { key, value } => put_json(&store, key, value).await.map(|_| ()),
-                    Write::Delete { key } => store.delete(key).await.map_err(anyhow::Error::from),
                     Write::Publish(message) => publish(&client, message.clone()).await,
                 };
                 if let Err(err) = result {
@@ -200,7 +199,10 @@ mod tests {
     #[test]
     fn a_wildcard_pattern_matches_the_keys_below_its_prefix() {
         assert!(matches_pattern("gst.producer.>", "gst.producer.main"));
-        assert!(matches_pattern("gst.producer.>", "gst.producer.main.status"));
+        assert!(matches_pattern(
+            "gst.producer.>",
+            "gst.producer.main.status"
+        ));
         assert!(!matches_pattern("gst.producer.>", "gst.producer."));
         assert!(!matches_pattern("gst.producer.>", "gst.status"));
         assert!(matches_pattern("gst.status", "gst.status"));

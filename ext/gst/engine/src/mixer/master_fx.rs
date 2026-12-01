@@ -206,34 +206,6 @@ pub struct Image {
 
 #[cfg(test)]
 impl Image {
-    pub fn from_rgba(bytes: &[u8], width: usize, height: usize) -> Self {
-        let pixels = bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|p| {
-                [
-                    f32::from(p[0]) / 255.0,
-                    f32::from(p[1]) / 255.0,
-                    f32::from(p[2]) / 255.0,
-                    f32::from(p[3]) / 255.0,
-                ]
-            })
-            .collect();
-        Self {
-            width,
-            height,
-            pixels,
-        }
-    }
-
-    pub fn to_rgba(&self) -> Vec<u8> {
-        self.pixels
-            .iter()
-            .flat_map(|p| p.iter().map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
-            .collect()
-    }
-
     fn at(&self, x: usize, y: usize) -> [f32; 4] {
         self.pixels[y * self.width + x]
     }

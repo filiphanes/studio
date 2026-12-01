@@ -5,8 +5,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use tokio::sync::mpsc;
-
 use crate::kv::Event;
 
 /// The last status of each owner, by owner id.
@@ -61,25 +59,6 @@ pub fn track(owners: &Owners, event: Event) {
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
     owners.set(owner, status);
-}
-
-/// Keeps `owners` in step with the status records delivered on `events`.
-pub async fn run(mut events: mpsc::UnboundedReceiver<Event>, owners: Owners) {
-    while let Some(event) = events.recv().await {
-        let Event::Change(change) = event else {
-            continue;
-        };
-        let Some(owner) = owner_of(&change.key) else {
-            continue;
-        };
-        let status = change
-            .value
-            .as_ref()
-            .and_then(|record| record.get("status"))
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned);
-        owners.set(owner, status);
-    }
 }
 
 #[cfg(test)]

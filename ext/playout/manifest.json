@@ -292,55 +292,6 @@
           "descriptionKey": "schemas.transform.rotation.description",
           "default": 0
         },
-        "perspective": {
-          "type": "object",
-          "titleKey": "schemas.transform.perspective",
-          "descriptionKey": "schemas.transform.perspective.description",
-          "properties": {
-            "tl": {
-              "type": "array",
-              "titleKey": "schemas.transform.perspective.tl",
-              "items": {
-                "type": "number"
-              },
-              "minItems": 2,
-              "maxItems": 2
-            },
-            "tr": {
-              "type": "array",
-              "titleKey": "schemas.transform.perspective.tr",
-              "items": {
-                "type": "number"
-              },
-              "minItems": 2,
-              "maxItems": 2
-            },
-            "br": {
-              "type": "array",
-              "titleKey": "schemas.transform.perspective.br",
-              "items": {
-                "type": "number"
-              },
-              "minItems": 2,
-              "maxItems": 2
-            },
-            "bl": {
-              "type": "array",
-              "titleKey": "schemas.transform.perspective.bl",
-              "items": {
-                "type": "number"
-              },
-              "minItems": 2,
-              "maxItems": 2
-            }
-          },
-          "required": [
-            "tl",
-            "tr",
-            "br",
-            "bl"
-          ]
-        },
         "crop": {
           "type": "object",
           "titleKey": "schemas.transform.crop",
@@ -376,37 +327,6 @@
             }
           }
         },
-        "clip": {
-          "type": "object",
-          "titleKey": "schemas.transform.clip",
-          "descriptionKey": "schemas.transform.clip.description",
-          "properties": {
-            "x": {
-              "type": "number",
-              "titleKey": "schemas.transform.x"
-            },
-            "y": {
-              "type": "number",
-              "titleKey": "schemas.transform.y"
-            },
-            "width": {
-              "type": "number",
-              "titleKey": "schemas.width",
-              "minimum": 0
-            },
-            "height": {
-              "type": "number",
-              "titleKey": "schemas.height",
-              "minimum": 0
-            }
-          },
-          "required": [
-            "x",
-            "y",
-            "width",
-            "height"
-          ]
-        },
         "opacity": {
           "type": "number",
           "titleKey": "schemas.transform.opacity",
@@ -439,189 +359,17 @@
       "enum": [
         "normal",
         "add",
-        "subtract",
         "multiply",
-        "screen",
-        "overlay",
-        "softLight",
-        "hardLight",
-        "colorDodge",
-        "colorBurn",
-        "darken",
-        "lighten",
-        "difference",
-        "exclusion",
-        "hue",
-        "saturation",
-        "color",
-        "luminosity"
+        "screen"
       ],
       "x-ui": {
         "labels": {
           "normal": "blend.normal",
           "add": "blend.add",
-          "subtract": "blend.subtract",
           "multiply": "blend.multiply",
-          "screen": "blend.screen",
-          "overlay": "blend.overlay",
-          "softLight": "blend.softLight",
-          "hardLight": "blend.hardLight",
-          "colorDodge": "blend.colorDodge",
-          "colorBurn": "blend.colorBurn",
-          "darken": "blend.darken",
-          "lighten": "blend.lighten",
-          "difference": "blend.difference",
-          "exclusion": "blend.exclusion",
-          "hue": "blend.hue",
-          "saturation": "blend.saturation",
-          "color": "blend.color",
-          "luminosity": "blend.luminosity"
+          "screen": "blend.screen"
         }
       }
-    },
-    "playout.*.layer.*.key": {
-      "type": "object",
-      "titleKey": "schemas.layer.key",
-      "descriptionKey": "schemas.layer.key.description",
-      "properties": {
-        "mode": {
-          "type": "string",
-          "titleKey": "schemas.key.mode",
-          "default": "none",
-          "enum": [
-            "none",
-            "luma",
-            "chroma",
-            "matte"
-          ],
-          "x-ui": {
-            "labels": {
-              "none": "key.none",
-              "luma": "key.luma",
-              "chroma": "key.chroma",
-              "matte": "key.matte"
-            }
-          }
-        },
-        "color": {
-          "type": "string",
-          "titleKey": "schemas.key.color",
-          "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
-          "x-ui": {
-            "widget": "color"
-          }
-        },
-        "similarity": {
-          "type": "number",
-          "titleKey": "schemas.key.similarity",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "smoothness": {
-          "type": "number",
-          "titleKey": "schemas.key.smoothness",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "spill": {
-          "type": "number",
-          "titleKey": "schemas.key.spill",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "clip": {
-          "type": "number",
-          "titleKey": "schemas.key.clip",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "gain": {
-          "type": "number",
-          "titleKey": "schemas.key.gain",
-          "minimum": 0
-        },
-        "invert": {
-          "type": "boolean",
-          "titleKey": "schemas.key.invert"
-        }
-      },
-      "required": [
-        "mode"
-      ]
-    },
-    "playout.*.layer.*.levels": {
-      "type": "object",
-      "titleKey": "schemas.layer.levels",
-      "descriptionKey": "schemas.layer.levels.description",
-      "properties": {
-        "brightness": {
-          "type": "number",
-          "titleKey": "schemas.levels.brightness",
-          "minimum": 0,
-          "default": 1
-        },
-        "contrast": {
-          "type": "number",
-          "titleKey": "schemas.levels.contrast",
-          "minimum": 0,
-          "default": 1
-        },
-        "saturation": {
-          "type": "number",
-          "titleKey": "schemas.levels.saturation",
-          "minimum": 0,
-          "default": 1
-        },
-        "gamma": {
-          "type": "number",
-          "titleKey": "schemas.levels.gamma",
-          "minimum": 0.01,
-          "default": 1
-        },
-        "inMin": {
-          "type": "number",
-          "titleKey": "schemas.levels.inMin",
-          "minimum": 0,
-          "maximum": 1,
-          "default": 0
-        },
-        "inMax": {
-          "type": "number",
-          "titleKey": "schemas.levels.inMax",
-          "minimum": 0,
-          "maximum": 1,
-          "default": 1
-        },
-        "outMin": {
-          "type": "number",
-          "titleKey": "schemas.levels.outMin",
-          "minimum": 0,
-          "maximum": 1,
-          "default": 0
-        },
-        "outMax": {
-          "type": "number",
-          "titleKey": "schemas.levels.outMax",
-          "minimum": 0,
-          "maximum": 1,
-          "default": 1
-        },
-        "tween": {
-          "$ref": "#/$defs/timing",
-          "titleKey": "schemas.tween",
-          "descriptionKey": "schemas.tween.description"
-        }
-      },
-      "required": [
-        "brightness",
-        "contrast",
-        "saturation",
-        "gamma",
-        "inMin",
-        "inMax",
-        "outMin",
-        "outMax"
-      ]
     },
     "playout.*.layer.*.gate": {
       "type": "object",
@@ -1001,29 +749,6 @@
           "properties": {
             "transform": {
               "titleKey": "schemas.layer.transform",
-              "properties": {
-                "from": {
-                  "titleKey": "schemas.live.from"
-                },
-                "to": {
-                  "titleKey": "schemas.live.to"
-                },
-                "startedAt": {
-                  "type": "number",
-                  "titleKey": "schemas.startedAt"
-                },
-                "duration": {
-                  "type": "number",
-                  "titleKey": "schemas.duration",
-                  "minimum": 0
-                },
-                "easing": {
-                  "$ref": "#/$defs/easing"
-                }
-              }
-            },
-            "levels": {
-              "titleKey": "schemas.layer.levels",
               "properties": {
                 "from": {
                   "titleKey": "schemas.live.from"
@@ -2910,29 +2635,6 @@
         ]
       }
     },
-    "ended": {
-      "data": {
-        "type": "object",
-        "properties": {
-          "channel": {
-            "type": "string",
-            "titleKey": "schemas.layerArg.channel"
-          },
-          "layer": {
-            "type": "integer",
-            "titleKey": "schemas.layerArg.layer"
-          },
-          "file": {
-            "type": "string",
-            "titleKey": "schemas.producer.file"
-          }
-        },
-        "required": [
-          "channel",
-          "layer"
-        ]
-      }
-    },
     "meter": {
       "subject": "playout.*.meter",
       "data": {
@@ -3011,13 +2713,6 @@
           "channels",
           "time"
         ]
-      }
-    },
-    "stats": {
-      "subject": "playout.stats",
-      "data": {
-        "type": "object",
-        "descriptionKey": "events.stats.description"
       }
     },
     "stinger": {

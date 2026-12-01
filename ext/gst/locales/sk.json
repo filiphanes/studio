@@ -10,7 +10,7 @@
   "schemas.propGroup.tween.startedAt.description": "Čas hubu v ms, keď sa animácia začne.",
   "schemas.propGroup.tween.duration": "Trvanie",
   "schemas.propGroup.tween.easing": "Priebeh",
-  "schemas.propGroup.tween.easing.description": "Krivka priebehu: 41 názvov signálu tween elementu layermixer (§2.4).",
+  "schemas.propGroup.tween.easing.description": "Krivka priebehu: jeden zo 41 názvov kriviek (§2.4).",
   "schemas.propGroup.tween.from": "Od",
   "schemas.propGroup.tween.from.description": "Voliteľné počiatočné hodnoty; bez nich sa animácia začína na aktuálnych hodnotách.",
   "schemas.transport": "Transport",

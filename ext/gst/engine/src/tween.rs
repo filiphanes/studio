@@ -6,8 +6,7 @@
 //! (`crate::easing`); the other values apply at once, and a tween that has already run out lands on its
 //! final value.
 //!
-//! **How a property animates.** A `layermixer` pad gets its element's `tween` action signal (§2.4), which
-//! evaluates the easing on every output frame. Any other element or pad gets a GstController
+//! **How a property animates.** An element or pad gets a GstController
 //! `InterpolationControlSource` bound absolutely (`DirectControlBinding::new_absolute`): mode linear for
 //! `linear`, cubic otherwise, with control points at `start` and `start + duration` in running time
 //! (`clock::hub_ms_to_running_time` on the shared base time) **and** points sampled from the easing in
@@ -18,8 +17,7 @@
 //! which is its running time on the engine's live pipelines).
 //!
 //! **A direct value** (no tween, a run-out tween, a non-numeric value, or a property GstController cannot
-//! drive) removes the property's control binding first, so an older tween stops overwriting it, and on a
-//! `layermixer` pad setting the property cancels that pad's tween.
+//! drive) removes the property's control binding first, so an older tween stops overwriting it.
 
 use anyhow::{anyhow, ensure};
 use gst::glib;
@@ -221,8 +219,6 @@ impl Tween {
 pub enum Applied {
     /// Set now (no tween, a run-out tween, a non-numeric value, or a property that cannot be animated).
     Set,
-    /// Handed to a `layermixer`'s `tween` signal.
-    Signal,
     /// Bound to a GstController control source.
     Controlled,
 }
@@ -262,39 +258,10 @@ pub fn apply(
         None => None,
     };
     let current = || current_f64(object, prop).unwrap_or(to);
-    let mut animation = Tween::new(tween, from.unwrap_or_else(current), to, timeline);
+    let animation = Tween::new(tween, from.unwrap_or_else(current), to, timeline);
     if animation.done_at(timeline.now_ns()) {
         set(object, &spec, json)?;
         return Ok(Applied::Set);
-    }
-
-    if let Some(mixer) = layermixer_of(object) {
-        // The signal takes its `from` from the pad's value when it is emitted, and a running time that
-        // cannot be negative: a tween that began before the base time starts from its value at 0.
-        if animation.start < 0 {
-            animation.from = animation.value_at(0);
-            animation.duration = animation.end() as u64;
-            animation.start = 0;
-            set(object, &spec, &Json::from(animation.from))?;
-        } else if let Some(from) = from {
-            set(object, &spec, &Json::from(from))?;
-        }
-        let pad = object.name();
-        let accepted = mixer.emit_by_name::<bool>(
-            "tween",
-            &[
-                &pad.as_str(),
-                &prop,
-                &animation.to,
-                &(animation.start as u64),
-                &animation.duration,
-                &animation.easing.as_str(),
-            ],
-        );
-        if accepted {
-            return Ok(Applied::Signal);
-        }
-        // Not a tweenable double of the mixer (`layer` is a uint): the generic path below.
     }
 
     if let Some(binding) = object.control_binding(prop) {
@@ -386,14 +353,6 @@ fn set(object: &gst::Object, spec: &glib::ParamSpec, json: &Json) -> anyhow::Res
     let value = crate::props::to_value(spec, json).map_err(|err| anyhow!("{prop}: {err}"))?;
     object.set_property_from_value(prop, &value);
     Ok(())
-}
-
-/// The `layermixer` whose sink pad `object` is.
-fn layermixer_of(object: &gst::Object) -> Option<gst::Element> {
-    let pad = object.downcast_ref::<gst::Pad>()?;
-    let element = pad.parent_element()?;
-    let factory = element.factory()?;
-    (factory.name() == "layermixer").then_some(element)
 }
 
 fn is_numeric(ty: glib::Type) -> bool {
@@ -678,35 +637,5 @@ mod tests {
             Applied::Set
         );
         assert!(apply(object, "no-such-prop", &json!(1), None, None).is_err());
-    }
-
-    #[test]
-    fn a_layermixer_pad_is_tweened_by_its_signal() {
-        let timeline = timeline_now();
-        let _ = crate::layermixer::register();
-        let mixer = gst::ElementFactory::make("layermixer").build().unwrap();
-        let pad = mixer.request_pad_simple("sink_%u").unwrap();
-        let object = pad.upcast_ref::<gst::Object>();
-        let spec = TweenSpec {
-            started_at: hub_now(&timeline) + 100.0,
-            duration: 500.0,
-            easing: "easeOutCubic".into(),
-            from: serde_json::from_value(json!({ "opacity": 0.25 })).unwrap(),
-        };
-        assert_eq!(
-            apply(object, "opacity", &json!(1.0), Some(&spec), Some(&timeline)).unwrap(),
-            Applied::Signal
-        );
-        assert_eq!(
-            pad.property::<f64>("opacity"),
-            0.25,
-            "`from` is set before the signal"
-        );
-        assert!(object.control_binding("opacity").is_none());
-        // `layer` is a uint the signal does not tween: it takes the generic path (the pad's properties are
-        // not controllable, so its final value applies).
-        let applied = apply(object, "layer", &json!(4), Some(&spec), Some(&timeline)).unwrap();
-        assert_eq!(applied, Applied::Set);
-        assert_eq!(pad.property::<u32>("layer"), 4);
     }
 }

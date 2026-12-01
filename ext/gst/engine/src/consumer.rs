@@ -170,14 +170,6 @@ impl Consumer {
         }
     }
 
-    pub fn id(&self) -> &str {
-        &self.spec.id
-    }
-
-    pub fn spec(&self) -> &ConsumerSpec {
-        &self.spec
-    }
-
     pub fn pipeline(&self) -> Option<&gst::Pipeline> {
         self.pipeline.as_ref()
     }
@@ -197,6 +189,7 @@ impl Consumer {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn is_mounted(&self) -> bool {
         self.mount_pipeline().is_some()
     }
@@ -210,6 +203,7 @@ impl Consumer {
         Ok(())
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn set_state(&self, state: gst::State) -> anyhow::Result<()> {
         if let Some(pipeline) = &self.pipeline {
             pipeline
@@ -319,14 +313,14 @@ fn link_input(
         .build()
         .map_err(|_| anyhow!("consumer {id:?}: the queue element is missing"))?;
     if kind == "v" {
-        let _ = queue.set_property("max-size-buffers", 2u32);
-        let _ = queue.set_property("max-size-bytes", 0u32);
-        let _ = queue.set_property("max-size-time", 0u64);
-        let _ = queue.set_property_from_str("leaky", "downstream");
+        queue.set_property("max-size-buffers", 2u32);
+        queue.set_property("max-size-bytes", 0u32);
+        queue.set_property("max-size-time", 0u64);
+        queue.set_property_from_str("leaky", "downstream");
     } else {
-        let _ = queue.set_property("max-size-buffers", 4u32);
-        let _ = queue.set_property("max-size-bytes", 0u32);
-        let _ = queue.set_property("max-size-time", 0u64);
+        queue.set_property("max-size-buffers", 4u32);
+        queue.set_property("max-size-bytes", 0u32);
+        queue.set_property("max-size-time", 0u64);
     }
     pipeline.add_many([&src, &queue])?;
     gst::Element::link(&src, &queue)?;

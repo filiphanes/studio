@@ -58,7 +58,7 @@ held groups.
 
 **Owner decision (A9):** a generic tween keeps its two control points and adds samples of its easing between
 them, because two points alone make cubic interpolation linear (`GSTREAMER.md` §2.1a). The 41 easings therefore
-work on ordinary elements; layermixer pads use their tween signal.
+work on ordinary elements and pads.
 
 `gst.producer.<id>.prop.<el>.<group>`, `gst.channel.<c>.prop.<el>.<group>` and `gst.consumer.<o>.prop.<el>.<group>`
 (elements) and the same with `<el>.<pad>.<group>` (pads) are told apart by their number of tokens; any other key
@@ -75,10 +75,7 @@ sets the same property is not applied again until the element is built again).
   out (`startedAt + duration` before now), the values are set now. With a tween, numeric values animate and the
   other values are set at once (when the group is applied, also for a `startedAt` in the future). Without a
   hub clock sample a tween cannot be placed, and its final values apply.
-- **`layermixer` pads** get the element's `tween` signal for each double: `from` (when given) is set first,
-  and a tween that began before the shared base time starts at running time 0 from its value there. A pad
-  property the signal does not take (`layer`) goes the generic way.
-- **Every other element or pad** gets a GstController `InterpolationControlSource` bound with
+- **Every element or pad** gets a GstController `InterpolationControlSource` bound with
   `DirectControlBinding::new_absolute`: linear mode for `linear`, cubic otherwise, with control points at
   `start` and `start + duration` in running time (`hub_ms_to_running_time` on the shared base time). For a
   non-linear easing the points also sample the easing in between: every 10 ms (16 to 1000 segments), halved
@@ -92,8 +89,7 @@ sets the same property is not applied again until the element is built again).
   controllable gets its final value.
 
 **Measured** (`cargo test tween::tests -- --nocapture`): the control-point source reproduces every easing
-within 1.7e-3 through GStreamer's controller, and `a_layermixer_pad_is_tweened_by_its_signal` follows the
-element's own tween signal on a live pad (`src/tween.rs`).
+within 1.7e-3 through GStreamer's controller (`src/tween.rs`).
 
 ## Transport following (T14)
 
@@ -147,7 +143,7 @@ the JavaScript ports within 1e-9, and `a_plan_aims_ahead_wraps_a_loop_and_stops_
 `a_loop_compares_the_phase_across_its_boundary` and `a_held_transport_pauses_a_playing_graph_only` cover the
 seek plan, the loop wrap and the held limit (`src/transport.rs`).
 
-## Meters, telemetry and the tap helper (T15)
+## Meters, telemetry and delivery (T15)
 
 - **Meter** (`meter: { subject, elements }` on a Channel spec): every listed element must be a `level`; the
   builder sets `post-messages=true` and `interval=40 ms`. The channel's bus watch keeps each element's last
@@ -158,10 +154,6 @@ seek plan, the loop wrap and the held limit (`src/transport.rs`).
   pipeline's bus).
 - **Loudness** (`loudness: { subject, element?, interval }`): the channel's `stromdsp-meter` (`mmeter`) posts
   its message on the channel's bus and the engine publishes the ST03 JSON shape (below).
-- **Tap helper.** `streams.rs` keeps the tap chain from the pre-GST.md engine (leaky `queue` → `videorate` with
-  `drop-only`/`skip-to-first` → framerate capsfilter → `videoscale` bilinear → `jpegenc` at quality 80 →
-  appsink) and its tests, but the three primitive specs carry no tap and nothing in playout uses one: previews
-  are ordinary Consumers. The dead code waits for a per-element tap declaration.
 - **Telemetry:** `gst.event` (JSON) on every error, warning, end of stream and reported state change of a unit,
   `{ kind, id, owner, type, message?, element?, time }` (`kind`/`id` are the primitive and its id, `type` the
   message kind, `owner` from the spec and `null` when it has none). A missing element or a failed start is a
@@ -414,112 +406,11 @@ passthrough switches (`a_channel_hot_plugs_and_releases_colour_branches`). The G
 with the removed reconciler tests; the shared fragment and the uniform mapping are what the suite checks now.
 The CPU references are in `src/mixer/master_fx.rs`.
 
-**Measurement.** `examples/st07_master_fx.rs` runs eight live 1080p50 layers through the mixer and the
-pass on this machine (Apple M5 Pro, GStreamer 1.28.9, GL 4.1 Metal). 10 s, after a 2 s warm-up and before
-the last second: **350/350 frames at 50.0 fps for both `none` and `glitch` at the peak, worst PTS gap
-20.0 ms** (one frame). No software GL path is measured: A11 has none, so the reference comparison is CPU
-math against the GPU, not software GL against hardware.
-
-## `layermixer` (T17)
-
-> **Superseded** (`GSTREAMER.md` §2.1a A11). The mixer is `glvideomixer` with `glshader` passes. The element below is what was built and measured. It stays as the comparison baseline for performance and capabilities (S1, step 5). No channel uses it, and no task extends it.
-
-The §2.4 mixer, phase-2 scope: a `VideoAggregator` subclass in Rust that renders with wgpu
-(`src/layermixer/`: `mod.rs` the element and its pads, `gpu.rs` the renderer and its WGSL, `math.rs`
-the pure parts) plus `src/easing.rs`, the 41 easings. It is registered statically in `main.rs` like the
-linked plugins, so a custom pipeline can use it by factory name and `gst.status` reports it.
-
-- **Pads.** `sink_%u` request pads take RGBA, BGRA, NV12 or I420 at any size in system memory; YUV is
-  converted in the shader with the pad's colorimetry (matrix and range). The src pad gives RGBA or NV12
-  at the size and rate of the downstream capsfilter (without one, the base class's choice: the largest
-  input and the best input rate). P010 input is not in T17's list and is not accepted yet.
-- **Element properties:** `background` (`0xRRGGBBAA`), `adapter` (`auto`, `software` or an adapter
-  name; read when the element starts), `adapter-info` (`{ backend, adapter, software }` of the running
-  device, or of what `adapter` resolves to before start; `null` when nothing matches), and the inherited
-  `force-live` and `latency`.
-- **Pad properties:** `layer`, `side`; `x`, `y`, `width`, `height`, `anchor-x`, `anchor-y`, `rotation`;
-  `crop-left|top|right|bottom`; `opacity`, `visibility`, `blend` (`normal`, `add`, `multiply`, `screen`);
-  `key-mode` (`alpha`, the default, or `none`); and on the `a` pad `transition-style` (`cut`, `mix`,
-  `dip`), `transition-position`, `transition-color`. Perspective, clip, the other keys, levels, wipes
-  and the other blends are T34.
-- **Geometry.** The source fills a `width` × `height` box (fractions of the output) whose point
-  (`anchor-x`, `anchor-y`) (fractions of the box) sits at (`x`, `y`); `rotation` turns the box clockwise
-  about that point, in pixels, so angles are right at any aspect ratio. The defaults are the full frame.
-  A crop value is the fraction of the source removed at that edge; the rest keeps its place in the box
-  (a crop masks, as in CasparCG; it does not stretch). Edges are antialiased over one output pixel.
-- **Blends** use the W3C compositing formula on premultiplied colour, `co = cs(1 − ab) + cb(1 − as) +
-  as·ab·B(Cb, Cs)`, with `B` = `Cs` (normal), `min(Cb + Cs, 1)` (add), `Cb·Cs` (multiply) and
-  `Cb + Cs − Cb·Cs` (screen). `key-mode=none` makes the source opaque; `alpha` uses its own alpha.
-- **Transitions.** Each layer is one image, `wa·A + wb·B + wc·C` in premultiplied colour (A and B are
-  the layer's `a` and `b` pads with their own transform, crop, key and opacity; C is
-  `transition-color` over the whole frame), composited with the `a` pad's `blend`, with `p` =
-  `transition-position`:
-  - **cut:** `a` while `p < 1`, `b` at 1 (as a CasparCG cut with a duration, which cuts at the end);
-  - **mix:** `wa = 1 − p`, `wb = p` (a true cross-dissolve, not two stacked opacities);
-  - **dip:** for `p ≤ 0.5`, `wa = 1 − 2p` and `wc = 2p` (a fades into the colour); for `p > 0.5`,
-    `wc = 2 − 2p` and `wb = 2p − 1` (b fades in from it). At 0.25 the layer is half a and half the
-    colour, at 0.5 the colour alone, at 0.75 half the colour and half b. The colour keeps its alpha, so
-    a transparent `transition-color` makes the dip a fade-out followed by a fade-in.
-
-  A layer without an `a` pad has no transition (cut at 0), so a `b` pad alone (a preloaded `next`) is
-  not shown.
-- **Tweens.** `tween(pad, property, to, start, duration, easing) -> bool` animates a double pad
-  property from its value at the call to `to`, from running time `start` (ns) over `duration` ns.
-  Before `start` nothing changes; a zero duration jumps at `start`. Every output frame evaluates the
-  active tweens at its own running time (its PTS in the src segment, so a live and a non-live pipeline
-  behave the same), clamps the result to the property's range, and stores it on the pad, where reading
-  the property returns it. A newer tween of the same property replaces the older one; writing the
-  property directly cancels it. Unknown pad or non-double property → `false`; an unknown easing name is
-  linear (with a warning). The easings match `test/vectors/easing.json` within 1e-9.
-- **Adapter.** `auto` takes the best hardware adapter (discrete, integrated, virtual, other) and falls
-  back to wgpu's software adapter (WARP, lavapipe, llvmpipe) when there is none; `software` takes only
-  the software adapter; any other value is an adapter name (case-insensitive). The adapters are what
-  `wgpu::Instance::enumerate_adapters` lists, plus `request_adapter(force_fallback_adapter)` when that
-  list has no software one. No match fails the state change (READY→PAUSED) with a resource error that
-  names the selection and lists the adapters, for example
-  `layermixer: adapter "software": no software adapter (WARP, lavapipe or llvmpipe) on this machine:
-  wgpu found "Apple M5 Pro" (metal, Integrated)`.
-- **Rendering.** It accumulates in `Rgba16Float` targets: the background, then per layer the layer
-  image (additive draws into a layer target) composited through ping-pong targets; then one pass
-  writes RGBA (un-premultiplied) or NV12 (Y and UV passes, colour over black, UV from each 2×2 mean),
-  and the frame is read back into the output buffer. Every pass reads pixel centres from
-  `@builtin(position)` and loads targets with `textureLoad`, so adapters differ only by float rounding
-  and texture filtering.
-
-**Tests** (`cargo test`, in `src/easing.rs`, `src/layermixer/math.rs` and `src/layermixer/tests.rs`):
-pure unit tests for the easings (against the vectors), the transform, crop and edge math, the transition
-weights, the colour matrices, the tween timing and the adapter choice; element tests for the pad
-properties, the `tween` signal and `probe` reporting the element; and GPU tests at 320×180: the
-reference frames, the tween against the easing vectors, BGRA/NV12/I420 inputs, NV12 output, key modes,
-cut, dip at 0.5, background, a live tween, `adapter-info`, and `adapter=software` failing clearly.
-
-**Reference frames.** `engine/tests/ref/*.png` are the outputs of `ref_scenes()` in
-`src/layermixer/tests.rs`: a centred half-size box, a 45° rotation, a crop, the four blends, a mix at 0.5,
-a dip at 0.25 and at 0.75, and a tween (opacity 0 → 1, `easeOutCubic`, from 100 ms for 500 ms at 20 fps)
-sampled at running times 200, 350 and 500 ms (t = 0.2, 0.5, 0.8; `tween-0..2`). They were generated
-once on hardware (Metal, Apple M5 Pro) with the ignored generator, which refuses to run on a software
-adapter:
-
-```bash
-LAYERMIXER_WRITE_REFS=1 cargo test layermixer::tests::generate_refs -- --ignored --nocapture
-```
-
-Change a scene, regenerate, and look at the PNGs before committing them. They are read and written with
-GStreamer's `pngdec`/`pngenc` (plugins-good), so the tests need no PNG crate. `refs_match_on_hardware`
-checks the `auto` adapter and `refs_match_on_software` the software adapter, each within ±2/255 per
-channel. On a machine without a software adapter (macOS) the software test prints `SKIPPED` and passes;
-CI with WARP or lavapipe sets `LAYERMIXER_REQUIRE_SOFTWARE=1` so that a missing adapter fails instead
-(`LAYERMIXER_REQUIRE_GPU=1` does the same for the hardware tests).
-
-**Verified on this Mac** (Apple M5 Pro, Metal, macOS 27.2.1, GStreamer 1.28.9, wgpu 30.0.2): every
-reference frame matches at 0/255; the tween pixels are 124, 223, 253 = 255 × `easeOutCubic`(0.2, 0.5,
-0.8) within 1; NV12 and I420 inputs come back within 4/255 (mean 0.50) of their RGBA source; the NV12
-output is within 0.59 of an exact f64 encode of the RGBA output; and a throwaway 8-layer 1080p50 live
-run (release build, boxes with rotation and all four blends) gave 50.06 fps with no errors. **Not run
-here:** the software-adapter comparison (macOS has no WARP or lavapipe; wgpu's fallback probe finds
-none) and the software fallback of `auto`. Both are covered by tests that run where a software adapter
-exists. `videoconvert`'s own NV12 round trip of the same frames is off by up to 7/255, so it is not used
-as a precision reference.
+**Measurement.** Eight live 1080p50 layers through the mixer and the pass on this machine (Apple M5 Pro,
+GStreamer 1.28.9, GL 4.1 Metal). 10 s, after a 2 s warm-up and before the last second: **350/350 frames at
+50.0 fps for both `none` and `glitch` at the peak, worst PTS gap 20.0 ms** (one frame). No software GL path
+is measured: A11 has none, so the reference comparison is CPU math against the GPU, not software GL
+against hardware.
 
 ## Integration test (T18)
 
@@ -654,10 +545,9 @@ dependencies (`ebur128`, `realfft`, `rustfft`, `fearless_simd`); that is include
 A stinger clip is analyzed once, off the streaming path, and the result is what a take plans from
 (PLAYOUT.md T50). `engine/src/stinger/` has two halves:
 
-- **Pure planning** (`stinger/mod.rs`): `detect_layout(width, height, has_alpha, looks_grey)` reads the clip's
-  shape (16:9, 4:3, 9:16, their side-by-side and stacked doubles) and `plan_clip(settings, info,
-  matte_supported, fallback_duration)` resolves the variant, the downgrade when the mixer cannot composite a
-  matte, and the classic cut point and mix. No I/O, no GStreamer.
+- **Layout** (`stinger/mod.rs`): `detect_layout(width, height, has_alpha, looks_grey)` reads the clip's shape
+  (16:9, 4:3, 9:16, their side-by-side and stacked doubles). No I/O, no GStreamer. Planning a take from the
+  analysis and the operator's record is playout's (`ext/playout/server/stinger.js`).
 - **Analysis** (`stinger/analysis.rs`): `uridecodebin3` → `videoconvert` → `appsink` with RGBA caps; every
   eighth pixel of every frame is sampled for alpha coverage, luma and chroma. The result is
   `StingerClipInfo` (`width`, `height`, `framerateNum/Den`, `frames`, `durationMs`, `hasAlpha`,
@@ -695,552 +585,7 @@ renders a graph as a `gst-launch-1.0` line any more. The specs already are launc
 Nothing in the hub executes an arbitrary pipeline: a spec is data, and the engine (a supervised process of its
 own) is the only thing that builds and runs it, in that Producer's or Consumer's isolated `gst::Pipeline`.
 
-## Spike results
-
-> These are the experiments that led to GST.md, kept as the design record. They use the names of the old
-> element-level engine (`gst.graph.*`, `GraphSpec`, `diff.rs`) and its test names; the sections above describe
-> what runs today.
-
-### S1: `layermixer` feasibility
-
-**Owner decision: hardware only is enough for now.** The software criteria below are waived (amendment
-A7 in `GSTREAMER.md` §2.1a). The software parity test in T17 stays skipped until CI runs it with
-`LAYERMIXER_REQUIRE_SOFTWARE=1`.
-
-**Result: PASS on the hardware criterion (1080p50, 8 layers, Metal); the software and
-hardware-vs-software pixel criteria are NOT EVALUABLE on this machine** (T17 has since built the element
-on this spike: see `layermixer` (T17) above; its software-adapter reference test is ready for a machine
-with WARP or lavapipe) — macOS has no software
-adapter (no WARP/lavapipe). No blocker found: gstreamer-rs 0.25.4 exposes complete
-`VideoAggregator`/`VideoAggregatorPad` subclass bindings, and the minimal wgpu element sustains the
-target frame rate with headroom. Throwaway example: `engine/examples/s1_layermixer.rs` (modes
-`bench`, `frame`, `diff`, `adapters`, `baseline`; built `--release`).
-
-The example is a minimal `VideoAggregator` subclass per §2.4: 8 request pads (`sink_%u`, RGBA/BGRA
-in, RGBA out at the size/rate of a downstream capsfilter), each layer with a general 3×3 homography
-(4-point DLT solve, perspective divide in the shader — rotation, scale and a corner-pin perspective
-all go through it), crop, chroma/luma key and levels; blend modes that read the destination through
-ping-pong targets (normal/add/multiply/screen); output read back to system memory (the output
-GstBuffer, one blocking map per frame). Pad parameters are set programmatically (T17 makes them pad
-properties); the 8 sources are `videotestsrc` at 1920×1080@50 RGBA.
-
-- **Machine:** Apple M5 Pro (16-core GPU, arm64), macOS 27.2.1 (26B131), Metal 4.
-- **Versions:** GStreamer 1.28.9 (Homebrew), Rust 1.100.1, wgpu 30.0.2. Added to
-  `engine/Cargo.toml` for this spike: `wgpu = "30"` (30.0.2), `pollster` (1.0.3), `bytemuck`
-  (1.25.2), `glib` (0.22.11), `gstreamer-base` (0.25.4).
-- **Adapters (`adapters` mode, verbatim):** wgpu enumerates exactly one: `name="Apple M5 Pro"
-  backend=Metal device_type=IntegratedGpu software=false`. `force_fallback_adapter`: **none** —
-  "No suitable graphics adapter found; noop support not compiled in, vulkan support not compiled
-  in, metal had no fallback adapters, dx12 support not compiled in, gl support not compiled in,
-  webgpu support not compiled in". `--adapter software` fails with `wgpu: no adapter for selection
-  "software"` and produces 0 frames.
-
-**Measurements** (8 layers, 1080p50, 30 s; per-frame phases inside `aggregate_frames`, 1499 frames):
-
-| ms | mean | p50 | p95 | max |
-| --- | --- | --- | --- | --- |
-| total (CPU+GPU) | 11.52 | 11.25 | 13.16 | 20.57 |
-| upload (8 × 1080p `write_texture`) | 6.45 | 6.38 | 7.06 | 12.25 |
-| encode (command buffer) | 0.013 | 0.012 | 0.015 | 0.039 |
-| submit | 0.235 | 0.230 | 0.272 | 0.630 |
-| wait (submit → readback mapped) | 4.57 | 4.30 | 6.00 | 12.95 |
-| copy (readback → outbuf) | 0.261 | 0.251 | 0.322 | 1.198 |
-| GPU span (timestamp queries) | 0.221 | 0.174 | 0.698 | 1.454 |
-
-- **Hardware sustains 1080p50 with 8 layers: PASS.** 1500 frames in 30.00 s = 50.00 fps, max PTS
-  gap 1.00 frame; p95 frame time 13.16 ms < the 20 ms budget. A 1-layer control scales as expected
-  (total p50 2.72 ms, GPU p50 0.044 ms).
-- **Software sustains at least 1080p25 with 4 layers: NOT EVALUABLE on this machine** (no software
-  adapter exists; see the verbatim probe above). Nothing was substituted for it.
-- **Output pixel-equal within ±2/255 hardware vs software: NOT EVALUABLE on this machine** (same
-  reason). The protocol is verified and deterministic, ready for a machine with lavapipe/WARP: the
-  fixed 8-layer feature scene (homography incl. a perspective corner pin, crop, chroma key, luma
-  key, levels, all four blends) reads back 8 294 400 bytes RGBA and gives CRC32 `9fbdf434` on every
-  run (5 runs); two independent runs diff at max 0/255 (`frame` then `diff`). On such a machine:
-  `frame --dump a.raw`, `frame --adapter software --dump b.raw`, `diff a.raw b.raw`.
-
-**Latency added on Metal:** source → appsink p50 21.9 ms with the mixer vs 2.9 ms for a plain
-`videotestsrc → appsink` baseline = **+19.0 ms ≈ 0.95 frame at 50 fps** — the aggregator's one frame
-of collection latency (§2.4's inherited `latency`), not GPU cost.
-
-**Findings for T17 (no blocker):**
-- gstreamer-rs 0.25.4 subclass bindings are complete: `VideoAggregatorImpl` (`update_caps`,
-  `aggregate_frames`, `create_output_buffer`, `find_best_format`), `VideoAggregatorPadImpl`
-  (`prepare_frame`/`clean_frame`) and `prepared_frame(token)`/`current_buffer(token)` accessors that
-  are only valid inside `aggregate_frames`. Request pads take their GType from the template
-  (`PadTemplate::with_gtype(…, VideoAggregatorPad::static_type())`).
-- Metal GPU timing quirk: the adapter reports WebGPU `TIMESTAMP_QUERY` but neither
-  `TIMESTAMP_QUERY_INSIDE_ENCODERS` nor `_INSIDE_PASSES`, so `encoder.write_timestamp` is rejected;
-  with pass-level `timestamp_writes`, begin-of-pass samples land but **end-of-pass samples stay 0**
-  on the M5 Pro (Metal counter-sampling quirk; wgpu-hal's Metal backend documents such failures).
-  The example brackets the layer passes between the begin sample of the clear pass and the begin
-  sample of a tiny dummy pass after the copy. These are stage-boundary samples on Metal — treat the
-  GPU column as approximate; the `wait` column bounds GPU + driver + map at queue depth 1.
-- The system-memory readback costs `wait` p50 4.3 ms of the 11.25 ms total; that is the price of
-  the §2.4 contract until T51 zero-copy. Upload (66 MB/frame of source textures) is the largest CPU
-  cost and is exactly the RGBA worst case (YUV inputs are a shader variant of the same path and are
-  not exercised in the spike).
-- `update_caps` must fixate to a real frame rate: with an unfixed downstream (no capsfilter),
-  `fixate` picks 0/1 and the aggregator divides by zero. §2.4's "at the size and rate set by a
-  downstream capsfilter" is load-bearing.
-
-### S1 on `glvideomixer` (A11)
-
-The S1 gate, re-run on the channel mixer that A11 chose (GSTREAMER.md, S1 and §2.4). The spec is
-`GSTREAMER.md` (the copy of the spec named `PLAYOUT.md` in the brief is not in the repo; S1 is at its
-lines 554–569). Throwaway example: `engine/examples/s1_glvideomixer.rs`; run with
-`cargo run --release --example s1_glvideomixer` (no arguments runs every workload, about 70 s).
-
-**Result.** Criterion 1 **fails** on the strict timestamp check: every frame arrives and the count is
-exact, but the first two output frames both carry PTS 0, so the 20 ms slot is empty at start-up (see
-the start-up note). From 40 ms to 60 s the output has no drops, and it holds 50.000 fps. Criteria 2, 3
-and 4 **pass**. Per the brief, the gate stops here: the wgpu comparison (step 7) was not run.
-
-| # | Criterion (GSTREAMER.md S1, Pass) | Result |
-| --- | --- | --- |
-| 1 | every frame arrives, no drops over 60 s; output holds 50 fps within 0.5% | **FAIL** (strict PTS check; count exact; one 20 ms slot mislabelled at start) |
-| 2 | each shader pass matches its CPU reference within ±2/255 | **PASS** (max 2/255) |
-| 3 | normal and add within ±2/255 at 100% and 50%; multiply and screen at 100%; premultiplied pass below 100% | **PASS** (native normal/add max 1/255; premultiplied max 1/255) |
-| 4 | `gst.status.gpu` reports the GL renderer and version | **PASS** (mixer context: Apple M5 Pro, 4.1 Metal - 91.7) |
-
-**Machine and versions.** Apple M5 Pro (16-core GPU, arm64), macOS 27.2 (Darwin 27.2.0). GStreamer
-1.28.9 (Homebrew), opengl plugin 1.28.9 (`glvideomixer`, `glshader`, `gltransformation`, `glupload`,
-`gldownload`). GL renderer `Apple M5 Pro`, vendor `Apple`, version `4.1 Metal - 91.7`, GLSL `4.10`
-(GL core profile). Rust 1.100.1. The example calls `gst_gl_context_thread_add` and `glGetString` through
-FFI on libgstgl, so `Cargo.toml` is unchanged. Each `glshader` uses a core `#version 150` vertex and fragment
-pair. The element's default vertex shader is ES and does not link with desktop fragment code (the
-GStreamer log says "Linking ES shaders with non-ES shaders"); a fragment without `#version` fails with
-"#version required and missing".
-
-**Formats the mixer accepts from system memory (LAYER_CAPS).** The bin's sink template lists 70 formats
-in system memory. Negotiating each one for real (appsrc → glvideomixer → RGBA capsfilter → appsink, one
-frame) accepts 68. The two it rejects are the tiled `NV12_16L32S` and `NV12_4L4`. The four formats
-`LAYER_CAPS` in `ext/playout/server/graphs.js` names (RGBA, BGRA, NV12, I420) are all accepted. The
-accepted list: `A420 A420_10LE A420_12LE A420_16LE A422 A422_10LE A422_12LE A422_16LE A444 A444_10LE
-A444_12LE A444_16LE ABGR ARGB ARGB64 AV12 AYUV BGR BGR10A2_LE BGR10x2_LE BGR16 BGRA BGRP BGRx GBR GBRA
-GRAY16_BE GRAY16_LE GRAY8 I420 I420_10LE I420_12LE I422_10LE I422_12LE NV12 NV16 NV21 NV24 NV61 P010_10LE
-P012_LE P016_LE RBGA RGB RGB10A2_LE RGB10x2_LE RGB16 RGBA RGBA64_LE RGBP RGBx UYVY VUYA Y210 Y212_LE Y410
-Y412_LE Y41B Y42B Y444 Y444_10LE Y444_12LE Y444_16LE YUY2 YV12 v210 xBGR xRGB`. `LAYER_CAPS` needs no
-change for the mixer.
-
-**Media.** Eight 1920×1080 50 fps H.264 files, 65 s each (3250 frames), about 98 MB each (about 12 Mbps):
-`x264enc bitrate=12000 tune=zerolatency speed-preset=veryfast key-int-max=50` from `videotestsrc
-pattern=snow`. `tune=zerolatency` removes the B-frame edit-list offset (with B-frames the inputs started at
-40 ms; the output showed the same start-up pattern). The files lived in the scratchpad and were deleted after
-the run; `SRC_DIR` in the example names their folder.
-
-**Workload A (criterion 1).** `filesrc → qtdemux → h264parse → avdec_h264 (system memory I420) →
-identity sync=true → glvideomixer sink_%u` (eight full-frame layers, zorder 0–7, alpha 1, normal blend) `→
-capsfilter RGBA 1920×1080@50 → appsink` (sync=false, drop=false), run for 60 s on the pipeline clock.
-Final run:
-
-| measure | result |
-| --- | --- |
-| output frames with PTS < 60 s | 3000 (expected 3000; 0.5% band 2985–3015); wall-clock rate 50.000 fps |
-| output timeline | one 20 ms slot empty at start (first PTS 0, 0, 40, 60 … ms); no empty slot from 40 ms to 59.98 s |
-| inputs, frames / empty slots | each of the 8 inputs: 3000 / 0 |
-| QoS messages on the bus | 0 |
-| CPU | 132.93 s user+sys over 60.01 s wall = 222% of one core |
-| latency (arrival running time − PTS) | mean 8.15, p50 7.62, p95 10.94 ms; max 123 ms (first 5 s); last 5 s: p50 8.05, p95 10.49, max 19.86 ms |
-| mixer context (A6) | Apple M5 Pro, 4.1 Metal - 91.7, GLSL 4.10 |
-
-*Start-up note.* The first two output frames are two different frames (their content hashes differ),
-both labelled PTS 0, and the 20 ms label is empty. The same labels appear with one input connected alone,
-with identical content hashes in the same order (`S1_ONLY=7`, `S1_HASH=1`), so the eight-way mix is not the
-cause. The inputs' own PTS are 0, 20, 40 ms. The aggregator reports itself live (its upstream latency query returns `live: true`, from the
-`identity sync=true` inputs); the cause of the label is not isolated. Setting the mixer `latency` to 50 or 100 ms (3 s runs) did not change the
-labels. No content loss is visible: the count is exact, and the first six frames are identical to the
-single-input run frame for frame (content hashes), so the mix adds no change of its own. The
-gate as written counts the mislabelled slot as a drop, so it fails; the owner decides whether a start-up
-relabel is acceptable or the engine must fix it. Steady-state CPU is on the order of two cores for eight
-software-decoded 12 Mbps streams; GPU time was not measured.
-
-**Workload B (criterion 2).** Each pass is one `glupload → glshader → gldownload` chain, compared with the
-CPU reference on the same 1920×1080 input. Layers 0–3: crop (fractions, bilinear), then levels (in-range,
-gamma, out-range, contrast about 0.5, brightness, saturation about Rec.709 luma), then a luma key (smoothstep
-on luma, invert, clip, gain) written to alpha. Layer 4: a horizontal soft wipe mask in alpha.
-
-| pass | max error (8-bit) | values beyond ±2 | result |
-| --- | --- | --- | --- |
-| layer 0: crop (full), levels, luma key | 1 | 0 of 8 294 400 | PASS |
-| layer 1: crop (0.1, 0.05, 0.9, 0.95), levels, luma key inverted | 2 | 0 | PASS |
-| layer 2: crop (left half), levels, luma key | 1 | 0 | PASS |
-| layer 3: crop (centre), levels, luma key with clip | 1 | 0 | PASS |
-| layer 4: wipe mask (p 0.4, softness 0.1) | 0 | 0 | PASS |
-| five layers in the mixer (normal, zorder 0–4, over black) vs CPU composite | 1 | 0 of 6 220 800 | PASS |
-
-**Workload C (criterion 3).** Destination: an opaque image; source: an opaque image on zorder 1. References
-(per channel, 0..1): normal `(1−a)d + a·s`; add `min(1, d + a·s)`; multiply `(1−a)d + a·s·d`; screen
-`(1−a)d + a·(s + d − s·d)`. Native: the pad's `alpha` is the opacity and the §2.4 pair sets the blend
-functions. Premultiplied: a `glshader` pass writes `(s·a, a)` and the pad alpha is 1.
-
-| mode | 100% native (factors) | 50% native (factors) | 50% premultiplied (factors) |
-| --- | --- | --- | --- |
-| normal | max 0, PASS (src-alpha / one-minus-src-alpha) | max 1, PASS | max 1, PASS (one / one-minus-src-alpha) |
-| add | max 0, PASS (src-alpha / one) | max 1, PASS | max 0, PASS (one / one) |
-| multiply | max 0, PASS (dst-color / one-minus-src-alpha) | max 85, not exact below 100% (dst-color / one-minus-src-alpha) | max 1, PASS (dst-color / one-minus-src-alpha) |
-| screen | max 0, PASS (src-alpha / one-minus-src-color) | max 127, not exact below 100% (src-alpha / one-minus-src-color) | max 1, PASS (one / one-minus-src-color) |
-
-The native multiply and screen errors at 50% are the expected result: the native pairs are exact only at full
-opacity (§2.4). The premultiplied pairs keep every mode within 1/255 at 50%.
-
-**Workload D (step 5, record).** Crop, the same 1770×1000 box at (50, 40) with crops 100/50/30/50:
-
-| variant | max error | CPU per frame (two runs) |
-| --- | --- | --- |
-| pad `crop-left/right/top/bottom` | 0 (exact) | 1.44 and 1.84 ms |
-| `glshader` crop | 0 (exact) | 1.61 and 1.94 ms |
-
-Rotation, 25° clockwise about the frame centre (A4), bilinear, reference computed in the example:
-
-| variant | max error | CPU per frame (two runs) |
-| --- | --- | --- |
-| `glshader` rotation | 1 | 1.62 and 1.97 ms |
-| `gltransformation rotation-z=-25 ortho=true` | 1 | 1.44 and 1.85 ms |
-
-`gltransformation` takes its `rotation-z` positive counter-clockwise on screen: `rotation-z=+25` matches the
-counter-clockwise reference within 1/255 and the clockwise one not at all. **Pick:** crop by the pad's `crop-*`
-properties, and rotation by `gltransformation` with `rotation-z` set to the negative of the clockwise angle
-(`ortho=true`). Both forms are correct in each case; the native form is cheaper in both runs, though the margin
-is 5–11%.
-
-**Not done.** Step 7 (the wgpu `layermixer` comparison), since criterion 1 failed. The NV12 output and the
-GL-memory (`vtdec`) input variants of workload A, which were not part of the gate's stated workload. GPU timings.
-The software GL path (A11). The NSApplication warning ("needs to be running on the main thread") printed 103
-times; the GL elements work with it, so `gst_macos_main` was not used.
-
-### S2: Browser sources
-
-**Result: PASS on macOS for the pass criteria** — `gstcefsrc` in a `gst-host.app` bundle renders a
-transparent test page at 1920×1080 through `cefdemux` with its alpha intact and the page animating; the
-page connects to NATS and reports `document.hidden`. The **20-cycle RSS check and a steady-state CPU
-figure are not completed**: later in the same session CEF stopped producing frames altogether (even
-`about:blank`, `gst-launch-1.0` and a LaunchServices launch; details at the end), so those two checks
-must be re-run after a reboot. Linux (`wpesrc`) was not exercised here. Throwaway examples:
-`engine/examples/s2_browser.rs` (capture/fps) and `engine/examples/s2_cycles.rs` (start/stop RSS loop);
-the test page and bundle live next to the capture output, not in the repo.
-
-Pipeline (per source): `cefsrc url=<page> max-video-framerate=50/1 ! cefdemux name=d
-d.video ! video/x-raw,format=BGRA,width=1920,height=1080 ! queue max-size-buffers=2
-leaky=downstream ! appsink`. The test page is transparent with three known regions: an opaque red
-200×200 box sliding 1720 px in 2 s (linear alternate), a white 200×200 box at `opacity: 0.5`, and an
-opaque black status box; it logs `document.hidden`/`visibilityState` and the bus status to the CEF
-console and writes `s2.test.hidden`/`s2.test.nats` to KV.
-
-Numbers (raw BGRA frames, sampled pixels; 100- and 250-frame captures):
-
-- **Alpha is preserved:** transparent corner (10,10) and mid-right (1890,1050) are `BGRA 0,0,0,0`
-  (composited over magenta gives `255,0,255` where the page drew nothing); the 50 % white box is
-  `128,128,128,128` (premultiplied); the black status box is `B0 G0 R0 A255`. No background is drawn
-  by CEF (`draw-background=false` equivalent: `cefsrc` is windowless and the page's CSS background is
-  transparent).
-- **Animation works and is frame-exact:** the red box's bounding box advances 0→20→36→52→72… px
-  (1720 px / 2 s = 860 px/s = 17.2 px/frame at 50 fps); consecutive-frame differences are
-  0.21–0.28 % of the pixels (only the box edges).
-- **NATS:** the CEF console shows `[s2] nats=online` on the test page, and the bus connection carries
-  its KV writes; the page's own `nats=` status line is in the console log.
-- **Visibility flips:** `document.hidden=false visibilityState=visible` at load, then
-  `document.hidden=true visibilityState=hidden` about 5 s later. CSS/compositor animations keep
-  running, but a page driven by `requestAnimationFrame` stops: set Chromium's
-  `--disable-backgrounding-occluded-windows,--disable-renderer-backgrounding,`
-  `--disable-background-timer-throttling` (and, if the page must keep painting, call
-  `WasHidden(false)` / disable native window occlusion) for browser sources.
-- **CPU:** not measured to a usable figure; the only sample taken (`ps -o %cpu`) was ~0.0–0.4 % for
-  the host and CEF helpers while no pipeline was playing, so it says nothing about capture cost.
-
-**CEF packaging (macOS, the part that matters):**
-
-1. Build `gstcefsrc` from source with CMake against the Homebrew GStreamer. Its CMake downloads CEF
-   itself (here `cef_binary_139.0.28+g55ab8a8+chromium-139.0.7258.139_macosarm64`) and builds
-   `libgstcef.dylib`, the helper app bundles (`gstcefsubprocess.app`, `… (GPU|Renderer|Plugin|Alerts).app`)
-   and copies `Chromium Embedded Framework.framework`.
-2. Lay out the host bundle: `Contents/MacOS/gst-host` (any executable that links GStreamer),
-   `Contents/Frameworks/Chromium Embedded Framework.framework` + the helper `.app` bundles,
-   `Contents/PlugIns/libgstcef.dylib`, `Contents/PlugIns/locales/`, and a
-   `Contents/PlugIns/Chromium Embedded Framework.framework -> ../Frameworks/…` link. `Info.plist`:
-   `CFBundleExecutable=gst-host`, `CFBundlePackageType=APPL`, `NSPrincipalClass=NSApplication`,
-   `NSHighResolutionCapable=false`.
-3. **The helper apps must be reachable from the plugin's directory, not only from Frameworks.**
-   `gstcefsrc` derives `browser_subprocess_path` from the *plugin* path
-   (`get_plugin_base_path()` → `<PlugIns>/gstcefsubprocess.app/Contents/MacOS/gstcefsubprocess`) and
-   the framework directory from the *main executable* (`Contents/MacOS/../Frameworks/…`). With the
-   helpers only in `Frameworks`, CEF creates the browser but **no renderer/GPU child ever starts and
-   nothing paints**; symlinking the five helper bundles into `PlugIns` makes them spawn. `locales/`
-   next to the plugin is likewise the path `gstcefsrc` passes to CEF.
-4. Run with `GST_PLUGIN_PATH=<bundle>/Contents/PlugIns <bundle>/Contents/MacOS/gst-host …` (or
-   `open -W --env GST_PLUGIN_PATH=… <bundle> --args …`). Set `GST_CEF_CACHE_LOCATION` to a per-run
-   directory when several instances may coexist: CEF's default root cache is shared and leaves a
-   `SingletonLock` that makes later starts hang before any child appears.
-5. In a non-GUI launch the macOS keychain probe can stall CEF initialization for ~26 s
-   (`Keychain lookup failed: userCanceledErr`); `GST_CEF_CHROME_EXTRA_FLAGS='--use-mock-keychain,`
-   `--password-store=basic'` (comma-separated) removes it.
-6. CEF needs the **main thread** and its run loop: `set_state(PLAYING)` from a worker thread hangs in
-   `CefInitialize` (no subprocess ever appears), so the cycle loop runs on the main thread and pumps
-   the GLib main context between non-blocking sample pulls.
-
-Environment: Apple M5 Pro, macOS 27.2.1 (26B131), arm64; GStreamer 1.28.9 (Homebrew); CEF 139.0.28;
-macOS 27.2.1. **Open issue for the re-run:** after ~14 h and many forced CEF kills, CEF stopped
-painting entirely in this user session — `cefsrc` creates the browser and the helper processes, but
-no `OnPaint` arrives (0 frames for `about:blank` too, from `gst-launch-1.0` as well as from the
-bundle), with `No rendezvous client, terminating process (parent died?)` in the GPU child on some
-runs. This is environmental (it worked earlier in the same bundle), so the CPU and 20-cycle checks
-above are left for the next session rather than reported as a spike failure.
-
-### S3: Live element add/remove
-
-**Result: PASS on output timestamps and errors; the memory/thread criterion passes the leak
-reading but fails a strict "no change vs baseline" reading** (a one-time warm-up step, numbers
-below). Throwaway example: `engine/examples/s3_add_remove.rs`.
-
-**Owner decision: the per-cycle reading is the criterion (accepted). The memory-leak check is deferred to fine-tuning.**
-
-A playing `compositor` (standing in for `layermixer`) with 3 live inputs takes a fourth branch
-(`videotestsrc ! capsfilter ! queue` → a `sink_%u` request pad) added and removed 100× (120 ms on
-/ 80 ms off per cycle): addition with `sync_state_with_parent`, removal with a `BLOCK_DOWNSTREAM`
-probe on the queue's src pad (unlink + `release_request_pad` while blocked, then `set_state(NULL)`
-+ `bin.remove` on the caller's thread — never on the streaming thread). A capsfilter per branch
-pins 1280×720@50 (`videotestsrc` has no `caps` property); output PTS is measured by a pad probe on
-the appsink's sink pad.
-
-- **Machine:** Apple M5 Pro (arm64, 16 GPU cores, Metal 4), macOS 27.2.1 (26B131).
-- **Versions:** GStreamer 1.28.9 (Homebrew), gstreamer-rs 0.25.4 (crates), Rust 1.100.1.
-- **Output timestamps (PASS):** 1192 buffers, negotiated `A444_16LE 1280×720@50`; every PTS delta
-  min = mean = max = **20.000 ms**, the exact frame period. **0 deltas over 1 frame** (no gap at
-  all), in 5 runs including the controls.
-- **Bus (PASS):** **0 ERROR, 0 WARNING** on the pipeline bus over the whole run.
-- **Memory/threads** (`ps -o rss=` / `ps -M | wc -l − 1`, sampled right after each teardown):
-  before 154,288 KB / 16 · after 50: 212,448 KB / 17 · after 100: 212,496 KB / 17 · after NULL:
-  16 threads. The whole step lands in **cycle 1** (+58.2 MB ≈ 8 × the 7.37 MB A444_16LE frame);
-  cycles 1→100 are flat (+176 KB total = +1.8 KB/cycle). Threads: +1 GLib pool worker from the
-  first add, freed at NULL; a `sample` at cycle ~45 shows exactly one `c3:src`/`c3_q:src` pair (the
-  on-air branch) — **no leaked branch threads** over 100 add/removes.
-  - strict 0→100 reading: **FAIL** (RSS +37.7%, threads +1);
-  - per-cycle leak reading (25→100): **PASS** (+1.8 KB/cycle, +0 threads).
-- **Notes for T12/T15:** (1) the `ps` metric is coarse and step-wise: a no-op control (same 21 s,
-  no add/remove) steps +7.2 MB and +14.5 MB and drifts 16→14 threads on its own, and attaching
-  `sample`/`vmmap` mid-run adds steps (+29 MB, +72 MB at attach time); `vmmap` mid-run shows 162 MB
-  live in 23 `Malloc Large` regions (frame-sized), peak footprint 205 MB. (2) An I420-output run
-  did not scale the one-time step down proportionally (+39.3 MB at cycle 1, +4.4 MB over cycles
-  25→100): its exact nature is unattributed, but it does not grow with cycle count. (3) Harness
-  gotcha for T15 taps: an appsink nobody pulls queues every frame (`max-buffers` = 0 is unlimited)
-  — one undrained tap measured +80 MB/cycle (= one 7.37 MB frame × 50 fps); a tap must consume its
-  samples (`max-buffers=1 drop=true` or pull).
-
-### S4: inter + livesync isolation
-
-**Result: FAIL on "a routed channel adds at most 1 frame"; PASS on isolation (the mixer never
-stalls, the last frame is held); `producer-name` can be changed live (recorded, no pass
-criterion).** The S4 gate therefore does not pass as configured. Throwaway example:
-`engine/examples/s4_inter_livesync.rs` (`cargo run --release --example s4_inter_livesync`, with an
-optional `--livesync-latency-ns <ns>` diagnostic knob — not the pass configuration).
-
-Machine: MacBook Pro, Apple M5 Pro (16-core GPU, Metal 4), macOS 27.2.1 (26B131), arm64.
-GStreamer 1.28.9 (Homebrew); gst-plugin-inter 0.15.2 (`intersink`/`intersrc`) and
-gst-plugin-livesync 0.15.0 (`livesync`), statically registered; Rust 1.100.1. Video only,
-1280×720 RGB @ 50 fps (1 frame = 20.0 ms), measured with per-frame content hashes (FNV-1a over
-every 16th byte) at two appsink taps plus the elements' own counters. All four pipelines (source,
-source 2, mixer 1, mixer 2) share the system monotonic clock, one base time and `start-time =
-NONE`: the base time read back identical on every pipeline after every state change (0/20
-mismatches on the source's 20 re-PLAYINGs).
-
-Setup: source `videotestsrc is-live pattern=ball ! caps ! intersink producer-name=x`; mixer 1
-`intersrc producer-name=x ! livesync ! compositor force-live=true ! caps ! tee` → tap appsink +
-`intersink producer-name=y`; the routed channel as mixer 2 `intersrc producer-name=y ! livesync !
-compositor force-live=true ! caps ! appsink`. livesync defaults: `latency=0`, `late-threshold=2 s`,
-`single-segment=false`, `sync=true`.
-
-**A. 20 source NULL/PLAYING cycles (400 ms down, 400 ms up) — PASS.** The mixer never stalled and
-the last frame was held in 20/20 cycles: 14–15 output frames per 300 ms settled down window
-(≈50 fps), every frame identical to the last live frame. 0 EOS, 0 errors/warnings all run. Worst
-output gap inside a down window 24.7 ms (1.2 frames); right after the source returns, a gap up to
-62.7 ms (3.1 frames) while the new stream re-attaches (new caps/segment through the inter link);
-the largest gap of the run (61 ms) and a PTS step of +320/−280 ms happen once at warmup (~0.4 s),
-before the cycles. Note the churn even in steady state: at `latency=0` livesync discards every
-buffer whose running time does not advance past its last output ("Running time regresses") and
-repeats the previous one — ls1 in the B window: in=56 out=100 duplicated=44 dropped=44 — so
-motion degrades to ~25 fps effective even though cadence and held frames are correct.
-
-**B. Routed channel (mixer 1 → mixer 2) — FAIL.** Steady 2 s window, 98/100 frames hash-matched
-between the two taps. Added latency (capture-time content age at sink 2 vs sink 1): min 0.1 /
-mean 55.4 / p95 118 / max 159 ms = 2.8 / 5.9 / 8.0 frames at 50 fps, a sawtooth (0–160 ms) from
-the churn above. Criterion "at most 1 frame (20 ms)": **FAIL**. The alternative measure, buffer
-running times at the sinks, reads 0–15 ms — livesync preserves buffer timestamps while holding
-frames back, so the delay shows up as lateness, not a PTS offset (in the diagnostic runs the PTS
-delta is exactly 0.0 while content age is 50–80 ms); capture time is what a routed channel's
-consumer actually experiences. Diagnostic runs with livesync `latency` set on both livesync
-elements (not the pass configuration): at 10 ms/stage the churn vanishes entirely in steady state
-(ls1 and ls2: in=out=100, 0 duplicated, 0 dropped) but the route still adds a steady 50.2 ms
-(2.5 frames, p95 53.8); at 40 ms/stage it adds exactly 80.0 ms (4 frames, min 75.4, max 84.3).
-The hop costs own livesync slack + ≈40 ms (~2 frames: upstream latency reported across the inter
-link plus one compositor aggregation), and it accumulates along a route chain — no measured
-configuration reaches ≤1 frame.
-
-**C. `intersrc producer-name` changed while PLAYING — YES, it can change live.** The property is
-writable (`ParamFlags(READABLE|WRITABLE|USER_4|USER_5)` = mutable-ready + mutable-playing) and
-setting it unsubscribes the appsrc from the old producer and subscribes to the new one. x→x2: new
-content first seen 14 ms (0.7 frame) after the write, 3 transition frames (60 ms), then the new
-producer's steady content for 67 consecutive frames. x2→x: the old frame holds ~72 ms (stale
-queue draining + livesync restart), new content from ~89 ms (4.4 frames). No error text at any
-point in the whole run (bus log empty for error/warning/EOS), and the property reads back as set.
-
-### S4 re-run without livesync (owner decision: minimal latency)
-
-The owner decided that livesync is not needed now and that routes should have minimal latency. The
-example takes `--no-livesync` (`cargo run --release --example s4_inter_livesync -- --no-livesync`):
-both mixers run as `intersrc ! compositor force-live=true`, with no livesync. Same machine and method
-as above.
-
-- **A. 20 NULL/PLAYING cycles: PASS.** The last frame was held in 20/20 cycles; no EOS and no errors.
-- **B. Routed channel: FAIL against the criterion (1 frame = 20 ms, judged on p95).** In a steady 2 s
-  window, 99 of 101 frames matched between the two taps. Added latency by content age: min 36.2 /
-  mean 40.1 / p95 43.4 / max 43.9 ms, which is 2.0 / 2.2 / 2.2 frames. The delay is steady: no repeats
-  and no drops (the livesync counters read zero). The timestamp measure reads 0.0 ms, as before.
-  With livesync (the first run) the same route added 2.8 / 5.9 / 8.0 frames (mean / p95 / max) and
-  repeated 44 and dropped 44 buffers in the window.
-- **C. `producer-name` changed while playing: YES.** x→x2 showed the new content after 14.5 ms, and
-  x2→x after 73.2 ms. Unchanged from the first run.
-
-What this means: at minimal latency a routed channel costs about two frames, and each further route
-hop adds about as much.
-
-**Owner decision: a routed hop passes at 2.5 frames for now (amendment A8 in `GSTREAMER.md` §2.1a).**
-The measured 2.0–2.2 frames pass that bound, so S4 passes under it; the one-frame criterion no longer
-applies. Each route hop adds its own delay, so program routes stay at one hop.
-
-### S5: A/B preload + manual mix
-
-**Result: PASS** — B starts from its frame 0 at the moment of the take with no black frame and the
-crossfade follows the 60 Hz alpha ramp — **provided the take places B's clip at the take's running
-time** (`gst_pad_set_offset` on the producer's last src pad, PLAYOUT §2.3 "map hub ms to pipeline
-running time"). Resuming B against the shared base time alone fails (numbers below). Throwaway
-example: `engine/examples/s5_ab_mix.rs` (`cargo run --example s5_ab_mix -- <out_dir>
-<shared|rebase|rebase-keep|offset>`).
-
-Method (objective, not impressions): generated raw RGBA clips, 320×180 @ 25 fps, 200 frames each,
-frame *k* a solid colour that identifies it exactly — A(k) = (255, 97k mod 256, 64),
-B(j) = (131j mod 256, 255, 128); the blue channel carries the blend alpha (out_b = 64 + 64α), so
-every buffer at the compositor's pads and every captured output frame decodes to (frame, alpha,
-error bar). Three pipelines, one shared clock, one shared base time, `start-time = NONE` (§2.3):
-A and B each `filesrc → rawvideoparse → videoconvert → intersink` (B preloaded PAUSED on its first
-frame — `gst-plugin-inter` forwards preroll samples), mixer `intersrc ×2 → queue → compositor
-force-live=true → appsink` with B's pad alpha driven 0→1 by a 60 Hz property loop; at mix = 1 A
-goes to NULL. Evidence per run: a BUFFER probe on both compositor sink pads (what the mixer
-receives, exact decode), every output frame pulled at render time (decoded alpha/k/j + ambiguity
-gap), every alpha write, 60 BMP frames and CSVs in the output dir.
-
-| mode (how B's timeline is placed at the take) | (a) no black frame | (b) B frame 0 at the take | (c) 60 Hz ramp |
-| --- | --- | --- | --- |
-| `shared`: shared base time only | PASS (min max(mean RGB) 161.0, 0 black) | **FAIL** — B rushes: buffer spacing 0.6 ms vs 40 ms; the mix tail shows frame 145 where frame 58 belongs | PASS (slope 0.980 /s, max dev 0.069) |
-| `rebase`: B `base_time` = take | PASS (167.0) | **FAIL** — paced 40.3 ms from frame 0, but the compositor's B pad freezes on frame 26 from +1.08 s to the end while buffers 27…64 keep arriving at the pad | PASS (0.994 /s, 0.051) |
-| `offset`: pad offset = take running time | PASS (163.0) | **PASS** — frame 0 held at the take, then 1,2,3… at 40.1 ms; output tail +1 per frame, max dev 0.4 frames | PASS (0.982 /s, 0.069) |
-
-Numbers (`offset` run): B buffers at the mixer: frame 0 (PTS 0) delivered at preload (−1499 ms) and
-held at the take, frame 1 at +43.9 ms, mean spacing 40.1 ms (clip frame 40 ms); output frames in
-[take, +80 ms] consistent with frame 0 (worst |mean R − (1−α)·255| = 0.0; j = 1 would differ by
-2.2 there, inside the 8-bit band, so the pad probe is the exact proof); tail after the mix: 37
-frames exact-decoded, j = 1…62 advancing +1 per frame, max |j − (content − take)/40 ms| = 0.4; no
-black frame in [−1 s, +2 s]; ramp: 61 writes, mean gap 16.67 ms, decoded alpha slope 0.982 /s,
-max |decoded − ideal| 0.069 (content time ≈ render − 30 ms, measured from the writes vs decoded
-alpha); mix = 1 at +1000.2 ms, A released at +1000.5 ms, every frame after is pure B (α = 1,
-resid < 3). The mechanism is visible in the B pad's events: the segment re-pushed at the take with
-`base = 3.500487958 s` — the take's running time.
-
-Findings for T14/T24 (transport):
-- **A take must map the clip onto the running-time line** (§2.3 hub ms → running time):
-  `gst_pad_set_offset` on the producer's last src pad (only reliable on source pads; it re-pushes
-  the segment with the adjusted `base`), then PLAYING. The preloaded preroll frame is what the pad
-  holds at the take and playback paces 0,1,2… from there.
-- **A resumed pipeline with 0-based timestamps breaks the mixer.** Shared base time alone: B
-  catches up as fast as the intersrc consumer queue lets it (0.6 ms spacing) and the mix shows
-  mid-clip content. `base_time = take`: pacing is right but the buffers' running times stay in the
-  past — the compositor stops updating the pad on frame 26 (reproducible 3/3 runs) and holds it;
-  a diagnostic that keeps the foreground alive (`rebase-keep`) instead skips/repeats frames
-  (26,26,26 then 29; 36,36 then 38). `livesync` (S4) is the designated mixer-side fix-up, but the
-  producer-side placement is what makes it frame-exact.
-- Frame 0's display at the take is not provable from the mixed output alone (at α ≤ 0.017 the
-  j = 0 vs j = 1 signature is α·131 ≤ 2.2, inside the rounding band); probe the producer's buffers
-  (pure frames decode exactly) instead.
-
-Environment: Apple M5 Pro (16-core GPU, Metal 4), macOS 27.2.1 (26B131), arm64; GStreamer 1.28.9
-(Homebrew); rustc 1.100.1; gstreamer-rs 0.25.4, gst-plugin-inter 0.15.2. Encoder inventory
-(`gst-inspect-1.0`; the spike needs none — raw clips): x264enc, vtenc_h264[_hw], vtenc_h265[_hw],
-vtenc_prores, avenc_* (libav), vp8/9enc, av1enc, jpegenc, pngenc; mp4mux/qtmux, avimux,
-mpegtsmux, webmmux — all present.
-
-### S6: WHEP through the hub mount
-
-**Result: PASS** — a plain `RTCPeerConnection` WHEP client in the harness browser plays the live
-H.264 stream through the hub mount: answer `a=sendonly` with only H264/PT 102, 410 frames received
-and 409 decoded with 0 packets lost, glass-to-glass median 31.8 ms (p95 58.2 ms) and first frame at
-214 ms. Throwaway example: `engine/examples/s6_whep.rs` (`cargo run --example s6_whep --
-<nats-url>`); the browser page, scratch hub and driver are a throwaway harness next to the example's
-output, not in the repo.
-
-Method: the path is the one T30 will use — `POST /spike/whep` (a throwaway extension with a
-manifest `http` mount, the bridge in `core/hub/httpserver.go`) → Node backend → NATS request
-`spike.s6.offer` → the Rust example, which owns one `webrtcbin` per viewer off a tee of
-`videotestsrc is-live → caps → <burn-in> → timeoverlay → videoconvert → x264enc
-tune=zerolatency speed-preset=ultrafast key-int-max=50 bitrate=4000 → h264parse →
-video/x-h264,profile=constrained-baseline → rtph264pay config-interval=-1 pt=102 → tee`.
-`DELETE` on the returned `Location` closes the session (200). Latency is measured glass-to-glass: the
-probe paints the frame's capture unix time as 64 16×16 px bit blocks in the I420 luma plane (neutral
-chroma under the strip), the page decodes it from a canvas in `requestVideoFrameCallback` and
-compares with its own clock — the engine and the browser run on one machine, so it is one clock.
-First frame is `tOffer → first rVFC` (cross-checked with `framesDecoded` in `getStats`).
-
-Numbers (one run, Brave 158.1.100.58 headless, 1280×720 @ 50 fps, localhost): offer round trip
-62.7 ms (of which ICE gathering to `complete`), `setRemoteDescription` 1 ms, track 63.6 ms, first
-rVFC frame 214.1 ms, first decoded frame 239.6 ms (pass: < 1.5 s). Glass-to-glass over 323
-presented frames: min 10.8, median 31.8, mean 35.7, p95 58.2, max 65.1 ms (pass: < 300 ms).
-Inbound: 6752 RTP packets, 410 frames received, 409 decoded, 0 lost, 1 PLI (the initial keyframe
-request), 0 NACK; the nominated candidate pair is host/udp with 0 rtt. Answer:
-`m=video 9 UDP/TLS/RTP/SAVPF 102`, `a=mid:0`, `a=sendonly`, `a=fmtp:102 ... profile-level-id=42001f`
-(the offer's profile; the encoder's own SPS is 42c020, below). No console errors.
-
-Findings for T30 (the order and the trap are what cost the time):
-
-- **Set the remote description first, then take its transceiver.** Chrome's offer carries `a=mid:0`,
-  and `webrtcbin` matches sink pads to transceivers by mid before anything else. A sink pad requested
-  before `set-remote-description` belongs to a transceiver with a NULL mid; the offer then creates a
-  second, `recvonly` transceiver for m-line 0 and ignores the pad's, so `create-answer` intersects
-  every offered format to `inactive` (m-port 0). The working order is: `set-remote-description` →
-  `get-transceiver(0)` → `set_direction(sendonly)` → `set_codec_preferences` → request
-  `sink_<mline>` → link the queue's src → `create-answer` → `set-local-description`.
-- **`set-local-description` is what wires the sink pad.** The pad is a ghost pad whose target is set
-  from the local description (`_connect_input_stream`), and `webrtcbin` holds a blocking probe on it
-  until then. Waiting for RTP caps before answering therefore never completes — answer first.
-- **Declare codec preferences without the encoder's SPS-derived fields.** The pad caps carry
-  `profile-level-id=42c020` (from the SPS) and Chrome offers `42001f/42e01f`, and the answer rejects
-  the m-line when the strings differ. Preferences of
-  `application/x-rtp,media=video,clock-rate=90000,encoding-name=H264,payload=<offer pt>,`
-  `packetization-mode=(string)1` intersect with the offer and keep the offer's profile in the answer;
-  the in-band SPS configures the decoder.
-- **Caps field types matter in that string.** `packetization-mode=1` parses as an int and does not
-  intersect the offer's string field; write `packetization-mode=(string)1`.
-- **The per-viewer queue counts RTP packets, not frames.** `max-size-buffers=5` with
-  `leaky=downstream` dropped ~60 % of the packets whenever webrtcbin's send path was a few ms behind
-  (Chrome decoded nothing: 24 packets, then a stalled picture). 200 buffers ≈ 250 ms at 720p50: 0
-  lost, and the latency above includes it.
-- **Bring the queue up only after both sides can exist.** Sync the queue (its src already linked to
-  the webrtcbin pad) and then link the tee into it; linking the tee into a NULL queue kills the tee's
-  flow (`not-negotiated` up the whole pipeline), and syncing a queue whose src is unlinked stops its
-  task on `NOT_LINKED` and it does not resume.
-- **`rtph264pay pt` is fixed for the session.** webrtcbin does not rewrite the payload type, and
-  changing it mid-stream re-pushes caps and breaks the pad/transceiver association; align it once
-  (Chrome assigns 102 to its first H264 format) and keep it.
-- **Headless Chrome still needs the GPU path for `requestVideoFrameCallback`.** With `--disable-gpu`
-  the stream decoded (762 frames) but no frame was presented, so rVFC never ran and the page showed
-  "waiting"; the same flags without it present normally. Add the background-throttling opt-outs.
-- **The burn-in must neutralize chroma.** Painting only the luma plane leaves the bars' U/V under the
-  strip, so "white" blocks decode tinted and the red-channel read is meaningless; and with
-  `start-time = NONE` the pipeline's base time is not usable 100 ms after PLAYING — derive the
-  unix-ms base from the first buffer's own PTS at the probe.
-
-Environment: Apple M5 Pro (16-core GPU, Metal 4), macOS 27.2.1 (26B131), arm64; GStreamer 1.28.9
-(Homebrew); rustc 1.100.1; gstreamer-rs 0.25.4 (`gstreamer-webrtc` with `v1_24`); Brave 158.1.100.58
-headless over CDP. No STUN/TURN: host candidates only, gathered before the answer (non-trickle).
-
-### T30: WHEP service
+## WebRTC (WHEP)
 
 **Result: PASS (engine + playout + a headless browser).** The engine serves `gst.webrtc.offer` and
 `gst.webrtc.close` (§2.3); playout's `/playout/whep` mount builds a `playout=wr=<target>` graph, keeps the
@@ -1248,8 +593,7 @@ session table and removes the graph 10 s after its last viewer (§2.5); `ext/pla
 plays a channel through it. The browser test
 (`test/playout-whep-browser.test.mjs`, scratch hub, Brave headless, 1920×1080p50 channel) saw
 `currentTime` advance, `framesDecoded` grow, `DELETE` answer 200 then 404, and the `wr` graph key gone
-after the grace period. No glass-to-glass latency is measured for T30: the numbers in §S6 belong to the
-spike's 1280×720 chain and are not claimed here.
+after the grace period. No glass-to-glass latency is claimed for the service.
 
 **Service.** `src/webrtc.rs` registers two endpoints on the `gst` service, in a per-process queue group
 like the stinger analysis (every hub's engine receives leafnode requests; its own hub's playout must be
@@ -1265,17 +609,17 @@ engine reports its status. Sessions belong to one build: a rebuilt pipeline (or 
 closes them, and the viewers reconnect; an unrelated element change in the same graph keeps them. The registry also drops sessions when ICE fails or the peer connection closes; the signal runs
 on a GStreamer thread, so it only sends the session id to the service task, which does the teardown.
 
-**Handshake** (the S6 recipe, in the order that works):
+**Handshake** (the order that works):
 
 1. `set-remote-description` first; then `get-transceiver(mline)`, `sendonly`, codec preferences
    (`payload=<offer pt>`, `packetization-mode=(string)1` for H.264; OPUS for audio).
 2. Request `sink_<mline>` on webrtcbin and link the queue's src; answer; `set-local-description` (this is
    what wires the ghost sink pad); only then bring the queue up and link the tee into it.
 3. Each session is one `webrtcbin` (`bundle-policy=max-bundle`) with one leaky queue per tee (200 RTP
-   buffers, about 250 ms at 720p50 — 5 buffers dropped most of the stream in S6).
+   buffers, about 250 ms at 720p50 — 5 buffers dropped most of the stream in the spike).
 4. Host candidates only (no STUN/TURN server is set), gathered before the answer, at most 2 s. The
    candidates go into the **first** m-section, not the end of the SDP: `a=candidate` is media-level, and
-   the S6 answer had one m-line, so appending at the end is wrong for a bundled video+audio answer.
+   a bundled answer has one m-line, so appending at the end is wrong for a video+audio answer.
 5. The answer goes out, then an upstream `GstForceKeyUnit` is sent from the video tee, so the viewer
    decodes a keyframe rather than waiting for `key-int-max` (one second at 50 fps). Chrome's initial PLI
    also reaches x264enc.
@@ -1297,49 +641,3 @@ offer (H.264 + Opus), the engine answers, the peer applies the answer, and RTP b
 m-lines; `close` releases the session. It skips when `webrtcbin`/x264enc/the RTP elements are missing.
 `test/playout-whep.test.mjs` covers the target parser, the graph builder, the session table and its 10 s
 removal, the HTTP routes and the derive step leaving `wr` graphs alone.
-
-### S13: WHEP sink spike (STROM.md ST13)
-
-**Result: no adoption. Keep the T30/S6 hand-rolled `webrtcbin` path.** The spike used the system
-`whepserversink` (GStreamer 1.28.9, gst-plugin-webrtc 0.15.4, Homebrew; `whipclientsink` is present too)
-on the same Mac and the same Brave headless browser as S6. No production code changed.
-
-Two pipelines were tested:
-
-- **Pre-encoded H.264 relay** (the closest shape to S6): `videotestsrc is-live pattern=ball 1280×720@50 !
-  timeoverlay ! videoconvert ! x264enc tune=zerolatency speed-preset=ultrafast key-int-max=50 bitrate=4000 !
-  h264parse ! video/x-h264,profile=constrained-baseline ! whepserversink run-web-server=true
-  web-server-host-addr=http://127.0.0.1:18081/ video-caps=video/x-h264`.
-- **Raw input, sink-side encode** (`whepserversink` without `video-caps`): it selected VP8, not H.264, so
-  it is not a like-for-like H.264 path.
-
-Measured with a plain WHEP page (POST offer to the signaller, `RTCPeerConnection`, `requestVideoFrameCallback`):
-
-| Run | Answer round trip | `ontrack` | First presented frame | Inbound |
-| --- | --- | --- | --- | --- |
-| H.264 relay | 132.8 ms | 337.6 ms | **419.3 ms** | 747 received / 746 decoded, 0 lost, 15 keyframes |
-| VP8, sink-side encode | 102.8 ms | 301.6 ms | **350.3 ms** | 7 received / 6 decoded, 0 lost, 2 keyframes |
-
-The S6 path's first frame was **214.1 ms** and its glass-to-glass median **31.8 ms** (p95 58.2 ms). This
-spike did not measure glass-to-glass for `whepserversink` (no burn-in harness), so only the first-frame,
-signalling and transport numbers above are comparable. The H.264 run's 15 keyframes over the roughly 15 s
-session match the encoder's 1 s `key-int-max`; there was no extra keyframe forced by the join.
-
-Why it loses for Studio Hub:
-
-- **It is a second HTTP server and control plane.** The WHEP endpoint is the signaller's own server at
-  `/whep/endpoint` (`signaller::host-addr`, default `127.0.0.1:9090`), not the hub's `/playout/whep` mount.
-  The element has its own static web server and its own signaller object. Making it fit would mean proxying
-  POST/PATCH/DELETE to the signaller and keeping a second session table beside `playout`/`gst`.
-- **No host-only ICE policy in the WHEP signaller.** The answer carried `srflx` candidates from the default
-  public STUN server; S6/T30 deliberately uses host candidates only (no STUN/TURN).
-- **Less control over codec and keyframe policy.** With raw input it chose VP8; forcing H.264 through
-  `video-caps` failed caps discovery in this build, while the S6 path fixes H.264, the payload type and
-  `GstForceKeyUnit` on join explicitly.
-- **It owns encoding, consumer detection and session cleanup.** That duplicates the graph/tee registry and
-  the `gst.webrtc.offer`/`close` service that T30 already uses for channel, layer and input targets.
-
-The plugin's action signals (`post`, `delete`, `patch`) are the supported external-server route if this is
-revisited: they would let the hub mount own the HTTP endpoint while the sink owns the session. That is a
-larger change than ST13 and would still duplicate the engine's session registry, so it is not proposed now.
-The spike is closed; T30 and `src/webrtc.rs` stay as they are.

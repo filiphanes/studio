@@ -37,8 +37,6 @@ export const MASTER_FX = Object.freeze({
 });
 
 /** The style names a transition may use. */
-export const MASTER_FX_STYLES = Object.freeze(Object.keys(MASTER_FX));
-
 /** Whether `style` is a master FX style. */
 export const isMasterFx = (style) => typeof style === 'string' && Object.hasOwn(MASTER_FX, style);
 

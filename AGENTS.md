@@ -226,8 +226,8 @@ WHEP sessions, and never diffs element/link graphs. A changed Producer or Consum
 hot-plugs only changed layer branches, and both sides of a layer stay attached so TAKE is a prop-group update.
 Playout never drives GStreamer directly: a take is a layer machine transition (server/layer.js) that writes the
 layer's `live` record and the mixer's prop groups; the engine applies the groups and reports back. The channel
-mixer is `glvideomixer` with `glshader` passes (GSTREAMER.md A11); the custom wgpu `layermixer` stays only as the
-comparison baseline. Audio is the **only** new code dependency (`strom-dsp`, pinned by revision, statically
+mixer is `glvideomixer` with `glshader` passes (GSTREAMER.md A11). Audio is the **only** new code dependency
+(`strom-dsp`, pinned by revision, statically
 linked); its twelve `stromdsp-*` elements give the master broadcast processor/loudness meter and the per-layer
 gate/compressor/EQ. State and recovery follow the normal rules: playout re-derives after a crash, the engine
 replays `gst.producer.>` / `gst.channel.>` / `gst.consumer.>` after a restart, and the hub replays the persisted

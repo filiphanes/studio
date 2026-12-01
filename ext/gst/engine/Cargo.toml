@@ -16,7 +16,6 @@ gstreamer = { version = "0.25", features = ["v1_24"] }
 gstreamer-gl = { version = "0.25", features = ["v1_24"] }
 gstreamer-app = "0.25"
 gstreamer-video = "0.25"
-gstreamer-audio = "0.25"
 gstreamer-controller = "0.25"
 gstreamer-rtsp-server = "0.25"
 gstreamer-webrtc = { version = "0.25", features = ["v1_24"] }
@@ -42,19 +41,14 @@ serde_json = "1"
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = "0.3"
-# `layermixer` (PLAYOUT §2.4, T17): the Aggregator subclass traits come from gstreamer-base (gstreamer-video
-# re-exports it too), and the element renders with wgpu. Also used by examples/s1_layermixer.rs; the S1
-# versions are recorded in the S1 section of ../README.md.
+# The channel's wipe and master-FX passes are `glshader` elements (mixer/mod.rs uses gstreamer-base).
 gstreamer-base = "0.25"
 glib = "0.22"
-wgpu = "30"
-pollster = "1"
-bytemuck = { version = "1", features = ["derive"] }
 # The local window of a `screen` output (T53): winit opens and places it on a chosen monitor and
 # wgpu presents the frames. winit's event loop runs on the process's main thread (macOS requires it).
+wgpu = "30"
+pollster = "1"
 winit = "0.30"
 
-# gstreamer-controller, -rtsp-server and -webrtc are on PLAYOUT T04's dependency list for T11–T17 and
-# are not referenced by the skeleton yet.
 [lints.cargo]
 unused_dependencies = "allow"

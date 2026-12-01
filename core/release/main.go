@@ -181,9 +181,16 @@ func rel(root, p string) string {
 func writePayload(root, dst string) (files int, size int64, err error) {
 	type entry struct{ src, name string }
 	var list []entry
+	// The gst engine's bin/ is built on this machine (install.mjs) and gitignored; a release must never
+	// carry the builder's host binary under every target's payload.
+	gstBin := filepath.ToSlash(filepath.Join(root, "ext", "gst", "bin"))
 	skip := func(p, name string) bool {
 		if name == "node_modules" { // only the vendored browser/Node packages ship
 			return !strings.HasSuffix(filepath.ToSlash(p), "public/vendor/node_modules")
+		}
+		slash := filepath.ToSlash(p)
+		if slash == gstBin || strings.HasPrefix(slash, gstBin+"/") {
+			return true
 		}
 		return strings.HasPrefix(name, ".") || name == "__pycache__"
 	}

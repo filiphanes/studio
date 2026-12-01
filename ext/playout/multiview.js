@@ -124,8 +124,6 @@ export function producerLabel(producer, { inputName = null, channelName = null }
 }
 
 /** Alias: a cell's label from its producer. */
-export const labelForProducer = producerLabel;
-
 /** The layout's cell index (0-based) at a normalized point, or -1 (for tests and hit-testing helpers). */
 export function cellAt(name, x, y) {
   const cells = layoutCells(name);
