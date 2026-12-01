@@ -232,7 +232,7 @@ export function catalog({ inputs = [], channels = [], devices = [], layers = new
   };
 }
 
-const STATUS_FIELDS = ['version', 'gstreamer', 'gpu', 'browser', 'display', 'elements', 'encoders', 'clock'];
+const STATUS_FIELDS = ['version', 'gstreamer', 'gpu', 'browser', 'elements', 'encoders', 'clock'];
 
 /**
  * `playout.engine`: the engine as playout sees it. `state` is the gst extension's status (`missing` when there is

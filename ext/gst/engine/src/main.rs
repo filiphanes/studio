@@ -12,15 +12,12 @@
 //! It writes `gst.status` and `gst.devices`, watches the owners' status records (`ext.<id>`, idling their units),
 //! serves the `gst` service's WebRTC and RTSP work, announces `ext.gst.ready` once the initial replay
 //! of the three namespaces is in its queue, and exits cleanly on `ext.gst.shutdown` or stdin EOF with every
-//! pipeline at NULL. Native screen windows (`display.rs`) need winit on the process's main thread, so `main`
-//! runs the window event loop there and the engine on a Tokio runtime beside it. Everything is logged to stderr
-//! through `tracing`, one record per line.
+//! pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
 
 mod channel;
 mod clock;
 mod consumer;
 mod devices;
-mod display;
 mod domain;
 mod easing;
 mod engine_context;
@@ -178,30 +175,13 @@ fn main() -> anyhow::Result<()> {
     );
     register_plugins()?;
 
-    // The native window event loop must own the main thread (macOS requires it), so the engine runs on a
-    // Tokio runtime beside it. Without a window server the loop does not start and the engine runs alone;
-    // `gst.status.display.available` then keeps screen outputs from building.
-    let displays = display::start();
-    // The shared clock's base time and the one GL display/context are made before the first pipeline, after the
-    // window system exists: macOS needs the NSApplication the event loop just made before a GL context is
-    // created, or `gst_gl` builds per-pipeline contexts (the mixer still runs, but every GL hand-off copies).
+    // The shared clock's base time and the one GL display/context are made before the first pipeline.
     engine_context::init();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .context("cannot start the Tokio runtime")?;
-    let engine = runtime.spawn(async move {
-        let result = engine_main().await;
-        display::shutdown();
-        result
-    });
-    match displays {
-        Some(displays) => {
-            displays.run()?;
-            runtime.block_on(engine)??;
-        }
-        None => runtime.block_on(engine)??,
-    }
+    runtime.block_on(engine_main())?;
     Ok(())
 }
 

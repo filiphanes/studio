@@ -44,11 +44,6 @@ tracing-subscriber = "0.3"
 # The channel's wipe and master-FX passes are `glshader` elements (mixer/mod.rs uses gstreamer-base).
 gstreamer-base = "0.25"
 glib = "0.22"
-# The local window of a `screen` output (T53): winit opens and places it on a chosen monitor and
-# wgpu presents the frames. winit's event loop runs on the process's main thread (macOS requires it).
-wgpu = "30"
-pollster = "1"
-winit = "0.30"
 
 [lints.cargo]
 unused_dependencies = "allow"

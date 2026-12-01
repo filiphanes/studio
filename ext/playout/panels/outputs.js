@@ -18,7 +18,7 @@ import { fieldEdit } from '../fields.js';
 import { CONSUMER_DRAFT, CONSUMER_TEMPLATES } from '../pipelines.js';
 
 const OUTPUT_KEY = /^playout\.([^.]+)\.output\.([^.]+)(?:\.(on|status))?$/;
-const OUTPUT_KINDS = ['srt', 'rtsp', 'rtmp', 'record', 'ndi', 'screen', 'decklink', 'custom'];
+const OUTPUT_KINDS = ['srt', 'rtsp', 'rtmp', 'record', 'ndi', 'decklink', 'custom'];
 const LED_STATE = { idle: '', starting: 'warn', live: 'err', retry: 'warn', error: 'err', unavailable: 'warn' };
 
 const CSS = `
@@ -299,8 +299,6 @@ export function mount(container, ctx) {
     if (kind === 'rtmp') return { url: 'rtmp://127.0.0.1/live' };
     // An NDI output publishes under a name; the output's own name is the starting point.
     if (kind === 'ndi') return { ndiName: name };
-    // A screen output opens on the first display, full screen; the Inspector edits the monitor and size.
-    if (kind === 'screen') return { display: 0, fullscreen: true };
     // A recording writes one MPEG-TS file under the files folder; the Inspector edits the path.
     if (kind === 'record') return { file: `record-${id || 'output'}.ts` };
     // A custom output starts as a valid, quiet video-only chain with the required entry element; the

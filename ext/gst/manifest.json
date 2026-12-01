@@ -311,20 +311,6 @@
             null
           ]
         },
-        "display": {
-          "type": "object",
-          "titleKey": "schemas.status.display",
-          "descriptionKey": "schemas.status.display.description",
-          "properties": {
-            "available": {
-              "type": "boolean",
-              "titleKey": "schemas.status.display.available"
-            }
-          },
-          "required": [
-            "available"
-          ]
-        },
         "elements": {
           "type": "object",
           "titleKey": "schemas.status.elements",
@@ -382,7 +368,6 @@
         "gstreamer",
         "gpu",
         "browser",
-        "display",
         "elements",
         "encoders",
         "clock"
@@ -640,66 +625,26 @@
         "kind"
       ]
     },
-    "consumerKind": {
-      "oneOf": [
-        {
-          "type": "object",
-          "required": [
-            "type",
-            "pipeline"
-          ],
-          "properties": {
-            "type": {
-              "const": "pipeline"
-            },
-            "pipeline": {
-              "type": "string",
-              "titleKey": "schemas.consumer.pipeline"
-            },
-            "mount": {
-              "type": "string",
-              "titleKey": "schemas.consumer.mount"
-            }
-          }
+"consumerKind": {
+      "type": "object",
+      "required": [
+        "type",
+        "pipeline"
+      ],
+      "properties": {
+        "type": {
+          "const": "pipeline"
         },
-        {
-          "type": "object",
-          "required": [
-            "type"
-          ],
-          "properties": {
-            "type": {
-              "const": "screen"
-            },
-            "mode": {
-              "enum": [
-                "fullscreen",
-                "window"
-              ],
-              "titleKey": "schemas.consumer.displayMode"
-            },
-            "display": {
-              "type": "integer",
-              "minimum": 0,
-              "titleKey": "schemas.consumer.display"
-            },
-            "width": {
-              "type": "integer",
-              "titleKey": "schemas.consumer.width"
-            },
-            "height": {
-              "type": "integer",
-              "titleKey": "schemas.consumer.height"
-            },
-            "title": {
-              "type": "string",
-              "titleKey": "schemas.consumer.title"
-            }
-          }
+        "pipeline": {
+          "type": "string",
+          "titleKey": "schemas.consumer.pipeline"
+        },
+        "mount": {
+          "type": "string",
+          "titleKey": "schemas.consumer.mount"
         }
-      ]
-    }
-  },
+      }
+    }  },
   "properties": {
     "gst.producer.*": {
       "$ref": "#/$defs/producerSpec",

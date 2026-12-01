@@ -29,7 +29,6 @@ const ELEMENTS: &[&str] = &[
     "uridecodebin3",
     "decodebin3",
     "appsrc",
-    "appsink",
     "intersink",
     "intersrc",
     "livesync",
@@ -55,8 +54,6 @@ const ELEMENTS: &[&str] = &[
     "h264parse",
     "aacparse",
     "rtpmp4gpay",
-    // T53: a screen output's local audio. The window itself is the engine's (`display`), not a factory.
-    "autoaudiosink",
     // Facility and LAN I/O (STROM.md ST10/ST11): optional runtimes, never a hard dependency.
     "ndisrc",
     "ndisrcdemux",
@@ -177,8 +174,6 @@ pub struct EngineStatic {
     pub gstreamer: String,
     pub gpu: Option<GpuInfo>,
     pub browser: Option<&'static str>,
-    /// T53: the window server accepted the event loop, so `screen` outputs can open a window.
-    pub display: bool,
     pub elements: BTreeMap<&'static str, bool>,
     pub encoders_video: Vec<&'static str>,
     pub encoders_audio: Vec<&'static str>,
@@ -215,7 +210,6 @@ impl EngineStatic {
             gstreamer: gst::version_string().to_string(),
             gpu,
             browser,
-            display: crate::display::available(),
             elements,
             encoders_video,
             encoders_audio,
@@ -236,7 +230,6 @@ pub fn engine_status(st: &EngineStatic, clock: Option<ClockSample>) -> serde_jso
             "software": gpu.software,
         })),
         "browser": st.browser,
-        "display": { "available": st.display },
         "elements": st.elements,
         "encoders": { "video": st.encoders_video, "audio": st.encoders_audio },
         "clock": clock.map(|c| json!({ "offset": c.offset_ms, "rtt": c.rtt_ms })),
@@ -271,7 +264,6 @@ mod tests {
             gstreamer: "1.28.9".into(),
             gpu,
             browser: None,
-            display: false,
             elements: BTreeMap::from([("videotestsrc", true), ("glvideomixer", true)]),
             encoders_video: vec!["x264enc"],
             encoders_audio: vec![],
@@ -334,12 +326,7 @@ mod tests {
         assert_eq!(before["gpu"]["adapter"], "Apple M5 Pro");
         assert_eq!(before["gpu"]["version"], "4.1 Metal - 91.7");
         assert_eq!(before["gpu"]["software"], false);
-        assert_eq!(before["display"]["available"], false);
         assert_eq!(before["encoders"]["video"][0], "x264enc");
-        assert!(
-            ELEMENTS.contains(&"autoaudiosink"),
-            "the screen output's local audio is probed"
-        );
         assert_eq!(before["elements"]["videotestsrc"], true);
         assert_eq!(before["elements"]["glvideomixer"], true);
 

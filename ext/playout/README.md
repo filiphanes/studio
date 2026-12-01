@@ -35,8 +35,8 @@ it needs `gst` enabled too for anything to reach the screen.
   (`1920x1080@30`); the Inputs Inspector fills the choices from the device caps, and `aspect` is the source
   width÷height hint the grid uses to contain the picture (the capture mode and device caps are used when it is
   absent).
-- **Output** `playout.<c>.output.<o>`: a stream of a channel (SRT, RTSP, RTMP, NDI, DeckLink, a native screen
-  window, an MPEG-TS file recording, or a custom `gst-launch` chain), running while its `.on` is true.
+- **Output** `playout.<c>.output.<o>`: a stream of a channel (SRT, RTSP, RTMP, NDI, DeckLink, an MPEG-TS file
+  recording, or a custom `gst-launch` chain), running while its `.on` is true.
 - **Engine** `playout.engine`: a read-only mirror of `ext.gst` (the extension's status, as `state`) and `gst.status`.
 
 ## Keys
@@ -166,7 +166,7 @@ for switching even when no layer references them.
 the dedicated channel (`mv`/`multiview`, created when missing), chooses a layout that fits every input when the
 selected one is too small, and runs `grid` with all `playout.input.*` records in operator order plus the overlay
 page. That channel is an ordinary GStreamer composition: the panel's one WHEP stream, `view.html?channel=<c>`,
-a native screen output or any SRT/NDI/RTMP/RTSP/record output all carry the same composed picture. Add those in
+a stream, NDI, DeckLink or record output all carry the same composed picture. Add those in
 the **Outputs** panel; the Web panel's ★ menu lists the channel's `view` page. The Composed view is the
 composition view:
 `command.playout.grid` writes layers 1…n of a channel as the cells of a layout (`2x2`, `3x3`, `4x4`, `1+4`,
@@ -487,38 +487,6 @@ the rest of the channel keeps running.
 `test/playout-io-hardware.test.mjs` runs video+audio out and capture in when `PLAYOUT_IO_HARDWARE=1`, the
 factories are present and the device monitor sees a card; otherwise it skips with the missing piece named.
 
-## Screen (T53)
-
-A `screen` output puts the channel on a monitor of the hub machine without a browser: a window on the desktop,
-or full screen on a chosen display. It is the local confidence/projection output; it never encodes.
-
-| Field | Meaning |
-| --- | --- |
-| `display` | monitor index, 0-based in the Displays order (left to right, then top to bottom; 0 is the first) |
-| `fullscreen` | `true` fills that monitor (the default); `false` opens a window |
-| `width`, `height` | the windowed size in screen points (default 1280×720; a Retina display doubles the pixels); the picture is letterboxed into it |
-| `stream` | `audio_video` (default), `video` or `audio`; the audio goes to the machine's default audio device |
-| `name` | also the window title |
-
-**Graph.** `intersrc ch=<c>=v` → `videoconvert` →
-`video/x-raw,format=RGBA` → an `appsink` with the engine's `display` annotation. The engine opens a winit window
-on the chosen monitor and presents the frames with wgpu, letterboxed on black. The appsink keeps only the newest
-frame and is not clock-synced: the window's vsync paces the live picture, and a synchronized sink beside the
-output's audio would accept one frame in ten. With audio, `intersrc
-ch=<c>=a` → `audioconvert` → `audioresample` → `autoaudiosink`; a room monitor may feed back, so use `stream:
-"video"` there.
-
-**Runtime.** The window lives in the engine process, so it belongs to the hub machine, not to a station. The engine
-reports `gst.status.display.available`; without a window server (a headless Linux host, or a session the hub cannot
-reach) the record's status is `unavailable` with `code: "screen-runtime"`, no graph is written and the rest of the
-channel keeps running. Closing the window hides it; the output stays on until it is stopped in the Outputs panel,
-because that is where its state lives. A change to `display`, `fullscreen`, `width` or `height` remakes the display
-element and reopens the window.
-
-**Test.** `test/playout-templates.test.mjs` checks the graph and its window fields, and the unavailable path;
-`test/playout-derive.test.mjs` checks that the engine's `display.available` reaches the record's status. The window
-itself is native and not part of the browser tests.
-
 ## Recording and custom pipelines
 
 A `record` output writes the encoded program to an MPEG-TS file: H.264 + AAC → `mpegtsmux alignment=7` →
@@ -544,8 +512,6 @@ GSTREAMER.md tasks that remain (they do not block the MVP above):
 - T26 outputs: the SRT/RTSP/RTMP graphs, the MPEG-TS file recording and the `starting` → `live`/`retry` statuses exist; the SRT output is read
   end to end in `test/playout-workflow.test.mjs`, and ST12 adds the caller/listener/rendezvous options, the leaky
   queue and the URI checks (`test/playout-srt-workflow.test.mjs`). RTMP needs a local server (see "SRT and RTMP").
-- T53's native `screen` output is built (above): the graph, the window fields and the `screen-runtime` unavailable
-  path; the window needs a desktop session on the machine the engine runs on.
 - ST10/ST11 NDI and DeckLink are built (graphs, fields, validation, `unavailable` paths, skipped hardware tests);
   the hardware acceptance runs on a machine with the NDI runtime / a DeckLink card (`PLAYOUT_IO_HARDWARE=1`).
 - ST06 wipes are built: every layer side carries the self-animating `glshader`, and `transition.wipe` selects the

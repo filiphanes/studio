@@ -7,7 +7,7 @@ isolated `gst::Pipeline`s on one shared `SystemClock`, base time and GL display/
 | --- | --- | --- | --- |
 | `gst.producer.<id>` | a **Producer** (`producer.rs`) | one source pipeline from a `gst-launch` string, normalized to `prod=<id>=v` / `=a` | `gst.producer.<id>.status` |
 | `gst.channel.<id>` | a **Channel** (`channel.rs`) | one fixed `glvideomixer`/`audiomixer` backbone with hot-plugged layer branches, normalized to `ch=<id>=v` / `=a` | `gst.channel.<id>.status` |
-| `gst.consumer.<id>` | a **Consumer** (`consumer.rs`) | one output chain reading a channel (`ch=<id>=v|a`) or a native display window | `gst.consumer.<id>.status` |
+| `gst.consumer.<id>` | a **Consumer** (`consumer.rs`) | one output chain reading a channel (`ch=<id>=v|a`) | `gst.consumer.<id>.status` |
 
 Below a spec: `.transport` (producers: `{ paused, position, startedAt, speed, loop, start, end, duration }`) and
 `.prop.<element>[.<pad>].<group>` (prop groups applied by `holds.rs`; the mixer pads, the wipe and master-FX
@@ -164,43 +164,6 @@ seek plan, the loop wrap and the held limit (`src/transport.rs`).
 - **Delivery:** the engine's KV writes and its messages (`gst.event`, `event.gst.error`) go through one ordered
   writer (`kv::write_all`); meter and loudness frames use a bounded queue of 64 beside it and are dropped when
   it is full, never queued for a slow connection.
-
-## Screen windows (T53)
-
-A Consumer of kind `screen` opens a native window on one of the hub machine's monitors and presents the
-channel's picture there (`src/display.rs`, `consumer.rs`). Playout's `screen` output uses it for a local window
-or a full-screen programme display; nothing about it is HTTP or a browser.
-
-```json
-{ "type": "screen", "mode": "fullscreen", "display": 0, "title": "Program" }
-```
-
-- **Fields.** `mode` is `fullscreen` (the default) or `window`; `display` is the monitor index, ordered left
-  to right then top to bottom like the Displays extension's screen list; `width` and `height` are the windowed
-  size (default 1280×720); `title` is the window title. A size or title the engine cannot use is a spec error.
-- **Who owns the window.** The engine does: the event loop runs on the process's main thread (macOS requires
-  it), so `main` starts the winit loop and the Tokio engine runs beside it. The Consumer only names what it
-  wants; `consumer.rs` keeps the window guard and drops it when the Consumer goes, so a replaced Consumer or a
-  changed `display` closes the old window before opening the new one.
-- **Frames.** The appsink callback keeps the newest sample in a one-slot `FrameSlot` and asks the event loop to
-  redraw. The redraw uploads RGBA (or BGRA) to a wgpu texture and draws it letterboxed on a black surface;
-  frames are never queued, so a slow redraw drops frames instead of growing. A window is created before the
-  pipeline starts, so its first sample already has somewhere to go. The appsink is **not clock-synced**
-  (`sync=false`): the window is a live monitor, its wgpu present (`Fifo`) paces it against the monitor and
-  the slot drops what it cannot show. A synchronized appsink in the same pipeline as the output's audio
-  (`autoaudiosink`, a live sink with about 200 ms latency) accepted only one frame in ten — 5 fps from a
-  50 fps channel — and the leaky queues dropped the rest.
-- **Audio** is not the window's: playout's screen output sends the channel's mix to `autoaudiosink`, the
-  machine's default audio device. The Consumer carries `stream` like the NDI/DeckLink outputs.
-- **Status and headless machines.** `gst.status.display.available` says whether the event loop started. Without
-  a window server (a headless Linux host, a session the engine cannot reach) it is `false`, the engine runs
-  normally, and playout reports a screen output `unavailable` with `code: "screen-runtime"` instead of writing a
-  Consumer that could not show anything.
-- **Closing.** A window's close button hides it; the Consumer keeps playing and its status stays `playing`. The
-  operator stops the output in playout's Outputs panel, which is the one place the output's state lives.
-- **Tests.** `display.rs` has unit tests for the spec (defaults, mode, sizes, title) and the appsink-only rule;
-  `consumer.rs` checks the stream mode's branches and the no-window-server error; `test/gst-workflow.test.mjs`
-  opens a real window when the engine reports a window server (it skips otherwise).
 
 ## RTSP mounts (T16)
 
@@ -422,9 +385,7 @@ produces JPEGs; then the mixer pad's `look` group (`gst.channel.test.prop.mix.si
 `{ values: { opacity: 0 } }`) hides it, and the file's growth drops. Then `gst-host` gets SIGKILL:
 `ext.gst` must go through `crashed`/`restarting` to `running` with a new pid, the three primitives and the
 prop group are replayed from KV (the test writes nothing after the kill), and frames flow again. Each wait
-has its own limit; a run takes about 12 s. A second test in the same file writes a `gst.consumer.out=test=screen`
-of kind `screen` and waits for it to play, after checking `gst.status.display.available`; it skips on a
-machine with no window server. The file is skipped when `bin/<goos>-<goarch>/gst-host` is missing;
+has its own limit; a run takes about 12 s. The file is skipped when `bin/<goos>-<goarch>/gst-host` is missing;
 `GST_HOST_BIN` overrides the path checked, while the hub always starts the manifest's binary. The engine
 binds `config.rtspPort` (8554) as usual; when another RTSP server holds it the test is unaffected (the
 engine reports `rtsp-port` and runs on).

@@ -970,7 +970,6 @@
             "rtmp",
             "record",
             "ndi",
-            "screen",
             "decklink",
             "custom"
           ],
@@ -981,7 +980,6 @@
               "rtmp": "kind.rtmp",
               "record": "kind.record",
               "ndi": "kind.ndi",
-              "screen": "kind.screen",
               "decklink": "kind.decklink",
               "custom": "kind.custom"
             }
@@ -1095,32 +1093,6 @@
           "required": [
             "bitrate"
           ]
-        },
-        "display": {
-          "type": "integer",
-          "titleKey": "schemas.display",
-          "descriptionKey": "schemas.display.description",
-          "minimum": 0,
-          "maximum": 4294967295
-        },
-        "fullscreen": {
-          "type": "boolean",
-          "titleKey": "schemas.fullscreen",
-          "descriptionKey": "schemas.fullscreen.description"
-        },
-        "width": {
-          "type": "integer",
-          "titleKey": "schemas.windowWidth",
-          "descriptionKey": "schemas.windowWidth.description",
-          "minimum": 16,
-          "maximum": 7680
-        },
-        "height": {
-          "type": "integer",
-          "titleKey": "schemas.windowHeight",
-          "descriptionKey": "schemas.windowHeight.description",
-          "minimum": 16,
-          "maximum": 7680
         },
         "ndiName": {
           "type": "string",
@@ -1730,16 +1702,6 @@
             "null"
           ],
           "titleKey": "schemas.engine.browser"
-        },
-        "display": {
-          "titleKey": "schemas.engine.display",
-          "descriptionKey": "schemas.engine.display.description",
-          "properties": {
-            "available": {
-              "type": "boolean",
-              "titleKey": "schemas.engine.display.available"
-            }
-          }
         },
         "elements": {
           "type": "object",

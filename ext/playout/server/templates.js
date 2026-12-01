@@ -650,7 +650,7 @@ export function decklinkSettings(record, { output = false, where = '' } = {}) {
 function requireFactories(status, factories, runtime, where, hint) {
   const missing = factories.filter((factory) => status?.elements?.[factory] !== true);
   if (!missing.length) return;
-  const optional = { 'ndi-runtime': 'NDI', 'decklink-runtime': 'DeckLink', 'screen-runtime': 'local window' }[runtime] ?? 'optional';
+  const optional = { 'ndi-runtime': 'NDI', 'decklink-runtime': 'DeckLink' }[runtime] ?? 'optional';
   fail('unavailable', `${where}: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not installed (no ${optional} runtime); install ${hint}, or disable this record`, runtime);
 }
 
@@ -968,7 +968,6 @@ export function outputRecordProblem(record) {
     else if (record.kind === 'rtmp') rtmpLocation(record);
     else if (record.kind === 'rtsp') rtspOutput(record);
     else if (record.kind === 'ndi') ndiSettings(record, { mode: 'output', where: 'ndi output' });
-    else if (record.kind === 'screen') screenSettings(record, 'screen output');
     else if (record.kind === 'decklink') decklinkSettings(record, { output: true, where: 'decklink output' });
   } catch (err) {
     if (err instanceof GraphError) return err.message;
@@ -987,8 +986,6 @@ export function outputRecordProblem(record) {
  *   and `pay1` (AAC);
  * - `rtsp` `push`: H.264 + AAC → rtspclientsink `location`;
  * - `ndi`: raw video/audio → `ndisinkcombiner` → `ndisink` (`ndiName`, `stream`); no encoder;
- * - `screen`: raw video → an `appsink` with the engine's `display` annotation (a native window on monitor
- *   `display`, fullscreen or `width`×`height`), and audio → `autoaudiosink` (`stream`); no encoder (T53);
  * - `decklink`: raw video → `decklinkvideosink` and audio → `decklinkaudiosink` (`deviceNumber`,
  *   `decklinkMode`, `videoFormat`, `audioChannels`, `keyer`); no encoder.
  * - `record`: H.264 + AAC → mpegtsmux → `filesink` at `file`, a path under the files root.
@@ -997,35 +994,11 @@ export function outputRecordProblem(record) {
  * engine's `gst.devices` list, which a DeckLink output checks for its card.
  */
 
-export function screenSettings(record, where = '') {
-  const at = whereAt(where);
-  const r = isObj(record) ? record : {};
-  const stream = streamMode(r, where);
-  const display = r.display ?? 0;
-  if (!Number.isInteger(display) || display < 0 || display > 0xffffffff) fail('invalid', `${at}display ${JSON.stringify(display)} is not a whole number from 0 to 4294967295`);
-  const fullscreen = r.fullscreen ?? true;
-  if (typeof fullscreen !== 'boolean') fail('invalid', `${at}fullscreen ${JSON.stringify(fullscreen)} is not a boolean`);
-  const width = r.width ?? 1280;
-  const height = r.height ?? 720;
-  for (const [field, value] of [['width', width], ['height', height]]) {
-    if (!Number.isInteger(value) || value < 16 || value > 7680) fail('invalid', `${at}${field} ${JSON.stringify(value)} is not a whole number from 16 to 7680`);
-  }
-  return { stream, display, fullscreen, width, height };
-}
-
-/**
- * The graph of a local screen output (T53): the channel's video → `videoconvert` →
- * RGBA caps → an `appsink` with the engine's `display` annotation, which opens a native window on the hub
- * machine's monitor `display` (fullscreen, or a `width`×`height` window) and presents the frames with wgpu.
- * With audio, the channel's mix goes to the machine's default audio device (`audiosink`): a screen output
- * is a local monitor, not an encode. The engine reports whether it has a window server
- * (`gst.status.display.available`); without one the record is `unavailable` with `code: screen-runtime`.
- */
 // ── the CasparCG primitives (GST.md §7) ─────────────────────────────────────────────────────────────
 
 /** What a layer side can carry (a Producer's own pipeline, an input, a channel route or a colour). */
 export const OWN_GRAPH_TYPES = Object.freeze(['media', 'page', 'transport']);
-export const OUTPUT_KINDS = Object.freeze(['srt', 'rtmp', 'rtsp', 'record', 'ndi', 'screen', 'decklink', 'custom']);
+export const OUTPUT_KINDS = Object.freeze(['srt', 'rtmp', 'rtsp', 'record', 'ndi', 'decklink', 'custom']);
 /** The producer types whose layer side carries audio into the channel (a page has none). */
 export const AUDIO_TYPES = Object.freeze(['media', 'transport', 'input']);
 
@@ -1370,26 +1343,6 @@ export function consumerSpec(c, o, record, status, opts = {}) {
   if (record.kind === 'decklink') {
     return { key: `gst.consumer.${id}`, value: { ...base, kind: { type: 'pipeline', pipeline: decklinkPipeline(record, status, opts.devices) } } };
   }
-  if (record.kind === 'screen') {
-    const s = screenSettings(record, `output "${o}"`);
-    if (status?.display?.available !== true) {
-      fail('unavailable', `output "${o}": the engine has no window server; a screen output needs a desktop session on the hub machine`, 'screen-runtime');
-    }
-    return {
-      key: `gst.consumer.${id}`,
-      value: {
-        ...base,
-        stream: s.stream,
-        kind: {
-          type: 'screen',
-          mode: s.fullscreen ? 'fullscreen' : 'window',
-          display: s.display,
-          title: [...String(record?.name || o)].slice(0, 50).join(''),
-          ...(s.fullscreen ? {} : { width: s.width, height: s.height }),
-        },
-      },
-    };
-  }
   const platform = opts.platform ?? platformOf(status);
   const chains = encoderChain(status, platform, record);
   const srt = record.kind === 'srt' ? at(() => srtOutput(record)) : null;
@@ -1456,5 +1409,4 @@ export function consumerSpec(c, o, record, status, opts = {}) {
 export const CONSUMER_TEMPLATES = Object.freeze({
   ...PIPELINE_CONSUMER_TEMPLATES,
   decklink: ({ record = {}, status, devices = [] } = {}) => ({ pipeline: decklinkPipeline(record, status, devices) }),
-  screen: () => null,
 });

@@ -192,12 +192,6 @@ test('rtmp, rtsp serve/push, ndi and decklink outputs keep their old element pro
   assert.match(deck.kind.pipeline, /^videoconvert n-threads=2 name=in_v ! video\/x-raw.* ! decklinkvideosink device-number=0 mode="?1080p25"?/);
 });
 
-test('a screen output is a native window kind, not a pipeline, and needs a window server', () => {
-  const built = consumerSpec('main', 'wall', output('screen', { display: 1, fullscreen: false, width: 1024, height: 576 }), MAC).value;
-  assert.deepEqual(built.kind, { type: 'screen', mode: 'window', display: 1, title: 'screen', width: 1024, height: 576 });
-  assert.equal(built.stream, 'audio_video');
-  throwsCode(() => consumerSpec('main', 'wall', output('screen'), { ...MAC, display: { available: false } }), 'unavailable');
-});
 
 test('a recording output muxes the encoded program into a file under the files folder', () => {
   const built = consumerSpec('main', 'rec', output('record', { file: 'record-main.ts' }), MAC, { filesDir: '/studio/files' }).value;

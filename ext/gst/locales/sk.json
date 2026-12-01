@@ -44,9 +44,6 @@
   "schemas.status.gpu.adapter": "Adaptér",
   "schemas.status.gpu.software": "Softvér",
   "schemas.status.browser": "Zdroj prehliadača",
-  "schemas.status.display": "Výstup na obrazovku",
-  "schemas.status.display.description": "Či engine našiel oknový server pre natívne výstupy na obrazovku.",
-  "schemas.status.display.available": "Dostupný",
   "schemas.status.elements": "Prvky",
   "schemas.status.encoders": "Kodéry",
   "schemas.status.encoders.video": "Video",
@@ -94,7 +91,7 @@
   "schemas.channel.source.description": "prod=<id> (Producent), ch=<id> (trasa kanála) alebo color=#RRGGBBAA.",
   "schemas.channel.audio": "Zvuk",
   "schemas.consumer": "Konzument",
-  "schemas.consumer.description": "Jeden výstup čítajúci mix kanála: SRT/RTMP/RTSP/NDI/DeckLink pipeline alebo natívne okno obrazovky.",
+  "schemas.consumer.description": "Jeden výstup čítajúci mix kanála: SRT/RTMP/RTSP/NDI/DeckLink pipeline.",
   "schemas.consumer.id": "Id",
   "schemas.consumer.channel": "Kanál",
   "schemas.consumer.source": "Video zdroj",
@@ -102,10 +99,5 @@
   "schemas.consumer.stream": "Prúd",
   "schemas.consumer.kind": "Druh",
   "schemas.consumer.pipeline": "Pipeline",
-  "schemas.consumer.mount": "RTSP mount",
-  "schemas.consumer.displayMode": "Režim okna",
-  "schemas.consumer.display": "Displej",
-  "schemas.consumer.width": "Šírka",
-  "schemas.consumer.height": "Výška",
-  "schemas.consumer.title": "Názov"
+  "schemas.consumer.mount": "RTSP mount"
 }

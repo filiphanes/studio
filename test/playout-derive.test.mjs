@@ -333,20 +333,6 @@ test('a custom input is a Producer and a custom output is a Consumer', () => {
   assert.equal(out.entries.get('gst.consumer.out=main=custom').value.kind.pipeline, 'videoconvert name=in_v ! fakesink sync=false');
 });
 
-test('a screen output is a screen consumer, unavailable without a window server', () => {
-  const screen = { name: 'Program wall', kind: 'screen', display: 1, fullscreen: false, width: 1024, height: 576 };
-  const state = base({ 'playout.main.output.screen': at(screen, 4000), 'playout.main.output.screen.on': at(true, 4100) });
-  const on = desiredKeys(state, OPTS);
-  assert.deepEqual(on.problems, []);
-  assert.deepEqual(on.entries.get('gst.consumer.out=main=screen').value.kind, { type: 'screen', mode: 'window', display: 1, title: 'Program wall', width: 1024, height: 576 });
-  const noDisplay = desiredKeys(base({
-    'gst.status': at({ ...STATUS, display: { available: false } }),
-    'playout.main.output.screen': at(screen, 4000),
-    'playout.main.output.screen.on': at(true, 4100),
-  }), OPTS);
-  assert.equal(noDisplay.entries.has('gst.consumer.out=main=screen'), false);
-  assert.deepEqual(noDisplay.problems.map((p) => [p.code, p.runtime, p.statusKey]), [['unavailable', 'screen-runtime', 'playout.main.output.screen.status']]);
-});
 
 test('a cycle among persisted routes is cut with a cycle problem, never built', () => {
   const state = new Map(

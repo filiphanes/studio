@@ -7,8 +7,7 @@
 //! intersrc ch=<c>=a ─ queue ─ in_a ! …
 //! ```
 //!
-//! or a native `display.rs` window. Nothing else in the engine learns what SRT, RTMP, NDI, DeckLink, a file
-//! or a custom pipeline looks like: the pipeline string is a template the UI fills, and this module only
+//! Nothing else in the engine learns what SRT, RTMP, NDI, DeckLink, a file or a custom pipeline looks like: the pipeline string is a template the UI fills, and this module only
 //! links the channel's two normalized outputs to the chain's named `in_v`/`in_a` entry elements.
 //!
 //! A changed spec replaces the Consumer (NULL, drop, spawn); a consumer never holds a Channel back. A
@@ -22,7 +21,6 @@ use gst::prelude::*;
 use gstreamer as gst;
 use serde::Deserialize;
 
-use crate::display::{self, DisplaySpec};
 use crate::engine_context;
 
 /// What a consumer carries.
@@ -58,14 +56,9 @@ pub enum ConsumerKind {
         #[serde(default)]
         mount: Option<String>,
     },
-    /// A native window on one of the hub machine's monitors (`display.rs`, T53).
-    Screen {
-        #[serde(flatten)]
-        display: DisplaySpec,
-    },
 }
 
-/// The accepted stream modes (NDI and DeckLink use them, and so does a screen output).
+/// The accepted stream modes (NDI and DeckLink use them).
 pub const STREAM_MODES: [&str; 3] = ["audio_video", "video", "audio"];
 
 impl ConsumerSpec {
@@ -103,13 +96,12 @@ impl ConsumerSpec {
             self.stream,
             STREAM_MODES.join(", ")
         );
-        if let ConsumerKind::Pipeline { pipeline, .. } = &self.kind {
-            ensure!(
-                !pipeline.trim().is_empty(),
-                "consumer {:?} has an empty pipeline",
-                self.id
-            );
-        }
+        let ConsumerKind::Pipeline { pipeline, .. } = &self.kind;
+        ensure!(
+            !pipeline.trim().is_empty(),
+            "consumer {:?} has an empty pipeline",
+            self.id
+        );
         Ok(())
     }
 
@@ -126,8 +118,6 @@ impl ConsumerSpec {
 pub struct Consumer {
     spec: ConsumerSpec,
     pipeline: Option<gst::Pipeline>,
-    /// The window guard of a screen output; dropping it closes the window.
-    window: Option<display::Guard>,
     /// Every element of the running pipeline by name (the WHEP registry attaches to its tees).
     elements: BTreeMap<String, gst::Element>,
 }
@@ -144,7 +134,6 @@ impl Consumer {
                     return Ok(Self {
                         spec: spec.clone(),
                         pipeline: None,
-                        window: None,
                         elements: BTreeMap::new(),
                     });
                 }
@@ -152,18 +141,6 @@ impl Consumer {
                 Ok(Self {
                     spec: spec.clone(),
                     pipeline: Some(pipeline),
-                    window: None,
-                    elements,
-                })
-            }
-            ConsumerKind::Screen {
-                display: window_spec,
-            } => {
-                let (pipeline, elements, guard) = build_screen(spec, window_spec)?;
-                Ok(Self {
-                    spec: spec.clone(),
-                    pipeline: Some(pipeline),
-                    window: Some(guard),
                     elements,
                 })
             }
@@ -219,8 +196,6 @@ impl Drop for Consumer {
         if let Some(pipeline) = &self.pipeline {
             let _ = pipeline.set_state(gst::State::Null);
         }
-        // The window guard closes the window after the pipeline stopped feeding it.
-        self.window.take();
     }
 }
 
@@ -335,96 +310,6 @@ fn link_input(
             anyhow!("consumer {id:?}: cannot link the channel to \"{entry_name}\": {err:?}")
         })?;
     Ok(())
-}
-
-/// A screen consumer, built here rather than parsed: the appsink needs the engine's display annotation.
-fn build_screen(
-    spec: &ConsumerSpec,
-    window_spec: &DisplaySpec,
-) -> anyhow::Result<(
-    gst::Pipeline,
-    BTreeMap<String, gst::Element>,
-    display::Guard,
-)> {
-    let pipeline = gst::Pipeline::new();
-    engine_context::configure_pipeline(&pipeline);
-    let (video, audio) = sources(spec);
-    let mut elements = BTreeMap::new();
-    let mut guard = None;
-    if spec.video() {
-        let src = gst::ElementFactory::make("intersrc")
-            .name("v_src")
-            .property("producer-name", &video)
-            .build()?;
-        let queue = gst::ElementFactory::make("queue")
-            .name("v_queue")
-            .property("max-size-buffers", 2u32)
-            .property_from_str("leaky", "downstream")
-            .build()?;
-        let convert = gst::ElementFactory::make("videoconvert")
-            .name("v_convert")
-            .property("n-threads", 2u32)
-            .build()?;
-        let caps = gst::ElementFactory::make("capsfilter")
-            .name("v_caps")
-            .property(
-                "caps",
-                gst::Caps::builder("video/x-raw")
-                    .field("format", "RGBA")
-                    .build(),
-            )
-            .build()?;
-        let sink = screen_appsink()?;
-        pipeline.add_many([&src, &queue, &convert, &caps, &sink])?;
-        gst::Element::link_many([&src, &queue, &convert, &caps, &sink])?;
-        elements.insert("sink".into(), sink.clone());
-        guard = Some(display::attach("sink", &sink, window_spec)?);
-    }
-    if spec.audio() {
-        let src = gst::ElementFactory::make("intersrc")
-            .name("a_src")
-            .property("producer-name", &audio)
-            .build()?;
-        let queue = gst::ElementFactory::make("queue")
-            .name("a_queue")
-            .property("max-size-buffers", 4u32)
-            .build()?;
-        let convert = gst::ElementFactory::make("audioconvert")
-            .name("a_convert")
-            .build()?;
-        let resample = gst::ElementFactory::make("audioresample")
-            .name("a_resample")
-            .build()?;
-        let sink = gst::ElementFactory::make("autoaudiosink")
-            .name("a_sink")
-            .build()?;
-        pipeline.add_many([&src, &queue, &convert, &resample, &sink])?;
-        gst::Element::link_many([&src, &queue, &convert, &resample, &sink])?;
-    }
-    let guard = guard.ok_or_else(|| {
-        crate::spec_error::SpecError(format!(
-            "consumer {:?}: a screen output has no video",
-            spec.id
-        ))
-    })?;
-    Ok((pipeline, elements, guard))
-}
-
-/// The appsink of a local display: RGBA frames, the newest one only, and **not clock-synced**.
-///
-/// A screen output is a live monitor, not a playback sink: the wgpu present (`PresentMode::Fifo`) paces the
-/// window against its vsync and the one-slot [`display::FrameSlot`] drops a frame the window cannot show. With
-/// `sync=true` the same pipeline as the output's audio (`autoaudiosink`, a live sink with ~200 ms latency)
-/// delivered one frame in ten — 5 fps from a 50 fps channel — because the appsink waited on the pipeline clock
-/// for every buffer while the audio branch's latency dominated it; the leaky queues dropped the rest.
-fn screen_appsink() -> anyhow::Result<gst::Element> {
-    Ok(gst::ElementFactory::make("appsink")
-        .name("sink")
-        .property("sync", false)
-        .property("max-buffers", 1u32)
-        .property("drop", true)
-        .property("enable-last-sample", false)
-        .build()?)
 }
 
 /// Every element in `bin`, by name (the RTSP/WHEP handshakes address elements by their spec names).
@@ -554,34 +439,5 @@ mod tests {
             Some(("/main/out", "videoconvert name=in_v ! rtph264pay name=pay0"))
         );
         assert!(consumer.pipeline().is_none());
-    }
-
-    #[test]
-    fn a_screen_output_presents_the_newest_frame_without_waiting_for_the_clock() {
-        // A synchronised appsink beside the audio sink showed one frame in ten (5 fps from a 50 fps
-        // channel); a local display must follow the live picture, not the audio branch's clock.
-        gst::init().unwrap();
-        let sink = screen_appsink().unwrap();
-        assert_eq!(sink.factory().unwrap().name(), "appsink");
-        assert!(
-            !sink.property::<bool>("sync"),
-            "the display is not clock-synced"
-        );
-        assert_eq!(sink.property::<u32>("max-buffers"), 1);
-        assert!(sink.property::<bool>("drop"), "a slow window drops frames");
-    }
-
-    #[test]
-    fn a_screen_consumer_without_a_window_server_is_an_error() {
-        gst::init().unwrap();
-        let err = Consumer::spawn(&spec(serde_json::json!({
-            "id": "out=main=screen",
-            "channel": "main",
-            "stream": "video",
-            "kind": { "type": "screen", "mode": "fullscreen", "display": 0 }
-        })))
-        .err()
-        .expect("the test has no window server");
-        assert!(format!("{err:#}").contains("window server"), "{err:#}");
     }
 }

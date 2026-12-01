@@ -2,7 +2,6 @@
  * The gst engine end to end (GST.md): a scratch hub enables `gst`, a Producer/Channel/Consumer chain reaches
  * `playing`, a prop group changes the mixer pad (the JPEG frames shrink to black), and after `gst-host` is killed
  * with SIGKILL the hub restarts it and the primitives are replayed from KV with no client writing anything.
- * A second test drives a native screen output where the engine has a window server and checks it plays.
  *
  *   node --test test/gst-workflow.test.mjs
  *
@@ -223,74 +222,4 @@ test('gst: a producer/channel/consumer chain plays, takes a pad group, and is re
   assert.equal((await kv.get(CONSUMER_KEY)).revision, consumerRev, 'the consumer spec was not rewritten');
   assert.equal((await kv.get(IDENTITY_KEY)).revision, identityRev, 'the identity group was replayed');
   assert.ok((await kv.get(LOOK_KEY)).revision >= lookRev, 'the look group is still in KV');
-});
-
-test('gst: a screen consumer opens a native window and plays the channel', { timeout: 120_000, skip: SKIP }, async (t) => {
-  const hub = await startHub();
-  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'gst-screen-test' }).connect();
-  const pids = new Set();
-  t.after(async () => {
-    try {
-      if (bus.status === 'online') {
-        await bus.kv.put('config.ext.gst', { enabled: false });
-        await until(async () => (await bus.kv.fetch('ext.gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext.gst disabled' }).catch((err) => t.diagnostic(err.message));
-      }
-    } finally {
-      bus.close();
-      await hub.stop();
-    }
-    for (const pid of pids) if (alive(pid)) {
-      process.kill(pid, 'SIGKILL');
-      assert.fail(`gst-host ${pid} outlived the hub`);
-    }
-  });
-  const fail = (err) => {
-    err.message += `\n--- hub log (tail) ---\n${hub.logs().slice(-5000)}`;
-    throw err;
-  };
-  const status = (key) =>
-    until(async () => {
-      const rec = await bus.kv.fetch(key);
-      if (rec?.state === 'error') throw new Error(`${key}: ${JSON.stringify(rec.error ?? rec)}`);
-      return rec?.state === 'playing' ? rec : null;
-    }, { timeout: LIMIT.playing, what: `${key} playing` }).catch(fail);
-
-  await until(() => bus.status === 'online', { timeout: LIMIT.online, what: 'bus online' });
-  await bus.kv.put('config.ext.gst', { enabled: true });
-  const engine = await until(async () => {
-    const rec = await bus.kv.fetch('ext.gst');
-    return rec?.status === 'running' && rec.pid && rec;
-  }, { timeout: LIMIT.engine, what: 'ext.gst running' }).catch(fail);
-  pids.add(engine.pid);
-
-  // A screen output needs a window server on the hub machine; the engine reports whether it has one.
-  const engineStatus = await until(() => bus.kv.fetch('gst.status'), { timeout: LIMIT.engine, what: 'gst.status' }).catch(fail);
-  if (engineStatus?.display?.available !== true) {
-    t.skip('the engine has no window server on this machine');
-    return;
-  }
-
-  const channel = {
-    owner: 'test', id: 'test', width: 320, height: 180, fps: '25/1', sample_rate: 48000, audio_channels: 2,
-    background: '#000000', layers: [],
-  };
-  await bus.kv.put('gst.channel.test', channel);
-  await status('gst.channel.test.status');
-
-  const key = 'gst.consumer.out=test=screen';
-  const consumer = {
-    owner: 'test', id: 'out=test=screen', channel: 'test', stream: 'video',
-    kind: { type: 'screen', mode: 'window', display: 0, width: 320, height: 180, title: 'gst screen test' },
-  };
-  await bus.kv.put(key, consumer);
-  await status(`${key}.status`);
-  await until(() => hub.logs().includes('screen window open'), { timeout: LIMIT.playing, what: 'the window opened' }).catch(fail);
-  t.diagnostic(`screen output playing in a window (engine ${engine.pid})`);
-
-  // Removing the consumer drops its pipeline and window; the engine must keep running for the others.
-  await bus.kv.delete(key);
-  await wait(500);
-  const after = await bus.kv.fetch('ext.gst');
-  assert.equal(after?.status, 'running', 'the engine kept running after the window closed');
-  assert.equal(after?.pid, engine.pid, 'the window close did not restart the engine');
 });
