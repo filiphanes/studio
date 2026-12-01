@@ -263,7 +263,7 @@ failed after the toast has gone.
    languages.
 5. In `core/hub/default-layouts.json`, add `{ "id": "<new unique 6-char id>", "panel": "shell/log" }` to the
    `td-desk` tabs that hold `shell/bus-monitor`.
-6. Create `test/log-panel.test.mjs`, modelled on `test/rundown-panels.test.mjs`:
+6. Create `test/log-panel.test.mjs`, modelled on `ext/rundown/test/rundown-panels.test.mjs`:
    - Seed a layout with `shell/log` and publish a warn event `event.test.demo`.
    - Check that the row text appears.
    - Reload the page and check that the row is still there.
@@ -349,7 +349,7 @@ module that every tool imports.
 4. Docs: add an `AGENTS.md` repo-map line for `actions.js`, and a `README.md` "Writing an extension" paragraph
    for `runActions`.
 
-**Done when:** `npm test` passes, including the unchanged `test/rundown-workflow.test.mjs`.
+**Done when:** `npm test` passes, including the unchanged `ext/rundown/test/rundown-workflow.test.mjs`.
 
 ---
 
@@ -578,7 +578,7 @@ the show content and starts them again, so every restored value arrives as an `i
    - On success, toast with `ctx.toast` ("Saved", "Opened <name>"). On failure, toast the request error.
 2. Locales en/sk: `panels.projects` ("Projects" / "Projekty") and every `projects.*` string.
 3. Docs: add a `README.md` Shell bullet, and add Projects to the shell list in the `AGENTS.md` repo map.
-4. Test `test/projects-panel.test.mjs` (CDP, as in `test/rundown-panels.test.mjs`):
+4. Test `test/projects-panel.test.mjs` (CDP, as in `ext/rundown/test/rundown-panels.test.mjs`):
    1. Save as "A".
    2. Write a show key (`lyrics.index`).
    3. Save as "B".
@@ -640,7 +640,7 @@ form schema, and act as the glue between cues, graphs and graphics.
 
      Any other address gets `{ schema: null }`.
 3. Locales en/sk: `props.vardef` and `props.var`.
-4. Tests: extend `test/logic.test.mjs` (or add `test/logic-vars.test.mjs` in the same style):
+4. Tests: extend `ext/logic/test/logic.test.mjs` (or add `ext/logic/test/logic-vars.test.mjs` in the same style):
    - Declare a number variable with min 0, max 10 and default 5: the var becomes 5.
    - Write 15: it becomes 10.
    - Write `"abc"`: the value is restored and `event.logic.error` arrives.
@@ -706,7 +706,7 @@ This is generic: any extension can opt in. Logic variables are the first user.
      `hint: t('cue.kindParam')`.
 2. Docs: document `x-ui.suggestKeys` next to `x-ui.remote` in `README.md` "Writing an extension" (value schemas)
    and in the `AGENTS.md` "Value schemas" bullet.
-3. Test: extend `test/rundown-panels.test.mjs`. With `logic.vardef.speaker` declared, typing `logic.var` in the
+3. Test: extend `ext/rundown/test/rundown-panels.test.mjs`. With `logic.vardef.speaker` declared, typing `logic.var` in the
    Address field offers `logic.var.speaker`.
 
 **Done when:** the tests pass.
@@ -723,7 +723,7 @@ computes the same way.
   record, commands with `{ channel }` input; the model to copy)
 - `public/motion.js` (`playheadPosition`)
 - `sdk/node/params.js`
-- `test/media-workflow.test.mjs` (test model)
+- `ext/media/test/media-workflow.test.mjs` (test model)
 
 **Steps**
 1. Create `ext/timeline/manifest.json`:
@@ -758,7 +758,7 @@ computes the same way.
      - `stop` sets `play` false and `position` 0
      - `restart` sets `position` 0 and `play` true
 3. Locales en/sk: name, `commands.*`, and every `titleKey`.
-4. Test `test/timeline-workflow.test.mjs`:
+4. Test `ext/timeline/test/timeline-workflow.test.mjs`:
    - Create `channel.timeline.t1` with a duration of 2.
    - Play: the live record has `paused: false` and `startedAt > 0`.
    - After 300 ms, pause: the position is about 0.3 (±0.1).
@@ -801,7 +801,7 @@ computes the same way.
      `{ position: mediaElapsed(chased, t), startedAt: chased.paused || chased.blank ? 0 : t, paused: !!(chased.paused || chased.blank), speed: chased.speed ?? 1 }`.
    - While chasing, the `play`, `position` and `speed` parameters are ignored; log one warning when they are
      written.
-4. Tests: extend `test/timeline-workflow.test.mjs`:
+4. Tests: extend `ext/timeline/test/timeline-workflow.test.mjs`:
    - A number track from 0 to 1 over 1 s increases and ends at exactly 1.
    - A step track writes its value once per key.
    - An actions track with `$bus.test.hit` publishes once per pass.
@@ -930,7 +930,7 @@ options from `schemaList()`), `public/ui-kit.js` `autocomplete`, `public/schema-
 - `ext/rundown/manifest.json` (`$defs.cue`, `rundown.live`)
 - `ext/rundown/panels/rundown.js` (the follow countdown sweep)
 - `ext/rundown/panels/cue.js` (where `postWait` is edited)
-- `test/rundown-workflow.test.mjs`
+- `ext/rundown/test/rundown-workflow.test.mjs`
 
 **Steps**
 1. Schema: add `$defs.cue.preWait` (integer ≥ 0, milliseconds, default 0). Add `preAt` and `preDuration`
@@ -1049,7 +1049,7 @@ options from `schemaList()`), `public/ui-kit.js` `autocomplete`, `public/schema-
 4. Every write goes through `mutate` in `common.js`. Add `expect` revision checks to `mutate` while you are there,
    and toast on a conflict.
 5. Locales en/sk.
-6. Test (CDP, `test/rundown-panels.test.mjs`): make a group, add 2 children, and check the KV record shape and
+6. Test (CDP, `ext/rundown/test/rundown-panels.test.mjs`): make a group, add 2 children, and check the KV record shape and
    that GO fires both children's actions.
 
 **Done when:** the tests pass with zero console errors.
@@ -1107,7 +1107,7 @@ behind the show is.
   - sandbox: `:59-70`, `:171-175`, `:375-381`
   - watches: `:104-131`, `:183-200`, `:254-302`
   - loop guard: `:320-355`
-- `test/logic.test.mjs`
+- `ext/logic/test/logic.test.mjs`
 
 **Steps**
 1. Create `ext/logic/engine.js` exporting:
@@ -1118,7 +1118,7 @@ behind the show is.
      leaves. A listener receives `(value, { initial })`.
    - `createLoopGuard({ maxPerSecond = 100, echoMs = 250 })` → `{ allow(automatic, now), tripped, reset(), recordWrite(kind, address, value, now), isEcho(kind, address, value, now) }`.
 2. Make `backend.js` use them. Keep every behaviour, message and status field identical.
-3. `test/logic.test.mjs` must pass **unchanged**.
+3. `ext/logic/test/logic.test.mjs` must pass **unchanged**.
 
 **Don't:** rename record fields, or change `logic.status`.
 **Done when:** `npm test` passes and the diff of `backend.js` is only moved or replaced code.
@@ -1173,7 +1173,7 @@ nodes write.
 6. `backend.js`: `params.on('logic.graph.*')` rebuilds a graph when the JSON of its record changes, and stops it
    on delete or `enabled: false`. `logic.status` adds
    `graphs: { <id>: { running, error, tripped, nodes: probes } }`.
-7. Tests in `test/logic-graph.test.mjs`:
+7. Tests in `ext/logic/test/logic-graph.test.mjs`:
    - `kv.in` → `kv.set` copies a live change and does not copy the initial replay.
    - A cycle is rejected with an event.
    - `actions` fires a `$bus` publish.
@@ -1220,7 +1220,7 @@ nodes write.
 | `data.select` | | index,a,b,c,d → value | |
 | `text.format` | template (`{a} – {b}`) | a,b,c → text | |
 
-Write unit tests for every node in `test/logic-nodes.test.mjs`. Call the implementations directly with a fake
+Write unit tests for every node in `ext/logic/test/logic-nodes.test.mjs`. Call the implementations directly with a fake
 `api` and a fake clock. Add the titles `nodes.<type>` and `ports.<port>` in en/sk. Docs: a node list table in
 `ext/logic/README.md`.
 
@@ -1345,7 +1345,7 @@ a fade.
 - `sdk/node/manifests.js` (`isReadOnly`)
 - `public/kv.js` (`keys(pattern)`, `fetch(key)`)
 - `ext/media/manifest.json` (a manifest with commands and `contributes`)
-- `test/media-workflow.test.mjs`
+- `ext/media/test/media-workflow.test.mjs`
 
 **Steps**
 1. Create `ext/preset/manifest.json`:
@@ -1375,7 +1375,7 @@ a fade.
        - A new recall cancels running fades on the same keys.
      - Reply `{ count, faded }`.
 3. Locales en/sk: the name, `commands.*`, `contributes.rundown.cue.recall` and the property titles.
-4. Test `test/preset-workflow.test.mjs`:
+4. Test `ext/preset/test/preset-workflow.test.mjs`:
    - Capture `dmx.main.ch.1` and `.2`, change them, then recall with fade 0: the values are restored.
    - Recall with fade 400: an intermediate value is observed, and the final value is exact.
    - Read-only `lyrics.live` is never captured.

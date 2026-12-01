@@ -21,7 +21,7 @@ Task sizes are S (under half a day), M (1–2 days) and L (3+ days). Tasks marke
 
 ## 1. Rules for every task
 
-- **Never use the user's hub or its data.** Test with a scratch hub the way `test/ograf-workflow.test.mjs` does (`startHub`):
+- **Never use the user's hub or its data.** Test with a scratch hub the way `ext/ograf/test/ograf-workflow.test.mjs` does (`startHub`):
   - build `dist/studio-hub` (`go build -o dist/studio-hub ./core/studio-hub`);
   - run it with `STUDIO_ROOT=<repo>`, `STUDIO_HOME=<fs.mkdtemp dir>`, a free `PORT`, `NATS_PORT=-1`, `NATS_WS_PORT=-1` and `STUDIO_MDNS=0`;
   - talk to it with `BusClient` from `public/bus-client.js`.
@@ -658,14 +658,14 @@ Milestones: M0 = T00–T05 + spikes; M1 = T10–T18; M2 = T20–T2E + S7; M3 = T
 
 #### T05: Easing + transport vectors (JS)
 
-- **Read first:** `public/media-channel.js` (`mediaElapsed`, `mediaLimit`, `mediaEnded`, `MEDIA_DEFAULTS`), `test/media-channel.test.mjs`, §2.4 (easing names).
+- **Read first:** `public/media-channel.js` (`mediaElapsed`, `mediaLimit`, `mediaEnded`, `MEDIA_DEFAULTS`), `ext/media/test/media-channel.test.mjs`, §2.4 (easing names).
 - **Do:**
   1. Write `ext/playout/easing.js`: `export const EASINGS` (the 41 names) and `export function ease(name, t)` for `t` in 0..1 (Penner equations; §2.4 parameters). An unknown name is linear.
-  2. Write `test/vectors/gen.mjs`, which writes:
-     - `test/vectors/easing.json`: every name at t = 0, 0.1, …, 1;
-     - `test/vectors/transport.json`: at least 40 cases of `{ live, now, duration, expected: { elapsed, limit, ended } }` computed with `public/media-channel.js`, covering paused, speed, loop, in/out and past-the-end.
-  3. Write `test/easing.test.mjs`: monotonic ends, `ease(n, 0) = 0` and `ease(n, 1) = 1`, and the vectors matching.
-- **Acceptance:** `node test/vectors/gen.mjs` is deterministic (two runs produce the same files), and `npm test` is green.
+  2. Write `ext/playout/test/vectors/gen.mjs`, which writes:
+     - `ext/playout/test/vectors/easing.json`: every name at t = 0, 0.1, …, 1;
+     - `ext/playout/test/vectors/transport.json`: at least 40 cases of `{ live, now, duration, expected: { elapsed, limit, ended } }` computed with `public/media-channel.js`, covering paused, speed, loop, in/out and past-the-end.
+  3. Write `ext/playout/test/easing.test.mjs`: monotonic ends, `ease(n, 0) = 0` and `ease(n, 1) = 1`, and the vectors matching.
+- **Acceptance:** `node ext/playout/test/vectors/gen.mjs` is deterministic (two runs produce the same files), and `npm test` is green.
 - **Don't:** change `public/media-channel.js`.
 
 ### M0: spikes
@@ -783,12 +783,12 @@ Each spike writes a throwaway example in `ext/gst/engine/examples/s<N>_*.rs` and
 
 #### T13: Prop groups + tweens
 
-- **Read first:** §2.3 PropGroup; `test/vectors/easing.json`; the `gstreamer-controller` crate (`InterpolationControlSource`, `DirectControlBinding`).
+- **Read first:** §2.3 PropGroup; `ext/playout/test/vectors/easing.json`; the `gstreamer-controller` crate (`InterpolationControlSource`, `DirectControlBinding`).
 - **Do:**
   1. Watch `gst.graph.<g>.prop.<el>[.<pad>].<group>`, using token count to tell element from pad.
   2. Without a tween, set the values. With a tween:
      - on any element or pad, `glvideomixer` pads included (A11), bind a GstController control source with points at `start` and `start + duration` in running time, using `hub_ms_to_running_time`, plus samples of the easing between them (amendment A9).
-  3. Write `src/tween.rs`, the Rust easing (41 names) tested against `test/vectors/easing.json`.
+  3. Write `src/tween.rs`, the Rust easing (41 names) tested against `ext/playout/test/vectors/easing.json`.
   4. Keep the last-revision-wins rule per property.
 - **Acceptance:**
   - the easing vectors match within 1e-9;
@@ -797,7 +797,7 @@ Each spike writes a throwaway example in `ext/gst/engine/examples/s<N>_*.rs` and
 
 #### T14: Transport following
 
-- **Read first:** §2.3 Transport; `public/media-channel.js`; `test/vectors/transport.json`.
+- **Read first:** §2.3 Transport; `public/media-channel.js`; `ext/playout/test/vectors/transport.json`.
 - **Do:** `transport.rs`:
   - port `mediaElapsed`/`mediaLimit`/`mediaEnded` and test them against the vectors;
   - per graph with a transport key, seek (`FLUSH | ACCURATE`) on change, check drift every 500 ms, handle the limit (loop or hold), and pause or play to match `paused`;
@@ -843,7 +843,7 @@ Each spike writes a throwaway example in `ext/gst/engine/examples/s<N>_*.rs` and
 
 #### T18: Engine integration test
 
-- **Do:** `test/gst-workflow.test.mjs` (skipped when `ext/gst/bin/<target>/gst-host` is missing):
+- **Do:** `ext/gst/test/gst-workflow.test.mjs` (skipped when `ext/gst/bin/<target>/gst-host` is missing):
   - start a scratch hub and enable `gst`;
   - write a graph `test=bars` (`videotestsrc is-live ! videoconvert ! appsink` with a tap);
   - assert the status reaches `playing` and that JPEG frames arrive on the tap subject;
@@ -908,7 +908,7 @@ Each spike writes a throwaway example in `ext/gst/engine/examples/s<N>_*.rs` and
     - AAC: `avenc_aac`, `fdkaacenc`, `voaacenc`; Opus: `opusenc`.
 
   Graph ids follow §2.3 (`playout=in=<i>`, `playout=ly=<c>=<n>=<side>`, `playout=ch=<c>`, `playout=out=<c>=<o>`).
-- **Acceptance:** `test/playout-graphs.test.mjs` covers every kind, with snapshot-style assertions on factories, key props and links; encoder choice under fake statuses for macOS, Windows and Linux; and the software-only GPU case.
+- **Acceptance:** `ext/playout/test/playout-templates.test.mjs` covers every kind, with snapshot-style assertions on factories, key props and links; encoder choice under fake statuses for macOS, Windows and Linux; and the software-only GPU case.
 - **Don't:** do any I/O in this module.
 
 #### T22: `layers.js` + `transport.js` (pure)
@@ -916,7 +916,7 @@ Each spike writes a throwaway example in `ext/gst/engine/examples/s<N>_*.rs` and
 - **Do:**
   - `layers.js` maps layer keys to prop groups on the channel graph's `glvideomixer` pads, with keys `gst.graph.playout=ch=<c>.prop.mix.<pad>.<group>`. Groups are named after the playout key (`transform`, `levels`, `look`, `transition`, `visibility`). A `tween` becomes `{ startedAt: <hub ms of the write>, duration, easing }`. `transform` maps to the §2.4 names: normalized fields, rotation in degrees, crop in fractions.
   - `transport.js` maps the layer transport keys to `gst.graph.playout=ly=…=a.transport`.
-- **Acceptance:** `test/playout-layers.test.mjs` covers the mapping for every field, tween origins, and the defaults (full frame).
+- **Acceptance:** `ext/playout/test/playout-layers.test.mjs` covers the mapping for every field, tween origins, and the defaults (full frame).
 
 #### T23: `derive.js`
 
@@ -952,7 +952,7 @@ Each spike writes a throwaway example in `ext/gst/engine/examples/s<N>_*.rs` and
   - **`live`:** write it at the start and end of every change, using hub `bus.now()` for `startedAt`. At startup, complete changes whose time has already run out.
 
   Serve `play`, `cut`, `stop`, `pause` and `clear` with `ctx.commands.registerAll`.
-- **Acceptance:** `test/playout-layer.test.mjs` with a fake engine (status follows writes) covers: cut, mix completion, `next` + `play` with swap, `mix` to 1 and back to 0, `auto` on EOS, fade, stop, clear, restart completion, and a transition interrupted by another take (the newest wins).
+- **Acceptance:** `ext/playout/test/playout-layer.test.mjs` with a fake engine (status follows writes) covers: cut, mix completion, `next` + `play` with swap, `mix` to 1 and back to 0, `auto` on EOS, fade, stop, clear, restart completion, and a transition interrupted by another take (the newest wins).
 
 #### T25: Inputs
 
@@ -996,7 +996,7 @@ Each spike writes a throwaway example in `ext/gst/engine/examples/s<N>_*.rs` and
 
 #### T2A: Playout workflow test
 
-- **Do:** `test/playout-workflow.test.mjs` (skipped without the engine binary). Scenarios:
+- **Do:** `ext/playout/test/playout-workflow.test.mjs` (skipped without the engine binary). Scenarios:
   1. **Take:** a `color` on layer 10, a `media` clip (generated) as `next`, then `command.playout.play`. `live` flips after `duration`, `swap` refills `next`, and a tap on `ch=main` shows the mix ratio at the midpoint within ±10%.
   2. **Tween:** a `transform` with a tween; the box position sampled from a tap at 3 times matches the easing vectors within 2 px.
   3. **Tally:** the tally keys are correct.
@@ -1019,7 +1019,7 @@ Each spike writes a throwaway example in `ext/gst/engine/examples/s<N>_*.rs` and
   - **`outputs`:** per channel (`channelPicker`), a table (name, kind, status with the live state in red, kbps), an on/off `<sc-toggle>` where turning off is held, add, edit and remove.
   - Both show a notice when `playout.engine.state` is not `running`, and when the GPU is software.
 - **Acceptance:**
-  - a headless Chrome test (pattern: `test/rundown-panels.test.mjs`) with zero console errors;
+  - a headless Chrome test (pattern: `ext/rundown/test/rundown-panels.test.mjs`) with zero console errors;
   - adding an SRT input writes a valid record;
   - adding an OGraf renderer output page writes a valid `page` input;
   - toggling an output writes `.on`.

@@ -182,7 +182,7 @@ ST16 are capacity-dependent.
   - `strom-dsp/docs/elements/{gate,compressor,equalizer,meter,broadcastprocessor}.md` (property names,
     ranges and units);
   - `strom/docs/AUDIO_MIXER_OPERATOR_GUIDE.md` (strip order, pre/post-fader taps, PFL/AFL);
-  - `public/media-channel.js` and `test/media-channel.test.mjs` (the pure-helper style).
+  - `public/media-channel.js` and `ext/media/test/media-channel.test.mjs` (the pure-helper style).
 - **Do:**
   1. Amend `PLAYOUT.md` §2.5 with an **audio** subsection. Keep the existing `volume` and `master`
      semantics and add these keys per channel `c` and layer `n`:
@@ -207,7 +207,7 @@ ST16 are capacity-dependent.
   3. Write `ext/playout/audio.js` (pure ESM): `dbToLinear`, `linearToDb`, `clampDb`, `dbByte`,
      `METER_FLOOR_DB`, `parseMeterFrame`, neutral defaults for the three strip records and the master
      processor, and the dB→element-property mapping. No DOM, no NATS.
-  4. Add `test/playout-audio.test.mjs`: round trips, `-Infinity`/floor handling, frame parsing, neutral
+  4. Add `ext/playout/test/playout-audio.test.mjs`: round trips, `-Infinity`/floor handling, frame parsing, neutral
      records, and the compressor's dB→linear conversion.
   5. Add the schemas to `ext/playout/manifest.json` with `titleKey`/`descriptionKey`, and both locale
      files.
@@ -340,7 +340,7 @@ ST16 are capacity-dependent.
      in the body.
   5. Locales for every string.
 - **Acceptance:**
-  - A headless Chrome test (pattern: `test/rundown-panels.test.mjs`) with zero console errors.
+  - A headless Chrome test (pattern: `ext/rundown/test/rundown-panels.test.mjs`) with zero console errors.
   - Moving the master fader writes `playout.<c>.master`; enabling the processor writes
     `masterProcessor.enabled`; a gate/comp/EQ form write changes the right record.
   - The meters move with a generated tone and the loudness readout updates.
