@@ -19,6 +19,7 @@ import * as presenter from '@studio/presenter';
 import * as uiKit from '@studio/ui-kit';
 import van from 'vanjs-core';
 import { commandTitle, extensionCommands, extensionInfo, extensionPanel, extensionPanels, extensionsReady, onExtensionsChange } from './extensions.js';
+import { stationId, stationName } from './station.js';
 import { toast } from './toast.js';
 
 const { t } = i18n;
@@ -152,6 +153,15 @@ export function createExtendContext({ shell }) {
       presenter,
       // File storage of the panel's extension (/files/<id>/…; built-in shell panels use "shared").
       files: createFiles(def.extension ?? 'shared', { bus: scope }),
+      // The browser profile's identity, shared by its tabs (public/station.js): a per-station programmer.
+      station: {
+        get id() {
+          return stationId();
+        },
+        get name() {
+          return stationName();
+        },
+      },
       toast,
       shell,
     });

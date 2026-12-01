@@ -35,7 +35,7 @@ function engineBinary() {
 const ENGINE = engineBinary();
 const SKIP = !ENGINE ? `gst has no engine binary for ${process.platform}-${process.arch}` : !fs.existsSync(ENGINE) ? `gst engine binary not found at ${ENGINE}` : undefined;
 
-const CHANNEL_GRAPH = 'gst.graph.playout=ch=main';
+const CHANNEL_GRAPH = 'gst.channel.main';
 const CHANNEL_STATUS = `${CHANNEL_GRAPH}.status`;
 const METER = 'playout.main.meter';
 const LIMIT = { hub: 15_000, online: 10_000, engine: 30_000, playing: 20_000, meter: 15_000, disable: 10_000 };
@@ -177,14 +177,14 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
   await bus.kv.put('playout.main.layer.10.transition', { style: 'mix', duration: 500, easing: 'linear' });
   await bus.kv.put('playout.main.layer.10.next', { type: 'media', file: 'ograf/media/color-waves.mp4' });
   const sideStatus = await until(async () => {
-    const s = await bus.kv.fetch('gst.graph.playout=ly=main=10=a.status');
+    const s = await bus.kv.fetch('gst.producer.ly=main=10=a.status');
     return (s?.state === 'paused' || s?.state === 'playing') && s.duration > 0 && s;
   }, { timeout: LIMIT.playing, what: 'the preloaded media graph with a known duration' }).catch(async (err) => {
-    const keys = await bus.kv.keys('gst.graph.playout=ly=main=10.*');
+    const keys = await bus.kv.keys('gst.producer.ly=main=10.*');
     t.diagnostic(`media graph keys: ${keys.join(', ')}`);
-    t.diagnostic(`side a: ${JSON.stringify(await bus.kv.fetch('gst.graph.playout=ly=main=10=a.status'))}`);
-    t.diagnostic(`side b: ${JSON.stringify(await bus.kv.fetch('gst.graph.playout=ly=main=10=b.status'))}`);
-    const spec = await bus.kv.fetch('gst.graph.playout=ly=main=10=a');
+    t.diagnostic(`side a: ${JSON.stringify(await bus.kv.fetch('gst.producer.ly=main=10=a.status'))}`);
+    t.diagnostic(`side b: ${JSON.stringify(await bus.kv.fetch('gst.producer.ly=main=10=b.status'))}`);
+    const spec = await bus.kv.fetch('gst.producer.ly=main=10=a');
     t.diagnostic(`side a spec: ${JSON.stringify(spec)}`);
     t.diagnostic(hub.logs().split('\n').filter((l) => /ly=main=10|uridecodebin|decodebin|error/i.test(l)).slice(-25).join('\n'));
     fail(err);
@@ -197,7 +197,7 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
   }, { timeout: 5000, what: 'the media take completed' }).catch(fail);
   assert.equal(mixed.transition, null, 'the transition ran out');
   const mediaStatus = await until(async () => {
-    const s = await bus.kv.fetch('gst.graph.playout=ly=main=10=a.status');
+    const s = await bus.kv.fetch('gst.producer.ly=main=10=a.status');
     return s?.state === 'playing' && s;
   }, { timeout: 5000, what: 'the media graph still playing' }).catch(fail);
   assert.equal(mediaStatus.state, 'playing');
@@ -292,8 +292,9 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
     }, { timeout: 5000, what: `${id} on program of main` }).catch(fail);
     assert.deepEqual(tally, { program: ['main'], preview: [] }, 'the tally: false composition feeds no tally of its own');
   }
-  assert.equal((await bus.kv.fetch('gst.graph.playout=ch=main')).elements.src_10_b.props['producer-name'], 'ch=pip=v', 'main layer 10 reads the composition’s output');
-  assert.ok(await bus.kv.fetch('gst.graph.playout=ch=pip'), 'the composition channel graph exists');
+  const routeSpec = await bus.kv.fetch('gst.channel.main');
+  assert.equal(routeSpec.layers.find((l) => l.layer === 10)?.b?.source, 'ch=pip', 'main layer 10 reads the composition’s output');
+  assert.ok(await bus.kv.fetch('gst.channel.pip'), 'the composition channel graph exists');
   t.diagnostic('route: a PiP composition of two inputs is on program of main');
 });
 
@@ -339,7 +340,7 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
 
   const liveKey = 'media.main.live';
   const inputKey = 'playout.input.playback';
-  const graphKey = 'gst.graph.playout=in=playback';
+  const graphKey = 'gst.producer.in=playback';
   const live = (over = {}) => ({
     file: '/files/ograf/media/color-waves.mp4',
     title: 'Clip',
@@ -403,7 +404,7 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
     return s?.state === 'playing' && !s.eos && s;
   }, { timeout: LIMIT.playing, what: 'the held tail playing (no EOS)' }).catch(fail);
   assert.equal(heldGraph.state, 'playing');
-  await until(async () => (await bus.kv.fetch(`${graphKey}.prop.avol.audio`))?.values?.volume === 0, { timeout: 5000, what: 'the held tail muted' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`${graphKey}.prop.fader.audio`))?.values?.volume === 0, { timeout: 5000, what: 'the held tail muted' }).catch(fail);
 
   // Loop: the channel's loop reaches the transport, the engine loops the whole clip, and the volume returns.
   await bus.kv.put(liveKey, live({ loop: true, startedAt: bus.now() }));
@@ -412,18 +413,17 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
     const s = await bus.kv.fetch(`${graphKey}.status`);
     return s && !s.eos;
   }, { timeout: LIMIT.playing, what: 'the loop restart (no EOS)' }).catch(fail);
-  await until(async () => (await bus.kv.fetch(`${graphKey}.prop.avol.audio`))?.values?.volume === 1, { timeout: 5000, what: 'the audio back on' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`${graphKey}.prop.fader.audio`))?.values?.volume === 1, { timeout: 5000, what: 'the audio back on' }).catch(fail);
 
   // A still: imagefreeze turns its one frame into a live stream, so a viewer that connects after the decode
   // still sees it; a still has no transport (nothing to seek).
   await bus.kv.put(liveKey, live({ file: '/files/ograf/media/still.jpg', itemKind: 'image', title: 'Still', end: 0, duration: 0, loop: false, startedAt: bus.now() }));
   const stillSpec = await until(async () => {
     const spec = await bus.kv.fetch(graphKey);
-    const source = Object.values(spec?.elements ?? {}).find((e) => e.factory === 'uridecodebin3');
-    return source?.props?.uri?.endsWith('/files/ograf/media/still.jpg') && spec;
-  }, { timeout: LIMIT.playing, what: 'the still graph' }).catch(fail);
-  assert.ok(Object.values(stillSpec.elements).some((e) => e.factory === 'uridecodebin3' && e.props.uri.endsWith('/files/ograf/media/still.jpg')));
-  assert.ok(Object.values(stillSpec.elements).some((e) => e.factory === 'imagefreeze'), 'the still is frozen into a live stream');
+    return spec?.pipeline?.includes('/files/ograf/media/still.jpg') && spec;
+  }, { timeout: LIMIT.playing, what: 'the still producer' }).catch(fail);
+  assert.match(stillSpec.pipeline, /uridecodebin3 uri="file:\/\/\/.*\/files\/ograf\/media\/still\.jpg"/);
+  assert.match(stillSpec.pipeline, /imagefreeze is-live=true/, 'the still is frozen into a live stream');
   const stillPlaying = await until(async () => {
     const s = await bus.kv.fetch(`${graphKey}.status`);
     return s?.state === 'playing' && !s.eos && s;
@@ -444,11 +444,9 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
   await bus.kv.put(liveKey, live({ file: '/files/ograf/media/still.png', itemKind: 'image', title: 'PNG still', end: 0, duration: 0, loop: false, startedAt: bus.now() }));
   const pngSpec = await until(async () => {
     const spec = await bus.kv.fetch(graphKey);
-    const source = Object.values(spec?.elements ?? {}).find((e) => e.factory === 'uridecodebin3');
-    return source?.props?.uri?.endsWith('/files/ograf/media/still.png') && spec;
-  }, { timeout: LIMIT.playing, what: 'the PNG still graph' }).catch(fail);
-  assert.ok(Object.values(pngSpec.elements).some((e) => e.factory === 'uridecodebin3' && e.props.uri.endsWith('/files/ograf/media/still.png')));
-  assert.ok(Object.values(pngSpec.elements).some((e) => e.factory === 'imagefreeze'), 'the PNG still is frozen into a live stream');
+    return spec?.pipeline?.includes('/files/ograf/media/still.png') && spec;
+  }, { timeout: LIMIT.playing, what: 'the PNG still producer' }).catch(fail);
+  assert.match(pngSpec.pipeline, /imagefreeze is-live=true/, 'the PNG still is frozen into a live stream');
   const pngPlaying = await until(async () => {
     const s = await bus.kv.fetch(`${graphKey}.status`);
     return s?.state === 'playing' && !s.eos && s;
@@ -493,7 +491,7 @@ test('playout: a colour input is a live 16:9 source with silence and a layer can
   await until(async () => (await bus.kv.fetch('ext.playout'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext.playout running' }).catch(fail);
 
   const inputKey = 'playout.input.slate';
-  const graphKey = 'gst.graph.playout=in=slate';
+  const graphKey = 'gst.producer.in=slate';
   await bus.kv.put(inputKey, { name: 'Slate', order: 0, kind: 'color', color: '#00ff00', always: true, audio: { gain: 0, delay: 0 } });
 
   const playing = await until(async () => {
@@ -503,16 +501,13 @@ test('playout: a colour input is a live 16:9 source with silence and a layer can
   assert.equal(playing.state, 'playing');
 
   const spec = await bus.kv.fetch(graphKey);
-  const source = Object.values(spec.elements).find((e) => e.factory === 'videotestsrc');
-  assert.ok(source, 'a videotestsrc source');
-  assert.equal(source.props.pattern, 'solid-color');
-  assert.equal(source.props['foreground-color'], 0xff00ff00);
-  assert.equal(source.props['is-live'], true);
-  const frame = Object.values(spec.elements).find((e) => e.factory === 'capsfilter' && /width=320/.test(String(e.props.caps)));
-  assert.ok(frame, 'a 16:9 frame');
-  assert.match(String(frame.props.caps), /height=180/);
-  assert.equal(spec.elements.vout.props['producer-name'], 'in=slate=v');
-  assert.equal(spec.elements.aout.props['producer-name'], 'in=slate=a');
+  assert.match(spec.pipeline, /^videotestsrc /);
+  assert.match(spec.pipeline, /pattern="?solid-color"?/);
+  assert.match(spec.pipeline, /foreground-color=4278255360/);
+  assert.match(spec.pipeline, /is-live=true/);
+  assert.match(spec.pipeline, /video\/x-raw,format=RGBA,width=320,height=180/);
+  assert.equal(spec.has_video, true);
+  assert.equal(spec.has_audio, false);
 
   const status = await until(async () => {
     const s = await bus.kv.fetch(`${inputKey}.status`);
@@ -576,7 +571,7 @@ test('playout: a PNG chosen in Media reaches a media input and stays live', { ti
   assert.equal(live.blank, false);
 
   await bus.kv.put('playout.input.playback', { name: 'Playback', order: 0, kind: 'media', channel: 'program', always: true, audio: { gain: 0, delay: 0 } });
-  const graphKey = 'gst.graph.playout=in=playback';
+  const graphKey = 'gst.producer.in=playback';
   const status = await until(async () => {
     const s = await bus.kv.fetch('playout.input.playback.status');
     return s?.state === 'live' && s;
@@ -599,7 +594,7 @@ test('playout: a PNG chosen in Media reaches a media input and stays live', { ti
   }, { timeout: 5000, what: 'the PNG input on layer 10' }).catch(fail);
   assert.deepEqual(layerLive.inputs, ['playback']);
   const chStatus = await until(async () => {
-    const s = await bus.kv.fetch('gst.graph.playout=ch=main.status');
+    const s = await bus.kv.fetch('gst.channel.main.status');
     return s?.state === 'playing' && s;
   }, { timeout: LIMIT.playing, what: 'the channel graph playing with the PNG layer' }).catch(fail);
   t.diagnostic(`channel status: ${JSON.stringify(chStatus)}`);
@@ -646,7 +641,7 @@ test('playout: an MP3 media input plays audio with a black picture and advances 
 
   const liveKey = 'media.main.live';
   const inputKey = 'playout.input.music';
-  const graphKey = 'gst.graph.playout=in=music';
+  const graphKey = 'gst.producer.in=music';
   await bus.kv.put('channel.media.main', { name: 'Music', order: 0 });
   await bus.kv.put(liveKey, {
     file: '/files/ograf/media/song.mp3',
@@ -666,16 +661,15 @@ test('playout: an MP3 media input plays audio with a black picture and advances 
   // The probe learns the MP3 has audio; the graph then decodes its audio (not a silence branch).
   const graph = await until(async () => {
     const spec = await bus.kv.fetch(graphKey);
-    return spec?.links?.some(([from, to]) => from.endsWith('.audio') && to === 'aconv') && spec;
-  }, { timeout: LIMIT.playing, what: 'the MP3 audio branch' }).catch(async (err) => {
+    return spec?.pipeline?.includes('/files/ograf/media/song.mp3') && spec;
+  }, { timeout: LIMIT.playing, what: 'the MP3 producer' }).catch(async (err) => {
     t.diagnostic(`graph: ${JSON.stringify(await bus.kv.fetch(graphKey))}`);
     t.diagnostic(`status: ${JSON.stringify(await bus.kv.fetch(`${graphKey}.status`))}`);
     fail(err);
   });
-  assert.ok(Object.values(graph.elements).some((e) => e.factory === 'uridecodebin3'), 'the MP3 decoder');
-  assert.ok(Object.values(graph.elements).some((e) => e.factory === 'videotestsrc' && e.props['foreground-color'] === 0xff000000), 'a black picture');
-  assert.equal(graph.elements.vout.props['producer-name'], 'in=music=v');
-  assert.equal(graph.elements.aout.props['producer-name'], 'in=music=a');
+  assert.match(graph.pipeline, /uridecodebin3 uri="file:\/\/\/.*\/song\.mp3"/, 'the MP3 decoder');
+  assert.equal(graph.has_video, false, 'the harness fills a black picture');
+  assert.equal(graph.has_audio, true);
 
   const playing = await until(async () => {
     const s = await bus.kv.fetch(`${graphKey}.status`);
@@ -709,7 +703,7 @@ test('playout: an MP3 media input plays audio with a black picture and advances 
   t.diagnostic('media MP3: audio decoded into in=music=a, black picture on in=music=v, playhead advanced');
 });
 
-test('playout: changing a media file rebuilds the input and channel graphs', { timeout: 120_000, skip: SKIP }, async (t) => {
+test('playout: changing a media file replaces the input producer without a channel rebuild', { timeout: 120_000, skip: SKIP }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'playout-media-change-test' }).connect();
   const offs = [];
@@ -733,6 +727,7 @@ test('playout: changing a media file rebuilds the input and channel graphs', { t
   };
 
   await until(() => bus.status === 'online', { timeout: LIMIT.online, what: 'bus online' });
+  const kv = await bus.kv._open();
   await fsp.mkdir(path.join(hub.home, 'files', 'ograf', 'media'), { recursive: true });
   await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'media', 'color-waves.mp4'), path.join(hub.home, 'files', 'ograf', 'media', 'clip-a.mp4'));
   await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'media', 'color-waves.mp4'), path.join(hub.home, 'files', 'ograf', 'media', 'clip-b.mp4'));
@@ -749,26 +744,37 @@ test('playout: changing a media file rebuilds the input and channel graphs', { t
   await bus.kv.put('playout.input.playback', { name: 'Playback', order: 0, kind: 'media', channel: 'main', always: true, audio: { gain: 0, delay: 0 } });
   await bus.kv.put('playout.main.layer.10.producer', { type: 'input', input: 'playback' });
 
-  const inputKey = 'gst.graph.playout=in=playback';
-  const channelKey = 'gst.graph.playout=ch=main';
+  const inputKey = 'gst.producer.in=playback';
+  const channelKey = 'gst.channel.main';
   await until(async () => {
     const spec = await bus.kv.fetch(inputKey);
-    return Object.values(spec?.elements ?? {}).some((e) => e.factory === 'uridecodebin3' && e.props.uri.endsWith('/clip-a.mp4')) && spec;
-  }, { timeout: LIMIT.playing, what: 'the first media file graph' }).catch(fail);
+    return spec?.pipeline?.includes('/clip-a.mp4') && spec;
+  }, { timeout: LIMIT.playing, what: 'the first media file producer' }).catch(fail);
   const before = await until(async () => {
     const s = await bus.kv.fetch(`${channelKey}.status`);
     return s?.state === 'playing' && s;
   }, { timeout: LIMIT.playing, what: 'the channel graph playing' }).catch(fail);
+  const channelSpec = await kv.get(channelKey);
+  assert.ok(channelSpec?.revision, 'the channel spec was written');
 
   await bus.kv.put('media.main.live', live('/files/ograf/media/clip-b.mp4'));
   await until(async () => {
     const spec = await bus.kv.fetch(inputKey);
-    return Object.values(spec?.elements ?? {}).some((e) => e.factory === 'uridecodebin3' && e.props.uri.endsWith('/clip-b.mp4')) && spec;
-  }, { timeout: LIMIT.playing, what: 'the second media file graph' }).catch(fail);
+    return spec?.pipeline?.includes('/clip-b.mp4') && spec;
+  }, { timeout: LIMIT.playing, what: 'the second media file producer' }).catch(fail);
+  // The channel keeps its intersrc on `prod=in=playback=v`; the replaced Producer publishes under the same
+  // name, so the channel and its consumers stay up (no rebuild, no flash).
   const after = await until(async () => {
     const s = await bus.kv.fetch(`${channelKey}.status`);
-    return s?.state === 'playing' && s.since > before.since && s;
-  }, { timeout: LIMIT.playing, what: 'the rebuilt channel graph' }).catch(fail);
-  assert.ok(after.since > before.since, `the channel graph was rebuilt (${before.since} → ${after.since})`);
-  t.diagnostic('media file change: the input graph and the channel graph were rebuilt');
+    return s?.state === 'playing' && s;
+  }, { timeout: LIMIT.playing, what: 'the channel still playing' }).catch(fail);
+  assert.equal(after.state, 'playing');
+  assert.equal(
+    (await kv.get(channelKey))?.revision,
+    channelSpec.revision,
+    'the channel graph is not rewritten (a channel WHEP viewer stays connected)',
+  );
+  await wait(500);
+  assert.equal((await bus.kv.fetch(`${channelKey}.status`))?.state, 'playing');
+  t.diagnostic('media file change: the input producer was replaced under the same name');
 });

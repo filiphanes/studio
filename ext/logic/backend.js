@@ -8,7 +8,7 @@
  * dependencies through `input["…"]` and returns an object of outputs:
  *
  *   return {
- *     "dmx.stage.master": input["dmx.stage.ch.1"] * 0.7,   // KV by default
+ *     "dmx.master": input["dmx.group.1.master"] * 0.7,   // KV by default
  *     "bus:probe.out": input["bus:probe.in"],              // bus with the bus: prefix
  *   };
  *

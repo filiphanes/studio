@@ -218,7 +218,7 @@ test(
                 { address: 'ograf.main.breaking-news.playing', value: true },
               ],
             },
-            { id: 'cue-l', title: 'Stage look', actions: [{ address: 'dmx.main.ch.3', value: 0.8 }] },
+            { id: 'cue-l', title: 'Stage look', actions: [{ address: 'dmx.playback.1.cue', value: '1' }] },
             { id: 'cue-n', title: 'Sound check', actions: [] },
             {
               id: 'cue-d',
@@ -343,7 +343,7 @@ test(
     const cueItems = `(async () => (await import('@studio/extensions')).contributions('rundown.cue').map((e) => e.extension + '.' + e.id))()`;
     await until(async () => {
       const ids = await page1.eval(cueItems);
-      return ['lyrics.song', 'bible.verse', 'ograf.graphic', 'dmx.light'].every((id) => ids?.includes(id));
+      return ['lyrics.song', 'bible.verse', 'ograf.graphic', 'dmx.cue', 'dmx.go'].every((id) => ids?.includes(id));
     }, { what: 'contributed cue items' });
 
     // Clicking a row selects it: the Cue panel renders the structured editor for its flat actions.
@@ -452,9 +452,9 @@ test(
 
     // The fourth cue is a light: its level is the DMX schema's 0–1 value; the channel is in the address.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].click()`);
-    await until(() => page1.eval(`document.querySelector('.rd-action-subj')?.textContent === 'dmx.main.ch.3'`), { what: 'the light cue editor' });
-    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-action-b input[type=number]')].map((i) => i.value)`), ['0.8']);
-    assert.equal(await page1.eval(`document.querySelector('.rd-action-b .sc-field-label b')?.textContent`), 'Channel level');
+    await until(() => page1.eval(`document.querySelector('.rd-action-subj')?.textContent === 'dmx.playback.1.cue'`), { what: 'the light cue editor' });
+    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-action-b input[type=number]')].map((i) => i.value)`), []);
+    assert.equal(await page1.eval(`document.querySelector('.rd-action-b .sc-field-label b')?.textContent`), 'Cue');
 
     // The empty cue lists the registered cue items in menu order, with the generic Address item last.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[4].click()`);
@@ -465,7 +465,7 @@ test(
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[4].querySelector('.rd-t').textContent`), 'Cue', 'an emptied title falls back to the derived name');
     // Other extensions may register more items; these keep their relative order and Address stays last.
     const addOpts = await page1.eval(`[...document.querySelectorAll('.rd-add-opt')].map((e) => e.lastChild.textContent)`);
-    const known = ['Song', 'Verse', 'Graphic', 'Light'];
+    const known = ['Song', 'Verse', 'Graphic', 'DMX cue', 'DMX GO'];
     assert.deepEqual(addOpts.filter((x) => known.includes(x)), known, `cue items in menu order (got ${JSON.stringify(addOpts)})`);
     assert.equal(addOpts.at(-1), 'Address');
     await page1.shot('03b-empty-cue');
@@ -473,9 +473,9 @@ test(
     // Contributions follow the extension: disabling it takes its item out of the Add menu, enabling brings it back.
     const menuHas = (title) => page1.eval(`[...document.querySelectorAll('.rd-add-opt')].some((e) => e.lastChild.textContent === ${JSON.stringify(title)})`);
     await bus.request('hub.ext.toggle', { id: 'dmx', enabled: false });
-    await until(async () => !(await menuHas('Light')), { what: 'the Light item gone with its extension' });
+    await until(async () => !(await menuHas('DMX cue')) && !(await menuHas('DMX GO')), { what: 'the DMX items gone with their extension' });
     await bus.request('hub.ext.toggle', { id: 'dmx', enabled: true });
-    await until(() => menuHas('Light'), { what: 'the Light item back' });
+    await until(async () => (await menuHas('DMX cue')) && (await menuHas('DMX GO')), { what: 'the DMX items back' });
 
     // The cue menu is the shared ui-kit picker: keyboard open focuses its first item, Esc closes it and
     // returns focus to the trigger, and the whole menu stays inside the viewport.

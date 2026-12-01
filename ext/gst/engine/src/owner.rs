@@ -1,6 +1,6 @@
 //! The owners' status records (`ext.<id>`, the hub's live status of each extension), watched so the
-//! engine knows which owners are idle. An owner whose status is `disabled` or `stopped` takes its
-//! graphs to NULL (PLAYOUT §2.3, "Owner idling"; T12 applies it).
+//! engine knows which owners are idle. An owner whose status is `disabled` or `stopped` takes its units
+//! to NULL (PLAYOUT §2.3, "Owner idling").
 
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -26,7 +26,6 @@ impl Owners {
     }
 
     /// Whether the owner's record says it is not running. An owner with no record is not idle.
-    #[allow(dead_code)] // read by the graph reconciler from T12 on (owner idling)
     pub fn is_idle(&self, owner: &str) -> bool {
         let map = self
             .0
@@ -36,7 +35,7 @@ impl Owners {
     }
 }
 
-/// Whether an owner status means its graphs go idle.
+/// Whether an owner status means its units go idle.
 pub fn is_idle_status(status: &str) -> bool {
     matches!(status, "disabled" | "stopped")
 }
@@ -45,6 +44,23 @@ pub fn is_idle_status(status: &str) -> bool {
 pub fn owner_of(key: &str) -> Option<&str> {
     key.strip_prefix("ext.")
         .filter(|id| !id.is_empty() && !id.contains('.'))
+}
+
+/// Applies one `ext.>` event to `owners` now (the engine calls this for the record it just received).
+pub fn track(owners: &Owners, event: Event) {
+    let Event::Change(change) = event else {
+        return;
+    };
+    let Some(owner) = owner_of(&change.key) else {
+        return;
+    };
+    let status = change
+        .value
+        .as_ref()
+        .and_then(|record| record.get("status"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    owners.set(owner, status);
 }
 
 /// Keeps `owners` in step with the status records delivered on `events`.
@@ -75,7 +91,7 @@ mod tests {
         assert_eq!(owner_of("ext.gst"), Some("gst"));
         assert_eq!(owner_of("ext.gst.ready"), None);
         assert_eq!(owner_of("ext."), None);
-        assert_eq!(owner_of("gst.graph.main"), None);
+        assert_eq!(owner_of("gst.producer.main"), None);
     }
 
     #[test]

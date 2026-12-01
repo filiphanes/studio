@@ -6,7 +6,7 @@
  */
 import { coerce, deref, isReadOnly, matchSchema, schemaEntries } from '../../../public/schema-registry.js';
 import { isValidSubject } from '../../../public/subject.js';
-import { deviceModes, outputRecordProblem, inputRecordProblem } from './graphs.js';
+import { deviceModes, outputRecordProblem, inputRecordProblem } from './templates.js';
 import { routeCycleProblem } from './routes.js';
 
 export { inputRecordProblem, outputRecordProblem };

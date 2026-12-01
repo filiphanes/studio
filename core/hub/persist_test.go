@@ -319,11 +319,11 @@ func BenchmarkWatchUpdatePersistedNoop(b *testing.B) {
 
 func BenchmarkWatchUpdateEphemeral(b *testing.B) {
 	p := &Persist{stored: map[string]json.RawMessage{}, exts: map[string][]string{
-		"dmx": {"dmx.*.meter", "dmx.*.status", "dmx.*.ch.*.live"},
+		"dmx": {"dmx.status"},
 	}, every: time.Hour, log: &Logger{out: io.Discard, err: io.Discard}}
 	value := []byte(`{"v":128}`)
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		p.watchUpdate("dmx.stage.ch.12.live", value, false)
+		p.watchUpdate("dmx.master.live", value, false)
 	}
 }

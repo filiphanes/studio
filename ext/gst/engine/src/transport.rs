@@ -1,12 +1,13 @@
-//! Transport following (PLAYOUT §2.3 "Transport", T14). A graph with a `gst.graph.<g>.transport` key plays
+//! Transport following (PLAYOUT §2.3 "Transport", T14). A Producer with a `gst.producer.<id>.transport` key plays
 //! its media at the position the record names on the hub clock: the record has the shape and meaning of
 //! `public/media-channel.js` (`{ paused, position, startedAt, speed, loop, start, end, duration? }`), and the
 //! target is computed with the Rust ports of `mediaElapsed`, `mediaLimit` and `mediaEnded` below, which match
 //! `test/vectors/transport.json`.
 //!
-//! The reconciler (`reconcile.rs`) owns one `Follow` per transport key and drives it: a seek (`FLUSH |
-//! ACCURATE`) on a change of `paused`, `position`, `startedAt` or `speed`, a drift check every 500 ms, and
-//! the limit (a loop wraps to `start`, otherwise the graph holds its last frame). This module holds the
+//! The domain engine (`domain.rs`) owns one `Follow` per transport key and drives it: a seek (`FLUSH |
+//! ACCURATE`) on a change of `paused`, `position`, `startedAt` or `speed`, an optional drift check every 500 ms
+//! (`config.transportDrift`, off by default), and
+//! the limit (a loop wraps to `start`, otherwise the Producer holds its last frame). This module holds the
 //! arithmetic and the few GStreamer calls a seek is made of.
 //!
 //! **Hub time on the pipeline.** The pipelines share one base time and run with `start-time = NONE`, so a
@@ -21,13 +22,15 @@ use serde_json::Value as Json;
 
 use crate::tween::Timeline;
 
-/// The drift (s) between the actual and the target position past which the drift check seeks again.
+/// The drift (s) between the actual and the target position past which the drift check seeks again (when
+/// `config.transportDrift` is on).
 pub const DRIFT_LIMIT: f64 = 0.25;
 
 /// A tick writes the status when the position has moved this far (s) from the one last written.
 pub const STATUS_STEP: f64 = 0.25;
 
-/// How often (ms) the drift check runs while a transport key exists.
+/// How often (ms) the transport ticks run while a transport key exists: they report the position, and (when
+/// `transportDrift` is on) they check the drift.
 pub const CHECK_MS: u64 = 500;
 
 /// A seek aims this far (ms) ahead of now: the target frame is decoded and prerolled before its instant,
@@ -167,7 +170,8 @@ pub fn media_ended(live: &Json, now: f64, fallback_duration: f64) -> bool {
 // ---- following ---------------------------------------------------------------------------------------------
 
 /// Whether a new record must seek: a first record, or a change of `paused`, `position`, `startedAt` or
-/// `speed`. The other fields (`loop`, `start`, `end`, `duration`) are taken by the drift check and the limit.
+/// `speed`. The other fields (`loop`, `start`, `end`, `duration`) are taken by the drift check (when enabled)
+/// and the limit.
 pub fn seeks(old: Option<&Json>, new: &Json) -> bool {
     let Some(old) = old else {
         return true;
@@ -238,7 +242,7 @@ pub fn plan(live: &Json, now: f64, duration: f64, timeline: &Timeline) -> Seek {
     }
 }
 
-/// One graph's transport as the reconciler follows it.
+/// One Producer's transport as the domain engine follows it.
 #[derive(Debug, Clone)]
 pub struct Follow {
     /// The record as last written.

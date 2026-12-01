@@ -394,6 +394,12 @@ impl Settings {
     pub fn animated(&self) -> bool {
         self.duration_ms > 0.0
     }
+
+    /// Whether the mask is the identity: a static mask fully showing the incoming side. The shader can
+    /// then be bypassed; an animated run stays active so its latch and timing are not lost.
+    pub fn is_identity(&self) -> bool {
+        !self.animated() && self.position >= 1.0
+    }
 }
 
 /// Applies a `wipe` group's values to a `glshader`: its uniforms, and (for an animated wipe) the one-shot
@@ -410,6 +416,7 @@ pub fn apply(element: &gst::Element, values: &Map<String, Json>, elapsed_s: f32)
         0.0
     };
     element.set_property("uniforms", settings.uniforms(start));
+    crate::mixer::set_passthrough(element, settings.is_identity());
     if settings.animated() {
         latch_start(element, elapsed_s.max(0.0));
     }
@@ -679,8 +686,14 @@ mod tests {
         assert_eq!(empty.pattern, WipePattern::LinearLeft);
         assert!(!empty.animated());
         assert_eq!(empty.position, 1.0, "identity: the whole incoming picture");
+        assert!(empty.is_identity(), "the identity pass can be bypassed");
         let identity = empty.uniforms(0.0);
         assert_eq!(identity.get::<f32>("u_position").unwrap(), 1.0);
+
+        let half = Settings::of(&Map::from_iter([("u_position".into(), json!(0.5))]));
+        assert!(!half.is_identity(), "a half reveal renders the mask");
+        let animated = Settings::of(&Map::from_iter([("u_duration".into(), json!(500.0))]));
+        assert!(!animated.is_identity(), "an animated run needs its latch");
         assert_eq!(identity.get::<f32>("u_duration").unwrap(), 0.0);
     }
 }

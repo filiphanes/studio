@@ -34,23 +34,23 @@ const ENGINE_PAD_PROPS = new Set([
   'transition-style', 'transition-position', 'transition-color', 'wipe-pattern', 'wipe-softness', 'wipe-border', 'wipe-border-color', 'transition-reverse',
 ]);
 
-test('key shape: gst.graph.playout=ch=<c>.prop.mix.<pad>.<group>, pads sink_2n (a) and sink_2n+1 (b)', () => {
-  assert.equal(propKey('main', 10, 'a', 'transform'), 'gst.graph.playout=ch=main.prop.mix.sink_20.transform');
-  assert.equal(propKey('main', 10, 'b', 'look'), 'gst.graph.playout=ch=main.prop.mix.sink_21.look');
-  assert.equal(propKey('aux', '3', 'a', 'transition'), 'gst.graph.playout=ch=aux.prop.mix.sink_6.transition');
+test('key shape: gst.channel.<c>.prop.mix.<pad>.<group>, pads sink_2n (a) and sink_2n+1 (b)', () => {
+  assert.equal(propKey('main', 10, 'a', 'transform'), 'gst.channel.main.prop.mix.sink_20.transform');
+  assert.equal(propKey('main', 10, 'b', 'look'), 'gst.channel.main.prop.mix.sink_21.look');
+  assert.equal(propKey('aux', '3', 'a', 'transition'), 'gst.channel.aux.prop.mix.sink_6.transition');
   const keys = layerProps('main', 10).map((e) => e.key);
   assert.deepEqual(keys, [
-    'gst.graph.playout=ch=main.prop.wipe_10_a.wipe',
-    'gst.graph.playout=ch=main.prop.wipe_10_b.wipe',
-    'gst.graph.playout=ch=main.prop.mix.sink_20.transform',
-    'gst.graph.playout=ch=main.prop.mix.sink_20.look',
-    'gst.graph.playout=ch=main.prop.mix.sink_20.levels',
-    'gst.graph.playout=ch=main.prop.mix.sink_20.visibility',
-    'gst.graph.playout=ch=main.prop.mix.sink_20.transition',
-    'gst.graph.playout=ch=main.prop.mix.sink_21.transform',
-    'gst.graph.playout=ch=main.prop.mix.sink_21.look',
-    'gst.graph.playout=ch=main.prop.mix.sink_21.levels',
-    'gst.graph.playout=ch=main.prop.mix.sink_21.visibility',
+    'gst.channel.main.prop.wipe_10_a.wipe',
+    'gst.channel.main.prop.wipe_10_b.wipe',
+    'gst.channel.main.prop.mix.sink_20.transform',
+    'gst.channel.main.prop.mix.sink_20.look',
+    'gst.channel.main.prop.mix.sink_20.levels',
+    'gst.channel.main.prop.mix.sink_20.visibility',
+    'gst.channel.main.prop.mix.sink_20.transition',
+    'gst.channel.main.prop.mix.sink_21.transform',
+    'gst.channel.main.prop.mix.sink_21.look',
+    'gst.channel.main.prop.mix.sink_21.levels',
+    'gst.channel.main.prop.mix.sink_21.visibility',
   ]);
   assert.deepEqual([...new Set(keys.map((k) => k.split('.').pop()))].sort(), [...GROUPS, 'wipe'].sort());
   // Only the a pad carries the transition (§2.4), the b side carries the wipe uniforms, and `sides` narrows the pads.
@@ -213,10 +213,10 @@ test('transport: a media producer maps every field (layer keys, in/out → start
   const producer = { type: 'media', file: 'media/clip.mp4' };
   const keys = { paused: false, position: 3, loop: true, speed: 1.5, in: 1, out: 8 };
   assert.deepEqual(layerTransport('main', 10, 'a', producer, keys, { startedAt: T, duration: 10 }), [{
-    key: 'gst.graph.playout=ly=main=10=a.transport',
+    key: 'gst.producer.ly=main=10=a.transport',
     value: { file: 'media/clip.mp4', paused: false, position: 3, startedAt: T, speed: 1.5, loop: true, start: 1, end: 8, duration: 10 },
   }]);
-  assert.equal(transportKey('aux', 2, 'b'), 'gst.graph.playout=ly=aux=2=b.transport');
+  assert.equal(transportKey('aux', 2, 'b'), 'gst.producer.ly=aux=2=b.transport');
   // startedAt is only what the caller passes: 0 when unknown (the playhead then holds at `position`).
   assert.equal(transportRecord(producer, keys).startedAt, 0);
   assert.equal(transportRecord(producer, keys, { startedAt: T + 7 }).startedAt, T + 7);
@@ -236,7 +236,7 @@ test('transport: a transport producer takes file and transport from its live rec
   const live = { file: 'media/a.mp4', title: 'a.mp4', itemKind: 'video', blank: false, paused: false, position: 2, startedAt: T, start: 0.5, end: 9, loop: true, volume: 80, speed: 2, duration: 12, visible: true };
   const layerKeys = { paused: true, position: 99, loop: false, speed: 0.5, in: 4, out: 5 };
   assert.deepEqual(layerTransport('main', 10, 'b', producer, layerKeys, { startedAt: T + 999, duration: 30, live }), [{
-    key: 'gst.graph.playout=ly=main=10=b.transport',
+    key: 'gst.producer.ly=main=10=b.transport',
     value: { file: 'media/a.mp4', paused: false, position: 2, startedAt: T, speed: 2, loop: true, start: 0.5, end: 9, duration: 12 },
   }]);
   // A blank record holds like a paused one, so the engine's playhead stays on the channel's.
@@ -256,13 +256,13 @@ test('transport: a transport producer takes file and transport from its live rec
 test('the transition sits on the picture pad: identity a, which is graph side `front` once a take has swapped the sides', () => {
   const state = { transition: { style: 'mix', position: 0.25, color: '#000000' } };
   const onA = layerProps('main', 10, state, {}, { sides: ['a', 'b'] });
-  assert.deepEqual(onA.filter((e) => e.key.endsWith('.transition')).map((e) => e.key), ['gst.graph.playout=ch=main.prop.mix.sink_20.transition']);
+  assert.deepEqual(onA.filter((e) => e.key.endsWith('.transition')).map((e) => e.key), ['gst.channel.main.prop.mix.sink_20.transition']);
   const onB = layerProps('main', 10, state, {}, { sides: ['a', 'b'], front: 'b' });
-  assert.deepEqual(onB.filter((e) => e.key.endsWith('.transition')).map((e) => e.key), ['gst.graph.playout=ch=main.prop.mix.sink_21.transition']);
+  assert.deepEqual(onB.filter((e) => e.key.endsWith('.transition')).map((e) => e.key), ['gst.channel.main.prop.mix.sink_21.transition']);
   assert.equal(onB.find((e) => e.key.endsWith('sink_21.transition')).value.values['transition-position'], 0.25);
   // The wipe shader groups are on both sides: the picture side the identity, the incoming one the wipe.
-  assert.deepEqual(onA.filter((e) => e.key.includes('.wipe_')).map((e) => e.key), ['gst.graph.playout=ch=main.prop.wipe_10_a.wipe', 'gst.graph.playout=ch=main.prop.wipe_10_b.wipe']);
-  assert.deepEqual(onB.filter((e) => e.key.includes('.wipe_')).map((e) => e.key), ['gst.graph.playout=ch=main.prop.wipe_10_a.wipe', 'gst.graph.playout=ch=main.prop.wipe_10_b.wipe']);
+  assert.deepEqual(onA.filter((e) => e.key.includes('.wipe_')).map((e) => e.key), ['gst.channel.main.prop.wipe_10_a.wipe', 'gst.channel.main.prop.wipe_10_b.wipe']);
+  assert.deepEqual(onB.filter((e) => e.key.includes('.wipe_')).map((e) => e.key), ['gst.channel.main.prop.wipe_10_a.wipe', 'gst.channel.main.prop.wipe_10_b.wipe']);
   // With a wipe style the back side's shader gets the pattern and the picture side's the identity.
   const wiping = { transition: { style: 'wipe', position: 0.5, duration: 300, wipe: { pattern: 7 } } };
   const wipeA = layerProps('main', 10, wiping, {}, { sides: ['a', 'b'] });
@@ -274,7 +274,7 @@ test('the transition sits on the picture pad: identity a, which is graph side `f
 });
 
 test('wipe uniforms: SMPTE pattern, edge, border, colour, timing and reverse; the identity when not wiping', () => {
-  assert.equal(wipePropKey('main', 10, 'b'), 'gst.graph.playout=ch=main.prop.wipe_10_b.wipe');
+  assert.equal(wipePropKey('main', 10, 'b'), 'gst.channel.main.prop.wipe_10_b.wipe');
   assert.deepEqual(wipeGroup({ style: 'wipe', position: 0.5, duration: 500, wipe: { pattern: 21, softness: 0.2, border: 0.01, borderColor: '#FF8000', reverse: true } }, T), {
     values: {
       u_pattern: 21, u_softness: 0.2, u_border: 0.01, u_border_color: 0xff8000ff,

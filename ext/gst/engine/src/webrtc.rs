@@ -25,8 +25,8 @@
 //! 6. The per-viewer queue counts RTP buffers, not frames: 5 buffers dropped most of the stream when
 //!    webrtcbin's send path fell a few milliseconds behind (S6). 200 buffers ≈ 250 ms at 720p50.
 //!
-//! The reconciler publishes each running graph's pipeline and elements here (`Registry::publish`) and
-//! forgets them when the graph is torn down, rebuilt, idled or fails. Sessions belong to the build they
+//! The engine publishes each running Consumer's pipeline and elements here (`Registry::publish`) and
+//! forgets them when the Consumer is torn down, rebuilt, idled or fails. Sessions belong to the build they
 //! were attached to: a new build closes them, and the viewers reconnect. A session that ICE fails or
 //! disconnects on is closed from the service task, never from the GStreamer signal thread.
 //!
@@ -64,7 +64,7 @@ const ICE_GATHERING_TIMEOUT: Duration = Duration::from_secs(2);
 /// RTP buffers a viewer's queue may hold before it drops: about 250 ms at 720p50 (S6).
 const VIEWER_QUEUE_BUFFERS: u32 = 200;
 
-/// One running graph as the reconciler knows it: its pipeline and its elements by spec name.
+/// One running Consumer as the engine knows it: its pipeline and its elements by spec name.
 struct GraphTees {
     pipeline: gst::Pipeline,
     elements: BTreeMap<String, gst::Element>,
@@ -107,7 +107,7 @@ struct State {
     counter: u64,
 }
 
-/// The graphs the reconciler runs and the WHEP sessions attached to them, shared by the reconciler task
+/// The Consumers the engine runs and the WHEP sessions attached to them, shared by the engine task
 /// and the service task. GStreamer objects are thread-safe; the mutex only guards the two maps.
 pub struct Registry {
     state: Mutex<State>,

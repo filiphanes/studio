@@ -11,6 +11,9 @@ rust-version = "1.92"
 [dependencies]
 # gstreamer-rs 0.25: the version gst-plugin-* 0.15 depends on, so one copy ends up in the graph.
 gstreamer = { version = "0.25", features = ["v1_24"] }
+# The shared GstGLDisplay/GstGLContext every Producer, Channel and Consumer renders on (GST.md §2.2):
+# one context for the process, so glvideomixer pads and glshader passes share GLMemory across pipelines.
+gstreamer-gl = { version = "0.25", features = ["v1_24"] }
 gstreamer-app = "0.25"
 gstreamer-video = "0.25"
 gstreamer-audio = "0.25"

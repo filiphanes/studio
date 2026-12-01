@@ -68,7 +68,7 @@ func BenchmarkIsValidKVKey(b *testing.B) {
 func BenchmarkIsValidSubject(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		if !isValidSubject("dmx.stage.ch.12", false) {
+		if !isValidSubject("dmx.master", false) {
 			b.Fatal("valid subject rejected")
 		}
 	}

@@ -1,13 +1,13 @@
 //! Prop groups (PLAYOUT §2.3 PropGroup; T12 holds them, T13 feeds and applies them).
 //!
-//! `Holds` keeps every known group of every graph, by graph and target (`<el>.<group>` or
-//! `<el>.<pad>.<group>`), with the KV revision it was written at, whether or not its graph or element exists.
-//! The reconciler puts each `gst.graph.<g>.prop.…` write here and applies it at once to an element that runs
-//! (`apply_target`); a deleted key is only forgotten, so its properties keep their last values. Every
-//! element that appears gets the groups held for it (`apply`): every element of a fresh build (after its
-//! links, before the pipeline starts) and every element a diff adds or replaces (after its links, before it
-//! starts). A group whose pad does not exist yet waits, and `apply_waiting` applies it once a change has
-//! made the pad (a request pad a diff links on an element that stays).
+//! `Holds` keeps every known group of every primitive, by primitive key and target (`<el>.<group>` or
+//! `<el>.<pad>.<group>`), with the KV revision it was written at, whether or not its unit or element exists.
+//! The domain engine puts each `gst.producer|channel|consumer.<id>.prop.…` write here and applies it at once
+//! to an element that runs (`apply_target`); a deleted key is only forgotten, so its properties keep their last
+//! values. Every element that appears gets the groups held for it (`apply`): every element of a fresh build
+//! (after its links, before the pipeline starts) and every element a hot-plugged Channel branch adds (after
+//! its links, before it starts). A group whose pad does not exist yet waits, and `apply_waiting` applies it
+//! once a change has made the pad (a request pad a branch requests on an element that stays).
 //!
 //! **Precedence** is per property: of the groups of one element (or pad) that set the same property, the
 //! one with the higher revision wins, whatever order they are applied in. Values and tweens apply through

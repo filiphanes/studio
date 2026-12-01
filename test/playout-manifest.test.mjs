@@ -461,8 +461,8 @@ test('backend: an NDI record without the runtime is unavailable, emits ndi-runti
   const event = b.events.find((e) => e.code === 'ndi-runtime');
   assert.ok(event, 'event.playout.error carries the runtime code');
   assert.equal(event.address, 'playout.input.cam');
-  assert.ok(b.kv.store.has('gst.graph.playout=ch=main'), 'the channel still has its graph');
-  assert.equal(b.kv.store.has('gst.graph.playout=in=cam'), false, 'the NDI graph is not written');
+  assert.ok(b.kv.store.has('gst.channel.main'), 'the channel still has its graph');
+  assert.equal(b.kv.store.has('gst.producer.in=cam'), false, 'the NDI graph is not written');
   // A write with an invalid NDI field is refused at the write, before any graph.
   await b.kv.put('playout.input.cam', { name: 'Camera', order: 0, kind: 'ndi', audio: { gain: 0, delay: 0 }, ndiName: 'HOST (Camera)', bandwidth: 200, always: true });
   await settle();

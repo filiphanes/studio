@@ -15,9 +15,10 @@ import { idFrom } from '@studio/subject';
 import { createTable } from '@studio/table';
 import { clearSelection, isSelected, selectOutput, selection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
+import { CONSUMER_DRAFT, CONSUMER_TEMPLATES } from '../pipelines.js';
 
 const OUTPUT_KEY = /^playout\.([^.]+)\.output\.([^.]+)(?:\.(on|status))?$/;
-const OUTPUT_KINDS = ['srt', 'rtsp', 'rtmp', 'record', 'ndi', 'screen', 'decklink'];
+const OUTPUT_KINDS = ['srt', 'rtsp', 'rtmp', 'record', 'ndi', 'screen', 'decklink', 'custom'];
 const LED_STATE = { idle: '', starting: 'warn', live: 'err', retry: 'warn', error: 'err', unavailable: 'warn' };
 
 const CSS = `
@@ -292,7 +293,7 @@ export function mount(container, ctx) {
     return port;
   }
 
-  function kindDefaults(kind, name = '') {
+  function kindDefaults(kind, name = '', id = '') {
     if (kind === 'srt') return { url: `srt://0.0.0.0:${nextSrtPort()}`, mode: 'listener' };
     if (kind === 'rtsp') return { mode: 'serve' };
     if (kind === 'rtmp') return { url: 'rtmp://127.0.0.1/live' };
@@ -300,6 +301,13 @@ export function mount(container, ctx) {
     if (kind === 'ndi') return { ndiName: name };
     // A screen output opens on the first display, full screen; the Inspector edits the monitor and size.
     if (kind === 'screen') return { display: 0, fullscreen: true };
+    // A recording writes one MPEG-TS file under the files folder; the Inspector edits the path.
+    if (kind === 'record') return { file: `record-${id || 'output'}.ts` };
+    // A custom output starts as a valid, quiet video-only chain with the required entry element; the
+    // operator replaces it with their own pipeline (the draft lives in ../pipelines.js).
+    if (kind === 'custom') {
+      return { stream: 'video', pipeline: CONSUMER_TEMPLATES.custom({ pipeline: CONSUMER_DRAFT }).pipeline };
+    }
     return {};
   }
 
@@ -312,7 +320,7 @@ export function mount(container, ctx) {
     const hit = schemaFor(key);
     const base = hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : { video: { bitrate: 6000, keyint: 50 }, audio: { bitrate: 128 } };
     const picked = channel;
-    write(key, { ...base, name, kind, ...kindDefaults(kind, name) }).then(() => selectOutput(picked, id));
+    write(key, { ...base, name, kind, ...kindDefaults(kind, name, id) }).then(() => selectOutput(picked, id));
   }
 
   function removeOutput(id) {

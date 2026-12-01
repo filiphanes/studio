@@ -82,6 +82,7 @@ public/                  Browser: served as-is, wired by importmap.json (the hub
   schemas.js             Manifest properties/commands/events → resolvable entries + the owner's translations,
                          and linkTargets(kv): the declared linkable values as a link menu's suggestions
   presence.js            Client name per tab/layout: plain KV `presence.<layout>.<client>` values, heartbeat, cleanup
+  station.js             The browser profile's station id/name (`ctx.station`), shared by its tabs
   commands.js            Command registry: what an operator can do, handlers, run(), shortcut bindings
   i18n.js, files.js      Translations; the file-storage client
   ui-kit.js              h(), Btn/IconBtn/Field/Row/Card/Grid/Select, channelPicker, <sc-fader>/<sc-meter>/<sc-toggle>/<sc-led>
@@ -93,15 +94,20 @@ ext/<id>/               Each extension: manifest.json, backend.js, panels/<id>.j
   shell  dmx  lyrics  bible  ograf  media  rundown  recorder  logic  displays  playout  gst
                          shell: the shell's own tools as panels (Clock, Bus Monitor, KV Browser, Health, Extensions, Web,
                          Commands); no backend, always enabled (it holds the Extensions panel)
+                         dmx: the DAG engine (dag/), fixture model (model/), compiler (compile/), player and
+                         programmer (runtime/), Art-Net/sACN output (output/), and the Patch/Stage/Attributes/Pools/
+                         Cues/Playbacks/Effects/Output panels; built-in `generic-*` fixture types; README.md there
                          media: channels, the panel and the backend; the transport contract lives in public/media-*.js
                          recorder: generic KV capture, playback and JSON export (patterns + event table); other tools read recorder.events
                          logic: reactive functions over KV/bus values (one V8-compiled backend, one folding panel; dependencies discovered from input[...])
                          displays: the Displays panel + the backend that detects displays and runs the windows (plan.js shared)
                          playout: the playout server (Node): channels, layers, takes, transitions, tally, audio, outputs;
-                         it derives gst.graph.* from its own persisted keys (server/graphs.js, derive.js, layer.js)
-                         gst: the Rust GStreamer engine (gst-host): reconciles gst.graph.* to pipelines, taps/meters,
-                         RTSP mounts, the channel mixer (with its wipe and master FX glshader passes), native
-                         screen windows (a `display` on an appsink) and the statically linked stromdsp-* audio elements
+                         it derives gst.producer.* / gst.channel.* / gst.consumer.* from its own persisted keys
+                         (server/templates.js, derive.js, layer.js)
+                         gst: the Rust GStreamer engine (gst-host): reconciles gst.producer.* / gst.channel.* /
+                         gst.consumer.* to isolated pipelines, the GL mixer with hot-plugged layer branches, wipes and
+                         master FX, meters/loudness, RTSP mounts, native screen windows and the statically linked
+                         stromdsp-* audio elements
 .github/workflows/       build.yml: vet, test, cross-build, smoke-test, release on v* tags
 files/                   File storage root (see "On-disk layout"). Tracked: files/ograf/graphics and files/ograf/paper-shaders (the bundled OGraf graphics)
 data/  nats/             Runtime state, gitignored. NEVER edit or delete casually
@@ -139,7 +145,7 @@ The hub owns the NATS server, the KV bucket and the HTTP server, and translates 
 
 The studio is **stateful**: what an operator or a device changes is state, and commands only exist as named state changes. Four concepts cover every extension, for video, audio and light alike:
 
-- **Parameters** are KV keys under the owner's id: `<ext>.<param>` for a single-channel extension (`lyrics.index`, `bible.ref`), `<ext>.<channel>.<param…>` for channels (`media.main.file`, `dmx.stage.ch.12`, `ograf.main.lower-third.data.name`). **Clients write them directly** (a panel, a rundown cue, a control-surface bridge, `nats kv put`); the owning backend watches its prefix, applies each write and derives its outputs. A write is a *take*: every write is applied, also one that repeats the value (writing `lyrics.index` 3 again takes verse 3 of the song loaded meanwhile). The owner corrects or rejects after the fact: the manifest schema for the key is the parameter's declaration (type, range, enum, unit, `titleKey`), `sdk/node/params.js` coerces and clamps a write against it and restores the last good value for an invalid one (with an `event.<id>.error` naming the key), so handlers only see valid values. A handler that throws gets the same restore, and a client write to a `readOnly` property is reverted to the owner's last value (`code: "read-only"`), because only the owner writes outputs (through `params.set`). A replayed value at startup is `initial` (restore, do not act); an owner's own writes are `own` (a command moving a parameter). Fast parameters (faders) are written with `kv.set` (latest-wins, one write in flight per key).
+- **Parameters** are KV keys under the owner's id: `<ext>.<param>` for a single-channel extension (`lyrics.index`, `bible.ref`), `<ext>.<channel>.<param…>` for channels (`media.main.file`, `dmx.fixture.1`, `dmx.master`, `ograf.main.lower-third.data.name`). **Clients write them directly** (a panel, a rundown cue, a control-surface bridge, `nats kv put`); the owning backend watches its prefix, applies each write and derives its outputs. A write is a *take*: every write is applied, also one that repeats the value (writing `lyrics.index` 3 again takes verse 3 of the song loaded meanwhile). The owner corrects or rejects after the fact: the manifest schema for the key is the parameter's declaration (type, range, enum, unit, `titleKey`), `sdk/node/params.js` coerces and clamps a write against it and restores the last good value for an invalid one (with an `event.<id>.error` naming the key), so handlers only see valid values. A handler that throws gets the same restore, and a client write to a `readOnly` property is reverted to the owner's last value (`code: "read-only"`), because only the owner writes outputs (through `params.set`). A replayed value at startup is `initial` (restore, do not act); an owner's own writes are `own` (a command moving a parameter). Fast parameters (faders) are written with `kv.set` (latest-wins, one write in flight per key).
 - **Read-only properties** are KV keys the owner derives and clients only read, marked `readOnly: true` in the schema: `lyrics.live`, `media.main.live`, the renderer state. Nothing else writes them. ("Output" means a browser-source page, declared in the manifest's `outputs`.)
 - **The key is the unit of atomic change.** Values that must change together form one record parameter; everything else gets its own key, so a write is small, a watch can be narrow, two operators editing different things never collide, and `kv.put(…, { expect })` protects a record that several clients edit. Never pack an extension's whole state into one key.
 - **Channels** are the named units an operator creates (media channels, OGraf renderers, DMX universes): one record `channel.<ext>.<id>` each (`{ name?, order?, …config }`), persisted by the hub. Clients add or remove a channel by writing or deleting its key; the backend brings it up or down (`ctx.channels`, which applies one change at a time and deletes a removed channel's parameters `<ext>.<id>.…`). The manifest's `channel.<ext>.*` property schema is the record's declaration: `ctx.channels` shares the `ctx.params` validation/echo/CAS pipeline (`sdk/node/values.js`), so an invalid record or a listener that throws restores the previous record with an `event.<ext>.error` instead of half-applying a channel. Generic tools list every channel of every extension with one watch on `channel.>`.
@@ -177,7 +183,7 @@ Operator **commands** are declared in the manifest (`"commands"`: input/output s
 
 **Backend process contract** (every language): env `STUDIO_NATS_URL` (loopback TCP, what the Node SDK uses too) / `STUDIO_NATS_WS_URL` (the same server over WebSocket, a fallback), `STUDIO_KV_BUCKET`, `STUDIO_EXTENSION` (JSON), `STUDIO_FILES_DIR`, `STUDIO_HTTP_URL`, `STUDIO_HOME` (also the working directory); publish `ext.<id>.ready` when up; on `ext.<id>.shutdown` or stdin EOF, clean up and exit (the hub then sends SIGTERM at 1.5 s, SIGKILL at 3 s). stdout/stderr go to the hub log. A node a backend announced is shown offline everywhere when it dies: consumers derive online from the owner's status record (`ext.<id>`), so nothing has to rewrite the node.
 
-JS backend `ctx`: `params`, `channels`, `events`, `commands`, `bus`, `kv`, `files`, `config`, `env`, `log/warn`, `createPresenter()`. Backends in other languages use the same contract with their official NATS client (no SDK ships for them yet). Panel `ctx`: scoped `bus`/`kv` (subscriptions are released on unmount; `kv.write` toasts a failed parameter write), `backend` (the owning backend's `{ online, status }` with `onChange`), `van`, `ui`, `t`, `header`, `state`, `files`, `commands`, `presenter`, `toast`, `setTitle`, `addDisposer`, `suspended`/`onSuspend(fn)` (hidden-tab suspension, see "Things that look odd"), and more (built by `panel-ctx.js`'s `createExtendContext`, with `ctx.header` and the host plumbing in `layout-engine.js`). A panel's `mount()` returns its cleanup, or registers one with `ctx.addDisposer`; no other release protocol is supported.
+JS backend `ctx`: `params`, `channels`, `events`, `commands`, `bus`, `kv`, `files`, `config`, `env`, `log/warn`, `createPresenter()`. Backends in other languages use the same contract with their official NATS client (no SDK ships for them yet). Panel `ctx`: scoped `bus`/`kv` (subscriptions are released on unmount; `kv.write` toasts a failed parameter write), `backend` (the owning backend's `{ online, status }` with `onChange`), `van`, `ui`, `t`, `header`, `state`, `station` (`{ id, name }` of this browser profile), `files`, `commands`, `presenter`, `toast`, `setTitle`, `addDisposer`, `suspended`/`onSuspend(fn)` (hidden-tab suspension, see "Things that look odd"), and more (built by `panel-ctx.js`'s `createExtendContext`, with `ctx.header` and the host plumbing in `layout-engine.js`). A panel's `mount()` returns its cleanup, or registers one with `ctx.addDisposer`; no other release protocol is supported.
 
 Hot reload: the extensions folder is polled (size + mtime, 2 s, batched and debounced). Saving a UI file bumps the extension's `rev` and open panels remount; saving any other file restarts the backend; a new folder is discovered and started.
 
@@ -211,19 +217,23 @@ An [EBU OGraf](https://ograf.ebu.io) server on layered renderers, and the extens
 
 ### Playout and GStreamer (`ext/playout`, `ext/gst`)
 
-Two extensions, one contract: playout owns the operator state (`playout.<c>.layer.<n>.*`, inputs, outputs, audio
-records) and derives `gst.graph.*` GraphSpecs; the Rust `gst-host` engine reconciles those to GStreamer pipelines,
-reports `gst.graph.<g>.status`, taps, meters and loudness, and serves RTSP mounts. Playout never drives GStreamer
-directly: a take is a layer machine transition (server/layer.js) that writes the layer's `live` record and the
-mixer's prop groups; the engine applies the groups and reports back. The channel mixer is `glvideomixer` with
-`glshader` passes (GSTREAMER.md A11); the custom wgpu `layermixer` stays only as the comparison baseline. Audio is
-the **only** new code dependency (`strom-dsp`, pinned by revision, statically linked); its twelve `stromdsp-*`
-elements give the master broadcast processor/loudness meter and the per-layer gate/compressor/EQ. Graphs are
-declarative KV, no request changes a pipeline except the WebRTC SDP handshake; output never depends on the
-browser. Media files are probed once for audio because `uridecodebin3` cannot be asked for an audio pad a file does
-not have (the graph would not preroll); a silent clip gets a video-only graph. State and recovery follow the normal
-rules: playout re-derives after a crash, the engine replays `gst.graph.>` after a restart, and the hub replays the
-persisted playout keys after a hub restart.
+Two extensions, one contract (GST.md): playout owns the operator state (`playout.<c>.layer.<n>.*`, inputs,
+outputs, audio records) and derives three domain primitives — `gst.producer.<id>` (a source pipeline from a
+`gst-launch` string), `gst.channel.<id>` (a fixed `glvideomixer` stage with hot-plugged layer branches) and
+`gst.consumer.<id>` (an output pipeline or a native screen window). The Rust `gst-host` engine reconciles each
+spec to its own GStreamer pipeline, reports `<key>.status`, publishes meters/loudness, serves RTSP mounts and
+WHEP sessions, and never diffs element/link graphs. A changed Producer or Consumer is replaced; a Channel
+hot-plugs only changed layer branches, and both sides of a layer stay attached so TAKE is a prop-group update.
+Playout never drives GStreamer directly: a take is a layer machine transition (server/layer.js) that writes the
+layer's `live` record and the mixer's prop groups; the engine applies the groups and reports back. The channel
+mixer is `glvideomixer` with `glshader` passes (GSTREAMER.md A11); the custom wgpu `layermixer` stays only as the
+comparison baseline. Audio is the **only** new code dependency (`strom-dsp`, pinned by revision, statically
+linked); its twelve `stromdsp-*` elements give the master broadcast processor/loudness meter and the per-layer
+gate/compressor/EQ. State and recovery follow the normal rules: playout re-derives after a crash, the engine
+replays `gst.producer.>` / `gst.channel.>` / `gst.consumer.>` after a restart, and the hub replays the persisted
+playout keys after a hub restart. Media files are probed once for audio because `uridecodebin3` cannot be asked
+for an audio pad a file does not have (the producer's tail would never link); a silent clip gets a video-only
+producer.
 
 ### On-disk layout
 

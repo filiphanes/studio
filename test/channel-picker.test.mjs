@@ -197,13 +197,13 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   await until(async () => (await selectInfo())?.options?.length >= 2, { what: 'the Media select options' });
   assert.notEqual((await selectInfo()).value, 'program', 'the new media channel is selected');
 
-  // DMX: a second universe appears in the select and switching rebuilds the faders.
-  await bus.kv.put('channel.dmx.second', { name: 'Second', universe: 1, channels: 4 });
-  await open('dmx/faders');
-  await until(async () => (await selectInfo())?.options?.length >= 2, { what: 'DMX universes' });
+  // DMX: a second integer universe appears in the picker.
+  await bus.kv.put('channel.dmx.2', { name: 'Second', outputs: [], send: 'change' });
+  await open('dmx/output');
+  await until(async () => (await selectInfo())?.options?.includes('2'), { what: 'DMX universes' });
   assert.equal((await selectInfo()).hidden, false, 'the universe picker appears with two universes');
-  await evaluate(`(() => { const s = document.querySelector('.pane-toolbar select.tb-select'); s.value = 'second'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await until(async () => (await evaluate(`document.querySelectorAll('.dmx-strip').length`)) === 4, { what: 'the second universe faders' });
+  await evaluate(`(() => { const s = document.querySelector('.pane-toolbar select.tb-select'); s.value = '2'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await until(async () => (await evaluate(`[...document.querySelectorAll('.tb-text')].some((e) => e.textContent.startsWith('U2'))`)), { what: 'the second universe selected' });
 
   // Displays: the panel reads its own catalog (no raw keys such as "displays.add").
   await open('displays/displays');

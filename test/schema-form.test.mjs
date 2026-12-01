@@ -31,7 +31,7 @@ const targets = [
 
 test('a link string names a value: "<key>" or "<key>#<path>"', () => {
   assert.equal(linkString('lyrics.live', 'text'), 'lyrics.live#text');
-  assert.equal(linkString('dmx.main.master'), 'dmx.main.master');
+  assert.equal(linkString('dmx.master'), 'dmx.master');
   assert.equal(linkString('lyrics.live', ''), 'lyrics.live');
 });
 

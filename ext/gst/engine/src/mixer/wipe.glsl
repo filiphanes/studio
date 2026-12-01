@@ -25,6 +25,11 @@
 // `u_invert` is `transition-reverse`: it reverses the progress (and the warp's drag), so p = 0 shows the
 // outgoing picture and p = 1 the incoming one, like every other style.
 
+// The engine's wipe / fx prop-group handler sets BaseTransform passthrough on the glshader while the wipe
+// is identity (u_position >= 1.0 / inactive) or u_fx == 0. GstGLFilter (glshader) then forwards the
+// upstream GLMemory buffer in 0 ns without binding an FBO or running the fragment, while the shader stays
+// compiled for an instant transition start; glvideomixer itself skips compositing any pad whose alpha is 0.
+
 #version 100
 #ifdef GL_ES
 precision highp float;

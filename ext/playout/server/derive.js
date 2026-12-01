@@ -1,36 +1,41 @@
 /**
- * The derive step of the playout backend (GSTREAMER.md §2.2 recovery, §2.3 `gst` keys, §2.5 `playout` keys, T23).
- * It turns the playout state into the desired `gst.graph.*` keys with the T21 and T22 builders, writes what changed,
- * deletes the keys it no longer wants, and routes the engine's graph statuses and events back to playout.
+ * The derive step of the playout backend (GSTREAMER.md §2.2 recovery, GST.md §7): it turns the playout state
+ * into the three engine primitives and writes what changed.
+ *
+ *   Producer  `gst.producer.in=<i>` / `gst.producer.ly=<c>=<n>=<side>`   one media source each
+ *   Channel   `gst.channel.<c>` / `gst.channel.sub=<c>=<min>=<max>`      a stage and mixer
+ *   Consumer  `gst.consumer.out=<c>=<o>`                                 an output
+ *
+ * Below a spec: `.transport` (producers), `.prop.<element>[.<pad>].<group>` (the mixer pads, wipes, faders and
+ * the audio strip). The engine writes `.status`; derive never touches it.
  *
  * Pure: `desiredKeys`, `statusTarget`, `inputStatus`, `outputStatus` and `eventFor`. Everything else is
  * `createDerive(kv)`, which writes through an injected KV-like object:
  *   get(key) → value | undefined · keys(pattern) → [key] (a NATS subject pattern, as the bucket's keys takes)
  *   put(key, value) · set(key, value) (latest-wins: the fast layer groups) · delete(key)
- * Writes to playout's own keys (`playout.*`, the status records) must reach params (`params.set`, `params.delete`):
- * the SDK restores a raw write to a read-only key as a client's write (sdk/node/params.js). The kv the backend passes
- * in routes those keys there (T24).
  *
- * The snapshot is a Map of KV key → `{ value, updated }` (`updated`: the hub ms of the write, the origin of a tween).
- * It holds the keys this step reads: `channel.playout.<c>`, `playout.*`, `gst.status`, `gst.devices`, the status of a
- * producer graph (its media duration) and the `live` key of each transport producer. Mixer state (T24, layer.js) comes
- * in with each sync as `mixers`: a Map `<c>.<n>` → `{ front, transition, at, sides? }`. `front` is the graph side that
- * carries the picture (identity `a`), `transition` the mixer transition and `at` its hub ms. With `sides` (the layer
- * machine always gives it), `sides.<a|b>` = `{ producer, state, transport }`: what that side holds, its engine state
- * (`playing` | `paused`) and its transport (none for a producer without one); the keys are not read for the sides.
- * Without a mixer entry the keys say: the producer sits on `front`, `next` on the other side.
- * Graph ids with the `playout=` prefix are playout's (the graph spec names `playout` as its owner too).
- *
- * T32: `desiredKeys` also writes the sub-mix graph (`playout=sub=<c>=<min>=<max>`, video only) of every route
- * range and on output range, once per channel and range, and cuts a route cycle it finds in the state (an initial
- * replay or a raw write) with a `cycle` problem, so the graph builders never read their own output.
+ * The snapshot is the keys the step reads: `channel.playout.<c>`, `playout.*`, `gst.status`, `gst.devices`, the
+ * status of a producer (its media duration) and the `live` key of each transport producer. Mixer state comes in
+ * with each sync as `mixers`: a Map `<c>.<n>` → `{ front, transition, at, sides? }`.
  */
-import { channelGraph, DECKLINK_AUDIO_ONLY_MODE, DECKLINK_DEFAULT_OUTPUT_MODE, GraphError, inputGraph, OWNER, outputGraph, outputRange, producerGraph, subGraph } from './graphs.js';
+import {
+  channelSpec,
+  consumerSpec,
+  DECKLINK_AUDIO_ONLY_MODE,
+  DECKLINK_DEFAULT_OUTPUT_MODE,
+  GraphError,
+  inputProducer,
+  layerProducer,
+  outputRange,
+  OWNER,
+  sideSource,
+  subChannelSpec,
+} from './templates.js';
 import { LAYER_RE } from './interface.js';
 import { audioGroup, layerProps, masterPropKey, volumePropKey } from './layers.js';
 import { channelFx, masterFxGroup } from './master-fx.js';
-import { AUDIO_MIXER, layerGraphId, layerPad, channelGraphId } from './names.js';
-import { routeCycleProblem, routeRange } from './routes.js';
+import { channelId, layerPad, layerProducerId, subChannelId } from './names.js';
+import { routeCycleProblem, routeRange, routeSourceName } from './routes.js';
 import { layerTransport, transportKey, inputHold, inputTransport, inputTransportKey, inputVolumeKey } from './transport.js';
 import { DB_FLOOR, linearToDb, compElementProps, eqElementProps, gateElementProps, masterProcessorElementProps, neutralComp, neutralEq, neutralGate, neutralMasterProcessor } from '../audio.js';
 
@@ -38,11 +43,10 @@ const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const finite = (v) => (Number.isFinite(v) ? v : undefined);
 const num = (v, fallback) => (Number.isFinite(v) ? v : fallback);
 const copy = (v) => JSON.parse(JSON.stringify(v));
-const GRAPHS = 'gst.graph.>';
-/** The producer kinds whose layer side carries audio into the channel's `volume` element (§2.5 Audio). */
-const AUDIO_TYPES = new Set(['media', 'transport', 'input']);
-/** A prop group on a named element of the channel graph. */
-const elementGroupKey = (channel, element, group) => `gst.graph.${channelGraphId(channel)}.prop.${element}.${group}`;
+/** Every key the engine's primitives may hold; `sync` filters it with `derivedKey`. */
+const GRAPH_STORE = 'gst.>';
+/** The channel element a prop group belongs to: `gst.channel.<c>.prop.<element>.<group>`. */
+const elementGroupKey = (channel, element, group) => `gst.channel.${channelId(channel)}.prop.${element}.${group}`;
 const stripOf = (status) =>
   status?.elements?.['stromdsp-gate'] === true && status?.elements?.['stromdsp-compressor'] === true && status?.elements?.['stromdsp-equalizer'] === true;
 const masterFxOf = (status) => status?.elements?.['stromdsp-broadcastprocessor'] === true;
@@ -57,33 +61,41 @@ function sorted(v) {
   return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])]));
 }
 
-/** A graph id → what it is: `{ kind: 'input', input }`, `{ kind: 'output', channel, output }`, or null. */
-function graphTarget(id) {
-  const t = String(id).split('=');
-  if (t[0] !== OWNER) return null;
-  if (t.length === 3 && t[1] === 'in') return { kind: 'input', input: t[2] };
-  if (t.length === 4 && t[1] === 'out') return { kind: 'output', channel: t[2], output: t[3] };
-  return null;
+/** `gst.<kind>.<id>[.<rest>]` → `{ kind, id, rest }`, or null for any other key. */
+function primitiveKey(key) {
+  const m = /^gst\.(producer|channel|consumer)\.([^.]+)(?:\.(.+))?$/.exec(key);
+  return m ? { kind: m[1], id: m[2], rest: m[3] ?? '' } : null;
 }
 
-/** `gst.graph.<id>[.<rest>]` → `{ id, rest }` (rest '' for the graph's own spec), or null for any other key. */
-function graphKey(key) {
-  const m = /^gst\.graph\.([^.]+)(?:\.(.+))?$/.exec(key);
-  return m ? { id: m[1], rest: m[2] ?? '' } : null;
-}
-
-/** The keys derive writes below a graph: its spec, its transport and its prop groups (never `.status`, the engine's). */
-const isDerived = (rest) => rest === '' || rest === 'transport' || rest.startsWith('prop.');
+/** The keys below a primitive derive may write (never `.status`, the engine's). */
+const isDerivedRest = (rest) => rest === '' || rest === 'transport' || rest === 'prop.' || rest.startsWith('prop.');
 
 /**
- * A key derive writes and may delete: a spec, transport or prop group of a playout graph. The WHEP graphs
- * (`playout=wr=<target>`) look like playout's but are owned by the backend's session table (`server/whep.js`):
- * derive must neither adopt them nor delete them when they are absent from its own desired set.
+ * A key derive writes and may delete. WHEP consumers (`wr=…`) are owned by the backend's session table, and
+ * the engine's `gst.status`/`gst.devices` are not primitives.
  */
 const derivedKey = (key) => {
-  const g = graphKey(key);
-  return !!g && g.id.startsWith(`${OWNER}=`) && !g.id.startsWith(`${OWNER}=wr=`) && isDerived(g.rest);
+  const k = primitiveKey(key);
+  if (!k || !isDerivedRest(k.rest)) return false;
+  if (k.kind === 'producer') return k.id.startsWith('in=') || k.id.startsWith('ly=');
+  if (k.kind === 'consumer') return k.id.startsWith('out=');
+  return true;
 };
+
+/** The playout status record a primitive status routes to, or null. */
+export function statusTarget(gstKey) {
+  const k = primitiveKey(String(gstKey));
+  if (!k || k.rest !== 'status') return null;
+  if (k.kind === 'producer') {
+    const m = /^in=(.+)$/.exec(k.id);
+    return m ? { kind: 'input', input: m[1], key: `playout.input.${m[1]}.status` } : null;
+  }
+  if (k.kind === 'consumer') {
+    const m = /^out=([^.=]+)=(.+)$/.exec(k.id);
+    return m ? { kind: 'output', channel: m[1], output: m[2], key: `playout.${m[1]}.output.${m[2]}.status` } : null;
+  }
+  return null;
+}
 
 /** The playout state of a snapshot, by id: channels, inputs, outputs (with `on`) and layers (by number, then prop). */
 function readState(snapshot) {
@@ -113,20 +125,15 @@ function readState(snapshot) {
 }
 
 /**
- * The desired `gst.graph.*` keys of a snapshot. `entries`: key → `{ value, text, fast }`, where `fast` marks a layer
- * prop group (written latest-wins). `problems`: one per record a builder refuses, `{ kind, address, statusKey?,
- * updated?, code, runtime?, message }`; `statusKey` is the record's own status (inputs and outputs), `code`
- * `unavailable` marks a missing optional runtime (NDI/DeckLink) and `runtime` is the event code it reports.
- * `opts`: `filesDir` and `httpUrl` (media and page producers), `platform` (the encoder table, default from gst.status),
- * `mixers` (see the header).
+ * The desired primitive keys of a snapshot. `entries`: key → `{ value, text, fast }`. `problems`: one per record
+ * a builder refuses, `{ kind, address, statusKey?, updated?, code, runtime?, message }`. `opts`: `filesDir`,
+ * `httpUrl`, `platform`, `mixers` and the active inputs / probed media audio.
  */
 export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, activeInputs, mediaAudio, now = Date.now } = {}) {
   const st = readState(snapshot);
   const at = now();
   const status = snapshot.get('gst.status')?.value ?? null;
   const devices = snapshot.get('gst.devices')?.value ?? [];
-  // T25: an input runs while a layer references it (or it is `always`); `activeInputs` undefined means every
-  // record (the pure builders and their tests do not know the references).
   const active = activeInputs === undefined ? null : new Set(activeInputs);
   const entries = new Map();
   const problems = [];
@@ -134,7 +141,6 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
     const v = copy(value);
     entries.set(key, { value: v, text: canon(v), fast });
   };
-  // A record a builder refuses is a problem to report, not a crash: the builders throw GraphError for those.
   const build = (where, fn) => {
     try {
       return fn();
@@ -145,8 +151,7 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
     }
   };
 
-  // The plans of every channel, once: what each side holds, the graph side of the picture, and the prop values
-  // of its layer keys (the channel and sub-mix pads read the same values).
+  // The plans of every channel, once: what each side holds, the graph side of the picture and the layer keys.
   const plansByChannel = new Map();
   const planOf = (c, props, n) => {
     const layer = Number(n);
@@ -154,10 +159,8 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
     const front = mixer.front === 'b' ? 'b' : 'a';
     const sides = { a: null, b: null };
     if (mixer.sides) {
-      // The layer machine (layer.js) says what each side holds, and runs.
       for (const side of ['a', 'b']) sides[side] = isObj(mixer.sides[side]?.producer) ? mixer.sides[side].producer : null;
     } else {
-      // No machine: the keys say (the producer on the picture side, next on the other).
       const producer = props.get('producer')?.value;
       const next = props.get('next')?.value;
       sides[front] = isObj(producer) ? producer : null;
@@ -184,9 +187,8 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
   const channels = [...st.channels.keys()];
   for (const c of channels) if (!layersOf.has(c)) layersOf.set(c, new Set());
 
-  // T32: a route cycle is a graph no engine can start. The write check refuses one; cycles that reach the store
-  // another way are cut here (the route producers of every cyclic layer become null), with one event per layer,
-  // until no cycle is left, so the rest of the channel still runs.
+  // A route cycle is a pipeline no engine can start. Cut the route producers of every cyclic layer until no
+  // cycle is left, with one problem per layer, so the rest of the channel still runs.
   const seenCycles = new Set();
   for (;;) {
     const routes = [];
@@ -214,11 +216,10 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
         problems.push({ kind: 'route', address: `playout.${c}.layer.${p.layer}`, code: 'cycle', message: cycle.message });
       }
     }
-    if (!cut) break; // a cycle with no route producer on its nodes cannot happen; never loop forever
+    if (!cut) break;
   }
 
-  // The sub-mixes any route range or on output range reads: one graph per channel and range, however many
-  // routes use it. An output range is only built while the output is on (its graph is the only reader).
+  // The sub-mix channels any route range or output range reads: one per channel and range.
   const subs = new Map();
   const addSub = (channel, min, max) => {
     if (!st.channels.has(channel) || !Number.isInteger(min) || !Number.isInteger(max) || min < 0 || max < min) return;
@@ -241,89 +242,132 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
         const range = outputRange(record?.value?.layers);
         if (range) addSub(c, range[0], range[1]);
       } catch (err) {
-        if (!(err instanceof GraphError)) throw err; // the output's own build reports it below
+        if (!(err instanceof GraphError)) throw err;
       }
     }
   }
+  const routeSource = (producer) => routeSourceName(producer, { routeSide: frontOf }).name;
   for (const { channel: c2, min, max } of subs.values()) {
     const channel = st.channels.get(c2);
     const list = (plansByChannel.get(c2) ?? []).filter((p) => p.layer >= min && p.layer <= max);
-    const built = build({ kind: 'sub', address: `channel.playout.${c2}` }, () => subGraph(c2, channel.value, list, status, { min, max, routeSide: frontOf }));
-    // The graph spec is a normal key; the pad groups are fast (a drag writes with kv.set, like the channel's).
-    built.forEach((g, i) => put(g.key, g.value, i > 0));
+    const built = build({ kind: 'sub', address: `channel.playout.${c2}` }, () => subChannelSpec(c2, channel.value, list, { min, max, mapSource: routeSource }));
+    if (!built.key) continue;
+    put(built.key, built.value);
+    // The sub-mixer's pads need the same identity and layer groups as the main channel's, on its own key.
+    const id = subChannelId(c2, min, max);
+    for (const p of list) {
+      const front = p.front;
+      const producer = p.sides[front];
+      if (!producer) continue;
+      const source = sideSource(c2, p.layer, front, producer, { routeSource });
+      if (!source) continue;
+      put(`gst.channel.${id}.prop.mix.${layerPad(p.layer, 'a')}.identity`, { values: { layer: p.layer, side: 'a' } });
+      for (const g of layerProps(c2, p.layer, p.state, p.times, { graph: id, sides: ['a'], front: 'a', transition: false })) put(g.key, g.value, true);
+    }
   }
 
+  // ── producers: inputs ──
   for (const [id, entry] of st.inputs) {
     if (active && !active.has(id)) continue;
     const where = { kind: 'input', address: `playout.input.${id}`, statusKey: `playout.input.${id}.status`, updated: entry.updated };
     const record = entry.value;
-    // A media input follows a media channel's live record: its file becomes the source, its transport the graph's
-    // (the engine holds the last frame at EOS or loops while the channel loops).
     const live = isObj(record) && record.kind === 'media' && typeof record.channel === 'string' ? snapshot.get(`media.${record.channel}.live`)?.value : undefined;
     const file = isObj(live) ? live.file : undefined;
     const hasAudio = mediaAudio ? (typeof file === 'string' && mediaAudio.get(file) === true) : true;
-    for (const g of build(where, () => inputGraph(id, record, status, devices, { httpUrl, filesDir, live, hasAudio }))) put(g.key, g.value);
+    for (const g of build(where, () => inputProducer(id, record, status, devices, { httpUrl, filesDir, live, hasAudio }))) put(g.key, g.value);
     const t = inputTransport(record, live, at);
     if (t) {
       put(inputTransportKey(id), t);
-      // The input graph's own fader: 0 while a video holds its last frame, so the held tail is silent.
       put(inputVolumeKey(id), { values: { volume: inputHold(record, live, at) ? 0 : 1 } });
     }
   }
 
-  for (const [c, outs] of st.outputs) {
-    for (const [o, { record, on }] of outs) {
-      if (on?.value !== true) continue; // an output that is off has no graph (and no error to report)
-      const where = { kind: 'output', address: `playout.${c}.output.${o}`, statusKey: `playout.${c}.output.${o}.status`, updated: record?.updated };
-      for (const g of build(where, () => outputGraph(c, o, record?.value, status, { platform, devices }))) put(g.key, g.value);
-    }
-  }
-
+  // ── producers: layer sides ──
   for (const [c, channel] of st.channels) {
     const plans = plansByChannel.get(c) ?? [];
-    const stripReady = stripOf(status);
-    const masterFxReady = masterFxOf(status);
-
-    const mixerLayers = plans.filter((p) => p.sides.a || p.sides.b).map((p) => ({ layer: p.layer, sides: p.sides, front: p.front }));
-    const chGroups = build({ kind: 'channel', address: `channel.playout.${c}` }, () => channelGraph(c, channel.value, mixerLayers, status, { routeSide: frontOf }));
-    for (const g of chGroups) put(g.key, g.value); // the graph and the identity groups of its mixer pads (not fast)
-    // channelGraph requests a mixer pad only for a side with a picture, and gives each such pad an identity group.
-    const pads = new Set(chGroups.slice(1).map((g) => g.key.split('.').at(-2)));
-
-    for (const { layer, props, mixer, front, sides, state, times } of plans) {
-      const value = (name) => props.get(name)?.value;
-      const when = (name) => finite(props.get(name)?.updated);
+    for (const { layer, sides, mixer } of plans) {
+      const value = (name) => plans.find((p) => p.layer === layer)?.props.get(name)?.value;
       for (const side of ['a', 'b']) {
         const producer = sides[side];
         if (!producer) continue;
-        const machine = mixer.sides?.[side]; // the layer machine's engine state and transport for this side, if any
+        const machine = mixer.sides?.[side];
         const live = producer.type === 'transport' ? snapshot.get(producer.live)?.value : undefined;
-        const lyDuration = snapshot.get(`gst.graph.${layerGraphId(c, layer, side)}.status`)?.value?.duration;
+        const lyDuration = snapshot.get(`gst.producer.${layerProducerId(c, layer, side)}.status`)?.value?.duration;
         const duration = Number.isFinite(lyDuration) && lyDuration > 0 ? lyDuration : undefined;
         const where = { kind: 'layer', address: `playout.${c}.layer.${layer}` };
         const file = producer.type === 'media' ? producer.file : producer.type === 'transport' && isObj(live) ? live.file : undefined;
-        // Without a probe (the pure builders) every file is assumed to have audio; the backend's map answers.
         const hasAudio = mediaAudio ? (typeof file === 'string' && mediaAudio.get(file) === true) : true;
-        for (const g of build(where, () => producerGraph(c, layer, side, producer, status, { filesDir, httpUrl, live, channel: channel.value, hasAudio }))) {
-          put(g.key, machine ? { ...g.value, state: machine.state } : g.value);
-        }
+        for (const g of build(where, () => layerProducer(c, layer, side, producer, status, { filesDir, httpUrl, live, channel: channel.value, hasAudio }))) put(g.key, g.value);
         if (machine) {
           if (machine.transport) put(transportKey(c, layer, side), machine.transport);
         } else {
           const keys = { paused: value('paused'), position: value('position'), loop: value('loop'), speed: value('speed'), in: value('in'), out: value('out') };
-          const startedAt = Math.max(when('paused') ?? 0, when('position') ?? 0);
-          for (const t of layerTransport(c, layer, side, producer, keys, { startedAt, duration, live })) put(t.key, t.value);
+          const startedAt = Math.max(propsTime(plans, layer, 'paused') ?? 0, propsTime(plans, layer, 'position') ?? 0);
+          for (const t of layerTransport(c, layer, side, producer, keys, { startedAt, duration, live })) {
+            if (t.key.includes('.transport')) put(t.key, t.value);
+            else put(t.key, t.value, true);
+          }
         }
       }
+    }
+  }
 
-      const withPicture = ['a', 'b'].filter((side) => pads.has(layerPad(layer, side)));
-      if (withPicture.length) {
-        for (const g of layerProps(c, layer, state, times, { sides: withPicture, front })) put(g.key, g.value, true);
+  // ── consumers ──
+  for (const [c, outs] of st.outputs) {
+    for (const [o, { record, on }] of outs) {
+      if (on?.value !== true) continue;
+      const where = { kind: 'output', address: `playout.${c}.output.${o}`, statusKey: `playout.${c}.output.${o}.status`, updated: record?.updated };
+      const made = build(where, () => consumerSpec(c, o, record?.value, status, { platform, devices, filesDir }));
+      if (made.key) put(made.key, made.value);
+    }
+  }
+
+  // ── channels and their runtime groups ──
+  for (const [c, channel] of st.channels) {
+    const plans = plansByChannel.get(c) ?? [];
+    const stripReady = stripOf(status);
+    const masterFxReady = masterFxOf(status);
+    const mixerLayers = [];
+    for (const p of plans) {
+      const hasAudio = {};
+      const sides = {};
+      for (const side of ['a', 'b']) {
+        const producer = p.sides[side];
+        if (!producer) continue;
+        const source = build({ kind: 'layer', address: `playout.${c}.layer.${p.layer}` }, () =>
+          sideSource(c, p.layer, side, producer, { routeSource, hasAudio: mediaAudio ? hasMediaAudio(producer, snapshot, mediaAudio) : true }),
+        );
+        if (!source) continue;
+        sides[side] = producer;
+        hasAudio[side] = source.audio;
       }
+      if (!sides.a && !sides.b) continue;
+      mixerLayers.push({ layer: p.layer, sides, front: p.front, hasAudio });
+    }
+    const built = build({ kind: 'channel', address: `channel.playout.${c}` }, () => channelSpec(c, channel.value, mixerLayers, { routeSource, hasAudio: true }));
+    if (!built.key) continue;
+    put(built.key, built.value);
+    const pads = new Set();
+    for (const layer of mixerLayers) {
+      for (const side of ['a', 'b']) {
+        const producer = layer.sides[side];
+        if (!producer) continue;
+        const source = sideSource(c, layer.layer, side, producer, { routeSource, hasAudio: layer.hasAudio[side] });
+        if (source) pads.add(layerPad(layer.layer, side));
+      }
+    }
 
-      // Audio (T28): each side with sound has a `volume` element (§2.5 Audio). The picture side carries the layer's
-      // gain; the other side is silent until a take runs, then the two sides crossfade with the transition. `on`
-      // false mutes the layer; a tween is the take's own timing (hub ms), never a clock read here.
+    for (const { layer, props, mixer, front, sides, state, times } of plans) {
+      const value = (name) => props.get(name)?.value;
+      const when = (name) => finite(props.get(name)?.updated);
+      const withPicture = ['a', 'b'].filter((side) => pads.has(layerPad(layer, side)));
+      // Every pad the mixer manages needs its identity group (channel.rs reads it to know the layer and the
+      // side): the front side is identity a, the preloaded side b.
+      for (const side of withPicture) {
+        put(`gst.channel.${channelId(c)}.prop.mix.${layerPad(layer, side)}.identity`, { values: { layer, side: side === front ? 'a' : 'b' } });
+      }
+      if (withPicture.length) for (const g of layerProps(c, layer, state, times, { sides: withPicture, front })) put(g.key, g.value, true);
+
       const volumeDb = value('on') === false ? DB_FLOOR : num(value('volume'), 0);
       const transition = isObj(mixer.transition) ? mixer.transition : null;
       const position = Math.min(1, Math.max(0, num(transition?.position, 0)));
@@ -332,10 +376,9 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
       const running = duration > 0 && at !== undefined && transition?.style !== 'cut';
       for (const side of ['a', 'b']) {
         const producer = sides[side];
-        if (!producer || !AUDIO_TYPES.has(producer.type)) continue;
+        if (!producer || !['media', 'transport', 'input'].includes(producer.type)) continue;
         if (running) {
           const incoming = side !== front;
-          // The outgoing side goes to silence, the incoming one comes up, both on linear volume.
           put(
             volumePropKey(c, layer, side),
             incoming
@@ -344,18 +387,14 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
             true,
           );
         } else {
-          // A manual mix sets the two sides by the fader's position; otherwise only the picture is audible.
           const gain = side === front ? dbGain(volumeDb) * (1 - position) : dbGain(volumeDb) * position;
           put(volumePropKey(c, layer, side), audioGroup(linearToDb(gain)), true);
         }
-        // ST04: the strip's controls are prop groups on its elements; a record this layer does not have is the
-        // neutral record (all disabled), so the graph's sound never depends on a missing key.
         if (stripReady) {
           const sfx = `${layer}_${side}`;
           const gate = { ...neutralGate(), ...(isObj(value('gate')) ? value('gate') : {}) };
           const comp = { ...neutralComp(), ...(isObj(value('comp')) ? value('comp') : {}) };
           const eq = isObj(value('eq')) && Array.isArray(value('eq').bands) && value('eq').bands.length === 4 ? value('eq') : neutralEq();
-          // `num-bands` is READY-only: the graph sets it at construction and derive never touches it while playing.
           const { 'num-bands': _numBands, ...eqRuntime } = eqElementProps(eq);
           put(elementGroupKey(c, `gate_${sfx}`, 'gate'), { values: gateElementProps(gate) }, true);
           put(elementGroupKey(c, `comp_${sfx}`, 'comp'), { values: compElementProps(comp) }, true);
@@ -364,15 +403,11 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
       }
     }
 
-    // ST07: the post-mix master FX. The group is always complete (mode `none` when no take runs), so a
-    // finished effect is reset in the same sync; a timed take animates itself from its hub start.
     put(elementGroupKey(c, 'vfx', 'fx'), masterFxGroup(channelFx(plans)), true);
-    // The master fader (T28) and the processor (ST03): one `volume` element and one processor after the channel mixer.
     put(masterPropKey(c), audioGroup(num(snapshot.get(`playout.${c}.master`)?.value, 0)), true);
     if (masterFxReady) {
       const record = snapshot.get(`playout.${c}.masterProcessor`)?.value;
       const master = { ...neutralMasterProcessor(), ...(isObj(record) ? record : {}) };
-      // `latency-mode` and `num-bands` are READY-only: the graph sets them at construction.
       const { 'latency-mode': _latency, 'num-bands': _bands, ...runtime } = masterProcessorElementProps(master);
       put(elementGroupKey(c, 'mfx', 'audio'), { values: runtime }, true);
     }
@@ -383,6 +418,16 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
 /** The linear gain of a stored dB value (the −200 floor is silence). */
 function dbGain(db) {
   return db <= DB_FLOOR ? 0 : 10 ** (db / 20);
+}
+
+function propsTime(plans, layer, name) {
+  return finite(plans.find((p) => p.layer === layer)?.props.get(name)?.updated);
+}
+
+function hasMediaAudio(producer, snapshot, mediaAudio) {
+  if (producer.type !== 'media' && producer.type !== 'transport') return true;
+  const file = producer.type === 'media' ? producer.file : snapshot.get(producer.live)?.value?.file;
+  return typeof file === 'string' ? mediaAudio.get(file) === true : true;
 }
 
 /** One write as `{ op, key, ok, error? }`; `done` runs only when the write succeeded. */
@@ -403,22 +448,13 @@ function attempt(op, key, run, done) {
 }
 
 /**
- * The derive step over an injected kv (see the header). `now` is the hub clock in ms; `filesDir`, `httpUrl` and
- * `platform` go to the builders. Returns:
- * - `sync(snapshot, { mixers })` → `{ written, deleted, failed, problems }`. It writes the desired keys that differ from
- *   what this instance last wrote (fast groups with `set`, the rest with `put`) and deletes the keys it wrote before
- *   that are no longer desired. A sync that writes a graph key or deletes one first lists the store's graph keys, so
- *   a key the store lost is written again and a playout key it holds that is not desired is deleted. The first sync
- *   also reads the values of the keys it wants: a playout key that matches is kept without a write, a restart's stale
- *   keys are deleted, and the rest are written. A sync that changes nothing reads nothing.
- * - `route(gstKey, value, record?)`: an engine `gst.graph.<g>.status` → the playout status record; `value`
- *   undefined (the engine removed the status) deletes it, unless this instance holds an error record for that
- *   status. `record` (the playout record that built the graph) adds the DeckLink device and mode to the status.
- * Calls run one at a time, in order.
+ * The derive step over an injected kv (see the header). `sync(snapshot, { mixers, activeInputs, mediaAudio })`
+ * writes what changed and deletes what it wrote before and no longer wants; `route(primitiveKey, value, record)`
+ * maps a producer/consumer status to its playout record; `forget(keys)` makes the next sync write them again.
  */
 export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, platform } = {}) {
-  const written = new Map(); // key → canon text of what this instance wrote or adopted
-  const errorSince = new Map(); // status key → { message, since } of the last error reported for it
+  const written = new Map();
+  const errorSince = new Map();
   let started = false;
   let queue = Promise.resolve();
   const inOrder = (fn) => {
@@ -427,7 +463,6 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
     return run;
   };
 
-  /** The first sync: a desired key the store already holds with its value is adopted, so it is not written again. */
   async function adopt(snapshot, entries, stored) {
     for (const key of stored) {
       const want = entries.get(key);
@@ -444,19 +479,15 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
     for (const p of problems) {
       if (!p.statusKey) continue;
       const prev = errorSince.get(p.statusKey);
-      // A record's error is dated from the record's own write, so it stays the same while the record does.
       const since = finite(p.updated) ?? (prev?.message === p.message ? prev.since : now());
       errorSince.set(p.statusKey, { message: p.message, since });
-      // A missing optional runtime (NDI, DeckLink) is not a failed record: its status says `unavailable` and
-      // the event names the install, while the rest of the channel keeps running.
       const value = { state: p.code === 'unavailable' ? 'unavailable' : 'error', since, error: p.message };
       if (p.runtime) value.code = p.runtime;
       entries.set(p.statusKey, { value, text: canon(value), fast: false });
     }
 
-    // A graph key (not a fast group) or a removal is about to be written: read the store's graph key names first.
-    const graphsChanged = [...entries].some(([key, e]) => !e.fast && written.get(key) !== e.text) || [...written.keys()].some((key) => !entries.has(key));
-    const stored = !started || graphsChanged ? new Set(await kv.keys(GRAPHS)) : null;
+    const changed = [...entries].some(([key, e]) => !e.fast && written.get(key) !== e.text) || [...written.keys()].some((key) => !entries.has(key));
+    const stored = !started || changed ? new Set(await kv.keys(GRAPH_STORE)) : null;
     if (!started) {
       await adopt(snapshot, entries, stored);
       started = true;
@@ -465,7 +496,7 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
     const puts = [];
     const sets = [];
     for (const [key, e] of entries) {
-      const inStore = !stored || !key.startsWith('gst.graph.') || stored.has(key);
+      const inStore = !stored || !derivedKey(key) || stored.has(key);
       if (written.get(key) === e.text && inStore) continue;
       (e.fast ? sets : puts).push([key, e]);
     }
@@ -490,7 +521,7 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
     const target = statusTarget(gstKey);
     if (!target) return null;
     if (value === undefined) {
-      if (written.has(target.key)) return null; // this instance's error record, not the engine's status
+      if (written.has(target.key)) return null;
       await kv.delete(target.key);
       return { key: target.key, deleted: true };
     }
@@ -502,28 +533,14 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
   return {
     sync: (snapshot, { mixers, activeInputs, mediaAudio } = {}) => inOrder(() => syncNow(snapshot, mixers, activeInputs, mediaAudio)),
     route: (gstKey, value, record) => inOrder(() => routeNow(gstKey, value, record)),
-    /** Forget keys this instance wrote, so the next sync writes them again even if their desired value is unchanged. */
     forget: (keys) => {
       for (const key of keys) written.delete(key);
     },
   };
 }
 
-/** The playout status record a graph's status routes to, or null for a graph that is not an input or an output. */
-export function statusTarget(gstKey) {
-  const m = /^gst\.graph\.([^.]+)\.status$/.exec(String(gstKey));
-  const g = m ? graphTarget(m[1]) : null;
-  if (!g) return null;
-  return g.kind === 'input'
-    ? { kind: 'input', input: g.input, key: `playout.input.${g.input}.status` }
-    : { kind: 'output', channel: g.channel, output: g.output, key: `playout.${g.channel}.output.${g.output}.status` };
-}
-
 /**
- * The device and mode an input or output status reports beyond the engine graph's own state (STROM.md ST11):
- * DeckLink's card index and mode. The engine reports neither, so they come from the record that built the graph.
- * `kind` is the status target's kind: an output without a mode runs the sink's default (`1080p25`), and an
- * audio-only output runs the filler mode. Empty for every other kind and without a record.
+ * The device and mode an input or output status reports beyond the engine's own state (STROM.md ST11).
  */
 export function statusInfo(record, kind) {
   if (!isObj(record) || record.kind !== 'decklink') return {};
@@ -536,12 +553,7 @@ export function statusInfo(record, kind) {
 const errorText = (e) => (typeof e === 'string' ? e : typeof e?.message === 'string' ? e.message : 'error');
 const sinceOf = (gs) => (Number.isFinite(gs?.since) ? gs.since : 0);
 
-/**
- * An engine graph status → `playout.input.<i>.status` (§2.5). A playing graph is live; a failed one is an error (the
- * engine rebuilds it); a graph whose optional runtime is missing is `unavailable` (derive writes that one itself).
- * A media input paused by its media channel (or holding the last frame at EOS) still shows a picture, so it stays
- * `live`. The engine reports no connecting or lost state, so those are not derived here.
- */
+/** An engine producer status → `playout.input.<i>.status`. */
 export function inputStatus(gs, record = null) {
   if (gs?.state === 'unavailable') return { state: 'unavailable', since: sinceOf(gs), error: errorText(gs.error) };
   if (gs?.state === 'error') return { state: 'error', since: sinceOf(gs), error: errorText(gs.error) };
@@ -549,11 +561,7 @@ export function inputStatus(gs, record = null) {
   return { state: playing ? 'live' : 'idle', since: sinceOf(gs) };
 }
 
-/**
- * An engine graph status → `playout.<c>.output.<o>.status` (§2.5). A failed graph is a retry: the engine rebuilds it
- * after 2, 5, then 10 s (ext/gst/README.md). A record that cannot be built is an error, written by the derive step;
- * a missing optional runtime is `unavailable`.
- */
+/** An engine consumer status → `playout.<c>.output.<o>.status`. */
 export function outputStatus(gs) {
   if (gs?.state === 'unavailable') return { state: 'unavailable', since: sinceOf(gs), error: errorText(gs.error) };
   if (gs?.state === 'error') return { state: 'retry', since: sinceOf(gs), error: errorText(gs.error) };
@@ -561,14 +569,20 @@ export function outputStatus(gs) {
 }
 
 /**
- * An engine `gst.event` → the playout event it becomes, `{ subject, payload }` in the shape of public/events.js, or
- * null. Only the playout input and output graphs are routed: a failure (`error`) of an input is `lost`, of an output
- * `retrying` (the engine retries it); a graph that settles in `playing` is an input `back` or an output `connected`.
- * The data follows the manifest's `events.input` and `events.output`. `now` (hub ms) dates an event without a time.
+ * An engine `gst.event` → the playout event it becomes, `{ subject, payload }`, or null. Only the input and
+ * output primitives are routed: a producer `in=<i>` failure is `lost`, a consumer `out=<c>=<o>` failure is
+ * `retrying`; a unit that settles in `playing` is `back`/`connected`.
  */
 export function eventFor(gst, now) {
-  if (!isObj(gst) || gst.owner !== OWNER || typeof gst.graph !== 'string') return null;
-  const target = graphTarget(gst.graph);
+  if (!isObj(gst) || gst.owner !== OWNER || typeof gst.id !== 'string') return null;
+  let target = null;
+  if (gst.kind === 'producer') {
+    const m = /^in=(.+)$/.exec(gst.id);
+    if (m) target = { kind: 'input', input: m[1] };
+  } else if (gst.kind === 'consumer') {
+    const m = /^out=([^.=]+)=(.+)$/.exec(gst.id);
+    if (m) target = { kind: 'output', channel: m[1], output: m[2] };
+  }
   if (!target) return null;
   const isInput = target.kind === 'input';
   let state;

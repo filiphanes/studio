@@ -3,8 +3,8 @@
  * properties, §2.5 layer keys, T22). Pure: every function returns plain values or `{ key, value }` lists and does
  * no I/O; the hub time of a write is a parameter, never read here.
  *
- * A layer side `s` of layer `n` on channel `c` is the pad `layerPad(n, s)` of the mixer `MIXER` in the graph
- * `channelGraphId(c)`, so its groups are `gst.graph.playout=ch=<c>.prop.mix.sink_<k>.<group>`. The groups are
+ * A layer side `s` of layer `n` on channel `c` is the pad `layerPad(n, s)` of the mixer `MIXER` in the channel
+ * `channelId(c)`, so its groups are `gst.channel.<c>.prop.mix.sink_<k>.<group>`. The groups are
  * named after what feeds them:
  *
  * | group        | from the layer keys              | engine pad properties (§2.4)                                    |
@@ -41,7 +41,7 @@
  * logs that it cannot set them and applies the rest of the group (each value is set on its own,
  * `holds.rs`). The `wipe` group itself is always applied when the shader exists.
  */
-import { channelGraphId, layerPad, MIXER } from './names.js';
+import { channelId, layerPad, MIXER } from './names.js';
 import { baseTransition, isMasterFx } from './master-fx.js';
 import { dbToLinear } from '../audio.js';
 
@@ -83,17 +83,17 @@ export function colorToUint(color, fallback = 0x000000ff) {
   return parseInt(m[1], 16) * 256 + (m[2] ? parseInt(m[2], 16) : 0xff);
 }
 
-/** The prop-group key of a layer side's mixer pad: `gst.graph.<graph>.prop.<MIXER>.<layerPad(n, side)>.<group>`. */
-export const propKey = (channel, layer, side, group, graph = channelGraphId(channel)) => `gst.graph.${graph}.prop.${MIXER}.${layerPad(Number(layer), side)}.${group}`;
+/** The prop-group key of a layer side's mixer pad: `gst.channel.<c>.prop.<MIXER>.<layerPad(n, side)>.<group>`. */
+export const propKey = (channel, layer, side, group, graph = channelId(channel)) => `gst.channel.${graph}.prop.${MIXER}.${layerPad(Number(layer), side)}.${group}`;
 
-/** The prop-group key of a layer side's wipe `glshader` (ST06): `gst.graph.<channelGraphId(c)>.prop.wipe_<n>_<side>.wipe`. */
-export const wipePropKey = (channel, layer, side) => `gst.graph.${channelGraphId(channel)}.prop.wipe_${Number(layer)}_${side}.wipe`;
+/** The prop-group key of a layer side's wipe `glshader` (ST06): `gst.channel.<c>.prop.wipe_<n>_<side>.wipe`. */
+export const wipePropKey = (channel, layer, side) => `gst.channel.${channelId(channel)}.prop.wipe_${Number(layer)}_${side}.wipe`;
 
 /** The prop-group key of a layer side's `volume` element (T28): the gain is linear for the element. */
-export const volumePropKey = (channel, layer, side) => `gst.graph.${channelGraphId(channel)}.prop.vol_${Number(layer)}_${side}.audio`;
+export const volumePropKey = (channel, layer, side) => `gst.channel.${channelId(channel)}.prop.vol_${Number(layer)}_${side}.audio`;
 
 /** The prop-group key of the channel's master `volume` element (T28). */
-export const masterPropKey = (channel) => `gst.graph.${channelGraphId(channel)}.prop.master.audio`;
+export const masterPropKey = (channel) => `gst.channel.${channelId(channel)}.prop.master.audio`;
 
 /**
  * The `audio` group of a `volume` element: dB in playout, linear in the element (`dbToLinear`, so the −200 floor is
@@ -289,7 +289,7 @@ export function wipeGroup(transition, writtenAt) {
  *   the pads belong to (`channelGraphId` by default; `subGraphId` for a sub-mix's one-pad-per-layer mixer);
  *   `transition`: write the `transition` group on the front pad (true by default; a sub-mix has no second side).
  */
-export function layerProps(channel, layer, state = {}, times = {}, { sides = ['a', 'b'], front = 'a', graph = channelGraphId(channel), transition = true } = {}) {
+export function layerProps(channel, layer, state = {}, times = {}, { sides = ['a', 'b'], front = 'a', graph = channelId(channel), transition = true } = {}) {
   const s = isObj(state) ? state : {};
   const at = isObj(times) ? times : {};
   const back = front === 'b' ? 'a' : 'b';

@@ -3,7 +3,7 @@
   "id": "td-desk",
   "i18n": {
    "sk": {
-    "name": "R\u00e9\u017eia TD"
+    "name": "Réžia TD"
    }
   },
   "name": "TD Desk",
@@ -25,7 +25,7 @@
      "tabs": [
       {
        "id": "t1ca59",
-       "panel": "dmx/faders"
+       "panel": "dmx/playbacks"
       }
      ],
      "activePanel": "t1ca59"
@@ -76,71 +76,11 @@
    }
   }
  },
- "lighting": {
-  "id": "lighting",
-  "i18n": {
-   "sk": {
-    "name": "Osvetlenie"
-   }
-  },
-  "name": "Lighting",
-  "order": 2,
-  "builtIn": true,
-  "tree": {
-   "type": "split",
-   "id": "smeyso",
-   "direction": "horizontal",
-   "ratio": 0.66,
-   "a": {
-    "type": "pane",
-    "id": "pfwf9p",
-    "tabs": [
-     {
-      "id": "tels1y",
-      "panel": "dmx/faders"
-     }
-    ],
-    "activePanel": "tels1y"
-   },
-   "b": {
-    "type": "split",
-    "id": "slmhjx",
-    "direction": "vertical",
-    "ratio": 0.6,
-    "a": {
-     "type": "pane",
-     "id": "pht9mh",
-     "tabs": [
-      {
-       "id": "tgl4jv",
-       "panel": "shell/commands"
-      }
-     ],
-     "activePanel": "tgl4jv"
-    },
-    "b": {
-     "type": "pane",
-     "id": "pkauvt",
-     "tabs": [
-      {
-       "id": "tix8nr",
-       "panel": "shell/health"
-      },
-      {
-       "id": "tj9c6y",
-       "panel": "shell/kv-browser"
-      }
-     ],
-     "activePanel": "tix8nr"
-    }
-   }
-  }
- },
  "worship": {
   "id": "worship",
   "i18n": {
    "sk": {
-    "name": "Bohoslu\u017eba"
+    "name": "Bohoslužba"
    }
   },
   "name": "Worship",
@@ -229,7 +169,7 @@
        },
        {
         "id": "tyb73k",
-        "panel": "dmx/faders"
+        "panel": "dmx/playbacks"
        }
       ],
       "activePanel": "txbhgp"
@@ -328,6 +268,104 @@
       }
      ],
      "activePanel": "t1efgt3"
+    }
+   }
+  }
+ },
+ "light": {
+  "id": "light",
+  "i18n": {
+   "sk": {
+    "name": "Osvetlenie"
+   }
+  },
+  "name": "Lighting",
+  "order": 2,
+  "builtIn": true,
+  "tree": {
+   "type": "split",
+   "id": "lt-root",
+   "direction": "horizontal",
+   "ratio": 0.26,
+   "a": {
+    "type": "split",
+    "id": "lt-left",
+    "direction": "vertical",
+    "ratio": 0.58,
+    "a": {
+     "type": "pane",
+     "id": "lt-stage",
+     "tabs": [
+      {
+       "id": "lt-t-stage",
+       "panel": "dmx/stage"
+      },
+      {
+       "id": "lt-t-out",
+       "panel": "dmx/output"
+      }
+     ],
+     "activePanel": "lt-t-stage"
+    },
+    "b": {
+     "type": "pane",
+     "id": "lt-attrs",
+     "tabs": [
+      {
+       "id": "lt-t-attrs",
+       "panel": "dmx/attributes"
+      }
+     ],
+     "activePanel": "lt-t-attrs"
+    }
+   },
+   "b": {
+    "type": "split",
+    "id": "lt-right",
+    "direction": "horizontal",
+    "ratio": 0.66,
+    "a": {
+     "type": "split",
+     "id": "lt-centre",
+     "direction": "vertical",
+     "ratio": 0.42,
+     "a": {
+      "type": "pane",
+      "id": "lt-pools",
+      "tabs": [
+       {
+        "id": "lt-t-pools",
+        "panel": "dmx/pools"
+       }
+      ],
+      "activePanel": "lt-t-pools"
+     },
+     "b": {
+      "type": "pane",
+      "id": "lt-cues",
+      "tabs": [
+       {
+        "id": "lt-t-cues",
+        "panel": "dmx/cues"
+       },
+       {
+        "id": "lt-t-fx",
+        "panel": "dmx/effects"
+       }
+      ],
+      "activePanel": "lt-t-cues"
+     }
+    },
+    "b": {
+     "type": "pane",
+     "id": "lt-pb",
+     "tabs": [
+      {
+       "id": "lt-t-pb",
+       "panel": "dmx/playbacks"
+      }
+     ],
+     "activePanel": "lt-t-pb"
     }
    }
   }

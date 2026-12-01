@@ -1,13 +1,12 @@
 //! RTSP mounts (PLAYOUT §2.3 `mount`, T16). The engine runs one `RTSPServer` on `config.rtspPort`, on a
-//! GLib main loop of its own thread. A graph with a `mount` is not run by the reconciler: it becomes a shared
-//! media factory at that path, and each media the server makes for it is a bin filled by the same builder
-//! as every other graph (`graph::populate`: the element factories, props through their GParamSpec, the
-//! links, taps). Its payloaders are the elements named `pay0`, `pay1`, … that the server looks for.
+//! GLib main loop of its own thread. A Consumer with a `mount` is not run by the engine: it becomes a
+//! shared media factory at that path, and each media the server makes for it is a pipeline filled by the
+//! same consumer builder as every other output. Its payloaders are the elements named `pay0`, `pay1`, … that
+//! the server looks for.
 //!
-//! The factory is a `RTSPMediaFactory` subclass whose `create_element` returns that bin, rather than a
-//! `gst_parse_launch` description written from the spec: the builder already converts every prop by its
-//! GParamSpec and links request and sometimes pads, which a launch string would have to re-encode (quoting,
-//! flags, caps, `name.video` pads) and then re-parse with different rules.
+//! The factory is a `RTSPMediaFactory` subclass whose `create_element` returns that pipeline. The pipeline
+//! gets the engine's shared clock, base time and GL context like every other Consumer, so an RTSP client's
+//! media runs on the same timeline as the Producers and Channels it reads.
 
 use std::sync::{Arc, Mutex};
 
@@ -20,18 +19,77 @@ use gstreamer as gst;
 use gstreamer_rtsp_server as gst_rtsp_server;
 use gstreamer_rtsp_server::gst_rtsp;
 
-use crate::graph::{self, GraphSpec};
-use crate::kv::Streams;
-
-/// Called with the state of each media of a mount as it changes (the reconciler reports it).
+/// Called with the state of each media of a mount as it changes (the engine reports it).
 pub type OnState = Arc<dyn Fn(gst::State) + Send + Sync>;
 
-/// What a mount serves: the graph, the queue its taps publish into, and where its state goes.
+/// What a mount serves: an output pipeline (the same chain a Consumer would run) and where its state goes.
+///
+/// The chain's entry elements are the template's `in_v` / `in_a`; the factory adds the `intersrc` for the
+/// channel's mix, so the payloaders (`pay0`, `pay1`) stay direct children of the pipeline the RTSP server
+/// looks through.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountSpec {
+    pub pipeline: String,
+    /// The producer base name the video intersrc reads (`ch=main`, `prod=in=cam1`).
+    pub source: String,
+    /// The audio producer when it differs (a clean feed reads the channel's full mix): `ch=main`.
+    pub audio_source: Option<String>,
+    pub video: bool,
+    pub audio: bool,
+}
+
 #[derive(Clone)]
 struct Mount {
-    spec: GraphSpec,
-    streams: Streams,
+    spec: MountSpec,
     on_state: OnState,
+}
+
+/// Builds the pipeline one RTSP client's media runs: the chain plus an `intersrc ! queue` into each named
+/// input. It is a `gst::Pipeline` (not a bin inside one) so the engine can configure its clock and GL context
+/// before the server starts it, and so its payloaders stay direct children the server looks through.
+fn build(spec: &MountSpec) -> anyhow::Result<gst::Pipeline> {
+    let parsed = gst::parse::launch(&spec.pipeline)
+        .map_err(|err| anyhow!("the RTSP chain cannot be parsed: {err}"))?;
+    // A one-element description parses as that element rather than a pipeline; wrap it so every mount is one
+    // pipeline, like the templates that end in payloaders.
+    let pipeline = match parsed.downcast::<gst::Pipeline>() {
+        Ok(pipeline) => pipeline,
+        Err(element) => {
+            let pipeline = gst::Pipeline::new();
+            pipeline.add(&element)?;
+            pipeline
+        }
+    };
+    crate::engine_context::configure_pipeline(&pipeline);
+    for (kind, wanted, entry) in [("v", spec.video, "in_v"), ("a", spec.audio, "in_a")] {
+        if !wanted {
+            continue;
+        }
+        let sink_element = pipeline
+            .by_name(entry)
+            .ok_or_else(|| anyhow!("the RTSP chain has no \"{entry}\" entry element"))?;
+        let sink = sink_element
+            .static_pad("sink")
+            .ok_or_else(|| anyhow!("\"{entry}\" has no sink pad"))?;
+        // A range output reads the sub-mix for video and the channel's full mix for audio.
+        let source = if kind == "a" {
+            spec.audio_source.as_deref().unwrap_or(&spec.source)
+        } else {
+            &spec.source
+        };
+        let base = source.trim_end_matches("=v").trim_end_matches("=a");
+        let src = gst::ElementFactory::make("intersrc")
+            .name(format!("{kind}_src"))
+            .property("producer-name", format!("{base}={kind}"))
+            .build()?;
+        let queue = gst::ElementFactory::make("queue")
+            .name(format!("{kind}_queue"))
+            .build()?;
+        pipeline.add_many([&src, &queue])?;
+        gst::Element::link(&src, &queue)?;
+        queue.static_pad("src").expect("queue src").link(&sink)?;
+    }
+    Ok(pipeline)
 }
 
 mod imp {
@@ -54,9 +112,8 @@ mod imp {
     impl RTSPMediaFactoryImpl for GraphFactory {
         fn create_element(&self, _url: &gst_rtsp::RTSPUrl) -> Option<gst::Element> {
             let mount = self.mount.lock().unwrap().clone()?;
-            let bin = gst::Bin::new();
-            match graph::populate(&bin, &mount.spec, &mount.streams) {
-                Ok(()) => Some(bin.upcast()),
+            match build(&mount.spec) {
+                Ok(pipeline) => Some(pipeline.upcast()),
                 Err(err) => {
                     tracing::warn!(err = %format!("{err:#}"), "an RTSP mount failed to build");
                     None
@@ -116,27 +173,19 @@ pub fn start(port: u16) -> anyhow::Result<Server> {
 }
 
 impl Server {
-    /// Serves `spec` at `path` as a shared media. The spec is built once into a throwaway bin first, so a
-    /// broken graph is an error now rather than for the first client.
-    pub fn mount(
-        &self,
-        path: &str,
-        spec: &GraphSpec,
-        streams: &Streams,
-        on_state: OnState,
-    ) -> anyhow::Result<()> {
+    /// Serves `spec` at `path` as a shared media. The spec is built once into a throwaway pipeline first, so
+    /// a broken chain is an error now rather than for the first client.
+    pub fn mount(&self, path: &str, spec: &MountSpec, on_state: OnState) -> anyhow::Result<()> {
         ensure!(
             path.starts_with('/'),
             "mount \"{path}\" does not start with /"
         );
-        let check = gst::Bin::new();
-        graph::populate(&check, spec, streams)?;
+        let check = build(spec)?;
         let _ = check.set_state(gst::State::Null);
         let factory: GraphFactory = glib::Object::new();
         factory.set_shared(true);
         *factory.imp().mount.lock().unwrap() = Some(Mount {
             spec: spec.clone(),
-            streams: streams.clone(),
             on_state,
         });
         let mounts = self
@@ -167,5 +216,35 @@ impl Server {
                 gst_rtsp_server::RTSPFilterResult::Keep
             }
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mount_builds_a_pipeline_with_its_entry_elements_and_payloaders() {
+        gst::init().unwrap();
+        let pipeline = build(&MountSpec {
+            pipeline: "videoconvert name=in_v ! fakesink name=pay0 audioconvert name=in_a ! fakesink name=pay1".into(),
+            source: "ch=main".into(),
+            audio_source: Some("ch=clean".into()),
+            video: true,
+            audio: true,
+        })
+        .unwrap();
+        assert!(pipeline.by_name("in_v").is_some());
+        assert!(pipeline.by_name("pay0").is_some());
+        assert!(pipeline.by_name("v_src").is_some(), "the channel input");
+        assert_eq!(
+            pipeline
+                .by_name("a_src")
+                .unwrap()
+                .property::<String>("producer-name"),
+            "ch=clean=a",
+            "a range's audio comes from the full channel mix"
+        );
+        pipeline.set_state(gst::State::Null).unwrap();
     }
 }

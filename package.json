@@ -12,7 +12,7 @@
     "start": "go run ./core/studio-hub",
     "build": "go build -o dist/studio-hub ./core/studio-hub",
     "test": "go vet ./... && go test ./... && npm run test:ograf",
-    "test:ograf": "go build -o dist/studio-hub ./core/studio-hub && node --test test",
+    "test:ograf": "go build -o dist/studio-hub ./core/studio-hub && node --test --test-concurrency=4 test",
     "build:release": "go run ./core/release --targets host --smoke",
     "release": "go run ./core/release"
   }

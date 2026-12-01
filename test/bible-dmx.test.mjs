@@ -166,57 +166,6 @@ function cdp(wsUrl) {
 const connect = (hub) => new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
 const running = (bus, id) => until(async () => (await bus.kv.fetch(`ext.${id}`))?.status === 'running', { timeout: 20_000, what: `${id} running` });
 
-test('dmx: universes are channels, channels are parameters, the output is a byte stream', { timeout: 60_000 }, async (t) => {
-  const hub = await startHub({ seed: { 'dmx.main.ch.1': 0.5, 'dmx.main.ch.2': 1, 'dmx.main.master': 0.5 } });
-  const bus = connect(hub);
-  t.after(async () => {
-    bus.close();
-    await hub.stop();
-  });
-  await running(bus, 'dmx');
-  assert.deepEqual(await bus.kv.fetch('channel.dmx.main'), { name: 'Main', universe: 0, channels: 8 });
-  assert.equal(await bus.kv.fetch('dmx.main.ch.1'), 0.5);
-  assert.equal(await bus.kv.fetch('dmx.main.ch.2'), 1);
-  assert.equal(await bus.kv.fetch('dmx.main.master'), 0.5);
-
-  let frame = null;
-  bus.subscribe('dmx.main.output', (f) => (frame = f));
-  await until(() => frame instanceof Uint8Array && frame.length === 8, { what: 'an output frame' });
-  assert.equal(frame[0], 64); // 0.5 × 0.5 × 255
-  assert.equal(frame[1], 128);
-
-  // Writing a parameter changes the output; an out-of-range write is clamped and written back.
-  await bus.kv.put('dmx.main.master', 1);
-  await bus.kv.put('dmx.main.ch.3', 0.2);
-  await until(() => frame[2] === 51 && frame[0] === 128, { what: 'channel 3 at 20 %' });
-  await bus.kv.put('dmx.main.ch.4', 7);
-  await until(async () => (await bus.kv.fetch('dmx.main.ch.4')) === 1, { what: 'the clamped level' });
-  await bus.kv.put('dmx.main.ch.5', 'loud');
-  await until(async () => (await bus.kv.fetch('dmx.main.ch.5')) === undefined, { what: 'the rejected level removed' });
-
-  // Commands reply and write parameters; absolute state is a parameter write.
-  await bus.kv.put('dmx.blackout', true);
-  assert.equal(await bus.kv.fetch('dmx.blackout'), true);
-  await until(() => frame.every((b) => b === 0), { what: 'blackout output' });
-  await bus.request('command.dmx.full', { channel: 'main' });
-  assert.equal(await bus.kv.fetch('dmx.blackout'), false);
-  await until(() => frame.every((b) => b === 255), { what: 'all channels full' });
-  await bus.request('command.dmx.clear');
-  await until(() => frame.every((b) => b === 0), { what: 'all channels cleared' });
-  // The blackout command is the relative change: it toggles the parameter.
-  assert.equal(await bus.request('command.dmx.blackout'), null);
-  assert.equal(await bus.kv.fetch('dmx.blackout'), true);
-  await bus.kv.put('dmx.blackout', false);
-  await assert.rejects(bus.request('command.dmx.full', { channel: 'nope' }), /unknown DMX universe/);
-
-  // A second universe is a channel record; its parameters live under its id.
-  await bus.kv.put('channel.dmx.stage', { name: 'Stage', universe: 1, channels: 4 });
-  let stage = null;
-  bus.subscribe('dmx.stage.output', (f) => (stage = f));
-  await bus.kv.put('dmx.stage.ch.2', 1);
-  await until(() => stage?.length === 4 && stage[1] === 255, { what: 'the stage universe output' });
-});
-
 test('bible: the reference and translations are parameters, next/prev/blank/clear are commands', { timeout: 60_000, skip: !fs.existsSync(path.join(BIBLE, 'static', 'bible')) && 'web-overlays Bible data not found' }, async (t) => {
   const hub = await startHub();
   const bus = connect(hub);
@@ -261,7 +210,7 @@ test('bible: the reference and translations are parameters, next/prev/blank/clea
   assert.equal(await bus.kv.fetch('bible.ref'), '');
 });
 
-test('panels: the DMX faders and the Bible verses write parameters', { timeout: 90_000, skip: (!CHROME && 'no Chrome/Brave') || (!fs.existsSync(path.join(BIBLE, 'static', 'bible')) && 'web-overlays Bible data not found') }, async (t) => {
+test('panels: the Bible verses write parameters', { timeout: 90_000, skip: (!CHROME && 'no Chrome/Brave') || (!fs.existsSync(path.join(BIBLE, 'static', 'bible')) && 'web-overlays Bible data not found') }, async (t) => {
   const hub = await startHub();
   const bus = connect(hub);
   const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
@@ -275,154 +224,10 @@ test('panels: the DMX faders and the Bible verses write parameters', { timeout: 
     await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});
     await hub.stop();
   });
-  await running(bus, 'dmx');
   await running(bus, 'bible');
-  let frame = null; // the main universe's computed output, as the backend publishes it
-  bus.subscribe('dmx.main.output', (f) => (frame = f));
-  await until(() => frame instanceof Uint8Array && frame.length === 8, { what: 'a main output frame' });
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json()).find((x) => x.type === 'page'), { what: 'CDP page target' });
   const page = await cdp(target.webSocketDebuggerUrl).init();
   const base = `http://127.0.0.1:${hub.port}`;
-
-  // DMX: the faders follow the parameters, and moving one writes its key.
-  await bus.kv.put('dmx.main.ch.2', 0.25);
-  await page.navigate(`${base}/panel.html?panel=dmx/faders`);
-  await until(() => page.eval(`document.querySelectorAll('.dmx-strip').length === 8`), { what: 'eight fader strips' });
-  await until(() => page.eval(`Math.abs(document.querySelectorAll('.dmx-strip sc-fader')[1].value - 0.25) < 1e-6`), { what: 'fader 2 at 25 %' });
-  await until(() => page.eval(`document.querySelectorAll('.dmx-out')[1].textContent === '064'`), { what: 'the output readout of channel 2' });
-  await page.eval(`document.querySelector('.dmx-strip sc-fader').dispatchEvent(new CustomEvent('input', { detail: { value: 0.75 } }))`);
-  await until(async () => (await bus.kv.fetch('dmx.main.ch.1')) === 0.75, { what: 'the fader written to dmx.main.ch.1' });
-  await page.eval(`document.querySelector('.dmx-master sc-toggle[variant=red]').dispatchEvent(new CustomEvent('change', { detail: { checked: true } }))`);
-  await until(async () => (await bus.kv.fetch('dmx.blackout')) === true, { what: 'blackout written' });
-  await until(() => page.eval(`document.querySelector('.dmx').classList.contains('blackout')`), { what: 'the blackout look' });
-
-  // FULL and CLEAR exist once, in the master column, and only fire after a deliberate press-and-hold.
-  const masterButtons = await page.eval(`(() => {
-    const btns = [...document.querySelectorAll('.dmx-master .dmx-btnrow sc-toggle')];
-    const toolbar = document.querySelector('.pane-toolbar');
-    return {
-      labels: btns.map((b) => b.textContent.trim()),
-      full: btns.filter((b) => b.dataset.dmx === 'full').length,
-      clear: btns.filter((b) => b.dataset.dmx === 'clear').length,
-      header: btns.filter((b) => toolbar.textContent.includes(b.textContent.trim())).length,
-    };
-  })()`);
-  assert.equal(masterButtons.full, 1, 'one FULL in the master column');
-  assert.equal(masterButtons.clear, 1, 'one CLEAR in the master column');
-  assert.equal(new Set(masterButtons.labels).size, 2, 'the master column has no duplicate command button');
-  assert.equal(masterButtons.header, 0, 'neither FULL nor CLEAR is duplicated in the pane header');
-
-  const press = (which, ms) =>
-    page.eval(`(async () => {
-      const b = document.querySelector('[data-dmx="${which}"]');
-      const fire = (type) => b.dispatchEvent(new PointerEvent(type, { bubbles: true, composed: true, button: 0, pointerType: 'mouse' }));
-      fire('pointerdown');
-      await new Promise((r) => setTimeout(r, ${ms}));
-      fire('pointerup');
-    })()`);
-  await bus.kv.put('dmx.blackout', false);
-  await bus.kv.put('dmx.main.ch.1', 0.4);
-  await until(() => frame[0] === 102, { what: 'channel 1 at 40 %' });
-  await press('clear', 80);
-  await wait(400);
-  assert.equal(frame[0], 102, 'a quick click on CLEAR does not zero the rig');
-  await press('clear', 700);
-  await until(() => frame.every((b) => b === 0), { what: 'CLEAR after a press-and-hold' });
-  await bus.kv.put('dmx.main.ch.1', 0.4);
-  await until(() => frame[0] === 102 && frame[1] === 0, { what: 'channel 1 back at 40 %' });
-  await press('full', 80);
-  await wait(400);
-  assert.equal(frame[0], 102, 'a quick click on FULL does not drive the rig to full');
-  assert.equal(await bus.kv.fetch('dmx.main.ch.2'), 0);
-  await press('full', 700);
-  await until(() => frame.every((b) => b === 255), { what: 'FULL after a press-and-hold' });
-
-  // The universe picker menu: add, configure and remove universes without the KV Browser.
-  const dmxText = (key, params = {}) => page.eval(`import('/i18n.js').then((m) => m.t(${JSON.stringify(key)}, ${JSON.stringify(params)}, 'dmx'))`);
-  const labels = {
-    add: await dmxText('universe.add'),
-    configure: await dmxText('universe.configure'),
-    remove: await dmxText('universe.remove'),
-    keepOne: await dmxText('universe.keepOne'),
-  };
-  const openUniverseMenu = async () => {
-    await wait(450); // the picker ignores a reopen within 400 ms of its own close (its light-dismiss guard)
-    const clicked = await page.eval(`(async () => {
-      const { icon } = await import('/icons.js');
-      const svg = icon('more').innerHTML;
-      const b = [...document.querySelectorAll('.pane-toolbar .tb-btn')].find((x) => x.querySelector('svg')?.innerHTML === svg);
-      b?.click();
-      return !!b;
-    })()`);
-    assert.equal(clicked, true, 'the universe menu button exists');
-    await until(() => page.eval(`document.querySelector('.picker:not(.ac)')?.matches(':popover-open') === true`), { what: 'the universe menu' });
-  };
-  const menuItems = () => page.eval(`[...document.querySelectorAll('.picker:not(.ac):popover-open .picker-item')].map((e) => e.textContent.trim())`);
-  const pickMenuItem = async (label) => {
-    const clicked = await page.eval(`(() => {
-      const b = [...document.querySelectorAll('.picker:not(.ac):popover-open .picker-item')].find((e) => e.textContent.trim() === ${JSON.stringify(label)});
-      b?.click();
-      return !!b;
-    })()`);
-    assert.equal(clicked, true, `the “${label}” menu item exists`);
-  };
-  const dialogText = () => page.eval(`document.querySelector('dialog.sc-dialog[open] .sc-dialog-head h2')?.textContent ?? ''`);
-  const dialogField = (field, value) =>
-    page.eval(`(() => {
-      const input = document.querySelector('dialog.sc-dialog[open] input[id$="-root-${field}"]');
-      if (!input) return null;
-      input.value = ${JSON.stringify(String(value))};
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      return input.value;
-    })()`);
-  const dialogValue = (field) => page.eval(`document.querySelector('dialog.sc-dialog[open] input[id$="-root-${field}"]')?.value ?? null`);
-  const submitDialog = () => page.eval(`document.querySelector('dialog.sc-dialog[open] .sc-dialog-actions button[type=submit]')?.click()`);
-
-  await openUniverseMenu();
-  const items = await menuItems();
-  assert.ok(items.includes(labels.add), 'the menu adds a universe');
-  assert.ok(items.includes(labels.configure), 'the menu configures the selected universe');
-  assert.ok(items.includes(labels.remove), 'the menu removes the selected universe');
-  await pickMenuItem(labels.add);
-  await until(async () => (await dialogText()) === labels.add, { what: 'the add-universe dialog' });
-  assert.equal(await dialogField('name', 'Stage'), 'Stage');
-  assert.equal(await dialogField('universe', '3'), '3');
-  await submitDialog();
-  await until(async () => (await bus.kv.fetch('channel.dmx.stage'))?.universe === 3, { what: 'the stage universe record' });
-  assert.deepEqual(await bus.kv.fetch('channel.dmx.stage'), { name: 'Stage', universe: 3, channels: 8 });
-  await until(async () => (await page.eval(`document.querySelector('.pane-toolbar select.tb-select')?.value`)) === 'stage', { what: 'the new universe selected' });
-  await until(() => page.eval(`document.querySelectorAll('.dmx-strip').length === 8`), { what: 'the new universe faders' });
-
-  await openUniverseMenu();
-  await pickMenuItem(labels.configure);
-  await until(async () => (await dialogText()) === labels.configure, { what: 'the configure-universe dialog' });
-  assert.equal(await dialogValue('name'), 'Stage');
-  assert.equal(await dialogValue('universe'), '3');
-  assert.equal(await dialogValue('channels'), '8');
-  assert.equal(await dialogField('channels', '4'), '4');
-  assert.equal(await dialogField('universe', '5'), '5');
-  assert.equal(await dialogField('target', '127.0.0.1:6454'), '127.0.0.1:6454');
-  await submitDialog();
-  await until(async () => (await bus.kv.fetch('channel.dmx.stage'))?.channels === 4, { what: 'the configured channel count' });
-  assert.deepEqual(await bus.kv.fetch('channel.dmx.stage'), { name: 'Stage', universe: 5, channels: 4, target: '127.0.0.1:6454' });
-  await until(() => page.eval(`!document.querySelector('dialog.sc-dialog[open]')`), { what: 'the configure dialog closed' });
-  await until(() => page.eval(`document.querySelectorAll('.dmx-strip').length === 4`), { what: 'the strips rebuilt for 4 channels' });
-  await until(() => page.eval(`[...document.querySelectorAll('.dmx-master h4')].at(-1).textContent.includes('127.0.0.1:6454')`), { what: 'the Art-Net target in the node label' });
-
-  await openUniverseMenu();
-  await pickMenuItem(labels.remove);
-  await until(async () => (await dialogText()) === labels.remove, { what: 'the remove-universe confirmation' });
-  await submitDialog();
-  await until(async () => (await bus.kv.fetch('channel.dmx.stage')) === undefined, { what: 'the stage universe removed' });
-  await until(async () => (await page.eval(`document.querySelector('.pane-toolbar select.tb-select')?.value`)) === 'main', { what: 'the remaining universe selected' });
-  await until(() => page.eval(`document.querySelectorAll('.dmx-strip').length === 8`), { what: 'the main universe faders' });
-  // The last universe cannot be removed: the menu refuses with a localized warning, nothing is deleted.
-  await openUniverseMenu();
-  await pickMenuItem(labels.remove);
-  await until(async () => (await page.eval(`document.querySelector('.toast .toast-msg')?.textContent ?? ''`)) === labels.keepOne, { what: 'the keep-one warning' });
-  assert.equal(await page.eval(`document.querySelector('.toast .toast-msg')?.textContent`), labels.keepOne);
-  assert.equal(await page.eval(`!!document.querySelector('dialog.sc-dialog[open]')`), false, 'no confirmation for the last universe');
-  assert.ok(await bus.kv.fetch('channel.dmx.main'), 'the last universe is kept');
 
   // Bible: the panel follows the live passage; clicking a verse takes it (bible.ref).
   await bus.kv.put('bible.translation', 'kjv');

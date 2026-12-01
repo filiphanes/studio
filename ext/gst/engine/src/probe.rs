@@ -132,12 +132,39 @@ pub fn gpu_info() -> Option<GpuInfo> {
         .name("gpu-probe")
         .build()
         .ok()?;
-    let info = mixer
-        .set_state(gst::State::Ready)
-        .ok()
-        .and_then(|_| crate::gl::context_of(&mixer))
-        .and_then(|ctx| crate::gl::info(&ctx));
-    let _ = mixer.set_state(gst::State::Null);
+    // The probe uses the engine's shared display/application context, like every channel; a bare element
+    // would make a private context (and fail on a machine that cannot create one without a window server).
+    let pipeline = gst::Pipeline::new();
+    crate::engine_context::configure_pipeline(&pipeline);
+    let caps = gst::ElementFactory::make("capsfilter")
+        .property(
+            "caps",
+            gst::Caps::builder("video/x-raw")
+                .field("format", "RGBA")
+                .field("width", 64i32)
+                .field("height", 64i32)
+                .build(),
+        )
+        .build()
+        .ok()?;
+    let sink = gst::ElementFactory::make("fakesink")
+        .property("sync", false)
+        .build()
+        .ok()?;
+    pipeline.add_many([&mixer, &caps, &sink]).ok()?;
+    gst::Element::link_many([&mixer, &caps, &sink]).ok()?;
+    pipeline.set_state(gst::State::Paused).ok()?;
+    // The context is created on the GL thread asynchronously: wait for the property rather than reading once.
+    let mut ctx = None;
+    for _ in 0..25 {
+        ctx = crate::gl::context_of(&mixer);
+        if ctx.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let info = ctx.and_then(|ctx| crate::gl::info(&ctx));
+    let _ = pipeline.set_state(gst::State::Null);
     let info = info?;
     Some(GpuInfo {
         backend: "gl",

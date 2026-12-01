@@ -1256,7 +1256,8 @@
             "record",
             "ndi",
             "screen",
-            "decklink"
+            "decklink",
+            "custom"
           ],
           "x-ui": {
             "labels": {
@@ -1266,7 +1267,8 @@
               "record": "kind.record",
               "ndi": "kind.ndi",
               "screen": "kind.screen",
-              "decklink": "kind.decklink"
+              "decklink": "kind.decklink",
+              "custom": "kind.custom"
             }
           }
         },
@@ -1274,6 +1276,16 @@
           "type": "string",
           "titleKey": "schemas.output.url",
           "descriptionKey": "schemas.output.url.description"
+        },
+        "file": {
+          "type": "string",
+          "titleKey": "schemas.output.file",
+          "descriptionKey": "schemas.output.file.description"
+        },
+        "pipeline": {
+          "type": "string",
+          "titleKey": "schemas.output.pipeline",
+          "descriptionKey": "schemas.output.pipeline.description"
         },
         "mode": {
           "type": "string",
@@ -1571,7 +1583,8 @@
             "whip",
             "decklink",
             "page",
-            "media"
+            "media",
+            "custom"
           ],
           "x-ui": {
             "labels": {
@@ -1584,9 +1597,27 @@
               "whip": "kind.whip",
               "decklink": "kind.decklink",
               "page": "kind.page",
-              "media": "kind.media"
+              "media": "kind.media",
+              "custom": "kind.custom"
             }
           }
+        },
+        "pipeline": {
+          "type": "string",
+          "titleKey": "schemas.input.pipeline",
+          "descriptionKey": "schemas.input.pipeline.description"
+        },
+        "hasVideo": {
+          "type": "boolean",
+          "titleKey": "schemas.input.hasVideo",
+          "descriptionKey": "schemas.input.hasVideo.description",
+          "default": true
+        },
+        "hasAudio": {
+          "type": "boolean",
+          "titleKey": "schemas.input.hasAudio",
+          "descriptionKey": "schemas.input.hasAudio.description",
+          "default": false
         },
         "color": {
           "type": "string",

@@ -57,7 +57,7 @@
  */
 import { canon } from './derive.js';
 import { ease } from '../easing.js';
-import { OWN_GRAPH_TYPES } from './graphs.js';
+import { OWN_GRAPH_TYPES } from './templates.js';
 import { MASTER_FX } from './master-fx.js';
 import { transportRecord } from './transport.js';
 import { mediaElapsed } from '../../../public/media-channel.js';

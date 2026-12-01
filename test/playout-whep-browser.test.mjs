@@ -198,7 +198,7 @@ test('WHEP: view.html plays the channel, getStats decodes frames, DELETE closes,
   await until(async () => (await bus.kv.fetch('ext.playout'))?.status === 'running', { timeout: 30_000, what: 'ext.playout running' });
   // The seeded `main` channel's graph: its mix is what `view.html?channel=main` streams.
   await until(
-    async () => (await bus.kv.fetch('gst.graph.playout=ch=main.status'))?.state === 'playing',
+    async () => (await bus.kv.fetch('gst.channel.main.status'))?.state === 'playing',
     { timeout: 30_000, what: 'the channel graph playing' },
   );
 
@@ -250,7 +250,7 @@ test('WHEP: view.html plays the channel, getStats decodes frames, DELETE closes,
     assert.equal(await page.eval(`window.whep.state`), 'stopped');
 
     // The graph is removed 10 s after the last session closed (§2.5).
-    await until(async () => (await bus.kv.fetch('gst.graph.playout=wr=main')) === undefined, {
+    await until(async () => (await bus.kv.fetch('gst.consumer.wr=main')) === undefined, {
       timeout: 20_000,
       interval: 500,
       what: 'the wr graph removed after the grace period',
@@ -267,8 +267,8 @@ test('WHEP: view.html plays the channel, getStats decodes frames, DELETE closes,
         error: document.querySelector('video')?.error?.message ?? null,
       })`)
       .catch((error) => ({ evalError: error.message }));
-    const graphKeys = (await bus.kv.keys('gst.graph.>').catch(() => [])).filter((key) => key.startsWith('gst.graph.playout=wr='));
-    const graphStatus = await bus.kv.fetch('gst.graph.playout=wr=main.status').catch(() => null);
+    const graphKeys = (await bus.kv.keys('gst.consumer.>').catch(() => [])).filter((key) => key.startsWith('gst.consumer.wr='));
+    const graphStatus = await bus.kv.fetch('gst.consumer.wr=main.status').catch(() => null);
     err.message += `\n--- page ---\n${JSON.stringify(pageState)}\n--- wr keys ---\n${graphKeys.join(', ')}\n--- wr status ---\n${JSON.stringify(graphStatus)}\n--- hub log (tail) ---\n${hub.logs().slice(-8000)}`;
     throw err;
   }
@@ -316,7 +316,7 @@ test('WHEP: a still media input has a picture at input/<i>', { timeout: 180_000,
 
   const liveKey = 'media.main.live';
   const inputKey = 'playout.input.playback';
-  const graphKey = 'gst.graph.playout=in=playback';
+  const graphKey = 'gst.producer.in=playback';
   await bus.kv.put('channel.media.main', { name: 'Playback', order: 0 });
   await bus.kv.put(liveKey, {
     file: '/files/ograf/media/still.png',
@@ -359,6 +359,72 @@ test('WHEP: a still media input has a picture at input/<i>', { timeout: 180_000,
     assert.deepEqual(page.errors(), [], `no console errors: ${page.errors().join(' | ')}`);
   } catch (err) {
     err.message += `\n--- hub log (tail) ---\n${hub.logs().slice(-6000)}`;
+    throw err;
+  }
+});
+
+test('WHEP: view.html?channel=main finds the channel named Main (its id is channel-1)', { timeout: 180_000, skip: SKIP }, async (t) => {
+  const hub = await startHub();
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'whep-channel-name-test' }).connect();
+  const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
+  const DEBUG_PORT = await freePort();
+  const chrome = spawn(CHROME, [
+    '--headless=new',
+    '--remote-debugging-port=' + DEBUG_PORT,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--autoplay-policy=no-user-gesture-required',
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+    '--user-data-dir=' + profile,
+    'about:blank',
+  ]);
+  chrome.stderr.on('data', () => {});
+  let page = null;
+  t.after(async () => {
+    page?.close();
+    chrome.kill('SIGKILL');
+    bus.close();
+    await wait(200);
+    await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});
+    await hub.stop();
+  });
+
+  await until(() => bus.status === 'online', { timeout: 20_000, what: 'bus online' });
+  await bus.kv.put('config.ext.gst', { enabled: true });
+  await until(async () => (await bus.kv.fetch('ext.gst'))?.status === 'running', { timeout: 30_000, what: 'ext.gst running' });
+  await until(async () => (await bus.kv.fetch('gst.status'))?.elements, { timeout: 30_000, what: 'gst.status' });
+  await bus.kv.put('config.ext.playout', { enabled: true });
+  await until(async () => (await bus.kv.fetch('ext.playout'))?.status === 'running', { timeout: 30_000, what: 'ext.playout running' });
+
+  // Reproduce a store where the channel is `channel-1` named "Main" and no channel key `main` exists: the
+  // viewer's `?channel=main` must find it by its display name.
+  const main = await bus.kv.fetch('channel.playout.main');
+  assert.ok(main, 'the seeded channel exists');
+  await bus.kv.put('channel.playout.channel-1', { ...main, name: 'Main', order: 1 });
+  await bus.kv.delete('channel.playout.main');
+  await until(async () => (await bus.kv.fetch('gst.channel.channel-1.status'))?.state === 'playing', { timeout: 30_000, what: 'channel-1 playing' });
+  await until(async () => (await bus.kv.fetch('gst.channel.main')) === undefined, { timeout: 15_000, what: 'the old main channel gone' });
+
+  const target = await until(
+    async () => {
+      const targets = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json();
+      return targets.find((x) => x.type === 'page');
+    },
+    { timeout: 15_000, what: 'CDP page target' },
+  );
+  page = await cdp(target.webSocketDebuggerUrl).init();
+  await page.navigate(`http://127.0.0.1:${hub.port}/ext/playout/view.html?channel=main`);
+  try {
+    await until(() => page.eval(`document.readyState === 'complete'`), { timeout: 10_000, what: 'the page load' });
+    await until(() => page.eval(`document.querySelector('video')?.currentTime > 0.5`), { timeout: 20_000, what: 'the first video frames' });
+    const consumer = await bus.kv.fetch('gst.consumer.wr=main');
+    assert.equal(consumer?.source, 'ch=channel-1', 'the viewer follows the channel named Main');
+    assert.equal(await page.eval(`document.querySelector('video').videoWidth > 0`), true, 'the video has a picture');
+    assert.deepEqual(page.errors(), [], `no console errors: ${page.errors().join(' | ')}`);
+  } catch (err) {
+    err.message += `\n--- hub log (tail) ---\n${hub.logs().slice(-5000)}`;
     throw err;
   }
 });

@@ -16,9 +16,10 @@ import { idFrom } from '@studio/subject';
 import { createTable } from '@studio/table';
 import { clearSelection, isSelected, selectInput, selection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
+import { PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
 
 const INPUT_KEY = /^playout\.input\.([^.]+)(?:\.(status|tally))?$/;
-const INPUT_KINDS = ['color', 'srt', 'rtsp', 'uri', 'device', 'ndi', 'whip', 'decklink'];
+const INPUT_KINDS = ['color', 'srt', 'rtsp', 'uri', 'device', 'ndi', 'whip', 'decklink', 'custom'];
 const LED_STATE = { idle: '', connecting: 'warn', live: 'ok', lost: 'warn', error: 'err', unavailable: 'warn' };
 
 const CSS = `
@@ -276,6 +277,12 @@ export function mount(container, ctx) {
     if (kind === 'uri') return { uri: 'udp://0.0.0.0:5000' };
     // An NDI record needs a name or an address; the generated name is a starting point the operator edits.
     if (kind === 'ndi') return { ndiName: name };
+    // A custom input is a gst-launch bin description the operator edits; start from the draft the pipeline
+    // templates define (../pipelines.js), so the panel and the server builders share one value.
+    if (kind === 'custom') {
+      const { pipeline, has_video: hasVideo, has_audio: hasAudio } = PRODUCER_TEMPLATES.custom(PRODUCER_DRAFT);
+      return { pipeline, hasVideo, hasAudio };
+    }
     return {};
   }
 

@@ -21,7 +21,6 @@ Go (the version in `go.mod`) builds the core. Node.js 22+ runs the bundled (Java
 | `STUDIO_NODE` | the Node used for extensions (default: next to the executable, then `PATH`) |
 | `NATS_KV_BUCKET` | KV bucket name (default `studio`) |
 | `STUDIO_SAVE_MS`, `STUDIO_WATCH_MS`, `STUDIO_FILES_MAX_MB` | state.json write throttle (2000), hot-reload poll interval (2000, 0 = off), upload limit (2048) |
-| `ARTNET_TARGET=2.0.0.255[:6454]` | make the DMX extension emit real ArtDmx UDP packets |
 
 ## Layout
 
@@ -70,6 +69,7 @@ public/
   media-follower.js   MediaFollower: a renderer element's seek/nudge/pause decisions
   media-play.js       playMedia(): autoplay after a refresh with no user gesture
   presence.js         client names and presence per layout (plain KV values, refreshed and cleaned by the shell)
+  station.js          the browser profile's station id/name, shared by its tabs (ctx.station)
   ui-kit.js           h(), Btn/IconBtn/Field/Row/Card/Grid/Select, promptDialog/confirmDialog (native <dialog>), <sc-fader>, <sc-meter>, <sc-toggle>, <sc-led> (shared singleton "uiKit")
   icons.js            the shared monochrome line-icon set: icon(name), iconEl(value), legacy glyph fallback
   table.js            createTable(): sortable columns, column show/hide menu, expandable and inline-editable cells,
@@ -80,7 +80,9 @@ files/
 ext/
   shell/              the shell's own tools as panels: Clock & on-air timer, Bus Monitor, KV Browser, System Health,
                       Extensions, Web, Commands (no backend; always enabled)
-  dmx/                Art-Net sim backend + fader UI
+  dmx/                lighting console: DAG engine (dag/), fixture model (model/), compiler (compile/), player and
+                      programmer (runtime/), Art-Net/sACN output (output/), and the Patch/Stage/Attributes/Pools/Cues/
+                      Playbacks/Effects/Output panels (README.md there)
   lyrics/             LenVerse songs: Verses and Library panels + output pages (the Rundown imports setlists)
   bible/              Bible verse presenter on web-overlays data (VanJS UI) + OBS output page
   ograf/              EBU OGraf server (/ograf/v1) with renderer pages; the server modules are in server/ (README.md there)
@@ -93,12 +95,12 @@ ext/
   displays/           the Displays panel, and the backend that detects the hub machine's displays (OS level) and
                       launches and supervises the browser windows; plan.js is shared by both
   playout/            playout server (Node): channels, layers, takes, transitions, tally, audio and outputs;
-                      derives gst.graph.* from its own KV state (server/*.js), has the layers/switcher/multiview/
+                      derives gst.producer.*/gst.channel.*/gst.consumer.* from its KV state (server/*.js), has the layers/switcher/multiview/
                       audio/inputs/outputs/channels/inspector panels and WHEP previews, and serves /playout/whep
                       (server/whep.js, view.html) and the grid overlay (multiview.js, overlay.html)
-  gst/                GStreamer engine (Rust gst-host, ext/gst/engine): reconciles gst.graph.*, GL mixer, taps/meters,
-                      loudness, RTSP mounts, the gst.webrtc.* session service, the read-only gst-launch export
-                      and the statically linked stromdsp-* audio elements
+  gst/                GStreamer engine (Rust gst-host, ext/gst/engine): reconciles gst.producer.* / gst.channel.* /
+                      gst.consumer.*, GL mixer with hot-plugged layers, meters/loudness, RTSP mounts, the
+                      gst.webrtc.* session service and the statically linked stromdsp-* audio elements
 ```
 
 ## Bible (web-overlays)
@@ -124,15 +126,50 @@ The `bible` extension reads `../web-overlays/static/bible/`: the translation ind
 
 ## DMX lighting
 
-The `dmx` extension is an Art-Net node (simulated unless a target is set). Each **universe is a channel**, `channel.dmx.<id>` `{ name, universe, channels, target? }`; `main` is created from the manifest config on first run, and adding a record adds a universe (`target` is `ip[:port]`, else `ARTNET_TARGET`, else simulated).
+The `dmx` extension is a lighting console built on a small DAG compute engine. A show is state in KV: fixtures
+patched from a library, a per-station programmer, cue lists and playbacks, groups, presets and effects. The
+compiler turns it into one linear float program over an arena; the engine ticks it at `config.rate` (44 Hz) and the
+backend sends Art-Net/sACN and publishes the universe bytes. The full key list, GO algorithm, compiled program,
+`.dmxp` export and OFL/GDTF mapping: `ext/dmx/README.md`.
 
-| Parameter | Value |
+- **Fixture types** are built-in `generic-*` types or imported OFL JSON / GDTF records (`dmx.type.<slug>`).
+  A fixture is `dmx.fixture.<fid>` `{ type, mode, universe, address, x?, y?, … }`; address is 1-based and the
+  type's mode declares the footprint. Raw control is a patched `generic-dimmer`.
+- **The programmer is per station** (`dmx.programmer.<station>.<feature>`), merged latest-writes-wins across
+  stations; `dmx.programmer.<station>` carries the operator name, blind/highlight and selection. A browser profile's
+  station id is `ctx.station.id`.
+- **Cue lists** are `dmx.cuelist.<c>` records with `dmx.cuelist.<c>.cue.<token>` cues (`1.5` is the key token `1_5`).
+  Taking a cue writes `dmx.playback.<c>.cue`; the read-only `dmx.playback.<c>.live` says what is on, fading or next.
+- **Groups and presets** are `dmx.group.<g>` and `dmx.preset.<feature>.<n>`; a cue or programmer value may be a
+  preset reference (`"color.3"`), resolved at compile time. Group masters and speed masters are live KV scalars.
+- **Effects** are `dmx.effect.<e>` rows (form, rate, size, phase, MAtricks, selection) with live `.on`, `.size`
+  and `.rate`; the compiler emits additive LFO rows after the layers.
+- **Output**: `channel.dmx.<u>` (integer universe 1..64) holds Art-Net/sACN outputs. The computed universe is the
+  stream `dmx.<u>.output` (512 bytes, at most `config.outputHz` times a second when changed, 1 s keepalive).
+
+| Parameter / key | Value |
 | --- | --- |
-| `dmx.<id>.ch.<n>` | level `0…1` of channel `n` (1-based); out-of-range values are clamped |
-| `dmx.<id>.master` | grand master `0…1` |
-| `dmx.blackout` | `true`: every output to zero, the levels are kept |
+| `dmx.master` | grand master 0…1 (latest) |
+| `dmx.blackout` | `true`: every output to zero (the levels are kept) |
+| `dmx.fixture.<fid>` | patch and stage position |
+| `dmx.group.<g>` / `.master` | group fixtures / group master 0…1 |
+| `dmx.preset.<feature>.<n>` | a preset record |
+| `dmx.cuelist.<c>` / `.cue.<token>` | cue list / cue |
+| `dmx.playback.<c>.cue` | the take (a cue number or `null`); every write fires |
+| `dmx.playback.<c>.level` / `.live` | playback level / read-only live record |
+| `dmx.programmer.<station>[.<feature>]` | station record / feature values |
+| `dmx.effect.<e>` / `.on` / `.size` / `.rate` | effect rows and live controls |
+| `dmx.speed.<s>.bpm` | speed master BPM |
+| `dmx.status` | read-only engine counters and warnings (`persist: false`) |
 
-The computed universe is the stream `dmx.<id>.output`: raw bytes (one per channel, level × master, zero in blackout), on every change and once a second; the Faders panel's meters show it. Faders write with `kv.set` (latest-wins). The commands `command.dmx.blackout` (toggle), `full` and `clear` (optional `{ channel }`, default every universe) write these parameters.
+Commands (manifest-declared, served on `command.dmx.<id>`): `go`, `back`, `off`, `flash`, `release-all`,
+`blackout`, `tap`, `clear`, `store`, `highlight`. Services: `dmx.library` `{ query? }`, `dmx.import`
+`{ file?, json?, manufacturer? }`, `dmx.export` `{}`. Errors are `event.dmx.error`.
+
+Panels: **Patch** (fixtures and library import), **Stage** (live 2D rig, selection and arrange), **Attributes**
+(programmer, XY pad, colour, command line `1 thru 4 at 50`), **Pools** (groups/presets), **Cues** (editor and
+tracking), **Playbacks** (executors, pads, masters), **Effects** (LFO rows and templates), **Output** (universe
+bytes and Art-Net/sACN settings). The built-in **Lighting** layout (`/light`) docks them.
 
 ## Lyrics (LenVerse)
 
@@ -259,8 +296,8 @@ view.
   `transform` (normalized position/size, crop, rotation), `blend`, `key`, `levels`, `volume` and the audio strip
   records (`gate`, `comp`, `eq`), and its read-only `live` record.
 - **Routes and clean feeds:** a `route` producer shows `channel:<c2>` whole (background included), one `layer` of
-  it, or a `[min, max]` range through a sub-mix graph (`gst.graph.playout=sub=<c>=<min>=<max>`); a range is video
-  only. A cycle is refused at the write (`event.playout.error`, `code: cycle`). An output with `layers: [min, max]`
+  it, or a `[min, max]` range through a second Channel (`gst.channel.sub=<c>=<min>=<max>`, the CasparCG-way
+  clean feed); a range is video only. A cycle is refused at the write (`event.playout.error`, `code: cycle`). An output with `layers: [min, max]`
   uses the sub-mix as its video and keeps the channel's audio (a clean feed). The tally resolves routes, so a PiP
   composition channel's inputs are on program of the channel that routes it.
 - **Stingers:** `playout.<c>.stinger` = `{ file, layout, cutPoint, mix, layer, beneath }` and
@@ -304,17 +341,16 @@ view.
   channel's format/order/tally, the input/output record, a layer's transform/key/levels/transition/audio strip, or
   the master processor); selection is shared per page and carries its channel. The `view` output page is a WHEP
   player (`/playout/whep/<channel>`, with `whep-client.js`).
-- **Where the state lives:** KV under `playout.*` and `channel.playout.*`, derived `gst.graph.*` (`persist:false`),
-  and streams/events (`playout.<c>.meter`, `.loudness`, `gst.event`, `event.playout.*`). The engine replays
-  `gst.graph.>` after a restart; playout re-derives its keys from the KV state after a crash, and a hub restart
-  restores the persisted playout keys.
-- **Debug export:** `nats req gst.graph.launch '{"graph":"<g>"}'` replies `{ launch }`, the graph as one
-  `gst-launch-1.0` command to paste after `gst-launch-1.0 -v`. It reads the KV key (or takes a GraphSpec object) and
-  renders; it writes nothing and runs no pipeline. See [ext/gst/README.md](ext/gst/README.md) for the rendering rules.
+- **Where the state lives:** KV under `playout.*` and `channel.playout.*`, the derived engine primitives
+  (`gst.producer.*`, `gst.channel.*`, `gst.consumer.*`, all `persist:false`), and streams/events
+  (`playout.<c>.meter`, `.loudness`, `gst.event`, `event.playout.*`). The engine replays the three primitive
+  namespaces after a restart; playout re-derives its keys from the KV state after a crash, and a hub restart
+  restores the persisted playout keys. The engine offers no arbitrary graph runner: a custom source or output is a
+  Producer/Consumer pipeline string, validated and executed by the engine.
 
 ## Rundown
 
-The `rundown` extension is the show's spine: a QLab/CasparCG-style cue list where **each cue is a flat list of actions**, and an action is one **address and a value** in the grammar every extension shares: a plain key **sets that parameter** (a KV write: `lyrics.song`, `lyrics.index`, `media.main.file`, `dmx.main.ch.3`, `ograf.main.lower.playing`), `$command.<ext>.<id>` **runs a command** (a request; the value is its argument: `$command.lyrics.next`), and `$bus.<subject>` **publishes** a message. A rundown therefore records and replays state, and any extension's new parameter is cue-able the moment it exists. Cue lists live in KV (`rundown.list.<id>`), so every station sees the same rundown and late joiners get it at once. The backend is the engine: it owns the playhead (KV `rundown.live`) and fires cues on GO and when `rundown.cue` is written.
+The `rundown` extension is the show's spine: a QLab/CasparCG-style cue list where **each cue is a flat list of actions**, and an action is one **address and a value** in the grammar every extension shares: a plain key **sets that parameter** (a KV write: `lyrics.song`, `lyrics.index`, `media.main.file`, `dmx.master`, `ograf.main.lower.playing`), `$command.<ext>.<id>` **runs a command** (a request; the value is its argument: `$command.lyrics.next`), and `$bus.<subject>` **publishes** a message. A rundown therefore records and replays state, and any extension's new parameter is cue-able the moment it exists. Cue lists live in KV (`rundown.list.<id>`), so every station sees the same rundown and late joiners get it at once. The backend is the engine: it owns the playhead (KV `rundown.live`) and fires cues on GO and when `rundown.cue` is written.
 
 | Address | What it is |
 | --- | --- |
@@ -330,8 +366,8 @@ The `rundown` extension is the show's spine: a QLab/CasparCG-style cue list wher
   - Rows are numbered and show what each cue actually does — the song path, Bible reference, graphic name or light level — not the addresses (consecutive actions of one cue item, such as a song's two writes, are named once); the tooltip keeps the technical detail. A cue with no title shows a name derived from its content (the song's file name, the reference, the graphic id), so cues can stay untitled. Click selects (the Cue panel follows), Enter, double-click or ▶ fires that cue now (a write of `rundown.cue`); the ⟶ button toggles "continue automatically" for that cue, and ⋯ quick-edits (rename in place, enable/disable, duplicate, Go, remove). All row buttons stay visible (no hover needed). Drag above/below a row or Alt+↑/↓ reorders, Delete removes. Deleting a cue that is on air asks first. **Red bar = playhead, green = next, blue = selection.** A cue with an incomplete action shows **⚠**; an auto-continue cue shows **⟶ 2s**, and while its wait runs the on-air row carries a countdown sweep (every station, offset from the hub-clock schedule). The list scrolls to keep the next cue in view as the show moves.
   - The header **GO** button carries the next cue's title in its tooltip; ◂ steps the playhead back without playing it and ⤒ resets it to the top (press and hold). If the engine is not running, the cue list stays visible, a banner explains it, and GO is disabled until it answers again.
 - **Cue panel:** the structured editor of the selected cue — the flat model with a face on it.
-  - The top line names the rundown and the cue's position. **＋ Add** opens a menu of the cue items extensions register (Lyrics Song, Bible Verse, OGraf Graphic, DMX Light, …) plus the generic Address item, and inserts that item's actions with their editors open — an item may insert several (a song is `lyrics.song` + `lyrics.index`). An empty cue shows the same items as one-click buttons.
-  - Every parameter is edited with the form its extension's manifest schema declares (the song path searched in the lyrics library, the verse number…). A dynamic schema (`x-ui.remote`) is fetched from its owner through `<ext>.schema { address, actions }`: an OGraf graphic action selects from the graphic library and adds one `ograf.<r>.<source>.data.<field>` action per default field, each edited with the graphic manifest's field schema (selects, colours, checkboxes); a light's level uses DMX's 0–1 schema (the channel is part of the address). The **Address** editor covers everything else: its autocomplete offers the registered items, every declared parameter, every backend command (`$command.…`) and the keys this rundown already writes, and the value is the parameter's form when it has a schema, else plain text or JSON.
+  - The top line names the rundown and the cue's position. **＋ Add** opens a menu of the cue items extensions register (Lyrics Song, Bible Verse, OGraf Graphic, DMX Cue, DMX GO, …) plus the generic Address item, and inserts that item's actions with their editors open — an item may insert several (a song is `lyrics.song` + `lyrics.index`). An empty cue shows the same items as one-click buttons.
+  - Every parameter is edited with the form its extension's manifest schema declares (the song path searched in the lyrics library, the verse number…). A dynamic schema (`x-ui.remote`) is fetched from its owner through `<ext>.schema { address, actions }`: an OGraf graphic action selects from the graphic library and adds one `ograf.<r>.<source>.data.<field>` action per default field, each edited with the graphic manifest's field schema (selects, colours, checkboxes); a DMX playback take uses the cue parameter's schema. The **Address** editor covers everything else: its autocomplete offers the registered items, every declared parameter, every backend command (`$command.…`) and the keys this rundown already writes, and the value is the parameter's form when it has a schema, else plain text or JSON.
   - Timing per cue: wait for GO, or **continue automatically** after a wait in ms — the ⟶ toggle in the rundown row switches it, and the Cue panel edits the wait. A manual GO, take or reset cancels the pending chain.
 - **Running cues:** actions run in order, each awaited — a parameter write, a command's reply (up to 4 s) — so a song is loaded before its verse is taken. A failed action (an invalid address, a command nobody serves, its error) is an `event.rundown.error` event that every station toasts, and does not stop the show: the next action runs and the playhead still advances. GO skips disabled cues; a take of `rundown.cue` fires a disabled cue too. The engine's own commands (`$command.rundown.go` in a cue) are sent without waiting, so a cue can GO on.
 - **Cue items are contributions:** an extension declares what the Add menu offers in its manifest, `"contributes": { "rundown.cue": { "<id>": { icon?, address, value? | actions: [{ address, value }], match?, order? } } }`, with the title in its own catalog as `contributes.rundown.cue.<id>`. `{channel}` in an address is the extension's first channel (`ograf.{channel}.cue.graphic` → `ograf.main.cue.graphic`); `match` (default: the first address) is the address pattern the item represents in existing cues (its icon and title). Items follow the extension: disabling it removes them from the menu. An action with no contributed item still works through the Address editor.
@@ -356,7 +392,7 @@ The `logic` extension is a small reactive layer: a function reads studio state t
 {
   name: 'House follows the stage fader',
   enabled: true,
-  code: "return { 'dmx.stage.master': input['dmx.stage.ch.1'] * 0.7 };"
+  code: "return { 'dmx.master': input['dmx.group.1.master'] * 0.7 };"
 }
 ```
 
@@ -407,7 +443,7 @@ What the bundled panels put there:
 
 - **Bus Monitor:** subject pattern, msg/s, pause, clear.
 - **KV Browser:** key filter, key count, expand all / collapse all; double-click a writable value to edit it with its schema control (read-only values stay view-only).
-- **DMX Faders:** the always-visible universe picker (add / configure / remove universes), then Full and Clear in the master column behind press-and-hold; Blackout, the grand master and the Art-Net target (simulated or the configured IP) are in the master column.
+- **DMX:** Patch (search, universe filter, Add library dialog, import/export), Stage (lasso/arrange), Attributes (feature tabs, XY/colour, command line), Pools, Cues (list/tracking), Playbacks (executors, pads, masters) and Output (universe bytes and Art-Net/sACN outputs).
 - **Bible Operator:** translation, parallel translation, reference/search input, REFERENCE/WORDS switch, then the transport.
 - **Lyrics Verses:** song search, ¶ labels and the transport in the header; the loaded song's title is a heading above the verses (folder, format and verse count in its tooltip).
 - **Lyrics Library:** search, ‹ back to folders (while a folder is open).
@@ -583,7 +619,7 @@ go run ./core/release smoke dist/release/studio-hub-1.0.0-macos-arm64/studio-hub
   | --- | --- | --- | --- | --- |
   | Lyrics | `lyrics.song` path · `lyrics.index` verse (−1 clears) · `lyrics.blank` | `lyrics.current`, `lyrics.live` | `next`, `prev`, `blank` (arg true/false, none toggles), `clear` | `lists` (setlists changed), `error` |
   | Bible | `bible.ref` reference (a take; `""` clears) · `bible.translation` id · `bible.translation2` id or null · `bible.blank` | `bible.live` | `next`, `prev`, `blank`, `clear` | `error` |
-  | DMX (per universe `channel.dmx.<u>` = `{ name, universe, channels, target? }`) | `dmx.<u>.ch.<n>` 0…1 (n from 1) · `dmx.<u>.master` 0…1 · `dmx.blackout` (every universe) | stream `dmx.<u>.output` (bytes, one per channel) | `blackout` (toggle), `full`, `clear` (arg `{ channel }`, none = all) | — |
+  | DMX (per universe `channel.dmx.<u>`, `u` 1…64) | `dmx.fixture.<fid>` · `dmx.group.<g>` · `dmx.preset.<feature>.<n>` · `dmx.cuelist.<c>.cue.<token>` · `dmx.playback.<c>.cue`/`.level` · `dmx.programmer.<station>.<feature>` · `dmx.effect.<e>` · `dmx.master` · `dmx.blackout` | `dmx.playback.<c>.live` · `dmx.status` · stream `dmx.<u>.output` | `go`, `back`, `off`, `flash`, `release-all`, `blackout`, `tap`, `clear`, `store`, `highlight` | `error` |
   | OGraf (per renderer `channel.ograf.<r>` = `{ name, width, height, frameRate, renderType }`; per source key `<s>`) | `ograf.<r>.<s>.graphic` (a new key creates the source) · `.layer` · `.playing` · `.visible` · `.label` · `.transform` · `.data.<field>` · `.link.<field>` `"<kv key>[#<path>]"` | `ograf.<r>.<s>.state` (instance, step, action) | `stopAll`, `clearAll` (arg renderer id), `playSelected`, `nextStep` (arg `{ renderer, key }`) | `graphics`, `presets` (refetch), `error` |
   | Rundown | `rundown.active` list id (what GO drives) · `rundown.cue` cue id (a take: fire that cue now, even a disabled one) · lists `rundown.list.<id>` | `rundown.live` playhead `{ list, cue, index, followAt, followDuration }` | `go`, `back`, `reset` | `error` (a cue action failed; `address` names it) |
   | Media (per channel `channel.media.<ch>` = `{ name, kind, order? }`) | `media.<ch>.file` URL (a take: plays from the start) · `.paused` · `.blank` (true stops) · `.position` s (seek) · `.loop` · `.volume` 0–100 · `.speed` 0.25–4 · `.in` / `.out` s (0 = none) · `.duration` s | `media.<ch>.live` (transport record: `startedAt` on the hub clock) | `playPause`, `stop`, `restart` (arg `{ channel }`) | `error` |
@@ -731,7 +767,7 @@ ograf.main.program-video.link.file          "media.program.live#file"
 ograf.main.program-video.link.currentTime   "media.program.live#position"
 ograf.main.lower.link.text                  "lyrics.live#text"
 ograf.main.lower.link.=24visible            "lyrics.live#visible"      ($visible, key-encoded)
-ograf.main.meter.link.level                 "dmx.main.master"          (any key works)
+ograf.main.meter.link.level                 "dmx.master"          (any key works)
 ```
 
 The Inspector's ⇠ menu suggests the fields every extension marks `x-ui.link` on a read-only record (the lyrics, Bible and media-channel live records) and has **Other KV key…** for anything else; deleting a key unlinks the field. A link names a KV key, not a bus address, so moving a source to another layer or renaming it does nothing to the link; a rename moves the keys with the source key, and clearing/reloading the same key reattaches it. A `$visible` link plays and stops the source with the truthiness of its value. The OGraf backend is the linker: it watches each linked key once and applies the values to the linked fields, so an owner only keeps its own state and never a consumer list. Presenters put the linkable values in the live record and declare them in the manifest (`lyrics.live`: `text`, `title`, `name`; `bible.live`: `text`, `text2`, `ref`, `ref2`, `translation`; `media.<ch>.live`: `file`, `loop`, `volume`, `speed`, `start`, `end`, `position`) plus the `visible` value a `$visible` link reads; a record whose `visible` is false clears linked text unless the source has a `$visible` link. A link to `media.<ch>.live#file` also brings the media behaviour (kind matching, the channel's visibility and pause, playback from `startedAt` on the hub clock).
@@ -752,7 +788,7 @@ const res = await ctx.bus.request('lyrics.search', { q: 'grace', limit: 20 });
 - A request does not replace state: an operation that changes what the audience sees must end in KV (it writes parameters), so every station sees the result. Commands are the named, keyboard-bindable subset of these operations (see [Commands](#commands-and-keyboard-shortcuts)).
 - Name endpoints after the operation (`lyrics.search`, `bible.lookup`, `ograf.load`). They share the `<ext>.` subject space with your streams (`dmx.<u>.output`), so keep channel ids and operation names apart.
 
-**Contributions: what one extension offers another.** An extension can add entries to a *contribution point* that another extension owns, by declaring them in its manifest. The Rundown's Cue panel builds its Add menu this way: Lyrics contributes a Song item, OGraf a Graphic, DMX a Light, and the Rundown knows none of them.
+**Contributions: what one extension offers another.** An extension can add entries to a *contribution point* that another extension owns, by declaring them in its manifest. The Rundown's Cue panel builds its Add menu this way: Lyrics contributes a Song item, OGraf a Graphic, DMX a Cue and a GO, and the Rundown knows none of them.
 
 ```json
 "contributes": {
@@ -802,6 +838,7 @@ const res = await ctx.bus.request('lyrics.search', { q: 'grace', limit: 20 });
 - `ui`: the shared uiKit.
 - `header.addButton/addToggle/addInput/addSelect/addMenu/addText(…)`: controls in the pane header (see Header API).
 - `state.get/set`: per-instance state, saved inside the layout.
+- `station`: this browser profile's identity (`{ id, name }`, public/station.js): the id is shared by the browser's tabs and survives reloads; `name` is the operator name presence already uses.
 - `setTitle`, `toast`.
 - `files`: the extension's file storage (see File storage above).
 - `commands`: the narrow panel registry — `run`, `keysFor`, `format`, `titleFor`, `onChange`, and `handle`/`define` scoped to this panel and released on unmount (see [Commands and keyboard shortcuts](#commands-and-keyboard-shortcuts) for the API).
@@ -881,7 +918,7 @@ A command is a named change of state. The current value of everything it changes
 - **Pane under the pointer:** maximize / restore, split side by side or top and bottom, close, next / previous tab.
 - **Lyrics:** hide / show, next and previous verse, clear, show / hide section labels, focus the song search (taking a verse and loading a song are parameter writes).
 - **Bible:** hide / show, next and previous verse(s), clear, focus the search box (showing a reference and changing the translation are parameter writes).
-- **DMX:** toggle blackout, blackout on, blackout off, all channels full, all channels to zero (`full`/`clear` take `{ channel }`, none = every universe).
+- **DMX:** `blackout` (toggle), `go`/`back`/`off` a cue list, `flash`, `release-all`, `tap` a speed, `clear` and `highlight` a station, `store` the programmer.
 - **Media:** play / pause and stop the channel, restart the item (arg `{ channel }`; the Media panel supplies its channel with `ctx.commands.context`). Taking a file, seeking, trimming, looping, volume and speed are parameter writes.
 - **OGraf:** stop all sources, clear all sources, play / stop the selected source, next step of the selected source (playing, stopping or editing a known source is a parameter write).
 - **Rundown:** GO — next cue (**Space** or `G`), playhead back one cue, playhead to the top (firing a specific cue is a write of `rundown.cue`).
@@ -891,4 +928,4 @@ Default keys:
 - `Alt+1`…`9` switches layouts. `Ctrl+K` / `Cmd+K` opens the command palette. Double-click the active layout tab to rename it, and use `+` to save the current arrangement as a new layout.
 - `Ctrl+Space` maximizes or restores the area under the pointer. `Esc` also restores it.
 - Double-click a splitter to reset it to 50/50.
-- On faders: arrows, PageUp/PageDown, Home/End, Shift for fine steps, and the mouse wheel on the DMX faders. Double-click resets to the default value.
+- On faders: arrows, PageUp/PageDown, Home/End, Shift for fine steps, and the mouse wheel on faders. Double-click resets to the default value.

@@ -1,8 +1,9 @@
 /**
  * The layer state machine of GSTREAMER.md §3 T24 (ext/playout/server/layer.js): cut, mix, next and play with swap,
  * auto, fade, stop, clear, restart and interruption. The machine is pure, so the tests drive it with events at fixed
- * hub times. The engine is a fake: it reports a side's graph state when the test says so (`L.ready`), and the rig
- * runs the machine through derive.js, whose gst.graph writes the fake engine answers after a delay the test controls.
+ * hub times. The engine is a fake: it reports a side's producer state when the test says so (`L.ready`), and the
+ * rig runs the machine through derive.js, whose `gst.*` writes the fake engine answers after a delay the test
+ * controls.
  *
  *   node --test test/playout-layer.test.mjs
  */
@@ -458,17 +459,21 @@ function rig({ delay = 40, at = T } = {}) {
   const L = layer({}, at);
   const seen = new Map(); // graph id → canon text of the spec the engine last answered
   const pending = []; // { at, side, state, key }
-  const ids = (spec) => `gst.graph.playout=ly=main=10=${spec}`;
+  const ids = (spec) => `gst.producer.ly=main=10=${spec}`;
 
   const sync = async () => {
     await derive.sync(new Map(store), { mixers: new Map([['main.10', L.mixer]]) });
     for (const [key, entry] of store) {
-      const m = /^gst\.graph\.(playout=ly=main=10=([ab]))$/.exec(key);
+      const m = /^gst\.producer\.ly=main=10=([ab])$/.exec(key);
       if (!m) continue;
-      const text = JSON.stringify(entry.value);
-      if (seen.get(m[1]) === text) continue;
-      seen.set(m[1], text);
-      pending.push({ at: now + delay, side: m[2], state: entry.value.state, key: `gst.graph.${m[1]}.status` });
+      const side = m[1];
+      const transport = store.get(`gst.producer.ly=main=10=${side}.transport`)?.value;
+      // A producer with a holding transport starts PAUSED; without one it plays.
+      const state = transport && transport.paused !== false ? 'paused' : 'playing';
+      const text = `${JSON.stringify(entry.value)}|${state}`;
+      if (seen.get(side) === text) continue;
+      seen.set(side, text);
+      pending.push({ at: now + delay, side, state, key: `gst.producer.ly=main=10=${side}.status` });
     }
   };
   /** Applies a machine result: its changes go to the layer's keys. */
@@ -520,34 +525,34 @@ function rig({ delay = 40, at = T } = {}) {
   };
 }
 
-test('through derive: a cut, then next and play with swap reach the engine as gst graph keys', async () => {
+test('through derive: a cut, then next and play with swap reach the engine as gst primitive keys', async () => {
   const r = rig({ delay: 40 });
   await r.write('producer', media('a.mp4'));
   await r.advance(100);
   assert.equal(r.L.state.air.producer.file, 'a.mp4', 'the engine preloaded it, so it cut in');
   const frontA = r.L.state.front;
-  const pad = (side) => `gst.graph.playout=ch=main.prop.mix.${layerPad(10, side)}.transition`;
+  const pad = (side) => `gst.channel.main.prop.mix.${layerPad(10, side)}.transition`;
   assert.equal(r.store.get(pad(frontA)).value.values['transition-style'], 'cut', 'the transition is on the picture pad');
 
   await r.write('next', media('b.mp4', SWAP));
   await r.advance(100);
-  assert.equal(r.store.get(r.ids(other(frontA))).value.state, 'paused', 'the next clip is preloaded paused on the back side');
-  assert.equal(r.store.get(r.ids(other(frontA))).value.elements.dec.props.uri.endsWith('b.mp4'), true);
+  assert.equal(r.store.get(`${r.ids(other(frontA))}.status`).value.state, 'paused', 'the next clip is preloaded paused on the back side');
+  assert.match(r.store.get(r.ids(other(frontA))).value.pipeline, /b\.mp4/);
 
   await r.command('play');
   await r.advance(200);
   const running = r.store.get(pad(frontA)).value.values;
   assert.equal(running['transition-position'], 1, 'the transition tweens to the incoming side');
   assert.equal(r.store.get(pad(frontA)).value.tween.duration, 500);
-  assert.equal(r.store.get(r.ids(other(frontA))).value.state, 'playing', 'the incoming plays');
+  assert.equal(r.store.get(`${r.ids(other(frontA))}.status`).value.state, 'playing', 'the incoming plays');
 
   await r.advance(400);
   const frontB = other(frontA);
   assert.equal(r.L.state.front, frontB, 'the sides swapped');
   assert.equal(r.store.get(pad(frontB)).value.values['transition-position'], 0, 'the picture pad rests at 0');
   assert.equal(r.store.get(pad(frontA)), undefined, 'the old picture pad no longer carries the transition');
-  assert.equal(r.store.get(r.ids(frontB)).value.state, 'playing', 'the new picture is on the swapped side');
-  assert.equal(r.store.get(r.ids(frontA)).value.state, 'paused', 'and the old one preloads paused on the other');
+  assert.equal(r.store.get(`${r.ids(frontB)}.status`).value.state, 'playing', 'the new picture is on the swapped side');
+  assert.equal(r.store.get(`${r.ids(frontA)}.status`).value.state, 'paused', 'and the old one preloads paused on the other');
   assert.equal(r.keysOf().producer.file, 'b.mp4');
   assert.equal(r.keysOf().next.file, 'a.mp4');
 });

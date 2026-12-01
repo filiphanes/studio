@@ -1,4 +1,4 @@
-//! Property values from JSON (PLAYOUT §2.3, the props of a GraphSpec). Each value is converted by the
+//! Property values from JSON (PLAYOUT §2.3, the props of a Producer, Channel or Consumer element). Each value is converted by the
 //! property's GParamSpec, so the element's own type decides how a JSON value reads: booleans, numbers,
 //! strings, enums by nick or number, flags as `"a+b"`, GstCaps and GstStructure from a string. An
 //! object-valued property cannot come from JSON and is rejected, as is a property the element lacks.

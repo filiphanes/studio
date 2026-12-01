@@ -1,6 +1,6 @@
 /**
  * Route producers (GSTREAMER.md §2.5, T32): the source a `route` reads and the cycle check over every configured
- * route. Pure: no I/O and no clock. `graphs.js` uses `routeSourceName`/`directRouteCycle` to point an intersrc at
+ * route. Pure: no I/O and no clock. `derive.js` uses `routeSourceName`/`directRouteCycle` to point an intersrc at
  * the right producer; `derive.js` and the backend's write check use `routeRange` and `routeCycleProblem`.
  *
  * A route is a producer on a layer side that reads another part of playout instead of opening a source of its
@@ -23,6 +23,8 @@
  * channel it names, and a range on each layer in its range. A directed cycle is a graph the engine could never
  * start, so it is refused at the write and cut by derive.js if it reaches the store another way.
  */
+
+import { layerProducerId, subChannelId } from './names.js';
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const isChannel = (v) => typeof v === 'string' && v !== '';
@@ -78,17 +80,17 @@ export function directRouteCycle(c, n, producer) {
 export function routeSourceName(producer, { routeSide = null } = {}) {
   if (!isObj(producer) || producer.type !== 'route' || !isChannel(producer.channel)) return { name: null, sub: null };
   const c2 = producer.channel;
-  if (routeWholeChannel(producer)) return { name: `ch=${c2}=v`, sub: null };
+  if (routeWholeChannel(producer)) return { name: `ch=${c2}`, sub: null };
   const range = routeRange(producer);
   if (range) {
     if (range.length !== 2) return { name: null, sub: null };
-    return { name: `sub=${c2}=${range[0]}=${range[1]}=v`, sub: { channel: c2, min: range[0], max: range[1] } };
+    return { name: `ch=${subChannelId(c2, range[0], range[1])}`, sub: { channel: c2, min: range[0], max: range[1] } };
   }
   if (Number.isInteger(producer.layer)) {
     const side = typeof routeSide === 'function' ? routeSide(c2, producer.layer) : 'a';
-    return { name: `ly=${c2}=${producer.layer}=${side === 'b' ? 'b' : 'a'}=v`, sub: null };
+    return { name: `prod=${layerProducerId(c2, producer.layer, side === 'b' ? 'b' : 'a')}`, sub: null };
   }
-  return { name: `ch=${c2}=v`, sub: null };
+  return { name: `ch=${c2}`, sub: null };
 }
 
 /**

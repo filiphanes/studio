@@ -14,3 +14,20 @@ pub mod geometry;
 pub mod master_fx;
 pub mod props;
 pub mod wipe;
+
+use gst::prelude::*;
+use gst_base::prelude::BaseTransformExt;
+use gstreamer as gst;
+use gstreamer_base as gst_base;
+
+/// Switches a `glshader` between rendering and the identity pass. `glshader` is a `GstBaseTransform`,
+/// so passthrough makes it forward its upstream GLMemory in 0 ns without binding an FBO or running the
+/// fragment. The shader stays compiled, ready for the first active frame.
+///
+/// `passthrough` is a `GstBaseTransform` API method rather than a GObject property, so the helper
+/// downcasts; an element that is not a base transform is left alone.
+pub fn set_passthrough(element: &gst::Element, on: bool) {
+    if let Some(transform) = element.downcast_ref::<gst_base::BaseTransform>() {
+        transform.set_passthrough(on);
+    }
+}

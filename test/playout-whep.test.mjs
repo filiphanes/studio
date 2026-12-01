@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDerive } from '../ext/playout/server/derive.js';
-import { GraphError } from '../ext/playout/server/graphs.js';
+import { GraphError } from '../ext/playout/server/templates.js';
 import { matchSubject } from '../public/subject.js';
 import { handle } from '../sdk/node/ext-http.js';
 import { createWhep, parseTarget, resolveTarget, sdpOf, videoPt, wrGraph, wrGraphId, wrGraphKey, whepRoutes } from '../ext/playout/server/whep.js';
@@ -111,8 +111,8 @@ test('targets parse as the four §2.5 forms and nothing else', () => {
     assert.equal(parseTarget(bad), null, `${JSON.stringify(bad)} is not a target`);
   }
   const target = parseTarget('main/10/next');
-  assert.equal(wrGraphId(target), 'playout=wr=main_10_next');
-  assert.equal(wrGraphKey(target), 'gst.graph.playout=wr=main_10_next');
+  assert.equal(wrGraphId(target), 'wr=main_10_next');
+  assert.equal(wrGraphKey(target), 'gst.consumer.wr=main_10_next');
 });
 
 test('a layer target follows the front side, and next the back side', () => {
@@ -145,6 +145,20 @@ test('channel and input targets use the names playout already publishes', () => 
   assert.equal(resolveTarget(parseTarget('input/nope'), state), null);
 });
 
+test('a channel target may name the channel by its display name', () => {
+  const mixer = { front: 'a', sides: { a: { producer: { type: 'input', input: 'cam1' } } } };
+  const state = {
+    channelId: (key) => (key === 'main' ? 'channel-1' : key),
+    channel: (id) => (id === 'channel-1' ? CHANNEL : undefined),
+    layer: (id, n) => (id === 'channel-1' && n === 10 ? mixer : undefined),
+    input: () => undefined,
+  };
+  // `view.html?channel=main` resolves "Main" (id channel-1) to the canonical producer names.
+  assert.deepEqual(resolveTarget(parseTarget('main'), state), { video: 'ch=channel-1=v', audio: 'ch=channel-1=a' });
+  assert.deepEqual(resolveTarget(parseTarget('main/10'), state), { video: 'in=cam1=v', audio: 'in=cam1=a' });
+  assert.equal(resolveTarget(parseTarget('other'), state), null);
+});
+
 test('the WHEP graph uses the offer’s H.264 payload type, not the first video format (VP8)', () => {
   assert.equal(videoPt(SDP), 102);
   assert.equal(videoPt(SDP_96), 96);
@@ -152,40 +166,30 @@ test('the WHEP graph uses the offer’s H.264 payload type, not the first video 
   assert.equal(videoPt('v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n'), null);
 });
 
-test('the wr graph is the §2.5 encode chain with both tees', () => {
+test('the WHEP consumer is the encode chain with both tees', () => {
   const target = parseTarget('main/10');
   const plan = wrGraph(target, { video: 'ly=main=10=a=v', audio: 'ly=main=10=a=a' }, { status: STATUS });
-  assert.equal(plan.key, 'gst.graph.playout=wr=main_10');
+  assert.equal(plan.key, 'gst.consumer.wr=main_10');
   assert.equal(plan.video, 't');
   assert.equal(plan.audio, 'ta');
-  const { elements, links } = plan.value;
   assert.equal(plan.value.owner, 'playout');
-  assert.equal(plan.value.state, 'playing');
-  assert.equal(elements.src.factory, 'intersrc');
-  assert.equal(elements.src.props['producer-name'], 'ly=main=10=a=v');
-  assert.equal(elements.venc.factory, 'x264enc');
-  assert.equal(elements.venc.props.tune, 'zerolatency');
-  assert.equal(elements.venc.props['speed-preset'], 'ultrafast');
-  assert.equal(elements.venc.props['key-int-max'], 50);
-  assert.equal(elements.vcaps.props.caps, 'video/x-h264,profile=constrained-baseline');
-  assert.equal(elements.pay.factory, 'rtph264pay');
-  assert.equal(elements.pay.props['config-interval'], -1);
-  assert.equal(elements.t.factory, 'tee');
-  assert.equal(elements.t.props['allow-not-linked'], true);
-  assert.equal(elements.ta.factory, 'tee');
-  assert.equal(elements.ta.props['allow-not-linked'], true);
-  assert.equal(elements.aenc.factory, 'opusenc');
-  assert.equal(elements.apay.factory, 'rtpopuspay');
-  assert.deepEqual(links[0], ['src', 'conv']);
-  assert.deepEqual(links.at(-1), ['apay', 'ta']);
-  assert.ok(links.some(([a, b]) => a === 'vcaps' && b === 'pay'));
+  assert.equal(plan.value.id, 'wr=main_10');
+  assert.equal(plan.value.source, 'prod=ly=main=10=a');
+  assert.equal(plan.value.audio_source, 'prod=ly=main=10=a');
+  assert.equal(plan.value.stream, 'audio_video');
+  assert.equal(plan.value.kind.type, 'pipeline');
+  const pipeline = plan.value.kind.pipeline;
+  assert.match(pipeline, /videoconvert n-threads=2 name=in_v ! x264enc .*speed-preset=ultrafast/);
+  assert.match(pipeline, /h264parse config-interval=-1 ! video\/x-h264,profile=constrained-baseline/);
+  assert.match(pipeline, /rtph264pay config-interval=-1 pt=102 ! tee name=t allow-not-linked=true/);
+  assert.match(pipeline, /audioconvert name=in_a .*opusenc .*rtpopuspay pt=111 ! tee name=ta allow-not-linked=true/);
 });
 
-test('the wr graph is video-only when the target has no audio, and never without H.264', () => {
+test('the WHEP consumer is video-only when the target has no audio, and never without H.264', () => {
   const plan = wrGraph(parseTarget('main'), { video: 'ch=main=v', audio: null }, { status: STATUS });
   assert.equal(plan.audio, null);
-  assert.equal(plan.value.elements.ta, undefined);
-  assert.equal(plan.value.elements.apay, undefined);
+  assert.equal(plan.value.stream, 'video');
+  assert.doesNotMatch(plan.value.kind.pipeline, /tee name=ta/);
   assert.throws(
     () => wrGraph(parseTarget('main'), { video: 'ch=main=v' }, { status: { elements: {} } }),
     (err) => err instanceof GraphError && err.code === 'no-encoder',
@@ -197,10 +201,10 @@ test('the session table keeps one graph for every viewer and removes it 10 s aft
   const first = await h.whep.open('main', SDP);
   assert.equal(first.location, '/playout/whep/session/s1');
   assert.equal(h.puts.length, 1);
-  assert.equal(h.puts[0].key, 'gst.graph.playout=wr=main');
+  assert.equal(h.puts[0].key, 'gst.consumer.wr=main');
   assert.deepEqual(
     { graph: h.requests[0].payload.graph, video: h.requests[0].payload.video, audio: h.requests[0].payload.audio },
-    { graph: 'playout=wr=main', video: 't', audio: 'ta' },
+    { graph: 'wr=main', video: 't', audio: 'ta' },
   );
   const second = await h.whep.open('main', SDP);
   assert.equal(h.puts.length, 1, 'a second viewer reuses the graph');
@@ -214,7 +218,7 @@ test('the session table keeps one graph for every viewer and removes it 10 s aft
   assert.deepEqual(h.timers.delays(), [10_000]);
   h.timers.run();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.deepEqual(h.deletes, ['gst.graph.playout=wr=main']);
+  assert.deepEqual(h.deletes, ['gst.consumer.wr=main']);
   assert.equal(await h.whep.close('nope'), false);
 });
 
@@ -223,18 +227,18 @@ test('a second payload type gets its own graph, so another viewer can watch the 
   const first = await h.whep.open('main', SDP);
   const second = await h.whep.open('main', SDP_96);
   assert.equal(h.puts.length, 2, 'the other PT gets its own graph');
-  assert.deepEqual(h.puts.map((p) => p.key), ['gst.graph.playout=wr=main', 'gst.graph.playout=wr=main_96']);
-  assert.deepEqual(h.requests.map((r) => r.payload.graph), ['playout=wr=main', 'playout=wr=main_96']);
+  assert.deepEqual(h.puts.map((p) => p.key), ['gst.consumer.wr=main', 'gst.consumer.wr=main_96']);
+  assert.deepEqual(h.requests.map((r) => r.payload.graph), ['wr=main', 'wr=main_96']);
   assert.equal(h.requests[1].payload.sdp, SDP_96);
   assert.notEqual(first.session, second.session);
-  assert.equal(h.puts[1].value.elements.pay.props.pt, 96);
+  assert.match(h.puts[1].value.kind.pipeline, /rtph264pay config-interval=-1 pt=96/);
 
   await h.whep.close(first.session);
   await h.whep.close(second.session);
   assert.equal(h.timers.pending(), 2, 'each graph has its own removal timer');
   h.timers.run();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.deepEqual(h.deletes.sort(), ['gst.graph.playout=wr=main', 'gst.graph.playout=wr=main_96']);
+  assert.deepEqual(h.deletes.sort(), ['gst.consumer.wr=main', 'gst.consumer.wr=main_96']);
 });
 
 test('a viewer reconnecting inside the grace period cancels the removal', async () => {
@@ -263,7 +267,7 @@ test('unknown targets are 404 and an engine rejection keeps its code', async () 
   assert.equal(rejecting.timers.pending(), 1);
   rejecting.timers.run();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.deepEqual(rejecting.deletes, ['gst.graph.playout=wr=main']);
+  assert.deepEqual(rejecting.deletes, ['gst.consumer.wr=main']);
 });
 
 test('a changed media source invalidates its WHEP viewers and leaves the others alone', async () => {
@@ -273,23 +277,23 @@ test('a changed media source invalidates its WHEP viewers and leaves the others 
   assert.equal(h.puts.length, 2);
   const before = h.deletes.length;
   assert.equal(await h.whep.invalidateSources(['ch=main=v']), 1);
-  assert.deepEqual(h.deletes.slice(before), ['gst.graph.playout=wr=main']);
-  assert.equal(h.whep.graphs.has('playout=wr=input_cam1'), true, 'the input viewer stays');
+  assert.deepEqual(h.deletes.slice(before), ['gst.consumer.wr=main']);
+  assert.equal(h.whep.graphs.has('wr=input_cam1'), true, 'the input viewer stays');
   assert.equal(await h.whep.invalidateSources(['in=cam1=v']), 1);
-  assert.equal(h.whep.graphs.has('playout=wr=input_cam1'), false);
+  assert.equal(h.whep.graphs.has('wr=input_cam1'), false);
 });
 
 test('the startup sweep removes only the previous run\'s wr graphs', async () => {
   const h = harness();
   const removed = await h.whep.sweep([
-    'gst.graph.playout=wr=main_10',
-    'gst.graph.playout=wr=old',
-    'gst.graph.playout=ch=main',
-    'gst.graph.playout=ch=main.status',
+    'gst.consumer.wr=main_10',
+    'gst.consumer.wr=old',
+    'gst.channel.main',
+    'gst.channel.main.status',
     'gst.status',
   ]);
   assert.equal(removed, 2);
-  assert.deepEqual(h.deletes.sort(), ['gst.graph.playout=wr=main_10', 'gst.graph.playout=wr=old']);
+  assert.deepEqual(h.deletes.sort(), ['gst.consumer.wr=main_10', 'gst.consumer.wr=old']);
 });
 
 test('the HTTP routes answer WHEP and DELETE closes the session', async () => {
@@ -339,7 +343,7 @@ test('a binary SDP body (the hub bodyBase64 path) is decoded', () => {
 
 test('the derive step leaves the WHEP graphs alone', async () => {
   // The same in-memory KV shape as the derive's contract: get/keys/put/set/delete.
-  const store = new Map([['gst.graph.playout=wr=main', { owner: 'playout', state: 'playing', elements: {}, links: [] }]]);
+  const store = new Map([['gst.consumer.wr=main', { owner: 'playout', state: 'playing', elements: {}, links: [] }]]);
   const kv = {
     get: async (key) => store.get(key),
     keys: async (pattern) => [...store.keys()].filter((key) => matchSubject(pattern, key)),
@@ -349,7 +353,7 @@ test('the derive step leaves the WHEP graphs alone', async () => {
   };
   const derive = createDerive(kv, { now: () => 1000 });
   await derive.sync(new Map(), {});
-  assert.ok(store.has('gst.graph.playout=wr=main'), 'the first sync did not delete the WHEP graph');
+  assert.ok(store.has('gst.consumer.wr=main'), 'the first sync did not delete the WHEP graph');
   await derive.sync(new Map(), {});
-  assert.ok(store.has('gst.graph.playout=wr=main'), 'a later sync did not delete it either');
+  assert.ok(store.has('gst.consumer.wr=main'), 'a later sync did not delete it either');
 });

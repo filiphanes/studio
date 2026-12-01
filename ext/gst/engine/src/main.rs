@@ -1,33 +1,38 @@
-//! gst-host: the GStreamer engine of the `gst` extension (the PLAYOUT spec, §2.3).
+//! gst-host: the GStreamer engine of the `gst` extension (GST.md).
 //!
-//! The engine watches `gst.graph.>` in the hub's KV bucket (the desired state) and keeps one pipeline per
-//! graph in step with it (the reconciler, T11, changing running pipelines element by element from T12), and
-//! samples the hub clock. It writes `gst.status` and `gst.devices` and watches the owners' status records
-//! (`ext.<id>`), whose idle owners' graphs go to NULL. Graphs publish their taps, meters and telemetry on the
-//! bus (T15), and graphs with a mount are served by the engine's RTSP server on `config.rtspPort` (T16). The
-//! `gst` service answers the WebRTC and stinger requests and the read-only `gst.graph.launch` gst-launch
-//! export (ST16). It announces `ext.gst.ready` once the initial replay has
-//! been handed to the reconciler, and it exits cleanly on `ext.gst.shutdown` or stdin EOF, with every
-//! pipeline at NULL. Native screen windows (T53) are `display.rs`: winit needs the process's main thread,
-//! so `main` runs its event loop there and the engine on a Tokio runtime beside it. Everything is logged to
-//! stderr through `tracing`, one record per line.
+//! The engine watches three KV namespaces — `gst.producer.>`, `gst.channel.>` and `gst.consumer.>` — and keeps
+//! one pipeline (or, for a mounted consumer, one RTSP media) per primitive in step with its spec, on one shared
+//! `SystemClock`, base time and GL display/context (`engine_context.rs`). Producers (`producer.rs`) wrap a
+//! `gst-launch` source and publish normalized `prod=<id>=v|a`; Channels (`channel.rs`) own a fixed
+//! `glvideomixer`/`audiomixer` backbone and hot-plug layer branches; Consumers (`consumer.rs`) read a channel's
+//! mix into an output chain or a native window. The manager is `domain.rs`; prop groups (`holds.rs`), transports
+//! (`transport.rs`), meters/loudness (`streams.rs`), RTSP mounts (`rtsp.rs`), WebRTC (`webrtc.rs`), devices
+//! (`devices.rs`) and `gst.status` (`probe.rs`) complete the engine.
+//!
+//! It writes `gst.status` and `gst.devices`, watches the owners' status records (`ext.<id>`, idling their units),
+//! serves the `gst` service's WebRTC, stinger and RTSP work, announces `ext.gst.ready` once the initial replay
+//! of the three namespaces is in its queue, and exits cleanly on `ext.gst.shutdown` or stdin EOF with every
+//! pipeline at NULL. Native screen windows (`display.rs`) need winit on the process's main thread, so `main`
+//! runs the window event loop there and the engine on a Tokio runtime beside it. Everything is logged to stderr
+//! through `tracing`, one record per line.
 
+mod channel;
 mod clock;
+mod consumer;
 mod devices;
-mod diff;
 mod display;
+mod domain;
 mod easing;
-mod export;
+mod engine_context;
 mod gl;
-mod graph;
 mod holds;
 mod kv;
 mod layermixer;
 mod mixer;
 mod owner;
 mod probe;
+mod producer;
 mod props;
-mod reconcile;
 mod rtsp;
 // STROM.md ST08 exposes the analysis service; the planner and its settings are ST09's inputs. Until a take
 // uses them they are exercised by this module's tests.
@@ -57,12 +62,15 @@ struct ExtensionInfo {
     config: serde_json::Value,
 }
 
-/// The engine's settings (`config.rtspPort`, `config.gpu`, §2.3) with the defaults the manifest
-/// declares. Missing or malformed values fall back to those defaults.
+/// The engine's settings (`config.rtspPort`, `config.gpu`, `config.transportDrift`, §2.3) with the defaults the
+/// manifest declares. Missing or malformed values fall back to those defaults.
 #[derive(Debug, PartialEq, Eq)]
 struct EngineConfig {
     rtsp_port: u16,
     gpu: String,
+    /// Re-seek a producer whose pipeline drifts from its transport record (off by default: a show does not want
+    /// a playback jump from a late position query).
+    transport_drift: bool,
 }
 
 impl Default for EngineConfig {
@@ -70,11 +78,12 @@ impl Default for EngineConfig {
         Self {
             rtsp_port: 8554,
             gpu: "auto".to_string(),
+            transport_drift: false,
         }
     }
 }
 
-/// Parses `config.rtspPort` and `config.gpu` out of the `STUDIO_EXTENSION` JSON.
+/// Parses `config.rtspPort`, `config.gpu` and `config.transportDrift` out of the `STUDIO_EXTENSION` JSON.
 fn parse_config(extension_json: &str) -> EngineConfig {
     let mut config = EngineConfig::default();
     let Ok(info) = serde_json::from_str::<ExtensionInfo>(extension_json) else {
@@ -90,6 +99,13 @@ fn parse_config(extension_json: &str) -> EngineConfig {
     }
     if let Some(gpu) = info.config.get("gpu").and_then(serde_json::Value::as_str) {
         config.gpu = gpu.to_string();
+    }
+    if let Some(drift) = info
+        .config
+        .get("transportDrift")
+        .and_then(serde_json::Value::as_bool)
+    {
+        config.transport_drift = drift;
     }
     config
 }
@@ -171,6 +187,10 @@ fn main() -> anyhow::Result<()> {
     // Tokio runtime beside it. Without a window server the loop does not start and the engine runs alone;
     // `gst.status.display.available` then keeps screen outputs from building.
     let displays = display::start();
+    // The shared clock's base time and the one GL display/context are made before the first pipeline, after the
+    // window system exists: macOS needs the NSApplication the event loop just made before a GL context is
+    // created, or `gst_gl` builds per-pipeline contexts (the mixer still runs, but every GL hand-off copies).
+    engine_context::init();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -190,6 +210,38 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Starts one KV watch, forwards its events to the engine and resolves once its replay is complete. The
+/// replay marker is forwarded first, so the engine knows the history of this pattern is in its queue.
+fn spawn_domain_watch(
+    store: async_nats::jetstream::kv::Store,
+    pattern: &'static str,
+    input: mpsc::UnboundedSender<domain::Input>,
+    owner: bool,
+) -> oneshot::Receiver<()> {
+    let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+    spawn_watch(store, pattern, events_tx);
+    let (replayed_tx, replayed_rx) = oneshot::channel();
+    let forward = input;
+    tokio::spawn(async move {
+        let mut replayed = Some(replayed_tx);
+        while let Some(event) = events_rx.recv().await {
+            let marker = event == kv::Event::Replayed;
+            let input = if owner {
+                domain::Input::Owner(event)
+            } else {
+                domain::Input::Kv(event)
+            };
+            if forward.send(input).is_err() {
+                break;
+            }
+            if marker && let Some(replayed) = replayed.take() {
+                let _ = replayed.send(());
+            }
+        }
+    });
+    replayed_rx
+}
+
 async fn engine_main() -> anyhow::Result<()> {
     let nats_url = std::env::var("STUDIO_NATS_URL")
         .context("STUDIO_NATS_URL is not set (the hub always passes it to a backend)")?;
@@ -199,7 +251,7 @@ async fn engine_main() -> anyhow::Result<()> {
         "STUDIO_KV_BUCKET is not set (the hub always passes it to a backend)"
     );
     let config = parse_config(&std::env::var("STUDIO_EXTENSION").unwrap_or_default());
-    tracing::info!(nats = %nats_url, bucket = %bucket, rtsp_port = config.rtsp_port, gpu = %config.gpu, "gst-host starting");
+    tracing::info!(nats = %nats_url, bucket = %bucket, rtsp_port = config.rtsp_port, gpu = %config.gpu, transport_drift = config.transport_drift, "gst-host starting");
 
     let client = async_nats::connect(nats_url.as_str())
         .await
@@ -210,11 +262,11 @@ async fn engine_main() -> anyhow::Result<()> {
         .with_context(|| format!("cannot open the KV bucket {bucket}"))?;
 
     // The stinger analysis request (STROM.md ST08): a decode runs on a blocking thread, never on the
-    // runtime or a graph's bus thread. Registration is awaited so a request sent once the engine is ready
+    // runtime or a channel's bus thread. Registration is awaited so a request sent once the engine is ready
     // finds the endpoint; without a files folder the engine simply does not serve it.
     // The WHEP service (§2.3, T30): playout's HTTP mount forwards a viewer's SDP offer here, and the
-    // reconciler publishes each running graph's tees so a session can attach to it. Starting before the
-    // reconciler means a request that arrives with `ext.gst.ready` finds the endpoint; a graph that has
+    // engine publishes each running Consumer's tees so a session can attach to it. Starting before the
+    // domain engine means a request that arrives with `ext.gst.ready` finds the endpoint; a Consumer that has
     // not been replayed yet is a 404 and the viewer retries (playout waits for its status first).
     let webrtc_registry = std::sync::Arc::new(webrtc::Registry::new());
     match webrtc::start(client.clone(), webrtc_registry.clone()).await {
@@ -244,21 +296,6 @@ async fn engine_main() -> anyhow::Result<()> {
         None => tracing::warn!("STUDIO_FILES_DIR is not set; gst.stinger.analyze is not served"),
     }
 
-    // The read-only gst-launch export (STROM.md ST16): `gst.graph.launch` renders a GraphSpec from KV or
-    // from the request itself. It is a debug view, not state: the service only reads KV and builds no
-    // pipeline. Registration is awaited, like the other services, so a request sent once the engine is
-    // ready finds the endpoint.
-    match export::start(client.clone(), store.clone()).await {
-        Ok(service) => {
-            tokio::spawn(async move {
-                if let Err(err) = service.run().await {
-                    tracing::error!(%err, "the gst-launch export service stopped");
-                }
-            });
-        }
-        Err(err) => tracing::error!(%err, "cannot start the gst-launch export service"),
-    }
-
     // The channel mixer renders on its GL context (A11): there is no adapter to select and no software fallback,
     // so `config.gpu` other than `auto` cannot be honoured and is logged.
     if config.gpu != "auto" {
@@ -275,45 +312,30 @@ async fn engine_main() -> anyhow::Result<()> {
     let (clock_tx, clock_rx) = watch::channel(None);
     tokio::spawn(clock::run(client.clone(), clock_tx));
 
-    // The desired state of the graphs, replayed in order to the reconciler, which also takes the owners'
-    // status records, the bus messages of its pipelines, its retry timers and the shutdown. Ready is announced
-    // when the reconciler has the whole replay.
+    // The desired state of the three primitives, replayed in order to the engine, which also takes the
+    // owners' status records, the bus messages of its pipelines, its retry timers, the transport ticks and the
+    // shutdown. Owners come first: no unit of an idle owner starts before the engine knows it is idle.
     let (input_tx, input_rx) = mpsc::unbounded_channel();
-
-    // The owners' status records (owner idling) come first: the graph watch starts once their replay is in
-    // the reconciler's queue, so no graph of an idle owner starts before the reconciler knows it is idle.
-    let (owner_tx, mut owner_rx) = mpsc::unbounded_channel();
-    spawn_watch(store.clone(), "ext.>", owner_tx);
-    let (owners_replayed_tx, owners_replayed_rx) = oneshot::channel();
-    let forward = input_tx.clone();
-    tokio::spawn(async move {
-        let mut replayed = Some(owners_replayed_tx);
-        while let Some(event) = owner_rx.recv().await {
-            let marker = event == kv::Event::Replayed;
-            if forward.send(reconcile::Input::Owner(event)).is_err() {
-                break;
-            }
-            if marker && let Some(replayed) = replayed.take() {
-                let _ = replayed.send(());
-            }
-        }
-    });
-    owners_replayed_rx
+    spawn_domain_watch(store.clone(), "ext.>", input_tx.clone(), true)
         .await
         .context("the watch of the owners' status records ended before its replay")?;
+    let mut replays = Vec::new();
+    for pattern in ["gst.producer.>", "gst.channel.>", "gst.consumer.>"] {
+        replays.push(spawn_domain_watch(
+            store.clone(),
+            pattern,
+            input_tx.clone(),
+            false,
+        ));
+    }
+    for replay in replays {
+        replay
+            .await
+            .context("a spec watch ended before its replay")?;
+    }
 
-    let (graph_tx, mut graph_rx) = mpsc::unbounded_channel();
-    spawn_watch(store.clone(), "gst.graph.>", graph_tx);
-    let forward = input_tx.clone();
-    tokio::spawn(async move {
-        while let Some(event) = graph_rx.recv().await {
-            if forward.send(reconcile::Input::Kv(event)).is_err() {
-                break;
-            }
-        }
-    });
-    // The engine's KV writes and bus messages, in order, plus the bounded queue of stream frames (taps,
-    // meters) that drops frames rather than queue them.
+    // The engine's KV writes and bus messages, in order, plus the bounded queue of stream frames (meters,
+    // loudness) that drops frames rather than queue them.
     let (writes_tx, writes_rx) = mpsc::unbounded_channel();
     let (streams_tx, streams_rx) = mpsc::channel(kv::STREAM_QUEUE);
     tokio::spawn(kv::write_all(
@@ -324,7 +346,7 @@ async fn engine_main() -> anyhow::Result<()> {
     ));
 
     // The RTSP server of the mounts. A port that cannot be bound leaves the engine running without it: the
-    // mounted graphs report the error, and the failure is announced once as an engine event.
+    // mounted consumers report the error, and the failure is announced once as an engine event.
     let rtsp = match rtsp::start(config.rtsp_port) {
         Ok(server) => {
             tracing::info!(port = server.port, "RTSP server listening");
@@ -332,10 +354,10 @@ async fn engine_main() -> anyhow::Result<()> {
         }
         Err(err) => {
             let message = format!("{err:#}");
-            tracing::error!(%message, "no RTSP server; graphs with a mount will fail");
-            let event = reconcile::engine_error(&message, "rtsp-port", None, reconcile::wall_ms());
-            let _ = writes_tx.send(reconcile::Write::Publish(kv::Publish::json(
-                reconcile::ENGINE_ERROR_SUBJECT,
+            tracing::error!(%message, "no RTSP server; mounted consumers will fail");
+            let event = domain::engine_error(&message, "rtsp-port", None, domain::wall_ms());
+            let _ = writes_tx.send(domain::Write::Publish(kv::Publish::json(
+                domain::ENGINE_ERROR_SUBJECT,
                 &event,
             )));
             None
@@ -343,7 +365,7 @@ async fn engine_main() -> anyhow::Result<()> {
     };
 
     let (ready_tx, ready_rx) = oneshot::channel();
-    let reconciler = reconcile::Reconciler::new(
+    let engine = domain::Engine::new(
         input_tx.clone(),
         writes_tx,
         streams_tx,
@@ -351,8 +373,9 @@ async fn engine_main() -> anyhow::Result<()> {
         rtsp,
         owner::Owners::default(),
         webrtc_registry,
+        config.transport_drift,
     );
-    tokio::spawn(reconcile::run(input_rx, reconciler, ready_tx));
+    tokio::spawn(domain::run(input_rx, engine, ready_tx));
 
     tokio::spawn(probe::run(store.clone(), statics, clock_rx));
 
@@ -378,14 +401,14 @@ async fn engine_main() -> anyhow::Result<()> {
             tracing::error!(%err, "cannot flush the NATS connection");
             return;
         }
-        tracing::info!("ready: the initial replay is in the reconciler");
+        tracing::info!("ready: the initial replay is in the engine");
     });
 
     wait_for_shutdown(&client).await?;
     // Every pipeline to NULL before the exit, within the second the hub allows (PLAYOUT T04).
     let (done_tx, done_rx) = oneshot::channel();
     if input_tx
-        .send(reconcile::Input::Shutdown { done: done_tx })
+        .send(domain::Input::Shutdown { done: done_tx })
         .is_ok()
         && tokio::time::timeout(std::time::Duration::from_secs(1), done_rx)
             .await
@@ -416,10 +439,15 @@ mod tests {
             EngineConfig {
                 rtsp_port: 9554,
                 gpu: "software".to_string(),
+                transport_drift: false,
             }
         );
+        // The drift check is opt-in.
+        let json = r#"{"config":{"rtspPort":8554,"transportDrift":true}}"#;
+        let config = parse_config(json);
+        assert!(config.transport_drift);
         // Odd values fall back per field instead of failing the whole record.
-        let json = r#"{"config":{"rtspPort":"8554","gpu":7}}"#;
+        let json = r#"{"config":{"rtspPort":"8554","gpu":7,"transportDrift":"yes"}}"#;
         assert_eq!(parse_config(json), EngineConfig::default());
     }
 

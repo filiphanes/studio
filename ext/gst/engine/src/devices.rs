@@ -321,20 +321,20 @@ mod tests {
 
     fn made(factory: &str, props: &[(&str, Value)]) -> gst::Element {
         gst::init().unwrap();
-        let spec = crate::graph::ElementSpec {
-            factory: factory.into(),
-            props: props
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), v.clone()))
-                .collect(),
-            tap: None,
-            meter: None,
-            loudness: None,
-            wipe: false,
-            master_fx: false,
-            display: None,
-        };
-        crate::graph::make_element("dev", &spec).unwrap()
+        let made = gst::ElementFactory::make(factory)
+            .name("dev")
+            .build()
+            .unwrap();
+        let class = gst::glib::object::ObjectClass::from_type(
+            gst::ElementFactory::find(factory).unwrap().element_type(),
+        )
+        .unwrap();
+        for (name, value) in props {
+            let spec = class.find_property(name).expect("the property exists");
+            let value = crate::props::to_value(&spec, value).unwrap();
+            made.set_property_from_value(name, &value);
+        }
+        made
     }
 
     #[test]

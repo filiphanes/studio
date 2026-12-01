@@ -20,7 +20,7 @@ export function createLinks(ctx, og) {
   // ── source-owned links ───────────────────────────────────────────────
   // A link lives on the source key (`r.links[key][field] = "<kv key>#<path>"`, ./state.js) and names any KV
   // key: a presenter's live record (`lyrics.live#text`), a media channel (`media.program.live#file`) or a plain
-  // value (`dmx.main.master`). The backend watches every linked key once, applies the resolved values to the
+  // value (`dmx.master`). The backend watches every linked key once, applies the resolved values to the
   // linked fields and drives visibility; the key's owner knows nothing about its consumers. Nothing has to be
   // rewritten when a source is renamed or moved.
 

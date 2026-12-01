@@ -593,7 +593,7 @@ mod tests {
                 offset_ms: 1000.0,
                 rtt_ms: 1.0,
             }),
-            crate::graph::base_time(),
+            crate::engine_context::base_time(),
         )
         .unwrap()
     }

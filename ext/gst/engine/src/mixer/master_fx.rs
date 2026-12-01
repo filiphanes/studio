@@ -147,6 +147,11 @@ impl Settings {
         self.duration_ms > 0.0 && self.kind != FxKind::None
     }
 
+    /// Whether the pass is the identity: no effect selected, so the shader can be bypassed entirely.
+    pub fn is_identity(&self) -> bool {
+        self.kind == FxKind::None
+    }
+
     /// The element's `uniforms`. `start_s` is the take's start on the branch's PTS, or the parked value
     /// while the probe waits for the first buffer.
     pub fn uniforms(&self, start_s: f32) -> gst::Structure {
@@ -181,6 +186,8 @@ pub fn apply(element: &gst::Element, values: &Map<String, Json>, elapsed_s: f32)
         0.0
     };
     element.set_property("uniforms", settings.uniforms(start));
+    // `u_fx == 0` is an exact copy: a passthrough glshader does no FBO bind and no fragment pass.
+    crate::mixer::set_passthrough(element, settings.is_identity());
     if settings.animated() {
         crate::mixer::wipe::latch_start(element, elapsed_s.max(0.0));
     }
@@ -470,6 +477,25 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_none_is_the_identity_pass() {
+        assert!(Settings::default().is_identity());
+        assert!(
+            Settings::of(&serde_json::Map::from_iter([(
+                "master-fx".into(),
+                json!("none")
+            )]))
+            .is_identity()
+        );
+        for name in ["glitch", "flash", "whipLeft", "punch", "negative"] {
+            let settings = Settings::of(&serde_json::Map::from_iter([(
+                "master-fx".into(),
+                json!(name),
+            )]));
+            assert!(!settings.is_identity(), "{name} must render");
+        }
+    }
 
     #[test]
     fn a_group_defaults_to_the_identity_and_parses_every_effect() {

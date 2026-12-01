@@ -262,12 +262,12 @@ test('backend grid: cells become layers 1…n with labels, transforms and the ov
     assert.deepEqual(b.kv.store.get(`playout.main.layer.${layer}.transform`), { x: 0, y: 0, width: 1, height: 1, opacity: 1 });
     // The graph builder resolves the page's relative URL against STUDIO_HTTP_URL (the engine's browser source
     // must fetch the hub's /ext/playout/overlay.html, not the files root).
-    const pageGraph = [...b.kv.store].find(([key]) => key.startsWith(`gst.graph.playout=ly=main=${layer}=`))?.[1];
+    const pageGraph = [...b.kv.store].find(([key]) => key.startsWith(`gst.producer.ly=main=${layer}=`))?.[1];
     assert.ok(pageGraph, 'the overlay page producer graph exists (the engine reports a browser)');
-    assert.equal(pageGraph.elements.src.props.location, 'http://127.0.0.1:8080/ext/playout/overlay.html?channel=main');
+    assert.match(pageGraph.pipeline, /(?:location|url)="http:\/\/127\.0\.0\.1:8080\/ext\/playout\/overlay\.html\?channel=main"/);
     // The layer live records followed the takes, and the channel graph lists the cells.
     assert.equal(b.kv.store.get('playout.main.layer.1.live')?.producer?.input, 'cam1');
-    assert.ok(b.kv.store.has('gst.graph.playout=ch=main'));
+    assert.ok(b.kv.store.has('gst.channel.main'));
 
     // Without overlay the grid clears its own overlay page again; nothing else on layer 17 is touched.
     await b.run('grid', { channel: 'main', layout: '2x2', cells: [input('cam1')], overlay: false });

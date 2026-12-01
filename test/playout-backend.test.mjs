@@ -186,17 +186,17 @@ test('backend: a producer on a layer writes the channel graph, the producer grap
   try {
     await b.write('playout.main.layer.10.producer', color('#102030'));
     const store = b.kv.store;
-    assert.ok(store.has('gst.graph.playout=ch=main'), 'the channel graph exists');
-    const ch = store.get('gst.graph.playout=ch=main');
+    assert.ok(store.has('gst.channel.main'), 'the channel graph exists');
+    const ch = store.get('gst.channel.main');
     assert.equal(ch.owner, 'playout');
-    assert.deepEqual(ch.elements.mix.factory, 'glvideomixer');
+    assert.equal(ch.layers.length, 1);
     // The first take puts the picture on the mixer's back side and swaps: graph side b carries identity `a`
     // (the side assignment, not the graph, is what a take swaps).
-    assert.equal(ch.elements.src_10_b.factory, 'videotestsrc');
-    assert.deepEqual(store.get('gst.graph.playout=ch=main.prop.mix.sink_21.identity').values, { layer: 10, side: 'a' });
-    assert.equal(store.get('gst.graph.playout=ch=main.prop.mix.sink_21.transform').values.width, 1);
+    assert.deepEqual(ch.layers[0].b, { source: 'color=#102030', audio: false });
+    assert.deepEqual(store.get('gst.channel.main.prop.mix.sink_21.identity').values, { layer: 10, side: 'a' });
+    assert.equal(store.get('gst.channel.main.prop.mix.sink_21.transform').values.width, 1);
     // A colour has no graph of its own: it lives in the channel graph.
-    assert.equal(store.has('gst.graph.playout=ly=main=10=a'), false);
+    assert.equal(store.has('gst.producer.ly=main=10=a'), false);
     // The layer live record names the picture.
     const live = store.get('playout.main.layer.10.live');
     assert.deepEqual(live.producer, color('#102030'));
@@ -212,11 +212,11 @@ test('backend: cut takes a staged next and swaps the side; play/cut commands run
     await b.write('playout.main.layer.10.producer', color('#101010'));
     await b.write('playout.main.layer.10.next', media('media/clip.mp4'));
     // The media producer is preloaded paused on the free side (a, since the first take left the picture on b).
-    const sideA = b.kv.store.get('gst.graph.playout=ly=main=10=a');
+    const sideA = b.kv.store.get('gst.producer.ly=main=10=a');
     assert.ok(sideA, 'the next side graph exists');
-    assert.match(sideA.elements.dec.props.uri, /clip\.mp4$/);
+    assert.match(sideA.pipeline, /clip\.mp4/);
     // The engine reports the side's graph preloaded; `cut` then takes at once.
-    await b.write('gst.graph.playout=ly=main=10=a.status', { state: 'paused', since: Date.now(), duration: 10 });
+    await b.write('gst.producer.ly=main=10=a.status', { state: 'paused', since: Date.now(), duration: 10 });
     await b.run('cut', { channel: 'main', layer: 10 });
     assert.deepEqual(b.kv.store.get('playout.main.layer.10.producer'), media('media/clip.mp4'));
     assert.equal(b.kv.store.get('playout.main.layer.10.next'), null);
@@ -224,8 +224,8 @@ test('backend: cut takes a staged next and swaps the side; play/cut commands run
     assert.deepEqual(live.producer, media('media/clip.mp4'));
     assert.equal(live.transition, null);
     // The front flipped to a (the media's side); the identity group follows.
-    assert.equal(b.kv.store.get('gst.graph.playout=ch=main.prop.mix.sink_20.identity').values.side, 'a');
-    assert.equal(b.kv.store.has('gst.graph.playout=ch=main.prop.mix.sink_21.identity'), false);
+    assert.equal(b.kv.store.get('gst.channel.main.prop.mix.sink_20.identity').values.side, 'a');
+    assert.equal(b.kv.store.has('gst.channel.main.prop.mix.sink_21.identity'), false);
   } finally {
     b.stop();
   }
@@ -235,14 +235,14 @@ test('backend: an unreferenced input has no graph; a referenced or always input 
   const b = await startBackend({ 'channel.playout.main': CHANNEL });
   try {
     await b.write('playout.input.cam1', { name: 'Cam 1', order: 0, kind: 'srt', audio: { gain: 0, delay: 0 }, uri: 'srt://127.0.0.1:9000' });
-    assert.equal(b.kv.store.has('gst.graph.playout=in=cam1'), false, 'nobody references cam1');
+    assert.equal(b.kv.store.has('gst.producer.in=cam1'), false, 'nobody references cam1');
     await b.write('playout.input.always1', { name: 'Always', order: 1, kind: 'srt', always: true, uri: 'srt://127.0.0.1:9001' });
-    assert.ok(b.kv.store.has('gst.graph.playout=in=always1'), 'always runs');
+    assert.ok(b.kv.store.has('gst.producer.in=always1'), 'always runs');
     await b.write('playout.main.layer.10.producer', { type: 'input', input: 'cam1' });
-    assert.ok(b.kv.store.has('gst.graph.playout=in=cam1'), 'the layer references cam1');
+    assert.ok(b.kv.store.has('gst.producer.in=cam1'), 'the layer references cam1');
     // Removing the producer and the reference stops the graph; the status record goes with it.
     await b.write('playout.main.layer.10.producer', null);
-    assert.equal(b.kv.store.has('gst.graph.playout=in=cam1'), false);
+    assert.equal(b.kv.store.has('gst.producer.in=cam1'), false);
   } finally {
     b.stop();
   }
@@ -252,22 +252,22 @@ test('backend: layer and master gains reach the volume elements as linear values
   const b = await startBackend({ 'channel.playout.main': CHANNEL });
   try {
     await b.write('playout.main.master', -3);
-    const master = b.kv.store.get('gst.graph.playout=ch=main.prop.master.audio');
+    const master = b.kv.store.get('gst.channel.main.prop.master.audio');
     assert.ok(Math.abs(master.values.volume - 10 ** (-3 / 20)) < 1e-9);
     // A colour has no audio, so its take writes no volume group.
     await b.write('playout.main.layer.10.producer', color('#202020'));
-    assert.equal(b.kv.store.has('gst.graph.playout=ch=main.prop.vol_10_b.audio'), false);
+    assert.equal(b.kv.store.has('gst.channel.main.prop.vol_10_b.audio'), false);
     await b.write('playout.main.layer.10.next', media('media/clip.mp4'));
     // The preloaded next is silent until the take starts: the back-side volume is 0.
-    const preloaded = b.kv.store.get('gst.graph.playout=ch=main.prop.vol_10_a.audio');
+    const preloaded = b.kv.store.get('gst.channel.main.prop.vol_10_a.audio');
     assert.equal(preloaded.values.volume, 0);
     await b.write('playout.main.layer.10.volume', -6);
-    assert.equal(b.kv.store.get('gst.graph.playout=ch=main.prop.vol_10_a.audio').values.volume, 0);
+    assert.equal(b.kv.store.get('gst.channel.main.prop.vol_10_a.audio').values.volume, 0);
     // A timed take crossfades the incoming audio up with the transition.
     await b.write('playout.main.layer.10.transition', { style: 'mix', duration: 500, easing: 'linear' });
-    await b.write('gst.graph.playout=ly=main=10=a.status', { state: 'paused', since: Date.now(), duration: 10 });
+    await b.write('gst.producer.ly=main=10=a.status', { state: 'paused', since: Date.now(), duration: 10 });
     await b.run('play', { channel: 'main', layer: 10 });
-    const run = b.kv.store.get('gst.graph.playout=ch=main.prop.vol_10_a.audio');
+    const run = b.kv.store.get('gst.channel.main.prop.vol_10_a.audio');
     assert.ok(run?.tween, 'the incoming side tweens up');
     assert.equal(run.values.volume, 10 ** (-6 / 20));
     assert.equal(run.tween.from.volume, 0);
@@ -290,22 +290,22 @@ test('backend: with strom-dsp the strip and master processor records become elem
   try {
     await b.write('playout.main.layer.10.producer', media('media/clip.mp4'));
     await b.write('playout.main.layer.10.gate', { enabled: true, mode: 'expander', openThreshold: -30, closeThreshold: -40, attack: 5, hold: 50, release: 150, reduction: -12, ratio: 2 });
-    const gate = b.kv.store.get('gst.graph.playout=ch=main.prop.gate_10_b.gate');
+    const gate = b.kv.store.get('gst.channel.main.prop.gate_10_b.gate');
     assert.equal(gate.values.enabled, true);
     assert.equal(gate.values.mode, 'expander');
     assert.equal(gate.values['open-threshold'], -30);
     await b.write('playout.main.layer.10.comp', { enabled: true, threshold: -18, ratio: 4, attack: 10, release: 100, makeupGain: 6, knee: 0 });
-    const comp = b.kv.store.get('gst.graph.playout=ch=main.prop.comp_10_b.comp');
+    const comp = b.kv.store.get('gst.channel.main.prop.comp_10_b.comp');
     assert.ok(Math.abs(comp.values.threshold - 10 ** (-18 / 20)) < 1e-12, 'threshold is linear in the element');
     assert.ok(Math.abs(comp.values['makeup-gain'] - 10 ** (6 / 20)) < 1e-12);
     const partial = { enabled: true, bands: [{ enabled: true, type: 'peaking', frequency: 2000, gain: 3, q: 1 }, { enabled: false, type: 'off', frequency: 100, gain: 0, q: 1 }, { enabled: false, type: 'off', frequency: 500, gain: 0, q: 1 }, { enabled: false, type: 'off', frequency: 8000, gain: 0, q: 1 }] };
     await b.write('playout.main.layer.10.eq', partial);
-    const eq = b.kv.store.get('gst.graph.playout=ch=main.prop.eq_10_b.eq');
+    const eq = b.kv.store.get('gst.channel.main.prop.eq_10_b.eq');
     assert.equal(eq.values['num-bands'], undefined, 'READY-only num-bands is set at construction, not in the live group');
     assert.equal(eq.values['band0-type'], 7);
     assert.equal(eq.values['band1-type'], 0);
     await b.write('playout.main.masterProcessor', { enabled: true, preset: 'speech', inputGain: -2 });
-    const mfx = b.kv.store.get('gst.graph.playout=ch=main.prop.mfx.audio');
+    const mfx = b.kv.store.get('gst.channel.main.prop.mfx.audio');
     assert.equal(mfx.values.enabled, true);
     assert.equal(mfx.values.preset, 'speech');
     assert.equal(mfx.values['latency-mode'], undefined, 'READY-only latency-mode is set at construction');
@@ -336,16 +336,16 @@ test('backend: a route range builds the sub-mix; a write that closes a cycle is 
     await b.write('playout.pip.layer.1.producer', color('#ff0000'));
     await b.write('playout.pip.layer.2.producer', color('#0000ff'));
     await b.write('playout.main.layer.10.producer', { type: 'route', channel: 'pip', layers: [1, 2] });
-    assert.ok(b.kv.store.has('gst.graph.playout=sub=pip=1=2'), 'the sub-mix exists');
-    assert.equal(b.kv.store.get('gst.graph.playout=sub=pip=1=2.prop.mix.sink_2.identity').values.layer, 1);
-    const ch = b.kv.store.get('gst.graph.playout=ch=main');
-    assert.equal(ch.elements.src_10_b.props['producer-name'], 'sub=pip=1=2=v', 'the route layer reads the sub-mix (the first take put it on side b)');
+    assert.ok(b.kv.store.has('gst.channel.sub=pip=1=2'), 'the sub-mix exists');
+    assert.equal(b.kv.store.get('gst.channel.sub=pip=1=2.prop.mix.sink_2.identity').values.layer, 1);
+    const ch = b.kv.store.get('gst.channel.main');
+    assert.equal(ch.layers.find((l) => l.layer === 10)?.b?.source, 'ch=sub=pip=1=2', 'the route layer reads the sub-mix (the first take put it on side b)');
 
     b.events.length = 0;
     await b.write('playout.pip.layer.1.producer', { type: 'route', channel: 'main', layer: 10 });
     assert.ok(b.events.some((e) => e.code === 'cycle'), `a cycle event (${JSON.stringify(b.events)})`);
     assert.deepEqual(b.kv.store.get('playout.pip.layer.1.producer'), color('#ff0000'), 'the refused write is restored');
-    assert.equal(b.kv.store.get('gst.graph.playout=ch=pip').elements.src_1_b.factory, 'videotestsrc', 'pip still shows its colour, not main');
+    assert.equal(b.kv.store.get('gst.channel.pip').layers.find((l) => l.layer === 1)?.b?.source, 'color=#ff0000', 'pip still shows its colour, not main');
 
     b.events.length = 0;
     await b.write('playout.main.layer.10.producer', { type: 'route', channel: 'main' });
@@ -377,8 +377,8 @@ test('backend: a stinger plays on layer 2000 and the program takes beneath it at
     // The record write analyzes in the background; the take still waits for the same (or the finished) request.
     const started = b.run('stinger', { channel: 'main' });
     // The clip is a media producer on the empty stinger layer: its take preloads on the back side (front a).
-    await until(() => b.kv.store.has('gst.graph.playout=ly=main=2000=b'), { what: 'the stinger producer graph' });
-    await b.write('gst.graph.playout=ly=main=2000=b.status', { state: 'paused', since: Date.now(), duration: 0.3 });
+    await until(() => b.kv.store.has('gst.producer.ly=main=2000=b'), { what: 'the stinger producer graph' });
+    await b.write('gst.producer.ly=main=2000=b.status', { state: 'paused', since: Date.now(), duration: 0.3 });
     const result = await started;
     assert.equal(result.channel, 'main');
     assert.equal(result.state, 'started');
@@ -437,8 +437,8 @@ test('backend: stop on the stinger layer cancels the pending cut and clears the 
   try {
     await b.write('playout.main.stinger', { file: 'stingers/classic.mov', beneath: { type: 'color', color: '#00ff00' } });
     const started = b.run('stinger', { channel: 'main' });
-    await until(() => b.kv.store.has('gst.graph.playout=ly=main=2000=b'), { what: 'the stinger producer graph' });
-    await b.write('gst.graph.playout=ly=main=2000=b.status', { state: 'paused', since: Date.now(), duration: 1 });
+    await until(() => b.kv.store.has('gst.producer.ly=main=2000=b'), { what: 'the stinger producer graph' });
+    await b.write('gst.producer.ly=main=2000=b.status', { state: 'paused', since: Date.now(), duration: 1 });
     await started;
     await b.run('stop', { channel: 'main', layer: 2000 });
     await until(() => !b.kv.store.has('playout.main.layer.2000.producer') && !b.kv.store.has('playout.main.layer.2000.live'), { what: 'the cancelled stinger cleared' });
@@ -457,8 +457,8 @@ test('backend: a client take on the program layer wins over the stinger and clea
   try {
     await b.write('playout.main.stinger', { file: 'stingers/classic.mov', beneath: { type: 'color', color: '#00ff00' } });
     const started = b.run('stinger', { channel: 'main' });
-    await until(() => b.kv.store.has('gst.graph.playout=ly=main=2000=b'), { what: 'the stinger producer graph' });
-    await b.write('gst.graph.playout=ly=main=2000=b.status', { state: 'paused', since: Date.now(), duration: 1 });
+    await until(() => b.kv.store.has('gst.producer.ly=main=2000=b'), { what: 'the stinger producer graph' });
+    await b.write('gst.producer.ly=main=2000=b.status', { state: 'paused', since: Date.now(), duration: 1 });
     await started;
     await b.write('playout.main.layer.10.producer', { type: 'color', color: '#0000ff' });
     await until(() => !b.kv.store.has('playout.main.layer.2000.producer'), { what: 'the stinger layer cleared' });
@@ -491,8 +491,8 @@ test('backend: a stinger without beneath takes the program layer next as it stoo
   try {
     await b.write('playout.main.stinger', { file: 'stingers/classic.mov', layout: 'auto', mix: 0, beneath: null });
     const started = b.run('stinger'); // no argument: the first channel by order
-    await until(() => b.kv.store.has('gst.graph.playout=ly=main=2000=b'), { what: 'the stinger producer graph' });
-    await b.write('gst.graph.playout=ly=main=2000=b.status', { state: 'paused', since: Date.now(), duration: 0.5 });
+    await until(() => b.kv.store.has('gst.producer.ly=main=2000=b'), { what: 'the stinger producer graph' });
+    await b.write('gst.producer.ly=main=2000=b.status', { state: 'paused', since: Date.now(), duration: 0.5 });
     await started;
     // The record names no producer, so the staged next is untouched until the cut takes it.
     assert.deepEqual(b.kv.store.get('playout.main.layer.10.next'), { type: 'color', color: '#8844cc' });

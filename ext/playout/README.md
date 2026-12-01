@@ -1,7 +1,8 @@
 # playout — the playout server
 
 A playout and mixing server in the CasparCG mould, native to Studio Hub. Its state is KV keys under
-`playout.*`; it derives the `gst.graph.*` keys the GStreamer engine (`ext/gst`) runs. Switchers are not a
+`playout.*`; it derives the `gst.producer.*`, `gst.channel.*` and `gst.consumer.*` records the GStreamer engine
+(`ext/gst`) runs (GST.md). Switchers are not a
 separate extension: they are ways of operating playout layers. The contract is GSTREAMER.md §2.5–§2.6; this
 file describes what is built.
 
@@ -27,13 +28,15 @@ it needs `gst` enabled too for anything to reach the screen.
   capture device, NDI/DeckLink, a browser page (`kind: "page"`, `pageUrl`), which is how an OGraf renderer
   output becomes an input, a **media channel** (`kind: "media"`, `channel`), which follows the Media
   extension's `media.<channel>.live` record (file, playhead, pause, loop) so the multiview and the switcher
-  show the same playhead as the Media panel, or a **solid colour** (`kind: "color"`, `color`), a named
-  colour source for slates and backgrounds. A device input can force a capture mode with `deviceMode`
+  show the same playhead as the Media panel, a **solid colour** (`kind: "color"`, `color`), a named
+  colour source for slates and backgrounds, or a **custom Producer** (`kind: "custom"`, `pipeline`), a
+  `gst-launch` bin description with `hasVideo`/`hasAudio` telling the engine which tails to fill. A device
+  input can force a capture mode with `deviceMode`
   (`1920x1080@30`); the Inputs Inspector fills the choices from the device caps, and `aspect` is the source
   width÷height hint the grid uses to contain the picture (the capture mode and device caps are used when it is
   absent).
 - **Output** `playout.<c>.output.<o>`: a stream of a channel (SRT, RTSP, RTMP, NDI, DeckLink, a native screen
-  window…), running while its `.on` is true.
+  window, an MPEG-TS file recording, or a custom `gst-launch` chain), running while its `.on` is true.
 - **Engine** `playout.engine`: a read-only mirror of `ext.gst` (the extension's status, as `state`) and `gst.status`.
 
 ## Keys
@@ -85,11 +88,11 @@ channel pickers filled) or the input record with the devices of `gst.devices`; w
 | `manifest.json` | the interface: properties, commands, events and streams, output, HTTP mount, cue items |
 | `backend.js` | the wiring: channels, parameter checks, the layer machines, the derive step, tally, engine status/events, the media audio probe, commands and `playout.schema` |
 | `server/interface.js` | pure: key parsing and id rules, producer checks, seeds, schema replies, the engine record |
-| `server/graphs.js` | pure: input, producer, channel, sub-mix and output GraphSpecs; the encoder table |
+| `server/templates.js` | pure: input, producer, channel, sub-mix and output ProducerSpec/ChannelSpec/ConsumerSpec builders; the encoder table |
 | `server/routes.js` | pure: route source names, ranges and the cycle check (T32) |
 | `server/layers.js` | pure: layer keys → mixer pad prop groups; audio groups |
-| `server/transport.js` | pure: layer transport → `gst.graph…transport` |
-| `server/derive.js` | pure/stateful: desired `gst.graph.*` keys, the diff, status and event routing |
+| `server/transport.js` | pure: layer transport → `gst.producer.<id>.transport` |
+| `server/derive.js` | pure/stateful: desired `gst.producer.*` / `gst.channel.*` / `gst.consumer.*` keys, status and event routing |
 | `server/layer.js` | pure: one layer state machine (take, mix, next, auto, fade, transport) |
 | `server/stinger.js` | pure: the stinger record, layout and cut-point resolution and the take plan (ST09) |
 | `server/tally.js` | pure: `playout.<c>.live` and `playout.input.<i>.tally` |
@@ -193,7 +196,7 @@ before `gldownload`/the queue) and every sync writes its complete `fx` group: `n
 shader (self-animating on the branch PTS, ST07) supplies the full-frame effect. `derive.js` picks the
 highest live layer's FX; a finished effect resets the group to `none`. The engine's shader and its
 reference frames are documented in `ext/gst/README.md`; the graph shape is tested in
-`test/playout-graphs.test.mjs`, the mapping in `test/playout-master-fx.test.mjs`.
+`test/playout-templates.test.mjs`, the mapping in `test/playout-master-fx.test.mjs`.
 
 **Stingers (ST09).** `playout.<c>.stinger` is a persisted preset: a clip, a layout (`auto`, `classic`,
 `matte`), an optional cut point and mix, the program layer (10 by default) and the Producer the program cuts
@@ -218,10 +221,11 @@ normally finds it cached.
 **WHEP (T30).** The hub mount `/playout/whep` is served from `ext.playout.http` (the same `sdk/node/ext-http.js`
 router as the OGraf Server API): `POST /playout/whep/<target>` takes an SDP offer and answers 201 with the
 answer and a `location`; `DELETE /playout/whep/session/<id>` releases it. The targets are the channel
-(`<c>`), a layer's picture (`<c>/<n>`, the machine's front side), its back side (`<c>/<n>/next`) and an
-input (`input/<i>`). A target ensures `gst.graph.playout=wr=<target>` — intersrc → videoconvert → H.264
+(`<c>`, its id or its display name case-insensitively — so `view.html?channel=main` finds the channel named
+Main), a layer's picture (`<c>/<n>`, the machine's front side), its back side (`<c>/<n>/next`) and an
+input (`input/<i>`). A target ensures `gst.consumer.wr=<target>` — intersrc → videoconvert → H.264
 (x264enc when installed, the platform table's encoder otherwise) → h264parse → constrained-baseline caps →
-rtph264pay → `tee t`, plus Opus → rtpopuspay → `tee ta` — waits for the engine's graph status, then calls
+rtph264pay → `tee t`, plus Opus → rtpopuspay → `tee ta` — waits for the engine's consumer status, then calls
 `gst.webrtc.offer`. The session table lives in the backend; the graph is removed 10 s after its last
 session closes, and a stale `wr` graph of a previous run is swept at startup. The derive step does not
 adopt or delete `wr` keys. `view.html?channel=<c>` plays the channel with `whep-client.js` (recvonly video
@@ -242,7 +246,7 @@ graph, sessions, routes) and `test/playout-whep-browser.test.mjs` (headless Chro
 (layouts and the `grid` command) and `test/playout-multiview-panel.test.mjs` (cell hits, Build, overlay.html)
 cover T31/T33; `test/playout-io-panels.test.mjs` covers the Inputs/Outputs panels, including an OGraf renderer
 output added as a `page` input.
-The NDI/DeckLink graph shapes, record checks and unavailable paths are in `test/playout-graphs.test.mjs`;
+The NDI/DeckLink graph shapes, record checks and unavailable paths are in `test/playout-templates.test.mjs`;
 `test/playout-io-hardware.test.mjs` runs real NDI/DeckLink pipelines only with `PLAYOUT_IO_HARDWARE=1` and
 skips with the missing runtime/hardware otherwise (see the sections below).
 
@@ -254,17 +258,17 @@ reads an intersrc of the routed graph:
 | Route fields | Source | Meaning |
 | --- | --- | --- |
 | `background: true`, or no `layer`/`layers` | `ch=<c2>=v` | the whole routed channel, background included; a `layer`/`layers` beside it is ignored |
-| `layer` | `ly=<c2>=<n>=<front>=v` | the routed layer's picture on its front graph side (`a` when playout does not know the side yet) |
-| `layers: [min, max]` | `sub=<c2>=<min>=<max>=v` | the channel's layers in the range through a sub-mix graph |
+| `layer` | `ly=<c2>=<n>=<front>=v` | the routed layer's picture on its front side (`a` when playout does not know the side yet) |
+| `layers: [min, max]` | `sub=<c2>=<min>=<max>=v` | the channel's layers in the range through a second Channel |
 | `layer` and `layers` | the intersection | `[max(min, layer), min(max, layer)]`; empty shows nothing |
 
-A sub-mix (`gst.graph.playout=sub=<c>=<min>=<max>`) is a `glvideomixer` of the front picture of each layer in the
-range, with the layer's own transform, blend, levels and visibility, → capsfilter → intersink
-`sub=<c>=<min>=<max>=v`. The background colour source is there only when `min ≤ 0` (layer 0 is the background, so
-`layers: [0, <bus>]` is a clean feed); above 0 the mix is transparent where no layer paints. The graph is video
-only. Derive writes one per channel and range while a route range or an on output range reads it and deletes it
-when neither does, so two routes to the same range share it. An output with `layers` uses the sub-mix as its video
-and keeps the channel's audio (`ch=<c>=a`): the range changes the picture, not the sound.
+A sub-mix is a second **Channel** (`gst.channel.sub=<c>=<min>=<max>`, GST.md §1) whose layers read the routed
+front producers (`ly=<c>=<n>=<a|b>`), video only; its mixer and master pass are the ordinary channel backbone,
+→ capsfilter → intersink `sub=<c>=<min>=<max>=v`. The background colour source is there only when `min ≤ 0`
+(layer 0 is the background, so `layers: [0, <bus>]` is a clean feed); above 0 the channel is transparent where
+no layer paints. Derive writes one per channel and range while a route range or an on output range reads it and
+deletes it when neither does, so two routes to the same range share it. An output with `layers` uses the sub-mix
+as its video and keeps the channel's audio (`ch=<c>=a`): the range changes the picture, not the sound.
 
 Cycles are refused at the write (`event.playout.error`, `code: cycle`, the key as its address) when a route reads
 its own channel output, its own layer, a range containing it, or closes a loop through other routes. Derive also
@@ -297,7 +301,7 @@ small and a diff only carries what the operator changed.
 | `waitForConnection` | `wait-for-connection` | `false` for a listener, `true` for a caller | a listener drops while nobody calls; on, it blocks instead |
 | — | `?streamid=`, `?mss=`, `?maxbw=`, `?localport=`, … | — | libsrt's socket options stay in the URI, validated |
 
-**The URI.** `parseSrtUri` (`server/graphs.js`) checks the scheme, the host and the port, then every query key
+**The URI.** `parseSrtUri` (`server/templates.js`) checks the scheme, the host and the port, then every query key
 against the ones `gst_srt_object_set_uri` understands in GStreamer 1.28.9 and its value against the type the
 key takes. A bare key (`?latency`) is refused: GStreamer's SRT elements crash the process on one (the upstream
 bug `srt_uri_check.rs` guards). A `latency` with no value or a non-numeric one is refused too, as are an
@@ -345,7 +349,7 @@ carries no sound: the input supplies silence at `in=<i>=a`, which keeps a layer'
 and the input reads that channel's `media.<channel>.live` record for the file, the playhead, pause and loop.
 The Add menu's **From media channel** group lists the channels (the Media extension's `channel.media.<id>`
 records); the Inspector repoints an input to another one. The graph is `uridecodebin3` → `in=<i>=v|a`; the live
-record also becomes the input graph's transport (`gst.graph.playout=in=<i>.transport`), so the engine seeks with
+record also becomes the input producer's transport (`gst.producer.in=<i>.transport`), so the engine seeks with
 the channel, holds the last frame at EOS, or loops while the channel's `loop` is on. A **still image** has no
 transport: `imagefreeze` turns its single decoded frame into a live stream, so a viewer that connects after the
 decode (the Multiview's input cell, a WHEP page) still gets the picture; a blanked still shows black instead. An
@@ -393,8 +397,8 @@ RTMP was not tested against a local server in this change: with no server on the
 
 NDI is the LAN video/audio transport of the GStreamer NDI plugin (`gst-plugin-ndi`, part of gst-plugins-bad
 when it is built against the NDI SDK): `ndisrc`, `ndisrcdemux`, `ndisinkcombiner` and `ndisink`. The recipe is
-Strom's `blocks/builtin/ndi.rs` (commit b06d0a9), rewritten against `GraphSpec`; no Strom code or types are
-used.
+Strom's `blocks/builtin/ndi.rs` (commit b06d0a9), rewritten against the engine's `ProducerSpec`; no Strom code
+or types are used.
 
 **Runtime.** NDI is optional and never bundled. The machine needs the NDI runtime from Vizrt (NDI Tools or the
 NDI SDK) **and** a GStreamer build with the plugin. Check the plugin with `gst-inspect-1.0 ndisrc`; a missing
@@ -440,7 +444,7 @@ A plugin that is installed but cannot load the NDI SDK at runtime is the element
 (`Failed loading NDI SDK`): the status is `retry` with that message, the channel keeps running, and no graph
 crashes. A record with an invalid field is refused at the write with `event.playout.error` (`code: "invalid"`).
 
-**Test.** `test/playout-graphs.test.mjs` checks the graphs, settings and unavailable paths without hardware.
+**Test.** `test/playout-templates.test.mjs` checks the graphs, settings and unavailable paths without hardware.
 `test/playout-io-hardware.test.mjs` runs a sender and receiver in one `gst-launch-1.0` pipeline when
 `PLAYOUT_IO_HARDWARE=1` and `ndisrc` are present; otherwise it skips with the missing runtime named.
 
@@ -448,7 +452,8 @@ crashes. A record with an invalid field is refused at the write with `event.play
 
 DeckLink is Blackmagic's SDI/HDMI facility I/O through gst-plugins-bad's `decklinkvideosrc`,
 `decklinkvideosink`, `decklinkaudiosrc` and `decklinkaudiosink`. The recipe is Strom's
-`blocks/builtin/decklink.rs` (commit b06d0a9), rewritten against `GraphSpec`.
+`blocks/builtin/decklink.rs` (commit b06d0a9), rewritten against the engine's `ProducerSpec` and
+`ConsumerSpec`.
 
 **Driver.** The card needs Blackmagic Desktop Video on macOS, Windows and Linux, and a GStreamer build with the
 DeckLink plugin. Check it with `gst-inspect-1.0 decklinkvideosrc`; without the plugin the record becomes
@@ -490,7 +495,7 @@ mode `1080p25` it actually runs.
 `event.playout.error` carries the same code with the missing factory and what to install. No graph is written;
 the rest of the channel keeps running.
 
-**Test.** `test/playout-graphs.test.mjs` checks the graphs, mode/interlace mapping and unavailable paths.
+**Test.** `test/playout-templates.test.mjs` checks the graphs, mode/interlace mapping and unavailable paths.
 `test/playout-io-hardware.test.mjs` runs video+audio out and capture in when `PLAYOUT_IO_HARDWARE=1`, the
 factories are present and the device monitor sees a card; otherwise it skips with the missing piece named.
 
@@ -509,7 +514,9 @@ or full screen on a chosen display. It is the local confidence/projection output
 
 **Graph.** `intersrc ch=<c>=v` (or `sub=<c>=<min>=<max>=v` for a `layers` range) → `videoconvert` →
 `video/x-raw,format=RGBA` → an `appsink` with the engine's `display` annotation. The engine opens a winit window
-on the chosen monitor and presents the frames with wgpu, letterboxed on black. With audio, `intersrc
+on the chosen monitor and presents the frames with wgpu, letterboxed on black. The appsink keeps only the newest
+frame and is not clock-synced: the window's vsync paces the live picture, and a synchronized sink beside the
+output's audio would accept one frame in ten. With audio, `intersrc
 ch=<c>=a` → `audioconvert` → `audioresample` → `autoaudiosink`; a room monitor may feed back, so use `stream:
 "video"` there.
 
@@ -520,9 +527,23 @@ channel keeps running. Closing the window hides it; the output stays on until it
 because that is where its state lives. A change to `display`, `fullscreen`, `width` or `height` remakes the display
 element and reopens the window.
 
-**Test.** `test/playout-graphs.test.mjs` checks the graph and its window fields, and the unavailable path;
+**Test.** `test/playout-templates.test.mjs` checks the graph and its window fields, and the unavailable path;
 `test/playout-derive.test.mjs` checks that the engine's `display.available` reaches the record's status. The window
 itself is native and not part of the browser tests.
+
+## Recording and custom pipelines
+
+A `record` output writes the encoded program to an MPEG-TS file: H.264 + AAC → `mpegtsmux alignment=7` →
+`filesink`. Its `file` field is a path under the files root (`record-main.ts`, or `recordings/main.ts` in an
+existing folder); an absolute path, `..` and an empty segment are refused at the write. The default path the
+Outputs panel creates is `record-<output id>.ts`, so two recordings do not share a file.
+
+A `custom` output is the operator's own chain, with the same `in_v` / `in_a` entry elements every Consumer
+uses; the engine links the channel's video and audio into them. `stream` selects which inputs are linked.
+A `custom` input is the same idea for a Producer: its `pipeline` is a `gst-launch` bin description without
+the output tails, and `hasVideo`/`hasAudio` say whether the engine should attach its live black or silence
+filler. Both kinds are validated at the write (a missing `pipeline` or an invalid `file` is refused) and a
+broken chain is reported on the record's status like any other graph error.
 
 ## Not yet
 
@@ -531,7 +552,7 @@ GSTREAMER.md tasks that remain (they do not block the MVP above):
 - T34 mixer v2 (keys, levels, perspective, clip, the full blend set and the `sting` transition). ST07's master
   FX pass is built (above). T31 previews and T33 `grid`/overlay/`multiview` are built (see above and
   `test/playout-preview.test.mjs`, `test/playout-multiview*.test.mjs`).
-- T26 outputs: the SRT/RTSP/RTMP graphs and the `starting` → `live`/`retry` statuses exist; the SRT output is read
+- T26 outputs: the SRT/RTSP/RTMP graphs, the MPEG-TS file recording and the `starting` → `live`/`retry` statuses exist; the SRT output is read
   end to end in `test/playout-workflow.test.mjs`, and ST12 adds the caller/listener/rendezvous options, the leaky
   queue and the URI checks (`test/playout-srt-workflow.test.mjs`). RTMP needs a local server (see "SRT and RTMP").
 - T53's native `screen` output is built (above): the graph, the window fields and the `screen-runtime` unavailable

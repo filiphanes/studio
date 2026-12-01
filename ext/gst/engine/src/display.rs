@@ -1,9 +1,9 @@
 //! Local windows for `screen` outputs (GSTREAMER.md T53): a `display` annotation on an `appsink` opens a
 //! winit window on one of the hub machine's monitors and presents its RGBA frames with wgpu. The engine is
 //! the only process that can put playout on a display without a browser: the hub's Displays extension opens
-//! browser windows, this opens a native one from the graph that already carries the picture.
+//! browser windows, this opens a native one from the Consumer that already carries the picture.
 //!
-//! The window belongs to the render loop, not to the pipeline: the graph's `appsink` callbacks keep the last
+//! The window belongs to the render loop, not to the pipeline: the Consumer's `appsink` callbacks keep the last
 //! sample in a one-slot slot and ask the event loop to redraw; the redraw takes that sample, uploads it to a
 //! texture and draws it letterboxed on a black surface. `fullscreen` windows cover the monitor chosen by
 //! `display` (ordered left to right, then top to bottom, the order of `displays.status.screens`), a windowed
@@ -31,10 +31,10 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::window::{Fullscreen, Window, WindowId};
 
-/// How long opening a window may take before the graph build gives up on the render thread.
+/// How long opening a window may take before the Consumer build gives up on the render thread.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The parts of a `display` annotation the engine reads (`gst.graph.<g>.elements.<name>.display`).
+/// The parts of a `display` annotation the engine reads (a Consumer kind `screen`, `gst.consumer.<id>`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct DisplaySpec {
     #[serde(default)]
@@ -106,7 +106,7 @@ impl FrameSlot {
     }
 }
 
-/// A running window. Dropping it closes the window (the graph's `Live` holds one per display element).
+/// A running window. Dropping it closes the window (the Consumer holds one per screen output).
 pub struct Guard {
     id: u64,
 }
@@ -161,20 +161,20 @@ pub fn start() -> Option<EventLoopHost> {
 }
 
 /// Whether a window can be opened: `gst.status.display.available`, which playout checks before it writes a
-/// screen graph.
+/// screen Consumer.
 pub fn available() -> bool {
     host().is_some()
 }
 
-/// Ends the event loop. Called after the engine has stopped its graphs, so every window is already closed.
+/// Ends the event loop. Called after the engine has stopped its Consumers, so every window is already closed.
 pub fn shutdown() {
     if let Some(host) = host() {
         let _ = host.proxy.send_event(UserEvent::Shutdown);
     }
 }
 
-/// Attaches a window to a graph's `appsink`. The element must be an `appsink` (forced RGBA by playout); the
-/// callbacks keep the newest sample for the render loop. The returned guard closes the window when the graph
+/// Attaches a window to a Consumer's `appsink`. The element must be an `appsink` (forced RGBA by playout); the
+/// callbacks keep the newest sample for the render loop. The returned guard closes the window when the Consumer
 /// drops it.
 pub fn attach(name: &str, element: &gst::Element, spec: &DisplaySpec) -> anyhow::Result<Guard> {
     spec.validate(name)?;
@@ -205,7 +205,7 @@ pub fn attach(name: &str, element: &gst::Element, spec: &DisplaySpec) -> anyhow:
         Ok(Ok(())) => {}
         Ok(Err(err)) => bail!("{name}: cannot open the screen window: {err}"),
         Err(_) => {
-            // The event loop may still finish the open after the graph gave up; a close queued behind the
+            // The event loop may still finish the open after the Consumer gave up; a close queued behind the
             // open removes that late window instead of leaving it on screen forever.
             let _ = host.proxy.send_event(UserEvent::Close { id });
             bail!("{name}: the screen window did not open within {OPEN_TIMEOUT:?}")
@@ -220,10 +220,15 @@ pub fn attach(name: &str, element: &gst::Element, spec: &DisplaySpec) -> anyhow:
             .new_sample(move |sink| {
                 match sink.pull_sample() {
                     Ok(sample) => {
-                        *callback_shared
+                        // Replace the slot and drop the old sample after the lock is released: dropping a
+                        // GstSample can run the buffer pool's release function, and doing that under the lock
+                        // would stall the render loop or deadlock against a renegotiation.
+                        let old = callback_shared
                             .latest
                             .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sample);
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .replace(sample);
+                        drop(old);
                         // One queued redraw per frame burst: the loop always takes the newest sample, so a
                         // slow redraw drops frames instead of queueing them.
                         if !callback_shared.queued.swap(true, Ordering::AcqRel) {
@@ -339,7 +344,7 @@ impl ApplicationHandler<UserEvent> for App {
         };
         match event {
             WindowEvent::CloseRequested => {
-                // Hiding keeps the graph and its status unchanged: an operator stops the output in the
+                // Hiding keeps the Consumer and its status unchanged: an operator stops the output in the
                 // Outputs panel, which is the one place state lives.
                 if let Some(window) = self.windows.get(&id) {
                     window.window.set_visible(false);
@@ -465,6 +470,13 @@ struct WindowState {
     binding: Option<wgpu::BindGroup>,
     video_size: (u32, u32),
     texture_format: wgpu::TextureFormat,
+    /// The caps and VideoInfo of the last frame: a resolution change extracts the info again, a steady stream
+    /// reuses it (VideoInfo::from_caps walks the caps on every frame otherwise).
+    last_caps: Option<gst::Caps>,
+    video_info: Option<gst_video::VideoInfo>,
+    /// Scratch rows for frames whose stride is not 256-byte aligned: reused, so an unaligned resolution does
+    /// not allocate a buffer per frame.
+    scratch: Vec<u8>,
     shared: Arc<FrameSlot>,
 }
 
@@ -570,6 +582,9 @@ impl WindowState {
             binding: None,
             video_size: (0, 0),
             texture_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            last_caps: None,
+            video_info: None,
+            scratch: Vec::new(),
             shared,
         })
     }
@@ -655,7 +670,13 @@ impl WindowState {
     /// the alpha channel is premultiplied over the window's black background.
     fn upload(&mut self, gpu: &Gpu, sample: &gst::Sample) -> anyhow::Result<()> {
         let caps = sample.caps().context("the frame has no caps")?;
-        let info = gst_video::VideoInfo::from_caps(caps).context("the frame caps are not video")?;
+        if self.last_caps.as_ref().map(|caps| caps.as_ref()) != Some(caps) {
+            self.video_info = Some(
+                gst_video::VideoInfo::from_caps(caps).context("the frame caps are not video")?,
+            );
+            self.last_caps = Some(caps.to_owned());
+        }
+        let info = self.video_info.as_ref().expect("cached above");
         let format = info.format();
         let srgb = matches!(
             self.config.format,
@@ -723,17 +744,22 @@ impl WindowState {
             "the frame buffer is shorter than its picture"
         );
         // copy_buffer_to_texture wants 256-byte rows; GStreamer's stride often is (1920×4 = 7680) but not
-        // for every width. Pad on the CPU when it is not.
+        // for every width. Pad on the CPU when it is not, into the window's scratch buffer (so a steady
+        // unaligned resolution allocates nothing per frame).
         let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
-        let data: std::borrow::Cow<[u8]> = if stride == padded {
-            std::borrow::Cow::Borrowed(&mapped[..padded * size.1 as usize])
+        let data: &[u8] = if stride == padded {
+            &mapped[..padded * size.1 as usize]
         } else {
-            let mut rows = vec![0u8; padded * size.1 as usize];
+            let needed = padded * size.1 as usize;
+            if self.scratch.len() != needed {
+                self.scratch.resize(needed, 0);
+            }
             for y in 0..size.1 as usize {
                 let start = y * stride;
-                rows[y * padded..y * padded + row].copy_from_slice(&mapped[start..start + row]);
+                self.scratch[y * padded..y * padded + row]
+                    .copy_from_slice(&mapped[start..start + row]);
             }
-            std::borrow::Cow::Owned(rows)
+            &self.scratch[..needed]
         };
         gpu.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -745,7 +771,7 @@ impl WindowState {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            &data,
+            data,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(padded as u32),

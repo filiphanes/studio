@@ -14,6 +14,12 @@
 // `#version 100` is required: GStreamer compiles a glshader fragment with profile NONE and prepends
 // no version header; macOS's GL 4.1 core context accepts the ES header through GL_ARB_ES2_compatibility
 // (the same rule as the wipe pass).
+
+// The engine's wipe / fx prop-group handler sets BaseTransform passthrough on the glshader while the wipe
+// is identity (u_position >= 1.0 / inactive) or u_fx == 0. GstGLFilter (glshader) then forwards the
+// upstream GLMemory buffer in 0 ns without binding an FBO or running the fragment, while the shader stays
+// compiled for an instant transition start; glvideomixer itself skips compositing any pad whose alpha is 0.
+
 #version 100
 #ifdef GL_ES
 precision highp float;

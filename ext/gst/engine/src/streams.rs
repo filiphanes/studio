@@ -1,9 +1,9 @@
-//! Taps and meters (PLAYOUT §2.3, T15): the high-rate streams a graph publishes on the bus.
+//! Taps and meters (PLAYOUT §2.3, T15): the high-rate streams a channel publishes on the bus.
 //!
 //! - A **tap** is an `appsink` with a `tap`: the engine puts a throttle and scaler chain in front of it
 //!   (leaky queue → `videorate` → framerate caps → `videoscale` → width caps → `videoconvert` → `jpegenc`)
 //!   and publishes every JPEG it receives on the tap's subject as raw bytes.
-//! - A **meter** lists `level` elements: they post their levels every 40 ms, the graph's bus watch collects
+//! - A **meter** lists `level` elements: they post their levels every 40 ms, the channel's bus watch collects
 //!   them (`Meter`) and publishes one packed frame every 40 ms (25 Hz), four bytes per element.
 //!
 //! Both are streams: frames go through the bounded stream queue (`kv::send_stream`) and are dropped when it
@@ -51,7 +51,7 @@ pub const METER_PERIOD: Duration = Duration::from_millis(40);
 
 /// ST03: a `stromdsp-meter` element publishes its loudness message as this JSON shape on `subject` at the
 /// element's interval (2 Hz by default). `element` is the element the spec belongs to; when it is missing the
-/// graph's element name is used.
+/// channel's element name is used.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct LoudnessSpec {
     pub subject: String,
@@ -65,7 +65,7 @@ fn default_loudness_interval() -> u64 {
     500
 }
 
-/// A loudness stream of one running graph: the element to read and the subject to publish on.
+/// A loudness stream of one running channel: the element to read and the subject to publish on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Loudness {
     pub element: String,
@@ -136,7 +136,7 @@ pub fn configure_loudness(bin: &gst::Bin, name: &str, spec: &LoudnessSpec) -> an
         "{name}: loudness interval {} ms is not 10..60000",
         spec.interval
     );
-    // The element's `interval` prop is set at construction (the graph builder writes it); re-setting it here
+    // The element's `interval` prop is set at construction (`channel.rs` writes it); re-setting it here
     // after construction deadlocks in the plugin, so only its declaration is checked.
     element
         .find_property("interval")
@@ -204,6 +204,8 @@ pub fn tap(
     queue.set_property("max-size-bytes", 0u32);
     queue.set_property("max-size-time", 0u64);
     let videorate = make("videorate", "rate")?;
+    videorate.set_property("drop-only", true);
+    videorate.set_property("skip-to-first", true);
     let rate_caps = make("capsfilter", "rate-caps")?;
     rate_caps.set_property(
         "caps",
@@ -215,6 +217,8 @@ pub fn tap(
     if let Some(width) = tap.width {
         let width = i32::try_from(width).context("tap width")?;
         let scale = make("videoscale", "scale")?;
+        // Bilinear (1) is plenty for preview thumbnails and much faster than sharper taps on 4K inputs.
+        scale.set_property_from_str("method", "bilinear");
         let size_caps = make("capsfilter", "size-caps")?;
         size_caps.set_property(
             "caps",
@@ -227,7 +231,9 @@ pub fn tap(
         chain.push(size_caps);
     }
     chain.push(make("videoconvert", "convert")?);
-    chain.push(make("jpegenc", "jpegenc")?);
+    let jpegenc = make("jpegenc", "jpegenc")?;
+    jpegenc.set_property("quality", 80i32);
+    chain.push(jpegenc);
     bin.add_many(&chain)
         .with_context(|| format!("{name}: cannot add the tap"))?;
     chain.push(sink.clone());
@@ -314,8 +320,8 @@ pub fn pack_frame(levels: &[[f64; 4]]) -> Vec<u8> {
     levels.iter().flatten().map(|&db| db_byte(db)).collect()
 }
 
-/// The meter of a running graph: the last levels of each listed element, sampled into a frame at 25 Hz by
-/// the graph's bus watch.
+/// The meter of a running channel: the last levels of each listed element, sampled into a frame at 25 Hz by
+/// the channel's bus watch.
 pub struct Meter {
     subject: String,
     elements: Vec<String>,
@@ -347,30 +353,37 @@ impl Meter {
     /// silent frame after the levels stop (so the meters fall to zero instead of freezing).
     pub fn frame(&mut self, now: Instant) -> Option<Publish> {
         let mut fresh = false;
-        let levels: Vec<[f64; 4]> = self
-            .last
-            .iter()
-            .map(|slot| match slot {
-                Some((at, levels)) if now.saturating_duration_since(*at) <= METER_STALE => {
-                    fresh = true;
-                    *levels
-                }
-                _ => [f64::NAN; 4],
-            })
-            .collect();
+        for slot in &self.last {
+            if matches!(slot, Some((at, _)) if now.saturating_duration_since(*at) <= METER_STALE) {
+                fresh = true;
+                break;
+            }
+        }
         if !fresh && !self.sounding {
             return None;
         }
         self.sounding = fresh;
-        Some(Publish::bytes(self.subject.clone(), pack_frame(&levels)))
+        // One pass, one allocation: four bytes per listed element, pushed straight into the payload. The old
+        // code built a `Vec<[f64; 4]>` every 40 ms before packing it, which was two allocations and two passes
+        // for a frame that is at most a few hundred bytes.
+        let mut payload = Vec::with_capacity(self.last.len() * 4);
+        for slot in &self.last {
+            match slot {
+                Some((at, levels)) if now.saturating_duration_since(*at) <= METER_STALE => {
+                    for &db in levels {
+                        payload.push(db_byte(db));
+                    }
+                }
+                _ => payload.extend_from_slice(&[0, 0, 0, 0]),
+            }
+        }
+        Some(Publish::bytes(self.subject.clone(), payload))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::{self, GraphSpec};
-    use serde_json::json;
     use tokio::sync::mpsc;
 
     #[test]
@@ -510,24 +523,46 @@ mod tests {
         assert!(!valid_subject("a b"));
     }
 
-    fn build(spec: serde_json::Value) -> (anyhow::Result<gst::Pipeline>, mpsc::Receiver<Publish>) {
-        gst::init().unwrap();
-        let spec: GraphSpec = serde_json::from_value(spec).unwrap();
-        let (tx, rx) = mpsc::channel(crate::kv::STREAM_QUEUE);
-        (graph::build(&spec, &tx), rx)
+    fn tap_spec() -> TapSpec {
+        TapSpec {
+            subject: "test.thumb".into(),
+            kind: "jpeg".into(),
+            fps: 10.0,
+            width: Some(160),
+        }
     }
 
     #[test]
     fn a_tap_publishes_scaled_jpeg_frames() {
-        let (pipeline, mut frames) = build(json!({
-            "elements": {
-                "src": { "factory": "videotestsrc", "props": { "is-live": true } },
-                "size": { "factory": "capsfilter", "props": { "caps": "video/x-raw,width=640,height=360" } },
-                "th": { "factory": "appsink", "tap": { "subject": "test.thumb", "kind": "jpeg", "fps": 10, "width": 160 } }
-            },
-            "links": [["src", "size"], ["size", "th"]]
-        }));
-        let pipeline = pipeline.unwrap();
+        gst::init().unwrap();
+        let pipeline = gst::Pipeline::new();
+        let src = gst::ElementFactory::make("videotestsrc")
+            .property("is-live", true)
+            .build()
+            .unwrap();
+        let size = gst::ElementFactory::make("capsfilter")
+            .property(
+                "caps",
+                gst::Caps::builder("video/x-raw")
+                    .field("width", 640i32)
+                    .field("height", 360i32)
+                    .build(),
+            )
+            .build()
+            .unwrap();
+        let sink = gst::ElementFactory::make("appsink")
+            .name("th")
+            .build()
+            .unwrap();
+        pipeline.add_many([&src, &size, &sink]).unwrap();
+        gst::Element::link_many([&src, &size]).unwrap();
+        let (tx, mut frames) = mpsc::channel(crate::kv::STREAM_QUEUE);
+        let head = tap(pipeline.upcast_ref(), "th", &sink, &tap_spec(), &tx).unwrap();
+        size.static_pad("src")
+            .unwrap()
+            .link(&head.static_pad("sink").unwrap())
+            .unwrap();
+        pipeline.set_state(gst::State::Playing).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut received = 0;
         while received < 3 && Instant::now() < deadline {
@@ -556,39 +591,46 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_on_anything_but_an_appsink_is_a_graph_error() {
-        let (err, _) = build(json!({
-            "elements": {
-                "src": { "factory": "videotestsrc" },
-                "th": { "factory": "fakesink", "tap": { "subject": "test.thumb" } }
-            },
-            "links": [["src", "th"]]
-        }));
-        let err = err.unwrap_err();
+    fn a_tap_on_anything_but_an_appsink_is_an_error() {
+        gst::init().unwrap();
+        let pipeline = gst::Pipeline::new();
+        let sink = gst::ElementFactory::make("fakesink").build().unwrap();
+        pipeline.add(&sink).unwrap();
+        let (tx, _rx) = mpsc::channel(crate::kv::STREAM_QUEUE);
+        let err = tap(pipeline.upcast_ref(), "th", &sink, &tap_spec(), &tx).unwrap_err();
         assert!(format!("{err:#}").contains("needs an appsink"), "{err:#}");
     }
 
     #[test]
     fn a_meter_needs_level_elements_and_sets_them_up() {
-        let (err, _) = build(json!({
-            "elements": {
-                "src": { "factory": "audiotestsrc" },
-                "out": { "factory": "fakesink", "meter": { "subject": "m", "elements": ["src"] } }
-            },
-            "links": [["src", "out"]]
-        }));
-        assert!(format!("{:#}", err.unwrap_err()).contains("not a level element"));
-        let (pipeline, _) = build(json!({
-            "state": "null",
-            "elements": {
-                "src": { "factory": "audiotestsrc" },
-                "lv": { "factory": "level", "meter": { "subject": "m", "elements": ["lv"] } },
-                "out": { "factory": "fakesink" }
-            },
-            "links": [["src", "lv"], ["lv", "out"]]
-        }));
-        let lv = pipeline.unwrap().by_name("lv").unwrap();
-        assert!(lv.property::<bool>("post-messages"));
-        assert_eq!(lv.property::<u64>("interval"), 40_000_000);
+        gst::init().unwrap();
+        let pipeline = gst::Pipeline::new();
+        let src = gst::ElementFactory::make("audiotestsrc")
+            .name("src")
+            .build()
+            .unwrap();
+        let level = gst::ElementFactory::make("level")
+            .name("lv")
+            .build()
+            .unwrap();
+        let out = gst::ElementFactory::make("fakesink").build().unwrap();
+        pipeline.add_many([&src, &level, &out]).unwrap();
+        gst::Element::link_many([&src, &level, &out]).unwrap();
+        let spec = MeterSpec {
+            subject: "m".into(),
+            elements: vec!["lv".into()],
+        };
+        let wrong = MeterSpec {
+            subject: "m".into(),
+            elements: vec!["src".into()],
+        };
+        let err = configure_meter(pipeline.upcast_ref(), "m", &wrong).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("not a level element"),
+            "{err:#}"
+        );
+        configure_meter(pipeline.upcast_ref(), "m", &spec).unwrap();
+        assert!(level.property::<bool>("post-messages"));
+        assert_eq!(level.property::<u64>("interval"), 40_000_000);
     }
 }

@@ -154,16 +154,16 @@ async fn publish(client: &async_nats::Client, publish: Publish) -> anyhow::Resul
 }
 
 /// Applies the engine's own writes in the order they were queued, one at a time, so the bucket sees a key's
-/// values in the order the reconciler produced them; the reconciler's publishes (`gst.event`) keep their place
+/// values in the order the engine produced them; the engine's publishes (`gst.event`) keep their place
 /// among them. Stream frames come through their own bounded queue and go out between those writes. A failed
 /// write is logged; the next one still goes.
 pub async fn write_all(
     store: Store,
     client: async_nats::Client,
-    mut writes: mpsc::UnboundedReceiver<crate::reconcile::Write>,
+    mut writes: mpsc::UnboundedReceiver<crate::domain::Write>,
     mut streams: mpsc::Receiver<Publish>,
 ) {
-    use crate::reconcile::Write;
+    use crate::domain::Write;
     let mut streams_open = true;
     loop {
         tokio::select! {
@@ -199,10 +199,10 @@ mod tests {
 
     #[test]
     fn a_wildcard_pattern_matches_the_keys_below_its_prefix() {
-        assert!(matches_pattern("gst.graph.>", "gst.graph.main"));
-        assert!(matches_pattern("gst.graph.>", "gst.graph.main.status"));
-        assert!(!matches_pattern("gst.graph.>", "gst.graph."));
-        assert!(!matches_pattern("gst.graph.>", "gst.status"));
+        assert!(matches_pattern("gst.producer.>", "gst.producer.main"));
+        assert!(matches_pattern("gst.producer.>", "gst.producer.main.status"));
+        assert!(!matches_pattern("gst.producer.>", "gst.producer."));
+        assert!(!matches_pattern("gst.producer.>", "gst.status"));
         assert!(matches_pattern("gst.status", "gst.status"));
         assert!(!matches_pattern("gst.status", "gst.statuses"));
     }

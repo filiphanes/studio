@@ -3,14 +3,14 @@
  *
  * Clients write `playout.<c>.layer.<n>.*`, `playout.<c>.master|masterProcessor|output.*` and
  * `playout.input.<i>`; this backend checks every write (see server/interface.js), keeps the layer state machines
- * (server/layer.js), derives the `gst.graph.*` keys (server/derive.js with the pure builders) and writes back the
- * read-only records: `…layer.<n>.live`, `playout.<c>.live`, `playout.input.<i>.tally`,
- * `playout.<c>.output.<o>.status` and `playout.engine`.
+ * (server/layer.js), derives the `gst.producer.*`, `gst.channel.*` and `gst.consumer.*` keys (server/derive.js
+ * with the pure builders) and writes back the read-only records: `…layer.<n>.live`, `playout.<c>.live`,
+ * `playout.input.<i>.tally`, `playout.<c>.output.<o>.status` and `playout.engine`.
  *
- * Recovery (§2.2): the engine replays `gst.graph.>` on its own; this backend replays its persisted keys, restarts
- * the layer machines from them and adopts the `gst.graph.*` keys it already owns, so a restart writes only what
- * changed. A graph status routes to the input/output status record; a layer graph status and EOS are fed to the
- * layer machine (the engine reports the sides' readiness and the clip duration).
+ * Recovery (§2.2): the engine replays the three primitive namespaces on its own; this backend replays its
+ * persisted keys, restarts the layer machines from them and adopts the `gst.*` keys it already owns, so a restart
+ * writes only what changed. A primitive status routes to the input/output status record; a layer producer status
+ * and EOS are fed to the layer machine (the engine reports the sides' readiness and the clip duration).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,11 +21,10 @@ import { handle } from '../../sdk/node/ext-http.js';
 import { mediaElapsed, mediaKindOfFile, mediaLimit } from '../../public/media-channel.js';
 import { ease } from './easing.js';
 import { createDerive, eventFor, statusTarget } from './server/derive.js';
-import { parseDeviceMode } from './server/graphs.js';
+import { parseDeviceMode } from './server/templates.js';
 import { createSchemas, DEFAULT_CHANNEL, engineRecord, ID_RE, LAYER_RE, parseKey, schemaReply, seedChannels, writeProblem } from './server/interface.js';
 import { FULL_FRAME, isLayout, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel } from './multiview.js';
 import { startLayer, stepLayer } from './server/layer.js';
-import { channelGraphId, outputGraphId } from './server/names.js';
 import { planStinger, StingerError, stingerRecordProblem, stingerRelative, STINGER_BUS_LAYER, STINGER_LAYER } from './server/stinger.js';
 import { diffOutputs, tallyOutputs } from './server/tally.js';
 import { inputHold } from './server/transport.js';
@@ -44,14 +43,11 @@ const splitMachineKey = (key) => {
   return [key.slice(0, i), key.slice(i + 1)];
 };
 
-/** `gst.graph.playout=ly=<c>=<n>=<side>.status` → `{ channel, layer, side }`, or null for another graph. */
+/** `gst.producer.ly=<c>=<n>=<side>.status` → `{ channel, layer, side }`, or null for another producer. */
 function layerGraphOf(key) {
-  const m = /^gst\.graph\.([^.]+)\.status$/.exec(String(key));
-  if (!m) return null;
-  const t = m[1].split('=');
-  if (t.length !== 5 || t[0] !== 'playout' || t[1] !== 'ly' || !LAYER_RE.test(t[3])) return null;
-  if (t[4] !== 'a' && t[4] !== 'b') return null;
-  return { channel: t[2], layer: t[3], side: t[4] };
+  const m = /^gst\.producer\.ly=([^.=]+)=([^.=]+)=([ab])\.status$/.exec(String(key));
+  if (!m || !LAYER_RE.test(m[2])) return null;
+  return { channel: m[1], layer: m[2], side: m[3] };
 }
 
 /** The visibility of a layer at `at`: its fade in progress, else the `on` key (visible unless false). */
@@ -319,10 +315,16 @@ export async function activate(ctx) {
   }
 
   /**
-   * A media channel's live file changed. The engine's intersrc/intersink pair does not reattach to a producer
-   * graph rebuilt under the same name, so rebuild every graph that carries the input: the input graph, the
-   * channel graphs whose layers use it, their outputs, and the WHEP viewers. The derive is told to forget the
-   * keys so it writes them again; the viewers reconnect to the new graphs.
+   * A media channel's live file changed. Every media input that follows the channel gets a new ProducerSpec,
+   * so the engine replaces its Producer pipeline under the same producer name. The inter plugin keeps the
+   * consumers of the released producer as pending and reattaches them to the next producer with that name,
+   * so channels, their outputs and a channel WHEP viewer stay up without a graph rebuild (and without a
+   * flash on a program monitor).
+   *
+   * A direct WHEP viewer of the input is the exception: its consumer is a WebRTC encoder chain, and its
+   * source caps can change with the new file. Close those sessions so the browser reconnects and negotiates
+   * against the new producer. The channel mix keeps the channel's fixed output caps, so `view.html?channel=…`
+   * is deliberately not invalidated.
    */
   async function rebuildMedia(channel) {
     const inputIds = [];
@@ -331,29 +333,11 @@ export async function activate(ctx) {
       if (entry.value.kind === 'media' && entry.value.channel === channel) inputIds.push(key.split('.')[2]);
     }
     if (!inputIds.length) return;
-    const channels = new Set();
-    for (const [key, entry] of snapshot) {
-      const m = /^playout\.([^.]+)\.layer\.[^.]+\.(producer|next)$/.exec(key);
-      if (!m || !isObj(entry.value)) continue;
-      if (entry.value.type === 'input' && inputIds.includes(entry.value.input)) channels.add(m[1]);
-    }
-    // The input graph itself is not deleted: its source element changes in place, so its status stays and the
-    // engine can rebuild just that branch. The channel graphs and their outputs are recreated, because their
-    // intersrc elements must attach to the new input graph.
-    const graphKeys = [];
-    for (const c of channels) {
-      graphKeys.push(`gst.graph.${channelGraphId(c)}`);
-      for (const [key, entry] of snapshot) {
-        const m = /^playout\.([^.]+)\.output\.([^.]+)\.on$/.exec(key);
-        if (m && m[1] === c && entry.value === true) graphKeys.push(`gst.graph.${outputGraphId(c, m[2])}`);
-      }
-    }
-    derive.forget(graphKeys);
-    for (const key of graphKeys) await kv.delete(key).catch(() => {});
-    await whep?.invalidateSources([...new Set([...inputIds.map((id) => `in=${id}=v`), ...[...channels].map((c) => `ch=${c}=v`)])]).catch(() => {});
-    // The serial queue has no other sync in flight here; write the graphs again before the viewers reconnect.
+    await whep?.invalidateSources(inputIds.map((id) => `in=${id}=v`)).catch(() => {});
+    // The derive writes the new ProducerSpec; the engine replaces that producer alone. The channel's
+    // `intersrc prod=in=<id>=v` and its outputs keep running.
     await syncNow();
-    log(`playout: media ${channel} changed file; rebuilding ${graphKeys.length} graph(s)`);
+    log(`playout: media ${channel} changed file; the input producer was replaced under the same name`);
   }
 
   /**
@@ -900,20 +884,22 @@ export async function activate(ctx) {
 
   // ── engine statuses and events ──
   const offs = [
-    kv.watch('gst.graph.*.status', (key, value, meta) => {
-      setSnapshot(key, value, finite(meta?.updated) ?? now());
-      const target = layerGraphOf(key);
-      if (target) graphStates.set(`${machineKey(target.channel, target.layer)}.${target.side}`, { state: value?.state ?? null, duration: finite(value?.duration) });
-      void enqueue(async () => {
-        const statusOf = statusTarget(key);
-        const record = statusOf ? (statusOf.kind === 'input' ? snapshot.get(`playout.input.${statusOf.input}`)?.value : snapshot.get(`playout.${statusOf.channel}.output.${statusOf.output}`)?.value) : undefined;
-        await derive.route(key, value, record);
-        if (target && (machines.has(machineKey(target.channel, target.layer)) || hasKeys(target.channel, target.layer))) {
-          await step(target.channel, target.layer, { type: 'graph', side: target.side, state: value?.state ?? null, duration: finite(value?.duration) });
-        }
-        scheduleSync();
-      });
-    }),
+    ...['gst.producer.*.status', 'gst.consumer.*.status', 'gst.channel.*.status'].map((pattern) =>
+      kv.watch(pattern, (key, value, meta) => {
+        setSnapshot(key, value, finite(meta?.updated) ?? now());
+        const target = layerGraphOf(key);
+        if (target) graphStates.set(`${machineKey(target.channel, target.layer)}.${target.side}`, { state: value?.state ?? null, duration: finite(value?.duration) });
+        void enqueue(async () => {
+          const statusOf = statusTarget(key);
+          const record = statusOf ? (statusOf.kind === 'input' ? snapshot.get(`playout.input.${statusOf.input}`)?.value : snapshot.get(`playout.${statusOf.channel}.output.${statusOf.output}`)?.value) : undefined;
+          await derive.route(key, value, record);
+          if (target && (machines.has(machineKey(target.channel, target.layer)) || hasKeys(target.channel, target.layer))) {
+            await step(target.channel, target.layer, { type: 'graph', side: target.side, state: value?.state ?? null, duration: finite(value?.duration) });
+          }
+          scheduleSync();
+        });
+      }),
+    ),
     kv.watch('gst.status', (_key, value, meta) => {
       gstStatus = value;
       setSnapshot('gst.status', value, finite(meta?.updated) ?? now());
@@ -961,7 +947,7 @@ export async function activate(ctx) {
     typeof bus.subscribe === 'function'
       ? bus.subscribe('gst.event', (payload) => {
           if (!isObj(payload) || payload.owner !== 'playout') return;
-          const layer = layerGraphOf(`gst.graph.${payload.graph}.status`);
+          const layer = payload.kind === 'producer' ? layerGraphOf(`gst.producer.${payload.id}.status`) : null;
           void enqueue(async () => {
             if (layer && payload.type === 'eos') await step(layer.channel, layer.layer, { type: 'eos', side: layer.side });
             const ev = eventFor(payload, now());
@@ -1291,10 +1277,10 @@ export async function activate(ctx) {
   await stopSchema.ready;
 
   // ── WHEP (T30): the hub's /playout/whep mount → a `playout=wr=<target>` graph → gst.webrtc.offer ──
-  // The graph status is in the snapshot (the `gst.graph.*.status` watch above); a request waits for it,
+  // The primitive status is in the snapshot (the `gst.*.status` watch above); a request waits for it,
   // because the engine builds a graph a moment after the key is written.
   async function waitForGraph(id, timeout = 4000) {
-    const key = `gst.graph.${id}.status`;
+    const key = `gst.consumer.${id}.status`;
     const end = Date.now() + timeout;
     while (Date.now() < end) {
       const status = snapshotValue(key);
@@ -1315,6 +1301,23 @@ export async function activate(ctx) {
     waitForGraph,
     status: () => snapshotValue('gst.status'),
     state: () => ({
+      // A viewer may name a channel by its id or its display name ("Main"): the id is what the derived
+      // `ch=<id>=v` and the layer machine keys use.
+      channelId: (key) => {
+        if (channels.has(key)) return key;
+        const wanted = String(key ?? '').toLowerCase();
+        let match = null;
+        let order = Infinity;
+        for (const [id, record] of channels) {
+          if (String(record?.name ?? '').toLowerCase() !== wanted) continue;
+          const at = Number.isFinite(Number(record?.order)) ? Number(record.order) : Infinity;
+          if (match === null || at < order) {
+            match = id;
+            order = at;
+          }
+        }
+        return match ?? key;
+      },
       channel: (id) => channels.get(id),
       // The machine's mixer entry says which graph side carries the picture (`front`) and what each side holds.
       layer: (channel, layer) => machines.get(machineKey(channel, layer))?.mixer,
@@ -1330,7 +1333,7 @@ export async function activate(ctx) {
     log: (message) => log(message),
   });
   // A previous backend run's `wr` graphs have no viewers: their sessions died with it.
-  await whep.sweep(await listKeys('gst.graph.>')).catch((err) => warn(`playout: WHEP sweep: ${err.message}`));
+  await whep.sweep(await listKeys('gst.consumer.>')).catch((err) => warn(`playout: WHEP sweep: ${err.message}`));
 
   const stopHttp =
     typeof bus.serve === 'function'

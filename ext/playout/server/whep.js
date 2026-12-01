@@ -10,26 +10,26 @@
  *
  * A target resolves to the intersrc producer names playout already publishes: a media, page or transport
  * producer on layer side `a`/`b` is `ly=<c>=<n>=<side>=v|a`; an input producer (or the `input/<i>` target)
- * is `in=<i>=v|a`; a `color` producer has no graph of its own, so it has no WHEP stream (404) — the
+ * is `in=<i>=v|a`; a `color` producer has no producer of its own, so it has no WHEP stream (404) — the
  * channel target shows it mixed.
  *
- * The `wr` graph is a KV `gst.graph.*` key like any other: it is written here, read by the engine, and its
- * status is read-only. Sessions live only in this backend's memory. The graph is removed 10 s after its
+ * The `wr` Consumer is a KV `gst.consumer.*` key like any other: it is written here, read by the engine, and its
+ * status is read-only. Sessions live only in this backend's memory. The Consumer is removed 10 s after its
  * last session closes, so a reconnecting viewer finds it again; its key is `persist:false` by the `gst`
- * graph rule (the hub never persists `gst.graph.*`).
+ * extension's rule (the hub never persists `gst.consumer.*`).
  *
  * Pure graph building: `parseTarget`, `resolveTarget`, `wrGraph` take no I/O; `createWhep` takes a small
  * dependency object (`put`, `deleteKey`, `request`, `waitForGraph`, `status`) so the tests use a fake bus
  * and KV. `whepRoutes` is the route table for the SDK's `ext-http` router (`sdk/node/ext-http.js`).
  */
-import { AUDIO_TYPES, chooseEncoder, encoderElement, ENCODERS, GraphError, hasElement, OWNER } from './graphs.js';
+import { AUDIO_TYPES, chooseEncoder, encoderElement, ENCODERS, GraphError, hasElement, OWNER } from './templates.js';
 
 /** The hub mount the manifest declares. */
 export const WHEP_PREFIX = '/playout/whep';
 /** How long a `wr` graph stays after its last viewer leaves (a reconnect window, §2.5). */
 export const WHEP_GRAPH_GRACE_MS = 10_000;
 /** The KV prefix of the graphs this module owns. */
-export const WR_GRAPH_PREFIX = `gst.graph.${OWNER}=wr=`;
+export const WR_GRAPH_PREFIX = 'gst.consumer.wr=';
 
 const CHANNEL_ID = /^[a-z0-9][a-z0-9_-]*$/;
 const LAYER = /^[1-9]\d*$/;
@@ -63,9 +63,9 @@ export function parseTarget(spec) {
   return null;
 }
 
-/** The graph id of a target: `playout=wr=<target with / as _>` (one key token, §2.3). */
+/** The consumer id of a target: `wr=<target with / as _>` (one key token). */
 export function wrGraphId(target, pt = null) {
-  const base = `${OWNER}=wr=${target.path.replace(/\//g, '_')}`;
+  const base = `wr=${target.path.replace(/\//g, '_')}`;
   // The engine's rtph264pay fixes its payload type from the first offer of a graph. A viewer that offers
   // another PT gets its own graph (`wr=main_102` beside `wr=main`) instead of a 415 "only the first viewer".
   const id = pt ? `${base}_${pt}` : base;
@@ -79,9 +79,9 @@ export function videoPt(sdp) {
   return m ? Number(m[1]) : null;
 }
 
-/** `gst.graph.<id>` of a target. */
+/** `gst.consumer.<id>` of a target. */
 export function wrGraphKey(target) {
-  return `gst.graph.${wrGraphId(target)}`;
+  return `gst.consumer.${wrGraphId(target)}`;
 }
 
 /** The side of a layer machine that carries the picture: the front side, or the other for `next`. */
@@ -109,21 +109,24 @@ export function producerSources(channel, layer, side, producer) {
 
 /**
  * A target's producer names, or null when the target names nothing running. `state` provides the current
- * records: `channel(id)`, `layer(channel, layer)` (the machine's `{ front, sides }`), `input(id)`.
+ * records: `channel(id)`, `layer(channel, layer)` (the machine's `{ front, sides }`), `input(id)` and,
+ * optionally, `channelId(nameOrId)` for a channel named by its display name (`view.html?channel=Main`).
  */
 export function resolveTarget(target, state) {
   if (target.kind === 'channel') {
-    if (!state.channel?.(target.channel)) return null;
-    return { video: `ch=${target.channel}=v`, audio: `ch=${target.channel}=a` };
+    const channel = state.channelId?.(target.channel) ?? target.channel;
+    if (!state.channel?.(channel)) return null;
+    return { video: `ch=${channel}=v`, audio: `ch=${channel}=a` };
   }
   if (target.kind === 'input') {
     if (!state.input?.(target.input)) return null;
     return { video: `in=${target.input}=v`, audio: `in=${target.input}=a` };
   }
-  const mixer = state.layer?.(target.channel, target.layer);
+  const channel = state.channelId?.(target.channel) ?? target.channel;
+  const mixer = state.layer?.(channel, target.layer);
   if (!mixer) return null;
   const side = sideOf(mixer, target.next);
-  return producerSources(target.channel, target.layer, side, mixer.sides?.[side]?.producer);
+  return producerSources(channel, target.layer, side, mixer.sides?.[side]?.producer);
 }
 
 /** The H.264 encoder for WHEP: x264enc when installed (the S6 chain, constrained-baseline), else the table. */
@@ -133,10 +136,9 @@ export function whepEncoder(status, platform) {
 }
 
 /**
- * The `playout=wr=<target>` graph: intersrc → videoconvert → the H.264 encoder → h264parse → the
- * constrained-baseline caps → rtph264pay → `tee name=t allow-not-linked=true`; with Opus → rtpopuspay →
- * `tee name=ta` when the target carries audio and the engine has opusenc. Returns `{ id, key, value,
- * video: 't', audio: 'ta'|null }`; throws a `GraphError` (`no-encoder`) when the engine has no H.264.
+ * The WHEP Consumer: the target's channel or producer read through `in_v`/`in_a`, encoded to H.264 and Opus and
+ * ending in the tees `t` / `ta` the engine's WebRTC registry attaches viewers to. Returns
+ * `{ id, key, video: 't', audio: 'ta'|null }`; throws a `GraphError` (`no-encoder`) when the engine has no H.264.
  */
 export function wrGraph(target, sources, { status = null, platform, pt = 102, id = null } = {}) {
   const encoder = whepEncoder(status, platform);
@@ -144,48 +146,39 @@ export function wrGraph(target, sources, { status = null, platform, pt = 102, id
     throw new GraphError('no-encoder', 'no H.264 encoder is installed for the WHEP graph (x264enc, vtenc_h264_hw, …)');
   }
   const graphId = id ?? wrGraphId(target);
-  const key = `gst.graph.${graphId}`;
-  const elements = {
-    src: { factory: 'intersrc', props: { 'producer-name': sources.video } },
-    conv: { factory: 'videoconvert' },
-    venc: encoderElement(encoder, { bitrate: 6000, keyint: 50 }),
-    // gst-inspect h264parse: "config-interval : Send SPS and PPS … (-1 = with every IDR frame)".
-    vparse: { factory: 'h264parse', props: { 'config-interval': -1 } },
-    vcaps: { factory: 'capsfilter', props: { caps: 'video/x-h264,profile=constrained-baseline' } },
-    // gst-inspect rtph264pay: "config-interval" Integer (-1 = with every IDR), "pt" Unsigned Integer.
-    // The engine aligns pt with the first offer (webrtcbin never rewrites it, S6); the offer's PT is passed in.
-    pay: { factory: 'rtph264pay', props: { 'config-interval': -1, pt } },
-    t: { factory: 'tee', props: { 'allow-not-linked': true } },
+  const key = `gst.consumer.${graphId}`;
+  const base = (name) => {
+    const text = String(name).replace(/=[va]$/, '');
+    return text.startsWith('in=') || text.startsWith('ly=') ? `prod=${text}` : text;
   };
-  if (encoder.factory === 'x264enc') {
-    // The S6 recipe: zero latency and the fastest preset (the graph is only ever re-encoded for WHEP).
-    elements.venc.props = { ...elements.venc.props, 'speed-preset': 'ultrafast', bframes: 0 };
-  }
-  const links = [
-    ['src', 'conv'],
-    ['conv', 'venc'],
-    ['venc', 'vparse'],
-    ['vparse', 'vcaps'],
-    ['vcaps', 'pay'],
-    ['pay', 't'],
+  const videoBase = base(sources.video);
+  const audioBase = sources.audio ? base(sources.audio) : null;
+  const venc = encoderElement(encoder, { bitrate: 6000, keyint: 50 });
+  const vprops = { ...(venc.props ?? {}) };
+  if (encoder.factory === 'x264enc') Object.assign(vprops, { 'speed-preset': 'ultrafast', bframes: 0 });
+  const pipeline = [
+    `videoconvert n-threads=2 name=in_v ! ${venc.factory}${Object.keys(vprops).length ? ` ${Object.entries(vprops).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''} ! h264parse config-interval=-1 ! video/x-h264,profile=constrained-baseline ! rtph264pay config-interval=-1 pt=${pt} ! tee name=t allow-not-linked=true`,
   ];
-  const opus = sources.audio ? chooseEncoder('opus', status, platform) : null;
+  const opus = audioBase ? chooseEncoder('opus', status, platform) : null;
   if (opus) {
-    elements.asrc = { factory: 'intersrc', props: { 'producer-name': sources.audio } };
-    elements.aconv = { factory: 'audioconvert' };
-    elements.ares = { factory: 'audioresample' };
-    elements.acaps = { factory: 'capsfilter', props: { caps: 'audio/x-raw,rate=48000,channels=2' } };
-    elements.aenc = encoderElement(opus, { bitrate: 128 });
-    // gst-inspect rtpopuspay: "pt" Unsigned Integer.
-    elements.apay = { factory: 'rtpopuspay', props: { pt: 111 } };
-    elements.ta = { factory: 'tee', props: { 'allow-not-linked': true } };
-    links.push(['asrc', 'aconv'], ['aconv', 'ares'], ['ares', 'acaps'], ['acaps', 'aenc'], ['aenc', 'apay'], ['apay', 'ta']);
+    const aenc = encoderElement(opus, { bitrate: 128 });
+    pipeline.push(
+      `audioconvert name=in_a ! audioresample ! audio/x-raw,rate=48000,channels=2 ! ${aenc.factory}${aenc.props ? ` ${Object.entries(aenc.props).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''} ! rtpopuspay pt=111 ! tee name=ta allow-not-linked=true`,
+    );
   }
   return {
     id: graphId,
     key,
     payPt: pt,
-    value: { owner: OWNER, state: 'playing', elements, links },
+    value: {
+      owner: OWNER,
+      id: graphId,
+      channel: target.channel ?? '',
+      source: videoBase,
+      ...(audioBase ? { audio_source: audioBase } : {}),
+      stream: opus ? 'audio_video' : 'video',
+      kind: { type: 'pipeline', pipeline: pipeline.join(' ') },
+    },
     video: 't',
     audio: opus ? 'ta' : null,
   };
@@ -411,11 +404,11 @@ export function createWhep({
 
   /** Closes the viewers of graphs whose intersrc reads one of `sources`, and removes those graphs. */
   async function invalidateSources(sources) {
-    const wanted = new Set(sources);
+    const normal = (source) => String(source ?? '').replace(/=[va]$/, '').replace(/^prod=/, '');
+    const wanted = new Set(sources.map(normal));
     let closed = 0;
     for (const graph of [...graphs.values()]) {
-      const src = graph.plan?.value?.elements?.src?.props?.['producer-name'];
-      if (!wanted.has(src)) continue;
+      if (!wanted.has(normal(graph.plan?.value?.source))) continue;
       for (const session of [...graph.sessions]) {
         await close(session);
         closed += 1;

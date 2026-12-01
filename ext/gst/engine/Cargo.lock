@@ -995,6 +995,7 @@ dependencies = [
  "gstreamer-audio",
  "gstreamer-base",
  "gstreamer-controller",
+ "gstreamer-gl",
  "gstreamer-rtsp-server",
  "gstreamer-sdp",
  "gstreamer-video",
@@ -1203,6 +1204,35 @@ dependencies = [
  "gstreamer-sys",
  "libc",
  "pkg-config",
+ "system-deps",
+]
+
+[[package]]
+name = "gstreamer-gl"
+version = "0.25.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "653f035dde811c0c63d0f6b180f30213614d870732848f93c53203a2f3baffb8"
+dependencies = [
+ "glib",
+ "gstreamer",
+ "gstreamer-base",
+ "gstreamer-gl-sys",
+ "gstreamer-video",
+ "libc",
+]
+
+[[package]]
+name = "gstreamer-gl-sys"
+version = "0.25.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f533eaf84f0155f105cadddc61e4191e933bd9cf784dcb121dc503ecefc0bc9e"
+dependencies = [
+ "glib-sys",
+ "gobject-sys",
+ "gstreamer-base-sys",
+ "gstreamer-sys",
+ "gstreamer-video-sys",
+ "libc",
  "system-deps",
 ]
 

@@ -1,6 +1,6 @@
 /**
  * A layer's clip transport → the engine's Transport record (GSTREAMER.md §2.3 Transport, §2.5 layer keys, T22).
- * Pure: it returns the record, or the `{ key, value }` list for `gst.graph.<layerGraphId(c, n, side)>.transport`
+ * Pure: it returns the record, or the `{ key, value }` list for `gst.producer.<ly=<c>=<n>=<side>>.transport`
  * (a whole key, not a prop group), and does no I/O.
  *
  * The record uses the field names of `public/media-channel.js` (`file`, `paused`, `position`, `startedAt`,
@@ -25,18 +25,18 @@
  * - **any other producer** (or none) has no transport.
  */
 import { MEDIA_DEFAULTS, mediaEnded, mediaKindOfFile, mediaLimit } from '../../../public/media-channel.js';
-import { inputGraphId, layerGraphId } from './names.js';
+import { inputProducerId, layerProducerId } from './names.js';
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const num = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 const bool = (v, fallback) => (typeof v === 'boolean' ? v : fallback);
 
 /** The transport key of a layer side's producer graph. */
-export const transportKey = (channel, layer, side) => `gst.graph.${layerGraphId(channel, layer, side)}.transport`;
+export const transportKey = (channel, layer, side) => `gst.producer.${layerProducerId(channel, layer, side)}.transport`;
 /** The transport key of an input graph (a media input follows its media channel's live record). */
-export const inputTransportKey = (input) => `gst.graph.${inputGraphId(input)}.transport`;
+export const inputTransportKey = (input) => `gst.producer.${inputProducerId(input)}.transport`;
 /** The media input's own audio fader (the graph's `avol` element), used to mute a held last frame. */
-export const inputVolumeKey = (input) => `gst.graph.${inputGraphId(input)}.prop.avol.audio`;
+export const inputVolumeKey = (input) => `gst.producer.${inputProducerId(input)}.prop.fader.audio`;
 /** How much of the tail a held video loops (s): about two frames at 50 fps. */
 export const INPUT_HOLD_SECONDS = 0.04;
 
