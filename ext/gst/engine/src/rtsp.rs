@@ -19,6 +19,8 @@ use gstreamer as gst;
 use gstreamer_rtsp_server as gst_rtsp_server;
 use gstreamer_rtsp_server::gst_rtsp;
 
+use crate::channel::{MediaKind, source_output};
+
 /// Called with the state of each media of a mount as it changes (the engine reports it).
 pub type OnState = Arc<dyn Fn(gst::State) + Send + Sync>;
 
@@ -77,10 +79,17 @@ fn build(spec: &MountSpec) -> anyhow::Result<gst::Pipeline> {
         } else {
             &spec.source
         };
-        let base = source.trim_end_matches("=v").trim_end_matches("=a");
+        let producer = source_output(
+            source,
+            if kind == "a" {
+                MediaKind::Audio
+            } else {
+                MediaKind::Video
+            },
+        );
         let src = gst::ElementFactory::make("intersrc")
             .name(format!("{kind}_src"))
-            .property("producer-name", format!("{base}={kind}"))
+            .property("producer-name", producer)
             .build()?;
         let queue = gst::ElementFactory::make("queue")
             .name(format!("{kind}_queue"))
@@ -220,31 +229,4 @@ impl Server {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_mount_builds_a_pipeline_with_its_entry_elements_and_payloaders() {
-        gst::init().unwrap();
-        let pipeline = build(&MountSpec {
-            pipeline: "videoconvert name=in_v ! fakesink name=pay0 audioconvert name=in_a ! fakesink name=pay1".into(),
-            source: "ch=main".into(),
-            audio_source: Some("ch=clean".into()),
-            video: true,
-            audio: true,
-        })
-        .unwrap();
-        assert!(pipeline.by_name("in_v").is_some());
-        assert!(pipeline.by_name("pay0").is_some());
-        assert!(pipeline.by_name("v_src").is_some(), "the channel input");
-        assert_eq!(
-            pipeline
-                .by_name("a_src")
-                .unwrap()
-                .property::<String>("producer-name"),
-            "ch=clean=a",
-            "a range's audio comes from the full channel mix"
-        );
-        pipeline.set_state(gst::State::Null).unwrap();
-    }
-}
+mod tests;

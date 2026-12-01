@@ -21,6 +21,7 @@ use gst::prelude::*;
 use gstreamer as gst;
 use serde::Deserialize;
 
+use crate::channel::{MediaKind, source_output};
 use crate::engine_context;
 
 /// What a consumer carries.
@@ -199,19 +200,23 @@ impl Drop for Consumer {
     }
 }
 
-/// The intersrc producer names of a consumer: the overrides when given, else the channel mix.
+/// The intersrc producer names of a consumer: the overrides when given, else the channel mix. An explicit
+/// video source feeds the audio too unless `audio_source` names a different one (a range's clean feed), so
+/// a Consumer pointed at one producer reads that producer on both media, exactly like a mounted RTSP output.
 fn sources(spec: &ConsumerSpec) -> (String, String) {
-    let base = |source: Option<&str>| {
-        let name = source
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("ch={}", spec.channel));
-        name.trim_end_matches("=v")
-            .trim_end_matches("=a")
-            .to_string()
-    };
-    let video = base(spec.source.as_deref());
-    let audio = base(spec.audio_source.as_deref());
-    (format!("{video}=v"), format!("{audio}=a"))
+    let video = spec
+        .source
+        .clone()
+        .unwrap_or_else(|| format!("ch={}", spec.channel));
+    let audio = spec
+        .audio_source
+        .clone()
+        .or_else(|| spec.source.clone())
+        .unwrap_or_else(|| format!("ch={}", spec.channel));
+    (
+        source_output(&video, MediaKind::Video),
+        source_output(&audio, MediaKind::Audio),
+    )
 }
 
 /// Builds a `Pipeline` consumer: the chain from `pipeline`, its `in_v`/`in_a` entry elements linked to the
@@ -334,110 +339,4 @@ fn parse_error(err: &gst::glib::Error) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::channel::{Channel, ChannelSpec};
-
-    fn channel() -> Channel {
-        let spec: ChannelSpec = serde_json::from_value(serde_json::json!({
-            "id": "main",
-            "width": 320,
-            "height": 180,
-            "fps": "25/1",
-            "background": "#000000",
-            "layers": [{ "layer": 1, "a": { "source": "color=#ff0000" } }]
-        }))
-        .unwrap();
-        Channel::new(&spec).unwrap()
-    }
-
-    fn spec(value: serde_json::Value) -> ConsumerSpec {
-        serde_json::from_value(value).unwrap()
-    }
-
-    #[test]
-    fn a_pipeline_consumer_links_the_channels_entry_elements() {
-        gst::init().unwrap();
-        let channel = channel();
-        // The link is what this test checks; starting the GL channel is best-effort on a headless test run.
-        let _ = channel.start();
-        let consumer = Consumer::spawn(&spec(serde_json::json!({
-            "id": "out=main=test",
-            "channel": "main",
-            "kind": {
-                "type": "pipeline",
-                "pipeline": "videoconvert name=in_v ! fakesink sync=false videoconvert name=in_a ! fakesink sync=false"
-            }
-        })))
-        .unwrap();
-        consumer.start().unwrap();
-        assert!(
-            consumer.elements()["in_v"]
-                .static_pad("sink")
-                .unwrap()
-                .is_linked(),
-            "in_v receives the channel video"
-        );
-        consumer.set_state(gst::State::Null).unwrap();
-        channel.set_state(gst::State::Null).unwrap();
-    }
-
-    #[test]
-    fn the_stream_mode_selects_the_branches() {
-        gst::init().unwrap();
-        let channel = channel();
-        let video = Consumer::spawn(&spec(serde_json::json!({
-            "id": "out=main=v",
-            "channel": "main",
-            "stream": "video",
-            "kind": { "type": "pipeline", "pipeline": "videoconvert name=in_v ! fakesink" }
-        })))
-        .unwrap();
-        assert!(video.pipeline().is_some());
-        let err = Consumer::spawn(&spec(serde_json::json!({
-            "id": "out=main=bad",
-            "channel": "main",
-            "stream": "video",
-            "kind": { "type": "pipeline", "pipeline": "fakesink" }
-        })))
-        .err()
-        .expect("a video consumer needs in_v");
-        assert!(format!("{err:#}").contains("in_v"), "{err:#}");
-        video.set_state(gst::State::Null).unwrap();
-        channel.set_state(gst::State::Null).unwrap();
-    }
-
-    #[test]
-    fn an_invalid_pipeline_reports_gstreamers_error() {
-        gst::init().unwrap();
-        let err = Consumer::spawn(&spec(serde_json::json!({
-            "id": "out=main=bad",
-            "channel": "main",
-            "kind": { "type": "pipeline", "pipeline": "no-such-element ! fakesink" }
-        })))
-        .err()
-        .expect("an unknown factory fails");
-        assert!(format!("{err:#}").contains("cannot parse"), "{err:#}");
-    }
-
-    #[test]
-    fn a_mount_consumer_builds_nothing_until_the_server_serves_it() {
-        gst::init().unwrap();
-        let consumer = Consumer::spawn(&spec(serde_json::json!({
-            "id": "out=main=mount",
-            "channel": "main",
-            "kind": {
-                "type": "pipeline",
-                "pipeline": "videoconvert name=in_v ! rtph264pay name=pay0",
-                "mount": "/main/out"
-            }
-        })))
-        .unwrap();
-        assert!(consumer.is_mounted());
-        assert_eq!(
-            consumer.mount_pipeline(),
-            Some(("/main/out", "videoconvert name=in_v ! rtph264pay name=pay0"))
-        );
-        assert!(consumer.pipeline().is_none());
-    }
-}
+mod tests;

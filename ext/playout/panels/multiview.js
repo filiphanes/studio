@@ -18,6 +18,7 @@
 export const icon = 'grid'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { cellCount, FULL_FRAME, isLayout, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel } from '../multiview.js';
 import { createPreview, frameRect } from '../preview.js';
+import { sourceAspect as aspectOf } from '../source-aspect.js';
 
 const CSS = `
 .mv { position:relative; display:flex; flex-direction:column; height:100%; min-height:0; background:var(--bg); }
@@ -115,6 +116,7 @@ export function mount(el, ctx) {
   const cards = new Map(); // input id → { el, preview, name, kind, state, led }
   let cardsSig = '';
   let channelsReady = false;
+  let devices = []; // the engine's capture devices, used for source-aspect fitting
   let engineBrowser = false; // the engine can composite overlay.html itself (cefsrc/wpesrc)
   let layersOff = null;
   let targetOff = null;
@@ -364,36 +366,12 @@ export function mount(el, ctx) {
 
   /** The producer's source aspect (width / height), from its record/status (page producers carry their size). */
   function sourceAspect(producer) {
-    if (!isObj(producer)) return null;
-    if (producer.type === 'page') {
-      return Number.isInteger(producer.width) && Number.isInteger(producer.height) && producer.width > 0 && producer.height > 0
-        ? producer.width / producer.height
-        : null;
-    }
-    if (producer.type === 'route') {
-      const channel = channels.get(producer.channel);
-      return isObj(channel) && Number.isInteger(channel.width) && Number.isInteger(channel.height) && channel.width > 0 && channel.height > 0
-        ? channel.width / channel.height
-        : null;
-    }
-    if (producer.type !== 'input') return null;
-    const record = inputs.get(producer.input);
-    if (!isObj(record)) return null;
-    const video = isObj(statuses.get(producer.input)?.video) ? statuses.get(producer.input).video : null;
-    if (Number.isFinite(video?.width) && Number.isFinite(video?.height) && video.width > 0 && video.height > 0) {
-      return video.width / video.height;
-    }
-    // The capture mode is the explicit source shape; a stale aspect hint must not override it.
-    if (record.kind === 'device') {
-      const mode = /^(\d{2,4})x(\d{2,4})(?:@\d{1,3})?$/.exec(String(record.deviceMode ?? '').trim());
-      if (mode) return Number(mode[1]) / Number(mode[2]);
-    }
-    if (Number.isFinite(record.aspect) && record.aspect > 0) return record.aspect;
-    // A colour input is a 16:9 frame (the graph's capsfilter), live or not.
-    if (record.kind === 'color') return 16 / 9;
-    return record.kind === 'page' && Number.isInteger(record.width) && Number.isInteger(record.height) && record.width > 0 && record.height > 0
-      ? record.width / record.height
-      : null;
+    return aspectOf(producer, {
+      channel: (id) => channels.get(id),
+      input: (id) => inputs.get(id),
+      status: (id) => statuses.get(id),
+      devices,
+    });
   }
 
   /** Contain the target producer in the whole target frame, preserving its aspect (pillarbox/letterbox). */
@@ -804,6 +782,10 @@ export function mount(el, ctx) {
       scheduleRender();
     }
     scheduleInputs();
+  });
+
+  ctx.kv.watch('gst.devices', (_key, value) => {
+    devices = Array.isArray(value) ? value : [];
   });
 
   // The GStreamer overlay page (overlay.html) needs an engine browser source. Without one, the panel draws

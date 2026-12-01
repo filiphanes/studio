@@ -11,154 +11,8 @@
  * playout workflow test once it lands.
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import fs from 'node:fs';
-import fsp from 'node:fs/promises';
-import net from 'node:net';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
-
-const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
-const CHROME =
-  process.env.CHROME_BIN ??
-  (fs.existsSync('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
-    ? '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser'
-    : fs.existsSync('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
-      ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-      : null);
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
-  });
-}
-
-async function until(fn, { timeout = 15_000, interval = 100, what = 'condition' } = {}) {
-  const end = Date.now() + timeout;
-  let last;
-  while (Date.now() < end) {
-    try {
-      last = await fn();
-      if (last) return last;
-    } catch (err) {
-      last = err;
-    }
-    await wait(interval);
-  }
-  throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
-}
-
-function cdp(wsUrl) {
-  let seq = 0;
-  const pending = new Map();
-  const errors = [];
-  const ws = new WebSocket(wsUrl);
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id);
-      pending.delete(msg.id);
-      msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result);
-    } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
-      errors.push(msg.params.args.map((a) => a.value ?? a.description ?? '').join(' '));
-    } else if (msg.method === 'Runtime.exceptionThrown') {
-      errors.push(msg.params.exceptionDetails.text + ' ' + (msg.params.exceptionDetails.exception?.description ?? ''));
-    }
-  };
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const id = ++seq;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  const ready = new Promise((resolve, reject) => {
-    ws.onopen = () => resolve();
-    ws.onerror = () => reject(new Error(`CDP connect failed: ${wsUrl}`));
-  });
-  return {
-    errors: () => errors,
-    async init() {
-      await ready;
-      await send('Runtime.enable');
-      await send('Page.enable');
-      await send('Emulation.setDeviceMetricsOverride', { width: 1720, height: 980, deviceScaleFactor: 1, mobile: false });
-      return this;
-    },
-    navigate: (url) => send('Page.navigate', { url }),
-    async key(key) {
-      const code = { Escape: 27, Enter: 13, Tab: 9, ArrowDown: 40, ArrowUp: 38, Digit1: 49, Digit2: 50, Digit3: 51 }[key] ?? 0;
-      const actual = key.startsWith('Digit') ? key.slice(5) : key;
-      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: actual, code: key.startsWith('Digit') ? key : undefined, windowsVirtualKeyCode: code });
-      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: actual, code: key.startsWith('Digit') ? key : undefined, windowsVirtualKeyCode: code });
-    },
-    async eval(expr) {
-      const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
-      if (res.exceptionDetails) throw new Error(`page threw: ${res.exceptionDetails.exception?.description ?? res.exceptionDetails.text}`);
-      return res.result.value;
-    },
-    async shot(name) {
-      if (!process.env.SHOTS) return;
-      const res = await send('Page.captureScreenshot', { format: 'png' });
-      await fsp.mkdir(path.resolve(process.env.SHOTS), { recursive: true });
-      await fsp.writeFile(path.join(path.resolve(process.env.SHOTS), `${name}.png`), Buffer.from(res.data, 'base64'));
-    },
-    close: () => ws.close(),
-  };
-}
-
-async function startHub({ seed }, attempt = 0) {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-playout-panels-'));
-  await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-  await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ savedAt: new Date().toISOString(), kv: seed }));
-  const PORT = await freePort();
-  let log = '';
-  const hub = spawn(BIN, [], {
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      NATS_PORT: '-1',
-      NATS_WS_PORT: '-1',
-      STUDIO_MDNS: '0',
-      STUDIO_ROOT: ROOT,
-      STUDIO_HOME: home,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  hub.stdout.on('data', (d) => (log += String(d)));
-  hub.stderr.on('data', (d) => (log += String(d)));
-  try {
-    await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
-  } catch (err) {
-    hub.kill('SIGKILL');
-    await fsp.rm(home, { recursive: true, force: true });
-    if (attempt < 2) return startHub({ seed }, attempt + 1);
-    throw new Error(`${err.message}\n${log}`);
-  }
-  return {
-    home,
-    port: PORT,
-    logs: () => log,
-    async stop() {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(3000)]);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
-      }
-      await fsp.rm(home, { recursive: true, force: true });
-    },
-  };
-}
+import { CHROME, startStation, until, wait } from './helpers/browser-harness.mjs';
 
 const channel = {
   name: 'Program',
@@ -194,7 +48,9 @@ test(
       b: { type: 'pane', id: 'p2', tabs: [{ id: 't2', panel: 'playout/switcher' }], activePanel: 't2' },
     };
     const now = Date.now();
-    const hub = await startHub({
+    const { bus, page } = await startStation(t, {
+      prefix: 'studio-playout-panels-',
+      layout: 'playout-panels',
       seed: {
         'config.ext.playout': { enabled: true },
         'layout.playout-panels': { id: 'playout-panels', name: 'Playout panels', order: 0, tree },
@@ -233,38 +89,14 @@ test(
         },
       },
     });
-    const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-    const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
-    const DEBUG_PORT = await freePort();
-    const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=' + DEBUG_PORT, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--user-data-dir=' + profile, 'about:blank']);
-    chrome.stderr.on('data', () => {});
-    t.after(async () => {
-      chrome.kill('SIGKILL');
-      bus.close();
-      await wait(200);
-      await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});
-      await hub.stop();
-    });
 
-    await until(() => bus.status === 'online', { what: 'bus' });
     // The panels, commands and schemas follow the extension's enabled state; the backend's own T24 wiring
     // may still be landing, so the command-driven checks below are skipped when it is not serving yet.
-    await until(async () => (await bus.kv.fetch('ext.playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
     const commandsReady = await until(
       () => bus.request('command.playout.clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false),
       { timeout: 12_000, interval: 300, what: 'playout commands' },
     ).catch(() => false);
     t.diagnostic(commandsReady ? 'playout commands are served: AUTO, CUT and the T-bar are exercised' : 'playout commands are not served yet: command checks skipped');
-
-    const page0 = await until(async () => {
-      const targets = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json();
-      return targets.find((x) => x.type === 'page');
-    }, { what: 'CDP page target' });
-    const page = await cdp(page0.webSocketDebuggerUrl).init();
-    await page.navigate(`http://127.0.0.1:${hub.port}/`);
-    await until(() => page.eval(`document.readyState === 'complete'`), { what: 'the first page load' });
-    await page.eval(`localStorage.setItem('studio.lang', 'en')`);
-    await page.navigate(`http://127.0.0.1:${hub.port}/playout-panels`);
 
     // ── layers ──
     await until(() => page.eval(`document.querySelectorAll('.pl-row').length === 2`), { timeout: 20_000, what: 'two layer rows' });

@@ -249,12 +249,55 @@ fn color_argb(color: &str) -> anyhow::Result<u32> {
     Ok((alpha << 24) | rgb)
 }
 
-fn video_name(source: &str) -> &str {
-    source.strip_suffix("=v").unwrap_or(source)
+/// The media kind an engine output name carries (`ch=main=v`, `prod=in=cam1=a`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MediaKind {
+    Video,
+    Audio,
 }
 
-fn audio_name(source: &str) -> &str {
-    source.strip_suffix("=a").unwrap_or(source)
+impl MediaKind {
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Video => "=v",
+            Self::Audio => "=a",
+        }
+    }
+}
+
+/// Whether `id` is a layer producer's id (`ly=<channel>=<layer>=<side>`), whose last segment is the side of
+/// the layer, not a media kind.
+fn is_layer_producer(id: &str) -> bool {
+    let Some(rest) = id.strip_prefix("ly=") else {
+        return false;
+    };
+    let Some((before_side, side)) = rest.rsplit_once('=') else {
+        return false;
+    };
+    matches!(side, "a" | "b")
+        && before_side
+            .rsplit('=')
+            .next()
+            .is_some_and(|layer| layer.parse::<u32>().is_ok())
+}
+
+/// A source name without the engine's media-kind suffix.
+///
+/// A layer producer's id ends in its side (`prod=ly=main=10=a`), so that `=a` is part of the id, never an
+/// audio kind: it stays, and the kind is appended after it (`prod=ly=main=10=a=v`, `prod=ly=main=10=a=a`).
+pub(crate) fn source_base(source: &str) -> &str {
+    if source.strip_prefix("prod=").is_some_and(is_layer_producer) {
+        return source;
+    }
+    source
+        .strip_suffix(MediaKind::Video.suffix())
+        .or_else(|| source.strip_suffix(MediaKind::Audio.suffix()))
+        .unwrap_or(source)
+}
+
+/// The `intersrc` producer name one media kind of `source` reads (`ch=main` → `ch=main=v`).
+pub(crate) fn source_output(source: &str, kind: MediaKind) -> String {
+    format!("{}{}", source_base(source), kind.suffix())
 }
 
 /// A video branch: its bin, the ghost pad into the mixer, the mixer request pad it holds.
@@ -1122,21 +1165,17 @@ fn request_mixer_pad(mix: &gst::Element, layer: u32, side: Side) -> anyhow::Resu
 }
 
 fn video_producer(source: &str) -> String {
-    format!("{}=v", video_name(source))
+    source_output(source, MediaKind::Video)
 }
 
-/// The engine producer id a layer side reads (`prod=in=media`, `prod=in=media=v` → `in=media`).
+/// The engine producer id a layer side reads (`prod=in=media`, `prod=ly=main=10=a` → `in=media`,
+/// `ly=main=10=a`). An appended `=v`/`=a` kind is dropped; a layer's side is not.
 fn source_producer(source: &str) -> Option<&str> {
-    let rest = source.strip_prefix("prod=")?;
-    Some(
-        rest.strip_suffix("=v")
-            .or_else(|| rest.strip_suffix("=a"))
-            .unwrap_or(rest),
-    )
+    source_base(source).strip_prefix("prod=")
 }
 
 fn audio_producer(source: &str) -> String {
-    format!("{}=a", audio_name(source))
+    source_output(source, MediaKind::Audio)
 }
 
 // The neutral console strip. These are the construct-time defaults of the schema records (the runtime values
@@ -1222,657 +1261,4 @@ fn neutral_broadcast_processor(processor: &gst::Element) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn channel_spec(layers: serde_json::Value) -> ChannelSpec {
-        serde_json::from_value(serde_json::json!({
-            "id": "main",
-            "width": 320,
-            "height": 180,
-            "fps": "25/1",
-            "sample_rate": 48000,
-            "audio_channels": 2,
-            "background": "#000000",
-            "layers": layers
-        }))
-        .unwrap()
-    }
-
-    fn color(layer: u32, side: &str, value: &str) -> serde_json::Value {
-        let mut layer_obj = serde_json::json!({
-            "layer": layer,
-            "front": "a",
-        });
-        layer_obj[side] = serde_json::json!({ "source": format!("color={value}") });
-        layer_obj
-    }
-
-    fn has(pipeline: &gst::Pipeline, factory: &str) -> bool {
-        pipeline
-            .iterate_recurse()
-            .into_iter()
-            .flatten()
-            .any(|element| element.factory().is_some_and(|f| f.name() == factory))
-    }
-
-    fn passthrough(element: &gst::Element) -> bool {
-        use gst_base::prelude::BaseTransformExt;
-        use gstreamer_base as gst_base;
-        element
-            .downcast_ref::<gst_base::BaseTransform>()
-            .expect("a glshader is a base transform")
-            .is_passthrough()
-    }
-
-    #[test]
-    fn a_channel_hot_plugs_and_releases_colour_branches() {
-        gst::init().unwrap();
-        let spec = channel_spec(serde_json::json!([
-            color(1, "a", "#ff0000"),
-            color(2, "a", "#0000ff")
-        ]));
-        let mut channel = Channel::new(&spec).unwrap();
-        assert!(has(channel.pipeline(), "glvideomixer"));
-        assert!(has(channel.pipeline(), "glupload"));
-        assert!(has(channel.pipeline(), "glcolorconvert"));
-        assert!(
-            passthrough(channel.vfx()),
-            "the master FX pass bypasses itself with no effect"
-        );
-        assert!(
-            passthrough(&channel.pipeline().by_name("wipe_1_a").unwrap()),
-            "the resting wipe forwards the branch"
-        );
-        let mut fx = serde_json::json!({ "master-fx": "flash" })
-            .as_object()
-            .unwrap()
-            .clone();
-        crate::mixer::master_fx::apply(channel.vfx(), &fx, 0.0);
-        assert!(!passthrough(channel.vfx()), "an effect renders");
-        fx.insert("master-fx".into(), serde_json::json!("none"));
-        crate::mixer::master_fx::apply(channel.vfx(), &fx, 0.0);
-        assert!(passthrough(channel.vfx()), "none bypasses again");
-        let wipe = channel.pipeline().by_name("wipe_1_a").unwrap();
-        let mut mask = serde_json::json!({ "u_position": 0.5 })
-            .as_object()
-            .unwrap()
-            .clone();
-        crate::mixer::wipe::apply(&wipe, &mask, 0.0);
-        assert!(!passthrough(&wipe), "a half reveal renders");
-        mask.insert("u_position".into(), serde_json::json!(1.0));
-        crate::mixer::wipe::apply(&wipe, &mask, 0.0);
-        assert!(passthrough(&wipe), "the full reveal bypasses");
-        assert_eq!(
-            channel
-                .pipeline()
-                .by_name("mix")
-                .unwrap()
-                .sink_pads()
-                .iter()
-                .filter(|pad| pad.is_linked())
-                .count(),
-            3,
-            "the background and two layers are mixed"
-        );
-        // A changed source replaces the branch (a new shader and a new pad), without touching the other.
-        let next = channel_spec(serde_json::json!([
-            color(1, "a", "#ff0000"),
-            color(2, "a", "#00ff00"),
-            color(3, "b", "#ffffff")
-        ]));
-        channel.reconcile(&next).unwrap();
-        assert!(channel.branches.contains_key(&(2, Side::A)));
-        assert!(channel.branches.contains_key(&(3, Side::B)));
-        // Removing a layer releases its branch and layer bus.
-        let fewer = channel_spec(serde_json::json!([color(1, "a", "#ff0000")]));
-        channel.reconcile(&fewer).unwrap();
-        assert_eq!(channel.branches.len(), 1);
-        assert_eq!(channel.buses.len(), 1);
-        channel.set_state(gst::State::Null).unwrap();
-    }
-
-    #[test]
-    fn a_front_swap_keeps_both_sides_attached() {
-        gst::init().unwrap();
-        let spec: ChannelSpec = serde_json::from_value(serde_json::json!({
-            "id": "main",
-            "width": 320,
-            "height": 180,
-            "fps": "25/1",
-            "background": "#000000",
-            "layers": [{
-                "layer": 1,
-                "front": "a",
-                "a": { "source": "color=#ff0000" },
-                "b": { "source": "color=#0000ff" }
-            }]
-        }))
-        .unwrap();
-        let mut channel = Channel::new(&spec).unwrap();
-        let mix = channel.pipeline().by_name("mix").unwrap();
-        assert!(mix.static_pad("sink_2").unwrap().is_linked());
-        assert!(mix.static_pad("sink_3").unwrap().is_linked());
-        let mut next = spec.clone();
-        next.layers[0].front = Side::B;
-        channel.reconcile(&next).unwrap();
-        assert_eq!(channel.branches.len(), 2, "both sides stay hot-plugged");
-        assert!(
-            mix.static_pad("sink_2").unwrap().is_linked()
-                && mix.static_pad("sink_3").unwrap().is_linked(),
-            "a TAKE is a property update, not a relink"
-        );
-        channel.set_state(gst::State::Null).unwrap();
-    }
-
-    /// The branch is `glupload ! glcolorconvert ! glshader`: every format a producer tail may publish reaches
-    /// the mixer as it is, and the channel contains no CPU `videoconvert` (GST.md §4.3, Phase 3). A real
-    /// producer publishes each format; the probe on the branch's uploader reads the caps it negotiated.
-    #[test]
-    fn every_producer_pixel_format_reaches_the_mixer_without_a_cpu_convert() {
-        use std::sync::Mutex;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        gst::init().unwrap();
-        for format in ["RGBA", "BGRA", "NV12", "I420"] {
-            let id = format!("in=fmt-{}", format.to_ascii_lowercase());
-            let producer = gst::parse::launch(&format!(
-                "videotestsrc is-live=true ! video/x-raw,format={format},width=160,height=90,framerate=25/1 \
-                 ! queue ! intersink producer-name=prod={id}=v"
-            ))
-            .unwrap()
-            .downcast::<gst::Pipeline>()
-            .unwrap();
-            let spec = channel_spec(serde_json::json!([{
-                "layer": 1,
-                "front": "a",
-                "a": { "source": format!("prod={id}"), "audio": false }
-            }]));
-            let channel = Channel::new(&spec).unwrap();
-            assert!(
-                !has(channel.pipeline(), "videoconvert"),
-                "{format}: the channel must not convert a producer on the CPU"
-            );
-            let upload = channel
-                .pipeline()
-                .by_name("glup_1_a")
-                .expect("the branch uploader");
-            let sink = upload.static_pad("sink").expect("the uploader's sink pad");
-            let seen = Arc::new(Mutex::new(None::<String>));
-            let frames = Arc::new(AtomicUsize::new(0));
-            let (got, count) = (seen.clone(), frames.clone());
-            let probe = sink
-                .add_probe(gst::PadProbeType::BUFFER, move |pad, _| {
-                    if let Some(caps) = pad.current_caps()
-                        && let Some(structure) = caps.structure(0)
-                        && let Ok(name) = structure.get::<&str>("format")
-                    {
-                        *got.lock().unwrap_or_else(|p| p.into_inner()) = Some(name.to_string());
-                    }
-                    count.fetch_add(1, Ordering::SeqCst);
-                    gst::PadProbeReturn::Ok
-                })
-                .expect("the uploader can be probed");
-            // A headless run may have no GL at all; the streaming test above skips for the same reason.
-            if let Err(err) = channel.start() {
-                eprintln!("SKIPPED {format}: the channel cannot start here: {err:#}");
-                producer.set_state(gst::State::Null).unwrap();
-                return;
-            }
-            producer.set_state(gst::State::Playing).unwrap();
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let mut observed = None;
-            while Instant::now() < deadline {
-                observed = seen.lock().unwrap_or_else(|p| p.into_inner()).clone();
-                if observed.as_deref() == Some(format) && frames.load(Ordering::SeqCst) >= 2 {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            let seen_frames = frames.load(Ordering::SeqCst);
-            producer.set_state(gst::State::Null).unwrap();
-            channel.set_state(gst::State::Null).unwrap();
-            sink.remove_probe(probe);
-            assert_eq!(
-                observed.as_deref(),
-                Some(format),
-                "{format}: the branch negotiated a different format"
-            );
-            assert!(
-                seen_frames >= 2,
-                "{format}: {seen_frames} frames reached the uploader"
-            );
-        }
-    }
-
-    /// A TAKE is a front swap plus the look groups (GST.md §4.3): the same branch bins and mixer pads, the new
-    /// alphas, and no relink — a detach/attach would wait for an idle probe instead.
-    #[test]
-    fn a_take_updates_the_same_branches_and_pads() {
-        gst::init().unwrap();
-        let spec = channel_spec(serde_json::json!([{
-            "layer": 1,
-            "front": "a",
-            "a": { "source": "color=#ff0000", "audio": false },
-            "b": { "source": "color=#0000ff", "audio": false }
-        }]));
-        let mut channel = Channel::new(&spec).unwrap();
-        let mix = channel.pipeline().by_name("mix").unwrap();
-        let branch = |channel: &Channel, side| {
-            channel.branches[&(1, side)]
-                .video
-                .as_ref()
-                .expect("a video branch")
-                .bin
-                .clone()
-        };
-        let (bin_a, bin_b) = (branch(&channel, Side::A), branch(&channel, Side::B));
-        let (pad_a, pad_b) = (
-            mix.static_pad("sink_2").unwrap(),
-            mix.static_pad("sink_3").unwrap(),
-        );
-        let alpha = || {
-            (
-                pad_a.property::<f64>("alpha"),
-                pad_b.property::<f64>("alpha"),
-            )
-        };
-        assert_eq!(alpha(), (1.0, 1.0), "both sides start as attached branches");
-
-        let graph = "gst.channel.main";
-        let target = |pad: &str, group: &str| crate::holds::PropTarget {
-            element: "mix".into(),
-            pad: Some(pad.into()),
-            group: group.into(),
-        };
-        let mut holds = crate::holds::Holds::default();
-        // What derive writes before a take: an identity per pad, the front showing and the back hidden.
-        holds.put(
-            graph,
-            target("sink_2", "identity"),
-            1,
-            serde_json::json!({ "values": { "layer": 1, "side": "a" } }),
-        );
-        holds.put(
-            graph,
-            target("sink_3", "identity"),
-            2,
-            serde_json::json!({ "values": { "layer": 1, "side": "b" } }),
-        );
-        holds.put(
-            graph,
-            target("sink_2", "look"),
-            3,
-            serde_json::json!({ "values": { "opacity": 1.0, "blend": "normal" } }),
-        );
-        holds.put(
-            graph,
-            target("sink_3", "look"),
-            4,
-            serde_json::json!({ "values": { "opacity": 0.0, "blend": "normal" } }),
-        );
-        holds.apply(graph, "mix", &mix, None);
-        assert_eq!(alpha(), (1.0, 0.0), "the front shows and the back hides");
-
-        // The take: the front flips. Derive writes the identity sides and the look groups for the new front,
-        // and the engine applies them to the pads that are already there — nothing may be detached or relinked.
-        let started = Instant::now();
-        holds.put(
-            graph,
-            target("sink_2", "identity"),
-            5,
-            serde_json::json!({ "values": { "layer": 1, "side": "b" } }),
-        );
-        holds.put(
-            graph,
-            target("sink_3", "identity"),
-            6,
-            serde_json::json!({ "values": { "layer": 1, "side": "a" } }),
-        );
-        holds.put(
-            graph,
-            target("sink_2", "look"),
-            7,
-            serde_json::json!({ "values": { "opacity": 1.0, "blend": "normal" } }),
-        );
-        holds.put(
-            graph,
-            target("sink_3", "look"),
-            8,
-            serde_json::json!({ "values": { "opacity": 1.0, "blend": "normal" } }),
-        );
-        holds.apply(graph, "mix", &mix, None);
-        let mut next = spec.clone();
-        next.layers[0].front = Side::B;
-        channel.reconcile(&next).unwrap();
-        let elapsed = started.elapsed();
-
-        assert_eq!(alpha(), (0.0, 1.0), "the take flips the picture");
-        assert!(
-            std::ptr::eq(bin_a.as_ptr(), branch(&channel, Side::A).as_ptr()),
-            "the A branch is the same bin"
-        );
-        assert!(
-            std::ptr::eq(bin_b.as_ptr(), branch(&channel, Side::B).as_ptr()),
-            "the B branch is the same bin"
-        );
-        assert!(
-            std::ptr::eq(mix.static_pad("sink_2").unwrap().as_ptr(), pad_a.as_ptr()),
-            "the A mixer pad is the same pad"
-        );
-        assert!(
-            std::ptr::eq(mix.static_pad("sink_3").unwrap().as_ptr(), pad_b.as_ptr()),
-            "the B mixer pad is the same pad"
-        );
-        assert!(
-            elapsed < Duration::from_millis(100),
-            "a take took {elapsed:?}; it must not wait for an idle probe"
-        );
-        channel.set_state(gst::State::Null).unwrap();
-    }
-
-    /// A Channel keeps rendering when a Producer it reads is replaced under the same producer name (a media
-    /// file change): the branch `intersrc` must attach to the new `intersink`, or the mixer stalls on the
-    /// missing live pad (GST.md §3.3, the media-input flow).
-    #[test]
-    fn a_channel_keeps_rendering_when_a_producer_is_replaced() {
-        use gstreamer_app as gst_app;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        gst::init().unwrap();
-        let spec = channel_spec(serde_json::json!([{
-            "layer": 1,
-            "front": "a",
-            "a": { "source": "prod=in=swap", "audio": false }
-        }]));
-        let channel = Channel::new(&spec).unwrap();
-        if let Err(err) = channel.start() {
-            eprintln!("SKIPPED: the channel cannot start here: {err:#}");
-            return;
-        }
-        let source = |pattern: &str| {
-            gst::parse::launch(&format!(
-                "videotestsrc is-live=true pattern={pattern} ! video/x-raw,format=RGBA,width=160,height=90,framerate=25/1 \
-                 ! queue ! intersink producer-name=prod=in=swap=v"
-            ))
-            .unwrap()
-            .downcast::<gst::Pipeline>()
-            .unwrap()
-        };
-        let consumer = gst::parse::launch(
-            "intersrc producer-name=ch=main=v ! queue ! appsink name=sink sync=false max-buffers=1 drop=true",
-        )
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap();
-        let frames = Arc::new(AtomicUsize::new(0));
-        let sink = consumer
-            .by_name("sink")
-            .unwrap()
-            .downcast::<gst_app::AppSink>()
-            .unwrap();
-        let seen = frames.clone();
-        sink.set_callbacks(
-            gst_app::AppSinkCallbacks::builder()
-                .new_sample(move |sink| {
-                    let _ = sink.pull_sample();
-                    seen.fetch_add(1, Ordering::SeqCst);
-                    Ok(gst::FlowSuccess::Ok)
-                })
-                .build(),
-        );
-        consumer.set_state(gst::State::Playing).unwrap();
-        let wait_for = |wanted: usize| {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while Instant::now() < deadline && frames.load(Ordering::SeqCst) < wanted {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            frames.load(Ordering::SeqCst)
-        };
-
-        let first = source("smpte");
-        first.set_state(gst::State::Playing).unwrap();
-        let before = wait_for(5);
-        assert!(before > 0, "the first producer renders");
-        first.set_state(gst::State::Null).unwrap();
-        drop(first);
-        let second = source("ball");
-        second.set_state(gst::State::Playing).unwrap();
-        let after = wait_for(before + 5);
-        second.set_state(gst::State::Null).unwrap();
-        consumer.set_state(gst::State::Null).unwrap();
-        channel.set_state(gst::State::Null).unwrap();
-        assert!(
-            after >= before + 5,
-            "a replaced producer reattaches the channel branch ({before} → {after})"
-        );
-    }
-
-    /// The same replacement after the old Producer reached its end: a media clip at EOS holds its last frame,
-    /// and the new file must resume through the channel. This is the media-input case (playout holds a clip
-    /// at its out point, then the operator takes another file).
-    #[test]
-    fn a_channel_resumes_when_the_replaced_producer_had_reached_eos() {
-        use gstreamer_app as gst_app;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        gst::init().unwrap();
-        let spec = channel_spec(serde_json::json!([{
-            "layer": 1,
-            "front": "a",
-            "a": { "source": "prod=in=swap", "audio": false }
-        }]));
-        let channel = Channel::new(&spec).unwrap();
-        if let Err(err) = channel.start() {
-            eprintln!("SKIPPED: the channel cannot start here: {err:#}");
-            return;
-        }
-        let source = |pattern: &str, buffers: Option<i32>| {
-            let count = buffers
-                .map(|n| format!(" num-buffers={n}"))
-                .unwrap_or_default();
-            gst::parse::launch(&format!(
-                "videotestsrc is-live=true{count} pattern={pattern} ! video/x-raw,format=RGBA,width=160,height=90,framerate=25/1 \
-                 ! queue ! intersink producer-name=prod=in=swap=v"
-            ))
-            .unwrap()
-            .downcast::<gst::Pipeline>()
-            .unwrap()
-        };
-        let consumer = gst::parse::launch(
-            "intersrc producer-name=ch=main=v ! queue ! appsink name=sink sync=false max-buffers=1 drop=true",
-        )
-        .unwrap()
-        .downcast::<gst::Pipeline>()
-        .unwrap();
-        let frames = Arc::new(AtomicUsize::new(0));
-        let sink = consumer
-            .by_name("sink")
-            .unwrap()
-            .downcast::<gst_app::AppSink>()
-            .unwrap();
-        let seen = frames.clone();
-        sink.set_callbacks(
-            gst_app::AppSinkCallbacks::builder()
-                .new_sample(move |sink| {
-                    let _ = sink.pull_sample();
-                    seen.fetch_add(1, Ordering::SeqCst);
-                    Ok(gst::FlowSuccess::Ok)
-                })
-                .build(),
-        );
-        consumer.set_state(gst::State::Playing).unwrap();
-        let first = source("smpte", Some(10));
-        first.set_state(gst::State::Playing).unwrap();
-        // The source plays 10 frames and ends; give EOS time to reach the branch, then replace it.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline && frames.load(Ordering::SeqCst) < 5 {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        std::thread::sleep(Duration::from_millis(1500));
-        let before = frames.load(Ordering::SeqCst);
-        first.set_state(gst::State::Null).unwrap();
-        drop(first);
-        let second = source("ball", None);
-        second.set_state(gst::State::Playing).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline && frames.load(Ordering::SeqCst) < before + 5 {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let after = frames.load(Ordering::SeqCst);
-        second.set_state(gst::State::Null).unwrap();
-        consumer.set_state(gst::State::Null).unwrap();
-        channel.set_state(gst::State::Null).unwrap();
-        assert!(
-            after >= before + 5,
-            "a live producer after an ended one resumes the channel ({before} → {after})"
-        );
-    }
-
-    /// The channel branch of a replaced producer is recreated: a branch left waiting by the old producer's
-    /// hold/EOS gets a fresh `intersrc`, so the new producer's frames reach the mixer (the media-input case).
-    #[test]
-    fn resetting_a_source_rebuilds_the_branches_that_read_it() {
-        gst::init().unwrap();
-        let spec = channel_spec(serde_json::json!([{
-            "layer": 1,
-            "front": "a",
-            "a": { "source": "prod=in=swap", "audio": false }
-        }]));
-        let mut channel = Channel::new(&spec).unwrap();
-        let before = channel.branches[&(1, Side::A)]
-            .video
-            .as_ref()
-            .expect("a video branch")
-            .bin
-            .clone();
-        assert!(
-            channel.reset_source("in=swap").unwrap(),
-            "the matching branch is reset"
-        );
-        let after = channel.branches[&(1, Side::A)]
-            .video
-            .as_ref()
-            .expect("a video branch")
-            .bin
-            .clone();
-        assert!(
-            !std::ptr::eq(before.as_ptr(), after.as_ptr()),
-            "the branch is a new bin"
-        );
-        assert!(
-            !channel.reset_source("in=other").unwrap(),
-            "no branch reads it"
-        );
-        channel.set_state(gst::State::Null).unwrap();
-    }
-
-    #[test]
-    fn a_look_group_sets_the_mixer_pads_alpha() {
-        gst::init().unwrap();
-        let spec = channel_spec(serde_json::json!([color(1, "a", "#ff0000")]));
-        let channel = Channel::new(&spec).unwrap();
-        let mix = channel.pipeline().by_name("mix").unwrap();
-        let pad = mix.static_pad("sink_2").unwrap();
-        assert_eq!(pad.property::<f64>("alpha"), 1.0);
-        let mut holds = crate::holds::Holds::default();
-        let target = crate::holds::PropTarget {
-            element: "mix".into(),
-            pad: Some("sink_2".into()),
-            group: "look".into(),
-        };
-        let identity = crate::holds::PropTarget {
-            element: "mix".into(),
-            pad: Some("sink_2".into()),
-            group: "identity".into(),
-        };
-        holds.put(
-            "gst.channel.main",
-            identity.clone(),
-            1,
-            serde_json::json!({ "values": { "layer": 1, "side": "a" } }),
-        );
-        holds.put(
-            "gst.channel.main",
-            target.clone(),
-            2,
-            serde_json::json!({ "values": { "opacity": 0.0, "blend": "normal" } }),
-        );
-        holds.apply_target("gst.channel.main", &identity, &mix, None);
-        holds.apply_target("gst.channel.main", &target, &mix, None);
-        assert_eq!(
-            pad.property::<f64>("alpha"),
-            0.0,
-            "the look group hides the layer"
-        );
-    }
-
-    #[test]
-    fn a_streaming_branch_is_replaced_without_stalling_the_channel() {
-        gst::init().unwrap();
-        let spec = channel_spec(serde_json::json!([color(1, "a", "#ff0000")]));
-        let mut channel = Channel::new(&spec).unwrap();
-        // A headless test run may not be able to start a GL pipeline (no NSApplication); the branch
-        // replacement is the same either way, and the streaming path is covered by the workflow tests.
-        if channel.start().is_err() {
-            eprintln!("SKIPPED the streaming part: the GL pipeline cannot start here");
-        }
-        let _ = channel.pipeline().state(gst::ClockTime::from_seconds(5));
-        let next = channel_spec(serde_json::json!([color(1, "a", "#0000ff")]));
-        channel.reconcile(&next).unwrap();
-        assert_eq!(
-            channel.branches[&(1, Side::A)].side.source,
-            "color=#0000ff",
-            "the branch was replaced"
-        );
-        channel.set_state(gst::State::Null).unwrap();
-    }
-
-    #[test]
-    fn a_backbone_change_needs_a_new_pipeline() {
-        gst::init().unwrap();
-        let spec = channel_spec(serde_json::json!([]));
-        let mut changed = spec.clone();
-        changed.width = 1920;
-        let pipeline = Channel::new(&spec).unwrap();
-        assert!(pipeline.needs_rebuild(&changed));
-        changed.width = 320;
-        assert!(!pipeline.needs_rebuild(&changed));
-    }
-
-    #[test]
-    fn every_layer_has_an_audio_bus_and_a_meter_even_without_sound() {
-        gst::init().unwrap();
-        let mut spec = channel_spec(serde_json::json!([color(1, "a", "#ff0000")]));
-        spec.meter = Some("playout.main.meter".into());
-        let channel = Channel::new(&spec).unwrap();
-        assert!(has(channel.pipeline(), "audiomixer"));
-        assert!(
-            has(channel.pipeline(), "audiotestsrc"),
-            "the silent fallback"
-        );
-        let meter = channel.meter_spec().expect("the meter");
-        assert_eq!(meter.subject, "playout.main.meter");
-        assert_eq!(meter.elements, vec!["lv_1", "master_level"]);
-    }
-
-    #[test]
-    fn sources_are_validated_before_anything_is_built() {
-        let mut spec = channel_spec(serde_json::json!([]));
-        spec.layers = vec![LayerSpec {
-            layer: 1,
-            front: Side::A,
-            a: Some(LayerSideSpec {
-                source: "nonsense".into(),
-                audio: true,
-            }),
-            b: None,
-        }];
-        assert!(spec.validate().is_err());
-        spec.layers[0].a = Some(LayerSideSpec {
-            source: "color=not-a-colour".into(),
-            audio: true,
-        });
-        assert!(spec.validate().is_err());
-    }
-}
+mod tests;

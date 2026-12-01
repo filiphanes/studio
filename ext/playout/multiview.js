@@ -77,9 +77,6 @@ export const LAYOUTS = Object.freeze({
 /** The layout names in menu order (the same order as the layouts: grids, then one main cell, then two). */
 export const layoutNames = Object.freeze(Object.keys(LAYOUTS));
 
-/** Alias for consumers that read the module as a catalog (`layouts['2x2']`). */
-export const layouts = LAYOUTS;
-
 /** Whether `name` is one of the layouts (an own key, so `constructor` is not one). */
 export const isLayout = (name) => typeof name === 'string' && Object.prototype.hasOwnProperty.call(LAYOUTS, name);
 
@@ -90,9 +87,6 @@ export const isLayout = (name) => typeof name === 'string' && Object.prototype.h
 export function layoutCells(name) {
   return isLayout(name) ? LAYOUTS[name] : null;
 }
-
-/** Alias used by the panel and tests when a "cells" name reads better. */
-export const cellsFor = layoutCells;
 
 /** How many cells a layout has, or 0 for an unknown name. */
 export const cellCount = (name) => (isLayout(name) ? LAYOUTS[name].length : 0);

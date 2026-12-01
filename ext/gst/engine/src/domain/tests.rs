@@ -1,0 +1,312 @@
+use super::*;
+
+fn engine() -> (Engine, mpsc::UnboundedReceiver<Write>) {
+    let (inputs, _input_rx) = mpsc::unbounded_channel();
+    let (writes, write_rx) = mpsc::unbounded_channel();
+    let (streams, _stream_rx) = mpsc::channel(4);
+    let (_clock_tx, clock_rx) = watch::channel(None);
+    let engine = Engine::new(
+        inputs,
+        writes,
+        streams,
+        clock_rx,
+        None,
+        Owners::default(),
+        Arc::new(webrtc::Registry::new()),
+        false,
+    );
+    (engine, write_rx)
+}
+
+fn drain(writes: &mut mpsc::UnboundedReceiver<Write>) -> Vec<Write> {
+    let mut out = Vec::new();
+    while let Ok(write) = writes.try_recv() {
+        out.push(write);
+    }
+    out
+}
+
+fn status_message(writes: &[Write], key: &str) -> Option<String> {
+    writes.iter().find_map(|write| match write {
+        Write::Put {
+            key: written,
+            value,
+        } if written == key && value["state"] == "error" => {
+            value["error"]["message"].as_str().map(str::to_string)
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn keys_split_into_primitive_id_and_below() {
+    assert_eq!(
+        UnitKey::parse("gst.producer.in=cam1"),
+        Some((UnitKey::Producer("in=cam1".into()), None))
+    );
+    assert_eq!(
+        UnitKey::parse("gst.producer.in=cam1.transport"),
+        Some((UnitKey::Producer("in=cam1".into()), Some("transport")))
+    );
+    assert_eq!(
+        UnitKey::parse("gst.channel.main.layer.2"),
+        Some((UnitKey::Channel("main".into()), Some("layer.2")))
+    );
+    assert_eq!(
+        UnitKey::parse("gst.channel.main.master"),
+        Some((UnitKey::Channel("main".into()), Some("master")))
+    );
+    assert_eq!(
+        UnitKey::parse("gst.producer.in=cam1.volume"),
+        Some((UnitKey::Producer("in=cam1".into()), Some("volume")))
+    );
+    assert_eq!(UnitKey::parse("gst.graph.x"), None);
+    assert_eq!(UnitKey::parse("gst.producer."), None);
+    assert_eq!(
+        UnitKey::Channel("main".into()).status_key(),
+        "gst.channel.main.status"
+    );
+}
+
+#[test]
+fn an_event_names_its_primitive_and_id() {
+    let event = unit_event(
+        &UnitKey::Producer("ly=main=1=a".into()),
+        Some("playout"),
+        "error",
+        Some("no file"),
+        Some("src"),
+        42.0,
+    );
+    assert_eq!(event["kind"], "producer");
+    assert_eq!(event["id"], "ly=main=1=a");
+    assert_eq!(event["message"], "no file");
+    assert_eq!(event["element"], "src");
+}
+
+#[test]
+fn only_the_meaningful_status_fields_make_a_new_status() {
+    assert!(same_status(
+        &json!({ "state": "playing", "since": 1 }),
+        &json!({ "state": "playing", "since": 2 })
+    ));
+    assert!(!same_status(
+        &json!({ "state": "playing", "since": 1 }),
+        &json!({ "state": "error", "since": 1 })
+    ));
+    assert!(!same_status(
+        &json!({ "state": "playing", "since": 1, "eos": true }),
+        &json!({ "state": "playing", "since": 1 })
+    ));
+}
+
+#[test]
+fn an_invalid_spec_is_a_permanent_build_error() {
+    assert!(
+        invalid_spec("bad json")
+            .downcast_ref::<SpecError>()
+            .is_some()
+    );
+    gst::init().unwrap();
+    let spec: crate::producer::ProducerSpec =
+        serde_json::from_value(json!({ "id": "test", "pipeline": "there-is-no-such-gst-element" }))
+            .unwrap();
+    let err = match crate::producer::Producer::spawn(&spec) {
+        Ok(_) => panic!("an unknown element must fail the parse"),
+        Err(err) => err,
+    };
+    assert!(
+        err.downcast_ref::<SpecError>().is_some(),
+        "a pipeline syntax error must not be retried: {err:#}"
+    );
+}
+
+#[test]
+fn a_spec_id_must_match_its_key() {
+    let (mut engine, mut writes) = engine();
+    let key = UnitKey::Producer("in=mine".into());
+    engine.set(
+        key.clone(),
+        json!({ "id": "in=other", "pipeline": "videotestsrc is-live=true" }),
+    );
+    let unit = engine.units.get(&key).expect("the errored unit");
+    assert!(unit.errored);
+    assert!(unit.live.is_none());
+    let message = status_message(&drain(&mut writes), &key.status_key()).expect("an error status");
+    assert!(message.contains("does not match"), "{message}");
+}
+
+#[test]
+fn malformed_json_is_a_permanent_spec_error() {
+    let (mut engine, mut writes) = engine();
+    let key = UnitKey::Channel("main".into());
+    engine.malformed("gst.channel.main", "expected value at line 1 column 1");
+    let unit = engine.units.get(&key).expect("the errored unit");
+    assert!(unit.errored);
+    let message = status_message(&drain(&mut writes), &key.status_key()).expect("an error status");
+    assert!(message.contains("invalid JSON"), "{message}");
+}
+
+#[test]
+fn an_invalid_replacement_keeps_the_running_unit() {
+    gst::init().unwrap();
+    let good = json!({ "id": "in=keep", "pipeline": "videotestsrc is-live=true pattern=black" });
+    let parsed: crate::producer::ProducerSpec = serde_json::from_value(good.clone()).unwrap();
+    let producer = Producer::spawn(&parsed).unwrap();
+    let (mut engine, mut writes) = engine();
+    let key = UnitKey::Producer("in=keep".into());
+    let mut unit = Unit::new(good.clone(), None, 0, 0);
+    unit.status = Some(json!({ "state": "null", "since": 1 }));
+    unit.live = Some(Live::Producer(producer));
+    engine.units.insert(key.clone(), unit);
+
+    engine.set(key.clone(), json!({ "id": "in=keep", "pipeline": "" }));
+
+    let unit = engine.units.get(&key).expect("the last good unit");
+    assert_eq!(unit.spec, good);
+    assert!(unit.live.is_some());
+    assert_eq!(unit.status.as_ref().unwrap()["state"], "null");
+    assert!(
+        drain(&mut writes)
+            .iter()
+            .all(|write| matches!(write, Write::Publish(_))),
+        "an invalid replacement only reports its error"
+    );
+}
+
+#[test]
+fn an_idle_owner_replacement_tears_down_the_old_unit() {
+    let (mut engine, _writes) = engine();
+    let key = UnitKey::Channel("main".into());
+    let mut old = Unit::new(
+        json!({ "id": "main", "owner": "playout" }),
+        Some("playout".into()),
+        1,
+        0,
+    );
+    old.mount = Some("/main/old".into());
+    let old_stop = old.stop.clone();
+    engine.units.insert(key.clone(), old);
+    owner::track(
+        &mut engine.owners,
+        Event::Change(Change {
+            key: "ext.playout".into(),
+            revision: 1,
+            value: Some(json!({ "status": "stopped" })),
+        }),
+    );
+
+    engine.set(
+        key.clone(),
+        json!({ "id": "main", "owner": "playout", "width": 1280, "height": 720 }),
+    );
+
+    assert!(old_stop.load(Ordering::SeqCst), "the old unit was halted");
+    let unit = engine.units.get(&key).expect("the idle unit");
+    assert!(unit.idle);
+    assert!(unit.mount.is_none());
+    assert!(
+        !unit.stop.load(Ordering::SeqCst),
+        "the idle unit is not stopped"
+    );
+}
+
+#[test]
+fn removing_a_spec_keeps_the_transport_and_deletes_the_status() {
+    let (mut engine, mut writes) = engine();
+    let key = UnitKey::Producer("in=keep".into());
+    engine
+        .transports
+        .insert("in=keep".into(), Follow::new(json!({ "position": 0 })));
+
+    engine.remove(&key);
+
+    assert!(
+        engine.transports.contains_key("in=keep"),
+        "only the transport key forgets the transport"
+    );
+    let status_key = key.status_key();
+    assert!(
+        drain(&mut writes)
+            .iter()
+            .any(|write| matches!(write, Write::Delete { key } if key == &status_key)),
+        "a deleted spec removes its status key"
+    );
+}
+
+#[test]
+fn meter_and_loudness_streams_clear_when_the_spec_goes_away() {
+    let mut unit = Unit::new(Json::Null, None, 0, 0);
+    let meter = MeterSpec {
+        subject: "playout.main.meter".into(),
+        elements: vec!["lv_1".into()],
+    };
+    apply_meter_spec(&mut unit, Some(&meter));
+    assert_eq!(
+        unit.meters
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len(),
+        1
+    );
+    apply_meter_spec(&mut unit, None);
+    assert!(
+        unit.meters
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
+    );
+
+    let loudness = LoudnessSpec {
+        subject: "playout.main.loudness".into(),
+        element: Some("mmeter".into()),
+        interval: 500,
+    };
+    apply_loudness_spec(&mut unit, Some(&loudness));
+    assert_eq!(
+        unit.loudness
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len(),
+        1
+    );
+    apply_loudness_spec(&mut unit, None);
+    assert!(
+        unit.loudness
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_loudness_change_needs_a_rebuild() {
+    let old = json!({ "id": "main" });
+    let same: crate::channel::ChannelSpec = serde_json::from_value(old.clone()).unwrap();
+    assert!(!loudness_changed(&old, &same));
+
+    let new: crate::channel::ChannelSpec =
+        serde_json::from_value(json!({ "id": "main", "loudness": "playout.main.loudness" }))
+            .unwrap();
+    assert!(loudness_changed(&old, &new));
+}
+
+#[tokio::test]
+async fn ready_waits_for_the_initial_replay_barrier() {
+    let (mut engine, _writes) = engine();
+    let (ready_tx, mut ready_rx) = oneshot::channel();
+    let mut ready = Some(ready_tx);
+
+    engine.handle(Input::Kv(Event::Replayed), &mut ready).await;
+    assert!(
+        ready.is_some(),
+        "one pattern's marker does not ready the engine"
+    );
+    assert!(ready_rx.try_recv().is_err());
+
+    engine
+        .handle(Input::InitialReplayComplete, &mut ready)
+        .await;
+    assert!(ready.is_none());
+    assert!(ready_rx.try_recv().is_ok());
+}

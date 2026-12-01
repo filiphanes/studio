@@ -107,3 +107,38 @@ export function routeCycleProblem(routes, { channels = [], layers = new Map() } 
 
 /** `ly:main:10` → `main/10`; `ch:aux` → `aux`. */
 const labelOf = (node) => (node.startsWith('ly:') ? node.slice(3).replace(':', '/') : node.startsWith('ch:') ? node.slice(3) : node);
+
+/** Tarjan's strongly connected components over `ids`: a Map of id → its component's root id. */
+export function stronglyConnected(ids, edgesOf) {
+  const index = new Map();
+  const low = new Map();
+  const stack = [];
+  const onStack = new Set();
+  const comp = new Map();
+  let counter = 0;
+  const visit = (v) => {
+    index.set(v, counter);
+    low.set(v, counter);
+    counter += 1;
+    stack.push(v);
+    onStack.add(v);
+    for (const w of edgesOf(v)) {
+      if (!index.has(w)) {
+        visit(w);
+        low.set(v, Math.min(low.get(v), low.get(w)));
+      } else if (onStack.has(w)) {
+        low.set(v, Math.min(low.get(v), index.get(w)));
+      }
+    }
+    if (low.get(v) === index.get(v)) {
+      let w;
+      do {
+        w = stack.pop();
+        onStack.delete(w);
+        comp.set(w, v);
+      } while (w !== v);
+    }
+  };
+  for (const v of ids) if (!index.has(v)) visit(v);
+  return comp;
+}

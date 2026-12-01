@@ -7,12 +7,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { CONSUMER_DRAFT, PRODUCER_DRAFT } from '../pipelines.js';
+import { CONSUMER_DRAFT, CONSUMER_TEMPLATES, PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
 import {
   channelSpec,
   chooseEncoder,
   consumerSpec,
-  CONSUMER_TEMPLATES,
   decklinkFramerate,
   ENCODERS,
   fileUri,
@@ -27,7 +26,6 @@ import {
   pageUrl,
   parseSrtUri,
   platformOf,
-  PRODUCER_TEMPLATES,
   srtQueueTime,
   SRT_DEFAULT_LATENCY,
 } from '../server/templates.js';
@@ -223,17 +221,8 @@ test('a custom output is the operator’s own chain, and a custom input is one P
   assert.equal(inputRecordProblem({ kind: 'custom', pipeline: '' }), 'a custom input needs a "pipeline"');
 });
 
-test('the UI templates expose the producer and consumer chains the panels pre-fill', () => {
-  const producer = PRODUCER_TEMPLATES.srt({ uri: 'srt://10.0.0.9:9000', latency: 200 });
-  assert.match(producer.pipeline, /^fallbacksrc uri="srt:\/\/10\.0\.0\.9:9000" timeout=2200000000/);
-  assert.deepEqual(producer.has_video, true);
-  assert.deepEqual(producer.has_audio, true);
-  const custom = PRODUCER_TEMPLATES.custom({ pipeline: 'videotestsrc', hasVideo: false, hasAudio: true });
-  assert.deepEqual(custom, { pipeline: 'videotestsrc', has_video: false, has_audio: true });
-  assert.equal(CONSUMER_TEMPLATES.custom({ pipeline: 'videoconvert name=in_v' }).pipeline, 'videoconvert name=in_v');
-  assert.match(CONSUMER_TEMPLATES.file({ location: '/tmp/out.ts' }).sink, /filesink location="\/tmp\/out.ts"/);
-
-  // The panels take both drafts from the shared module, so the UI and the server builders pre-fill one value.
+test('the panels pre-fill their custom drafts from the shared module', () => {
+  // The Inputs and Outputs panels start from the drafts in the shared module, so a draft is defined once.
   assert.deepEqual(PRODUCER_TEMPLATES.custom(PRODUCER_DRAFT), {
     pipeline: PRODUCER_DRAFT.pipeline,
     has_video: true,

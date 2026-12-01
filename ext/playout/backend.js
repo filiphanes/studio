@@ -98,12 +98,17 @@ export async function activate(ctx) {
   let syncPending = false;
   let queue = Promise.resolve();
 
-  /** One serial queue for everything that touches a layer machine: handlers, commands, ticks and statuses. */
+  /**
+   * One serial queue for everything that touches a layer machine: handlers, commands, ticks and statuses.
+   * A command awaits the task, so its failure is the reply; background work uses `enqueue`. A task must never
+   * await `serial` itself: the queue would wait for the task that is waiting for it.
+   */
   function serial(fn) {
     const run = queue.then(fn);
     queue = run.catch((err) => {
       warn(`playout: ${err?.stack ?? err}`);
-      events?.error?.('error', err, { code: 'internal' });
+      // A failed write reports its own key (`applyChanges`); only unexpected background errors are internal here.
+      if (!err?.reported) events?.error?.('error', err, { code: 'internal' });
     });
     return run;
   }
@@ -118,6 +123,18 @@ export async function activate(ctx) {
   }
   function deleteOwn(key) {
     return key.startsWith('playout.') ? params.delete(key) : kv.delete(key);
+  }
+
+  /**
+   * An output lives while its record does. Its `.on` and read-only `.status` are dropped with the record — for
+   * this owner, a foreign writer, a deleted channel or a stale pair replayed after a restart — before the derive
+   * step sees them, so no consumer is built from an `.on` that has no output behind it.
+   */
+  async function dropOutputState(c, o) {
+    const off = ['on', 'status'].map((prop) => `playout.${c}.output.${o}.${prop}`);
+    const present = off.filter((key) => snapshot.has(key));
+    for (const key of present) setSnapshot(key, undefined); // synchronously: the derive runs on the snapshot
+    for (const key of present) await params.delete(key).catch((err) => warn(`playout: ${key}: ${err.message}`));
   }
 
   // The derive step writes `gst.*` raw and playout's own records through params (see server/derive.js).
@@ -184,6 +201,9 @@ export async function activate(ctx) {
       if (output) reportedEvents.delete(`playout.${output[1]}.output.${output[2]}`);
     }
     setSnapshot(key, value, at);
+    // An output's record is its life: deleting it takes `.on` and `.status` with it, whoever deleted it.
+    const deletedOutput = value === undefined ? /^playout\.([^.]+)\.output\.([^.]+)$/.exec(key) : null;
+    if (deletedOutput) void dropOutputState(deletedOutput[1], deletedOutput[2]).catch((err) => warn(`playout: ${key}: ${err.message}`));
     const k = parseKey(key);
     if (k?.kind === 'layer' && k.prop !== 'live') {
       if (meta.initial) {
@@ -267,8 +287,14 @@ export async function activate(ctx) {
     return r;
   }
 
-  /** Write one machine's changes to its keys, and keep the snapshot in step (the tally reads it at once). */
+  /**
+   * Write one machine's changes to its keys, and keep the snapshot in step (the tally reads it at once).
+   * Every change is attempted — one failed key must not leave the rest unwritten — and the failures are then
+   * thrown together, so a command cannot reply with success after a partial write. Background callers are
+   * logged by the serial queue; the per-key events were already emitted here.
+   */
   async function applyChanges(c, n, changes) {
+    const failed = [];
     for (const ch of changes ?? []) {
       const key = `${layerPrefix(c, n)}${ch.prop}`;
       try {
@@ -282,8 +308,13 @@ export async function activate(ctx) {
       } catch (err) {
         warn(`playout: ${key}: ${err.message}`);
         events?.error?.('error', err, { address: key });
+        failed.push({ key, err });
       }
     }
+    if (!failed.length) return;
+    const [first] = failed;
+    const more = failed.length > 1 ? ` (and ${failed.length - 1} more write${failed.length > 2 ? 's' : ''} failed)` : '';
+    throw Object.assign(new Error(`${first.key}: ${first.err?.message ?? first.err}${more}`), { code: 'write-failed', reported: true, failures: failed });
   }
 
   function scheduleStart(c, n) {
@@ -550,8 +581,23 @@ export async function activate(ctx) {
     }
   }
 
+  /**
+   * A `.on`/`.status` pair whose record is gone has no output to belong to (a foreign deletion that the watch
+   * delivered before the record, or a stale pair replayed after a restart). Drop it before the derive runs.
+   */
+  async function pruneOutputState() {
+    for (const [key, entry] of [...snapshot]) {
+      const m = /^playout\.([^.]+)\.output\.([^.]+)\.(on|status)$/.exec(key);
+      if (!m || entry.value === undefined) continue;
+      if (snapshotValue(`playout.${m[1]}.output.${m[2]}`) !== undefined) continue;
+      setSnapshot(key, undefined);
+      await params.delete(key).catch((err) => warn(`playout: ${key}: ${err.message}`));
+    }
+  }
+
   async function syncNow() {
     if (stopped) return;
+    await pruneOutputState();
     probeMediaFiles();
     const active = activeInputs();
     scheduleMediaEnd(active);
@@ -571,6 +617,8 @@ export async function activate(ctx) {
     for (const [key, entry] of snapshot) {
       const m = /^playout\.([^.]+)\.output\.([^.]+)\.on$/.exec(key);
       if (!m) continue;
+      // An orphan `.on` (its record is gone) has no output: never give it a status or a consumer.
+      if (!isObj(snapshotValue(`playout.${m[1]}.output.${m[2]}`))) continue;
       const statusKey = `playout.${m[1]}.output.${m[2]}.status`;
       if (entry.value === true && !snapshot.has(statusKey)) await params.set(statusKey, { state: 'starting', since: now() }).catch(() => {});
       if (entry.value !== true && snapshot.has(statusKey)) {
@@ -831,12 +879,14 @@ export async function activate(ctx) {
         throw Object.assign(new Error(err.message), { code: 409 });
       }
       if (stingers.get(c) === token) {
-        await failStinger(token, err);
+        await serial(() => failStinger(token, err));
       } else if (!stingers.has(c)) {
-        clearStingerTimers(token);
-        await clearStingerLayer(c).catch(() => {});
-        await syncNow().catch(() => {});
-        stingerEvent(token, 'failed', { message: err?.message ?? String(err), code: 'stinger-failed' });
+        await serial(async () => {
+          clearStingerTimers(token);
+          await clearStingerLayer(c).catch(() => {});
+          await syncNow().catch(() => {});
+          stingerEvent(token, 'failed', { message: err?.message ?? String(err), code: 'stinger-failed' });
+        }).catch(() => {});
       }
       throw Object.assign(new Error(err?.message ?? 'the stinger failed'), { code: Number.isInteger(err?.code) ? err.code : 502 });
     }
@@ -844,14 +894,14 @@ export async function activate(ctx) {
     try {
       live = await waitForStingerLive(c, token);
     } catch (err) {
-      await failStinger(token, err);
+      await serial(() => failStinger(token, err));
       throw Object.assign(new Error(err.message), { code: Number.isInteger(err?.code) ? err.code : 504 });
     }
     try {
       plan = planStinger(record, { durationMs: Math.round(live.duration * 1000), startedAt: live.startedAt });
     } catch (err) {
       const e = err instanceof StingerError ? err : new StingerError(502, err?.message ?? 'the stinger failed');
-      await failStinger(token, e);
+      await serial(() => failStinger(token, e));
       throw Object.assign(new Error(e.message), { code: e.code });
     }
     token.plan = plan;
@@ -889,7 +939,18 @@ export async function activate(ctx) {
         if (target) graphStates.set(`${machineKey(target.channel, target.layer)}.${target.side}`, { state: value?.state ?? null, duration: finite(value?.duration) });
         void enqueue(async () => {
           const statusOf = statusTarget(key);
-          const record = statusOf ? (statusOf.kind === 'input' ? snapshot.get(`playout.input.${statusOf.input}`)?.value : snapshot.get(`playout.${statusOf.channel}.output.${statusOf.output}`)?.value) : undefined;
+          let record = statusOf ? (statusOf.kind === 'input' ? snapshot.get(`playout.input.${statusOf.input}`)?.value : snapshot.get(`playout.${statusOf.channel}.output.${statusOf.output}`)?.value) : undefined;
+          if (statusOf?.kind === 'output' && !isObj(record)) {
+            // A deleted output has no status, even though its graph may report one more time while it stops.
+            // The startup replay may not have delivered the record yet: the bucket is the truth then.
+            record = await kv.get(`playout.${statusOf.channel}.output.${statusOf.output}`);
+            if (!isObj(record)) {
+              await params.delete(statusOf.key).catch((err) => warn(`playout: ${statusOf.key}: ${err.message}`));
+              setSnapshot(statusOf.key, undefined);
+              scheduleSync();
+              return;
+            }
+          }
           await derive.route(key, value, record);
           if (target && (machines.has(machineKey(target.channel, target.layer)) || hasKeys(target.channel, target.layer))) {
             await step(target.channel, target.layer, { type: 'graph', side: target.side, state: value?.state ?? null, duration: finite(value?.duration) });
@@ -965,7 +1026,16 @@ export async function activate(ctx) {
 
   // ── commands (T24) ──
   const firstChannel = () => [...channels.entries()].sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0))[0]?.[0] ?? null;
-  const commandChannel = (arg) => (typeof arg?.channel === 'string' && channels.has(arg.channel) ? arg.channel : firstChannel());
+  /**
+   * The channel a command names. No `channel` means the first one by order (a single-channel show needs no
+   * argument); a name that is not in the channel list is a 404, never a silent command on some other channel.
+   */
+  const namedChannel = (arg) => {
+    if (arg?.channel === undefined || arg?.channel === null) return null;
+    if (typeof arg.channel === 'string' && channels.has(arg.channel)) return arg.channel;
+    throw Object.assign(new Error(`channel ${JSON.stringify(arg.channel)} does not exist`), { code: 404 });
+  };
+  const commandChannel = (arg) => namedChannel(arg) ?? firstChannel();
   const commandLayer = (arg) => {
     if (Number.isInteger(arg?.layer) && arg.layer >= 1) return String(arg.layer);
     throw Object.assign(new Error('a layer is required'), { code: 400 });
@@ -983,26 +1053,32 @@ export async function activate(ctx) {
   }
   // ── T33: grid ──
   /**
-   * The route state of a whole grid, so one cell cannot close a cycle through another cell written in the same
-   * command: every current route plus the grid's cells (the caller excludes the candidate itself by passing it to
-   * `writeProblem`, which adds it back once).
+   * The route state of a whole grid as it will be after the command: every route outside the cells the grid
+   * replaces, plus the grid's cells themselves. A route on a replaced cell is gone once the grid is applied, so
+   * it must not take part in the cycle walk (it would report a cycle the final assignment does not have).
    */
   function gridCycleState(c, cells) {
     const routes = [];
     const layers = new Map();
+    const replaced = new Map(cells.map((producer, i) => [i + 1, producer]));
     for (const ch of channels.keys()) layers.set(ch, new Set());
     for (const [snapKey, entry] of snapshot) {
       const m = /^playout\.([^.]+)\.layer\.([^.]+)\.(producer|next)$/.exec(snapKey);
       if (!m || !isObj(entry.value)) continue;
-      if (!layers.has(m[1])) layers.set(m[1], new Set());
-      layers.get(m[1]).add(Number(m[2]));
-      if (entry.value.type === 'route') routes.push({ channel: m[1], layer: Number(m[2]), producer: entry.value });
+      const channel = m[1];
+      const layer = Number(m[2]);
+      // The grid rewrites both the producer and the next of every cell it fills or clears.
+      if (channel === c && replaced.has(layer)) continue;
+      if (!layers.has(channel)) layers.set(channel, new Set());
+      layers.get(channel).add(layer);
+      if (entry.value.type === 'route') routes.push({ channel, layer, producer: entry.value });
     }
     if (!layers.has(c)) layers.set(c, new Set());
-    cells.forEach((producer, i) => {
-      layers.get(c).add(i + 1);
-      if (isObj(producer) && producer.type === 'route') routes.push({ channel: c, layer: i + 1, producer });
-    });
+    for (const [layer, producer] of replaced) {
+      if (!isObj(producer)) continue; // a cleared cell leaves no layer node behind
+      layers.get(c).add(layer);
+      if (producer.type === 'route') routes.push({ channel: c, layer, producer });
+    }
     return { routes, channels: [...layers.keys()], layers };
   }
 
@@ -1024,9 +1100,10 @@ export async function activate(ctx) {
       const cell = cells[i];
       if (cell === null) continue;
       const key = `playout.${arg.channel}.layer.${i + 1}.producer`;
-      // writeProblem resolves the manifest's $defs, the per-type fields and the route cycle; its state already
-      // holds the candidate, so a duplicate edge in the cycle walk is harmless.
-      const bad = writeProblem(schemas, key, cell, state);
+      // Every other final route is in the state; `writeProblem` adds this candidate back once, so each cell is
+      // checked against exactly the assignment the whole command is about to write.
+      const others = { ...state, routes: state.routes.filter((r) => !(r.channel === arg.channel && r.layer === i + 1)) };
+      const bad = writeProblem(schemas, key, cell, others);
       if (bad) return bad;
     }
     return null;
@@ -1141,6 +1218,7 @@ export async function activate(ctx) {
    * `grid` (§2.5): writes layers 1…n as the cells of a layout, plus the overlay page on layer 17 when asked.
    * A null (or missing) cell clears its layer, so a rebuilt grid never leaves a stale producer. The layer
    * machine's owner paths write through params, so the manifest checks every producer and transform.
+   * The command entry point queues it, so the whole grid is one task on the serial queue.
    */
   async function runGrid(arg) {
     const bad = gridProblem(arg);
@@ -1148,32 +1226,30 @@ export async function activate(ctx) {
     const c = arg.channel;
     const rects = layoutCells(arg.layout);
     const cells = rects.map((_, i) => arg.cells[i] ?? null);
-    await serial(async () => {
-      for (let i = 0; i < rects.length; i += 1) {
-        const n = String(i + 1);
-        const cell = cells[i];
-        if (cell === null) {
-          // Every key of the layer goes, not only the producer: a stale label or transform must not outlive it.
-          await step(c, n, { type: 'command', name: 'clear' });
-          continue;
-        }
-        await step(c, n, { type: 'take', producer: cell });
-        // A built cell is visible: a layer left off by an earlier take must not stay black in the grid.
-        await step(c, n, { type: 'set', prop: 'on', value: true });
-        await step(c, n, { type: 'set', prop: 'label', value: gridLabel(cell) });
-        await step(c, n, { type: 'set', prop: 'transform', value: gridTransform(c, n, rects[i], cell) });
+    for (let i = 0; i < rects.length; i += 1) {
+      const n = String(i + 1);
+      const cell = cells[i];
+      if (cell === null) {
+        // Every key of the layer goes, not only the producer: a stale label or transform must not outlive it.
+        await step(c, n, { type: 'command', name: 'clear' });
+        continue;
       }
-      const overlayLayer = String(OVERLAY_LAYER);
-      if (arg.overlay === true) {
-        await step(c, overlayLayer, { type: 'set', prop: 'on', value: true });
-        await step(c, overlayLayer, { type: 'set', prop: 'transform', value: { ...FULL_FRAME } });
-        await step(c, overlayLayer, { type: 'take', producer: { type: 'page', url: overlayUrl(c) } });
-      } else if (isOverlayPage(snapshotValue(`${layerPrefix(c, OVERLAY_LAYER)}producer`))) {
-        // Only our own overlay page: a layer 17 the operator filled with something else is not the grid's.
-        await step(c, overlayLayer, { type: 'command', name: 'clear' });
-      }
-      await syncNow();
-    });
+      await step(c, n, { type: 'take', producer: cell });
+      // A built cell is visible: a layer left off by an earlier take must not stay black in the grid.
+      await step(c, n, { type: 'set', prop: 'on', value: true });
+      await step(c, n, { type: 'set', prop: 'label', value: gridLabel(cell) });
+      await step(c, n, { type: 'set', prop: 'transform', value: gridTransform(c, n, rects[i], cell) });
+    }
+    const overlayLayer = String(OVERLAY_LAYER);
+    if (arg.overlay === true) {
+      await step(c, overlayLayer, { type: 'set', prop: 'on', value: true });
+      await step(c, overlayLayer, { type: 'set', prop: 'transform', value: { ...FULL_FRAME } });
+      await step(c, overlayLayer, { type: 'take', producer: { type: 'page', url: overlayUrl(c) } });
+    } else if (isOverlayPage(snapshotValue(`${layerPrefix(c, OVERLAY_LAYER)}producer`))) {
+      // Only our own overlay page: a layer 17 the operator filled with something else is not the grid's.
+      await step(c, overlayLayer, { type: 'command', name: 'clear' });
+    }
+    await syncNow();
     return { channel: c, layout: arg.layout, layers: rects.length, overlay: arg.overlay === true };
   }
 
@@ -1221,33 +1297,41 @@ export async function activate(ctx) {
     return { channel: wanted, layout, inputs: Math.min(inputs.length, rects.length), layers: rects.length, overlay };
   }
 
+  /** `clear`: every layer of the channel, or only the named one (its clip's stinger is cancelled first). */
+  async function clearLayers(arg) {
+    const c = commandChannel(arg);
+    if (!c) throw Object.assign(new Error('no playout channel'), { code: 404 });
+    const list = arg?.layer !== undefined ? [commandLayer(arg)] : [...new Set([...snapshot.keys()].filter((k) => k.startsWith(`playout.${c}.layer.`)).map((k) => k.split('.')[3]))];
+    cancelStingerFor(c, arg?.layer !== undefined ? Number(list[0]) : null, 'cancelled');
+    for (const n of list) if (hasKeys(c, n)) await step(c, n, { type: 'command', name: 'clear' });
+    await syncNow();
+    return { channel: c, layers: list.map(Number) };
+  }
+
+  /** `stopOutputs`: every channel's outputs, or one named channel's. A named channel must exist. */
+  async function stopAllOutputs(arg) {
+    const wanted = namedChannel(arg); // null: every channel
+    const keys = [...snapshot.keys()].filter((k) => {
+      const m = /^playout\.([^.]+)\.output\.[^.]+\.on$/.exec(k);
+      return m && (!wanted || m[1] === wanted);
+    });
+    for (const key of keys) if (snapshotValue(key) === true) await params.set(key, false);
+    await syncNow();
+    return { outputs: keys.length };
+  }
+
+  // Every mutation command is one serial task: commands queue with the handlers, ticks and statuses instead of
+  // racing them, and a failure (including a failed key write) rejects the request instead of being swallowed.
   const commandRuns = {
-    grid: runGrid,
-    multiview: runMultiview,
-    play: (arg) => layerCommand('play', arg),
-    cut: (arg) => layerCommand('cut', arg),
-    stop: (arg) => layerCommand('stop', arg),
-    pause: (arg) => layerCommand('pause', arg),
-    stinger: (arg) => startStinger(arg),
-    clear: async (arg) => {
-      const c = commandChannel(arg);
-      if (!c) throw Object.assign(new Error('no playout channel'), { code: 404 });
-      const list = arg?.layer !== undefined ? [commandLayer(arg)] : [...new Set([...snapshot.keys()].filter((k) => k.startsWith(`playout.${c}.layer.`)).map((k) => k.split('.')[3]))];
-      cancelStingerFor(c, arg?.layer !== undefined ? Number(list[0]) : null, 'cancelled');
-      for (const n of list) if (hasKeys(c, n)) await step(c, n, { type: 'command', name: 'clear' });
-      await syncNow();
-      return { channel: c, layers: list.map(Number) };
-    },
-    stopOutputs: async (arg) => {
-      const wanted = typeof arg?.channel === 'string' && channels.has(arg.channel) ? arg.channel : null;
-      const keys = [...snapshot.keys()].filter((k) => {
-        const m = /^playout\.([^.]+)\.output\.[^.]+\.on$/.exec(k);
-        return m && (!wanted || m[1] === wanted);
-      });
-      for (const key of keys) if (snapshotValue(key) === true) await params.set(key, false);
-      await syncNow();
-      return { outputs: keys.length };
-    },
+    grid: (arg) => serial(() => runGrid(arg)),
+    multiview: (arg) => serial(() => runMultiview(arg)),
+    play: (arg) => serial(() => layerCommand('play', arg)),
+    cut: (arg) => serial(() => layerCommand('cut', arg)),
+    stop: (arg) => serial(() => layerCommand('stop', arg)),
+    pause: (arg) => serial(() => layerCommand('pause', arg)),
+    stinger: (arg) => startStinger(arg), // it queues its start and cleanup phases; waiting for the clip stays outside
+    clear: (arg) => serial(() => clearLayers(arg)),
+    stopOutputs: (arg) => serial(() => stopAllOutputs(arg)),
   };
   const commandStop = ctx.commands?.registerAll ? await ctx.commands.registerAll(commandRuns) : null;
 

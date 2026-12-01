@@ -173,11 +173,17 @@ test('reserved ids: the SDK guard reserves only the §2.5 channel ids', () => {
   assert.ok(reserved.has('input') && reserved.has('engine'), JSON.stringify([...reserved]));
 });
 
-test('input ids: master and live are refused, as are malformed ids', () => {
+test('input ids: channel-key collisions and malformed ids are refused', () => {
   const schemas = createSchemas(manifest);
-  assert.equal(keyProblem('playout.input.master')?.code, 'reserved');
-  assert.equal(keyProblem('playout.input.live')?.code, 'reserved');
-  assert.equal(keyProblem('playout.input.master.status')?.code, 'reserved');
+  for (const id of ['master', 'masterProcessor', 'live', 'stinger', 'output', 'layer']) {
+    assert.equal(keyProblem(`playout.input.${id}`)?.code, 'reserved', id);
+    assert.equal(keyProblem(`playout.input.${id}.status`)?.code, 'reserved', `${id}.status`);
+    assert.equal(writeProblem(schemas, `playout.input.${id}`, {})?.code, 'reserved', id);
+  }
+  // These addresses really do collide with channel schemas; reserving them avoids different client-side matches.
+  assert.equal(matchSchema(schemas.entries, 'kv', 'playout.input.stinger').pattern, 'playout.*.stinger');
+  const collisions = schemas.entries.filter((e) => e.kind === 'kv' && matchSubject(e.pattern, 'playout.input.output.status')).map((e) => e.pattern);
+  assert.ok(collisions.includes('playout.input.*.status') && collisions.includes('playout.*.output.*'));
   assert.equal(keyProblem('playout.input.a=b')?.code, 'invalid-id');
   assert.equal(keyProblem('playout.input.cam1'), null);
   // live also matches the read-only channel record, so the SDK refuses a client write before the backend sees it.

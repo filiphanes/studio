@@ -494,3 +494,167 @@ test('backend: a stinger without beneath takes the program layer next as it stoo
     await fs.promises.rm(dir, { recursive: true, force: true });
   }
 });
+
+// ── T24: a command's channel argument ──
+
+const AUX = { ...CHANNEL, name: 'Aux', order: 1, tally: false };
+const srt = (port) => ({ name: `SRT ${port}`, kind: 'srt', mode: 'listener', url: `srt://0.0.0.0:${port}` });
+const GST_STATUS = {
+  gpu: { backend: 'metal', adapter: 'Apple M', software: false },
+  browser: null,
+  display: { available: true },
+  elements: { appsink: true, autoaudiosink: true, vtenc_h264_hw: true, avenc_aac: true },
+  encoders: { video: ['vtenc_h264_hw'], audio: ['avenc_aac'] },
+};
+
+test('backend: a named channel that does not exist is a 404 for every command, never the first channel', async () => {
+  const b = await startBackend({
+    'channel.playout.main': CHANNEL,
+    'channel.playout.aux': AUX,
+    'playout.main.layer.10.producer': color('#101010'),
+    'playout.aux.layer.10.producer': color('#202020'),
+    'playout.main.output.m': srt(9201),
+    'playout.main.output.m.on': true,
+    'playout.aux.output.x': srt(9202),
+    'playout.aux.output.x.on': true,
+  });
+  try {
+    const unknown = { channel: 'nope', layer: 10 };
+    for (const command of ['play', 'cut', 'stop', 'pause', 'clear']) {
+      await assert.rejects(b.run(command, unknown), (err) => err.code === 404 && /nope/.test(err.message), `${command} refuses an unknown channel`);
+    }
+    await assert.rejects(b.run('stopOutputs', { channel: 'nope' }), (err) => err.code === 404);
+    await assert.rejects(b.run('stinger', { channel: 'nope' }), (err) => err.code === 404);
+    await assert.rejects(b.run('grid', { channel: 'nope', layout: '2x2', cells: [] }), (err) => err.code === 404);
+    // Nothing on either channel was touched: the unknown name never fell back to `main`.
+    assert.equal(b.kv.store.get('playout.main.output.m.on'), true);
+    assert.equal(b.kv.store.get('playout.aux.output.x.on'), true);
+    assert.deepEqual(b.kv.store.get('playout.main.layer.10.producer'), color('#101010'));
+    assert.deepEqual(b.kv.store.get('playout.aux.layer.10.producer'), color('#202020'));
+  } finally {
+    b.stop();
+  }
+});
+
+test('backend: an omitted channel means the first by order; stopOutputs then targets every channel', async () => {
+  const b = await startBackend({
+    'channel.playout.main': CHANNEL,
+    'channel.playout.aux': AUX,
+    'playout.main.layer.10.producer': color('#101010'),
+    'playout.aux.layer.10.producer': color('#202020'),
+    'playout.main.output.m': srt(9203),
+    'playout.main.output.m.on': true,
+    'playout.aux.output.x': srt(9204),
+    'playout.aux.output.x.on': true,
+  });
+  try {
+    // stop without a channel acts on `main`, the first by order, and leaves `aux` alone.
+    await b.run('stop', { layer: 10 });
+    await until(() => b.kv.store.get('playout.main.layer.10.producer') === null, { what: 'main stopped' });
+    assert.deepEqual(b.kv.store.get('playout.aux.layer.10.producer'), color('#202020'));
+    // clear with a named channel acts on that channel, not on the first one.
+    await b.run('clear', { channel: 'aux' });
+    await until(() => !b.kv.store.has('playout.aux.layer.10.producer'), { what: 'aux cleared' });
+    assert.ok(b.kv.store.has('playout.main.layer.10.producer'), 'main was not cleared by the named aux command');
+    // clear without a channel acts on the first by order.
+    await b.run('clear', {});
+    await until(() => !b.kv.store.has('playout.main.layer.10.producer'), { what: 'main cleared' });
+    // stopOutputs with a name stops only that channel; without one it stops them all.
+    await b.run('stopOutputs', { channel: 'aux' });
+    assert.equal(b.kv.store.get('playout.aux.output.x.on'), false);
+    assert.equal(b.kv.store.get('playout.main.output.m.on'), true, 'the other channel stayed on');
+    await b.run('stopOutputs');
+    assert.equal(b.kv.store.get('playout.main.output.m.on'), false);
+  } finally {
+    b.stop();
+  }
+});
+
+// ── T25/T26 output lifecycle ──
+
+test('backend: deleting an output record drops its .on and .status and never rebuilds the consumer', async () => {
+  const b = await startBackend({
+    'channel.playout.main': CHANNEL,
+    'gst.status': GST_STATUS,
+    'playout.main.output.srt1': srt(9205),
+    'playout.main.output.srt1.on': true,
+  });
+  try {
+    await until(
+      () => b.kv.store.get('playout.main.output.srt1.status')?.state === 'starting' && b.kv.store.has('gst.consumer.out=main=srt1'),
+      { what: 'the running output, its status and its consumer' },
+    );
+    // A foreign deletion (another tool, a panel that only wrote the record) leaves no record behind.
+    await b.kv.delete('playout.main.output.srt1');
+    await until(() => !b.kv.store.has('playout.main.output.srt1.on') && !b.kv.store.has('playout.main.output.srt1.status'), {
+      what: 'the orphan .on and .status cleaned',
+    });
+    await until(() => !b.kv.store.has('gst.consumer.out=main=srt1'), { what: 'the consumer graph removed' });
+    // The stopping graph may report one more status: it must not bring the read-only record back.
+    await b.kv.put('gst.consumer.out=main=srt1.status', { state: 'live', since: Date.now() });
+    await settle(200);
+    assert.equal(b.kv.store.has('playout.main.output.srt1.status'), false, 'no status for a deleted output');
+    assert.equal(b.kv.store.has('playout.main.output.srt1.on'), false, 'no on for a deleted output');
+    assert.equal(b.kv.store.has('gst.consumer.out=main=srt1'), false, 'no consumer for a deleted output');
+  } finally {
+    b.stop();
+  }
+});
+
+test('backend: a restart prunes an output .on/.status whose record is gone', async () => {
+  const b = await startBackend({
+    'channel.playout.main': CHANNEL,
+    'gst.status': GST_STATUS,
+    'playout.main.output.gone.on': true,
+    'playout.main.output.gone.status': { state: 'live', since: 1 },
+    'gst.consumer.out=main=gone': { owner: 'playout', pipeline: 'fakesink' },
+    'playout.main.output.kept': srt(9206),
+    'playout.main.output.kept.on': true,
+  });
+  try {
+    await until(() => !b.kv.store.has('playout.main.output.gone.on') && !b.kv.store.has('playout.main.output.gone.status'), {
+      what: 'the stale output state pruned after the restart',
+    });
+    await until(() => !b.kv.store.has('gst.consumer.out=main=gone'), { what: 'the orphan consumer removed' });
+    // A real output survives, with its status and consumer.
+    assert.equal(b.kv.store.get('playout.main.output.kept.on'), true);
+    await until(() => b.kv.store.has('playout.main.output.kept.status') && b.kv.store.has('gst.consumer.out=main=kept'), {
+      what: 'the kept output rebuilt',
+    });
+  } finally {
+    b.stop();
+  }
+});
+
+// ── T24: one serial queue, and a command reports a failed write ──
+
+test('backend: a command rejects when a layer write fails; the queue keeps serving the next command', async () => {
+  const b = await startBackend({ 'channel.playout.main': CHANNEL });
+  try {
+    const put = b.kv.put;
+    let failures = 1;
+    b.kv.put = async (key, value, opts) => {
+      if (failures > 0 && key === 'playout.main.layer.2.transform') {
+        failures -= 1;
+        throw Object.assign(new Error('bucket unavailable'), { code: 'unavailable' });
+      }
+      return put(key, value, opts);
+    };
+    await assert.rejects(
+      b.run('grid', { channel: 'main', layout: '2x2', cells: [color('#ff0000'), color('#00ff00')], overlay: false }),
+      (err) => err.code === 'write-failed' && /bucket unavailable/.test(err.message),
+      'the grid reports the failed write instead of success',
+    );
+    assert.equal(failures, 0);
+    assert.ok(
+      b.events.some((e) => e.code === 'unavailable' && e.address === 'playout.main.layer.2.transform'),
+      `the failed key is reported as an event (${JSON.stringify(b.events)})`,
+    );
+    // The machine advanced and left a partial grid: the next command still runs and repairs it.
+    await b.run('grid', { channel: 'main', layout: '2x2', cells: [color('#0000ff')], overlay: false });
+    assert.deepEqual(b.kv.store.get('playout.main.layer.1.producer'), color('#0000ff'));
+    assert.equal(b.kv.store.has('playout.main.layer.2.producer'), false, 'the retried grid cleared the partial cell');
+  } finally {
+    b.stop();
+  }
+});

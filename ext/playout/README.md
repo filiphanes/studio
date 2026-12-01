@@ -68,13 +68,16 @@ enum names it (`$defs.producer`, no JSON `type` so that null is allowed), and th
 each type needs. The transition is `$defs.transition`; commands take `$defs.layerArg` = `{ channel?, layer }`.
 
 **Ids.** Channel ids `input` and `engine` are reserved by the SDK guard (`reservedChannelIds`). Input ids
-`master` and `live` are refused (they would read as `playout.<c>.master|live`); input and output ids follow
+`layer`, `output`, `master`, `masterProcessor`, `live` and `stinger` are refused because the input record or its
+status would collide with a channel-level wildcard key; input and output ids follow
 `[a-z0-9][a-z0-9_-]*` (graph ids use `=` as their separator), and layer tokens are plain integers ≥ 1.
 
 **Writes.** Every client write is checked against its schema with the manifest's `$defs` resolved, then for
 what a schema cannot say (the reserved ids, the fields per producer type, a route that would close a cycle); a
 refused write is restored to its last good value with `event.playout.error`
-(`code: invalid | reserved | invalid-id | cycle`, `address`: the key). See `server/interface.js`.
+(`code: invalid | reserved | invalid-id | cycle`, `address`: the key). See `server/interface.js`. Derived GST records
+are adopted and deleted only when their base spec has `owner: "playout"`; another owner's channel and runtime records
+are left alone, and a desired key owned by someone else is reported with `code: owner` instead of overwritten.
 
 **`playout.schema`** (request): with `{ address, actions }` (the Rundown's `x-ui.remote`) it returns the
 producer editor for a layer's `producer`/`next` (only the fields of the type in the cue's value, the input and

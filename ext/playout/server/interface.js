@@ -18,8 +18,12 @@ const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)
 export const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 /** A layer is an integer z-order ≥ 1, written as its plain decimal token (`10`, not `010`). */
 export const LAYER_RE = /^[1-9][0-9]{0,8}$/;
-/** `playout.input.master|live` would match the channel patterns `playout.*.master|live` (§2.5). */
-export const RESERVED_INPUT_IDS = Object.freeze(['master', 'live']);
+/**
+ * Input ids that would make the input record or one of its outputs collide with a channel-level key. Reserve the
+ * structural words as a group: `playout.input.stinger` is also `playout.*.stinger`, and `playout.input.output.status`
+ * is also `playout.*.output.*`. Wildcard specificity alone cannot make those addresses unambiguous to every client.
+ */
+export const RESERVED_INPUT_IDS = Object.freeze(['layer', 'output', 'master', 'masterProcessor', 'live', 'stinger']);
 
 /** The fields each producer type takes besides `type` and `transition` (§2.5 Producer table). */
 export const PRODUCER_FIELDS = Object.freeze({

@@ -25,8 +25,9 @@
  * the loop and the resolution walks an acyclic graph and terminates. A route through a channel with `tally: false`
  * still counts for the tally channel that shows it: only the tally flag decides which channels feed the input tally.
  */
-import { canon } from './derive.js';
+import { canon } from './canon.js';
 import { LAYER_RE } from './interface.js';
+import { stronglyConnected } from './routes.js';
 
 /** The KV keys this module writes. */
 export const liveKey = (channel) => `playout.${channel}.live`;
@@ -89,7 +90,7 @@ export function tallyOutputs(state) {
     const { producer, next } = nodes.get(id);
     return [...new Set([...targetsOf(producer), ...targetsOf(next)])];
   };
-  const comp = components([...nodes.keys()], edgesOf);
+  const comp = stronglyConnected([...nodes.keys()], edgesOf);
   const cut = (from, to) => comp.get(from) === comp.get(to);
 
   /** `[from, to, …, from]`: the cycle through the cut edge `from → to`, found by a breadth-first walk back to `from`. */
@@ -185,37 +186,3 @@ export function diffOutputs(previous, next) {
   return { writes, deletes };
 }
 
-/** Tarjan's strongly connected components over `ids` (edges from `edgesOf`): a Map id → the root id of its component. */
-function components(ids, edgesOf) {
-  const index = new Map();
-  const low = new Map();
-  const stack = [];
-  const onStack = new Set();
-  const comp = new Map();
-  let counter = 0;
-  const visit = (v) => {
-    index.set(v, counter);
-    low.set(v, counter);
-    counter += 1;
-    stack.push(v);
-    onStack.add(v);
-    for (const w of edgesOf(v)) {
-      if (!index.has(w)) {
-        visit(w);
-        low.set(v, Math.min(low.get(v), low.get(w)));
-      } else if (onStack.has(w)) {
-        low.set(v, Math.min(low.get(v), index.get(w)));
-      }
-    }
-    if (low.get(v) === index.get(v)) {
-      let w;
-      do {
-        w = stack.pop();
-        onStack.delete(w);
-        comp.set(w, v);
-      } while (w !== v);
-    }
-  };
-  for (const v of ids) if (!index.has(v)) visit(v);
-  return comp;
-}

@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { matchSubject } from '../../../public/subject.js';
-import { createDerive, desiredKeys, eventFor, eventNews, inputStatus, statusInfo, statusTarget } from '../server/derive.js';
+import { createDerive, desiredKeys, eventFor, eventNews, inputStatus, outputStatus, statusInfo, statusTarget } from '../server/derive.js';
 
 function fakeKv() {
   const data = new Map();
@@ -376,6 +376,56 @@ test('a missing optional runtime writes unavailable, not error, and clears when 
   assert.deepEqual(back.problems, []);
   assert.ok(kv.data.has('gst.producer.in=cam'));
   assert.equal(kv.data.has('playout.input.cam.status'), false);
+});
+
+test('an invalidated derived key is healed after a foreign overwrite', async () => {
+  const kv = fakeKv();
+  const derive = createDerive(kv, OPTS);
+  await derive.sync(base());
+  const key = 'gst.channel.main';
+  const foreign = { ...kv.data.get(key).value, width: 640 };
+  kv.seed(key, foreign);
+  derive.forget([key]);
+  await derive.sync(base());
+  assert.equal(kv.data.get(key).value.width, 1920);
+  assert.equal(kv.data.get(key).value.owner, 'playout');
+});
+
+test('derive leaves another owner’s channel and its runtime records alone', async () => {
+  const kv = fakeKv();
+  kv.seed('gst.channel.other', { owner: 'other', id: 'other', layers: [] });
+  kv.seed('gst.channel.other.layer.10', { elements: { foreign: true } });
+  kv.seed('gst.channel.stale', { owner: 'playout', id: 'stale', layers: [] });
+  const res = await createDerive(kv, OPTS).sync(base());
+  assert.deepEqual(res.problems, []);
+  assert.ok(kv.data.has('gst.channel.other'));
+  assert.ok(kv.data.has('gst.channel.other.layer.10'));
+  assert.equal(kv.data.has('gst.channel.stale'), false);
+});
+
+test('derive reports an ownership conflict instead of overwriting the other owner', async () => {
+  const kv = fakeKv();
+  const foreign = { owner: 'other', id: 'main', layers: [] };
+  kv.seed('gst.channel.main', foreign);
+  kv.seed('gst.channel.main.layer.10', { elements: { foreign: true } });
+  const res = await createDerive(kv, OPTS).sync(base());
+  assert.deepEqual(res.problems.map((p) => p.code), ['owner']);
+  assert.deepEqual(kv.data.get('gst.channel.main').value, foreign);
+  assert.deepEqual(kv.data.get('gst.channel.main.layer.10').value, { elements: { foreign: true } });
+});
+
+test('early null statuses preserve connecting and starting until the graph settles', async () => {
+  assert.deepEqual(inputStatus({ state: null, since: 1100 }, null, { state: 'connecting', since: 1000 }), { state: 'connecting', since: 1100 });
+  assert.deepEqual(outputStatus({ state: null, since: 1100 }, { state: 'starting', since: 1000 }), { state: 'starting', since: 1100 });
+  assert.deepEqual(inputStatus({ state: 'idle', since: 1200 }, null, { state: 'connecting', since: 1000 }), { state: 'idle', since: 1200 });
+  const kv = fakeKv();
+  kv.seed('playout.input.cam.status', { state: 'connecting', since: 1000 });
+  kv.seed('playout.main.output.stream.status', { state: 'starting', since: 1000 });
+  const derive = createDerive(kv, OPTS);
+  await derive.route('gst.producer.in=cam.status', { state: null, since: 1100 });
+  await derive.route('gst.consumer.out=main=stream.status', { state: null, since: 1100 });
+  assert.equal(kv.data.get('playout.input.cam.status').value.state, 'connecting');
+  assert.equal(kv.data.get('playout.main.output.stream.status').value.state, 'starting');
 });
 
 test('statusInfo reports the DeckLink device and mode, and nothing for other kinds', async () => {

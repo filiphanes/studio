@@ -3,33 +3,27 @@
 //! to NULL (PLAYOUT §2.3, "Owner idling").
 
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
 
 use crate::kv::Event;
 
-/// The last status of each owner, by owner id.
+/// The last status of each owner, by owner id. The engine is the only reader and writer (one event queue),
+/// so a plain map is enough; no lock or shared handle is needed.
 #[derive(Clone, Default)]
-pub struct Owners(Arc<RwLock<HashMap<String, String>>>);
+pub struct Owners(HashMap<String, String>);
 
 impl Owners {
-    fn set(&self, owner: &str, status: Option<String>) {
-        let mut map = self
-            .0
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    fn set(&mut self, owner: &str, status: Option<String>) {
         match status {
-            Some(status) => map.insert(owner.to_owned(), status),
-            None => map.remove(owner),
+            Some(status) => self.0.insert(owner.to_owned(), status),
+            None => self.0.remove(owner),
         };
     }
 
     /// Whether the owner's record says it is not running. An owner with no record is not idle.
     pub fn is_idle(&self, owner: &str) -> bool {
-        let map = self
-            .0
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        map.get(owner).is_some_and(|status| is_idle_status(status))
+        self.0
+            .get(owner)
+            .is_some_and(|status| is_idle_status(status))
     }
 }
 
@@ -45,7 +39,7 @@ pub fn owner_of(key: &str) -> Option<&str> {
 }
 
 /// Applies one `ext.>` event to `owners` now (the engine calls this for the record it just received).
-pub fn track(owners: &Owners, event: Event) {
+pub fn track(owners: &mut Owners, event: Event) {
     let Event::Change(change) = event else {
         return;
     };
@@ -62,34 +56,4 @@ pub fn track(owners: &Owners, event: Event) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_status_key_names_an_owner() {
-        assert_eq!(owner_of("ext.gst"), Some("gst"));
-        assert_eq!(owner_of("ext.gst.ready"), None);
-        assert_eq!(owner_of("ext."), None);
-        assert_eq!(owner_of("gst.producer.main"), None);
-    }
-
-    #[test]
-    fn disabled_and_stopped_owners_are_idle() {
-        assert!(is_idle_status("disabled"));
-        assert!(is_idle_status("stopped"));
-        assert!(!is_idle_status("running"));
-        assert!(!is_idle_status("starting"));
-    }
-
-    #[test]
-    fn an_owner_without_a_record_is_not_idle() {
-        let owners = Owners::default();
-        assert!(!owners.is_idle("playout"));
-        owners.set("playout", Some("stopped".into()));
-        assert!(owners.is_idle("playout"));
-        owners.set("playout", Some("running".into()));
-        assert!(!owners.is_idle("playout"));
-        owners.set("playout", None);
-        assert!(!owners.is_idle("playout"));
-    }
-}
+mod tests;

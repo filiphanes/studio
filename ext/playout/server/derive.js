@@ -36,6 +36,9 @@ import { layerPad, layerProducerId, layerRuntimeKey, masterRuntimeKey } from './
 import { routeCycleProblem, routeSourceName } from './routes.js';
 import { layerTransport, transportKey, inputHold, inputTransport, inputTransportKey, inputVolumeKey } from './transport.js';
 import { DB_FLOOR, linearToDb, compElementProps, eqElementProps, gateElementProps, masterProcessorElementProps, neutralComp, neutralEq, neutralGate, neutralMasterProcessor } from '../audio.js';
+import { canon } from './canon.js';
+
+export { canon } from './canon.js';
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const finite = (v) => (Number.isFinite(v) ? v : undefined);
@@ -46,16 +49,6 @@ const GRAPH_STORE = 'gst.>';
 const stripOf = (status) =>
   status?.elements?.['stromdsp-gate'] === true && status?.elements?.['stromdsp-compressor'] === true && status?.elements?.['stromdsp-equalizer'] === true;
 const masterFxOf = (status) => status?.elements?.['stromdsp-broadcastprocessor'] === true;
-
-/** A value as canonical text, object keys sorted, so equal values compare equal whatever their key order. */
-export function canon(value) {
-  return JSON.stringify(sorted(value));
-}
-function sorted(v) {
-  if (Array.isArray(v)) return v.map(sorted);
-  if (!isObj(v)) return v;
-  return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])]));
-}
 
 /** `gst.<kind>.<id>[.<rest>]` → `{ kind, id, rest }`, or null for any other key. */
 function primitiveKey(key) {
@@ -409,10 +402,10 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
     return run;
   };
 
-  async function adopt(snapshot, entries, stored) {
+  async function adopt(snapshot, entries, stored, owned) {
     for (const key of stored) {
       const want = entries.get(key);
-      if (!want || !derivedKey(key)) continue;
+      if (!want || !owned(key)) continue;
       if (canon(await kv.get(key)) === want.text) written.set(key, want.text);
     }
     for (const [key, e] of entries) {
@@ -434,20 +427,47 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
 
     const changed = [...entries].some(([key, e]) => !e.fast && written.get(key) !== e.text) || [...written.keys()].some((key) => !entries.has(key));
     const stored = !started || changed ? new Set(await kv.keys(GRAPH_STORE)) : null;
+    const owners = new Map();
+    if (stored) {
+      await Promise.all(
+        [...stored]
+          .filter((key) => derivedKey(key) && primitiveKey(key)?.rest === '')
+          .map(async (key) => owners.set(key, (await kv.get(key))?.owner)),
+      );
+    }
+    const baseOf = (key) => {
+      const k = primitiveKey(key);
+      return k ? `gst.${k.kind}.${k.id}` : key;
+    };
+    const owned = (key) => {
+      if (!derivedKey(key)) return false;
+      const base = baseOf(key);
+      // An existing base record decides ownership, including for its runtime children. A new record is ours when
+      // the desired spec says so. An orphaned runtime key keeps the old namespace-based cleanup behaviour.
+      if (owners.has(base)) return owners.get(base) === OWNER;
+      return entries.get(base)?.value?.owner !== undefined ? entries.get(base).value.owner === OWNER : true;
+    };
+    if (stored) {
+      for (const key of stored) {
+        if (!entries.has(key) || primitiveKey(key)?.rest !== '' || owners.get(key) === OWNER) continue;
+        problems.push({ kind: primitiveKey(key).kind, address: key, code: 'owner', message: `${key} belongs to ${JSON.stringify(owners.get(key) ?? 'another owner')}, not ${OWNER}` });
+      }
+    }
     if (!started) {
-      await adopt(snapshot, entries, stored);
+      await adopt(snapshot, entries, stored, owned);
       started = true;
     }
 
     const puts = [];
     const sets = [];
     for (const [key, e] of entries) {
+      if (stored && key.startsWith('gst.') && !owned(key)) continue;
       const inStore = !stored || !derivedKey(key) || stored.has(key);
       if (written.get(key) === e.text && inStore) continue;
       (e.fast ? sets : puts).push([key, e]);
     }
-    const dels = new Set([...written.keys()].filter((key) => !entries.has(key)));
-    for (const key of stored ?? []) if (!entries.has(key) && derivedKey(key)) dels.add(key);
+    const dels = new Set([...written.keys()].filter((key) => !entries.has(key) && (!stored || !key.startsWith('gst.') || owned(key))));
+    for (const key of stored ?? []) if (!entries.has(key) && owned(key)) dels.add(key);
 
     const jobs = [
       ...puts.map(([key, e]) => attempt('put', key, () => kv.put(key, e.value), () => written.set(key, e.text))),
@@ -471,7 +491,8 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
       await kv.delete(target.key);
       return { key: target.key, deleted: true };
     }
-    const status = { ...(target.kind === 'input' ? inputStatus(value, record) : outputStatus(value)), ...statusInfo(record, target.kind) };
+    const previous = await kv.get(target.key);
+    const status = { ...(target.kind === 'input' ? inputStatus(value, record, previous) : outputStatus(value, previous)), ...statusInfo(record, target.kind) };
     await kv.put(target.key, status);
     return { key: target.key, status };
   }
@@ -500,18 +521,24 @@ const errorText = (e) => (typeof e === 'string' ? e : typeof e?.message === 'str
 const sinceOf = (gs) => (Number.isFinite(gs?.since) ? gs.since : 0);
 
 /** An engine producer status → `playout.input.<i>.status`. */
-export function inputStatus(gs, record = null) {
+export function inputStatus(gs, record = null, previous = null) {
   if (gs?.state === 'unavailable') return { state: 'unavailable', since: sinceOf(gs), error: errorText(gs.error) };
   if (gs?.state === 'error') return { state: 'error', since: sinceOf(gs), error: errorText(gs.error) };
   const playing = gs?.state === 'playing' || (record?.kind === 'media' && gs?.state === 'paused');
-  return { state: playing ? 'live' : 'idle', since: sinceOf(gs) };
+  if (playing) return { state: 'live', since: sinceOf(gs) };
+  // A newly requested graph can report NULL before its first settled state. That is still startup, not a reason
+  // to make an active input blink idle. An explicit `idle` is different: its owner really has idled the graph.
+  if (gs?.state == null && previous?.state === 'connecting') return { ...previous, since: sinceOf(gs) || previous.since };
+  return { state: 'idle', since: sinceOf(gs) };
 }
 
 /** An engine consumer status → `playout.<c>.output.<o>.status`. */
-export function outputStatus(gs) {
+export function outputStatus(gs, previous = null) {
   if (gs?.state === 'unavailable') return { state: 'unavailable', since: sinceOf(gs), error: errorText(gs.error) };
   if (gs?.state === 'error') return { state: 'retry', since: sinceOf(gs), error: errorText(gs.error) };
-  return { state: gs?.state === 'playing' ? 'live' : 'idle', since: sinceOf(gs) };
+  if (gs?.state === 'playing') return { state: 'live', since: sinceOf(gs) };
+  if (gs?.state == null && previous?.state === 'starting') return { ...previous, since: sinceOf(gs) || previous.since };
+  return { state: 'idle', since: sinceOf(gs) };
 }
 
 /**

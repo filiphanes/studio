@@ -22,6 +22,7 @@
  * dependency object (`put`, `deleteKey`, `request`, `waitForGraph`, `status`) so the tests use a fake bus
  * and KV. `whepRoutes` is the route table for the SDK's `ext-http` router (`sdk/node/ext-http.js`).
  */
+import { ID_RE, LAYER_RE } from './interface.js';
 import { AUDIO_TYPES, chooseEncoder, encoderElement, ENCODERS, GraphError, hasElement, OWNER } from './templates.js';
 
 /** The hub mount the manifest declares. */
@@ -31,8 +32,6 @@ export const WHEP_GRAPH_GRACE_MS = 10_000;
 /** The KV prefix of the graphs this module owns. */
 export const WR_GRAPH_PREFIX = 'gst.consumer.wr=';
 
-const CHANNEL_ID = /^[a-z0-9][a-z0-9_-]*$/;
-const LAYER = /^[1-9]\d*$/;
 const GRAPH_ID = /^[-_=a-zA-Z0-9]+$/;
 
 /** An HTTP-shaped failure: `status` is what the hub mount replies with. */
@@ -50,12 +49,12 @@ export function parseTarget(spec) {
   const raw = String(spec ?? '').replace(/^\/+|\/+$/g, '');
   if (!raw) return null;
   const parts = raw.split('/');
-  if (parts.length === 1 && parts[0] !== 'input' && CHANNEL_ID.test(parts[0])) return { kind: 'channel', channel: parts[0], path: raw };
-  if (parts.length === 2 && parts[0] === 'input' && CHANNEL_ID.test(parts[1])) return { kind: 'input', input: parts[1], path: raw };
+  if (parts.length === 1 && parts[0] !== 'input' && ID_RE.test(parts[0])) return { kind: 'channel', channel: parts[0], path: raw };
+  if (parts.length === 2 && parts[0] === 'input' && ID_RE.test(parts[1])) return { kind: 'input', input: parts[1], path: raw };
   if (
     (parts.length === 2 || parts.length === 3) &&
-    CHANNEL_ID.test(parts[0]) &&
-    LAYER.test(parts[1]) &&
+    ID_RE.test(parts[0]) &&
+    LAYER_RE.test(parts[1]) &&
     (parts.length === 2 || parts[2] === 'next')
   ) {
     return { kind: 'layer', channel: parts[0], layer: Number(parts[1]), next: parts.length === 3, path: raw };
@@ -231,11 +230,26 @@ export function createWhep({
   const sessions = new Map(); // engine session id → { graph, location }
   const graphs = new Map(); // graph id → { id, key, target, plan, sessions: Set, timer }
   const creating = new Map(); // graph id → the in-flight creation
-  const pendingInputs = new Set(); // `input/<i>` viewers whose graph is still being opened
+  const pendingInputs = new Map(); // `input/<i>` → the number of viewers whose graph is still being opened
+  let generation = 0; // bumped by closeAll: an open that resumes after an await must not create anything
+
+  const current = (gen) => gen === generation;
+  const closing = () => new WhepError(503, 'the WHEP service is closing');
+
+  /** A pending input viewer is a reference; concurrent viewers of one input must count. */
+  function retainInput(id) {
+    pendingInputs.set(id, (pendingInputs.get(id) ?? 0) + 1);
+  }
+
+  function releaseInput(id) {
+    const left = (pendingInputs.get(id) ?? 0) - 1;
+    if (left > 0) pendingInputs.set(id, left);
+    else pendingInputs.delete(id);
+  }
 
   /** The inputs that are running because a WHEP viewer watches them (pending or with a graph). */
   function activeInputs() {
-    const out = new Set(pendingInputs);
+    const out = new Set(pendingInputs.keys());
     for (const graph of graphs.values()) if (graph.target?.kind === 'input') out.add(graph.target.input);
     return out;
   }
@@ -269,30 +283,45 @@ export function createWhep({
     graph.timer = null;
   }
 
-  async function ensureGraph(target, sources, pt = 102) {
+  async function ensureGraph(target, sources, pt = 102, gen = generation) {
+    if (!current(gen)) throw closing();
     const wanted = Number.isInteger(pt) ? pt : 102;
     const base = wrGraphId(target);
     const suffixed = wrGraphId(target, wanted);
     // A graph made for this payload type is shared; another PT gets its own graph.
     for (const id of new Set([base, suffixed])) {
+      if (!current(gen)) throw closing();
       const graph = graphs.get(id);
       if (graph && (graph.plan.payPt ?? 102) === wanted) return graph;
       const inflight = creating.get(id);
       if (inflight) {
         const made = await inflight;
+        if (!current(gen)) throw closing();
         if ((made.plan.payPt ?? 102) === wanted) return made;
       }
     }
     // The first graph keeps the plain target id; a second payload type takes the suffixed id.
     const id = graphs.has(base) || creating.has(base) ? suffixed : base;
     const promise = (async () => {
+      if (!current(gen)) throw closing();
       const plan = wrGraph(target, sources, { status: status(), platform, pt: wanted, id });
       await put(plan.key, plan.value);
+      // closeAll may have run while the key was being written, before this graph was in the table:
+      // the late key is this open's to remove.
+      if (!current(gen)) {
+        await deleteKey(plan.key).catch(() => {});
+        throw closing();
+      }
       try {
         await waitForGraph(id);
       } catch (err) {
         await deleteKey(plan.key).catch(() => {});
+        if (!current(gen)) throw closing();
         throw engineFailure(err);
+      }
+      if (!current(gen)) {
+        await deleteKey(plan.key).catch(() => {});
+        throw closing();
       }
       const graph = { id, key: plan.key, target, plan, sessions: new Set(), timer: null };
       graphs.set(id, graph);
@@ -311,24 +340,28 @@ export function createWhep({
   async function open(spec, sdp) {
     const target = parseTarget(spec);
     if (!target) throw new WhepError(404, `no WHEP target ${JSON.stringify(String(spec ?? ''))}`);
+    const gen = generation;
     const pt = videoPt(sdp);
     // A direct input viewer is a reference: the backend brings the input up before the `wr` graph reads it.
     const pending = target.kind === 'input' ? target.input : null;
     if (pending) {
       if (!state().input?.(pending)) throw new WhepError(404, `target ${target.path} has no running stream`);
-      pendingInputs.add(pending);
+      retainInput(pending);
       try {
         await requestInput(pending);
+        if (!current(gen)) throw closing();
       } catch (err) {
-        pendingInputs.delete(pending);
+        releaseInput(pending);
         onInputsChange();
         throw err;
       }
     }
     try {
+      if (!current(gen)) throw closing();
       const sources = resolveTarget(target, state());
       if (!sources) throw new WhepError(404, `target ${target.path} has no running stream`);
-      const graph = await ensureGraph(target, sources, pt);
+      const graph = await ensureGraph(target, sources, pt, gen);
+      if (!current(gen)) throw closing();
       disarmRemoval(graph);
       let answer;
       try {
@@ -339,10 +372,16 @@ export function createWhep({
           sdp,
         });
       } catch (err) {
-        if (!graph.sessions.size) armRemoval(graph);
+        if (current(gen) && !graph.sessions.size) armRemoval(graph);
         throw engineFailure(err);
       }
       const session = answer?.session;
+      if (!current(gen)) {
+        // closeAll removed the table while the offer was in flight: the engine session is this open's
+        // to release, and it never enters the session table.
+        if (typeof session === 'string' && session) await request('gst.webrtc.close', { session }).catch(() => {});
+        throw closing();
+      }
       if (typeof session !== 'string' || !session) {
         if (!graph.sessions.size) armRemoval(graph);
         throw new WhepError(502, 'the engine answered without a session id');
@@ -353,7 +392,7 @@ export function createWhep({
       return { session, sdp: String(answer.sdp ?? ''), location: `${WHEP_PREFIX}/session/${session}` };
     } finally {
       if (pending) {
-        pendingInputs.delete(pending);
+        releaseInput(pending);
         onInputsChange();
       }
     }
@@ -378,8 +417,13 @@ export function createWhep({
     return true;
   }
 
-  /** Stops every session and forgets every graph, without waiting out the grace period (backend stop). */
+  /**
+   * Stops every session and forgets every graph, without waiting out the grace period (backend stop). The
+   * generation bump is first: an open that is waiting on KV, the engine or an input request must not create
+   * a graph or a session after this point, and removes the graph key it wrote itself.
+   */
   async function closeAll({ deleteGraphs = true } = {}) {
+    generation += 1;
     const ids = [...sessions.keys()];
     for (const id of ids) {
       sessions.delete(id);

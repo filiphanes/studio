@@ -41,7 +41,7 @@ use crate::owner::{self, Owners};
 use crate::producer::Producer;
 use crate::rtsp::{self, MountSpec};
 use crate::spec_error::SpecError;
-use crate::streams::{Loudness, METER_PERIOD, Meter, level_db};
+use crate::streams::{Loudness, LoudnessSpec, METER_PERIOD, Meter, MeterSpec, level_db};
 use crate::transport::{self, Follow};
 use crate::tween::Timeline;
 use crate::webrtc;
@@ -66,6 +66,10 @@ pub enum Input {
         producer: String,
         epoch: u64,
     },
+    /// Every initial replay (the owners and the three spec patterns) is in the queue. Sent by `main` once
+    /// all the watch replay markers have been forwarded, so the engine never announces ready with only one
+    /// namespace replayed.
+    InitialReplayComplete,
     Shutdown {
         done: oneshot::Sender<()>,
     },
@@ -88,7 +92,14 @@ pub enum PipelineMessage {
 /// A write of one of the engine's keys, or a message it publishes. `kv::write_all` applies them in order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Write {
-    Put { key: String, value: Json },
+    Put {
+        key: String,
+        value: Json,
+    },
+    /// Removes one of the engine's own keys (a deleted spec's status).
+    Delete {
+        key: String,
+    },
     Publish(Publish),
 }
 
@@ -209,6 +220,57 @@ impl UnitKey {
     }
 }
 
+/// The spec's own id must be the id its KV key names: both become one unit.
+fn ensure_spec_id(kind: &str, key_id: &str, spec_id: &str) -> anyhow::Result<()> {
+    if key_id != spec_id {
+        return Err(invalid_spec(format!(
+            "{kind} spec id {spec_id:?} does not match its key gst.{kind}.{key_id}"
+        )));
+    }
+    Ok(())
+}
+
+fn parse_producer(key_id: &str, spec: &Json) -> anyhow::Result<crate::producer::ProducerSpec> {
+    let parsed: crate::producer::ProducerSpec = serde_json::from_value(spec.clone())
+        .map_err(|err| invalid_spec(format!("invalid producer spec: {err}")))?;
+    parsed.validate().map_err(invalid_spec)?;
+    ensure_spec_id("producer", key_id, &parsed.id)?;
+    Ok(parsed)
+}
+
+fn parse_channel(key_id: &str, spec: &Json) -> anyhow::Result<crate::channel::ChannelSpec> {
+    let parsed: crate::channel::ChannelSpec = serde_json::from_value(spec.clone())
+        .map_err(|err| invalid_spec(format!("invalid channel spec: {err}")))?;
+    parsed.validate().map_err(invalid_spec)?;
+    ensure_spec_id("channel", key_id, &parsed.id)?;
+    Ok(parsed)
+}
+
+fn parse_consumer(key_id: &str, spec: &Json) -> anyhow::Result<crate::consumer::ConsumerSpec> {
+    let parsed: crate::consumer::ConsumerSpec = serde_json::from_value(spec.clone())
+        .map_err(|err| invalid_spec(format!("invalid consumer spec: {err}")))?;
+    parsed.validate().map_err(invalid_spec)?;
+    ensure_spec_id("consumer", key_id, &parsed.id)?;
+    Ok(parsed)
+}
+
+/// Parses and validates a spec without building anything, so a malformed replacement never tears down a
+/// last good unit.
+fn validate_spec(key: &UnitKey, spec: &Json) -> anyhow::Result<()> {
+    match key {
+        UnitKey::Producer(id) => parse_producer(id, spec).map(|_| ()),
+        UnitKey::Channel(id) => parse_channel(id, spec).map(|_| ()),
+        UnitKey::Consumer(id) => parse_consumer(id, spec).map(|_| ()),
+    }
+}
+
+/// Whether a changed channel spec needs a new pipeline for its loudness stream: the `stromdsp-meter` is
+/// built with the channel, so adding, removing or rewiring it cannot be reconciled in place.
+fn loudness_changed(old: &Json, new: &crate::channel::ChannelSpec) -> bool {
+    serde_json::from_value::<crate::channel::ChannelSpec>(old.clone())
+        .map_or(true, |old| old.loudness != new.loudness)
+}
+
 /// What runs for a unit. `None` while it failed, is idle, or is a mount waiting for its first client.
 enum Live {
     Producer(Producer),
@@ -288,6 +350,31 @@ impl Unit {
     }
 }
 
+/// Replaces a unit's meter stream, or clears it when the spec no longer names one (a stopped bus watch may
+/// still hold the old `Arc`, but an empty list publishes nothing).
+fn apply_meter_spec(unit: &mut Unit, meter: Option<&MeterSpec>) {
+    let mut meters = unit
+        .meters
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match meter {
+        Some(meter) => *meters = vec![Meter::new(meter)],
+        None => meters.clear(),
+    }
+}
+
+/// Replaces a unit's loudness stream, or clears it when the channel no longer names one.
+fn apply_loudness_spec(unit: &mut Unit, loudness: Option<&LoudnessSpec>) {
+    let mut streams = unit
+        .loudness
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match loudness {
+        Some(loudness) => *streams = vec![Loudness::new("mmeter", loudness)],
+        None => streams.clear(),
+    }
+}
+
 /// The domain engine.
 pub struct Engine {
     units: BTreeMap<UnitKey, Unit>,
@@ -307,7 +394,6 @@ pub struct Engine {
     rtsp: Option<Arc<rtsp::Server>>,
     holds: Holds,
     owners: Owners,
-    idle_owners: BTreeSet<String>,
     webrtc: Arc<webrtc::Registry>,
     /// Re-seek a producer whose pipeline drifts from its transport record (`config.transportDrift`).
     transport_drift: bool,
@@ -339,7 +425,6 @@ impl Engine {
             rtsp,
             holds: Holds::default(),
             owners,
-            idle_owners: BTreeSet::new(),
             webrtc,
             transport_drift,
         }
@@ -403,20 +488,28 @@ impl Engine {
             .apply_mixers(&graph, &elements, timeline.as_ref());
     }
 
-    /// Applies one input. `ready` fires at the KV replay marker of the last watch.
+    /// Applies one input. `ready` fires only at the explicit initial-replay barrier.
     pub async fn handle(&mut self, input: Input, ready: &mut Option<oneshot::Sender<()>>) -> bool {
         match input {
             Input::Kv(Event::Change(change)) => self.change(change),
+            Input::Kv(Event::Malformed {
+                key,
+                revision: _,
+                message,
+            }) => self.malformed(&key, &message),
             Input::Kv(Event::Replayed) => {
                 tracing::info!(
                     units = self.units.len(),
-                    "initial replay handed to the engine"
+                    "one initial replay handed to the engine"
                 );
+            }
+            Input::Owner(event) => self.owner_record(event).await,
+            Input::InitialReplayComplete => {
+                tracing::info!(units = self.units.len(), "initial replay complete");
                 if let Some(ready) = ready.take() {
                     let _ = ready.send(());
                 }
             }
-            Input::Owner(event) => self.owner_record(event).await,
             Input::Pipeline {
                 unit,
                 generation,
@@ -474,9 +567,19 @@ impl Engine {
             return;
         }
         let owner = spec["owner"].as_str().map(str::to_string);
+        // Parse and validate before any teardown: a malformed replacement must not stop the unit that is
+        // already running on a good spec.
+        if let Err(err) = validate_spec(&key, &spec) {
+            self.invalid(&key, owner, format!("{err:#}"));
+            return;
+        }
         if let Some(owner) = &owner
-            && self.idle_owners.contains(owner)
+            && self.owners.is_idle(owner)
         {
+            // The old unit may still be running (the owner went idle and came back, or a status write was
+            // missed): run the normal teardown so its pipeline, mount, WHEP entry and bus watch go away
+            // before the idle record replaces it.
+            self.teardown(&key);
             let mut unit = Unit::new(spec, Some(owner.clone()), self.generation, 0);
             unit.idle = true;
             self.units.insert(key.clone(), unit);
@@ -502,6 +605,52 @@ impl Engine {
         if let Some(producer) = replaced {
             self.reset_channels_for(&producer);
         }
+    }
+
+    /// Records a permanent spec error. A unit that is still running keeps the last good spec (the replacement
+    /// was never applied); otherwise the key gets an errored unit with no pipeline, and only a new value can
+    /// clear it.
+    fn invalid(&mut self, key: &UnitKey, owner: Option<String>, message: String) {
+        if self
+            .units
+            .get(key)
+            .is_some_and(|unit| unit.live.is_some() && !unit.errored && !unit.idle)
+        {
+            tracing::warn!(
+                unit = %key.spec_key(),
+                %message,
+                "ignoring an invalid replacement; the last good unit keeps running"
+            );
+            self.event(key, "error", Some(&message), None);
+            return;
+        }
+        self.teardown(key);
+        self.generation += 1;
+        let mut unit = Unit::new(Json::Null, owner, self.generation, 1);
+        unit.errored = true;
+        self.units.insert(key.clone(), unit);
+        tracing::warn!(unit = %key.spec_key(), %message, "the spec is invalid; waiting for a new value");
+        self.event(key, "error", Some(&message), None);
+        let since = self.since();
+        self.report(key, error_status(message, None, since));
+    }
+
+    /// A KV value that is not JSON. A spec key becomes a permanent spec error instead of silently vanishing.
+    fn malformed(&mut self, key: &str, error: &str) {
+        let Some((unit, below)) = UnitKey::parse(key) else {
+            tracing::warn!(key = %key, %error, "ignoring a KV value that is not JSON");
+            return;
+        };
+        if below.is_some() {
+            tracing::warn!(
+                key = %key,
+                %error,
+                "ignoring a transport, volume or runtime value that is not JSON"
+            );
+            return;
+        }
+        let owner = self.units.get(&unit).and_then(|unit| unit.owner.clone());
+        self.invalid(&unit, owner, format!("invalid JSON in {key}: {error}"));
     }
 
     /// Re-attaches the branches of every Channel that reads `producer` (a replaced Producer).
@@ -552,7 +701,7 @@ impl Engine {
         let UnitKey::Channel(id) = key else {
             return false;
         };
-        let Ok(new) = serde_json::from_value::<crate::channel::ChannelSpec>(spec.clone()) else {
+        let Ok(new) = parse_channel(id, spec) else {
             return false;
         };
         let Some(unit) = self.units.get(key) else {
@@ -561,7 +710,12 @@ impl Engine {
         let Some(Live::Channel(channel)) = &unit.live else {
             return false;
         };
-        if unit.errored || unit.idle || channel.needs_rebuild(&new) {
+        if unit.errored
+            || unit.idle
+            || channel.needs_rebuild(&new)
+            // The loudness meter is built with the pipeline: adding, removing or rewiring it needs a rebuild.
+            || loudness_changed(&unit.spec, &new)
+        {
             return false;
         }
         let (elements, meter, loudness, state, meters_ok) = {
@@ -592,23 +746,9 @@ impl Engine {
             self.holds
                 .apply(&key.spec_key(), name, element, timeline.as_ref());
         }
-        if let Some(meter) = meter {
-            *self
-                .units
-                .get_mut(key)
-                .expect("the unit")
-                .meters
-                .lock()
-                .unwrap_or_else(|p| p.into_inner()) = vec![Meter::new(&meter)];
-        }
-        if let Some(loudness) = loudness {
-            *self
-                .units
-                .get_mut(key)
-                .expect("the unit")
-                .loudness
-                .lock()
-                .unwrap_or_else(|p| p.into_inner()) = vec![Loudness::new("mmeter", &loudness)];
+        if let Some(unit) = self.units.get_mut(key) {
+            apply_meter_spec(unit, meter.as_ref());
+            apply_loudness_spec(unit, loudness.as_ref());
         }
         if let Err(err) = meters_ok {
             tracing::warn!(channel = %id, %err, "the channel meters cannot be updated");
@@ -682,9 +822,7 @@ impl Engine {
     ) -> anyhow::Result<Option<Result<(), anyhow::Error>>> {
         match key {
             UnitKey::Producer(id) => {
-                let parsed: crate::producer::ProducerSpec = serde_json::from_value(spec.clone())
-                    .map_err(|err| invalid_spec(format!("invalid producer spec: {err}")))?;
-                parsed.validate().map_err(invalid_spec)?;
+                let parsed = parse_producer(id, spec)?;
                 let producer = Producer::spawn(&parsed)?;
                 if let Some(volume) = self.volumes.get(id) {
                     producer.set_volume(*volume)?;
@@ -715,9 +853,7 @@ impl Engine {
                 Ok(Some(Ok(())))
             }
             UnitKey::Channel(id) => {
-                let parsed: crate::channel::ChannelSpec = serde_json::from_value(spec.clone())
-                    .map_err(|err| invalid_spec(format!("invalid channel spec: {err}")))?;
-                parsed.validate().map_err(invalid_spec)?;
+                let parsed = parse_channel(id, spec)?;
                 let channel = Channel::new(&parsed)?;
                 let pipeline = channel.pipeline().clone();
                 self.watch(key, &pipeline, generation, unit);
@@ -732,26 +868,19 @@ impl Engine {
                         .apply(&key.spec_key(), name, element, timeline.as_ref());
                 }
                 if let Some(meter) = channel.meter_spec() {
-                    *unit.meters.lock().unwrap_or_else(|p| p.into_inner()) =
-                        vec![Meter::new(&meter)];
+                    apply_meter_spec(unit, Some(&meter));
                 }
-                if let Some(loudness) = channel.loudness_spec() {
-                    *unit.loudness.lock().unwrap_or_else(|p| p.into_inner()) =
-                        vec![Loudness::new("mmeter", loudness)];
-                }
+                apply_loudness_spec(unit, channel.loudness_spec());
                 channel.configure_meters()?;
                 channel
                     .pipeline()
                     .set_state(gst::State::Playing)
                     .map_err(anyhow::Error::from)?;
                 unit.live = Some(Live::Channel(channel));
-                let _ = id;
                 Ok(Some(Ok(())))
             }
             UnitKey::Consumer(id) => {
-                let parsed: crate::consumer::ConsumerSpec = serde_json::from_value(spec.clone())
-                    .map_err(|err| invalid_spec(format!("invalid consumer spec: {err}")))?;
-                parsed.validate().map_err(invalid_spec)?;
+                let parsed = parse_consumer(id, spec)?;
                 let consumer = Consumer::spawn(&parsed)?;
                 if let Some((path, pipeline)) = consumer.mount_pipeline() {
                     let rtsp = self
@@ -794,7 +923,6 @@ impl Engine {
                     consumer.start()
                 };
                 unit.live = Some(Live::Consumer(consumer));
-                let _ = id;
                 Ok(Some(start))
             }
         }
@@ -842,9 +970,11 @@ impl Engine {
 
     fn remove(&mut self, key: &UnitKey) {
         self.teardown(key);
-        if let UnitKey::Producer(id) = key {
-            self.transports.remove(id);
-        }
+        // A Producer's transport record belongs to its own key: deleting the spec keeps it for a later build.
+        // Only a deleted/failed transport key forgets it (`transport`).
+        self.write(Write::Delete {
+            key: key.status_key(),
+        });
     }
 
     /// Hands a running consumer to the WHEP registry (a new build replaces the old one, keeping sessions
@@ -1036,13 +1166,9 @@ impl Engine {
 
     fn transport(&mut self, producer: &str, value: Option<Json>) {
         let Some(record) = value else {
+            // The key is gone: forget the record and leave the Producer running exactly as it is. No seek and
+            // no state change, which is what the README promises (a later status carries no position).
             self.transports.remove(producer);
-            // A removed transport means the source is no longer positioned by seeks (a still, a plain live
-            // producer): a pipeline that was held at its limit goes back to playing.
-            let key = UnitKey::Producer(producer.to_string());
-            if let Some(pipeline) = self.units.get(&key).and_then(Unit::pipeline) {
-                let _ = pipeline.set_state(gst::State::Playing);
-            }
             return;
         };
         let old = self.transports.get(producer).map(|follow| &follow.record);
@@ -1291,7 +1417,7 @@ impl Engine {
     // ---- owners -----------------------------------------------------------------------------------------
 
     async fn owner_record(&mut self, event: Event) {
-        owner::track(&self.owners, event);
+        owner::track(&mut self.owners, event);
         let keys: Vec<UnitKey> = self.units.keys().cloned().collect();
         for key in keys {
             let Some(unit) = self.units.get(&key) else {
@@ -1302,11 +1428,9 @@ impl Engine {
             };
             if self.owners.is_idle(&owner) {
                 if !unit.idle {
-                    self.idle_owners.insert(owner.clone());
                     self.go_idle(&key);
                 }
             } else if unit.idle {
-                self.idle_owners.remove(&owner);
                 let spec = unit.spec.clone();
                 self.start(key, spec, 0);
             }
@@ -1603,90 +1727,4 @@ pub async fn run(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keys_split_into_primitive_id_and_below() {
-        assert_eq!(
-            UnitKey::parse("gst.producer.in=cam1"),
-            Some((UnitKey::Producer("in=cam1".into()), None))
-        );
-        assert_eq!(
-            UnitKey::parse("gst.producer.in=cam1.transport"),
-            Some((UnitKey::Producer("in=cam1".into()), Some("transport")))
-        );
-        assert_eq!(
-            UnitKey::parse("gst.channel.main.layer.2"),
-            Some((UnitKey::Channel("main".into()), Some("layer.2")))
-        );
-        assert_eq!(
-            UnitKey::parse("gst.channel.main.master"),
-            Some((UnitKey::Channel("main".into()), Some("master")))
-        );
-        assert_eq!(
-            UnitKey::parse("gst.producer.in=cam1.volume"),
-            Some((UnitKey::Producer("in=cam1".into()), Some("volume")))
-        );
-        assert_eq!(UnitKey::parse("gst.graph.x"), None);
-        assert_eq!(UnitKey::parse("gst.producer."), None);
-        assert_eq!(
-            UnitKey::Channel("main".into()).status_key(),
-            "gst.channel.main.status"
-        );
-    }
-
-    #[test]
-    fn an_event_names_its_primitive_and_id() {
-        let event = unit_event(
-            &UnitKey::Producer("ly=main=1=a".into()),
-            Some("playout"),
-            "error",
-            Some("no file"),
-            Some("src"),
-            42.0,
-        );
-        assert_eq!(event["kind"], "producer");
-        assert_eq!(event["id"], "ly=main=1=a");
-        assert_eq!(event["message"], "no file");
-        assert_eq!(event["element"], "src");
-    }
-
-    #[test]
-    fn only_the_meaningful_status_fields_make_a_new_status() {
-        assert!(same_status(
-            &json!({ "state": "playing", "since": 1 }),
-            &json!({ "state": "playing", "since": 2 })
-        ));
-        assert!(!same_status(
-            &json!({ "state": "playing", "since": 1 }),
-            &json!({ "state": "error", "since": 1 })
-        ));
-        assert!(!same_status(
-            &json!({ "state": "playing", "since": 1, "eos": true }),
-            &json!({ "state": "playing", "since": 1 })
-        ));
-    }
-
-    #[test]
-    fn an_invalid_spec_is_a_permanent_build_error() {
-        assert!(
-            invalid_spec("bad json")
-                .downcast_ref::<SpecError>()
-                .is_some()
-        );
-        gst::init().unwrap();
-        let spec: crate::producer::ProducerSpec = serde_json::from_value(
-            json!({ "id": "test", "pipeline": "there-is-no-such-gst-element" }),
-        )
-        .unwrap();
-        let err = match crate::producer::Producer::spawn(&spec) {
-            Ok(_) => panic!("an unknown element must fail the parse"),
-            Err(err) => err,
-        };
-        assert!(
-            err.downcast_ref::<SpecError>().is_some(),
-            "a pipeline syntax error must not be retried: {err:#}"
-        );
-    }
-}
+mod tests;

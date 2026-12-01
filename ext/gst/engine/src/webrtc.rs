@@ -27,12 +27,17 @@
 //!
 //! The engine publishes each running Consumer's pipeline and elements here (`Registry::publish`) and
 //! forgets them when the Consumer is torn down, rebuilt, idled or fails. Sessions belong to the build they
-//! were attached to: a new build closes them, and the viewers reconnect. A session that ICE fails or
-//! disconnects on is closed from the service task, never from the GStreamer signal thread.
+//! were attached to: publishing the same build changes nothing, a new build closes them, and the viewers
+//! reconnect. A session that ICE fails or disconnects on is closed from the service task, never from the
+//! GStreamer signal thread.
+//!
+//! One negotiation is bounded as a whole (`NEGOTIATION_TIMEOUT`): the promises webrtcbin fires for the
+//! descriptions cannot hold the graph lock forever, and every failure path releases the elements and tee
+//! pads the handshake added.
 //!
 //! Errors are the Services Framework's standard errors: 400 for a malformed request or SDP, 404 for an
 //! unknown graph or tee, 415 when the offer lists no H264 (or Opus for the audio tee), 409 when the graph
-//! changes under a handshake, 500 for a GStreamer failure.
+//! changes under a handshake, 500 for a GStreamer failure or a handshake step that times out.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -74,6 +79,11 @@ pub const SERVICE_NAME: &str = "gst";
 /// ICE gathering before the answer is sent (§2.3: host candidates only, at most 2 s).
 const ICE_GATHERING_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// A whole negotiation (remote description, answer, local description and ICE gathering) must finish
+/// within this. A webrtcbin promise that never fires would otherwise hold the graph lock — and every
+/// viewer behind it — forever.
+const NEGOTIATION_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// RTP buffers a viewer's queue may hold before it drops: about 250 ms at 720p50 (S6).
 const VIEWER_QUEUE_BUFFERS: u32 = 200;
 
@@ -103,14 +113,6 @@ impl Session {
                 .as_ref()
                 .is_some_and(|(slot, _)| slot.as_ptr() == tee.as_ptr())
     }
-
-    /// Whether the tees this session attached to are still the graph's (`publish` keeps a session through
-    /// an unrelated element change: a new layer must not drop a viewer).
-    fn tees_present(&self, elements: &BTreeMap<String, gst::Element>) -> bool {
-        let present =
-            |tee: &gst::Element| elements.values().any(|now| now.as_ptr() == tee.as_ptr());
-        present(&self.video.0) && self.audio.as_ref().is_none_or(|(tee, _)| present(tee))
-    }
 }
 
 #[derive(Default)]
@@ -128,13 +130,20 @@ pub struct Registry {
     /// race for the same sink pads. A `std::sync::Mutex` only guards the map; the per-graph lock is held
     /// across the awaits of a handshake.
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// How long one handshake may hold its graph lock.
+    negotiation_timeout: Duration,
 }
 
 impl Registry {
     pub fn new() -> Self {
+        Self::with_negotiation_timeout(NEGOTIATION_TIMEOUT)
+    }
+
+    fn with_negotiation_timeout(negotiation_timeout: Duration) -> Self {
         Self {
             state: Mutex::new(State::default()),
             locks: Mutex::new(HashMap::new()),
+            negotiation_timeout,
         }
     }
 
@@ -144,9 +153,9 @@ impl Registry {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Records a running graph, or replaces an older build of it. Sessions belong to the build they were
-    /// attached to: a new pipeline closes them all, and a rebuilt tee closes the sessions on that tee. An
-    /// unrelated element change (a layer added or removed) keeps the viewers: only their own tees matter.
+    /// Records a running graph, or replaces an older build of it. Consumers are always replaced as a
+    /// whole, so publishing the pipeline that already runs is a no-op; a new pipeline closes every
+    /// session of the old build and replaces the recorded graph.
     pub fn publish(
         &self,
         graph: &str,
@@ -154,50 +163,32 @@ impl Registry {
         elements: &BTreeMap<String, gst::Element>,
     ) {
         let mut state = self.state();
-        let same_pipeline = state
+        if state
             .graphs
             .get(graph)
-            .is_some_and(|old| old.pipeline.as_ptr() == pipeline.as_ptr());
-        if !same_pipeline {
-            let stale: Vec<String> = state
-                .sessions
-                .iter()
-                .filter(|(_, session)| session.graph == graph)
-                .map(|(id, _)| id.clone())
-                .collect();
-            for id in stale {
-                if let Some(session) = state.sessions.remove(&id) {
-                    tracing::info!(graph, session = %id, "closing a WHEP session: its graph was rebuilt");
-                    teardown(&session);
-                }
-            }
-        } else {
-            let stale: Vec<String> = state
-                .sessions
-                .iter()
-                .filter(|(_, session)| session.graph == graph && !session.tees_present(elements))
-                .map(|(id, _)| id.clone())
-                .collect();
-            for id in stale {
-                if let Some(session) = state.sessions.remove(&id) {
-                    tracing::info!(graph, session = %id, "closing a WHEP session: its tee was rebuilt");
-                    teardown(&session);
-                }
+            .is_some_and(|old| old.pipeline.as_ptr() == pipeline.as_ptr())
+        {
+            return;
+        }
+        let stale: Vec<String> = state
+            .sessions
+            .iter()
+            .filter(|(_, session)| session.graph == graph)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stale {
+            if let Some(session) = state.sessions.remove(&id) {
+                tracing::info!(graph, session = %id, "closing a WHEP session: its graph was rebuilt");
+                teardown(&session);
             }
         }
-        let current = state.graphs.get(graph);
-        let changed = current.is_none_or(|old| {
-            old.pipeline.as_ptr() != pipeline.as_ptr() || !same_elements(&old.elements, elements)
-        });
-        if changed {
-            state.graphs.insert(
-                graph.to_string(),
-                GraphTees {
-                    pipeline: pipeline.clone(),
-                    elements: elements.clone(),
-                },
-            );
-        }
+        state.graphs.insert(
+            graph.to_string(),
+            GraphTees {
+                pipeline: pipeline.clone(),
+                elements: elements.clone(),
+            },
+        );
     }
 
     /// Forgets a graph that stopped running (torn down, idle or failed), closing its sessions.
@@ -389,6 +380,16 @@ impl Registry {
             chains.push(queue.clone());
         }
         chains.push(webrtc.clone());
+
+        // Everything added to the graph from here on is owned by the guard. `add_many`/`sync_state`
+        // fail before the viewer has a session, and a `?` must still take those elements back out.
+        let mut pending = PendingViewer::new(self, pipeline.clone(), webrtc.clone(), {
+            let mut queues = vec![video_queue.clone()];
+            if let Some(queue) = &audio_queue {
+                queues.push(queue.clone());
+            }
+            queues
+        });
         pipeline
             .add_many(chains.iter())
             .map_err(|err| failure(500, format!("cannot add the viewer to the graph: {err}")))?;
@@ -397,6 +398,7 @@ impl Registry {
             .sync_state_with_parent()
             .map_err(|err| failure(500, format!("cannot start webrtcbin: {err}")))?;
 
+        let deadline = tokio::time::Instant::now() + self.negotiation_timeout;
         // Local ICE candidates, collected from before the offer is applied (the answer carries them:
         // non-trickle, host candidates only).
         let candidates_seen = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -414,65 +416,64 @@ impl Registry {
             });
         }
 
-        let result = attach_viewer(
-            &webrtc,
-            &video_tee,
-            audio_tee.as_ref(),
-            &video_queue,
-            audio_queue.as_ref(),
-            &sdp,
-            video_mline,
-            video_pt,
-            audio_mline,
-            audio_pt,
+        let answer = match tokio::time::timeout_at(
+            deadline,
+            attach_viewer(
+                &webrtc,
+                &video_tee,
+                audio_tee.as_ref(),
+                &video_queue,
+                audio_queue.as_ref(),
+                &sdp,
+                video_mline,
+                video_pt,
+                audio_mline,
+                audio_pt,
+                deadline,
+                &mut pending.pads,
+            ),
         )
-        .await;
-
-        let (video_pad, audio_pad, answer) = match result {
-            Ok(setup) => setup,
-            Err(err) => {
-                let _ = webrtc.set_state(gst::State::Null);
-                let _ = video_queue.set_state(gst::State::Null);
-                if let Some(queue) = &audio_queue {
-                    let _ = queue.set_state(gst::State::Null);
-                }
-                let _ = pipeline.remove(&webrtc);
-                let _ = pipeline.remove(&video_queue);
-                if let Some(queue) = &audio_queue {
-                    let _ = pipeline.remove(queue);
-                }
-                return Err(err);
-            }
+        .await
+        {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(err)) => return Err(err),
+            Err(_) => return Err(timed_out("the offer handshake")),
         };
-        let audio_pad = audio_tee.clone().zip(audio_pad);
 
-        // The session exists before ICE gathering so a failure during it can close it; the handshake
-        // still holds the last references to its elements and finishes or bails below.
-        self.state().sessions.insert(
-            id.clone(),
-            Session {
-                graph: request.graph.clone(),
-                pipeline: pipeline.clone(),
-                webrtc: webrtc.clone(),
-                queues: {
-                    let mut queues = vec![video_queue.clone()];
-                    if let Some(queue) = &audio_queue {
-                        queues.push(queue.clone());
-                    }
-                    queues
+        // The session exists before ICE gathering so a failure during it can close it; the guard closes
+        // the session from here on instead of releasing the same elements directly.
+        {
+            let mut pads = std::mem::take(&mut pending.pads);
+            let video = pads.remove(0);
+            let audio = pads.pop();
+            self.state().sessions.insert(
+                id.clone(),
+                Session {
+                    graph: request.graph.clone(),
+                    pipeline: pipeline.clone(),
+                    webrtc: webrtc.clone(),
+                    queues: pending.queues.clone(),
+                    video,
+                    audio,
                 },
-                video: (video_tee.clone(), video_pad),
-                audio: audio_pad,
-            },
-        );
+            );
+        }
+        pending.recorded(&id);
 
         let mut candidates = Vec::new();
-        let deadline = tokio::time::Instant::now() + ICE_GATHERING_TIMEOUT;
+        let ice_deadline = (tokio::time::Instant::now() + ICE_GATHERING_TIMEOUT).min(deadline);
         while webrtc.property::<gst_webrtc::WebRTCICEGatheringState>("ice-gathering-state")
             != gst_webrtc::WebRTCICEGatheringState::Complete
-            && tokio::time::Instant::now() < deadline
+            && tokio::time::Instant::now() < ice_deadline
         {
             tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // A whole negotiation that runs into its deadline is not answered with a partial candidate list.
+        if tokio::time::Instant::now() >= deadline
+            && webrtc.property::<gst_webrtc::WebRTCICEGatheringState>("ice-gathering-state")
+                != gst_webrtc::WebRTCICEGatheringState::Complete
+        {
+            return Err(timed_out("ICE gathering"));
         }
         candidates.append(
             &mut *candidates_seen
@@ -482,7 +483,6 @@ impl Registry {
 
         // A graph rebuilt during the handshake leaves this webrtcbin on a pipeline that is going away.
         if !self.is_current(&request.graph, &pipeline, &video_tee, audio_tee.as_ref()) {
-            self.close(&id);
             return Err(failure(
                 409,
                 format!("graph {} changed during the handshake", request.graph),
@@ -505,6 +505,7 @@ impl Registry {
             candidates = candidates.len(),
             "WHEP answer ready"
         );
+        pending.commit();
         Ok(Negotiated {
             reply: OfferReply {
                 session: id,
@@ -546,6 +547,73 @@ impl Default for Registry {
     }
 }
 
+/// The elements and tee pads a handshake holds before it becomes a session. Dropping it releases them,
+/// so an early `?`, an elapsed negotiation and the success path all share one cleanup.
+struct PendingViewer<'a> {
+    registry: &'a Registry,
+    pipeline: gst::Pipeline,
+    webrtc: gst::Element,
+    queues: Vec<gst::Element>,
+    /// The tee request pads the viewer holds: video first, then audio when the offer asked for it.
+    pads: Vec<(gst::Element, gst::Pad)>,
+    /// The session id once recorded; dropping then closes the session, which tears the same elements down.
+    session: Option<String>,
+    committed: bool,
+}
+
+impl<'a> PendingViewer<'a> {
+    fn new(
+        registry: &'a Registry,
+        pipeline: gst::Pipeline,
+        webrtc: gst::Element,
+        queues: Vec<gst::Element>,
+    ) -> Self {
+        Self {
+            registry,
+            pipeline,
+            webrtc,
+            queues,
+            pads: Vec::new(),
+            session: None,
+            committed: false,
+        }
+    }
+
+    /// The viewer is in the registry from now on; cleanup goes through its session.
+    fn recorded(&mut self, id: &str) {
+        self.session = Some(id.to_string());
+    }
+
+    /// The answer was built and sent: the session stays, so the guard has nothing to clean.
+    fn commit(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for PendingViewer<'_> {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        if let Some(id) = &self.session {
+            // The session may already have been closed by an ICE event; `close` is a no-op then.
+            self.registry.close(id);
+            return;
+        }
+        let _ = self.webrtc.set_state(gst::State::Null);
+        for queue in &self.queues {
+            let _ = queue.set_state(gst::State::Null);
+        }
+        for (tee, pad) in self.pads.drain(..) {
+            tee.release_request_pad(&pad);
+        }
+        let _ = self.pipeline.remove(&self.webrtc);
+        for queue in &self.queues {
+            let _ = self.pipeline.remove(queue);
+        }
+    }
+}
+
 /// An SDP text with the gathered candidates in its first media section. `a=candidate` is a media-level
 /// attribute: appended at the very end, it would belong to the last m-line only (fine for the S6 spike's
 /// single video m-line, wrong for a bundled video + audio answer). Max-bundle shares one ICE transport, so
@@ -573,22 +641,15 @@ fn with_candidates(text: &str, candidates: &[String]) -> String {
     out
 }
 
-fn same_elements(
-    old: &BTreeMap<String, gst::Element>,
-    new: &BTreeMap<String, gst::Element>,
-) -> bool {
-    old.len() == new.len()
-        && old.iter().all(|(name, element)| {
-            new.get(name)
-                .is_some_and(|now| now.as_ptr() == element.as_ptr())
-        })
-}
-
 fn failure(code: u16, message: impl Into<String>) -> ServiceFailure {
     ServiceFailure {
         code,
         message: message.into(),
     }
+}
+
+fn timed_out(step: &str) -> ServiceFailure {
+    failure(500, format!("{step} timed out"))
 }
 
 /// A leaky per-viewer queue: RTP buffers, not frames, and enough of them for about 250 ms at 720p50.
@@ -662,8 +723,8 @@ fn align_payload_type(
 }
 
 /// Applies the offer to a fresh webrtcbin: remote description, one sendonly transceiver and sink pad per
-/// m-line, answer, local description, then the queues and tee links. Returns the video and audio tee
-/// request pads (the session holds them).
+/// m-line, answer, local description, then the queues and tee links. The tee request pads it takes are
+/// pushed into `pads` as soon as they exist, so the caller's guard can release them on any failure.
 #[allow(clippy::too_many_arguments)]
 async fn attach_viewer(
     webrtc: &gst::Element,
@@ -676,12 +737,14 @@ async fn attach_viewer(
     video_pt: u32,
     audio_mline: Option<usize>,
     audio_pt: Option<u32>,
-) -> Result<(gst::Pad, Option<gst::Pad>, String), ServiceFailure> {
+    deadline: tokio::time::Instant,
+    pads: &mut Vec<(gst::Element, gst::Pad)>,
+) -> Result<String, ServiceFailure> {
     // webrtcbin holds a blocking probe on the sink pad until the local description is set, so the pad
     // can exist while the queue is still in NULL. Link the queue's src now; the queue stays unstarted.
     let offer =
         gst_webrtc::WebRTCSessionDescription::new(gst_webrtc::WebRTCSDPType::Offer, sdp.clone());
-    set_remote_description(webrtc, &offer).await?;
+    set_remote_description(webrtc, &offer, deadline).await?;
 
     let video_transceiver = transceiver(webrtc, video_mline)?;
     video_transceiver.set_direction(gst_webrtc::WebRTCRTPTransceiverDirection::Sendonly);
@@ -696,66 +759,71 @@ async fn attach_viewer(
     let video_pad = request_sink(webrtc, video_mline)?;
     link_queue(video_queue, &video_pad)?;
 
-    let _audio_pad = match (audio_tee, audio_mline, audio_pt) {
-        (Some(_), Some(mline), Some(pt)) => {
-            let transceiver = transceiver(webrtc, mline)?;
-            transceiver.set_direction(gst_webrtc::WebRTCRTPTransceiverDirection::Sendonly);
-            let prefs: gst::Caps = format!(
-                "application/x-rtp,media=audio,clock-rate=48000,encoding-name=OPUS,payload={pt}"
-            )
-            .parse()
-            .map_err(|err| failure(500, format!("bad audio codec preferences: {err}")))?;
-            transceiver.set_codec_preferences(Some(&prefs));
-            let pad = request_sink(webrtc, mline)?;
-            let queue = audio_queue
-                .ok_or_else(|| failure(500, "no audio queue for the audio tee".to_string()))?;
-            link_queue(queue, &pad)?;
-            Some(pad)
-        }
-        _ => None,
-    };
+    if let (Some(_), Some(mline), Some(pt)) = (audio_tee, audio_mline, audio_pt) {
+        let transceiver = transceiver(webrtc, mline)?;
+        transceiver.set_direction(gst_webrtc::WebRTCRTPTransceiverDirection::Sendonly);
+        let prefs: gst::Caps = format!(
+            "application/x-rtp,media=audio,clock-rate=48000,encoding-name=OPUS,payload={pt}"
+        )
+        .parse()
+        .map_err(|err| failure(500, format!("bad audio codec preferences: {err}")))?;
+        transceiver.set_codec_preferences(Some(&prefs));
+        let pad = request_sink(webrtc, mline)?;
+        let queue = audio_queue
+            .ok_or_else(|| failure(500, "no audio queue for the audio tee".to_string()))?;
+        link_queue(queue, &pad)?;
+    }
 
-    let answer = create_answer(webrtc).await?;
-    set_local_description(webrtc, &answer).await?;
+    let answer = create_answer(webrtc, deadline).await?;
+    set_local_description(webrtc, &answer, deadline).await?;
 
     // The queues come up now that both their pads are linked; only then may the tees feed them.
     start_queue(video_queue)?;
     let video_tee_pad = link_tee(video_tee, video_queue)?;
-    let audio_tee_pad = match (audio_tee, audio_queue) {
-        (Some(tee), Some(queue)) => {
-            if let Err(err) = start_queue(queue) {
-                video_tee.release_request_pad(&video_tee_pad);
-                return Err(err);
-            }
-            match link_tee(tee, queue) {
-                Ok(pad) => Some(pad),
-                Err(err) => {
-                    video_tee.release_request_pad(&video_tee_pad);
-                    return Err(err);
-                }
-            }
-        }
-        _ => None,
-    };
-    Ok((video_tee_pad, audio_tee_pad, answer))
+    pads.push((video_tee.clone(), video_tee_pad));
+    if let (Some(tee), Some(queue)) = (audio_tee, audio_queue) {
+        start_queue(queue)?;
+        let pad = link_tee(tee, queue)?;
+        pads.push((tee.clone(), pad));
+    }
+    Ok(answer)
+}
+
+/// Waits for a webrtcbin promise callback, but never past the negotiation deadline: a promise that never
+/// fires (a wedged element) must not keep the graph lock — and the viewers behind it — waiting forever.
+async fn promise_result<T>(
+    receiver: tokio::sync::oneshot::Receiver<T>,
+    deadline: tokio::time::Instant,
+    step: &str,
+) -> Result<T, ServiceFailure> {
+    match tokio::time::timeout_at(deadline, receiver).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(_)) => Err(failure(500, format!("{step} failed"))),
+        Err(_) => Err(failure(500, format!("{step} timed out"))),
+    }
 }
 
 async fn set_remote_description(
     webrtc: &gst::Element,
     description: &gst_webrtc::WebRTCSessionDescription,
+    deadline: tokio::time::Instant,
 ) -> Result<(), ServiceFailure> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let promise = gst::Promise::with_change_func(move |result| {
         let _ = tx.send(result.is_ok());
     });
     webrtc.emit_by_name::<()>("set-remote-description", &[description, &promise]);
-    match rx.await {
-        Ok(true) => Ok(()),
-        _ => Err(failure(500, "set-remote-description failed")),
+    match promise_result(rx, deadline, "set-remote-description").await? {
+        true => Ok(()),
+        false => Err(failure(500, "set-remote-description failed")),
     }
 }
 
-async fn set_local_description(webrtc: &gst::Element, answer: &str) -> Result<(), ServiceFailure> {
+async fn set_local_description(
+    webrtc: &gst::Element,
+    answer: &str,
+    deadline: tokio::time::Instant,
+) -> Result<(), ServiceFailure> {
     let parsed = gst_sdp::SDPMessage::parse_buffer(answer.as_bytes())
         .map_err(|err| failure(500, format!("the answer does not parse: {err}")))?;
     let local =
@@ -765,13 +833,16 @@ async fn set_local_description(webrtc: &gst::Element, answer: &str) -> Result<()
         let _ = tx.send(result.is_ok());
     });
     webrtc.emit_by_name::<()>("set-local-description", &[&local, &promise]);
-    match rx.await {
-        Ok(true) => Ok(()),
-        _ => Err(failure(500, "set-local-description failed")),
+    match promise_result(rx, deadline, "set-local-description").await? {
+        true => Ok(()),
+        false => Err(failure(500, "set-local-description failed")),
     }
 }
 
-async fn create_answer(webrtc: &gst::Element) -> Result<String, ServiceFailure> {
+async fn create_answer(
+    webrtc: &gst::Element,
+    deadline: tokio::time::Instant,
+) -> Result<String, ServiceFailure> {
     let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
     let promise = gst::Promise::with_change_func(move |result| {
         let text = result
@@ -786,14 +857,14 @@ async fn create_answer(webrtc: &gst::Element) -> Result<String, ServiceFailure> 
         let _ = tx.send(text);
     });
     webrtc.emit_by_name::<()>("create-answer", &[&None::<gst::Structure>, &promise]);
-    match rx.await {
-        Ok(Some(text)) => {
+    match promise_result(rx, deadline, "create-answer").await? {
+        Some(text) => {
             if !text.lines().any(|line| line.starts_with("m=")) {
                 return Err(failure(500, "create-answer returned no m-line"));
             }
             Ok(text)
         }
-        _ => Err(failure(500, "create-answer failed")),
+        None => Err(failure(500, "create-answer failed")),
     }
 }
 
@@ -1076,414 +1147,4 @@ struct Negotiated {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    fn factories() -> bool {
-        gst::init().expect("GStreamer initialises");
-        [
-            "webrtcbin",
-            "videotestsrc",
-            "videoconvert",
-            "x264enc",
-            "h264parse",
-            "rtph264pay",
-            "tee",
-            "queue",
-            "fakesink",
-        ]
-        .iter()
-        .all(|name| gst::ElementFactory::find(name).is_some())
-    }
-
-    fn audio_factories() -> bool {
-        [
-            "audiotestsrc",
-            "audioconvert",
-            "audioresample",
-            "opusenc",
-            "rtpopuspay",
-        ]
-        .iter()
-        .all(|name| gst::ElementFactory::find(name).is_some())
-    }
-
-    /// A live H.264 + Opus graph shaped like playout's `wr` graph.
-    fn whep_graph(audio: bool) -> (gst::Pipeline, BTreeMap<String, gst::Element>) {
-        let pipeline = gst::Pipeline::new();
-        let mut elements = BTreeMap::new();
-        let src = gst::ElementFactory::make("videotestsrc")
-            .property("is-live", true)
-            .property_from_str("pattern", "smpte")
-            .build()
-            .unwrap();
-        let conv = gst::ElementFactory::make("videoconvert").build().unwrap();
-        let enc = gst::ElementFactory::make("x264enc")
-            .property_from_str("tune", "zerolatency")
-            .property_from_str("speed-preset", "ultrafast")
-            .property("key-int-max", 50u32)
-            .property("bitrate", 2000u32)
-            .build()
-            .unwrap();
-        let parse = gst::ElementFactory::make("h264parse").build().unwrap();
-        let profile_caps: gst::Caps = "video/x-h264,profile=constrained-baseline".parse().unwrap();
-        let profile = gst::ElementFactory::make("capsfilter")
-            .property("caps", profile_caps)
-            .build()
-            .unwrap();
-        let pay = gst::ElementFactory::make("rtph264pay")
-            .property("config-interval", -1i32)
-            .property("pt", 96u32)
-            .build()
-            .unwrap();
-        let tee = gst::ElementFactory::make("tee")
-            .name("t")
-            .property("allow-not-linked", true)
-            .build()
-            .unwrap();
-        let video_chain = [&src, &conv, &enc, &parse, &profile, &pay, &tee];
-        pipeline.add_many(video_chain).unwrap();
-        gst::Element::link_many(video_chain).unwrap();
-        elements.insert("t".to_string(), tee);
-
-        if audio {
-            let asrc = gst::ElementFactory::make("audiotestsrc")
-                .property("is-live", true)
-                .build()
-                .unwrap();
-            let aconv = gst::ElementFactory::make("audioconvert").build().unwrap();
-            let ares = gst::ElementFactory::make("audioresample").build().unwrap();
-            let aenc = gst::ElementFactory::make("opusenc").build().unwrap();
-            let apay = gst::ElementFactory::make("rtpopuspay")
-                .property("pt", 111u32)
-                .build()
-                .unwrap();
-            let atee = gst::ElementFactory::make("tee")
-                .name("ta")
-                .property("allow-not-linked", true)
-                .build()
-                .unwrap();
-            let audio_chain = [&asrc, &aconv, &ares, &aenc, &apay, &atee];
-            pipeline.add_many(audio_chain).unwrap();
-            gst::Element::link_many(audio_chain).unwrap();
-            elements.insert("ta".to_string(), atee);
-        }
-        pipeline
-            .set_state(gst::State::Playing)
-            .expect("the graph plays");
-        (pipeline, elements)
-    }
-
-    /// A peer webrtcbin that offers video (H264) and optionally audio (Opus), non-trickle: the offer text
-    /// carries its gathered host candidates.
-    async fn peer_offer(
-        audio: bool,
-    ) -> (
-        gst::Pipeline,
-        gst::Element,
-        String,
-        Arc<AtomicU64>,
-        Arc<AtomicU64>,
-    ) {
-        let pipeline = gst::Pipeline::new();
-        let peer = gst::ElementFactory::make("webrtcbin")
-            .property_from_str("bundle-policy", "max-bundle")
-            .build()
-            .unwrap();
-        pipeline.add(&peer).unwrap();
-
-        let video_caps: gst::Caps = "application/x-rtp,media=video,encoding-name=H264,payload=102,\
-            clock-rate=90000,packetization-mode=(string)1"
-            .parse()
-            .unwrap();
-        let video = peer
-            .emit_by_name::<Option<gst_webrtc::WebRTCRTPTransceiver>>(
-                "add-transceiver",
-                &[
-                    &gst_webrtc::WebRTCRTPTransceiverDirection::Recvonly,
-                    &None::<gst::Caps>,
-                ],
-            )
-            .expect("a video transceiver");
-        video.set_codec_preferences(Some(&video_caps));
-        if audio {
-            let audio_caps: gst::Caps =
-                "application/x-rtp,media=audio,encoding-name=OPUS,payload=111,clock-rate=48000"
-                    .parse()
-                    .unwrap();
-            let transceiver = peer
-                .emit_by_name::<Option<gst_webrtc::WebRTCRTPTransceiver>>(
-                    "add-transceiver",
-                    &[
-                        &gst_webrtc::WebRTCRTPTransceiverDirection::Recvonly,
-                        &None::<gst::Caps>,
-                    ],
-                )
-                .expect("an audio transceiver");
-            transceiver.set_codec_preferences(Some(&audio_caps));
-        }
-
-        // Count the RTP buffers that arrive, to prove ICE and DTLS carried media — no decoder needed.
-        let video_count = Arc::new(AtomicU64::new(0));
-        let audio_count = Arc::new(AtomicU64::new(0));
-        let vsink = gst::ElementFactory::make("fakesink")
-            .property("sync", false)
-            .build()
-            .unwrap();
-        let asink = gst::ElementFactory::make("fakesink")
-            .property("sync", false)
-            .build()
-            .unwrap();
-        pipeline.add_many([&vsink, &asink]).unwrap();
-        vsink.sync_state_with_parent().unwrap();
-        asink.sync_state_with_parent().unwrap();
-        for (sink, count, media) in [
-            (&vsink, video_count.clone(), "video"),
-            (&asink, audio_count.clone(), "audio"),
-        ] {
-            let pad = sink.static_pad("sink").unwrap();
-            pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
-                count.fetch_add(1, Ordering::Relaxed);
-                gst::PadProbeReturn::Ok
-            });
-            let _ = media;
-        }
-        {
-            let vsink = vsink.clone();
-            let asink = asink.clone();
-            peer.connect_pad_added(move |_, pad| {
-                let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
-                let Some(structure) = caps.structure(0) else {
-                    return;
-                };
-                if structure.name() != "application/x-rtp" {
-                    return;
-                }
-                let media = structure.get::<&str>("media").unwrap_or("");
-                let sink = if media == "video" {
-                    vsink.static_pad("sink")
-                } else if media == "audio" {
-                    asink.static_pad("sink")
-                } else {
-                    None
-                };
-                if let Some(sink) = sink {
-                    let _ = pad.link(&sink);
-                }
-            });
-        }
-
-        pipeline.set_state(gst::State::Playing).unwrap();
-        let candidates = Arc::new(Mutex::new(Vec::<String>::new()));
-        {
-            let seen = candidates.clone();
-            peer.connect("on-ice-candidate", false, move |values| {
-                if let Ok(candidate) = values[2].get::<String>()
-                    && !candidate.is_empty()
-                {
-                    seen.lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .push(format!("a={candidate}"));
-                }
-                None
-            });
-        }
-        let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
-        let promise = gst::Promise::with_change_func(move |result| {
-            let text = result
-                .ok()
-                .flatten()
-                .and_then(|structure| {
-                    structure
-                        .get::<gst_webrtc::WebRTCSessionDescription>("offer")
-                        .ok()
-                })
-                .and_then(|offer| offer.sdp().as_text().ok());
-            let _ = tx.send(text);
-        });
-        peer.emit_by_name::<()>("create-offer", &[&None::<gst::Structure>, &promise]);
-        let text = rx.await.unwrap().expect("the peer creates an offer");
-        let offer = gst_webrtc::WebRTCSessionDescription::new(
-            gst_webrtc::WebRTCSDPType::Offer,
-            gst_sdp::SDPMessage::parse_buffer(text.as_bytes()).expect("a parsed offer"),
-        );
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let promise = gst::Promise::with_change_func(move |result| {
-            let _ = tx.send(result.is_ok());
-        });
-        peer.emit_by_name::<()>("set-local-description", &[&offer, &promise]);
-        assert!(rx.await.unwrap(), "the peer sets its local description");
-
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while peer.property::<gst_webrtc::WebRTCICEGatheringState>("ice-gathering-state")
-            != gst_webrtc::WebRTCICEGatheringState::Complete
-            && std::time::Instant::now() < deadline
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        let offer_text = with_candidates(
-            &text,
-            &candidates
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone(),
-        );
-        (pipeline, peer, offer_text, video_count, audio_count)
-    }
-
-    #[test]
-    fn an_offer_payload_type_is_found_by_encoding() {
-        let sdp = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 102\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:102 H264/90000\r\n";
-        assert_eq!(offer_payload_type(sdp, "H264"), Some(102));
-        assert_eq!(offer_payload_type(sdp, "VP8"), Some(96));
-        assert_eq!(offer_payload_type(sdp, "opus"), None);
-    }
-
-    #[test]
-    fn publish_and_forget_track_the_graphs() {
-        gst::init().unwrap();
-        let registry = Registry::new();
-        let pipeline = gst::Pipeline::new();
-        let elements = BTreeMap::new();
-        registry.publish("playout=wr=main", &pipeline, &elements);
-        assert!(registry.graph("playout=wr=main").is_some());
-        registry.forget("playout=wr=main");
-        assert!(registry.graph("playout=wr=main").is_none());
-    }
-
-    #[test]
-    fn a_session_keeps_its_viewer_through_an_unrelated_element_change() {
-        gst::init().unwrap();
-        let tee = gst::ElementFactory::make("tee").build().unwrap();
-        let pad = tee.request_pad_simple("src_%u").unwrap();
-        let session = Session {
-            graph: "playout=wr=main".into(),
-            pipeline: gst::Pipeline::new(),
-            webrtc: tee.clone(),
-            queues: Vec::new(),
-            video: (tee.clone(), pad),
-            audio: None,
-        };
-        let pipeline = gst::Pipeline::new();
-        let mut elements = BTreeMap::from([
-            ("t".to_string(), tee.clone()),
-            (
-                "q".to_string(),
-                gst::ElementFactory::make("queue").build().unwrap(),
-            ),
-        ]);
-        assert!(
-            session.tees_present(&elements),
-            "the session's tee is the graph's"
-        );
-        let registry = Registry::new();
-        registry.publish("playout=wr=main", &pipeline, &elements);
-        registry
-            .state()
-            .sessions
-            .insert("viewer".to_string(), session);
-
-        // A layer added or removed changes other elements only: the viewer stays attached.
-        elements.insert(
-            "q".to_string(),
-            gst::ElementFactory::make("queue").build().unwrap(),
-        );
-        registry.publish("playout=wr=main", &pipeline, &elements);
-        assert!(
-            registry.state().sessions.contains_key("viewer"),
-            "an unrelated element change closed the viewer"
-        );
-
-        // The tee itself is replaced: that session belongs to the old build.
-        elements.insert(
-            "t".to_string(),
-            gst::ElementFactory::make("tee").build().unwrap(),
-        );
-        registry.publish("playout=wr=main", &pipeline, &elements);
-        assert!(
-            !registry.state().sessions.contains_key("viewer"),
-            "a rebuilt tee left the viewer on a dead pad"
-        );
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn an_offer_gets_an_answer_and_rtp_and_close_releases_it() {
-        if !factories() {
-            eprintln!("skipped: webrtcbin, x264enc or the RTP/tee elements are not installed");
-            return;
-        }
-        let audio = audio_factories();
-        let registry = Arc::new(Registry::new());
-        let (graph, elements) = whep_graph(audio);
-        registry.publish("playout=wr=main", &graph, &elements);
-        let (_peer_pipeline, peer, offer, video_count, audio_count) = peer_offer(audio).await;
-
-        let (expired_tx, _expired_rx) = mpsc::unbounded_channel();
-        let request = OfferRequest {
-            graph: "playout=wr=main".to_string(),
-            video: "t".to_string(),
-            audio: audio.then(|| "ta".to_string()),
-            sdp: offer,
-        };
-        let negotiated = registry
-            .negotiate(&request, &expired_tx)
-            .await
-            .expect("the offer is answered");
-        assert!(negotiated.reply.session.starts_with('s'));
-        assert!(
-            negotiated
-                .reply
-                .sdp
-                .lines()
-                .any(|line| line.starts_with("m=video") && !line.contains(" 0 "))
-        );
-        if audio {
-            assert!(
-                negotiated
-                    .reply
-                    .sdp
-                    .lines()
-                    .any(|line| line.starts_with("m=audio")),
-                "an audio m-line is answered"
-            );
-        }
-
-        let answer = gst_webrtc::WebRTCSessionDescription::new(
-            gst_webrtc::WebRTCSDPType::Answer,
-            gst_sdp::SDPMessage::parse_buffer(negotiated.reply.sdp.as_bytes())
-                .expect("a parsed answer"),
-        );
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let promise = gst::Promise::with_change_func(move |result| {
-            let _ = tx.send(result.is_ok());
-        });
-        peer.emit_by_name::<()>("set-remote-description", &[&answer, &promise]);
-        assert!(rx.await.unwrap(), "the peer accepts the answer");
-
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while video_count.load(Ordering::Relaxed) == 0 && std::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        assert!(
-            video_count.load(Ordering::Relaxed) > 0,
-            "no video RTP arrived: {:?}",
-            peer.property::<gst_webrtc::WebRTCPeerConnectionState>("connection-state")
-        );
-        if audio {
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            while audio_count.load(Ordering::Relaxed) == 0 && std::time::Instant::now() < deadline {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            assert!(
-                audio_count.load(Ordering::Relaxed) > 0,
-                "no audio RTP arrived"
-            );
-        }
-        assert_eq!(registry.state().sessions.len(), 1);
-        assert!(registry.close(&negotiated.reply.session));
-        assert_eq!(registry.state().sessions.len(), 0);
-        let _ = _peer_pipeline.set_state(gst::State::Null);
-        let _ = graph.set_state(gst::State::Null);
-    }
-}
+mod tests;

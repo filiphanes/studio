@@ -321,8 +321,15 @@ export function mount(container, ctx) {
     write(key, { ...base, name, kind, ...kindDefaults(kind, name, id) }).then(() => selectOutput(picked, id));
   }
 
+  /**
+   * Removing an output removes its whole life: the record, its `.on` and its read-only `.status` (a deletion is
+   * allowed; the backend would drop the last two itself, but the panel should not leave them for a race to show).
+   */
   function removeOutput(id) {
-    ctx.kv.write(keyOf(id), undefined, { message: t('outputs.deleteError') });
+    const key = keyOf(id);
+    ctx.kv.write(key, undefined, { message: t('outputs.deleteError') });
+    ctx.kv.write(`${key}.on`, undefined, { message: t('outputs.deleteError') });
+    ctx.kv.write(`${key}.status`, undefined, { message: t('outputs.deleteError') });
   }
 
   // ── header: channel first, utilities (add) last ──

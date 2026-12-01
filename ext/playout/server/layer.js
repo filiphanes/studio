@@ -55,7 +55,7 @@
  * runs begins from the position the mixer shows (the newest take wins, and a waiting take holds that position); an
  * EOS during a take is ignored; `auto` checks `next.auto` only.
  */
-import { canon } from './derive.js';
+import { canon } from './canon.js';
 import { ease } from '../easing.js';
 import { OWN_GRAPH_TYPES } from './templates.js';
 import { MASTER_FX } from './master-fx.js';

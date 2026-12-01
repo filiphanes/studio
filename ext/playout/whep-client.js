@@ -17,15 +17,25 @@ import { playMedia } from '@studio/media-play';
 
 /** How long to wait for ICE gathering before posting the offer anyway (host candidates are usually instant). */
 const GATHER_TIMEOUT_MS = 2000;
+/** How long an offer POST or a session DELETE may take before it is abandoned (the retry path follows). */
+const REQUEST_TIMEOUT_MS = 10_000;
 /** Retry delays after a failed session or a lost connection, in ms (the last one repeats). */
 const RETRY_DELAYS = [1000, 2000, 4000, 8000, 10000];
-/** Resolves when the peer's ICE gathering is complete, or after `timeout` ms. */
-function gathered(pc, timeout = GATHER_TIMEOUT_MS) {
-  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+
+const abortError = () => {
+  const error = new Error('the WHEP request was aborted');
+  error.name = 'AbortError';
+  return error;
+};
+
+/** Resolves when the peer's ICE gathering is complete, after `timeout` ms, or when `signal` aborts. */
+function gathered(pc, timeout = GATHER_TIMEOUT_MS, signal = null) {
+  if (pc.iceGatheringState === 'complete' || signal?.aborted) return Promise.resolve();
   return new Promise((resolve) => {
     const done = () => {
       clearTimeout(timer);
       pc.removeEventListener('icegatheringstatechange', check);
+      signal?.removeEventListener('abort', done);
       resolve();
     };
     const check = () => {
@@ -33,6 +43,7 @@ function gathered(pc, timeout = GATHER_TIMEOUT_MS) {
     };
     const timer = setTimeout(done, timeout);
     pc.addEventListener('icegatheringstatechange', check);
+    signal?.addEventListener('abort', done, { once: true });
   });
 }
 
@@ -44,13 +55,31 @@ export class WhepClient {
    * @param {string} [options.endpoint] the mount, default `/playout/whep`
    * @param {(state: string, detail?: object) => void} [options.onState]
    * @param {number[]} [options.retryDelays]
+   * @param {number} [options.requestTimeoutMs] POST/DELETE timeout
+   * @param {number} [options.gatherTimeoutMs] ICE gathering timeout
+   * @param {typeof fetch} [options.fetch] the HTTP implementation (tests)
+   * @param {(config: object) => RTCPeerConnection} [options.createPeerConnection] the peer connection factory (tests)
    */
-  constructor({ target, video = null, endpoint = '/playout/whep', onState = null, retryDelays = RETRY_DELAYS } = {}) {
+  constructor({
+    target,
+    video = null,
+    endpoint = '/playout/whep',
+    onState = null,
+    retryDelays = RETRY_DELAYS,
+    requestTimeoutMs = REQUEST_TIMEOUT_MS,
+    gatherTimeoutMs = GATHER_TIMEOUT_MS,
+    fetch: fetchImpl = null,
+    createPeerConnection = null,
+  } = {}) {
     this.target = String(target ?? '').replace(/^\/+|\/+$/g, '');
     this.endpoint = String(endpoint).replace(/\/+$/, '');
     this.video = video;
     this.onState = onState;
     this.retryDelays = retryDelays;
+    this.requestTimeoutMs = requestTimeoutMs;
+    this.gatherTimeoutMs = gatherTimeoutMs;
+    this.fetchImpl = fetchImpl ?? ((url, init) => globalThis.fetch(url, init));
+    this.createPeerConnection = createPeerConnection ?? ((config) => new globalThis.RTCPeerConnection(config));
     this.pc = null;
     this.location = null;
     this.state = 'stopped';
@@ -58,6 +87,14 @@ export class WhepClient {
     this.closed = false;
     this.retryTimer = null;
     this.stream = null;
+    this.abort = null;
+    // Every start/stop owns a generation: an await that resumes after either must not touch the new run.
+    this.generation = 0;
+  }
+
+  /** Whether `gen` is still the live run (no stop or newer start has happened). */
+  current(gen = this.generation) {
+    return !this.closed && gen === this.generation;
   }
 
   setState(state, detail = undefined) {
@@ -71,112 +108,170 @@ export class WhepClient {
 
   async start() {
     this.closed = false;
-    await this.loop();
+    const gen = ++this.generation;
+    this.abort?.abort();
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    await this.loop(gen);
     return this;
   }
 
-  /** One offer/answer round. Throws on a failure that ends the session; `connect()` catches and retries. */
-  async connect() {
-    this.setState('connecting');
-    const pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' });
-    this.pc = pc;
-    // recvonly: the engine always sends H.264; audio is there when the target carries it.
-    pc.addTransceiver('video', { direction: 'recvonly' });
-    pc.addTransceiver('audio', { direction: 'recvonly' });
-    pc.addEventListener('track', (event) => {
-      if (!this.stream) {
-        this.stream = event.streams[0] ?? new MediaStream();
-        if (this.video) this.video.srcObject = this.stream;
-      }
-      if (!event.streams[0]) this.stream.addTrack(event.track);
-      if (this.video) void playMedia(this.video);
-      this.setState('live');
-    });
-    pc.addEventListener('connectionstatechange', () => {
-      if (this.closed || this.pc !== pc) return; // an old connection after a reconnect
-      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
-        void this.reconnect(`connection ${pc.connectionState}`);
-      }
-    });
-
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await gathered(pc);
-    if (this.closed) return;
-    const url = `${this.endpoint}/${this.target}`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/sdp' },
-      body: pc.localDescription.sdp,
-    });
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      const error = new Error(`WHEP ${response.status}: ${detail || response.statusText}`);
-      error.status = response.status;
-      throw error;
+  /**
+   * One fetch with a timeout and the run's abort signal. `track` keeps `stop()` able to abort it; the
+   * teardown DELETE is deliberately untracked so stopping does not abort its own cleanup.
+   */
+  async request(url, init = {}, { controller = null, track = true } = {}) {
+    const abort = controller ?? new AbortController();
+    if (track) this.abort = abort;
+    const timer = setTimeout(() => abort.abort(), this.requestTimeoutMs);
+    timer?.unref?.();
+    try {
+      if (abort.signal.aborted) throw abortError();
+      return await this.fetchImpl(url, { ...init, signal: abort.signal });
+    } finally {
+      clearTimeout(timer);
+      if (track && this.abort === abort) this.abort = null;
     }
-    this.location = response.headers.get('location') ?? null;
-    const answer = await response.text();
-    await pc.setRemoteDescription({ type: 'answer', sdp: answer });
-    this.attempt = 0;
-    this.setState('waiting');
   }
 
-  async reconnect(reason) {
-    if (this.closed || this.retryTimer) return;
+  /** Best-effort DELETE of a session that must not be kept (a late answer, or teardown). */
+  async release(location) {
+    if (!location) return;
+    try {
+      await this.request(String(location), { method: 'DELETE' }, { track: false });
+    } catch {
+      /* the backend or the hub may be gone; the grace period removes the graph anyway */
+    }
+  }
+
+  /** One offer/answer round. Throws on a failure that ends the session; `loop()` catches and retries. */
+  async connect(gen = this.generation) {
+    if (!this.current(gen)) return;
+    this.setState('connecting');
+    const controller = new AbortController();
+    this.abort = controller;
+    let pc = null;
+    try {
+      pc = this.createPeerConnection({ bundlePolicy: 'max-bundle' });
+      this.pc = pc;
+      // recvonly: the engine always sends H.264; audio is there when the target carries it.
+      pc.addTransceiver('video', { direction: 'recvonly' });
+      pc.addTransceiver('audio', { direction: 'recvonly' });
+      pc.addEventListener('track', (event) => {
+        if (!this.current(gen) || this.pc !== pc) return; // an old connection after a reconnect
+        if (!this.stream) {
+          this.stream = event.streams[0] ?? new MediaStream();
+          if (this.video) this.video.srcObject = this.stream;
+        }
+        if (!event.streams[0]) this.stream.addTrack(event.track);
+        if (this.video) void playMedia(this.video);
+        this.setState('live');
+      });
+      pc.addEventListener('connectionstatechange', () => {
+        if (!this.current(gen) || this.pc !== pc) return;
+        if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
+          void this.reconnect(`connection ${pc.connectionState}`, gen);
+        }
+      });
+
+      const offer = await pc.createOffer();
+      if (!this.current(gen)) return;
+      await pc.setLocalDescription(offer);
+      if (!this.current(gen)) return;
+      await gathered(pc, this.gatherTimeoutMs, controller.signal);
+      if (!this.current(gen)) return;
+      const url = `${this.endpoint}/${this.target}`;
+      const response = await this.request(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/sdp' },
+        body: pc.localDescription.sdp,
+      }, { controller });
+      if (!this.current(gen)) {
+        // The POST completed after stop/start: the engine may have made a session for this old run.
+        await this.release(response.headers.get('location'));
+        return;
+      }
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '');
+        const error = new Error(`WHEP ${response.status}: ${detail || response.statusText}`);
+        error.status = response.status;
+        throw error;
+      }
+      const location = response.headers.get('location') ?? null;
+      const answer = await response.text();
+      if (!this.current(gen)) {
+        await this.release(location);
+        return;
+      }
+      this.location = location;
+      await pc.setRemoteDescription({ type: 'answer', sdp: answer });
+      if (!this.current(gen)) return;
+      this.attempt = 0;
+      this.setState('waiting');
+    } finally {
+      if (this.abort === controller) this.abort = null;
+      // A stopped run must not leave its peer connection open when stop() did not get to it first.
+      if (!this.current(gen) && pc && this.pc === pc) {
+        pc.close();
+        this.pc = null;
+      }
+    }
+  }
+
+  async reconnect(reason, gen = this.generation) {
+    if (!this.current(gen) || this.retryTimer) return;
     this.setState('waiting', { reason: String(reason) });
     const delay = this.retryDelays[Math.min(this.attempt, this.retryDelays.length - 1)];
     this.attempt += 1;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
-      void this.loop();
+      if (this.current(gen)) void this.loop(gen);
     }, delay);
   }
 
-  async loop() {
-    if (this.closed) return;
+  async loop(gen = this.generation) {
+    if (!this.current(gen)) return;
     await this.teardown();
-    if (this.closed) return;
+    if (!this.current(gen)) return;
     try {
-      await this.connect();
+      await this.connect(gen);
     } catch (err) {
+      if (!this.current(gen)) return;
       if (err?.status === 404 || err?.status === 415) {
         // The target does not exist or the engine cannot send H.264: retrying cannot fix that.
         this.setState('failed', { message: err.message });
         this.closed = true;
         return;
       }
-      await this.reconnect(err?.message ?? String(err));
+      await this.reconnect(err?.message ?? String(err), gen);
     }
   }
 
   /** Closes the peer connection and tells the backend to release the session. */
   async teardown() {
-    if (this.pc) {
-      this.pc.close();
-      this.pc = null;
-    }
+    const pc = this.pc;
+    this.pc = null;
+    if (pc) pc.close();
     this.stream = null;
     if (this.video?.srcObject) this.video.srcObject = null;
     const location = this.location;
     this.location = null;
-    if (location) {
-      try {
-        await fetch(location, { method: 'DELETE' });
-      } catch {
-        /* the backend or the hub may be gone; the grace period removes the graph anyway */
-      }
-    }
+    await this.release(location);
   }
 
   async stop() {
     this.closed = true;
+    const gen = ++this.generation;
+    this.abort?.abort();
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
     }
     await this.teardown();
-    this.setState('stopped');
+    // A restart may have begun while the session DELETE was in flight: it owns the state now.
+    if (gen === this.generation) this.setState('stopped');
   }
 
   /** The peer connection's stats, for diagnostics and the browser test (`framesDecoded`). */

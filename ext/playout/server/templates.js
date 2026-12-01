@@ -15,19 +15,10 @@
  * helpers (SRT, NDI, DeckLink, encoder choice, files/pages) are the same ones the UI uses for write checks.
  */
 import { mediaKindOfFile } from '../../../public/media-channel.js';
-import {
-  CONSUMER_TEMPLATES as PIPELINE_CONSUMER_TEMPLATES,
-  element,
-  prop,
-  props,
-  PRODUCER_TEMPLATES,
-  SRT_DEFAULT_LATENCY,
-  SRT_QUEUE_MARGIN_MS,
-  SRT_QUEUE_MIN_MS,
-  srtQueueTime,
-} from '../pipelines.js';
+import { element, props, SRT_DEFAULT_LATENCY, srtQueueTime } from '../pipelines.js';
+import { parseDeviceMode } from '../source-aspect.js';
 
-export { PRODUCER_TEMPLATES, SRT_DEFAULT_LATENCY, SRT_QUEUE_MARGIN_MS, SRT_QUEUE_MIN_MS, srtQueueTime };
+export { SRT_DEFAULT_LATENCY, srtQueueTime, parseDeviceMode };
 
 export const OWNER = 'playout';
 const el = (factory, props) => (props && Object.keys(props).length ? { factory, props } : { factory });
@@ -767,12 +758,6 @@ const needEncoder = (codec, status, platform) => {
 
 // ── inputs (playout=in=<i>) ──
 
-/**
- * The input kinds `inputGraph` builds; `whip` comes with T30 and is `unsupported` here. `custom` is a
- * user-written `gst-launch` bin description, the same Producer harness every other input uses.
- */
-export const INPUT_KINDS = Object.freeze(['rtsp', 'srt', 'uri', 'device', 'ndi', 'decklink', 'page', 'media', 'color', 'custom']);
-
 /** The latency (ms) of an srt or rtsp input whose record has none (A10). */
 const DEFAULT_LATENCY = 200;
 
@@ -887,17 +872,6 @@ export function deviceModes(caps) {
     .sort(([, a], [, b]) => Number(b.wide) - Number(a.wide) || b.width * b.height - a.width * a.height || (b.fps ?? 0) - (a.fps ?? 0))
     .map(([key]) => key);
 }
-
-/** `1920x1080@30` → `{ width: 1920, height: 1080, frameRate: 30 }`; null when empty or malformed. */
-export function parseDeviceMode(value) {
-  const m = /^(\d{2,4})x(\d{2,4})(?:@(\d{1,3}))?$/.exec(String(value ?? '').trim());
-  if (!m) return null;
-  const width = Number(m[1]);
-  const height = Number(m[2]);
-  const frameRate = m[3] ? Number(m[3]) : null;
-  return width > 0 && height > 0 ? { width, height, frameRate } : null;
-}
-
 
 export function inputRecordProblem(record) {
   if (!isObj(record)) return null;
@@ -1399,14 +1373,3 @@ export function consumerSpec(c, o, record, status, opts = {}) {
   };
 }
 
-// ── UI templates (GST.md §7.1–7.2) ─────────────────────────────────────────────────────────────────
-//
-// The pure pipeline templates live in ../pipelines.js, which the panels import directly over HTTP and this
-// module imports in Node — one implementation for both runtimes. The two consumer entries that need the
-// engine's status and probed devices stay here; PRODUCER_TEMPLATES is re-exported unchanged at the top.
-
-/** Encoded output chains the UI offers, plus the server-side entries that need the engine's runtime. */
-export const CONSUMER_TEMPLATES = Object.freeze({
-  ...PIPELINE_CONSUMER_TEMPLATES,
-  decklink: ({ record = {}, status, devices = [] } = {}) => ({ pipeline: decklinkPipeline(record, status, devices) }),
-});

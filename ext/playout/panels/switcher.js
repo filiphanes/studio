@@ -15,6 +15,7 @@ import { deref } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
 import { ease } from '../easing.js';
 import { createPreview } from '../preview.js';
+import { canon } from '../server/canon.js';
 
 const PREVIEW_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const DEFAULT_TRANSITION = { style: 'mix', duration: 500, easing: 'linear' };
@@ -81,12 +82,7 @@ const integer = (v, fallback, min = 1) => (Number.isInteger(v) && v >= min ? v :
 function producerKey(p) {
   if (!isObj(p)) return '';
   const { transition: _t, auto: _a, ...rest } = p;
-  const sort = (v) => {
-    if (Array.isArray(v)) return v.map(sort);
-    if (!isObj(v)) return v;
-    return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])]));
-  };
-  return JSON.stringify(sort(rest));
+  return canon(rest);
 }
 const sameProducer = (a, b) => !!producerKey(a) && producerKey(a) === producerKey(b);
 const isBlack = (p) => isObj(p) && p.type === 'color' && /^#000000(?:ff)?$/i.test(String(p.color ?? ''));

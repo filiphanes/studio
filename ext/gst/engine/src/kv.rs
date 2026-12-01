@@ -18,6 +18,13 @@ pub struct Change {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Change(Change),
+    /// A live key whose value is not JSON. It is forwarded instead of dropped so a spec key can become a
+    /// permanent spec error rather than silently disappearing.
+    Malformed {
+        key: String,
+        revision: u64,
+        message: String,
+    },
     /// The history of the pattern has been delivered. Sent once per watch.
     Replayed,
 }
@@ -60,26 +67,30 @@ pub async fn watch(
     }
     while let Some(entry) = changes.next().await {
         let entry = entry?;
-        let change = match entry.operation {
+        let event = match entry.operation {
             Operation::Put => match serde_json::from_slice(&entry.value) {
-                Ok(value) => Some(Change {
+                Ok(value) => Some(Event::Change(Change {
                     key: entry.key.clone(),
                     revision: entry.revision,
                     value: Some(value),
-                }),
+                })),
                 Err(err) => {
-                    tracing::warn!(key = %entry.key, %err, "ignoring a value that is not JSON");
-                    None
+                    tracing::warn!(key = %entry.key, %err, "a KV value is not JSON");
+                    Some(Event::Malformed {
+                        key: entry.key.clone(),
+                        revision: entry.revision,
+                        message: err.to_string(),
+                    })
                 }
             },
-            Operation::Delete | Operation::Purge => Some(Change {
+            Operation::Delete | Operation::Purge => Some(Event::Change(Change {
                 key: entry.key.clone(),
                 revision: entry.revision,
                 value: None,
-            }),
+            })),
         };
-        if let Some(change) = change
-            && events.send(Event::Change(change)).is_err()
+        if let Some(event) = event
+            && events.send(event).is_err()
         {
             return Ok(());
         }
@@ -153,10 +164,26 @@ async fn publish(client: &async_nats::Client, publish: Publish) -> anyhow::Resul
     Ok(())
 }
 
+/// Writes one of the engine's own keys: a value, or a deletion (`None`).
+async fn write_key(
+    store: &Store,
+    key: &str,
+    value: Option<&serde_json::Value>,
+) -> anyhow::Result<()> {
+    match value {
+        Some(value) => put_json(store, key, value).await.map(|_| ()),
+        None => store
+            .delete(key)
+            .await
+            .map_err(|err| anyhow::anyhow!("{err}")),
+    }
+}
+
 /// Applies the engine's own writes in the order they were queued, one at a time, so the bucket sees a key's
 /// values in the order the engine produced them; the engine's publishes (`gst.event`) keep their place
 /// among them. Stream frames come through their own bounded queue and go out between those writes. A failed
-/// write is logged; the next one still goes.
+/// key write is retried with its latest value: the engine dedupes statuses, so dropping it would lose that
+/// status until the next change.
 pub async fn write_all(
     store: Store,
     client: async_nats::Client,
@@ -164,18 +191,56 @@ pub async fn write_all(
     mut streams: mpsc::Receiver<Publish>,
 ) {
     use crate::domain::Write;
+    use std::collections::BTreeMap;
+    use tokio::time::{Duration, Instant};
+
+    /// When a failed key write is tried again.
+    const RETRY: Duration = Duration::from_secs(1);
+
+    let mut retries: BTreeMap<String, Option<serde_json::Value>> = BTreeMap::new();
+    let mut retry_at: Option<Instant> = None;
     let mut streams_open = true;
     loop {
         tokio::select! {
             biased;
+            _ = tokio::time::sleep_until(retry_at.unwrap_or_else(Instant::now)), if retry_at.is_some() => {
+                let pending = std::mem::take(&mut retries);
+                for (key, value) in pending {
+                    if let Err(err) = write_key(&store, &key, value.as_ref()).await {
+                        tracing::warn!(%err, key = %key, "cannot write an engine key; retrying its latest value");
+                        retries.insert(key, value);
+                    }
+                }
+                retry_at = if retries.is_empty() { None } else { Some(Instant::now() + RETRY) };
+            }
             write = writes.recv() => {
                 let Some(write) = write else { break };
-                let result = match &write {
-                    Write::Put { key, value } => put_json(&store, key, value).await.map(|_| ()),
-                    Write::Publish(message) => publish(&client, message.clone()).await,
-                };
-                if let Err(err) = result {
-                    tracing::warn!(%err, ?write, "cannot write an engine key or message");
+                match &write {
+                    Write::Put { key, value } => match put_json(&store, key, value).await {
+                        Ok(_) => {
+                            retries.remove(key);
+                        }
+                        Err(err) => {
+                            tracing::warn!(%err, key = %key, "cannot write an engine key; retrying its latest value");
+                            retries.insert(key.clone(), Some(value.clone()));
+                            retry_at.get_or_insert_with(|| Instant::now() + RETRY);
+                        }
+                    },
+                    Write::Delete { key } => match write_key(&store, key, None).await {
+                        Ok(()) => {
+                            retries.remove(key);
+                        }
+                        Err(err) => {
+                            tracing::warn!(%err, key = %key, "cannot delete an engine key; retrying");
+                            retries.insert(key.clone(), None);
+                            retry_at.get_or_insert_with(|| Instant::now() + RETRY);
+                        }
+                    },
+                    Write::Publish(message) => {
+                        if let Err(err) = publish(&client, message.clone()).await {
+                            tracing::warn!(%err, ?write, "cannot write an engine key or message");
+                        }
+                    }
                 }
             }
             frame = streams.recv(), if streams_open => {
@@ -193,19 +258,4 @@ pub async fn write_all(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_wildcard_pattern_matches_the_keys_below_its_prefix() {
-        assert!(matches_pattern("gst.producer.>", "gst.producer.main"));
-        assert!(matches_pattern(
-            "gst.producer.>",
-            "gst.producer.main.status"
-        ));
-        assert!(!matches_pattern("gst.producer.>", "gst.producer."));
-        assert!(!matches_pattern("gst.producer.>", "gst.status"));
-        assert!(matches_pattern("gst.status", "gst.status"));
-        assert!(!matches_pattern("gst.status", "gst.statuses"));
-    }
-}
+mod tests;

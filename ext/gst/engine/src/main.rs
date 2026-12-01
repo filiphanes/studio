@@ -10,9 +10,9 @@
 //! (`devices.rs`) and `gst.status` (`probe.rs`) complete the engine.
 //!
 //! It writes `gst.status` and `gst.devices`, watches the owners' status records (`ext.<id>`, idling their units),
-//! serves the `gst` service's WebRTC and RTSP work, announces `ext.gst.ready` once the initial replay
-//! of the three namespaces is in its queue, and exits cleanly on `ext.gst.shutdown` or stdin EOF with every
-//! pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
+//! serves the `gst` service's WebRTC and RTSP work, announces `ext.gst.ready` once every initial replay
+//! (the owners and the three spec namespaces) is in its queue, and exits cleanly on `ext.gst.shutdown` or
+//! stdin EOF with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
 
 mod channel;
 mod clock;
@@ -291,6 +291,11 @@ async fn engine_main() -> anyhow::Result<()> {
             .await
             .context("a spec watch ended before its replay")?;
     }
+    // The three spec replays and the owner replay are now queued. Announce the barrier after all of them so
+    // `ext.gst.ready` never races a half-replayed namespace.
+    if input_tx.send(domain::Input::InitialReplayComplete).is_err() {
+        anyhow::bail!("the engine input queue closed before the initial replay completed");
+    }
 
     // The engine's KV writes and bus messages, in order, plus the bounded queue of stream frames (meters,
     // loudness) that drops frames rather than queue them.
@@ -379,50 +384,5 @@ async fn engine_main() -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn config_defaults() {
-        assert_eq!(parse_config(""), EngineConfig::default());
-        assert_eq!(parse_config("not json"), EngineConfig::default());
-        assert_eq!(parse_config(r#"{"id":"gst"}"#), EngineConfig::default());
-    }
-
-    #[test]
-    fn config_reads_rtsp_port() {
-        let json = r#"{"id":"gst","config":{"rtspPort":9554,"more":"ignored"}}"#;
-        assert_eq!(
-            parse_config(json),
-            EngineConfig {
-                rtsp_port: 9554,
-                transport_drift: false,
-            }
-        );
-        // The drift check is opt-in.
-        let json = r#"{"config":{"rtspPort":8554,"transportDrift":true}}"#;
-        let config = parse_config(json);
-        assert!(config.transport_drift);
-        // Odd values fall back per field instead of failing the whole record.
-        let json = r#"{"config":{"rtspPort":"8554","transportDrift":"yes"}}"#;
-        assert_eq!(parse_config(json), EngineConfig::default());
-    }
-
-    #[test]
-    fn ready_payload_carries_the_real_pid() {
-        let ready = serde_json::json!({ "pid": std::process::id() });
-        assert_eq!(ready["pid"].as_u64(), Some(u64::from(std::process::id())));
-    }
-
-    /// STROM.md ST01: the statically linked `gst-plugin-stromdsp` registers its elements, so the name
-    /// the playout graphs will use resolves without a plugin path or a dynamic install.
-    #[test]
-    fn the_stromdsp_plugin_registers_its_meter() {
-        gst::init().unwrap();
-        gststromdsp::plugin_register_static().expect("register the stromdsp plugin");
-        assert!(
-            gst::ElementFactory::find("stromdsp-meter").is_some(),
-            "stromdsp-meter is not registered"
-        );
-    }
-}
+#[path = "main/tests.rs"]
+mod tests;
