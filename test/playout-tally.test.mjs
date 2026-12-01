@@ -136,17 +136,6 @@ test('on and visibility: an off layer, or one at zero visibility, is not on air;
   assert.deepEqual([...r.outputs.keys()], ['playout.main.live', 'playout.input.cam3.tally']);
 });
 
-test('route ranges: layers: [min, max] shows those layers; with layer as well, the intersection', () => {
-  const r = run(
-    { main: chan(0), aux: chan(1) },
-    {
-      main: { 10: layer(route('aux', { layers: [2, 3] })), 11: layer(route('aux', { layer: 1, layers: [2, 3] })) },
-      aux: { 1: layer(input('cam1')), 2: layer(input('cam2')), 3: layer(input('cam3')) },
-    },
-  );
-  assert.deepEqual(r.live('main'), { layers: [10, 11], onAir: ['cam2', 'cam3'], next: [] });
-});
-
 test('PiP composition: a tally: false composition of two input layers routed whole into main layer 10 shows both on program', () => {
   const r = run(
     { main: chan(0), pip: chan(1, false) },
@@ -161,12 +150,9 @@ test('PiP composition: a tally: false composition of two input layers routed who
   assert.deepEqual(r.tally('cam2'), { program: ['main'], preview: [] });
   assert.deepEqual(r.errors, []);
 
-  // background reads the same composed channel; a range selects a layer of the composition.
+  // background reads the same composed channel.
   const bg = run({ main: chan(0), pip: chan(1, false) }, { main: { 10: layer(route('pip', { background: true })) }, pip: { 1: layer(input('cam1')), 2: layer(input('cam2')) } });
   assert.deepEqual(bg.live('main').onAir, ['cam1', 'cam2']);
-  const ranged = run({ main: chan(0), pip: chan(1, false) }, { main: { 10: layer(route('pip', { layers: [2, 2] })) }, pip: { 1: layer(input('cam1')), 2: layer(input('cam2')) } });
-  assert.deepEqual(ranged.live('main').onAir, ['cam2']);
-  assert.deepEqual(ranged.tally('cam1'), undefined);
 });
 
 test('nested composition: a PiP channel routed through another still resolves both inputs, with one visited set', () => {

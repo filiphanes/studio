@@ -276,7 +276,7 @@ test('the machine’s sides become the channel’s two layer sides', () => {
   assert.equal(entries.get('gst.channel.main.prop.mix.sink_21.transition').value.values['transition-position'], 0.5);
 });
 
-// ── routes and sub-mixes ──
+// ── routes ──
 
 const PIP = { ...CHANNEL, name: 'PiP', order: 1 };
 function routed(extra = {}) {
@@ -286,52 +286,21 @@ function routed(extra = {}) {
       'gst.devices': at([]),
       'channel.playout.main': at(CHANNEL, 900),
       'channel.playout.pip': at(PIP, 901),
-      'playout.main.layer.10.producer': at({ type: 'route', channel: 'pip', layers: [1, 2] }, 1100),
+      'playout.main.layer.10.producer': at({ type: 'route', channel: 'pip' }, 1100),
       'playout.pip.layer.1.producer': at({ type: 'color', color: '#ff0000' }, 1200),
-      'playout.pip.layer.1.transform': at({ x: 0.1, y: 0.1, width: 0.4, height: 0.4 }, 1250),
       'playout.pip.layer.2.producer': at({ type: 'color', color: '#0000ff' }, 1300),
       ...extra,
     }),
   );
 }
 
-test('a route range writes one sub-channel and the routing channel’s ch= source', async () => {
-  const state = routed({ 'playout.main.layer.11.producer': at({ type: 'route', channel: 'pip', layers: [1, 2] }, 1150) });
+test('a route reads the whole channel or one layer, never a sub-channel', () => {
+  const state = routed({ 'playout.main.layer.11.producer': at({ type: 'route', channel: 'pip', layer: 2 }, 1150) });
   const { entries, problems } = desiredKeys(state, OPTS);
   assert.deepEqual(problems, []);
-  const sub = entries.get('gst.channel.sub=pip=1=2').value;
-  assert.equal(sub.background, 'none');
-  assert.deepEqual(sub.layers, [
-    { layer: 1, front: 'a', a: { source: 'color=#ff0000', audio: false } },
-    { layer: 2, front: 'a', a: { source: 'color=#0000ff', audio: false } },
-  ]);
   const main = entries.get('gst.channel.main').value;
-  assert.deepEqual(main.layers.map((l) => l.a.source), ['ch=sub=pip=1=2', 'ch=sub=pip=1=2']);
-  const kv = fakeKv();
-  const derive = createDerive(kv, OPTS);
-  await derive.sync(state);
-  assert.equal(kv.takeWrites().filter((w) => w.op === 'put' && w.key === 'gst.channel.sub=pip=1=2').length, 1);
-  const subKeys = [...kv.data.keys()].filter((k) => k.startsWith('gst.channel.sub=pip=1=2')).sort();
-  assert.ok(subKeys.length > 1);
-  kv.takeWrites();
-  await derive.sync(routed({
-    'playout.main.layer.10.producer': at({ type: 'route', channel: 'pip', layer: 1 }, 1900),
-    'playout.main.layer.11.producer': at({ type: 'route', channel: 'pip', layer: 1 }, 2000),
-  }));
-  assert.deepEqual(kv.takeWrites().filter((w) => w.op === 'delete').map((w) => w.key).sort(), subKeys);
-});
-
-test('an output range reads the sub-channel and keeps the channel mix for audio', () => {
-  const clean = output('srt', { layers: [0, 10] });
-  const on = desiredKeys(base({ 'playout.main.output.clean': at(clean, 4000), 'playout.main.output.clean.on': at(true, 4100) }), OPTS);
-  assert.deepEqual(on.problems, []);
-  const consumer = on.entries.get('gst.consumer.out=main=clean').value;
-  assert.equal(consumer.channel, 'sub=main=0=10');
-  assert.equal(consumer.audio_source, 'ch=main');
-  assert.ok(on.entries.has('gst.channel.sub=main=0=10'));
-  const off = desiredKeys(base({ 'playout.main.output.clean': at(clean, 4000), 'playout.main.output.clean.on': at(false, 4100) }), OPTS);
-  assert.equal(off.entries.has('gst.consumer.out=main=clean'), false);
-  assert.equal([...off.entries.keys()].some((k) => k.startsWith('gst.channel.sub=main=0=10')), false);
+  assert.deepEqual(main.layers.map((l) => l.a.source), ['ch=pip', 'prod=ly=pip=2=a']);
+  assert.equal([...entries.keys()].some((k) => k.includes('sub=')), false, 'no sub-mix channel is written');
 });
 
 test('a recording output writes a file under the files folder', () => {

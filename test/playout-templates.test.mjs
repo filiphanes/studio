@@ -30,7 +30,6 @@ import {
   PRODUCER_TEMPLATES,
   srtQueueTime,
   SRT_DEFAULT_LATENCY,
-  subChannelSpec,
 } from '../ext/playout/server/templates.js';
 
 const OPTS = { filesDir: '/studio/files', httpUrl: 'http://127.0.0.1:8080' };
@@ -161,22 +160,6 @@ test('a channel spec names producer, route and colour sides and carries the mete
   ]);
 });
 
-test('a sub-mix is a second channel: the range’s layers, video only, transparent above 0', () => {
-  const layers = [
-    { layer: 1, front: 'a', sides: { a: { type: 'color', color: '#ff0000' } } },
-    { layer: 2, front: 'b', sides: { a: null, b: { type: 'media', file: 'ograf/media/b.mp4' } } },
-  ];
-  const upper = subChannelSpec('pip', CHANNEL, layers, { min: 1, max: 2 });
-  assert.equal(upper.key, 'gst.channel.sub=pip=1=2');
-  assert.equal(upper.value.background, 'none');
-  assert.deepEqual(upper.value.layers, [
-    { layer: 1, front: 'a', a: { source: 'color=#ff0000', audio: false } },
-    { layer: 2, front: 'a', a: { source: 'prod=ly=pip=2=b', audio: false } },
-  ]);
-  const clean = subChannelSpec('pip', CHANNEL, layers, { min: 0, max: 2 });
-  assert.equal(clean.value.background, '#000000');
-});
-
 // ── outputs → ConsumerSpec ──
 
 const output = (kind, extra = {}) => ({ name: kind, kind, video: { bitrate: 6000, keyint: 50 }, audio: { bitrate: 128 }, ...extra });
@@ -214,12 +197,6 @@ test('a screen output is a native window kind, not a pipeline, and needs a windo
   assert.deepEqual(built.kind, { type: 'screen', mode: 'window', display: 1, title: 'screen', width: 1024, height: 576 });
   assert.equal(built.stream, 'audio_video');
   throwsCode(() => consumerSpec('main', 'wall', output('screen'), { ...MAC, display: { available: false } }), 'unavailable');
-});
-
-test('an output range reads the sub-mix for video and keeps the channel mix for audio', () => {
-  const built = consumerSpec('main', 'clean', output('srt', { url: 'srt://127.0.0.1:9000', mode: 'listener', layers: [0, 10] }), MAC).value;
-  assert.equal(built.channel, 'sub=main=0=10');
-  assert.equal(built.audio_source, 'ch=main');
 });
 
 test('a recording output muxes the encoded program into a file under the files folder', () => {
@@ -299,7 +276,7 @@ test('the input and output write checks refuse bad SRT, NDI and DeckLink fields'
   assert.match(inputRecordProblem({ kind: 'ndi' }), /needs "ndiName" or "url"/);
   assert.match(outputRecordProblem({ kind: 'decklink', decklinkMode: 'nope' }), /mode/);
   assert.match(outputRecordProblem({ kind: 'rtsp', mode: 'push' }), /rtsp push output needs/);
-  assert.equal(outputRecordProblem({ kind: 'srt', url: 'srt://x:9000', layers: [0, 2] }), null);
+  assert.match(outputRecordProblem({ kind: 'srt', url: 'srt://x:9000', layers: [0, 2] }), /"layers" is not supported/);
 });
 
 test('SRT settings and the queue follow the same rules as before', () => {

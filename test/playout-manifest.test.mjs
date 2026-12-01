@@ -197,11 +197,11 @@ test('producers: the fields per type, null and the schema subset', () => {
     { type: 'page', url: '/ograf/renderer.html', width: 1920, height: 1080, frameRate: 50 },
     { type: 'input', input: 'cam1' },
     { type: 'transport', live: 'media.program.live' },
-    { type: 'route', channel: 'aux', layers: [1, 9] },
+    { type: 'route', channel: 'aux', layer: 1 },
   ];
   for (const p of ok) assert.equal(writeProblem(schemas, 'playout.main.layer.10.producer', p), null, JSON.stringify(p));
   assert.equal(writeProblem(schemas, 'playout.main.layer.10.next', { type: 'input', input: 'cam1', auto: true }), null);
-  const bad = ['loud', 3, { color: '#000000' }, { type: 'gif' }, { type: 'media' }, { type: 'color', color: 'red' }, { type: 'transport', live: 'media.*.live' }, { type: 'route', channel: 'aux', layers: [9, 1] }, { type: 'color', color: '#000000', transition: { style: 'zoom', duration: 1, easing: 'linear' } }];
+  const bad = ['loud', 3, { color: '#000000' }, { type: 'gif' }, { type: 'media' }, { type: 'color', color: 'red' }, { type: 'transport', live: 'media.*.live' }, { type: 'route', channel: 'aux', layers: [1, 9] }, { type: 'color', color: '#000000', transition: { style: 'zoom', duration: 1, easing: 'linear' } }];
   for (const p of bad) assert.ok(writeProblem(schemas, 'playout.main.layer.10.producer', p), JSON.stringify(p));
   assert.ok(producerProblem({ type: 'page' }));
   // A page input is an output page opened in the engine browser; it needs a URL.

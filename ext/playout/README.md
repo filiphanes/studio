@@ -22,8 +22,8 @@ it needs `gst` enabled too for anything to reach the screen.
 - **Producer**: what a layer plays, one object with a `type` (`color`, `media`, `page`, `input`, `transport`,
   `route`) and an optional `transition`. A write to `…layer.<n>.producer` is a take; `…next` is preloaded.
 - **Route**: a producer that shows another part of playout instead of opening a source: a whole channel (its
-  background included), one layer's picture, or a `[min, max]` range through a sub-mix graph. Routes are video
-  only; a route that closes a cycle is refused with `event.playout.error` (`code: cycle`).
+  background included), or one layer's picture. Routes are video only; a route that closes a cycle is refused
+  with `event.playout.error` (`code: cycle`).
 - **Input** `playout.input.<i>`: a live source opened once and shared by every channel — a network stream, a
   capture device, NDI/DeckLink, a browser page (`kind: "page"`, `pageUrl`), which is how an OGraf renderer
   output becomes an input, a **media channel** (`kind: "media"`, `channel`), which follows the Media
@@ -72,8 +72,8 @@ each type needs. The transition is `$defs.transition`; commands take `$defs.laye
 `[a-z0-9][a-z0-9_-]*` (graph ids use `=` as their separator), and layer tokens are plain integers ≥ 1.
 
 **Writes.** Every client write is checked against its schema with the manifest's `$defs` resolved, then for
-what a schema cannot say (the reserved ids, the fields per producer type, `[min, max]` ranges, a route that would
-close a cycle); a refused write is restored to its last good value with `event.playout.error`
+what a schema cannot say (the reserved ids, the fields per producer type, a route that would close a cycle); a
+refused write is restored to its last good value with `event.playout.error`
 (`code: invalid | reserved | invalid-id | cycle`, `address`: the key). See `server/interface.js`.
 
 **`playout.schema`** (request): with `{ address, actions }` (the Rundown's `x-ui.remote`) it returns the
@@ -88,8 +88,8 @@ channel pickers filled) or the input record with the devices of `gst.devices`; w
 | `manifest.json` | the interface: properties, commands, events and streams, output, HTTP mount, cue items |
 | `backend.js` | the wiring: channels, parameter checks, the layer machines, the derive step, tally, engine status/events, the media audio probe, commands and `playout.schema` |
 | `server/interface.js` | pure: key parsing and id rules, producer checks, seeds, schema replies, the engine record |
-| `server/templates.js` | pure: input, producer, channel, sub-mix and output ProducerSpec/ChannelSpec/ConsumerSpec builders; the encoder table |
-| `server/routes.js` | pure: route source names, ranges and the cycle check (T32) |
+| `server/templates.js` | pure: input, producer, channel and output ProducerSpec/ChannelSpec/ConsumerSpec builders; the encoder table |
+| `server/routes.js` | pure: route source names and the cycle check (T32) |
 | `server/layers.js` | pure: layer keys → mixer pad prop groups; audio groups |
 | `server/transport.js` | pure: layer transport → `gst.producer.<id>.transport` |
 | `server/derive.js` | pure/stateful: desired `gst.producer.*` / `gst.channel.*` / `gst.consumer.*` keys, status and event routing |
@@ -249,38 +249,30 @@ The NDI/DeckLink graph shapes, record checks and unavailable paths are in `test/
 `test/playout-io-hardware.test.mjs` runs real NDI/DeckLink pipelines only with `PLAYOUT_IO_HARDWARE=1` and
 skips with the missing runtime/hardware otherwise (see the sections below).
 
-## Routing and sub-mixes (T32)
+## Routing (T32)
 
 A `route` producer makes a layer show another part of playout. It opens no pipeline of its own; the channel graph
 reads an intersrc of the routed graph:
 
 | Route fields | Source | Meaning |
 | --- | --- | --- |
-| `background: true`, or no `layer`/`layers` | `ch=<c2>=v` | the whole routed channel, background included; a `layer`/`layers` beside it is ignored |
-| `layer` | `ly=<c2>=<n>=<front>=v` | the routed layer's picture on its front side (`a` when playout does not know the side yet) |
-| `layers: [min, max]` | `sub=<c2>=<min>=<max>=v` | the channel's layers in the range through a second Channel |
-| `layer` and `layers` | the intersection | `[max(min, layer), min(max, layer)]`; empty shows nothing |
+| `background: true`, or no `layer` | `ch=<c2>=v` | the whole routed channel, background included |
+| `layer` | `prod=ly=<c2>=<n>=<front>=v` | the routed layer's picture on its front side (`a` when playout does not know the side yet) |
 
-A sub-mix is a second **Channel** (`gst.channel.sub=<c>=<min>=<max>`, GST.md §1) whose layers read the routed
-front producers (`ly=<c>=<n>=<a|b>`), video only; its mixer and master pass are the ordinary channel backbone,
-→ capsfilter → intersink `sub=<c>=<min>=<max>=v`. The background colour source is there only when `min ≤ 0`
-(layer 0 is the background, so `layers: [0, <bus>]` is a clean feed); above 0 the channel is transparent where
-no layer paints. Derive writes one per channel and range while a route range or an on output range reads it and
-deletes it when neither does, so two routes to the same range share it. An output with `layers` uses the sub-mix
-as its video and keeps the channel's audio (`ch=<c>=a`): the range changes the picture, not the sound.
+A layer route reads the routed layer's producer graph, not the routed channel's mixer output, so a route between
+layers of the same channel is safe when it does not close a loop. A whole-channel route reads `ch=<c2>`, which
+depends on every layer of that channel.
 
 Cycles are refused at the write (`event.playout.error`, `code: cycle`, the key as its address) when a route reads
-its own channel output, its own layer, a range containing it, or closes a loop through other routes. Derive also
-ships the graph builders' direct checks and cuts a cycle that reaches the store another way (an initial replay or
-a raw KV write), reports it and keeps the rest of the channel. The tally resolves routes recursively, with the
-same visited set, so a PiP composition channel of two input layers routed into `main` layer 10 puts both inputs on
-program of `main`; only `tally: true` channels feed `playout.input.<i>.tally`.
+its own channel output, its own layer, or closes a loop through other routes. Derive also cuts a cycle that
+reaches the store another way (an initial replay or a raw KV write), reports it and keeps the rest of the
+channel. The tally resolves routes recursively, with the same visited set, so a PiP composition channel of two
+input layers routed into `main` layer 10 puts both inputs on program of `main`; only `tally: true` channels feed
+`playout.input.<i>.tally`.
 
-Limitations: a route and a range sub-mix carry no audio (a routed clip is silent until its routing layer gets sound
-another way), and a range reproduces the layers' transforms, blend and visibility but not a running
-transition on the routed channel (a whole-channel route does, since it reads `ch=`). A layer route reads a layer
-producer graph, so a layer whose producer is a `color` (inside its channel's mixer), an `input` (`in=`, not `ly=`)
-or another `route` must be routed as a whole channel or a range.
+Limitations: a route carries no audio (a routed clip is silent until its routing layer gets sound another way). A
+layer route reads a layer producer graph, so a layer whose producer is a `color` (inside its channel's mixer), an
+`input` (`in=`, not `ly=`) or another `route` must be routed as a whole channel.
 
 ## SRT and RTMP (ST12)
 
@@ -511,7 +503,7 @@ or full screen on a chosen display. It is the local confidence/projection output
 | `stream` | `audio_video` (default), `video` or `audio`; the audio goes to the machine's default audio device |
 | `name` | also the window title |
 
-**Graph.** `intersrc ch=<c>=v` (or `sub=<c>=<min>=<max>=v` for a `layers` range) → `videoconvert` →
+**Graph.** `intersrc ch=<c>=v` → `videoconvert` →
 `video/x-raw,format=RGBA` → an `appsink` with the engine's `display` annotation. The engine opens a winit window
 on the chosen monitor and presents the frames with wgpu, letterboxed on black. The appsink keeps only the newest
 frame and is not clock-synced: the window's vsync paces the live picture, and a synchronized sink beside the

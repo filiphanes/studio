@@ -6,7 +6,6 @@
  * | `inputProducer` | `playout.input.<i>` | `gst.producer.in=<i>` |
  * | `layerProducer` | a layer side's media/page/transport producer | `gst.producer.ly=<c>=<n>=<side>` |
  * | `channelSpec` | `channel.playout.<c>` and its layers | `gst.channel.<c>` |
- * | `subChannelSpec` | a route/output `[min, max]` range | `gst.channel.sub=<c>=<min>=<max>` |
  * | `consumerSpec` | `playout.<c>.output.<o>` | `gst.consumer.out=<c>=<o>` |
  *
  * No I/O: what a builder needs from outside (the files root, the hub's HTTP URL, an engine status, the platform,
@@ -960,8 +959,8 @@ function rtspOutput(record, where = '') {
  */
 export function outputRecordProblem(record) {
   if (!isObj(record)) return null;
+  if (record.layers !== undefined) return '"layers" is not supported; an output carries the whole channel';
   try {
-    outputRange(record.layers);
     if (record.kind === 'custom') {
       if (typeof record.pipeline !== 'string' || !record.pipeline.trim()) fail('invalid', 'a custom output needs a "pipeline"');
     } else if (record.kind === 'record') recordingPath(record, 'recording output');
@@ -976,18 +975,6 @@ export function outputRecordProblem(record) {
     throw err;
   }
   return null;
-}
-
-/**
- * An output's `layers` range: `[min, max]` with `0 ≤ min ≤ max` (0 is the background, the clean-feed convention),
- * or null when absent. Throws GraphError `invalid`.
- */
-export function outputRange(range) {
-  if (range === undefined) return null;
-  if (!Array.isArray(range) || range.length !== 2 || !range.every((v) => Number.isInteger(v)) || range[0] < 0 || range[1] < range[0]) {
-    fail('invalid', `"layers" must be [min, max] with 0 ≤ min ≤ max`);
-  }
-  return range;
 }
 
 /**
@@ -1007,8 +994,7 @@ export function outputRange(range) {
  * - `record`: H.264 + AAC → mpegtsmux → `filesink` at `file`, a path under the files root.
  * - `custom`: the operator's own chain, with `in_v`/`in_a` entry elements like every other consumer.
  * `opts.platform` picks the encoder table (default: from `gst.status`, `platformOf`); `opts.devices` is the
- * engine's `gst.devices` list, which a DeckLink output checks for its card. A `layers` range reads the sub-mix
- * `sub=<c>=<min>=<max>=v` (T32) as its video and keeps the channel's audio.
+ * engine's `gst.devices` list, which a DeckLink output checks for its card.
  */
 
 export function screenSettings(record, where = '') {
@@ -1028,7 +1014,7 @@ export function screenSettings(record, where = '') {
 }
 
 /**
- * The graph of a local screen output (T53): the channel's video (or its `layers` range) → `videoconvert` →
+ * The graph of a local screen output (T53): the channel's video → `videoconvert` →
  * RGBA caps → an `appsink` with the engine's `display` annotation, which opens a native window on the hub
  * machine's monitor `display` (fullscreen, or a `width`×`height` window) and presents the frames with wgpu.
  * With audio, the channel's mix goes to the machine's default audio device (`audiosink`): a screen output
@@ -1280,40 +1266,6 @@ export function channelSpec(c, channel, layers, opts = {}) {
   };
 }
 
-/** A clean-feed sub-mix is just another Channel (GST.md §1): the layers [min, max], video only. */
-export const subChannelId = (c, min, max) => `sub=${c}=${min}=${max}`;
-
-export function subChannelSpec(c, channel, layers, { min, max, mapSource } = {}) {
-  if (!isObj(channel)) fail('invalid', `channel "${c}" has no record`);
-  if (!Number.isInteger(min) || !Number.isInteger(max) || min < 0 || max < min) {
-    fail('invalid', `sub-mix range [${min}, ${max}] is not two integers with 0 ≤ min ≤ max`);
-  }
-  const id = subChannelId(c, min, max);
-  const out = [];
-  for (const layer of Array.isArray(layers) ? layers : []) {
-    const n = layer?.layer;
-    if (!Number.isInteger(n) || n < Math.max(1, min) || n > max) continue;
-    const front = layer.front === 'b' ? 'b' : 'a';
-    const made = sideSource(c, n, front, layer.sides?.[front], { routeSource: mapSource });
-    if (!made) continue;
-    out.push({ layer: n, front: 'a', a: { source: made.source, audio: false } });
-  }
-  return {
-    key: `gst.channel.${id}`,
-    value: {
-      owner: OWNER,
-      id,
-      width: channel.width ?? 1920,
-      height: channel.height ?? 1080,
-      fps: fraction(channel.frameRate ?? 50),
-      sample_rate: channel.sampleRate ?? 48000,
-      audio_channels: channel.audioChannels ?? 2,
-      background: min <= 0 ? (channel.background ?? '#000000') : 'none',
-      layers: out,
-    },
-  };
-}
-
 // ── consumers ──
 
 const encoderChain = (status, platform, record, videoEntry = 'in_v', audioEntry = 'in_a') => {
@@ -1371,14 +1323,11 @@ function decklinkPipeline(record, status, devices) {
 }
 
 /**
- * `gst.consumer.out=<c>=<o>`: a whole output. A range reads its sub-mix Channel for video and the channel's
- * full mix for audio. `{ kind, pipeline?, mount? }`.
+ * `gst.consumer.out=<c>=<o>`: a whole output. `{ kind, pipeline?, mount? }`.
  */
 export function consumerSpec(c, o, record, status, opts = {}) {
   if (!isObj(record)) fail('invalid', `output "${o}" has no record`);
   if (!OUTPUT_KINDS.includes(record.kind)) fail('unsupported', `output "${o}": kind "${record.kind}" is not supported yet`);
-  const range = outputRange(record.layers);
-  const videoChannel = range ? subChannelId(c, range[0], range[1]) : c;
   const id = `out=${c}=${o}`;
   const at = (run) => {
     try {
@@ -1391,8 +1340,7 @@ export function consumerSpec(c, o, record, status, opts = {}) {
   const base = {
     owner: OWNER,
     id,
-    channel: videoChannel,
-    ...(range ? { audio_source: `ch=${c}` } : {}),
+    channel: c,
     stream: streamMode(record, `output "${o}"`),
   };
   if (record.kind === 'custom') {

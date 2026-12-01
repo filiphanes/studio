@@ -228,7 +228,7 @@ test('backend grid: cells become layers 1…n with labels, transforms and the ov
     await b.run('grid', {
       channel: 'main',
       layout: '2x2',
-      cells: [input('cam1'), null, { type: 'route', channel: 'pip', layers: [1, 2] }, { type: 'page', url: '/ext/playout/view.html?channel=other' }],
+      cells: [input('cam1'), null, { type: 'route', channel: 'pip' }, { type: 'page', url: '/ext/playout/view.html?channel=other' }],
       overlay: true,
     });
     // Cell 1: the producer is a take, the label the input's name and the transform the layout rect with the
@@ -250,7 +250,7 @@ test('backend grid: cells become layers 1…n with labels, transforms and the ov
     assert.equal(b.kv.store.has('playout.main.layer.2.producer'), false);
     assert.equal(b.kv.store.has('playout.main.layer.2.label'), false);
     // Cell 3 is a route, labelled with the routed channel's name; cell 4 falls back to the producer type.
-    assert.deepEqual(b.kv.store.get('playout.main.layer.3.producer'), { type: 'route', channel: 'pip', layers: [1, 2] });
+    assert.deepEqual(b.kv.store.get('playout.main.layer.3.producer'), { type: 'route', channel: 'pip' });
     assert.equal(b.kv.store.get('playout.main.layer.3.label'), 'PiP');
     assert.deepEqual(b.kv.store.get('playout.main.layer.3.transform'), { x: 0, y: 0.5, width: 0.5, height: 0.5, opacity: 1 });
     assert.equal(b.kv.store.get('playout.main.layer.4.label'), 'page');

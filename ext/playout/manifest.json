@@ -1114,17 +1114,6 @@
             "bitrate"
           ]
         },
-        "layers": {
-          "type": "array",
-          "titleKey": "schemas.output.layers",
-          "descriptionKey": "schemas.output.layers.description",
-          "items": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
         "display": {
           "type": "integer",
           "titleKey": "schemas.display",
@@ -2299,17 +2288,6 @@
           "type": "boolean",
           "titleKey": "schemas.producer.background",
           "descriptionKey": "schemas.producer.background.description"
-        },
-        "layers": {
-          "type": "array",
-          "titleKey": "schemas.producer.layers",
-          "descriptionKey": "schemas.producer.layers.description",
-          "items": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "minItems": 2,
-          "maxItems": 2
         },
         "transition": {
           "$ref": "#/$defs/transition"

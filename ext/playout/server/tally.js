@@ -18,13 +18,12 @@
  * `producer` while it is shown or a transition runs, and, while a transition runs, the inputs of its `next` too (both
  * sides of a take are on program, so there is no preview then). Otherwise its `next` is the preview.
  *
- * A route (`{ type: 'route', channel, layer?, layers?, background? }`) shows the on-air inputs of the layers it names:
- * one layer, a `layers: [min, max]` range, both (the intersection), or every layer of the channel. `background` carries
- * no input. A route that closes a cycle is cut and reported in `errors`. The cut is static and per edge: every edge
- * between two layers of one strongly connected component of the route graph is cut, whatever the on-air state, so a
- * whole-channel route keeps the layers outside the loop and the resolution walks an acyclic graph and terminates. A
- * route through a channel with `tally: false` still counts for the tally channel that shows it: only the tally flag
- * decides which channels feed the input tally.
+ * A route (`{ type: 'route', channel, layer?, background? }`) shows the on-air inputs of the layers it names:
+ * one layer, or every layer of the channel. `background` carries no input. A route that closes a cycle is cut and
+ * reported in `errors`. The cut is static and per edge: every edge between two layers of one strongly connected
+ * component of the route graph is cut, whatever the on-air state, so a whole-channel route keeps the layers outside
+ * the loop and the resolution walks an acyclic graph and terminates. A route through a channel with `tally: false`
+ * still counts for the tally channel that shows it: only the tally flag decides which channels feed the input tally.
  */
 import { canon } from './derive.js';
 import { LAYER_RE } from './interface.js';
@@ -82,11 +81,7 @@ export function tallyOutputs(state) {
   const targetsOf = (producer) => {
     if (producer?.type !== 'route' || !byChannel.has(producer.channel)) return [];
     const single = Number.isInteger(producer.layer) ? producer.layer : null;
-    const [min, max] = Array.isArray(producer.layers) && producer.layers.length === 2 ? producer.layers : [-Infinity, Infinity];
-    return byChannel.get(producer.channel).filter((id) => {
-      const { layer } = nodes.get(id);
-      return (single === null || layer === single) && layer >= min && layer <= max;
-    });
+    return byChannel.get(producer.channel).filter((id) => single === null || nodes.get(id).layer === single);
   };
 
   /** The layers a node routes to, through its producer or its next. The cycle cut is decided over these edges. */

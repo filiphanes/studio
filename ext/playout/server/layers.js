@@ -77,7 +77,7 @@ export function colorToUint(color, fallback = 0x000000ff) {
 }
 
 /** The prop-group key of a layer side's mixer pad: `gst.channel.<c>.prop.<MIXER>.<layerPad(n, side)>.<group>`. */
-export const propKey = (channel, layer, side, group, graph = channelId(channel)) => `gst.channel.${graph}.prop.${MIXER}.${layerPad(Number(layer), side)}.${group}`;
+export const propKey = (channel, layer, side, group) => `gst.channel.${channelId(channel)}.prop.${MIXER}.${layerPad(Number(layer), side)}.${group}`;
 
 /** The prop-group key of a layer side's wipe `glshader` (ST06): `gst.channel.<c>.prop.wipe_<n>_<side>.wipe`. */
 export const wipePropKey = (channel, layer, side) => `gst.channel.${channelId(channel)}.prop.wipe_${Number(layer)}_${side}.wipe`;
@@ -237,11 +237,9 @@ export function wipeGroup(transition, writtenAt) {
  * - `state`: the layer's keys by prop (`transform`, `blend`, `on`, `fade`), plus `transition`, the mixer
  *   transition (see `transitionGroup`). Other props (`producer`, `volume`, `label`, …) are not pad properties.
  * - `times`: the hub ms of the write behind each tween origin: `transform`, `on`, `transition`.
- * - `sides`: the pads to address (both by default); `front`: the graph side of identity `a`; `graph`: the graph id
- *   the pads belong to (`channelGraphId` by default; `subGraphId` for a sub-mix's one-pad-per-layer mixer);
- *   `transition`: write the `transition` group on the front pad (true by default; a sub-mix has no second side).
+ * - `sides`: the pads to address (both by default); `front`: the graph side of identity `a`.
  */
-export function layerProps(channel, layer, state = {}, times = {}, { sides = ['a', 'b'], front = 'a', graph = channelId(channel), transition = true } = {}) {
+export function layerProps(channel, layer, state = {}, times = {}, { sides = ['a', 'b'], front = 'a' } = {}) {
   const s = isObj(state) ? state : {};
   const at = isObj(times) ? times : {};
   const back = front === 'b' ? 'a' : 'b';
@@ -253,11 +251,11 @@ export function layerProps(channel, layer, state = {}, times = {}, { sides = ['a
     out.push({ key: wipePropKey(channel, layer, side), value: wipeGroup(side === back ? s.transition : null, at.transition) });
   }
   for (const side of sides) {
-    const put = (name, value) => out.push({ key: propKey(channel, layer, side, name, graph), value });
+    const put = (name, value) => out.push({ key: propKey(channel, layer, side, name), value });
     put('transform', transformGroup(s.transform, at.transform));
     put('look', lookGroup(s.transform, s.blend, at.transform));
     put('visibility', visibilityGroup(s.on, s.fade, at.on));
-    if (transition && side === front) put('transition', transitionGroup(s.transition, at.transition));
+    if (side === front) put('transition', transitionGroup(s.transition, at.transition));
   }
   return out;
 }

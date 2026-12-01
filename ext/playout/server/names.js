@@ -3,8 +3,8 @@
  * intersink/intersrc producer names they publish and read. Pure: no I/O.
  *
  * A Producer id is `in=<i>` for a shared input or `ly=<c>=<n>=<side>` for a layer's clip/page producer. A
- * Channel id is the playout channel id, or `sub=<c>=<min>=<max>` for a clean-feed sub-mix. A Consumer id is
- * `out=<c>=<o>` for an output or `wr=<target>` for a WHEP relay. `=` is the separator; ids never contain it.
+ * Channel id is the playout channel id. A Consumer id is `out=<c>=<o>` for an output or `wr=<target>` for a WHEP
+ * relay. `=` is the separator; ids never contain it.
  */
 
 /** The ChannelSpec's mixer and audio mixer element names (channel.rs). */
@@ -17,8 +17,6 @@ export const inputProducerId = (input) => `in=${input}`;
 export const layerProducerId = (channel, layer, side) => `ly=${channel}=${layer}=${side}`;
 /** A Channel's id (the playout channel id). */
 export const channelId = (channel) => channel;
-/** A clean-feed sub-mix Channel's id. */
-export const subChannelId = (channel, min, max) => `sub=${channel}=${min}=${max}`;
 /** An output's Consumer id. */
 export const consumerId = (channel, output) => `out=${channel}=${output}`;
 

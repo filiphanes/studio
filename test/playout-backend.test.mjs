@@ -352,16 +352,19 @@ test('backend: tally records follow the visible input layers', async () => {
   }
 });
 
-test('backend: a route range builds the sub-mix; a write that closes a cycle is refused and restored with event.playout.error', async () => {
+test('backend: a route reads a whole channel or one layer; a cycle or a range is refused and restored', async () => {
   const b = await startBackend({ 'channel.playout.main': CHANNEL, 'channel.playout.pip': { ...CHANNEL, name: 'PiP', order: 1, tally: false } });
   try {
     await b.write('playout.pip.layer.1.producer', color('#ff0000'));
     await b.write('playout.pip.layer.2.producer', color('#0000ff'));
-    await b.write('playout.main.layer.10.producer', { type: 'route', channel: 'pip', layers: [1, 2] });
-    assert.ok(b.kv.store.has('gst.channel.sub=pip=1=2'), 'the sub-mix exists');
-    assert.equal(b.kv.store.get('gst.channel.sub=pip=1=2.prop.mix.sink_2.identity').values.layer, 1);
-    const ch = b.kv.store.get('gst.channel.main');
-    assert.equal(ch.layers.find((l) => l.layer === 10)?.b?.source, 'ch=sub=pip=1=2', 'the route layer reads the sub-mix (the first take put it on side b)');
+    await b.write('playout.main.layer.10.producer', { type: 'route', channel: 'pip' });
+    let ch = b.kv.store.get('gst.channel.main');
+    assert.equal(ch.layers.find((l) => l.layer === 10)?.b?.source, 'ch=pip', 'a whole-channel route reads ch=pip');
+    assert.equal([...b.kv.store.keys()].some((k) => k.startsWith('gst.channel.sub=')), false, 'no sub-mix is built');
+
+    await b.write('playout.main.layer.11.producer', { type: 'route', channel: 'pip', layer: 2 });
+    ch = b.kv.store.get('gst.channel.main');
+    assert.equal(ch.layers.find((l) => l.layer === 11)?.b?.source, 'prod=ly=pip=2=b', 'a layer route reads the pip layer’s front side');
 
     b.events.length = 0;
     await b.write('playout.pip.layer.1.producer', { type: 'route', channel: 'main', layer: 10 });
@@ -372,12 +375,17 @@ test('backend: a route range builds the sub-mix; a write that closes a cycle is 
     b.events.length = 0;
     await b.write('playout.main.layer.10.producer', { type: 'route', channel: 'main' });
     assert.ok(b.events.some((e) => e.code === 'cycle'), 'a direct route to its own channel is refused');
-    assert.deepEqual(b.kv.store.get('playout.main.layer.10.producer'), { type: 'route', channel: 'pip', layers: [1, 2] });
+    assert.deepEqual(b.kv.store.get('playout.main.layer.10.producer'), { type: 'route', channel: 'pip' });
 
     b.events.length = 0;
     await b.write('playout.main.layer.20.producer', { type: 'route', channel: 'main' });
     assert.ok(b.events.some((e) => e.code === 'cycle'), 'a new layer routing its own channel is refused too');
     assert.equal(b.kv.store.has('playout.main.layer.20.producer'), false, 'the refused new key is restored to absent');
+
+    b.events.length = 0;
+    await b.write('playout.main.layer.12.producer', { type: 'route', channel: 'pip', layers: [1, 2] });
+    assert.ok(b.events.some((e) => e.code === 'invalid'), 'a route with the removed "layers" range is refused');
+    assert.equal(b.kv.store.has('playout.main.layer.12.producer'), false);
   } finally {
     b.stop();
   }

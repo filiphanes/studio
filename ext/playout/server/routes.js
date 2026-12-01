@@ -1,96 +1,46 @@
 /**
  * Route producers (GSTREAMER.md §2.5, T32): the source a `route` reads and the cycle check over every configured
- * route. Pure: no I/O and no clock. `derive.js` uses `routeSourceName`/`directRouteCycle` to point an intersrc at
- * the right producer; `derive.js` and the backend's write check use `routeRange` and `routeCycleProblem`.
+ * route. Pure: no I/O and no clock. `derive.js` uses `routeSourceName` to point an intersrc at the right
+ * producer; `derive.js` and the backend's write check use `routeCycleProblem`.
  *
  * A route is a producer on a layer side that reads another part of playout instead of opening a source of its
- * own. Its source, in this order:
+ * own. Its source is:
  *
- * - `background: true` (or neither `layer` nor `layers`): the whole routed channel, `ch=<c2>=v`. A channel's
- *   background cannot be read on its own (one intersrc names one producer), so `background` means the composed
- *   channel, background included; a `layer` or `layers` beside it is ignored.
- * - `layers: [min, max]`: a sub-mix graph, `sub=<c2>=<min>=<max>=v`. When `layer` is set too, the two intersect
- *   (`[max(min, layer), min(max, layer)]`), the same rule the tally applies; an empty intersection shows nothing.
- * - `layer`: the routed layer's picture, `ly=<c2>=<n>=<a|b>=v`. Playout knows which graph side carries a layer's
- *   picture (the layer machine's `front`, T24); when the caller does not know it, `a` is assumed.
+ * - `layer`: the routed layer's picture, `prod=ly=<c2>=<n>=<a|b>=v`. Playout knows which graph side carries a
+ *   layer's picture (the layer machine's `front`, T24); when the caller does not know it, `a` is assumed.
+ * - otherwise (`background: true`, or no layer): the whole routed channel, `ch=<c2>=v`, background included.
+ *   A channel's background cannot be read on its own (one intersrc names one producer).
  *
  * A layer route reads a layer producer graph, not the routed channel's mixer output, so a route between layers of
  * the same channel is safe when it does not close a loop. A whole-channel route reads `ch=<c2>`, which depends on
  * every layer of that channel: routing a channel into itself is a direct cycle.
  *
  * The cycle graph has two kinds of node: `ly:<c>:<n>` (a layer's producer side) and `ch:<c>` (a channel's mixer).
- * Edges point from a consumer to what it depends on: a channel depends on its layers, a layer route on the layer or
- * channel it names, and a range on each layer in its range. A directed cycle is a graph the engine could never
- * start, so it is refused at the write and cut by derive.js if it reaches the store another way.
+ * Edges point from a consumer to what it depends on: a channel depends on its layers, and a layer route on the
+ * layer or channel it names. A directed cycle is a graph the engine could never start, so it is refused at the
+ * write and cut by derive.js if it reaches the store another way.
  */
 
-import { layerProducerId, subChannelId } from './names.js';
+import { layerProducerId } from './names.js';
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const isChannel = (v) => typeof v === 'string' && v !== '';
 
-/**
- * The effective range of a route's `layers`, intersected with its `layer` when both are set: `[min, max]`,
- * `[]` for an empty intersection, or null when the producer names no well-formed range. A range of one layer is
- * still a range (the caller may use the sub-mix); the graph builder decides that.
- */
-export function routeRange(producer) {
-  if (!isObj(producer) || producer.type !== 'route') return null;
-  const r = producer.layers;
-  if (!Array.isArray(r) || r.length !== 2 || !r.every((v) => Number.isInteger(v))) return null;
-  let [min, max] = r;
-  if (Number.isInteger(producer.layer)) {
-    min = Math.max(min, producer.layer);
-    max = Math.min(max, producer.layer);
-  }
-  return min <= max ? [min, max] : [];
-}
-
 /** Whether the route reads the whole routed channel (`ch=`), background included. */
 export function routeWholeChannel(producer) {
-  if (!isObj(producer) || producer.type !== 'route') return false;
-  return producer.background === true || (!Number.isInteger(producer.layer) && routeRange(producer) === null);
+  return isObj(producer) && producer.type === 'route' && (producer.background === true || !Number.isInteger(producer.layer));
 }
 
 /**
- * Why a route on layer `n` of channel `c` closes a cycle with its own channel's output or its own layer, or null.
- * The full check (`routeCycleProblem`) covers cycles through other channels; this one is what a graph builder can
- * decide alone (a channel graph must never read its own `ch=` output).
- */
-export function directRouteCycle(c, n, producer) {
-  if (!isObj(producer) || producer.type !== 'route' || producer.channel !== c) return null;
-  if (routeWholeChannel(producer)) {
-    return `route on layer ${c}/${n} reads its own channel "${c}" (the whole channel includes that layer)`;
-  }
-  const range = routeRange(producer);
-  if (range) {
-    return range.length === 2 && n >= range[0] && n <= range[1] ? `route on layer ${c}/${n} reads its own layer (range ${range[0]}–${range[1]} of channel "${c}")` : null;
-  }
-  return Number.isInteger(producer.layer) && Number(n) === producer.layer ? `route on layer ${c}/${n} reads its own layer` : null;
-}
-
-/**
- * The intersrc producer name of a route's video, and the graph the route needs beside its channel graph:
- * `{ name, sub }`, where `sub` is `{ channel, min, max }` when the source is a sub-mix, else null; `name` is null
- * when the route shows nothing (an empty range intersection). `routeSide(channel, layer)` names the routed layer's
- * front graph side; it defaults to `a`.
- *
- * Throws nothing: a graph builder wraps the malformed cases it can name, and `name` being null means "no picture".
+ * The intersrc producer name of a route's video, or null when the record is not a route to a named channel.
+ * `routeSide(channel, layer)` names the routed layer's front graph side; it defaults to `a`.
  */
 export function routeSourceName(producer, { routeSide = null } = {}) {
-  if (!isObj(producer) || producer.type !== 'route' || !isChannel(producer.channel)) return { name: null, sub: null };
+  if (!isObj(producer) || producer.type !== 'route' || !isChannel(producer.channel)) return null;
   const c2 = producer.channel;
-  if (routeWholeChannel(producer)) return { name: `ch=${c2}`, sub: null };
-  const range = routeRange(producer);
-  if (range) {
-    if (range.length !== 2) return { name: null, sub: null };
-    return { name: `ch=${subChannelId(c2, range[0], range[1])}`, sub: { channel: c2, min: range[0], max: range[1] } };
-  }
-  if (Number.isInteger(producer.layer)) {
-    const side = typeof routeSide === 'function' ? routeSide(c2, producer.layer) : 'a';
-    return { name: `prod=${layerProducerId(c2, producer.layer, side === 'b' ? 'b' : 'a')}`, sub: null };
-  }
-  return { name: `ch=${c2}`, sub: null };
+  if (routeWholeChannel(producer)) return `ch=${c2}`;
+  const side = typeof routeSide === 'function' ? routeSide(c2, producer.layer) : 'a';
+  return `prod=${layerProducerId(c2, producer.layer, side === 'b' ? 'b' : 'a')}`;
 }
 
 /**
@@ -124,17 +74,8 @@ export function routeCycleProblem(routes, { channels = [], layers = new Map() } 
     if (!adj.has(from)) adj.set(from, new Set());
     const c2 = r.producer.channel;
     if (!isChannel(c2) || !ids.has(c2)) continue;
-    if (routeWholeChannel(r.producer)) {
-      add(from, `ch:${c2}`);
-      continue;
-    }
-    const range = routeRange(r.producer);
-    if (range) {
-      if (range.length !== 2) continue;
-      for (const n of layerNodes.get(c2)) if (n >= range[0] && n <= range[1]) add(from, `ly:${c2}:${n}`);
-      continue;
-    }
-    if (Number.isInteger(r.producer.layer)) add(from, `ly:${c2}:${r.producer.layer}`);
+    if (routeWholeChannel(r.producer)) add(from, `ch:${c2}`);
+    else if (Number.isInteger(r.producer.layer)) add(from, `ly:${c2}:${r.producer.layer}`);
   }
 
   const color = new Map(); // node → 1 (on the stack) | 2 (done)

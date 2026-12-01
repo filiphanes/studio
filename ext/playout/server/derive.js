@@ -3,7 +3,7 @@
  * into the three engine primitives and writes what changed.
  *
  *   Producer  `gst.producer.in=<i>` / `gst.producer.ly=<c>=<n>=<side>`   one media source each
- *   Channel   `gst.channel.<c>` / `gst.channel.sub=<c>=<min>=<max>`      a stage and mixer
+ *   Channel   `gst.channel.<c>`                                        a stage and mixer
  *   Consumer  `gst.consumer.out=<c>=<o>`                                 an output
  *
  * Below a spec: `.transport` (producers), `.prop.<element>[.<pad>].<group>` (the mixer pads, wipes, faders and
@@ -26,16 +26,14 @@ import {
   GraphError,
   inputProducer,
   layerProducer,
-  outputRange,
   OWNER,
   sideSource,
-  subChannelSpec,
 } from './templates.js';
 import { LAYER_RE } from './interface.js';
 import { audioGroup, layerProps, masterPropKey, volumePropKey } from './layers.js';
 import { channelFx, masterFxGroup } from './master-fx.js';
-import { channelId, layerPad, layerProducerId, subChannelId } from './names.js';
-import { routeCycleProblem, routeRange, routeSourceName } from './routes.js';
+import { channelId, layerPad, layerProducerId } from './names.js';
+import { routeCycleProblem, routeSourceName } from './routes.js';
 import { layerTransport, transportKey, inputHold, inputTransport, inputTransportKey, inputVolumeKey } from './transport.js';
 import { DB_FLOOR, linearToDb, compElementProps, eqElementProps, gateElementProps, masterProcessorElementProps, neutralComp, neutralEq, neutralGate, neutralMasterProcessor } from '../audio.js';
 
@@ -219,52 +217,7 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
     if (!cut) break;
   }
 
-  // The sub-mix channels any route range or output range reads: one per channel and range.
-  const subs = new Map();
-  const addSub = (channel, min, max) => {
-    if (!st.channels.has(channel) || !Number.isInteger(min) || !Number.isInteger(max) || min < 0 || max < min) return;
-    subs.set(`${channel}=${min}=${max}`, { channel, min, max });
-  };
-  for (const plans of plansByChannel.values()) {
-    for (const p of plans) {
-      for (const side of ['a', 'b']) {
-        const producer = p.sides[side];
-        if (producer?.type !== 'route' || producer.background === true) continue;
-        const range = routeRange(producer);
-        if (range?.length === 2) addSub(producer.channel, range[0], range[1]);
-      }
-    }
-  }
-  for (const [c, outs] of st.outputs) {
-    for (const { record, on } of outs.values()) {
-      if (on?.value !== true) continue;
-      try {
-        const range = outputRange(record?.value?.layers);
-        if (range) addSub(c, range[0], range[1]);
-      } catch (err) {
-        if (!(err instanceof GraphError)) throw err;
-      }
-    }
-  }
-  const routeSource = (producer) => routeSourceName(producer, { routeSide: frontOf }).name;
-  for (const { channel: c2, min, max } of subs.values()) {
-    const channel = st.channels.get(c2);
-    const list = (plansByChannel.get(c2) ?? []).filter((p) => p.layer >= min && p.layer <= max);
-    const built = build({ kind: 'sub', address: `channel.playout.${c2}` }, () => subChannelSpec(c2, channel.value, list, { min, max, mapSource: routeSource }));
-    if (!built.key) continue;
-    put(built.key, built.value);
-    // The sub-mixer's pads need the same identity and layer groups as the main channel's, on its own key.
-    const id = subChannelId(c2, min, max);
-    for (const p of list) {
-      const front = p.front;
-      const producer = p.sides[front];
-      if (!producer) continue;
-      const source = sideSource(c2, p.layer, front, producer, { routeSource });
-      if (!source) continue;
-      put(`gst.channel.${id}.prop.mix.${layerPad(p.layer, 'a')}.identity`, { values: { layer: p.layer, side: 'a' } });
-      for (const g of layerProps(c2, p.layer, p.state, p.times, { graph: id, sides: ['a'], front: 'a', transition: false })) put(g.key, g.value, true);
-    }
-  }
+  const routeSource = (producer) => routeSourceName(producer, { routeSide: frontOf });
 
   // ── producers: inputs ──
   for (const [id, entry] of st.inputs) {

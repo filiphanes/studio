@@ -28,7 +28,7 @@ export const PRODUCER_FIELDS = Object.freeze({
   page: Object.freeze({ required: ['url'], optional: ['width', 'height', 'frameRate'] }),
   input: Object.freeze({ required: ['input'], optional: [] }),
   transport: Object.freeze({ required: ['live'], optional: [] }),
-  route: Object.freeze({ required: ['channel'], optional: ['layer', 'background', 'layers'] }),
+  route: Object.freeze({ required: ['channel'], optional: ['layer', 'background'] }),
 });
 export const PRODUCER_TYPES = Object.freeze(Object.keys(PRODUCER_FIELDS));
 
@@ -76,14 +76,8 @@ export function producerProblem(value) {
     if (value[field] == null || value[field] === '') return `a ${value.type} producer needs "${field}"`;
   }
   if (value.type === 'transport' && !isValidSubject(value.live)) return `"live" must be a KV key, not ${JSON.stringify(value.live)}`;
-  if (value.type === 'route') return rangeProblem(value.layers);
+  if (value.type === 'route' && value.layers !== undefined) return '"layers" is not supported; route the whole channel or one layer';
   return null;
-}
-
-/** `[min, max]` with min ≤ max (the schema already checks two integers ≥ 0), or a message. */
-export function rangeProblem(range) {
-  if (range === undefined) return null;
-  return Array.isArray(range) && range.length === 2 && range[0] <= range[1] ? null : `"layers" must be [min, max] with min ≤ max`;
 }
 
 /**
@@ -110,8 +104,8 @@ export const errorText = (key, errors) => `${key}: invalid value (${errors.map((
 
 /**
  * Why a client write to `key` must be refused (`{ code, message }`), or null: the id rules, the schema with its
- * `$ref`s resolved, then what the schema cannot say (the fields per producer type, `[min, max]` ranges). `state`
- * is the current route configuration for a route write (see `routeCycleProblem`): `{ routes, channels, layers }`
+ * `$ref`s resolved, then what the schema cannot say (the fields per producer type). `state` is the current route
+ * configuration for a route write (see `routeCycleProblem`): `{ routes, channels, layers }`
  * with the candidate excluded from `routes`; a route that closes a cycle is refused with code `cycle`.
  */
 export function writeProblem(schemas, key, value, state = null) {
@@ -132,7 +126,7 @@ export function writeProblem(schemas, key, value, state = null) {
     }
   }
   if (k?.kind === 'output' && k.prop === null && isObj(value)) {
-    const why = rangeProblem(value.layers) ?? outputRecordProblem(value);
+    const why = outputRecordProblem(value);
     if (why) return problem('invalid', `${key}: ${why}`);
   }
   if (k?.kind === 'input' && k.prop === null && isObj(value)) {
