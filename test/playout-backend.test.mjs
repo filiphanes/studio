@@ -107,9 +107,9 @@ function fakeKv() {
   };
 }
 
-async function startBackend(seed = {}, { filesDir = '/tmp/studio-files' } = {}) {
-  const kv = fakeKv();
-  for (const [k, v] of Object.entries(seed)) await kv.put(k, v);
+async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: existing } = {}) {
+  const kv = existing ?? fakeKv();
+  if (!existing) for (const [k, v] of Object.entries(seed)) await kv.put(k, v);
   const events = [];
   const at = (level) => (name, message, fields = {}) =>
     events.push({ name, level, message: message instanceof Error ? message.message : message, code: fields.code ?? message?.code, address: fields.address, data: fields.data, time: fields.time });
@@ -203,6 +203,28 @@ test('backend: a producer on a layer writes the channel graph, the producer grap
     assert.equal(live.visible, true);
   } finally {
     b.stop();
+  }
+});
+
+test('backend: a restart rebuilds the picture on the side it was on', async () => {
+  const first = await startBackend({ 'channel.playout.main': CHANNEL });
+  let second = null;
+  let stopped = false;
+  try {
+    await first.write('playout.main.layer.10.producer', color('#102030'));
+    assert.equal(first.kv.store.get('playout.main.layer.10.live').front, 'b');
+    assert.deepEqual(first.kv.store.get('gst.channel.main').layers[0].b, { source: 'color=#102030', audio: false });
+    first.stop();
+    stopped = true;
+    second = await startBackend({}, { kv: first.kv });
+    await until(() => second.kv.store.get('playout.main.layer.10.live')?.front === 'b', { what: 'the restored picture side' });
+    assert.equal(second.kv.store.get('playout.main.layer.10.live').front, 'b');
+    assert.deepEqual(second.kv.store.get('gst.channel.main').layers[0].b, { source: 'color=#102030', audio: false }, 'the picture stays on side b');
+    assert.equal(second.kv.store.has('gst.channel.main.prop.mix.sink_20.identity'), false, 'nothing is moved to side a');
+    assert.deepEqual(second.kv.store.get('gst.channel.main.prop.mix.sink_21.identity').values, { layer: 10, side: 'a' });
+  } finally {
+    if (second) second.stop();
+    else if (!stopped) first.stop();
   }
 });
 
