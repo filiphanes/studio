@@ -1181,7 +1181,7 @@ export async function activate(ctx) {
    * `multiview` (§3 T33): build a real channel composition of all inputs in component order. It creates a
    * dedicated `multiview` channel when none exists, chooses a layout that fits when the caller does not name
    * one, and runs `grid` with the inputs as cells plus the overlay page. The channel is an ordinary playout
-   * channel: its `view` WHEP page, screen output or any stream output sees the one composed picture.
+   * channel: its `view` WHEP page or any stream output sees the one composed picture.
    */
   const FIT_LAYOUTS = ['2x2', '1+4', '1+5', '3x3', '2+8', '4x4']; // enough cells, smallest first
   function fittingLayout(count) {

@@ -1617,11 +1617,16 @@ mod tests {
             Some((UnitKey::Producer("in=cam1".into()), Some("transport")))
         );
         assert_eq!(
-            UnitKey::parse("gst.channel.main.prop.mix.sink_2.identity"),
-            Some((
-                UnitKey::Channel("main".into()),
-                Some("prop.mix.sink_2.identity")
-            ))
+            UnitKey::parse("gst.channel.main.layer.2"),
+            Some((UnitKey::Channel("main".into()), Some("layer.2")))
+        );
+        assert_eq!(
+            UnitKey::parse("gst.channel.main.master"),
+            Some((UnitKey::Channel("main".into()), Some("master")))
+        );
+        assert_eq!(
+            UnitKey::parse("gst.producer.in=cam1.volume"),
+            Some((UnitKey::Producer("in=cam1".into()), Some("volume")))
         );
         assert_eq!(UnitKey::parse("gst.graph.x"), None);
         assert_eq!(UnitKey::parse("gst.producer."), None);

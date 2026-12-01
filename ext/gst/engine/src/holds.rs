@@ -2,7 +2,7 @@
 //!
 //! `Holds` keeps every known group of every primitive, by primitive key and target (`<el>.<group>` or
 //! `<el>.<pad>.<group>`), with the KV revision it was written at, whether or not its unit or element exists.
-//! The domain engine puts each `gst.producer|channel|consumer.<id>.prop.…` write here and applies it at once
+//! The domain engine expands a channel runtime record into these groups and applies them at once
 //! to an element that runs (`apply_target`); a deleted key is only forgotten, so its properties keep their last
 //! values. Every element that appears gets the groups held for it (`apply`): every element of a fresh build
 //! (after its links, before the pipeline starts) and every element a hot-plugged Channel branch adds (after

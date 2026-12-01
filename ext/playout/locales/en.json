@@ -1,6 +1,6 @@
 {
   "name": "Playout",
-  "description": "A playout and mixing server in the CasparCG mould on the gst engine: channels of numbered layers that play colours, clips, web pages, live inputs and other channels, with transitions, a T-bar, keys, transforms and audio, plus SRT/RTSP/RTMP, NDI, DeckLink and local screen outputs. Switchers are ways of operating its layers. Needs the GStreamer engine (gst) and stays off until an operator enables it.",
+  "description": "A playout and mixing server in the CasparCG mould on the gst engine: channels of numbered layers that play colours, clips, web pages, live inputs and other channels, with transitions, a T-bar, keys, transforms and audio, plus SRT/RTSP/RTMP, NDI, DeckLink, recording and custom outputs. Switchers are ways of operating its layers. Needs the GStreamer engine (gst) and stays off until an operator enables it.",
   "panels.layers": "Layers",
   "panels.layers.description": "The layers of a channel: producers, next, on/off, transport, blend and volume",
   "panels.switcher": "Switcher",
@@ -38,7 +38,7 @@
   "multiview.previews.title": "Start one WHEP preview per displayed input (one encoder each). The Composed view needs one stream.",
   "multiview.compose": "Compose",
   "multiview.compose.title": "Compose every input into a GStreamer multiview channel (it then appears in Outputs)",
-  "multiview.composed": "Composed in {channel}. Add a screen or stream output in the Outputs panel.",
+  "multiview.composed": "Composed in {channel}. Add a stream output in the Outputs panel.",
   "multiview.noInputs": "No inputs to compose",
   "multiview.layout": "Layout",
   "multiview.targetChannel": "Target channel",

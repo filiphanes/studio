@@ -687,7 +687,7 @@ export function mount(el, ctx) {
 
   /**
    * Compose every input into the dedicated GStreamer multiview channel (`command.playout.multiview`), then show
-   * that channel: its `view` page, a screen output or any stream output all carry the same one composed picture.
+   * that channel: its `view` page and any stream output all carry the same one composed picture.
    */
   async function composeInputs() {
     const list = inputList();

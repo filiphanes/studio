@@ -1,6 +1,6 @@
 {
   "name": "Playout",
-  "description": "Server pre playout a mixovanie v štýle CasparCG nad enginom gst: kanály s číslovanými vrstvami, ktoré prehrávajú farby, klipy, webové stránky, živé vstupy a iné kanály, s prechodmi, T-barom, kľúčmi, transformáciami a zvukom a s výstupmi SRT/RTSP/RTMP, NDI, DeckLink a miestnymi výstupmi na obrazovku. Strižne sú spôsoby ovládania jeho vrstiev. Potrebuje GStreamer engine (gst) a zostane vypnutý, kým ho operátor nepovolí.",
+  "description": "Playoutový a mixážny server v štýle CasparCG na gst engine: kanály číslovaných vrstiev, ktoré prehrávajú farby, klipy, webové stránky, živé vstupy a iné kanály, s prechodmi, T-barom, kľúčmi, transformáciami a zvukom, plus SRT/RTSP/RTMP, NDI, DeckLink, nahrávanie a vlastné výstupy. Prepínače sú spôsoby ovládania jeho vrstiev. Potrebuje GStreamer engine (gst) a zostane vypnutý, kým ho operátor nepovolí.",
   "panels.layers": "Vrstvy",
   "panels.layers.description": "Vrstvy kanála: producenti, ďalší, zapnutie, prehrávanie, prelínanie a hlasitosť",
   "panels.switcher": "Strižňa",
@@ -38,7 +38,7 @@
   "multiview.previews.title": "Spustí jeden WHEP náhľad na každý zobrazený vstup (jeden enkodér na vstup). Zobrazenie Kompozícia potrebuje jeden stream.",
   "multiview.compose": "Zostaviť",
   "multiview.compose.title": "Zostaví všetky vstupy do GStreamer kanála multiview (potom sa objaví vo Výstupoch)",
-  "multiview.composed": "Zostavené v kanáli {channel}. Pridajte obrazovkový alebo streamový výstup v paneli Výstupy.",
+  "multiview.composed": "Zložené v {channel}. Pridajte streamový výstup v paneli Výstupy.",
   "multiview.noInputs": "Žiadne vstupy na zostavenie",
   "multiview.layout": "Rozloženie",
   "multiview.targetChannel": "Cieľový kanál",

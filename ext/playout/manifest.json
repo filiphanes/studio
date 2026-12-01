@@ -2,7 +2,7 @@
   "id": "playout",
   "name": "Playout",
   "version": "0.1.0",
-  "description": "A playout and mixing server in the CasparCG mould on the gst engine: channels of numbered layers that play colours, clips, web pages, live inputs and other channels, with transitions, a T-bar, keys, transforms and audio, plus SRT/RTSP/RTMP, NDI, DeckLink and local screen outputs. Switchers are ways of operating its layers. Needs the GStreamer engine (gst) and stays off until an operator enables it.",
+  "description": "A playout and mixing server in the CasparCG mould on the gst engine: channels of numbered layers that play colours, clips, web pages, live inputs and other channels, with transitions, a T-bar, keys, transforms and audio, plus SRT/RTSP/RTMP, NDI, DeckLink, recording and custom outputs. Switchers are ways of operating its layers. Needs the GStreamer engine (gst) and stays off until an operator enables it.",
   "i18n": {
     "sk": {
       "name": "Playout",
