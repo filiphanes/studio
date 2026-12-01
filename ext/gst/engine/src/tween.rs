@@ -422,11 +422,11 @@ mod tests {
         }
     }
 
-    /// `test/vectors/easing.json` (the reference values of the 41 easings).
+    /// `ext/playout/test/vectors/easing.json` (the reference values of the 41 easings).
     fn vectors() -> Json {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../test/vectors/easing.json"
+            "/../../../ext/playout/test/vectors/easing.json"
         );
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }

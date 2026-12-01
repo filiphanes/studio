@@ -3,7 +3,7 @@
  * floor, the meter byte scale and frame, the neutral strip records and master processor, and the mapping from
  * those records to the element properties the graph builder sets. Pure ES module: no DOM, no NATS, no I/O.
  *
- * The neutral records repeat the schema defaults in ext/playout/manifest.json. test/playout-audio.test.mjs checks
+ * The neutral records repeat the schema defaults in ext/playout/manifest.json. ext/playout/test/playout-audio.test.mjs checks
  * that the two agree, so a default changes in both places or the test fails.
  */
 

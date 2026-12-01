@@ -2,7 +2,7 @@
 //! its media at the position the record names on the hub clock: the record has the shape and meaning of
 //! `public/media-channel.js` (`{ paused, position, startedAt, speed, loop, start, end, duration? }`), and the
 //! target is computed with the Rust ports of `mediaElapsed`, `mediaLimit` and `mediaEnded` below, which match
-//! `test/vectors/transport.json`.
+//! `ext/playout/test/vectors/transport.json`.
 //!
 //! The domain engine (`domain.rs`) owns one `Follow` per transport key and drives it: a seek (`FLUSH |
 //! ACCURATE`) on a change of `paused`, `position`, `startedAt` or `speed`, an optional drift check every 500 ms
@@ -333,13 +333,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// `test/vectors/transport.json`, written by `test/vectors/gen.mjs` from `public/media-channel.js`.
+    /// `ext/playout/test/vectors/transport.json`, written by `ext/playout/test/vectors/gen.mjs` from `public/media-channel.js`.
     fn vectors() -> Vec<Json> {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../test/vectors/transport.json"
+            "/../../../ext/playout/test/vectors/transport.json"
         );
-        let text = std::fs::read_to_string(path).expect("test/vectors/transport.json");
+        let text = std::fs::read_to_string(path).expect("ext/playout/test/vectors/transport.json");
         serde_json::from_str(&text).expect("transport.json parses")
     }
 

@@ -5,7 +5,7 @@
 //! overshoots with s = 1.70158 (scaled by 1.525 inside easeInOutBack) and Elastic runs with amplitude 1
 //! and period 0.3 (scaled by 1.5 inside easeInOutElastic). `easeOutIn*` is the half/half composition of
 //! `easeOut*` and `easeIn*`. Expo uses the clean Penner forms, without Tweener's ±0.001 fudge, so the
-//! ends are exact. The values match `test/vectors/easing.json` (written from the JS module) within 1e-9.
+//! ends are exact. The values match `ext/playout/test/vectors/easing.json` (written from the JS module) within 1e-9.
 //!
 //! Pure and standalone: the engine's generic property tweens use it (T13).
 
@@ -246,13 +246,13 @@ fn in_out_elastic(t: f64) -> f64 {
 mod tests {
     use super::*;
 
-    /// `test/vectors/easing.json`, written by `test/vectors/gen.mjs` from `ext/playout/easing.js`.
+    /// `ext/playout/test/vectors/easing.json`, written by `ext/playout/test/vectors/gen.mjs` from `ext/playout/easing.js`.
     fn vectors() -> serde_json::Value {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../test/vectors/easing.json"
+            "/../../../ext/playout/test/vectors/easing.json"
         );
-        let text = std::fs::read_to_string(path).expect("test/vectors/easing.json");
+        let text = std::fs::read_to_string(path).expect("ext/playout/test/vectors/easing.json");
         serde_json::from_str(&text).expect("easing.json parses")
     }
 

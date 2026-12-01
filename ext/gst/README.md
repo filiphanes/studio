@@ -96,7 +96,7 @@ within 1.7e-3 through GStreamer's controller (`src/tween.rs`).
 `gst.producer.<id>.transport` has the shape and meaning of `public/media-channel.js` (`{ paused, position,
 startedAt, speed, loop, start, end, duration? }`, `startedAt` in hub ms). `transport.rs` ports `mediaElapsed`,
 `mediaLimit` and `mediaEnded` with JavaScript's `Number()` and truthiness rules, tested against the 52 cases of
-`test/vectors/transport.json` within 1e-9. The target is `mediaElapsed(record, hub now, loaded duration)`; the
+`ext/playout/test/vectors/transport.json` within 1e-9. The target is `mediaElapsed(record, hub now, loaded duration)`; the
 loaded duration (the pipeline's duration query) is the fallback duration, as for a loaded media element. The
 engine's own "at the limit" is `mediaEnded` without its `file` check (a transport has no file).
 
@@ -138,7 +138,7 @@ engine's own "at the limit" is `mediaEnded` without its `file` check (a transpor
   or a changed duration. A clip playing at speed 1 is written twice a second; a paused one is written once.
   A Producer with no transport key never gets a `position`.
 
-**Measured** (`cargo test transport::tests -- --nocapture`): the 52 `test/vectors/transport.json` cases match
+**Measured** (`cargo test transport::tests -- --nocapture`): the 52 `ext/playout/test/vectors/transport.json` cases match
 the JavaScript ports within 1e-9, and `a_plan_aims_ahead_wraps_a_loop_and_stops_short_of_the_limit`,
 `a_loop_compares_the_phase_across_its_boundary` and `a_held_transport_pauses_a_playing_graph_only` cover the
 seek plan, the loop wrap and the held limit (`src/transport.rs`).
@@ -377,7 +377,7 @@ against hardware.
 
 ## Integration test (T18)
 
-`node --test test/gst-workflow.test.mjs` (also part of `npm test`) runs the engine under a scratch hub
+`node --test ext/gst/test/gst-workflow.test.mjs` (also part of `npm test`) runs the engine under a scratch hub
 (`dist/studio-hub`, a free port, a temporary home): it enables `gst`, writes `gst.producer.test=bars`
 (live `videotestsrc` SMPTE bars) and `gst.channel.test` (layer 1 reads `prod=test=bars`), waits for
 `playing`, and writes `gst.consumer.out=test=frames` (the channel picture to a JPEG file). A 320×180 layer
@@ -446,7 +446,7 @@ The engine does not bundle either runtime. Both are optional: `probe.rs` reports
 
 `gst-inspect-1.0 ndisrc` / `gst-inspect-1.0 decklinkvideosrc` confirms each. The engine's device monitor also
 lists DeckLink cards as `Video/Source`/`Audio/Source` when the plugin's device provider sees them. Hardware
-tests are in `test/playout-io-hardware.test.mjs`, gated by `PLAYOUT_IO_HARDWARE=1`; without the runtime they
+tests are in `ext/playout/test/playout-io-hardware.test.mjs`, gated by `PLAYOUT_IO_HARDWARE=1`; without the runtime they
 skip with the missing piece named, so a developer machine and CI stay green.
 
 ## Strom DSP elements (STROM.md ST01)
@@ -521,7 +521,7 @@ own) is the only thing that builds and runs it, in that Producer's or Consumer's
 `gst.webrtc.close` (§2.3); playout's `/playout/whep` mount builds a `playout=wr=<target>` graph, keeps the
 session table and removes the graph 10 s after its last viewer (§2.5); `ext/playout/view.html?channel=…`
 plays a channel through it. The browser test
-(`test/playout-whep-browser.test.mjs`, scratch hub, Brave headless, 1920×1080p50 channel) saw
+(`ext/playout/test/playout-whep-browser.test.mjs`, scratch hub, Brave headless, 1920×1080p50 channel) saw
 `currentTime` advance, `framesDecoded` grow, `DELETE` answer 200 then 404, and the `wr` graph key gone
 after the grace period. No glass-to-glass latency is claimed for the service.
 
@@ -568,5 +568,5 @@ rebuild the `wr` graph when the front flips; T30 documents the limitation instea
 **Tests.** `src/webrtc.rs` has a real SDP round trip without a browser: a peer `webrtcbin` creates an
 offer (H.264 + Opus), the engine answers, the peer applies the answer, and RTP buffers arrive on both
 m-lines; `close` releases the session. It skips when `webrtcbin`/x264enc/the RTP elements are missing.
-`test/playout-whep.test.mjs` covers the target parser, the graph builder, the session table and its 10 s
+`ext/playout/test/playout-whep.test.mjs` covers the target parser, the graph builder, the session table and its 10 s
 removal, the HTTP routes and the derive step leaving `wr` graphs alone.

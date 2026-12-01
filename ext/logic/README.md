@@ -73,7 +73,7 @@ contract. That keeps a function one key, and the first run discovers the watches
 
 ## Throughput
 
-What limits a rule, from the outside in (measured with `test/logic.nats.bench.mjs --saturate`, backend over
+What limits a rule, from the outside in (measured with `ext/logic/test/logic\.nats.bench.mjs --saturate`, backend over
 TCP, KV in and out, one machine):
 
 1. **The loop guard.** `config.maxRunsPerSecond` (100) is the only cap that is there on purpose: a rule
@@ -94,9 +94,9 @@ Beneath 100 Hz none of this matters: a rule at the guard's limit costs about 1% 
 
 ## Benchmark
 
-`node test/logic.bench.mjs` runs the engine against an in-process KV/bus mock (no hub), reporting
+`node ext/logic/test/logic\.bench.mjs` runs the engine against an in-process KV/bus mock (no hub), reporting
 trigger→output latency, runs/s and CPU per trigger; `--no-timeout` measures without Node's per-run
-watchdog. `node test/logic.nats.bench.mjs` measures the whole path through a real scratch hub (only the
+watchdog. `node ext/logic/test/logic\.nats.bench.mjs` measures the whole path through a real scratch hub (only the
 shell and logic extensions): a station's KV write, JetStream, the backend's watch, the run, the backend's
 write and the station's watch, next to the one-hop floor of a plain write seen by a watch, with backend and
 hub CPU per trigger (`SCENARIO=…` picks scenarios, `PROFILE_DIR=…` writes a CPU profile of the backend,
@@ -105,5 +105,5 @@ lifted, at several offered rates (`SWEEP=rules,outputs,rate|inf,kv|bus` runs one
 `setImmediate`, not `setTimeout(1)`: that is ~1.4 ms on macOS, sends in bursts, and KV coalesces each burst into
 one value, which looks exactly like a ~650/s cap.
 With one rule the end-to-end latency is about two floors: the engine is a few microseconds per rule, and
-most backend CPU is the JetStream request behind each output write. `test/logic.test.mjs` covers the
+most backend CPU is the JetStream request behind each output write. `ext/logic/test/logic\.test.mjs` covers the
 behaviour through a real hub.

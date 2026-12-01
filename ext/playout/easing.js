@@ -16,7 +16,7 @@
  * has run out lands on its final value. An unknown name is `linear`.
  *
  * Nothing here touches the bus, the DOM or the filesystem: panels (tween overlays), the
- * playout backend and, as `src/tween.rs` against `test/vectors/easing.json`, the gst engine
+ * playout backend and, as `src/tween.rs` against `ext/playout/test/vectors/easing.json`, the gst engine
  * all evaluate the same curves.
  */
 

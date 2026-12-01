@@ -195,7 +195,7 @@ before `gldownload`/the queue) and every sync writes its complete `fx` group: `n
 shader (self-animating on the branch PTS, ST07) supplies the full-frame effect. `derive.js` picks the
 highest live layer's FX; a finished effect resets the group to `none`. The engine's shader and its
 reference frames are documented in `ext/gst/README.md`; the graph shape is tested in
-`test/playout-templates.test.mjs`, the mapping in `test/playout-master-fx.test.mjs`.
+`ext/playout/test/playout-templates.test.mjs`, the mapping in `ext/playout/test/playout-master-fx.test.mjs`.
 
 **Stingers (ST09).** `playout.<c>.stinger` is a persisted preset: a clip, an optional cut point and mix, the
 program layer (10 by default) and the Producer the program cuts to (`beneath`, or null for the layer's own
@@ -230,20 +230,20 @@ and audio, DELETE on close, retry with backoff; the client waits for ICE gatheri
 host candidates). A layer target keeps the side it resolved when the session opened: a take swaps sides,
 so that preview needs a reconnect to follow the new front; the channel target always follows the mix.
 
-Tests: the pure suites, `test/playout-backend.test.mjs` (fake KV), `test/playout-workflow.test.mjs`
+Tests: the pure suites, `ext/playout/test/playout-backend.test.mjs` (fake KV), `ext/playout/test/playout-workflow.test.mjs`
 (scratch hub + engine: colour, groups, media take, loudness, meters, an SRT listener output, a PiP composition
-routed into `main`, a media input following a clip, a JPEG/PNG still and an MP3), `test/playout-stinger.test.mjs` (record and cut-point rules) and
-`test/playout-stinger-workflow.test.mjs` (a generated classic clip, the cut on the clip clock and a cancellation), `test/playout-srt-workflow.test.mjs` (a caller output survives a listener restart, a bad URI is refused with
-an event, passphrases, the RTMP retry), `test/playout-whep.test.mjs` (targets,
-graph, sessions, routes) and `test/playout-whep-browser.test.mjs` (headless Chromium: `view.html` plays,
+routed into `main`, a media input following a clip, a JPEG/PNG still and an MP3), `ext/playout/test/playout-stinger.test.mjs` (record and cut-point rules) and
+`ext/playout/test/playout-stinger-workflow.test.mjs` (a generated classic clip, the cut on the clip clock and a cancellation), `ext/playout/test/playout-srt-workflow.test.mjs` (a caller output survives a listener restart, a bad URI is refused with
+an event, passphrases, the RTMP retry), `ext/playout/test/playout-whep.test.mjs` (targets,
+graph, sessions, routes) and `ext/playout/test/playout-whep-browser.test.mjs` (headless Chromium: `view.html` plays,
 `framesDecoded` grows, a still media input has a picture at `input/<i>`, DELETE closes the session, the graph goes after 10 s; skipped without a browser).
-`test/playout-preview.test.mjs` (the switcher preview targets, writes and session release), `test/playout-colours.test.mjs`
-(a colour input added in the Inputs panel, recoloured in the Inspector and taken in the Switcher), `test/playout-multiview.test.mjs`
-(layouts and the `grid` command) and `test/playout-multiview-panel.test.mjs` (cell hits, Build, overlay.html)
-cover T31/T33; `test/playout-io-panels.test.mjs` covers the Inputs/Outputs panels, including an OGraf renderer
+`ext/playout/test/playout-preview.test.mjs` (the switcher preview targets, writes and session release), `ext/playout/test/playout-colours.test.mjs`
+(a colour input added in the Inputs panel, recoloured in the Inspector and taken in the Switcher), `ext/playout/test/playout-multiview.test.mjs`
+(layouts and the `grid` command) and `ext/playout/test/playout-multiview-panel.test.mjs` (cell hits, Build, overlay.html)
+cover T31/T33; `ext/playout/test/playout-io-panels.test.mjs` covers the Inputs/Outputs panels, including an OGraf renderer
 output added as a `page` input.
-The NDI/DeckLink graph shapes, record checks and unavailable paths are in `test/playout-templates.test.mjs`;
-`test/playout-io-hardware.test.mjs` runs real NDI/DeckLink pipelines only with `PLAYOUT_IO_HARDWARE=1` and
+The NDI/DeckLink graph shapes, record checks and unavailable paths are in `ext/playout/test/playout-templates.test.mjs`;
+`ext/playout/test/playout-io-hardware.test.mjs` runs real NDI/DeckLink pipelines only with `PLAYOUT_IO_HARDWARE=1` and
 skips with the missing runtime/hardware otherwise (see the sections below).
 
 ## Routing (T32)
@@ -373,9 +373,9 @@ gst-launch-1.0 -q srtsrc uri='srt://:9000?mode=listener&latency=200' ! filesink 
 
 The output status turns `live` and `/tmp/out.ts` grows. Kill the receiver with Ctrl-C and start it again:
 the caller reconnects by itself, and the file grows again within 5 s (the sink retries its connect every
-~3 s; measured 3.2 s in `test/playout-srt-workflow.test.mjs`). For a passphrase test add `passphrase` to the
+~3 s; measured 3.2 s in `ext/playout/test/playout-srt-workflow.test.mjs`). For a passphrase test add `passphrase` to the
 record (10 or more characters) and `?passphrase=…` to the receiver's URI; a wrong passphrase on either side
-never connects and never crashes the hub. `test/playout-srt-workflow.test.mjs` does this against a scratch hub.
+never connects and never crashes the hub. `ext/playout/test/playout-srt-workflow.test.mjs` does this against a scratch hub.
 
 RTMP was not tested against a local server in this change: with no server on the machine, the output reaches
 `retry` and the graph is rebuilt every 2, 5, then 10 s. To test it, run a local server (MediaMTX or nginx with
@@ -432,8 +432,8 @@ A plugin that is installed but cannot load the NDI SDK at runtime is the element
 (`Failed loading NDI SDK`): the status is `retry` with that message, the channel keeps running, and no graph
 crashes. A record with an invalid field is refused at the write with `event.playout.error` (`code: "invalid"`).
 
-**Test.** `test/playout-templates.test.mjs` checks the graphs, settings and unavailable paths without hardware.
-`test/playout-io-hardware.test.mjs` runs a sender and receiver in one `gst-launch-1.0` pipeline when
+**Test.** `ext/playout/test/playout-templates.test.mjs` checks the graphs, settings and unavailable paths without hardware.
+`ext/playout/test/playout-io-hardware.test.mjs` runs a sender and receiver in one `gst-launch-1.0` pipeline when
 `PLAYOUT_IO_HARDWARE=1` and `ndisrc` are present; otherwise it skips with the missing runtime named.
 
 ## DeckLink (ST11)
@@ -483,8 +483,8 @@ mode `1080p25` it actually runs.
 `event.playout.error` carries the same code with the missing factory and what to install. No graph is written;
 the rest of the channel keeps running.
 
-**Test.** `test/playout-templates.test.mjs` checks the graphs, mode/interlace mapping and unavailable paths.
-`test/playout-io-hardware.test.mjs` runs video+audio out and capture in when `PLAYOUT_IO_HARDWARE=1`, the
+**Test.** `ext/playout/test/playout-templates.test.mjs` checks the graphs, mode/interlace mapping and unavailable paths.
+`ext/playout/test/playout-io-hardware.test.mjs` runs video+audio out and capture in when `PLAYOUT_IO_HARDWARE=1`, the
 factories are present and the device monitor sees a card; otherwise it skips with the missing piece named.
 
 ## Recording and custom pipelines
@@ -508,10 +508,10 @@ GSTREAMER.md tasks that remain (they do not block the MVP above):
 - T34 mixer v2 (the `sting` transition). Keys, levels, perspective, clip and the extended blend set are not
   declared in the manifest or the Inspector until the engine can apply them. ST07's master FX pass is built
   (above). T31 previews and T33 `grid`/overlay/`multiview` are built (see above and
-  `test/playout-preview.test.mjs`, `test/playout-multiview*.test.mjs`).
+  `ext/playout/test/playout-preview.test.mjs`, `ext/playout/test/playout-multiview*.test.mjs`).
 - T26 outputs: the SRT/RTSP/RTMP graphs, the MPEG-TS file recording and the `starting` → `live`/`retry` statuses exist; the SRT output is read
-  end to end in `test/playout-workflow.test.mjs`, and ST12 adds the caller/listener/rendezvous options, the leaky
-  queue and the URI checks (`test/playout-srt-workflow.test.mjs`). RTMP needs a local server (see "SRT and RTMP").
+  end to end in `ext/playout/test/playout-workflow.test.mjs`, and ST12 adds the caller/listener/rendezvous options, the leaky
+  queue and the URI checks (`ext/playout/test/playout-srt-workflow.test.mjs`). RTMP needs a local server (see "SRT and RTMP").
 - ST10/ST11 NDI and DeckLink are built (graphs, fields, validation, `unavailable` paths, skipped hardware tests);
   the hardware acceptance runs on a machine with the NDI runtime / a DeckLink card (`PLAYOUT_IO_HARDWARE=1`).
 - ST06 wipes are built: every layer side carries the self-animating `glshader`, and `transition.wipe` selects the
