@@ -1,8 +1,8 @@
-//! Meters and loudness (PLAYOUT §2.3, T15): the high-rate streams a channel publishes on the bus.
+//! Meters and loudness: the high-rate streams a channel publishes on the bus.
 //!
 //! - A **meter** lists `level` elements: they post their levels every 40 ms, the channel's bus watch collects
 //!   them (`Meter`) and publishes one packed frame every 40 ms (25 Hz), four bytes per element.
-//! - **Loudness** reads a `stromdsp-meter`'s message and publishes the ST03 JSON shape.
+//! - **Loudness** reads a `stromdsp-meter`'s message and publishes the JSON shape.
 //!
 //! Frames go through the bounded stream queue and are dropped when it is full, never queued for a slow
 //! connection.
@@ -24,7 +24,7 @@ pub struct MeterSpec {
 /// The level elements' message interval and the meter's frame period: 40 ms (25 Hz).
 pub const METER_PERIOD: Duration = Duration::from_millis(40);
 
-/// ST03: a `stromdsp-meter` element publishes its loudness message as this JSON shape on `subject` at the
+/// A `stromdsp-meter` element publishes its loudness message as this JSON shape on `subject` at the
 /// element's interval (2 Hz by default). `element` is the element the spec belongs to; when it is missing the
 /// channel's element name is used.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -57,7 +57,7 @@ impl Loudness {
         }
     }
 
-    /// The JSON payload of a `stromdsp-meter` element message (ST03). Silence is −200 from the element and is
+    /// The JSON payload of a `stromdsp-meter` element message. Silence is −200 from the element and is
     /// kept; missing fields are left out rather than written as NaN.
     pub fn payload(&self, structure: &gst::StructureRef, now_ms: f64) -> Option<serde_json::Value> {
         let f = |name: &str| structure.get::<f64>(name).ok();

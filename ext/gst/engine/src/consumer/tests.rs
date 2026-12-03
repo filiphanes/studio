@@ -160,3 +160,60 @@ fn explicit_sources_feed_both_media_and_keep_a_layer_side() {
         "no source reads the channel mix"
     );
 }
+
+#[test]
+fn a_screen_spec_names_its_window() {
+    let s = spec(serde_json::json!({
+        "id": "out=main=wall",
+        "channel": "main",
+        "stream": "video",
+        "kind": { "type": "screen", "mode": "window", "display": 1, "width": 960, "height": 540, "title": "Program" }
+    }));
+    s.validate().unwrap();
+    let ConsumerKind::Screen { window } = &s.kind else {
+        panic!("a screen kind");
+    };
+    assert_eq!(window.mode, screen::Mode::Window);
+    assert_eq!((window.display, window.width, window.height), (1, 960, 540));
+    assert_eq!(window.title, "Program");
+    // A screen without video has nothing to show.
+    let audio_only = spec(serde_json::json!({
+        "id": "out=main=wall", "channel": "main", "stream": "audio", "kind": { "type": "screen" }
+    }));
+    assert!(audio_only.validate().is_err());
+}
+
+#[test]
+fn a_screen_chain_is_glimagesink_and_the_default_audio_device() {
+    gst::init().unwrap();
+    assert_eq!(
+        screen_chain(false),
+        "glimagesink name=in_v force-aspect-ratio=true"
+    );
+    let with_audio = screen_chain(true);
+    assert!(
+        with_audio.contains("name=in_a") && with_audio.ends_with("autoaudiosink"),
+        "{with_audio}"
+    );
+    // Both chains parse with the installed GStreamer.
+    for chain in [screen_chain(false), screen_chain(true)] {
+        gst::parse::launch(&chain).unwrap_or_else(|err| panic!("{chain}: {err}"));
+    }
+}
+
+#[test]
+fn a_screen_consumer_without_a_window_server_is_an_error() {
+    gst::init().unwrap();
+    if screen::available() {
+        return; // a Linux test run inside a desktop session
+    }
+    let err = Consumer::spawn(&spec(serde_json::json!({
+        "id": "out=main=wall",
+        "channel": "main",
+        "stream": "video",
+        "kind": { "type": "screen" }
+    })))
+    .err()
+    .expect("the test has no window event loop");
+    assert!(format!("{err:#}").contains("window server"), "{err:#}");
+}

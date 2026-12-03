@@ -12,6 +12,7 @@ import { isValidSubject } from '@studio/subject';
 import { CSS } from '../style.js';
 
 export const icon = 'record'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'operate';
 
 const LIMIT = 5000; // rows kept in the table and in the panel's local mirror
 const POLL_ACTIVE = 500;
@@ -317,40 +318,14 @@ export function mount(el, ctx) {
       },
       pattern,
     );
-    return h(
-      'div',
-      { class: 'rec-pattern-row' },
-      name,
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'rec-pattern-remove',
-          title: t('patterns.remove'),
-          'aria-label': t('patterns.remove'),
-          onclick: () => removePattern(pattern),
-        },
-        ctx.ui.iconEl('trash', { size: 12 }),
-      ),
-    );
+    // Removing a watched pattern is destructive: press and hold, like every other remove in the shell.
+    return h('div', { class: 'sc-row' }, name, h('div', { class: 'sc-row-acts' }, ctx.ui.IconBtn({ icon: 'trash', title: t('patterns.remove'), hold: true, onClick: () => removePattern(pattern) })));
   };
 
   const patternCount = h('span', { class: 'rec-patterns-count' });
-  const patternList = h('div', { class: 'rec-patterns-list' });
-  const patternsBar = h(
-    'section',
-    { class: 'rec-patterns', 'aria-label': t('patterns.title'), hidden: !patternsOpen },
-    h(
-      'div',
-      { class: 'rec-patterns-head' },
-      h('span', { class: 'rec-patterns-title' }, t('patterns.title')),
-      patternCount,
-      h(
-        'button',
-        { type: 'button', class: 'sc-btn sc-btn-xs rec-patterns-add', title: t('patterns.add'), 'aria-label': t('patterns.add'), onclick: addPattern },
-        ctx.ui.iconEl('plus', { size: 10 }),
-      ),
-    ),
+  const patternList = h('div', { class: 'sc-list' });
+  const patternsBar = ctx.ui.Section(
+    { title: t('patterns.title'), actions: patternCount, class: 'rec-patterns', hidden: !patternsOpen, role: 'region', 'aria-label': t('patterns.title') },
     patternList,
   );
 
@@ -367,7 +342,7 @@ export function mount(el, ctx) {
     if (sig === patternsSig) return;
     patternsSig = sig;
     patternList.replaceChildren(
-      ...(len ? patterns.map(patternRow) : [h('div', { class: 'rec-patterns-empty' }, t('patterns.empty'))]),
+      ...(len ? patterns.map(patternRow) : [ctx.ui.Empty(t('patterns.empty'))]),
     );
   };
 
@@ -478,33 +453,7 @@ export function mount(el, ctx) {
     scheduleNextPoll();
   };
 
-  // Header: [record][play] … [filter][follow][save][clear]
-  recordBtn = ctx.header.addButton({
-    icon: 'record',
-    variant: 'danger',
-    title: t('recorder.startTitle'),
-    onClick: () => {
-      const recording = state?.status === 'recording';
-      if (!ctx.commands.run(recording ? 'recorder.stop' : 'recorder.start')) {
-        ctx.toast?.(t('recorder.offline'), 'error');
-        return;
-      }
-      nudgeLoad();
-    },
-  });
-  playBtn = ctx.header.addButton({
-    icon: 'play',
-    title: t('recorder.play'),
-    onClick: () => {
-      const playing = state?.status === 'playing';
-      if (!ctx.commands.run(playing ? 'recorder.stopPlayback' : 'recorder.play')) {
-        ctx.toast?.(t('recorder.offline'), 'error');
-        return;
-      }
-      nudgeLoad();
-    },
-  });
-  ctx.header.addSpacer();
+  // Header: [filter, which takes the free width] [follow][patterns][add pattern] … [record][play] [save] [clear].
   filterInput = ctx.header.addInput({
     placeholder: t('recorder.filter'),
     type: 'search',
@@ -528,7 +477,34 @@ export function mount(el, ctx) {
     onChange: (v) => {
       patternsOpen = v;
       patternsBar.hidden = !v;
+      patternAdd.el.hidden = !v;
       ctx.state.set({ patterns: v });
+    },
+  });
+  const patternAdd = ctx.header.addButton({ icon: 'plus', title: t('patterns.add'), onClick: () => addPattern() });
+  patternAdd.el.hidden = !patternsOpen;
+  recordBtn = ctx.header.addButton({
+    icon: 'record',
+    title: t('recorder.startTitle'),
+    onClick: () => {
+      const recording = state?.status === 'recording';
+      if (!ctx.commands.run(recording ? 'recorder.stop' : 'recorder.start')) {
+        ctx.toast?.(t('recorder.offline'), 'error');
+        return;
+      }
+      nudgeLoad();
+    },
+  });
+  playBtn = ctx.header.addButton({
+    icon: 'play',
+    title: t('recorder.play'),
+    onClick: () => {
+      const playing = state?.status === 'playing';
+      if (!ctx.commands.run(playing ? 'recorder.stopPlayback' : 'recorder.play')) {
+        ctx.toast?.(t('recorder.offline'), 'error');
+        return;
+      }
+      nudgeLoad();
     },
   });
   saveBtn = ctx.header.addButton({
@@ -537,7 +513,7 @@ export function mount(el, ctx) {
     onClick: async () => {
       if (!state?.count) return;
       try {
-        const res = await ctx.bus.request('command.recorder.save', null, { timeout: 10000 });
+        const res = await ctx.commands.request('recorder.save', null, { timeout: 10000 });
         if (disposed) return;
         const file = res?.url ?? res?.file ?? '';
         ctx.toast?.(t('recorder.saved', { file }), 'ok', 3000);
@@ -570,7 +546,7 @@ export function mount(el, ctx) {
   });
   renderPatterns();
 
-  el.classList.add('rec-body');
+  el.classList.add('sc-view', 'rec-body');
   el.append(patternsBar, table.el);
 
   const offBackend = ctx.backend.onChange(() => {

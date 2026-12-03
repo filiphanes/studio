@@ -1,4 +1,4 @@
-//! The device list, `gst.devices` (PLAYOUT §2.3): a GstDeviceMonitor over video and audio sources,
+//! The device list, `gst.devices`: a GstDeviceMonitor over video and audio sources,
 //! written at start and after every hotplug. The monitor runs on its own thread because its bus
 //! blocks; each new list goes to the async side, which writes it.
 
@@ -100,8 +100,8 @@ fn describe(
         .map(|structure| structure_json(&structure))
         .unwrap_or_default();
     let id = unique(device_id(&name, &metadata), taken);
-    // The element the device creates, already set up to capture from it: its factory is `element` in
-    // §2.3 and the properties it was given for the device are `props`.
+    // The element the device creates, already set up to capture from it: its factory is `element` and
+    // the properties it was given for the device are `props`.
     let (element, props) = match device.create_element(None) {
         Ok(element) => (
             element.factory().map(|factory| factory.name().to_string()),

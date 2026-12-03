@@ -17,7 +17,7 @@ fn the_mixer_is_listed() {
     assert!(ELEMENTS.contains(&"glvideomixer"));
 }
 
-/// STROM.md ST01: the twelve `stromdsp-*` factories are in the probe list, so `gst.status.elements`
+/// The twelve `stromdsp-*` factories are in the probe list, so `gst.status.elements`
 /// reports them.
 #[test]
 fn the_stromdsp_elements_are_all_probed() {
@@ -62,7 +62,8 @@ fn status_has_the_spec_shape_before_and_after_the_first_clock_sample() {
         software: false,
     });
     let st = statics(gpu);
-    let before = engine_status(&st, None);
+    let display = serde_json::json!({ "available": false, "placement": "native", "screens": [] });
+    let before = engine_status(&st, None, &display);
     assert!(before["clock"].is_null());
     assert_eq!(before["gpu"]["backend"], "gl");
     assert_eq!(before["gpu"]["adapter"], "Apple M5 Pro");
@@ -72,12 +73,14 @@ fn status_has_the_spec_shape_before_and_after_the_first_clock_sample() {
     assert_eq!(before["elements"]["videotestsrc"], true);
     assert_eq!(before["elements"]["glvideomixer"], true);
 
+    assert_eq!(before["display"]["available"], false);
     let after = engine_status(
         &st,
         Some(ClockSample {
             offset_ms: 895.0,
             rtt_ms: 10.0,
         }),
+        &display,
     );
     assert_eq!(after["clock"]["offset"], 895.0);
     assert_eq!(after["clock"]["rtt"], 10.0);
@@ -85,6 +88,6 @@ fn status_has_the_spec_shape_before_and_after_the_first_clock_sample() {
 
 #[test]
 fn no_adapter_reports_gpu_as_null() {
-    let status = engine_status(&statics(None), None);
+    let status = engine_status(&statics(None), None, &serde_json::Value::Null);
     assert!(status["gpu"].is_null());
 }

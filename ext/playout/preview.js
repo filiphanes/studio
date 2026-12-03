@@ -1,5 +1,5 @@
 /**
- * One WHEP preview surface, shared by the playout panels (GSTREAMER.md §2.5, T31).
+ * One WHEP preview surface, shared by the playout panels.
  *
  * A panel mounts it once and points it at a WHEP target (`<c>`, `<c>/<n>`, `<c>/<n>/next`, `input/<i>`); the
  * helper owns the `<video>`, the `WhepClient` and the session's life cycle, so the panels never duplicate the

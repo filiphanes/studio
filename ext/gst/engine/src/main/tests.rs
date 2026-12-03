@@ -32,7 +32,7 @@ fn ready_payload_carries_the_real_pid() {
     assert_eq!(ready["pid"].as_u64(), Some(u64::from(std::process::id())));
 }
 
-/// STROM.md ST01: the statically linked `gst-plugin-stromdsp` registers its elements, so the name
+/// The statically linked `gst-plugin-stromdsp` registers its elements, so the name
 /// the playout graphs will use resolves without a plugin path or a dynamic install.
 #[test]
 fn the_stromdsp_plugin_registers_its_meter() {

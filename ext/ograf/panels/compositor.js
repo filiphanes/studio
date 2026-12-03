@@ -10,8 +10,9 @@
  * Click selects the topmost source under the pointer (shared with Sources and Inspector).
  */
 export const icon = 'compositor'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'operate';
 import { openMenu } from '@studio/ui-kit';
-import { draggedGraphic, hasGraphicDrop, ograf, sourcesOf, selection, RENDERER_PAGE } from '../common.js';
+import { draggedGraphic, hasGraphicDrop, ograf, sourcesOf, RENDERER_PAGE } from '../common.js';
 
 const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 
@@ -19,6 +20,7 @@ export function mount(el, ctx) {
   const { van, t } = ctx;
   const { div, iframe, span } = van.tags;
   const O = ograf(ctx);
+  const selection = O.selection; // the layout's selection (kind ograf.source)
   const saved = ctx.state.get();
   let snap = saved.snap !== false;
   let safe = !!saved.safe;
@@ -327,7 +329,7 @@ export function mount(el, ctx) {
     setTimeout(() => anchor.remove(), 0);
   });
 
-  van.add(el, div({ class: 'og-panel' }, comp));
+  van.add(el, div({ class: 'sc-view og-panel' }, comp));
 
   // ── header ──
   // Channel selector first: which renderer's composition is being edited. The channel is per panel (tab

@@ -1,6 +1,6 @@
 /**
  * Lyrics backend over the LenVerse song library and setlists (config paths, LYRICS_ROOT override).
- * Requests: lyrics.search, lists, folders, folder. Parameters: lyrics.song|index|blank.
+ * Requests: lyrics.search, suggest, lists, setlists, folders, folder. Parameters: lyrics.song|index|blank.
  * Outputs: lyrics.current|live. Commands: command.lyrics.next|prev|blank|clear. Events: event.lyrics.error.
  * Library layout and parameters: README "Lyrics (LenVerse)".
  */
@@ -270,7 +270,14 @@ export async function activate({ bus, log, warn, config, env, params, createPres
   // Reads over the LenVerse library: NATS endpoints of this backend's service.
   const requests = {
     search: (d) => ({ results: search(d?.q, d?.limit != null ? Number(d.limit) : undefined), indexed: fullText.size, total: library.length }),
+    // The shared suggestion contract (`x-ui.suggest` on lyrics.song): any form that edits a song autocompletes here.
+    suggest: (d) => ({
+      items: search(d?.q, d?.limit != null ? Number(d.limit) : 12).map((s) => ({ value: s.path, label: s.title, hint: s.folder, title: s.snippet ? `${s.path}\n${s.snippet}` : s.path })),
+    }),
     lists: () => readLists(),
+    // The Rundown's import contract (`"contributes": { "rundown.import": … }`): each setlist as cue-drop payloads of
+    // this extension's own `song` cue item, so the Rundown builds the cues without knowing what a song is.
+    setlists: async () => (await readLists()).map((l) => ({ id: l.id, name: l.name, cues: l.songs.map((s) => ({ item: 'lyrics.song', value: s.path, title: s.title || s.path })) })),
     folders: () => folders(),
     folder: (f) => library.filter((x) => x.folder === f).map(({ path: p, title, folder }) => ({ path: p, title, folder })),
   };

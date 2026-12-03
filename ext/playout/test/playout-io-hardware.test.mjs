@@ -1,5 +1,5 @@
 /**
- * Hardware/runtime-gated I/O tests for STROM.md ST10 (NDI) and ST11 (DeckLink).
+ * Hardware/runtime-gated I/O tests for NDI and DeckLink.
  *
  * These launch real pipelines, so they are off unless the machine has the runtime **and** an operator says so:
  *

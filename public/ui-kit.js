@@ -158,6 +158,7 @@ export function openMenu(anchor, items, { fromKeyboard = false } = {}) {
                 { type: 'button', class: cx('picker-item', it.active && 'active'), title: it.title ?? '', disabled: !!it.disabled, onclick: run(it.onClick) },
                 h('span', { class: 'picker-ico', 'aria-hidden': 'true' }, iconEl(it.icon, { size: 14 })),
                 it.label,
+                it.hint ? h('span', { class: 'ac-hint' }, it.hint) : null,
               ),
     ),
   );
@@ -311,7 +312,7 @@ export function holdable(btn, { ms = 550, onConfirm } = {}) {
 // The DOM vocabulary every panel should use. The same names are CSS classes in styles.css;
 // extension code passes only its domain modifier (`og-*`, `rd-*`, …) on top of these.
 
-const { button: vbutton, div: vdiv, span: vspan, select: vselect, option: voption } = van.tags;
+const { button: vbutton, div: vdiv, span: vspan, select: vselect, option: voption, b: vb } = van.tags;
 
 /**
  * Flat button. `size` is sm | xs | icon; `active` fills with the accent. `icon` accepts a shared icon
@@ -359,6 +360,47 @@ export function Card({ media, title, tip, class: cls = '', ...rest } = {}, ...ch
     ),
   );
 }
+
+/**
+ * One body section: an uppercase heading with optional trailing controls, then the content.
+ * `title` may be a string or nodes; `actions` are nodes placed at the heading's end.
+ */
+export function Section({ title, actions = null, class: cls = '', ...rest } = {}, ...children) {
+  const head = title != null || actions ? vdiv({ class: 'sc-sec-h' }, title ?? '', actions ? vspan({ class: 'sc-grow' }) : null, ...(actions ? [].concat(actions) : [])) : null;
+  return vdiv({ class: cx('sc-sec', cls), ...rest }, head, ...children);
+}
+
+/** The empty or "pick something" state of a panel body: a bold line and an optional hint. */
+export function Empty(text, hint = null, { class: cls = '', ...rest } = {}) {
+  return vdiv({ class: cx('sc-empty', cls), ...rest }, ...(hint != null ? [vb(text), vdiv(hint)] : [text]));
+}
+
+/** A strip across the top of a panel body (backend offline, engine missing): `level` err | warn | info. */
+export function Banner({ level = 'err', icon: ico = 'warning', class: cls = '', ...rest } = {}, ...children) {
+  return vdiv({ class: cx('sc-banner', level !== 'err' && level, cls), role: 'status', ...rest }, ico ? iconEl(ico, { size: 12 }) : null, ...children);
+}
+
+/**
+ * The health level of a status state, one map for every panel's status light (`<sc-led>` / LED classes):
+ * '' (idle) | 'ok' | 'warn' | 'err'. Health only: on air is the row's red bar (`.sc-row.is-live`), never the
+ * light, so a streaming output and a failed one never look alike.
+ */
+const HEALTH = {
+  live: 'ok',
+  running: 'ok',
+  ok: 'ok',
+  ready: 'ok',
+  starting: 'warn',
+  connecting: 'warn',
+  restarting: 'warn',
+  retry: 'warn',
+  lost: 'warn',
+  unavailable: 'warn',
+  error: 'err',
+  crashed: 'err',
+  failed: 'err',
+};
+export const healthLevel = (state) => HEALTH[state] ?? '';
 
 /** Auto-fill card grid; `min` sets the column minimum (`--sc-min`). */
 export function Grid({ min = '132px', class: cls = '', ...rest } = {}, ...children) {

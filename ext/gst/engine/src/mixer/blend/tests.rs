@@ -27,7 +27,7 @@ fn the_blends_are_the_s1_pairs() {
     assert_eq!(Blend::Add.premultiplied(), None);
     assert!(
         Blend::parse("darken").is_none(),
-        "the full blend list is T34"
+        "the full blend list comes later"
     );
 }
 
@@ -40,7 +40,7 @@ fn the_transition_styles_of_phase_two_only() {
     assert_eq!(Style::parse("push"), Some(Style::Push));
     assert_eq!(Style::parse("slide"), Some(Style::Slide));
     assert_eq!(Style::parse("wipe"), Some(Style::Wipe));
-    assert!(Style::parse("sting").is_none(), "sting is T50");
+    assert!(Style::parse("sting").is_none(), "sting comes later");
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn cut_switches_at_one_and_mix_fades_b_in() {
 
 #[test]
 fn the_dip_weights_match_a4_at_its_points() {
-    // A4's dip: 0.25 is half a and half the colour, 0.5 the colour alone, 0.75 half the colour and half b.
+    // The dip: 0.25 is half a and half the colour, 0.5 the colour alone, 0.75 half the colour and half b.
     assert_eq!(dip_weights(0.0), (1.0, 0.0, 0.0));
     assert_eq!(dip_weights(0.25), (0.5, 0.0, 0.5));
     assert_eq!(dip_weights(0.5), (0.0, 0.0, 1.0));

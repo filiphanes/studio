@@ -11,8 +11,6 @@
   "copySuffix": "kópia",
   "countTitle": "Funkcie",
   "delete": "Odstrániť funkciu",
-  "deleteMessage": "Odstrániť „{name}“? Stav sa nedá obnoviť.",
-  "deleteTitle": "Odstrániť funkciu",
   "disable": "Vypnúť",
   "duplicate": "Duplikovať",
   "empty": "Funkcie reagujú na KV kľúče a zbernicové subjekty. Čítajte ich cez input[...] a vráťte výstupy, ktoré sa majú zapísať.",

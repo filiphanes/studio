@@ -6,6 +6,7 @@
  * (and which) OGraf sources consume the channel is not its concern.
  */
 export const icon = 'media'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'browse';
 import { idFrom } from '@studio/subject';
 import { iconEl } from '@studio/ui-kit';
 import {
@@ -21,21 +22,20 @@ import {
 import { MIN_TRIM, createTimeline, round1 } from '../timeline.js';
 
 const CSS = `
-.md-panel { display:flex; flex-direction:column; height:100%; min-height:0; outline:none; position:relative; }
-.md-scroll { flex:1; min-height:0; overflow:auto; }
-.md-main { display:flex; flex-direction:column; height:100%; min-height:0; }
-.md-grid { --sc-min:132px; padding:4px; }
+.md-panel { outline:none; position:relative; }
+.md-grid { padding:4px; }
 .md-card { cursor:pointer; outline:none; user-select:none; -webkit-user-select:none; content-visibility:auto; contain-intrinsic-size:auto 116px; }
 .md-card:hover { border-color:var(--border-strong); }
 .md-card:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .md-card.live { border-color:var(--tally); border-top-width:3px; background:color-mix(in srgb, var(--tally) 10%, var(--panel-2)); }
 .md-card.loaded { border-color:color-mix(in srgb, var(--warn) 45%, var(--border)); }
-.md-thumb { position:relative; aspect-ratio:16/9; overflow:hidden; background-color:#1b1d22;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpath fill='%2323262c' d='M0 0h8v8H0zM8 8h8v8H8z'/%3E%3C/svg%3E");
+/* The transparency checker (8px squares) is a conic pattern so it can take the theme's variables. */
+.md-thumb { position:relative; aspect-ratio:16/9; overflow:hidden; background-color:var(--panel);
+  background-image:conic-gradient(var(--panel-2) 25%, transparent 0 50%, var(--panel-2) 0 75%, transparent 0);
   background-size:16px 16px; }
 .md-thumb img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none; -webkit-user-drag:none; }
 .md-thumb .md-icon { position:absolute; inset:0; display:grid; place-items:center; color:var(--text-faint); }
-.md-badge { position:absolute; right:3px; bottom:3px; font:10px/1 var(--mono); padding:2px 4px; border-radius:0; background:rgba(0,0,0,.68); color:#fff; }
+.md-badge { position:absolute; right:3px; bottom:3px; font:10px/1 var(--mono); padding:2px 4px; border-radius:0; background:rgba(0,0,0,.68); color:var(--text); }
 .md-meta { min-width:0; }
 .md-name { min-width:0; }
 .md-sub { min-width:0; }
@@ -43,11 +43,6 @@ const CSS = `
 .md-folder .md-icon { font-size:23px; }
 .md-transport { flex:none; border-top:1px solid var(--border); background:var(--panel); padding:4px 6px 5px; display:flex; flex-direction:column; gap:4px; }
 .md-trow { display:flex; align-items:center; flex-wrap:wrap; gap:1px; min-width:0; }
-.md-play { flex:none; display:grid; place-items:center; width:30px; height:26px; background:var(--accent); color:#fff; }
-.md-play:hover, .md-play:focus-visible { background:color-mix(in srgb, var(--accent) 80%, #fff); }
-.md-play.stop { background:var(--tally); }
-.md-play:disabled { background:var(--bg-deep); color:var(--text-faint); cursor:default; }
-.md-play .sc-ico { width:14px; height:14px; }
 .md-title { flex:1; min-width:0; font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .md-time { flex:none; font:11.5px var(--mono); color:var(--text-faint); font-variant-numeric:tabular-nums; }
 .md-now { color:var(--text); font-weight:600; }
@@ -70,7 +65,7 @@ const CSS = `
   transform:translateX(-50%); background:var(--text); }
 .md-tl-handle { position:absolute; z-index:2; top:1px; bottom:1px; width:12px; margin-left:-6px; box-sizing:border-box; border-radius:0;
   background:var(--accent); cursor:ew-resize; touch-action:none; outline:none; display:grid; place-items:center; }
-.md-tl-handle:hover, .md-tl-handle:focus-visible, .md-tl-handle.dragging { background:color-mix(in srgb, var(--accent) 80%, #fff); outline:2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset:-2px; }
+.md-tl-handle:hover, .md-tl-handle:focus-visible, .md-tl-handle.dragging { background:color-mix(in srgb, var(--accent) 80%, var(--text)); outline:2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset:-2px; }
 /* The visual grip stays narrow; the hit area is twice as wide so a marker is easy to catch. */
 .md-tl-handle::before { content:''; position:absolute; inset:-3px -6px; }
 .md-tl-grip { width:1px; height:9px; pointer-events:none; background:rgba(255,255,255,.85); }
@@ -83,17 +78,9 @@ const CSS = `
 .md-tl.empty .md-tl-handle, .md-tl.empty .md-tl-tip { display:none; }
 .md-tl.empty .md-tl-rail, .md-tl.empty .md-tl-seek { cursor:default; }
 .md-tl.dragging, .md-tl.dragging * { cursor:ew-resize !important; }
-.md-tools { gap:1px; }
-.md-knob { flex:none; padding:2px 5px; color:var(--text-dim); }
-.md-knob:hover, .md-knob:focus-visible, .md-knob.on { color:var(--text); background:var(--header-2); }
-.md-sel { padding:0 3px; font:11.5px var(--mono); }
-.md-vol { width:58px; accent-color:var(--accent); }
-.md-hint { padding:10px 8px; font-size:12.5px; color:var(--text-faint); }
-.md-hint b { color:var(--text); }
-.md-empty { padding:18px 12px; text-align:center; font-size:12.5px; color:var(--text-faint); }
+.md-vol { flex:none; width:58px; accent-color:var(--accent); }
 .md-drag { position:absolute; inset:6px; border:1px dashed var(--accent); border-radius:0; background:color-mix(in srgb, var(--accent) 10%, transparent); display:grid; place-items:center; font:600 13px var(--sans); color:var(--text); pointer-events:none; z-index:5; }
 .md-drag[hidden] { display:none; }
-.md-off { display:none; }
 `;
 
 export function mount(el, ctx) {
@@ -462,16 +449,18 @@ export function mount(el, ctx) {
   }
 
   // ── transport ───────────────────────────────────────────────────────
+  // The channel's controls (play, stop, loop, volume, speed) are header items; the body keeps what belongs to
+  // the one item on air: its title, the time and the trim timeline.
   const transportEl = div({ class: 'md-transport' });
   let nowEl = null;
   let durEl = null;
   let tl = null; // the timeline widgets; null when the item is a still image
-  let toolRefs = null;
   let ticker = 0;
   let pendingTrim = null; // optimistic {start,end} after a marker release, until KV reflects it
   let pendingSeek = null; // optimistic playhead after a seek, until the committed position catches up
-  let playBtn = null; // the transport play/pause button, updated without rebuilding the row
-  let stopBtn = null;
+  let playGlyph = ''; // the header play button's current icon and title, so a frame rewrites nothing
+  let playTitle = '';
+  let muteGlyph = '';
   const keyHint = (id) => {
     const key = ctx.commands.keysFor?.(id)?.[0];
     return key ? ` (${ctx.commands.format(key)})` : '';
@@ -557,21 +546,29 @@ export function mount(el, ctx) {
     if (shouldTick()) ticker = requestAnimationFrame(tick);
   }
 
+  /** Loop, mute, volume and speed follow the live record; they act on a file that is on the channel. */
   function updateTools() {
     const l = live.val;
-    if (!toolRefs) return;
-    const { loop, mute, volume, speed } = toolRefs;
-    loop.classList.toggle('on', !!l?.loop);
-    loop.setAttribute('aria-pressed', String(!!l?.loop));
+    const playable = !!channelId && !!l?.file && (l.itemKind ?? mediaKindOfFile(l.file)) !== 'image';
     const vol = clamp(Number(l?.volume ?? 100), 0, 100);
-    mute.classList.toggle('on', vol > 0);
-    mute.setAttribute('aria-pressed', String(vol <= 0));
-    mute.replaceChildren(iconEl(vol > 0 ? 'volume' : 'volumeOff', { size: 14 }));
-    if (document.activeElement !== volume) volume.value = String(vol);
-    if (document.activeElement !== speed) speed.value = String(Number(l?.speed ?? 1));
+    loopBtn.setActive(!!l?.loop);
+    loopBtn.el.setAttribute('aria-pressed', String(!!l?.loop));
+    loopBtn.setDisabled(!playable);
+    const glyph = vol > 0 ? 'volume' : 'volumeOff';
+    if (muteGlyph !== glyph) {
+      muteGlyph = glyph;
+      muteBtn.setIcon(glyph);
+    }
+    muteBtn.setActive(vol <= 0); // lit while muted, like the loop button while looping
+    muteBtn.el.setAttribute('aria-pressed', String(vol <= 0));
+    muteBtn.setDisabled(!playable);
+    volumeEl.disabled = !playable;
+    speedSel.el.disabled = !playable;
+    if (document.activeElement !== volumeEl) volumeEl.value = String(vol);
+    if (document.activeElement !== speedSel.el) speedSel.value = String(Number(l?.speed ?? 1));
   }
 
-  /** The play button's label, icon and disabled state (also used when building the transport row). */
+  /** The play button's label, icon and disabled state (the header's play and stop follow it). */
   function playState() {
     const l = live.val;
     const still = !!l?.file && (l.itemKind ?? mediaKindOfFile(l.file)) === 'image';
@@ -585,17 +582,19 @@ export function mount(el, ctx) {
 
   /** The play button switches to play (restart) when a non-looping item has reached its end. */
   function updatePlayButton() {
-    if (!playBtn) return;
     const state = playState();
-    if (playBtn.dataset.icon !== state.glyph) {
-      playBtn.dataset.icon = state.glyph;
-      playBtn.replaceChildren(iconEl(state.glyph, { size: 14 }));
+    const hasItem = !!channelId && !!live.val?.file;
+    if (playGlyph !== state.glyph) {
+      playGlyph = state.glyph;
+      playBtn.setIcon(state.glyph);
     }
     const title = `${state.label}${keyHint('media.playPause')}`;
-    if (playBtn.title !== title) playBtn.title = title;
-    if (playBtn.getAttribute('aria-label') !== state.label) playBtn.setAttribute('aria-label', state.label);
-    playBtn.disabled = state.disabled;
-    if (stopBtn) stopBtn.disabled = !state.onAir;
+    if (playTitle !== title) {
+      playTitle = title;
+      playBtn.setTitle(title);
+    }
+    playBtn.setDisabled(!hasItem || state.disabled);
+    stopBtn.setDisabled(!hasItem || !state.onAir);
   }
 
   function updateTimeUi() {
@@ -617,50 +616,6 @@ export function mount(el, ctx) {
     updateTimeUi();
   }
 
-  function buildTools(l) {
-    const vol = clamp(Number(l.volume ?? 100), 0, 100);
-    const loop = ctx.ui.Btn({ class: `md-knob${l.loop ? ' on' : ''}`, size: 'sm', icon: 'loop', title: t('loop'), 'aria-pressed': String(!!l.loop), onClick: () => param('loop', !live.val?.loop) });
-    const mute = ctx.ui.Btn({
-      class: `md-knob${vol > 0 ? ' on' : ''}`,
-      size: 'sm',
-      icon: vol > 0 ? 'volume' : 'volumeOff',
-      title: t('volume'),
-      'aria-pressed': String(vol <= 0),
-      onClick: () => {
-        const current = clamp(Number(live.val?.volume ?? 100), 0, 100);
-        if (current > 0) {
-          lastVolume = current;
-          ctx.state.set({ volume: current });
-          param('volume', 0);
-        } else {
-          param('volume', lastVolume || 100);
-        }
-      },
-    });
-    const volume = input({
-      class: 'md-vol',
-      type: 'range',
-      min: '0',
-      max: '100',
-      step: '5',
-      value: String(vol),
-      title: t('volume'),
-      'aria-label': t('volume'),
-      oninput: (e) => param('volume', Number(e.target.value), { fast: true }),
-      onchange: (e) => param('volume', Number(e.target.value), { fast: true }),
-    });
-    const speed = ctx.ui.Select({
-      class: 'md-sel',
-      title: t('speed'),
-      'aria-label': t('speed'),
-      value: String(l.speed ?? 1),
-      options: [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => ({ value: String(v), label: `${v}×` })),
-      onchange: (e) => param('speed', Number(e.target.value), { fast: true }),
-    });
-    toolRefs = { loop, mute, volume, speed };
-    return div({ class: 'md-trow md-tools' }, loop, mute, volume, speed);
-  }
-
   function renderTransport() {
     const l = live.val;
     const ch = channel();
@@ -668,47 +623,25 @@ export function mount(el, ctx) {
       cancelAnimationFrame(ticker);
       ticker = 0;
     }
+    updatePlayButton();
+    updateTools();
     if (!ch) {
       tl = null;
-      toolRefs = null;
       nowEl = durEl = null;
-      playBtn = null;
-      stopBtn = null;
-      transportEl.replaceChildren(div({ class: 'md-hint' }, t('noChannel')));
+      transportEl.replaceChildren(ctx.ui.Empty(t('noChannel')));
       return;
     }
     if (!l?.file) {
       tl = null;
-      toolRefs = null;
       nowEl = durEl = null;
-      playBtn = null;
-      stopBtn = null;
       transportEl.replaceChildren(div({ class: 'md-trow' }, span({ class: 'md-title' }, t('nothing')), span({ class: 'md-time' }, '—')));
       return;
     }
     const itemKind = l.itemKind ?? mediaKindOfFile(l.file);
-    const onAir = !l.blank;
-    const play = playState();
-    playBtn = ctx.ui.Btn({
-      class: 'md-play',
-      icon: play.glyph,
-      title: `${play.label}${keyHint('media.playPause')}`,
-      disabled: play.disabled,
-      onClick: () => forward(play.ended ? 'restart' : 'playPause'),
-    });
-    stopBtn = ctx.ui.Btn({
-      class: 'md-play stop',
-      icon: 'stop',
-      title: `${t('stop')}${keyHint('media.stop')}`,
-      disabled: !onAir,
-      onClick: () => forward('stop'),
-    });
-    const stop = stopBtn;
-    const top = div({ class: 'md-trow' }, playBtn, stop, span({ class: 'md-title', title: l.title ?? '' }, l.title || mediaTitle(l.file)));
+    const top = div({ class: 'md-trow' }, span({ class: 'md-title', title: l.title ?? '' }, l.title || mediaTitle(l.file)));
 
     if (itemKind === 'image') {
       tl = null;
-      toolRefs = null;
       nowEl = durEl = null;
       transportEl.replaceChildren(top);
       updateTimeUi();
@@ -727,16 +660,15 @@ export function mount(el, ctx) {
       onTrim: commitTrim,
       onUpdate: updateTimeUi,
     });
-    transportEl.replaceChildren(top, tl.el, buildTools(l));
+    transportEl.replaceChildren(top, tl.el);
     updateTimeUi();
-    updateTools();
     syncTicker();
   }
 
   // ── library grid ────────────────────────────────────────────────────
   const grid = ctx.ui.Grid({ min: '132px', class: 'md-grid', role: 'listbox', 'aria-label': t('library') });
-  const empty = div({ class: 'md-empty md-off' });
-  const scrollEl = div({ class: 'md-scroll' }, empty, grid);
+  const empty = ctx.ui.Empty('', null, { hidden: true });
+  const scrollEl = div({ class: 'sc-scroll' }, empty, grid);
   // One panel-wide observer queues a card's probe only once the card is near the viewport. The queue and
   // the cache outlive a render; the observations do not (renderGrid disconnects them first).
   if (typeof IntersectionObserver === 'function') {
@@ -816,7 +748,7 @@ export function mount(el, ctx) {
     const dirs = dirEntries().filter((x) => !query || x.name.toLowerCase().includes(query.toLowerCase()));
     const files = visibleFiles();
     grid.replaceChildren(...dirs.map(Card), ...files.map(Card));
-    empty.classList.toggle('md-off', !!(dirs.length || files.length));
+    empty.hidden = !!(dirs.length || files.length);
     empty.textContent = loading.val ? t('loading') : entries.val.length ? t('noMatches') : t('empty');
   }
 
@@ -885,6 +817,68 @@ export function mount(el, ctx) {
     remove: removeChannel,
   });
 
+  // ── header ──────────────────────────────────────────────────────────
+  // Channel select (above), back, search (it takes the free width), then restart and play, off-air, the
+  // channel's playback settings, and the library utilities last.
+  const backBtn = ctx.header.addButton({ icon: 'chevronLeft', title: t('back'), onClick: () => enterDir(dir.split('/').slice(0, -1).join('/')) });
+  backBtn.el.hidden = !dir;
+  ctx.header.addInput({
+    type: 'search',
+    placeholder: t('search'),
+    title: t('search'),
+    onInput: (value) => {
+      query = value;
+      renderGrid();
+    },
+  });
+  ctx.header.addButton({ icon: 'skipBack', title: t('restart'), onClick: () => forward('restart') });
+  const playBtn = ctx.header.addButton({ icon: 'play', variant: 'go', title: t('play'), onClick: () => forward(playState().ended ? 'restart' : 'playPause') });
+  playBtn.el.classList.add('md-play');
+  const stopBtn = ctx.header.addButton({ icon: 'stop', title: `${t('stop')}${keyHint('media.stop')}`, onClick: () => forward('stop') });
+  const loopBtn = ctx.header.addButton({ icon: 'loop', title: t('loop'), onClick: () => param('loop', !live.val?.loop) });
+  const muteBtn = ctx.header.addButton({
+    icon: 'volume',
+    title: t('volume'),
+    onClick: () => {
+      const current = clamp(Number(live.val?.volume ?? 100), 0, 100);
+      if (current > 0) {
+        lastVolume = current;
+        ctx.state.set({ volume: current });
+        param('volume', 0);
+      } else {
+        param('volume', lastVolume || 100);
+      }
+    },
+  });
+  const volumeEl = ctx.header.add(
+    input({
+      class: 'md-vol',
+      type: 'range',
+      min: '0',
+      max: '100',
+      step: '5',
+      title: t('volume'),
+      'aria-label': t('volume'),
+      oninput: (e) => param('volume', Number(e.target.value), { fast: true }),
+      onchange: (e) => param('volume', Number(e.target.value), { fast: true }),
+    }),
+  );
+  const speedSel = ctx.header.addSelect({
+    title: t('speed'),
+    options: [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => ({ value: String(v), label: `${v}×` })),
+    onChange: (v) => param('speed', Number(v), { fast: true }),
+  });
+  const picker = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: 'image/*,video/*,audio/*', hidden: true });
+  picker.onchange = () => {
+    const chosen = [...picker.files];
+    picker.value = '';
+    upload(chosen);
+  };
+  ctx.header.addButton({ icon: 'upload', title: t('upload'), onClick: () => picker.click() });
+  ctx.header.addButton({ icon: 'refresh', title: t('refresh'), onClick: () => loadDir() });
+  updatePlayButton(); // the controls start in their no-item state, before any channel record arrives
+  updateTools();
+
   // ── channel switching / watches ─────────────────────────────────────
   function watchLive() {
     liveOff?.();
@@ -931,9 +925,8 @@ export function mount(el, ctx) {
   }
 
   // ── startup ─────────────────────────────────────────────────────────
-  const root = div({ class: 'md-panel' });
-  const main = div({ class: 'md-main' }, scrollEl, transportEl);
-  root.append(main);
+  const root = div({ class: 'sc-view md-panel' });
+  root.append(scrollEl, transportEl);
   van.add(el, root);
   // A parked panel (inactive tab, display:none) loses its animation frame; restart the playhead
   // ticker when it becomes visible again.
@@ -962,28 +955,6 @@ export function mount(el, ctx) {
   });
   // The channel watch may have replayed before the selector existed.
   if (channels.val.length) setChannels(channels.val);
-
-  const backBtn = ctx.header.addButton({ icon: 'chevronLeft', title: t('back'), onClick: () => enterDir(dir.split('/').slice(0, -1).join('/')) });
-  backBtn.el.hidden = !dir;
-  const search = ctx.header.addInput({
-    type: 'search',
-    placeholder: t('search'),
-    title: t('search'),
-    onInput: (value) => {
-      query = value;
-      renderGrid();
-    },
-  });
-  const picker = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: 'image/*,video/*,audio/*', hidden: true });
-  picker.onchange = () => {
-    const chosen = [...picker.files];
-    picker.value = '';
-    upload(chosen);
-  };
-  // Transport first, then the library utilities: upload and refresh act on the folder.
-  ctx.header.addButton({ icon: 'skipBack', title: t('restart'), onClick: () => forward('restart') });
-  ctx.header.addButton({ icon: 'upload', title: t('upload'), onClick: () => picker.click() });
-  ctx.header.addButton({ icon: 'refresh', title: t('refresh'), onClick: () => loadDir() });
 
   async function upload(list) {
     if (!list?.length) return;

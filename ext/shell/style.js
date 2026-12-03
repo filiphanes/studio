@@ -47,14 +47,6 @@ export const CSS = String.raw`
   padding: 0 5px;
   font-size: 10.5px;
 }
-.bi-section {
-  font: 700 10px/1 var(--sans);
-  letter-spacing: 0.14em;
-  color: var(--text-faint);
-}
-.bi-section {
-  padding: 6px 8px 4px;
-}
 .bi-mon .mon-time {
   color: var(--text-faint);
 }
@@ -110,31 +102,10 @@ export const CSS = String.raw`
 .kv-val {
   color: var(--text-faint);
 }
-.bi-health {
-  padding-bottom: 10px;
-}
-.bi-health .sc-tbl {
-  border: 1px solid var(--border);
-  border-radius: 0;
-}
-.bi-health .sc-tbl + .bi-section {
-  padding-top: 14px;
-}
-.bi-health-manage {
-  margin: 6px 8px 0;
-  align-self: flex-start;
-}
-.hx-name {
-  font-weight: 600;
-}
 .hx-status {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-.hx-meta {
-  color: var(--text-faint);
-  font-size: 11px;
 }
 .hx-err {
   color: var(--err-text);

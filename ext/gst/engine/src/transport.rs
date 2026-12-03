@@ -1,4 +1,4 @@
-//! Transport following (PLAYOUT §2.3 "Transport", T14). A Producer with a `gst.producer.<id>.transport` key plays
+//! Transport following. A Producer with a `gst.producer.<id>.transport` key plays
 //! its media at the position the record names on the hub clock: the record has the shape and meaning of
 //! `public/media-channel.js` (`{ paused, position, startedAt, speed, loop, start, end, duration? }`), and the
 //! target is computed with the Rust ports of `mediaElapsed`, `mediaLimit` and `mediaEnded` below, which match
@@ -41,7 +41,7 @@ pub const LEAD_MS: f64 = 100.0;
 /// nothing (a segment that starts at the end is empty).
 const END_MARGIN: f64 = 0.001;
 
-/// The fields a change of which seeks (§2.3).
+/// The fields a change of which seeks.
 const SEEK_FIELDS: [&str; 4] = ["paused", "position", "startedAt", "speed"];
 
 // ---- the ports of public/media-channel.js ------------------------------------------------------------------

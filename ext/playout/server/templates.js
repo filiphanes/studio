@@ -1,10 +1,10 @@
 /**
- * The playout templates (GST.md §7): pure functions from playout records to the engine's three primitives.
+ * The playout templates: pure functions from playout records to the engine's three primitives.
  *
  * | builder | record | key |
  * | --- | --- | --- |
  * | `inputProducer` | `playout.input.<i>` | `gst.producer.in=<i>` |
- * | `layerProducer` | a layer side's media/page/transport producer | `gst.producer.ly=<c>=<n>=<side>` |
+ * | `layerProducer` | a layer side's media/page producer | `gst.producer.ly=<c>=<n>=<side>` |
  * | `channelSpec` | `channel.playout.<c>` and its layers | `gst.channel.<c>` |
  * | `consumerSpec` | `playout.<c>.output.<o>` | `gst.consumer.out=<c>=<o>` |
  *
@@ -25,8 +25,8 @@ const el = (factory, props) => (props && Object.keys(props).length ? { factory, 
 
 /**
  * A record that cannot become a primitive: `code` is one of the codes below, the message names the field.
- * `runtime` names the optional runtime the machine lacks (`ndi-runtime`, `decklink-runtime`) when `code` is
- * `unavailable`, so the status and the event can say which install is missing.
+ * `runtime` names the optional runtime the machine lacks (`ndi-runtime`, `decklink-runtime`, `text-runtime`)
+ * when `code` is `unavailable`, so the status and the event can say which install is missing.
  */
 export class GraphError extends Error {
   constructor(code, message, runtime) {
@@ -73,6 +73,19 @@ export const colorArgb = (color) => {
   const [r, g, b, a] = rgba(color);
   return ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
 };
+
+/** Pango markup text content: `&`, `<` and `>` (quotes are literal in text, not an attribute). */
+const escapeMarkup = (text) => String(text).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+
+/**
+ * A `#RRGGBB[AA]` colour as Pango markup attributes. Pango has no 8-digit hex: alpha is its own attribute,
+ * 0–65536 or a percentage, and `rgba()` is not accepted by pango_layout_set_markup.
+ */
+function pangoColor(color) {
+  const [r, g, b, a] = rgba(color);
+  const hex = `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  return { hex, alpha: a === 255 ? '' : ` alpha="${Math.round((a / 255) * 100)}%"` };
+}
 
 // ── URIs ──
 
@@ -163,10 +176,10 @@ function withoutQuery(uri, names) {
 // ── SRT ──
 
 /**
- * The SRT options (ST12), as `srtsink`/`srtsrc` read them (gst-inspect 1.28.9, gst-plugins-bad ext/srt):
+ * The SRT options, as `srtsink`/`srtsrc` read them (gst-inspect 1.28.9, gst-plugins-bad ext/srt):
  *
  * - `mode` is the connection mode: caller, listener or rendezvous (the element's enum, default caller).
- * - `latency` is the minimum latency in ms (element default 125; a networked input defaults to 200, A10).
+ * - `latency` is the minimum latency in ms (element default 125; a networked input defaults to 200).
  * - `passphrase` and `pbkeylen` are the encryption pair (libsrt: 10–79 characters, key length 16, 24 or 32
  *   bytes; 0/none is no encryption). `auto-reconnect` (default true) and `wait-for-connection` (default true)
  *   are element properties.
@@ -323,7 +336,7 @@ export function parseSrtUri(raw, where = '') {
 }
 
 /**
- * The SRT settings of a record and its URI (ST12): validates both and resolves `{ host, port, mode, latency,
+ * The SRT settings of a record and its URI: validates both and resolves `{ host, port, mode, latency,
  * passphrase, pbkeylen, query }`. `record` is the output or input record (its `mode`, `latency`,
  * `passphrase`, `pbkeylen` win over the URI's query); `where` prefixes a message (an output's id).
  * Throws GraphError `invalid` for a missing host/port, an unknown or valueless query key, a malformed value,
@@ -359,7 +372,7 @@ export function srtSettings(raw, record = {}, where = '') {
 }
 
 /**
- * A calling `srtsink` gets a bounded leaky queue of its own (ST12): a missing peer blocks the sink in
+ * A calling `srtsink` gets a bounded leaky queue of its own: a missing peer blocks the sink in
  * `render` (it waits for its connection and retries), and the queue drops the oldest media instead of
  * holding the output's pipeline or growing without bound. It is bounded by time only — `latency + 2 s`, at
  * least 3 s — because only time can be set so that it never binds while the sink is connected and keeping
@@ -389,7 +402,7 @@ function srtOutput(record, where = '') {
   return { sink, queue };
 }
 
-// ── NDI (STROM.md ST10) ──
+// ── NDI ──
 
 /**
  * NDI is the LAN video transport of gst-plugin-ndi (`ndisrc`, `ndisrcdemux`, `ndisinkcombiner`, `ndisink`).
@@ -406,6 +419,30 @@ export const NDI_BANDWIDTH_MAX = 100;
 export const STREAM_MODES = Object.freeze(['audio_video', 'video', 'audio']);
 
 /** `record.stream` (`audio_video` by default), or a GraphError naming the record. */
+/**
+ * A screen output's settings: `{ display, mode, width, height, sound }`. `display` is the monitor, an index
+ * into the engine's `gst.status.display.screens` (left to right, then top to bottom; 0 by default; one that is
+ * not connected opens on the primary monitor). `screenMode` is `fullscreen` (the default) or `window`, whose
+ * size is `width`×`height` (1280×720 by default). `sound` plays the channel's mix on the machine's default
+ * audio device too.
+ */
+export function screenSettings(record, where = '') {
+  const at = whereAt(where);
+  const r = isObj(record) ? record : {};
+  const display = r.display ?? 0;
+  if (!Number.isInteger(display) || display < 0 || display > 0xffffffff) fail('invalid', `${at}display ${JSON.stringify(display)} is not a monitor number (0 is the first)`);
+  const mode = r.screenMode ?? 'fullscreen';
+  if (mode !== 'fullscreen' && mode !== 'window') fail('invalid', `${at}screenMode ${JSON.stringify(mode)} is not fullscreen or window`);
+  const width = r.width ?? 1280;
+  const height = r.height ?? 720;
+  for (const [field, value] of [['width', width], ['height', height]]) {
+    if (!Number.isInteger(value) || value < 16 || value > 7680) fail('invalid', `${at}${field} ${JSON.stringify(value)} is not a whole number from 16 to 7680`);
+  }
+  const sound = r.sound ?? false;
+  if (typeof sound !== 'boolean') fail('invalid', `${at}sound ${JSON.stringify(sound)} is not true or false`);
+  return { display, mode, width, height, sound };
+}
+
 function streamMode(record, where) {
   const stream = record?.stream ?? 'audio_video';
   if (!STREAM_MODES.includes(stream)) fail('invalid', `${whereAt(where)}stream ${JSON.stringify(stream)} is not ${STREAM_MODES.join(', ')}`);
@@ -432,7 +469,7 @@ export function ndiSettings(record, { mode = 'input', where = '' } = {}) {
   return { stream, name, url, bandwidth };
 }
 
-// ── DeckLink (STROM.md ST11) ──
+// ── DeckLink ──
 
 /**
  * DeckLink is gst-plugins-bad's `decklink*` elements on Blackmagic's Desktop Video driver. The modes are the
@@ -641,7 +678,7 @@ export function decklinkSettings(record, { output = false, where = '' } = {}) {
 function requireFactories(status, factories, runtime, where, hint) {
   const missing = factories.filter((factory) => status?.elements?.[factory] !== true);
   if (!missing.length) return;
-  const optional = { 'ndi-runtime': 'NDI', 'decklink-runtime': 'DeckLink' }[runtime] ?? 'optional';
+  const optional = { 'ndi-runtime': 'NDI', 'decklink-runtime': 'DeckLink', 'text-runtime': 'Pango text', 'screen-runtime': 'local window' }[runtime] ?? 'optional';
   fail('unavailable', `${where}: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not installed (no ${optional} runtime); install ${hint}, or disable this record`, runtime);
 }
 
@@ -758,11 +795,11 @@ const needEncoder = (codec, status, platform) => {
 
 // ── inputs (playout=in=<i>) ──
 
-/** The latency (ms) of an srt or rtsp input whose record has none (A10). */
+/** The latency (ms) of an srt or rtsp input whose record has none. */
 const DEFAULT_LATENCY = 200;
 
 /**
- * The latency of a networked input in ms (A3, A10): the record's when it has one, else 200 for srt and rtsp. A uri
+ * The latency of a networked input in ms: the record's when it has one, else 200 for srt and rtsp. A uri
  * input has none (null): its URI carries a latency only when its record does, as before.
  */
 const inputLatency = (input) => {
@@ -778,7 +815,7 @@ export const INPUT_TIMEOUTS = Object.freeze({ timeout: 2000 * MS, restartTimeout
  * parameters (srtsrc reads `mode`, `latency`, `passphrase`, `pbkeylen`, `streamid` from the URI:
  * GST_DEBUG=srtobject:7 shows "Opening SRT socket with parameters: … latency=(int)321, mode=listener,
  * passphrase=…, streamid=…" for `srt://127.0.0.1:45991?latency=321&mode=listener&…`), so its `latency` is
- * `inputLatency` (A3, A10) and every option is validated first (ST12). An rtsp URI is given as it is: rtspsrc
+ * `inputLatency` and every option is validated first. An rtsp URI is given as it is: rtspsrc
  * takes the transport from its `protocols` property and the latency from its own property.
  */
 export function inputUri(input) {
@@ -825,7 +862,7 @@ function fileTag(file) {
 
 /**
  * The graph of input `id` (`playout.input.<i>`): its video at intersink `in=<i>=v`, its audio at `in=<i>=a`.
- * - `rtsp`: rtspsrc itself (A10): the record's latency (200 ms by default), a decodebin on each stream, and the
+ * - `rtsp`: rtspsrc itself: the record's latency (200 ms by default), a decodebin on each stream, and the
  *   transport as `protocols`.
  * - `srt`, `uri`: fallbacksrc (reconnects, a dummy stream while the source is away).
  * - `device`: the device's element with its props, from `devices` (`gst.devices`), by the record's `device` id.
@@ -842,7 +879,10 @@ function fileTag(file) {
  *   An audio file (MP3) decodes into `in=<i>=a` with a black picture on `in=<i>=v`.
  * - `color`: a solid colour (`color`) from a live `videotestsrc` (a 16:9 frame, so the Multiview shows a full
  *   picture), plus silence at `in=<i>=a` for a layer's audio branch.
- * `whip` comes with T30 (GraphError `unsupported`).
+ * - `text`: plain text (`text`, line breaks kept) in a Pango font (`font`), aligned (`align`) and coloured
+ *   (`color`), through `dataurisrc` → `textrender`; `imagefreeze` repeats the rendered frame as a live ARGB
+ *   stream with a transparent background, so a layer shows the text over what is beneath it. No sound.
+ * `whip` comes later (GraphError `unsupported`).
  */
 /**
  * The capture modes a device's caps offer, as `1920x1080@30` / `1920x1080` strings: 16:9 modes first, then
@@ -891,6 +931,13 @@ export function inputRecordProblem(record) {
       // The solid colour the input produces; `rgba` refuses a malformed value before a graph is built.
       if (typeof record.color !== 'string' || !record.color) fail('invalid', 'a color input needs a colour in "color"');
       rgba(record.color);
+    } else if (record.kind === 'text') {
+      // The text, its Pango font and alignment, and the colour the markup span uses. An empty text is a
+      // transparent frame, not an invalid record: the operator is still typing.
+      if (record.text !== undefined && typeof record.text !== 'string') fail('invalid', 'a text input needs "text" as a string');
+      if (record.font !== undefined && typeof record.font !== 'string') fail('invalid', 'a text input "font" is not a Pango font description');
+      if (record.align !== undefined && !['left', 'center', 'right'].includes(record.align)) fail('invalid', `a text input alignment ${JSON.stringify(record.align)} is not left, center or right`);
+      if (record.color !== undefined) rgba(record.color);
     }
   } catch (err) {
     if (err instanceof GraphError) return err.message;
@@ -943,6 +990,7 @@ export function outputRecordProblem(record) {
     else if (record.kind === 'rtsp') rtspOutput(record);
     else if (record.kind === 'ndi') ndiSettings(record, { mode: 'output', where: 'ndi output' });
     else if (record.kind === 'decklink') decklinkSettings(record, { output: true, where: 'decklink output' });
+    else if (record.kind === 'screen') screenSettings(record, 'screen output');
   } catch (err) {
     if (err instanceof GraphError) return err.message;
     throw err;
@@ -960,6 +1008,9 @@ export function outputRecordProblem(record) {
  *   and `pay1` (AAC);
  * - `rtsp` `push`: H.264 + AAC → rtspclientsink `location`;
  * - `ndi`: raw video/audio → `ndisinkcombiner` → `ndisink` (`ndiName`, `stream`); no encoder;
+ * - `screen`: a `{ type: 'screen' }` consumer: the engine shows the channel with `glimagesink` in a window it
+ *   places on monitor `display` (full screen or `width`×`height`), with `sound` the mix on the default audio
+ *   device; no encoder. Without a window server it is `unavailable`, code `window-server`;
  * - `decklink`: raw video → `decklinkvideosink` and audio → `decklinkaudiosink` (`deviceNumber`,
  *   `decklinkMode`, `videoFormat`, `audioChannels`, `keyer`); no encoder.
  * - `record`: H.264 + AAC → mpegtsmux → `filesink` at `file`, a path under the files root.
@@ -968,13 +1019,13 @@ export function outputRecordProblem(record) {
  * engine's `gst.devices` list, which a DeckLink output checks for its card.
  */
 
-// ── the CasparCG primitives (GST.md §7) ─────────────────────────────────────────────────────────────
+// ── the CasparCG primitives ─────────────────────────────────────────────────────────────
 
 /** What a layer side can carry (a Producer's own pipeline, an input, a channel route or a colour). */
-export const OWN_GRAPH_TYPES = Object.freeze(['media', 'page', 'transport']);
-export const OUTPUT_KINDS = Object.freeze(['srt', 'rtmp', 'rtsp', 'record', 'ndi', 'decklink', 'custom']);
+export const OWN_GRAPH_TYPES = Object.freeze(['media', 'page']);
+export const OUTPUT_KINDS = Object.freeze(['srt', 'rtmp', 'rtsp', 'record', 'ndi', 'decklink', 'screen', 'custom']);
 /** The producer types whose layer side carries audio into the channel (a page has none). */
-export const AUDIO_TYPES = Object.freeze(['media', 'transport', 'input']);
+export const AUDIO_TYPES = Object.freeze(['media', 'input']);
 
 /** The producer key and the `gst.producer.<id>` record. */
 const producer = (id, pipeline, hasVideo, hasAudio) => ({
@@ -1110,6 +1161,31 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
       has_audio: false,
     };
   }
+  if (input.kind === 'text') {
+    // A static text buffer (`dataurisrc`) through Pango's `textrender`, then `imagefreeze` repeats the one
+    // rendered frame as a live stream. The frame is ARGB with a transparent background, so a layer composites
+    // the text over the layers below; textrender draws its own dark outline. A change to any field replaces the
+    // producer (the engine rebuilds it), so a text edit is a take, not a live property.
+    requireFactories(status, ['textrender'], 'text-runtime', `input "${opts.id ?? ''}"`, 'GStreamer’s Pango text plugin (gst-plugins-base)');
+    const width = Number.isInteger(input.width) ? input.width : 1920;
+    const height = Number.isInteger(input.height) ? input.height : 1080;
+    const fps = fraction(input.frameRate ?? 50);
+    const font = String(input.font ?? '').trim() || 'Sans Bold 72';
+    const align = input.align ?? 'center';
+    if (!['left', 'center', 'right'].includes(align)) fail('invalid', `text input alignment ${JSON.stringify(align)} is not left, center or right`);
+    const { hex, alpha } = pangoColor(input.color ?? '#ffffff');
+    const markup = `<span foreground="${hex}"${alpha}>${escapeMarkup(typeof input.text === 'string' && input.text ? input.text : ' ')}</span>`;
+    const uri = `data:text/plain;charset=utf-8,${encodeURIComponent(markup)}`;
+    return {
+      pipeline: `${element('dataurisrc', { uri })} ! text/x-raw,format=pango-markup ! ${element('textrender', {
+        'font-desc': font,
+        halignment: align,
+        'line-alignment': align,
+      })} ! video/x-raw,format=ARGB,width=${width},height=${height},framerate=${fps} ! imagefreeze is-live=true ! queue name=out`,
+      has_video: true,
+      has_audio: false,
+    };
+  }
   fail('unsupported', `input "${opts.id ?? ''}": kind "${input.kind}" is not supported yet`);
 }
 
@@ -1126,8 +1202,8 @@ export function layerProducer(c, n, side, value, status, opts = {}) {
   if (side !== 'a' && side !== 'b') fail('invalid', `layer side "${side}" is not a or b`);
   if (!isObj(value) || !OWN_GRAPH_TYPES.includes(value.type)) return [];
   const id = `ly=${c}=${n}=${side}`;
-  if (value.type === 'media' || value.type === 'transport') {
-    const file = value.type === 'media' ? value.file : isObj(opts.live) ? opts.live.file : null;
+  if (value.type === 'media') {
+    const file = value.file;
     if (typeof file !== 'string' || !file) return [];
     return [
       {
@@ -1316,6 +1392,17 @@ export function consumerSpec(c, o, record, status, opts = {}) {
   }
   if (record.kind === 'decklink') {
     return { key: `gst.consumer.${id}`, value: { ...base, kind: { type: 'pipeline', pipeline: decklinkPipeline(record, status, opts.devices) } } };
+  }
+  if (record.kind === 'screen') {
+    // The engine writes the chain itself (glimagesink in a window it places, ext/gst/engine/src/screen.rs).
+    const s = at(() => screenSettings(record));
+    if (status?.display?.available !== true) {
+      fail('unavailable', `output "${o}": the engine has no window server; a screen output needs the engine in a desktop session on the hub machine`, 'window-server');
+    }
+    requireFactories(status, ['glimagesink', ...(s.sound ? ['autoaudiosink'] : [])], 'screen-runtime', `output "${o}"`, 'the GStreamer OpenGL plugin (gst-plugins-base gl)');
+    const kind = { type: 'screen', mode: s.mode, display: s.display, title: [...String(record.name || o)].slice(0, 80).join('') };
+    if (s.mode === 'window') Object.assign(kind, { width: s.width, height: s.height });
+    return { key: `gst.consumer.${id}`, value: { ...base, stream: s.sound ? 'audio_video' : 'video', kind } };
   }
   const platform = opts.platform ?? platformOf(status);
   const chains = encoderChain(status, platform, record);

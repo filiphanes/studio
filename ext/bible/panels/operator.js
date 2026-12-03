@@ -7,17 +7,14 @@
  * Keys (panel focused, outside inputs): → ↓ Space next · ← ↑ previous · B blank · Esc clear.
  */
 export const icon = 'bible'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'operate';
 import * as commands from '@studio/commands';
 const CSS = `
-.scr { display:flex; flex-direction:column; height:100%; min-height:0; outline:none; container-type:inline-size; }
-.scr-hdr { display:contents; }
-.scr-hdr select, .scr-q { box-sizing:border-box; height:24px; border-radius:0; border:1px solid var(--border); background:var(--bg-deep); color:var(--text); font:12px var(--sans); padding:0 5px; }
-.scr-hdr select { width:82px; min-width:52px; flex:0 1 82px; }
-.scr-q { flex:1 1 140px; min-width:70px; font:600 12px var(--sans); }
-.scr-q:focus, .scr-hdr select:focus { outline:none; border-color:var(--accent); }
+.scr { outline:none; }
+.scr-tsel { width:82px; min-width:52px; flex:0 1 82px; }
+.scr-q { flex:0 1 220px; }
 .scr-seg { display:flex; flex:none; height:24px; border:1px solid var(--border); border-radius:0; overflow:hidden; }
 .scr-seg button { padding:0 5px; height:22px; line-height:22px; font:700 10.5px var(--sans); letter-spacing:.1em; color:var(--text-faint); cursor:pointer; }
-.scr-seg button.on { background:var(--accent); color:#fff; }
 .scr-seg button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .scr-status { display:flex; align-items:center; gap:1px; padding:3px 6px; border-bottom:1px solid var(--border); min-width:0; }
 .scr-h { font-weight:700; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:none; max-width:50%; }
@@ -28,15 +25,14 @@ const CSS = `
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
 .scr-tally:hover { border-color:color-mix(in srgb, var(--tally) 78%, #fff); background:color-mix(in srgb, var(--tally) 84%, #fff); }
 .scr-tally:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.scr-tally.blank { border-color:var(--warn); background:var(--warn); color:#1a1400; }
+.scr-tally.blank { border-color:var(--warn); background:var(--warn); color:var(--on-warn); }
 .scr-tally.blank:hover { border-color:color-mix(in srgb, var(--warn) 78%, #fff); background:color-mix(in srgb, var(--warn) 84%, #fff); }
 .scr-tally.neutral { border-color:var(--border-strong); background:var(--bg-deep); color:var(--text-dim); }
 .scr-tally[hidden] { display:none; }
 .scr-chip { flex:none; min-width:22px; text-align:center; font:600 11.5px var(--mono); color:var(--text-dim); background:var(--bg-deep); }
 .scr-chip:hover { color:var(--text); background:var(--panel-2); }
-.scr-chip.on { background:var(--accent); color:#fff; }
+.scr-chip.is-active { background:var(--accent); color:#fff; }
 .scr-chip:focus-visible { outline:2px solid var(--accent); }
-.scr-body { flex:1; min-height:0; overflow:auto; }
 .scr-books { display:flex; flex-wrap:wrap; gap:0; padding:6px; }
 .scr-books .scr-chip { font-family:var(--sans); padding:0 7px; }
 .scr-sugg { display:flex; flex-wrap:wrap; gap:0; padding:4px 6px 0; }
@@ -50,13 +46,12 @@ const CSS = `
 .scr-v.live .n { color:var(--err); }
 .scr-v.live.blanked { border-left-color:var(--warn); background:color-mix(in srgb, var(--warn) 12%, transparent); }
 .scr-v.up { border-left-color:color-mix(in srgb, var(--ok) 65%, transparent); }
-.scr-hit { all:unset; box-sizing:border-box; display:block; width:100%; padding:4px 8px; cursor:pointer; border-bottom:1px solid rgba(255,255,255,.04); }
+.scr-hit { all:unset; box-sizing:border-box; display:block; width:100%; padding:4px 8px; cursor:pointer; border-bottom:1px solid color-mix(in srgb, var(--text) 4%, transparent); }
 .scr-hit:hover { background:var(--panel-2); }
 .scr-hit:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .scr-hit b { font:700 11.5px var(--mono); color:var(--accent); margin-right:7px; }
 .scr-hit span { font-size:13.5px; }
-.scr-hint { padding:10px 8px; font-size:12.5px; color:var(--text-faint); }
-.scr-err { color:var(--err); }
+.scr-count { padding:10px 8px; font-size:12.5px; color:var(--text-faint); }
 `;
 
 
@@ -64,12 +59,15 @@ const CSS = `
 export function mount(el, ctx) {
   const van = ctx.van;
   const { cx } = ctx.ui;
-  const { div, button, span, input, select, option, b } = van.tags;
+  const { div, button, span, input, b } = van.tags;
   const saved = ctx.state.get();
   // State is the interface: taking a passage and switching the translation are parameter writes the backend
   // applies (bible.ref, bible.translation, bible.translation2); next/prev/blank/clear are its commands.
   const put = (key, value) => ctx.kv.write(key, value, { message: (err) => msg('error', { error: err.message }) });
-  const takeRef = (book, chapter, from, to) => put('bible.ref', `${book} ${chapter},${from}${to > from ? `-${to}` : ''}`);
+  const refOf = (book, chapter, from, to) => `${book} ${chapter},${from}${to > from ? `-${to}` : ''}`;
+  const takeRef = (book, chapter, from, to) => put('bible.ref', refOf(book, chapter, from, to));
+  /** Drag a passage into the Rundown: a Bible verse cue (`contributes.rundown.cue.verse`). */
+  const dragRef = (e, ref, title) => ctx.ui.cueDrag(e, { item: 'bible.verse', value: ref, title });
   // Reads are requests to the backend's NATS endpoints.
   const api = {
     translations: () => ctx.bus.request('bible.translations'),
@@ -110,6 +108,7 @@ export function mount(el, ctx) {
       const res = await api.translations();
       translations.val = res.translations ?? [];
       if (!translations.val.some((x) => x.id === t.val)) t.val = res.default ?? translations.val[0]?.id ?? '';
+      syncSelects();
       error.val = '';
     } catch {
       error.val = msg('common.backendDown');
@@ -161,6 +160,7 @@ export function mount(el, ctx) {
 
   const setTranslation = (id, which) => {
     (which === 2 ? t2 : t).val = id;
+    syncSelects();
     put(which === 2 ? 'bible.translation2' : 'bible.translation', which === 2 ? t2.val || null : t.val);
     if (view.val) lookup({ book: view.val.book, chapter: view.val.chapter });
   };
@@ -177,8 +177,10 @@ export function mount(el, ctx) {
   };
 
   // ── views ──
+  // Raw input, not ctx.header.addInput: Enter, ArrowDown (to the verses) and the placeholder follow the mode,
+  // and addInput's Escape would clear the field, which the panel does not do today.
   const qInput = input({
-    class: 'scr-q',
+    class: 'sc-input scr-q',
     type: 'search',
     placeholder: () => msg(mode.val === 'ref' ? 'refPlaceholder' : 'searchPlaceholder'),
     'aria-label': msg('inputAria'),
@@ -195,46 +197,17 @@ export function mount(el, ctx) {
     },
   });
 
-  const TSelect = (state, which, allowNone) =>
-    select(
-      {
-        'aria-label': msg(which === 2 ? 'parallel' : 'translation'),
-        title: msg(which === 2 ? 'parallelTitle' : 'translation'),
-        onchange: (e) => setTranslation(e.target.value, which),
-      },
-      allowNone ? option({ value: '', selected: !state.val }, msg('parallelNone')) : null,
-      translations.val.map((x) => option({ value: x.id, selected: x.id === state.val }, `${x.id.toUpperCase()} · ${x.name}`)),
-    );
+  // The header selects are updated explicitly (no reactive re-render): options follow the translations,
+  // the values follow the two parameters, whoever changed them.
+  const translationOptions = () => translations.val.map((x) => ({ value: x.id, label: `${x.id.toUpperCase()} · ${x.name}` }));
+  const syncSelects = () => {
+    tSel.setOptions(translationOptions());
+    tSel.value = t.val;
+    t2Sel.setOptions([{ value: '', label: msg('parallelNone') }, ...translationOptions()]);
+    t2Sel.value = t2.val;
+  };
 
-  // Lives in the pane header: [translation][parallel][reference / search input][REF|WORDS] | transport.
-  const Bar = [
-    span({ class: 'scr-hdr' }, () => TSelect(t, 1, false)),
-    span({ class: 'scr-hdr' }, () => TSelect(t2, 2, true)),
-    qInput,
-    span({ class: 'scr-hdr' }, () =>
-      div(
-        { class: 'scr-seg', role: 'tablist', 'aria-label': msg('mode.ref') + ' / ' + msg('mode.search') },
-        ['ref', 'search'].map((m) =>
-          button(
-            {
-              class: mode.val === m ? 'sc-btn sc-btn-xs on' : 'sc-btn sc-btn-xs',
-              role: 'tab',
-              'aria-selected': String(mode.val === m),
-              onclick: () => {
-                mode.val = m;
-                ctx.state.set({ mode: m });
-                onInput();
-                qInput.focus();
-              },
-            },
-            msg(`mode.${m}`),
-          ),
-        ),
-      ),
-    ),
-  ];
-
-  // One persistent tally node: the Status row re-renders around it, the node and its keyboard handler stay.
+  // One persistent tally node, a readout in the header: the node and its keyboard handler stay.
   const tally = button({ type: 'button', class: 'scr-tally', hidden: true, onclick: () => returnLive() });
   const syncTally = () => {
     const l = live.val;
@@ -252,7 +225,7 @@ export function mount(el, ctx) {
     (_e, combo) => {
       if (combo === 'space') return returnLive();
       // Arrows stay NEXT while the tally holds focus; only Space activates the tally itself.
-      return ctx.bus.request('command.bible.next', null).catch((err) => ctx.toast?.(msg('commands.failed', { command: msg('commands.next'), error: err.message }), 'error'));
+      return ctx.commands.request('bible.next').catch((err) => ctx.toast?.(msg('commands.failed', { command: msg('commands.next'), error: err.message }), 'error'));
     },
     { element: tally },
   );
@@ -263,7 +236,6 @@ export function mount(el, ctx) {
 
   const Status = () => {
     const v = view.val;
-    syncTally();
     return div(
       { class: 'scr-status' },
       v ? span({ class: 'scr-h' }, `${v.bookName} ${v.chapter}`) : span({ class: 'scr-h' }, msg(mode.val === 'ref' ? 'books' : 'search')),
@@ -275,25 +247,26 @@ export function mount(el, ctx) {
             ),
           )
         : div({ class: 'scr-chaps' }),
-      tally,
     );
   };
 
   const Body = () => {
-    if (!backendOnline.val) return div({ class: 'scr-hint' }, msg('common.backendDown'));
-    if (error.val) return div({ class: 'scr-hint scr-err' }, error.val);
+    if (!backendOnline.val) return ctx.ui.Empty(msg('common.backendDown'));
+    if (error.val) return ctx.ui.Banner({ level: 'err' }, error.val);
     if (mode.val === 'search') {
       const r = hits.val;
-      if (!r) return div({ class: 'scr-hint' }, msg('searchHint'));
-      if (!r.hits.length) return div({ class: 'scr-hint' }, msg('noVerses'));
+      if (!r) return ctx.ui.Empty(msg('searchHint'));
+      if (!r.hits.length) return ctx.ui.Empty(msg('noVerses'));
       return div(
         {},
-        div({ class: 'scr-hint' }, msg('hits', { n: r.hits.length, ms: r.ms })),
+        div({ class: 'scr-count' }, msg('hits', { n: r.hits.length, ms: r.ms })),
         r.hits.map((hit) =>
           button(
             {
               class: 'scr-hit',
               title: msg('hitTitle'),
+              draggable: 'true',
+              ondragstart: (e) => dragRef(e, refOf(hit.book, hit.chapter, hit.verse, hit.verse), hit.ref),
               onclick: () => {
                 mode.val = 'ref';
                 ctx.state.set({ mode: 'ref' });
@@ -315,7 +288,7 @@ export function mount(el, ctx) {
       const list = q.val.trim() ? [] : books();
       return list.length
         ? div({ class: 'scr-books' }, list.map((bk) => ctx.ui.Btn({ class: 'scr-chip', size: 'xs', title: bk.name, label: bk.name, onClick: () => lookup({ book: bk.id, chapter: 1 }) })))
-        : div({ class: 'scr-hint' }, msg(q.val.trim() ? 'noBook' : 'loading'));
+        : ctx.ui.Empty(msg(q.val.trim() ? 'noBook' : 'loading'));
     }
     return div(
       {},
@@ -340,6 +313,13 @@ export function mount(el, ctx) {
               },
               'data-n': verse.n,
               title: msg('verseTitle'),
+              draggable: 'true',
+              // The selected range when the drag starts inside it, else this verse.
+              ondragstart: (e) => {
+                const s = sel.val;
+                const [from, to] = s && verse.n >= s.from && verse.n <= s.to ? [s.from, s.to] : [verse.n, verse.n];
+                dragRef(e, refOf(v.book, v.chapter, from, to), `${v.bookName} ${v.chapter},${from}${to > from ? `-${to}` : ''}`);
+              },
               onclick: (e) => {
                 if (e.shiftKey && anchor) {
                   const from = Math.min(anchor, verse.n);
@@ -361,19 +341,41 @@ export function mount(el, ctx) {
     );
   };
 
-  const root = div(
-    {
-      class: 'scr',
-      tabindex: '0',
-
-    },
-    Status,
-    div({ class: 'scr-body' }, Body),
-  );
+  const root = div({ class: 'sc-view scr', tabindex: '0' }, Status, div({ class: 'sc-scroll' }, Body));
   ctx.ui.injectCss('bible-panel', CSS);
   van.add(el, root);
 
-  for (const node of Bar) ctx.header.add(node);
+  // Header, in AGENTS.md order: context selects, search, readout (the passage on air), view toggle, spacer, transport.
+  const tSel = ctx.header.addSelect({ title: msg('translation'), onChange: (id) => setTranslation(id, 1) });
+  const t2Sel = ctx.header.addSelect({ title: msg('parallelTitle'), onChange: (id) => setTranslation(id, 2) });
+  tSel.el.classList.add('scr-tsel');
+  t2Sel.el.classList.add('scr-tsel');
+  tSel.el.setAttribute('aria-label', msg('translation'));
+  t2Sel.el.setAttribute('aria-label', msg('parallel'));
+  ctx.header.add(qInput);
+  ctx.header.add(tally);
+  ctx.header.add(
+    div(
+      { class: 'scr-seg', role: 'tablist', 'aria-label': msg('mode.ref') + ' / ' + msg('mode.search') },
+      ['ref', 'search'].map((m) =>
+        button(
+          {
+            class: () => cx('sc-btn sc-btn-xs', mode.val === m && 'is-active'),
+            role: 'tab',
+            'aria-selected': () => String(mode.val === m),
+            onclick: () => {
+              mode.val = m;
+              ctx.state.set({ mode: m });
+              onInput();
+              qInput.focus();
+            },
+          },
+          msg(`mode.${m}`),
+        ),
+      ),
+    ),
+  );
+  ctx.header.addSpacer();
   const transport = ctx.presenter.transport(ctx, 'bible');
   ctx.commands.define({ id: 'bible.search', scope: 'panel', keys: ['/'] });
   ctx.commands.handle('bible.search', () => qInput.focus());
@@ -381,6 +383,7 @@ export function mount(el, ctx) {
     const prev = live.val;
     const cur = view.val;
     live.val = v ?? null;
+    syncTally();
     transport.setBlank(v?.blank);
     // When next/prev crosses a chapter boundary, follow it, but only if the operator was viewing the live chapter.
     if (v?.book && cur && v.book === cur.book && v.chapter === cur.chapter) anchor = v.verse; // shift+click extends from the live verse
@@ -394,12 +397,14 @@ export function mount(el, ctx) {
     const id = typeof v === 'string' ? v : '';
     if (!id || id === t.val) return;
     t.val = id;
+    syncSelects();
     if (view.val && mode.val === 'ref') lookup({ book: view.val.book, chapter: view.val.chapter });
   });
   ctx.kv.watch('bible.translation2', (_k, v) => {
     const id = typeof v === 'string' ? v : '';
     if (id === t2.val) return;
     t2.val = id;
+    syncSelects();
     if (view.val && mode.val === 'ref') lookup({ book: view.val.book, chapter: view.val.chapter });
   });
   ctx.bus.on('status', (s) => s === 'online' && loadTranslations());

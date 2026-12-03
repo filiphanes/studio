@@ -209,7 +209,7 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   await open('displays/displays');
   await until(() => evaluate(`!!document.querySelector('.disp-add')`), { what: 'the Displays add button' });
   assert.equal(await evaluate(`document.querySelector('.disp-add').textContent.trim()`), 'Add window');
-  const emptyText = await evaluate(`document.querySelector('.disp-empty')?.textContent ?? ''`);
+  const emptyText = await evaluate(`document.querySelector('.sc-empty')?.textContent ?? ''`);
   assert.ok(emptyText.includes('No windows yet'), `the empty list is localized, got: ${emptyText}`);
 
   assert.deepEqual(errors, []);

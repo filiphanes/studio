@@ -31,7 +31,7 @@
   "search.placeholder": "Find a song…",
   "search.title": "Search the song library (title, folder or lyric line)",
   "library.search": "Search title, folder or lyric line…",
-  "library.songTitle": "{path}\nClick: load · Double-click: load and go live",
+  "library.songTitle": "{path}\nClick: load · Double-click: load and go live · Drag: into the Rundown",
   "library.back": "‹ Folders",
   "common.prevTitle": "Previous verse",
   "common.nextTitle": "Next verse",
@@ -49,10 +49,10 @@
   "commands.searchSongs.description": "Move the cursor to the Library or Verses song search",
   "panels.operator": "Verses",
   "panels.operator.description": "Verses of the loaded song. Click a verse to send it live; search any song in the header.",
-  "panels.library": "Library",
-  "panels.library.description": "Search or browse the whole song library and load a song",
   "outputs.full": "Lyrics – full screen",
   "outputs.lower": "Lyrics – lower third",
   "outputs.key": "Lyrics – lower third (transparent)",
-  "contributes.rundown.cue.song": "Song"
+  "contributes.rundown.cue.song": "Song",
+  "contributes.rundown.import.setlists": "Import setlist",
+  "contributes.library.source.songs": "Songs"
 }

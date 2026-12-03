@@ -1,5 +1,5 @@
 /**
- * Playout Switcher panel: a program/preview switcher over one layer of a channel (GSTREAMER.md §2.6).
+ * Playout Switcher panel: a program/preview switcher over one layer of a channel.
  *
  * There is no switcher state of its own: program is the bus layer's `producer`, preview its `next`, CUT/AUTO
  * are `command.playout.cut|play` with `{ channel, layer: bus }`, the T-bar writes `…layer.<bus>.mix` and the
@@ -11,6 +11,7 @@
  * preview toggle is `ctx.state.showPreview`.
  */
 export const icon = 'arrowLeftRight'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'operate';
 import { deref } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
 import { ease } from '../easing.js';
@@ -22,7 +23,7 @@ const DEFAULT_TRANSITION = { style: 'mix', duration: 500, easing: 'linear' };
 const BLACK = '#000000';
 
 const CSS = `
-.sw { display:flex; flex-direction:column; height:100%; min-height:0; position:relative; container-type:size; }
+.sw { position:relative; container-type:size; }
 .sw-previews { flex:none; display:grid; grid-template-columns:1fr 1fr; gap:1px; height:min(34%, 300px); min-height:96px;
   background:var(--border); border-bottom:1px solid var(--border); }
 .sw-previews[hidden] { display:none; }
@@ -31,7 +32,7 @@ const CSS = `
 .sw-pvw.program .sw-bus-label { color:var(--tally); }
 .sw-pvw.preview .sw-bus-label { color:var(--ok); }
 .sw-pvw .plv { flex:1 1 auto; }
-.sw-scroll { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:1px; }
+.sw-scroll { display:flex; flex-direction:column; gap:1px; }
 .sw-bus { display:grid; grid-template-columns:58px 1fr; gap:1px; background:var(--border); }
 .sw-bus-label { display:flex; align-items:center; justify-content:center; background:var(--panel-2);
   font:800 10.5px/1 var(--sans); letter-spacing:.14em; color:var(--text-faint); }
@@ -45,30 +46,13 @@ const CSS = `
 .sw-src:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .sw-src .sw-src-t { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sw-swatch { flex:none; width:9px; height:9px; border:1px solid rgba(255,255,255,.35); }
-.sw-bus.program .sw-src.on-air { background:var(--tally); color:#fff; }
-.sw-bus.preview .sw-src.is-next { background:var(--ok); color:#07130d; }
-.sw-actions { flex:none; display:grid; grid-template-columns:1fr 1fr 88px; gap:1px; min-height:132px;
-  border-top:1px solid var(--border); border-bottom:1px solid var(--border); background:var(--border); }
-.sw-cut, .sw-auto { border:0; border-radius:0; background:var(--header-2); color:var(--text); cursor:pointer;
-  font:800 18px/1 var(--sans); letter-spacing:.16em; }
-.sw-cut:hover, .sw-auto:hover { background:var(--border); color:#fff; }
-.sw-cut:active, .sw-auto:active { background:var(--accent); color:#fff; }
-.sw-cut:focus-visible, .sw-auto:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.sw-cut:disabled, .sw-auto:disabled { opacity:.45; cursor:default; }
-.sw-tbar { display:flex; align-items:center; justify-content:center; background:var(--panel-2); }
+.sw-bus.program .sw-src.on-air { background:var(--tally); color:var(--text); }
+.sw-bus.preview .sw-src.is-next { background:var(--ok); color:var(--bg-deep); }
+.sw-tbar { flex:none; height:132px; display:flex; align-items:center; justify-content:center; background:var(--panel-2); border-bottom:1px solid var(--border); }
 .sw-tbar sc-fader { height:120px; min-height:0; --fader-color:var(--accent); }
 .sw-keys { flex:none; display:flex; flex-wrap:wrap; gap:1px; }
 .sw-keys sc-toggle { flex:1 1 92px; --h:32px; }
-.sw-empty { padding:10px; font:12px/1.5 var(--sans); color:var(--text-dim); }
-.sw-offline { flex:none; display:none; align-items:center; gap:7px; padding:5px 8px;
-  background:color-mix(in srgb, var(--warn) 16%, var(--bg)); border-bottom:1px solid color-mix(in srgb, var(--warn) 55%, transparent);
-  color:var(--warn); font:700 11px/1.2 var(--sans); letter-spacing:.04em; }
-.sw.offline .sw-offline { display:flex; }
 .sw.offline .sw-scroll { opacity:.65; }
-@container (max-width: 420px) {
-  .sw-actions { grid-template-columns:1fr 1fr 72px; }
-  .sw-cut, .sw-auto { font-size:15px; }
-}
 /* The previews are a view, not a control: a small pane keeps the buttons and hides them. */
 @container (max-width: 460px) { .sw-previews { display:none; } }
 @container (max-height: 420px) { .sw-previews { display:none; } }
@@ -118,20 +102,15 @@ export function mount(el, ctx) {
   let ticker = 0;
   let tbarDragging = false;
 
-  const root = h('div', { class: 'sw' }, h('style', {}, CSS));
-  const offline = h('div', { class: 'sw-offline' }, h('sc-led', { state: 'warn', pulse: '' }), t('offline'));
+  const root = h('div', { class: 'sw sc-view' }, h('style', {}, CSS));
+  const offline = ctx.ui.Banner({ class: 'sw-offline', level: 'warn', hidden: true }, t('common.backendDown'));
   const programRow = h('div', { class: 'sw-bus program' }, h('span', { class: 'sw-bus-label', title: t('switcher.program') }, t('switcher.pgm')));
   const previewRow = h('div', { class: 'sw-bus preview' }, h('span', { class: 'sw-bus-label', title: t('switcher.preview') }, t('switcher.pvw')));
   const programSrcs = h('div', { class: 'sw-srcs' });
   const previewSrcs = h('div', { class: 'sw-srcs' });
   programRow.append(programSrcs);
   previewRow.append(previewSrcs);
-  const sourcesHint = h('div', { class: 'sw-empty' }, t('switcher.noSources'));
-
-  const cutBtn = h('button', { type: 'button', class: 'sw-cut', 'data-sw': 'cut' }, t('switcher.cut'));
-  const autoBtn = h('button', { type: 'button', class: 'sw-auto', 'data-sw': 'auto' }, t('switcher.auto'));
-  cutBtn.addEventListener('click', () => sendCommand('cut'));
-  autoBtn.addEventListener('click', () => sendCommand('play'));
+  const sourcesHint = ctx.ui.Empty(t('switcher.noSources'));
 
   const fader = h('sc-fader', { format: 'pct', wheel: '', label: t('switcher.tbar'), style: 'height:120px;min-height:0' });
   const tbar = h('div', { class: 'sw-tbar' }, fader);
@@ -147,9 +126,9 @@ export function mount(el, ctx) {
 
   const keysRow = h('div', { class: 'sw-keys' });
   // Two WHEP previews: program follows the channel mix; preview is the bus layer's back side (`next`). A layer
-  // target resolves its side when the session opens (T30): after a take swaps `front`, an open preview keeps the
+  // target resolves its side when the session opens: after a take swaps `front`, an open preview keeps the
   // old side. Reopening cannot retarget it either, because the backend reuses the cached `wr` graph for the same
-  // target key; only a backend change could. That is T30's limitation, documented in ext/playout/README.md.
+  // target key; only a backend change could. That is a limitation, documented in ext/playout/README.md.
   const programPreview = createPreview(ctx, { label: t('switcher.program') });
   const previewPreview = createPreview(ctx, { label: t('switcher.preview') });
   const previews = h(
@@ -161,7 +140,7 @@ export function mount(el, ctx) {
   root.append(
     offline,
     previews,
-    h('div', { class: 'sw-scroll' }, programRow, previewRow, sourcesHint, h('div', { class: 'sw-actions' }, cutBtn, autoBtn, tbar), keysRow),
+    h('div', { class: 'sc-scroll sw-scroll' }, programRow, previewRow, sourcesHint, tbar, keysRow),
   );
   el.append(root);
 
@@ -199,7 +178,15 @@ export function mount(el, ctx) {
       applyPreviews();
     },
   });
+  // The take controls are the header's transport: CUT takes the preview at once, AUTO runs the transition (the go).
   ctx.header.addSpacer();
+  const cutBtn = ctx.header.addButton({ icon: 'bolt', label: t('switcher.cut'), title: t('switcher.cut'), onClick: () => sendCommand('cut') });
+  const autoBtn = ctx.header.addButton({ icon: 'play', label: t('switcher.auto'), title: t('switcher.auto'), variant: 'go', onClick: () => sendCommand('play') });
+  // Stable handles for the browser tests; the header has no other way to address a control.
+  cutBtn.el.dataset.sw = 'cut';
+  autoBtn.el.dataset.sw = 'auto';
+  cutBtn.el.classList.add('sw-cut');
+  autoBtn.el.classList.add('sw-auto');
   ctx.header.addMenu({
     icon: 'settings',
     title: t('switcher.setup'),
@@ -394,7 +381,7 @@ export function mount(el, ctx) {
     if (document.activeElement !== durationInput.el) durationInput.value = String(Number.isFinite(transitionValue.duration) ? transitionValue.duration : DEFAULT_TRANSITION.duration);
   }
 
-  /** Every write of the bus transition enforces `swap` (§2.6: the old program becomes the preview). */
+  /** Every write of the bus transition enforces `swap` (the old program becomes the preview). */
   function patchTransition(patch) {
     if (!model.channel) return;
     transitionValue = { ...transitionValue, ...patch, swap: true };
@@ -432,7 +419,7 @@ export function mount(el, ctx) {
   function updateKeys() {
     for (const [n, ref] of keyRefs) {
       const props = layers.get(n);
-      // A layer exists while any of its keys does; on absent means visible (layers.js §2.5).
+      // A layer exists while any of its keys does; on absent means visible (layers.js).
       const on = !!props && props.get('on') !== false;
       if (ref.el.checked !== on) ref.el.checked = on;
       const label = keyLabel(n);
@@ -504,8 +491,8 @@ export function mount(el, ctx) {
     updateKeys();
     updateTbar();
     const ready = !!model.channel;
-    cutBtn.disabled = !ready;
-    autoBtn.disabled = !ready;
+    cutBtn.setDisabled(!ready);
+    autoBtn.setDisabled(!ready);
     fader.toggleAttribute('disabled', !ready);
     sourcesHint.hidden = sourceList.length > 0;
     const hint = model.channel ? t('switcher.noSources') : t('switcher.noChannel');
@@ -539,8 +526,8 @@ export function mount(el, ctx) {
       [autoBtn, 'playout.play'],
     ]) {
       const title = ctx.commands.titleFor(t(`switcher.${id === 'playout.cut' ? 'cut' : 'auto'}`), id);
-      btn.title = title;
-      btn.setAttribute('aria-label', title);
+      btn.setTitle(title);
+      btn.el.setAttribute('aria-label', title);
     }
   };
   syncTitles();
@@ -641,7 +628,10 @@ export function mount(el, ctx) {
     rebuildSources();
   });
 
-  ctx.backend.onChange((up) => root.classList.toggle('offline', !up));
+  ctx.backend.onChange((up) => {
+    root.classList.toggle('offline', !up);
+    offline.hidden = up;
+  });
 
   ctx.state.set({ channel: model.channel, bus: model.bus, keys: [...model.keys], black: model.black, showPreview: model.showPreview });
   rebuildKeys();

@@ -1,8 +1,8 @@
-//! The GL context of the channel mixer (`glvideomixer`, GSTREAMER.md §2.4, A6, A11): its renderer and version,
+//! The GL context of the channel mixer (`glvideomixer`): its renderer and version,
 //! which `gst.status.gpu` reports, and the context's own GL thread, on which GL calls run.
 //!
 //! The calls go through libgstgl (`gst_gl_context_thread_add`, `gst_gl_context_get_proc_address`) and
-//! `glGetString` from the context's proc table, as the S1 spike did (`examples/s1_glvideomixer.rs`), so no
+//! `glGetString` from the context's proc table, so no
 //! GL crate is needed. Nothing here is a software fallback: a context that cannot be made is `None`.
 
 use std::ffi::{CStr, CString, c_char, c_void};

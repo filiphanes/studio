@@ -1,38 +1,46 @@
 /**
- * Selection shared by the playout panels (Inputs, Channels, Outputs, Layers, Audio, Inspector).
+ * The playout view of a panel's layout selection (`ctx.selection`), shared by Inputs, Channels, Outputs,
+ * Layers and Audio and edited by the Inspector's playout editor (inspect/item.js).
  *
- * The one deliberate module-level state a playout panel page keeps, like OGraf's source selection: an item is
- * an input (`kind: 'input'`), a channel's record (`kind: 'channel'`), a channel's output (`kind: 'output'`),
- * one of its layers (`kind: 'layer'`) or its master (`kind: 'master'`). Panels of one page share this module
- * instance, so a row picked in Inputs, Channels, Outputs, Layers or Audio shows up in the Inspector at once.
- * The channel belongs to the selection, so the Inspector follows the item even when the panel that picked it
- * switches channels; a panel's own channel stays its own (`ctx.state`). `focus` is the selecting domain of a
- * layer (`video` from Layers, `audio` from Audio), which only decides which group of the Inspector's layer
- * sections comes first.
+ * An item is an input (`playout.input`), a channel's record (`playout.channel`), a channel's output
+ * (`playout.output`), one of its layers (`playout.layer`) or its master (`playout.master`). Panels see the old
+ * short kinds (`input`, `channel`, `output`, `layer`, `master`) through `selection.get()`. The channel belongs to
+ * the selection, so the Inspector follows the item even when the panel that picked it switches channels; a
+ * panel's own channel stays its own (`ctx.state`). `focus` is the selecting domain of a layer (`video` from
+ * Layers, `audio` from Audio), which only decides which group of the Inspector's layer sections comes first.
  */
-import { createStore } from '@studio/ui-kit';
 
-export const selection = createStore({ kind: null, channel: null, id: null, focus: 'video' });
-
-/** Pick a shared input (inputs are global; no channel). */
-export const selectInput = (id) => selection.set({ kind: 'input', channel: null, id: id ?? null, focus: 'video' });
-
-/** Pick a channel's record (the Channels panel); the Inspector edits its format, order and tally. */
-export const selectChannel = (channel) => selection.set({ kind: 'channel', channel: channel ?? null, id: null, focus: 'video' });
-
-/** Pick one output of a channel. */
-export const selectOutput = (channel, id) => selection.set({ kind: 'output', channel: channel ?? null, id: id ?? null, focus: 'video' });
-
-/** Pick one layer of a channel (the same item in Layers and Audio); `focus` orders the Inspector's sections. */
-export const selectLayer = (channel, id, { focus = 'video' } = {}) =>
-  selection.set({ kind: 'layer', channel: channel ?? null, id: Number.isInteger(id) ? id : null, focus: focus === 'audio' ? 'audio' : 'video' });
-
-/** Pick a channel's master strip. */
-export const selectMaster = (channel) => selection.set({ kind: 'master', channel: channel ?? null, id: null, focus: 'audio' });
-
-/** Nothing selected. */
-export const clearSelection = () => selection.set({ kind: null, channel: null, id: null, focus: 'video' });
+const EMPTY = Object.freeze({ kind: null, channel: null, id: null, focus: 'video' });
 
 /** Whether a selection snapshot names this item. Pass null/undefined for the fields the kind does not use. */
-export const isSelected = (sel, kind, channel, id) =>
-  sel.kind === kind && sel.channel === (channel ?? null) && sel.id === (id ?? null);
+export const isSelected = (sel, kind, channel, id) => sel.kind === kind && sel.channel === (channel ?? null) && sel.id === (id ?? null);
+
+/** The selection API of one panel (listeners are released with it). */
+export function playoutSelection(ctx) {
+  const get = () => {
+    const s = ctx.selection.get('playout');
+    if (!s.kind?.startsWith('playout.')) return EMPTY;
+    return { kind: s.kind.slice('playout.'.length), channel: s.channel ?? null, id: s.id ?? null, focus: s.focus === 'audio' ? 'audio' : 'video' };
+  };
+  const set = (kind, channel, id, focus = 'video') => ctx.selection.set({ kind: `playout.${kind}`, channel: channel ?? null, id: id ?? null, focus });
+  const selection = {
+    get,
+    on: (fn) => ctx.selection.on((_cur, { ext }) => ext === 'playout' && fn(get())),
+  };
+  return {
+    selection,
+    isSelected,
+    /** Pick a shared input (inputs are global; no channel). */
+    selectInput: (id) => set('input', null, id),
+    /** Pick a channel's record (the Channels panel); the Inspector edits its format, order and tally. */
+    selectChannel: (channel) => set('channel', channel, null),
+    /** Pick one output of a channel. */
+    selectOutput: (channel, id) => set('output', channel, id),
+    /** Pick one layer of a channel (the same item in Layers and Audio); `focus` orders the Inspector's sections. */
+    selectLayer: (channel, id, { focus = 'video' } = {}) => set('layer', channel, Number.isInteger(id) ? id : null, focus === 'audio' ? 'audio' : 'video'),
+    /** Pick a channel's master strip. */
+    selectMaster: (channel) => set('master', channel, null, 'audio'),
+    /** Nothing selected (of playout). */
+    clearSelection: () => ctx.selection.clear('playout'),
+  };
+}

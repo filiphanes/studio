@@ -1,5 +1,5 @@
 /**
- * Browser-level test of the playout Inputs and Outputs panels (T2B), driven over CDP with headless Chromium.
+ * Browser-level test of the playout Inputs and Outputs panels, driven over CDP with headless Chromium.
  * A scratch hub serves a layout with both panels; a real bus client asserts that adding an SRT input writes a
  * valid `playout.input.<i>` record, editing it writes the field, and the output toggle writes `.on` (on by a
  * press, off by a press-and-hold). Zero console errors is part of the acceptance.
@@ -24,7 +24,7 @@ const channel = {
 };
 
 test(
-  'playout inputs/outputs: add an SRT input, edit it, add an output and switch it on and off',
+  'playout inputs/outputs: add SRT and text inputs, edit them, add an output and switch it on and off',
   { timeout: 120_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined },
   async (t) => {
     const tree = {
@@ -40,7 +40,7 @@ test(
         a: { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'playout/inputs' }], activePanel: 't1' },
         b: { type: 'pane', id: 'p2', tabs: [{ id: 't2', panel: 'playout/outputs' }], activePanel: 't2' },
       },
-      b: { type: 'pane', id: 'p3', tabs: [{ id: 't3', panel: 'playout/inspector' }], activePanel: 't3' },
+      b: { type: 'pane', id: 'p3', tabs: [{ id: 't3', panel: 'shell/inspector' }], activePanel: 't3' },
     };
     const { bus, page } = await startStation(t, {
       prefix: 'studio-playout-io-',
@@ -85,6 +85,32 @@ test(
     await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record^="playout.input."] input[id$="-name"]')`), { what: 'the input form in the Inspector' });
     await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record^="playout.input."] input[id$="-name"]'); i.value = 'Camera 1'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch(inputKey))?.name === 'Camera 1', { timeout: 5000, what: 'the input name write' });
+
+    // ── a text input: the kind defaults and the textarea in the Inspector ──
+    await wait(500); // the Add menu's trigger ignores a click right after its own menu was dismissed
+    await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Add input').click()`);
+    await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'Text')`), { timeout: 10_000, what: 'the Text input item' });
+    await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'Text').click()`);
+    const textInput = await until(async () => {
+      for (const key of await bus.kv.keys('playout.input.>')) {
+        const rec = await bus.kv.fetch(key);
+        if (rec?.kind === 'text') return { key, rec };
+      }
+      return null;
+    }, { timeout: 10_000, what: 'the text input record' });
+    assert.equal(textInput.rec.name, 'Text 1');
+    assert.equal(textInput.rec.text, 'Text 1');
+    assert.equal(textInput.rec.font, 'Sans Bold 72');
+    assert.equal(textInput.rec.align, 'center');
+    assert.equal(textInput.rec.color, '#ffffff');
+    await until(() => page.eval(`[...document.querySelectorAll('.pi-tbl .pi-name')].some((e) => e.textContent === 'Text 1')`), { timeout: 10_000, what: 'the text input row' });
+    await page.eval(`(() => {
+      const row = [...document.querySelectorAll('.pi-tbl .sc-tbl-row')].find((r) => r.querySelector('.pi-name')?.textContent === 'Text 1');
+      row.querySelector('.pi-name').click();
+    })()`);
+    await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record^="playout.input."] textarea[id$="-text"]')`), { what: 'the text field in the Inspector' });
+    await page.eval(`(() => { const t = document.querySelector('.px [data-inspector-record^="playout.input."] textarea[id$="-text"]'); t.value = 'Hello & <world>\\nsecond line'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(async () => (await bus.kv.fetch(textInput.key))?.text === 'Hello & <world>\nsecond line', { timeout: 5000, what: 'the text write' });
 
     // ── an extension output page as an input: the OGraf renderer through the Add menu ──
     await wait(500); // the Add menu's trigger ignores a click right after its own menu was dismissed
@@ -175,8 +201,7 @@ test(
     assert.equal(await bus.kv.fetch(`${outputKey}.on`), false, 'the release click after a hold is swallowed');
 
     // The engine is disabled in the scratch hub, so both panels notice that it is not running.
-    await until(async () => !!(await bus.kv.fetch('playout.engine').catch(() => null)), { timeout: 10_000, what: 'the engine mirror' });
-    await until(() => page.eval(`document.querySelector('.pi-banner').classList.contains('show') && document.querySelector('.po-banner').classList.contains('show')`), { what: 'the engine notice' });
+    await until(() => page.eval(`!document.querySelector('.pi-banner').hidden && !document.querySelector('.po-banner').hidden`), { what: 'the engine notice' });
 
     // Removing an input and an output is destructive: press-and-hold on the row's trash.
     await page.eval(`(() => { const row = [...document.querySelectorAll('.pi-tbl .sc-tbl-row')].find((r) => r.textContent.includes('Camera 1')); row.querySelector('.sc-row-actions button').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true })); })()`);

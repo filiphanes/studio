@@ -1,5 +1,5 @@
 /**
- * The browser half of WHEP (GSTREAMER.md §2.5, T30): a recvonly video + audio player for a playout target.
+ * The browser half of WHEP: a recvonly video + audio player for a playout target.
  *
  * The client waits for ICE gathering before it posts the offer (non-trickle: the hub mount has no trickle
  * endpoint, and the engine answers with its own gathered host candidates), then plays the answer. A

@@ -1,5 +1,5 @@
 /**
- * Playout backend (GSTREAMER.md §2.5, T20–T29): the wiring of the playout state model to the `gst` engine.
+ * Playout backend: the wiring of the playout state model to the `gst` engine.
  *
  * Clients write `playout.<c>.layer.<n>.*`, `playout.<c>.master|masterProcessor|output.*` and
  * `playout.input.<i>`; this backend checks every write (see server/interface.js), keeps the layer state machines
@@ -7,7 +7,7 @@
  * with the pure builders) and writes back the read-only records: `…layer.<n>.live`, `playout.<c>.live`,
  * `playout.input.<i>.tally`, `playout.<c>.output.<o>.status` and `playout.engine`.
  *
- * Recovery (§2.2): the engine replays the three primitive namespaces on its own; this backend replays its
+ * Recovery: the engine replays the three primitive namespaces on its own; this backend replays its
  * persisted keys, restarts the layer machines from them and adopts the `gst.*` keys it already owns, so a restart
  * writes only what changed. A primitive status routes to the input/output status record; a layer producer status
  * and EOS are fed to the layer machine (the engine reports the sides' readiness and the clip duration).
@@ -20,9 +20,9 @@ import { isReadOnly } from '../../public/schema-registry.js';
 import { handle } from '../../sdk/node/ext-http.js';
 import { mediaElapsed, mediaKindOfFile, mediaLimit } from '../../public/media-channel.js';
 import { ease } from './easing.js';
-import { createDerive, eventFor, eventNews, statusTarget } from './server/derive.js';
+import { createDerive } from './server/derive.js';
 import { parseDeviceMode } from './server/templates.js';
-import { createSchemas, DEFAULT_CHANNEL, engineRecord, ID_RE, LAYER_RE, parseKey, schemaReply, seedChannels, writeProblem } from './server/interface.js';
+import { createSchemas, DEFAULT_CHANNEL, ID_RE, LAYER_RE, parseKey, schemaReply, seedChannels, writeProblem } from './server/interface.js';
 import { FULL_FRAME, isLayout, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel } from './multiview.js';
 import { startLayer, stepLayer } from './server/layer.js';
 import { planStinger, StingerError, stingerProducer, stingerRecordProblem, stingerRelative, STINGER_BUS_LAYER, STINGER_LAYER } from './server/stinger.js';
@@ -85,9 +85,8 @@ export async function activate(ctx) {
   const mediaAudio = new Map(); // file (under the files root) → true when it carries audio, false for a silent clip
   const mediaLiveFiles = new Map(); // media channel id → the live file last seen (a changed file rebuilds its input graphs)
   const probing = new Set(); // files whose probe is running
-  const stingers = new Map(); // channel id → the active stinger (ST09)
+  const stingers = new Map(); // channel id → the active stinger
   const stingerGenerations = new Map(); // channel id → the newest command's generation (a slow start cannot win)
-  const reportedEvents = new Map(); // input/output address → the last state + error reported for it
 
   let derive;
   let stopped = false;
@@ -126,15 +125,14 @@ export async function activate(ctx) {
   }
 
   /**
-   * An output lives while its record does. Its `.on` and read-only `.status` are dropped with the record — for
-   * this owner, a foreign writer, a deleted channel or a stale pair replayed after a restart — before the derive
-   * step sees them, so no consumer is built from an `.on` that has no output behind it.
+   * An output lives while its record does. Its `.on` is dropped with the record — for this owner, a foreign
+   * writer, a deleted channel or a stale `.on` replayed after a restart — before the derive step sees it, so no
+   * consumer is built from an `.on` that has no output behind it. (Its derived `.status` goes with the next sync.)
    */
-  async function dropOutputState(c, o) {
-    const off = ['on', 'status'].map((prop) => `playout.${c}.output.${o}.${prop}`);
-    const present = off.filter((key) => snapshot.has(key));
-    for (const key of present) setSnapshot(key, undefined); // synchronously: the derive runs on the snapshot
-    for (const key of present) await params.delete(key).catch((err) => warn(`playout: ${key}: ${err.message}`));
+  async function dropOutputOn(key) {
+    if (!snapshot.has(key)) return;
+    setSnapshot(key, undefined); // synchronously: the derive runs on the snapshot
+    await params.delete(key).catch((err) => warn(`playout: ${key}: ${err.message}`));
   }
 
   // The derive step writes `gst.*` raw and playout's own records through params (see server/derive.js).
@@ -151,7 +149,7 @@ export async function activate(ctx) {
   // A throw restores the last good value and emits event.playout.error with the key as its address. The schema
   // check here resolves the manifest's $defs, which the SDK's own check does not, and adds what a schema cannot
   // say: the reserved and malformed ids, the fields per producer type, and a route that would close a cycle
-  // (T32; the snapshot holds the other routes, the candidate is not in it yet).
+  // (the snapshot holds the other routes, the candidate is not in it yet).
   function cycleStateFor(key) {
     const k = parseKey(key);
     if (k?.kind !== 'layer' || (k.prop !== 'producer' && k.prop !== 'next')) return null;
@@ -193,17 +191,11 @@ export async function activate(ctx) {
   params.on('playout.>', (value, meta) => {
     const key = meta.key;
     const at = finite(meta.updated) ?? now();
-    if (value === undefined) {
-      // A record that goes away starts over: its next failure is news again.
-      const input = /^playout\.input\.([^.]+)$/.exec(key);
-      if (input) reportedEvents.delete(`playout.input.${input[1]}`);
-      const output = /^playout\.([^.]+)\.output\.([^.]+)$/.exec(key);
-      if (output) reportedEvents.delete(`playout.${output[1]}.output.${output[2]}`);
-    }
     setSnapshot(key, value, at);
-    // An output's record is its life: deleting it takes `.on` and `.status` with it, whoever deleted it.
-    const deletedOutput = value === undefined ? /^playout\.([^.]+)\.output\.([^.]+)$/.exec(key) : null;
-    if (deletedOutput) void dropOutputState(deletedOutput[1], deletedOutput[2]).catch((err) => warn(`playout: ${key}: ${err.message}`));
+    // The derive step's own status writes change nothing it reads.
+    if (meta.own && key.endsWith('.status')) return;
+    // An output's record is its life: deleting it takes `.on` with it, whoever deleted it.
+    if (value === undefined && /^playout\.[^.]+\.output\.[^.]+$/.test(key)) void dropOutputOn(`${key}.on`);
     const k = parseKey(key);
     if (k?.kind === 'layer' && k.prop !== 'live') {
       if (meta.initial) {
@@ -212,13 +204,12 @@ export async function activate(ctx) {
         void enqueue(async () => {
           await step(k.channel, k.layer, { type: 'write', prop: k.prop, value });
           // A client take on the stinger layer, or on the program layer a stinger is about to change beneath,
-          // wins over the stinger: drop its timers and clear the clip (ST09).
+          // wins over the stinger: drop its timers and clear the clip.
           if (k.prop === 'producer') cancelStingerFor(k.channel, Number(k.layer), 'cancelled');
         });
       }
       return;
     }
-    if (key === 'playout.engine') return; // this owner's mirror
     scheduleSync();
   });
 
@@ -407,7 +398,7 @@ export async function activate(ctx) {
   }
 
   /**
-   * T25: an input runs while a layer references it, when its record says it must (`always`, a listener, WHIP),
+   * An input runs while a layer references it, when its record says it must (`always`, a listener, WHIP),
    * or while a WHEP viewer watches it directly (the Inputs multiview).
    */
   function activeInputs() {
@@ -434,7 +425,7 @@ export async function activate(ctx) {
     for (const p of problems) {
       const text = problemText(p);
       current.add(text);
-      // A record with a status key is normally reported there alone; a missing optional runtime (ST10/ST11) also
+      // A record with a status key is reported there alone (and by its status event); a missing optional runtime also
       // emits event.playout.error with the runtime as its code, so the operator sees what to install.
       if (lastProblems.has(text) || (p.statusKey && !p.runtime)) continue;
       events?.error?.('error', p.message, { code: p.runtime ?? p.code, address: p.address });
@@ -520,10 +511,6 @@ export async function activate(ctx) {
       if (!m || !isObj(entry.value)) continue;
       const producer = entry.value;
       if (producer.type === 'media' && typeof producer.file === 'string') files.add(producer.file);
-      else if (producer.type === 'transport' && typeof producer.live === 'string') {
-        const live = snapshotValue(producer.live);
-        if (isObj(live) && typeof live.file === 'string') files.add(live.file);
-      }
     }
     for (const [key, entry] of snapshot) {
       if (!/^playout\.input\.[^.]+$/.test(key) || !isObj(entry.value)) continue;
@@ -581,51 +568,16 @@ export async function activate(ctx) {
     }
   }
 
-  /**
-   * A `.on`/`.status` pair whose record is gone has no output to belong to (a foreign deletion that the watch
-   * delivered before the record, or a stale pair replayed after a restart). Drop it before the derive runs.
-   */
-  async function pruneOutputState() {
-    for (const [key, entry] of [...snapshot]) {
-      const m = /^playout\.([^.]+)\.output\.([^.]+)\.(on|status)$/.exec(key);
-      if (!m || entry.value === undefined) continue;
-      if (snapshotValue(`playout.${m[1]}.output.${m[2]}`) !== undefined) continue;
-      setSnapshot(key, undefined);
-      await params.delete(key).catch((err) => warn(`playout: ${key}: ${err.message}`));
-    }
-  }
-
   async function syncNow() {
     if (stopped) return;
-    await pruneOutputState();
+    // An `.on` whose record is gone (a deletion delivered out of order, or replayed after a restart) has no output.
+    for (const key of [...snapshot.keys()]) {
+      const m = /^(playout\.[^.]+\.output\.[^.]+)\.on$/.exec(key);
+      if (m && snapshotValue(m[1]) === undefined) await dropOutputOn(key);
+    }
     probeMediaFiles();
     const active = activeInputs();
     scheduleMediaEnd(active);
-    // T25/T26: a graph that is being brought up has a status before the engine reports it, so a panel never shows
-    // a live source or output as idle while its pipeline starts; `starting`/`connecting` exist only here.
-    for (const id of active) {
-      const record = snapshotValue(`playout.input.${id}`);
-      // A media input with no file (the channel is blank, or its live record is gone) has no graph and stays idle;
-      // it is not "connecting" forever.
-      if (isObj(record) && record.kind === 'media') {
-        const live = typeof record.channel === 'string' ? snapshotValue(`media.${record.channel}.live`) : undefined;
-        if (!isObj(live) || typeof live.file !== 'string' || !live.file) continue;
-      }
-      const key = `playout.input.${id}.status`;
-      if (!snapshot.has(key)) await params.set(key, { state: 'connecting', since: now() }).catch(() => {});
-    }
-    for (const [key, entry] of snapshot) {
-      const m = /^playout\.([^.]+)\.output\.([^.]+)\.on$/.exec(key);
-      if (!m) continue;
-      // An orphan `.on` (its record is gone) has no output: never give it a status or a consumer.
-      if (!isObj(snapshotValue(`playout.${m[1]}.output.${m[2]}`))) continue;
-      const statusKey = `playout.${m[1]}.output.${m[2]}.status`;
-      if (entry.value === true && !snapshot.has(statusKey)) await params.set(statusKey, { state: 'starting', since: now() }).catch(() => {});
-      if (entry.value !== true && snapshot.has(statusKey)) {
-        await params.delete(statusKey).catch(() => {});
-        setSnapshot(statusKey, undefined);
-      }
-    }
     const mixers = new Map();
     for (const [key, m] of machines) mixers.set(key, m.mixer);
     for (const [key, entry] of snapshot) {
@@ -641,17 +593,11 @@ export async function activate(ctx) {
     const res = await derive.sync(snapshot, { mixers, activeInputs: [...active], mediaAudio });
     reportProblems(res.problems);
     for (const f of res.failed) warn(`playout: ${f.op} ${f.key} failed: ${f.error}`);
-    // An input that is not active has no graph, so its old status goes with it.
-    for (const [key, entry] of snapshot) {
-      const m = /^playout\.input\.([^.]+)\.status$/.exec(key);
-      if (!m || active.has(m[1])) continue;
-      await params.delete(key).catch(() => {});
-      setSnapshot(key, undefined);
-    }
+    for (const ev of res.events) bus.publish(ev.subject, ev.payload);
     await runTally();
   }
 
-  // ── stingers (STROM.md ST09, PLAYOUT.md T50) ──
+  // ── stingers ──
   // A stinger is a compound take: the record is a preset, the command starts the clip on the reserved top layer
   // and schedules the program take beneath it at the clip's cut point. The layer machine does every take; this
   // block only resolves the plan, waits for the clip's hub-clock origin and runs the two timers.
@@ -664,7 +610,7 @@ export async function activate(ctx) {
     if (!hasKeys(c, stingerLayer(c))) return;
     await step(c, stingerLayer(c), { type: 'command', name: 'clear' });
   }
-  /** The event shape `event.playout.stinger` (§2.5): channel, state, file and the cut point when known. */
+  /** The event shape `event.playout.stinger`: channel, state, file and the cut point when known. */
   function stingerEvent(token, state, { message, code } = {}) {
     const plan = token.plan ?? null;
     const data = { channel: token.channel, state, file: plan?.file ?? token.file ?? '' };
@@ -915,54 +861,28 @@ export async function activate(ctx) {
   }
 
 
-  // Read the raw values so a restarted backend adopts the mirror it already wrote instead of writing it again.
-  let extGst = await kv.get('ext.gst');
-  let gstStatus = await kv.get('gst.status');
-  let mirrored = JSON.stringify((await kv.get('playout.engine')) ?? null);
-  let watching = true;
-  function mirror() {
-    if (!watching || stopped) return;
-    const rec = engineRecord(extGst, gstStatus);
-    const text = JSON.stringify(rec);
-    if (text === mirrored) return;
-    mirrored = text;
-    params.set('playout.engine', rec).catch((err) => warn(`playout.engine: ${err.message}`));
-  }
-  mirror();
-
   // ── engine statuses and events ──
   const offs = [
     ...['gst.producer.*.status', 'gst.consumer.*.status', 'gst.channel.*.status'].map((pattern) =>
       kv.watch(pattern, (key, value, meta) => {
+        // End of stream is the status turning `eos` (not a replayed one: that clip ended before this backend).
+        const ended = value?.eos === true && snapshot.get(key)?.value?.eos !== true && !meta?.initial;
         setSnapshot(key, value, finite(meta?.updated) ?? now());
         const target = layerGraphOf(key);
         if (target) graphStates.set(`${machineKey(target.channel, target.layer)}.${target.side}`, { state: value?.state ?? null, duration: finite(value?.duration) });
-        void enqueue(async () => {
-          const statusOf = statusTarget(key);
-          let record = statusOf ? (statusOf.kind === 'input' ? snapshot.get(`playout.input.${statusOf.input}`)?.value : snapshot.get(`playout.${statusOf.channel}.output.${statusOf.output}`)?.value) : undefined;
-          if (statusOf?.kind === 'output' && !isObj(record)) {
-            // A deleted output has no status, even though its graph may report one more time while it stops.
-            // The startup replay may not have delivered the record yet: the bucket is the truth then.
-            record = await kv.get(`playout.${statusOf.channel}.output.${statusOf.output}`);
-            if (!isObj(record)) {
-              await params.delete(statusOf.key).catch((err) => warn(`playout: ${statusOf.key}: ${err.message}`));
-              setSnapshot(statusOf.key, undefined);
-              scheduleSync();
-              return;
-            }
-          }
-          await derive.route(key, value, record);
-          if (target && (machines.has(machineKey(target.channel, target.layer)) || hasKeys(target.channel, target.layer))) {
+        // An input's or output's status is derived from it (derive.js); a layer side's drives its machine.
+        if (target && (machines.has(machineKey(target.channel, target.layer)) || hasKeys(target.channel, target.layer))) {
+          void enqueue(async () => {
             await step(target.channel, target.layer, { type: 'graph', side: target.side, state: value?.state ?? null, duration: finite(value?.duration) });
-          }
+            if (ended) await step(target.channel, target.layer, { type: 'eos', side: target.side });
+          });
+        } else {
           scheduleSync();
-        });
+        }
       }),
     ),
     kv.watch('gst.status', (_key, value, meta) => {
-      gstStatus = value;
       setSnapshot('gst.status', value, finite(meta?.updated) ?? now());
-      mirror();
       scheduleSync();
     }),
     kv.watch('gst.devices', (_key, value, meta) => {
@@ -972,59 +892,22 @@ export async function activate(ctx) {
     // The Media extension's channel records: the input picker's catalog (`playout.schema`) and the Inputs
     // Inspector read them; a media input itself follows `media.<ch>.live`, which the `*.live` watches below carry.
     kv.watch('channel.media.*', (key, value, meta) => setSnapshot(key, value, finite(meta?.updated) ?? now())),
-    // A transport producer reads a media-channel live record (a KV key outside playout). Keep it in the snapshot
-    // for derive and feed it to the layer machines (`{ type: 'source' }`).
-    kv.watch('*.live', liveSource),
-    kv.watch('*.*.live', liveSource),
+    // A media input follows a Media channel's live record (a key outside playout): keep it in the snapshot.
+    kv.watch('media.*.live', mediaLive),
   ];
   await Promise.all(offs.map((off) => off.ready ?? Promise.resolve()));
 
-  // The engine's stream of facts: a layer's EOS drives `auto`, an input/output event becomes a playout event.
-  function liveSource(key, value, meta) {
-    if (String(key).startsWith('playout.')) return;
-    const media = /^media\.([^.]+)\.live$/.exec(String(key));
-    if (media) {
-      const channel = media[1];
-      const file = typeof value?.file === 'string' && value.file ? value.file : null;
-      const previous = mediaLiveFiles.get(channel);
-      mediaLiveFiles.set(channel, file);
-      if (previous && previous !== file) void enqueue(() => rebuildMedia(channel));
-    }
+  function mediaLive(key, value, meta) {
+    const channel = String(key).split('.')[1];
+    const file = typeof value?.file === 'string' && value.file ? value.file : null;
+    const previous = mediaLiveFiles.get(channel);
+    mediaLiveFiles.set(channel, file);
+    if (previous && previous !== file) void enqueue(() => rebuildMedia(channel));
     setSnapshot(key, value, finite(meta?.updated) ?? now());
-    void enqueue(async () => {
-      for (const m of [...machines.values()]) {
-        const r = stepLayer(m.state, { type: 'source', key, value }, now());
-        if (!r.changes.length && JSON.stringify(r.mixer) === JSON.stringify(m.mixer)) continue;
-        m.state = r.state;
-        m.mixer = r.mixer;
-        await applyChanges(m.channel, m.layer, r.changes);
-      }
-      scheduleSync();
-    });
+    scheduleSync();
   }
-  const gstEventOff =
-    typeof bus.subscribe === 'function'
-      ? bus.subscribe('gst.event', (payload) => {
-          if (!isObj(payload) || payload.owner !== 'playout') return;
-          const layer = payload.kind === 'producer' ? layerGraphOf(`gst.producer.${payload.id}.status`) : null;
-          void enqueue(async () => {
-            if (layer && payload.type === 'eos') await step(layer.channel, layer.layer, { type: 'eos', side: layer.side });
-            const ev = eventFor(payload, now());
-            if (ev && eventNews(reportedEvents, ev)) bus.publish(ev.subject, ev.payload);
-          });
-        })
-      : () => {};
-  // The engine's status record only mirrors; keep the mirror updated from the raw key too.
-  const mirrorOffs = [
-    kv.watch('ext.gst', (_key, value, meta) => {
-      extGst = value;
-      setSnapshot('ext.gst', value, finite(meta?.updated) ?? now());
-      mirror();
-    }),
-  ];
-  await Promise.all(mirrorOffs.map((off) => off.ready ?? Promise.resolve()));
 
-  // ── commands (T24) ──
+  // ── commands ──
   const firstChannel = () => [...channels.entries()].sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0))[0]?.[0] ?? null;
   /**
    * The channel a command names. No `channel` means the first one by order (a single-channel show needs no
@@ -1051,7 +934,7 @@ export async function activate(ctx) {
     await syncNow();
     return { channel: c, layer: Number(n) };
   }
-  // ── T33: grid ──
+  // ── grid ──
   /**
    * The route state of a whole grid as it will be after the command: every route outside the cells the grid
    * replaces, plus the grid's cells themselves. A route on a replaced cell is gone once the grid is applied, so
@@ -1109,7 +992,7 @@ export async function activate(ctx) {
     return null;
   }
 
-  /** A cell's label: the input's name, the routed channel's name, else the producer type (§3 T33). */
+  /** A cell's label: the input's name, the routed channel's name, else the producer type. */
   const gridLabel = (cell) =>
     producerLabel(cell, {
       inputName: (id) => {
@@ -1161,7 +1044,7 @@ export async function activate(ctx) {
     if (Number.isFinite(record.aspect) && record.aspect > 0) return record.aspect;
     // A colour input is a 16:9 frame (the graph's capsfilter), live or not.
     if (record.kind === 'color') return 16 / 9;
-    if (record.kind === 'page' && Number.isInteger(record.width) && Number.isInteger(record.height) && record.width > 0 && record.height > 0) {
+    if ((record.kind === 'page' || record.kind === 'text') && Number.isInteger(record.width) && Number.isInteger(record.height) && record.width > 0 && record.height > 0) {
       return record.width / record.height;
     }
     if (record.kind === 'device') {
@@ -1215,7 +1098,7 @@ export async function activate(ctx) {
   const overlayUrl = (c) => `/ext/playout/overlay.html?channel=${encodeURIComponent(c)}`;
 
   /**
-   * `grid` (§2.5): writes layers 1…n as the cells of a layout, plus the overlay page on layer 17 when asked.
+   * `grid`: writes layers 1…n as the cells of a layout, plus the overlay page on layer 17 when asked.
    * A null (or missing) cell clears its layer, so a rebuilt grid never leaves a stale producer. The layer
    * machine's owner paths write through params, so the manifest checks every producer and transform.
    * The command entry point queues it, so the whole grid is one task on the serial queue.
@@ -1254,7 +1137,7 @@ export async function activate(ctx) {
   }
 
   /**
-   * `multiview` (§3 T33): build a real channel composition of all inputs in component order. It creates a
+   * `multiview`: build a real channel composition of all inputs in component order. It creates a
    * dedicated `multiview` channel when none exists, chooses a layout that fits when the caller does not name
    * one, and runs `grid` with the inputs as cells plus the overlay page. The channel is an ordinary playout
    * channel: its `view` WHEP page or any stream output sees the one composed picture.
@@ -1358,7 +1241,7 @@ export async function activate(ctx) {
   const stopSchema = bus.serve('playout.schema', (req) => schemaReply(manifest, req, schemaState()));
   await stopSchema.ready;
 
-  // ── WHEP (T30): the hub's /playout/whep mount → a `playout=wr=<target>` graph → gst.webrtc.offer ──
+  // ── WHEP: the hub's /playout/whep mount → a `playout=wr=<target>` graph → gst.webrtc.offer ──
   // The primitive status is in the snapshot (the `gst.*.status` watch above); a request waits for it,
   // because the engine builds a graph a moment after the key is written.
   async function waitForGraph(id, timeout = 4000) {
@@ -1467,10 +1350,9 @@ export async function activate(ctx) {
 
   const stopChannels = () => {
     offChannels();
-    for (const off of [...offs, ...mirrorOffs]) off?.();
-    gstEventOff?.();
+    for (const off of offs) off?.();
   };
-  log(`playout channels: ${[...channels.keys()].join(', ') || 'none'}; engine: ${engineRecord(extGst, gstStatus).state}`);
+  log(`playout channels: ${[...channels.keys()].join(', ') || 'none'}`);
 
   return () => {
     stopped = true;

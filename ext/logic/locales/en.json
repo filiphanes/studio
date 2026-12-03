@@ -11,8 +11,6 @@
   "copySuffix": "copy",
   "countTitle": "Functions",
   "delete": "Delete function",
-  "deleteMessage": "Delete “{name}”? Its state cannot be recovered.",
-  "deleteTitle": "Delete function",
   "disable": "Disable",
   "duplicate": "Duplicate",
   "empty": "Functions react to KV keys and bus subjects. Read them through input[...], return the outputs you want written.",

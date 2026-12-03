@@ -1,8 +1,8 @@
 /**
- * The playout interface of GSTREAMER.md §2.5 as pure functions over the manifest and plain values: key
+ * The playout interface as pure functions over the manifest and plain values: key
  * classification and the id rules, the full-root schema check of a write, the per-type producer check (a
  * producer is one object with a `type`, never a oneOf), the default channels, the `playout.schema` replies
- * for `x-ui.remote` and the `playout.engine` mirror record. No bus, no KV, no filesystem: backend.js wires it.
+ * for `x-ui.remote`. No bus, no KV, no filesystem: backend.js wires it.
  */
 import { coerce, deref, isReadOnly, matchSchema, schemaEntries } from '../../../public/schema-registry.js';
 import { isValidSubject } from '../../../public/subject.js';
@@ -25,13 +25,12 @@ export const LAYER_RE = /^[1-9][0-9]{0,8}$/;
  */
 export const RESERVED_INPUT_IDS = Object.freeze(['layer', 'output', 'master', 'masterProcessor', 'live', 'stinger']);
 
-/** The fields each producer type takes besides `type` and `transition` (§2.5 Producer table). */
+/** The fields each producer type takes besides `type` and `transition`. */
 export const PRODUCER_FIELDS = Object.freeze({
   color: Object.freeze({ required: ['color'], optional: [] }),
   media: Object.freeze({ required: ['file'], optional: [] }),
   page: Object.freeze({ required: ['url'], optional: ['width', 'height', 'frameRate'] }),
   input: Object.freeze({ required: ['input'], optional: [] }),
-  transport: Object.freeze({ required: ['live'], optional: [] }),
   route: Object.freeze({ required: ['channel'], optional: ['layer', 'background'] }),
 });
 export const PRODUCER_TYPES = Object.freeze(Object.keys(PRODUCER_FIELDS));
@@ -40,7 +39,7 @@ export const PRODUCER_TYPES = Object.freeze(Object.keys(PRODUCER_FIELDS));
 export const DEFAULT_CHANNEL = Object.freeze({ name: 'Program', width: 1920, height: 1080, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: true });
 
 /**
- * What a `playout.…` key addresses: `{ kind: 'engine' }`, `{ kind: 'input', input, prop }`,
+ * What a `playout.…` key addresses: `{ kind: 'input', input, prop }`,
  * `{ kind: 'channel', channel, prop }` (master, live), `{ kind: 'layer', channel, layer, prop }`,
  * `{ kind: 'output', channel, output, prop }` (prop null for the record), `{ kind: 'other' }`, or null for a key
  * outside `playout.`. Only the shape is read here; `keyProblem` judges the ids.
@@ -48,7 +47,6 @@ export const DEFAULT_CHANNEL = Object.freeze({ name: 'Program', width: 1920, hei
 export function parseKey(key) {
   const t = String(key ?? '').split('.');
   if (t[0] !== 'playout' || t.length < 2) return null;
-  if (t[1] === 'engine' && t.length === 2) return { kind: 'engine' };
   if (t[1] === 'input' && (t.length === 3 || t.length === 4)) return { kind: 'input', input: t[2], prop: t[3] ?? null };
   if (t.length === 3) return { kind: 'channel', channel: t[1], prop: t[2] };
   if (t[2] === 'layer' && t.length === 5) return { kind: 'layer', channel: t[1], layer: t[3], prop: t[4] };
@@ -79,7 +77,6 @@ export function producerProblem(value) {
   for (const field of spec.required) {
     if (value[field] == null || value[field] === '') return `a ${value.type} producer needs "${field}"`;
   }
-  if (value.type === 'transport' && !isValidSubject(value.live)) return `"live" must be a KV key, not ${JSON.stringify(value.live)}`;
   if (value.type === 'route' && value.layers !== undefined) return '"layers" is not supported; route the whole channel or one layer';
   return null;
 }
@@ -236,17 +233,3 @@ export function catalog({ inputs = [], channels = [], devices = [], layers = new
   };
 }
 
-const STATUS_FIELDS = ['version', 'gstreamer', 'gpu', 'browser', 'elements', 'encoders', 'clock'];
-
-/**
- * `playout.engine`: the engine as playout sees it. `state` is the gst extension's status (`missing` when there is
- * no `ext.gst`), followed by `enabled`, `restarts`, `lastError` and the fields of `gst.status` as the engine wrote
- * them. Deterministic field order, so an unchanged mirror compares equal as JSON.
- */
-export function engineRecord(ext, status) {
-  const rec = { state: isObj(ext) && typeof ext.status === 'string' && ext.status ? ext.status : 'missing', enabled: isObj(ext) && ext.enabled === true };
-  if (isObj(ext) && Number.isInteger(ext.restarts)) rec.restarts = ext.restarts;
-  if (isObj(ext) && typeof ext.lastError === 'string' && ext.lastError) rec.lastError = ext.lastError;
-  if (isObj(status)) for (const f of STATUS_FIELDS) if (status[f] !== undefined) rec[f] = clone(status[f]);
-  return rec;
-}

@@ -1,4 +1,4 @@
-//! Channels (GST.md §4): CasparCG's Stage and Mixer, one fixed pipeline per channel.
+//! Channels: CasparCG's Stage and Mixer, one fixed pipeline per channel.
 //!
 //! A Channel owns one `glvideomixer` backbone with a permanent background pad and two permanent mixers (video
 //! and audio). Layer sides are branches hot-plugged into it:
@@ -409,7 +409,7 @@ impl Channel {
         )?;
         // No held `fx` group yet: the master pass is the identity, so bypass it until one selects an effect.
         crate::mixer::set_passthrough(&vfx, true);
-        // Keep the CPU boundary until every Consumer can take GLMemory (GST.md §4.2).
+        // Keep the CPU boundary until every Consumer can take GLMemory.
         let down = element("gldownload", "vfxdown")?;
         let vcaps = element("capsfilter", "vcaps")?;
         set(
@@ -797,7 +797,7 @@ impl Channel {
         bin.add_many([&src, &queue, &convert, &resample, &caps])?;
         let mut chain = vec![src, queue, convert, resample, caps];
 
-        // The console strip exists only when the statically linked strom-dsp elements do (STROM.md ST01);
+        // The console strip exists only when the statically linked strom-dsp elements do;
         // their neutral records change no sound, so the branch is the same on a machine without them.
         let sfx = format!("{layer}_{}", side.suffix());
         if gst::ElementFactory::find("stromdsp-gate").is_some() {

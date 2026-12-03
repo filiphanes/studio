@@ -7,12 +7,14 @@
  * no background); the letterbox around it stays the plain panel gray.
  */
 export const icon = 'preview'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
-import { ograf, selection, RENDERER_PAGE } from '../common.js';
+export const role = 'monitor';
+import { ograf, RENDERER_PAGE } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
   const { div, iframe } = van.tags;
   const O = ograf(ctx);
+  const selection = O.selection; // the layout's selection (kind ograf.source)
 
   // Preview sound starts muted: a preview must not double the program audio. Only this iframe is
   // affected; the output page and other previews keep playing as before.

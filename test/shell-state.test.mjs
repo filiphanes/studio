@@ -195,8 +195,8 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   assert.equal(await page.eval(`[...document.querySelectorAll('.toast')].filter((el) => /crashed|spadol/.test(el.textContent)).length`), 1, 'one toast per crash');
 
   // Panels and output pages come from the resolved manifests too; a `"channel": true` output repeats per channel.
-  assert.ok(await catalog(`x.extensionPanels().some((p) => p.id === 'rundown/cue' && p.icon === 'cue' && p.title !== 'cue')`), 'a discovered panel, titled from its catalog');
-  assert.equal(await catalog(`x.extensionPanel('rundown/cue') === x.extensionPanels().find((p) => p.id === 'rundown/cue')`), true, 'a panel lookup finds the cached catalog entry');
+  assert.ok(await catalog(`x.extensionPanels().some((p) => p.id === 'shell/inspector' && p.icon === 'sliders' && p.role === 'inspect' && p.title !== 'inspector')`), 'a discovered panel, titled from its catalog, with its role');
+  assert.equal(await catalog(`x.extensionPanel('shell/inspector') === x.extensionPanels().find((p) => p.id === 'shell/inspector')`), true, 'a panel lookup finds the cached catalog entry');
   assert.equal(await catalog(`x.extensionPanels() === x.extensionPanels()`), true, 'the derived panel catalog is cached between calls');
   const rendererUrl = (id) => `/ext/ograf/renderer.html?renderer=${id}`;
   await until(() => catalog(`x.extensionOutputs().some((o) => o.url === ${JSON.stringify(rendererUrl('main'))} && o.title === 'Program')`), { what: 'the renderer output of channel.ograf.main' });
@@ -288,7 +288,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
     id: 'shell-extra',
     name: 'Shell extra',
     order: 10,
-    tree: { type: 'pane', id: 'p-extra', tabs: [{ id: 't-extra', panel: 'shell/health' }], activePanel: 't-extra' },
+    tree: { type: 'pane', id: 'p-extra', tabs: [{ id: 't-extra', panel: 'shell/clock' }], activePanel: 't-extra' },
   });
   await until(() => page.eval(`!!document.querySelector('.ltab[data-layout="shell-extra"]')`), { what: 'the second layout tab' });
   assert.ok(await page.eval(`document.querySelector('.ltab.active .ltab-x') != null`), 'the active layout tab has a delete button');
@@ -324,7 +324,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
       ],
       activePanel: 'lock-t1',
     },
-    b: { type: 'pane', id: 'lock-p2', tabs: [{ id: 'lock-t3', panel: 'shell/health' }], activePanel: 'lock-t3' },
+    b: { type: 'pane', id: 'lock-p2', tabs: [{ id: 'lock-t3', panel: 'shell/extensions' }], activePanel: 'lock-t3' },
   };
   await page.eval(`studio.engine.setTree(${JSON.stringify(lockTree)})`);
   await until(() => page.eval(`!!document.querySelector('.splitter') && document.querySelectorAll('.pane').length === 2`), { what: 'the split test layout' });
@@ -333,8 +333,8 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
     const e = studio.engine;
     e.closePane('lock-p1');
     e.splitPane('lock-p1', 'vertical');
-    e.setPanel('lock-p1', 'lock-t1', 'shell/health');
-    e.addTab('lock-p1', 'shell/health');
+    e.setPanel('lock-p1', 'lock-t1', 'shell/extensions');
+    e.addTab('lock-p1', 'shell/extensions');
     e.closeTab('lock-p1', 'lock-t2');
     e.moveTab('lock-t2', 'lock-p2', 'strip', 0);
   })()`);
@@ -437,9 +437,9 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   // The panel page with no panel is the same picker; the URL carries no panel until one is chosen.
   await page.navigate(`http://127.0.0.1:${PORT}/panel.html`);
   await until(() => page.eval(`document.querySelectorAll('.pane-picker-item').length > 0`), { what: 'the picker on the panel page' });
-  await page.eval(`document.querySelector('.pane-picker-item[data-panel="shell/health"]').click()`);
-  await until(() => page.eval(`new URLSearchParams(location.search).get('panel') === 'shell/health'`), { what: 'the panel page URL' });
-  await until(() => page.eval(`!!document.querySelector('.panel-root[data-panel="shell/health"]')`), { what: 'the health panel mounted' });
+  await page.eval(`document.querySelector('.pane-picker-item[data-panel="shell/clock"]').click()`);
+  await until(() => page.eval(`new URLSearchParams(location.search).get('panel') === 'shell/clock'`), { what: 'the panel page URL' });
+  await until(() => page.eval(`!!document.querySelector('.panel-root[data-panel="shell/clock"]')`), { what: 'the clock panel mounted' });
 
   // Going offline and back: both the shell and the panel page share the same boot, so the banner and
   // the offline class follow the bus and clear again when the hub returns.

@@ -42,7 +42,7 @@ test(
           tabs: [{ id: 't2', panel: 'playout/switcher', state: { channel: 'main', bus: 10, keys: [20], black: 1000, showPreview: false } }],
           activePanel: 't2',
         },
-        b: { type: 'pane', id: 'p3', tabs: [{ id: 't3', panel: 'playout/inspector' }], activePanel: 't3' },
+        b: { type: 'pane', id: 'p3', tabs: [{ id: 't3', panel: 'shell/inspector' }], activePanel: 't3' },
       },
     };
     const { bus, page } = await startStation(t, {
@@ -63,7 +63,7 @@ test(
       },
     });
 
-    await until(() => page.eval(`!!document.querySelector('.sw') && !!document.querySelector('.pi') && !!document.querySelector('.px')`), { timeout: 20_000, what: 'the three panels' });
+    await until(() => page.eval(`!!document.querySelector('.sw') && !!document.querySelector('.pi') && !!document.querySelector('.sc-empty')`), { timeout: 20_000, what: 'the three panels' }); // the Inspector is empty until something is selected
 
     // The seeded colour inputs are Switcher sources with their swatches.
     await until(() => page.eval(`!!document.querySelector('.sw-bus.program .sw-src[data-source="input:red"]')`), { timeout: 20_000, what: 'the red source' });

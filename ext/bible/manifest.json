@@ -17,7 +17,9 @@
         "address": "bible.ref",
         "value": "",
         "match": "bible.>",
-        "order": 20
+        "order": 20,
+        "show": "value",
+        "required": true
       }
     }
   },

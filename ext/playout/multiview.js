@@ -1,5 +1,5 @@
 /**
- * Multiview layouts and labels (GSTREAMER.md §3 T33). Pure: no bus, no KV, no DOM, no clock.
+ * Multiview layouts and labels. Pure: no bus, no KV, no DOM, no clock.
  *
  *   LAYOUTS['2x2']          the cell rectangles of every layout, normalized to the output frame
  *   layoutCells('1+4')      the same list (a cell is `{ x, y, width, height }` in 0..1)

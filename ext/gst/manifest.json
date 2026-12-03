@@ -262,6 +262,62 @@
             "offset",
             "rtt"
           ]
+        },
+        "display": {
+          "type": "object",
+          "titleKey": "schemas.status.display",
+          "descriptionKey": "schemas.status.display.description",
+          "properties": {
+            "available": {
+              "type": "boolean",
+              "titleKey": "schemas.status.display.available"
+            },
+            "placement": {
+              "enum": [
+                "native",
+                "sink"
+              ],
+              "titleKey": "schemas.status.display.placement",
+              "descriptionKey": "schemas.status.display.placement.description"
+            },
+            "screens": {
+              "type": "array",
+              "titleKey": "schemas.status.display.screens",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "width": {
+                    "type": "number"
+                  },
+                  "height": {
+                    "type": "number"
+                  },
+                  "scale": {
+                    "type": "number"
+                  },
+                  "primary": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "available"
+          ]
         }
       },
       "required": [
@@ -529,12 +585,15 @@
     "consumerKind": {
       "type": "object",
       "required": [
-        "type",
-        "pipeline"
+        "type"
       ],
       "properties": {
         "type": {
-          "const": "pipeline"
+          "enum": [
+            "pipeline",
+            "screen"
+          ],
+          "titleKey": "schemas.consumer.type"
         },
         "pipeline": {
           "type": "string",
@@ -543,6 +602,35 @@
         "mount": {
           "type": "string",
           "titleKey": "schemas.consumer.mount"
+        },
+        "mode": {
+          "enum": [
+            "fullscreen",
+            "window"
+          ],
+          "titleKey": "schemas.consumer.displayMode"
+        },
+        "display": {
+          "type": "integer",
+          "minimum": 0,
+          "titleKey": "schemas.consumer.display"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 7680,
+          "titleKey": "schemas.consumer.width"
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 7680,
+          "titleKey": "schemas.consumer.height"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200,
+          "titleKey": "schemas.consumer.title"
         }
       }
     }

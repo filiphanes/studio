@@ -1,6 +1,6 @@
 //! The owners' status records (`ext.<id>`, the hub's live status of each extension), watched so the
 //! engine knows which owners are idle. An owner whose status is `disabled` or `stopped` takes its units
-//! to NULL (PLAYOUT §2.3, "Owner idling").
+//! to NULL.
 
 use std::collections::HashMap;
 

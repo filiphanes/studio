@@ -1,7 +1,7 @@
 /**
  * Playout Layers panel: one channel's layers, top z-order first.
  *
- * State is the monitor: a layer is its keys (`playout.<c>.layer.<n>.*`, §2.5) plus the backend's read-only
+ * State is the monitor: a layer is its keys (`playout.<c>.layer.<n>.*`) plus the backend's read-only
  * `…live` record, and every control writes the key the manifest declares — `on`, `blend`, `volume` and the
  * transport keys. The list is the shared data table (`@studio/table`), so columns can be hidden, resized,
  * reordered and their setup is saved in the workspace layout. Clicking a row selects the layer for the
@@ -13,11 +13,12 @@
  * the shell's Web panel / an output page; the panel itself is the layer list.
  */
 export const icon = 'sources'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'operate';
 import { formatMediaTime, mediaElapsed, mediaKindOfFile, mediaLimit, mediaTitle } from '@studio/media-channel';
 import { schemaFor } from '@studio/schemas';
 import { createTable } from '@studio/table';
 import { valueEdit } from '../fields.js';
-import { clearSelection, selectLayer as selectShared, selection } from '../selection.js';
+import { playoutSelection } from '../selection.js';
 
 const LAYER_KEY = /^playout\.([^.]+)\.layer\.([1-9][0-9]{0,8})\.(.+)$/;
 /** Producer type → the one icon that names it (no one-off glyphs). */
@@ -28,17 +29,13 @@ const VOL_MAX = 12;
 const SILENT = -200;
 
 const CSS = `
-.pl { display:flex; flex-direction:column; height:100%; min-height:0; position:relative; }
-.pl-offline { flex:none; display:none; align-items:center; gap:7px; padding:5px 8px;
-  background:color-mix(in srgb, var(--warn) 16%, var(--bg)); border-bottom:1px solid color-mix(in srgb, var(--warn) 55%, transparent);
-  color:var(--warn); font:700 11px/1.2 var(--sans); letter-spacing:.04em; }
-.pl.offline .pl-offline { display:flex; }
+.pl { position:relative; }
 .pl.offline .pl-tbl { opacity:.65; }
 .pl-tbl { flex:1; min-height:0; height:auto; }
 .pl-tbl .sc-cell { min-height:28px; }
 .pl-row { position:relative; }
-.pl-row::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:1; background:transparent; pointer-events:none; }
-.pl-row.air::before { background:var(--tally); }
+.pl-tbl .sc-tbl-body > .sc-tbl-row.is-live { background:color-mix(in srgb, var(--tally) 12%, var(--panel)); }
+.pl-row.is-live::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:1; pointer-events:none; background:var(--tally); }
 .pl-row.drop { outline:1px dashed var(--accent); outline-offset:-1px; background:color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 .pl-z { font:700 12px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; }
 .pl-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:700 12px/1.2 var(--sans); color:var(--text); }
@@ -93,8 +90,6 @@ function producerSummary(p, t) {
       return `${t('producer.page')} · ${String(p.url ?? '')}`;
     case 'input':
       return `${t('producer.input')} · ${p.input ?? ''}`;
-    case 'transport':
-      return `${t('producer.transport')} · ${p.live ?? ''}`;
     case 'route':
       return Number.isInteger(p.layer) ? t('layers.routeLayer', { channel: p.channel, layer: p.layer }) : t('layers.routeChannel', { channel: p.channel });
     default:
@@ -123,6 +118,7 @@ function producerFromDrop(payload) {
 }
 
 export function mount(container, ctx) {
+  const { clearSelection, selectLayer: selectShared, selection } = playoutSelection(ctx); // the layout's selection
   const { h, iconEl, rafThrottle } = ctx.ui;
   const { t } = ctx;
   const cx = ctx.ui.cx;
@@ -155,7 +151,7 @@ export function mount(container, ctx) {
     rowVersion: (r) => String(r.n),
     rowSelected: (r) => r.n === selectedLayer(),
     onRowClick: (r) => selectLayer(r.n),
-    rowClass: (r) => cx('pl-row', r.air && 'air'),
+    rowClass: (r) => cx('pl-row', r.air && 'is-live'),
     rowAttrs: (r) => ({ 'data-layer': r.n }),
     state: ctx.state,
     store: 'layerCols',
@@ -247,7 +243,7 @@ export function mount(container, ctx) {
         { icon: 'play', title: t('layers.take'), data: { layerAction: 'play' }, onClick: () => ctx.commands.run('playout.play', { channel, layer: r.n }) },
         { icon: 'stop', title: t('layers.stop'), data: { layerAction: 'stop' }, onClick: () => ctx.commands.run('playout.stop', { channel, layer: r.n }) },
         {
-          icon: 'trash',
+          icon: 'stop',
           title: t('layers.clear'),
           danger: true,
           hold: true,
@@ -258,13 +254,8 @@ export function mount(container, ctx) {
     },
   });
 
-  const root = h(
-    'div',
-    { class: 'pl' },
-    h('style', {}, CSS),
-    h('div', { class: 'pl-offline' }, h('sc-led', { state: 'warn', pulse: '' }), t('offline')),
-    table.el,
-  );
+  const offline = ctx.ui.Banner({ class: 'pl-offline', level: 'warn', hidden: true }, t('common.backendDown'));
+  const root = h('div', { class: 'pl sc-view' }, h('style', {}, CSS), offline, table.el);
   container.append(root);
 
   // ── header: channel picker, then the add-layer menu (utilities last) ──
@@ -354,7 +345,7 @@ export function mount(container, ctx) {
 
   function hasMedia(props) {
     const p = props.get('producer');
-    return (isObj(p) && (p.type === 'media' || p.type === 'transport')) || !!props.get('live')?.file;
+    return (isObj(p) && p.type === 'media') || !!props.get('live')?.file;
   }
 
   function rowOf(n) {
@@ -622,7 +613,10 @@ export function mount(container, ctx) {
     channelsReady = true;
     channelsSettled();
   });
-  ctx.backend.onChange((up) => root.classList.toggle('offline', !up));
+  ctx.backend.onChange((up) => {
+    root.classList.toggle('offline', !up);
+    offline.hidden = up;
+  });
   const offSelection = selection.on(() => render());
 
   /** Ask for a layer number (1…): the first free ten-step slot, like a switcher's bus. */

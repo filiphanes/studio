@@ -1,5 +1,5 @@
 /**
- * WHEP on the playout side (GSTREAMER.md §2.5, T30): the target parser, the `playout=wr=<target>` graph
+ * WHEP on the playout side: the target parser, the `playout=wr=<target>` graph
  * builder, the session table, and the `ext.playout.http` routes behind the hub's `/playout/whep` mount.
  *
  * Targets:
@@ -8,7 +8,7 @@
  * - `<c>/<n>/next`: the back side (the preloaded `next`, or the incoming side of a running take);
  * - `input/<i>`: one input, `in=<i>=v` / `in=<i>=a`.
  *
- * A target resolves to the intersrc producer names playout already publishes: a media, page or transport
+ * A target resolves to the intersrc producer names playout already publishes: a media or page
  * producer on layer side `a`/`b` is `ly=<c>=<n>=<side>=v|a`; an input producer (or the `input/<i>` target)
  * is `in=<i>=v|a`; a `color` producer has no producer of its own, so it has no WHEP stream (404) — the
  * channel target shows it mixed.
@@ -27,7 +27,7 @@ import { AUDIO_TYPES, chooseEncoder, encoderElement, ENCODERS, GraphError, hasEl
 
 /** The hub mount the manifest declares. */
 export const WHEP_PREFIX = '/playout/whep';
-/** How long a `wr` graph stays after its last viewer leaves (a reconnect window, §2.5). */
+/** How long a `wr` graph stays after its last viewer leaves (a reconnect window). */
 export const WHEP_GRAPH_GRACE_MS = 10_000;
 /** The KV prefix of the graphs this module owns. */
 export const WR_GRAPH_PREFIX = 'gst.consumer.wr=';
@@ -97,7 +97,7 @@ export function producerSources(channel, layer, side, producer) {
     if (typeof producer.input !== 'string' || !producer.input) return null;
     return { video: `in=${producer.input}=v`, audio: `in=${producer.input}=a` };
   }
-  if (producer.type === 'media' || producer.type === 'page' || producer.type === 'transport') {
+  if (producer.type === 'media' || producer.type === 'page') {
     return {
       video: `ly=${channel}=${layer}=${side}=v`,
       audio: AUDIO_TYPES.includes(producer.type) ? `ly=${channel}=${layer}=${side}=a` : null,
@@ -128,7 +128,7 @@ export function resolveTarget(target, state) {
   return producerSources(channel, target.layer, side, mixer.sides?.[side]?.producer);
 }
 
-/** The H.264 encoder for WHEP: x264enc when installed (the S6 chain, constrained-baseline), else the table. */
+/** The H.264 encoder for WHEP: x264enc when installed (the WHEP chain, constrained-baseline), else the table. */
 export function whepEncoder(status, platform) {
   if (hasElement(status, 'x264enc')) return { factory: 'x264enc', ...ENCODERS.h264.x264enc };
   return chooseEncoder('h264', status, platform);

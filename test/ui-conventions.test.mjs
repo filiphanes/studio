@@ -1,0 +1,147 @@
+// The UI rules of AGENTS.md ("Frontend", "Conventions") that a reader can check without a browser: every panel
+// declares its icon and role, icons and translation keys exist, both catalogs carry the same keys, panels call
+// commands instead of requesting them, destructive actions hold instead of asking, and panel CSS uses the
+// theme's variables. A new panel or extension is covered without listing it here.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const EXT = path.join(ROOT, 'ext');
+const ROLES = new Set(['operate', 'browse', 'sequence', 'monitor', 'inspect', 'configure', 'system']);
+
+const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+const exists = (f) => fs.existsSync(f);
+const jsIn = (dir) => (exists(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.js')).map((f) => path.join(dir, f)) : []);
+const rel = (f) => path.relative(ROOT, f);
+
+const extensions = fs
+  .readdirSync(EXT, { withFileTypes: true })
+  .filter((d) => d.isDirectory() && exists(path.join(EXT, d.name, 'manifest.json')))
+  .map((d) => d.name);
+
+/** The browser modules of an extension that render UI: panels, contributed views and their shared module. */
+function uiFiles(id) {
+  const dir = path.join(EXT, id);
+  return [...jsIn(path.join(dir, 'panels')), ...jsIn(path.join(dir, 'inspect')), ...jsIn(path.join(dir, 'library')), ...['common.js'].map((f) => path.join(dir, f)).filter(exists)];
+}
+
+const ICONS = new Set([...fs.readFileSync(path.join(ROOT, 'public', 'icons.js'), 'utf8').matchAll(/^ {2}([a-zA-Z][a-zA-Z0-9]*):/gm)].map((m) => m[1]));
+const shellCatalog = readJson(path.join(ROOT, 'public', 'locales', 'en.json'));
+const catalog = (id, lang) => {
+  const f = path.join(EXT, id, 'locales', `${lang}.json`);
+  return exists(f) ? readJson(f) : {};
+};
+
+/** Lines (1-based) of `re`'s matches in `src`, with the match. */
+function hits(src, re) {
+  const out = [];
+  for (const m of src.matchAll(re)) out.push({ line: src.slice(0, m.index).split('\n').length, m });
+  return out;
+}
+
+test('every panel declares a known icon and role', () => {
+  const problems = [];
+  for (const id of extensions) {
+    for (const f of jsIn(path.join(EXT, id, 'panels'))) {
+      const src = fs.readFileSync(f, 'utf8');
+      const icon = src.match(/^export\s+const\s+icon\s*=\s*['"]([A-Za-z0-9_-]+)['"]/m)?.[1];
+      const role = src.match(/^export\s+const\s+role\s*=\s*['"]([a-z]+)['"]/m)?.[1];
+      if (!icon) problems.push(`${rel(f)}: no literal \`export const icon\``);
+      else if (!ICONS.has(icon)) problems.push(`${rel(f)}: icon "${icon}" is not in public/icons.js`);
+      if (!role) problems.push(`${rel(f)}: no literal \`export const role\``);
+      else if (!ROLES.has(role)) problems.push(`${rel(f)}: unknown role "${role}"`);
+    }
+  }
+  assert.deepEqual(problems, []);
+});
+
+test('icons named in UI code and manifests exist', () => {
+  const problems = [];
+  for (const id of extensions) {
+    for (const f of uiFiles(id)) {
+      const src = fs.readFileSync(f, 'utf8');
+      for (const { line, m } of [...hits(src, /\bicon:\s*'([a-zA-Z][a-zA-Z0-9]*)'/g), ...hits(src, /\biconEl\(\s*'([a-zA-Z][a-zA-Z0-9]*)'/g)]) {
+        if (!ICONS.has(m[1])) problems.push(`${rel(f)}:${line}: icon "${m[1]}"`);
+      }
+    }
+    const contributes = readJson(path.join(EXT, id, 'manifest.json')).contributes ?? {};
+    for (const [point, entries] of Object.entries(contributes)) {
+      for (const [entry, def] of Object.entries(entries ?? {})) {
+        if (typeof def?.icon === 'string' && !ICONS.has(def.icon)) problems.push(`ext/${id}/manifest.json: contributes.${point}.${entry}.icon "${def.icon}"`);
+      }
+    }
+  }
+  assert.deepEqual(problems, []);
+});
+
+test('both catalogs carry the same keys', () => {
+  const problems = [];
+  // Slovak plurals add `.few`/`.many` forms English does not have.
+  const extra = (k) => /\.(few|many)$/.test(k);
+  const compare = (where, en, sk) => {
+    for (const k of Object.keys(en)) if (!(k in sk)) problems.push(`${where}: "${k}" missing in sk`);
+    for (const k of Object.keys(sk)) if (!(k in en) && !extra(k)) problems.push(`${where}: "${k}" missing in en`);
+  };
+  compare('public/locales', shellCatalog, readJson(path.join(ROOT, 'public', 'locales', 'sk.json')));
+  for (const id of extensions) if (exists(path.join(EXT, id, 'locales'))) compare(`ext/${id}/locales`, catalog(id, 'en'), catalog(id, 'sk'));
+  assert.deepEqual(problems, []);
+});
+
+test("literal t('…') keys exist in the extension's catalog or the shell's", () => {
+  const problems = [];
+  for (const id of extensions) {
+    const own = catalog(id, 'en');
+    const has = (k) => k in own || k in shellCatalog || `${k}.other` in own || `${k}.other` in shellCatalog;
+    for (const f of uiFiles(id)) {
+      const src = fs.readFileSync(f, 'utf8');
+      for (const { line, m } of hits(src, /(?<![\w.])t\(\s*'([a-zA-Z0-9_.-]+)'/g)) if (!has(m[1])) problems.push(`${rel(f)}:${line}: "${m[1]}"`);
+    }
+  }
+  assert.deepEqual(problems, []);
+});
+
+// A destructive header or row button holds (`hold: true`); a menu item cannot be held, so it asks with the kit's
+// confirmDialog. The browser's native confirm() is never used.
+test('panels go through the commands API and never use native confirm()', () => {
+  const problems = [];
+  for (const id of extensions) {
+    for (const f of uiFiles(id)) {
+      const src = fs.readFileSync(f, 'utf8');
+      for (const { line } of hits(src, /\.request\(\s*[`'"]command\./g)) problems.push(`${rel(f)}:${line}: request on command.* (use ctx.commands.run, or ctx.commands.request for the reply)`);
+      for (const { line } of hits(src, /(?<![\w.])(?:window\.)?confirm\(/g)) problems.push(`${rel(f)}:${line}: native confirm() (hold, or ctx.ui.confirmDialog from a menu)`);
+    }
+  }
+  assert.deepEqual(problems, []);
+});
+
+test('header controls come from the header API', () => {
+  const problems = [];
+  for (const id of extensions) {
+    for (const f of uiFiles(id)) {
+      const src = fs.readFileSync(f, 'utf8');
+      // A custom control (a range slider, a tally) may go in with header.add; selects and buttons have their API.
+      for (const { line } of hits(src, /header\.add\(\s*(?:select|button)\(/g)) problems.push(`${rel(f)}:${line}: raw element in the header (use addSelect/addButton)`);
+    }
+  }
+  assert.deepEqual(problems, []);
+});
+
+test('panel CSS uses the theme variables, not hex colours', () => {
+  const problems = [];
+  // Pure white/black stay allowed (ink on a fill, color-mix lightening), like the shell's own stylesheet.
+  const allowed = new Set(['#fff', '#ffffff', '#000', '#000000']);
+  for (const id of extensions) {
+    for (const f of uiFiles(id)) {
+      const src = fs.readFileSync(f, 'utf8');
+      for (const { line, m } of hits(src, /(?<=[:\s,(])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g)) {
+        const text = src.split('\n')[line - 1];
+        if (allowed.has(m[0].toLowerCase()) || /data colou?r/i.test(text)) continue; // a colour that is data says so
+        problems.push(`${rel(f)}:${line}: ${m[0]}`);
+      }
+    }
+  }
+  assert.deepEqual(problems, []);
+});

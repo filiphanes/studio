@@ -1,5 +1,5 @@
 /**
- * Playout Inputs panel: every shared live source (`playout.input.<i>`, GSTREAMER.md §2.5).
+ * Playout Inputs panel: every shared live source (`playout.input.<i>`).
  *
  * Inputs are global, not per channel: a source is opened once and every layer that names it reads the same
  * graph. The table follows the records and the backend's read-only `.status` / `.tally`; a row is added from
@@ -9,32 +9,31 @@
  * what the watch delivers.
  */
 export const icon = 'sources'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'configure';
 import { defaultsFor } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
 import { extensionOutputs } from '@studio/extensions';
 import { idFrom } from '@studio/subject';
 import { createTable } from '@studio/table';
-import { clearSelection, isSelected, selectInput, selection } from '../selection.js';
+import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
 import { PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
+import { engineNotice } from '../engine-notice.js';
 
 const INPUT_KEY = /^playout\.input\.([^.]+)(?:\.(status|tally))?$/;
-const INPUT_KINDS = ['color', 'srt', 'rtsp', 'uri', 'device', 'ndi', 'whip', 'decklink', 'custom'];
-const LED_STATE = { idle: '', connecting: 'warn', live: 'ok', lost: 'warn', error: 'err', unavailable: 'warn' };
+const INPUT_KINDS = ['color', 'text', 'srt', 'rtsp', 'uri', 'device', 'ndi', 'whip', 'decklink', 'custom'];
 
 const CSS = `
-.pi { display:flex; flex-direction:column; height:100%; min-height:0; position:relative; }
-.pi-banner { flex:none; display:none; align-items:center; gap:7px; padding:5px 8px;
-  background:color-mix(in srgb, var(--warn) 16%, var(--bg)); border-bottom:1px solid color-mix(in srgb, var(--warn) 55%, transparent);
-  color:var(--warn); font:700 11px/1.2 var(--sans); letter-spacing:.04em; }
-.pi-banner.show { display:flex; }
+.pi { position:relative; }
 .pi-body { flex:1; min-height:0; display:flex; flex-direction:column; }
 .pi.offline .pi-body { opacity:.65; }
+/* Program is the red bar and tint (on air), preview the green bar (next up); the kit's vocabulary on table rows. */
 .pi-tbl .sc-tbl-body > .sc-tbl-row { position:relative; }
-.pi-tbl .sc-tbl-body > .sc-tbl-row.pgm::before,
-.pi-tbl .sc-tbl-body > .sc-tbl-row.pvw::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:1; pointer-events:none; }
-.pi-tbl .sc-tbl-body > .sc-tbl-row.pgm::before { background:var(--tally); }
-.pi-tbl .sc-tbl-body > .sc-tbl-row.pvw::before { background:var(--ok); }
+.pi-tbl .sc-tbl-body > .sc-tbl-row.is-live { background:color-mix(in srgb, var(--tally) 12%, var(--panel)); }
+.pi-tbl .sc-tbl-body > .sc-tbl-row.is-live::before,
+.pi-tbl .sc-tbl-body > .sc-tbl-row.is-next::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:1; pointer-events:none; }
+.pi-tbl .sc-tbl-body > .sc-tbl-row.is-live::before { background:var(--tally); }
+.pi-tbl .sc-tbl-body > .sc-tbl-row.is-next::before { background:color-mix(in srgb, var(--ok) 65%, transparent); }
 .pi-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pi-state { display:flex; flex-direction:column; justify-content:center; gap:1px; min-width:0; }
 .pi-state-line { display:flex; align-items:center; gap:5px; min-width:0; }
@@ -56,13 +55,9 @@ function stateLabel(t, state) {
   const text = t(key);
   return text === key ? String(state) : text;
 }
-function engineLabel(t, state) {
-  const key = `engine.${state}`;
-  const text = t(key);
-  return text === key ? String(state ?? '—') : text;
-}
 
 export function mount(container, ctx) {
+  const { clearSelection, isSelected, selectInput, selection } = playoutSelection(ctx); // the layout's selection
   const { h } = ctx.ui;
   const { t } = ctx;
   const records = new Map(); // input id → { value } (the record; status and tally are separate maps)
@@ -75,17 +70,13 @@ export function mount(container, ctx) {
   const write = (key, value) => ctx.kv.write(key, value, { message: t('inputs.writeError') });
   const editField = (r, prop) => fieldEdit(ctx, { key: `playout.input.${r.id}`, record: r.record, prop, message: t('inputs.writeError') });
 
-  // ── engine banner: the backend, then `playout.engine` (state and GPU) ──
-  const banner = h('div', { class: 'pi-banner', role: 'status' }, h('sc-led', { state: 'warn', pulse: '' }), h('span', {}));
-  const bannerText = banner.lastElementChild;
+  // ── engine banner: the backend, then the engine's own records (`ext.gst`, `gst.status`) ──
+  const bannerText = h('span', {});
+  const banner = ctx.ui.Banner({ class: 'pi-banner', level: 'warn', hidden: true }, bannerText);
   function updateBanner() {
-    const engine = ctx.kv.get('playout.engine');
-    let text = '';
-    if (!backendOnline) text = t('offline');
-    else if (isObj(engine) && engine.state !== 'running') text = t('io.engineNotRunning', { state: engineLabel(t, engine.state) });
-    else if (isObj(engine) && engine.gpu?.software === true) text = t('io.engineSoftware');
+    const text = engineNotice(t, { online: backendOnline, ext: ctx.kv.get('ext.gst'), status: ctx.kv.get('gst.status') });
     bannerText.textContent = text;
-    banner.classList.toggle('show', !!text);
+    banner.hidden = !text;
   }
 
   // ── table ──
@@ -100,9 +91,8 @@ export function mount(container, ctx) {
       if (!isSelected(selection.get(), 'input', null, r.id)) selectInput(r.id);
     },
     rowClass: (r) => {
-      const program = listOf(r.tally?.program);
-      if (program.length) return 'pgm';
-      return listOf(r.tally?.preview).length ? 'pvw' : '';
+      if (listOf(r.tally?.program).length) return 'is-live';
+      return listOf(r.tally?.preview).length ? 'is-next' : '';
     },
     state: ctx.state,
     store: 'inputCols',
@@ -167,13 +157,13 @@ export function mount(container, ctx) {
     },
   });
 
-  const root = h('div', { class: 'pi' }, h('style', {}, CSS), banner, h('div', { class: 'pi-body' }, table.el));
+  const root = h('div', { class: 'pi sc-view' }, h('style', {}, CSS), banner, h('div', { class: 'pi-body' }, table.el));
   container.append(root);
 
   function statusCell(status) {
     const state = isObj(status) && typeof status.state === 'string' ? status.state : 'idle';
-    const ledState = LED_STATE[state] ?? '';
-    const led = h('sc-led', { ...(ledState ? { state: ledState } : {}), ...(state === 'connecting' ? { pulse: '' } : {}) });
+    const level = ctx.ui.healthLevel(state);
+    const led = h('sc-led', { ...(level ? { state: level } : {}), ...(state === 'connecting' ? { pulse: '' } : {}) });
     const line = h('div', { class: 'pi-state-line' }, led, h('span', { class: 'pi-state-text' }, stateLabel(t, state)));
     const cell = h('div', { class: `pi-state ${state}`, title: isObj(status) && status.error ? String(status.error) : stateLabel(t, state) }, line);
     if (isObj(status) && status.error) cell.append(h('div', { class: 'pi-error', title: String(status.error) }, String(status.error)));
@@ -272,6 +262,7 @@ export function mount(container, ctx) {
   /** Sensible, schema-valid defaults per kind. A listener is always on in the backend, so `always` stays out. */
   function kindDefaults(kind, name = '') {
     if (kind === 'color') return { color: '#ff0000' };
+    if (kind === 'text') return { text: name, font: 'Sans Bold 72', align: 'center', color: '#ffffff' };
     if (kind === 'srt') return { uri: `srt://0.0.0.0:${nextSrtPort()}`, mode: 'listener' };
     if (kind === 'rtsp') return { uri: 'rtsp://127.0.0.1:8554/live' };
     if (kind === 'uri') return { uri: 'udp://0.0.0.0:5000' };
@@ -382,15 +373,16 @@ export function mount(container, ctx) {
     title: t('inputs.add'),
     items: () => [
       { group: t('inputs.add') },
-      ...INPUT_KINDS.map((kind) => ({ icon: kind === 'color' ? 'square' : 'plus', label: t(`kind.${kind}`), onClick: () => addInput(kind) })),
+      ...INPUT_KINDS.map((kind) => ({ icon: kind === 'color' ? 'square' : kind === 'text' ? 'labels' : 'plus', label: t(`kind.${kind}`), onClick: () => addInput(kind) })),
       ...mediaItems(),
       ...outputItems(),
     ],
   });
 
-  // Watches: every input record and its read-only records; `playout.engine` is the notice above the table.
+  // Watches: every input record and its read-only records; `ext.gst` and `gst.status` are the notice above the table.
   ctx.kv.watch('playout.input.>', onKey);
-  ctx.kv.watch('playout.engine', updateBanner);
+  ctx.kv.watch('ext.gst', updateBanner);
+  ctx.kv.watch('gst.status', updateBanner);
   // The media channels the Add menu can link an input to (the Media extension's `channel.media.<id>` records).
   ctx.kv.watch('channel.media.*', (key, value) => {
     const m = /^channel\.media\.([^.]+)$/.exec(key);

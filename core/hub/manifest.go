@@ -14,7 +14,7 @@ import (
 
 // manifest.json, read and checked. Everything here is pure: no KV, no processes, no HTTP.
 //
-//	panels  [{ id, module, icon }]   optional: panels/<id>.js files are panels without an entry (discoverPanels)
+//	panels  [{ id, module, icon, role }]   optional: panels/<id>.js files are panels without an entry (discoverPanels)
 //	outputs [{ id, title, url, i18n }]
 //	properties { "<kv key pattern>": { …JSON Schema… } }                       the extension's KV keys
 //	commands   { "<id>": { input?, output?, keys?, scope?, safe?, idempotent? } } what an operator can run
@@ -173,6 +173,12 @@ func (m *manifest) panels(dirPath string) []map[string]any {
 // bundlers read route configuration statically. The module can use the same export at runtime.
 var panelIconRe = regexp.MustCompile(`(?m)^export\s+const\s+icon\s*=\s*['"]([A-Za-z0-9_-]+)['"]`)
 
+// panelRoleRe reads the panel's role the same way (`export const role = 'operate'`): what the operator does with
+// it, which groups the panel picker across extensions. Only the known roles count; the browser translates them.
+var panelRoleRe = regexp.MustCompile(`(?m)^export\s+const\s+role\s*=\s*['"]([a-z]+)['"]`)
+
+var panelRoles = map[string]bool{"operate": true, "browse": true, "inspect": true, "monitor": true, "sequence": true, "configure": true, "system": true}
+
 // discoverPanels: every panels/<id>.js file of an extension is a panel with that id.
 func discoverPanels(dirPath string) []map[string]any {
 	entries, err := os.ReadDir(filepath.Join(dirPath, "panels"))
@@ -192,6 +198,9 @@ func discoverPanels(dirPath string) []map[string]any {
 			f.Close()
 			if m := panelIconRe.FindSubmatch(head[:n]); m != nil {
 				p["icon"] = string(m[1])
+			}
+			if m := panelRoleRe.FindSubmatch(head[:n]); m != nil && panelRoles[string(m[1])] {
+				p["role"] = string(m[1])
 			}
 		}
 		out = append(out, p)
@@ -373,6 +382,20 @@ func (m *manifest) uiFiles(dirPath string) map[string]bool {
 	ui := map[string]bool{}
 	for _, p := range m.panels(dirPath) {
 		ui[norm(str(p, "module"))] = true
+	}
+	// Modules an extension contributes to another one's host (an Inspector editor, a Library source) are UI too:
+	// saving one remounts it instead of restarting the backend.
+	points := map[string]map[string]json.RawMessage{}
+	json.Unmarshal(m.Contributes, &points) // shape problems are reported by declarationIssues
+	for _, entries := range points {
+		for _, raw := range entries {
+			var e struct {
+				Module string `json:"module"`
+			}
+			if json.Unmarshal(raw, &e) == nil && e.Module != "" {
+				ui[norm(e.Module)] = true
+			}
+		}
 	}
 	return ui
 }

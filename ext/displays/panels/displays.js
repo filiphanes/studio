@@ -18,7 +18,7 @@
  * different windows never collide); live state is `displays.status`.
  */
 import van from 'vanjs-core';
-import { Btn, Field, IconBtn, iconEl } from '@studio/ui-kit';
+import { Banner, Empty, Field, IconBtn, Section, healthLevel, iconEl } from '@studio/ui-kit';
 import { extensionOutputs, onExtensionsChange } from '@studio/extensions';
 import { idFrom } from '@studio/subject';
 import {
@@ -39,6 +39,7 @@ import { CSS } from '../style.js';
 
 
 export const icon = 'displays'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'configure';
 
 const { div, span, button, input, select, option, optgroup, label } = van.tags;
 const { 'sc-led': scLed } = van.tags;
@@ -61,12 +62,13 @@ export function mount(el, ctx) {
     return v === key ? String(code) : v;
   };
 
-  const stateInfo = (state, error) => {
-    if (state === 'starting') return ['info', t('displays.status.starting')];
-    if (state === 'running') return ['ok', t('displays.status.running')];
-    if (state === 'error') return ['err', `${t('displays.status.error')}${error ? ` — ${errorText(error)}` : ''}`];
-    if (state === 'closed') return ['off', t('displays.status.closed')];
-    return ['off', t('displays.status.idle')];
+  /** The status text; the light beside it shows the state's health (`healthLevel`), nothing else. */
+  const statusText = (state, error) => {
+    if (state === 'starting') return t('displays.status.starting');
+    if (state === 'running') return t('displays.status.running');
+    if (state === 'error') return `${t('displays.status.error')}${error ? ` — ${errorText(error)}` : ''}`;
+    if (state === 'closed') return t('displays.status.closed');
+    return t('displays.status.idle');
   };
 
   const browserLabel = (id, name = '') => {
@@ -96,20 +98,11 @@ export function mount(el, ctx) {
   let pendingSave = Promise.resolve();
   let autoTimer = null;
 
-  const root = div({ class: 'bi-disp' });
-  const notice = div({ class: 'disp-notice', hidden: true });
-  const scroll = div({ class: 'disp-scroll' });
-  const windows = div({ class: 'disp-sec' });
+  const root = div({ class: 'sc-view' });
+  const notice = div({ hidden: true }); // one Banner per problem, at the top of the body
+  const scroll = div({ class: 'sc-scroll' });
   const list = div({ class: 'disp-list' });
-  const addBtn = Btn({ class: 'disp-add', size: 'xs', icon: 'plus', label: t('displays.add'), title: t('displays.addTitle'), onClick: () => addItem() });
-  const windowsHead = div(
-    { class: 'disp-sec-h' },
-    span(t('displays.windows')),
-    span({ class: 'disp-grow' }),
-    addBtn,
-  );
-  van.add(windows, windowsHead, list);
-  van.add(scroll, windows);
+  van.add(scroll, Section({ title: t('displays.windows') }, list));
   van.add(root, notice, scroll);
   van.add(el, root);
 
@@ -293,35 +286,32 @@ export function mount(el, ctx) {
 
   function renderNotice() {
     const messages = [];
+    const say = (level, ...children) => messages.push(Banner({ level, icon: level === 'info' ? 'info' : 'warning' }, ...children));
     if (backendExt?.enabled === false) {
-      messages.push(div({}, t('displays.backendDisabled')));
+      say('info', t('displays.backendDisabled'));
     } else if (!backendUp()) {
-      messages.push(
-        div(
-          {},
-          t('common.backendDown'),
-          ' ',
-          button({ class: 'sc-btn sc-btn-xs', type: 'button', onclick: () => ctx.shell?.openExtensionManager?.() }, t('displays.openExtensions')),
-        ),
+      say(
+        'warn',
+        t('common.backendDown'),
+        ' ',
+        button({ class: 'sc-btn sc-btn-xs', type: 'button', onclick: () => ctx.shell?.openExtensionManager?.() }, t('displays.openExtensions')),
       );
     }
     if (!screens.length && !backendUp()) {
       const canFallback = backendExt?.enabled === false;
       if (canFallback) {
-        if (!isLocalHost()) messages.push(div({}, t('displays.hostMismatch')));
-        else if (!supportsScreens()) messages.push(div({}, t('displays.unsupported')));
+        if (!isLocalHost()) say('warn', t('displays.hostMismatch'));
+        else if (!supportsScreens()) say('warn', t('displays.unsupported'));
       }
     } else if (backendUp() && !screens.length && status?.screenError && !status?.browserError) {
-      messages.push(div({ class: 'is-error' }, t('displays.detectFailed', { err: status.screenError })));
+      say('err', t('displays.detectFailed', { err: status.screenError }));
     }
-    if (screenError) messages.push(div({ class: 'is-error' }, screenError));
-    if (backendUp() && status?.browserError) messages.push(div({ class: 'is-error' }, t('displays.browserMissing')));
+    if (screenError) say('err', screenError);
+    if (backendUp() && status?.browserError) say('err', t('displays.browserMissing'));
     const fallback = plan.items.find((item) => status?.items?.[item.id]?.browser?.fallback);
-    if (fallback) {
-      messages.push(div({ class: 'is-warn' }, t('displays.browserFallback', { name: browserInfo(fallback).name })));
-    }
+    if (fallback) say('warn', t('displays.browserFallback', { name: browserInfo(fallback).name }));
     const direct = plan.items.map(browserInfo).find((b) => b.kind !== 'chromium');
-    if (direct) messages.push(div({ class: 'is-info' }, t('displays.directBrowser', { name: direct.name })));
+    if (direct) say('info', t('displays.directBrowser', { name: direct.name }));
     notice.replaceChildren(...messages);
     notice.hidden = !messages.length;
   }
@@ -338,7 +328,7 @@ export function mount(el, ctx) {
   function renderList() {
     cards.clear();
     if (!plan.items.length) {
-      list.replaceChildren(div({ class: 'disp-empty' }, t('displays.empty')));
+      list.replaceChildren(Empty(t('displays.empty')));
       return;
     }
     list.replaceChildren(...plan.items.map((item) => renderCard(item)));
@@ -397,7 +387,7 @@ export function mount(el, ctx) {
     const custom = input({
       class: 'sc-input mono disp-url',
       value: item.url,
-      placeholder: 'https://… or /ext/…',
+      placeholder: t('displays.urlPlaceholder'),
       title: t('displays.url'),
       spellcheck: false,
       onchange: (e) => updateItem(item.id, { url: e.target.value.trim() }),
@@ -442,7 +432,7 @@ export function mount(el, ctx) {
       onchange: (e) => updateItem(item.id, { name: e.target.value.trim() || item.name }),
     });
 
-    const led = scLed({ state: 'off' });
+    const led = scLed();
     const state = span({ class: 'disp-state' }, t('displays.status.idle'));
     const open = IconBtn({
       class: 'disp-act',
@@ -462,7 +452,7 @@ export function mount(el, ctx) {
         { class: 'disp-card-h' },
         led,
         name,
-        span({ class: 'disp-grow' }),
+        span({ class: 'sc-grow' }),
         open,
         close,
         remove,
@@ -483,7 +473,7 @@ export function mount(el, ctx) {
         }),
         Field({ label: t('displays.mode'), control: modeSel }),
         Field({ label: t('displays.browser'), control: browserSel }),
-        div({ class: 'disp-status-line' }, state, span({ class: 'disp-grow' }), autoBox),
+        div({ class: 'disp-status-line' }, state, span({ class: 'sc-grow' }), autoBox),
       ),
     );
     cards.set(item.id, { card, led, state, open, close, item, itemScreen: found });
@@ -495,9 +485,9 @@ export function mount(el, ctx) {
     const noBrowser = up && (!!status?.browserError || !status?.browsers?.length);
     for (const [id, ref] of cards) {
       const st = up ? status?.items?.[id] : null;
-      const [led, text] = up ? stateInfo(st?.state, st?.error) : ['off', t('common.backendDown')];
+      const text = up ? statusText(st?.state, st?.error) : t('common.backendDown');
       const placement = st?.placement === 'manual' ? ` · ${t('displays.manualPlacement')}` : '';
-      ref.led.setAttribute('state', led);
+      ref.led.setAttribute('state', up ? healthLevel(st?.state) : '');
       ref.state.textContent = text + placement;
       ref.state.title = st?.error ? errorText(st.error) : text;
       const running = st?.state === 'running' || st?.state === 'starting';
@@ -512,9 +502,11 @@ export function mount(el, ctx) {
 
   // ── header ─────────────────────────────────────────────
 
+  // Transport (start all, promoted), off-air (stop all, held), then the utilities: add a window, re-read the plan.
   ctx.header.addSpacer();
   const startBtn = ctx.header.addButton({
     icon: 'play',
+    variant: 'go',
     label: t('displays.startAll'),
     title: t('displays.startTitle'),
     onClick: async () => {
@@ -529,6 +521,7 @@ export function mount(el, ctx) {
     hold: true,
     onClick: () => run('displays.stop'),
   });
+  ctx.header.addButton({ icon: 'plus', label: t('displays.add'), title: t('displays.addTitle'), onClick: () => addItem() }).el.classList.add('disp-add');
   const reloadBtn = ctx.header.addButton({
     icon: 'refresh',
     title: t('displays.reloadTitle'),

@@ -32,7 +32,7 @@
   "search.placeholder": "Hľadať pieseň…",
   "search.title": "Hľadať v knižnici piesní (názov, priečinok alebo riadok textu)",
   "library.search": "Hľadať názov, priečinok alebo riadok textu…",
-  "library.songTitle": "{path}\nKlik: načítať · Dvojklik: načítať a poslať naživo",
+  "library.songTitle": "{path}\nKlik: načítať · Dvojklik: načítať a poslať naživo · Ťahanie: do Scenára",
   "library.back": "‹ Priečinky",
   "common.prevTitle": "Predchádzajúci verš",
   "common.nextTitle": "Ďalší verš",
@@ -50,10 +50,10 @@
   "commands.searchSongs.description": "Presunie kurzor do vyhľadávania piesní v paneli Knižnica alebo Verše",
   "panels.operator": "Verše",
   "panels.operator.description": "Verše načítanej piesne. Kliknutím pošlete verš naživo; pieseň vyhľadáte v hlavičke.",
-  "panels.library": "Knižnica",
-  "panels.library.description": "Prehliadanie celej knižnice piesní a načítanie piesne",
   "outputs.full": "Texty – celá obrazovka",
   "outputs.lower": "Texty – spodný pás",
   "outputs.key": "Texty – spodný pás (priehľadný)",
-  "contributes.rundown.cue.song": "Pieseň"
+  "contributes.rundown.cue.song": "Pieseň",
+  "contributes.rundown.import.setlists": "Importovať zoznam piesní",
+  "contributes.library.source.songs": "Piesne"
 }

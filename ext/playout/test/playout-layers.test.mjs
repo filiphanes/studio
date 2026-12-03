@@ -1,5 +1,5 @@
 /**
- * The layer mapping of GSTREAMER.md §3 T22: layer keys → the channel layer runtime record (`layers.js`) and
+ * The layer mapping: layer keys → the channel layer runtime record (`layers.js`) and
  * the clip transport → the engine's Transport record (transport.js). Pure functions, no hub.
  *
  *   node --test ext/playout/test/playout-layers.test.mjs
@@ -30,7 +30,7 @@ function flatten(runtime) {
 }
 const layerGroups = (channel, layer, state, times, opts) => flatten(layerRuntime(channel, layer, state, times, opts));
 
-/** The value names the groups may write: the pad properties the engine implements (GSTREAMER.md §2.4). */
+/** The value names the groups may write: the pad properties the engine implements. */
 const ENGINE_PAD_PROPS = new Set([
   'x', 'y', 'width', 'height', 'anchor-x', 'anchor-y', 'rotation',
   'crop-left', 'crop-top', 'crop-right', 'crop-bottom',
@@ -50,11 +50,11 @@ test('key shape: pads sink_2n (a) and sink_2n+1 (b), wipe and audio elements by 
     'wipe_10_a.wipe', 'wipe_10_b.wipe',
   ].sort());
   assert.deepEqual([...new Set(keys.map((k) => k.split('.').pop()))].sort(), [...GROUPS, 'wipe', 'identity'].sort());
-  // Only the front pad carries the transition (§2.4), and `sides` narrows the pads.
+  // Only the front pad carries the transition, and `sides` narrows the pads.
   assert.deepEqual(layerGroups('main', 2, {}, {}, { sides: ['b'] }).map((e) => e.key), ['sink_5.identity', 'sink_5.transform', 'sink_5.look', 'sink_5.visibility', 'wipe_2_b.wipe']);
 });
 
-test('every property is a §2.4 engine name and belongs to exactly one group', () => {
+test('every property is an engine name and belongs to exactly one group', () => {
   const full = layerGroups('main', 1, {
     transform: { x: 0.1, y: 0.2, width: 0.5, height: 0.5, anchorX: 0.5, anchorY: 0.5, rotation: 45, crop: { left: 0.1, top: 0, right: 0, bottom: 0 }, opacity: 0.5 },
     blend: 'screen',
@@ -64,9 +64,9 @@ test('every property is a §2.4 engine name and belongs to exactly one group', (
   const owner = new Map();
   for (const { key, value } of full) {
     const group = key.split('.').pop();
-    if (group === 'wipe' || group === 'identity') continue; // the shader's uniforms and the identity are not §2.4 pad properties
+    if (group === 'wipe' || group === 'identity') continue; // the shader's uniforms and the identity are not pad properties
     for (const prop of Object.keys(value.values)) {
-      assert.ok(ENGINE_PAD_PROPS.has(prop), `${prop} is a §2.4 pad property`);
+      assert.ok(ENGINE_PAD_PROPS.has(prop), `${prop} is an engine pad property`);
       assert.ok(!owner.has(prop), `${prop} is in ${owner.get(prop)} and ${group}`);
       owner.set(prop, group);
     }
@@ -208,23 +208,7 @@ test('transport: a media producer maps every field (layer keys, in/out → start
   assert.equal(mediaElapsed(rec, T + 4000), 1 + ((3 + 6 - 1) % 7), 'a loop wraps to the in point');
 });
 
-test('transport: a transport producer takes file and transport from its live record; others have none', () => {
-  const producer = { type: 'transport', live: 'media.main.live' };
-  const live = { file: 'media/a.mp4', title: 'a.mp4', itemKind: 'video', blank: false, paused: false, position: 2, startedAt: T, start: 0.5, end: 9, loop: true, volume: 80, speed: 2, duration: 12, visible: true };
-  const layerKeys = { paused: true, position: 99, loop: false, speed: 0.5, in: 4, out: 5 };
-  assert.deepEqual(layerTransport('main', 10, 'b', producer, layerKeys, { startedAt: T + 999, duration: 30, live }), [{
-    key: 'gst.producer.ly=main=10=b.transport',
-    value: { file: 'media/a.mp4', paused: false, position: 2, startedAt: T, speed: 2, loop: true, start: 0.5, end: 9, duration: 12 },
-  }]);
-  // A blank record holds like a paused one, so the engine's playhead stays on the channel's.
-  const blank = { ...live, blank: true };
-  const rec = transportRecord(producer, {}, { live: blank });
-  assert.equal(rec.paused, true);
-  assert.equal(mediaElapsed(rec, T + 5000), mediaElapsed(blank, T + 5000));
-  // The record's duration wins; the caller's is the fallback.
-  assert.equal(transportRecord(producer, {}, { live: { ...live, duration: 0 }, duration: 30 }).duration, 30);
-  // No record yet, or a producer without a clip: no transport key.
-  assert.deepEqual(layerTransport('main', 10, 'a', producer, {}, {}), []);
+test('transport: only a media clip has a transport', () => {
   for (const p of [null, { type: 'color', color: '#000000' }, { type: 'page', url: 'x' }, { type: 'input', input: 'cam1' }, { type: 'route', channel: 'aux' }]) {
     assert.deepEqual(layerTransport('main', 10, 'a', p, { position: 1 }, { startedAt: T }), []);
   }

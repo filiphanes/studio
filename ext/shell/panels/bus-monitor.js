@@ -7,6 +7,7 @@ import { isInternal } from '@studio/bus';
 import { copyText, pad, useStyle } from '../common.js';
 
 export const icon = 'bus'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'system';
 
 const { label } = van.tags;
 

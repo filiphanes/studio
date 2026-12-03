@@ -1,5 +1,5 @@
 /**
- * Playout Outputs panel: the streams of one channel (`playout.<c>.output.<o>`, GSTREAMER.md §2.5).
+ * Playout Outputs panel: the streams of one channel (`playout.<c>.output.<o>`).
  *
  * An output runs only while its `.on` is true; turning it on is a plain press and turning it off is held,
  * because stopping a stream is destructive. The row follows the record, the read-only `.status` (state, kbps
@@ -9,36 +9,36 @@
  * never write another channel's keys.
  */
 export const icon = 'upload'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'configure';
 import { defaultsFor } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
 import { idFrom } from '@studio/subject';
 import { createTable } from '@studio/table';
-import { clearSelection, isSelected, selectOutput, selection } from '../selection.js';
+import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
 import { CONSUMER_DRAFT, CONSUMER_TEMPLATES } from '../pipelines.js';
+import { engineNotice } from '../engine-notice.js';
 
 const OUTPUT_KEY = /^playout\.([^.]+)\.output\.([^.]+)(?:\.(on|status))?$/;
-const OUTPUT_KINDS = ['srt', 'rtsp', 'rtmp', 'record', 'ndi', 'decklink', 'custom'];
-const LED_STATE = { idle: '', starting: 'warn', live: 'err', retry: 'warn', error: 'err', unavailable: 'warn' };
+const OUTPUT_KINDS = ['srt', 'rtsp', 'rtmp', 'record', 'ndi', 'decklink', 'screen', 'custom'];
 
 const CSS = `
-.po { display:flex; flex-direction:column; height:100%; min-height:0; position:relative; }
-.po-banner { flex:none; display:none; align-items:center; gap:7px; padding:5px 8px;
-  background:color-mix(in srgb, var(--warn) 16%, var(--bg)); border-bottom:1px solid color-mix(in srgb, var(--warn) 55%, transparent);
-  color:var(--warn); font:700 11px/1.2 var(--sans); letter-spacing:.04em; }
-.po-banner.show { display:flex; }
+.po { position:relative; }
 .po-body { flex:1; min-height:0; display:flex; flex-direction:column; }
 .po.offline .po-body { opacity:.65; }
 .po-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .po-state { display:flex; flex-direction:column; justify-content:center; gap:1px; min-width:0; }
 .po-state-line { display:flex; align-items:center; gap:5px; min-width:0; }
 .po-state-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-dim); }
-.po-state.live .po-state-text { color:var(--tally); font-weight:700; }
 .po-state.error .po-state-text, .po-state.unavailable .po-state-text { color:var(--err-text); }
 .po-kbps { flex:none; font:600 10px/1 var(--mono); color:var(--text-faint); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .po-error { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:10px/1.15 var(--mono); color:var(--err-text); }
 .po-on { --h:24px; }
-.po-on.holding::part(button) { color:#fff; background:color-mix(in srgb, var(--err) calc(var(--hold, 0) * 100%), var(--header-2)); }
+.po-on.holding::part(button) { color:var(--text); background:color-mix(in srgb, var(--err) calc(var(--hold, 0) * 100%), var(--header-2)); }
+/* On air is the row's red bar and tint; the status light shows health only (ctx.ui.healthLevel). */
+.po-tbl .sc-tbl-body > .sc-tbl-row { position:relative; }
+.po-tbl .sc-tbl-body > .sc-tbl-row.is-live { background:color-mix(in srgb, var(--tally) 12%, var(--panel)); }
+.po-tbl .sc-tbl-body > .sc-tbl-row.is-live::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:1; pointer-events:none; background:var(--tally); }
 `;
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
@@ -48,13 +48,9 @@ function stateLabel(t, state) {
   const text = t(key);
   return text === key ? String(state) : text;
 }
-function engineLabel(t, state) {
-  const key = `engine.${state}`;
-  const text = t(key);
-  return text === key ? String(state ?? '—') : text;
-}
 
 export function mount(container, ctx) {
+  const { clearSelection, isSelected, selectOutput, selection } = playoutSelection(ctx); // the layout's selection
   const { h } = ctx.ui;
   const { t } = ctx;
   const saved = ctx.state.get() ?? {};
@@ -70,17 +66,13 @@ export function mount(container, ctx) {
   const write = (key, value) => ctx.kv.write(key, value, { message: t('outputs.writeError') });
   const editField = (r, prop) => channel && fieldEdit(ctx, { key: keyOf(r.id), record: r.record, prop, message: t('outputs.writeError') });
 
-  // ── engine banner: the backend, then `playout.engine` (state and GPU) ──
-  const banner = h('div', { class: 'po-banner', role: 'status' }, h('sc-led', { state: 'warn', pulse: '' }), h('span', {}));
-  const bannerText = banner.lastElementChild;
+  // ── engine banner: the backend, then the engine's own records (`ext.gst`, `gst.status`) ──
+  const bannerText = h('span', {});
+  const banner = ctx.ui.Banner({ class: 'po-banner', level: 'warn', hidden: true }, bannerText);
   function updateBanner() {
-    const engine = ctx.kv.get('playout.engine');
-    let text = '';
-    if (!backendOnline) text = t('offline');
-    else if (isObj(engine) && engine.state !== 'running') text = t('io.engineNotRunning', { state: engineLabel(t, engine.state) });
-    else if (isObj(engine) && engine.gpu?.software === true) text = t('io.engineSoftware');
+    const text = engineNotice(t, { online: backendOnline, ext: ctx.kv.get('ext.gst'), status: ctx.kv.get('gst.status') });
     bannerText.textContent = text;
-    banner.classList.toggle('show', !!text);
+    banner.hidden = !text;
   }
 
   /** An on/off toggle whose off direction is held: a press turns on, a 550 ms hold turns off. */
@@ -152,6 +144,7 @@ export function mount(container, ctx) {
     onRowClick: (r) => {
       if (!isSelected(selection.get(), 'output', channel, r.id)) selectOutput(channel, r.id);
     },
+    rowClass: (r) => (r.status?.state === 'live' ? 'is-live' : ''),
     state: ctx.state,
     store: 'outputCols',
     columns: [
@@ -209,19 +202,21 @@ export function mount(container, ctx) {
     },
   });
 
-  const root = h('div', { class: 'po' }, h('style', {}, CSS), banner, h('div', { class: 'po-body' }, table.el));
+  const root = h('div', { class: 'po sc-view' }, h('style', {}, CSS), banner, h('div', { class: 'po-body' }, table.el));
   container.append(root);
 
   function statusCell(r) {
     const status = isObj(r.status) ? r.status : null;
     const state = typeof status?.state === 'string' ? status.state : r.on ? 'starting' : 'idle';
-    const ledState = LED_STATE[state] ?? '';
-    const led = h('sc-led', { ...(ledState ? { state: ledState } : {}), ...(state === 'starting' || state === 'retry' ? { pulse: '' } : {}) });
+    const level = ctx.ui.healthLevel(state);
+    const led = h('sc-led', { ...(level ? { state: level } : {}), ...(state === 'starting' || state === 'retry' ? { pulse: '' } : {}) });
     const line = h('div', { class: 'po-state-line' }, led, h('span', { class: 'po-state-text' }, stateLabel(t, state)));
     const kbps = Number(status?.kbps);
     if (Number.isFinite(kbps)) line.append(h('span', { class: 'po-kbps' }, t('outputs.kbps', { kbps: Math.round(kbps) })));
-    const cell = h('div', { class: `po-state ${state}`, title: status?.error ? String(status.error) : stateLabel(t, state) }, line);
-    if (status?.error) cell.append(h('div', { class: 'po-error', title: String(status.error) }, String(status.error)));
+    // A screen output on an engine without a window server says so in the operator's language.
+    const error = status?.code === 'window-server' ? t('outputs.screen.noWindowServer') : status?.error ? String(status.error) : '';
+    const cell = h('div', { class: `po-state ${state}`, title: error || stateLabel(t, state) }, line);
+    if (error) cell.append(h('div', { class: 'po-error', title: error }, error));
     return cell;
   }
 
@@ -301,6 +296,8 @@ export function mount(container, ctx) {
     if (kind === 'ndi') return { ndiName: name };
     // A recording writes one MPEG-TS file under the files folder; the Inspector edits the path.
     if (kind === 'record') return { file: `record-${id || 'output'}.ts` };
+    // A screen output is a full-screen window on the hub's primary display until the Inspector picks one.
+    if (kind === 'screen') return { screenMode: 'fullscreen' };
     // A custom output starts as a valid, quiet video-only chain with the required entry element; the
     // operator replaces it with their own pipeline (the draft lives in ../pipelines.js).
     if (kind === 'custom') {
@@ -382,7 +379,8 @@ export function mount(container, ctx) {
     channelsReady = true;
     channelsSettled();
   });
-  ctx.kv.watch('playout.engine', updateBanner);
+  ctx.kv.watch('ext.gst', updateBanner);
+  ctx.kv.watch('gst.status', updateBanner);
   const offSelection = selection.on(schedule);
   ctx.backend.onChange((up) => {
     backendOnline = up;

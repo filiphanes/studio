@@ -12,8 +12,9 @@
  * The selected id, like the open/help state, is view state (`ctx.state`), not KV.
  */
 export const icon = 'actions'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'configure';
 
-import { confirmDialog, promptDialog } from '@studio/ui-kit';
+import { promptDialog } from '@studio/ui-kit';
 import { idFrom } from '@studio/subject';
 import { CSS } from '../style.js';
 import { emptyRule, outputLabel, preview, ruleKey } from '../common.js';
@@ -259,17 +260,9 @@ export function mount(el, ctx) {
     }
   };
 
+  // The row's trash button is press-and-hold, so holding it is the confirmation.
   const remove = async (id) => {
-    const rule = rules.get(id);
-    if (!rule) return;
-    const ok = await confirmDialog({
-      title: t('deleteTitle'),
-      message: t('deleteMessage', { name: rule.name ?? id }),
-      okLabel: t('common.delete'),
-      cancelLabel: t('common.cancel'),
-      danger: true,
-    });
-    if (!ok) return;
+    if (!rules.get(id)) return;
     if (id === openId) await saveNow();
     await ctx.kv.delete(ruleKey(id)).catch(writeError);
     if (id === openId) setOpen(null);
@@ -430,7 +423,7 @@ export function mount(el, ctx) {
       { class: 'lg-acts' },
       ctx.ui.IconBtn({ class: 'lg-act', icon: 'check', title: t('test'), onClick: () => runRule(id, { test: true, open: true }) }),
       ctx.ui.IconBtn({ class: 'lg-act', icon: 'copy', title: t('duplicate'), onClick: () => duplicate(id) }),
-      ctx.ui.IconBtn({ class: 'lg-act del', icon: 'trash', title: t('delete'), onClick: () => remove(id) }),
+      ctx.ui.IconBtn({ class: 'lg-act del', icon: 'trash', title: t('delete'), hold: true, onClick: () => remove(id) }),
     );
     if (isOpen) head.append(en, toggle, nameInput, status, run, actions);
     else head.append(en, toggle, run, actions);
@@ -538,7 +531,7 @@ export function mount(el, ctx) {
     conflictEl.replaceChildren(
       span(t('conflict')),
       button({ type: 'button', class: 'sc-btn sc-btn-xs', onclick: reloadRule }, t('reload')),
-      button({ type: 'button', class: 'sc-btn sc-btn-xs sc-btn-danger', onclick: overwriteRule }, t('overwrite')),
+      button({ type: 'button', class: 'sc-btn sc-btn-xs is-danger', onclick: overwriteRule }, t('overwrite')),
     );
   };
 
@@ -696,7 +689,6 @@ export function mount(el, ctx) {
   filterInput.el.classList.add('lg-filter');
   countText = ctx.header.addText('', { mono: true, title: t('countTitle') });
   countText.el.hidden = true;
-  ctx.header.addSpacer();
   const helpBtn = ctx.header.addToggle({
     icon: 'info',
     title: t('helpTitle'),
@@ -707,6 +699,7 @@ export function mount(el, ctx) {
       renderHelp();
     },
   });
+  ctx.header.addSpacer();
   ctx.header.addButton({ icon: 'plus', title: t('add'), onClick: createRule });
 
   renderHelp();

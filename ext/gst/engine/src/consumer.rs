@@ -1,4 +1,4 @@
-//! Consumers (GST.md §5): every output is its own pipeline reading one Channel's mixed output.
+//! Consumers: every output is its own pipeline reading one Channel's mixed output.
 //!
 //! A Consumer is another process-isolated pipeline:
 //!
@@ -9,6 +9,9 @@
 //!
 //! Nothing else in the engine learns what SRT, RTMP, NDI, DeckLink, a file or a custom pipeline looks like: the pipeline string is a template the UI fills, and this module only
 //! links the channel's two normalized outputs to the chain's named `in_v`/`in_a` entry elements.
+//!
+//! A `screen` consumer is the one chain the engine writes itself: `glimagesink` (and, with audio, the machine's
+//! default audio device), drawing into a window the engine places on a monitor (`screen.rs`).
 //!
 //! A changed spec replaces the Consumer (NULL, drop, spawn); a consumer never holds a Channel back. A
 //! `mount` hands the same pipeline to the engine's RTSP server instead of running it here, so `rtsp serve`
@@ -23,6 +26,7 @@ use serde::Deserialize;
 
 use crate::channel::{MediaKind, source_output};
 use crate::engine_context;
+use crate::screen::{self, WindowSpec};
 
 /// What a consumer carries.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -57,9 +61,14 @@ pub enum ConsumerKind {
         #[serde(default)]
         mount: Option<String>,
     },
+    /// The channel on one of the hub machine's monitors: `glimagesink` in an engine-placed window.
+    Screen {
+        #[serde(flatten)]
+        window: WindowSpec,
+    },
 }
 
-/// The accepted stream modes (NDI and DeckLink use them).
+/// The accepted stream modes (NDI, DeckLink and screen outputs use them).
 pub const STREAM_MODES: [&str; 3] = ["audio_video", "video", "audio"];
 
 impl ConsumerSpec {
@@ -97,12 +106,22 @@ impl ConsumerSpec {
             self.stream,
             STREAM_MODES.join(", ")
         );
-        let ConsumerKind::Pipeline { pipeline, .. } = &self.kind;
-        ensure!(
-            !pipeline.trim().is_empty(),
-            "consumer {:?} has an empty pipeline",
-            self.id
-        );
+        match &self.kind {
+            ConsumerKind::Pipeline { pipeline, .. } => ensure!(
+                !pipeline.trim().is_empty(),
+                "consumer {:?} has an empty pipeline",
+                self.id
+            ),
+            ConsumerKind::Screen { window } => {
+                window.validate(&self.id)?;
+                ensure!(
+                    self.video(),
+                    "consumer {:?}: a screen output carries video (stream {:?})",
+                    self.id,
+                    self.stream
+                );
+            }
+        }
         Ok(())
     }
 
@@ -119,6 +138,8 @@ impl ConsumerSpec {
 pub struct Consumer {
     spec: ConsumerSpec,
     pipeline: Option<gst::Pipeline>,
+    /// A screen output's window; dropped after the pipeline, so the sink never draws into a closed window.
+    window: Option<screen::Window>,
     /// Every element of the running pipeline by name (the WHEP registry attaches to its tees).
     elements: BTreeMap<String, gst::Element>,
 }
@@ -135,6 +156,7 @@ impl Consumer {
                     return Ok(Self {
                         spec: spec.clone(),
                         pipeline: None,
+                        window: None,
                         elements: BTreeMap::new(),
                     });
                 }
@@ -142,6 +164,16 @@ impl Consumer {
                 Ok(Self {
                     spec: spec.clone(),
                     pipeline: Some(pipeline),
+                    window: None,
+                    elements,
+                })
+            }
+            ConsumerKind::Screen { window } => {
+                let (pipeline, elements, window) = build_screen(spec, window)?;
+                Ok(Self {
+                    spec: spec.clone(),
+                    pipeline: Some(pipeline),
+                    window,
                     elements,
                 })
             }
@@ -197,6 +229,7 @@ impl Drop for Consumer {
         if let Some(pipeline) = &self.pipeline {
             let _ = pipeline.set_state(gst::State::Null);
         }
+        self.window.take();
     }
 }
 
@@ -272,6 +305,56 @@ fn build_pipeline(
         link_input(&pipeline, &spec.id, "a", &audio, &elements["in_a"], "in_a")?;
     }
     Ok((pipeline, elements))
+}
+
+/// The chain of a screen output: `glimagesink` for the picture and, with audio, the default audio device.
+pub fn screen_chain(audio: bool) -> String {
+    let video = "glimagesink name=in_v force-aspect-ratio=true";
+    if audio {
+        format!("{video}  audioconvert name=in_a ! audioresample ! autoaudiosink")
+    } else {
+        video.to_string()
+    }
+}
+
+/// A screen consumer: the generated chain, its window, and the sink's clock mode.
+///
+/// Without audio the sink is **not clock-synced**: it shows each frame as the channel mixes it, the lowest
+/// latency a local monitor can have. With audio both sinks are synced for lip-sync, and the video queue holds a
+/// second of frames instead of two: the audio sink adds about 200 ms of pipeline latency, and a synced sink
+/// behind the two-frame leaky queue every other consumer uses showed one frame in ten (5 fps from a 50 fps
+/// channel; measured with `glimagesink` and `autoaudiosink` on macOS).
+fn build_screen(
+    spec: &ConsumerSpec,
+    window_spec: &WindowSpec,
+) -> anyhow::Result<(
+    gst::Pipeline,
+    BTreeMap<String, gst::Element>,
+    Option<screen::Window>,
+)> {
+    // The window first: without one (no window server) nothing is built.
+    let window = screen::open(window_spec, &spec.id)?;
+    let (pipeline, elements) = build_pipeline(spec, &screen_chain(spec.audio()))?;
+    let sink = &elements["in_v"];
+    sink.set_property("sync", spec.audio());
+    if spec.audio() {
+        let queue = pipeline
+            .by_name("v_queue")
+            .ok_or_else(|| anyhow!("consumer {:?}: no video queue", spec.id))?;
+        queue.set_property("max-size-buffers", 0u32);
+        queue.set_property("max-size-time", gst::ClockTime::SECOND.nseconds());
+    }
+    if let Some(handle) = window.handle() {
+        let overlay = sink
+            .dynamic_cast_ref::<gstreamer_video::VideoOverlay>()
+            .ok_or_else(|| anyhow!("consumer {:?}: glimagesink has no video overlay", spec.id))?;
+        // SAFETY: the handle is the content view of the window this consumer owns; the window outlives the
+        // pipeline (Drop stops the pipeline first).
+        unsafe {
+            gstreamer_video::prelude::VideoOverlayExtManual::set_window_handle(overlay, handle)
+        };
+    }
+    Ok((pipeline, elements, Some(window)))
 }
 
 /// Adds one `intersrc ! queue ! <entry>` branch to `pipeline`.

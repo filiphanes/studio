@@ -1,5 +1,5 @@
 /**
- * Playout Channels panel: the extension's mix outputs (`channel.playout.<c>`, GSTREAMER.md §2.5).
+ * Playout Channels panel: the extension's mix outputs (`channel.playout.<c>`).
  *
  * A channel is an instance, not a view: its record carries the format, order and tally, and its layers,
  * outputs, master and processor live under `playout.<c>.`. This panel is the one place that adds and removes
@@ -10,11 +10,12 @@
  * keeps no mirror: the table renders what the watch delivers.
  */
 export const icon = 'frame'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'configure';
 import { defaultsFor } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
 import { idFrom } from '@studio/subject';
 import { createTable } from '@studio/table';
-import { clearSelection, isSelected, selectChannel, selection } from '../selection.js';
+import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
 
 const CHANNEL_KEY = /^channel\.playout\.([^.]+)$/;
@@ -29,22 +30,22 @@ const PRESETS = [
 ];
 
 const CSS = `
-.ch { display:flex; flex-direction:column; height:100%; min-height:0; }
 .ch-body { flex:1; min-height:0; display:flex; flex-direction:column; }
 .ch-tbl .sc-tbl-body > .sc-tbl-row { position:relative; }
-.ch-tbl .sc-tbl-body > .sc-tbl-row::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:1; pointer-events:none; background:transparent; }
-.ch-tbl .sc-tbl-body > .sc-tbl-row.air::before { background:var(--tally); }
+.ch-tbl .sc-tbl-body > .sc-tbl-row.is-live { background:color-mix(in srgb, var(--tally) 12%, var(--panel)); }
+.ch-tbl .sc-tbl-body > .sc-tbl-row.is-live::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:1; pointer-events:none; background:var(--tally); }
 .ch-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ch-num { font:600 11px/1.2 var(--mono); color:var(--text); font-variant-numeric:tabular-nums; }
 .ch-tally { font:600 10.5px/1.2 var(--mono); color:var(--text-faint); }
 .ch-tally.on { color:var(--text); }
 .ch-layers { font:600 11px/1.2 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; }
-.ch-layers.air { color:var(--tally); }
+.ch-layers.is-live { color:var(--tally); }
 `;
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 export function mount(container, ctx) {
+  const { clearSelection, isSelected, selectChannel, selection } = playoutSelection(ctx); // the layout's selection
   const { h } = ctx.ui;
   const { t } = ctx;
   const records = new Map(); // channel id → record
@@ -63,7 +64,7 @@ export function mount(container, ctx) {
     onRowClick: (r) => {
       if (!isSelected(selection.get(), 'channel', r.id, null)) selectChannel(r.id);
     },
-    rowClass: (r) => (Array.isArray(r.live?.onAir) && r.live.onAir.length ? 'air' : ''),
+    rowClass: (r) => (Array.isArray(r.live?.onAir) && r.live.onAir.length ? 'is-live' : ''),
     state: ctx.state,
     store: 'channelCols',
     columns: [
@@ -169,7 +170,7 @@ export function mount(container, ctx) {
     },
   });
 
-  const root = h('div', { class: 'ch' }, h('style', {}, CSS), h('div', { class: 'ch-body' }, table.el));
+  const root = h('div', { class: 'ch sc-view' }, h('style', {}, CSS), h('div', { class: 'ch-body' }, table.el));
   container.append(root);
 
   /** One numeric field of the record; the unit lives in the header and the title, never in a combined cell. */
@@ -185,7 +186,7 @@ export function mount(container, ctx) {
     const title = list.length
       ? `${t('schemas.channelLive.layers')}: ${list.join(', ')}${onAir.length ? ` · ${t('schemas.channelLive.onAir')}: ${onAir.join(', ')}` : ''}`
       : t('schemas.channelLive.layers');
-    return h('span', { class: `ch-layers${onAir.length ? ' air' : ''}`, title }, list.length ? String(list.length) : '—');
+    return h('span', { class: `ch-layers${onAir.length ? ' is-live' : ''}`, title }, list.length ? String(list.length) : '—');
   }
 
   /** The rows the table renders: records sorted by `order`, then name. The live record may lag. */

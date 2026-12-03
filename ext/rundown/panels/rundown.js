@@ -4,13 +4,13 @@
  *  - Header: rundown picker (the shared active list, KV rundown.active), a ⋯ menu (new rundown,
  *    import a LenVerse setlist as song cues, rename, delete), and the GO transport (the
  *    promoted GO — the next cue's title lives in its tooltip — plus back and reset).
- *  - Rows: numbered; click selects (the Cue panel follows the page-shared selection), Enter or
+ *  - Rows: numbered; click selects (the Inspector follows the layout's selection), Enter or
  *    double-click fires that cue now (jump), the row's buttons fire, toggle "continue automatically",
  *    and open the ⋯ quick menu (rename in place, enable, duplicate, remove); drag or Alt+↑/↓ reorders
  *    (including below the last row), Delete removes. A cue dropped from another panel (the song
  *    library, the media library, the OGraf Browser) is inserted where it lands. A cue with no title
  *    is named by its content.
- *    The last row is Add cue: it appends an empty cue and opens it in the Cue panel.
+ *    The last row is Add cue: it appends an empty cue and opens it in the Inspector.
  *    The detail line names the content (song path, verse, graphic, level); ⚠ marks an incomplete
  *    action and ⟶ the auto-continue wait. Red bar = playhead, green = next, blue = selection.
  *    The list scrolls itself to keep the next cue in view. When the engine stops answering, the list
@@ -21,16 +21,18 @@
  *  owns the playhead.
  */
 export const icon = 'list'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'sequence';
 import { openMenu } from '@studio/ui-kit';
 import { cueDrop, hasCueDrop, inlineEdit } from '@studio/ui-kit';
 import { idFrom } from '@studio/subject';
-import { cueIncomplete, detailOf, iconOf, nameOf, newCueId, rundown, selection, summaryOf } from '../common.js';
+import { cueIncomplete, cueSelection, detailOf, iconOf, nameOf, newCueId, rundown, summaryOf } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
   const { cx } = ctx.ui;
   const { div, span, button } = van.tags;
   const R = rundown(ctx);
+  const selection = cueSelection(ctx); // the layout's selection: a picked cue opens in the Inspector
 
   const lists = van.state([]); // [{ id, name, items }] from KV rundown.list.>
   const activeId = van.state(null); // KV rundown.active
@@ -283,9 +285,9 @@ export function mount(el, ctx) {
   };
   const addCue = () => {
     if (!active()) return;
-    const c = { id: newCueId(items()), actions: [] }; // no title: the row derives one, the Cue panel starts empty
+    const c = { id: newCueId(items()), actions: [] }; // no title: the row derives one, the cue editor starts empty
     R.mutate(activeId.val, (rec) => (rec.items.push(c), rec));
-    selection.set({ cueId: c.id }); // the Cue panel opens it when the watch echoes
+    selection.set({ cueId: c.id }); // the Inspector opens it when the watch echoes
     status.textContent = t('cue.added', { title: cueName(c) });
   };
 
@@ -332,7 +334,7 @@ export function mount(el, ctx) {
     const idx = () => (row ? rows().indexOf(row) : i0);
     const detail = detailOf(c, t, R.cues.list());
     const tech = summaryOf(c);
-    const incomplete = cueIncomplete(c);
+    const incomplete = cueIncomplete(c, R.cues.list());
     const followTitle = () => (c.continue === 'follow' ? `${followOf(c).title} · ${t('cue.followOff')}` : t('cue.follow'));
     const tooltip = () =>
       [cueName(c), tech, followTitle(), incomplete ? t('cue.incompleteCue') : '', !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
@@ -375,7 +377,7 @@ export function mount(el, ctx) {
       const r = e.currentTarget.getBoundingClientRect();
       return e.clientY > r.top + r.height / 2;
     };
-    // "Continue automatically" is a toggle in the row (the Cue panel keeps only its wait); the row's own
+    // "Continue automatically" is a toggle in the row (the cue editor keeps only its wait); the row's own
     // buttons stay visible, so the control is reachable without hovering.
     const followBtn = ctx.ui.IconBtn({
       class: 'rd-act follow',
@@ -507,11 +509,11 @@ export function mount(el, ctx) {
         },
         () => {
           R.cues.version.val; // a backend registered a cue item: row icons and detail lines follow
-          if (!lists.val.length) return div({ class: 'rd-hint' }, t('rundown.none'));
-          if (!active()) return div({ class: 'rd-hint' }, t('rundown.pick'));
+          if (!lists.val.length) return ctx.ui.Empty(t('rundown.none'));
+          if (!active()) return ctx.ui.Empty(t('rundown.pick'));
           return div(
             { class: 'rd-list' },
-            items().length ? div({ class: 'rd-rows' }, items().map((c, i) => Row(c, i))) : div({ class: 'rd-hint' }, t('rundown.empty')),
+            items().length ? div({ class: 'rd-rows' }, items().map((c, i) => Row(c, i))) : ctx.ui.Empty(t('rundown.empty')),
             AddCueRow(),
           );
         },
@@ -537,7 +539,8 @@ export function mount(el, ctx) {
         h.el,
         [
           { icon: 'plus', label: t('rundown.newList'), onClick: newList },
-          { icon: 'upload', label: t('rundown.import'), onClick: () => importSetlist(h.el, kb) },
+          // What extensions offer as whole lists (`rundown.import`): a setlist, a playlist…
+          ...R.cues.imports().map((src) => ({ icon: src.icon ?? 'upload', label: src.title, onClick: () => importFrom(src, h.el, kb) })),
           { icon: 'edit', label: t('rundown.rename'), disabled: !active(), onClick: renameList },
           '-',
           { icon: 'trash', label: t('rundown.delete'), disabled: !active(), onClick: deleteList },
@@ -551,7 +554,7 @@ export function mount(el, ctx) {
   // is GO's tooltip (the header has no room for a second line). Back comes first, like PREV/NEXT.
   ctx.header.addSpacer();
   const backBtn = ctx.header.addButton({ icon: 'chevronLeft', title: t('rundown.backTitle'), disabled: true, onClick: () => ctx.commands.run('rundown.back') });
-  const goBtn = ctx.header.addButton({ label: 'GO', title: t('rundown.atEnd'), disabled: true, onClick: () => ctx.commands.run('rundown.go') });
+  const goBtn = ctx.header.addButton({ label: 'GO', title: t('rundown.atEnd'), variant: 'go', disabled: true, onClick: () => ctx.commands.run('rundown.go') });
   goBtn.el.classList.add('rd-go-hdr');
   const resetBtn = ctx.header.addButton({ icon: 'arrowUp', title: t('rundown.resetTitle'), disabled: true, hold: true, onClick: () => ctx.commands.run('rundown.reset') });
   function syncTransport() {
@@ -626,34 +629,32 @@ export function mount(el, ctx) {
       await ctx.kv.write('rundown.active', next ? next.id : '');
     }
   };
-  const importSetlist = async (anchor, kb) => {
+  /**
+   * Import one list an extension offers (`"contributes": { "rundown.import": { id: { request } } }`). The endpoint
+   * answers `[{ name, cues: [<cue drop payload>] }]`: each cue names the contributor's own cue item and its value,
+   * so the Rundown builds the cues exactly as for a drag & drop and knows nothing about the content.
+   */
+  const importFrom = async (src, anchor, kb) => {
     let res;
     try {
-      res = await R.request('lyrics.lists');
+      res = await R.request(src.request);
     } catch {
-      return ctx.toast?.(t('cue.lyricsDown'), 'error');
+      return ctx.toast?.(t('rundown.importDown', { source: src.title }), 'error');
     }
-    if (!Array.isArray(res) || !res.length) return ctx.toast?.(t('cue.noSetlists'), 'info');
+    const lists = Array.isArray(res) ? res.filter((l) => l && Array.isArray(l.cues)) : [];
+    if (!lists.length) return ctx.toast?.(t('rundown.importEmpty', { source: src.title }), 'info');
     openMenu(
       anchor,
-      res.map((l) => ({
+      lists.map((l) => ({
         icon: 'list',
-        label: `${l.name} (${l.songs?.length ?? 0})`,
+        label: `${l.name} (${l.cues.length})`,
         onClick: async () => {
-          const used = new Set();
-          const cues = (l.songs ?? []).map((s) => {
-            let id;
-            do id = `c-${Math.random().toString(36).slice(2, 8)}`;
-            while (used.has(id));
-            used.add(id);
-            // A song cue: load the song, then take its first verse (two parameter writes, in order).
-            const actions = [
-              { address: 'lyrics.song', value: s.path },
-              { address: 'lyrics.index', value: 0 },
-            ];
-            return { id, title: s.title || s.path, actions };
-          });
-          await createList(l.name, cues);
+          const cues = [];
+          for (const payload of l.cues) {
+            const cue = R.cueFrom(payload);
+            if (cue) cues.push({ id: newCueId(cues), ...cue });
+          }
+          await createList(String(l.name ?? src.title), cues);
           ctx.toast?.(t('rundown.imported', { name: l.name, n: cues.length }), 'info');
         },
       })),

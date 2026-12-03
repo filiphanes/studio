@@ -1,5 +1,5 @@
 /**
- * The audio contract of playout (PLAYOUT.md §2.5 "Audio"; STROM ST02): dB and linear conversion with the −200
+ * The audio contract of playout: dB and linear conversion with the −200
  * floor, the meter byte scale and frame, the neutral strip records and master processor, and the mapping from
  * those records to the element properties the graph builder sets. Pure ES module: no DOM, no NATS, no I/O.
  *
@@ -114,8 +114,8 @@ export function neutralMasterProcessor() {
 // ---- records to element properties (the graph builder sets these) ----
 
 /**
- * The gate's element properties. Its dB values pass through in dB: ST04 marks only the compressor's threshold as
- * linear. The property names follow ST04's `open-threshold`, in kebab case for the rest.
+ * The gate's element properties. Its dB values pass through in dB: only the compressor's threshold is marked as
+ * linear. The property names follow `open-threshold`, in kebab case for the rest.
  */
 export function gateElementProps(gate) {
   return {

@@ -23,4 +23,13 @@ __pycache__/
 # The gst engine: built and installed locally (ext/gst/install.mjs), never tracked.
 /ext/gst/bin/
 /ext/gst/runtime/
+/ext/gst/engine/target/
 /ext/gst/engine/.target/
+
+# Editor and agent tooling: per-machine, never tracked.
+.claude/
+.codegraph/
+.pi/
+.vscode/
+.mcp.json
+opencode.jsonc

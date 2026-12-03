@@ -17,7 +17,10 @@
         "actions": [
           {
             "address": "ograf.{channel}.cue.graphic",
-            "value": ""
+            "value": "",
+            "match": "ograf.*.*.graphic",
+            "show": "value",
+            "required": true
           },
           {
             "address": "ograf.{channel}.cue.playing",
@@ -26,6 +29,20 @@
         ],
         "match": "ograf.>",
         "order": 30
+      }
+    },
+    "shell.inspector": {
+      "source": {
+        "kinds": [
+          "ograf.source"
+        ],
+        "module": "inspect/source.js"
+      }
+    },
+    "library.source": {
+      "graphics": {
+        "icon": "grid",
+        "module": "library/graphics.js"
       }
     }
   },

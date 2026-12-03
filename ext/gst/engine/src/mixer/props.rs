@@ -1,23 +1,23 @@
-//! The mapping from a channel layer runtime's pad groups to `glvideomixer` pad properties (PLAYOUT §2.4, A11).
+//! The mapping from a channel layer runtime's pad groups to `glvideomixer` pad properties.
 //!
-//! A layer's groups (`identity`, `transform`, `look`, `visibility`, `transition`; `levels` is T34) arrive
+//! A layer's groups (`identity`, `transform`, `look`, `visibility`, `transition`; `levels` is not supported yet) arrive
 //! in the layer runtime record (`gst.channel.<c>.layer.<n>.pads.mix.sink_<p>`). The engine translates the whole pad
 //! state whenever one of them changes, because some properties come from more than one group and from the
 //! layer's transition:
 //!
-//! | §2.4 name | element property |
+//! | name | element property |
 //! | --- | --- |
 //! | `identity.layer` (and the side) | `zorder` = `layer · 4` for the outgoing side, `layer · 4 + 2` for the incoming one |
 //! | `transform.x`, `y`, `width`, `height`, `anchor-x`, `anchor-y` | `xpos`, `ypos`, `width`, `height` (output pixels) |
-//! | `transform.crop-*` (fractions of the source, A4) | `crop-left`, `crop-top`, `crop-right`, `crop-bottom` (source pixels) |
+//! | `transform.crop-*` (fractions of the source) | `crop-left`, `crop-top`, `crop-right`, `crop-bottom` (source pixels) |
 //! | `look.opacity` × `visibility.visibility` × the side's share of the transition | `alpha` |
 //! | `look.blend` | `blend-function-src-rgb`, `blend-function-dst-rgb` |
 //!
 //! The incoming side (`b`) draws above the outgoing one (`a`) so a mix is a true cross-dissolve; the two
 //! zorders differ by two so no other layer can fall between them. `dip` fades `a` out and then `b` in over
 //! the layers below (v1 has no separate transition-colour pad; the channel background is what shows). A
-//! `wipe` leaves both alphas at their own opacity and masks `b` in the `glshader` pass (`mixer::wipe`,
-//! ST06); `push` and `slide` move the pads and keep both opaque.
+//! `wipe` leaves both alphas at their own opacity and masks `b` in the `glshader` pass (`mixer::wipe`);
+//! `push` and `slide` move the pads and keep both opaque.
 //!
 //! The alpha of a transition is a *function of its progress*, not a linear value: `cut` steps at 1, `dip`
 //! is piecewise. It is therefore sampled over the tween (`crate::tween::bind_curve`), together with the
@@ -191,7 +191,7 @@ pub struct PadPlan {
     pub shift: Option<Shift>,
 }
 
-/// The sideways movement of `push` and `slide` (STROM.md ST06, §2.4): the base position, the frame width
+/// The sideways movement of `push` and `slide`: the base position, the frame width
 /// and whether `transition-reverse` swaps the direction.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shift {
@@ -225,10 +225,7 @@ fn transition_of(groups: &BTreeMap<String, Group>) -> (Style, f64, Option<TweenS
     };
     let name = group.text("transition-style", "cut");
     let style = Style::parse(name).unwrap_or_else(|| {
-        tracing::warn!(
-            name,
-            "the transition style is not applied yet (T50); cut is used"
-        );
+        tracing::warn!(name, "the transition style is not applied yet; cut is used");
         Style::Cut
     });
     let reverse = group
@@ -321,10 +318,7 @@ pub fn plan(
                 let name = group.text("blend", "normal");
                 let parsed = Blend::parse(name);
                 if parsed.is_none() {
-                    tracing::warn!(
-                        name,
-                        "blend mode is not supported yet (T34); normal is used"
-                    );
+                    tracing::warn!(name, "blend mode is not supported yet; normal is used");
                 }
                 parsed
             })

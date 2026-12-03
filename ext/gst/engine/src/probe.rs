@@ -1,6 +1,7 @@
-//! The engine's status, `gst.status` (PLAYOUT §2.3, EngineStatus): the GStreamer and GPU versions,
-//! the installed elements and encoders, and the hub clock. It is written at start and whenever the
-//! clock changes.
+//! The engine's status, `gst.status` (EngineStatus): the GStreamer and GPU versions,
+//! the installed elements and encoders, the hub clock and the display (whether a screen output can open a
+//! window, and the monitors). It is written at start, whenever the clock changes and when the monitors change
+//! (read every few seconds).
 
 use std::collections::BTreeMap;
 
@@ -15,12 +16,14 @@ use crate::kv;
 
 pub const STATUS_KEY: &str = "gst.status";
 
-/// The factories the playout graphs use (§2.5), the browser sources (§2.1, decision 8), the WebRTC
-/// and RTSP paths (§2.2, §2.3) and the channel mixer (`glvideomixer`, A11). Each is reported in `elements`.
+/// The factories the playout graphs use, the browser sources, the WebRTC
+/// and RTSP paths and the channel mixer (`glvideomixer`). Each is reported in `elements`.
 const ELEMENTS: &[&str] = &[
     "videotestsrc",
     "audiotestsrc",
     "videoconvert",
+    // A playout text input renders Pango markup with `textrender` (gst-plugins-base).
+    "textrender",
     "audioconvert",
     "audioresample",
     "capsfilter",
@@ -43,7 +46,7 @@ const ELEMENTS: &[&str] = &[
     "webrtcbin",
     "rtph264pay",
     "mp4mux",
-    // Outputs and networked inputs (§2.5, T26/ST12): an operator sees whether a kind is available.
+    // Outputs and networked inputs: an operator sees whether a kind is available.
     "srtsink",
     "srtsrc",
     "rtmp2sink",
@@ -54,7 +57,10 @@ const ELEMENTS: &[&str] = &[
     "h264parse",
     "aacparse",
     "rtpmp4gpay",
-    // Facility and LAN I/O (STROM.md ST10/ST11): optional runtimes, never a hard dependency.
+    // A screen output (screen.rs): the picture through glimagesink, the sound to the default audio device.
+    "glimagesink",
+    "autoaudiosink",
+    // Facility and LAN I/O: optional runtimes, never a hard dependency.
     "ndisrc",
     "ndisrcdemux",
     "ndisinkcombiner",
@@ -63,8 +69,8 @@ const ELEMENTS: &[&str] = &[
     "decklinkvideosink",
     "decklinkaudiosrc",
     "decklinkaudiosink",
-    // Strom's audio DSP elements, linked statically from gst-plugin-stromdsp (STROM.md ST01; the
-    // master chain and the layer strip of PLAYOUT §2.5 use them from ST03/ST04 on).
+    // Strom's audio DSP elements, linked statically from gst-plugin-stromdsp (the
+    // master chain and the layer strip use them).
     "stromdsp-gate",
     "stromdsp-compressor",
     "stromdsp-equalizer",
@@ -79,7 +85,7 @@ const ELEMENTS: &[&str] = &[
     "stromdsp-broadcastprocessor",
 ];
 
-/// Video encoders the outputs can use (§2.2). The installed ones are reported in `encoders.video`.
+/// Video encoders the outputs can use. The installed ones are reported in `encoders.video`.
 const VIDEO_ENCODERS: &[&str] = &[
     "x264enc",
     "x265enc",
@@ -107,9 +113,9 @@ const AUDIO_ENCODERS: &[&str] = &[
     "lamemp3enc",
 ];
 
-/// The GPU the channel mixer renders on, as `gst.status.gpu` reports it (§2.3, A6): the backend is `gl` (the
+/// The GPU the channel mixer renders on, as `gst.status.gpu` reports it: the backend is `gl` (the
 /// mixer's GL context on Apple's OpenGL, Mesa or a GPU driver), `adapter` is the GL renderer and `version` the GL
-/// version of that context. `software` is always false: there is no software GL fallback (A11).
+/// version of that context. `software` is always false: there is no software GL fallback.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GpuInfo {
     pub backend: &'static str,
@@ -219,8 +225,13 @@ impl EngineStatic {
 
 /// The EngineStatus record. `gpu` is null when no adapter matches, `clock` is null before the first
 /// hub-clock sample.
-pub fn engine_status(st: &EngineStatic, clock: Option<ClockSample>) -> serde_json::Value {
+pub fn engine_status(
+    st: &EngineStatic,
+    clock: Option<ClockSample>,
+    display: &serde_json::Value,
+) -> serde_json::Value {
     json!({
+        "display": display,
         "version": st.version,
         "gstreamer": st.gstreamer,
         "gpu": st.gpu.as_ref().map(|gpu| json!({
@@ -236,20 +247,51 @@ pub fn engine_status(st: &EngineStatic, clock: Option<ClockSample>) -> serde_jso
     })
 }
 
-/// Writes `gst.status` now and again whenever the hub clock's best sample changes.
+/// `gst.status.display`: whether a screen output can open a window (`available`), whether the engine places it
+/// on the chosen monitor or the sink opens its own (`placement`: `native` or `sink`), and the monitors in the
+/// order a screen output's `display` counts them.
+pub fn display_status() -> serde_json::Value {
+    json!({
+        "available": crate::screen::available(),
+        "placement": crate::screen::placement(),
+        "screens": crate::screen::screens(),
+    })
+}
+
+/// How often the monitors are read again (a monitor plugged in or out shows up within this).
+const DISPLAY_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Writes `gst.status` now, whenever the hub clock's best sample changes and whenever the display changes.
 pub async fn run(
     store: Store,
     statics: EngineStatic,
     mut clock: watch::Receiver<Option<ClockSample>>,
 ) {
+    let read_display = || async {
+        tokio::task::spawn_blocking(display_status)
+            .await
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let mut display = read_display().await;
+    let mut written: Option<serde_json::Value> = None;
+    let mut poll = tokio::time::interval(DISPLAY_POLL);
+    poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         let sample = *clock.borrow_and_update();
-        let status = engine_status(&statics, sample);
-        if let Err(err) = kv::put_json(&store, STATUS_KEY, &status).await {
-            tracing::warn!(%err, "cannot write gst.status");
+        let status = engine_status(&statics, sample, &display);
+        if written.as_ref() != Some(&status) {
+            match kv::put_json(&store, STATUS_KEY, &status).await {
+                Ok(_) => written = Some(status),
+                Err(err) => tracing::warn!(%err, "cannot write gst.status"),
+            }
         }
-        if clock.changed().await.is_err() {
-            return;
+        tokio::select! {
+            changed = clock.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            _ = poll.tick() => display = read_display().await,
         }
     }
 }

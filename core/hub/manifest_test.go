@@ -131,10 +131,13 @@ func TestReservedIDs(t *testing.T) {
 func TestDiscoverPanels(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "panels"), 0o755)
-	os.WriteFile(filepath.Join(dir, "panels", "operator.js"), []byte("/** doc */\nexport const icon = 'lyrics';\nexport function mount() {}\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "panels", "plain.js"), []byte("export function mount() {}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "panels", "operator.js"), []byte("/** doc */\nexport const icon = 'lyrics';\nexport const role = 'operate';\nexport function mount() {}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "panels", "plain.js"), []byte("export const role = 'juggle';\nexport function mount() {}\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "panels", "notes.txt"), []byte("x"), 0o644)
-	man := manifest{Panels: json.RawMessage(`[{"id":"plain","icon":"grid"},{"id":"extra","module":"./extra.js"}]`)}
+	man := manifest{
+		Panels:      json.RawMessage(`[{"id":"plain","icon":"grid"},{"id":"extra","module":"./extra.js"}]`),
+		Contributes: json.RawMessage(`{"shell.inspector":{"cue":{"kinds":["x.cue"],"module":"inspect/cue.js"}},"rundown.cue":{"song":{"address":"x.song"}}}`),
+	}
 	got := map[string]map[string]any{}
 	for _, p := range man.panels(dir) {
 		got[str(p, "id")] = p
@@ -142,8 +145,11 @@ func TestDiscoverPanels(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("panels = %v", got)
 	}
-	if str(got["operator"], "module") != "panels/operator.js" || str(got["operator"], "icon") != "lyrics" {
+	if str(got["operator"], "module") != "panels/operator.js" || str(got["operator"], "icon") != "lyrics" || str(got["operator"], "role") != "operate" {
 		t.Errorf("operator = %v", got["operator"])
+	}
+	if _, ok := got["plain"]["role"]; ok {
+		t.Errorf("an unknown role is ignored: %v", got["plain"])
 	}
 	if str(got["plain"], "module") != "panels/plain.js" || str(got["plain"], "icon") != "grid" {
 		t.Errorf("a manifest entry overrides the discovered icon: %v", got["plain"])
@@ -151,7 +157,7 @@ func TestDiscoverPanels(t *testing.T) {
 	if str(got["extra"], "module") != "./extra.js" {
 		t.Errorf("extra = %v", got["extra"])
 	}
-	if ui := man.uiFiles(dir); !ui["panels/operator.js"] || !ui["extra.js"] {
+	if ui := man.uiFiles(dir); !ui["panels/operator.js"] || !ui["extra.js"] || !ui["inspect/cue.js"] {
 		t.Errorf("uiFiles = %v", ui)
 	}
 }

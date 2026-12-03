@@ -1,84 +1,11 @@
-/** Styles of the Displays panel; injected once per page when it mounts. */
+/** Styles of the Displays panel; injected once per page when it mounts. The shell kit (sc-view, sc-scroll, sc-sec,
+ *  sc-banner, sc-empty, sc-card, sc-field) carries the layout; these are the window cards. */
 export const CSS = String.raw`
-.bi-disp {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  outline: none;
-  container-type: inline-size;
-}
-.disp-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-.disp-notice {
-  margin: 4px 6px 0;
-  padding: 5px 7px;
-  border: 1px solid var(--border);
-  border-radius: 0;
-  background: var(--bg-deep);
-  color: var(--text-dim);
-  font-size: 11.5px;
-  line-height: 1.4;
-}
-.disp-notice[hidden] {
-  display: none;
-}
-.disp-notice > div + div {
-  margin-top: 3px;
-}
-.disp-notice .is-error {
-  color: var(--err-text);
-}
-.disp-notice .is-warn {
-  color: var(--warn);
-}
-.disp-notice .is-info {
-  color: var(--text-dim);
-}
-.disp-sec {
-  padding: 4px 6px 6px;
-  border-bottom: 1px solid var(--border);
-}
-.disp-sec:last-child {
-  border-bottom: 0;
-}
-.disp-sec-h {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 6px;
-  color: var(--text-faint);
-  font: 700 9.5px/1 var(--sans);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-}
-.disp-grow {
-  flex: 1;
-  min-width: 0;
-}
-.disp-inline {
-  display: flex;
-  align-items: center;
-  gap: 1px;
-  min-width: 0;
-}
-.disp-inline > .disp-screen-select {
-  flex: 1;
-  min-width: 0;
-}
 .disp-list {
   display: flex;
   flex-direction: column;
+  gap: 1px;
   min-height: 0;
-}
-.disp-card {
-  margin-bottom: 4px;
-}
-.disp-card:last-child {
-  margin-bottom: 0;
 }
 .disp-card-h {
   display: flex;
@@ -97,7 +24,7 @@ export const CSS = String.raw`
   border-left: 3px solid var(--ok);
 }
 .disp-card.is-starting {
-  border-left: 3px solid var(--accent);
+  border-left: 3px solid var(--warn);
 }
 .disp-card.is-error {
   border-left: 3px solid var(--err);
@@ -138,6 +65,16 @@ export const CSS = String.raw`
   font-size: 13px;
   cursor: help;
 }
+.disp-inline {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+}
+.disp-inline > .disp-screen-select {
+  flex: 1;
+  min-width: 0;
+}
 .disp-act {
   color: var(--text-dim);
   background: transparent;
@@ -148,7 +85,7 @@ export const CSS = String.raw`
 }
 .disp-act.del:hover {
   background: color-mix(in srgb, var(--err) 30%, transparent);
-  color: #fff;
+  color: var(--text);
 }
 .disp-act:disabled {
   opacity: 0.3;
@@ -157,11 +94,6 @@ export const CSS = String.raw`
 .disp-act .sc-ico {
   width: 12px;
   height: 12px;
-}
-.disp-empty {
-  padding: 4px 0 2px;
-  color: var(--text-faint);
-  font-size: 12px;
 }
 .disp-url {
   width: 100%;

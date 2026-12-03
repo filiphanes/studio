@@ -4,7 +4,8 @@
  *   getPanelDef(id) / getPanels()     the panel catalog: extensionPanels() (public/extensions.js)
  *   onPanelsChange(fn)                fired when the catalog changes (remount, re-sync commands)
  *   loadPanelModule(def, { force })   import the panel's ES module (locales first, rev cache-busting)
- *   createExtendContext({ shell })    the ctx factory the layout engine runs panels with
+ *   createExtendContext({ shell, layoutScope })  the ctx factory the layout engine runs panels with; `layoutScope()` names
+ *                                     the layout whose selection the panels share (public/selection.js)
  *   wireCommands()                    shortcut persistence + the declared commands of running backends
  *
  * Panels and commands come from the extensions' manifests and status records (public/extensions.js), never from
@@ -19,6 +20,7 @@ import * as presenter from '@studio/presenter';
 import * as uiKit from '@studio/ui-kit';
 import van from 'vanjs-core';
 import { commandTitle, extensionCommands, extensionInfo, extensionPanel, extensionPanels, extensionsReady, onExtensionsChange } from './extensions.js';
+import { scopedSelection, selectionFor } from './selection.js';
 import { stationId, stationName } from './station.js';
 import { toast } from './toast.js';
 
@@ -92,9 +94,10 @@ export async function mountWorkspace({
 // ───────────────────────── panel ctx ─────────────────────────
 
 /** Fill a mount ctx (built by the layout engine) with the panel services. `shell` is the page's own
- *  chrome API: { openExtensionManager(), openUrl(url) }. */
-export function createExtendContext({ shell }) {
-  return (ctx, def) => {
+ *  chrome API: { openExtensionManager(), openUrl(url) }; `layoutScope()` is the id of the layout being mounted,
+ *  whose selection the panel shares (`ctx.selection`). */
+export function createExtendContext({ shell, layoutScope = () => 'page' }) {
+  const extend = (ctx, def) => {
     const scope = bus.scope({ onError: (err) => ctx.reportError(err) });
     // A panel write is best-effort UI: toast a failure instead of leaving an unhandled rejection. `latest`
     // coalesces a fast control (a fader); an undefined value deletes the key.
@@ -164,6 +167,9 @@ export function createExtendContext({ shell }) {
       },
       toast,
       shell,
+      // The layout's selection (public/selection.js): listeners are released with the panel.
+      selection: scopedSelection(selectionFor(layoutScope()), (fn) => ctx.addDisposer(fn)),
+      mountView: (el, entry, arg) => mountView(ctx, el, entry, arg),
     });
     // Commands: handlers are scoped to this panel (focus) and released on unmount. A panel-defined
     // command carries its extension, so its title comes from that extension's locale catalog.
@@ -180,6 +186,12 @@ export function createExtendContext({ shell }) {
         return off;
       },
       define: (meta) => commands.define(panelMeta(meta)),
+      /**
+       * Run a backend command and get its reply (`run` only reports whether a handler took it). Goes straight to
+       * the backend that serves `command.<ext>.<id>`, past any panel handler, so a panel that overrides a key
+       * for one element (a tally's Space) can still fall through to the command itself.
+       */
+      request: (id, arg, { timeout = COMMAND_TIMEOUT } = {}) => ctx.bus.request(`command.${id}`, arg ?? null, { timeout }),
       /** The argument a panel-scoped backend command gets from this panel (its selected channel/source). */
       context: (fn) => commands.context(fn, { element: ctx.container }),
       handle: (id, fn) => {
@@ -202,6 +214,82 @@ export function createExtendContext({ shell }) {
     };
     ctx.addDisposer(() => scope.dispose());
   };
+
+  /**
+   * Mount a module another extension contributes (an Inspector editor, a Library source) inside a host panel,
+   * as a nested view of its own extension: it gets that extension's ctx (scoped bus/kv, catalog, files, backend
+   * state), the host's layout selection, the host's suspension, a namespaced slice of the host's view state and
+   * the host's pane header — every header item it adds is removed with it. `entry` is `{ extension, module }`
+   * (module relative to the extension folder); the module exports `mount(el, ctx, arg)` like a panel.
+   * Returns `{ ready, dispose() }`; `ready` resolves to the module's namespace (or rejects with the load error).
+   */
+  function mountView(host, el, { extension, module }, arg) {
+    const info = extensionInfo(extension);
+    const disposers = new Set();
+    const added = [];
+    let disposed = false;
+    const track = (r) => {
+      const node = r instanceof Element ? r : r?.el;
+      if (node instanceof Element) added.push(node);
+      return r;
+    };
+    const header = Object.fromEntries(Object.entries(host.header).map(([k, fn]) => [k, typeof fn === 'function' ? (...args) => track(fn(...args)) : fn]));
+    const ns = `view:${extension}`;
+    const view = {
+      instanceId: `${host.instanceId}-${extension}`,
+      container: el,
+      header,
+      get suspended() {
+        return host.suspended;
+      },
+      onSuspend: (fn) => {
+        const off = host.onSuspend(fn);
+        disposers.add(off);
+        return off;
+      },
+      state: {
+        get: () => structuredClone(host.state.get()[ns] ?? {}),
+        set: (patch) => host.state.set({ [ns]: { ...(host.state.get()[ns] ?? {}), ...patch } }),
+      },
+      setTitle: (title) => host.setTitle?.(title),
+      reportError: (err) => host.reportError(err),
+      listPanels: host.listPanels,
+      addDisposer: (fn) => disposers.add(fn),
+      dispose: () => {
+        for (const d of [...disposers]) {
+          try {
+            d();
+          } catch (err) {
+            console.error(err);
+          }
+        }
+        disposers.clear();
+      },
+    };
+    extend(view, { extension });
+    const ready = (async () => {
+      if (!info) throw new Error(`unknown extension ${extension}`);
+      if (info.locales?.length) await i18n.loadCatalogs(extension, info.baseUrl, info.locales, { rev: info.rev });
+      const url = new URL(module, new URL(info.baseUrl, location.href)).href;
+      const mod = await import(`${url}?rev=${info.rev ?? 0}`);
+      if (disposed) return mod;
+      const ret = mod.mount?.(el, view, arg);
+      if (typeof ret === 'function') disposers.add(ret);
+      return mod;
+    })();
+    return {
+      ready,
+      dispose() {
+        if (disposed) return;
+        disposed = true;
+        view.dispose();
+        for (const node of added.splice(0)) node.remove();
+        el.replaceChildren();
+      },
+    };
+  }
+
+  return extend;
 }
 
 // ───────────────────────── commands wiring ─────────────────────────

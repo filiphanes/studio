@@ -1,4 +1,4 @@
-//! The 41 tween easings (PLAYOUT §2.4): `linear`, plus
+//! The 41 tween easings: `linear`, plus
 //! `ease{In,Out,InOut,OutIn}{Quad,Cubic,Quart,Quint,Sine,Expo,Circ,Elastic,Back,Bounce}`.
 //!
 //! A port of `ext/playout/easing.js` (Robert Penner's equations, as in CasparCG's tweener): Back
@@ -7,9 +7,9 @@
 //! `easeOut*` and `easeIn*`. Expo uses the clean Penner forms, without Tweener's ±0.001 fudge, so the
 //! ends are exact. The values match `ext/playout/test/vectors/easing.json` (written from the JS module) within 1e-9.
 //!
-//! Pure and standalone: the engine's generic property tweens use it (T13).
+//! Pure and standalone: the engine's generic property tweens use it.
 
-/// The 41 names of §2.4, in family order.
+/// The 41 names, in family order.
 pub const EASINGS: [&str; 41] = [
     "linear",
     "easeInQuad",

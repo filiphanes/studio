@@ -1,5 +1,5 @@
 /**
- * Stinger playback (STROM.md ST09, PLAYOUT.md T50): the record, its validation and the take plan. Pure: no bus,
+ * Stinger playback: the record, its validation and the take plan. Pure: no bus,
  * no KV, no filesystem and no clock, so the timing logic is unit-testable without a hub.
  *
  * A stinger is a **compound take**, not a transition style. The record is a preset:
@@ -27,7 +27,7 @@ import { producerProblem } from './interface.js';
 /** The reserved top layer a stinger clip plays on. Clients cannot take it; `command.playout.stinger` does. */
 export const STINGER_LAYER = 2000;
 
-/** The program (bus) layer a stinger takes beneath when the record names none (§2.6). */
+/** The program (bus) layer a stinger takes beneath when the record names none. */
 export const STINGER_BUS_LAYER = 10;
 
 /** The media producer's own take: the clip appears on its first frame; the program change is the beneath take. */

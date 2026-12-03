@@ -1,5 +1,5 @@
 /**
- * Multiview layouts and the `grid` command (GSTREAMER.md §3 T33): the pure cell rectangles and labels, and the
+ * Multiview layouts and the `grid` command: the pure cell rectangles and labels, and the
  * command's layer writes (producers, labels, transforms and the overlay page) through the real backend on an
  * in-memory KV, like `ext/playout/test/playout-backend.test.mjs`.
  *
@@ -424,7 +424,9 @@ test('backend grid: routes on the cells the grid replaces do not count against t
     assert.equal(result.layers, 4);
     assert.deepEqual(b.kv.store.get('playout.main.layer.1.producer'), colour('#ff0000'));
     assert.deepEqual(b.kv.store.get('playout.main.layer.2.producer'), { type: 'route', channel: 'main', layer: 1 });
-    assert.equal(b.kv.store.get('gst.channel.main').layers.find((l) => l.layer === 2)?.b?.source.startsWith('prod=ly=main=1='), true);
+    // Each completed take flips the layer's front side, so the route may sit on either side; it must read layer 1.
+    const layer2 = b.kv.store.get('gst.channel.main').layers.find((l) => l.layer === 2);
+    assert.equal(layer2?.[layer2.front]?.source.startsWith('prod=ly=main=1='), true);
   } finally {
     b.stop();
   }

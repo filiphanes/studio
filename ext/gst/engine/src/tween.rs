@@ -1,4 +1,4 @@
-//! Prop-group values and tweens (PLAYOUT §2.3 PropGroup, T13).
+//! Prop-group values and tweens.
 //!
 //! A group is `{ values: { name: value }, tween?: { startedAt, duration, easing, from? } }`. Without a
 //! tween its values apply now. With one, each numeric value animates from `from` (or the property's current
@@ -139,7 +139,7 @@ impl Tween {
         self.from + (self.to - self.from) * easing::ease(&self.easing, t)
     }
 
-    /// The interpolation mode of its control source: linear for `linear`, cubic otherwise (§2.3).
+    /// The interpolation mode of its control source: linear for `linear`, cubic otherwise.
     pub fn mode(&self) -> gst_controller::InterpolationMode {
         if self.linear() {
             gst_controller::InterpolationMode::Linear
@@ -289,7 +289,7 @@ pub fn apply(
 
 /// Binds `prop` to a sampled curve over the running-time window `start..end` (ns), evaluated by `value`.
 ///
-/// This is the mixer mapping's animation path (PLAYOUT §2.4): a pad's `alpha` is not linear in the tween's
+/// This is the mixer mapping's animation path: a pad's `alpha` is not linear in the tween's
 /// progress (`cut` steps at the end, `dip` is piecewise, and the layer's opacity and visibility may tween
 /// at other times), so its points are sampled from the composed function every 10 ms rather than from
 /// `from` and `to`. A window already over at `now`, or an empty one, sets the final value at once. Points

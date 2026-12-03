@@ -84,6 +84,8 @@ const engine = new LayoutEngine(workspace, {
       openUrl: (url) => show({ panel: 'shell/web', state: { url } }),
       mode: 'tiles',
     },
+    // A panel page is its own layout: its panels share one selection.
+    layoutScope: () => 'panel-page',
   }),
   onChange: (tree) => reflect(tree),
 });

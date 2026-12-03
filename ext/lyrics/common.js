@@ -3,9 +3,7 @@
  */
 
 export const CSS = `
-.lyr-panel { display:flex; flex-direction:column; height:100%; min-height:0; outline:none; }
-.lyr-scroll { flex:1; min-height:0; overflow:auto; }
-.lyr-hint { padding:10px 8px; font-size:13px; color:var(--text-faint); }
+.lyr-panel { outline:none; }
 .lyr-song { padding:3px 7px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; user-select:none; outline:none; }
 .lyr-song:hover { background:var(--panel-2); }
 .lyr-song:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
@@ -28,7 +26,7 @@ export const CSS = `
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
 .lyr-tally:hover { border-color:color-mix(in srgb, var(--tally) 78%, #fff); background:color-mix(in srgb, var(--tally) 84%, #fff); }
 .lyr-tally:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.lyr-tally.blank { border-color:var(--warn); background:var(--warn); color:#1a1400; }
+.lyr-tally.blank { border-color:var(--warn); background:var(--warn); color:var(--on-warn); }
 .lyr-tally.blank:hover { border-color:color-mix(in srgb, var(--warn) 78%, #fff); background:color-mix(in srgb, var(--warn) 84%, #fff); }
 .lyr-tally[hidden] { display:none; }
 .lyr-v { display:flow-root; padding:5px 9px 5px 7px; border-left:3px solid transparent; border-bottom:1px solid rgba(255,255,255,.035);
@@ -45,12 +43,6 @@ export const CSS = `
 .lyr-v.empty { height:24px; padding:0 10px; }
 /* Ad-hoc song search in the header: wide enough for a title, but never pushes the transport out. */
 .sc-input.lyr-search { flex: 0 1 170px; min-width: 84px; }
-/* The promoted transport lives in the pane header: NEXT and BLANK are the controls this panel exists for. */
-.tb-btn.lyr-next-hdr { background:var(--accent); color:#fff; padding:0 10px; }
-.tb-btn.lyr-next-hdr:hover { background:color-mix(in srgb, var(--accent) 80%, #fff); color:#fff; }
-.tb-btn.lyr-blank-hdr { color:var(--err); }
-.tb-btn.lyr-blank-hdr:hover { background:color-mix(in srgb, var(--err) 12%, transparent); color:var(--err-text); }
-.tb-btn.lyr-blank-hdr.active { background:var(--warn); color:#1a1400; }
 `;
 
 /**

@@ -1,5 +1,5 @@
 /**
- * The names of the playout primitives (GST.md §3–5): one KV key token per Producer, Channel and Consumer, and the
+ * The names of the playout primitives: one KV key token per Producer, Channel and Consumer, and the
  * intersink/intersrc producer names they publish and read. Pure: no I/O.
  *
  * A Producer id is `in=<i>` for a shared input or `ly=<c>=<n>=<side>` for a layer's clip/page producer. A

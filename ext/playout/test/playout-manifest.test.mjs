@@ -1,5 +1,5 @@
 /**
- * The playout manifest against GSTREAMER.md §2.5 (T20): every key is declared with the right read-only and
+ * The playout manifest: every key is declared with the right read-only and
  * persist flags, the schemas stay inside the supported subset (no oneOf/anyOf, local $refs that resolve), every
  * title exists in both catalogs, the reserved ids, and the backend wiring on an in-memory KV (an invalid write is
  * restored with event.playout.error, reserved input ids are refused, the engine mirror, playout.schema).
@@ -14,14 +14,14 @@ import { matchSubject } from '../../../public/subject.js';
 import { createChannels, reservedChannelIds } from '../../../sdk/node/channels.js';
 import { createParams } from '../../../sdk/node/params.js';
 import { EASINGS } from '../easing.js';
-import { createSchemas, engineRecord, keyProblem, producerProblem, PRODUCER_TYPES, schemaReply, seedChannels, writeProblem } from '../server/interface.js';
+import { createSchemas, keyProblem, producerProblem, PRODUCER_TYPES, schemaReply, seedChannels, writeProblem } from '../server/interface.js';
 
 const read = (rel) => JSON.parse(fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'));
 const manifest = read('manifest.json');
 const en = read('locales/en.json');
 const sk = read('locales/sk.json');
 
-/** Every §2.5 key: pattern → [readOnly, persist]. */
+/** Every key: pattern → [readOnly, persist]. */
 const KEYS = {
   'channel.playout.*': [false, true],
   'playout.*.layer.*.producer': [false, true],
@@ -54,7 +54,6 @@ const KEYS = {
   'playout.input.*': [false, true],
   'playout.input.*.status': [true, false],
   'playout.input.*.tally': [true, false],
-  'playout.engine': [true, false],
 };
 
 /** Every object node of a JSON value, with its path. */
@@ -66,7 +65,7 @@ function* nodes(value, path = []) {
   }
 }
 
-test('manifest: the extension declaration of §3 T20', () => {
+test('manifest: the extension declaration', () => {
   assert.equal(manifest.id, 'playout');
   assert.equal(manifest.enabled, false);
   assert.equal(manifest.backend, 'backend.js');
@@ -83,7 +82,7 @@ test('manifest: the extension declaration of §3 T20', () => {
   for (const [id, item] of Object.entries(cue)) assert.ok(item.match && !item.match.includes('{'), `${id}: match uses *`);
 });
 
-test('manifest: every §2.5 key pattern is declared, with readOnly and persist as in the key table', () => {
+test('manifest: every key pattern is declared, with readOnly and persist as in the key table', () => {
   const declared = Object.keys(manifest.properties);
   assert.deepEqual(declared.sort(), Object.keys(KEYS).sort());
   for (const [pattern, [readOnly, persist]] of Object.entries(KEYS)) {
@@ -92,7 +91,7 @@ test('manifest: every §2.5 key pattern is declared, with readOnly and persist a
     assert.equal(s.persist !== false, persist, `${pattern} persist`);
     assert.ok(s.titleKey, `${pattern} has a titleKey`);
   }
-  // Each §2.5 key resolves to its own declaration (no broader pattern shadows it).
+  // Each key resolves to its own declaration (no broader pattern shadows it).
   const entries = schemaEntries([manifest]);
   for (const pattern of declared) {
     const concrete = pattern.replace('channel.playout.*', 'channel.playout.main').replace(/\.\*\.layer\.\*\./, '.main.layer.10.').replace(/^playout\.\*\./, 'playout.main.').replace('.output.*', '.output.srt').replace('playout.input.*', 'playout.input.cam1');
@@ -100,7 +99,7 @@ test('manifest: every §2.5 key pattern is declared, with readOnly and persist a
   }
 });
 
-test('manifest: commands, events and streams of §2.5', () => {
+test('manifest: commands, events and streams', () => {
   assert.deepEqual(Object.keys(manifest.commands).sort(), ['clear', 'cut', 'grid', 'multiview', 'pause', 'play', 'stinger', 'stop', 'stopOutputs']);
   assert.deepEqual(manifest.commands.play.keys, ['a']);
   assert.equal(manifest.commands.play.scope, 'panel');
@@ -113,7 +112,7 @@ test('manifest: commands, events and streams of §2.5', () => {
   for (const id of ['cut', 'stop', 'pause', 'clear']) assert.equal(manifest.commands[id].input.$ref, '#/$defs/layerArg', id);
   for (const name of ['error', 'input', 'output', 'stinger']) assert.ok(manifest.events[name] && !manifest.events[name].subject, `event.playout.${name}`);
   assert.equal(manifest.events.meter.subject, 'playout.*.meter');
-  // ST09: a stinger is a compound take, so its command takes only the channel and its event carries the result.
+  // A stinger is a compound take, so its command takes only the channel and its event carries the result.
   assert.deepEqual(Object.keys(manifest.commands.stinger.input.properties), ['channel']);
   assert.equal(manifest.commands.stinger.input.required, undefined);
   assert.deepEqual(manifest.commands.stinger.output.properties.state.enum, ['started']);
@@ -121,7 +120,7 @@ test('manifest: commands, events and streams of §2.5', () => {
   assert.deepEqual(manifest.events.stinger.data.required, ['channel', 'state', 'file']);
   assert.deepEqual(manifest.properties['playout.*.stinger'].required, ['file']);
   const kinds = schemaEntries([manifest]).reduce((acc, e) => ({ ...acc, [e.kind]: (acc[e.kind] ?? 0) + 1 }), {});
-  assert.deepEqual(kinds, { kv: 32, command: 9, event: 4, bus: 2 });
+  assert.deepEqual(kinds, { kv: 31, command: 9, event: 4, bus: 2 });
 });
 
 test('schemas: no oneOf/anyOf anywhere; a union is one object with a type enum', () => {
@@ -167,10 +166,10 @@ test('locales: every titleKey, descriptionKey, enum label and declaration title 
   assert.deepEqual(Object.keys(sk).sort(), Object.keys(en).sort(), 'en and sk carry the same keys');
 });
 
-test('reserved ids: the SDK guard reserves only the §2.5 channel ids', () => {
+test('reserved ids: the SDK guard reserves only the reserved channel ids', () => {
   const reserved = reservedChannelIds(manifest);
-  for (const id of reserved) assert.ok(['input', 'engine', 'thumb'].includes(id), `unexpected reserved id ${id}`);
-  assert.ok(reserved.has('input') && reserved.has('engine'), JSON.stringify([...reserved]));
+  for (const id of reserved) assert.ok(['input', 'thumb'].includes(id), `unexpected reserved id ${id}`);
+  assert.ok(reserved.has('input'), JSON.stringify([...reserved]));
 });
 
 test('input ids: channel-key collisions and malformed ids are refused', () => {
@@ -202,12 +201,11 @@ test('producers: the fields per type, null and the schema subset', () => {
     { type: 'media', file: 'ograf/media/clip.mp4', transition: { style: 'mix', duration: 500, easing: 'easeInOutSine' } },
     { type: 'page', url: '/ograf/renderer.html', width: 1920, height: 1080, frameRate: 50 },
     { type: 'input', input: 'cam1' },
-    { type: 'transport', live: 'media.program.live' },
     { type: 'route', channel: 'aux', layer: 1 },
   ];
   for (const p of ok) assert.equal(writeProblem(schemas, 'playout.main.layer.10.producer', p), null, JSON.stringify(p));
   assert.equal(writeProblem(schemas, 'playout.main.layer.10.next', { type: 'input', input: 'cam1', auto: true }), null);
-  const bad = ['loud', 3, { color: '#000000' }, { type: 'gif' }, { type: 'media' }, { type: 'color', color: 'red' }, { type: 'transport', live: 'media.*.live' }, { type: 'route', channel: 'aux', layers: [1, 9] }, { type: 'color', color: '#000000', transition: { style: 'zoom', duration: 1, easing: 'linear' } }];
+  const bad = ['loud', 3, { color: '#000000' }, { type: 'gif' }, { type: 'media' }, { type: 'color', color: 'red' }, { type: 'transport', live: 'media.program.live' }, { type: 'route', channel: 'aux', layers: [1, 9] }, { type: 'color', color: '#000000', transition: { style: 'zoom', duration: 1, easing: 'linear' } }];
   for (const p of bad) assert.ok(writeProblem(schemas, 'playout.main.layer.10.producer', p), JSON.stringify(p));
   assert.ok(producerProblem({ type: 'page' }));
   // A page input is an output page opened in the engine browser; it needs a URL.
@@ -216,7 +214,7 @@ test('producers: the fields per type, null and the schema subset', () => {
   assert.equal(writeProblem(schemas, 'playout.input.gfx', { ...pageInput, pageUrl: '' })?.code, 'invalid');
 });
 
-test('outputs and inputs: an invalid SRT or RTMP URI is refused at the write (ST12)', () => {
+test('outputs and inputs: an invalid SRT or RTMP URI is refused at the write', () => {
   const schemas = createSchemas(manifest);
   const out = (over) => ({ name: 'Out', kind: 'srt', url: 'srt://127.0.0.1:9000', mode: 'listener', video: { bitrate: 6000, keyint: 50 }, audio: { bitrate: 128 }, ...over });
   const write = (value) => writeProblem(schemas, 'playout.main.output.pgm', value);
@@ -237,7 +235,7 @@ test('outputs and inputs: an invalid SRT or RTMP URI is refused at the write (ST
   assert.equal(inWrite(input({ uri: 'srt://:9000' }))?.code, 'invalid', 'a caller needs a host');
   assert.equal(inWrite(input({ mode: 'listener', uri: 'srt://:9000' })), null, 'a listener may bind every interface');
   assert.equal(inWrite(input({ uri: 'srt://host:9000?latency' }))?.code, 'invalid');
-  // NDI and DeckLink (ST10/ST11) are validated at the write too, not only at graph build.
+  // NDI and DeckLink are validated at the write too, not only at graph build.
   assert.equal(write(out({ kind: 'ndi', ndiName: 'Studio Program' })), null);
   assert.match(write(out({ kind: 'ndi' }))?.message, /ndiName/);
   assert.equal(write(out({ kind: 'ndi', ndiName: 'x', stream: 'audio' })), null);
@@ -252,27 +250,13 @@ test('outputs and inputs: an invalid SRT or RTMP URI is refused at the write (ST
   assert.match(inWrite(input({ kind: 'decklink', audioChannels: 4 }))?.message, /audioChannels/);
 });
 
-test('channels: main is seeded as §3 T20 says and validates', () => {
+test('channels: main is seeded and validates', () => {
   const seeded = seedChannels(manifest.config.channels);
   assert.deepEqual(Object.keys(seeded), ['main']);
   assert.deepEqual(seeded.main, { name: 'Program', width: 1920, height: 1080, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: true, order: 0 });
   const e = matchSchema(schemaEntries([manifest]), 'kv', 'channel.playout.main');
   assert.deepEqual(validate(seeded.main, e.schema, e.root), []);
   assert.deepEqual(Object.keys(seedChannels(undefined)), ['main']);
-});
-
-test('playout.engine: the mirror validates against its schema, with or without the engine', () => {
-  const e = matchSchema(schemaEntries([manifest]), 'kv', 'playout.engine');
-  const cases = [
-    engineRecord(undefined, undefined),
-    engineRecord({ enabled: false, status: 'disabled', restarts: 0, rev: 1 }, undefined),
-    engineRecord({ enabled: true, status: 'running', restarts: 2, pid: 9, lastError: 'exit 1' }, { version: '0.1.0', gstreamer: '1.26.0', gpu: null, browser: null, elements: { glvideomixer: true }, encoders: { video: ['x264enc'], audio: [] }, clock: null }),
-    engineRecord({ enabled: true, status: 'running' }, { version: '0.1.0', gstreamer: '1.26.0', gpu: { backend: 'metal', adapter: 'Apple M2', software: false }, browser: 'cef', elements: {}, encoders: { video: [], audio: [] }, clock: { offset: 1.5, rtt: 0.2 } }),
-  ];
-  assert.equal(cases[0].state, 'missing');
-  assert.equal(cases[2].gpu, null);
-  assert.equal(cases[3].gpu.adapter, 'Apple M2');
-  for (const rec of cases) assert.deepEqual(validate(rec, e.schema, e.root), [], JSON.stringify(rec));
 });
 
 test('playout.schema: producer fields per type, the pickers and the catalog', () => {
@@ -424,31 +408,6 @@ test('backend: seeds main, restores an invalid volume with event.playout.error, 
   assert.deepEqual(cat.inputs.map((i) => i.id), ['cam1']);
   assert.deepEqual(cat.channels, [{ id: 'main', name: 'Program', layers: [10] }]);
   b.stop();
-});
-
-test('backend: playout.engine mirrors ext.gst and gst.status, writing only on change', async () => {
-  const b = await startBackend({ 'ext.gst': { enabled: false, status: 'disabled', restarts: 0, rev: 1 } });
-  assert.deepEqual(b.kv.store.get('playout.engine'), { state: 'disabled', enabled: false, restarts: 0 });
-  await b.kv.put('ext.gst', { enabled: true, status: 'running', restarts: 0, rev: 2, pid: 42 });
-  await b.kv.put('gst.status', { version: '0.1.0', gstreamer: '1.26.0', gpu: { backend: 'metal', adapter: 'Apple M2', software: false }, browser: null, elements: {}, encoders: { video: [], audio: [] }, clock: null });
-  await settle();
-  const engine = b.kv.store.get('playout.engine');
-  assert.equal(engine.state, 'running');
-  assert.equal(engine.gpu.software, false);
-  // A client cannot write the mirror.
-  await b.kv.put('playout.engine', { state: 'running', enabled: true, gpu: { software: true } });
-  await settle();
-  assert.deepEqual(b.kv.store.get('playout.engine'), engine);
-  b.stop();
-  b.params.stop();
-  // A backend restart with an unchanged engine leaves the mirror alone.
-  const writes = [];
-  const put = b.kv.put;
-  b.kv.put = (key, ...rest) => (writes.push(key), put(key, ...rest));
-  const again = await startBackend({}, b.kv);
-  assert.deepEqual(writes, []);
-  assert.deepEqual(again.kv.store.get('playout.engine'), engine);
-  again.stop();
 });
 
 test('backend: an NDI record without the runtime is unavailable, emits ndi-runtime, and the channel keeps running', async () => {

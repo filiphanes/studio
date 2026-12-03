@@ -69,6 +69,7 @@
   "displays.title": "Okno",
   "displays.unsupported": "Backend Obrazoviek nebeží a tento prehliadač nevie vypísať obrazovky. Spustite backend alebo použite Chrome, Edge či iný prehliadač Chromium na zabezpečenej lokálnej stránke (127.0.0.1 alebo localhost).",
   "displays.url": "URL",
+  "displays.urlPlaceholder": "https://… alebo /ext/…",
   "displays.windows": "Okná",
   "panels.displays": "Obrazovky",
   "panels.displays.description": "Celobrazovkové výstupné okná na zvolených displejoch počítača hubu",

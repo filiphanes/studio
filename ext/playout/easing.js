@@ -1,5 +1,5 @@
 /**
- * The 41 tween easings (GSTREAMER.md §2.4, A9; T05): `linear`, plus
+ * The 41 tween easings: `linear`, plus
  * ease{In,Out,InOut,OutIn}{Quad,Cubic,Quart,Quint,Sine,Expo,Circ,Elastic,Back,Bounce}.
  *
  * These are Robert Penner's easing equations, as in CasparCG's tweener (casparcg/server
@@ -20,7 +20,7 @@
  * all evaluate the same curves.
  */
 
-/** The 41 names of §2.4, in family order. */
+/** The 41 names, in family order. */
 export const EASINGS = Object.freeze([
   'linear',
   'easeInQuad', 'easeOutQuad', 'easeInOutQuad', 'easeOutInQuad',
@@ -35,7 +35,7 @@ export const EASINGS = Object.freeze([
   'easeInBounce', 'easeOutBounce', 'easeInOutBounce', 'easeOutInBounce',
 ]);
 
-// Penner's constants (§2.4): the Back overshoot and the Elastic period (amplitude 1). The
+// Penner's constants: the Back overshoot and the Elastic period (amplitude 1). The
 // sine period is 2π; Penner's and CasparCG's equations take s = p/4 for amplitude 1.
 const BACK_S = 1.70158;
 const ELASTIC_P = 0.3;

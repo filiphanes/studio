@@ -1,5 +1,5 @@
 /**
- * Browser test of the playout Multiview panel (GSTREAMER.md §3 T33), over CDP with headless Chromium. A scratch
+ * Browser test of the playout Multiview panel, over CDP with headless Chromium. A scratch
  * hub serves a seeded multiview channel and a layout with the panel; a real bus client asserts that a click on a
  * cell writes the target layer's `next`, that Build runs `command.playout.grid`, and that overlay.html draws the
  * labels and the clock. No GStreamer engine is started: the WHEP preview stays black, which is the offline path
@@ -305,7 +305,6 @@ test(
 
     // With an engine browser source Build can add overlay.html; the panel grid gives way once that page layer exists.
     await bus.kv.put('gst.status', { browser: 'cef', elements: { x264enc: true, opusenc: true } });
-    await until(async () => (await bus.kv.fetch('playout.engine'))?.browser === 'cef', { timeout: 5000, what: 'the browser source in the engine mirror' });
 
     // The layout editor: pick 1+4 and Build; the grid command writes the transforms and the overlay page.
     await page.eval(`(() => { const s = document.querySelector('[data-mv-layout]'); s.value = '1+4'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
@@ -386,12 +385,8 @@ test(
       return t && t.x === 0 && t.y === 0 && t.width === 1 && t.height === 1 && t.opacity === 1 && t.rotation === undefined;
     }, { timeout: 5000, what: 'the full-frame target transform' });
 
-    // The same menu removes a grid built into a channel (its cells and its own overlay page).
-    await page.eval(`document.querySelector('[data-mv-options]').click()`);
-    await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.includes('Clear grid'))`), { what: 'the clear-grid menu item' });
-    await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.includes('Clear grid')).click()`);
-    await until(() => page.eval(`document.querySelector('.sc-dialog h2')?.textContent === 'Clear grid'`), { what: 'the clear-grid confirmation' });
-    await page.eval(`[...document.querySelectorAll('.sc-dialog button')].find((b) => b.textContent === 'Clear grid').click()`);
+    // Clear grid, last in the header and held, removes a grid built into a channel (its cells and its own overlay page).
+    await page.eval(`document.querySelector('[data-mv-clear]').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }))`);
     await until(async () => (await bus.kv.fetch('playout.mv.layer.1.producer')) === undefined, { timeout: 8000, what: 'the cleared grid cell 1' });
     await until(async () => (await bus.kv.fetch('playout.mv.layer.17.producer')) === undefined, { timeout: 8000, what: 'the cleared grid overlay' });
 

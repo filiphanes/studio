@@ -8,6 +8,7 @@ import * as commands from '@studio/commands';
 import { useStyle } from '../common.js';
 
 export const icon = 'actions'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'system';
 
 const { div, span, button, label, kbd } = van.tags;
 

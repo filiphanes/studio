@@ -1,9 +1,10 @@
 /**
- * Shared by the OGraf panels (browser, sources, inspector, compositor): API client, the shared selection,
- * field subjects, declared live-record link suggestions and styles. Panels of one page share this module
- * instance, so a source picked in Sources or the Compositor shows up in the Inspector right away.
+ * Shared by the OGraf panels (browser, sources, compositor, preview) and the Inspector's source editor
+ * (inspect/source.js): API client, the selection, field subjects, declared live-record link suggestions and
+ * styles. The selected source is the layout's selection (`ctx.selection`, kind `ograf.source`, channel = its
+ * renderer), so a source picked in Sources or the Compositor opens in the Inspector of the same layout.
  */
-import { createStore, promptDialog } from '@studio/ui-kit';
+import { promptDialog } from '@studio/ui-kit';
 import { linkRecords, linkTargets, onSchemasChange } from '@studio/schemas';
 import { dataKey, linkKey, paramKey, parseLink, watchRenderers, watchRendererState } from './state.js';
 
@@ -20,26 +21,59 @@ function readPref(k) {
     return null;
   }
 }
-// Selection shared by all OGraf panels on this page; the renderer preference is the one persisted bit.
-export const selection = createStore(
-  { renderer: readPref('ograf.renderer') ?? 'main', instanceId: null, graphicId: null },
-  {
-    onSet(value, patch) {
-      if (!('renderer' in patch)) return;
-      try {
-        localStorage.setItem('ograf.renderer', value.renderer);
-      } catch {
-        /* private mode */
-      }
+
+// The renderer new graphics load onto while no source is selected: a view preference of this browser (the
+// one persisted bit), never the layout's selection, so an automatic fix-up cannot take the Inspector away.
+let rendererPref = readPref('ograf.renderer') ?? 'main';
+const prefSubs = new Set();
+const setRendererPref = (id) => {
+  if (!id || id === rendererPref) return;
+  rendererPref = id;
+  try {
+    localStorage.setItem('ograf.renderer', id);
+  } catch {
+    /* private mode */
+  }
+  for (const fn of [...prefSubs]) fn();
+};
+
+export const SOURCE_KIND = 'ograf.source';
+
+/**
+ * The OGraf view of a panel's layout selection: `get()` → `{ renderer, instanceId, graphicId }`, `set(patch)`
+ * (merged; a patch with an instanceId selects that source, one that clears it drops the OGraf selection),
+ * `on(fn)` after any OGraf selection or renderer change (released with the panel).
+ */
+export function ografSelection(ctx) {
+  const get = () => {
+    const s = ctx.selection.get('ograf');
+    return s.kind === SOURCE_KIND ? { renderer: s.channel ?? rendererPref, instanceId: s.id ?? null, graphicId: s.graphicId ?? null } : { renderer: rendererPref, instanceId: null, graphicId: null };
+  };
+  return {
+    get,
+    set(patch = {}) {
+      const next = { ...get(), ...patch };
+      if ('renderer' in patch) setRendererPref(next.renderer);
+      if (next.instanceId) ctx.selection.set({ kind: SOURCE_KIND, channel: next.renderer, id: next.instanceId, graphicId: next.graphicId ?? null });
+      else if ('instanceId' in patch && ctx.selection.get('ograf').kind === SOURCE_KIND) ctx.selection.clear('ograf');
     },
-  },
-);
+    on(fn) {
+      const offSel = ctx.selection.on((_cur, { ext }) => ext === 'ograf' && fn(get()));
+      const onPref = () => fn(get());
+      prefSubs.add(onPref);
+      const off = () => (offSel(), prefSubs.delete(onPref));
+      ctx.addDisposer?.(off);
+      return off;
+    },
+  };
+}
 
 /** The parameter key of one graphic field: anything written there (KV) updates the field. */
 export const fieldAddress = (renderer, source, key) => dataKey(renderer, source, key);
 
 export function ograf(ctx) {
   ctx.ui.injectCss('ograf-panels', CSS);
+  const selection = ografSelection(ctx);
   // Owner operations are requests to the backend's NATS endpoints `ograf.<op>`. A rejection carries the
   // service error code in `.code` (400, 404, …); with no `.code` the backend is down or the bus offline.
   const api = (op, data = {}, timeout = 10_000) => ctx.bus.request(`ograf.${op}`, data, { timeout });
@@ -105,6 +139,7 @@ export function ograf(ctx) {
 
   return {
     presenters: allPresenters,
+    selection,
 
     api,
     fail,
@@ -255,144 +290,120 @@ export async function copy(ctx, text) {
 }
 
 export const CSS = `
-.og-panel { display:flex; flex-direction:column; height:100%; min-height:0; outline:none; container-type:inline-size; }
-.og-scroll { flex:1; min-height:0; overflow:auto; }
-.og-hint { padding:10px 8px; font-size:13px; color:var(--text-faint); }
-.og-badge { font:700 10px/1 var(--sans); letter-spacing:.08em; text-transform:uppercase; padding:3px 5px; border-radius:0; background:var(--bg-deep); color:var(--text-faint); white-space:nowrap; }
-.og-badge.live { background:var(--tally); color:#fff; }
-.og-badge.preset { background:color-mix(in srgb, var(--accent) 24%, var(--bg-deep)); color:var(--text); }
+/* Panel roots are .sc-view and bodies .sc-scroll (styles.css kit); these are OGraf's own modifiers on top. */
+.og-panel { --field-label: clamp(58px, 30%, 120px); outline: none; }
+.og-badge { font: 700 10px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; padding: 3px 5px; background: var(--bg-deep); color: var(--text-faint); white-space: nowrap; }
+.og-badge.preset { background: color-mix(in srgb, var(--accent) 24%, var(--bg-deep)); color: var(--text); }
+/* Icon-only buttons inside rows and cards: transparent until hovered, so the row or card is the hit area. */
+.og-act { background: transparent; color: var(--text-dim); }
+.og-act:hover, .og-act:focus-visible { background: var(--header-2); color: var(--text); }
+.og-act.on { color: var(--tally); }
+/* Destructive hold action: out of the way until its row or card is hovered, but focusable by keyboard. */
+.og-act.del { opacity: 0; transition: opacity .12s; }
+.og-row:hover .og-act.del, .og-row:focus-visible .og-act.del,
+.og-card:hover .og-act.del, .og-card:focus-visible .og-act.del, .og-act.del:focus-visible { opacity: 1; }
+@media (hover: none) { .og-act.del { opacity: 1; } }
+.og-act.del:hover { background: color-mix(in srgb, var(--err) 30%, transparent); color: var(--text); }
+.og-mini .sc-ico { width: 11px; height: 11px; }
+.og-mini.linked { color: var(--text); background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.og-drop { margin: 4px; padding: 8px; border: 1px dashed var(--border-strong); text-align: center; font-size: 12.5px; color: var(--text-faint); }
+.og-drop.over { border-color: var(--accent); color: var(--text); }
+
+/* transparency checkerboard: the keyed graphic has no background, so the indicator is two neutral greys */
+.og-thumb, .og-frame { background-image: conic-gradient(var(--header) 25%, var(--panel) 0 50%, var(--header) 0 75%, var(--panel) 0); }
 
 /* browser */
-.og-grid { --sc-min:150px; padding:4px; }
-/* Rows view: one graphic per row, small thumbnail left, name + badge + add right. */
-.og-grid.rows { grid-template-columns:1fr; gap:0; }
-.og-grid.rows .og-card { flex-direction:row; align-items:center; contain-intrinsic-size:auto 64px; }
-.og-grid.rows .og-thumb { flex:none; width:96px; }
-.og-grid.rows .og-meta { flex:1; min-width:0; }
-.og-card { cursor:pointer; content-visibility:auto; contain-intrinsic-size:auto 140px; outline:none; user-select:none; -webkit-user-select:none; }
-.og-card:hover { border-color:var(--border-strong); }
-.og-card:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.og-card.sel { border-color:var(--accent); }
-/* Filtering keeps the card nodes (and their live thumbnail iframes); it only hides the non-matches. */
-.og-card[hidden] { display:none; }
-.og-thumb { position:relative; aspect-ratio:16/9; overflow:hidden; container-type:inline-size; background-color:#1b1d22;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpath fill='%2323262c' d='M0 0h8v8H0zM8 8h8v8H8z'/%3E%3C/svg%3E");
-  background-size:16px 16px; }
-.og-thumb.missing { display:grid; place-items:center; padding:8px; background:var(--bg-deep); color:var(--text-faint); font-size:11.5px; text-align:center; }
-.og-thumb img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain;
+.og-grid { padding: 4px; }
+/* Rows view: one graphic per row, small thumbnail left, name + badge + actions right. */
+.og-grid.rows { grid-template-columns: 1fr; gap: 0; }
+.og-grid.rows .og-card { flex-direction: row; align-items: center; contain-intrinsic-size: auto 64px; }
+.og-grid.rows .og-thumb { flex: none; width: 96px; }
+.og-grid.rows .og-meta { flex: 1; min-width: 0; }
+.og-card { cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 140px; outline: none; user-select: none; -webkit-user-select: none; }
+.og-card:hover { border-color: var(--border-strong); }
+.og-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.og-card.sel { border-color: var(--accent); }
+/* Filtering keeps the card nodes (and their live thumbnail iframes); it only hides the non-matches.
+   .sc-card is a flex box, so its own display would beat the [hidden] attribute without this rule. */
+.og-card[hidden] { display: none; }
+.og-name { flex: 1; min-width: 0; }
+.og-thumb { position: relative; aspect-ratio: 16/9; overflow: hidden; container-type: inline-size; background-size: 16px 16px; }
+.og-thumb.missing { display: grid; place-items: center; padding: 8px; background: var(--bg-deep); color: var(--text-faint); font-size: 11.5px; text-align: center; }
+.og-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
   /* The card is the drag source, not the picture: without this, Safari starts a native image drag
      (or a text selection) instead of the card's HTML5 dragstart. */
-  pointer-events:none; -webkit-user-drag:none; user-select:none; }
-.og-thumb iframe { position:absolute; left:0; top:0; width:1920px; height:1080px; border:0; transform-origin:0 0; transform:scale(var(--og-s, .08)); pointer-events:none; }
+  pointer-events: none; -webkit-user-drag: none; user-select: none; }
+.og-thumb iframe { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; border: 0; transform-origin: 0 0; transform: scale(var(--og-s, .08)); pointer-events: none; }
 /* the renderer document is light; a dark (or "normal" under a dark page) iframe would get an opaque white backdrop */
-.og-thumb iframe, .og-canvas iframe { color-scheme:light; }
-.og-meta { display:flex; align-items:center; gap:5px; padding:3px 5px; min-width:0; }
-.og-name { flex:1; min-width:0; font-size:12px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.og-thumb iframe, .og-canvas iframe, .og-frame iframe { color-scheme: light; }
+
 /* sources */
-.og-row { position:relative; overflow:hidden; display:grid; grid-template-columns:28px auto auto 1fr auto; align-items:stretch; gap:1px; padding:0 0 0 2px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; outline:none; user-select:none; }
-.og-row > :not(.og-progress) { position:relative; z-index:1; }
-.og-row:hover { background:var(--panel-2); }
-.og-row.sel { background:var(--select); }
-.og-row:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.og-row.playing { background:color-mix(in srgb, var(--tally) 10%, transparent); }
-.og-row.playing::after { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; background:var(--tally); z-index:2; pointer-events:none; }
-.og-row.hidden .og-row-main, .og-row.hidden .og-layer-n { opacity:.45; }
+.og-row { gap: 1px; padding: 0 0 0 2px; }
+.og-row > :not(.og-progress) { position: relative; z-index: 1; }
+.og-row.drop-same { outline: 2px solid var(--accent); outline-offset: -2px; }
+.og-row.drop-add { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.og-row.dragging { opacity: .4; }
+.og-row.grouped .og-layer-n { color: var(--text-dim); }
+.og-row.is-live .og-layer-n { color: var(--tally); }
+.og-layer-n { position: relative; flex: none; width: 28px; cursor: text; display: flex; align-items: center; justify-content: flex-end; padding: 0 4px; font: 10.5px/1 var(--mono); color: var(--text-faint); text-align: right; font-variant-numeric: tabular-nums; }
+.og-layer-n .inline-edit { position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 36px; height: 18px; min-width: 0; padding: 0 3px; font: 10.5px/16px var(--mono); text-align: right; z-index: 3; }
+.og-row-t { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.og-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.og-warn { flex: none; display: grid; place-items: center; color: var(--warn); font-size: 12px; cursor: help; }
+.og-warn .sc-ico { width: 11px; height: 11px; }
 /* Static action-duration progress behind the row content. */
-.og-progress { position:absolute; inset:0; z-index:0; pointer-events:none; transform-origin:left;
-  background:color-mix(in srgb, var(--accent) 16%, transparent); animation:og-action-progress linear forwards; }
-@keyframes og-action-progress { from { transform:scaleX(1); } to { transform:scaleX(0); } }
-.og-row.drop-same { outline:2px solid var(--accent); outline-offset:-2px; }
-.og-row.drop-add { outline:2px dashed var(--accent); outline-offset:-2px; }
-.og-row.dragging { opacity:.4; }
-.og-layer-n { position:relative; cursor:text; display:flex; align-items:center; justify-content:flex-end; padding:0 4px; font:10.5px/1 var(--mono); color:var(--text-faint); text-align:right; font-variant-numeric:tabular-nums; }
-.og-layer-n .inline-edit { position:absolute; left:0; top:50%; transform:translateY(-50%); width:36px; height:18px; min-width:0; padding:0 3px; font:10.5px/16px var(--mono); text-align:right; z-index:3; }
-.og-row.grouped .og-layer-n { color:var(--text-dim); }
-.og-row.playing .og-layer-n { color:var(--tally); }
-.og-row-main { display:flex; flex-direction:column; justify-content:center; min-width:0; padding:3px 6px 3px 4px; }
-.og-row-t { display:flex; align-items:center; gap:4px; min-width:0; font-size:13px; font-weight:600; white-space:nowrap; }
-.og-row-name { min-width:0; overflow:hidden; text-overflow:ellipsis; }
-.og-warn { flex:none; display:grid; place-items:center; color:var(--warn); font-size:12px; cursor:help; }
-.og-warn .sc-ico { width:11px; height:11px; }
-.og-row-s { font-size:11.5px; color:var(--text-faint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.og-acts { display:flex; gap:1px; }
-.og-act { width:24px; color:var(--text-dim); background:transparent; }
-.og-row .sc-btn { height:auto; align-self:stretch; }
-.og-act .sc-ico { width:13px; height:13px; }
-.og-act:hover, .og-act:focus-visible { background:var(--header-2); color:var(--text); }
-.og-act.on { color:var(--tally); }
-/* Destructive row action: out of the way until the row is hovered, but focusable by keyboard. */
-.og-act.del { opacity:0; transition:opacity .12s; }
-.og-row:hover .og-act.del, .og-row:focus-visible .og-act.del, .og-act.del:focus-visible { opacity:1; }
-@media (hover:none) { .og-act.del { opacity:1; } }
-.og-act.del:hover { background:color-mix(in srgb, var(--err) 30%, transparent); color:#fff; }
-.og-drop { margin:4px; padding:8px; border:1px dashed var(--border-strong); border-radius:0; text-align:center; font-size:12.5px; color:var(--text-faint); }
-.og-drop.over { border-color:var(--accent); color:var(--text); }
+.og-progress { position: absolute; inset: 0; z-index: 0; pointer-events: none; transform-origin: left;
+  background: color-mix(in srgb, var(--accent) 16%, transparent); animation: og-action-progress linear forwards; }
+@keyframes og-action-progress { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 
 /* inspector */
-.og-panel { --field-label: clamp(58px, 30%, 120px); }
-.og-sec { padding:4px 6px 6px; border-bottom:1px solid var(--border); }
-.og-sec-h { display:flex; align-items:center; gap:7px; font:700 9.5px/1 var(--sans); letter-spacing:.14em; text-transform:uppercase; color:var(--text-faint); margin-bottom:6px; }
-/* Data fields use the shared compact label + control rows; the label's title carries the long schema text. */
-.og-label { display:flex; align-items:center; gap:4px; font-size:12px; color:var(--text-dim); }
-.og-label b { font-weight:600; color:var(--text); }
-.og-addr { display:flex; align-items:stretch; gap:1px; min-width:0; }
-.og-addr > .og-label { align-self:center; padding-right:5px; }
-.og-addr > .og-mini { align-self:stretch; min-height:24px; padding:0 8px; }
-.og-addr code { flex:1; min-width:0; font:11px var(--mono); color:var(--text-faint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.og-mini .sc-ico { width:11px; height:11px; }
-.og-dialog { width:min(420px, calc(100vw - 32px)); max-height:calc(100vh - 48px); padding:0; border:1px solid var(--border-strong); border-radius:0;
-  background:var(--panel); color:var(--text); }
-.og-dialog::backdrop { background:#0008; }
-.og-dialog-head { display:flex; align-items:baseline; gap:7px; padding:9px 10px 4px; }
-.og-dialog-head h2 { margin:0; font-size:14px; }
-.og-dialog-head span { color:var(--text-faint); font-size:12px; }
-.og-dialog-body { max-height:60vh; overflow:auto; padding:4px 10px 8px; --field-label: clamp(58px, 30%, 120px); }
-.og-dialog-actions { display:flex; justify-content:flex-end; gap:1px; padding:8px 10px 9px; border-top:1px solid var(--border); }
-/* Linked data fields: the shared row chrome (public/schema-form.js fieldRow) dims and locks the control while
-   its link drives it; .og-mini.linked is the link button in the Show/hide row. */
-.og-mini.linked { color:var(--text); background:color-mix(in srgb, var(--ok) 15%, transparent); }
+.og-sec-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--warn); }
+.og-sec-dot[hidden] { display: none; }
+.og-sub { margin: 8px 0 4px; }
+.og-chev { display: grid; place-items: center; transition: transform .12s; }
 /* Transform/Crop is a native disclosure: closed for a full-frame source, open when it has been moved/cropped
    or the operator opened it; the dot marks a non-default transform at a glance. */
-.og-sec.og-collapsible > summary.og-sec-h { margin-bottom:0; padding:2px 0 4px; cursor:pointer; list-style:none; }
-.og-sec.og-collapsible > summary.og-sec-h::-webkit-details-marker { display:none; }
-.og-sec.og-collapsible > summary.og-sec-h::before { content:'▸'; font-size:10px; line-height:1; }
-.og-sec.og-collapsible[open] > summary.og-sec-h::before { content:'▾'; }
-.og-sec.og-collapsible[open] > summary.og-sec-h { margin-bottom:6px; }
-.og-sec.og-collapsible > summary.og-sec-h:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.og-sec-dot { flex:none; width:5px; height:5px; border-radius:50%; background:var(--warn); }
-.og-sec-dot[hidden] { display:none; }
+.og-collapsible > summary.sc-sec-h { margin-bottom: 0; padding: 2px 0 4px; cursor: pointer; list-style: none; }
+.og-collapsible > summary::-webkit-details-marker { display: none; }
+.og-collapsible[open] > summary.sc-sec-h { margin-bottom: 6px; }
+.og-collapsible[open] > summary .og-chev { transform: rotate(90deg); }
+.og-collapsible > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.og-dialog { width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--border-strong); border-radius: 0; background: var(--panel); color: var(--text); }
+.og-dialog::backdrop { background: color-mix(in srgb, var(--bg-deep) 60%, transparent); }
+.og-dialog-head { display: flex; align-items: baseline; gap: 7px; padding: 9px 10px 4px; }
+.og-dialog-head h2 { margin: 0; font-size: 14px; }
+.og-dialog-head span { color: var(--text-faint); font-size: 12px; }
+.og-dialog-body { max-height: 60vh; overflow: auto; padding: 4px 10px 8px; --field-label: clamp(58px, 30%, 120px); }
+.og-dialog-actions { display: flex; justify-content: flex-end; gap: 1px; padding: 8px 10px 9px; border-top: 1px solid var(--border); }
 
-/* compositor */
-.og-comp { position:relative; flex:1; min-height:0; overflow:hidden; background:#0b0c0e; outline:none; }
-.og-preview { height:100%; min-height:0; background:var(--panel-2); display:flex; align-items:center; justify-content:center; overflow:hidden; }
-/* The frame is a checkerboard — the classic "this is transparent" indicator — and holds a full-resolution
-   iframe scaled to fit. Theme font sizes are vw-based, so the iframe must stay at the renderer's real size. */
-.og-frame { position:relative; flex:none; transform-origin:center center;
-  background-color:#1b1d22;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath fill='%2323262c' d='M0 0h12v12H0zM12 12h12v12H12z'/%3E%3C/svg%3E");
-  background-size:24px 24px; outline:1px solid var(--border); }
-.og-frame iframe { position:absolute; inset:0; width:100%; height:100%; border:0; }
-.og-frame iframe { color-scheme:light; } /* the renderer document is light; keep the iframe backdrop transparent */
-.og-preview.solid .og-frame { background:#000; }
-.og-canvas { position:absolute; transform-origin:0 0; outline:1px solid var(--border-strong); background:#000; }
-.og-canvas iframe { position:absolute; inset:0; width:100%; height:100%; border:0; pointer-events:none; }
-.og-overlay { position:absolute; inset:0; }
-.og-overlay.dropping { outline:2px solid var(--accent); outline-offset:-2px; cursor: copy; }
-.og-box { position:absolute; box-sizing:border-box; transform-origin:50% 50%; outline:1px dashed rgba(255,255,255,.18); cursor:move; }
-.og-box.hidden { outline-color:rgba(255,255,255,.07); }
-.og-box.sel { outline:calc(2px / var(--s)) solid var(--accent); z-index:1000 !important; }
-.og-box .og-tag { position:absolute; left:0; top:0; transform:scale(calc(1 / var(--s))); transform-origin:0 0; font:600 12px var(--sans); background:rgba(0,0,0,.6); color:#fff; padding:1px 5px; white-space:nowrap; pointer-events:none; display:none; }
-.og-box.sel .og-tag, .og-comp:hover .og-box:hover .og-tag { display:block; }
-.og-h { position:absolute; width:calc(10px / var(--s)); height:calc(10px / var(--s)); background:var(--accent); border:calc(1px / var(--s)) solid #fff; box-sizing:border-box; display:none; }
-.og-box.sel .og-h { display:block; }
-.og-h[data-h=nw] { left:0; top:0; translate:-50% -50%; cursor:nwse-resize; } .og-h[data-h=n] { left:50%; top:0; translate:-50% -50%; cursor:ns-resize; }
-.og-h[data-h=ne] { left:100%; top:0; translate:-50% -50%; cursor:nesw-resize; } .og-h[data-h=e] { left:100%; top:50%; translate:-50% -50%; cursor:ew-resize; }
-.og-h[data-h=se] { left:100%; top:100%; translate:-50% -50%; cursor:nwse-resize; } .og-h[data-h=s] { left:50%; top:100%; translate:-50% -50%; cursor:ns-resize; }
-.og-h[data-h=sw] { left:0; top:100%; translate:-50% -50%; cursor:nesw-resize; } .og-h[data-h=w] { left:0; top:50%; translate:-50% -50%; cursor:ew-resize; }
-.og-h[data-h=rot] { left:50%; top:calc(-28px / var(--s)); translate:-50% -50%; border-radius:0; cursor:grab; }
-.og-rotline { position:absolute; left:50%; top:calc(-28px / var(--s)); height:calc(28px / var(--s)); width:calc(1px / var(--s)); background:var(--accent); display:none; }
-.og-box.sel .og-rotline { display:block; }
-.og-guide { position:absolute; background:var(--accent); pointer-events:none; }
-.og-safe { position:absolute; border:calc(1px / var(--s)) dashed rgba(255,214,10,.45); pointer-events:none; }
-.og-dims { position:absolute; right:8px; bottom:6px; font:11.5px var(--mono); color:var(--text-faint); pointer-events:none; }
+/* compositor and preview */
+.og-comp { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg-deep); outline: none; }
+.og-preview { height: 100%; min-height: 0; background: var(--panel-2); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+/* The frame holds a full-resolution iframe scaled to fit. Theme font sizes are vw-based, so the iframe must
+   stay at the renderer's real size. Solid mode and the canvas are the output's own black, not chrome. */
+.og-frame { position: relative; flex: none; transform-origin: center center; background-size: 24px 24px; outline: 1px solid var(--border); }
+.og-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.og-preview.solid .og-frame { background: black; }
+.og-canvas { position: absolute; transform-origin: 0 0; outline: 1px solid var(--border-strong); background: black; }
+.og-canvas iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+.og-overlay { position: absolute; inset: 0; }
+.og-overlay.dropping { outline: 2px solid var(--accent); outline-offset: -2px; cursor: copy; }
+.og-box { position: absolute; box-sizing: border-box; transform-origin: 50% 50%; outline: 1px dashed color-mix(in srgb, var(--text) 18%, transparent); cursor: move; }
+.og-box.hidden { outline-color: color-mix(in srgb, var(--text) 7%, transparent); }
+.og-box.sel { outline: calc(2px / var(--s)) solid var(--accent); z-index: 1000 !important; }
+.og-box .og-tag { position: absolute; left: 0; top: 0; transform: scale(calc(1 / var(--s))); transform-origin: 0 0; font: 600 12px var(--sans); background: color-mix(in srgb, var(--bg-deep) 70%, transparent); color: var(--text); padding: 1px 5px; white-space: nowrap; pointer-events: none; display: none; }
+.og-box.sel .og-tag, .og-comp:hover .og-box:hover .og-tag { display: block; }
+.og-h { position: absolute; width: calc(10px / var(--s)); height: calc(10px / var(--s)); background: var(--accent); border: calc(1px / var(--s)) solid var(--text); box-sizing: border-box; display: none; }
+.og-box.sel .og-h { display: block; }
+.og-h[data-h=nw] { left: 0; top: 0; translate: -50% -50%; cursor: nwse-resize; } .og-h[data-h=n] { left: 50%; top: 0; translate: -50% -50%; cursor: ns-resize; }
+.og-h[data-h=ne] { left: 100%; top: 0; translate: -50% -50%; cursor: nesw-resize; } .og-h[data-h=e] { left: 100%; top: 50%; translate: -50% -50%; cursor: ew-resize; }
+.og-h[data-h=se] { left: 100%; top: 100%; translate: -50% -50%; cursor: nwse-resize; } .og-h[data-h=s] { left: 50%; top: 100%; translate: -50% -50%; cursor: ns-resize; }
+.og-h[data-h=sw] { left: 0; top: 100%; translate: -50% -50%; cursor: nesw-resize; } .og-h[data-h=w] { left: 0; top: 50%; translate: -50% -50%; cursor: ew-resize; }
+.og-h[data-h=rot] { left: 50%; top: calc(-28px / var(--s)); translate: -50% -50%; border-radius: 0; cursor: grab; }
+.og-rotline { position: absolute; left: 50%; top: calc(-28px / var(--s)); height: calc(28px / var(--s)); width: calc(1px / var(--s)); background: var(--accent); display: none; }
+.og-box.sel .og-rotline { display: block; }
+.og-guide { position: absolute; background: var(--accent); pointer-events: none; }
+.og-safe { position: absolute; border: calc(1px / var(--s)) dashed color-mix(in srgb, var(--warn) 45%, transparent); pointer-events: none; }
+.og-dims { position: absolute; right: 8px; bottom: 6px; font: 11.5px var(--mono); color: var(--text-faint); pointer-events: none; }
 `;
+

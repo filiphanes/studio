@@ -1,4 +1,4 @@
-//! The domain engine (GST.md §1): Producers, Channels and Consumers, in one engine.
+//! The domain engine: Producers, Channels and Consumers, in one engine.
 //!
 //! The KV namespaces are one per primitive:
 //!
@@ -17,8 +17,13 @@
 //! A unit that fails goes to NULL and is retried after 2, 5, then 10 s while the rest keep running. An owner
 //! (`ext.<id>`) that is `disabled` or `stopped` idles its units until it runs again.
 //!
-//! Telemetry is the same bus contract as before: every state change, error, warning and end of stream is a
-//! `gst.event` record, with `kind` and `id` naming the unit; a missing element factory is also the hub's
+//! The queue never waits for a pipeline to stop. A unit that is torn down hands its pipeline to a retire thread
+//! (an SRT sink takes about a second to reach NULL, and a TAKE on another channel must not wait for it); a new
+//! build of the same key waits for that thread (`Input::Retired`), because it reuses the old one's inter names,
+//! ports and devices.
+//!
+//! A unit's `.status` is its whole story: state, error and end of stream (`eos`) are fields of it, and its owner
+//! derives anything else from them. Errors and warnings are also logged; a missing element factory is the hub's
 //! `event.gst.error`. Channels publish their meter frames and loudness JSON as streams (dropped when nobody
 //! listens, never queued for a slow client).
 
@@ -61,6 +66,10 @@ pub enum Input {
         unit: UnitKey,
         generation: u64,
     },
+    /// A pipeline handed to a retire thread is at NULL and dropped; a build of its key may start.
+    Retired {
+        unit: UnitKey,
+    },
     /// A transport drift check of a producer.
     Tick {
         producer: String,
@@ -74,6 +83,37 @@ pub enum Input {
         done: oneshot::Sender<()>,
     },
 }
+
+impl Input {
+    /// What the input is about, for the slow-input warning.
+    fn describe(&self) -> String {
+        match self {
+            Self::Kv(Event::Change(change)) | Self::Owner(Event::Change(change)) => {
+                change.key.clone()
+            }
+            Self::Kv(event) | Self::Owner(event) => format!("{event:?}"),
+            Self::Pipeline { unit, message, .. } => {
+                let kind = match message {
+                    PipelineMessage::State(_) => "state",
+                    PipelineMessage::Eos => "eos",
+                    PipelineMessage::Error { .. } => "error",
+                    PipelineMessage::Warning { .. } => "warning",
+                };
+                format!("{} {kind}", unit.spec_key())
+            }
+            Self::Retry { unit, .. } => format!("{} retry", unit.spec_key()),
+            Self::Retired { unit } => format!("{} retired", unit.spec_key()),
+            Self::Tick { producer, .. } => format!("gst.producer.{producer} tick"),
+            Self::InitialReplayComplete => "initial replay".into(),
+            Self::Shutdown { .. } => "shutdown".into(),
+        }
+    }
+}
+
+/// An input that holds the queue this long is logged: two frames at 50 fps.
+const SLOW_INPUT: Duration = Duration::from_millis(40);
+/// A pipeline that takes this long to reach NULL on its retire thread is logged.
+const SLOW_RETIRE: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PipelineMessage {
@@ -103,7 +143,6 @@ pub enum Write {
     Publish(Publish),
 }
 
-pub const EVENT_SUBJECT: &str = "gst.event";
 pub const ENGINE_ERROR_SUBJECT: &str = "event.gst.error";
 
 const RETRY_DELAYS: [Duration; 3] = [
@@ -278,6 +317,24 @@ enum Live {
     Consumer(Consumer),
 }
 
+impl Live {
+    fn pipeline(&self) -> Option<gst::Pipeline> {
+        match self {
+            Self::Producer(producer) => Some(producer.pipeline().clone()),
+            Self::Channel(channel) => Some(channel.pipeline().clone()),
+            Self::Consumer(consumer) => consumer.pipeline().cloned(),
+        }
+    }
+}
+
+/// Takes a unit's pipeline to NULL and drops it (on a retire thread, or inline at shutdown).
+fn retire(live: Live) {
+    if let Some(pipeline) = live.pipeline() {
+        set_null(&pipeline);
+    }
+    drop(live);
+}
+
 /// One reconciled unit: its desired spec, what runs, and its status.
 struct Unit {
     spec: Json,
@@ -292,6 +349,10 @@ struct Unit {
     failures: u32,
     errored: bool,
     idle: bool,
+    /// Built once the old pipeline of this key is at NULL (`Engine::retiring`).
+    waiting: bool,
+    /// A replaced Producer whose build waits: the Channels reading it re-plug when it starts.
+    reset_dependents: bool,
     status: Option<Json>,
 }
 
@@ -309,17 +370,14 @@ impl Unit {
             failures,
             errored: false,
             idle: false,
+            waiting: false,
+            reset_dependents: false,
             status: None,
         }
     }
 
     fn pipeline(&self) -> Option<gst::Pipeline> {
-        match &self.live {
-            Some(Live::Producer(producer)) => Some(producer.pipeline().clone()),
-            Some(Live::Channel(channel)) => Some(channel.pipeline().clone()),
-            Some(Live::Consumer(consumer)) => consumer.pipeline().cloned(),
-            None => None,
-        }
+        self.live.as_ref().and_then(Live::pipeline)
     }
 
     /// The producer's own media position (a channel or consumer has none).
@@ -385,6 +443,8 @@ pub struct Engine {
     /// The targets the last runtime record of each channel layer (or master) expanded to, so a changed record
     /// removes the groups of a side that went away.
     runtime_targets: BTreeMap<String, BTreeSet<PropTarget>>,
+    /// Keys whose old pipelines are still going to NULL on a retire thread, with how many.
+    retiring: BTreeMap<UnitKey, usize>,
     epochs: u64,
     generation: u64,
     inputs: mpsc::UnboundedSender<Input>,
@@ -416,6 +476,7 @@ impl Engine {
             transports: BTreeMap::new(),
             volumes: BTreeMap::new(),
             runtime_targets: BTreeMap::new(),
+            retiring: BTreeMap::new(),
             epochs: 0,
             generation: 0,
             inputs,
@@ -450,7 +511,9 @@ impl Engine {
     }
 
     /// A channel layer or master runtime record (one atomic value): expand its groups into `Holds`, remove the
-    /// ones the record no longer names, and apply them to the running channel. A missing record forgets them.
+    /// ones the record no longer names, and apply what changed to the running channel. A missing record forgets
+    /// them. The record is rewritten whole when any part of it changes (a T-bar, a fader), so only the groups that
+    /// are news are applied: the others keep their running tweens, shader latches and audio settings untouched.
     fn channel_runtime(&mut self, key: &UnitKey, slot: &str, revision: u64, value: Option<Json>) {
         let UnitKey::Channel(id) = key else {
             return;
@@ -462,12 +525,20 @@ impl Engine {
         for target in old.difference(&new.keys().cloned().collect()) {
             self.holds.remove(&graph, target);
         }
+        let mut changed = Vec::new();
         for (target, group) in &new {
-            self.holds
-                .put(&graph, target.clone(), revision, group.clone());
+            if self
+                .holds
+                .put(&graph, target.clone(), revision, group.clone())
+            {
+                changed.push(target.clone());
+            }
         }
         self.runtime_targets
             .insert(slot_key, new.keys().cloned().collect());
+        if changed.is_empty() {
+            return;
+        }
         let elements = self
             .units
             .get(key)
@@ -478,14 +549,20 @@ impl Engine {
             return;
         };
         let timeline = self.timeline();
-        for target in new.keys().filter(|target| target.pad.is_none()) {
+        for target in changed.iter().filter(|target| target.pad.is_none()) {
             if let Some(element) = elements.get(&target.element) {
                 self.holds
                     .apply_target(&graph, target, element, timeline.as_ref());
             }
         }
-        self.holds
-            .apply_mixers(&graph, &elements, timeline.as_ref());
+        let layers: BTreeSet<u32> = changed
+            .iter()
+            .filter_map(|target| target.pad.as_deref().and_then(crate::holds::pad_layer))
+            .collect();
+        if !layers.is_empty() {
+            self.holds
+                .apply_mixers_for(&graph, &elements, timeline.as_ref(), Some(&layers));
+        }
     }
 
     /// Applies one input. `ready` fires only at the explicit initial-replay barrier.
@@ -516,6 +593,7 @@ impl Engine {
                 message,
             } => self.pipeline_message(&unit, generation, message),
             Input::Retry { unit, generation } => self.retry(&unit, generation),
+            Input::Retired { unit } => self.retired(&unit),
             Input::Tick { producer, epoch } => self.tick(&producer, epoch),
             Input::Shutdown { done } => {
                 self.shutdown();
@@ -601,9 +679,12 @@ impl Engine {
             _ => None,
         };
         self.teardown(&key);
-        self.start(key, spec, 0);
+        self.start(key.clone(), spec, 0);
         if let Some(producer) = replaced {
-            self.reset_channels_for(&producer);
+            match self.units.get_mut(&key) {
+                Some(unit) if unit.waiting => unit.reset_dependents = true,
+                _ => self.reset_channels_for(&producer),
+            }
         }
     }
 
@@ -762,12 +843,21 @@ impl Engine {
         true
     }
 
-    /// Builds `spec` as a new unit and starts it (or mounts it).
+    /// Builds `spec` as a new unit and starts it (or mounts it). While an old pipeline of the same key is still
+    /// going to NULL the unit only waits: `retired` builds it then.
     fn start(&mut self, key: UnitKey, spec: Json, failures: u32) {
         self.generation += 1;
         let generation = self.generation;
         if let Some(old) = self.units.get(&key) {
             old.stop.store(true, Ordering::SeqCst);
+        }
+        if self.retiring.contains_key(&key) {
+            let owner = spec["owner"].as_str().map(str::to_string);
+            let mut unit = Unit::new(spec, owner, generation, failures);
+            unit.waiting = true;
+            tracing::debug!(unit = %key.spec_key(), "the build waits for the old pipeline to stop");
+            self.units.insert(key, unit);
+            return;
         }
         // A typed parse first: an invalid spec is reported once and never retried (only a new value fixes it);
         // a missing factory or a failed start is retried after 2, 5, then every 10 s.
@@ -943,16 +1033,21 @@ impl Engine {
         );
     }
 
-    /// Stops what runs and forgets it (the spec stays).
+    /// Stops what runs and forgets it (the spec stays). The pipeline goes to NULL on a retire thread.
     fn halt(&mut self, key: &UnitKey) {
-        let Some(unit) = self.units.get_mut(key) else {
-            return;
-        };
-        unit.stop.store(true, Ordering::SeqCst);
-        if let Some(pipeline) = unit.pipeline() {
-            set_null(&pipeline);
+        if let Some(live) = self.detach(key) {
+            self.retire_later(key, live);
         }
-        if let Some(path) = unit.mount.take()
+    }
+
+    /// Stops a unit's bus watch, mount and WHEP sessions and takes what runs out of it.
+    fn detach(&mut self, key: &UnitKey) -> Option<Live> {
+        let unit = self.units.get_mut(key)?;
+        unit.stop.store(true, Ordering::SeqCst);
+        unit.waiting = false;
+        let live = unit.live.take();
+        let mount = unit.mount.take();
+        if let Some(path) = mount
             && let Some(rtsp) = &self.rtsp
         {
             rtsp.unmount(&path);
@@ -960,7 +1055,63 @@ impl Engine {
         if matches!(key, UnitKey::Consumer(_)) {
             self.webrtc.forget(key.id());
         }
-        unit.live = None;
+        live
+    }
+
+    /// Takes `live` to NULL on a thread of its own and reports `Input::Retired` when it is gone, so the queue
+    /// goes on with the other units meanwhile.
+    fn retire_later(&mut self, key: &UnitKey, live: Live) {
+        *self.retiring.entry(key.clone()).or_default() += 1;
+        let inputs = self.inputs.clone();
+        let unit = key.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("retire-{}-{}", key.kind(), key.id()))
+            .spawn(move || {
+                let started = Instant::now();
+                retire(live);
+                let took = started.elapsed();
+                if took >= SLOW_RETIRE {
+                    tracing::info!(
+                        unit = %unit.spec_key(),
+                        ms = took.as_millis() as u64,
+                        "a pipeline took long to stop; the other units kept running"
+                    );
+                }
+                let _ = inputs.send(Input::Retired { unit });
+            });
+        if let Err(err) = spawned {
+            // The closure (and with it the unit, whose Drop goes to NULL) is gone already: nothing is retiring.
+            tracing::warn!(unit = %key.spec_key(), %err, "no retire thread; the pipeline stopped inline");
+            self.release_retiring(key);
+        }
+    }
+
+    fn release_retiring(&mut self, key: &UnitKey) {
+        if let Some(count) = self.retiring.get_mut(key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.retiring.remove(key);
+            }
+        }
+    }
+
+    /// An old pipeline of `key` is at NULL: a build that waited for it starts now.
+    fn retired(&mut self, key: &UnitKey) {
+        self.release_retiring(key);
+        if self.retiring.contains_key(key) {
+            return;
+        }
+        let Some(unit) = self.units.get(key) else {
+            return;
+        };
+        if !unit.waiting || unit.idle || unit.errored {
+            return;
+        }
+        let (spec, failures, reset) = (unit.spec.clone(), unit.failures, unit.reset_dependents);
+        self.start(key.clone(), spec, failures);
+        if reset && let UnitKey::Producer(id) = key {
+            self.reset_channels_for(id);
+        }
     }
 
     fn teardown(&mut self, key: &UnitKey) {
@@ -1049,7 +1200,6 @@ impl Engine {
                 let _ = pipeline.set_state(gst::State::Paused);
             }
             let since = self.since();
-            self.event(key, "eos", None, None);
             let state = self
                 .units
                 .get(key)
@@ -1061,7 +1211,6 @@ impl Engine {
             return;
         }
         let since = self.since();
-        self.event(key, "eos", None, None);
         let state = self
             .units
             .get(key)
@@ -1116,8 +1265,7 @@ impl Engine {
         });
     }
 
-    /// Reports a settled state, applies the mixer pad geometry (it needs the negotiated sizes) and publishes
-    /// a `gst.event` when the status changed.
+    /// Reports a settled state and applies the mixer pad geometry (it needs the negotiated sizes).
     fn settled(&mut self, key: &UnitKey, state: &str) {
         if matches!(state, "playing" | "paused")
             && let Some(unit) = self.units.get(key)
@@ -1131,9 +1279,7 @@ impl Engine {
         }
         self.publish_webrtc(key);
         let since = self.since();
-        if self.report(key, state_status(state, since, false)) {
-            self.event(key, "state", Some(state), None);
-        }
+        self.report(key, state_status(state, since, false));
     }
 
     /// Writes a status unless it says what the last one said; returns whether it wrote.
@@ -1454,19 +1600,21 @@ impl Engine {
         self.report(key, state_status("idle", since, false));
     }
 
+    /// Every pipeline to NULL before the process exits: inline, not on retire threads.
     fn shutdown(&mut self) {
         let keys: Vec<UnitKey> = self.units.keys().cloned().collect();
         for key in keys {
-            self.halt(&key);
+            if let Some(live) = self.detach(&key) {
+                retire(live);
+            }
         }
     }
 
     // ---- telemetry ---------------------------------------------------------------------------------------
 
+    /// Logs a unit's error or warning (its status carries the error; nothing listens for a warning).
     fn event(&self, key: &UnitKey, kind: &str, message: Option<&str>, element: Option<&str>) {
-        let owner = self.units.get(key).and_then(|unit| unit.owner.clone());
-        let event = unit_event(key, owner.as_deref(), kind, message, element, self.now());
-        self.write(Write::Publish(Publish::json(EVENT_SUBJECT, &event)));
+        tracing::warn!(unit = %key.spec_key(), kind, message = message.unwrap_or(""), element = element.unwrap_or(""), "unit {kind}");
     }
 
     fn write(&self, write: Write) {
@@ -1479,13 +1627,6 @@ impl Engine {
             None => Json::Null,
         }
     }
-
-    fn now(&self) -> f64 {
-        match *self.clock.borrow() {
-            Some(sample) => local_ms() + sample.offset_ms,
-            None => wall_ms(),
-        }
-    }
 }
 
 /// This machine's wall clock in ms (for events written before the hub clock is sampled).
@@ -1494,33 +1635,6 @@ pub fn wall_ms() -> f64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs_f64() * 1000.0)
         .unwrap_or(0.0)
-}
-
-/// A `gst.event` record: `{ kind, id, owner, type, message?, element?, time }`.
-pub fn unit_event(
-    key: &UnitKey,
-    owner: Option<&str>,
-    kind: &str,
-    message: Option<&str>,
-    element: Option<&str>,
-    time: f64,
-) -> Json {
-    let mut event = json!({
-        "kind": key.kind(),
-        "id": key.id(),
-        "type": kind,
-        "time": time,
-    });
-    if let Some(owner) = owner {
-        event["owner"] = json!(owner);
-    }
-    if let Some(message) = message {
-        event["message"] = json!(message);
-    }
-    if let Some(element) = element {
-        event["element"] = json!(element);
-    }
-    event
 }
 
 /// The hub's engine error event shape (`public/events.js`).
@@ -1720,7 +1834,14 @@ pub async fn run(
 ) {
     let mut ready = Some(ready);
     while let Some(input) = inputs.recv().await {
-        if !engine.handle(input, &mut ready).await {
+        let started = Instant::now();
+        let what = input.describe();
+        let more = engine.handle(input, &mut ready).await;
+        let took = started.elapsed();
+        if took >= SLOW_INPUT {
+            tracing::warn!(input = %what, ms = took.as_millis() as u64, "an input held the engine queue");
+        }
+        if !more {
             break;
         }
     }

@@ -247,7 +247,7 @@ test('panels: the Bible verses write parameters', { timeout: 90_000, skip: (!CHR
 
   // A translation changed elsewhere is visible here too: the panel reads the parameter, not a local copy.
   await bus.kv.put('bible.translation', 'seb');
-  await until(() => page.eval(`document.querySelector('.scr-hdr select')?.value === 'seb'`), { what: 'the translation selector from KV' });
+  await until(() => page.eval(`document.querySelector('.scr-tsel')?.value === 'seb'`), { what: 'the translation selector from KV' });
 
   // Media: a panel-scoped key reaches the backend with the panel's channel as the argument (ctx.commands.context).
   await running(bus, 'media');

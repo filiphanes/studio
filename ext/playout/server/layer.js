@@ -1,5 +1,5 @@
 /**
- * The layer state machine of GSTREAMER.md §3 T24: one machine per layer, pure (no I/O, no clock, no timers).
+ * The layer state machine: one machine per layer, pure (no I/O, no clock, no timers).
  *
  * A layer has two sides: `front` is the graph side that carries the picture (the mixer's identity `a`), the other side
  * is the back (identity `b`): the incoming producer of a take, or the preloaded `next`. A take swaps the sides, not the
@@ -20,18 +20,17 @@
  *       - `{ type: 'take', producer, transition?, startAt?, nextRef? }`: the owner's take of an explicit producer,
  *         scheduled (not before hub ms `startAt`) when given. The `producer` key is written; `nextRef` is the
  *         `next` the take represents, consumed on completion only while `next` still holds it;
- *       - `{ type: 'command', name, arg }`: `play`, `cut`, `stop`, `pause` or `clear` (§2.5 commands); `play` and
+ *       - `{ type: 'command', name, arg }`: `play`, `cut`, `stop`, `pause` or `clear`; `play` and
  *         `cut` accept an internal `startAt` (a stinger schedules its take beneath the clip);
  *       - `{ type: 'graph', side, state, duration? }`: an engine status of a side's graph (`playing`, `paused`, …);
  *       - `{ type: 'eos', side }`: end of stream of a side's graph (the engine's `gst.event`);
- *       - `{ type: 'source', key, value }`: the record of a transport producer's `live` key;
  *       - `{ type: 'tick' }`: the clock moved (a transition or a fade may have run out).
  *       The result: `state` (a new object); `changes`, the layer keys to write in order, `{ prop, op: 'set', value,
  *       fast? }` or `{ prop, op: 'delete' }`, with `live` (LayerLive) among them; and `mixer`, the entry derive.js
  *       takes in its `mixers` map: `{ front, transition, at, sides }`. The caller stamps each event with the hub clock
  *       (`bus.now()`), so the tests run on fixed times.
  *
- * Behaviour (§2.5, §2.6):
+ * Behaviour:
  * - A take (a `producer` write, `play`, `cut`, `stop`, `auto` at the end of the picture, or a fader from `next`) puts
  *   its producer on the back side. It waits there until the graph reports `playing` or `paused` (the preload; a
  *   producer without a graph is ready at once) and gives up after `PRELOAD_TIMEOUT` and takes anyway. Then the
@@ -50,7 +49,7 @@
  *   the take starts it playing from there at the take's start.
  * - `live`: LayerLive is written whenever its content changes, so at the start and at the end of every change.
  *
- * Decisions, where the spec is open (GSTREAMER.md §2.5/§2.6): a take onto an empty layer is a cut, since the mixer
+ * Decisions, where the spec is open: a take onto an empty layer is a cut, since the mixer
  * blends two pads and an empty layer has no picture to fade out of; a mix or a take that starts while another take
  * runs begins from the position the mixer shows (the newest take wins, and a waiting take holds that position); an
  * EOS during a take is ignored; `auto` checks `next.auto` only.
@@ -62,12 +61,12 @@ import { MASTER_FX } from './master-fx.js';
 import { transportRecord } from './transport.js';
 import { mediaElapsed } from '../../../public/media-channel.js';
 
-/** How long a take waits for its preload before it takes anyway (T24: 3 s). */
+/** How long a take waits for its preload before it takes anyway (3 s). */
 export const PRELOAD_TIMEOUT = 3000;
 
-/** The transition styles a fader can drive (§2.4); any other style is mixed. */
+/** The transition styles a fader can drive; any other style is mixed. */
 const MIXER_STYLES = new Set(['mix', 'dip', 'wipe', 'push', 'slide']);
-/** The engine states in which a preloaded graph is ready for a take (§2.5, "playing or paused"). */
+/** The engine states in which a preloaded graph is ready for a take ("playing or paused"). */
 const READY = new Set(['playing', 'paused']);
 /** LayerLive's transport fields (manifest `playout.*.layer.*.live`), taken from the picture's transport record. */
 const TRANSPORT_FIELDS = ['file', 'paused', 'position', 'startedAt', 'start', 'end', 'loop', 'speed', 'duration'];
@@ -104,7 +103,7 @@ const running = (s) => s.take?.phase === 'run' || s.take?.phase === 'manual';
 const sideOf = (s, role) => (role === 'air' ? s.front : other(s.front));
 
 /**
- * The transition a take runs with, from a `transition` record (§2.5): `style` (default `mix`), `duration` in ms
+ * The transition a take runs with, from a `transition` record: `style` (default `mix`), `duration` in ms
  * (default 500), `easing`, `color`, `wipe` and `swap`. No record is a cut, as is `cut: true` (style `cut`, no duration).
  */
 export function takeConfig(transition, { cut = false } = {}) {
@@ -139,7 +138,6 @@ function blankState(front) {
     air: { producer: null, transport: null }, // the picture: its producer and clip transport (clips only)
     back: { producer: null, transport: null }, // the back side: the incoming or preloaded producer
     graphs: {}, // per graph side: `{ state, duration }`, as the engine reported them
-    sources: {}, // the transport producers' live records, by key
     take: null, // the running take: see `takeTo`
     mixPos: 0, // the fader's position while a manual take runs
     fade: null, // `{ from, to, startedAt, duration, easing }` of the visibility
@@ -166,8 +164,7 @@ function visibilityAt(s, at) {
 
 /**
  * The transport record of a side: a clip's record from its own transport state and the layer's keys (`in`, `out`,
- * `loop`, `speed`), a transport producer's from its `live` record. A preloaded transport producer sits paused on its
- * first frame. null for a producer without a transport.
+ * `loop`, `speed`). null for a producer without a transport.
  */
 function recOf(s, role) {
   const slot = s[role];
@@ -178,11 +175,6 @@ function recOf(s, role) {
     if (!slot.transport) return null;
     const layer = { paused: slot.transport.paused, position: slot.transport.position, loop: s.keys.loop, speed: s.keys.speed, in: s.keys.in, out: s.keys.out };
     return transportRecord(p, layer, { startedAt: slot.transport.origin, duration });
-  }
-  if (p.type === 'transport') {
-    const rec = transportRecord(p, {}, { live: s.sources[p.live], duration });
-    if (rec && role === 'back' && !running(s)) return { ...rec, paused: true, position: rec.start };
-    return rec;
   }
   return null;
 }
@@ -427,7 +419,7 @@ function write(s, prop, value, at, changes) {
   }
 }
 
-/** The layer's commands (§2.5). `play` and `cut` take `next`; `stop` takes nothing; `pause` toggles the clip. */
+/** The layer's commands. `play` and `cut` take `next`; `stop` takes nothing; `pause` toggles the clip. */
 function command(s, name, arg, at, changes) {
   const next = isObj(s.keys.next) ? s.keys.next : null;
   const opts = Number.isFinite(arg?.startAt) ? { startAt: arg.startAt } : undefined;
@@ -527,10 +519,10 @@ export function mixerOf(s) {
   };
 }
 
-/** A producer that is preloaded paused: a clip or a transport (its first frame), not a live graph. */
-const needsPreload = (p) => isMedia(p) || (isObj(p) && p.type === 'transport');
+/** A producer that is preloaded paused: a clip (its first frame), not a live graph. */
+const needsPreload = (p) => isMedia(p);
 
-/** LayerLive (§2.5) of the state: the picture and the back side, the running changes, and the picture's transport. */
+/** LayerLive of the state: the picture and the back side, the running changes, and the picture's transport. */
 function liveOf(s) {
   const t = s.take;
   const air = recOf(s, 'air');
@@ -667,10 +659,6 @@ export function stepLayer(state, event, at) {
       break;
     case 'eos':
       eos(s, event.side, at);
-      break;
-    case 'source':
-      if (event.value === undefined) delete s.sources[event.key];
-      else s.sources[event.key] = clone(event.value);
       break;
     case 'tick':
       break;

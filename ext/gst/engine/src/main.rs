@@ -1,4 +1,4 @@
-//! gst-host: the GStreamer engine of the `gst` extension (GST.md).
+//! gst-host: the GStreamer engine of the `gst` extension.
 //!
 //! The engine watches three KV namespaces — `gst.producer.>`, `gst.channel.>` and `gst.consumer.>` — and keeps
 //! one pipeline (or, for a mounted consumer, one RTSP media) per primitive in step with its spec, on one shared
@@ -13,6 +13,10 @@
 //! serves the `gst` service's WebRTC and RTSP work, announces `ext.gst.ready` once every initial replay
 //! (the owners and the three spec namespaces) is in its queue, and exits cleanly on `ext.gst.shutdown` or
 //! stdin EOF with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
+//!
+//! A screen output's window (`screen.rs`) is an AppKit window on macOS, and AppKit runs on the main thread, so
+//! there `main` runs the NSApplication event loop and the engine runs on a thread of its own, which ends the
+//! process when the engine is done. Elsewhere the engine runs on the main thread.
 
 mod channel;
 mod clock;
@@ -30,6 +34,7 @@ mod probe;
 mod producer;
 mod props;
 mod rtsp;
+mod screen;
 mod spec_error;
 mod streams;
 mod transport;
@@ -55,7 +60,7 @@ struct ExtensionInfo {
     config: serde_json::Value,
 }
 
-/// The engine's settings (`config.rtspPort`, `config.gpu`, `config.transportDrift`, §2.3) with the defaults the
+/// The engine's settings (`config.rtspPort`, `config.gpu`, `config.transportDrift`) with the defaults the
 /// manifest declares. Missing or malformed values fall back to those defaults.
 #[derive(Debug, PartialEq, Eq)]
 struct EngineConfig {
@@ -98,14 +103,14 @@ fn parse_config(extension_json: &str) -> EngineConfig {
     config
 }
 
-/// Registers the statically linked Rust plugins (§2.1 decision 6). Each crate's `plugin_define!`
+/// Registers the statically linked Rust plugins. Each crate's `plugin_define!`
 /// exports `plugin_register_static()` (checked in gstreamer 0.25's subclass/plugin.rs).
 fn register_plugins() -> anyhow::Result<()> {
     gstrsinter::plugin_register_static().context("cannot register the rsinter plugin")?;
     gstlivesync::plugin_register_static().context("cannot register the livesync plugin")?;
     gstfallbackswitch::plugin_register_static()
         .context("cannot register the fallbackswitch plugin")?;
-    // Strom's twelve audio DSP elements (STROM.md ST01), linked from the pinned gst-plugin-stromdsp
+    // Strom's twelve audio DSP elements, linked from the pinned gst-plugin-stromdsp
     // revision: gate, compressor, equalizer, limiter, ducker, deesser, delay, stereo, cleanup,
     // declipper, meter and broadcast processor.
     gststromdsp::plugin_register_static().context("cannot register the stromdsp plugin")?;
@@ -113,7 +118,7 @@ fn register_plugins() -> anyhow::Result<()> {
 }
 
 /// Runs a KV watch for the life of the engine. A watch that breaks leaves the engine blind, so the
-/// engine exits and the hub restarts it. The restart replays the whole pattern (PLAYOUT §2.2).
+/// engine exits and the hub restarts it. The restart replays the whole pattern.
 fn spawn_watch(
     store: async_nats::jetstream::kv::Store,
     pattern: &'static str,
@@ -158,8 +163,8 @@ async fn wait_for_shutdown(client: &async_nats::Client) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// macOS needs an NSApplication before GStreamer creates its GL context or a hardware encoder. There is no native
-/// window any more (Displays opens browser windows), but the process is still an application.
+/// macOS needs an NSApplication before GStreamer creates its GL context or a hardware encoder, and a screen
+/// output's window needs its event loop (`run_macos`).
 #[cfg(target_os = "macos")]
 fn macos_application() -> objc2::rc::Retained<objc2_app_kit::NSApplication> {
     use objc2::MainThreadMarker;
@@ -188,7 +193,40 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()
         .context("cannot start the Tokio runtime")?;
-    runtime.block_on(engine_main())?;
+    #[cfg(target_os = "macos")]
+    return run_macos(&_application, runtime);
+    #[cfg(not(target_os = "macos"))]
+    {
+        runtime.block_on(engine_main())?;
+        Ok(())
+    }
+}
+
+/// Runs the engine on its own thread and the AppKit event loop on this, the main thread, so screen outputs can
+/// open windows (`screen.rs`). `NSApplication::run` never returns: the engine thread ends the process when the
+/// engine is done (every pipeline is at NULL by then), with the exit code `main` would have returned.
+#[cfg(target_os = "macos")]
+fn run_macos(
+    application: &objc2_app_kit::NSApplication,
+    runtime: tokio::runtime::Runtime,
+) -> anyhow::Result<()> {
+    // An accessory app: it can show windows, but has no Dock icon or menu bar of its own.
+    application.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Accessory);
+    std::thread::Builder::new()
+        .name("engine".into())
+        .spawn(move || {
+            let code = match runtime.block_on(engine_main()) {
+                Ok(()) => 0,
+                Err(err) => {
+                    eprintln!("Error: {err:?}");
+                    1
+                }
+            };
+            std::process::exit(code);
+        })
+        .context("cannot start the engine thread")?;
+    screen::set_event_loop(true);
+    application.run();
     Ok(())
 }
 
@@ -243,7 +281,7 @@ async fn engine_main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot open the KV bucket {bucket}"))?;
 
-    // The WHEP service (§2.3, T30): playout's HTTP mount forwards a viewer's SDP offer here, and the
+    // The WHEP service: playout's HTTP mount forwards a viewer's SDP offer here, and the
     // engine publishes each running Consumer's tees so a session can attach to it. Starting before the
     // domain engine means a request that arrives with `ext.gst.ready` finds the endpoint; a Consumer that has
     // not been replayed yet is a 404 and the viewer retries (playout waits for its status first).
@@ -368,7 +406,7 @@ async fn engine_main() -> anyhow::Result<()> {
     });
 
     wait_for_shutdown(&client).await?;
-    // Every pipeline to NULL before the exit, within the second the hub allows (PLAYOUT T04).
+    // Every pipeline to NULL before the exit, within the second the hub allows.
     let (done_tx, done_rx) = oneshot::channel();
     if input_tx
         .send(domain::Input::Shutdown { done: done_tx })

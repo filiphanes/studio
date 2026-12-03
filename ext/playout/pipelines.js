@@ -1,5 +1,5 @@
 /**
- * The gst-launch fragments the UI pre-fills and the server composes (GST.md §7).
+ * The gst-launch fragments the UI pre-fills and the server composes.
  *
  * This module is pure and imports nothing, so both sides use it: the panels import it over HTTP as
  * `/ext/playout/pipelines.js` (there is no build step and no import map entry to keep), and
@@ -49,7 +49,7 @@ export const PRODUCER_DRAFT = Object.freeze({
 /** What a new custom output starts from: a video-only chain with the required `in_v` entry element. */
 export const CONSUMER_DRAFT = 'videoconvert n-threads=2 name=in_v ! fakesink sync=false';
 
-// ── producer drafts (GST.md §7.1) ───────────────────────────────────────────────────────────────────
+// ── producer drafts ───────────────────────────────────────────────────────────────────
 
 /**
  * Producer pipelines the UI offers. The only one the panels use is `custom`, the operator's own gst-launch
@@ -59,7 +59,7 @@ export const PRODUCER_TEMPLATES = Object.freeze({
   custom: ({ pipeline, hasAudio = true, hasVideo = true }) => ({ pipeline, has_video: hasVideo, has_audio: hasAudio }),
 });
 
-// ── consumer drafts (GST.md §7.2) ───────────────────────────────────────────────────────────────────
+// ── consumer drafts ───────────────────────────────────────────────────────────────────
 
 /**
  * Encoded output chains the UI offers. The only one the panels use is `custom`: the operator's own chain,

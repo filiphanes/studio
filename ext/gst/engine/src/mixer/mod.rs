@@ -1,10 +1,10 @@
-//! The channel mixer (`glvideomixer`, PLAYOUT §2.4, A11): the pure parts of the mapping from playout's
-//! semantic prop groups to the element's own pad properties, plus the two helpers the S1 spike validated
-//! (`geometry`, `blend`), the wipe pass (`wipe`, STROM.md ST06) and the post-mix master FX pass
-//! (`master_fx`, STROM.md ST07).
+//! The channel mixer (`glvideomixer`): the pure parts of the mapping from playout's
+//! semantic prop groups to the element's own pad properties, plus the two helpers the spike validated
+//! (`geometry`, `blend`), the wipe pass (`wipe`) and the post-mix master FX pass
+//! (`master_fx`).
 //!
 //! The element's pads do not understand playout's names: a layer's `x`, `y`, `width`, `height`, `opacity`,
-//! `blend`, `transition-style` and `crop` are §2.4's vocabulary, and the engine translates them into
+//! `blend`, `transition-style` and `crop` are playout's vocabulary, and the engine translates them into
 //! `xpos`, `ypos`, `width`, `height`, `alpha`, `blend-function-*`, `crop-*` and `zorder` (`props`). The
 //! translation needs what only the running graph knows: the output frame's size (the mixer's src caps) and
 //! each source's size (the sink pad's caps, for crop in source pixels).
@@ -26,7 +26,7 @@ use gstreamer_base as gst_base;
 /// `(time - u_start) / u_duration` clamps to 0 on any plausible PTS.
 pub(crate) const PARKED_START: f32 = 1.0e30;
 
-/// The shader's start latch (`wipe` ST06, master FX ST07): the buffer PTS that anchors an animated run's
+/// The shader's start latch (`wipe`, master FX): the buffer PTS that anchors an animated run's
 /// `u_start`, installed as a one-shot BUFFER probe on the shader's sink pad. It is stored as GObject qdata
 /// on the shader element, so it is released with the element (no global registry, no stale closures) and
 /// there is exactly one latch per shader: a later apply retires the previous probe before installing its
@@ -86,10 +86,10 @@ fn latch_of(element: &gst::Element) -> Arc<Latch> {
 pub(crate) fn cancel_start_latch(element: &gst::Element) {
     let latch = latch_of(element);
     let (_, active) = latch.retire();
-    if let Some(active) = active {
-        if let Some(pad) = active.pad.upgrade() {
-            pad.remove_probe(active.id);
-        }
+    if let Some(active) = active
+        && let Some(pad) = active.pad.upgrade()
+    {
+        pad.remove_probe(active.id);
     }
 }
 
@@ -104,10 +104,10 @@ pub(crate) fn latch_start(element: &gst::Element, uniforms: gst::Structure, elap
         element.set_property("uniforms", uniforms);
         (state.generation, state.active.take())
     };
-    if let Some(previous) = previous {
-        if let Some(pad) = previous.pad.upgrade() {
-            pad.remove_probe(previous.id);
-        }
+    if let Some(previous) = previous
+        && let Some(pad) = previous.pad.upgrade()
+    {
+        pad.remove_probe(previous.id);
     }
     let Some(pad) = element.static_pad("sink") else {
         return;

@@ -82,7 +82,8 @@ const engine = new LayoutEngine(document.getElementById('workspace'), {
   getPanelDef,
   getPanels,
   loadPanelModule,
-  extendContext: createExtendContext({ shell: { openExtensionManager, openUrl } }),
+  // Panels share the selection of the layout they are mounted in (a layout switch remounts every panel).
+  extendContext: createExtendContext({ shell: { openExtensionManager, openUrl }, layoutScope: () => `layout:${presetId.val ?? ''}` }),
   onChange: saveLayout,
 });
 

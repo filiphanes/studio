@@ -1,7 +1,16 @@
 use super::*;
 
 fn engine() -> (Engine, mpsc::UnboundedReceiver<Write>) {
-    let (inputs, _input_rx) = mpsc::unbounded_channel();
+    let (engine, writes, _inputs) = engine_with_inputs();
+    (engine, writes)
+}
+
+fn engine_with_inputs() -> (
+    Engine,
+    mpsc::UnboundedReceiver<Write>,
+    mpsc::UnboundedReceiver<Input>,
+) {
+    let (inputs, input_rx) = mpsc::unbounded_channel();
     let (writes, write_rx) = mpsc::unbounded_channel();
     let (streams, _stream_rx) = mpsc::channel(4);
     let (_clock_tx, clock_rx) = watch::channel(None);
@@ -15,7 +24,31 @@ fn engine() -> (Engine, mpsc::UnboundedReceiver<Write>) {
         Arc::new(webrtc::Registry::new()),
         false,
     );
-    (engine, write_rx)
+    (engine, write_rx, input_rx)
+}
+
+/// Waits (blocking) for the retire thread's `Input::Retired` of `key`.
+fn wait_retired(inputs: &mut mpsc::UnboundedReceiver<Input>, key: &UnitKey) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        match inputs.try_recv() {
+            Ok(Input::Retired { unit }) if &unit == key => return,
+            Ok(_) => {}
+            Err(_) => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    panic!("no Retired for {key:?}");
+}
+
+fn live_producer(engine: &mut Engine, id: &str, pattern: &str) -> UnitKey {
+    let spec =
+        json!({ "id": id, "pipeline": format!("videotestsrc is-live=true pattern={pattern}") });
+    let parsed: crate::producer::ProducerSpec = serde_json::from_value(spec.clone()).unwrap();
+    let key = UnitKey::Producer(id.into());
+    let mut unit = Unit::new(spec, None, 0, 0);
+    unit.live = Some(Live::Producer(Producer::spawn(&parsed).unwrap()));
+    engine.units.insert(key.clone(), unit);
+    key
 }
 
 fn drain(writes: &mut mpsc::UnboundedReceiver<Write>) -> Vec<Write> {
@@ -66,22 +99,6 @@ fn keys_split_into_primitive_id_and_below() {
         UnitKey::Channel("main".into()).status_key(),
         "gst.channel.main.status"
     );
-}
-
-#[test]
-fn an_event_names_its_primitive_and_id() {
-    let event = unit_event(
-        &UnitKey::Producer("ly=main=1=a".into()),
-        Some("playout"),
-        "error",
-        Some("no file"),
-        Some("src"),
-        42.0,
-    );
-    assert_eq!(event["kind"], "producer");
-    assert_eq!(event["id"], "ly=main=1=a");
-    assert_eq!(event["message"], "no file");
-    assert_eq!(event["element"], "src");
 }
 
 #[test]
@@ -309,4 +326,100 @@ async fn ready_waits_for_the_initial_replay_barrier() {
         .await;
     assert!(ready.is_none());
     assert!(ready_rx.try_recv().is_ok());
+}
+
+#[test]
+fn a_removed_unit_stops_on_a_retire_thread() {
+    gst::init().unwrap();
+    let (mut engine, _writes, mut inputs) = engine_with_inputs();
+    let key = live_producer(&mut engine, "in=gone", "black");
+
+    engine.remove(&key);
+
+    assert!(!engine.units.contains_key(&key));
+    assert_eq!(
+        engine.retiring.get(&key),
+        Some(&1),
+        "the old pipeline is retiring"
+    );
+    wait_retired(&mut inputs, &key);
+    engine.retired(&key);
+    assert!(engine.retiring.is_empty());
+}
+
+#[test]
+fn a_rebuild_of_the_same_key_waits_for_the_old_pipeline() {
+    gst::init().unwrap();
+    let (mut engine, _writes, mut inputs) = engine_with_inputs();
+    let key = live_producer(&mut engine, "in=cam", "black");
+
+    // A new spec replaces the producer: the old one retires and the new one waits for it (same inter names).
+    let next = json!({ "id": "in=cam", "pipeline": "videotestsrc is-live=true pattern=white" });
+    engine.set(key.clone(), next.clone());
+    let unit = engine.units.get(&key).expect("the waiting unit");
+    assert!(unit.waiting);
+    assert!(
+        unit.live.is_none(),
+        "nothing is built while the old pipeline stops"
+    );
+    assert!(unit.reset_dependents, "the channels re-plug once it starts");
+    assert_eq!(unit.spec, next);
+
+    // Another key is not held up by it.
+    let other = UnitKey::Producer("in=other".into());
+    engine.start(
+        other.clone(),
+        json!({ "id": "in=other", "pipeline": "videotestsrc is-live=true" }),
+        0,
+    );
+    assert!(engine.units[&other].live.is_some());
+
+    wait_retired(&mut inputs, &key);
+    engine.retired(&key);
+    let unit = engine.units.get(&key).expect("the built unit");
+    assert!(!unit.waiting);
+    assert!(
+        unit.live.is_some(),
+        "the replacement is built once the old one is gone"
+    );
+
+    engine.shutdown();
+}
+
+#[test]
+fn an_idle_owner_cancels_a_waiting_build() {
+    gst::init().unwrap();
+    let (mut engine, _writes, mut inputs) = engine_with_inputs();
+    let key = live_producer(&mut engine, "in=cam", "black");
+    engine.set(
+        key.clone(),
+        json!({ "id": "in=cam", "owner": "playout", "pipeline": "videotestsrc is-live=true" }),
+    );
+    assert!(engine.units[&key].waiting);
+
+    engine.go_idle(&key);
+    wait_retired(&mut inputs, &key);
+    engine.retired(&key);
+
+    let unit = &engine.units[&key];
+    assert!(unit.idle);
+    assert!(!unit.waiting);
+    assert!(unit.live.is_none(), "an idle owner's unit is not built");
+}
+
+#[test]
+fn shutdown_stops_every_pipeline_inline() {
+    gst::init().unwrap();
+    let (mut engine, _writes) = engine();
+    let key = live_producer(&mut engine, "in=a", "black");
+    let pipeline = engine.units[&key].pipeline().unwrap();
+    pipeline.set_state(gst::State::Playing).unwrap();
+
+    engine.shutdown();
+
+    assert!(
+        engine.retiring.is_empty(),
+        "nothing is left to a retire thread"
+    );
+    assert_eq!(pipeline.current_state(), gst::State::Null);
 }

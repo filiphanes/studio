@@ -152,5 +152,15 @@
   },
   "events": {
     "error": {}
+  },
+  "contributes": {
+    "shell.inspector": {
+      "cue": {
+        "kinds": [
+          "rundown.cue"
+        ],
+        "module": "inspect/cue.js"
+      }
+    }
   }
 }

@@ -1,5 +1,5 @@
 /**
- * WHEP end to end (GSTREAMER.md §2.5, §3 T30): a scratch hub with `gst` and `playout` enabled, headless
+ * WHEP end to end: a scratch hub with `gst` and `playout` enabled, headless
  * Chromium on `ext/playout/view.html?channel=main`, the channel's H.264 over WebRTC through
  * `/playout/whep`, DELETE closing the session, and the `wr` graph gone 10 s after the last viewer.
  *
@@ -171,7 +171,7 @@ test('WHEP: view.html plays the channel, getStats decodes frames, DELETE closes,
     '--remote-debugging-port=' + DEBUG_PORT,
     '--no-first-run',
     '--no-default-browser-check',
-    // S6: headless Chrome needs its GPU path for presented frames; --disable-gpu decodes but never presents.
+    // Headless Chrome needs its GPU path for presented frames; --disable-gpu decodes but never presents.
     '--autoplay-policy=no-user-gesture-required',
     '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding',
@@ -214,7 +214,7 @@ test('WHEP: view.html plays the channel, getStats decodes frames, DELETE closes,
 
   try {
     await until(() => page.eval(`document.readyState === 'complete'`), { timeout: 10_000, what: 'the page load' });
-    // The video plays: currentTime advances and frames are decoded (the T30 acceptance).
+    // The video plays: currentTime advances and frames are decoded.
     await until(() => page.eval(`document.querySelector('video')?.currentTime > 0.5`), { timeout: 20_000, what: 'the first video frames' });
     const first = await page.eval(`document.querySelector('video').currentTime`);
     await wait(1000);
@@ -249,7 +249,7 @@ test('WHEP: view.html plays the channel, getStats decodes frames, DELETE closes,
     assert.deepEqual(status, [200, 404], 'DELETE closes the session; a second DELETE is 404');
     assert.equal(await page.eval(`window.whep.state`), 'stopped');
 
-    // The graph is removed 10 s after the last session closed (§2.5).
+    // The graph is removed 10 s after the last session closed.
     await until(async () => (await bus.kv.fetch('gst.consumer.wr=main')) === undefined, {
       timeout: 20_000,
       interval: 500,

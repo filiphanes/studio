@@ -1,5 +1,5 @@
 /**
- * The tally and the channel live (GSTREAMER.md §2.5 `playout.<c>.live` and `playout.input.<i>.tally`, T27). Pure: no
+ * The tally and the channel live (`playout.<c>.live` and `playout.input.<i>.tally`). Pure: no
  * I/O and no clock. `tallyOutputs` turns the playout state, as plain JSON, into the KV values; `diffOutputs` compares
  * them with the values last written, so the backend writes and deletes only what changed.
  *

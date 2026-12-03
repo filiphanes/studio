@@ -1,12 +1,12 @@
-//! Blends and transitions as pure values (PLAYOUT §2.4, A4): the element's blend function pairs, the premultiplied
+//! Blends and transitions as pure values: the element's blend function pairs, the premultiplied
 //! pairs of the pass below full opacity, and the alpha each side of a transition takes at its position.
 //!
-//! The blend pairs are the S1 measurements (`ext/gst/README.md`, S1 on `glvideomixer`, workload C): `normal` and
+//! The blend pairs are the measurements (`ext/gst/README.md`, on `glvideomixer`, workload C): `normal` and
 //! `add` are exact at any opacity with the element's own pairs; `multiply` and `screen` are exact at full opacity
 //! with their native pairs, and below it the premultiplied pass (`pre_<n>_<side>`, a glshader in front of the pad)
 //! gives `(colour·opacity, opacity)` with the pad's alpha at 1, which takes the premultiplied pairs.
 
-/// The blends of phase 2 (`blend` in layers.js). Any other name is a graph error until T34.
+/// The blends (`blend` in layers.js). Any other name is a graph error for now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Blend {
     Normal,
@@ -38,7 +38,7 @@ impl Blend {
     }
 
     /// The pair for a premultiplied source (the pass below full opacity). Only multiply and screen need the pass.
-    /// The pass itself is T34; the pair is kept here with the S1 measurement it comes from.
+    /// The pass itself comes later; the pair is kept here with the measurement it comes from.
     #[allow(dead_code)]
     pub fn premultiplied(self) -> Option<(&'static str, &'static str)> {
         match self {
@@ -49,13 +49,13 @@ impl Blend {
     }
 }
 
-/// The transition styles of phase 2 (`transition-style`). `push` and `slide` move the pads' `xpos`; `wipe`
-/// masks the incoming side in a `glshader` pass (ST06); `sting` needs its own clip (T50).
+/// The transition styles (`transition-style`). `push` and `slide` move the pads' `xpos`; `wipe`
+/// masks the incoming side in a `glshader` pass; `sting` needs its own clip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Style {
     Cut,
-    /// A cut at the envelope's peak: the ST07 cut-family effects switch under their most obscured frame
-    /// (STROM.md `MasterBase::DelayedCut`). Not a playout transition style; playout writes it as the base
+    /// A cut at the envelope's peak: the cut-family effects switch under their most obscured frame
+    /// (`MasterBase::DelayedCut`). Not a playout transition style; playout writes it as the base
     /// of `glitch`, `punch`, `pixelate`, `zoomBlur`, `spin` and `roll`.
     DelayedCut,
     Mix,
@@ -80,7 +80,7 @@ impl Style {
     }
 
     /// How far a side's pad moves sideways at progress `p`, in output pixels: `slide` moves `b` over a
-    /// still `a`, `push` moves both (STROM.md ST06, §2.4). Both sides are opaque; the movement is the
+    /// still `a`, `push` moves both. Both sides are opaque; the movement is the
     /// transition. `reverse` swaps the direction (`transition-reverse`). A wipe or a sting is a pass, not
     /// a move.
     pub fn shift(self, side: Side, p: f64, output_width: f64, reverse: bool) -> f64 {
@@ -101,7 +101,7 @@ pub enum Side {
     B,
 }
 
-/// The alpha factor of one side at transition position `p`, from §2.4's transitions table. `cut` switches at 1
+/// The alpha factor of one side at transition position `p`, from the transitions table. `cut` switches at 1
 /// (position 0 shows `a` only, 1 shows `b` only), `mix` takes `b` from 0 to 1, and `dip` is `dip_weights`.
 pub fn side_factor(style: Style, side: Side, p: f64) -> f64 {
     match (style, side) {
@@ -138,14 +138,14 @@ pub fn side_factor(style: Style, side: Side, p: f64) -> f64 {
         (Style::Dip, Side::A) => dip_weights(p).0,
         (Style::Dip, Side::B) => dip_weights(p).1,
         // `slide` and `push` show both pictures and move them instead; a `wipe` masks `b` in its shader
-        // pass, so both pads stay at their own opacity (§2.4, ST06).
+        // pass, so both pads stay at their own opacity.
         (Style::Push | Style::Slide | Style::Wipe, _) => 1.0,
     }
 }
 
-/// A4's dip, as the alphas of `a` and `b` over a solid colour pad of the colour's own alpha: `(a, b)`. At `p ≤ ½`
+/// The dip, as the alphas of `a` and `b` over a solid colour pad of the colour's own alpha: `(a, b)`. At `p ≤ ½`
 /// `a` fades to 1 − 2p and the colour takes the rest (2p), and at `p > ½` `b` fades in from it (2p − 1). Over an
-/// opaque colour pad these alphas give A4's weights: at 0.25 half `a` and half the colour, at 0.5 the colour
+/// opaque colour pad these alphas give the weights: at 0.25 half `a` and half the colour, at 0.5 the colour
 /// alone, at 0.75 half the colour and half `b`. The colour pad's weight is what the alphas leave, so it needs no
 /// alpha of its own (`dip_weights`' third value is that weight, for reference).
 pub fn dip_weights(p: f64) -> (f64, f64, f64) {
@@ -158,7 +158,7 @@ pub fn dip_weights(p: f64) -> (f64, f64, f64) {
 }
 
 /// `0xRRGGBBAA` (the engine's colour, as layers.js writes it) as `0xAARRGGBB`, the `foreground-color` of
-/// `videotestsrc` (big-endian ARGB, gst-inspect). The dip colour pad of T34 uses it.
+/// `videotestsrc` (big-endian ARGB, gst-inspect). The dip colour pad uses it.
 #[allow(dead_code)]
 pub fn argb_of_rgba(rgba: u32) -> u32 {
     let (r, g, b, a) = (

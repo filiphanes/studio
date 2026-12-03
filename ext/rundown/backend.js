@@ -89,7 +89,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     for (const action of Array.isArray(item?.actions) ? item.actions : []) {
       const address = typeof action?.address === 'string' ? action.address.trim() : '';
       const kind = addressKind(address);
-      if (kind === 'note') continue; // an action still being written in the Cue panel
+      if (kind === 'note') continue; // an action still being written in the cue editor
       const value = Object.hasOwn(action, 'value') ? action.value : undefined;
       try {
         if (!isValidAddress(address)) throw new Error(`invalid address "${address}"`);

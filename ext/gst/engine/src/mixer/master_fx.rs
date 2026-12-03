@@ -1,10 +1,10 @@
-//! The master FX pass (STROM.md ST07): a post-mix `glshader` whose fragment is [`FRAGMENT`] and whose
+//! The master FX pass: a post-mix `glshader` whose fragment is [`FRAGMENT`] and whose
 //! mode, progress and timing arrive in an `fx` prop group on the shader element.
 //!
 //! The pass is one fragment for every effect (the ported Strom bodies in `master_fx.glsl`), so a take
 //! changes uniforms instead of recompiling a shader. The values are the group's names (`master-fx`,
 //! `master-fx-progress`, `master-fx-start`, `master-fx-duration`, `master-fx-intensity`); the shader maps
-//! hub time to branch PTS through the first-buffer start latch, exactly like the wipe pass (ST06), and a
+//! hub time to branch PTS through the first-buffer start latch, exactly like the wipe pass, and a
 //! group without a duration is a manual fader at `master-fx-progress`.
 //!
 //! The CPU reference below mirrors the fragment for the reference-frame tests; it is test-only.

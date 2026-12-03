@@ -1,5 +1,6 @@
 /**
- * Playout Inspector panel: the item selected in Inputs, Channels, Outputs, Layers or Audio.
+ * The Inspector's playout editor (`"contributes": { "shell.inspector": … }`): the item selected in Inputs,
+ * Channels, Outputs, Layers or Audio of the same layout, mounted by the shell's Inspector.
  *
  * Selection is shared by the playout panels (../selection.js): an input, a channel's record, one output of a
  * channel, a layer or a channel's master. A layer picked in Layers or Audio is the same item, so its picture and
@@ -8,18 +9,17 @@
  * place and a station that connects later converges on the same KV state. The panel owns no state beyond its
  * pending edits: it watches the selected keys, and a selection change replaces the editors at once.
  */
-export const icon = 'sliders'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { applyAtPath, deref, emptyValue, pathKey } from '@studio/schema-registry';
 import { fieldRow, recordForm, schemaEditor } from '@studio/schema-form';
 import { schemaFor } from '@studio/schemas';
-import { clearSelection, selection } from '../selection.js';
+import { playoutSelection } from '../selection.js';
 
 /** The layer records the Inspector edits, picture first and sound second (the selecting panel flips the order). */
 const LAYER_RECORDS = ['transform', 'transition', 'gate', 'comp', 'eq'];
 const AUDIO_RECORDS = ['gate', 'comp', 'eq'];
 
 const CSS = `
-.px { display:flex; flex-direction:column; height:100%; min-height:0; --field-label: clamp(64px, 34%, 138px); }
+.px { --field-label: clamp(64px, 34%, 138px); }
 .px-head { flex:none; display:flex; align-items:center; gap:6px; padding:4px 6px; min-height:28px;
   border-bottom:1px solid var(--border); min-width:0; }
 .px-head[hidden] { display:none; }
@@ -31,12 +31,6 @@ const CSS = `
 .px-sub.live { color:var(--tally); font-weight:700; }
 .px-sub.preview { color:var(--ok); font-weight:700; }
 .px-sub.error { color:var(--err-text); }
-.px-scroll { flex:1; min-height:0; overflow:auto; }
-.px-sec { padding:4px 6px 6px; border-bottom:1px solid var(--border); }
-.px-sec h4 { margin:0 0 3px; font:700 9.5px/1 var(--sans); letter-spacing:.12em; text-transform:uppercase; color:var(--text-faint); }
-.px-hint { padding:10px 8px; font:12px/1.5 var(--sans); color:var(--text-dim); }
-.px-hint b { color:var(--text); font-weight:600; }
-.px-empty { padding:10px 8px; font:12px/1.5 var(--sans); color:var(--text-dim); }
 `;
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
@@ -49,6 +43,7 @@ function stateLabel(t, state) {
 }
 
 export function mount(container, ctx) {
+  const { clearSelection, selection } = playoutSelection(ctx); // the layout's selection
   const { h } = ctx.ui;
   const { t } = ctx;
   let sel = selection.get();
@@ -64,8 +59,8 @@ export function mount(container, ctx) {
   const headName = h('span', { class: 'px-name' });
   const headSub = h('span', { class: 'px-sub' });
   const head = h('div', { class: 'px-head' }, headKind, headName, headSub);
-  const body = h('div', { class: 'px-scroll' });
-  const root = h('div', { class: 'px' }, h('style', {}, CSS), head, body);
+  const body = h('div', { class: 'sc-scroll px-scroll' });
+  const root = h('div', { class: 'px sc-view' }, h('style', {}, CSS), head, body);
   container.append(root);
 
   // The media channels a media input can follow; a change rebuilds an open input form unless the operator is typing.
@@ -75,6 +70,21 @@ export function mount(container, ctx) {
     if (value === undefined) mediaChannels.delete(m[1]);
     else mediaChannels.set(m[1], value);
     if (!disposed && selection.get().kind === 'input' && !body.contains(document.activeElement)) renderSelection();
+  });
+
+  // The hub machine's monitors as the engine counts them (`gst.status.display.screens`, left to right): a screen
+  // output's display picker. A changed list rebuilds an open screen output form unless the operator is typing.
+  let screens = [];
+  let screensSig = '[]';
+  const offDisplays = ctx.kv.watch('gst.status', (_key, value) => {
+    const list = isObj(value?.display) && Array.isArray(value.display.screens) ? value.display.screens.filter(isObj) : [];
+    const sig = JSON.stringify(list.map((s) => [s.name, s.x, s.y, s.width, s.height, s.primary]));
+    if (sig === screensSig) return;
+    screens = list;
+    screensSig = sig;
+    const cur = selection.get();
+    const record = cur.kind === 'output' ? ctx.kv.get(`playout.${cur.channel}.output.${cur.id}`) : null;
+    if (!disposed && isObj(record) && record.kind === 'screen' && !body.contains(document.activeElement)) renderSelection();
   });
 
   const write = (key, value, opts = {}) => ctx.kv.write(key, value, { message: t('inspector.writeError'), ...opts });
@@ -198,11 +208,10 @@ export function mount(container, ctx) {
 
   /** One section with a schema form over one record key; edits merge into the latest record. */
   function recordSection(key, title, { transform = null } = {}) {
-    const sec = h('section', { class: 'px-sec', 'data-inspector-record': key, ...(title ? { 'aria-label': title } : {}) });
-    if (title) sec.append(h('h4', {}, title));
+    const sec = ctx.ui.Section({ title: title || undefined, 'data-inspector-record': key, ...(title ? { 'aria-label': title } : {}) });
     const hit = schemaFor(key);
     if (!hit) {
-      sec.append(h('div', { class: 'px-hint' }, t('inspector.noSchema')));
+      sec.append(ctx.ui.Empty(t('inspector.noSchema')));
       body.append(sec);
       return;
     }
@@ -249,9 +258,9 @@ export function mount(container, ctx) {
   /** The layer's label: a plain string field, written latest-wins while typing. */
   function labelSection(key) {
     const hit = schemaFor(key);
-    const sec = h('section', { class: 'px-sec', 'data-inspector-record': key });
+    const sec = ctx.ui.Section({ 'data-inspector-record': key });
     if (!hit) {
-      sec.append(h('div', { class: 'px-hint' }, t('inspector.noSchema')));
+      sec.append(ctx.ui.Empty(t('inspector.noSchema')));
       body.append(sec);
       return;
     }
@@ -324,6 +333,47 @@ export function mount(container, ctx) {
     });
   }
 
+  /**
+   * The output's record form. A screen output shows only its own fields (name, kind, display, window mode and
+   * size, sound), with the display as a picker over the engine's monitors; every other kind hides them.
+   * Switching the kind to or from `screen` rebuilds the form.
+   */
+  const SCREEN_FIELDS = ['name', 'kind', 'display', 'screenMode', 'width', 'height', 'sound'];
+  const isScreenKind = (record) => isObj(record) && record.kind === 'screen';
+  function outputSection(key) {
+    const screen = isScreenKind(ctx.kv.get(key));
+    offs.push(
+      ctx.kv.watch(key, (_key, value) => {
+        if (value === undefined || isScreenKind(value) === screen) return;
+        setTimeout(() => {
+          if (!disposed && selection.get().kind === 'output' && isScreenKind(ctx.kv.get(key)) !== screen) renderSelection();
+        }, 0);
+      }),
+    );
+    recordSection(key, t('outputs.details'), {
+      transform(formSchema) {
+        const properties = {};
+        for (const [name, p] of Object.entries(formSchema.properties ?? {})) {
+          if (screen ? SCREEN_FIELDS.includes(name) : !SCREEN_FIELDS.slice(2).includes(name)) properties[name] = p;
+        }
+        if (screen && isObj(properties.display)) {
+          const current = ctx.kv.get(key)?.display;
+          const values = screens.map((_s, i) => i);
+          const labels = Object.fromEntries(
+            screens.map((s, i) => [i, `${i + 1}: ${s.name || t('schemas.output.display')} · ${s.width}×${s.height}${s.primary ? ` (${t('outputs.screen.primary')})` : ''}`]),
+          );
+          if (Number.isInteger(current) && !values.includes(current)) {
+            values.push(current);
+            labels[current] = String(current + 1);
+          }
+          if (values.length) properties.display = { ...properties.display, enum: values, gddOptions: { labels } };
+        }
+        const required = screen ? ['name', 'kind'] : formSchema.required;
+        return { ...formSchema, properties, ...(required ? { required } : {}) };
+      },
+    });
+  }
+
   function renderSelection() {
     flushPending();
     for (const off of offs.splice(0)) off();
@@ -334,7 +384,7 @@ export function mount(container, ctx) {
     body.replaceChildren();
     updateHead();
     if (!sel.kind) {
-      body.append(h('div', { class: 'px-empty' }, h('b', {}, t('inspector.none')), h('div', {}, t('inspector.noneHint'))));
+      body.append(ctx.ui.Empty(t('inspector.none'), t('inspector.noneHint')));
       return;
     }
     if (sel.kind === 'channel') {
@@ -360,7 +410,7 @@ export function mount(container, ctx) {
       watch(key, { clear: true });
       watch(`${key}.on`, { set: false });
       watch(`${key}.status`, { set: false });
-      recordSection(key, t('outputs.details'));
+      outputSection(key);
     } else if (sel.kind === 'layer') {
       if (!Number.isInteger(sel.id) || sel.id < 1) return;
       const prefix = `playout.${sel.channel}.layer.${sel.id}`;
@@ -399,6 +449,7 @@ export function mount(container, ctx) {
     disposed = true;
     offSelection();
     offMedia();
+    offDisplays();
     for (const off of offs.splice(0)) off();
     flushPending();
   };

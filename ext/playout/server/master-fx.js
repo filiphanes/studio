@@ -1,5 +1,5 @@
 /**
- * Master FX transition styles (STROM.md ST07, PLAYOUT §2.4/§2.5): the eleven full-frame effects of the
+ * Master FX transition styles: the eleven full-frame effects of the
  * post-mix shader, and how a layer transition maps onto them.
  *
  * A layer's `transition.style` may be one of these names. The mixer still needs a normal pad transition
@@ -20,7 +20,7 @@ const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
 /**
  * The eleven effects by their `transition.style` / `master-fx` name. `base` is the pad transition that
- * runs underneath (one of §2.4's `cut`, `mix` or `push`); `reverse` is `transition-reverse` for a push.
+ * runs underneath (one of `cut`, `mix` or `push`); `reverse` is `transition-reverse` for a push.
  */
 export const MASTER_FX = Object.freeze({
   glitch: { base: 'delayed-cut' },
@@ -80,7 +80,7 @@ export function channelFx(plans) {
 }
 
 /**
- * The `fx` group of the post-mix shader (ST07): always complete, so a take that ends cannot leave
+ * The `fx` group of the post-mix shader: always complete, so a take that ends cannot leave
  * the last effect installed. `master-fx: none` is the identity (the shader's `u_fx = 0`).
  *
  * `fx` is `channelFx`'s result or null. A timed take writes `master-fx-start` (hub ms) and

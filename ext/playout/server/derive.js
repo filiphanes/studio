@@ -1,5 +1,5 @@
 /**
- * The derive step of the playout backend (GSTREAMER.md §2.2 recovery, GST.md §7): it turns the playout state
+ * The derive step of the playout backend: it turns the playout state
  * into the three engine primitives and writes what changed.
  *
  *   Producer  `gst.producer.in=<i>` / `gst.producer.ly=<c>=<n>=<side>`   one media source each
@@ -7,18 +7,23 @@
  *   Consumer  `gst.consumer.out=<c>=<o>`                                 an output
  *
  * Below a spec: `.transport` and `.volume` (producers), `.layer.<n>` and `.master` (channels, the typed mixer
- * runtime). The engine writes `.status`; derive never touches it.
+ * runtime). The engine writes `gst.*.status`; derive never touches it.
  *
- * Pure: `desiredKeys`, `statusTarget`, `inputStatus`, `outputStatus` and `eventFor`. Everything else is
- * `createDerive(kv)`, which writes through an injected KV-like object:
+ * The read-only statuses `playout.input.<i>.status` and `playout.<c>.output.<o>.status` are derived keys too: a
+ * record the builders refuse, else the engine's status of its graph (`connecting`/`starting` until the engine
+ * reports one). An input that is not active and an output that is off have none, so derive deletes them.
+ *
+ * Pure: `desiredKeys`, `inputStatus`, `outputStatus` and `statusEvent`. Everything else is `createDerive(kv)`,
+ * which writes through an injected KV-like object:
  *   get(key) → value | undefined · keys(pattern) → [key] (a NATS subject pattern, as the bucket's keys takes)
  *   put(key, value) · set(key, value) (latest-wins: the fast layer groups) · delete(key)
  *
  * The snapshot is the keys the step reads: `channel.playout.<c>`, `playout.*`, `gst.status`, `gst.devices`, the
- * status of a producer (its media duration) and the `live` key of each transport producer. Mixer state comes in
+ * status of a producer (its media duration) and the `media.<ch>.live` record each media input follows. Mixer state comes in
  * with each sync as `mixers`: a Map `<c>.<n>` → `{ front, transition, at, sides? }`.
  */
 import {
+  AUDIO_TYPES,
   channelSpec,
   consumerSpec,
   DECKLINK_AUDIO_ONLY_MODE,
@@ -32,7 +37,7 @@ import {
 import { LAYER_RE } from './interface.js';
 import { layerRuntime, masterRuntime } from './layers.js';
 import { channelFx, masterFxGroup } from './master-fx.js';
-import { layerPad, layerProducerId, layerRuntimeKey, masterRuntimeKey } from './names.js';
+import { consumerId, inputProducerId, layerPad, layerProducerId, layerRuntimeKey, masterRuntimeKey } from './names.js';
 import { routeCycleProblem, routeSourceName } from './routes.js';
 import { layerTransport, transportKey, inputHold, inputTransport, inputTransportKey, inputVolumeKey } from './transport.js';
 import { DB_FLOOR, linearToDb, compElementProps, eqElementProps, gateElementProps, masterProcessorElementProps, neutralComp, neutralEq, neutralGate, neutralMasterProcessor } from '../audio.js';
@@ -43,7 +48,23 @@ export { canon } from './canon.js';
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const finite = (v) => (Number.isFinite(v) ? v : undefined);
 const num = (v, fallback) => (Number.isFinite(v) ? v : fallback);
-const copy = (v) => JSON.parse(JSON.stringify(v));
+
+/** A desired key: its canonical `text`, and its `value` parsed from that text on first use. */
+function desired(text, fast) {
+  let value;
+  let parsed = false;
+  return {
+    text,
+    fast,
+    get value() {
+      if (!parsed) {
+        value = JSON.parse(text);
+        parsed = true;
+      }
+      return value;
+    },
+  };
+}
 /** Every key the engine's primitives may hold; `sync` filters it with `derivedKey`. */
 const GRAPH_STORE = 'gst.>';
 const stripOf = (status) =>
@@ -71,20 +92,8 @@ const derivedKey = (key) => {
   return true;
 };
 
-/** The playout status record a primitive status routes to, or null. */
-export function statusTarget(gstKey) {
-  const k = primitiveKey(String(gstKey));
-  if (!k || k.rest !== 'status') return null;
-  if (k.kind === 'producer') {
-    const m = /^in=(.+)$/.exec(k.id);
-    return m ? { kind: 'input', input: m[1], key: `playout.input.${m[1]}.status` } : null;
-  }
-  if (k.kind === 'consumer') {
-    const m = /^out=([^.=]+)=(.+)$/.exec(k.id);
-    return m ? { kind: 'output', channel: m[1], output: m[2], key: `playout.${m[1]}.output.${m[2]}.status` } : null;
-  }
-  return null;
-}
+/** A status key derive owns: deleted when the input or output it describes no longer has one. */
+const STATUS_KEY = /^playout\.(?:input\.[^.]+|[^.]+\.output\.[^.]+)\.status$/;
 
 /** The playout state of a snapshot, by id: channels, inputs, outputs (with `on`) and layers (by number, then prop). */
 function readState(snapshot) {
@@ -126,10 +135,8 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
   const active = activeInputs === undefined ? null : new Set(activeInputs);
   const entries = new Map();
   const problems = [];
-  const put = (key, value, fast = false) => {
-    const v = copy(value);
-    entries.set(key, { value: v, text: canon(v), fast });
-  };
+  // The canonical text is the entry; its value (a private copy) is parsed only for a key that is written or read.
+  const put = (key, value, fast = false) => entries.set(key, desired(canon(value), fast));
   const build = (where, fn) => {
     try {
       return fn();
@@ -218,12 +225,17 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
     const live = isObj(record) && record.kind === 'media' && typeof record.channel === 'string' ? snapshot.get(`media.${record.channel}.live`)?.value : undefined;
     const file = isObj(live) ? live.file : undefined;
     const hasAudio = mediaAudio ? (typeof file === 'string' && mediaAudio.get(file) === true) : true;
-    for (const g of build(where, () => inputProducer(id, record, status, devices, { httpUrl, filesDir, live, hasAudio }))) put(g.key, g.value);
+    const refused = problems.length;
+    const graphs = build(where, () => inputProducer(id, record, status, devices, { httpUrl, filesDir, live, hasAudio }));
+    for (const g of graphs) put(g.key, g.value);
     const t = inputTransport(record, live, at);
     if (t) {
       put(inputTransportKey(id), t);
       put(inputVolumeKey(id), inputHold(record, live, at) ? 0 : 1);
     }
+    const since = finite(entry.updated) ?? 0;
+    const engine = snapshot.get(`gst.producer.${inputProducerId(id)}.status`)?.value;
+    put(where.statusKey, problems.length > refused ? problemStatus(problems.at(-1), since) : { ...inputStatus(engine, record, { since, graph: graphs.length > 0 }), ...statusInfo(record, 'input') });
   }
 
   // ── producers: layer sides ──
@@ -235,19 +247,18 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
         const producer = sides[side];
         if (!producer) continue;
         const machine = mixer.sides?.[side];
-        const live = producer.type === 'transport' ? snapshot.get(producer.live)?.value : undefined;
         const lyDuration = snapshot.get(`gst.producer.${layerProducerId(c, layer, side)}.status`)?.value?.duration;
         const duration = Number.isFinite(lyDuration) && lyDuration > 0 ? lyDuration : undefined;
         const where = { kind: 'layer', address: `playout.${c}.layer.${layer}` };
-        const file = producer.type === 'media' ? producer.file : producer.type === 'transport' && isObj(live) ? live.file : undefined;
+        const file = producer.type === 'media' ? producer.file : undefined;
         const hasAudio = mediaAudio ? (typeof file === 'string' && mediaAudio.get(file) === true) : true;
-        for (const g of build(where, () => layerProducer(c, layer, side, producer, status, { filesDir, httpUrl, live, channel: channel.value, hasAudio }))) put(g.key, g.value);
+        for (const g of build(where, () => layerProducer(c, layer, side, producer, status, { filesDir, httpUrl, channel: channel.value, hasAudio }))) put(g.key, g.value);
         if (machine) {
           if (machine.transport) put(transportKey(c, layer, side), machine.transport);
         } else {
           const keys = { paused: value('paused'), position: value('position'), loop: value('loop'), speed: value('speed'), in: value('in'), out: value('out') };
           const startedAt = Math.max(propsTime(plans, layer, 'paused') ?? 0, propsTime(plans, layer, 'position') ?? 0);
-          for (const t of layerTransport(c, layer, side, producer, keys, { startedAt, duration, live })) {
+          for (const t of layerTransport(c, layer, side, producer, keys, { startedAt, duration })) {
             if (t.key.includes('.transport')) put(t.key, t.value);
             else put(t.key, t.value, true);
           }
@@ -259,10 +270,14 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
   // ── consumers ──
   for (const [c, outs] of st.outputs) {
     for (const [o, { record, on }] of outs) {
-      if (on?.value !== true) continue;
-      const where = { kind: 'output', address: `playout.${c}.output.${o}`, statusKey: `playout.${c}.output.${o}.status`, updated: record?.updated };
-      const made = build(where, () => consumerSpec(c, o, record?.value, status, { platform, devices, filesDir }));
+      if (on?.value !== true || !isObj(record?.value)) continue;
+      const where = { kind: 'output', address: `playout.${c}.output.${o}`, statusKey: `playout.${c}.output.${o}.status`, updated: record.updated };
+      const refused = problems.length;
+      const made = build(where, () => consumerSpec(c, o, record.value, status, { platform, devices, filesDir }));
       if (made.key) put(made.key, made.value);
+      const since = finite(on.updated) ?? 0;
+      const engine = snapshot.get(`gst.consumer.${consumerId(c, o)}.status`)?.value;
+      put(where.statusKey, problems.length > refused ? problemStatus(problems.at(-1), since) : { ...outputStatus(engine, { since }), ...statusInfo(record.value, 'output') });
     }
   }
 
@@ -279,7 +294,7 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
         const producer = p.sides[side];
         if (!producer) continue;
         const source = build({ kind: 'layer', address: `playout.${c}.layer.${p.layer}` }, () =>
-          sideSource(c, p.layer, side, producer, { routeSource, hasAudio: mediaAudio ? hasMediaAudio(producer, snapshot, mediaAudio) : true }),
+          sideSource(c, p.layer, side, producer, { routeSource, hasAudio: mediaAudio && producer.type === 'media' ? mediaAudio.get(producer.file) === true : true }),
         );
         if (!source) continue;
         sides[side] = producer;
@@ -314,7 +329,7 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
       const strip = {};
       for (const side of ['a', 'b']) {
         const producer = sides[side];
-        if (!producer || !['media', 'transport', 'input'].includes(producer.type)) continue;
+        if (!producer || !AUDIO_TYPES.includes(producer.type)) continue;
         if (running) {
           const incoming = side !== front;
           volume[side] = {
@@ -363,12 +378,6 @@ function propsTime(plans, layer, name) {
   return finite(plans.find((p) => p.layer === layer)?.props.get(name)?.updated);
 }
 
-function hasMediaAudio(producer, snapshot, mediaAudio) {
-  if (producer.type !== 'media' && producer.type !== 'transport') return true;
-  const file = producer.type === 'media' ? producer.file : snapshot.get(producer.live)?.value?.file;
-  return typeof file === 'string' ? mediaAudio.get(file) === true : true;
-}
-
 /** One write as `{ op, key, ok, error? }`; `done` runs only when the write succeeded. */
 function attempt(op, key, run, done) {
   let call;
@@ -388,12 +397,11 @@ function attempt(op, key, run, done) {
 
 /**
  * The derive step over an injected kv (see the header). `sync(snapshot, { mixers, activeInputs, mediaAudio })`
- * writes what changed and deletes what it wrote before and no longer wants; `route(primitiveKey, value, record)`
- * maps a producer/consumer status to its playout record; `forget(keys)` makes the next sync write them again.
+ * writes what changed and deletes what it wrote before and no longer wants, and returns the `events` the changed
+ * statuses make (`statusEvent`); `forget(keys)` makes the next sync write them again.
  */
 export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, platform } = {}) {
   const written = new Map();
-  const errorSince = new Map();
   let started = false;
   let queue = Promise.resolve();
   const inOrder = (fn) => {
@@ -415,15 +423,6 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
 
   async function syncNow(snapshot, mixers, activeInputs, mediaAudio) {
     const { entries, problems } = desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, activeInputs, mediaAudio, now });
-    for (const p of problems) {
-      if (!p.statusKey) continue;
-      const prev = errorSince.get(p.statusKey);
-      const since = finite(p.updated) ?? (prev?.message === p.message ? prev.since : now());
-      errorSince.set(p.statusKey, { message: p.message, since });
-      const value = { state: p.code === 'unavailable' ? 'unavailable' : 'error', since, error: p.message };
-      if (p.runtime) value.code = p.runtime;
-      entries.set(p.statusKey, { value, text: canon(value), fast: false });
-    }
 
     const changed = [...entries].some(([key, e]) => !e.fast && written.get(key) !== e.text) || [...written.keys()].some((key) => !entries.has(key));
     const stored = !started || changed ? new Set(await kv.keys(GRAPH_STORE)) : null;
@@ -468,6 +467,16 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
     }
     const dels = new Set([...written.keys()].filter((key) => !entries.has(key) && (!stored || !key.startsWith('gst.') || owned(key))));
     for (const key of stored ?? []) if (!entries.has(key) && owned(key)) dels.add(key);
+    // A status left from before a restart, or by a write derive did not make, goes like any other unwanted key.
+    for (const key of snapshot.keys()) if (STATUS_KEY.test(key) && !entries.has(key)) dels.add(key);
+
+    const events = [];
+    for (const [key, e] of puts) {
+      if (!STATUS_KEY.test(key)) continue;
+      const before = written.get(key) ?? (snapshot.get(key) ? canon(snapshot.get(key).value) : null);
+      const ev = statusEvent(key, before ? JSON.parse(before) : null, e.value, now());
+      if (ev) events.push(ev);
+    }
 
     const jobs = [
       ...puts.map(([key, e]) => attempt('put', key, () => kv.put(key, e.value), () => written.set(key, e.text))),
@@ -480,35 +489,53 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
       deleted: results.filter((r) => r.ok && r.op === 'delete').map((r) => r.key),
       failed: results.filter((r) => !r.ok),
       problems,
+      events,
     };
-  }
-
-  async function routeNow(gstKey, value, record) {
-    const target = statusTarget(gstKey);
-    if (!target) return null;
-    if (value === undefined) {
-      if (written.has(target.key)) return null;
-      await kv.delete(target.key);
-      return { key: target.key, deleted: true };
-    }
-    const previous = await kv.get(target.key);
-    const status = { ...(target.kind === 'input' ? inputStatus(value, record, previous) : outputStatus(value, previous)), ...statusInfo(record, target.kind) };
-    await kv.put(target.key, status);
-    return { key: target.key, status };
   }
 
   return {
     sync: (snapshot, { mixers, activeInputs, mediaAudio } = {}) => inOrder(() => syncNow(snapshot, mixers, activeInputs, mediaAudio)),
-    route: (gstKey, value, record) => inOrder(() => routeNow(gstKey, value, record)),
     forget: (keys) => {
       for (const key of keys) written.delete(key);
     },
   };
 }
 
+const errorText = (e) => (typeof e === 'string' ? e : typeof e?.message === 'string' ? e.message : 'error');
+
+/** The status of a record the builders refused: `unavailable` (a missing runtime, with its `code`) or `error`. */
+function problemStatus(p, since) {
+  const value = { state: p.code === 'unavailable' ? 'unavailable' : 'error', since: finite(p.updated) ?? since, error: p.message };
+  if (p.runtime) value.code = p.runtime;
+  return value;
+}
+
 /**
- * The device and mode an input or output status reports beyond the engine's own state (STROM.md ST11).
+ * An active input's status from its graph's engine status `gs`: `live` while it plays (a media input also while
+ * paused: it holds its frame), `error`/`unavailable` as the engine says, `connecting` until the engine has
+ * reported a settled state, and `idle` for an input with no graph (a media input with nothing to play) or one
+ * its owner idled. `since` (the record's write time) dates a state the engine has not dated.
  */
+export function inputStatus(gs, record = null, { since = 0, graph = true } = {}) {
+  const at = finite(gs?.since) ?? since;
+  if (!graph) return { state: 'idle', since };
+  if (gs?.state === 'unavailable' || gs?.state === 'error') return { state: gs.state, since: at, error: errorText(gs.error) };
+  if (gs?.state === 'playing' || (record?.kind === 'media' && gs?.state === 'paused')) return { state: 'live', since: at };
+  if (gs?.state == null || gs.state === 'null') return { state: 'connecting', since: at };
+  return { state: 'idle', since: at };
+}
+
+/** An enabled output's status from its consumer's engine status: `live`, `retry` (the engine retries an error), `unavailable`, `starting` until it reports, else `idle`. */
+export function outputStatus(gs, { since = 0 } = {}) {
+  const at = finite(gs?.since) ?? since;
+  if (gs?.state === 'unavailable') return { state: 'unavailable', since: at, error: errorText(gs.error) };
+  if (gs?.state === 'error') return { state: 'retry', since: at, error: errorText(gs.error) };
+  if (gs?.state === 'playing') return { state: 'live', since: at };
+  if (gs?.state == null || gs.state === 'null') return { state: 'starting', since: at };
+  return { state: 'idle', since: at };
+}
+
+/** The device and mode a DeckLink input or output status reports beyond the engine's own state. */
 export function statusInfo(record, kind) {
   if (!isObj(record) || record.kind !== 'decklink') return {};
   const device = Number.isInteger(record.deviceNumber) && record.deviceNumber >= 0 ? record.deviceNumber : 0;
@@ -517,76 +544,37 @@ export function statusInfo(record, kind) {
   return { device, mode };
 }
 
-const errorText = (e) => (typeof e === 'string' ? e : typeof e?.message === 'string' ? e.message : 'error');
-const sinceOf = (gs) => (Number.isFinite(gs?.since) ? gs.since : 0);
-
-/** An engine producer status → `playout.input.<i>.status`. */
-export function inputStatus(gs, record = null, previous = null) {
-  if (gs?.state === 'unavailable') return { state: 'unavailable', since: sinceOf(gs), error: errorText(gs.error) };
-  if (gs?.state === 'error') return { state: 'error', since: sinceOf(gs), error: errorText(gs.error) };
-  const playing = gs?.state === 'playing' || (record?.kind === 'media' && gs?.state === 'paused');
-  if (playing) return { state: 'live', since: sinceOf(gs) };
-  // A newly requested graph can report NULL before its first settled state. That is still startup, not a reason
-  // to make an active input blink idle. An explicit `idle` is different: its owner really has idled the graph.
-  if (gs?.state == null && previous?.state === 'connecting') return { ...previous, since: sinceOf(gs) || previous.since };
-  return { state: 'idle', since: sinceOf(gs) };
-}
-
-/** An engine consumer status → `playout.<c>.output.<o>.status`. */
-export function outputStatus(gs, previous = null) {
-  if (gs?.state === 'unavailable') return { state: 'unavailable', since: sinceOf(gs), error: errorText(gs.error) };
-  if (gs?.state === 'error') return { state: 'retry', since: sinceOf(gs), error: errorText(gs.error) };
-  if (gs?.state === 'playing') return { state: 'live', since: sinceOf(gs) };
-  if (gs?.state == null && previous?.state === 'starting') return { ...previous, since: sinceOf(gs) || previous.since };
-  return { state: 'idle', since: sinceOf(gs) };
-}
+const FAILED = new Set(['error', 'retry', 'unavailable']);
 
 /**
- * Whether an engine event is news for `reported` (an input/output address → the state and error last
- * published). The engine emits an error on every retry (2, 5, then every 10 s); only a new state or message
- * is news, so a dead camera does not toast on every station every 10 s.
+ * The event a status change makes, `{ subject, payload }`, or null. A failure is news when it is new (another
+ * state or message; the engine's retries of the same error are not), and so is the recovery from one:
+ * input `lost`/`back` on `event.playout.input`, output `retrying` (`failed` for a record that cannot build) and
+ * `connected` on `event.playout.output`.
  */
-export function eventNews(reported, ev) {
-  const signature = `${ev.payload.data.state}\n${ev.payload.data.error ?? ''}`;
-  if (reported.get(ev.payload.address) === signature) return false;
-  reported.set(ev.payload.address, signature);
-  return true;
-}
-
-/**
- * An engine `gst.event` → the playout event it becomes, `{ subject, payload }`, or null. Only the input and
- * output primitives are routed: a producer `in=<i>` failure is `lost`, a consumer `out=<c>=<o>` failure is
- * `retrying`; a unit that settles in `playing` is `back`/`connected`.
- */
-export function eventFor(gst, now) {
-  if (!isObj(gst) || gst.owner !== OWNER || typeof gst.id !== 'string') return null;
-  let target = null;
-  if (gst.kind === 'producer') {
-    const m = /^in=(.+)$/.exec(gst.id);
-    if (m) target = { kind: 'input', input: m[1] };
-  } else if (gst.kind === 'consumer') {
-    const m = /^out=([^.=]+)=(.+)$/.exec(gst.id);
-    if (m) target = { kind: 'output', channel: m[1], output: m[2] };
-  }
-  if (!target) return null;
-  const isInput = target.kind === 'input';
+export function statusEvent(key, before, after, time) {
+  const input = /^playout\.input\.([^.]+)\.status$/.exec(key);
+  const output = input ? null : /^playout\.([^.]+)\.output\.([^.]+)\.status$/.exec(key);
+  if ((!input && !output) || !isObj(after)) return null;
+  const failed = FAILED.has(after.state);
+  const wasFailed = FAILED.has(before?.state);
   let state;
-  let level;
-  if (gst.type === 'error') {
-    state = isInput ? 'lost' : 'retrying';
-    level = 'warn';
-  } else if (gst.type === 'state' && gst.message === 'playing') {
-    state = isInput ? 'back' : 'connected';
-    level = 'info';
+  if (failed && (!wasFailed || before.state !== after.state || before.error !== after.error)) {
+    state = input ? 'lost' : after.state === 'retry' ? 'retrying' : 'failed';
+  } else if (after.state === 'live' && wasFailed) {
+    state = input ? 'back' : 'connected';
   } else {
     return null;
   }
-  const message = typeof gst.message === 'string' ? gst.message : undefined;
-  const data = isInput ? { input: target.input, state } : { channel: target.channel, output: target.output, state };
-  if (message && (state === 'lost' || state === 'retrying')) data.error = message;
-  const payload = { level, code: gst.type, address: isInput ? `playout.input.${target.input}` : `playout.${target.channel}.output.${target.output}`, data };
-  if (message) payload.message = message;
-  const time = finite(gst.time) ?? finite(now);
-  if (time !== undefined) payload.time = time;
-  return { subject: `event.${OWNER}.${isInput ? 'input' : 'output'}`, payload };
+  const data = input ? { input: input[1], state } : { channel: output[1], output: output[2], state };
+  if (failed && after.error) data.error = after.error;
+  const payload = {
+    level: failed ? 'warn' : 'info',
+    code: failed ? (after.code ?? after.state) : 'state',
+    address: key.slice(0, -'.status'.length),
+    data,
+    time,
+  };
+  if (failed && after.error) payload.message = after.error;
+  return { subject: `event.${OWNER}.${input ? 'input' : 'output'}`, payload };
 }

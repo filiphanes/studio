@@ -5,6 +5,7 @@ import { t, formatDate } from '@studio/i18n';
 import { fmtDuration, pad, useStyle } from '../common.js';
 
 export const icon = 'clock'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'monitor';
 
 const { div, label } = van.tags;
 

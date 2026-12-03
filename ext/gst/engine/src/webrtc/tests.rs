@@ -307,12 +307,11 @@ fn publishing_the_same_build_is_a_no_op_and_a_new_build_closes_its_sessions() {
         "the same build dropped the viewer"
     );
     assert!(
-        registry
+        !registry
             .graph("playout=wr=main")
             .unwrap()
             .1
-            .get("q")
-            .is_none(),
+            .contains_key("q"),
         "the same build replaced the graph"
     );
 

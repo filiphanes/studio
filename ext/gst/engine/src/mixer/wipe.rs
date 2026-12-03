@@ -1,4 +1,4 @@
-//! Wipe masks and their `glshader` pass (STROM.md ST06, PLAYOUT §2.4).
+//! Wipe masks and their `glshader` pass.
 //!
 //! Ported from Eyevinn/strom, commit b06d0a99bfad93d633a8fe6e653d124cb55a1209 (`backend/src/gst/shaders/mod.rs`
 //! and `backend/src/gst/shaders/glsl/wipe_*.glsl`). Copyright (c) 2025 Eyevinn Technology AB, licensed under
@@ -299,7 +299,7 @@ impl WipePattern {
     }
 }
 
-/// The uniforms of one `wipe` prop group (STROM.md ST06): the shader's inputs, already in the units the
+/// The uniforms of one `wipe` prop group: the shader's inputs, already in the units the
 /// shader uses. `u_start` is hub ms in the group and becomes seconds (or
 /// [`crate::mixer::PARKED_START`]) in the element.
 #[derive(Debug, Clone, Copy, PartialEq)]

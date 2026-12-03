@@ -9,6 +9,7 @@ import { onSchemasChange, schemaFor, schemaT } from '@studio/schemas';
 import { copyText, useStyle } from '../common.js';
 
 export const icon = 'kv'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'system';
 
 const { div, button, label, pre } = van.tags;
 

@@ -1,5 +1,5 @@
 /**
- * Stinger playback end to end (STROM.md ST09, PLAYOUT.md T50): a scratch hub with the real engine, a generated
+ * Stinger playback end to end: a scratch hub with the real engine, a generated
  * classic RGBA PNG-in-MOV clip, and the playout command. Checks the clip on the reserved layer, the program take
  * beneath at the record's cut point (within one 50p frame), the clip's clear at its duration, the cancellation
  * and the `event.playout.stinger` record.

@@ -1,31 +1,35 @@
 /**
  * OGraf Sources panel (./OgrafSources): the sources (OGraf RenderTargets) of the selected renderer, top source first.
  *
- *  - Row: layer number gutter, ▶/■ play-stop, ⏭ next step, name, × clear; hidden sources are dimmed.
- *    Sources with the same layer number are exclusive: one is on at a time and the latest visible wins.
+ *  - Row (the kit's .sc-row): layer number gutter, play and stop, name, clear. Hidden sources are dimmed;
+ *    a playing source carries the on-air bar. Sources with the same layer number are exclusive: one is on
+ *    at a time and the latest visible wins.
  *  - Click selects (shared with the Inspector and Compositor). Double-click renames the source; the
  *    slugified name is the source key used by bus subjects and presenter links, independent of the
  *    layer number. Drag a source onto another to use its layer number (same numbers are an exclusive
  *    slot); drag a graphic from the Browser onto a source to replace it, or onto the empty area for a
- *    new source. Keys: ↑/↓ select, Space play/stop, Delete clear.
+ *    new source. Keys: ↑/↓ select, Space play/stop, Delete clear (on air it focuses the clear button,
+ *    which is held with Enter or Space).
  *  - Header: renderer, Stop all, Clear all, open the output page.
  */
 export const icon = 'sources'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
-import { draggedGraphic, hasGraphicDrop, ograf, sourcesOf, selection, RENDERER_PAGE, copy } from '../common.js';
+export const role = 'operate';
+import { draggedGraphic, hasGraphicDrop, ograf, sourcesOf, RENDERER_PAGE, copy } from '../common.js';
 import { sourceWarnings } from '../requirements.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
   const { cx } = ctx.ui;
-  const { div, span, button } = van.tags;
+  const { div, span } = van.tags;
   const O = ograf(ctx);
+  const selection = O.selection; // the layout's selection (kind ograf.source)
 
   let state = null;
   const online = van.state(ctx.backend.online);
   let graphicsById = new Map();
   let dragFrom = null;
-  const rows = div({ role: 'listbox', 'aria-label': t('layers.title'), title: t('layers.sameHint') });
-  const hint = div({ class: 'og-hint' });
+  const rows = div({ class: 'sc-list', role: 'listbox', 'aria-label': t('layers.title'), title: t('layers.sameHint') });
+  const hint = ctx.ui.Empty('');
   // The dashed drop zone stays as a target; it carries no label (the gesture is discoverable by dragging).
   const drop = div({ class: 'og-drop', 'aria-label': t('layers.drop') });
 
@@ -78,9 +82,11 @@ export function mount(el, ctx) {
     const warnTitle = warn.map(warningText).join(' · ');
     const totalSteps = steps(l);
     const stepText = l.step != null && totalSteps !== 1 ? ` · ${l.step + 1}${totalSteps === -1 ? '' : `/${totalSteps}`}` : '';
+    // On air, clearing is press-and-hold; an idle source clears on click. holdable fires without an event.
+    const clearBtn = ctx.ui.IconBtn({ class: 'og-act del', icon: 'stop', title: t('layers.clear'), hold: !!playing, onClick: (e) => (e?.stopPropagation(), clearSource(l)) });
     const row = div(
       {
-        class: cx('og-row', l.instanceId === sel() && 'sel', playing && 'playing', l.visible === false && 'hidden', groupSize > 1 && 'grouped'),
+        class: cx('sc-row og-row', l.instanceId === sel() && 'is-sel', playing && 'is-live', l.visible === false && 'is-off', groupSize > 1 && 'grouped'),
         role: 'option',
         tabindex: '0',
         'aria-selected': String(l.instanceId === sel()),
@@ -102,16 +108,11 @@ export function mount(el, ctx) {
           else if (e.key === 'ArrowUp') row.previousElementSibling?.focus(), row.previousElementSibling?.click();
           else if (e.key === ' ') (l.playing ? param(l, 'playing', false) : run('play', l));
           else if (e.key === 'Delete' || e.key === 'Backspace') {
+            // Destructive, so never a confirm dialog: an idle source clears, an on-air one hands focus to its
+            // clear button, where Enter or Space is held like the mouse.
             e.preventDefault();
-            ctx.ui
-              .confirmDialog({
-                title: t('layers.clearTitle'),
-                message: t('layers.clearConfirm', { name: l.label ?? l.name }),
-                okLabel: t('common.remove'),
-                cancelLabel: t('common.cancel'),
-                danger: true,
-              })
-              .then((ok) => ok && clearSource(l));
+            if (playing) clearBtn.focus();
+            else clearSource(l);
             return;
           } else return;
           e.preventDefault();
@@ -168,20 +169,21 @@ export function mount(el, ctx) {
         String(l.layer),
       ),
       // Separate Play and Stop, like the Inspector header; no next-step button (Play advances steps).
-      ctx.ui.IconBtn({ class: cx('og-act', playing && 'on'), icon: 'play', title: t('layers.play'), onClick: (e) => (e.stopPropagation(), run('play', l)) }),
-      ctx.ui.IconBtn({ class: 'og-act', icon: 'stop', title: t('layers.stop'), onClick: (e) => (e.stopPropagation(), param(l, 'playing', false)) }),
       div(
-        { class: 'og-row-main' },
+        { class: 'sc-row-acts' },
+        ctx.ui.IconBtn({ class: cx('og-act', playing && 'on'), icon: 'play', title: t('layers.play'), onClick: (e) => (e.stopPropagation(), run('play', l)) }),
+        ctx.ui.IconBtn({ class: 'og-act', icon: 'stop', title: t('layers.stop'), onClick: (e) => (e.stopPropagation(), param(l, 'playing', false)) }),
+      ),
+      div(
+        { class: 'sc-row-main' },
         div(
-          { class: 'og-row-t', title: t('layers.rename') },
+          { class: 'sc-row-t og-row-t', title: t('layers.rename') },
           span({ class: 'og-row-name' }, l.label ?? l.name),
           warn.length ? span({ class: 'og-warn', role: 'img', 'aria-label': warnTitle, title: warnTitle }, ctx.ui.iconEl('warning', { size: 11 })) : null,
         ),
-        div({ class: 'og-row-s' }, `${l.key} · ${l.graphicId}${stepText}`),
+        div({ class: 'sc-row-s' }, `${l.key} · ${l.graphicId}${stepText}`),
       ),
-      // On air, clearing is destructive: press-and-hold, like Stop all/Clear all. An idle source clears on click.
-      // holdable fires the handler without an event, so stopPropagation only when there is one.
-      ctx.ui.IconBtn({ class: 'og-act del', icon: 'stop', title: t('layers.clear'), hold: !!playing, onClick: (e) => (e?.stopPropagation(), clearSource(l)) }),
+      div({ class: 'sc-row-acts' }, clearBtn),
     );
     return row;
   };
@@ -210,7 +212,7 @@ export function mount(el, ctx) {
       const selected = sel();
       for (const row of rows.querySelectorAll('.og-row')) {
         const on = row.dataset.id === selected;
-        row.classList.toggle('sel', on);
+        row.classList.toggle('is-sel', on);
         row.setAttribute('aria-selected', String(on));
       }
     }
@@ -234,7 +236,7 @@ export function mount(el, ctx) {
     },
   });
 
-  van.add(el, div({ class: 'og-panel' }, div({ class: 'og-scroll' }, hint, rows, drop)));
+  van.add(el, div({ class: 'sc-view og-panel' }, div({ class: 'sc-scroll' }, hint, rows, drop)));
 
   // ── header ──
   // The channel is per panel (tab state): several Sources panels can watch different channels at once.
@@ -320,7 +322,7 @@ export function mount(el, ctx) {
     let id = 'stage';
     if (channelDefs.some((r) => r.id === id)) id = `channel-${n}`;
     for (let i = 2; channelDefs.some((r) => r.id === id); i++) id = `channel-${n}-${i}`;
-    saveChannel(id, { name: `Channel ${n}`, width, height, frameRate: 50, renderType: 'realtime', order: n - 1 }).then(() => picker.select(id));
+    saveChannel(id, { name: t('channels.newName', { n }), width, height, frameRate: 50, renderType: 'realtime', order: n - 1 }).then(() => picker.select(id));
   };
   const renameChannel = () => {
     const rid = channel;

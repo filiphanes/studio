@@ -1,5 +1,5 @@
 /**
- * Playout end to end (GSTREAMER.md §3 T2A, first slice): a scratch hub enables `gst` and `playout`, a colour
+ * Playout end to end (first slice): a scratch hub enables `gst` and `playout`, a colour
  * producer on layer 10 derives the channel graph and a producer graph, the engine reports the channel playing,
  * the layer's read-only `live` record names the picture, the mixer pad groups carry the transform and the master
  * gain, and the meter stream carries one frame of four bytes per element.
@@ -205,7 +205,7 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
   assert.equal(mediaStatus.state, 'playing');
   assert.equal(statuses.at(-1)?.state, 'playing', 'the take did not stop the channel graph');
 
-  // 6. The loudness stream: the master processor's meter publishes the ST03 shape at 2 Hz, silence as -200.
+  // 6. The loudness stream: the master processor's meter publishes the shape at 2 Hz, silence as -200.
   const loud = [];
   const loudSub = bus.nc.subscribe('playout.main.loudness', {
     callback: (err, m) => {
@@ -226,7 +226,7 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
   await until(() => loud.length >= 3, { timeout: LIMIT.meter, what: 'loudness at 2 Hz (3 frames)' }).catch(fail);
   t.diagnostic(`loudness frames: ${loud.length}, momentary ${loud.at(-1).value.momentary}`);
 
-  // 7. An SRT output (T26): the graph comes up, the status turns live and a reader gets MPEG-TS packets.
+  // 7. An SRT output: the graph comes up, the status turns live and a reader gets MPEG-TS packets.
   const gstLaunch = spawnSync('gst-launch-1.0', ['--version'], { encoding: 'utf8' });
   if (gstLaunch.status === 0) {
     const srtPort = await freePort();
@@ -268,7 +268,7 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
   t.diagnostic(`meter frames: ${frames.length}, ${frames.at(-1).bytes.length} bytes`);
 
   // 9. A PiP composition channel (two input layers) routed whole into main layer 10: both inputs are on program
-  // of main, and the composition channel, with tally off, feeds no input tally of its own (T32).
+  // of main, and the composition channel, with tally off, feeds no input tally of its own.
   const clipUri = `file://${path.join(hub.home, 'files', 'ograf', 'media', 'color-waves.mp4')}`;
   await bus.kv.put('channel.playout.pip', { name: 'PiP', order: 1, width: 1280, height: 720, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: false });
   for (const id of ['cam1', 'cam2']) {

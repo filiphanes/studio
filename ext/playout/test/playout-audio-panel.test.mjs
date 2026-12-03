@@ -1,5 +1,5 @@
 /**
- * Browser-level test of the playout Audio panel (STROM ST05), driven over CDP with headless Chromium.
+ * Browser-level test of the playout Audio panel, driven over CDP with headless Chromium.
  * A scratch hub serves a seeded channel; a real bus client asserts that the panel writes the audio keys the
  * manifest declares and that the meter and loudness streams reach the readouts.
  *
@@ -46,7 +46,7 @@ test(
       direction: 'horizontal',
       ratio: 0.58,
       a: { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'playout/audio' }], activePanel: 't1' },
-      b: { type: 'pane', id: 'p2', tabs: [{ id: 't2', panel: 'playout/inspector' }], activePanel: 't2' },
+      b: { type: 'pane', id: 'p2', tabs: [{ id: 't2', panel: 'shell/inspector' }], activePanel: 't2' },
     };
     const { bus, page } = await startStation(t, {
       prefix: 'studio-playout-audio-panel-',
@@ -115,10 +115,10 @@ test(
     await until(async () => (await bus.kv.fetch('playout.main.layer.20.volume')) === 12, { what: 'the layer fader write' });
 
     await page.eval(`document.querySelector('.ap-row[data-layer="10"] .ap-label').click()`);
-    await until(() => page.eval(`document.querySelector('.ap-row[data-layer="10"]').classList.contains('sel')`), { what: 'the selected audio strip' });
+    await until(() => page.eval(`document.querySelector('.ap-row[data-layer="10"]').classList.contains('is-sel')`), { what: 'the selected audio strip' });
     await until(() => page.eval(`document.querySelectorAll('.px [data-inspector-record$=".gate"]').length === 1`), { what: 'the three strip forms' });
     assert.deepEqual(
-      await page.eval(`[...document.querySelectorAll('.px-sec h4')].slice(0, 3).map((e) => e.textContent)`),
+      await page.eval(`[...document.querySelectorAll('.px [data-inspector-record] .sc-sec-h')].slice(0, 3).map((e) => e.textContent)`),
       ['Gate', 'Compressor', 'Equalizer'],
     );
     await page.shot('02-audio-inspector');

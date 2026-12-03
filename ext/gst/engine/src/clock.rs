@@ -1,4 +1,4 @@
-//! The hub clock (PLAYOUT §2.3). The hub answers `hub.time` with its wall clock in ms. This module
+//! The hub clock. The hub answers `hub.time` with its wall clock in ms. This module
 //! samples it NTP-style, keeps the offset from this process's monotonic clock, and maps hub
 //! milliseconds onto pipeline running time. The rule is the one in `public/bus-client.js`: the reply
 //! is taken to be at the middle of the round trip, and the lowest round trip of the last `WINDOW`
@@ -66,7 +66,7 @@ pub fn local_ms() -> f64 {
 
 /// The running time (ns) of a hub instant. `base_time_ns` is the shared base time of the pipelines,
 /// read on the same clock as `local_ms`. A result below zero is an instant before the base time.
-#[allow(dead_code)] // used by the tween and transport code from T13 on
+#[allow(dead_code)] // used by the tween and transport code
 pub fn hub_ms_to_running_time(hub_ms: f64, offset_ms: f64, base_time_ns: u64) -> i64 {
     let local_ns = ((hub_ms - offset_ms) * 1e6).round() as i64;
     local_ns - base_time_ns as i64

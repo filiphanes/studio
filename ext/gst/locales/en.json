@@ -79,7 +79,7 @@
   "schemas.channel.source.description": "prod=<id> (a Producer), ch=<id> (a Channel route) or color=#RRGGBBAA.",
   "schemas.channel.audio": "Audio",
   "schemas.consumer": "Consumer",
-  "schemas.consumer.description": "One output reading a Channel's mix: an SRT/RTMP/RTSP/NDI/DeckLink pipeline.",
+  "schemas.consumer.description": "One output reading a Channel's mix: an SRT/RTMP/RTSP/NDI/DeckLink pipeline or a screen window drawn by glimagesink.",
   "schemas.consumer.id": "Id",
   "schemas.consumer.channel": "Channel",
   "schemas.consumer.source": "Video source",
@@ -90,5 +90,17 @@
   "schemas.consumer.mount": "RTSP mount",
   "schemas.channel.layerRuntime": "Layer runtime",
   "schemas.channel.masterRuntime": "Master runtime",
-  "schemas.producer.volume": "Volume (linear)"
+  "schemas.producer.volume": "Volume (linear)",
+  "schemas.status.display": "Screen output",
+  "schemas.status.display.description": "Whether a screen output can open a window on this machine, and its monitors.",
+  "schemas.status.display.available": "Available",
+  "schemas.status.display.placement": "Placement",
+  "schemas.status.display.placement.description": "native: the engine places the window on the chosen monitor; sink: the video sink opens its own window.",
+  "schemas.status.display.screens": "Monitors",
+  "schemas.consumer.type": "Type",
+  "schemas.consumer.displayMode": "Window mode",
+  "schemas.consumer.display": "Display",
+  "schemas.consumer.width": "Width",
+  "schemas.consumer.height": "Height",
+  "schemas.consumer.title": "Title"
 }

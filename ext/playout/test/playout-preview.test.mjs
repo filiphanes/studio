@@ -1,5 +1,5 @@
 /**
- * T31 browser test: the Switcher panel's WHEP previews.
+ * Browser test: the Switcher panel's WHEP previews.
  *
  * A scratch hub serves a seeded layout; a real bus client asserts what the panel writes. The engine is not
  * needed (the WHEP video stays black): the previews are exercised by their targets, the panel's writes and

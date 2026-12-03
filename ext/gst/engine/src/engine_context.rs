@@ -1,4 +1,4 @@
-//! The engine's shared clock and GL context (GST.md §2).
+//! The engine's shared clock and GL context.
 //!
 //! Every Producer, Channel and Consumer is its own `gst::Pipeline`, but they are one engine:
 //!

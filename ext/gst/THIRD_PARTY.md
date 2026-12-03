@@ -1,6 +1,6 @@
 # Third-party code in `ext/gst`
 
-This file records the upstream code that the Strom work (`STROM.md` §1, `GSTREAMER.md` A11) brings into
+This file records the upstream code that the Strom work (audio DSP, wipe and master FX shaders) brings into
 the engine: what is linked, copied or ported, with the source, the pinned revision, the license and the
 copyright notice. The other statically linked `gst-plugin-*` crates (`inter`, `livesync`,
 `fallbackswitch`) and the Rust bindings keep their crates.io licenses from `Cargo.lock`. The license
@@ -45,7 +45,7 @@ Note: the plugin's own GStreamer descriptor declares the license string `MIT/X11
 
 ## Copied or ported routines
 
-### `Eyevinn/strom` wipe GLSL and timing (STROM.md ST06)
+### `Eyevinn/strom` wipe GLSL and timing
 
 | | |
 | --- | --- |
@@ -64,7 +64,7 @@ bisection), the timing rule (`u_start`/`u_duration` from the buffer PTS, not a p
 pass is on the incoming side), and implements SMPTE boxes 3–8 and barn doors 22, 23, 24 from the SMPTE
 definition because Strom has no such masks. The src files carry the upstream notice in their headers.
 
-### `Eyevinn/strom` master FX GLSL and timing (STROM.md ST07)
+### `Eyevinn/strom` master FX GLSL and timing
 
 | | |
 | --- | --- |
@@ -78,7 +78,7 @@ definition because Strom has no such masks. The src files carry the upstream not
 
 The port keeps the ten bodies, the parabolic envelope (`4·p·(1−p)`), the wide-topped exponents of glitch,
 pixelate and punch, the take-relative frame counter and the effects' direction/zoom parameters. It adapts
-them to one fragment selected by `u_fx` and to the engine's `uniforms` group (`master-fx*`, ST07) rather
+them to one fragment selected by `u_fx` and to the engine's `uniforms` group (`master-fx*`) rather
 than Strom's per-effect shader swaps and its `strom-types` effect records. A manual group uses
 `master-fx-progress`; a timed group animates from the branch's first buffer PTS, like the wipe pass.
 `master_roll`, the ten `master_*.glsl` files and the shared timing constants are the only routines copied;

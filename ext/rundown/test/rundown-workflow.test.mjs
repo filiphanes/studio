@@ -258,8 +258,10 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   // The hub resolves panels/<id>.js into the served manifest (with their icons), so the shell can offer them.
   const panels = Object.fromEntries(manifest.panels.map((p) => [p.id, p]));
   assert.equal(panels.rundown?.module, 'panels/rundown.js', 'Rundown panel discovered');
-  assert.equal(panels.cue?.module, 'panels/cue.js', 'Cue panel discovered');
+  assert.equal(panels.cue, undefined, 'the cue editor is an Inspector contribution, not a panel');
+  assert.deepEqual(manifest.contributes['shell.inspector'].cue, { kinds: ['rundown.cue'], module: 'inspect/cue.js' });
   assert.ok(panels.rundown.icon, 'the icon is read from the module');
+  assert.equal(panels.rundown.role, 'sequence', 'the role is read from the module');
   assert.deepEqual(manifest.locales, ['en', 'sk']);
   // rev starts at the hub's start time, so it never repeats across hub runs (open stations cache modules by ?rev=).
   assert.ok((await bus.kv.fetch('ext.rundown')).rev > Date.parse('2024-01-01'), 'rev is unique per hub run');

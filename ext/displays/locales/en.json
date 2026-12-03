@@ -69,6 +69,7 @@
   "displays.title": "Window",
   "displays.unsupported": "The Displays backend is not running and this browser cannot list screens. Start the backend or use Chrome, Edge or another Chromium browser on a secure local page (127.0.0.1 or localhost).",
   "displays.url": "URL",
+  "displays.urlPlaceholder": "https://… or /ext/…",
   "displays.windows": "Windows",
   "panels.displays": "Displays",
   "panels.displays.description": "Full-screen output windows on chosen displays of the hub machine",

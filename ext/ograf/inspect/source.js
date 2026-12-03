@@ -1,7 +1,8 @@
 /**
- * OGraf Inspector panel (./OgrafInspector): the selected source.
+ * The Inspector's editor of an OGraf source (`"contributes": { "shell.inspector": … }`, kind `ograf.source`): the
+ * source selected in Sources or the Compositor of the same layout, mounted by the shell's Inspector.
  *
- *  - Header: ▶ play, ■ stop, ⏭ next step (multi-step graphics), custom actions from the manifest.
+ *  - Header: play, stop, presets, then one button per custom action from the graphic's manifest.
  *  - Data: a form generated from the manifest schema (OGraf GDD types, plus SPX `v_procue` field types and
  *    plain JSON-schema types as fallbacks). Edits are applied live (updateAction). The field rows and the
  *    live-link chrome are the shared inspector kit (public/schema-form.js): the label (whose title carries the
@@ -14,16 +15,16 @@
  *    (`x-ui.visibility`, e.g. lyrics.live#visible).
  *  - Transform: position, size, rotation, opacity and crop (the Compositor edits the same values).
  */
-export const icon = 'sliders'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { openMenu } from '@studio/ui-kit';
 import { createFilePicker, describeLink, fieldRow, linkMenuItems, recordForm, schemaEditor } from '@studio/schema-form';
 import { applyAtPath, emptyValue, validate } from '@studio/schema-registry';
-import { copy, fieldAddress, ograf, selection, sourcesOf } from '../common.js';
+import { copy, fieldAddress, ograf, sourcesOf } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
-  const { div, span, button, input, label, b, details, summary } = van.tags;
+  const { div, span, button, input, details, summary } = van.tags;
   const O = ograf(ctx);
+  const selection = O.selection; // the layout's selection (kind ograf.source)
   /** Folder menu: files in the ograf media folder, plus upload. */
   const fileMenu = createFilePicker(ctx.files, { uploadLabel: t('inspector.upload'), groupLabel: t('inspector.media'), onError: O.fail });
 
@@ -31,7 +32,7 @@ export function mount(el, ctx) {
   let layer = null;
   let g = null; // full graphic info of the selected source
   let formKey = '';
-  const body = div({ class: 'og-scroll' });
+  const body = div({ class: 'sc-scroll' });
   const editors = new Map(); // field key → { set(value) }
   let timeRow = null;
   const pending = {};
@@ -140,7 +141,7 @@ export function mount(el, ctx) {
     const sync = () => {
       const link = linkOf(field);
       btn.className = `og-mini sc-btn sc-btn-xs${link ? ' linked' : ''}`;
-      btn.textContent = link ? `⇠ ${describeLink(link, O.presenters(), { visibility })}` : visibility ? t('inspector.showWithNone') : '⇠';
+      btn.replaceChildren(ctx.ui.iconEl('link', { size: 11 }), link ? describeLink(link, O.presenters(), { visibility }) : visibility ? t('inspector.showWithNone') : '');
       btn.title = link ?? t('link.title');
     };
     btn.onclick = (e) => {
@@ -219,7 +220,7 @@ export function mount(el, ctx) {
     editors.clear();
     linkSyncs = [];
     if (!layer || !g) {
-      body.replaceChildren(div({ class: 'og-hint' }, sourcesOf(state).length ? t('inspector.pick') : t('inspector.none')));
+      body.replaceChildren(ctx.ui.Empty(sourcesOf(state).length ? t('inspector.pick') : t('inspector.none')));
       return;
     }
     const r = state.id;
@@ -259,10 +260,13 @@ export function mount(el, ctx) {
       title: t('inspector.timeTitle'),
     });
     timeRow = div(
-      { class: 'og-addr', style: 'margin-top:6px', hidden: !(g.supportsNonRealTime && state?.renderType === 'non-realtime') },
-      span({ class: 'og-label', title: t('inspector.timeTitle') }, t('inspector.time')),
-      timeInput,
-      button({ class: 'og-mini sc-btn sc-btn-xs', title: t('inspector.goTitle'), onclick: () => act('goToTime', { timestamp: Number(timeInput.value) || 0 }) }, t('inspector.go')),
+      { class: 'sc-field', hidden: !(g.supportsNonRealTime && state?.renderType === 'non-realtime') },
+      span({ class: 'sc-field-label', title: t('inspector.timeTitle') }, t('inspector.time')),
+      div(
+        { class: 'sc-field-control sf-inline' },
+        timeInput,
+        button({ class: 'og-mini sc-btn sc-btn-xs', title: t('inspector.goTitle'), onclick: () => act('goToTime', { timestamp: Number(timeInput.value) || 0 }) }, t('inspector.go')),
+      ),
     );
     TF_FIELDS.forEach(([k]) => (tf[k] = TfInput(k)));
     CROP.forEach(([k]) => (tf[`crop.${k}`] = TfInput(k, true)));
@@ -273,7 +277,7 @@ export function mount(el, ctx) {
     tfDot = span({ class: 'og-sec-dot', title: t('inspector.transformActive'), hidden: !transformed });
     tfBox = details(
       {
-        class: 'og-sec og-collapsible',
+        class: 'sc-sec og-collapsible',
         open,
         ontoggle: (e) => {
           // Only a real open/close is a user preference; the rendered default is not.
@@ -283,10 +287,11 @@ export function mount(el, ctx) {
         },
       },
       summary(
-        { class: 'og-sec-h' },
+        { class: 'sc-sec-h' },
+        span({ class: 'og-chev' }, ctx.ui.iconEl('chevronRight', { size: 10 })),
         t('inspector.transform'),
         tfDot,
-        span({ style: 'flex:1' }),
+        span({ class: 'sc-grow' }),
         button(
           {
             class: 'og-mini sc-btn sc-btn-xs',
@@ -296,25 +301,24 @@ export function mount(el, ctx) {
           t('inspector.fit'),
         ),
       ),
-      ...TF_FIELDS.map(([k, name]) => div({ class: 'sc-field' }, span({ class: 'sc-field-label' }, name), tf[k])),
-      div({ class: 'og-sec-h', style: 'margin:8px 0 4px' }, t('inspector.crop')),
-      ...CROP.map(([k, name]) => div({ class: 'sc-field' }, span({ class: 'sc-field-label' }, name), tf[`crop.${k}`])),
+      ...TF_FIELDS.map(([k, name]) => ctx.ui.Field({ label: name, control: tf[k] })),
+      div({ class: 'sc-sec-h og-sub' }, t('inspector.crop')),
+      ...CROP.map(([k, name]) => ctx.ui.Field({ label: name, control: tf[`crop.${k}`] })),
     );
     body.replaceChildren(
-      div(
-        { class: 'og-sec' },
-        div({ class: 'og-sec-h' }, t('inspector.graphic')),
-        div({ class: 'og-row-t' }, layer.label ?? layer.name),
+      ctx.ui.Section(
+        { title: t('inspector.graphic') },
+        div({ class: 'sc-row-t' }, layer.label ?? layer.name),
         // The instance id is internal (a graphic handle, not a setting): tooltip only, never visible text.
-        div(
-          { class: 'og-row-s', title: t('inspector.instanceId', { id: layer.instanceId }) },
-          `${g.id} · ${layer.key} · ${t('layers.layerN', { n: layer.layer })}`,
-        ),
-        div({ class: 'og-addr', style: 'margin-top:8px' }, span({ class: 'og-label' }, t('inspector.showWith')), LinkButton('$visible', { visibility: true })),
-        div({ class: 'og-addr', style: 'margin-top:6px' }, span({ class: 'og-label' }, t('inspector.layer')), layerInput),
+        div({ class: 'sc-row-s', title: t('inspector.instanceId', { id: layer.instanceId }) }, `${g.id} · ${layer.key} · ${t('layers.layerN', { n: layer.layer })}`),
+        ctx.ui.Field({ label: t('inspector.showWith'), control: LinkButton('$visible', { visibility: true }) }),
+        ctx.ui.Field({ label: t('inspector.layer'), control: layerInput }),
         timeRow,
       ),
-      div({ class: 'og-sec' }, div({ class: 'og-sec-h' }, t('inspector.data'), span({ style: 'flex:1' }), button({ class: 'og-mini sc-btn sc-btn-xs', title: t('inspector.resetDataTitle'), onclick: resetData }, t('inspector.resetData'))), fields.length ? fields : div({ class: 'og-hint' }, t('inspector.noFields'))),
+      ctx.ui.Section(
+        { title: t('inspector.data'), actions: ctx.ui.Btn({ size: 'xs', label: t('inspector.resetData'), title: t('inspector.resetDataTitle'), hold: true, onClick: resetData }) },
+        ...(fields.length ? fields : [ctx.ui.Empty(t('inspector.noFields'))]),
+      ),
       tfBox,
     );
     syncValues();
@@ -336,8 +340,8 @@ export function mount(el, ctx) {
     const target = layer;
     const renderer = state.id;
     let file = null;
-    const nameIn = input({ class: 'sc-input', value: target.label ?? target.name, spellcheck: false, autocomplete: 'off' });
-    const thumbIn = input({ class: 'sc-input', type: 'file', accept: 'image/*' });
+    const nameIn = input({ class: 'sc-input', value: target.label ?? target.name, spellcheck: false, autocomplete: 'off', 'aria-label': t('presets.name') });
+    const thumbIn = input({ class: 'sc-input', type: 'file', accept: 'image/*', 'aria-label': t('presets.thumbnail') });
     thumbIn.onchange = () => (file = thumbIn.files?.[0] ?? null);
     const dlg = document.createElement('dialog');
     dlg.className = 'og-dialog';
@@ -379,9 +383,9 @@ export function mount(el, ctx) {
       heading,
       div(
         { class: 'og-dialog-body' },
-        div({ class: 'sc-field' }, label({ class: 'sc-field-label' }, b(t('presets.name'))), nameIn),
-        div({ class: 'sc-field', style: 'margin-top:8px' }, label({ class: 'sc-field-label' }, b(t('presets.thumbnail'))), thumbIn),
-        div({ class: 'og-hint' }, t('presets.thumbnailHint')),
+        ctx.ui.Field({ label: t('presets.name'), control: nameIn }),
+        ctx.ui.Field({ label: t('presets.thumbnail'), control: thumbIn }),
+        div({ class: 'sc-hint' }, t('presets.thumbnailHint')),
       ),
       div({ class: 'og-dialog-actions' }, button({ type: 'button', class: 'sc-btn', onclick: () => dlg.close() }, t('inspector.cancel')), save),
     );
@@ -447,7 +451,7 @@ export function mount(el, ctx) {
     else syncValues();
   }
 
-  van.add(el, div({ class: 'og-panel' }, body));
+  van.add(el, div({ class: 'sc-view og-panel' }, body));
 
   // ── header ──
   const act = (op, extra) => layer && O.run(op, { ...selOf(layer), ...extra });

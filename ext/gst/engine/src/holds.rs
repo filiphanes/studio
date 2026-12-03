@@ -1,4 +1,4 @@
-//! Prop groups (PLAYOUT §2.3 PropGroup; T12 holds them, T13 feeds and applies them).
+//! Prop groups: the holds, and the feeding and applying of them.
 //!
 //! `Holds` keeps every known group of every primitive, by primitive key and target (`<el>.<group>` or
 //! `<el>.<pad>.<group>`), with the KV revision it was written at, whether or not its unit or element exists.
@@ -48,7 +48,7 @@ struct Held {
 }
 
 /// The groups of every graph, with the revision each was written at, and the transition progress each
-/// layer's mixer showed when its group was last applied (PLAYOUT §2.4).
+/// layer's mixer showed when its group was last applied.
 #[derive(Default)]
 pub struct Holds {
     graphs: BTreeMap<String, BTreeMap<PropTarget, Held>>,
@@ -56,14 +56,19 @@ pub struct Holds {
 }
 
 impl Holds {
-    /// Holds a group (a new one, or a newer value of one). The group it replaces is kept for the mixer's
-    /// tween starts (an opacity or visibility fade begins at the value the pad had).
-    pub fn put(&mut self, graph: &str, target: PropTarget, revision: u64, group: Json) {
-        let previous = self
+    /// Holds a group (a new one, or a newer value of one) and returns whether it is news. The group it replaces
+    /// is kept for the mixer's tween starts (an opacity or visibility fade begins at the value the pad had). The
+    /// same group again is not news and changes nothing: a runtime record is rewritten whole when any part of it
+    /// changes, and an unchanged group in it must keep its revision and the start of its running tween.
+    pub fn put(&mut self, graph: &str, target: PropTarget, revision: u64, group: Json) -> bool {
+        let held = self
             .graphs
             .get(graph)
-            .and_then(|groups| groups.get(&target))
-            .map(|held| held.group.clone());
+            .and_then(|groups| groups.get(&target));
+        if held.is_some_and(|held| held.group == group) {
+            return false;
+        }
+        let previous = held.map(|held| held.group.clone());
         self.graphs.entry(graph.to_string()).or_default().insert(
             target,
             Held {
@@ -73,6 +78,7 @@ impl Holds {
                 waiting: false,
             },
         );
+        true
     }
 
     /// Forgets a group whose key was deleted (the properties keep their last values).
@@ -115,14 +121,22 @@ impl Holds {
             .into_iter()
             .map(|(target, _)| target.clone())
             .collect();
-        for target in targets {
-            self.apply_target(graph, &target, element, timeline);
+        // The mixer's pads are planned together (one pass over every pad group), not once per group.
+        let mixer = is_mixer(element);
+        for target in targets
+            .iter()
+            .filter(|target| !mixer || target.pad.is_none())
+        {
+            self.apply_target(graph, target, element, timeline);
+        }
+        if mixer && targets.iter().any(|target| target.pad.is_some()) {
+            self.apply_mixer(graph, name, element, timeline, None);
         }
     }
 
     /// Applies one held group to `element` (or its pad): each property the group wins (no other group of
     /// the same element or pad with a higher revision sets it). A missing pad makes the group wait.
-    /// A `glvideomixer` pad is translated from playout's §2.4 names instead (see `apply_mixer`); a `wipe`
+    /// A `glvideomixer` pad is translated from playout's names instead (see `apply_mixer`); a `wipe`
     /// group on a `glshader` is its uniforms and start latch (see `apply_wipe`).
     pub fn apply_target(
         &mut self,
@@ -132,7 +146,7 @@ impl Holds {
         timeline: Option<&Timeline>,
     ) {
         if target.pad.is_some() && is_mixer(element) {
-            self.apply_mixer(graph, &target.element, element, timeline);
+            self.apply_mixer(graph, &target.element, element, timeline, None);
             return;
         }
         if target.pad.is_none() && target.group == "wipe" && is_shader(element) {
@@ -198,17 +212,29 @@ impl Holds {
         elements: &BTreeMap<String, gst::Element>,
         timeline: Option<&Timeline>,
     ) {
+        self.apply_mixers_for(graph, elements, timeline, None);
+    }
+
+    /// `apply_mixers` for the pads of `layers` only (both sides of each: the transition group of one side
+    /// drives the other's alpha), or every pad with `None`.
+    pub fn apply_mixers_for(
+        &mut self,
+        graph: &str,
+        elements: &BTreeMap<String, gst::Element>,
+        timeline: Option<&Timeline>,
+        layers: Option<&std::collections::BTreeSet<u32>>,
+    ) {
         let mixers: Vec<(String, gst::Element)> = elements
             .iter()
             .filter(|(_, element)| is_mixer(element))
             .map(|(name, element)| (name.clone(), element.clone()))
             .collect();
         for (name, element) in mixers {
-            self.apply_mixer(graph, &name, &element, timeline);
+            self.apply_mixer(graph, &name, &element, timeline, layers);
         }
     }
 
-    /// Applies a `wipe` group to the `glshader` in front of an incoming layer side (STROM.md ST06): the
+    /// Applies a `wipe` group to the `glshader` in front of an incoming layer side: the
     /// shader's uniforms, and for an animated wipe the one-shot first-buffer start latch. The elapsed time
     /// since the transition's hub start is taken from the engine's timeline, so a graph rebuilt mid-take
     /// resumes where it should; on a live branch the PTS and the timeline differ, which is why the shader
@@ -246,7 +272,7 @@ impl Holds {
         crate::mixer::wipe::apply(element, values, elapsed);
     }
 
-    /// Applies an `fx` group to the post-mix master FX shader (STROM.md ST07): the effect, its progress and,
+    /// Applies an `fx` group to the post-mix master FX shader: the effect, its progress and,
     /// for an animated take, the same first-buffer start latch as the wipe pass. The elapsed time since the
     /// take's hub start is taken from the engine's timeline, so a graph rebuilt mid-take resumes at its
     /// position.
@@ -278,7 +304,7 @@ impl Holds {
         crate::mixer::master_fx::apply(element, values, elapsed);
     }
 
-    /// Translates and applies one mixer's pad groups (§2.4, `mixer::props`): `zorder`, the box and crop in
+    /// Translates and applies one mixer's pad groups (`mixer::props`): `zorder`, the box and crop in
     /// pixels, the product of opacity, visibility and the transition's share as `alpha`, and the blend
     /// pair. The alpha is a sampled curve while a transition, fade or opacity tween runs.
     fn apply_mixer(
@@ -287,6 +313,7 @@ impl Holds {
         name: &str,
         element: &gst::Element,
         timeline: Option<&Timeline>,
+        layers: Option<&std::collections::BTreeSet<u32>>,
     ) {
         let Some(groups) = self.graphs.get(graph) else {
             return;
@@ -299,6 +326,11 @@ impl Holds {
             let Some(pad) = &target.pad else {
                 continue;
             };
+            if let Some(layers) = layers
+                && !pad_layer(pad).is_some_and(|layer| layers.contains(&layer))
+            {
+                continue;
+            }
             let Some(values) = held.group.get("values").and_then(Json::as_object) else {
                 continue;
             };
@@ -351,25 +383,35 @@ impl Holds {
                     .get(&plan.pad)
                     .and_then(|groups| groups.get("transform"))
                     .and_then(|group| group.tween.clone());
-                for (prop, value) in [
-                    ("xpos", i64::from(pixels.xpos)),
-                    ("ypos", i64::from(pixels.ypos)),
-                    ("width", i64::from(pixels.width)),
-                    ("height", i64::from(pixels.height)),
-                    ("crop-left", i64::from(pixels.crop_left)),
-                    ("crop-top", i64::from(pixels.crop_top)),
-                    ("crop-right", i64::from(pixels.crop_right)),
-                    ("crop-bottom", i64::from(pixels.crop_bottom)),
-                ] {
-                    // `push` and `slide` drive `xpos` from the transition's progress below.
-                    if prop == "xpos" && plan.shift.is_some() {
-                        continue;
-                    }
-                    let value = Json::from(value);
-                    if let Err(err) =
-                        tween::apply(&object, prop, &value, transform_tween.as_ref(), timeline)
-                    {
-                        tracing::warn!(graph, pad = %plan.pad, prop, %err, "a mixer property cannot be set");
+                // A pad is re-planned for reasons that leave its placement alone (a T-bar on its layer, a take
+                // that re-plugs another branch, a state change). The same placement again is skipped: a
+                // transform tween applied again mid-flight would restart from the pad's current value.
+                let signature = format!(
+                    "{pixels:?} {transform_tween:?} {} {}",
+                    plan.shift.is_some(),
+                    timeline.is_some()
+                );
+                if !same_geometry(&pad, signature) {
+                    for (prop, value) in [
+                        ("xpos", i64::from(pixels.xpos)),
+                        ("ypos", i64::from(pixels.ypos)),
+                        ("width", i64::from(pixels.width)),
+                        ("height", i64::from(pixels.height)),
+                        ("crop-left", i64::from(pixels.crop_left)),
+                        ("crop-top", i64::from(pixels.crop_top)),
+                        ("crop-right", i64::from(pixels.crop_right)),
+                        ("crop-bottom", i64::from(pixels.crop_bottom)),
+                    ] {
+                        // `push` and `slide` drive `xpos` from the transition's progress below.
+                        if prop == "xpos" && plan.shift.is_some() {
+                            continue;
+                        }
+                        let value = Json::from(value);
+                        if let Err(err) =
+                            tween::apply(&object, prop, &value, transform_tween.as_ref(), timeline)
+                        {
+                            tracing::warn!(graph, pad = %plan.pad, prop, %err, "a mixer property cannot be set");
+                        }
                     }
                 }
             }
@@ -436,14 +478,39 @@ impl Holds {
     }
 }
 
-/// Whether `element` is the channel mixer (`glvideomixer`, A11).
+/// The layer of a mixer pad: `sink_<k>` is layer `k / 2` (side `a` is `2·n`, side `b` is `2·n + 1`).
+pub(crate) fn pad_layer(pad: &str) -> Option<u32> {
+    pad.strip_prefix("sink_")?
+        .parse::<u32>()
+        .ok()
+        .map(|k| k / 2)
+}
+
+/// Whether `pad` already has the placement `signature`, recording it when not. GObject qdata ties it to the
+/// pad, so a re-plugged branch (a new pad object with the same name) is placed again.
+fn same_geometry(pad: &gst::Pad, signature: String) -> bool {
+    const KEY: &str = "studio-gst-mixer-geometry";
+    // SAFETY: KEY is private to this function and only ever stores a `String`.
+    unsafe {
+        if pad
+            .data::<String>(KEY)
+            .is_some_and(|held| held.as_ref() == &signature)
+        {
+            return true;
+        }
+        pad.set_data::<String>(KEY, signature);
+    }
+    false
+}
+
+/// Whether `element` is the channel mixer (`glvideomixer`).
 fn is_mixer(element: &gst::Element) -> bool {
     element
         .factory()
         .is_some_and(|factory| factory.name() == "glvideomixer")
 }
 
-/// Whether `element` is a `glshader` (the wipe pass of ST06 or the master FX pass of ST07): a `wipe` or
+/// Whether `element` is a `glshader` (the wipe pass or the master FX pass): a `wipe` or
 /// `fx` group on it is uniforms, not a GObject property per value.
 fn is_shader(element: &gst::Element) -> bool {
     element

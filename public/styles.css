@@ -18,6 +18,7 @@
   --warn: #f59e0b;
   --err: #ef4444;
   --tally: #dc2626;
+  --on-warn: #1a1400; /* ink on a warn (amber) fill: a blanked tally */
   --err-text: color-mix(in srgb, var(--err) 72%, #fff);
   --select: color-mix(in srgb, var(--accent) 22%, var(--panel)); /* background of selected rows (blue = selection) */
   --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
@@ -130,6 +131,183 @@ body.panel-page {
   margin-top: 2px;
   font-size: 10.5px;
   color: var(--text-faint);
+}
+
+/* ── Panel body kit (ui-kit Section/Empty/Banner, .sc-list/.sc-row): one grammar for every panel's body.
+   Extensions add only domain modifiers on top; they never restate sections, empty states or live rows. */
+.sc-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  container-type: inline-size;
+}
+.sc-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.sc-sec {
+  padding: 4px 6px 6px;
+  border-bottom: 1px solid var(--border);
+}
+.sc-sec-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 18px;
+  margin: 0 0 4px;
+  font: 700 9.5px/1 var(--sans);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.sc-sec-h > .sc-grow,
+.sc-grow {
+  flex: 1;
+  min-width: 0;
+}
+.sc-sec-h .sc-btn {
+  letter-spacing: 0;
+  text-transform: none;
+}
+.sc-empty {
+  padding: 10px 8px;
+  font: 12px/1.5 var(--sans);
+  color: var(--text-dim);
+}
+.sc-empty b {
+  display: block;
+  color: var(--text);
+  font-weight: 600;
+}
+.sc-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--err-text);
+  background: color-mix(in srgb, var(--err) 14%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--err) 28%, transparent);
+}
+.sc-banner.warn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--warn) 26%, transparent);
+}
+.sc-banner.info {
+  color: var(--text-dim);
+  background: var(--panel-2);
+  border-bottom-color: var(--border);
+}
+.sc-banner[hidden] {
+  display: none;
+}
+.sc-banner .sc-ico {
+  width: 12px;
+  height: 12px;
+}
+/* Dense list rows. State is colour only (AGENTS.md): blue tint = selection, red bar + tint = on air,
+   green bar = next up. The bar is the row's ::before; a row with its own ::before uses --row-bar instead. */
+.sc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+.sc-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.035);
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+}
+.sc-row:hover {
+  background: var(--panel-2);
+}
+.sc-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.sc-row.is-sel {
+  background: var(--select);
+}
+.sc-row.is-live {
+  background: color-mix(in srgb, var(--tally) 12%, var(--panel));
+}
+.sc-row.is-live.is-sel {
+  background: color-mix(in srgb, var(--tally) 12%, var(--select));
+}
+.sc-row.is-live::before,
+.sc-row.is-next::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  pointer-events: none;
+  z-index: 2;
+}
+.sc-row.is-live::before {
+  background: var(--tally);
+}
+.sc-row.is-next::before {
+  background: color-mix(in srgb, var(--ok) 65%, transparent);
+}
+.sc-row.is-off {
+  opacity: 0.45;
+}
+.sc-row-main {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+}
+.sc-row-t {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sc-row-s {
+  font-size: 11px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Row command buttons fill the row's height (AGENTS.md "Visual language"). */
+.sc-row-acts {
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  gap: 1px;
+}
+.sc-row-acts > .sc-btn {
+  height: auto;
+  background: transparent;
+  color: var(--text-dim);
+}
+.sc-row-acts > .sc-btn:hover {
+  background: var(--header-2);
+  color: var(--text);
+}
+/* The same live vocabulary for tiles and cards (pads, thumbnails): an inset frame instead of a bar. */
+.is-live-frame {
+  box-shadow: inset 0 0 0 2px var(--tally);
+}
+.is-next-frame {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--ok) 70%, transparent);
 }
 
 .sc-btn {
@@ -945,8 +1123,15 @@ body.resizing .panel-host {
 }
 .tb-btn:disabled { opacity:.45; cursor:default; }
 .tb-btn:disabled:hover { color:var(--text-dim); background:var(--panel); }
+/* Promoted header actions: `go` is the forward step a nervous operator must not miss (NEXT, FIRE), `danger`
+   the panic control (BLANK: hide the output now; active while it holds). */
+.tb-btn.tb-go { background:var(--accent); color:#fff; padding:0 10px; }
+.tb-btn.tb-go:hover { background:color-mix(in srgb, var(--accent) 80%, #fff); color:#fff; }
+.tb-btn.tb-danger { color:var(--err); }
+.tb-btn.tb-danger:hover { background:color-mix(in srgb, var(--err) 12%, transparent); color:var(--err-text); }
 .tb-btn.tb-danger.active {
   background: var(--tally);
+  color: #fff;
 }
 /* Destructive hold-to-confirm (ui-kit holdable): the red fill grows while pressed. */
 .tb-btn.holding,
@@ -2366,4 +2551,10 @@ body.dragging-col {
 .picker-act:disabled:focus {
   background: transparent;
   color: var(--text-dim);
+}
+/* A KV key or other code-like heading inside a section header keeps its own case. */
+.sc-sec-h .mono {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
 }

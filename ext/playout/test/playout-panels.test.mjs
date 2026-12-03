@@ -1,13 +1,13 @@
 /**
- * Browser-level test of the playout Layers and Switcher panels (T2C/T2D), driven over CDP with a headless
+ * Browser-level test of the playout Layers and Switcher panels, driven over CDP with a headless
  * Chromium browser. A scratch hub serves a seeded layout; a real bus client asserts that the operator
  * controls write the keys the manifest declares.
  *
  *   HUB_BIN=dist/studio-hub CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
  *     node --test ext/playout/test/playout-panels.test.mjs
  *
- * The backend is T20 (it checks and stores writes, no layer state machine yet), so this test drives the
- * panels' parameter writes; command-driven AUTO/CUT and the live tally flip need T24 and are covered by the
+ * The backend (it checks and stores writes, no layer state machine yet), so this test drives the
+ * panels' parameter writes; command-driven AUTO/CUT and the live tally flip need the layer state machine and are covered by the
  * playout workflow test once it lands.
  */
 import assert from 'node:assert/strict';
@@ -43,7 +43,7 @@ test(
         direction: 'horizontal',
         ratio: 0.68,
         a: { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'playout/layers' }], activePanel: 't1' },
-        b: { type: 'pane', id: 'p3', tabs: [{ id: 't3', panel: 'playout/inspector' }], activePanel: 't3' },
+        b: { type: 'pane', id: 'p3', tabs: [{ id: 't3', panel: 'shell/inspector' }], activePanel: 't3' },
       },
       b: { type: 'pane', id: 'p2', tabs: [{ id: 't2', panel: 'playout/switcher' }], activePanel: 't2' },
     };
@@ -90,7 +90,7 @@ test(
       },
     });
 
-    // The panels, commands and schemas follow the extension's enabled state; the backend's own T24 wiring
+    // The panels, commands and schemas follow the extension's enabled state; the backend's own wiring
     // may still be landing, so the command-driven checks below are skipped when it is not serving yet.
     const commandsReady = await until(
       () => bus.request('command.playout.clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false),
@@ -103,7 +103,7 @@ test(
     assert.deepEqual(await page.eval(`[...document.querySelectorAll('.pl-row')].map((r) => r.dataset.layer)`), ['20', '10'], 'top z-order first');
     assert.equal(await page.eval(`document.querySelector('.pl-row[data-layer="20"] .pl-prod').textContent.includes('clip.mp4')`), true);
     assert.equal(await page.eval(`document.querySelector('.pl-row[data-layer="10"] .pl-next').classList.contains('loaded')`), true, 'a loaded next is green');
-    assert.equal(await page.eval(`document.querySelector('.pl-row[data-layer="10"]').classList.contains('air')`), true, 'a visible layer of a tally channel is red');
+    assert.equal(await page.eval(`document.querySelector('.pl-row[data-layer="10"]').classList.contains('is-live')`), true, 'a visible layer of a tally channel is red');
     await page.shot('01-layers');
 
     // On, blend and volume write their keys.
@@ -117,9 +117,9 @@ test(
     // Clicking a layer selects it; the Inspector edits the manifest forms.
     await page.eval(`document.querySelector('.pl-row[data-layer="10"] .pl-label').click()`);
     await until(() => page.eval(`document.querySelector('.pl-row[data-layer="10"]').classList.contains('sel')`), { what: 'the selected layer row' });
-    await until(() => page.eval(`document.querySelectorAll('.px-sec').length === 6`), { what: 'the layer forms in the Inspector' });
+    await until(() => page.eval(`document.querySelectorAll('.px [data-inspector-record]').length === 6`), { what: 'the layer forms in the Inspector' });
     assert.deepEqual(
-      await page.eval(`[...document.querySelectorAll('.px-sec h4')].map((e) => e.textContent)`),
+      await page.eval(`[...document.querySelectorAll('.px [data-inspector-record] .sc-sec-h')].map((e) => e.textContent)`),
       ['Transform', 'Transition', 'Gate', 'Compressor', 'Equalizer'],
     );
     await page.shot('02-layers-inspector');
@@ -278,39 +278,17 @@ test(
       direction: 'horizontal',
       ratio: 0.6,
       a: { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'playout/channels' }], activePanel: 't1' },
-      b: { type: 'pane', id: 'p2', tabs: [{ id: 't2', panel: 'playout/inspector' }], activePanel: 't2' },
+      b: { type: 'pane', id: 'p2', tabs: [{ id: 't2', panel: 'shell/inspector' }], activePanel: 't2' },
     };
-    const hub = await startHub({
+    const { bus, page } = await startStation(t, {
+      prefix: 'studio-playout-channels-',
+      layout: 'playout-channels',
       seed: {
         'config.ext.playout': { enabled: true },
         'layout.playout-channels': { id: 'playout-channels', name: 'Playout channels', order: 0, tree },
         'channel.playout.main': channel,
       },
     });
-    const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-    const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
-    const DEBUG_PORT = await freePort();
-    const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=' + DEBUG_PORT, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--user-data-dir=' + profile, 'about:blank']);
-    chrome.stderr.on('data', () => {});
-    t.after(async () => {
-      chrome.kill('SIGKILL');
-      bus.close();
-      await wait(200);
-      await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});
-      await hub.stop();
-    });
-
-    await until(() => bus.status === 'online', { what: 'bus' });
-    await until(async () => (await bus.kv.fetch('ext.playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
-    const page0 = await until(async () => {
-      const targets = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json();
-      return targets.find((x) => x.type === 'page');
-    }, { what: 'CDP page target' });
-    const page = await cdp(page0.webSocketDebuggerUrl).init();
-    await page.navigate(`http://127.0.0.1:${hub.port}/`);
-    await until(() => page.eval(`document.readyState === 'complete'`), { what: 'the first page load' });
-    await page.eval(`localStorage.setItem('studio.lang', 'en')`);
-    await page.navigate(`http://127.0.0.1:${hub.port}/playout-channels`);
 
     // The seeded channel is the one row, with its format.
     await until(() => page.eval(`document.querySelectorAll('[data-channel-name]').length === 1`), { timeout: 20_000, what: 'the seeded channel row' });
@@ -375,7 +353,9 @@ test(
       a: { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'playout/layers' }], activePanel: 't1' },
       b: { type: 'pane', id: 'p2', tabs: [{ id: 't2', panel: 'playout/channels' }], activePanel: 't2' },
     };
-    const hub = await startHub({
+    const { hub, bus, page } = await startStation(t, {
+      prefix: 'studio-playout-refresh-',
+      layout: 'playout-refresh',
       seed: {
         'config.ext.playout': { enabled: true },
         'layout.playout-refresh': { id: 'playout-refresh', name: 'Playout refresh', order: 0, tree },
@@ -383,30 +363,6 @@ test(
         'channel.playout.side': { ...channel, name: 'Side', order: 1, tally: false },
       },
     });
-    const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-    const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
-    const DEBUG_PORT = await freePort();
-    const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=' + DEBUG_PORT, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--user-data-dir=' + profile, 'about:blank']);
-    chrome.stderr.on('data', () => {});
-    t.after(async () => {
-      chrome.kill('SIGKILL');
-      bus.close();
-      await wait(200);
-      await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});
-      await hub.stop();
-    });
-
-    await until(() => bus.status === 'online', { what: 'bus' });
-    await until(async () => (await bus.kv.fetch('ext.playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
-    const page0 = await until(async () => {
-      const targets = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json();
-      return targets.find((x) => x.type === 'page');
-    }, { what: 'CDP page target' });
-    const page = await cdp(page0.webSocketDebuggerUrl).init();
-    await page.navigate(`http://127.0.0.1:${hub.port}/`);
-    await until(() => page.eval(`document.readyState === 'complete'`), { what: 'the first page load' });
-    await page.eval(`localStorage.setItem('studio.lang', 'en')`);
-    await page.navigate(`http://127.0.0.1:${hub.port}/playout-refresh`);
 
     // Both channels are in the Layers picker and the Channels table.
     await until(() => page.eval(`(() => {

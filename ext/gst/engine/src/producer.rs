@@ -1,4 +1,4 @@
-//! Producers (GST.md §3): one media source per pipeline, own or shared, wrapped in a safe harness.
+//! Producers: one media source per pipeline, own or shared, wrapped in a safe harness.
 //!
 //! A Producer is any UI-generated or user-written `gst-launch` string. The harness builds it as a bin,
 //! finds the first unlinked video and audio source pad (static or dynamic, raw or RTP) and links each to a
@@ -35,11 +35,11 @@ use serde::Deserialize;
 use crate::engine_context;
 
 /// The video format list the tails accept: what the channel mixer's `sink_%u` pads take from system memory
-/// (GSTREAMER.md A11), so a Channel can glupload any of them without a CPU `videoconvert` in front.
+/// so a Channel can glupload any of them without a CPU `videoconvert` in front.
 pub const VIDEO_CAPS: &str =
     "video/x-raw,format=(string){RGBA,BGRA,NV12,I420},pixel-aspect-ratio=1/1";
 
-/// The audio format of every producer's `=a` output: the DSP boundary (STROM.md), consumed by Channels.
+/// The audio format of every producer's `=a` output: the DSP boundary, consumed by Channels.
 pub const AUDIO_CAPS: &str = "audio/x-raw,format=F32LE,layout=interleaved,rate=48000,channels=2";
 
 /// One producer, as the JS templates or a user write it.
@@ -425,7 +425,7 @@ impl Target {
 }
 
 /// Whether `pad` carries media of `kind`: raw `kind/…` caps, or RTP (`application/x-rtp`, the pads of
-/// `rtspsrc`) whose `media` field names the kind (GSTREAMER.md A10). No allocation: the first structure of
+/// `rtspsrc`) whose `media` field names the kind. No allocation: the first structure of
 /// the current (or query) caps decides.
 pub fn is_media(pad: &gst::Pad, kind: &'static str) -> bool {
     let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));

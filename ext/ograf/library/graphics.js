@@ -8,17 +8,18 @@
  *    source. Cards can be dragged onto the Sources panel or the Compositor: onto a source/box to replace it,
  *    elsewhere for a new source.
  *  - Header: filter, rescan, upload (the graphic's files: its .ograf.json, .mjs and assets).
- *  - User preset cards have a ⋯ menu (rename, thumbnail, delete); factory presets can be copied to user presets.
+ *  - User preset cards have a ⋯ menu (rename, thumbnail, update) and a trash button (press and hold to delete);
+ *    factory presets can be copied to user presets.
  */
-export const icon = 'grid'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { openMenu } from '@studio/ui-kit';
-import { ograf, selection, thumbnail } from '../common.js';
+import { ograf, thumbnail } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
   const { cx } = ctx.ui;
-  const { div, span, button } = van.tags;
+  const { div, span } = van.tags;
   const O = ograf(ctx);
+  const selection = O.selection; // the layout's selection (kind ograf.source)
 
   let filter = ctx.state.get().filter ?? '';
   // Type/category filter: 'all', 'graphics', 'presets' or 'category:<folder>' (a value from clientInfo.category).
@@ -33,13 +34,14 @@ export function mount(el, ctx) {
     { value: 'all', label: t('browser.catAll') },
     { value: 'graphics', label: t('browser.catGraphics') },
     { value: 'presets', label: t('browser.catPresets') },
-    ...categories.map((c) => ({ value: `${CATEGORY_PREFIX}${c}`, label: c })),
+    // 'other' is the fallback for a graphic without a category: its label is a word, the value stays the key.
+    ...categories.map((c) => ({ value: `${CATEGORY_PREFIX}${c}`, label: c === 'other' ? t('browser.catOther') : c })),
   ];
   const categoryAvailable = (v) =>
     v === 'all' || v === 'graphics' || v === 'presets' || (v.startsWith(CATEGORY_PREFIX) && categories.includes(categoryName(v)));
   const online = van.state(ctx.backend.online);
   const grid = ctx.ui.Grid({ min: '150px', class: 'og-grid', role: 'listbox', 'aria-label': t('browser.title') });
-  const empty = div({ class: 'og-hint' });
+  const empty = ctx.ui.Empty('');
 
   const select = (card) => {
     grid.querySelectorAll('.og-card.sel').forEach((c) => c.classList.remove('sel'));
@@ -100,7 +102,10 @@ export function mount(el, ctx) {
         { class: 'og-meta sc-card-body' },
         span({ class: 'og-name sc-card-title' }, g.name),
         g.stepCount > 1 || g.stepCount === -1 ? span({ class: 'og-badge', title: t('browser.stepsTitle') }, g.stepCount === -1 ? t('browser.steps') : t('browser.stepsN', { n: g.stepCount })) : null,
-        ctx.ui.IconBtn({ class: 'og-act', icon: 'plus', title: t('browser.add'), onClick: (e) => (e.stopPropagation(), loadOn(g, O.nextLayer(state))) }),
+        div(
+          { class: 'sc-card-actions' },
+          ctx.ui.IconBtn({ class: 'og-act', icon: 'plus', title: t('browser.add'), onClick: (e) => (e.stopPropagation(), loadOn(g, O.nextLayer(state))) }),
+        ),
       ),
     );
     return card;
@@ -162,24 +167,6 @@ export function mount(el, ctx) {
         : []),
       { icon: 'grid', label: t('presets.setThumbnail'), onClick: () => chooseThumbnail(p) },
       ...(p.thumbnailUrl ? [{ icon: 'trash', label: t('presets.removeThumbnail'), onClick: () => O.presetSave({ presetKey: p.key, thumbnail: null }).catch(O.fail) }] : []),
-      '-',
-      {
-        icon: 'trash',
-        label: t('presets.delete'),
-        onClick: async () => {
-          const ok = await ctx.ui.confirmDialog({
-            title: t('presets.deleteTitle'),
-            message: t('presets.deleteConfirm', { name: p.name }),
-            okLabel: t('common.delete'),
-            cancelLabel: t('common.cancel'),
-            danger: true,
-          });
-          if (!ok) return;
-          O.presetDelete({ presetKey: p.key })
-            .then(() => ctx.toast?.(t('presets.deleted', { name: p.name }), 'info'))
-            .catch(O.fail);
-        },
-      },
     ];
   };
 
@@ -193,6 +180,19 @@ export function mount(el, ctx) {
         openMenu(actions, presetMenu(p, card), { fromKeyboard: e.detail === 0 });
       },
     });
+    // Deleting a user preset is destructive: press and hold, never a confirm dialog.
+    const remove = p.factory
+      ? null
+      : ctx.ui.IconBtn({
+          class: 'og-act del',
+          icon: 'trash',
+          title: t('presets.delete'),
+          hold: true,
+          onClick: () =>
+            O.presetDelete({ presetKey: p.key })
+              .then(() => ctx.toast?.(t('presets.deleted', { name: p.name }), 'info'))
+              .catch(O.fail),
+        });
     const card = div(
       {
         class: 'og-card sc-card preset',
@@ -240,8 +240,12 @@ export function mount(el, ctx) {
         { class: 'og-meta sc-card-body' },
         span({ class: 'og-name sc-card-title', title: p.graphicName }, p.name),
         span({ class: 'og-badge preset', title: p.factory ? t('presets.factory') : t('presets.user') }, t('browser.preset')),
-        actions,
-        ctx.ui.IconBtn({ class: 'og-act', icon: 'plus', title: t('browser.add'), onClick: (e) => (e.stopPropagation(), loadPreset(p, O.nextLayer(state))) }),
+        div(
+          { class: 'sc-card-actions' },
+          actions,
+          remove,
+          ctx.ui.IconBtn({ class: 'og-act', icon: 'plus', title: t('browser.add'), onClick: (e) => (e.stopPropagation(), loadPreset(p, O.nextLayer(state))) }),
+        ),
       ),
     );
     return card;
@@ -311,7 +315,7 @@ export function mount(el, ctx) {
   const ro = new ResizeObserver(scaleThumbs);
   ro.observe(grid);
 
-  van.add(el, div({ class: 'og-panel' }, div({ class: 'og-scroll' }, empty, grid)));
+  van.add(el, div({ class: 'sc-view og-panel' }, div({ class: 'sc-scroll' }, empty, grid)));
 
   // ── header ──
   // Type/category before the text filter: 190 cards become a short list without knowing a filename.
@@ -367,6 +371,7 @@ export function mount(el, ctx) {
     }
   });
   el.append(picker);
+  ctx.header.addSpacer();
   ctx.header.addButton({ icon: 'upload', label: t('browser.upload'), title: t('browser.uploadTitle'), onClick: () => picker.click() });
   ctx.header.addButton({ icon: 'refresh', title: t('browser.rescan'), onClick: () => O.api('rescan').catch(O.fail) });
 

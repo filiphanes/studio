@@ -1,5 +1,5 @@
 /**
- * ST12 (SRT/RTMP hardening) end to end against a scratch hub: an SRT caller output keeps streaming while a
+ * SRT/RTMP hardening end to end against a scratch hub: an SRT caller output keeps streaming while a
  * local SRT listener is restarted, an invalid URI is refused at the write with `event.playout.error` (and no
  * pipeline), a passphrase-protected stream connects with the right passphrase and not with a wrong one, and an
  * unreachable RTMP server reaches the output's `retry` status through the engine's own rebuild.
@@ -161,7 +161,7 @@ async function sizeOf(file) {
   }
 }
 
-test('playout ST12: an SRT output survives a listener restart, bad URIs are refused, passphrases work, RTMP retries', { timeout: 240_000, skip: SKIP }, async (t) => {
+test('playout SRT/RTMP: an SRT output survives a listener restart, bad URIs are refused, passphrases work, RTMP retries', { timeout: 240_000, skip: SKIP }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'playout-srt-test' }).connect();
   const offs = [];

@@ -3,12 +3,14 @@
  * Click a verse to send it live. A Rundown cue loads songs during the service; the header search
  * loads an ad-hoc song (title, folder or lyric line) without leaving the panel.
  *
- * Header: song search, the section-label toggle (off by default, saved per panel), ◀ previous, NEXT and
- * BLANK (the two controls used all service) and ⌫ clear (held). The loaded song is a heading above the verses.
+ * Header: song search, the section-label toggle (off by default, saved per panel), then the presenter transport
+ * shared with the Bible (ctx.presenter.transport): previous, NEXT and BLANK (the two controls used all service)
+ * and clear (held). The loaded song is a heading above the verses.
  * Commands (see the manifest; keys are reassignable in the Commands panel): H blank (anywhere) · with the panel
  * focused: → ↓ Space PgDn next, ← ↑ PgUp previous, Esc clear, / focuses the song search. Clicking a verse sends it live.
  */
 export const icon = 'lyrics'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'operate';
 import * as commands from '@studio/commands';
 import { lyrics, songSearch } from '../common.js';
 
@@ -30,8 +32,8 @@ export function mount(el, ctx) {
 
   const Verses = () => {
     const c = current.val;
-    if (!c) return div({ class: 'lyr-hint' }, t('pickSong'));
-    if (!c.sections.length) return div({ class: 'lyr-hint' }, t('noSections'));
+    if (!c) return ui.Empty(t('pickSong'));
+    if (!c.sections.length) return ui.Empty(t('noSections'));
     // Songs that do not start with an empty slide get one, so the operator can clear the screen
     // before the first verse without touching the transport.
     const startsEmpty = !(c.sections[0]?.text ?? '').trim();
@@ -88,7 +90,7 @@ export function mount(el, ctx) {
     (_e, combo) => {
       if (combo === 'space') return jumpToLiveSong();
       // Arrows stay NEXT while the tally holds focus; only Space activates the tally itself.
-      return ctx.bus.request('command.lyrics.next', null).catch((err) => ctx.toast?.(t('commands.failed', { command: t('commands.next'), error: err.message }), 'error'));
+      return ctx.commands.request('lyrics.next').catch((err) => ctx.toast?.(t('commands.failed', { command: t('commands.next'), error: err.message }), 'error'));
     },
     { element: tally },
   );
@@ -123,7 +125,7 @@ export function mount(el, ctx) {
     });
   };
 
-  const panelRoot = div({ class: 'lyr-panel', tabindex: '0' }, songHead, div({ class: 'lyr-scroll' }, Verses));
+  const panelRoot = div({ class: 'sc-view lyr-panel', tabindex: '0' }, songHead, div({ class: 'sc-scroll' }, Verses));
   // A plain div row never takes focus on click, and the verse click re-renders state: put focus on the
   // panel root so panel-scoped keys (→/Space = next) keep working right after a mouse selection.
   const clickVerse = (i) => {
@@ -154,23 +156,7 @@ export function mount(el, ctx) {
     ctx.state.set({ labels: v });
   };
   const labelsToggle = ctx.header.addToggle({ icon: 'labels', title: t('labelsTitle'), value: showLabels.val, onChange: setLabels });
-  const prevBtn = ctx.header.addButton({ icon: 'chevronLeft', title: t('common.prevTitle'), onClick: () => ctx.commands.run('lyrics.prev') });
-  // The promoted transport: NEXT is the one button a nervous operator must not miss. It shares the
-  // chevron family with PREV (the accent and label carry the promotion, not a play triangle).
-  const nextBtn = ctx.header.addButton({ icon: 'chevronRight', label: t('common.next'), title: t('common.nextTitle'), onClick: () => ctx.commands.run('lyrics.next') });
-  nextBtn.el.classList.add('lyr-next-hdr');
-  const blankBtn = ctx.header.addButton({ icon: 'stop', label: t('common.blank'), title: t('common.blankTitle'), onClick: () => ctx.commands.run('lyrics.blank') });
-  blankBtn.el.classList.add('lyr-blank-hdr');
-  const clearBtn = ctx.header.addButton({ icon: 'stop', title: t('common.clear'), hold: true, onClick: () => ctx.commands.run('lyrics.clear') });
-  // Tooltips carry the live shortcut (keymap overrides included); the ctx releases the listener on unmount.
-  const syncTitles = () => {
-    prevBtn.setTitle(ctx.commands.titleFor(t('common.prevTitle'), 'lyrics.prev'));
-    nextBtn.setTitle(ctx.commands.titleFor(t('common.nextTitle'), 'lyrics.next'));
-    blankBtn.setTitle(ctx.commands.titleFor(t('common.blankTitle'), 'lyrics.blank'));
-    clearBtn.setTitle(ctx.commands.titleFor(t('common.clear'), 'lyrics.clear'));
-  };
-  syncTitles();
-  ctx.commands.onChange(syncTitles);
+  const transport = ctx.presenter.transport(ctx, 'lyrics'); // ‹ NEXT › BLANK ■, shared with the Bible
   // Show commands live in the backend (requests on command.lyrics.<id>). This one is a view preference:
   // define it while the panel is mounted.
   ctx.commands.define({ id: 'lyrics.labels' });
@@ -182,7 +168,7 @@ export function mount(el, ctx) {
   });
   ctx.kv.watch('lyrics.live', (_k, v) => {
     live.val = v ?? null;
-    blankBtn.setActive(!!v?.blank);
+    transport.setBlank(v?.blank);
     showTally();
     requestAnimationFrame(() => {
       // The virtual empty slide shifts the NodeList by one: only real verses carry .txt.

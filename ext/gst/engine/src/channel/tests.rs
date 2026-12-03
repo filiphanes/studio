@@ -141,7 +141,7 @@ fn a_front_swap_keeps_both_sides_attached() {
 }
 
 /// The branch is `glupload ! glcolorconvert ! glshader`: every format a producer tail may publish reaches
-/// the mixer as it is, and the channel contains no CPU `videoconvert` (GST.md §4.3, Phase 3). A real
+/// the mixer as it is, and the channel contains no CPU `videoconvert`. A real
 /// producer publishes each format; the probe on the branch's uploader reads the caps it negotiated.
 #[test]
 fn every_producer_pixel_format_reaches_the_mixer_without_a_cpu_convert() {
@@ -220,7 +220,7 @@ fn every_producer_pixel_format_reaches_the_mixer_without_a_cpu_convert() {
     }
 }
 
-/// A TAKE is a front swap plus the look groups (GST.md §4.3): the same branch bins and mixer pads, the new
+/// A TAKE is a front swap plus the look groups: the same branch bins and mixer pads, the new
 /// alphas, and no relink — a detach/attach would wait for an idle probe instead.
 #[test]
 fn a_take_updates_the_same_branches_and_pads() {
@@ -348,7 +348,7 @@ fn a_take_updates_the_same_branches_and_pads() {
 
 /// A Channel keeps rendering when a Producer it reads is replaced under the same producer name (a media
 /// file change): the branch `intersrc` must attach to the new `intersink`, or the mixer stalls on the
-/// missing live pad (GST.md §3.3, the media-input flow).
+/// missing live pad (the media-input flow).
 #[test]
 fn a_channel_keeps_rendering_when_a_producer_is_replaced() {
     use gstreamer_app as gst_app;

@@ -1,5 +1,5 @@
 /**
- * Route producers (GSTREAMER.md §2.5, T32): the source a `route` reads and the cycle check over every configured
+ * Route producers: the source a `route` reads and the cycle check over every configured
  * route. Pure: no I/O and no clock. `derive.js` uses `routeSourceName` to point an intersrc at the right
  * producer; `derive.js` and the backend's write check use `routeCycleProblem`.
  *
@@ -7,7 +7,7 @@
  * own. Its source is:
  *
  * - `layer`: the routed layer's picture, `prod=ly=<c2>=<n>=<a|b>=v`. Playout knows which graph side carries a
- *   layer's picture (the layer machine's `front`, T24); when the caller does not know it, `a` is assumed.
+ *   layer's picture (the layer machine's `front`); when the caller does not know it, `a` is assumed.
  * - otherwise (`background: true`, or no layer): the whole routed channel, `ch=<c2>=v`, background included.
  *   A channel's background cannot be read on its own (one intersrc names one producer).
  *

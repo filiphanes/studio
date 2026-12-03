@@ -14,6 +14,7 @@
     "@studio/schema-form": "/schema-form.js",
     "@studio/schema-registry": "/schema-registry.js",
     "@studio/schemas": "/schemas.js",
+    "@studio/selection": "/selection.js",
     "@studio/subject": "/subject.js",
     "@studio/table": "/table.js",
     "@studio/ui-kit": "/ui-kit.js",

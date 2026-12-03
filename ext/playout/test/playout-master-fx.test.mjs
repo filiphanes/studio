@@ -1,5 +1,5 @@
 /**
- * The master FX transition styles (STROM.md ST07): the eleven effect names, their base pad transition,
+ * The master FX transition styles: the eleven effect names, their base pad transition,
  * the channel-level selection, the complete `fx` group, and the layer machine's phase.
  *
  *   node --test ext/playout/test/playout-master-fx.test.mjs

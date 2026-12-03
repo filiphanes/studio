@@ -1,5 +1,5 @@
 /**
- * The layer state machine of GSTREAMER.md §3 T24 (ext/playout/server/layer.js): cut, mix, next and play with swap,
+ * The layer state machine (ext/playout/server/layer.js): cut, mix, next and play with swap,
  * auto, fade, stop, clear, restart and interruption. The machine is pure, so the tests drive it with events at fixed
  * hub times. The engine is a fake: it reports a side's producer state when the test says so (`L.ready`), and the
  * rig runs the machine through derive.js, whose `gst.*` writes the fake engine answers after a delay the test

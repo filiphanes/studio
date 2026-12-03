@@ -1,11 +1,11 @@
-//! WHEP sessions on the engine (`gst.webrtc.offer` / `gst.webrtc.close`, PLAYOUT §2.3, T30).
+//! WHEP sessions on the engine (`gst.webrtc.offer` / `gst.webrtc.close`).
 //!
-//! A WHEP graph (`playout=wr=<target>`, §2.5) ends in a video `tee` (`t`) and optionally an audio `tee`
+//! A WHEP graph (`playout=wr=<target>`) ends in a video `tee` (`t`) and optionally an audio `tee`
 //! (`ta`). For each viewer this module adds one `webrtcbin` to that graph's running pipeline, attaches a
 //! leaky queue to every named tee, applies the viewer's offer, answers it, and releases everything when
 //! the viewer closes the session or ICE fails.
 //!
-//! The order is the S6 recipe (`ext/gst/README.md`, "S6"), and every step of it is a trap:
+//! The order is the WHEP recipe (`ext/gst/README.md`), and every step of it is a trap:
 //!
 //! 1. **set-remote-description first**, then take the transceiver of each m-line. A sink pad requested
 //!    before the remote description belongs to a transceiver with a NULL mid, and `create-answer`
@@ -23,7 +23,7 @@
 //!    graph is fresh, so no other viewer depends on it); a later offer that asks for a different PT is
 //!    refused with 415 instead of breaking the stream.
 //! 6. The per-viewer queue counts RTP buffers, not frames: 5 buffers dropped most of the stream when
-//!    webrtcbin's send path fell a few milliseconds behind (S6). 200 buffers ≈ 250 ms at 720p50.
+//!    webrtcbin's send path fell a few milliseconds behind. 200 buffers ≈ 250 ms at 720p50.
 //!
 //! The engine publishes each running Consumer's pipeline and elements here (`Registry::publish`) and
 //! forgets them when the Consumer is torn down, rebuilt, idled or fails. Sessions belong to the build they
@@ -69,14 +69,14 @@ impl std::fmt::Display for ServiceFailure {
 
 impl std::error::Error for ServiceFailure {}
 
-/// The offer request: `{ graph, video, audio?, sdp }` (§2.3).
+/// The offer request: `{ graph, video, audio?, sdp }`.
 pub const OFFER_SUBJECT: &str = "gst.webrtc.offer";
-/// The close request: `{ session }` (§2.3).
+/// The close request: `{ session }`.
 pub const CLOSE_SUBJECT: &str = "gst.webrtc.close";
 /// The NATS service name the engine registers its requests under (the extension id).
 pub const SERVICE_NAME: &str = "gst";
 
-/// ICE gathering before the answer is sent (§2.3: host candidates only, at most 2 s).
+/// ICE gathering before the answer is sent (host candidates only, at most 2 s).
 const ICE_GATHERING_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// A whole negotiation (remote description, answer, local description and ICE gathering) must finish
@@ -84,7 +84,7 @@ const ICE_GATHERING_TIMEOUT: Duration = Duration::from_secs(2);
 /// viewer behind it — forever.
 const NEGOTIATION_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// RTP buffers a viewer's queue may hold before it drops: about 250 ms at 720p50 (S6).
+/// RTP buffers a viewer's queue may hold before it drops: about 250 ms at 720p50.
 const VIEWER_QUEUE_BUFFERS: u32 = 200;
 
 /// One running Consumer as the engine knows it: its pipeline and its elements by spec name.
@@ -615,7 +615,7 @@ impl Drop for PendingViewer<'_> {
 }
 
 /// An SDP text with the gathered candidates in its first media section. `a=candidate` is a media-level
-/// attribute: appended at the very end, it would belong to the last m-line only (fine for the S6 spike's
+/// attribute: appended at the very end, it would belong to the last m-line only (fine for a
 /// single video m-line, wrong for a bundled video + audio answer). Max-bundle shares one ICE transport, so
 /// the first m-line's candidates serve every m-line.
 fn with_candidates(text: &str, candidates: &[String]) -> String {
@@ -685,7 +685,7 @@ fn upstream_of(tee: &gst::Element) -> Option<gst::Element> {
 
 /// The payload type the graph sends on a tee, and whether it could be set to `wanted`.
 ///
-/// A payloader that is already carrying a stream cannot change its `pt` (S6: it re-pushes caps and breaks
+/// A payloader that is already carrying a stream cannot change its `pt` (it re-pushes caps and breaks
 /// the sink-pad/transceiver association), so the first viewer of a fresh graph picks the PT and every
 /// later offer must list it. A tee with no `pt` upstream (not a playout WHEP graph) keeps the offer's PT.
 fn align_payload_type(
@@ -954,7 +954,7 @@ fn teardown(session: &Session) {
     }
 }
 
-/// Requests `gst.webrtc.offer` / `gst.webrtc.close` (§2.3). Keep it alive while the endpoints are served.
+/// Requests `gst.webrtc.offer` / `gst.webrtc.close`. Keep it alive while the endpoints are served.
 pub struct WebRtcService {
     _service: async_nats::service::Service,
     offer: async_nats::service::endpoint::Endpoint,
@@ -974,7 +974,7 @@ pub async fn start(
     let queue_group = format!("gst-webrtc-{}", std::process::id());
     let service = client
         .service_builder()
-        .description("WHEP sessions on the graph tees (PLAYOUT §2.3)")
+        .description("WHEP sessions on the graph tees")
         .queue_group(queue_group)
         .start(SERVICE_NAME, env!("CARGO_PKG_VERSION"))
         .await
@@ -1028,7 +1028,7 @@ impl WebRtcService {
                                     let body = serde_json::to_vec(&negotiated.reply)
                                         .expect("an OfferReply always serializes");
                                     let response = request.respond(Ok(body.into())).await;
-                                    // §2.3: the answer goes first, then the encoder is asked for a keyframe,
+                                    // The answer goes first, then the encoder is asked for a keyframe,
                                     // so the viewer has a picture from its first decoded frame.
                                     if let Some(tee) = negotiated.keyframe {
                                         force_key_unit(&tee);
@@ -1107,7 +1107,7 @@ impl WebRtcService {
     }
 }
 
-/// Asks the encoder upstream of a tee for a keyframe (§2.3, "forces a keyframe upstream").
+/// Asks the encoder upstream of a tee for a keyframe.
 fn force_key_unit(tee: &gst::Element) {
     let Some(sink) = tee.static_pad("sink") else {
         return;

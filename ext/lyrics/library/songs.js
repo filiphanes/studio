@@ -6,7 +6,6 @@
  *  - Click loads the song into the Verses panel; double-click loads it and goes live.
  *  - Song order lives in the Rundown; this panel is for ad-hoc songs and browsing.
  */
-export const icon = 'library'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { lyrics } from '../common.js';
 
 export function mount(el, ctx) {
@@ -64,13 +63,13 @@ export function mount(el, ctx) {
   van.add(
     el,
     div(
-      { class: 'lyr-panel' },
-      div({ class: 'lyr-scroll' }, () => {
-        if (!online.val) return div({ class: 'lyr-hint' }, t('common.backendDown'));
+      { class: 'sc-view' },
+      div({ class: 'sc-scroll' }, () => {
+        if (!online.val) return ctx.ui.Empty(t('common.backendDown'));
         if (query.val.trim()) {
           const r = results.val;
-          if (!r) return div({ class: 'lyr-hint' }, '…');
-          if (!r.results.length) return div({ class: 'lyr-hint' }, r.indexed < r.total ? t('noMatchesIndexing', { done: r.indexed, total: r.total }) : t('noMatches'));
+          if (!r) return ctx.ui.Empty('…');
+          if (!r.results.length) return ctx.ui.Empty(r.indexed < r.total ? t('noMatchesIndexing', { done: r.indexed, total: r.total }) : t('noMatches'));
           return div({}, r.results.map(Song));
         }
         if (folder.val) return div({}, folderSongs.val.map(Song));

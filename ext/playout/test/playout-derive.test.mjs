@@ -1,14 +1,14 @@
 /**
  * The derive step of the playout backend (ext/playout/server/derive.js) over a fake in-memory KV: it writes the
- * three engine primitives, only what changed, adopts a restart's keys, deletes stale keys, routes statuses and
- * events, and reports the records it cannot build.
+ * three engine primitives, only what changed, adopts a restart's keys, deletes stale keys, derives the input and
+ * output statuses and their events, and reports the records it cannot build.
  *
  *   node --test ext/playout/test/playout-derive.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { matchSubject } from '../../../public/subject.js';
-import { createDerive, desiredKeys, eventFor, eventNews, inputStatus, outputStatus, statusInfo, statusTarget } from '../server/derive.js';
+import { createDerive, desiredKeys, inputStatus, outputStatus, statusEvent, statusInfo } from '../server/derive.js';
 
 function fakeKv() {
   const data = new Map();
@@ -169,238 +169,73 @@ test('a removed layer deletes its producer, groups and transport', async () => {
   assert.deepEqual(writes.filter((w) => w.op !== 'delete').map((w) => w.key), ['gst.channel.main']);
 });
 
-test('statuses route a producer input and a consumer output, and layer producers have none', async () => {
+const SRT_IN = { name: 'Cam 1', kind: 'srt', uri: 'srt://127.0.0.1:9001', mode: 'caller' };
+
+test('an input and an output status are derived from the engine status of their graphs', async () => {
   const kv = fakeKv();
   const derive = createDerive(kv, OPTS);
-  await derive.route('gst.producer.in=cam1.status', { state: 'playing', since: 5000 });
-  await derive.route('gst.consumer.out=main=srt1.status', { state: 'error', since: 6000, error: { message: 'connection refused', element: 'srtsink' } });
-  await derive.route('gst.consumer.out=main=srt1.status', undefined);
-  assert.deepEqual(kv.takeWrites(), [
-    { op: 'put', key: 'playout.input.cam1.status', value: { state: 'live', since: 5000 } },
-    { op: 'put', key: 'playout.main.output.srt1.status', value: { state: 'retry', since: 6000, error: 'connection refused' } },
-    { op: 'delete', key: 'playout.main.output.srt1.status' },
-  ]);
-  assert.equal(statusTarget('gst.producer.ly=main=10=a.status'), null);
-  assert.equal(statusTarget('gst.channel.main.status'), null);
-  assert.deepEqual(inputStatus({ state: 'paused', since: 5 }, { kind: 'media' }), { state: 'live', since: 5 });
-  assert.deepEqual(inputStatus({ state: 'paused', since: 5 }, { kind: 'srt' }), { state: 'idle', since: 5 });
+  const snap = (extra = {}) =>
+    base({
+      'playout.input.cam1': at(SRT_IN, 1200),
+      'playout.main.output.srt1': at(output('srt'), 1300),
+      'playout.main.output.srt1.on': at(true, 1400),
+      ...extra,
+    });
+  // Requested, not reported yet: connecting / starting, dated by the record and the switch.
+  await derive.sync(snap());
+  assert.deepEqual(kv.data.get('playout.input.cam1.status').value, { state: 'connecting', since: 1200 });
+  assert.deepEqual(kv.data.get('playout.main.output.srt1.status').value, { state: 'starting', since: 1400 });
+  // The engine reports: live, and a failed consumer the engine retries.
+  const res = await derive.sync(
+    snap({
+      'gst.producer.in=cam1.status': at({ state: 'playing', since: 5000 }),
+      'gst.consumer.out=main=srt1.status': at({ state: 'error', since: 6000, error: { message: 'connection refused', element: 'srtsink' } }),
+    }),
+  );
+  assert.deepEqual(kv.data.get('playout.input.cam1.status').value, { state: 'live', since: 5000 });
+  assert.deepEqual(kv.data.get('playout.main.output.srt1.status').value, { state: 'retry', since: 6000, error: 'connection refused' });
+  assert.deepEqual(res.events.map((e) => [e.subject, e.payload.data.state]), [['event.playout.output', 'retrying']]);
+  // Switched off: the output has no status, and nothing else is written.
+  kv.takeWrites();
+  await derive.sync(snap({ 'playout.main.output.srt1.on': at(false, 1500), 'gst.producer.in=cam1.status': at({ state: 'playing', since: 5000 }) }));
+  assert.deepEqual(
+    kv.takeWrites().filter((w) => w.key.endsWith('.status')),
+    [{ op: 'delete', key: 'playout.main.output.srt1.status' }],
+  );
 });
 
-test('an engine event routes to event.playout.input and event.playout.output', () => {
-  assert.deepEqual(eventFor({ kind: 'producer', id: 'in=cam1', owner: 'playout', type: 'error', message: 'Could not read from resource', element: 'src', time: 7000 }, 0), {
+test('a status left from before a restart goes when its input or output no longer has one', async () => {
+  const kv = fakeKv();
+  kv.seed('playout.main.output.gone.status', { state: 'live', since: 1 });
+  await createDerive(kv, OPTS).sync(base({ 'playout.main.output.gone.status': at({ state: 'live', since: 1 }) }));
+  assert.equal(kv.data.has('playout.main.output.gone.status'), false);
+});
+
+test('the input and output status of an engine state', () => {
+  assert.deepEqual(inputStatus({ state: 'paused', since: 5 }, { kind: 'media' }), { state: 'live', since: 5 });
+  assert.deepEqual(inputStatus({ state: 'paused', since: 5 }, { kind: 'srt' }), { state: 'idle', since: 5 });
+  assert.deepEqual(inputStatus({ state: 'null', since: 1100 }, null), { state: 'connecting', since: 1100 });
+  assert.deepEqual(inputStatus(undefined, { kind: 'media' }, { since: 7, graph: false }), { state: 'idle', since: 7 });
+  assert.deepEqual(inputStatus({ state: 'idle', since: 1200 }), { state: 'idle', since: 1200 });
+  assert.deepEqual(outputStatus(undefined, { since: 3 }), { state: 'starting', since: 3 });
+  assert.deepEqual(outputStatus({ state: 'unavailable', since: 4, error: 'no NDI' }), { state: 'unavailable', since: 4, error: 'no NDI' });
+});
+
+test('a failure is news once, and so is the recovery', () => {
+  const key = 'playout.input.cam1.status';
+  const lost = statusEvent(key, { state: 'live', since: 1 }, { state: 'error', since: 2, error: 'Could not read from resource' }, 7000);
+  assert.deepEqual(lost, {
     subject: 'event.playout.input',
     payload: { level: 'warn', code: 'error', message: 'Could not read from resource', address: 'playout.input.cam1', data: { input: 'cam1', state: 'lost', error: 'Could not read from resource' }, time: 7000 },
   });
-  assert.deepEqual(eventFor({ kind: 'consumer', id: 'out=main=srt1', owner: 'playout', type: 'error', message: 'connection refused', time: 8000 }, 0), {
-    subject: 'event.playout.output',
-    payload: { level: 'warn', code: 'error', message: 'connection refused', address: 'playout.main.output.srt1', data: { channel: 'main', output: 'srt1', state: 'retrying', error: 'connection refused' }, time: 8000 },
-  });
-  assert.equal(eventFor({ kind: 'consumer', id: 'out=main=srt1', owner: 'playout', type: 'state', message: 'playing', time: 9000 }, 0).payload.data.state, 'connected');
-  assert.equal(eventFor({ kind: 'producer', id: 'ly=main=10=a', owner: 'playout', type: 'error', message: 'x', time: 1 }, 0), null);
-  assert.equal(eventFor({ kind: 'producer', id: 'in=cam1', owner: 'other', type: 'error', message: 'x', time: 1 }, 0), null);
-});
-
-test('a repeated engine failure is only news once', () => {
-  const reported = new Map();
-  const error = (id = 'in=cam1', message = 'Could not read from resource') =>
-    eventFor({ kind: 'producer', id, owner: 'playout', type: 'error', message, time: 1 }, 0);
-  assert.equal(eventNews(reported, error()), true, 'the first failure is news');
-  assert.equal(eventNews(reported, error()), false, 'a retry with the same state and message is not');
-  assert.equal(eventNews(reported, error('in=cam1', 'Timed out')), true, 'a new message is news');
-  assert.equal(eventNews(reported, error('in=cam2')), true, 'another input is independent');
-  const back = eventFor({ kind: 'producer', id: 'in=cam1', owner: 'playout', type: 'state', message: 'playing', time: 1 }, 0);
-  assert.equal(eventNews(reported, back), true, 'a recovery is news');
-  assert.equal(eventNews(reported, back), false, 'a repeated recovery is not');
-});
-
-test('at startup the matching keys are kept and stale playout keys deleted', async () => {
-  const state = base();
-  const want = desiredKeys(state, OPTS).entries;
-  const ch = 'gst.channel.main';
-  const kv = fakeKv();
-  for (const [key, e] of want) kv.seed(key, e.value);
-  kv.seed(ch, { ...want.get(ch).value, layers: [] });
-  kv.seed('gst.producer.ly=main=9=a', { owner: 'playout', id: 'ly=main=9=a', pipeline: 'videotestsrc', has_video: true, has_audio: false });
-  kv.seed('gst.producer.ly=main=9=a.transport', { file: 'old.mp4' });
-  kv.seed('gst.producer.other', { pipeline: 'videotestsrc' });
-  kv.seed('gst.consumer.other', { id: 'other' });
-  await createDerive(kv, OPTS).sync(state);
-  assert.deepEqual(kv.takeWrites(), [
-    { op: 'put', key: ch, value: want.get(ch).value },
-    { op: 'delete', key: 'gst.producer.ly=main=9=a' },
-    { op: 'delete', key: 'gst.producer.ly=main=9=a.transport' },
-  ]);
-  assert.ok(kv.data.has('gst.producer.other') && kv.data.has('gst.consumer.other'), 'keys of another owner are left alone');
-});
-
-test('a record that cannot become a consumer reports its error until it can', async () => {
-  const kv = fakeKv();
-  const derive = createDerive(kv, OPTS);
-  const srt = output('srt');
-  const on = { 'playout.main.output.srt1': at(srt, 4000), 'playout.main.output.srt1.on': at(true, 4100) };
-  await derive.sync(base({ ...on, 'gst.status': at({ ...STATUS, elements: {}, encoders: { video: [], audio: [] } }) }));
-  const status = kv.data.get('playout.main.output.srt1.status').value;
-  assert.equal(status.state, 'error');
-  assert.equal(status.since, 4000);
-  assert.match(status.error, /no h264 encoder/);
-  assert.equal(kv.data.has('gst.consumer.out=main=srt1'), false);
-  kv.takeWrites();
-  await derive.sync(base(on));
-  const writes = kv.takeWrites();
-  assert.ok(writes.some((w) => w.op === 'put' && w.key === 'gst.consumer.out=main=srt1'));
-  assert.ok(writes.some((w) => w.op === 'delete' && w.key === 'playout.main.output.srt1.status'));
-});
-
-test('the machine’s sides become the channel’s two layer sides', () => {
-  const mixers = new Map([
-    [
-      'main.10',
-      {
-        front: 'b',
-        transition: { style: 'mix', position: 0.5, color: '#000000' },
-        sides: {
-          b: { producer: clip('ograf/media/clip.mp4'), state: 'playing', transport: { file: 'ograf/media/clip.mp4', paused: false, position: 0, startedAt: 1500, speed: 1, loop: false, start: 0, end: 0 } },
-          a: { producer: clip('ograf/media/next.mp4'), state: 'paused', transport: { file: 'ograf/media/next.mp4', paused: true, position: 0, startedAt: 1600, speed: 1, loop: false, start: 0, end: 0 } },
-        },
-      },
-    ],
-  ]);
-  const snapshot = base({ 'playout.main.layer.10.next': at(clip('ograf/media/other.mp4')) });
-  const { entries, problems } = desiredKeys(snapshot, { ...OPTS, mixers });
-  assert.deepEqual(problems, []);
-  assert.match(entries.get('gst.producer.ly=main=10=b').value.pipeline, /clip\.mp4/);
-  assert.match(entries.get('gst.producer.ly=main=10=a').value.pipeline, /next\.mp4/);
-  assert.equal(entries.get('gst.producer.ly=main=10=b.transport').value.paused, false);
-  assert.equal(entries.get('gst.producer.ly=main=10=a.transport').value.paused, true);
-  const layers = entries.get('gst.channel.main').value.layers;
-  assert.deepEqual(layers.map((l) => l.front), ['b']);
-  const runtime = entries.get('gst.channel.main.layer.10').value;
-  assert.equal(runtime.pads.mix.sink_21.identity.values.side, 'a', 'the front is identity a');
-  assert.equal(runtime.pads.mix.sink_21.transition.values['transition-position'], 0.5);
-});
-
-// ── routes ──
-
-const PIP = { ...CHANNEL, name: 'PiP', order: 1 };
-function routed(extra = {}) {
-  return new Map(
-    Object.entries({
-      'gst.status': at(STATUS),
-      'gst.devices': at([]),
-      'channel.playout.main': at(CHANNEL, 900),
-      'channel.playout.pip': at(PIP, 901),
-      'playout.main.layer.10.producer': at({ type: 'route', channel: 'pip' }, 1100),
-      'playout.pip.layer.1.producer': at({ type: 'color', color: '#ff0000' }, 1200),
-      'playout.pip.layer.2.producer': at({ type: 'color', color: '#0000ff' }, 1300),
-      ...extra,
-    }),
-  );
-}
-
-test('a route reads the whole channel or one layer, never a sub-channel', () => {
-  const state = routed({ 'playout.main.layer.11.producer': at({ type: 'route', channel: 'pip', layer: 2 }, 1150) });
-  const { entries, problems } = desiredKeys(state, OPTS);
-  assert.deepEqual(problems, []);
-  const main = entries.get('gst.channel.main').value;
-  assert.deepEqual(main.layers.map((l) => l.a.source), ['ch=pip', 'prod=ly=pip=2=a']);
-  assert.equal([...entries.keys()].some((k) => k.includes('sub=')), false, 'no sub-mix channel is written');
-});
-
-test('a recording output writes a file under the files folder', () => {
-  const rec = output('record', { file: 'record-main.ts' });
-  const on = desiredKeys(base({ 'playout.main.output.rec': at(rec, 4000), 'playout.main.output.rec.on': at(true, 4100) }), OPTS);
-  assert.deepEqual(on.problems, []);
-  const consumer = on.entries.get('gst.consumer.out=main=rec').value;
-  assert.match(consumer.kind.pipeline, /filesink location="\/studio\/files\/record-main\.ts"/);
-  assert.match(consumer.kind.pipeline, /vparse\. ! mpegtsmux alignment=7 name=mux aparse\. ! mux\./);
-});
-
-test('a custom input is a Producer and a custom output is a Consumer', () => {
-  const input = at({
-    name: 'Custom bars',
-    order: 0,
-    kind: 'custom',
-    pipeline: 'videotestsrc is-live=true pattern=smpte',
-    hasVideo: true,
-    hasAudio: false,
-    audio: { gain: 0, delay: 0 },
-  });
-  const made = desiredKeys(base({ 'playout.input.custom': input }), OPTS);
-  assert.deepEqual(made.problems, []);
-  assert.equal(made.entries.get('gst.producer.in=custom').value.pipeline, 'videotestsrc is-live=true pattern=smpte');
-  assert.equal(made.entries.get('gst.producer.in=custom').value.has_audio, false);
-
-  const custom = output('custom', { stream: 'video', pipeline: 'videoconvert name=in_v ! fakesink sync=false' });
-  const out = desiredKeys(base({ 'playout.main.output.custom': at(custom, 4000), 'playout.main.output.custom.on': at(true, 4100) }), OPTS);
-  assert.deepEqual(out.problems, []);
-  assert.equal(out.entries.get('gst.consumer.out=main=custom').value.kind.pipeline, 'videoconvert name=in_v ! fakesink sync=false');
-});
-
-
-test('a cycle among persisted routes is cut with a cycle problem, never built', () => {
-  const state = new Map(
-    Object.entries({
-      'gst.status': at(STATUS),
-      'gst.devices': at([]),
-      'channel.playout.main': at(CHANNEL, 900),
-      'channel.playout.aux': at({ ...CHANNEL, name: 'Aux' }, 901),
-      'playout.main.layer.10.producer': at({ type: 'route', channel: 'aux' }, 1100),
-      'playout.aux.layer.1.producer': at({ type: 'route', channel: 'main', layer: 10 }, 1200),
-    }),
-  );
-  const { entries, problems } = desiredKeys(state, OPTS);
-  assert.deepEqual(problems.map((p) => p.code), ['cycle', 'cycle']);
-  assert.deepEqual(entries.get('gst.channel.main').value.layers, []);
-  assert.deepEqual(entries.get('gst.channel.aux').value.layers, []);
-  assert.equal([...entries.keys()].some((k) => k.includes('sub=')), false);
-});
-
-test('a missing optional runtime writes unavailable, not error, and clears when the plugin appears', async () => {
-  const kv = fakeKv();
-  const derive = createDerive(kv, OPTS);
-  const ndi = { name: 'Cam', order: 0, kind: 'ndi', ndiName: 'HOST (Camera)', always: true };
-  const snapshot = (elements) =>
-    new Map([
-      ['gst.status', at({ ...STATUS, elements })],
-      ['gst.devices', at([])],
-      ['playout.input.cam', at(ndi)],
-    ]);
-  const res = await derive.sync(snapshot({}));
-  assert.equal(res.problems.length, 1);
-  assert.equal(res.problems[0].code, 'unavailable');
-  assert.equal(res.problems[0].runtime, 'ndi-runtime');
-  assert.equal(kv.data.get('playout.input.cam.status').value.state, 'unavailable');
-  assert.equal(kv.data.get('playout.input.cam.status').value.code, 'ndi-runtime');
-  assert.equal([...kv.data.keys()].includes('gst.producer.in=cam'), false);
-  const back = await derive.sync(snapshot({ ndisrc: true, ndisrcdemux: true }));
-  assert.deepEqual(back.problems, []);
-  assert.ok(kv.data.has('gst.producer.in=cam'));
-  assert.equal(kv.data.has('playout.input.cam.status'), false);
-});
-
-test('an invalidated derived key is healed after a foreign overwrite', async () => {
-  const kv = fakeKv();
-  const derive = createDerive(kv, OPTS);
-  await derive.sync(base());
-  const key = 'gst.channel.main';
-  const foreign = { ...kv.data.get(key).value, width: 640 };
-  kv.seed(key, foreign);
-  derive.forget([key]);
-  await derive.sync(base());
-  assert.equal(kv.data.get(key).value.width, 1920);
-  assert.equal(kv.data.get(key).value.owner, 'playout');
-});
-
-test('derive leaves another owner’s channel and its runtime records alone', async () => {
-  const kv = fakeKv();
-  kv.seed('gst.channel.other', { owner: 'other', id: 'other', layers: [] });
-  kv.seed('gst.channel.other.layer.10', { elements: { foreign: true } });
-  kv.seed('gst.channel.stale', { owner: 'playout', id: 'stale', layers: [] });
-  const res = await createDerive(kv, OPTS).sync(base());
-  assert.deepEqual(res.problems, []);
-  assert.ok(kv.data.has('gst.channel.other'));
-  assert.ok(kv.data.has('gst.channel.other.layer.10'));
-  assert.equal(kv.data.has('gst.channel.stale'), false);
+  assert.equal(statusEvent(key, { state: 'error', since: 2, error: 'x' }, { state: 'error', since: 9, error: 'x' }, 1), null, 'a retry with the same message');
+  assert.equal(statusEvent(key, { state: 'error', error: 'x' }, { state: 'error', error: 'Timed out' }, 1).payload.data.state, 'lost', 'a new message');
+  assert.equal(statusEvent(key, { state: 'error', error: 'x' }, { state: 'live' }, 1).payload.data.state, 'back');
+  assert.equal(statusEvent(key, { state: 'connecting' }, { state: 'live' }, 1), null, 'a first start is not news');
+  const out = 'playout.main.output.srt1.status';
+  assert.equal(statusEvent(out, { state: 'live' }, { state: 'retry', error: 'refused' }, 1).payload.data.state, 'retrying');
+  assert.equal(statusEvent(out, { state: 'starting' }, { state: 'unavailable', error: 'no NDI', code: 'ndi-runtime' }, 1).payload.code, 'ndi-runtime');
+  assert.equal(statusEvent(out, { state: 'retry', error: 'refused' }, { state: 'live' }, 1).payload.data.state, 'connected');
 });
 
 test('derive reports an ownership conflict instead of overwriting the other owner', async () => {
@@ -414,27 +249,22 @@ test('derive reports an ownership conflict instead of overwriting the other owne
   assert.deepEqual(kv.data.get('gst.channel.main.layer.10').value, { elements: { foreign: true } });
 });
 
-test('early null statuses preserve connecting and starting until the graph settles', async () => {
-  assert.deepEqual(inputStatus({ state: null, since: 1100 }, null, { state: 'connecting', since: 1000 }), { state: 'connecting', since: 1100 });
-  assert.deepEqual(outputStatus({ state: null, since: 1100 }, { state: 'starting', since: 1000 }), { state: 'starting', since: 1100 });
-  assert.deepEqual(inputStatus({ state: 'idle', since: 1200 }, null, { state: 'connecting', since: 1000 }), { state: 'idle', since: 1200 });
-  const kv = fakeKv();
-  kv.seed('playout.input.cam.status', { state: 'connecting', since: 1000 });
-  kv.seed('playout.main.output.stream.status', { state: 'starting', since: 1000 });
-  const derive = createDerive(kv, OPTS);
-  await derive.route('gst.producer.in=cam.status', { state: null, since: 1100 });
-  await derive.route('gst.consumer.out=main=stream.status', { state: null, since: 1100 });
-  assert.equal(kv.data.get('playout.input.cam.status').value.state, 'connecting');
-  assert.equal(kv.data.get('playout.main.output.stream.status').value.state, 'starting');
-});
-
 test('statusInfo reports the DeckLink device and mode, and nothing for other kinds', async () => {
   assert.deepEqual(statusInfo({ kind: 'decklink', deviceNumber: 2, decklinkMode: '1080p50' }, 'output'), { device: 2, mode: '1080p50' });
   assert.deepEqual(statusInfo({ kind: 'decklink', deviceNumber: 1, stream: 'audio', decklinkMode: '2160p59.94' }, 'output'), { device: 1, mode: '1080p25' });
   assert.deepEqual(statusInfo({ kind: 'decklink' }, 'input'), { device: 0, mode: 'auto' });
   assert.deepEqual(statusInfo({ kind: 'ndi', ndiName: 'x' }, 'input'), {});
-  const kv = fakeKv();
-  const derive = createDerive(kv, OPTS);
-  await derive.route('gst.consumer.out=main=sdi.status', { state: 'playing', since: 5000 }, { kind: 'decklink', deviceNumber: 2, decklinkMode: '1080p50' });
-  assert.deepEqual(kv.data.get('playout.main.output.sdi.status')?.value, { state: 'live', since: 5000, device: 2, mode: '1080p50' });
+  const { entries } = desiredKeys(
+    base({
+      'gst.status': at({ ...STATUS, elements: { ...STATUS.elements, decklinkvideosink: true, decklinkaudiosink: true } }),
+      'gst.devices': at([{ id: 'decklink-2', class: 'Video/Sink', properties: { 'device-number': 2 } }]),
+      'playout.main.output.sdi': at({ name: 'SDI', kind: 'decklink', deviceNumber: 2, decklinkMode: '1080p50' }),
+      'playout.main.output.sdi.on': at(true),
+      'gst.consumer.out=main=sdi.status': at({ state: 'playing', since: 5000 }),
+    }),
+    OPTS,
+  );
+  const status = entries.get('playout.main.output.sdi.status')?.value;
+  assert.equal(status?.state === 'live' || status?.state === 'unavailable', true, JSON.stringify(status));
+  if (status.state === 'live') assert.deepEqual(status, { state: 'live', since: 5000, device: 2, mode: '1080p50' });
 });

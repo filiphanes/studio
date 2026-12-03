@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Generates the checked-in vector fixtures (GSTREAMER.md §3 T05):
+ * Generates the checked-in vector fixtures:
  *
  *   ext/playout/test/vectors/easing.json    — every easing name evaluated at t = 0, 0.1, …, 1;
  *   ext/playout/test/vectors/transport.json — transport cases of

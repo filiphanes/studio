@@ -1,5 +1,5 @@
 /**
- * The playout templates (GST.md §7): the pure builders that turn playout records into ProducerSpec,
+ * The playout templates: the pure builders that turn playout records into ProducerSpec,
  * ChannelSpec and ConsumerSpec values, plus the input/output validators the UI and the backend share.
  *
  *   node --test ext/playout/test/playout-templates.test.mjs
@@ -31,7 +31,7 @@ import {
 } from '../server/templates.js';
 
 const OPTS = { filesDir: '/studio/files', httpUrl: 'http://127.0.0.1:8080' };
-const MAC = { gpu: { backend: 'metal', adapter: 'Apple M5', software: false }, browser: 'cef', display: { available: true }, elements: { appsink: true, autoaudiosink: true, vtenc_h264_hw: true, x264enc: true, avenc_aac: true, opusenc: true }, encoders: { video: ['x264enc'], audio: ['avenc_aac', 'opusenc'] } };
+const MAC = { gpu: { backend: 'metal', adapter: 'Apple M5', software: false }, browser: 'cef', display: { available: true }, elements: { appsink: true, autoaudiosink: true, textrender: true, vtenc_h264_hw: true, x264enc: true, avenc_aac: true, opusenc: true }, encoders: { video: ['x264enc'], audio: ['avenc_aac', 'opusenc'] } };
 const CHANNEL = { name: 'Program', width: 1920, height: 1080, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000' };
 const throwsCode = (fn, code) => assert.throws(fn, (err) => err instanceof GraphError && err.code === code, `GraphError ${code}`);
 
@@ -109,6 +109,43 @@ test('a color input is a live solid source with no sound', () => {
   assert.match(spec.pipeline, /videotestsrc .*foreground-color=4294901760/);
   assert.match(spec.pipeline, /video\/x-raw,format=RGBA,width=320,height=180,framerate=50\/1 ! queue name=out/);
   assert.equal(spec.has_audio, false);
+});
+
+test('a text input renders Pango markup through textrender and freezes it as a live transparent frame', () => {
+  const spec = inputProducer(
+    'title',
+    { kind: 'text', text: 'Tom & Jerry\nSecond line', font: 'Sans Bold 72', align: 'center', color: '#ff000080', width: 1280, height: 720, frameRate: 25 },
+    MAC,
+    [],
+    OPTS,
+  )[0].value;
+  assert.equal(spec.id, 'in=title');
+  assert.equal(spec.has_video, true);
+  assert.equal(spec.has_audio, false);
+  assert.match(spec.pipeline, /^dataurisrc uri="data:text\/plain;charset=utf-8,/);
+  assert.match(spec.pipeline, / ! text\/x-raw,format=pango-markup ! textrender font-desc="Sans Bold 72" halignment="?center"? line-alignment="?center"? /);
+  assert.match(spec.pipeline, / ! video\/x-raw,format=ARGB,width=1280,height=720,framerate=25\/1 ! imagefreeze is-live=true ! queue name=out$/);
+  const uri = /^dataurisrc uri="([^"]+)"/.exec(spec.pipeline)[1];
+  assert.equal(
+    decodeURIComponent(uri),
+    'data:text/plain;charset=utf-8,<span foreground="#ff0000" alpha="50%">Tom &amp; Jerry\nSecond line</span>',
+  );
+  // An empty text still has one buffer to freeze (a blank card), and the defaults fill the record's gaps.
+  const blank = inputProducer('blank', { kind: 'text' }, MAC, [], OPTS)[0].value;
+  assert.match(decodeURIComponent(/uri="([^"]+)"/.exec(blank.pipeline)[1]), /<span foreground="#ffffff"> <\/span>/);
+  throwsCode(() => inputProducer('bad', { kind: 'text', align: 'middle' }, MAC, [], OPTS), 'invalid');
+  // A machine without gst-plugins-base's Pango renderer reports the install instead of failing in the engine.
+  assert.throws(
+    () => inputProducer('card', { kind: 'text' }, { ...MAC, elements: {} }, [], OPTS),
+    (err) => err.code === 'unavailable' && err.runtime === 'text-runtime' && /textrender/.test(err.message),
+  );
+});
+
+test('a text input record is checked before a graph is built', () => {
+  assert.equal(inputRecordProblem({ kind: 'text', text: 'Hi', font: 'Sans 64', align: 'left', color: '#ffffff' }), null);
+  assert.match(inputRecordProblem({ kind: 'text', text: 3 }), /"text" as a string/);
+  assert.match(inputRecordProblem({ kind: 'text', align: 'middle' }), /alignment/);
+  assert.match(inputRecordProblem({ kind: 'text', color: 'red' }), /colour/);
 });
 
 test('ndi and decklink producers keep their stream modes and refuse a missing runtime', () => {

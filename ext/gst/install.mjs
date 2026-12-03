@@ -31,7 +31,7 @@ if (!GOOS || !GOARCH) {
   process.exit(1);
 }
 
-// ── preflight (STROM.md ST15) ──
+// ── preflight ──
 // Fail with the OS command to run, before cargo prints a linker error. The engine needs GStreamer 1.24+ with
 // development files; the runtime tools (gst-inspect-1.0) name the optional plugins that graphs use.
 const HINTS = {
@@ -85,7 +85,7 @@ if (preflightOnly) {
   process.exit(0);
 }
 
-// The engine's rust-version is the floor (STROM.md ST01: gst-plugin-stromdsp needs 1.92), and cargo
+// The engine's rust-version is the floor (gst-plugin-stromdsp needs 1.92), and cargo
 // only reports it after it has started; check it first so the message names the version to install.
 const RUST_VERSION = /^rust-version\s*=\s*"([^"]+)"/m.exec(fs.readFileSync(path.join(engine, 'Cargo.toml'), 'utf8'))?.[1];
 

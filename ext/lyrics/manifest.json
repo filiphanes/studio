@@ -17,7 +17,9 @@
         "actions": [
           {
             "address": "lyrics.song",
-            "value": ""
+            "value": "",
+            "show": "leaf",
+            "required": true
           },
           {
             "address": "lyrics.index",
@@ -26,6 +28,18 @@
         ],
         "match": "lyrics.>",
         "order": 10
+      }
+    },
+    "rundown.import": {
+      "setlists": {
+        "icon": "list",
+        "request": "lyrics.setlists"
+      }
+    },
+    "library.source": {
+      "songs": {
+        "icon": "lyrics",
+        "module": "library/songs.js"
       }
     }
   },
@@ -53,7 +67,7 @@
       "titleKey": "schemas.song",
       "descriptionKey": "schemas.song.description",
       "x-ui": {
-        "widget": "song"
+        "suggest": "lyrics.suggest"
       }
     },
     "lyrics.index": {

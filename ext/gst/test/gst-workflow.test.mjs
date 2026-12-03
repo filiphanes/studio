@@ -1,5 +1,5 @@
 /**
- * The gst engine end to end (GST.md): a scratch hub enables `gst`, a Producer/Channel/Consumer chain reaches
+ * The gst engine end to end: a scratch hub enables `gst`, a Producer/Channel/Consumer chain reaches
  * `playing`, a prop group changes the mixer pad (the JPEG frames shrink to black), and after `gst-host` is killed
  * with SIGKILL the hub restarts it and the primitives are replayed from KV with no client writing anything.
  *
@@ -225,4 +225,95 @@ test('gst: a producer/channel/consumer chain plays, takes a pad group, and is re
   assert.equal((await kv.get(CHANNEL_KEY)).revision, channelRev, 'the channel spec was not rewritten');
   assert.equal((await kv.get(CONSUMER_KEY)).revision, consumerRev, 'the consumer spec was not rewritten');
   assert.equal((await kv.get(RUNTIME_KEY)).revision, visibleRev, 'the runtime record was replayed, not rewritten');
+});
+
+/** The engine's on-screen windows (macOS, through helpers/windows.swift), or null where that cannot be read. */
+function engineWindows(pid) {
+  if (process.platform !== 'darwin') return null;
+  try {
+    const out = execFileSync('swift', [path.join(ROOT, 'ext', 'gst', 'test', 'helpers', 'windows.swift'), String(pid)], { encoding: 'utf8', timeout: 60_000 });
+    return JSON.parse(out.trim().split('\n').pop());
+  } catch {
+    return null;
+  }
+}
+
+test('gst: a screen consumer opens a glimagesink window on a monitor, windowed or full screen, and closes it', { timeout: 120_000, skip: SKIP }, async (t) => {
+  const hub = await startHub();
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'gst-screen-test' }).connect();
+  t.after(async () => {
+    try {
+      if (bus.status === 'online') {
+        await bus.kv.put('config.ext.gst', { enabled: false });
+        await until(async () => (await bus.kv.fetch('ext.gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext.gst disabled' }).catch((err) => t.diagnostic(err.message));
+      }
+    } finally {
+      bus.close();
+      await hub.stop();
+    }
+  });
+  const fail = (err) => {
+    err.message += `\n--- hub log (tail) ---\n${hub.logs().slice(-5000)}`;
+    throw err;
+  };
+  const status = (key, state = 'playing') =>
+    until(async () => {
+      const rec = await bus.kv.fetch(key);
+      if (rec?.state === 'error') throw new Error(`${key}: ${JSON.stringify(rec.error ?? rec)}`);
+      return rec?.state === state ? rec : null;
+    }, { timeout: LIMIT.playing, what: `${key} ${state}` }).catch(fail);
+
+  await until(() => bus.status === 'online', { timeout: LIMIT.online, what: 'bus online' });
+  await bus.kv.put('config.ext.gst', { enabled: true });
+  const engine = await until(async () => {
+    const rec = await bus.kv.fetch('ext.gst');
+    return rec?.status === 'running' && rec.pid && rec;
+  }, { timeout: LIMIT.engine, what: 'ext.gst running' }).catch(fail);
+  const display = (await until(async () => (await bus.kv.fetch('gst.status'))?.display, { timeout: LIMIT.engine, what: 'gst.status.display' }).catch(fail));
+  t.diagnostic(`display: ${JSON.stringify(display)}`);
+  if (!display.available) return t.skip('the engine has no window server (not in a desktop session)');
+  if (process.platform === 'darwin') {
+    assert.equal(display.placement, 'native');
+    assert.ok(display.screens.length >= 1, 'macOS reports its monitors');
+    assert.deepEqual(display.screens.map((s) => s.index), display.screens.map((_s, i) => i));
+  }
+
+  await bus.kv.put('gst.producer.screen=bars', { owner: 'test', id: 'screen=bars', pipeline: 'videotestsrc is-live=true pattern=smpte', has_video: true, has_audio: false });
+  await bus.kv.put('gst.channel.screen', {
+    owner: 'test', id: 'screen', width: 640, height: 360, fps: '25/1', sample_rate: 48000, audio_channels: 2,
+    background: '#000000', layers: [{ layer: 1, front: 'a', a: { source: 'prod=screen=bars', audio: false } }],
+  });
+  await status('gst.channel.screen.status');
+
+  // A 640×360 window on the first monitor.
+  const KEY = 'gst.consumer.out=screen=wall';
+  const spec = (kind) => ({ owner: 'test', id: 'out=screen=wall', channel: 'screen', stream: 'video', kind: { type: 'screen', display: 0, title: 'gst-workflow screen', ...kind } });
+  await bus.kv.put(KEY, spec({ mode: 'window', width: 640, height: 360 }));
+  await status(`${KEY}.status`);
+  const windowed = engineWindows(engine.pid);
+  if (windowed) {
+    t.diagnostic(`windows: ${JSON.stringify(windowed)}`);
+    const w = windowed.find((x) => x.width === 640 && x.height >= 360);
+    assert.ok(w, `a 640×360 window is on screen: ${JSON.stringify(windowed)}`);
+  }
+
+  // Full screen: the window is replaced by one covering the whole first monitor.
+  await bus.kv.put(KEY, spec({ mode: 'fullscreen' }));
+  await wait(500);
+  await status(`${KEY}.status`);
+  const full = engineWindows(engine.pid);
+  if (full && display.screens?.[0]) {
+    t.diagnostic(`windows: ${JSON.stringify(full)}`);
+    const first = display.screens[0];
+    assert.ok(full.some((x) => x.width === first.width && x.height === first.height), `a window covers ${first.width}×${first.height}: ${JSON.stringify(full)}`);
+    assert.ok(!full.some((x) => x.width === 640), 'the windowed one is closed');
+  }
+
+  // Removing the consumer closes its window; the engine keeps running.
+  await bus.kv.delete(KEY);
+  await until(async () => !(await bus.kv.fetch(`${KEY}.status`)), { timeout: LIMIT.playing, what: 'the consumer status removed' }).catch(fail);
+  await wait(500);
+  const after = engineWindows(engine.pid);
+  if (after) assert.deepEqual(after, [], `no window is left: ${JSON.stringify(after)}`);
+  assert.equal((await bus.kv.fetch('ext.gst'))?.pid, engine.pid, 'the engine did not restart');
 });

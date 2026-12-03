@@ -1,5 +1,5 @@
 /**
- * Playout Multiview panel (GSTREAMER.md §3 T33): one view for switching.
+ * Playout Multiview panel: one view for switching.
  *
  * The **Channel** view is the WHEP picture of a multiview channel with hit regions for its cells, and a layout
  * editor that runs `command.playout.grid`; a cell click stages its producer on the target layer, a double-click
@@ -16,16 +16,13 @@
  * convention); layer 17 is the overlay page, not a cell.
  */
 export const icon = 'grid'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'monitor';
 import { cellCount, FULL_FRAME, isLayout, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel } from '../multiview.js';
 import { createPreview, frameRect } from '../preview.js';
 import { sourceAspect as aspectOf } from '../source-aspect.js';
 
 const CSS = `
-.mv { position:relative; display:flex; flex-direction:column; height:100%; min-height:0; background:var(--bg); }
-.mv-offline { flex:none; display:none; align-items:center; gap:7px; padding:5px 8px;
-  background:color-mix(in srgb, var(--warn) 16%, var(--bg)); border-bottom:1px solid color-mix(in srgb, var(--warn) 55%, transparent);
-  color:var(--warn); font:700 11px/1.2 var(--sans); letter-spacing:.04em; }
-.mv.offline .mv-offline { display:flex; }
+.mv { position:relative; background:var(--bg); }
 .mv-stage { position:relative; flex:1; min-height:0; }
 .mv-hit { position:absolute; z-index:2; pointer-events:none; }
 .mv-cell { position:absolute; box-sizing:border-box; border:0; border-radius:0; background:transparent; padding:0;
@@ -34,23 +31,18 @@ const CSS = `
 .mv-cell:focus-visible { z-index:1; }
 .mv-cell[data-empty] { pointer-events:none; cursor:default; }
 .mv-cell-label { display:none; position:absolute; left:0; top:0; max-width:calc(100% - 4px); padding:2px 5px;
-  overflow:hidden; color:#fff; background:rgba(0,0,0,.64); font:700 10.5px/1.25 var(--sans);
+  overflow:hidden; color:var(--text); background:color-mix(in srgb, var(--bg-deep) 64%, transparent); font:700 10.5px/1.25 var(--sans);
   letter-spacing:.02em; white-space:nowrap; text-overflow:ellipsis; }
-.mv-hit.labels .mv-cell { box-shadow:inset 0 0 0 1px rgba(255,255,255,.18); }
+.mv-hit.labels .mv-cell { box-shadow:inset 0 0 0 1px var(--border-strong); }
 .mv-hit.labels .mv-cell.pgm { box-shadow:inset 0 0 0 2px var(--tally); }
 .mv-hit.labels .mv-cell.pvw { box-shadow:inset 0 0 0 2px var(--ok); }
 .mv-hit.labels .mv-cell-label { display:block; }
-.mv-hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
-  color:var(--text-dim); font:12px/1.5 var(--sans); pointer-events:none; }
+.mv-hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; pointer-events:none; }
 .mv-hint[hidden] { display:none; }
 .mv-inputs { flex:1; min-height:0; position:relative; overflow:hidden; }
 .mv-inputs[hidden] { display:none; }
-.mv-grid { position:absolute; background:#000; }
-.mv-note { flex:none; display:none; align-items:center; padding:4px 8px;
-  background:color-mix(in srgb, var(--warn) 16%, var(--bg)); border-bottom:1px solid color-mix(in srgb, var(--warn) 55%, transparent);
-  color:var(--warn); font:600 10.5px/1.3 var(--sans); }
-.mv-note.show { display:flex; }
-.mv-in { position:absolute; box-sizing:border-box; overflow:hidden; min-width:0; min-height:0; background:#000;
+.mv-grid { position:absolute; background:var(--bg-deep); }
+.mv-in { position:absolute; box-sizing:border-box; overflow:hidden; min-width:0; min-height:0; background:var(--bg-deep);
   outline:none; cursor:pointer; container-type:size; box-shadow:inset 0 0 0 1px var(--border); }
 .mv-in::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:3; background:transparent; pointer-events:none; }
 .mv-in.pgm::before { background:var(--tally); }
@@ -64,8 +56,7 @@ const CSS = `
 .mv-in-state { flex:none; margin-left:auto; font:10px/1.2 var(--mono); color:var(--text-dim); white-space:nowrap; }
 .mv-in-state.error { color:var(--err-text); }
 .mv-in[hidden] { display:none; }
-.mv-in-empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:12px;
-  color:var(--text-dim); font:12px/1.5 var(--sans); }
+.mv-in-empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; }
 .mv-in-empty[hidden] { display:none; }
 .mv-in-off { position:absolute; inset:0; z-index:1; display:flex; align-items:center; justify-content:center;
   color:var(--text-faint); opacity:.6; pointer-events:none; }
@@ -82,7 +73,6 @@ const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const integer = (v, fallback) => (Number.isInteger(v) && v >= 1 ? v : fallback);
 const INPUT_KEY = /^playout\.input\.([^.]+)(?:\.(status|tally))?$/;
-const STATE_LED = { idle: '', starting: 'warn', connecting: 'warn', live: 'ok', retry: 'warn', lost: 'warn', error: 'err', unavailable: 'warn' };
 
 /** A status state in the panel's language; an unknown state falls back to its token, not a locale key. */
 function stateLabel(t, state) {
@@ -92,7 +82,7 @@ function stateLabel(t, state) {
 }
 
 export function mount(el, ctx) {
-  const { h, rafThrottle } = ctx.ui;
+  const { h, rafThrottle, Banner, Empty } = ctx.ui;
   const { t } = ctx;
   const saved = ctx.state.get() ?? {};
   const model = {
@@ -121,23 +111,24 @@ export function mount(el, ctx) {
   let layersOff = null;
   let targetOff = null;
 
-  const root = h('div', { class: 'mv' }, h('style', {}, CSS));
-  const offline = h('div', { class: 'mv-offline' }, h('sc-led', { state: 'warn', pulse: '' }), t('offline'));
-  // The channel view's shared WHEP preview (T31): its stage, video and letterboxed frame; its own
+  const root = h('div', { class: 'mv sc-view' }, h('style', {}, CSS));
+  const offline = Banner({ class: 'mv-offline', level: 'warn', hidden: true }, t('common.backendDown'));
+  // The channel view's shared WHEP preview: its stage, video and letterboxed frame; its own
   // ResizeObserver starts the session once the pane is visible and releases it on a hidden tab or unmount.
   const preview = createPreview(ctx, { label: t('panels.multiview') });
   const stage = preview.stage;
   stage.classList.add('mv-stage');
   const hit = h('div', { class: 'mv-hit' });
   preview.overlay.append(hit);
-  const hint = h('div', { class: 'mv-hint' }, t('multiview.noChannel'));
+  const hint = Empty(t('multiview.noChannel'), null, { class: 'mv-hint' });
   stage.append(hint);
   // The inputs view: one WHEP preview per `playout.input.<i>` (the `input/<i>` target), arranged in the
   // selected layout's cells (the same `multiview.js` rectangles as the channel grid).
-  const inputNote = h('div', { class: 'mv-note', role: 'status' });
+  const inputNoteText = h('span', {});
+  const inputNote = Banner({ class: 'mv-note', level: 'warn', hidden: true }, inputNoteText);
   const inputView = h('div', { class: 'mv-inputs' });
   const inputGrid = h('div', { class: 'mv-grid', role: 'group', 'aria-label': t('multiview.modeInputs') });
-  const inputEmpty = h('div', { class: 'mv-in-empty' }, t('multiview.inputsEmpty'));
+  const inputEmpty = Empty(t('multiview.inputsEmpty'), null, { class: 'mv-in-empty' });
   inputGrid.append(inputEmpty);
   inputView.append(inputGrid);
   inputView.hidden = true;
@@ -241,9 +232,15 @@ export function mount(el, ctx) {
     items: () => [
       { icon: 'frame', label: t('multiview.resetTarget'), title: t('multiview.resetTarget.title'), onClick: resetTargetTransform },
       { icon: 'fit', label: t('multiview.fitTarget'), title: t('multiview.fitTarget.title'), onClick: fitTargetToSource },
-      '-',
-      { icon: 'trash', label: t('multiview.clearGrid'), title: t('multiview.clearGrid.title'), onClick: clearGrid },
     ],
+  });
+  // Clearing the grid takes its layers off air and is destructive: last in the header, behind a press-and-hold.
+  const clearButton = ctx.header.addButton({
+    icon: 'stop',
+    label: t('multiview.clearGrid'),
+    title: t('multiview.clearGrid.title'),
+    hold: true,
+    onClick: clearGrid,
   });
   // Stable handles for the browser test and DevTools; the header has no other way to address a control.
   modeSel.el.dataset.mvMode = '';
@@ -254,6 +251,7 @@ export function mount(el, ctx) {
   previewsToggle.el.dataset.mvPreviews = '';
   buildButton.el.dataset.mvBuild = '';
   optionsMenu.el.dataset.mvOptions = '';
+  clearButton.el.dataset.mvClear = '';
 
   // ── the selected channel: its layer records drive the cells ──
   function onLayerKey(key, value) {
@@ -391,17 +389,9 @@ export function mount(el, ctx) {
   }
 
   /** Remove the channel's grid cells (the current and last built layout counts) and its own overlay page. */
-  async function clearGrid() {
+  function clearGrid() {
     if (!model.channel) return void ctx.toast(t('multiview.noChannel'), 'warn');
     const count = Math.max(layoutCells(model.layout).length, model.cells.length);
-    const ok = await ctx.ui.confirmDialog({
-      title: t('multiview.clearGrid'),
-      message: t('multiview.clearGrid.message', { n: count, channel: channelName(model.channel) }),
-      okLabel: t('multiview.clearGrid.ok'),
-      cancelLabel: t('multiview.cancel'),
-      danger: true,
-    });
-    if (!ok) return;
     let sent = false;
     for (let layer = 1; layer <= count; layer += 1) sent = ctx.commands.run('playout.clear', { channel: model.channel, layer }) || sent;
     if (isOverlayPage(layers.get(OVERLAY_LAYER)?.get('producer'))) {
@@ -560,7 +550,7 @@ export function mount(el, ctx) {
     card.kind.textContent = rec.kind ? t(`kind.${rec.kind}`) : '';
     card.state.textContent = stateLabel(t, state);
     card.state.classList.toggle('error', state === 'error' || state === 'lost');
-    const led = STATE_LED[state] ?? '';
+    const led = ctx.ui.healthLevel(state);
     if (led) card.led.setAttribute('state', led);
     else card.led.removeAttribute('state');
     if (state === 'connecting') card.led.setAttribute('pulse', '');
@@ -609,8 +599,8 @@ export function mount(el, ctx) {
       card.off.hidden = previewOn || !rect;
     }
     const extra = Math.max(0, list.length - rects.length);
-    inputNote.textContent = extra ? t('multiview.overflowHint', { n: extra, layout: model.layout }) : '';
-    inputNote.classList.toggle('show', model.mode === 'inputs' && extra > 0);
+    inputNoteText.textContent = extra ? t('multiview.overflowHint', { n: extra, layout: model.layout }) : '';
+    inputNote.hidden = !(model.mode === 'inputs' && extra > 0);
     inputEmpty.hidden = list.length > 0;
     if (model.mode === 'inputs') buildButton.setDisabled(list.length === 0);
   }
@@ -675,8 +665,8 @@ export function mount(el, ctx) {
     const dedicated = channelList().find((c) => /multi|^mv$/i.test(c.id) || /multiview/i.test(channelName(c.id)));
     let reply;
     try {
-      reply = await ctx.bus.request(
-        'command.playout.multiview',
+      reply = await ctx.commands.request(
+        'playout.multiview',
         {
           ...(dedicated ? { channel: dedicated.id } : {}),
           ...(fits ? { layout: model.layout } : {}),
@@ -790,7 +780,7 @@ export function mount(el, ctx) {
 
   // The GStreamer overlay page (overlay.html) needs an engine browser source. Without one, the panel draws
   // the labels and tally borders itself over the channel WHEP.
-  ctx.kv.watch('playout.engine', (_key, value) => {
+  ctx.kv.watch('gst.status', (_key, value) => {
     const next = isObj(value) && typeof value.browser === 'string' && value.browser.length > 0;
     overlayToggle.setTitle(next ? t('multiview.overlay') : t('multiview.overlay.panel'));
     if (next === engineBrowser) return;
@@ -798,7 +788,9 @@ export function mount(el, ctx) {
     scheduleRender();
   });
 
-  ctx.backend.onChange((up) => root.classList.toggle('offline', !up));
+  ctx.backend.onChange((up) => {
+    offline.hidden = up;
+  });
   ctx.addDisposer(() => {
     layersOff?.();
     targetOff?.();

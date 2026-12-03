@@ -1,11 +1,12 @@
 /** web panel of the shell extension (moved from the shell's built-in panels). */
 import van from 'vanjs-core';
-import { cx } from '@studio/ui-kit';
+import { cx, iconEl } from '@studio/ui-kit';
 import { t } from '@studio/i18n';
 import { extensionOutputs, onExtensionsChange } from '@studio/extensions';
 import { useStyle } from '../common.js';
 
 export const icon = 'web'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'monitor';
 
 const { div, button, iframe, label } = van.tags;
 
@@ -46,7 +47,7 @@ export function mount(el, ctx) {
     empty.replaceChildren(
       div({ class: 'web-empty-title' }, t('web.emptyTitle')),
       div({ class: 'web-empty-sub' }, t('web.emptySub')),
-      div({ class: 'web-empty-list' }, extensionOutputs().map((o) => button({ class: 'chip', title: o.url, onclick: () => go(o.url) }, `▣ ${outputLabel(o)}`))),
+      div({ class: 'web-empty-list' }, extensionOutputs().map((o) => button({ class: 'chip', title: o.url, onclick: () => go(o.url) }, iconEl('displays', { size: 11 }), outputLabel(o)))),
     );
   };
 

@@ -27,7 +27,10 @@
  * and copies them — parsing and validation belong to the extension whose link parameters carry them.
  *
  * A whole record is one form: nested objects become field groups, arrays become repeaters, and `x-ui.widget`
- * names a control the panel supplies (unknown widgets fall back to the schema type). Validation is soft: the
+ * names a control the panel supplies (unknown widgets fall back to the schema type). A text field whose schema
+ * names a search endpoint (`"x-ui": { "suggest": "<ext>.<op>" }`) autocompletes from it when the consumer passes
+ * `suggest(endpoint, query)` → Promise<[{ value, label?, hint?, title? }]> (`suggestFrom(ctx)` builds one): the
+ * owner of the value answers, so no consumer knows what a song or a file is. Validation is soft: the
  * form displays `schema.*` messages and blocks only writes that break type/range/enum/pattern rules.
  *
  * `onChange(key, value)` (schemaEditor) and `onChange(segments, value)` (recordForm) fire on every change;
@@ -142,7 +145,7 @@ const el = (tag, attrs = {}, ...children) => {
 };
 
 /** One schema property as an editable control. Returns { el, set(value), id }. */
-export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', filePicker = null, browseTitle = 'Browse', placeholder = '', t = null, disabled = false } = {}) {
+export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', filePicker = null, browseTitle = 'Browse', placeholder = '', t = null, disabled = false, suggest = null } = {}) {
   const cls = { input: 'sc-input', color: 'sc-input color', inline: 'sf-inline', mini: 'sf-mini sc-btn sc-btn-xs' };
   // ids keep dots and dashes (valid in HTML ids, as the old inline ids did); only whitespace is unsafe
   const id = `${idPrefix}-${String(key).replace(/\s+/g, '_')}`;
@@ -207,8 +210,14 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
     node = el('div', { class: cls.inline }, text, filePicker ? el('button', { class: cls.mini, title: browseTitle, onclick: (e) => filePicker(e.currentTarget, (url) => ((text.value = url), emit(url))) }, iconEl('folder', { size: 11 })) : null);
     set = (v) => document.activeElement !== text && (text.value = v ?? '');
   } else {
-    node = el('input', { id, class: cls.input, spellcheck: false, oninput: (e) => emit(e.target.value) });
+    node = el('input', { id, class: cls.input, spellcheck: false, placeholder: placeholder || null, oninput: (e) => emit(e.target.value) });
     set = (v) => document.activeElement !== node && (node.value = v ?? '');
+    const endpoint = p['x-ui']?.suggest;
+    if (typeof endpoint === 'string' && endpoint && typeof suggest === 'function' && !disabled && !isReadOnly(p)) {
+      // Lazily, like the menus below: schema-form is imported by Node tests too, where ui-kit cannot resolve.
+      const input = node;
+      import('./ui-kit.js').then(({ autocomplete }) => autocomplete(input, (q) => suggest(endpoint, q), { onPick: (it) => emit(it.value) }));
+    }
   }
   set(value);
   if (disabled || isReadOnly(p)) {
@@ -217,6 +226,33 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
     node.setAttribute('aria-readonly', 'true');
   }
   return { el: node, set, id };
+}
+
+/**
+ * The `suggest` option for schema forms: a debounced request to the endpoint a field names (`x-ui.suggest`),
+ * `{ q, limit }` → `{ items: [{ value, label?, hint?, title? }] }`. `request` is a panel's `ctx.bus.request`;
+ * `labels` are the texts for an empty answer and an unreachable owner.
+ */
+export function suggestFrom(request, { limit = 12, delay = 180, labels = {} } = {}) {
+  let timer = 0;
+  let seq = 0;
+  return (endpoint, q) =>
+    new Promise((resolve) => {
+      const text = String(q ?? '').trim();
+      clearTimeout(timer);
+      if (!text) return resolve([]);
+      const me = ++seq;
+      timer = setTimeout(async () => {
+        try {
+          const r = await request(endpoint, { q: text, limit });
+          if (me !== seq) return;
+          const items = Array.isArray(r?.items) ? r.items.filter((it) => it && it.value != null) : [];
+          resolve(items.length ? items : [{ label: r?.note ?? labels.none ?? '—', disabled: true }]);
+        } catch {
+          if (me === seq) resolve([{ label: labels.down ?? '—', disabled: true }]);
+        }
+      }, delay);
+    });
 }
 
 /**
@@ -473,6 +509,7 @@ export function recordForm(schema, value, opts = {}) {
       placeholder: opts.placeholder,
       t,
       disabled: isReadOnly(s),
+      suggest: opts.suggest,
     });
     return { el: ed.el, set: ed.set, id: ed.id, scalar: true };
   };

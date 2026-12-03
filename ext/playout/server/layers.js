@@ -1,27 +1,27 @@
 /**
- * Layer keys → the typed runtime record of a channel layer (GSTREAMER.md §2.3/§2.4 pad properties, §2.5 layer
- * keys, T22). Pure: every function returns plain values and does no I/O; the hub time of a write is a parameter,
+ * Layer keys → the typed runtime record of a channel layer (pad properties, layer
+ * keys). Pure: every function returns plain values and does no I/O; the hub time of a write is a parameter,
  * never read here.
  *
  * A layer side `s` of layer `n` is the pad `layerPad(n, s)` of the mixer `MIXER`; its groups are the pad groups
  * of `gst.channel.<c>.layer.<n>`. The groups are named after what feeds them:
  *
- * | group        | from the layer keys              | engine pad properties (§2.4)                                    |
+ * | group        | from the layer keys              | engine pad properties                                           |
  * | ------------ | -------------------------------- | --------------------------------------------------------------- |
  * | `transform`  | `transform` (minus `opacity`)    | `x` `y` `width` `height` `anchor-x` `anchor-y` `rotation`, `crop-*` |
  * | `look`       | `transform.opacity`, `blend`     | `opacity`, `blend`                                              |
  * | `visibility` | `on`, `fade`                     | `visibility` (the engine multiplies it with `opacity`)          |
- * | `transition` | the mixer transition (T24), a pad only | `transition-style` `transition-position` `transition-color`, `wipe-*`, `transition-reverse` |
- * | `wipe`       | the mixer transition (T24), the shader only | `u_pattern` `u_softness` `u_border` `u_border_color` `u_start` `u_duration` `u_invert` `u_position` |
+ * | `transition` | the mixer transition, a pad only | `transition-style` `transition-position` `transition-color`, `wipe-*`, `transition-reverse` |
+ * | `wipe`       | the mixer transition, the shader only | `u_pattern` `u_softness` `u_border` `u_border_color` `u_start` `u_duration` `u_invert` `u_position` |
  *
- * Every property is in exactly one group, so the engine's "later revision wins" rule (§2.3) never has two
+ * Every property is in exactly one group, so the engine's "later revision wins" rule never has two
  * groups competing for one property.
  *
  * **Defaults rule: a group is always complete.** Every property a group owns is written, with its default when
  * the layer key or field is missing (the full frame: `x`/`y` 0, `width`/`height` 1, anchors 0, rotation 0, crop
  * 0, opacity 1, blend `normal`, visible). A pad is reused by every producer the layer side ever shows (its name
  * is a function of the layer and side alone) and deleting a group key leaves a property at its last value
- * (§2.3), so a missing field cannot mean "keep the engine's value": the group is a function of the current
+ * so a missing field cannot mean "keep the engine's value": the group is a function of the current
  * keys only, and a cleared transform key puts the pad back to the defaults. The one exception is values that
  * only matter behind a switch: the `wipe-*` properties only for the styles that use them (`wipe`, `push`,
  * `slide`).
@@ -32,15 +32,15 @@
  * known write time is left out, so the values apply at once.
  *
  * **Engine support.** The engine implements identity, transform, crop, opacity, visibility, blends
- * `normal`/`add`/`multiply`/`screen`, transitions `cut`/`mix`/`dip`/`push`/`slide` and, from ST06, `wipe` with
- * the whole pattern set (`wipe.glsl`). The T34 pad properties (perspective, clip, levels, keys and the other
+ * `normal`/`add`/`multiply`/`screen`, transitions `cut`/`mix`/`dip`/`push`/`slide` and `wipe` with
+ * the whole pattern set (`wipe.glsl`). The pad properties (perspective, clip, levels, keys and the other
  * blends) are not declared in the manifest until the engine can set them.
  */
 import { layerPad, MIXER } from './names.js';
 import { baseTransition, isMasterFx } from './master-fx.js';
 import { dbToLinear } from '../audio.js';
 
-/** The full frame (§2.5 transform default), in the playout record's field names. */
+/** The full frame (transform default), in the playout record's field names. */
 export const TRANSFORM_DEFAULTS = Object.freeze({
   x: 0,
   y: 0,
@@ -74,7 +74,7 @@ export function colorToUint(color, fallback = 0x000000ff) {
 
 /**
  * The `audio` group of a `volume` element: dB in playout, linear in the element (`dbToLinear`, so the −200 floor is
- * silence). `tween` is the same `{ startedAt, duration, easing, from }` a pad group takes (§2.3 PropGroup), used
+ * silence). `tween` is the same `{ startedAt, duration, easing, from }` a pad group takes, used
  * for the crossfade of a take.
  */
 export function audioGroup(db, tween) {
@@ -100,7 +100,7 @@ const group = (values, tween) => (tween ? { values, tween } : { values });
 
 /**
  * The `transform` group: position, size, anchor and rotation (normalized to the output frame, rotation in
- * degrees clockwise) and crop (fractions of the source at each edge, amendment A4). `opacity` is in `look`.
+ * degrees clockwise) and crop (fractions of the source at each edge). `opacity` is in `look`.
  * `writtenAt` is the hub ms of the `transform` write (the origin of its `tween`).
  */
 export function transformGroup(transform, writtenAt) {
@@ -142,7 +142,7 @@ export function visibilityGroup(on, fade, writtenAt) {
 }
 
 /**
- * The `transition` group of a layer's `a` pad, from the mixer transition T24 runs (not the `…layer.<n>.transition`
+ * The `transition` group of a layer's `a` pad, from the mixer transition runs (not the `…layer.<n>.transition`
  * default, which only says how the next take goes): `{ style, position, color?, wipe?, duration?, easing? }`.
  * `position` is where `transition-position` goes (0 = a only, 1 = b only): a take writes 1 with its `duration`
  * and `easing` from `writtenAt` (the hub ms of the take), a `mix` write sets it directly (no duration).
@@ -151,7 +151,7 @@ export function visibilityGroup(on, fade, writtenAt) {
 export function transitionGroup(transition, writtenAt) {
   const t = isObj(transition) ? transition : {};
   const style = typeof t.style === 'string' && t.style ? t.style : TRANSITION_DEFAULTS.style;
-  // A master FX (ST07) is a channel-level shader; its pads run the effect's base transition underneath
+  // A master FX is a channel-level shader; its pads run the effect's base transition underneath
   // (a delayed cut, a crossfade or a push). The layer records keep the FX name; only the engine's pad
   // group is the base.
   const base = baseTransition(style, t);
@@ -161,7 +161,7 @@ export function transitionGroup(transition, writtenAt) {
     'transition-color': colorToUint(t.color),
   };
   if (WIPE_STYLES.has(base.style)) {
-    // The wipe record as §2.4 transition values (kept complete for the pad group); the shader's own
+    // The wipe record as transition values (kept complete for the pad group); the shader's own
     // group below carries the same record in its uniforms. A whip's reverse comes from the FX mapping.
     const w = isObj(t.wipe) ? t.wipe : {};
     Object.assign(values, {
@@ -176,7 +176,7 @@ export function transitionGroup(transition, writtenAt) {
 }
 
 /**
- * A layer side's `wipe` group (STROM.md ST06, §2.4): the uniforms of the `glshader` in front of that side's
+ * A layer side's `wipe` group: the uniforms of the `glshader` in front of that side's
  * mixer pad. It is not one of the mixer's pad groups (`GROUPS`): it addresses the shader element
  * `wipe_<n>_<side>`, not the pad. `wipeGroup(transition)` is the take's mask (the incoming side);
  * `wipeGroup(null)` is the identity that the picture side gets (`u_position` 1 and `u_duration` 0 mean

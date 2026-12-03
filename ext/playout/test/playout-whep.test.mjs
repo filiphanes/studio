@@ -1,5 +1,5 @@
 /**
- * WHEP on the playout side (GSTREAMER.md §2.5, T30): the target parser, the `playout=wr=<target>` graph,
+ * WHEP on the playout side: the target parser, the `playout=wr=<target>` graph,
  * the session table (graph lifetime after the last viewer), the `/playout/whep` routes and the derive
  * step leaving the `wr` graphs alone. No I/O: a fake KV, fake bus and manual timers.
  *
@@ -238,7 +238,7 @@ test('closeAll releases a session the engine made for an offer that was in fligh
   assert.deepEqual(h.deletes, ['gst.consumer.wr=main']);
 });
 
-test('targets parse as the four §2.5 forms with the interface id rules', () => {
+test('targets parse as the four forms with the interface id rules', () => {
   assert.deepEqual(parseTarget('main'), { kind: 'channel', channel: 'main', path: 'main' });
   assert.deepEqual(parseTarget('/main/10'), { kind: 'layer', channel: 'main', layer: 10, next: false, path: 'main/10' });
   assert.deepEqual(parseTarget('main/10/next/'), { kind: 'layer', channel: 'main', layer: 10, next: true, path: 'main/10/next' });

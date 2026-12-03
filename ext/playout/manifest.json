@@ -78,6 +78,18 @@
         "match": "playout.*.output.*.on",
         "order": 45
       }
+    },
+    "shell.inspector": {
+      "item": {
+        "kinds": [
+          "playout.input",
+          "playout.channel",
+          "playout.output",
+          "playout.layer",
+          "playout.master"
+        ],
+        "module": "inspect/item.js"
+      }
     }
   },
   "backend": "backend.js",
@@ -971,6 +983,7 @@
             "record",
             "ndi",
             "decklink",
+            "screen",
             "custom"
           ],
           "x-ui": {
@@ -981,6 +994,7 @@
               "record": "kind.record",
               "ndi": "kind.ndi",
               "decklink": "kind.decklink",
+              "screen": "kind.screen",
               "custom": "kind.custom"
             }
           }
@@ -1149,13 +1163,53 @@
           "type": "boolean",
           "titleKey": "schemas.genlock",
           "descriptionKey": "schemas.genlock.description"
+        },
+        "display": {
+          "type": "integer",
+          "titleKey": "schemas.output.display",
+          "descriptionKey": "schemas.output.display.description",
+          "minimum": 0
+        },
+        "screenMode": {
+          "type": "string",
+          "titleKey": "schemas.output.screenMode",
+          "descriptionKey": "schemas.output.screenMode.description",
+          "enum": [
+            "fullscreen",
+            "window"
+          ],
+          "default": "fullscreen",
+          "x-ui": {
+            "labels": {
+              "fullscreen": "screenMode.fullscreen",
+              "window": "screenMode.window"
+            }
+          }
+        },
+        "width": {
+          "type": "integer",
+          "titleKey": "schemas.output.width",
+          "descriptionKey": "schemas.output.width.description",
+          "minimum": 16,
+          "maximum": 7680,
+          "default": 1280
+        },
+        "height": {
+          "type": "integer",
+          "titleKey": "schemas.output.height",
+          "minimum": 16,
+          "maximum": 7680,
+          "default": 720
+        },
+        "sound": {
+          "type": "boolean",
+          "titleKey": "schemas.output.sound",
+          "descriptionKey": "schemas.output.sound.description"
         }
       },
       "required": [
         "name",
-        "kind",
-        "video",
-        "audio"
+        "kind"
       ]
     },
     "playout.*.output.*.on": {
@@ -1251,6 +1305,7 @@
           "default": "srt",
           "enum": [
             "color",
+            "text",
             "srt",
             "rtsp",
             "uri",
@@ -1265,6 +1320,7 @@
           "x-ui": {
             "labels": {
               "color": "kind.color",
+              "text": "kind.text",
               "srt": "kind.srt",
               "rtsp": "kind.rtsp",
               "uri": "kind.uri",
@@ -1302,6 +1358,40 @@
           "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
           "x-ui": {
             "widget": "color"
+          }
+        },
+        "text": {
+          "type": "string",
+          "titleKey": "schemas.input.text",
+          "descriptionKey": "schemas.input.text.description",
+          "maxLength": 2000,
+          "x-ui": {
+            "widget": "textarea"
+          }
+        },
+        "font": {
+          "type": "string",
+          "titleKey": "schemas.input.font",
+          "descriptionKey": "schemas.input.font.description",
+          "default": "Sans Bold 72",
+          "maxLength": 200
+        },
+        "align": {
+          "type": "string",
+          "titleKey": "schemas.input.align",
+          "descriptionKey": "schemas.input.align.description",
+          "default": "center",
+          "enum": [
+            "left",
+            "center",
+            "right"
+          ],
+          "x-ui": {
+            "labels": {
+              "left": "align.left",
+              "center": "align.center",
+              "right": "align.right"
+            }
           }
         },
         "always": {
@@ -1621,133 +1711,6 @@
       "required": [
         "program",
         "preview"
-      ]
-    },
-    "playout.engine": {
-      "type": "object",
-      "titleKey": "schemas.engine",
-      "descriptionKey": "schemas.engine.description",
-      "readOnly": true,
-      "persist": false,
-      "properties": {
-        "state": {
-          "type": "string",
-          "titleKey": "schemas.state",
-          "descriptionKey": "schemas.engine.state.description",
-          "enum": [
-            "missing",
-            "disabled",
-            "starting",
-            "running",
-            "restarting",
-            "stopped",
-            "crashed",
-            "ui-only"
-          ],
-          "x-ui": {
-            "labels": {
-              "missing": "engine.missing",
-              "disabled": "engine.disabled",
-              "starting": "engine.starting",
-              "running": "engine.running",
-              "restarting": "engine.restarting",
-              "stopped": "engine.stopped",
-              "crashed": "engine.crashed",
-              "ui-only": "engine.ui-only"
-            }
-          }
-        },
-        "enabled": {
-          "type": "boolean",
-          "titleKey": "schemas.engine.enabled"
-        },
-        "restarts": {
-          "type": "integer",
-          "titleKey": "schemas.engine.restarts",
-          "minimum": 0
-        },
-        "lastError": {
-          "type": "string",
-          "titleKey": "schemas.error"
-        },
-        "version": {
-          "type": "string",
-          "titleKey": "schemas.engine.version"
-        },
-        "gstreamer": {
-          "type": "string",
-          "titleKey": "schemas.engine.gstreamer"
-        },
-        "gpu": {
-          "titleKey": "schemas.engine.gpu",
-          "descriptionKey": "schemas.engine.gpu.description",
-          "properties": {
-            "backend": {
-              "type": "string",
-              "titleKey": "schemas.engine.gpu.backend"
-            },
-            "adapter": {
-              "type": "string",
-              "titleKey": "schemas.engine.gpu.adapter"
-            },
-            "software": {
-              "type": "boolean",
-              "titleKey": "schemas.engine.gpu.software"
-            }
-          }
-        },
-        "browser": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "titleKey": "schemas.engine.browser"
-        },
-        "elements": {
-          "type": "object",
-          "titleKey": "schemas.engine.elements",
-          "additionalProperties": {
-            "type": "boolean"
-          }
-        },
-        "encoders": {
-          "type": "object",
-          "titleKey": "schemas.engine.encoders",
-          "properties": {
-            "video": {
-              "type": "array",
-              "titleKey": "schemas.engine.encoders.video",
-              "items": {
-                "type": "string"
-              }
-            },
-            "audio": {
-              "type": "array",
-              "titleKey": "schemas.engine.encoders.audio",
-              "items": {
-                "type": "string"
-              }
-            }
-          }
-        },
-        "clock": {
-          "titleKey": "schemas.engine.clock",
-          "properties": {
-            "offset": {
-              "type": "number",
-              "titleKey": "schemas.engine.clock.offset"
-            },
-            "rtt": {
-              "type": "number",
-              "titleKey": "schemas.engine.clock.rtt",
-              "minimum": 0
-            }
-          }
-        }
-      },
-      "required": [
-        "state",
-        "enabled"
       ]
     }
   },
@@ -2148,7 +2111,6 @@
             "media",
             "page",
             "input",
-            "transport",
             "route"
           ],
           "x-ui": {
@@ -2157,7 +2119,6 @@
               "media": "producer.media",
               "page": "producer.page",
               "input": "producer.input",
-              "transport": "producer.transport",
               "route": "producer.route"
             }
           }
@@ -2209,12 +2170,6 @@
           "x-ui": {
             "remote": true
           }
-        },
-        "live": {
-          "type": "string",
-          "titleKey": "schemas.producer.live",
-          "descriptionKey": "schemas.producer.live.description",
-          "pattern": "^[^.*>\\s]+(\\.[^.*>\\s]+)*$"
         },
         "channel": {
           "type": "string",
@@ -2366,6 +2321,23 @@
           "layout",
           "cells"
         ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "layout": {
+            "type": "string"
+          },
+          "layers": {
+            "type": "integer"
+          },
+          "overlay": {
+            "type": "boolean"
+          }
+        }
       }
     },
     "multiview": {

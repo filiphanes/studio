@@ -1,5 +1,5 @@
 /**
- * A layer's clip transport → the engine's Transport record (GSTREAMER.md §2.3 Transport, §2.5 layer keys, T22).
+ * A layer's clip transport → the engine's Transport record.
  * Pure: it returns the record, or the `{ key, value }` list for `gst.producer.<ly=<c>=<n>=<side>>.transport`
  * (a whole key, not a prop group), and does no I/O.
  *
@@ -13,13 +13,10 @@
  *   state, passed in by the caller (0 when it is unknown: the playhead then stays at `position`, as
  *   `mediaElapsed` treats a record without an origin); `duration` is the media's, when the caller knows it.
  *   Missing keys are the `MEDIA_DEFAULTS` values: playing, at 0, no loop, speed 1, no trim.
- * - **`transport` producer:** the record of its `live` key (passed in by the caller) supplies `file` and the whole
- *   transport, origin included: it is already a media-channel record on the hub clock, and the layer's own
- *   transport keys do not apply. Its `blank` is folded into `paused` (`mediaElapsed` holds a blank record at its
- *   position exactly like a paused one), so the engine's playhead stays on the source channel's. Without a record
- *   there is no transport.
- * - **`media` input:** a `playout.input.<i>` of kind `media` follows its media channel's `live` record exactly as
- *   the `transport` producer does (`inputTransport`), on the input graph's own key. The engine's EOS rule then
+ * - **`media` input:** a `playout.input.<i>` of kind `media` follows its media channel's `live` record
+ *   (`inputTransport`, on the input graph's own key): the record supplies `file` and the whole transport, origin
+ *   included, and its `blank` is folded into `paused` (`mediaElapsed` holds a blank record like a paused one). A
+ *   layer that follows a Media channel plays such an input. The engine's EOS rule then
  *   applies to the input: loop while the channel loops, otherwise hold the last frame. A still image has no
  *   transport at all: its graph is an `imagefreeze` stream, so a viewer that connects after the decode still sees it.
  * - **any other producer** (or none) has no transport.
@@ -55,7 +52,7 @@ export function inputHold(input, live, now = Date.now()) {
 
 /**
  * A media-channel live record as the engine's Transport record, or null when it plays no file. The record already
- * has the field names the engine reads; `blank` is folded into `paused`, as on a `transport` producer.
+ * has the field names the engine reads; `blank` is folded into `paused`.
  */
 function liveTransport(live) {
   if (!isObj(live) || typeof live.file !== 'string' || !live.file) return null;
@@ -94,13 +91,12 @@ export function inputTransport(input, live, now = Date.now()) {
 /**
  * The Transport record of a layer side, or null when its producer has none.
  *
- * - `producer`: the producer the side plays (`media` or `transport`).
- * - `layer`: the layer's keys by prop: `paused`, `position`, `loop`, `speed`, `in`, `out` (used for `media` only).
- * - `startedAt`: the hub ms of the write that set the position or the play state (`media` only).
- * - `duration`: the media's duration in seconds, when known (a `transport` record's own `duration` wins).
- * - `live`: the value of a `transport` producer's `live` key.
+ * - `producer`: the producer the side plays (a `media` clip has one).
+ * - `layer`: the layer's keys by prop: `paused`, `position`, `loop`, `speed`, `in`, `out`.
+ * - `startedAt`: the hub ms of the write that set the position or the play state.
+ * - `duration`: the media's duration in seconds, when known.
  */
-export function transportRecord(producer, layer = {}, { startedAt, duration, live } = {}) {
+export function transportRecord(producer, layer = {}, { startedAt, duration } = {}) {
   if (!isObj(producer)) return null;
   const known = num(duration, 0) > 0 ? duration : undefined;
   if (producer.type === 'media') {
@@ -116,14 +112,6 @@ export function transportRecord(producer, layer = {}, { startedAt, duration, liv
       end: num(l.out, MEDIA_DEFAULTS.end),
     };
     if (known !== undefined) rec.duration = known;
-    return rec;
-  }
-  if (producer.type === 'transport') {
-    if (!isObj(live)) return null;
-    const rec = liveTransport(live);
-    if (!rec) return null;
-    const own = num(live.duration, 0) > 0 ? live.duration : known;
-    if (own !== undefined) rec.duration = own;
     return rec;
   }
   return null;

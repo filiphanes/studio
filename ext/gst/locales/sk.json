@@ -79,7 +79,7 @@
   "schemas.channel.source.description": "prod=<id> (Producent), ch=<id> (trasa kanála) alebo color=#RRGGBBAA.",
   "schemas.channel.audio": "Zvuk",
   "schemas.consumer": "Konzument",
-  "schemas.consumer.description": "Jeden výstup čítajúci mix kanála: SRT/RTMP/RTSP/NDI/DeckLink pipeline.",
+  "schemas.consumer.description": "Jeden výstup čítajúci mix kanála: SRT/RTMP/RTSP/NDI/DeckLink pipeline alebo okno obrazovky, ktoré kreslí glimagesink.",
   "schemas.consumer.id": "Id",
   "schemas.consumer.channel": "Kanál",
   "schemas.consumer.source": "Video zdroj",
@@ -90,5 +90,17 @@
   "schemas.consumer.mount": "RTSP mount",
   "schemas.channel.layerRuntime": "Beh vrstvy",
   "schemas.channel.masterRuntime": "Beh hlavného výstupu",
-  "schemas.producer.volume": "Hlasitosť (lineárna)"
+  "schemas.producer.volume": "Hlasitosť (lineárna)",
+  "schemas.status.display": "Výstup na obrazovku",
+  "schemas.status.display.description": "Či výstup na obrazovku môže otvoriť okno na tomto počítači, a jeho monitory.",
+  "schemas.status.display.available": "Dostupný",
+  "schemas.status.display.placement": "Umiestnenie",
+  "schemas.status.display.placement.description": "native: engine umiestni okno na zvolený monitor; sink: video sink otvorí vlastné okno.",
+  "schemas.status.display.screens": "Monitory",
+  "schemas.consumer.type": "Typ",
+  "schemas.consumer.displayMode": "Režim okna",
+  "schemas.consumer.display": "Displej",
+  "schemas.consumer.width": "Šírka",
+  "schemas.consumer.height": "Výška",
+  "schemas.consumer.title": "Názov"
 }

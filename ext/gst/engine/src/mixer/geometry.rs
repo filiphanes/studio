@@ -1,11 +1,11 @@
-//! The geometry of a layer side's pad (PLAYOUT §2.4, A4), as pure arithmetic: the transform's normalized box and
+//! The geometry of a layer side's pad, as pure arithmetic: the transform's normalized box and
 //! the crop fractions become the pad's own pixel properties.
 //!
 //! The box is `x`, `y`, `width`, `height` of the output frame (0..1), and the anchor `(anchor-x, anchor-y)` is a
 //! fraction of the box that sits at `(x, y)`, so the box's top-left is `(x − anchor-x·width, y − anchor-y·height)`.
 //! Its pixels are `xpos`, `ypos`, `width`, `height` on the pad, with the output size of the channel's capsfilter.
 //!
-//! **Crop (A4).** A crop value is the fraction of the source removed at that edge, and "the rest keeps its place
+//! **Crop.** A crop value is the fraction of the source removed at that edge, and "the rest keeps its place
 //! in the box": the source keeps the scale it has in the uncropped box, and the cropped edge moves the visible
 //! part in. In pixels, with the source's size `(sw, sh)` (the `crop-*` properties count source pixels):
 //! `crop-left = round(left·sw)`, the pad's `xpos` moves by `crop-left` source pixels at the box's scale, and its
@@ -24,7 +24,7 @@ pub struct Box {
 }
 
 impl Box {
-    /// The full frame, the default of a layer (§2.5). The mixer mapping writes the fields explicitly (a
+    /// The full frame, the default of a layer. The mixer mapping writes the fields explicitly (a
     /// partial transform keeps the others' defaults), so only the geometry tests use this constant.
     #[allow(dead_code)]
     pub const FULL: Box = Box {
@@ -37,7 +37,7 @@ impl Box {
     };
 }
 
-/// The crop of a source, as fractions of the source at each edge (A4).
+/// The crop of a source, as fractions of the source at each edge.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Crop {
     pub left: f64,

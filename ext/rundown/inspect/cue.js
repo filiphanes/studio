@@ -1,5 +1,6 @@
 /**
- * Cue panel (./Cue): the editor of the cue selected in the Rundown panel (the page-shared selection).
+ * The Inspector's editor of a rundown cue (`"contributes": { "shell.inspector": … }`, kind `rundown.cue`): the cue
+ * selected in the Rundown panel of the same layout. Mounted by the shell's Inspector as a view of this extension.
  *
  * The cue is a flat list of actions, each an address and a value (address.js): a plain key writes that
  * parameter, `$command.<ext>.<id>` runs a command, `$bus.<subject>` publishes. This panel is the structured UI
@@ -10,7 +11,8 @@
  * graphic and its data fields) answers `<ext>.schema`, so the panel never names that extension's fields. The
  * Address editor covers everything else and autocompletes the registered items, the declared parameters, the
  * commands and the keys this rundown already writes.
- * Incomplete actions (a song without a path, a graphic without an id…) carry a ⚠ in both panels.
+ * Incomplete actions (an action its contributor marks `required` with no value yet) carry a ⚠ in both views.
+ * A text field whose schema names a search endpoint (`x-ui.suggest`) autocompletes from its owner.
  * Value edits go through the fetch-merge-put queue in common.js; nothing here fires except GO-this-cue, which
  * writes the parameter rundown.cue.
  *
@@ -18,21 +20,20 @@
  * completeness); value changes flow through explicit set() calls (the OGraf Inspector pattern) so typing
  * never fights a re-render. Label + control rows keep the setup dense; narrow panes stack them.
  */
-export const icon = 'cue'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 import { openMenu } from '@studio/ui-kit';
-import { createFilePicker, recordForm } from '@studio/schema-form';
+import { createFilePicker, recordForm, suggestFrom } from '@studio/schema-form';
 import { applyAtPath, isReadOnly, pathKey } from '@studio/schema-registry';
 import { commandSchemaFor, busSchemaFor, onSchemasChange, schemaFor, schemaList, schemaT } from '@studio/schemas';
 import { autocomplete } from '@studio/ui-kit';
 import { commandTitle, extensionCommands } from '@studio/extensions';
-import { songSearch } from '../../lyrics/common.js';
-import { addressOfAction, cueItemFor, iconOf, isActionIncomplete, KIND_ICON, kindOfAction, rundown, selection, targetOf } from '../common.js';
+import { addressOfAction, cueItemFor, cueSelection, iconOf, isActionIncomplete, KIND_ICON, kindOfAction, rundown, targetOf } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
   const { cx } = ctx.ui;
   const { div, span, button, input, label, b } = van.tags;
   const R = rundown(ctx);
+  const selection = cueSelection(ctx);
 
   const activeId = van.state(null);
   const record = van.state(null); // the active list record (KV rundown.list.<id>)
@@ -227,28 +228,9 @@ export function mount(el, ctx) {
     return out;
   };
 
-  // ── structured editors; the Address editor is the fallback and always available ──
-  // The song autocomplete is the Lyrics extension's implementation, scoped to its catalog labels.
-  const songOptions = songSearch(ctx, { request: R.request, t: schemaT('lyrics') });
-
   // ── schema-driven value editors: the extension declares each parameter ──
-  const songWidget = () => ({ value, id, emit, readOnly }) => {
-    const el = input({ id, class: 'sc-input', spellcheck: false, value: typeof value === 'string' ? value : '', placeholder: t('cue.search'), ...(readOnly ? { disabled: true } : {}), oninput: (e) => emit(e.target.value) });
-    autocomplete(el, songOptions, {
-      onPick: (s) => {
-        emit(s.value);
-        const title = now()?.title ?? '';
-        if (!title) patchCue({ title: s.label }); // an untitled cue takes the song's name
-      },
-    });
-    return {
-      el,
-      id,
-      set(v) {
-        if (document.activeElement !== el) el.value = typeof v === 'string' ? v : '';
-      },
-    };
-  };
+  // A field that names a search endpoint (`x-ui.suggest`, e.g. a song) autocompletes from its owner.
+  const suggest = suggestFrom(R.request, { labels: { none: t('cue.noMatches'), down: t('common.backendDown') } });
 
   /** A dynamic schema may return the actions its new value owns (a graphic's data fields). */
   const applyRemoteActions = async (action, i, hit, value) => {
@@ -283,7 +265,7 @@ export function mount(el, ctx) {
       },
       idPrefix: `rd-${ctx.instanceId}-${i}-sch`,
       t: schemaT(hit.extId),
-      widgets: { song: songWidget() },
+      suggest,
       filePicker: fileMenu(hit.extId),
       browseTitle: t('cue.pickFile'),
       placeholder: hit.extId ? `/files/${hit.extId}/media/…` : '',
@@ -314,7 +296,7 @@ export function mount(el, ctx) {
     const parts = [div({ class: 'sc-field' }, label({ class: 'sc-field-label', for: addrId }, b(t('cue.address'))), addrIn)];
     let valIn = null;
     if (hit) {
-      parts.push(div({ class: 'rd-schema' }, schemaValueBody(action, i, hit)));
+      parts.push(schemaValueBody(action, i, hit));
     } else {
       const valId = `rd-${ctx.instanceId}-${i}-value`;
       valIn = input({
@@ -364,8 +346,8 @@ export function mount(el, ctx) {
     // Completeness is patched in place: filling in a field must not rebuild the editor under the operator's
     // cursor (that also takes the autocomplete dropdown with it).
     const warn = span({ class: 'rd-action-warn', role: 'img', 'aria-label': t('cue.incomplete'), title: t('cue.incomplete') }, ctx.ui.iconEl('warning', { size: 11 }));
-    warn.hidden = !isActionIncomplete(action);
-    syncFns.push(() => (warn.hidden = !isActionIncomplete(now()?.actions?.[i])));
+    warn.hidden = !isActionIncomplete(action, R.cues.list());
+    syncFns.push(() => (warn.hidden = !isActionIncomplete(now()?.actions?.[i], R.cues.list())));
     return div(
       { class: 'rd-action' },
       div(
@@ -384,7 +366,7 @@ export function mount(el, ctx) {
   };
 
   // ── the body: re-render on structural changes, sync values otherwise ──
-  const body = div({ class: 'rd-scroll' });
+  const body = div({ class: 'sc-scroll' });
   // With no cue selected, the key must still track whether data arrived (a stale "create a rundown"
   // hint would otherwise survive the watches' late delivery — the order is timing-dependent).
   // An address change is structural (it swaps the editor), and so is a value a dynamic schema depends on.
@@ -396,8 +378,8 @@ export function mount(el, ctx) {
   function renderBody() {
     syncFns = [];
     const c = now();
-    if (!activeId.val || !record.val) return body.replaceChildren(div({ class: 'rd-hint' }, t('cue.noRundown')));
-    if (!c) return body.replaceChildren(div({ class: 'rd-hint' }, t('cue.pick')));
+    if (!activeId.val || !record.val) return body.replaceChildren(ctx.ui.Empty(t('cue.noRundown')));
+    if (!c) return body.replaceChildren(ctx.ui.Empty(t('cue.pick')));
 
     const titleIn = input({
       class: 'sc-input rd-title-in',
@@ -411,10 +393,10 @@ export function mount(el, ctx) {
       if (document.activeElement !== titleIn && titleIn.value !== (cc?.title ?? '')) titleIn.value = cc?.title ?? '';
     });
 
-    // "Continue automatically" is the rundown row's toggle; the Cue panel edits only its wait.
+    // "Continue automatically" is the rundown row's toggle; the cue editor edits only its wait.
     const waitId = `rd-${ctx.instanceId}-wait`;
     const waitIn = input({ id: waitId, class: 'sc-input', type: 'number', min: 0, step: 100, style: 'max-width:110px', value: c.postWait ?? 0, onchange: (e) => patchCue({ postWait: Math.max(0, Math.round(Number(e.target.value) || 0)) }) });
-    const waitRow = div({ class: 'rd-row' }, label({ class: 'rd-label', for: waitId }, b(t('cue.postWait'))), waitIn);
+    const waitRow = div({ class: 'sc-field' }, label({ class: 'sc-field-label', for: waitId }, b(t('cue.postWait'))), div({ class: 'sc-field-control' }, waitIn));
     const syncWait = () => {
       const cc = now();
       waitRow.style.display = (cc?.continue ?? 'manual') === 'follow' ? '' : 'none';
@@ -430,23 +412,17 @@ export function mount(el, ctx) {
     const focusedId = body.contains(document.activeElement) ? document.activeElement.id : '';
     body.replaceChildren(
       div(
-        { class: 'rd-sec' },
+        { class: 'sc-sec' },
         div({ class: 'rd-row' }, span({ class: 'rd-ico' }, ctx.ui.iconEl(iconOf(c, R.cues.list()), { size: 12 })), titleIn),
         waitRow,
       ),
       div(
-        { class: 'rd-sec' },
-        div(
-          { class: 'rd-sec-h' },
-          t('cue.actions'),
-          span({ class: 'rd-count' }, String(actions.length)),
-          span({ class: 'rd-grow' }),
-          button({ class: 'sf-mini sc-btn sc-btn-xs', title: t('cue.addTitle'), onclick: (e) => addMenu(e.currentTarget, e.detail === 0) }, ctx.ui.iconEl('plus', { size: 10 }), ` ${t('cue.add')}`),
-        ),
+        { class: 'sc-sec' },
+        div({ class: 'sc-sec-h' }, `${t('cue.actions')} · ${actions.length}`),
         actions.length
           ? actions.map((action, i) => Action(action, i, actions.length))
           : div(
-              { class: 'rd-empty' },
+              { class: 'sc-empty' },
               t('cue.emptyActions'),
               div(
                 { class: 'rd-add-grid' },
@@ -479,6 +455,8 @@ export function mount(el, ctx) {
     enabledBtn.setDisabled(!c);
     enabledBtn.setTitle(c ? t('cue.enabledTitle') : t('cue.pick'));
     fireBtn.setDisabled(!c || down);
+    addBtn.setDisabled(!c);
+    banner.hidden = !down;
     fireBtn.setTitle(!c ? t('cue.pick') : down ? t('common.backendDown') : t('cue.fireTitle'));
     ctx.setTitle?.(c ? `${t('cue.panelTitle')} · ${c.title || c.id}` : t('cue.panelTitle'));
   }
@@ -495,9 +473,13 @@ export function mount(el, ctx) {
   }
 
   // ── wiring ──
-  van.add(el, div({ class: 'rd-panel' }, status, div({ class: 'rd-alert', role: 'status', hidden: () => !engineDown.val }, ctx.ui.iconEl('warning', { size: 12 }), t('common.backendDown')), body));
+  const banner = ctx.ui.Banner({ hidden: !engineDown.val }, t('common.backendDown'));
+  van.add(el, div({ class: 'sc-view rd-panel' }, status, banner, body));
+  // Header (AGENTS.md order): the cue's enabled state, spacer, fire this cue (transport), then the Add utility.
   const enabledBtn = ctx.header.addToggle({ icon: 'dot', label: t('cue.enabled'), title: t('cue.enabledTitle'), value: false, disabled: true, onChange: (v) => now() && patchCue({ enabled: v }) });
+  ctx.header.addSpacer();
   const fireBtn = ctx.header.addButton({ icon: 'play', label: t('cue.fire'), title: t('cue.fireTitle'), disabled: true, onClick: fireSelected });
+  const addBtn = ctx.header.addButton({ icon: 'plus', label: t('cue.add'), title: t('cue.addTitle'), disabled: true, onClick: (e, hdl) => addMenu(hdl.el, e.detail === 0) });
   const offEngine = ctx.backend.onChange((up) => {
     if (disposed) return;
     engineDown.val = !up;

@@ -1,4 +1,4 @@
-//! The hub's KV bucket from the engine's side (PLAYOUT §2.2). `watch` delivers the history of a key
+//! The hub's KV bucket from the engine's side. `watch` delivers the history of a key
 //! pattern and then every change, in order, to one consumer. `put_json` writes the engine's own keys,
 //! and `write_all` applies the engine's KV writes and its bus messages.
 //! The bucket is the hub's official JetStream KV; the engine keeps no copy of its own.

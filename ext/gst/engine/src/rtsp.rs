@@ -1,4 +1,4 @@
-//! RTSP mounts (PLAYOUT §2.3 `mount`, T16). The engine runs one `RTSPServer` on `config.rtspPort`, on a
+//! RTSP mounts (`mount`). The engine runs one `RTSPServer` on `config.rtspPort`, on a
 //! GLib main loop of its own thread. A Consumer with a `mount` is not run by the engine: it becomes a
 //! shared media factory at that path, and each media the server makes for it is a pipeline filled by the
 //! same consumer builder as every other output. Its payloaders are the elements named `pay0`, `pay1`, … that

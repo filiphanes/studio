@@ -1,5 +1,5 @@
 /**
- * The audio contract of playout (ext/playout/audio.js; PLAYOUT.md §2.5 "Audio"): the dB floor and the meter byte
+ * The audio contract of playout (ext/playout/audio.js): the dB floor and the meter byte
  * scale, the meter frame, the neutral records against the manifest's defaults and schemas, the loudness stream's
  * shape, and the dB → element-property mapping.
  *
@@ -77,7 +77,7 @@ test('clampDb keeps every value finite, so it survives JSON', () => {
   assert.equal(JSON.parse(JSON.stringify({ db: clampDb(linearToDb(0)) })).db, DB_FLOOR); // silence survives JSON
 });
 
-test('a meter byte follows the scale of §2.3: 0 at -60 dBFS, 255 at 0 dBFS, rounded, silence 0', () => {
+test('a meter byte follows the meter scale: 0 at -60 dBFS, 255 at 0 dBFS, rounded, silence 0', () => {
   assert.equal(METER_FLOOR_DB, -60);
   assert.equal(dbByte(0), 255);
   assert.equal(dbByte(-60), 0);
@@ -192,7 +192,7 @@ test('the schemas refuse the values the helpers cannot take', () => {
   assert.deepEqual(rules({ ...eq, bands: [{ ...eq.bands[0], type: 'bell' }, ...eq.bands.slice(1)] }, EQ), ['enum']);
 });
 
-test('the loudness stream is a bus subject; its data takes the ST03 shape, with -200 as silence', () => {
+test('the loudness stream is a bus subject; its data takes the loudness shape, with -200 as silence', () => {
   const event = manifest.events.loudness;
   assert.equal(event.subject, 'playout.*.loudness');
   const sample = {

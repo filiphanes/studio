@@ -35,6 +35,9 @@ const clampRatio = (r) => (Number.isFinite(r) ? Math.min(0.95, Math.max(0.05, r)
 /**
  * An empty pane: one tab with no panel, which the engine renders as the panel picker.
  */
+/** Panel roles, in the picker's order (`export const role` in a panel module; titles `role.<id>`). */
+const ROLES = ['operate', 'browse', 'sequence', 'monitor', 'inspect', 'configure', 'system'];
+
 export function emptyPane(panel = null) {
   const tab = { id: uid('t'), panel };
   return { type: 'pane', id: uid('p'), tabs: [tab], activePanel: tab.id };
@@ -561,13 +564,19 @@ export class LayoutEngine {
     bar.addEventListener('pointercancel', up);
   }
 
+  /**
+   * The panel catalog grouped by what the operator does with a panel (its role), in a fixed order, so the same
+   * job is in the same place whatever extension offers it; a panel without a role falls into its extension's
+   * group at the end. The extension stays visible as the item's hint.
+   */
   #groups() {
-    const groups = new Map();
+    const groups = new Map(ROLES.map((r) => [t(`role.${r}`), []]));
     for (const def of this.opts.getPanels()) {
-      const g = def.group ?? t('group.panels');
+      const g = def.role && ROLES.includes(def.role) ? t(`role.${def.role}`) : (def.group ?? t('group.panels'));
       if (!groups.has(g)) groups.set(g, []);
       groups.get(g).push(def);
     }
+    for (const [g, defs] of groups) if (!defs.length) groups.delete(g);
     return groups;
   }
 
@@ -591,7 +600,7 @@ export class LayoutEngine {
       },
       ...[...this.#groups()].flatMap(([g, defs]) => [
         { group: g },
-        ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, title: d.description ?? '', active: d.id === active.panel, disabled: locked, onClick: () => this.setPanel(node.id, active.id, d.id) })),
+        ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: d.role ? d.group : null, title: d.description ?? '', active: d.id === active.panel, disabled: locked, onClick: () => this.setPanel(node.id, active.id, d.id) })),
       ]),
     ];
     const open = (e) => openMenu(e.currentTarget, items(), { fromKeyboard: e.detail === 0 });
@@ -740,7 +749,7 @@ export class LayoutEngine {
     if (this.locked) return;
     openMenu(
       anchor,
-      [...this.#groups()].flatMap(([g, defs]) => [{ group: g }, ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, title: d.description ?? '', onClick: () => onPick(d.id) }))]),
+      [...this.#groups()].flatMap(([g, defs]) => [{ group: g }, ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: d.role ? d.group : null, title: d.description ?? '', onClick: () => onPick(d.id) }))]),
       { fromKeyboard },
     );
   }
@@ -895,7 +904,7 @@ export class LayoutEngine {
             { class: 'pane-picker-item', 'data-panel': d.id, title: d.description ?? '', onclick: () => this.#replaceWith(host.tabId, d.id) },
             span({ class: 'pane-picker-ico' }, iconEl(d.icon ?? 'panel', { size: 18 })),
             span({ class: 'pane-picker-name' }, d.title),
-            span({ class: 'pane-picker-group' }, group),
+            span({ class: 'pane-picker-group' }, d.role ? `${group} · ${d.group}` : group),
           ),
         ),
       ),

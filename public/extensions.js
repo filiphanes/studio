@@ -136,6 +136,9 @@ export function extensionPanels() {
         panel: p.id,
         extension: ext.id,
         group: extensionTitle(ext.id),
+        // What the operator does with it (operate, browse, inspect, monitor, sequence, configure, system): the
+        // picker groups by it, across extensions (`export const role` in the module, read by the hub).
+        role: typeof p.role === 'string' ? p.role : null,
         icon: p.icon ?? null,
         title: ownText(`panels.${p.id}`, ext.id) ?? p.id,
         description: ownText(`panels.${p.id}.description`, ext.id) ?? '',

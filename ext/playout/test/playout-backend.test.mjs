@@ -1,5 +1,5 @@
 /**
- * The playout backend wiring (GSTREAMER.md §2.5, T20–T29): the layer state machine and the derive step on an
+ * The playout backend wiring: the layer state machine and the derive step on an
  * in-memory KV with the real SDK params/channels/commands pipeline and a fake engine (the KV is the only engine).
  * A take writes the layer's keys, the channel and producer graphs and the mixer groups; a command runs the same
  * machine; the tally records follow; an input runs only while a layer references it or its record says `always`.
@@ -234,6 +234,23 @@ test('backend: cut takes a staged next and swaps the side; play/cut commands run
   }
 });
 
+test('backend: the end of a clip (its status turning eos) takes an auto next', async () => {
+  const b = await startBackend({ 'channel.playout.main': CHANNEL });
+  try {
+    await b.write('playout.main.layer.10.producer', color('#101010'));
+    await b.write('playout.main.layer.10.next', media('media/clip.mp4'));
+    await b.write('gst.producer.ly=main=10=a.status', { state: 'paused', since: Date.now(), duration: 10 });
+    await b.run('cut', { channel: 'main', layer: 10 });
+    await b.write('playout.main.layer.10.next', { ...color('#202020'), auto: true });
+    await b.write('gst.producer.ly=main=10=a.status', { state: 'playing', since: Date.now(), duration: 10 });
+    assert.deepEqual(b.kv.store.get('playout.main.layer.10.producer'), media('media/clip.mp4'), 'no end yet');
+    await b.write('gst.producer.ly=main=10=a.status', { state: 'playing', since: Date.now(), duration: 10, eos: true });
+    await until(() => b.kv.store.get('playout.main.layer.10.producer')?.type === 'color', { what: 'the auto take at the end' });
+  } finally {
+    b.stop();
+  }
+});
+
 test('backend: an unreferenced input has no graph; a referenced or always input does', async () => {
   const b = await startBackend({ 'channel.playout.main': CHANNEL });
   try {
@@ -372,7 +389,7 @@ test('backend: a route reads a whole channel or one layer; a cycle or a range is
   }
 });
 
-// ── ST09: stinger playback ──
+// ── stinger playback ──
 
 test('backend: a stinger plays on layer 2000 and the program takes beneath it at the cut point', async () => {
   const dir = await stingerFiles();
@@ -495,7 +512,7 @@ test('backend: a stinger without beneath takes the program layer next as it stoo
   }
 });
 
-// ── T24: a command's channel argument ──
+// ── a command's channel argument ──
 
 const AUX = { ...CHANNEL, name: 'Aux', order: 1, tally: false };
 const srt = (port) => ({ name: `SRT ${port}`, kind: 'srt', mode: 'listener', url: `srt://0.0.0.0:${port}` });
@@ -570,7 +587,7 @@ test('backend: an omitted channel means the first by order; stopOutputs then tar
   }
 });
 
-// ── T25/T26 output lifecycle ──
+// ── output lifecycle ──
 
 test('backend: deleting an output record drops its .on and .status and never rebuilds the consumer', async () => {
   const b = await startBackend({
@@ -626,7 +643,7 @@ test('backend: a restart prunes an output .on/.status whose record is gone', asy
   }
 });
 
-// ── T24: one serial queue, and a command reports a failed write ──
+// ── one serial queue, and a command reports a failed write ──
 
 test('backend: a command rejects when a layer write fails; the queue keeps serving the next command', async () => {
   const b = await startBackend({ 'channel.playout.main': CHANNEL });

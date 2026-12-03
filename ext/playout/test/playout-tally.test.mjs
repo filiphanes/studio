@@ -1,5 +1,5 @@
 /**
- * The tally and the channel live (GSTREAMER.md T27, ext/playout/server/tally.js): pure functions over plain state, no hub.
+ * The tally and the channel live (ext/playout/server/tally.js): pure functions over plain state, no hub.
  *
  *   node --test ext/playout/test/playout-tally.test.mjs
  */

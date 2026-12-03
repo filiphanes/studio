@@ -176,7 +176,7 @@ async function startHub({ seed }, attempt = 0) {
 }
 
 test(
-  'rundown panels: mount, select in the list → edit in the Cue panel, GO drives the engine',
+  'rundown panels: mount, select in the list → edit in the Inspector, GO drives the engine',
   { timeout: 120_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined },
   async (t) => {
     // The layout mounts both panels; the rundown itself is seeded through persistence like a real show.
@@ -190,7 +190,7 @@ test(
     });
     const hub = await startHub({
       seed: {
-        'layout.rundown-test': { id: 'rundown-test', name: 'Rundown test', order: 9, tree: tree('rundown/rundown', 'rundown/cue') },
+        'layout.rundown-test': { id: 'rundown-test', name: 'Rundown test', order: 9, tree: tree('rundown/rundown', 'shell/inspector') },
         'rundown.list.show': {
           id: 'show',
           name: 'Show',
@@ -277,7 +277,7 @@ test(
     await page1.eval(`localStorage.setItem('studio.lang', 'en')`);
     await page1.navigate(`http://127.0.0.1:${hub.port}/rundown-test`);
 
-    // Both panels mount: the list shows the seeded cues, the Cue panel waits for a selection.
+    // Both panels mount: the list shows the seeded cues, the Inspector waits for a selection.
     await until(() => page1.eval(`document.querySelectorAll('.rd-rows > .rd-cue').length === 6`), { what: 'the cue rows to render' });
     assert.deepEqual(
       await page1.eval(`[...document.querySelectorAll('.rd-rows .rd-cue .rd-t')].map((e) => e.textContent)`),
@@ -295,18 +295,18 @@ test(
     // Adding a cue is a list action: the button is the last row, not a header control.
     assert.equal(await page1.eval(`document.querySelector('.rd-add')?.previousElementSibling?.className`), 'rd-rows');
     assert.equal(await page1.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].some((b) => b.title.includes('Add an empty cue'))`), false);
-    // The Cue panel's "select a cue" hint — with diagnostics on failure: the flake this catches
+    // The Inspector's "select a cue" hint — with diagnostics on failure: the flake this catches
     // (seen twice under full-suite load) must name what the page actually showed.
     try {
       await until(
-        () => page1.eval(`[...document.querySelectorAll('.rd-hint')].some((e) => e.textContent.includes('Select a cue'))`),
-        { timeout: 30_000, what: 'the Cue panel hint' },
+        () => page1.eval(`[...document.querySelectorAll('.sc-empty')].some((e) => e.textContent.includes('Nothing selected'))`),
+        { timeout: 30_000, what: 'the Inspector hint' },
       );
     } catch (err) {
       const diag = await page1
         .eval(
           `JSON.stringify({
-            hints: [...document.querySelectorAll('.rd-hint')].map((e) => e.textContent.trim().slice(0, 80)),
+            hints: [...document.querySelectorAll('.sc-empty')].map((e) => e.textContent.trim().slice(0, 80)),
             rtErrors: [...document.querySelectorAll('.panel-rt-error .rt-msg')].map((e) => e.textContent.trim()),
             rows: document.querySelectorAll('.rd-rows > .rd-cue').length,
           })`,
@@ -314,24 +314,24 @@ test(
         .catch((e) => `eval failed: ${e.message}`);
       throw new Error(`${err.message}\npage: ${diag}\nconsole errors: ${JSON.stringify(page1.errors()).slice(0, 2000)}\nwarnings: ${JSON.stringify(page1.warnings().slice(0, 20))}`);
     }
-    // The Add cue row appends at the end and selects the new cue for the Cue panel. A new cue has no title;
+    // The Add cue row appends at the end and selects the new cue for the Inspector. A new cue has no title;
     // the list derives its name from the content (an empty cue is "Cue").
     await page1.eval(`document.querySelector('.rd-add').click()`);
     await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.length === 7, { what: 'the Add cue row to append a cue' });
     await until(() => page1.eval(`document.querySelectorAll('.rd-rows .rd-cue').length === 7`), { what: 'the new cue row' });
     assert.equal((await bus.kv.fetch('rundown.list.show')).items[6].title, undefined, 'a new cue has no title');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[6]?.querySelector('.rd-t')?.textContent`), 'Cue', 'the empty cue shows its derived name');
-    // The ⟶ toggle in the row is the "continue automatically" control (the Cue panel keeps only the wait).
+    // The ⟶ toggle in the row is the "continue automatically" control (the Inspector keeps only the wait).
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].querySelector('.rd-act.follow').click()`);
     await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.[1]?.continue === 'follow', { what: 'the follow toggle to write' });
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].querySelector('.rd-act.follow').classList.contains('on')`), true, 'the toggle shows its state');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].querySelector('.rd-follow')?.textContent`), '⟶', 'the row shows the auto-continue marker');
-    // The Cue panel keeps only the wait for a following cue; the manual/follow selector is gone.
+    // The Inspector keeps only the wait for a following cue; the manual/follow selector is gone.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].click()`);
-    await until(() => page1.eval(`(() => { const i = document.querySelector('.rd-sec .rd-row input[type=number]'); return !!i && getComputedStyle(i.closest('.rd-row')).display !== 'none'; })()`), {
+    await until(() => page1.eval(`(() => { const i = document.querySelector('.sc-sec .sc-field input[type=number]'); return !!i && getComputedStyle(i.closest('.sc-field')).display !== 'none'; })()`), {
       what: 'the wait row of a following cue',
     });
-    assert.equal(await page1.eval(`document.querySelectorAll('.rd-sec > .rd-row select').length`), 0, 'no manual/follow select in the Cue panel');
+    assert.equal(await page1.eval(`document.querySelectorAll('.sc-sec > .rd-row select').length`), 0, 'no manual/follow select in the Inspector');
     await page1.shot('01a-follow-on');
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].querySelector('.rd-act.follow').click()`);
     await until(async () => (await bus.kv.fetch('rundown.list.show'))?.items?.[1]?.continue === 'manual', { what: 'the follow toggle off' });
@@ -346,7 +346,7 @@ test(
       return ['lyrics.song', 'bible.verse', 'ograf.graphic', 'dmx.cue', 'dmx.go'].every((id) => ids?.includes(id));
     }, { what: 'contributed cue items' });
 
-    // Clicking a row selects it: the Cue panel renders the structured editor for its flat actions.
+    // Clicking a row selects it: the Inspector renders the structured editor for its flat actions.
     await page1.eval(`document.querySelector('.rd-rows .rd-cue').click()`);
     await until(() => page1.eval(`document.querySelectorAll('.rd-action').length`), { what: 'the action block to render' });
     assert.equal(await page1.eval(`document.querySelector('.rd-action-subj').textContent`), '$bus.probe.browser');
@@ -479,7 +479,7 @@ test(
 
     // The cue menu is the shared ui-kit picker: keyboard open focuses its first item, Esc closes it and
     // returns focus to the trigger, and the whole menu stays inside the viewport.
-    await page1.eval(`(() => { const b = document.querySelector('.rd-sec-h button.sc-btn'); b.focus(); b.click(); })()`);
+    await page1.eval(`(() => { const b = [...document.querySelectorAll('.pane-toolbar .tb-btn')].find((x) => x.title === 'Add an action'); b.focus(); b.click(); })()`);
     await until(() => page1.eval(`document.querySelector('.picker:not(.ac)')?.matches(':popover-open') === true`), { what: 'the Add menu' });
     assert.equal(await page1.eval(`document.activeElement?.classList.contains('picker-item') === true`), true, 'the first item takes focus');
     assert.equal(
@@ -491,7 +491,7 @@ test(
     assert.equal(await page1.eval(`document.activeElement?.classList.contains('picker-item') === true`), true, 'arrow keys move through the menu');
     await page1.key('Escape');
     await until(() => page1.eval(`document.querySelector('.picker:not(.ac)')?.matches(':popover-open') !== true`), { what: 'the closed Add menu' });
-    assert.equal(await page1.eval(`document.activeElement?.classList.contains('sc-btn') === true`), true, 'focus returns to the trigger');
+    assert.equal(await page1.eval(`document.activeElement?.classList.contains('tb-btn') === true`), true, 'focus returns to the trigger');
 
     // GO through the UI drives the engine: the playhead lands on the first cue, and the row shows on air.
     await page1.eval(`document.querySelector('.rd-go-hdr').click()`);

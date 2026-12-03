@@ -1,7 +1,7 @@
 /**
- * Playout Audio panel (STROM ST05): the master strip and one channel strip per layer of the selected channel.
+ * Playout Audio panel: the master strip and one channel strip per layer of the selected channel.
  *
- * State is the audio contract of PLAYOUT.md §2.5: `playout.<c>.master`, `playout.<c>.masterProcessor`, and
+ * State is the audio contract: `playout.<c>.master`, `playout.<c>.masterProcessor`, and
  * `playout.<c>.layer.<n>.volume|gate|comp|eq`. Every control writes its key; the faders write latest-wins, so
  * nothing here is a local mirror. Meters come from the bus stream `playout.<c>.meter` (four bytes per element,
  * layer order then master) and the loudness readout from `playout.<c>.loudness` (JSON at 2 Hz). Layers are the
@@ -14,8 +14,9 @@
  * works with all service. The processor enable toggle stays in the header (channel, readouts, processor).
  */
 export const icon = 'volume'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'operate';
 import { DB_FLOOR, METER_FLOOR_DB, parseMeterFrame, neutralMasterProcessor } from '../audio.js';
-import { clearSelection, isSelected, selectLayer, selectMaster, selection } from '../selection.js';
+import { playoutSelection } from '../selection.js';
 
 const LAYER_KEY = /^playout\.([^.]+)\.layer\.([1-9][0-9]{0,8})\.(.+)$/;
 /** The fader law: 0 is silence, 1 is +12 dB, 0 dB at 60/72 of the travel (the same law as the Layers panel). */
@@ -23,17 +24,13 @@ const VOL_MIN = -60;
 const VOL_MAX = 12;
 
 const CSS = `
-.ap { position:relative; display:flex; flex-direction:column; height:100%; min-height:0; container-type:size; }
-.ap-offline { flex:none; display:none; align-items:center; gap:7px; padding:5px 8px;
-  background:color-mix(in srgb, var(--warn) 16%, var(--bg)); border-bottom:1px solid color-mix(in srgb, var(--warn) 55%, transparent);
-  color:var(--warn); font:700 11px/1.2 var(--sans); letter-spacing:.04em; }
-.ap.offline .ap-offline { display:flex; }
+.ap { position:relative; container-type:size; }
 .ap.offline .ap-body { opacity:.65; }
 .ap-body { flex:1; min-height:0; display:flex; flex-direction:column; }
 
 .ap-master { flex:none; display:grid; grid-template-columns:minmax(82px, 1fr) 62px minmax(250px, 1.6fr); gap:1px;
   padding:4px; background:var(--panel-2); border-bottom:1px solid var(--border); min-height:0; cursor:pointer; }
-.ap-master.sel { background:var(--select); }
+.ap-master.is-sel { background:var(--select); }
 .ap-master-id { display:flex; flex-direction:column; justify-content:center; gap:3px; padding:0 6px; min-width:0; }
 .ap-master-name { font:800 11px/1 var(--sans); letter-spacing:.14em; text-transform:uppercase; color:var(--text); }
 .ap-master-db { font:600 12px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -51,14 +48,17 @@ const CSS = `
 .ap-loud-v { font:700 13px/1 var(--mono); color:var(--text); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ap-loud-cell.silent .ap-loud-v { color:var(--text-faint); }
 
-.ap-scroll { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:1px; }
+.ap-scroll { display:flex; flex-direction:column; gap:1px; }
 .ap-rows { display:flex; flex-direction:column; gap:1px; }
 .ap-row { position:relative; display:grid; grid-template-columns:28px minmax(0, 1fr) 48px 12px; align-items:stretch; gap:1px;
   min-height:64px; background:var(--panel); border:1px solid var(--border); border-radius:0; cursor:pointer; }
-.ap-row.sel { background:var(--select); }
+.ap-row.is-sel { background:var(--select); }
 .ap-row:focus-visible, .ap-master:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+/* On air is the red bar and tint; the selected strip keeps its blue tint under the tally tint. */
+.ap-row.is-live { background:color-mix(in srgb, var(--tally) 12%, var(--panel)); }
+.ap-row.is-live.is-sel { background:color-mix(in srgb, var(--tally) 12%, var(--select)); }
 .ap-row::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; background:transparent; pointer-events:none; }
-.ap-row.air::before { background:var(--tally); }
+.ap-row.is-live::before { background:var(--tally); }
 .ap-z { display:flex; align-items:center; justify-content:center; background:var(--panel-2); border-right:1px solid var(--border);
   font:700 12px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; }
 .ap-main { display:flex; flex-direction:column; justify-content:center; gap:3px; padding:4px 6px; min-width:0; }
@@ -67,9 +67,6 @@ const CSS = `
 .ap-fader { display:flex; align-items:center; justify-content:center; min-height:0; }
 .ap-row sc-fader { width:44px; height:52px; min-height:0; }
 .ap-row sc-meter { align-self:center; height:52px; min-height:0; }
-.ap-hint b { color:var(--text); font-weight:600; }
-.ap-empty { padding:10px; font:12px/1.5 var(--sans); color:var(--text-dim); }
-.ap-empty b { color:var(--text); font-weight:600; }
 .ap-empty[hidden] { display:none; }
 /* The dB readout lives beside each strip; the fader's own percentage readout would say the same thing twice. */
 .ap sc-fader::part(readout) { display:none; }
@@ -109,7 +106,8 @@ const fmtLoud = (v) => {
 const meterNorm = (db) => (Number.isFinite(db) ? clamp01((db - METER_FLOOR_DB) / -METER_FLOOR_DB) : 0);
 
 export function mount(container, ctx) {
-  const { h, rafThrottle } = ctx.ui;
+  const { clearSelection, isSelected, selectLayer, selectMaster, selection } = playoutSelection(ctx); // the layout's selection
+  const { h, rafThrottle, Banner, Empty } = ctx.ui;
   const { t } = ctx;
   const saved = ctx.state.get() ?? {};
   let channel = typeof saved.channel === 'string' && saved.channel ? saved.channel : null;
@@ -183,10 +181,10 @@ export function mount(container, ctx) {
   });
 
   const rowsEl = h('div', { class: 'ap-rows' });
-  const empty = h('div', { class: 'ap-empty' });
-  const scroll = h('div', { class: 'ap-scroll' }, rowsEl, empty);
-  const offline = h('div', { class: 'ap-offline' }, h('sc-led', { state: 'warn', pulse: '' }), t('offline'));
-  const root = h('div', { class: 'ap' }, h('style', {}, CSS), offline, h('div', { class: 'ap-body' }, masterStrip, scroll));
+  const empty = h('div', { class: 'ap-empty' }); // holds the kit's Empty placeholder while it is shown
+  const scroll = h('div', { class: 'sc-scroll ap-scroll' }, rowsEl, empty);
+  const offline = Banner({ class: 'ap-offline', level: 'warn', hidden: true }, t('common.backendDown'));
+  const root = h('div', { class: 'ap sc-view' }, h('style', {}, CSS), offline, h('div', { class: 'ap-body' }, masterStrip, scroll));
   container.append(root);
 
   // ── header: channel, readouts, processor toggle (header order) ──
@@ -324,7 +322,7 @@ export function mount(container, ctx) {
       meterEl,
     );
     refs.row = row;
-    if (liveLayers.has(n)) row.classList.add('air');
+    if (liveLayers.has(n)) row.classList.add('is-live');
     // A click anywhere on the strip picks it for the Inspector; the fader keeps its own drag. Picking the
     // strip that is already selected (also when Layers picked it) never resets the Inspector's forms.
     const pick = () => {
@@ -354,7 +352,7 @@ export function mount(container, ctx) {
     refs.db.textContent = fmtDb(vol);
 
     const onAir = liveLayers.has(refs.n);
-    refs.row.classList.toggle('air', onAir);
+    refs.row.classList.toggle('is-live', onAir);
     markSelected(refs);
     if (onAir) refs.row.querySelector('.ap-z').title = t('audio.onAir');
     else refs.row.querySelector('.ap-z').removeAttribute('title');
@@ -363,7 +361,7 @@ export function mount(container, ctx) {
   /** The strip's picked state, kept out of the fader updates so a selection never snaps a fader back. */
   function markSelected(refs) {
     const selected = !!channel && isSelected(selection.get(), 'layer', channel, refs.n);
-    refs.row.classList.toggle('sel', selected);
+    refs.row.classList.toggle('is-sel', selected);
     if (selected) refs.row.setAttribute('aria-current', 'true');
     else refs.row.removeAttribute('aria-current');
   }
@@ -371,7 +369,7 @@ export function mount(container, ctx) {
   /** Highlight the master strip when the Inspector is on it; a selection-only change patches rows in place. */
   function syncSelection() {
     const selected = !!channel && isSelected(selection.get(), 'master', channel);
-    masterStrip.classList.toggle('sel', selected);
+    masterStrip.classList.toggle('is-sel', selected);
     if (selected) masterStrip.setAttribute('aria-current', 'true');
     else masterStrip.removeAttribute('aria-current');
     for (const refs of rows.values()) markSelected(refs);
@@ -400,8 +398,9 @@ export function mount(container, ctx) {
         if (props) updateRow(refs, props);
       }
     }
-    empty.hidden = !channel || nums.length > 0;
-    empty.replaceChildren(...(!channel ? [h('b', {}, t('layers.noChannels'))] : [h('b', {}, t('audio.empty')), h('div', {}, t('audio.emptyHint'))]));
+    // The placeholder shows when there is nothing to edit: no channel, or a channel with no layers yet.
+    empty.hidden = !!channel && nums.length > 0;
+    if (!empty.hidden) empty.replaceChildren(channel ? Empty(t('audio.empty'), t('audio.emptyHint')) : Empty(t('layers.noChannels')));
     syncSelection();
   }
 
@@ -476,7 +475,10 @@ export function mount(container, ctx) {
     channelsReady = true;
     channelsSettled();
   });
-  ctx.backend.onChange((up) => root.classList.toggle('offline', !up));
+  ctx.backend.onChange((up) => {
+    root.classList.toggle('offline', !up);
+    offline.hidden = up;
+  });
   const offSelection = selection.on(syncSelection);
 
   if (channel) select(channel);

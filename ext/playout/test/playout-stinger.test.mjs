@@ -1,5 +1,5 @@
 /**
- * Stinger planning (STROM.md ST09, PLAYOUT.md T50): the record, its validation, the cut-point rule and the take
+ * Stinger planning: the record, its validation, the cut-point rule and the take
  * plan. Pure: no hub, no NATS and no clock, so the timing rules are checked on fixed durations.
  *
  *   node --test ext/playout/test/playout-stinger.test.mjs
