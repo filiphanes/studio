@@ -274,7 +274,7 @@ export function mount(el, ctx) {
 
   // No prompt: the new pattern is a row with a default value, renamed in place (the same inlineEdit as
   // an existing one). Duplicates are refused, so the default is the first free common pattern.
-  const PATTERN_DEFAULTS = ['>', 'lyrics.>', 'media.>', 'dmx.>', 'channel.>', 'event.>', 'layout.>'];
+  const PATTERN_DEFAULTS = ['>', 'lyrics.>', 'media.>', 'channel.>', 'event.>', 'layout.>'];
   const addPattern = async () => {
     const pattern = PATTERN_DEFAULTS.find((p) => !patterns.includes(p));
     if (!pattern) return void ctx.toast?.(t('patterns.full'), 'warn');

@@ -1129,8 +1129,6 @@ class ScFader extends HTMLElement {
 
   #format() {
     switch (this.getAttribute('format')) {
-      case 'dmx':
-        return String(Math.round(this.#norm * 255)).padStart(3, '0');
       case 'pct':
         return `${Math.round(this.#norm * 100)}%`;
       default:

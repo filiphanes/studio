@@ -132,13 +132,13 @@ func smoke(exe string) bool {
 			json.Unmarshal(e.Value(), &rec)
 			return rec.Status
 		}
-		var dmx, ograf string
+		var rundown, ograf string
 		for t := time.Now(); time.Since(t) < 20*time.Second; time.Sleep(300 * time.Millisecond) {
-			if dmx, ograf = status("dmx"), status("ograf"); dmx == "running" && ograf == "running" {
+			if rundown, ograf = status("rundown"), status("ograf"); rundown == "running" && ograf == "running" {
 				break
 			}
 		}
-		check("extension backends running (Node)", dmx == "running" && ograf == "running", "dmx="+dmx+" ograf="+ograf)
+		check("extension backends running (Node)", rundown == "running" && ograf == "running", "rundown="+rundown+" ograf="+ograf)
 		var graphics struct {
 			Graphics []any `json:"graphics"`
 		}

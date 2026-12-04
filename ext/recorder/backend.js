@@ -2,7 +2,7 @@
  * Recorder backend: one universal take of KV changes.
  *
  * Parameters
- *   recorder.patterns  array of NATS key patterns (lyrics.>, dmx.>, channel.> …); applies live, also while recording
+ *   recorder.patterns  array of NATS key patterns (lyrics.>, media.>, channel.> …); applies live, also while recording
  *   recorder.state     read-only live take status (status, startedAt, endedAt, duration, count, epoch, error)
  * Commands (requests)
  *   command.recorder.start | stop | clear | play | stopPlayback | save
@@ -17,7 +17,7 @@
  */
 import { isValidSubject } from '../../public/subject.js';
 
-const DEFAULT_PATTERNS = ['lyrics.>', 'dmx.>', 'media.>', 'ograf.>', 'rundown.>'];
+const DEFAULT_PATTERNS = ['lyrics.>', 'media.>', 'ograf.>', 'rundown.>'];
 const MAX_REQUEST_LIMIT = 10000;
 
 /**

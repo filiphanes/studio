@@ -110,104 +110,6 @@
    }
   }
  },
- "light": {
-  "id": "light",
-  "i18n": {
-   "sk": {
-    "name": "Osvetlenie"
-   }
-  },
-  "name": "Lighting",
-  "order": 2,
-  "builtIn": true,
-  "tree": {
-   "type": "split",
-   "id": "lt-root",
-   "direction": "horizontal",
-   "ratio": 0.26,
-   "a": {
-    "type": "split",
-    "id": "lt-left",
-    "direction": "vertical",
-    "ratio": 0.58,
-    "a": {
-     "type": "pane",
-     "id": "lt-stage",
-     "tabs": [
-      {
-       "id": "lt-t-stage",
-       "panel": "dmx/stage"
-      },
-      {
-       "id": "lt-t-out",
-       "panel": "dmx/output"
-      }
-     ],
-     "activePanel": "lt-t-stage"
-    },
-    "b": {
-     "type": "pane",
-     "id": "lt-attrs",
-     "tabs": [
-      {
-       "id": "lt-t-attrs",
-       "panel": "dmx/attributes"
-      }
-     ],
-     "activePanel": "lt-t-attrs"
-    }
-   },
-   "b": {
-    "type": "split",
-    "id": "lt-right",
-    "direction": "horizontal",
-    "ratio": 0.66,
-    "a": {
-     "type": "split",
-     "id": "lt-centre",
-     "direction": "vertical",
-     "ratio": 0.42,
-     "a": {
-      "type": "pane",
-      "id": "lt-pools",
-      "tabs": [
-       {
-        "id": "lt-t-pools",
-        "panel": "dmx/pools"
-       }
-      ],
-      "activePanel": "lt-t-pools"
-     },
-     "b": {
-      "type": "pane",
-      "id": "lt-cues",
-      "tabs": [
-       {
-        "id": "lt-t-cues",
-        "panel": "dmx/cues"
-       },
-       {
-        "id": "lt-t-fx",
-        "panel": "dmx/effects"
-       }
-      ],
-      "activePanel": "lt-t-cues"
-     }
-    },
-    "b": {
-     "type": "pane",
-     "id": "lt-pb",
-     "tabs": [
-      {
-       "id": "lt-t-pb",
-       "panel": "dmx/playbacks"
-      }
-     ],
-     "activePanel": "lt-t-pb"
-    }
-   }
-  }
- },
  "worship": {
   "id": "worship",
   "i18n": {
@@ -216,7 +118,7 @@
    }
   },
   "name": "Worship",
-  "order": 3,
+  "order": 2,
   "builtIn": true,
   "tree": {
    "type": "split",
@@ -302,10 +204,6 @@
        {
         "id": "txbhgp",
         "panel": "shell/clock"
-       },
-       {
-        "id": "tyb73k",
-        "panel": "dmx/playbacks"
        }
       ],
       "activePanel": "txbhgp"
@@ -322,7 +220,7 @@
    }
   },
   "name": "Graphics",
-  "order": 4,
+  "order": 3,
   "builtIn": true,
   "tree": {
    "type": "split",
@@ -416,7 +314,7 @@
    }
   },
   "name": "Audio",
-  "order": 5,
+  "order": 4,
   "builtIn": true,
   "tree": {
    "type": "split",
@@ -489,7 +387,7 @@
    }
   },
   "name": "Engineering",
-  "order": 6,
+  "order": 5,
   "builtIn": true,
   "tree": {
    "type": "split",

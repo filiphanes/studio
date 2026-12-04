@@ -22,7 +22,7 @@ import (
 //
 // keymap.<command id> is the operator's key override for one command ([combo], [] unbinds it).
 
-// channel.<ext>.<id> are the channels operators create (media channels, OGraf renderers, DMX universes): user
+// channel.<ext>.<id> are the channels operators create (media channels, OGraf renderers, playout programs): user
 // configuration, so they persist like config.
 var corePersist = []string{"layout.", "config.", "channel.", "timer.", "keymap."}
 

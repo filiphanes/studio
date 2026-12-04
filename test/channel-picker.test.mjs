@@ -1,6 +1,6 @@
 /**
- * The shared channel picker on all five panels that use one: OGraf Sources, Preview, Compositor,
- * Media and the DMX faders. A scratch hub, headless Chromium over CDP, zero console errors.
+ * The shared channel picker on all four panels that use one: OGraf Sources, Preview, Compositor
+ * and Media. A scratch hub, headless Chromium over CDP, zero console errors.
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -79,7 +79,7 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { what: `hub HTTP\n${log}` });
   bus.connect();
   await until(() => bus.status === 'online', { what: 'bus' });
-  for (const ext of ['ograf', 'media', 'dmx']) await until(async () => (await bus.kv.fetch(`ext.${ext}`))?.status === 'running', { what: `${ext} backend` });
+  for (const ext of ['ograf', 'media']) await until(async () => (await bus.kv.fetch(`ext.${ext}`))?.status === 'running', { what: `${ext} backend` });
 
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json()).find((x) => x.type === 'page'), { what: 'CDP page' });
   const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -196,14 +196,6 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   await until(async () => (await bus.kv.keys('channel.media.*')).length >= 2, { what: 'a new media channel' });
   await until(async () => (await selectInfo())?.options?.length >= 2, { what: 'the Media select options' });
   assert.notEqual((await selectInfo()).value, 'program', 'the new media channel is selected');
-
-  // DMX: a second integer universe appears in the picker.
-  await bus.kv.put('channel.dmx.2', { name: 'Second', outputs: [], send: 'change' });
-  await open('dmx/output');
-  await until(async () => (await selectInfo())?.options?.includes('2'), { what: 'DMX universes' });
-  assert.equal((await selectInfo()).hidden, false, 'the universe picker appears with two universes');
-  await evaluate(`(() => { const s = document.querySelector('.pane-toolbar select.tb-select'); s.value = '2'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await until(async () => (await evaluate(`[...document.querySelectorAll('.tb-text')].some((e) => e.textContent.startsWith('U2'))`)), { what: 'the second universe selected' });
 
   // Displays: the panel reads its own catalog (no raw keys such as "displays.add").
   await open('displays/displays');

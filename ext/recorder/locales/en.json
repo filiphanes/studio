@@ -50,7 +50,7 @@
   "recorder.time": "Time",
   "recorder.value": "Value",
   "schemas.patterns": "Recording patterns",
-  "schemas.patterns.description": "NATS key patterns that define what the recorder captures (for example lyrics.> or dmx.>).",
+  "schemas.patterns.description": "NATS key patterns that define what the recorder captures (for example lyrics.> or media.>).",
   "schemas.state": "Recorder state",
   "schemas.state.count": "Events",
   "schemas.state.duration": "Duration",

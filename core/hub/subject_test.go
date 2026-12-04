@@ -25,9 +25,9 @@ func TestMatchSubject(t *testing.T) {
 		{"a.*.>", "a.b", false},
 		{"a.b.c", "a.b", false},
 		{"a.b", "a.b.c", false},
-		{"dmx.fader.*", "dmx.fader.3", true},
-		{"dmx.fader.3", "dmx.fader.3", true},
-		{"dmx.fader.3", "dmx.fader.4", false},
+		{"playout.layer.*", "playout.layer.3", true},
+		{"playout.layer.3", "playout.layer.3", true},
+		{"playout.layer.3", "playout.layer.4", false},
 		{"panel.ograf.>", "panel.ograf.x", true},
 		{"panel.ograf.>", "panel.ografx.x", false},
 	}
@@ -68,7 +68,7 @@ func BenchmarkIsValidKVKey(b *testing.B) {
 func BenchmarkIsValidSubject(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		if !isValidSubject("dmx.master", false) {
+		if !isValidSubject("media.program", false) {
 			b.Fatal("valid subject rejected")
 		}
 	}

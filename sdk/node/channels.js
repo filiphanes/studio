@@ -1,6 +1,6 @@
 /**
  * Channels (ctx.channels): the named, operator-created units of an extension — media channels, OGraf
- * renderers, DMX universes, display windows. Each is one KV record `channel.<ext>.<id>` ({ name?, order?, …its
+ * renderers, playout programs, display windows. Each is one KV record `channel.<ext>.<id>` ({ name?, order?, …its
  * config }), persisted by the hub. Any client adds, edits or removes a channel by writing or deleting that key;
  * the backend brings it up or down. The channel's parameters live under `<ext>.<id>.…` (media.main.file), so
  * every channel of every extension is addressed the same way.

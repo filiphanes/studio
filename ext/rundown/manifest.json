@@ -2,11 +2,11 @@
   "id": "rundown",
   "name": "Rundown",
   "version": "1.0.0",
-  "description": "Show rundown in the QLab/CasparCG style: cue lists in KV where every cue is a flat list of actions — parameter writes, commands and bus messages (a song, a graphic, a lighting look…) — run by a GO playhead, by firing a cue directly and by auto-continue chains. Panels: the cue list with the GO transport, and the editor of the selected cue.",
+  "description": "Show rundown in the QLab/CasparCG style: cue lists in KV where every cue is a flat list of actions — parameter writes, commands and bus messages (a song, a graphic, a media file…) — run by a GO playhead, by firing a cue directly and by auto-continue chains. Panels: the cue list with the GO transport, and the editor of the selected cue.",
   "i18n": {
     "sk": {
       "name": "Rundown",
-      "description": "Rundown šou v štýle QLab/CasparCG: zoznamy narážok v KV, kde každá narážka je zoznam akcií — zápisov parametrov, príkazov a správ na zbernici (pieseň, grafika, svetelná scéna…), spúšťané tlačidlom GO, priamym spustením narážky a automatickým napájaním. Panely: zoznam narážok s ovládaním GO a editor vybranej narážky."
+      "description": "Rundown šou v štýle QLab/CasparCG: zoznamy narážok v KV, kde každá narážka je zoznam akcií — zápisov parametrov, príkazov a správ na zbernici (pieseň, grafika, mediálny súbor…), spúšťané tlačidlom GO, priamym spustením narážky a automatickým napájaním. Panely: zoznam narážok s ovládaním GO a editor vybranej narážky."
     }
   },
   "author": "Studio",

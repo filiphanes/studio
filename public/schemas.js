@@ -6,7 +6,7 @@
  *
  *   schemaFor('media.program.volume')    → { extId: 'media', kind: 'kv', pattern, schema } | null  (a property)
  *   commandSchemaFor('media.playPause')  → { extId: 'media', kind: 'command', pattern, schema, def } | null (its input)
- *   busSchemaFor('dmx.1.output')      → { extId: 'dmx', kind: 'bus', pattern, schema } | null   (a stream)
+ *   busSchemaFor('playout.main.meter')   → { extId: 'playout', kind: 'bus', pattern, schema } | null (a stream)
  *   linkRecords()                        → read-only records whose fields can feed another extension's links
  *   linkTargets(kv)                      → those records resolved to concrete keys (the link menu's suggestions)
  *   schemaT(extId)                       → (key, params) => translated label in the owner's catalog

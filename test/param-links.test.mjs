@@ -9,7 +9,7 @@ import { codeNames, createParamLinks, linkCode, linkRuleId, parseParamLink } fro
 test('addresses: a KV key, optionally with a dotted field path', () => {
   assert.deepEqual(parseParamLink('lyrics.live#text'), { key: 'lyrics.live', path: 'text' });
   assert.deepEqual(parseParamLink('playout.main.layer.10.gate#openThreshold'), { key: 'playout.main.layer.10.gate', path: 'openThreshold' });
-  assert.deepEqual(parseParamLink('dmx.master'), { key: 'dmx.master', path: '' });
+  assert.deepEqual(parseParamLink('media.program.volume'), { key: 'media.program.volume', path: '' });
   assert.deepEqual(parseParamLink('a.b#c.d'), { key: 'a.b', path: 'c.d' });
   assert.equal(parseParamLink(''), null);
   assert.equal(parseParamLink('a.*'), null); // a pattern is not one value
@@ -22,8 +22,8 @@ test('a link is a stable function id and a one-output body', () => {
   assert.equal(linkRuleId(target), linkRuleId(target));
   assert.notEqual(linkRuleId(target), linkRuleId(`${target}x`));
   assert.match(linkRuleId(target), /^link-[0-9a-z]+$/);
-  assert.equal(linkCode(target, 'dmx.master'), `return { "${target}": input["dmx.master"] };`);
-  assert.equal(codeNames(linkCode(target, 'dmx.master'), target), true);
+  assert.equal(linkCode(target, 'media.program.volume'), `return { "${target}": input["media.program.volume"] };`);
+  assert.equal(codeNames(linkCode(target, 'media.program.volume'), target), true);
   assert.equal(codeNames("return { 'x.y#z': 1 };", 'x.y#z'), true);
   assert.equal(codeNames('return { x: 1 };', 'x.y#z'), false);
 });

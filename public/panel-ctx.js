@@ -179,7 +179,7 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
       presenter,
       // File storage of the panel's extension (/files/<id>/…; built-in shell panels use "shared").
       files: createFiles(def.extension ?? 'shared', { bus: scope }),
-      // The browser profile's identity, shared by its tabs (public/station.js): a per-station programmer.
+      // The browser profile's identity, shared by its tabs (public/station.js): per-station state that follows the operator.
       station: {
         get id() {
           return stationId();

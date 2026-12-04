@@ -1,6 +1,6 @@
 /**
  * Channels: every channel in the studio, whatever extension owns it (`channel.<ext>.<id>` records: playout
- * programs, media players, graphics renderers, DMX universes, displays), grouped by owner.
+ * programs, media players, graphics renderers, displays), grouped by owner.
  *
  * Clicking a channel selects it in the layout (`<ext>.channel`, with its record's address), so the Inspector
  * edits it: with the owner's contributed editor when it has one (playout), else as the record's declared schema.

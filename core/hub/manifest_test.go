@@ -32,7 +32,7 @@ func TestDeclarationIssues(t *testing.T) {
 		{"bad command id", `{"commands": {"a.b": {}}}`, 1},
 		{"event", `{"events": {"error": {"data": {"type": "object"}}}}`, 0},
 		{"own stream", `{"events": {"output": {"subject": "media.*.output"}}}`, 0},
-		{"foreign stream", `{"events": {"output": {"subject": "dmx.*.output"}}}`, 1},
+		{"foreign stream", `{"events": {"output": {"subject": "playout.*.output"}}}`, 1},
 		{"own key not persisted", `{"properties": {"media.*.meter": {"type": "number", "persist": false}}}`, 0},
 		{"core key cannot opt out", `{"properties": {"channel.media.*": {"type": "object", "persist": false}}}`, 1},
 		{"persist is not a boolean", `{"properties": {"media.x": {"persist": "no"}}}`, 1},

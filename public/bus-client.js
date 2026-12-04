@@ -3,7 +3,7 @@
  * connected over WebSocket straight to the hub's NATS server, with the small API panels use. Browsers and Node
  * extension backends (sdk/node/host.js) use this same file.
  *
- *   bus.subscribe('dmx.*.output', (data, subject, reply) => …) → unsubscribe()
+ *   bus.subscribe('playout.*.meter', (data, subject, reply) => …) → unsubscribe()
  *   bus.publish('meters.main', levels)                    dropped while offline (ephemeral data); JSON, a
  *                                                         Uint8Array goes as raw bytes (payload.js)
  *   const res = await bus.request('hub.ext.restart', 'lyrics') rejects on timeout, when nobody serves it, or with the

@@ -14,7 +14,7 @@
  *   ograf.<r>.<s>.data.<field>          one graphic data field (updateAction)
  *   ograf.<r>.<s>.link.<field>          a link: the KV key whose value feeds the field, as a string
  *                                       "<key>" or "<key>#<path>" ("lyrics.live#text", "media.program.live#file",
- *                                       "dmx.master"); `$visible` shows/hides the source by the value's
+ *                                       "media.program.volume"); `$visible` shows/hides the source by the value's
  *                                       truthiness ("lyrics.live#visible"). A link survives clearing the source
  *   ograf.<r>.<s>.state                 OUTPUT (read-only): { graphicId, instanceId, name, step, action, loadedAt,
  *                                       activeAt } — what is loaded, written by the backend only

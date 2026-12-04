@@ -21,7 +21,7 @@
   "error.write": "Chyba zápisu",
   "filter": "Filtrovať funkcie…",
   "filterTitle": "Filtrovať podľa názvu, závislosti alebo výstupu",
-  "help.example": "// predvolene KV; bus: (alebo $) pre zbernicový subjekt\nreturn {\n  'dmx.master': input['dmx.group.1.master'] * 0.7,\n  'bus:probe.out': input['bus:probe.in'],\n};",
+  "help.example": "// predvolene KV; bus: (alebo $) pre zbernicový subjekt\nreturn {\n  'media.background.volume': input['media.program.volume'] * 0.7,\n  'bus:probe.out': input['bus:probe.in'],\n};",
   "help.context": "Každý beh dostane aj now (čas hubu v milisekundách) a ctx (ctx.rule a ctx.log).",
   "help.inputs": "Čítajte hodnoty cez input[\"kľúč\"] (KV) alebo input[\"bus:subjekt\"] (zbernica). Prvý beh objaví všetky kľúče, ktoré funkcia číta.",
   "help.limits": "Funkcie sú synchronné, nemajú prístup k sieti ani k súborom, po prekročení limitu im vyprší čas a nemôžu používať async/await. Funkcia, ktorá beží príliš často, sa pozastaví ako možná slučka.",

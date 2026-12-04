@@ -1,14 +1,14 @@
 # Recorder
 
 The generic KV capture layer. It watches the NATS key patterns in `recorder.patterns` and keeps one take of
-everything that changes under them. It deliberately knows nothing about lyrics, DMX, timelines or cues; a
+everything that changes under them. It deliberately knows nothing about lyrics, media, timelines or cues; a
 consumer reads the take through `recorder.events`, or saves it as JSON and processes it elsewhere.
 
 ## State and commands
 
 | Key / subject | Meaning |
 | --- | --- |
-| `recorder.patterns` | Writable array of NATS patterns (`lyrics.>`, `dmx.>`, `channel.>`…). Validated by the backend; an invalid write is restored by the params pipeline and reported as `event.recorder.error`. |
+| `recorder.patterns` | Writable array of NATS patterns (`lyrics.>`, `media.>`, `channel.>`…). Validated by the backend; an invalid write is restored by the params pipeline and reported as `event.recorder.error`. |
 | `recorder.state` | Read-only live status `{ status, startedAt, endedAt, duration, count, epoch, error, playStartedAt, playEndedAt, playDuration }`. `persist: false`, so a hub restart starts idle. |
 | `command.recorder.start` | Start a new take; discards the previous events. Refused while playing. |
 | `command.recorder.stop` | Freeze the take. |

@@ -6,9 +6,9 @@ Logic is the studio's reactive layer: one folding panel, one editor, no input/ou
 
 ```json
 {
-  "name": "House follows the stage fader",
+  "name": "Background follows the program volume",
   "enabled": true,
-  "code": "return { 'dmx.master': input['dmx.group.1.master'] * 0.7 };"
+  "code": "return { 'media.background.volume': input['media.program.volume'] * 0.7 };"
 }
 ```
 

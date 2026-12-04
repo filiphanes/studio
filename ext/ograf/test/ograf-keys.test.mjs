@@ -30,11 +30,11 @@ test('idFrom is the one name-to-id helper: slug, fallback, numeric prefix, dupli
 test('source links are KV key strings: "<key>" or "<key>#<path>"', async () => {
   const { assembleRenderer, formatLink, linkKey, liveChannelOfLink, parseLink, resolveLink } = await import('../state.js');
   assert.deepEqual(parseLink('lyrics.live#text'), { key: 'lyrics.live', path: 'text' });
-  assert.deepEqual(parseLink('dmx.master'), { key: 'dmx.master', path: '' });
+  assert.deepEqual(parseLink('media.program.volume'), { key: 'media.program.volume', path: '' });
   assert.deepEqual(parseLink('probe.rec#a.b'), { key: 'probe.rec', path: 'a.b' });
   for (const bad of ['', 'a b', 'lyrics..live', '#text', 'lyrics.live#', 'lyrics.live#a..b', { presenter: 'lyrics' }, null]) assert.equal(parseLink(bad), null, JSON.stringify(bad));
   assert.equal(formatLink('bible.live', 'ref'), 'bible.live#ref');
-  assert.equal(formatLink('dmx.master'), 'dmx.master');
+  assert.equal(formatLink('media.program.volume'), 'media.program.volume');
   assert.equal(resolveLink({ a: { b: [1, 2] } }, 'a.b.1'), 2);
   assert.equal(resolveLink({ a: 1 }, 'a.b'), undefined);
   assert.equal(resolveLink(5, ''), 5);

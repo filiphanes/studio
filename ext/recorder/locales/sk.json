@@ -50,7 +50,7 @@
   "recorder.time": "Čas",
   "recorder.value": "Hodnota",
   "schemas.patterns": "Vzory záznamu",
-  "schemas.patterns.description": "Vzory NATS kľúčov, ktoré určujú, čo záznamník zachytáva (napríklad lyrics.> alebo dmx.>).",
+  "schemas.patterns.description": "Vzory NATS kľúčov, ktoré určujú, čo záznamník zachytáva (napríklad lyrics.> alebo media.>).",
   "schemas.state": "Stav záznamníka",
   "schemas.state.count": "Udalosti",
   "schemas.state.duration": "Trvanie",

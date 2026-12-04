@@ -176,7 +176,6 @@
   "common.backendDown": "Backend neodpovedá. Skontrolujte správcu rozšírení.",
   "layout.td-desk": "Réžia TD",
   "layout.audio-engineer": "Zvukár",
-  "layout.lighting": "Osvetlenie",
   "layout.worship": "Bohoslužba",
   "bus.nats": "NATS: {url}",
   "bus.natsKv": "JetStream KV vedro: {bucket}",

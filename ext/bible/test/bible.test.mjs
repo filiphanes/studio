@@ -8,9 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../public/bus-client.js';
+import { BusClient } from '../../../public/bus-client.js';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 // The Bible data of web-overlays, read only (the backend never writes it).
 const BIBLE = path.resolve(process.env.BIBLE_ROOT ?? path.join(ROOT, '..', 'web-overlays'));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -52,7 +52,7 @@ async function until(fn, { timeout = 10_000, interval = 50, what = 'condition' }
 
 async function startHub({ seed } = {}) {
   if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run npm run test:ograf`);
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-bible-dmx-'));
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-bible-'));
   if (seed) {
     await fsp.mkdir(path.join(home, 'data'), { recursive: true });
     await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ savedAt: new Date().toISOString(), kv: seed }));

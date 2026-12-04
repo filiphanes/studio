@@ -8,8 +8,8 @@
  * dependencies through `input["…"]` and returns an object of outputs:
  *
  *   return {
- *     "dmx.master": input["dmx.group.1.master"] * 0.7,   // KV by default
- *     "bus:probe.out": input["bus:probe.in"],              // bus with the bus: prefix
+ *     "media.background.volume": input["media.program.volume"] * 0.7,   // KV by default
+ *     "bus:probe.out": input["bus:probe.in"],                            // bus with the bus: prefix
  *   };
  *
  * The first evaluation is also the dependency registration: every key read through `input` is watched,

@@ -224,7 +224,7 @@ test(
                 { address: 'ograf.main.breaking-news.playing', value: true },
               ],
             },
-            { id: 'cue-l', title: 'Stage look', actions: [{ address: 'dmx.playback.1.cue', value: '1' }] },
+            { id: 'cue-l', title: 'Walk-in loop', actions: [{ address: 'media.program.file', value: '/files/ograf/media/walk-in.mp4' }] },
             { id: 'cue-n', title: 'Sound check', actions: [] },
             {
               id: 'cue-d',
@@ -287,7 +287,7 @@ test(
     await until(() => page1.eval(`document.querySelectorAll('.rd-rows > .rd-cue').length === 6`), { what: 'the cue rows to render' });
     assert.deepEqual(
       await page1.eval(`[...document.querySelectorAll('.rd-rows .rd-cue .rd-t')].map((e) => e.textContent)`),
-      ['Opening graphic', 'First song', 'Breaking news', 'Stage look', 'Sound check', 'Spare verse'],
+      ['Opening graphic', 'First song', 'Breaking news', 'Walk-in loop', 'Sound check', 'Spare verse'],
     );
     assert.equal(await page1.eval(`document.querySelector('.rd-go-hdr').title`), 'Next: Opening graphic (Space)');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue.off').length`), 1, 'the disabled cue is dimmed');
@@ -407,7 +407,7 @@ test(
     const cueItems = `(async () => (await import('@studio/extensions')).contributions('rundown.cue').map((e) => e.extension + '.' + e.id))()`;
     await until(async () => {
       const ids = await page1.eval(cueItems);
-      return ['lyrics.song', 'bible.verse', 'ograf.graphic', 'dmx.cue', 'dmx.go'].every((id) => ids?.includes(id));
+      return ['lyrics.song', 'bible.verse', 'ograf.graphic', 'media.media'].every((id) => ids?.includes(id));
     }, { what: 'contributed cue items' });
 
     // Clicking a row selects it: the Inspector renders the structured editor for its flat actions.
@@ -514,11 +514,10 @@ test(
       return actions.some((a) => a.address === 'ograf.main.breaking-news.graphic' && a.value === 'title-card') && actions.some((a) => a.address === 'ograf.main.breaking-news.data.title');
     }, { what: 'the new graphic data actions' });
 
-    // The fourth cue is a light: its level is the DMX schema's 0–1 value; the channel is in the address.
+    // The fourth cue takes a media file: the channel is in the address, the field is the Media schema's file.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].click()`);
-    await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'dmx.playback.1.cue'`), { what: 'the light cue editor' });
-    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-action-b input[type=number]')].map((i) => i.value)`), []);
-    assert.equal(await page1.eval(`document.querySelector('.rd-action-b .sc-field-label b')?.textContent`), 'Cue');
+    await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'media.program.file'`), { what: 'the media cue editor' });
+    assert.equal(await page1.eval(`document.querySelector('.rd-action-b .sc-field-label b')?.textContent`), 'File');
 
     // The actions are the form's generic list: its own Add opens the registered cue items in menu order, with the
     // generic Address item last (no Add button in the header).
@@ -541,17 +540,18 @@ test(
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[4].querySelector('.rd-t').textContent`), 'Cue', 'an emptied title falls back to the derived name');
     // Other extensions may register more items; these keep their relative order and Address stays last.
     const addOpts = await addMenuLabels();
-    const known = ['Song', 'Verse', 'Graphic', 'DMX cue', 'DMX GO'];
+    const known = ['Song', 'Verse', 'Graphic'];
     assert.deepEqual(addOpts.filter((x) => known.includes(x)), known, `cue items in menu order (got ${JSON.stringify(addOpts)})`);
+    assert.ok(addOpts.includes('Media'), 'the Media item is offered');
     assert.equal(addOpts.at(-1), 'Address');
     await page1.shot('03b-empty-cue');
 
     // Contributions follow the extension: disabling it takes its item out of the Add menu, enabling brings it back.
     const menuHas = async (title) => (await addMenuLabels()).includes(title);
-    await bus.request('hub.ext.toggle', { id: 'dmx', enabled: false });
-    await until(async () => !(await menuHas('DMX cue')) && !(await menuHas('DMX GO')), { what: 'the DMX items gone with their extension' });
-    await bus.request('hub.ext.toggle', { id: 'dmx', enabled: true });
-    await until(async () => (await menuHas('DMX cue')) && (await menuHas('DMX GO')), { what: 'the DMX items back' });
+    await bus.request('hub.ext.toggle', { id: 'media', enabled: false });
+    await until(async () => !(await menuHas('Media')), { what: 'the Media item gone with its extension' });
+    await bus.request('hub.ext.toggle', { id: 'media', enabled: true });
+    await until(async () => await menuHas('Media'), { what: 'the Media item back' });
 
     // The cue menu is the shared ui-kit picker: keyboard open focuses its first item, Esc closes it and
     // returns focus to the trigger, and the whole menu stays inside the viewport.

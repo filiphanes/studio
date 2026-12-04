@@ -8,7 +8,7 @@ import (
 // The reset endpoint is only allowed to return the embedded factory records: every bundled layout resolves,
 // an unknown id does not, and the record keeps its own id and builtIn marker.
 func TestBuiltInLayout(t *testing.T) {
-	for _, id := range []string{"td-desk", "light", "worship", "graphics", "audio", "engineering"} {
+	for _, id := range []string{"td-desk", "worship", "graphics", "audio", "engineering"} {
 		raw, ok := builtInLayout(id)
 		if !ok {
 			t.Fatalf("built-in layout %q not found", id)

@@ -176,7 +176,6 @@
   "common.backendDown": "The backend is not responding. Check the Extension Manager.",
   "layout.td-desk": "TD Desk",
   "layout.audio-engineer": "Audio Engineer",
-  "layout.lighting": "Lighting",
   "layout.worship": "Worship",
   "bus.nats": "NATS: {url}",
   "bus.natsKv": "JetStream KV bucket: {bucket}",

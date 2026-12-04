@@ -82,7 +82,7 @@
   "ext.avg": "Avg ms",
   "channels.filter": "Filter channels",
   "channels.none": "No channels",
-  "channels.noneHint": "Extensions add channels: playout programs, media players, graphics renderers, DMX universes.",
+  "channels.noneHint": "Extensions add channels: playout programs, media players, graphics renderers, display windows.",
   "channels.noMatch": "No channel matches the filter",
   "channels.openOutput": "Open {page} in a new tab"
 }

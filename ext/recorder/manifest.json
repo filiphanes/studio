@@ -2,11 +2,11 @@
   "id": "recorder",
   "name": "Recorder",
   "version": "1.0.0",
-  "description": "Universal KV recorder: watch any NATS key patterns, record a take of their changes, replay it or save it as JSON, and inspect it in a live event table. It knows nothing about lyrics, DMX or timelines.",
+  "description": "Universal KV recorder: watch any NATS key patterns, record a take of their changes, replay it or save it as JSON, and inspect it in a live event table. It knows nothing about lyrics, media or timelines.",
   "i18n": {
     "sk": {
       "name": "Záznamník",
-      "description": "Univerzálny záznamník KV: sleduje ľubovoľné vzory NATS kľúčov, zaznamenáva zmeny do záznamu, prehrá ho alebo uloží ako JSON a zobrazuje udalosti v živej tabuľke. O textoch, DMX ani časových osiach nič nevie."
+      "description": "Univerzálny záznamník KV: sleduje ľubovoľné vzory NATS kľúčov, zaznamenáva zmeny do záznamu, prehrá ho alebo uloží ako JSON a zobrazuje udalosti v živej tabuľke. O textoch, médiách ani časových osiach nič nevie."
     }
   },
   "author": "Studio",
@@ -28,7 +28,6 @@
       },
       "default": [
         "lyrics.>",
-        "dmx.>",
         "media.>",
         "ograf.>",
         "rundown.>"

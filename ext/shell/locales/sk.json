@@ -84,7 +84,7 @@
   "ext.avg": "Ø ms",
   "channels.filter": "Filtrovať kanály",
   "channels.none": "Žiadne kanály",
-  "channels.noneHint": "Kanály pridávajú rozšírenia: programy playoutu, prehrávače médií, renderery grafiky, univerzá DMX.",
+  "channels.noneHint": "Kanály pridávajú rozšírenia: programy playoutu, prehrávače médií, renderery grafiky, okná displejov.",
   "channels.noMatch": "Filtru nezodpovedá žiadny kanál",
   "channels.openOutput": "Otvoriť {page} na novej karte"
 }

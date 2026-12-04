@@ -4,12 +4,12 @@
  * two layouts (or a kiosk panel page) never share a pick, and returning to a layout finds its selection again.
  *
  * An item is a plain object `{ kind, channel?, id?, ids?, … }`. `kind` is namespaced by the owning extension
- * (`ograf.source`, `playout.layer`, `rundown.cue`, `dmx.fixture`); `channel` and `id` name the thing within it;
+ * (`ograf.source`, `playout.layer`, `rundown.cue`, `media.channel`); `channel` and `id` name the thing within it;
  * `ids` carries a multi-selection; any other field is the owner's own (a layer's `focus`). An item that names one
  * KV record may also carry `address` (the key), which lets generic tools edit it from its declared schema.
  *
  * The store keeps the current item and, per extension, the last item it selected: picking a graphic source
- * makes it current without dropping the lighting programmer's fixtures (`get('dmx')` still has them).
+ * makes it current without dropping the rundown's cue (`get('rundown')` still has it).
  *
  * View state only: never in KV, never shared between stations.
  */

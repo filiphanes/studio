@@ -1,6 +1,6 @@
 /**
  * Bus payloads and KV values are JSON. One exception keeps binary streams cheap: a Uint8Array is sent as raw bytes
- * marked `Content-Type: application/octet-stream` (a DMX universe, a meter frame). The standard header also marks
+ * marked `Content-Type: application/octet-stream` (an audio meter frame). The standard header also marks
  * text:
  *
  *   (no header) / application/json (or …+json)   JSON
@@ -47,7 +47,7 @@ function lenient(bytes) {
  *
  * Raw bytes are returned as a view of the payload rather than a copy: nats.js hands out a fresh frame
  * per WebSocket message (a message's payload is a `subarray` of it) and never writes into it again, so
- * the view is stable for as long as anyone holds it — and a meter/DMX frame is no longer copied per
+ * the view is stable for as long as anyone holds it — and a meter frame is no longer copied per
  * delivery. Treat it as read-only, like every other decoded value.
  *
  * @param {Uint8Array} bytes  @param {string|null|undefined} contentType

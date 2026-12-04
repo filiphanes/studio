@@ -2,7 +2,7 @@
  * Station identity: the browser profile a panel runs in, shared by every tab of one browser.
  *
  * `studio.station` is a random UUID (dashes kept) that survives reloads and is the same in two tabs, so a
- * per-station programmer record (`dmx.programmer.<station>`) follows the operator rather than the tab.
+ * per-station record (`<ext>.<thing>.<station>`) follows the operator rather than the tab.
  * `studio.name` is the operator name the shell's presence already uses. Storage access is wrapped: private
  * mode may throw, and then one id lives in this module for the page.
  */

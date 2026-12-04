@@ -22,7 +22,7 @@ export function mount(el, ctx) {
   let off = null;
   let patternInput = null;
 
-  // Binary payloads (meter frames, DMX universes) show as hex.
+  // Binary payloads (audio meter frames) show as hex.
   const hex = (b, max) => {
     const shown = Array.from(b.subarray(0, max), (x) => x.toString(16).padStart(2, '0')).join(' ');
     return `‹${b.length} B${b.length ? `: ${shown}${b.length > max ? ' …' : ''}` : ''}›`;
