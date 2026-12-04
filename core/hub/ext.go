@@ -2,6 +2,10 @@ package hub
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -72,6 +76,10 @@ type Manager struct {
 	// open station the module it loaded before).
 	firstRev int
 
+	// filesSecret signs each backend's files token (FilesToken): a backend may rename and delete anywhere in its
+	// own namespace, a browser only in the folders the manifest manages. New every hub run.
+	filesSecret []byte
+
 	mu           sync.RWMutex
 	exts         map[string]*extension
 	shuttingDown bool
@@ -90,8 +98,31 @@ type httpRoute struct {
 }
 
 func newManager(cfg *Config, kv *KV, nc *nats.Conn, pers *Persist, log *Logger) *Manager {
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		panic(err) // the system has no randomness: nothing else here would be safe either
+	}
 	return &Manager{cfg: cfg, dir: cfg.ExtDir, kv: kv, nc: nc, pers: pers, log: log, exts: map[string]*extension{},
-		firstRev: int(time.Now().UnixMilli())}
+		firstRev: int(time.Now().UnixMilli()), filesSecret: secret}
+}
+
+// FilesToken is the token that lets namespace ns's own backend change any of its files (STUDIO_FILES_TOKEN).
+func (m *Manager) FilesToken(ns string) string {
+	mac := hmac.New(sha256.New, m.filesSecret)
+	mac.Write([]byte("files:" + ns))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// ManagedFolders is the manifest's `files.managed` for namespace ns: the folders where any client may rename and
+// delete. declared is false when the extension says nothing (every path is open, as before) or ns is not one.
+func (m *Manager) ManagedFolders(ns string) (folders []string, declared bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	ext := m.exts[ns]
+	if ext == nil || ext.manifest.Files.Managed == nil {
+		return nil, false
+	}
+	return append([]string(nil), ext.manifest.Files.Managed...), true
 }
 
 func (m *Manager) Init() error {

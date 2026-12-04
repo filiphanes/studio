@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,8 +25,10 @@ import (
 )
 
 // File storage: one folder per namespace (extension id or "shared") under the files folder, served at
-// /files/<ns>/… (GET with Range/ETag, HEAD, PUT, DELETE, JSON directory listings). Every write or delete is
-// announced as the event event.<ns>.file ({ data: { op, path } }, see events.go). Same behavior as server/files.js, which Node backends use as ctx.files.
+// /files/<ns>/… (GET with Range/ETag, HEAD, PUT, DELETE, PATCH {"name"} to rename in place, JSON directory listings).
+// An extension that declares `files.managed` folders limits renames and deletes by other clients to them (mayChange).
+// Every write, delete or rename is announced as the event event.<ns>.file ({ data: { op, path, from? } }, see
+// events.go). Same behavior as server/files.js, which Node backends use as ctx.files.
 
 var nsRe = regexp.MustCompile(`(?i)^[a-z0-9][a-z0-9_-]{0,63}$`)
 
@@ -34,6 +37,47 @@ type FileStore struct {
 	maxBytes    int64
 	nc          *nats.Conn
 	isNamespace func(string) bool
+	// managed is the manifest's files.managed of a namespace (nil: no rule); ownerToken the token of its backend.
+	managed    func(ns string) (folders []string, declared bool)
+	ownerToken func(ns string) string
+}
+
+// FilesTokenHeader carries a backend's STUDIO_FILES_TOKEN (sdk/node/files.js sends it for its own namespace).
+const FilesTokenHeader = "x-studio-files-token"
+
+// mayChange: a rename or a delete of clean (a path in ns) is allowed when the extension declares no managed
+// folders, when clean is inside one of them (never the folder itself), or when the request carries the
+// namespace's backend token. Every other client gets 403, so a managed namespace cannot be changed outside its
+// folders through this API, whatever a panel offers.
+func (s *FileStore) mayChange(r *http.Request, ns, clean string) error {
+	if s.managed == nil {
+		return nil
+	}
+	folders, declared := s.managed(ns)
+	if !declared {
+		return nil
+	}
+	for _, f := range folders {
+		f = strings.Trim(f, "/")
+		if f != "" && strings.HasPrefix(clean, f+"/") {
+			return nil
+		}
+	}
+	if s.ownerToken != nil {
+		if got := r.Header.Get(FilesTokenHeader); got != "" && hmac.Equal([]byte(got), []byte(s.ownerToken(ns))) {
+			return nil
+		}
+	}
+	return ferr(403, "only files inside "+strings.Join(folders, ", ")+" can be renamed or deleted here")
+}
+
+// checkChange resolves rel and applies mayChange.
+func (s *FileStore) checkChange(r *http.Request, ns, rel string) error {
+	_, clean, err := s.resolve(ns, rel)
+	if err != nil {
+		return err
+	}
+	return s.mayChange(r, ns, clean)
 }
 
 type fileError struct {
@@ -227,6 +271,48 @@ func (s *FileStore) remove(ns, rel string) (map[string]any, error) {
 	return map[string]any{"path": clean, "deleted": true}, nil
 }
 
+// renameBad: what a new name may not contain. A name is one plain path segment: no separator, no NUL, no control
+// characters; "." and ".." and hidden names (a leading dot) are refused separately.
+var renameBad = regexp.MustCompile(`[/\\\x00-\x1f\x7f]`)
+
+// rename gives a file or folder a new name in the folder it is in. The new name is one plain path segment, so a
+// rename never moves anything to another folder, let alone out of the namespace, and it never replaces an existing
+// file or folder (409); only a change of letter case of the same entry is allowed onto "itself".
+func (s *FileStore) rename(ns, rel, name string) (map[string]any, error) {
+	abs, clean, err := s.resolve(ns, rel)
+	if err != nil {
+		return nil, err
+	}
+	if clean == "" {
+		return nil, ferr(400, "refusing to rename the namespace")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") || renameBad.MatchString(name) || len(name) > 255 {
+		return nil, ferr(400, "invalid name")
+	}
+	src, err := os.Lstat(abs)
+	if err != nil {
+		return nil, ferr(404, "not found")
+	}
+	dir := ""
+	if i := strings.LastIndexByte(clean, '/'); i >= 0 {
+		dir = clean[:i+1]
+	}
+	to := dir + name
+	dst := filepath.Join(filepath.Dir(abs), name)
+	if to == clean {
+		return map[string]any{"path": clean, "from": clean, "url": fileURL(ns, clean)}, nil
+	}
+	if st, err := os.Lstat(dst); err == nil && !(strings.EqualFold(to, clean) && os.SameFile(src, st)) {
+		return nil, ferr(409, "a file or folder has that name")
+	}
+	if err := os.Rename(abs, dst); err != nil {
+		return nil, err
+	}
+	s.announce(ns, map[string]any{"op": "rename", "path": to, "from": clean})
+	return map[string]any{"path": to, "from": clean, "url": fileURL(ns, to)}, nil
+}
+
 func (s *FileStore) announce(ns string, v map[string]any) {
 	publishEvent(s.nc, ns, "file", Event{Data: v})
 }
@@ -285,7 +371,30 @@ func (s *FileStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(201, meta)
 		return
 	case http.MethodDelete:
+		if err := s.checkChange(r, ns, rel); err != nil {
+			fail(err)
+			return
+		}
 		meta, err := s.remove(ns, rel)
+		if err != nil {
+			fail(err)
+			return
+		}
+		send(200, meta)
+		return
+	case http.MethodPatch:
+		var body struct {
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+			fail(ferr(400, `expected {"name": "<new name>"}`))
+			return
+		}
+		if err := s.checkChange(r, ns, rel); err != nil {
+			fail(err)
+			return
+		}
+		meta, err := s.rename(ns, rel, body.Name)
 		if err != nil {
 			fail(err)
 			return
@@ -294,7 +403,7 @@ func (s *FileStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case http.MethodGet, http.MethodHead:
 	default:
-		w.Header().Set("allow", "GET, HEAD, PUT, DELETE")
+		w.Header().Set("allow", "GET, HEAD, PUT, DELETE, PATCH")
 		send(405, map[string]any{"error": "method not allowed"})
 		return
 	}

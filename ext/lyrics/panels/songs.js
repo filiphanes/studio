@@ -7,7 +7,8 @@
  *  - With a query: the matching songs, each with the folder it lives in.
  *  - Click loads the song into the Verses panel; double-click loads it and goes live; + adds it to the end of the
  *    Rundown open in this layout (the same cue a drag makes). The row's context menu (right-click, a long press)
- *    offers the same three; a folder's opens it.
+ *    offers the same three, then Rename… (the title; the file keeps its format and folder) and Delete (hold); a
+ *    folder's opens, renames or deletes it. Rundown cues of a renamed song follow it.
  *  - Upload (files dropped on the list, or the button of an empty folder) adds .txt/.md/.xml/.json song files to
  *    the open folder; a file of the same name is replaced. The backend checks that each file reads as verses.
  *  - Song order lives in the Rundown; this panel is for ad-hoc songs and browsing.
@@ -121,8 +122,36 @@ export function mount(el, ctx) {
       span({ class: 'lyr-fname' }, f.name),
       span({ class: 'lyr-fcount' }, String(f.count)),
     );
-    return withMenu(row, () => [{ icon: 'folder', label: t('songs.open'), onClick: () => openLevel(f.path) }]);
+    return withMenu(row, () => [{ icon: 'folder', label: t('songs.open'), onClick: () => openLevel(f.path) }, ...manage(row, { path: f.path, name: f.name, folder: true })]);
   };
+
+  // ── rename and delete (the backend keeps both inside the song library) ──
+  const failed = (err) => ctx.toast?.(t('songs.failed', { error: err.message }), 'error');
+  const rename = async (anchor, item) => {
+    const typed = await ctx.ui.promptPopover(anchor, { label: t(item.folder ? 'songs.renameFolder' : 'songs.renameSong'), value: item.name, okLabel: t('songs.renameOk'), cancelLabel: t('songs.cancel') });
+    const name = String(typed ?? '').trim();
+    if (!name || name === item.name) return;
+    try {
+      const res = await L.rename(item.path, name);
+      if (item.folder && level.val && (level.val === item.path || level.val.startsWith(`${item.path}/`))) openLevel(res.path + level.val.slice(item.path.length));
+      reload();
+    } catch (err) {
+      failed(err);
+    }
+  };
+  const remove = async (item) => {
+    try {
+      await L.remove(item.path);
+      reload();
+    } catch (err) {
+      failed(err);
+    }
+  };
+  const manage = (row, item) => [
+    '-',
+    { icon: 'edit', label: t('songs.rename'), onClick: () => rename(row, item) },
+    { icon: 'trash', label: t(item.folder ? 'songs.deleteFolder' : 'songs.delete'), hold: true, onClick: () => remove(item) },
+  ];
 
   /** Append the song to the Rundown as a song cue (ui-kit's cue sink: this panel never names the Rundown). */
   const addToRundown = async (s) => {
@@ -164,6 +193,7 @@ export function mount(el, ctx) {
       { icon: 'lyrics', label: t('songs.load'), onClick: () => L.load(s.path) },
       { icon: 'play', label: t('songs.loadAndGo'), onClick: () => L.loadAndGo(s.path) },
       { icon: 'plus', label: t('songs.addToRundown'), onClick: () => addToRundown(s) },
+      ...manage(row, { path: s.path, name: s.title }),
     ]);
   };
 
@@ -295,6 +325,10 @@ export function mount(el, ctx) {
     if (query.val.trim()) search(query.val);
   };
   ctx.bus.on('status', (s) => s === 'online' && reload());
+  // Another station renamed or deleted something: the lists follow.
+  const reloadSoon = debounce(() => reload(), 120);
+  ctx.bus.subscribe('event.lyrics.renamed', reloadSoon);
+  ctx.bus.subscribe('event.lyrics.deleted', reloadSoon);
   ctx.backend.onChange((up) => up && reload()); // a backend that starts after the panel opened
   reload();
   if (query.val) search(query.val);

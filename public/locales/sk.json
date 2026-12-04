@@ -244,5 +244,6 @@
   "sc.palettePlaceholder": "Napíšte príkaz…",
   "sc.paletteEmpty": "Nie sú dostupné žiadne príkazy.",
   "sc.paletteNoResults": "Žiadny príkaz nezodpovedá.",
-  "commands.failed": "{command} zlyhal: {error}"
+  "commands.failed": "{command} zlyhal: {error}",
+  "hold.hint": "Podržte na potvrdenie"
 }

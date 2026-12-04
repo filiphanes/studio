@@ -21,6 +21,7 @@
  */
 import van from 'vanjs-core';
 import { icon, iconEl } from './icons.js';
+import { t } from './i18n.js';
 
 export { icon, iconEl };
 const PROPS = new Set(['value', 'checked', 'disabled', 'hidden', 'selected', 'textContent', 'htmlFor', 'tabIndex', 'type', 'placeholder', 'min', 'max', 'step']);
@@ -412,6 +413,16 @@ export function fmtNum(v, digits = 2) {
  */
 export function holdable(btn, { ms = 550, onConfirm, onShort = null } = {}) {
   if (!btn || typeof onConfirm !== 'function') return btn;
+  // A plain click does nothing but say so: the control shows "Hold to confirm" for a moment (and as its tooltip).
+  if (!btn.title) btn.title = t('hold.hint');
+  let hintTimer = 0;
+  const hint = () => {
+    btn.dataset.holdHint = t('hold.hint');
+    btn.classList.add('hold-hint');
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => btn.classList.remove('hold-hint'), 1600);
+  };
+  onShort ??= hint;
   let timer = null;
   let raf = 0;
   let origin = null;
@@ -437,6 +448,7 @@ export function holdable(btn, { ms = 550, onConfirm, onShort = null } = {}) {
   };
   const start = () => {
     if (timer || btn.disabled) return;
+    btn.classList.remove('hold-hint');
     btn.classList.add('holding');
     const t0 = performance.now();
     timer = setTimeout(() => stop(true), ms);
@@ -642,19 +654,22 @@ export const hasCueDrop = (e) => !!e.dataTransfer?.types?.includes(CUE_DROP);
 /**
  * "Add to the rundown" without a drag: a panel that offers content calls addCue(payload) with the same payload
  * it drags; a panel that collects cues (the Rundown) registers with onCueAdd(fn) while it is mounted. Neither
- * names the other. The last registered collector wins; addCue resolves what it returned ({ title, rundown }),
- * or null when no collector is mounted in this page or it refused the payload.
+ * names the other. The last registered collector wins; with none mounted in this page, the shell's cue service
+ * (setCueService: the backend an extension declares as `shell.cueTarget`) appends the cue, so no Rundown panel
+ * has to be open. addCue resolves { title, rundown }, or null when nothing took the payload.
  */
 const cueSinks = new Set();
+let cueService = null; // { available(), add(payload) }
 export function onCueAdd(fn) {
   cueSinks.add(fn);
   return () => cueSinks.delete(fn);
 }
-export const canAddCue = () => cueSinks.size > 0;
+export const setCueService = (service) => void (cueService = service);
+export const canAddCue = () => cueSinks.size > 0 || !!cueService?.available();
 export async function addCue(payload) {
   const sink = [...cueSinks].at(-1);
-  if (!sink) return null;
-  return (await sink(payload)) || null;
+  if (sink) return (await sink(payload)) || null;
+  return cueService?.available() ? (await cueService.add(payload)) || null : null;
 }
 
 /** The dropped cue payload ({ item, … }), or null. */

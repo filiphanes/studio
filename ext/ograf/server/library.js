@@ -1,7 +1,9 @@
 /**
  * The graphics library: every *.ograf.json under the graphics roots (files/ograf/graphics and
  * files/ograf/paper-shaders), rescanned when files change, plus the manifest helpers the operations need
- * (defaults, action durations, adopting a returned state). `hidden` is the Server API's DELETE state.
+ * (defaults, action durations, adopting a returned state). `hidden` is the Server API's DELETE state (KV
+ * config.ograf.hidden; the Graphics panel's Delete); `names` the operator's names for graphics (KV config.ograf.names,
+ * the panel's Rename). The manifest stays what its file says; `nameOf(g)` is the name to show everywhere.
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -34,6 +36,9 @@ export function createLibrary(ctx, og) {
   /** id → { manifest, presets, baseUrl, file, abs, mtime, birthtime } */
   const graphics = new Map();
   const hidden = new Set(); // graphics deleted through the Server API: hidden and unloadable
+  const names = new Map(); // id → the name the operator gave it (config.ograf.names)
+  /** The name a graphic shows: the operator's, else its manifest's, else its id. */
+  const nameOf = (g) => names.get(g.manifest.id) || g.manifest.name || g.manifest.id;
 
   /**
    * Factory presets are read-only entries in a graphic's manifest:
@@ -141,7 +146,7 @@ export function createLibrary(ctx, og) {
   const absUrl = (g, file) => (/^(https?:)?\/\//.test(file) || file.startsWith('/') ? file : g.baseUrl + file.replace(/^\.\//, ''));
   const listInfo = (g) => ({
     id: g.manifest.id,
-    name: g.manifest.name ?? g.manifest.id,
+    name: nameOf(g),
     ...(g.manifest.description ? { description: g.manifest.description } : {}),
     ...(Array.isArray(g.manifest.thumbnails) ? { thumbnails: g.manifest.thumbnails } : {}),
   });
@@ -233,6 +238,12 @@ export function createLibrary(ctx, og) {
         ctx.events.emit('graphics');
         ctx.events.emit('presets'); // a hidden graphic's factory presets leave the list
       }),
+      kv.watch('config.ograf.names', (_k, v) => {
+        names.clear();
+        for (const [id, name] of Object.entries(v && typeof v === 'object' && !Array.isArray(v) ? v : {})) if (typeof name === 'string' && name.trim()) names.set(id, name.trim());
+        ctx.events.emit('graphics');
+        ctx.events.emit('presets'); // presets show their graphic's name
+      }),
     );
     await scan();
     offs.push(ctx.files.onChange((e) => inGraphicsRoot(e?.path) && rescanSoon()));
@@ -255,6 +266,8 @@ export function createLibrary(ctx, og) {
   return {
     graphics,
     hidden,
+    names,
+    nameOf,
     scan,
     visibleGraphics,
     getGraphic,

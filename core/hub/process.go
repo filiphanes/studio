@@ -129,6 +129,7 @@ func (m *Manager) childEnv(ext *extension, spec *launchSpec) []string {
 		fmt.Sprintf("STUDIO_NATS_WS_URL=ws://127.0.0.1:%d", m.cfg.natsWSPort),
 		"STUDIO_KV_BUCKET="+m.cfg.KVBucket,
 		"STUDIO_FILES_DIR="+m.cfg.FilesDir,
+		"STUDIO_FILES_TOKEN="+m.FilesToken(ext.id),
 		fmt.Sprintf("STUDIO_HTTP_URL=http://127.0.0.1:%d", m.cfg.Port),
 		"STUDIO_HOME="+m.cfg.Home,
 	)

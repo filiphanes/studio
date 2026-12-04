@@ -752,7 +752,10 @@ test('Server API clear, step, duration, custom action and epoch details follow t
   const score = await load(4, 'scoreboard');
   calls.length = 0;
   const played = await request('ograf.play', { renderer: 'main', graphicInstanceId: score.graphicInstanceId, key: 'scoreboard', layer: 4, delta: 2 });
-  assert.deepEqual(calls.find((c) => c.method === 'playAction')?.params, { delta: 2 });
+  // The step's origin on the hub clock rides along as OGraf vendor timing (`v_timing.atEpoch`, whole ms).
+  const { v_timing: timing, ...stepParams } = calls.find((c) => c.method === 'playAction')?.params ?? {};
+  assert.deepEqual(stepParams, { delta: 2 });
+  assert.ok(Number.isInteger(timing?.atEpoch) && Math.abs(timing.atEpoch - Date.now()) < 5000, 'the step carries its hub-clock origin');
   assert.equal(played.currentStep, 1);
   assert.equal((await byId(score.graphicInstanceId)).step, 1);
   calls.length = 0;

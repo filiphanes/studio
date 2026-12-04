@@ -87,7 +87,7 @@ func Run(ctx context.Context, cfg *Config, log *Logger) error {
 	h.ext = newManager(cfg, h.kv, h.nc, h.pers, log)
 	h.files = &FileStore{root: cfg.FilesDir, maxBytes: cfg.FilesMaxBytes, nc: h.nc, isNamespace: func(ns string) bool {
 		return ns == "shared" || h.ext.HasExtension(ns)
-	}}
+	}, managed: h.ext.ManagedFolders, ownerToken: h.ext.FilesToken}
 	h.ui = &uiDelivery{root: cfg.Root, ext: h.ext}
 
 	h.http = &http.Server{Handler: h.handler(), ReadHeaderTimeout: 10 * time.Second}

@@ -2,7 +2,8 @@
  * Bible Operator panel (./operator.js), built with VanJS from the shared modules.
  *
  * REFERENCE: type "Jn 3,16-18" or "1 Kor 13" and press Enter to go live, or click verses.
- *   Shift+click extends the selection into a range.
+ *   Shift+click extends the selection into a range; Alt+click selects without going live.
+ *   Shift+Enter (or +) puts what is typed into the Rundown instead: "Jn 3,16-18; Rim 8,28" is one cue per passage.
  * WORDS: full-text search through web-overlays' prebuilt binary index.
  * Keys (panel focused, outside inputs): → ↓ Space next · ← ↑ previous · B blank · Esc clear.
  */
@@ -13,6 +14,7 @@ const CSS = `
 .scr { outline:none; }
 .scr-tsel { width:82px; min-width:52px; flex:0 1 82px; }
 .scr-q { flex:0 1 220px; }
+.scr-per { width:58px; min-width:46px; flex:0 1 58px; }
 .scr-seg { display:flex; flex:none; height:24px; border:1px solid var(--border); border-radius:0; overflow:hidden; }
 .scr-seg button { padding:0 5px; height:22px; line-height:22px; font:700 10.5px var(--sans); letter-spacing:.1em; color:var(--text-faint); cursor:pointer; }
 .scr-seg button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
@@ -73,6 +75,45 @@ export function mount(el, ctx) {
     const res = await ctx.ui.addCue({ item: 'bible.verse', value: ref, title });
     if (res) ctx.toast?.(msg('added', { title, rundown: res.rundown ?? '' }), 'info');
     else if (!ctx.ui.canAddCue()) ctx.toast?.(msg('noRundown'), 'warn');
+  };
+  /**
+   * Prepare without going live: every reference in the typed text ("Jn 3,16-18; Rim 8,28", one per line from pasted
+   * notes) becomes a verse cue, in order; with nothing typed, the selected verses. Each is resolved first, so a cue
+   * holds the canonical reference and a readable title.
+   */
+  const addTyped = async () => {
+    const parts = q.val.split(/[;\n]+/).map((x) => x.trim()).filter(Boolean);
+    if (!parts.length) {
+      const v = view.val;
+      const s = sel.val;
+      if (!v || !s) return ctx.toast?.(msg('addNothing'), 'warn');
+      return addToRundown(refOf(v.book, v.chapter, s.from, s.to), `${v.bookName} ${v.chapter},${s.from}${s.to > s.from ? `-${s.to}` : ''}`);
+    }
+    if (!ctx.ui.canAddCue()) return ctx.toast?.(msg('noRundown'), 'warn');
+    const missed = [];
+    let added = 0;
+    let rundown = '';
+    for (const part of parts) {
+      const r = await api.lookup({ q: part, t: t.val }).catch(() => null);
+      if (!r?.book) {
+        missed.push(part);
+        continue;
+      }
+      // A chapter alone ("1 Kor 13") is the whole chapter.
+      const from = r.verse ?? 1;
+      const to = r.verse ? r.verse + (r.vcount ?? 1) - 1 : r.verses?.length || 1;
+      const res = await ctx.ui.addCue({ item: 'bible.verse', value: refOf(r.book, r.chapter, from, to), title: `${r.bookName} ${r.chapter},${from}${to > from ? `-${to}` : ''}` });
+      if (res) {
+        added++;
+        rundown = res.rundown ?? rundown;
+      }
+    }
+    if (added) ctx.toast?.(msg('addedMany', { n: added, rundown }), 'info');
+    if (missed.length) ctx.toast?.(msg('notFound', { refs: missed.join('; ') }), 'warn');
+    if (added && !missed.length) {
+      q.val = '';
+      qInput.value = '';
+    }
   };
   /** A passage's context menu (right-click, a long press, the menu key): take it, or put it in the Rundown. */
   const passageMenu = (node, passage) =>
@@ -204,7 +245,11 @@ export function mount(el, ctx) {
       onInput();
     },
     onkeydown: (e) => {
-      if (e.key === 'Enter' && mode.val === 'ref' && q.val.trim()) put('bible.ref', q.val.trim());
+      // Enter goes live; Shift+Enter prepares it as cues instead.
+      if (e.key === 'Enter' && e.shiftKey && mode.val === 'ref') {
+        e.preventDefault();
+        addTyped();
+      } else if (e.key === 'Enter' && mode.val === 'ref' && q.val.trim()) put('bible.ref', q.val.trim());
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         el.querySelector('.scr-v, .scr-hit')?.focus();
@@ -229,7 +274,7 @@ export function mount(el, ctx) {
     tally.hidden = !l?.verses?.length;
     if (tally.hidden) return;
     tally.className = cx('scr-tally', l.blank && 'blank', !l.blank && l.visible && 'live', !l.blank && !l.visible && 'neutral');
-    tally.textContent = l.ref;
+    tally.textContent = l.pages > 1 ? `${l.ref} · ${l.page}/${l.pages}` : l.ref;
     const label = msg(l.blank ? 'tally.blankTitle' : 'tally.onAirTitle', { ref: l.ref });
     tally.title = label;
     tally.setAttribute('aria-label', label);
@@ -338,6 +383,14 @@ export function mount(el, ctx) {
                 dragRef(e, refOf(v.book, v.chapter, from, to), `${v.bookName} ${v.chapter},${from}${to > from ? `-${to}` : ''}`);
               },
               onclick: (e) => {
+                // Alt: select only (to prepare a passage for the Rundown without taking it live).
+                if (e.altKey) {
+                  const from = e.shiftKey && anchor ? Math.min(anchor, verse.n) : verse.n;
+                  const to = e.shiftKey && anchor ? Math.max(anchor, verse.n) : verse.n;
+                  if (!e.shiftKey) anchor = verse.n;
+                  sel.val = { from, to };
+                  return;
+                }
                 if (e.shiftKey && anchor) {
                   const from = Math.min(anchor, verse.n);
                   const to = Math.max(anchor, verse.n);
@@ -377,6 +430,16 @@ export function mount(el, ctx) {
   tSel.el.setAttribute('aria-label', msg('translation'));
   t2Sel.el.setAttribute('aria-label', msg('parallel'));
   ctx.header.add(qInput);
+  ctx.header.addButton({ icon: 'plus', title: msg('addTyped'), onClick: () => addTyped() });
+  // How many verses of a longer passage are on screen at a time (bible.per; NEXT shows the next ones).
+  const perSel = ctx.header.addSelect({
+    title: msg('perTitle'),
+    options: [0, 1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: n ? msg('perN', { n }) : msg('perAll') })),
+    onChange: (v) => put('bible.per', Number(v)),
+  });
+  perSel.el.classList.add('scr-per');
+  perSel.el.setAttribute('aria-label', msg('perTitle'));
+  ctx.kv.watch('bible.per', (_k, v) => (perSel.value = String(Number.isInteger(v) ? v : 0)));
   ctx.header.add(tally);
   ctx.header.add(
     div(

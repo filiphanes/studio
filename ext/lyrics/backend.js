@@ -1,7 +1,9 @@
 /**
  * Lyrics backend over the LenVerse song library and setlists (config paths, LYRICS_ROOT override).
- * Requests: lyrics.search, suggest, lists, setlists, folders, folder, upload. Parameters: lyrics.song|index|blank.
- * Outputs: lyrics.current|live. Commands: command.lyrics.next|prev|blank|clear. Events: event.lyrics.error.
+ * Requests: lyrics.search, suggest, lists, setlists, folders, folder, upload, rename, delete. Parameters:
+ * lyrics.song|index|blank. Outputs: lyrics.current|live. Commands: command.lyrics.next|prev|blank|clear.
+ * Events: event.lyrics.error; event.lyrics.renamed { address: 'lyrics.song', from, to, folder } (a cue that loads the
+ * song follows it: the Rundown rewrites the value), event.lyrics.deleted { path, folder }.
  * Library layout and parameters: README "Lyrics (LenVerse)".
  */
 import fs from 'node:fs';
@@ -56,7 +58,7 @@ function toSections(model) {
   return out;
 }
 
-export async function activate({ bus, log, warn, config, env, params, createPresenter }) {
+export async function activate({ bus, log, warn, config, env, params, events, createPresenter }) {
   // Relative paths resolve against the hub's home (the project root, or the working directory of a single executable).
   const projectRoot = path.resolve(env.STUDIO_HOME);
   const root = path.resolve(projectRoot, env.LYRICS_ROOT || config.lenverseRoot || '../lenverse');
@@ -332,6 +334,81 @@ export async function activate({ bus, log, warn, config, env, params, createPres
     return { path: rel, title, folder, verses: sections.length };
   }
 
+  // ── rename and delete: only inside the songs folder ──
+  // A path is a song or folder of the library (no '', '.', '..' or hidden segment), resolved inside songsDir; a new
+  // name is one name (no separator), so a rename never leaves its folder.
+  const BAD_NAME = /[\\/\x00-\x1f\x7f]/;
+  const libraryPath = (rel) => {
+    const r = String(rel ?? '').trim().replace(/^\/+|\/+$/g, '');
+    if (!r || r.split('/').some((s) => !s || s === '.' || s === '..' || s.startsWith('.'))) throw new Error(`not a song or folder: ${r || '(empty)'}`);
+    return { rel: r, abs: safePath(r) };
+  };
+  const under = (p, from, isDir) => p === from || (isDir && p.startsWith(`${from}/`));
+  const parentOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+  const reindexed = () => {
+    library.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+    byPath = new Map(library.map((x) => [x.path, x]));
+  };
+
+  /** A new name for a song (its title: the extension stays) or a folder, in place → { path, from }. */
+  async function rename(d) {
+    const { rel: from, abs } = libraryPath(d?.path);
+    const st = await fsp.lstat(abs).catch(() => null);
+    if (!st || !(st.isDirectory() || (st.isFile() && SONG_RE.test(from)))) throw new Error(`no song or folder ${from}`);
+    const isDir = st.isDirectory();
+    const ext = isDir ? '' : from.match(SONG_RE)[0];
+    let name = String(d?.name ?? '').trim();
+    if (ext && name.toLowerCase().endsWith(ext.toLowerCase())) name = name.slice(0, -ext.length).trim();
+    if (!name || name === '.' || name === '..' || name.startsWith('.') || BAD_NAME.test(name) || name.length > 200) throw new Error(`not a name: ${name || '(empty)'}`);
+    name += ext;
+    const to = parentOf(from) ? `${parentOf(from)}/${name}` : name;
+    if (to === from) return { path: to, from };
+    const dst = safePath(to);
+    const there = await fsp.lstat(dst).catch(() => null);
+    // Never replaces another song or folder; a change of letter case renames the same entry.
+    if (there && !(there.ino === st.ino && there.dev === st.dev)) throw new Error(`"${name}" is already there`);
+    await fsp.rename(abs, dst);
+
+    const moved = (p) => (under(p, from, isDir) ? to + p.slice(from.length) : null);
+    library = library.map((s) => {
+      const np = moved(s.path);
+      if (np == null) return s;
+      const folder = parentOf(np);
+      const title = np.split('/').pop().replace(SONG_RE, '');
+      return { path: np, title, folder, key: fold(`${title} ${folder}`), foldedTitle: fold(title) };
+    });
+    reindexed();
+    for (const [p, ft] of [...fullText]) {
+      const np = moved(p);
+      if (np != null) fullText.delete(p), fullText.set(np, ft);
+    }
+    // The loaded song follows: the parameter names the new path (a restart restores it), the live record too.
+    const loaded = current?.path != null ? moved(current.path) : null;
+    if (loaded != null) {
+      await load(loaded);
+      await params.set('lyrics.song', loaded);
+      if (p.live.path != null && moved(p.live.path) != null) p.update({ path: moved(p.live.path), title: current.title });
+    }
+    events.emit('renamed', { data: { address: 'lyrics.song', from, to, folder: isDir } });
+    log(`renamed ${from} → ${to}`);
+    return { path: to, from };
+  }
+
+  /** Delete a song file, or a folder and the songs in it → { path }. */
+  async function remove(d) {
+    const { rel, abs } = libraryPath(d?.path);
+    const st = await fsp.lstat(abs).catch(() => null);
+    if (!st || !(st.isDirectory() || (st.isFile() && SONG_RE.test(rel)))) throw new Error(`no song or folder ${rel}`);
+    const isDir = st.isDirectory();
+    await fsp.rm(abs, { recursive: isDir });
+    library = library.filter((s) => !under(s.path, rel, isDir));
+    reindexed();
+    for (const p of [...fullText.keys()]) if (under(p, rel, isDir)) fullText.delete(p);
+    events.emit('deleted', { data: { path: rel, folder: isDir } });
+    log(`deleted ${rel}`);
+    return { path: rel };
+  }
+
   // Reads over the LenVerse library: NATS endpoints of this backend's service.
   const requests = {
     search: (d) => ({ results: search(d?.q, d?.limit != null ? Number(d.limit) : undefined), indexed: fullText.size, total: library.length }),
@@ -346,6 +423,8 @@ export async function activate({ bus, log, warn, config, env, params, createPres
     folders: () => folders(),
     folder: (f) => library.filter((x) => x.folder === f).map(({ path: p, title, folder }) => ({ path: p, title, folder })),
     upload: (d) => upload(d),
+    rename: (d) => rename(d),
+    delete: (d) => remove(d),
   };
   for (const [op, fn] of Object.entries(requests)) bus.serve(`lyrics.${op}`, fn);
 

@@ -159,6 +159,8 @@ export function ograf(ctx) {
     },
     presetSave: (data) => api('presetSave', data),
     presetDelete: (data) => api('presetDelete', data),
+    graphicRename: (graphicId, name) => api('graphicRename', { graphicId, name }),
+    graphicDelete: (graphicId) => api('graphicDelete', { graphicId }),
     /** Full manifest + URLs for one graphic (cached). */
     graphic(id) {
       if (!full.has(id)) full.set(id, api('graphic', { graphicId: id }).catch((err) => (full.delete(id), Promise.reject(err))));
@@ -376,6 +378,7 @@ export const CSS = `
 .og-collapsible > summary.sc-sec-h { margin-bottom: 0; padding: 2px 0 4px; cursor: pointer; list-style: none; }
 .og-collapsible > summary::-webkit-details-marker { display: none; }
 .og-collapsible[open] > summary.sc-sec-h { margin-bottom: 6px; }
+.sc-inspector .og-collapsible[open] > summary.sc-sec-h { margin-bottom: 0; }
 .og-collapsible[open] > summary .og-chev { transform: rotate(90deg); }
 .og-collapsible > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 

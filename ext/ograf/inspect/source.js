@@ -16,7 +16,7 @@
  *  - Transform: position, size, rotation, opacity and crop (the Compositor edits the same values).
  */
 import { createParamLinks } from '@studio/param-links';
-import { createFilePicker, fieldRow, linkActionButton, pairEditor, paramSlider, recordForm, schemaEditor } from '@studio/schema-form';
+import { createFilePicker, fieldRow, linkActionButton, pairEditor, paramSlider, recordForm, schemaEditor, suggestFrom } from '@studio/schema-form';
 import { applyAtPath, emptyValue, validate } from '@studio/schema-registry';
 import { copy, fieldAddress, ograf, sourcesOf } from '../common.js';
 
@@ -27,6 +27,8 @@ export function mount(el, ctx) {
   const selection = O.selection; // the layout's selection (kind ograf.source)
   /** Folder menu: files in the ograf media folder, plus upload. */
   const fileMenu = createFilePicker(ctx.files, { uploadLabel: t('inspector.upload'), groupLabel: t('inspector.media'), onError: O.fail });
+  // A field that names its owner's search (`x-ui.suggest`): the playlist graphic offers the rundowns (rundown.suggest).
+  const suggest = suggestFrom((subject, data) => ctx.bus.request(subject, data));
 
   let state = null;
   let layer = null;
@@ -55,6 +57,7 @@ export function mount(el, ctx) {
       onChange: setField,
       idPrefix: `og-${ctx.instanceId}`,
       filePicker: fileMenu,
+      suggest,
       browseTitle: t('inspector.pickFile'),
       placeholder: '/files/ograf/media/…',
       t,

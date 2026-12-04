@@ -19,11 +19,14 @@ import {
   mediaKindOfFile,
   mediaTitle,
 } from '@studio/media-channel';
+import { isM3uFile } from '@studio/m3u';
+import { DEFAULT_IMAGE_SECONDS, loadPlaylist, loadSequence, playlistSeconds, playlistTitle } from '@studio/sequence';
+import { probeDuration } from '@studio/media-play';
+import { formatDuration } from '@studio/schema-form';
 import { MIN_TRIM, createTimeline, round1 } from '../timeline.js';
 
 const CSS = `
 .md-panel { outline:none; position:relative; }
-.md-grid { padding:4px; }
 .md-card { cursor:pointer; outline:none; user-select:none; -webkit-user-select:none; content-visibility:auto; contain-intrinsic-size:auto 116px; }
 .md-card:hover { border-color:var(--border-strong); }
 .md-card:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
@@ -44,6 +47,7 @@ const CSS = `
 .md-name { min-width:0; }
 .md-sub { min-width:0; }
 .md-folder { display:flex; align-items:center; gap:6px; }
+.md-playlist.drop-target { border-color:var(--accent); }
 .md-folder .md-icon { font-size:23px; }
 .md-transport { flex:none; border-bottom:1px solid var(--border); background:var(--panel); padding:4px 6px 5px; display:flex; flex-direction:column; gap:4px; }
 .md-trow { display:flex; align-items:center; flex-wrap:wrap; gap:1px; min-width:0; }
@@ -706,6 +710,227 @@ export function mount(el, ctx) {
     else if (!ctx.ui.canAddCue()) ctx.toast?.(t('noRundown'), 'warn');
   };
 
+  // ── playlists ───────────────────────────────────────────────────────
+  // A playlist is a rundown (files/rundown/<id>.rundown.json, the Rundown's file) whose cues each show an image or a
+  // video, each going on at its end: the OGraf Playlist graphic plays it with its transitions and loop, and GO plays it
+  // on the media channel. Here they are made (a folder, the files in view, a file's menu: `rundown.create`), shown at
+  // the top of the library, and appended to (`rundown.add`); their cues are edited where every rundown is, in the
+  // Rundown panel and the cue editor. An M3U file in the library imports as one. Which rundowns are playlists, and
+  // where their files are, the Rundown says (`rundown.lists { media: true }`, again on `event.rundown.lists`): this
+  // panel never reads or writes its records.
+  let lists = []; // [{ id, name, url, cues, loop }]
+  const playlists = () => lists;
+  const nameOfList = (rec) => rec?.name || rec?.id || '';
+  const m3uEntries = () => entries.val.filter((x) => !isDir(x) && isM3uFile(x.name));
+  const pathOf = (entry) => entry.path ?? `${currentPath()}/${entry.name}`;
+
+  // ── rename and delete: only inside the media folder ─────────────────
+  // The hub enforces it (OGraf's manifest manages only `media`: 403 elsewhere, and a rename stays in its folder);
+  // the panel only offers the items where they can work.
+  const inMedia = (p) => {
+    const parts = String(p ?? '').split('/');
+    return parts.length > 1 && parts[0] === 'media' && parts.slice(1).every((s) => s && s !== '..' && !s.startsWith('.'));
+  };
+  const extOf = (name) => /.\.[^.]+$/.exec(name)?.[0].slice(1) ?? '';
+  async function renameEntry(anchor, entry) {
+    const from = pathOf(entry);
+    if (!inMedia(from)) return;
+    const ext = isDir(entry) ? '' : extOf(entry.name); // a file keeps its extension: the name is edited, not the kind
+    const base = ext ? entry.name.slice(0, -ext.length) : entry.name;
+    const typed = await ctx.ui.promptPopover(anchor, { label: t('rename.label'), value: base, okLabel: t('rename.ok'), cancelLabel: t('cancel') });
+    const next = String(typed ?? '').trim();
+    if (!next || next === base) return;
+    if (/[\/\\]/.test(next) || next.startsWith('.')) return ctx.toast?.(t('rename.invalid'), 'warn');
+    try {
+      await files.rename(from, next + ext);
+    } catch (err) {
+      toastError(err);
+    }
+  }
+  const deleteEntry = (entry) => {
+    const p = pathOf(entry);
+    if (inMedia(p)) files.remove(p).catch(toastError);
+  };
+  const manageItems = (anchor, entry) =>
+    inMedia(pathOf(entry))
+      ? [
+          '-',
+          { icon: 'edit', label: t('rename.item'), onClick: () => renameEntry(anchor, entry) },
+          { icon: 'trash', label: t(isDir(entry) ? 'deleteFolder' : 'delete'), hold: true, onClick: () => deleteEntry(entry) },
+        ]
+      : [];
+  const urlName = (url) => {
+    const last = String(url ?? '').split(/[?#]/)[0].split('/').pop() ?? '';
+    try {
+      return decodeURIComponent(last);
+    } catch {
+      return last;
+    }
+  };
+  const entryOfUrl = (url) => ({ name: urlName(url), url });
+  /**
+   * The cue a library file becomes in a playlist: the Media item on this channel (the same cue a drag makes),
+   * going on at its end, with a length: an image the default, a video its own (probed), else an M3U item's.
+   */
+  const cueOf = async (entry, duration = null) => ({
+    item: 'media.media',
+    channel: channelId ?? undefined,
+    value: entry.url,
+    continue: 'end',
+    duration: Number(duration) > 0 ? Number(duration) : kindOf(entry) === 'image' ? DEFAULT_IMAGE_SECONDS : (await probeDuration(entry.url)) || undefined,
+  });
+
+  /** Make a playlist (a new rundown that loops) of `list` ([entry] or [{ entry, duration }]) named `name`. */
+  async function makePlaylist(name, list) {
+    const base = String(name ?? '').replace(/\.(m3u8?|rundown\.json)$/i, '').trim().slice(0, 80);
+    if (!base) return null;
+    try {
+      const cues = await Promise.all(list.map((x) => (x.entry ? cueOf(x.entry, x.duration) : cueOf(x))));
+      const res = await ctx.bus.request('rundown.create', { name: base, loop: true, cues });
+      ctx.toast?.(t('playlist.made', { name: res.name, n: res.n }), 'info');
+      return res.id;
+    } catch (err) {
+      toastError(err);
+      return null;
+    }
+  }
+  /** Ask for a name next to `anchor`, then make a playlist of `list`. */
+  async function newPlaylist(anchor, list, value = '') {
+    const name = await ctx.ui.promptPopover(anchor, { label: t('playlist.name'), value, okLabel: t('playlist.create'), cancelLabel: t('cancel') });
+    if (name) await makePlaylist(name, list);
+  }
+  /** A folder's images and videos, in name order, as a playlist named after it, opened. */
+  async function playlistOfFolder(name) {
+    try {
+      const all = await files.list(`${currentPath()}/${name}`);
+      const list = all.filter((x) => !isDir(x) && ['image', 'video'].includes(kindOf(x))).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      if (!list.length) return ctx.toast?.(t('playlist.nothing'), 'warn');
+      await makePlaylist(name.split('/').pop(), list);
+    } catch (err) {
+      toastError(err);
+    }
+  }
+  /** An M3U file in the library as a playlist (its items, with their lengths). */
+  async function importM3u(entry) {
+    try {
+      const items = (await loadPlaylist(entry.url)).filter((x) => ['image', 'video'].includes(kindOf({ name: urlName(x.url) })));
+      if (!items.length) return ctx.toast?.(t('playlist.nothing'), 'warn');
+      await makePlaylist(playlistTitle(entry.name), items.map((x) => ({ entry: entryOfUrl(x.url), duration: x.duration })));
+    } catch (err) {
+      toastError(err);
+    }
+  }
+  /** Append files to a playlist. */
+  async function appendTo(id, list) {
+    try {
+      let n = 0;
+      for (const entry of list) {
+        await ctx.bus.request('rundown.add', { ...(await cueOf(entry)), list: id });
+        n++;
+      }
+      ctx.toast?.(t('playlist.added', { name: nameOfList(lists.find((rec) => rec.id === id)) || id, n }), 'info');
+    } catch (err) {
+      toastError(err);
+    }
+  }
+  const deleteList = (id) => ctx.bus.request('rundown.delete', { id }).catch(toastError);
+  const playlistCue = (rec) => ({ item: 'ograf.playlist', value: rec.url, title: nameOfList(rec) });
+  const playlistToRundown = async (rec) => {
+    const res = await ctx.ui.addCue(playlistCue(rec));
+    if (res) ctx.toast?.(t('added', { title: nameOfList(rec), rundown: res.rundown ?? '' }), 'info');
+    else if (!ctx.ui.canAddCue()) ctx.toast?.(t('noRundown'), 'warn');
+  };
+  const lengthOf = async (rec) => playlistSeconds((await loadSequence(rec.url)).items, { probe: probeDuration });
+  /** Accept a library file dragged onto a playlist (its cue-drag payload). */
+  const dropTarget = (el, { accept, onDrop }) => {
+    el.addEventListener('dragover', (e) => {
+      if (!accept(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'copy';
+      el.classList.add('drop-target');
+    });
+    el.addEventListener('dragleave', () => el.classList.remove('drop-target'));
+    el.addEventListener('drop', (e) => {
+      el.classList.remove('drop-target');
+      if (!accept(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onDrop(e);
+    });
+  };
+  const droppedFile = (e) => {
+    const p = ctx.ui.cueDrop(e);
+    return p?.item === 'media.media' && typeof p.value === 'string' && p.value ? { name: urlName(p.value), url: p.value } : null;
+  };
+
+  const PlaylistCard = (rec) => {
+    const badge = span({ class: 'md-badge', hidden: true });
+    const card = ctx.ui.Card(
+      {
+        class: 'md-card md-playlist',
+        media: div({ class: 'md-thumb' }, div({ class: 'md-icon' }, iconEl('list', { size: 22 })), badge),
+        title: nameOfList(rec),
+        tip: `${nameOfList(rec)}\n${t('playlist.hint')}`,
+        draggable: 'true', // into the Rundown: a playlist cue
+        ondragstart: (e) => ctx.ui.cueDrag(e, playlistCue(rec)),
+        role: 'option',
+        tabindex: '0',
+        onkeydown: (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            playlistToRundown(rec);
+          }
+        },
+      },
+      div({ class: 'md-sub sc-card-sub' }, t('playlist.items', { n: rec.cues }) + (rec.loop === true ? ` · ${t('playlist.loops')}` : '')),
+    );
+    dropTarget(card, { accept: (e) => ctx.ui.hasCueDrop(e), onDrop: (e) => droppedFile(e) && appendTo(rec.id, [droppedFile(e)]) });
+    ctx.ui.contextMenu(card, () => [
+      { icon: 'plus', label: t('addToRundown'), onClick: () => playlistToRundown(rec) },
+      '-',
+      { icon: 'trash', label: t('playlist.delete'), hold: true, onClick: () => deleteList(rec.id) },
+    ]);
+    // Its length when it scrolls into view (a video without a length of its own is probed).
+    observeThumb(card, () =>
+      lengthOf(rec).then((seconds) => {
+        badge.textContent = formatDuration(seconds);
+        badge.hidden = !seconds;
+      }),
+    );
+    return card;
+  };
+
+  /** An M3U file in the library: playable as it is (a Playlist cue), and importable as a playlist. */
+  const M3uCard = (entry) => {
+    const cue = { item: 'ograf.playlist', value: entry.url, title: playlistTitle(entry.name) };
+    const card = ctx.ui.Card(
+      {
+        class: 'md-card md-m3u',
+        media: div({ class: 'md-thumb' }, div({ class: 'md-icon' }, iconEl('list', { size: 22 }))),
+        title: entry.name,
+        tip: `${entry.name}\n${t('playlist.m3uHint')}`,
+        draggable: 'true',
+        ondragstart: (e) => ctx.ui.cueDrag(e, cue),
+        role: 'option',
+        tabindex: '0',
+        onclick: () => importM3u(entry),
+      },
+      div({ class: 'md-sub sc-card-sub' }, t('playlist.m3u')),
+    );
+    ctx.ui.contextMenu(card, () => [
+      { icon: 'list', label: t('playlist.import'), onClick: () => importM3u(entry) },
+      { icon: 'plus', label: t('addToRundown'), onClick: () => addCueOf(cue) },
+      ...manageItems(card, entry),
+    ]);
+    return card;
+  };
+  const addCueOf = async (cue) => {
+    const res = await ctx.ui.addCue(cue);
+    if (res) ctx.toast?.(t('added', { title: cue.title, rundown: res.rundown ?? '' }), 'info');
+    else if (!ctx.ui.canAddCue()) ctx.toast?.(t('noRundown'), 'warn');
+  };
+
   const Card = (entry) => {
     if (isDir(entry)) {
       const name = folderName(entry);
@@ -726,7 +951,11 @@ export function mount(el, ctx) {
         div({ class: 'md-thumb', style: 'aspect-ratio:auto;min-height:54px;display:grid;place-items:center' }, span({ class: 'md-icon' }, iconEl('chevronRight', { size: 18 }))),
         div({ class: 'md-meta sc-card-body' }, div({ class: 'md-name sc-card-title' }, entry.name), div({ class: 'md-sub sc-card-sub' }, t('folder'))),
       );
-      ctx.ui.contextMenu(folder, () => [{ icon: 'folder', label: t('open'), onClick: () => enterDir(name) }]);
+      ctx.ui.contextMenu(folder, () => [
+        { icon: 'folder', label: t('open'), onClick: () => enterDir(name) },
+        { icon: 'list', label: t('playlist.fromFolder'), onClick: () => playlistOfFolder(name) },
+        ...manageItems(folder, entry),
+      ]);
       return folder;
     }
     const url = entry.url;
@@ -757,10 +986,21 @@ export function mount(el, ctx) {
       },
     });
     // The card's context menu (right-click, a long press, the menu key): what a click and a drag do.
-    ctx.ui.contextMenu(card, () => [
-      { icon: 'play', label: t('take'), onClick: () => take(entry) },
-      { icon: 'plus', label: t('addToRundown'), onClick: () => addToRundown(entry) },
-    ]);
+    ctx.ui.contextMenu(card, () => {
+      const lists = ['image', 'video'].includes(kindOf(entry)) ? playlists() : null;
+      return [
+        { icon: 'play', label: t('take'), onClick: () => take(entry) },
+        { icon: 'plus', label: t('addToRundown'), onClick: () => addToRundown(entry) },
+        ...(lists
+          ? [
+              '-',
+              ...(lists.length ? [{ group: t('playlist.addTo') }, ...lists.map((rec) => ({ icon: 'list', label: nameOfList(rec), onClick: () => appendTo(rec.id, [entry]) }))] : []),
+              { icon: 'list', label: t('playlist.new'), onClick: () => newPlaylist(card, [entry], mediaTitle(entry.name)) },
+            ]
+          : []),
+        ...manageItems(card, entry),
+      ];
+    });
     observeThumb(card, thumb.start);
     return card;
   };
@@ -772,10 +1012,14 @@ export function mount(el, ctx) {
 
   function renderGrid() {
     resetThumbs();
-    const dirs = dirEntries().filter((x) => !query || x.name.toLowerCase().includes(query.toLowerCase()));
+    const q = query.toLowerCase();
+    const dirs = dirEntries().filter((x) => !q || x.name.toLowerCase().includes(q));
+    // Playlists are rundowns, not files of a folder: they head the library's top level.
+    const lists = dir ? [] : playlists().filter((rec) => !q || nameOfList(rec).toLowerCase().includes(q));
+    const m3us = m3uEntries().filter((x) => !q || x.name.toLowerCase().includes(q));
     const files = visibleFiles();
-    grid.replaceChildren(...dirs.map(Card), ...files.map(Card));
-    empty.hidden = !!(dirs.length || files.length);
+    grid.replaceChildren(...lists.map(PlaylistCard), ...dirs.map(Card), ...m3us.map(M3uCard), ...files.map(Card));
+    empty.hidden = !!(dirs.length || lists.length || m3us.length || files.length);
     empty.textContent = loading.val ? t('loading') : entries.val.length ? t('noMatches') : t('empty');
   }
 
@@ -957,6 +1201,15 @@ export function mount(el, ctx) {
     upload(chosen);
   };
   ctx.header.addButton({ icon: 'upload', title: t('upload'), onClick: () => picker.click() });
+  const newListBtn = ctx.header.addButton({
+    icon: 'list',
+    title: t('playlist.fromHere'),
+    onClick: () => {
+      const list = visibleFiles().filter((x) => ['image', 'video'].includes(kindOf(x)));
+      if (!list.length) return ctx.toast?.(t('playlist.nothing'), 'warn');
+      newPlaylist(newListBtn.el, list, dir.split('/').pop() || t('playlist.kind'));
+    },
+  });
   ctx.header.addButton({ icon: 'refresh', title: t('refresh'), onClick: () => loadDir() });
   updatePlayButton(); // the controls start in their no-item state, before any channel record arrives
   updateTools();
@@ -1088,8 +1341,25 @@ export function mount(el, ctx) {
     upload([...e.dataTransfer.files]);
   });
 
-  const refreshFiles = ctx.ui.debounce(() => loadDir().then(renderGrid), 350);
+  const refreshFiles = ctx.ui.debounce(async () => {
+    await loadDir();
+    backBtn.el.hidden = !dir;
+    renderGrid();
+  }, 350);
   const offFiles = files.onChange(() => refreshFiles());
+  // Playlists are rundowns: the Rundown lists them and says when they change (here, in the Rundown, another station).
+  let listLoads = 0;
+  const loadLists = ctx.ui.debounce(async () => {
+    const run = ++listLoads;
+    const res = await ctx.bus.request('rundown.lists', { media: true }).catch(() => null);
+    if (run !== listLoads || disposed) return;
+    lists = Array.isArray(res?.items) ? res.items : [];
+    if (!dir) renderGrid();
+  }, 60);
+  ctx.bus.subscribe('event.rundown.lists', () => loadLists());
+  ctx.bus.subscribe('ext.rundown.ready', () => loadLists()); // a Rundown that starts after the panel
+  ctx.bus.on('status', (s) => s === 'online' && loadLists());
+  loadLists();
   ctx.addDisposer(() => {
     disposed = true;
     if (ticker) cancelAnimationFrame(ticker);

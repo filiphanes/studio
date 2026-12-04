@@ -125,6 +125,8 @@ export function mount(el, ctx) {
         break;
       }
     }
+    // A looping rundown goes on from the top after its last cue (the engine does the same).
+    if (nextIndex < 0 && active()?.loop === true) nextIndex = arr.findIndex((x) => x?.enabled !== false);
     playheadCache = {
       key,
       liveIndex,
@@ -321,9 +323,14 @@ export function mount(el, ctx) {
 
   /** The follow marker: an arrow plus the wait, never a badge that competes with the playhead colors. */
   const followOf = (c) => {
+    if (c.continue === 'end') {
+      const time = ownDuration(c) ? formatDuration(ownDuration(c)) : '';
+      return { wait: time, title: time ? t('cue.followEnd', { time }) : t('cue.followEndUnknown') };
+    }
     const wait = formatWait(c.postWait);
     return { wait, title: wait ? t('cue.followAfter', { time: wait }) : t('cue.follow') };
   };
+  const continues = (c) => c.continue === 'follow' || c.continue === 'end';
   const rowLabel = (row, n) => {
     const title = row.querySelector('.rd-t')?.textContent ?? '';
     const detail = [row.querySelector('.rd-s')?.textContent, row.querySelector('.rd-dur')?.textContent].filter(Boolean).join(', ');
@@ -337,7 +344,7 @@ export function mount(el, ctx) {
     const detail = detailOf(c, t, R.cues.list());
     const tech = summaryOf(c);
     const incomplete = cueIncomplete(c, R.cues.list());
-    const followTitle = () => (c.continue === 'follow' ? followOf(c).title : '');
+    const followTitle = () => (continues(c) ? followOf(c).title : '');
     const tooltip = () =>
       [cueName(c), tech, followTitle(), incomplete ? t('cue.incompleteCue') : '', !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
     const classes = () => {
@@ -371,7 +378,7 @@ export function mount(el, ctx) {
         { icon: 'edit', label: t('cue.rename'), onClick: rename },
         { icon: c.enabled === false ? 'dot' : 'empty', label: c.enabled === false ? t('cue.enable') : t('cue.disable'), onClick: () => patchCueById(c.id, { enabled: c.enabled === false }) },
         { icon: 'copy', label: t('cue.duplicate'), onClick: () => duplicate(idx()) },
-        { icon: 'follow', label: t('cue.follow'), active: c.continue === 'follow', onClick: toggleFollow },
+        { icon: 'follow', label: t('cue.follow'), active: continues(c), onClick: toggleFollow },
         '-',
         { icon: 'trash', label: t('cue.remove'), hold: true, onClick: () => removeAt(idx()) },
       ];
@@ -381,7 +388,7 @@ export function mount(el, ctx) {
       return e.clientY > r.top + r.height / 2;
     };
     function toggleFollow() {
-      const follow = c.continue !== 'follow';
+      const follow = !continues(c);
       patchCueById(c.id, { continue: follow ? 'follow' : 'manual' });
       refresh();
       status.textContent = t(follow ? 'cue.followSet' : 'cue.followUnset', { title: cueName(c) });
@@ -405,7 +412,7 @@ export function mount(el, ctx) {
     function refresh() {
       if (!row) return;
       showDuration();
-      const follow = c.continue === 'follow' ? followOf(c) : null;
+      const follow = continues(c) ? followOf(c) : null;
       followFlag.hidden = !follow;
       followFlag.title = follow?.title ?? '';
       followFlag.setAttribute('aria-label', follow?.title ?? '');
@@ -554,6 +561,8 @@ export function mount(el, ctx) {
           // What extensions offer as whole lists (`rundown.import`): a setlist, a playlist…
           ...R.cues.imports().map((src) => ({ icon: src.icon ?? 'upload', label: src.title, onClick: () => importFrom(src, h.el, kb) })),
           { icon: 'edit', label: t('rundown.rename'), disabled: !active(), onClick: renameList },
+          { icon: 'loop', label: t('rundown.loop'), active: active()?.loop === true, disabled: !active(), onClick: toggleLoop },
+          { icon: 'settings', label: t('rundown.settings'), disabled: !active(), onClick: openSettings },
           '-',
           { icon: 'trash', label: t('rundown.delete'), hold: true, disabled: !active(), onClick: deleteList },
         ],
@@ -637,6 +646,19 @@ export function mount(el, ctx) {
       }
     });
     input.addEventListener('blur', () => finish(true));
+  };
+  /** Loop: after the last cue, GO and an automatic continue go on with the first (the engine reads `loop`). */
+  const toggleLoop = () => {
+    const list = active();
+    if (!list) return;
+    const loop = list.loop !== true;
+    R.mutate(list.id, (rec) => ((rec.loop = loop), rec));
+    status.textContent = t(loop ? 'rundown.loopOn' : 'rundown.loopOff', { name: list.name ?? list.id });
+  };
+  /** The rundown's own settings (name, loop, transition) in the Inspector (inspect/list.js). */
+  const openSettings = () => {
+    const list = active();
+    if (list) ctx.selection.set({ kind: 'rundown.list', id: list.id });
   };
   const deleteList = () => {
     const list = active();

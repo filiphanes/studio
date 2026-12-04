@@ -19,13 +19,31 @@ import * as i18n from '@studio/i18n';
 import * as presenter from '@studio/presenter';
 import * as uiKit from '@studio/ui-kit';
 import van from 'vanjs-core';
-import { commandTitle, extensionCommands, extensionInfo, extensionPanel, extensionPanels, extensionsReady, onExtensionsChange } from './extensions.js';
+import { commandTitle, contributions, extensionCommands, extensionInfo, extensionPanel, extensionPanels, extensionsReady, onExtensionsChange } from './extensions.js';
 import { DEFAULT_PALETTE, setPaletteStore } from './color-picker.js';
 import { scopedSelection, selectionFor } from './selection.js';
 import { stationId, stationName } from './station.js';
 import { toast } from './toast.js';
 
 const { t } = i18n;
+
+// "Add to the rundown" with no Rundown panel in this page (ui-kit addCue): the extension that declares
+// `"contributes": { "shell.cueTarget": { "<id>": { "request": "<subject>" } } }` builds and appends the cue on its
+// backend (the Rundown: `rundown.add`) and answers { title, rundown }. A failure is a toast, not a lost click.
+const cueTarget = () => contributions('shell.cueTarget').find((e) => typeof e.request === 'string' && e.request) ?? null;
+uiKit.setCueService({
+  available: () => !!cueTarget(),
+  async add(payload) {
+    const target = cueTarget();
+    if (!target) return null;
+    try {
+      return await bus.request(target.request, payload);
+    } catch (err) {
+      toast(err.message, 'error');
+      return null;
+    }
+  },
+});
 
 // ───────────────────────── panel catalog ─────────────────────────
 

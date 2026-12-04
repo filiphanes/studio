@@ -27,7 +27,7 @@ export function editorFor(item, entries = contributions(POINT)) {
 export function mount(el, ctx) {
   const { h, Empty } = ctx.ui;
   const t = ctx.t;
-  const body = h('div', { class: 'sc-scroll' });
+  const body = h('div', { class: 'sc-scroll sc-inspector' });
   el.append(h('div', { class: 'sc-view' }, body));
 
   let mounted = null; // { key, dispose }

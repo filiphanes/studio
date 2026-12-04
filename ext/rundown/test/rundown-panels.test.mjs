@@ -387,12 +387,12 @@ test(
     // The cue's own fields are its declared schema's form (only the id stays out), labels from the derived catalog keys.
     assert.deepEqual(
       await page1.eval(`[...document.querySelectorAll('.rd-cue-form .sf-fields > .sc-field:not([hidden]) > .sc-field-label b')].map((b) => b.textContent)`),
-      ['Title', 'Enabled', 'Duration', 'After this cue', 'Wait'],
+      ['Title', 'Enabled', 'Duration', 'After this cue', 'Wait', 'Transition in'], // its length shows only for a transition that has one
       'the generated cue fields',
     );
     assert.deepEqual(
       await page1.eval(`[...document.querySelectorAll('.rd-cue-form .sf-fields > .sc-field .sf-seg-btn')].map((b) => b.textContent.trim())`),
-      ['Wait for GO', 'Continue'],
+      ['Wait for GO', 'Continue', 'At end'],
       'continue is a segmented toggle with its enum labels',
     );
     assert.equal(await page1.eval(`document.querySelector('.rd-cue-form .sf-fields > .sc-field input[type=checkbox]')?.checked`), true, 'a cue without "enabled" shows its default');
@@ -484,19 +484,21 @@ test(
       `the seeded data reached the fields: ${JSON.stringify(formValues)}`,
     );
     // Layout invariant, checked numerically (a vision review twice read the tiny boolean checkbox as
-    // "centered"): every control in the form starts at the same left indent.
+    // "centered"): every control cell in the form starts at the same left indent, and a checkbox sits at the start
+    // of its cell (the cell, like a text field's, carries its own small inset).
     const align = await page1.eval(
       `(() => {
         const scope = document.querySelector('.rd-cue-form .sf-rep');
         const box = scope?.querySelector('input[type=checkbox]');
         const text = [...(scope?.querySelectorAll('input') ?? [])].find((i) => i.value === 'ALERT');
-        return { box: box ? Math.round(box.getBoundingClientRect().left) : null,
-                 text: text ? Math.round(text.getBoundingClientRect().left) : null,
+        const left = (n) => (n ? Math.round(n.getBoundingClientRect().left) : null);
+        return { box: left(box), boxCell: left(box?.closest('.sf-control')), textCell: left(text?.closest('.sf-control')),
                  inputs: scope ? [...scope.querySelectorAll('input')].map((i) => i.type) : [] };
       })()`,
     );
-    assert.ok(align?.box != null && align?.text != null, `the boolean checkbox and the Label field both render (inputs: ${JSON.stringify(align?.inputs)})`);
-    assert.ok(Math.abs(align.box - align.text) <= 2, `form controls share the left indent (checkbox=${align.box}px, text=${align.text}px)`);
+    assert.ok(align?.box != null && align?.boxCell != null && align?.textCell != null, `the boolean checkbox and the Label field both render in control cells (inputs: ${JSON.stringify(align?.inputs)})`);
+    assert.ok(Math.abs(align.boxCell - align.textCell) <= 1, `form control cells share the left indent (checkbox cell=${align.boxCell}px, text cell=${align.textCell}px)`);
+    assert.ok(align.box - align.boxCell >= 0 && align.box - align.boxCell <= 8, `the checkbox starts its cell (checkbox=${align.box}px, cell=${align.boxCell}px)`);
     await page1.shot('03-graphic-cue');
 
     // A graphic data field goes through the same debounced merge: edit the label and let the queue write
@@ -621,6 +623,19 @@ test(
     assert.equal(sweep.aria, 'true', 'the sweep is decorative for assistive tech');
     assert.equal(sweep.text, '', 'the sweep carries no text');
     await page1.shot('04b-follow-sweep');
+
+    // The rundown's own settings (manage menu → Rundown settings…) open in the Inspector: Loop and the transition.
+    await page1.eval(`document.querySelector('[title="Manage rundowns"]').click()`);
+    await until(() => page1.eval(`(() => { const b = [...document.querySelectorAll('.picker:popover-open .picker-item')].find((x) => x.textContent.trim() === 'Rundown settings…'); return b ? (b.click(), true) : false; })()`), { what: 'the settings item' });
+    await until(() => page1.eval(`!!document.querySelector('.rd-list-form input[type=checkbox]')`), { what: 'the list settings in the Inspector' });
+    assert.deepEqual(
+      await page1.eval(`[...document.querySelectorAll('.rd-list-form .sf-fields > .sc-field:not([hidden]) > .sc-field-label b')].map((b) => b.textContent)`),
+      ['Name', 'Loop', 'Transition', 'Transition length'],
+      'name, loop and the default transition; the cues stay in the Rundown',
+    );
+    await page1.eval(`(() => { const c = document.querySelector('.rd-list-form input[type=checkbox]'); c.click(); })()`);
+    await until(async () => (await bus.kv.fetch('rundown.list.show'))?.loop === true, { what: 'Loop written' });
+    assert.equal((await bus.kv.fetch('rundown.list.show')).items.length, 7, 'the settings form leaves the cues alone');
 
     // A station that joins mid-wait mounts the same countdown already part-way through (negative delay).
     await wait(1200);

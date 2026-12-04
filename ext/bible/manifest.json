@@ -64,6 +64,14 @@
       "type": "boolean",
       "titleKey": "schemas.blank"
     },
+    "bible.per": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20,
+      "default": 0,
+      "titleKey": "schemas.per",
+      "descriptionKey": "schemas.per.description"
+    },
     "bible.live": {
       "type": "object",
       "readOnly": true,
@@ -163,6 +171,44 @@
               "text": {
                 "type": "string"
               }
+            }
+          }
+        },
+        "page": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "titleKey": "schemas.live.page"
+        },
+        "pages": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "titleKey": "schemas.live.pages"
+        },
+        "passage": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "titleKey": "schemas.live.passage",
+          "properties": {
+            "source": {
+              "type": "string"
+            },
+            "book": {
+              "type": "string"
+            },
+            "chapter": {
+              "type": "integer"
+            },
+            "from": {
+              "type": "integer"
+            },
+            "to": {
+              "type": "integer"
             }
           }
         },

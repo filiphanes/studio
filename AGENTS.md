@@ -74,7 +74,11 @@ public/                  Browser: served as-is, wired by importmap.json (the hub
   presenter.js           Browser half of the presenter kit (stage core, output page, transport, key binding)
   media-channel.js       Timed media transport contract: live record shape, playhead, sync rule (pure; Node too)
   media-follower.js      MediaFollower: per-element seek/nudge/pause decision for renderer pages
-  media-play.js          playMedia(): autoplay after a refresh with no user gesture
+  media-play.js          playMedia(): autoplay after a refresh with no user gesture; probeDuration (playlists summed)
+  m3u.js                 Extended M3U: parse/serialize (pure; Node too)
+  rundown-format.js      the rundown file format (.rundown.json): parse/serialize; cues carry `media` (written by the Rundown)
+  sequence.js            a rundown file or M3U as a timeline: sequenceOf() (cue `media` only, never guessed), item lengths,
+                         positionAt() (pure; Node too)
   schema-registry.js     JSON Schema subset: pattern matching, local $refs, soft validation, parameter coerce (pure)
   schema-form.js         One field and whole-record forms (objects, array repeaters, x-ui widgets), the
                          inspector field row (address menu, ⇠ link badge, read-only-while-linked) and the
@@ -183,6 +187,7 @@ Operator **commands** are declared in the manifest (`"commands"`: input/output s
 | `rundown.cue` (Rundown) | `{ icon, address, value \| actions, match, order }` | An item of the cue editor's Add menu |
 | `rundown.import` (Rundown) | `{ icon, request }` | Whole lists to import as rundowns: the Rundown requests `<request>`, the reply is `[{ id, name, cues: [cueDropPayload] }]` (Lyrics setlists) |
 | `shell.inspector` (shell) | `{ kinds: ["<ext>.<kind>"], module }` | The Inspector's editor for those selection kinds (`ext/<id>/inspect/*.js`) |
+| `shell.cueTarget` (shell) | `{ request }` | Where a panel's "add to the rundown" (ui-kit `addCue`) goes when no collecting panel is mounted in the page: the shell requests `<request>` with the cue payload (the Rundown's `rundown.add` builds it from `ext/rundown/cues.js`, the same code its panel uses) |
 
 A contributed `module` is mounted by the host panel with `ctx.mountView(el, entry, arg)`: a nested view **of its own extension** (that extension's scoped bus/kv, catalog, backend state and files; the host's layout selection and suspension; a namespaced slice of the host tab's state; its header items appended to the host's header and removed with it). It exports only `mount(el, ctx, arg)`, no `icon`/`role`, since it is not a panel. The hub serves every `module` a manifest's `contributes` names, wherever it lives in the extension.
 
@@ -216,7 +221,7 @@ Anything that puts a "live" record on screen follows one pattern: a backend pres
 
 ### Files and HTTP
 
-- **File storage** (`core/hub/files.go` over HTTP, `sdk/node/files.js` in Node backends): `files/<extension id | shared>/…`, served at `/files/<ns>/…` (GET with Range/ETag, PUT, DELETE, directory listings), `ctx.files` in backends and panels, `event.<ns>.file` events. Writes are atomic; hidden names and traversal are refused; uploaded HTML/SVG is served sandboxed.
+- **File storage** (`core/hub/files.go` over HTTP, `sdk/node/files.js` in Node backends): `files/<extension id | shared>/…`, served at `/files/<ns>/…` (GET with Range/ETag, PUT, DELETE, PATCH `{name}` renaming in place, directory listings), `ctx.files` in backends and panels, `event.<ns>.file` events. Writes are atomic; hidden names and traversal are refused; uploaded HTML/SVG is served sandboxed. A manifest's `files.managed` folders are the only places other clients may rename or delete in its namespace (403 elsewhere); the extension's backend sends `STUDIO_FILES_TOKEN` and may change any of its files. Policy like this belongs in the hub, never only in a panel.
 - **Panels reach backends over NATS**, never through the hub's HTTP port: reads and owner operations are NATS service endpoints `<ext>.<op>` (`lyrics.search`, `bible.lookup`, `ograf.load`) answered with `bus.serve`, and a panel calls them with `ctx.bus.request`. A rejection with a `.code` is the backend's error; without one the backend is down. Whether a backend is up is its `ext.<id>` status record (watch it), not a polling probe.
 - **Extension HTTP mounts** exist for external HTTP standards only: the hub forwards requests under a declared prefix to the extension as a NATS request on `ext.<id>.http`. The OGraf Server API (`/ograf/v1`) is the one user.
 - **Security model:** there is no authentication anywhere, NATS included. The hub is for a trusted LAN. Do not add partial auth that gives a false sense of safety; if auth is needed it should be designed for the whole hub (NATS accounts would be the natural place).

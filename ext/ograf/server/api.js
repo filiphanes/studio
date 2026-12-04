@@ -25,7 +25,7 @@ const RENDERER_ACTIONS = [
 
 export function createApi(ctx, og) {
   const { bus, kv, files, warn } = ctx;
-  const { absUrl, activeSourceAt, applyPreset, clear, clientInfo, custom, deletePreset, getGraphic, getRenderer, goToTime, graphics, hidden, layerNo, listInfo, load, move, play, presetsList, rename, rendererPages, renderers, savePreset, scan, stop, update, visibleGraphics } = og;
+  const { absUrl, activeSourceAt, applyPreset, clear, clientInfo, custom, deletePreset, getGraphic, getRenderer, goToTime, graphics, hidden, layerNo, nameOf, names, listInfo, load, move, play, presetsList, rename, rendererPages, renderers, savePreset, scan, stop, update, visibleGraphics } = og;
 
   // ───────────────────────── requests (panels, Rundown): ograf.<op> ─────────────────────────
 
@@ -67,7 +67,7 @@ export function createApi(ctx, og) {
             descriptionKey: 'schemas.source.graphic.description',
             gddType: 'select',
             enum: list.map((x) => x.manifest.id),
-            gddOptions: { labels: Object.fromEntries(list.map((x) => [x.manifest.id, x.manifest.name ?? x.manifest.id])) },
+            gddOptions: { labels: Object.fromEntries(list.map((x) => [x.manifest.id, nameOf(x)])) },
           },
           dependsOn: [address],
           actionsPrefix: `${base}.data.`,
@@ -81,6 +81,25 @@ export function createApi(ctx, og) {
     presets: () => presetsList(),
     presetSave: (d) => savePreset(d),
     presetDelete: (d) => deletePreset(d),
+    // The Graphics panel's Rename and Delete: state, never the graphic's files (a bundled graphic would come back
+    // with the next seeding, and a graphic's files may be shared). Rename gives it the operator's name (empty: the
+    // manifest's again); Delete hides it like the Server API's DELETE (on-air instances keep working).
+    graphicRename: async (d) => {
+      const g = getGraphic(d?.graphicId);
+      const id = g.manifest.id;
+      const name = String(d?.name ?? '').trim().slice(0, 80);
+      const next = Object.fromEntries(names);
+      if (!name || name === g.manifest.name) delete next[id];
+      else next[id] = name;
+      await kv.put('config.ograf.names', next);
+      return { graphicId: id, name: name || g.manifest.name || id };
+    },
+    graphicDelete: async (d) => {
+      const g = getGraphic(d?.graphicId);
+      hidden.add(g.manifest.id);
+      await kv.put('config.ograf.hidden', [...hidden]);
+      return { graphicId: g.manifest.id };
+    },
     presetApply: (d) => applyPreset(d),
     load: (d) => load(d.renderer, d, d.graphicId, { data: d.data, label: d.label }),
     play: (d) => play(d.renderer, d, d),

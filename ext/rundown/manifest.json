@@ -2,7 +2,7 @@
   "id": "rundown",
   "name": "Rundown",
   "version": "1.0.0",
-  "description": "Show rundown in the QLab/CasparCG style: cue lists in KV where every cue is a flat list of actions — parameter writes, commands and bus messages (a song, a graphic, a media file…) — run by a GO playhead, by firing a cue directly and by auto-continue chains. Panels: the cue list with the GO transport, and the editor of the selected cue.",
+  "description": "Show rundown in the QLab/CasparCG style: cue lists (one file each, files/rundown/<id>.rundown.json, mirrored in KV) where every cue is a flat list of actions — parameter writes, commands and bus messages (a song, a graphic, a media file…) — run by a GO playhead, by firing a cue directly and by auto-continue chains. Panels: the cue list with the GO transport, and the editor of the selected cue.",
   "i18n": {
     "sk": {
       "name": "Rundown",
@@ -62,12 +62,56 @@
           }
         },
         "name": {
-          "type": "string"
+          "type": "string",
+          "x-ui": {
+            "order": 1
+          }
         },
         "items": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/cue"
+          },
+          "x-ui": {
+            "order": 9
+          }
+        },
+        "loop": {
+          "type": "boolean",
+          "default": false,
+          "x-ui": {
+            "order": 2
+          }
+        },
+        "transition": {
+          "type": "string",
+          "enum": [
+            "cut",
+            "fade",
+            "dip",
+            "slide",
+            "zoom"
+          ],
+          "default": "fade",
+          "x-ui": {
+            "order": 3
+          }
+        },
+        "transitionDuration": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 800,
+          "x-ui": {
+            "widget": "duration",
+            "order": 4,
+            "visibleWhen": {
+              "transition": [
+                "fade",
+                "dip",
+                "slide",
+                "zoom"
+              ]
+            }
           }
         }
       },
@@ -99,7 +143,8 @@
               "type": "string",
               "enum": [
                 "manual",
-                "follow"
+                "follow",
+                "end"
               ],
               "default": "manual",
               "x-ui": {
@@ -131,9 +176,43 @@
                 "$ref": "#/$defs/action"
               },
               "x-ui": {
-                "order": 6,
+                "order": 8,
                 "block": true,
                 "expanded": true
+              }
+            },
+            "transition": {
+              "type": "string",
+              "enum": [
+                "",
+                "cut",
+                "fade",
+                "dip",
+                "slide",
+                "zoom"
+              ],
+              "default": "",
+              "x-ui": {
+                "order": 6,
+                "labels": {
+                  "": "schemas.cue.transition.list"
+                }
+              }
+            },
+            "transitionDuration": {
+              "type": "integer",
+              "minimum": 0,
+              "x-ui": {
+                "widget": "duration",
+                "order": 7,
+                "visibleWhen": {
+                  "transition": [
+                    "fade",
+                    "dip",
+                    "slide",
+                    "zoom"
+                  ]
+                }
               }
             }
           },
@@ -175,12 +254,23 @@
     "error": {}
   },
   "contributes": {
+    "shell.cueTarget": {
+      "rundown": {
+        "request": "rundown.add"
+      }
+    },
     "shell.inspector": {
       "cue": {
         "kinds": [
           "rundown.cue"
         ],
         "module": "inspect/cue.js"
+      },
+      "list": {
+        "kinds": [
+          "rundown.list"
+        ],
+        "module": "inspect/list.js"
       }
     }
   }

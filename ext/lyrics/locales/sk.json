@@ -38,7 +38,7 @@
   "songs.loadAndGo": "Načítať a poslať naživo",
   "songs.open": "Otvoriť",
   "songs.added": "„{title}“ pridaná do {rundown}",
-  "songs.noRundown": "Na pridávanie piesní otvorte v tomto rozložení panel Scenár",
+  "songs.noRundown": "Na pridávanie piesní zapnite rozšírenie Scenár",
   "songs.upload": "Nahrať súbory piesní (.txt, .md, .xml, .json) do tohto priečinka",
   "songs.uploadBtn": "Nahrať piesne",
   "songs.uploadType": "pieseň je súbor .txt, .md, .xml alebo .json",
@@ -70,5 +70,13 @@
   "outputs.key": "Texty – spodný pás (priehľadný)",
   "contributes.rundown.cue.song": "Pieseň",
   "contributes.rundown.import.setlists": "Importovať zoznam piesní",
-  "panels.songs": "Piesne"
+  "panels.songs": "Piesne",
+  "songs.rename": "Premenovať…",
+  "songs.renameSong": "Názov piesne",
+  "songs.renameFolder": "Názov priečinka",
+  "songs.renameOk": "Premenovať",
+  "songs.cancel": "Zrušiť",
+  "songs.delete": "Vymazať",
+  "songs.deleteFolder": "Vymazať priečinok aj s piesňami",
+  "songs.failed": "Piesne: {error}"
 }

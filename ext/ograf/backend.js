@@ -63,6 +63,11 @@ export async function activate(ctx) {
       play(r.id, { key: l.key }, { delta: 1 }).catch(report('nextStep'));
       return { key: l.key };
     },
+    prevStep: (arg) => {
+      const { r, l } = selected(arg);
+      play(r.id, { key: l.key }, { delta: -1 }).catch(report('prevStep'));
+      return { key: l.key };
+    },
   };
   await ctx.commands.registerAll(commandRuns); // inputs and outputs: the manifest's "commands"
 

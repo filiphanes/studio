@@ -15,6 +15,8 @@
  *
  * Returns whether playback was started. Callers may ignore the promise; a rejected play never throws.
  */
+import { isPlaylistFile, loadPlaylist, playlistSeconds } from './sequence.js';
+
 export async function playMedia(el) {
   if (!el || typeof el.play !== 'function') return false;
   try {
@@ -38,7 +40,7 @@ export async function playMedia(el) {
 /**
  * A media file's length in seconds, read from its metadata by a hidden `<video>` (no frame decode, so a
  * cross-origin URL works too). One probe per URL for the page's lifetime, at most two at a time; 0 when the
- * length cannot be read (not media, unreachable, a live stream).
+ * length cannot be read (not media, unreachable, a live stream). A playlist (`.m3u`) is the sum of its items.
  */
 const durations = new Map(); // url → Promise<number>
 const waiting = [];
@@ -46,6 +48,15 @@ let probing = 0;
 export function probeDuration(url) {
   const key = String(url ?? '').trim();
   if (!key) return Promise.resolve(0);
+  if (!durations.has(key) && isPlaylistFile(key)) {
+    const total = loadPlaylist(key)
+      .then((items) => playlistSeconds(items, { probe: probeDuration }))
+      .catch(() => 0)
+      .then((seconds) => (settled.set(key, seconds), seconds));
+    durations.set(key, total);
+    // A playlist file is edited in place: its sum is read again on the next ask after a few seconds.
+    total.finally(() => setTimeout(() => durations.get(key) === total && durations.delete(key), 5000));
+  }
   if (!durations.has(key)) durations.set(key, new Promise((resolve) => waiting.push({ url: key, resolve })).finally(nextProbe));
   nextProbe();
   return durations.get(key);

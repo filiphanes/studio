@@ -3,6 +3,7 @@
   "name": "OGraf Graphics",
   "version": "1.0.0",
   "description": "EBU OGraf graphics server: layered renderers for OBS/vMix, the standard OGraf Server API at /ograf/v1, a graphics browser with thumbnails, sources with exclusive layer numbers, an inspector whose fields take values from lyrics, the Bible and media channels, and an OBS-style compositor.",
+  "files": { "managed": ["media"] },
   "i18n": {
     "sk": {
       "name": "OGraf grafika",
@@ -29,6 +30,29 @@
         ],
         "match": "ograf.>",
         "order": 30
+      },
+      "playlist": {
+        "icon": "list",
+        "actions": [
+          {
+            "address": "ograf.{channel}.playlist.graphic",
+            "value": "playlist"
+          },
+          {
+            "address": "ograf.{channel}.playlist.data.playlist",
+            "value": "",
+            "match": "ograf.*.*.data.playlist",
+            "show": "file",
+            "duration": "media",
+            "required": true
+          },
+          {
+            "address": "ograf.{channel}.playlist.playing",
+            "value": true
+          }
+        ],
+        "match": "ograf.*.playlist.>",
+        "order": 31
       }
     },
     "shell.inspector": {
@@ -342,6 +366,36 @@
       }
     },
     "nextStep": {
+      "input": {
+        "type": "object",
+        "required": [
+          "renderer"
+        ],
+        "properties": {
+          "renderer": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "integer"
+          },
+          "graphicInstanceId": {
+            "type": "string"
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "prevStep": {
       "input": {
         "type": "object",
         "required": [

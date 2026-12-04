@@ -26,7 +26,7 @@
   "browser.add": "Nový zdroj",
   "browser.addToRundown": "Pridať do scenára",
   "browser.added": "„{title}“ pridané do {rundown}",
-  "browser.noRundown": "Na pridávanie grafík otvorte v tomto rozložení panel Scenár",
+  "browser.noRundown": "Na pridávanie grafík zapnite rozšírenie Scenár",
   "browser.cardHint": "Dvojklik: nový zdroj · pretiahnite do Zdroje",
   "browser.preset": "Predvoľba",
   "browser.presetHint": "Dvojklik: nový zdroj s touto predvoľbou · pretiahnite do Zdroje",
@@ -151,6 +151,8 @@
   "commands.playSelected.description": "Vyžaduje panel OGraf – zdroje; zdroj je ten vybraný v zdrojoch alebo v kompozítore",
   "commands.nextStep": "Ďalší krok vybraného zdroja",
   "commands.nextStep.description": "Pre viackrokové grafiky: prejde na ďalší krok",
+  "commands.prevStep": "Predchádzajúci krok vybraného zdroja",
+  "commands.prevStep.description": "Pre viackrokové grafiky: vráti sa na predchádzajúci krok (playlist: predchádzajúca položka)",
   "panels.sources": "Zdroje",
   "panels.sources.description": "Zdroje renderera: spustenie, zastavenie, skrytie, číslo vrstvy a odstránenie grafík",
   "panels.compositor": "Kompozícia",
@@ -184,8 +186,12 @@
   "schemas.source.state": "Načítaná inštancia",
   "schemas.source.state.description": "Zapisuje backend OGraf: načítaná grafika, id inštancie a krok",
   "contributes.rundown.cue.graphic": "Grafika",
+  "contributes.rundown.cue.playlist": "Playlist",
   "outputs.renderer": "Renderer",
   "outputs.key": "Renderer (priehľadný)",
   "contributes.shell.inspector.source": "Zdroj grafiky",
-  "panels.graphics": "Grafika"
+  "panels.graphics": "Grafika",
+  "browser.rename": "Premenovať…",
+  "browser.delete": "Vymazať",
+  "browser.deleted": "Grafika „{name}“ vymazaná"
 }

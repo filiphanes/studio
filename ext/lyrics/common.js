@@ -104,6 +104,8 @@ export function lyrics(ctx) {
     folders: () => ctx.bus.request('lyrics.folders'),
     folder: (folder) => ctx.bus.request('lyrics.folder', folder),
     upload: (song) => ctx.bus.request('lyrics.upload', song), // { folder, name, text } → { path, title, folder, verses }
+    rename: (path, name) => ctx.bus.request('lyrics.rename', { path, name }), // a song's title (its extension stays) or a folder → { path, from }
+    remove: (path) => ctx.bus.request('lyrics.delete', { path }), // a song, or a folder and its songs
     // State is the interface: loading a song and taking a verse are parameter writes the backend applies
     // (KV order is kept, so the song is loaded before its first verse is taken).
     load: (path) => put(ctx, 'lyrics.song', path),

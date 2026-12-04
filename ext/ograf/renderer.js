@@ -64,6 +64,8 @@ let frameRate = 50;
 // The channel's rendering mode: realtime plays live; non-realtime graphics are loaded once and
 // driven by goToTime()/setActionsSchedule() from the Inspector or a controller.
 let renderType = 'realtime';
+// The hub clock (bus.now) once the page is connected; a thumbnail render has none and keeps the graphic's own.
+let hubClock = null;
 
 /** Fit the stage into the window (1:1 when the browser source has the renderer's size). */
 function fit() {
@@ -123,7 +125,11 @@ function createInstance(l, info, { autoplay }) {
       inst.el.style.cssText = 'position:absolute;inset:0;display:block;width:100%;height:100%';
       inner.append(inst.el);
       const res = asResult(await inst.el.load({ data: structuredClone(l.data ?? {}), renderType, renderCharacteristics: characteristics() }));
-      if (autoplay && renderType === 'realtime' && l.playing) await inst.el.playAction(l.step == null ? { goto: 0, skipAnimation: true } : { goto: l.step, skipAnimation: true });
+      // Graphics of this runtime read the hub clock, so a timed graphic counts from the same moment in every window.
+      if (hubClock && typeof inst.el.clock === 'function') inst.el.clock = hubClock;
+      // A page that opens late lands on the step and its origin (a playlist computes where it has got to since).
+      const timing = l.stepAt ? { v_timing: { atEpoch: l.stepAt } } : {};
+      if (autoplay && renderType === 'realtime' && l.playing) await inst.el.playAction(l.step == null ? { goto: 0, skipAnimation: true } : { goto: l.step, skipAnimation: true, ...timing });
       return res;
     } catch (err) {
       console.error(`[ograf] ${l.graphicId} load failed`, err);
@@ -201,6 +207,7 @@ if (thumbId) {
     .catch((err) => console.warn('[ograf] thumbnail failed', err));
 } else {
   const bus = new BusClient(null, { service: { name: 'ograf-renderer', description: 'OGraf renderer page' } });
+  hubClock = () => bus.now();
   const infos = new Map(); // graphicId → Promise<{ mainUrl, stepCount }>
   const info = (graphicId) => {
     if (!infos.has(graphicId)) infos.set(graphicId, bus.request('ograf.graphic', { graphicId }, { timeout: 8000 }).catch((err) => (infos.delete(graphicId), Promise.reject(err))));

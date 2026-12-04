@@ -44,7 +44,7 @@ export function createPresets(ctx, og) {
       factoryId: factory ? preset.id : null,
       name: preset.name,
       graphic: g?.manifest.id ?? graphicId,
-      graphicName: g?.manifest.name ?? graphicId,
+      graphicName: g ? og.nameOf(g) : graphicId,
       description: preset.description ?? '',
       data: presetData(g?.manifest, preset.data),
       thumbnailUrl: factory ? (g && preset.thumbnail ? absUrl(g, preset.thumbnail) : null) : (preset.thumbnail ?? null),

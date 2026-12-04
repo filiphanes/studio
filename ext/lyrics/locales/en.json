@@ -37,7 +37,7 @@
   "songs.loadAndGo": "Load and go live",
   "songs.open": "Open",
   "songs.added": "“{title}” added to {rundown}",
-  "songs.noRundown": "Open a Rundown panel in this layout to add songs",
+  "songs.noRundown": "Turn on the Rundown extension to add songs",
   "songs.upload": "Upload song files (.txt, .md, .xml, .json) into this folder",
   "songs.uploadBtn": "Upload songs",
   "songs.uploadType": "a song is a .txt, .md, .xml or .json file",
@@ -69,5 +69,13 @@
   "outputs.key": "Lyrics – lower third (transparent)",
   "contributes.rundown.cue.song": "Song",
   "contributes.rundown.import.setlists": "Import setlist",
-  "panels.songs": "Songs"
+  "panels.songs": "Songs",
+  "songs.rename": "Rename…",
+  "songs.renameSong": "Song title",
+  "songs.renameFolder": "Folder name",
+  "songs.renameOk": "Rename",
+  "songs.cancel": "Cancel",
+  "songs.delete": "Delete",
+  "songs.deleteFolder": "Delete the folder and its songs",
+  "songs.failed": "Songs: {error}"
 }

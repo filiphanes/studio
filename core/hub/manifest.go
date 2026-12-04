@@ -45,6 +45,12 @@ type manifest struct {
 	HTTP        json.RawMessage           `json:"http"`
 	I18n        map[string]map[string]any `json:"i18n"`
 	Config      json.RawMessage           `json:"config"`
+	// Files: `{ "managed": ["media"] }` — the folders of files/<id> where any client may rename and delete. With
+	// the declaration, renaming or deleting anywhere else in the namespace takes the extension's own backend
+	// (its STUDIO_FILES_TOKEN); without it every path of the namespace is open, as before.
+	Files struct {
+		Managed []string `json:"managed"`
+	} `json:"files"`
 
 	// Decoded once by readManifest, so the per-request HTTP route lookup and the hot-reload check never unmarshal a
 	// manifest again: httpPaths (httpPrefixes), uiSet (uiFiles) and backendEntry (StaticDir's deny list).

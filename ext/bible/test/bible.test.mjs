@@ -249,6 +249,38 @@ test('panels: the Bible verses write parameters', { timeout: 90_000, skip: (!CHR
   await bus.kv.put('bible.translation', 'seb');
   await until(() => page.eval(`document.querySelector('.scr-tsel')?.value === 'seb'`), { what: 'the translation selector from KV' });
 
+  // Preparing scripture: typed references become verse cues without going live — with no Rundown panel open (the
+  // rundown backend adds them) — and so does a selection made with Alt+click next to a Rundown panel; the page
+  // size is the bible.per parameter.
+  const pane = (id, panel) => ({ type: 'pane', id, tabs: [{ id: `t-${id}`, panel }], activePanel: `t-${id}` });
+  await bus.kv.put('layout.prep', { id: 'prep', name: 'Prep', order: 9, tree: pane('p1', 'bible/operator') });
+  await bus.kv.put('rundown.list.prep', { id: 'prep', name: 'Prep', items: [] });
+  await bus.kv.put('rundown.active', 'prep');
+  await running(bus, 'rundown');
+  await page.navigate(`${base}/prep`);
+  await until(() => page.eval(`!!document.querySelector('.scr-v[data-n="17"]') && !document.querySelector('.rd-panel')`), { what: 'the Bible panel alone' });
+  const liveBefore = await bus.kv.fetch('bible.ref');
+  const shiftEnter = `(() => { const i = document.querySelector('.scr-q'); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true })); })()`;
+  await page.eval(`(() => { const i = document.querySelector('.scr-q'); i.value = 'Jn 3,16-18; 1 Kor 13; Nosuchbook 1'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await page.eval(shiftEnter);
+  const values = async () => ((await bus.kv.fetch('rundown.list.prep'))?.items ?? []).map((c) => c.actions?.[0]?.value);
+  await until(async () => (await values()).length === 2, { what: 'two verse cues from the typed references' });
+  const [first, second] = await values();
+  assert.equal(first, 'jn 3,16-18');
+  assert.match(second, /^\S+ 13,1-13$/, 'a chapter alone is the whole chapter');
+  assert.equal(await page.eval(`document.querySelector('.scr-q').value`), 'Jn 3,16-18; 1 Kor 13; Nosuchbook 1', 'a reference that was not found stays typed');
+  await bus.kv.put('layout.prep', { id: 'prep', name: 'Prep', order: 9, tree: { type: 'split', id: 's1', direction: 'horizontal', ratio: 0.5, a: pane('p1', 'bible/operator'), b: pane('p2', 'rundown/rundown') } });
+  await page.navigate(`${base}/prep`);
+  await until(() => page.eval(`!!document.querySelector('.scr-v[data-n="20"]') && !!document.querySelector('.rd-panel')`), { what: 'the Bible panel next to the Rundown' });
+  await page.eval(`(() => { const v = document.querySelector('.scr-v[data-n="20"]'); v.dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true })); })()`);
+  await until(() => page.eval(`document.querySelector('.scr-v[data-n="20"]').classList.contains('sel')`), { what: 'Alt+click selects' });
+  await page.eval(`(() => { const i = document.querySelector('.scr-q'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await page.eval(shiftEnter);
+  await until(async () => (await values()).at(-1) === 'jn 3,20', { what: 'the selection as a cue' });
+  assert.equal(await bus.kv.fetch('bible.ref'), liveBefore, 'nothing went live while preparing');
+  await page.eval(`(() => { const s = document.querySelector('.scr-per'); s.value = '2'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await until(async () => (await bus.kv.fetch('bible.per')) === 2, { what: 'verses at a time' });
+
   // Media: a panel-scoped key reaches the backend with the panel's channel as the argument (ctx.commands.context).
   await running(bus, 'media');
   await bus.kv.put('media.program.file', '/files/ograf/media/clip.webm');
@@ -316,4 +348,66 @@ test('stages: the live record blanks and shows both outputs', { timeout: 90_000,
 
   assert.deepEqual(page.errors(), []);
   page.close();
+});
+
+test('bible: a passage pages bible.per verses at a time, and NEXT after its last page goes on in the Rundown', { timeout: 60_000, skip: !fs.existsSync(path.join(BIBLE, 'static', 'bible')) && 'web-overlays Bible data not found' }, async (t) => {
+  const hub = await startHub({
+    seed: {
+      'rundown.list.show': {
+        id: 'show',
+        name: 'Show',
+        items: [
+          { id: 'reading', actions: [{ address: 'bible.ref', value: 'jn 3,16-20' }] },
+          { id: 'after', actions: [{ address: 'bible.ref', value: 'jn 1,1' }] },
+        ],
+      },
+      'rundown.active': 'show',
+      'bible.translation': 'kjv',
+      'bible.per': 2,
+    },
+  });
+  const bus = connect(hub);
+  t.after(async () => {
+    bus.close();
+    await hub.stop();
+  });
+  await running(bus, 'bible');
+  await running(bus, 'rundown');
+  const live = () => bus.kv.fetch('bible.live');
+  const at = async (ref, page, pages) => {
+    const l = await live();
+    return l?.ref === ref && l.page === page && l.pages === pages;
+  };
+
+  // The show takes the passage: its first two verses, page 1 of 3.
+  await bus.request('command.rundown.go');
+  await until(() => at('John 3:16-17', 1, 3), { what: 'the first page of the reading' });
+  await bus.request('command.bible.next');
+  await until(() => at('John 3:18-19', 2, 3), { what: 'the second page' });
+  await bus.request('command.bible.prev');
+  await until(() => at('John 3:16-17', 1, 3), { what: 'PREV inside the passage' });
+  await bus.request('command.bible.next');
+  await bus.request('command.bible.next');
+  await until(() => at('John 3:20', 3, 3), { what: 'the last page (one verse)' });
+  // After the last page NEXT is the Rundown's next cue.
+  await bus.request('command.bible.next');
+  await until(async () => (await bus.kv.fetch('rundown.live'))?.cue === 'after', { what: 'the show to go on' });
+  await until(async () => (await live())?.ref === 'John 1:1', { what: 'the next cue on screen' });
+
+  // A passage taken by hand (not the cue on air) pages on past its end, as before; the show stays.
+  await bus.kv.put('bible.ref', 'jn 5,1-3');
+  await until(() => at('John 5:1-2', 1, 2), { what: 'a hand-taken passage' });
+  await bus.request('command.bible.next');
+  await until(() => at('John 5:3', 2, 2), { what: 'its last page' });
+  await bus.request('command.bible.next');
+  await until(async () => (await live())?.ref === 'John 5:4' && (await live()).page === null, { what: 'NEXT past a hand-taken passage' });
+  assert.equal((await bus.kv.fetch('rundown.live'))?.cue, 'after', 'the show did not move');
+
+  // A different page size re-pages the passage on screen from the verse it shows.
+  await bus.kv.put('bible.ref', 'jn 5,1-6');
+  await until(() => at('John 5:1-2', 1, 3), { what: 'two at a time' });
+  await bus.kv.put('bible.per', 3);
+  await until(() => at('John 5:1-3', 1, 2), { what: 'three at a time' });
+  await bus.kv.put('bible.per', 0);
+  await until(() => at('John 5:1-6', 1, 1), { what: 'the whole passage' });
 });

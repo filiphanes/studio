@@ -32,6 +32,7 @@ var mimeTypes = map[string]string{
 	".csv": "text/csv; charset=utf-8", ".xml": "application/xml", ".pdf": "application/pdf", ".zip": "application/zip",
 	".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".mp3": "audio/mpeg",
 	".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".flac": "audio/flac",
+	".m3u": "audio/x-mpegurl; charset=utf-8", ".m3u8": "application/vnd.apple.mpegurl",
 }
 
 func mimeOf(file string) string {

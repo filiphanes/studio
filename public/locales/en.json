@@ -242,5 +242,6 @@
   "sc.palettePlaceholder": "Type a command…",
   "sc.paletteEmpty": "No commands are available.",
   "sc.paletteNoResults": "No commands match.",
-  "commands.failed": "{command} failed: {error}"
+  "commands.failed": "{command} failed: {error}",
+  "hold.hint": "Hold to confirm"
 }

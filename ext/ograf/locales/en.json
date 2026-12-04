@@ -24,7 +24,7 @@
   "browser.add": "New source",
   "browser.addToRundown": "Add to the Rundown",
   "browser.added": "“{title}” added to {rundown}",
-  "browser.noRundown": "Open a Rundown panel in this layout to add graphics",
+  "browser.noRundown": "Turn on the Rundown extension to add graphics",
   "browser.cardHint": "Double-click: new source · drag onto Sources",
   "browser.preset": "Preset",
   "browser.presetHint": "Double-click: new source with this preset · drag onto Sources",
@@ -149,6 +149,8 @@
   "commands.playSelected.description": "Needs the OGraf Sources panel; the source is the one selected in Sources or the Compositor",
   "commands.nextStep": "Next step of the selected source",
   "commands.nextStep.description": "For multi-step graphics: advance to the next step",
+  "commands.prevStep": "Previous step of the selected source",
+  "commands.prevStep.description": "For multi-step graphics: go back to the previous step (a playlist: the previous item)",
   "panels.sources": "Sources",
   "panels.sources.description": "Sources of a renderer: play, stop, hide, set the layer number and clear graphics",
   "panels.compositor": "Compositor",
@@ -182,8 +184,12 @@
   "schemas.source.state": "Loaded instance",
   "schemas.source.state.description": "Written by the OGraf backend: the loaded graphic, its instance id and step",
   "contributes.rundown.cue.graphic": "Graphic",
+  "contributes.rundown.cue.playlist": "Playlist",
   "outputs.renderer": "Renderer",
   "outputs.key": "Renderer (transparent)",
   "contributes.shell.inspector.source": "Graphic source",
-  "panels.graphics": "Graphics"
+  "panels.graphics": "Graphics",
+  "browser.rename": "Rename…",
+  "browser.delete": "Delete",
+  "browser.deleted": "Graphic \"{name}\" deleted"
 }

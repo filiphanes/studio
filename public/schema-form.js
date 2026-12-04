@@ -17,7 +17,7 @@
  *   fieldActions(key, path, node) a trailing cell element per field (the inspector's address menu)
  *
  *   const filePicker = createFilePicker(files, { onError });
- *   filePicker(anchor, (url) => …)              the menu handler for the `filePicker` option above
+ *   filePicker(anchor, (url) => …, { extensions })   the menu handler for the `filePicker` option above
  *
  * The inspector field row (fieldRow) is one implementation of the label + control + trailing grammar; with a
  * `link` option it also renders the live-link chrome shared by link-capable inspectors: a ⇠ badge naming the
@@ -860,6 +860,13 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
   const kind = fieldKind(p);
   let node;
   let set;
+  // A text or file field that names a search endpoint (`x-ui.suggest`) autocompletes from its owner.
+  const suggestInto = (input, schema, pick) => {
+    const endpoint = schema['x-ui']?.suggest;
+    if (typeof endpoint !== 'string' || !endpoint || typeof suggest !== 'function' || disabled || isReadOnly(schema)) return;
+    // Lazily, like the menus below: schema-form is imported by Node tests too, where ui-kit cannot resolve.
+    import('./ui-kit.js').then(({ autocomplete }) => autocomplete(input, (q) => suggest(endpoint, q), { onPick: (it) => pick(it.value) }));
+  };
 
   const ui = p['x-ui'] ?? {};
   if (kind === 'select' && segmentedEnums && (ui.widget === 'segmented' || (ui.widget == null && fitsSegmented(optionsOf(p, t))))) {
@@ -938,17 +945,15 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
     set = (v) => document.activeElement !== node && (node.value = json ? JSON.stringify(v ?? null, null, 1) : v ?? '');
   } else if (kind === 'file') {
     const text = el('input', { id, class: cls.input, spellcheck: false, placeholder, oninput: (e) => emit(e.target.value) });
-    node = el('div', { class: cls.inline }, text, filePicker ? el('button', { class: cls.mini, title: browseTitle, onclick: (e) => filePicker(e.currentTarget, (url) => ((text.value = url), emit(url))) }, iconEl('folder', { size: 11 })) : null);
+    // The file types the field takes: SPX `v_procue.extension` ("MP4,WEBM") or `x-ui.extensions` (["m3u"]).
+    const extensions = fileExtensions(p);
+    node = el('div', { class: cls.inline }, text, filePicker ? el('button', { class: cls.mini, title: browseTitle, onclick: (e) => filePicker(e.currentTarget, (url) => ((text.value = url), emit(url)), { extensions }) }, iconEl('folder', { size: 11 })) : null);
     set = (v) => document.activeElement !== text && (text.value = v ?? '');
+    suggestInto(text, p, (v) => emit(v)); // a file from elsewhere too (a rundown for the playlist graphic)
   } else {
     node = el('input', { id, class: cls.input, spellcheck: false, placeholder: placeholder || null, oninput: (e) => emit(e.target.value) });
     set = (v) => document.activeElement !== node && (node.value = v ?? '');
-    const endpoint = p['x-ui']?.suggest;
-    if (typeof endpoint === 'string' && endpoint && typeof suggest === 'function' && !disabled && !isReadOnly(p)) {
-      // Lazily, like the menus below: schema-form is imported by Node tests too, where ui-kit cannot resolve.
-      const input = node;
-      import('./ui-kit.js').then(({ autocomplete }) => autocomplete(input, (q) => suggest(endpoint, q), { onPick: (it) => emit(it.value) }));
-    }
+    suggestInto(node, p, (v) => emit(v));
   }
   set(value);
   if (disabled || isReadOnly(p)) {
@@ -986,20 +991,30 @@ export function suggestFrom(request, { limit = 12, delay = 180, labels = {} } = 
     });
 }
 
+/** The lower-case extensions a file field accepts (`x-ui.extensions` or SPX `v_procue.extension`), or null for any. */
+export function fileExtensions(p) {
+  const raw = p?.['x-ui']?.extensions ?? p?.v_procue?.extension;
+  const list = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : []).map((x) => String(x).trim().replace(/^\./, '').toLowerCase()).filter(Boolean);
+  return list.length ? list : null;
+}
+
 /**
- * The file menu behind a schema `file` field: `(anchor, onPick)` opens a popover listing the media folder
- * with an upload item; a picked or uploaded file calls `onPick(url)`. `files` is a `ctx.files`-style API
- * (public/files.js), scoped to the owner of the folder (`ctx.files.in(extId)` for another extension's schema).
+ * The file menu behind a schema `file` field: `(anchor, onPick, { extensions })` opens a popover listing the media
+ * folder (only the given extensions, when the field names them) with an upload item; a picked or uploaded file
+ * calls `onPick(url)`. `files` is a `ctx.files`-style API (public/files.js), scoped to the owner of the folder
+ * (`ctx.files.in(extId)` for another extension's schema).
  */
 export function createFilePicker(files, { uploadLabel = 'Upload…', groupLabel = 'Media', onError = null } = {}) {
-  return async (anchor, onPick) => {
+  return async (anchor, onPick, { extensions = null } = {}) => {
+    const takes = (name) => !extensions || extensions.includes(String(name).split('.').pop().toLowerCase());
     let items = [];
     try {
-      items = (await files.list('media')).filter((f) => f.type === 'file');
+      items = (await files.list('media')).filter((f) => f.type === 'file' && takes(f.name));
     } catch {
       /* an empty folder and an unreachable backend both leave only the upload item */
     }
-    const picker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,video/*,audio/*,application/pdf', hidden: true });
+    const accept = extensions ? extensions.map((x) => `.${x}`).join(',') : 'image/*,video/*,audio/*,application/pdf';
+    const picker = Object.assign(document.createElement('input'), { type: 'file', accept, hidden: true });
     picker.onchange = async () => {
       const file = picker.files?.[0];
       if (!file) return;

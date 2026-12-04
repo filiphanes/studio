@@ -16,9 +16,14 @@
  *   bible.translation   "seb"         translation of the passage (re-shows the live passage)
  *   bible.translation2  "kjv" | null  parallel translation shown next to the primary one
  *   bible.blank         true          hide the output (keeps the passage)
+ *   bible.per           2             verses on screen at a time when a passage is longer (0: the whole passage)
  * Output (KV, read-only)
- *   bible.live { t, t2, book, chapter, verse, vcount, ref, verses:[{ n, text }], ref2, verses2, blank, updated }
+ *   bible.live { t, t2, book, chapter, verse, vcount, ref, verses:[{ n, text }], ref2, verses2, page, pages, blank,
+ *                updated } — page/pages: where NEXT is inside the passage last taken (null outside it)
  * Commands command.bible.next | prev (the next/previous verse range) | blank (arg true/false, none toggles) | clear
+ *   NEXT/PREV page through the passage a take (a cue, the panel) asked for, `bible.per` verses at a time. NEXT on its
+ *   last page asks the Rundown to go on (`rundown.continue`): when the cue on air wrote that passage, the show's
+ *   next cue follows; otherwise NEXT pages on past the passage, as it does without one.
  * Events   event.bible.error (a reference that does not resolve, an unknown translation)
  */
 import fs from 'node:fs';
@@ -182,7 +187,7 @@ export async function activate({ bus, log, warn, config, env, params, createPres
   }
 
   // ── program state: parameters in, the live record out ──
-  const idle = { book: null, ref: '', verses: [], ref2: null, verses2: null };
+  const idle = { book: null, ref: '', verses: [], ref2: null, verses2: null, page: null, pages: null, passage: null };
   // Linkable fields are derived into the record (`bible.live#text`, `#text2`, `#visible`): the verse texts joined,
   // and whether something is on air.
   const joined = (verses) => (Array.isArray(verses) ? verses.map((v) => v?.text ?? '').join(' ') : '');
@@ -202,6 +207,28 @@ export async function activate({ bus, log, warn, config, env, params, createPres
     return t2 === undefined ? p.live.t2 ?? null : t2 || null;
   };
 
+  // ── passages: what the last take (a cue, the panel) asked for, paged `bible.per` verses at a time ──
+  // { source, book, chapter, from, to }: NEXT/PREV page inside it. Kept in the live record, so a restart keeps it.
+  let taken = p.live.passage && typeof p.live.passage === 'object' ? p.live.passage : null;
+  const perOf = () => {
+    const n = Number(params.get('bible.per'));
+    return Number.isInteger(n) && n > 0 ? n : 0;
+  };
+  const inTaken = (book, chapter, verse) => !!taken && book === taken.book && chapter === taken.chapter && verse >= taken.from && verse <= taken.to;
+  const pageSize = () => perOf() || taken.to - taken.from + 1;
+  /** Where a range starting at `verse` is inside the taken passage: { page, pages }, both null outside it. */
+  const pageAt = (book, chapter, verse) => {
+    if (!inTaken(book, chapter, verse)) return { page: null, pages: null };
+    const size = pageSize();
+    return { page: Math.floor((verse - taken.from) / size) + 1, pages: Math.ceil((taken.to - taken.from + 1) / size) };
+  };
+  /** Ask the show to go on from the cue that took the passage (the Rundown answers; nobody → false). */
+  const showContinues = (value) =>
+    bus.request('rundown.continue', { address: 'bible.ref', value }, { timeout: 2000 }).then(
+      (r) => r?.advanced === true,
+      () => false,
+    );
+
   async function show({ t = tOf(), t2 = t2Of(), book, chapter, verse = 1, vcount = 1 }) {
     t = getT(t)?.id;
     const a = await passage(t, book, chapter, verse, vcount);
@@ -220,6 +247,8 @@ export async function activate({ bus, log, warn, config, env, params, createPres
       ref2: b?.ref ?? null,
       translation2: b?.translation ?? null,
       verses2: b?.verses ?? null,
+      ...pageAt(book, chapter, a.verses[0].n),
+      passage: taken,
     });
   }
 
@@ -264,13 +293,31 @@ export async function activate({ bus, log, warn, config, env, params, createPres
 
   // bible.ref: take a passage. An explicit selection shows the output; NEXT/PREV (own writes of the commands)
   // keep the blank state — the same rule as lyrics.
+  // A take from outside also sets the passage NEXT pages through: its first `bible.per` verses go on screen.
   params.on('bible.ref', async (q, { initial, own }) => {
     if (initial) return; // the live record already shows what was taken
-    if (q == null || !String(q).trim()) return p.clear();
+    if (q == null || !String(q).trim()) {
+      if (!own) taken = null;
+      return p.clear();
+    }
     const { r, book } = resolveRef(String(q), tOf());
     if (!book) throw new Error(`no book matches "${q}"`);
-    await show({ book: book.id, chapter: r.chapter ?? 1, verse: r.verse ?? 1, vcount: r.vcount ?? 1 });
+    const chapter = r.chapter ?? 1;
+    const verse = r.verse ?? 1;
+    let vcount = r.vcount ?? 1;
+    if (!own) {
+      const len = (await loadBook(getT(tOf()).id, book.id).catch(() => null))?.[chapter]?.length ?? verse + vcount - 1;
+      taken = { source: String(q).trim(), book: book.id, chapter, from: verse, to: Math.max(verse, Math.min(len, verse + vcount - 1)) };
+      vcount = Math.min(vcount, pageSize());
+    }
+    await show({ book: book.id, chapter, verse, vcount });
     if (!own) await p.take();
+  });
+  // bible.per: the passage on screen re-pages from the verse it shows.
+  params.on('bible.per', async (_v, { initial }) => {
+    const live = p.live;
+    if (initial || !inTaken(live.book, live.chapter, live.verse)) return;
+    await show({ book: live.book, chapter: live.chapter, verse: live.verse, vcount: Math.min(pageSize(), taken.to - live.verse + 1) });
   });
 
   // bible.translation / bible.translation2: re-show the live passage in the new translation(s).
@@ -285,6 +332,17 @@ export async function activate({ bus, log, warn, config, env, params, createPres
   params.on('bible.translation2', (v, { initial }) => retranslate(v || null, initial));
 
   const step = async (dir) => {
+    const live = p.live;
+    if (inTaken(live.book, live.chapter, live.verse)) {
+      const size = pageSize();
+      const page = (v) => params.set('bible.ref', canonicalRef(taken.book, taken.chapter, v, Math.min(size, taken.to - v + 1)));
+      const last = live.verse + (live.vcount || 1) - 1;
+      if (dir > 0 && last < taken.to) return page(last + 1);
+      if (dir < 0 && live.verse > taken.from) return page(Math.max(taken.from, live.verse - size));
+      // The end of the passage: the show's next cue, when a cue of the show took it.
+      if (dir > 0 && (await showContinues(taken.source))) return;
+      taken = null; // past the passage: page on as without one
+    }
     const ref = await stepRef(dir);
     if (ref) await params.set('bible.ref', ref);
   };

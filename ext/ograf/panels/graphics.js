@@ -130,8 +130,32 @@ export function mount(el, ctx) {
     ctx.ui.contextMenu(card, () => [
       { icon: 'plus', label: t('browser.add'), onClick: () => loadOn(g, O.nextLayer(state)) },
       { icon: 'list', label: t('browser.addToRundown'), onClick: () => addToRundown({ value: g.id, title: g.name }) },
+      '-',
+      { icon: 'edit', label: t('browser.rename'), onClick: () => renameGraphic(g, card) },
+      {
+        icon: 'trash',
+        label: t('browser.delete'),
+        hold: true,
+        onClick: () =>
+          O.graphicDelete(g.id)
+            .then(() => ctx.toast?.(t('browser.deleted', { name: g.name }), 'info'))
+            .catch(O.fail),
+      },
     ]);
     return card;
+  };
+
+  // A graphic's name is the operator's (the files keep the manifest's); an empty name brings that back.
+  const renameGraphic = (g, card) => {
+    const nameEl = card.querySelector('.og-name');
+    if (!nameEl) return;
+    ctx.ui.inlineEdit(nameEl, {
+      value: g.name,
+      onCommit: (value) => {
+        const name = String(value).trim();
+        if (name !== g.name) O.graphicRename(g.id, name).catch(O.fail);
+      },
+    });
   };
 
   const renamePreset = (p, card) => {

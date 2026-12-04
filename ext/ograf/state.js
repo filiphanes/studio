@@ -16,8 +16,9 @@
  *                                       "<key>" or "<key>#<path>" ("lyrics.live#text", "media.program.live#file",
  *                                       "media.program.volume"); `$visible` shows/hides the source by the value's
  *                                       truthiness ("lyrics.live#visible"). A link survives clearing the source
- *   ograf.<r>.<s>.state                 OUTPUT (read-only): { graphicId, instanceId, name, step, action, loadedAt,
- *                                       activeAt } — what is loaded, written by the backend only
+ *   ograf.<r>.<s>.state                 OUTPUT (read-only): { graphicId, instanceId, name, step, stepAt, action,
+ *                                       loadedAt, activeAt } — what is loaded, written by the backend only;
+ *                                       stepAt is the hub time (ms) the step began
  *
  * <s> is the source key (a slug). Field names that are not key-safe are encoded: every character outside
  * [A-Za-z0-9_-] becomes `=` + its UTF-8 bytes in hex (`$visible` → `=24visible`).
@@ -113,6 +114,7 @@ export function sourceEntries(rid, l, links = null) {
     instanceId: l.instanceId,
     name: l.name ?? l.graphicId,
     step: l.step ?? null,
+    stepAt: l.step == null ? null : (l.stepAt ?? null),
     action: l.action ?? null,
     loadedAt: l.loadedAt ?? 0,
     activeAt: l.activeAt ?? 0,
@@ -229,6 +231,7 @@ export function createRendererAssembler(rid) {
         data: dataOf(row, stateRecord.instanceId),
         playing: row.fields.get('playing') === true,
         step: stateRecord.step ?? null,
+        stepAt: stateRecord.stepAt ?? null,
         action: stateRecord.action ?? null,
         ...(label ? { label } : {}),
         visible: row.fields.get('visible') !== false,

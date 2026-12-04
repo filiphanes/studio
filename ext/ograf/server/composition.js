@@ -11,6 +11,8 @@ import { linkEntries, parseLink, RESERVED_RENDERERS, sourceEntries } from '../st
 
 export function createComposition(ctx, og) {
   const { bus, kv, log, warn } = ctx;
+  /** Hub time (ms): the clock renderer pages read through bus.now(), so a step origin means the same moment there. */
+  const hubNow = () => (typeof bus?.now === 'function' ? bus.now() : Date.now());
   const { actionDuration, adoptResult, defaults, getGraphic, graphics } = og;
   // links.js is created after this module (the two call each other), so its functions are bound late.
   const applyAllLinks = (...args) => og.applyAllLinks(...args);
@@ -363,13 +365,13 @@ export function createComposition(ctx, og) {
         ? layerNo(sel.renderTarget?.layer != null ? sel.renderTarget : { layer: sel.layer })
         : prev?.layer ?? nextLayerNo(r);
     if (!Number.isInteger(n) || n < 0 || n > 999) throw badRequest('renderer is full (layer numbers 0…999)');
-    const key = explicitKey ?? prev?.key ?? uniqueKey(params.label ?? g.manifest.name ?? g.manifest.id, r.layers.map((x) => x.key));
+    const key = explicitKey ?? prev?.key ?? uniqueKey(params.label ?? og.nameOf(g), r.layers.map((x) => x.key));
     const l = {
       key,
       layer: n,
       instanceId: `gi-${randomUUID().slice(0, 8)}`,
       graphicId: g.manifest.id,
-      name: g.manifest.name ?? g.manifest.id,
+      name: og.nameOf(g),
       data: { ...defaults(g.manifest.schema), ...(params.data && typeof params.data === 'object' ? params.data : {}) },
       playing: false,
       step: null,
@@ -418,13 +420,17 @@ export function createComposition(ctx, og) {
     const toEnd = stepCount > 0 && target >= stepCount;
     l.playing = !toEnd;
     l.step = toEnd || zeroStep ? null : Math.max(0, target);
+    // The step's origin on the hub clock: a timed graphic (a playlist) counts from it, so every renderer page —
+    // and one that opens later — computes the same position (OGraf vendor timing, `v_timing.atEpoch`).
+    l.stepAt = l.step == null ? null : Math.round(hubNow());
     if (l.playing) l.visible = true;
     const duration = params.skipAnimation ? 0 : actionDuration(manifest, 'playAction', { step: target });
     l.action = duration > 0 ? { type: 'playAction', at: Date.now(), duration } : null;
     const losers = l.playing ? takeSlot(r, l) : [];
     publish(r);
     stopSources(r, losers);
-    const res = await exec(r, l, 'playAction', { ...(hasGoto ? { goto: params.goto } : { delta }), ...(params.skipAnimation ? { skipAnimation: true } : {}) });
+    const timing = l.stepAt ? { v_timing: { atEpoch: l.stepAt } } : {};
+    const res = await exec(r, l, 'playAction', { ...(hasGoto ? { goto: params.goto } : { delta }), ...(params.skipAnimation ? { skipAnimation: true } : {}), ...timing });
     // A dynamic stepCount (-1) can only be known from the graphic's own answer.
     const dataChanged = adoptResult(manifest, l, res);
     let stepChanged = false;
@@ -464,7 +470,11 @@ export function createComposition(ctx, og) {
     const l = findSource(r, sel);
     const manifest = graphics.get(l.graphicId)?.manifest;
     const actions = manifest?.customActions ?? [];
-    if (!actions.some((a) => a.id === actionId)) throw notFound(`CustomAction "${actionId}" of "${l.graphicId}"`);
+    const action = actions.find((a) => a.id === actionId);
+    if (!action) throw notFound(`CustomAction "${actionId}" of "${l.graphicId}"`);
+    // A step action (vendor `v_step`: -1 previous, 1 next) moves the source's step like NEXT does, so the step
+    // and its origin stay the server's and a renderer page that opens later lands on the same item.
+    if (Number.isInteger(action.v_step) && action.v_step !== 0) return play(rid, sel, { delta: action.v_step, ...(params.skipAnimation ? { skipAnimation: true } : {}) });
     const duration = params.skipAnimation ? 0 : actionDuration(manifest, 'customAction', { customActionId: actionId });
     l.action = duration > 0 ? { type: 'customAction', at: Date.now(), duration, id: actionId } : null;
     publish(r);
