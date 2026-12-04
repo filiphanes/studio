@@ -160,9 +160,9 @@ test(
     assert.equal(await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].some((b) => b.title === 'Add layer')`), true, 'the add-layer menu is in the header');
 
     // ── switcher ──
-    await until(() => page.eval(`document.querySelectorAll('.sw-bus.program .sw-src').length === 2`), { timeout: 15_000, what: 'the input source buttons' });
+    await until(() => page.eval(`document.querySelectorAll('.sw-srcs .sw-src').length === 2`), { timeout: 15_000, what: 'the input source buttons' });
     assert.equal(await page.eval(`document.querySelectorAll('.sw-src .sw-thumb').length`), 0, 'the switcher source buttons have no thumbnails');
-    await page.eval(`document.querySelector('.sw-bus.preview .sw-src[data-source="input:cam1"]').click()`);
+    await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam1"]').click()`);
     await until(async () => {
       const v = await bus.kv.fetch('playout.main.layer.10.next');
       return v?.type === 'input' && v.input === 'cam1';
@@ -173,16 +173,16 @@ test(
       // AUTO takes the preview; the program button turns red from the layer's live record.
       await page.eval(`document.querySelector('.sw-auto').click()`);
       await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam1', { timeout: 5000, what: 'AUTO to take the preview' });
-      await until(() => page.eval(`document.querySelector('.sw-bus.program .sw-src[data-source="input:cam1"]').classList.contains('on-air')`), { what: 'the AUTO tally' });
+      await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam1"]').classList.contains('on-air')`), { what: 'the AUTO tally' });
     }
-    await page.eval(`document.querySelector('.sw-bus.program .sw-src[data-source="input:cam2"]').click()`);
+    await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`);
     await until(async () => {
       const v = await bus.kv.fetch('playout.main.layer.10.producer');
       return v?.type === 'input' && v.input === 'cam2' && v.transition?.style === 'cut';
     }, { what: 'the program cut write' });
     if (commandsReady) {
       await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam2', { timeout: 5000, what: 'the program cut to land' });
-      await until(() => page.eval(`document.querySelector('.sw-bus.program .sw-src[data-source="input:cam2"]').classList.contains('on-air')`), { what: 'the program tally' });
+      await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').classList.contains('on-air')`), { what: 'the program tally' });
     }
 
     // Header transition controls write the bus transition with swap forced on.
@@ -195,7 +195,7 @@ test(
     await until(async () => (await bus.kv.fetch('playout.main.layer.10.transition'))?.duration === 900, { timeout: 5000, what: 'the transition duration write' });
 
     // The T-bar writes mix latest-wins; dragged to 1 it completes a manual take.
-    await page.eval(`document.querySelector('.sw-bus.preview .sw-src[data-source="input:cam1"]').click()`);
+    await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam1"]').click()`);
     await until(async () => {
       const v = await bus.kv.fetch('playout.main.layer.10.next');
       return v?.type === 'input' && v.input === 'cam1';
@@ -207,27 +207,27 @@ test(
     await until(async () => (await bus.kv.fetch('playout.main.layer.10.mix')) === 1, { what: 'the T-bar at 1' });
     if (commandsReady) {
       await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam1', { timeout: 5000, what: 'the T-bar take to complete' });
-      await until(() => page.eval(`document.querySelector('.sw-bus.program .sw-src[data-source="input:cam1"]').classList.contains('on-air')`), { what: 'the T-bar program tally' });
+      await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam1"]').classList.contains('on-air')`), { what: 'the T-bar program tally' });
       await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.next?.input === 'cam2', { what: 'swap to put the old program on preview' });
-      await until(() => page.eval(`document.querySelector('.sw-bus.preview .sw-src[data-source="input:cam2"]').classList.contains('is-next')`), { what: 'the preview tally' });
+      await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').classList.contains('is-next')`), { what: 'the preview tally' });
 
       // CUT takes the preview immediately, with the same swap rule.
       await wait(300);
       await page.eval(`document.querySelector('.sw-cut').click()`);
       await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam2', { timeout: 5000, what: 'CUT to take the preview' });
-      await until(() => page.eval(`document.querySelector('.sw-bus.program .sw-src[data-source="input:cam2"]').classList.contains('on-air')`), { what: 'the CUT tally' });
+      await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').classList.contains('on-air')`), { what: 'the CUT tally' });
       // The CUT still swaps: the picture it replaced is the new preview (the program click's own cut transition
       // must not travel with that picture and turn the next CUT into a consume).
       await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.next?.input === 'cam1', { what: 'the CUT stages the replaced picture' });
-      await until(() => page.eval(`document.querySelector('.sw-bus.preview .sw-src[data-source="input:cam1"]').classList.contains('is-next')`), { what: 'the preview tally after CUT' });
+      await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam1"]').classList.contains('is-next')`), { what: 'the preview tally after CUT' });
 
       // The same input in program and preview keeps both tallies.
-      await page.eval(`document.querySelector('.sw-bus.preview .sw-src[data-source="input:cam2"]').click()`);
+      await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').click()`);
       await until(async () => {
         const v = await bus.kv.fetch('playout.main.layer.10.next');
         return v?.type === 'input' && v.input === 'cam2';
       }, { what: 'the same-input preview write' });
-      await until(() => page.eval(`document.querySelector('.sw-bus.program .sw-src[data-source="input:cam2"]').classList.contains('on-air') && document.querySelector('.sw-bus.preview .sw-src[data-source="input:cam2"]').classList.contains('is-next')`), { what: 'both tallies for the same input' });
+      await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').classList.contains('on-air') && document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').classList.contains('is-next')`), { what: 'both tallies for the same input' });
     }
 
     // Key and black layers toggle `on`; black creates its colour producer.
@@ -241,7 +241,7 @@ test(
     }, { what: 'the black layer write' });
 
     // Number keys 1–9 load preview with the panel-local command.
-    await page.eval(`document.querySelector('.sw-bus.preview .sw-src[data-source="input:cam1"]').focus()`);
+    await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam1"]').focus()`);
     await page.key('Digit2');
     await until(async () => {
       const v = await bus.kv.fetch('playout.main.layer.10.next');

@@ -152,6 +152,72 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
     what: 'a panel picked from the empty pane',
   });
 
+  // A pane too small for the picker scrolls it instead of clipping it.
+  await page.eval(`studio.engine.setTree({ type: 'split', id: 'sc-s', direction: 'vertical', ratio: 0.2,
+    a: { type: 'pane', id: 'sc-p1', tabs: [{ id: 'sc-t1', panel: null }], activePanel: 'sc-t1' },
+    b: { type: 'pane', id: 'sc-p2', tabs: [{ id: 'sc-t2', panel: 'shell/clock' }], activePanel: 'sc-t2' } })`);
+  await until(() => page.eval(`!!document.querySelector('.pane[data-pane="sc-p1"] .pane-picker')`), { what: 'the small empty pane' });
+  const scroll = await page.eval(`(() => { const p = document.querySelector('.pane[data-pane="sc-p1"] .pane-picker'); p.scrollTop = 100; return { over: p.scrollHeight > p.clientHeight, moved: p.scrollTop > 0, inside: p.getBoundingClientRect().bottom <= document.querySelector('.pane[data-pane="sc-p1"]').getBoundingClientRect().bottom + 1 }; })()`);
+  assert.deepEqual(scroll, { over: true, moved: true, inside: true }, 'the picker of a small pane scrolls inside the pane');
+
+  // Docking: a tab's context menu holds the pane actions and the panel list (there is no ⋯ button), only the
+  // active tab shows its × (every tab keeps the space, so the strip never shifts), and closing a pane's last
+  // tab closes the pane.
+  await page.eval(`studio.engine.setMode('tabs')`);
+  await page.eval(`studio.engine.setTree({ type: 'split', id: 'dk-s', direction: 'horizontal', ratio: 0.5,
+    a: { type: 'pane', id: 'dk-p1', tabs: [{ id: 'dk-t1', panel: 'shell/clock' }, { id: 'dk-t2', panel: 'shell/bus-monitor' }], activePanel: 'dk-t1' },
+    b: { type: 'pane', id: 'dk-p2', tabs: [{ id: 'dk-t3', panel: 'shell/extensions' }], activePanel: 'dk-t3' } })`);
+  await until(() => page.eval(`document.querySelectorAll('.pane-tabs .tab').length === 3`), { what: 'the docking tab row' });
+  assert.equal(await page.eval(`document.querySelectorAll('.pane-menu-btn').length`), 0, 'the tab row has no ⋯ button');
+  const closeX = (tab) =>
+    page.eval(`(() => { const c = document.querySelector('.tab[data-tab="${tab}"] .tab-close'); return { display: getComputedStyle(c).display, width: c.offsetWidth }; })()`);
+  assert.deepEqual(await closeX('dk-t1'), { display: 'grid', width: 16 }, 'the active tab shows its ×');
+  assert.deepEqual(await closeX('dk-t2'), { display: 'none', width: 0 }, 'an inactive tab hides its × and its space');
+  const tabWidth = (tab) => page.eval(`document.querySelector('.tab[data-tab="${tab}"]').offsetWidth`);
+  const wBefore = await tabWidth('dk-t2');
+  await page.eval(`studio.engine.activateTab('dk-p1', 'dk-t2')`);
+  await until(() => page.eval(`document.querySelector('.tab[data-tab="dk-t2"] .tab-close')?.offsetWidth === 16`), { what: 'the × on the newly active tab' });
+  assert.ok((await tabWidth('dk-t2')) > wBefore, 'the active tab makes room for its ×');
+  assert.deepEqual(await closeX('dk-t1'), { display: 'none', width: 0 }, 'the tab left behind drops its ×');
+  await page.eval(`studio.engine.activateTab('dk-p1', 'dk-t1')`);
+  const openTabMenu = (expr, what) =>
+    until(() => page.eval(`(() => { const m = document.querySelector('.picker:popover-open'); return m && {
+      acts: [...m.querySelectorAll('.picker-act')].map((b) => b.getAttribute('aria-label')),
+      active: [...m.querySelectorAll('.picker-item.active')].map((b) => b.textContent),
+      items: m.querySelectorAll('.picker-item').length }; })()`), { what }).then((menu) => {
+      assert.equal(menu.acts.length, 4, 'the menu holds split, maximize and close');
+      assert.equal(menu.items > 0, true, 'the menu lists the panels');
+      assert.equal(menu.active.length, 1, 'the clicked tab\'s panel is the active entry');
+      return menu;
+    });
+  // Right-click opens the menu on release (a popover shown during the press is light-dismissed at once)
+  // and it stays open after that.
+  await page.eval(`(() => { const tab = document.querySelector('.tab[data-tab="dk-t2"]');
+    tab.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 2, buttons: 2 }));
+    tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+    tab.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 2 })); })()`);
+  await openTabMenu(null, 'the tab context menu');
+  assert.equal(await page.eval(`document.querySelector('.picker:popover-open')?.querySelectorAll('.picker-item').length > 0`), true, 'the menu stays open after the right-click');
+  await page.eval(`document.querySelector('.picker:popover-open')?.hidePopover()`);
+  await wait(250);
+  // Left-click on a tab: it activates the tab and opens the same menu.
+  await page.eval(`document.querySelector('.tab[data-tab="dk-t1"]').click()`);
+  await openTabMenu(null, 'the menu of a left-clicked tab');
+  assert.equal(await page.eval(`studio.engine.getTree().a.activePanel`), 'dk-t1', 'the left-clicked tab is active');
+  await page.eval(`document.querySelector('.picker:popover-open')?.hidePopover()`);
+  await wait(250);
+  // An inactive tab: activating it rebuilds the tab row, and the menu still opens on the new tab.
+  await page.eval(`document.querySelector('.tab[data-tab="dk-t2"]').click()`);
+  await openTabMenu(null, 'the menu of a left-clicked inactive tab');
+  assert.equal(await page.eval(`studio.engine.getTree().a.activePanel`), 'dk-t2', 'the left-clicked inactive tab is active');
+  assert.equal(await page.eval(`document.querySelector('.picker:popover-open').previousElementSibling?.dataset.tab`), 'dk-t2', 'the menu sits on the live tab');
+  await page.eval(`document.querySelector('.picker:popover-open')?.hidePopover()`);
+  await wait(250);
+  await page.eval(`document.querySelector('.tab[data-tab="dk-t3"] .tab-close').click()`);
+  await until(() => page.eval(`!document.querySelector('.pane[data-pane="dk-p2"]')`), { what: 'the pane of a closed last tab gone' });
+  assert.equal(await page.eval(`studio.engine.getTree().type`), 'pane', 'the remaining pane takes the split\'s place');
+  await page.eval(`studio.engine.setMode('tiles')`);
+
   // The hub clock: sampled over NATS, and the page and this process agree on it.
   await until(() => page.eval(`(async () => (await import('/bus-client.js')).bus.clock.source === 'nats')()`), { what: 'NATS clock samples' });
   await until(() => bus.clock.source === 'nats', { what: 'NATS clock samples (node)' });
@@ -414,10 +480,12 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   await until(() => page.eval(`document.querySelector('.picker:not(.ac)')?.matches(':popover-open') === true`), { what: 'the built-in layout menu' });
   const builtInMenu = await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].map((b) => b.textContent.trim())`);
   assert.equal(builtInMenu.length, 4, 'Rename, Duplicate, Reset and Delete for a built-in layout');
-  await page.eval(`document.querySelectorAll('.picker:not(.ac) .picker-item')[2].click()`);
-  await until(() => page.eval(`!!document.querySelector('dialog.sc-dialog[open]')`), { what: 'the factory reset confirmation' });
-  await page.eval(`document.querySelector('dialog.sc-dialog[open] button[type="submit"]')?.click()`);
-  await until(async () => (await bus.kv.fetch('layout.td-desk'))?.name === desk.name, { what: 'the factory layout restored' });
+  // Destructive menu items hold (no dialog): press the item and keep it pressed until it fires.
+  await page.eval(`(() => {
+    const item = document.querySelectorAll('.picker:not(.ac) .picker-item')[2];
+    item.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+  })()`);
+  await until(async () => (await bus.kv.fetch('layout.td-desk'))?.name === desk.name, { timeout: 5000, what: 'the factory layout restored' });
   assert.deepEqual((await bus.kv.fetch('layout.td-desk')).tree, desk.tree, 'the reset restores the factory tree');
   assert.notEqual(await page.eval(`document.querySelector('.ltab[data-layout="td-desk"] .ltab-name')?.textContent`), 'Broken desk', 'the tab name follows the reset');
 

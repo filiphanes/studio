@@ -1,7 +1,7 @@
 // ===============================================================
 // media_audio.mjs — MEDIA AUDIO
 //
-// Operator audio cue: an <audio> element driven by an ordinary
+// Operator audio cue: a hidden media element driven by an ordinary
 // filebrowser field, with no visible output. Fields: file (also accepts
 // a `url` value), loop, volume (0-100). GO plays, STOP pauses;
 // auto-out gives it a duration. The media engine is _media.mjs — this

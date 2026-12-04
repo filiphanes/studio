@@ -10,8 +10,10 @@
  * pending edits: it watches the selected keys, and a selection change replaces the editors at once.
  */
 import { applyAtPath, deref, emptyValue, pathKey } from '@studio/schema-registry';
+import { createParamLinks } from '@studio/param-links';
 import { fieldRow, recordForm, schemaEditor } from '@studio/schema-form';
 import { schemaFor } from '@studio/schemas';
+import { parseMeterFrame } from '../audio.js';
 import { playoutSelection } from '../selection.js';
 
 /** The layer records the Inspector edits, picture first and sound second (the selecting panel flips the order). */
@@ -54,6 +56,17 @@ export function mount(container, ctx) {
   const pending = new Map(); // key → { value, edits } (a debounced form write)
   let offs = [];
   let disposed = false;
+  // Links and Logic functions of the fields (one watch of the functions, made on first use).
+  let links = null;
+  const paramLinks = () => (links ??= createParamLinks(ctx, { t, onError: (err) => ctx.toast?.(err.message, 'err') }));
+  const copyText = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      ctx.toast?.(t('link.copied', { text }), 'info');
+    } catch {
+      ctx.toast?.(text, 'info'); // no clipboard (insecure context): at least show it
+    }
+  };
 
   const headKind = h('span', { class: 'px-kind' });
   const headName = h('span', { class: 'px-name' });
@@ -206,8 +219,43 @@ export function mount(container, ctx) {
     );
   }
 
+  /**
+   * The live level of one layer of a channel (or 'master'), as recordForm's `level`: a subscribe function fed the
+   * louder of the two peaks in dBFS from `playout.<c>.meter` (25 Hz). The frame holds the layers of
+   * `playout.<c>.live.layers` in ascending order, then the master; a frame whose size does not fit that list is
+   * skipped. The level is taken after the layer's processing and fader: the engine has no pre-processing meter.
+   * Released with the selection.
+   */
+  function levelSource(channel, which) {
+    const listeners = new Set();
+    let layers = [];
+    const offLive = ctx.kv.watch(`playout.${channel}.live`, (_key, v) => {
+      layers = Array.isArray(v?.layers) ? v.layers.filter(Number.isInteger).sort((x, y) => x - y) : [];
+    });
+    const offMeter = ctx.bus.subscribe(`playout.${channel}.meter`, (frame) => {
+      if (!listeners.size) return;
+      const m = parseMeterFrame(frame);
+      if (!m) return;
+      let at = null;
+      if (which === 'master') at = m[m.length - 1];
+      else if (m.length - 1 === layers.length) at = m[layers.indexOf(which)] ?? null;
+      else return;
+      const db = at ? Math.max(at.peakL, at.peakR) : -Infinity;
+      for (const cb of listeners) cb(db);
+    });
+    offs.push(() => {
+      offLive?.();
+      offMeter?.();
+      listeners.clear();
+    });
+    return (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    };
+  }
+
   /** One section with a schema form over one record key; edits merge into the latest record. */
-  function recordSection(key, title, { transform = null } = {}) {
+  function recordSection(key, title, { transform = null, level = null } = {}) {
     const sec = ctx.ui.Section({ title: title || undefined, 'data-inspector-record': key, ...(title ? { 'aria-label': title } : {}) });
     const hit = schemaFor(key);
     if (!hit) {
@@ -236,6 +284,11 @@ export function mount(container, ctx) {
       root: formSchema,
       t,
       idPrefix: `px-${sanitize(ctx.instanceId)}-${sanitize(key)}`,
+      level, // thresholds marked x-ui.meter show the layer's live level
+      // Every field can follow another value or be driven by a Logic function (public/param-links.js).
+      // A record nobody has written yet is written as shown (its defaults) before a link writes into it.
+      link: (segments) => paramLinks().bag(`${key}#${segments.join('.')}`, { ensure: () => (ctx.kv.get(key) === undefined ? write(key, value) : null) }),
+      copy: (text) => copyText(text),
       onChange: (segments, next) => {
         value = applyAtPath(value, segments, next);
         const entry = pending.get(key) ?? { value, edits: new Map() };
@@ -418,7 +471,8 @@ export function mount(container, ctx) {
       labelSection(`${prefix}.label`);
       // A layer picked in Audio opens on its sound first; the same layer picked in Layers opens on its picture.
       const order = sel.focus === 'audio' ? [...AUDIO_RECORDS, ...LAYER_RECORDS.filter((p) => !AUDIO_RECORDS.includes(p))] : LAYER_RECORDS;
-      for (const prop of order) recordSection(`${prefix}.${prop}`, t(`schemas.layer.${prop}`));
+      const level = levelSource(sel.channel, sel.id);
+      for (const prop of order) recordSection(`${prefix}.${prop}`, t(`schemas.layer.${prop}`), { level });
     } else if (sel.kind === 'master') {
       watch(`playout.${sel.channel}.master`, { set: false });
       watch(`playout.${sel.channel}.masterProcessor`);
@@ -451,6 +505,7 @@ export function mount(container, ctx) {
     offMedia();
     offDisplays();
     for (const off of offs.splice(0)) off();
+    links?.dispose();
     flushPending();
   };
 }

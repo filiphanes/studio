@@ -30,6 +30,45 @@ const ownsKey = (id, pattern) =>
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /**
+ * Catalog keys a property may leave out, derived from where it is declared: a property `p` of the entry
+ * `<ext>.list.*` (the pattern without the extension and its wildcards) is `schemas.list.p`, a property of
+ * `$defs.cue` is `schemas.cue.p`, a nested one adds its parent (`schemas.cue.p.q`); its description is the same key
+ * plus `.description`. An explicit `titleKey`/`descriptionKey` wins (a key shared by many properties), and a
+ * key the catalog lacks falls back to `title` and the property name, so deriving never hides a label.
+ * Roots keep what they declare: a titled root renders as one labelled row.
+ */
+export function withDerivedKeys(schema, base) {
+  if (!isObj(schema)) return schema;
+  const out = { ...schema };
+  if (isObj(schema.properties)) {
+    out.properties = {};
+    for (const [k, p] of Object.entries(schema.properties)) {
+      if (!isObj(p)) {
+        out.properties[k] = p;
+        continue;
+      }
+      const key = base ? `${base}.${k}` : k;
+      const child = withDerivedKeys(p, key);
+      // `title`/`description` stay the fallback for a catalog without the key; `titleKeyDerived` lets a consumer
+      // treat a derived key that resolves to nothing as no title at all.
+      if (child.titleKey == null) Object.assign(child, { titleKey: `schemas.${key}`, titleKeyDerived: true });
+      if (child.descriptionKey == null) child.descriptionKey = `schemas.${key}.description`;
+      out.properties[k] = child;
+    }
+  }
+  if (isObj(schema.items)) out.items = withDerivedKeys(schema.items, base); // a list's item fields are the list's
+  return out;
+}
+const derivedDefs = (defs) => Object.fromEntries(Object.entries(defs).map(([name, d]) => [name, withDerivedKeys(d, name)]));
+/** The key base of an address: `rundown.list.*` → `list`, `media.*.volume` → `volume`. */
+const baseOf = (id, pattern) =>
+  pattern
+    .slice(id.length + 1)
+    .split('.')
+    .filter((x) => x && x !== '*' && x !== '>')
+    .join('.');
+
+/**
  * Flatten manifests (`{ id, properties?, commands?, events? }`) into resolvable entries of four kinds:
  *   kv      a property: pattern = the KV key pattern
  *   command a command's input: pattern = `<id>.<command>` (the part after `command.`)
@@ -43,19 +82,23 @@ export function schemaEntries(sources = []) {
   for (const src of sources) {
     const id = src?.id;
     if (!id) continue;
-    const manifestDefs = isObj(src.$defs) ? src.$defs : {};
+    const manifestDefs = isObj(src.$defs) ? derivedDefs(src.$defs) : {};
     // A `#/$defs/…` ref resolves against the manifest's defs or the schema's own; the schema's wins. The root
     // carries the schema itself too, so `deref(root, root)` sees its type and properties.
-    const rootFor = (schema) => ({ ...(isObj(schema) ? schema : {}), $defs: { ...manifestDefs, ...(isObj(schema?.$defs) ? schema.$defs : {}) } });
-    for (const [pattern, schema] of Object.entries(isObj(src.properties) ? src.properties : {})) {
-      if (isObj(schema) && isValidSubject(pattern, true) && ownsKey(id, pattern)) out.push({ extId: id, kind: 'kv', pattern, schema, root: rootFor(schema) });
+    const rootFor = (schema) => ({ ...(isObj(schema) ? schema : {}), $defs: { ...manifestDefs, ...(isObj(schema?.$defs) ? derivedDefs(schema.$defs) : {}) } });
+    for (const [pattern, raw] of Object.entries(isObj(src.properties) ? src.properties : {})) {
+      if (!isObj(raw) || !isValidSubject(pattern, true) || !ownsKey(id, pattern)) continue;
+      const schema = withDerivedKeys(raw, baseOf(id, pattern));
+      out.push({ extId: id, kind: 'kv', pattern, schema, root: rootFor(schema) });
     }
     for (const [name, def] of Object.entries(isObj(src.commands) ? src.commands : {})) {
-      if (NAME_RE.test(name) && isObj(def) && isObj(def.input)) out.push({ extId: id, kind: 'command', pattern: `${id}.${name}`, schema: def.input, root: rootFor(def.input), def });
+      if (!NAME_RE.test(name) || !isObj(def) || !isObj(def.input)) continue;
+      const schema = withDerivedKeys(def.input, name);
+      out.push({ extId: id, kind: 'command', pattern: `${id}.${name}`, schema, root: rootFor(schema), def });
     }
     for (const [name, def] of Object.entries(isObj(src.events) ? src.events : {})) {
       if (!NAME_RE.test(name) || !isObj(def)) continue;
-      const schema = isObj(def.data) ? def.data : {};
+      const schema = withDerivedKeys(isObj(def.data) ? def.data : {}, name);
       const root = rootFor(schema);
       if (typeof def.subject === 'string') {
         if (isValidSubject(def.subject, true) && def.subject.startsWith(`${id}.`)) out.push({ extId: id, kind: 'bus', pattern: def.subject, schema, root, def });

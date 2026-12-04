@@ -10,6 +10,7 @@
 import { contributions, onExtensionsChange } from '@studio/extensions';
 import { ownText } from '@studio/i18n';
 import { isValidSubject, matchSubject } from '@studio/subject';
+import { formatDuration as formatTime, parseDuration as parseTime } from '@studio/schema-form';
 import { addressKind, makeAddressCheck, targetOf } from './address.js';
 
 export { addressKind, targetOf };
@@ -30,17 +31,19 @@ const actionOf = (e) => {
  * How an action's value names its cue, as the contributor declares it on the action: `show` is
  * `value` (the value itself: a verse reference, a graphic id), `file` (the file name of a path or URL),
  * `leaf` (the file name without its extension: a song) or `percent` (a 0…1 level); `required: true` marks an
- * action that does nothing until its value is set. `pattern` is the addresses the hint covers: the action's
- * own `match`, else its address with `{channel}` as a wildcard.
+ * action that does nothing until its value is set; `duration: "media"` says the value is a media file URL whose
+ * length is the cue's duration (unless the cue sets its own). `pattern` is the addresses the hint covers: the
+ * action's own `match`, else its address with `{channel}` as a wildcard.
  */
 const SHOWS = new Set(['value', 'file', 'leaf', 'percent']);
 function hintOf(action) {
   const show = SHOWS.has(action?.show) ? action.show : null;
   const required = action?.required === true;
-  if (!show && !required) return null;
+  const duration = action?.duration === 'media' ? 'media' : null;
+  if (!show && !required && !duration) return null;
   const raw = typeof action?.match === 'string' && action.match.trim() ? action.match.trim() : String(action?.address ?? '').trim();
   const pattern = raw.replaceAll('{channel}', '*');
-  return pattern && isValidSubject(pattern, true) ? { pattern, show, required } : null;
+  return pattern && isValidSubject(pattern, true) ? { pattern, show, required, duration } : null;
 }
 
 /**
@@ -129,6 +132,35 @@ export function hintFor(address, items) {
   if (!a) return null;
   for (const item of items ?? []) for (const h of item.hints ?? []) if (matchSubject(h.pattern, a)) return h;
   return null;
+}
+
+// ── cue duration: the cue's own `duration` (seconds), else the length of the media file it plays ──
+
+/** The media URL a cue plays (the first action a contributor marks `duration: "media"`), or null. */
+export function mediaOfCue(item, items) {
+  for (const action of item?.actions ?? []) {
+    const v = action?.value;
+    if (typeof v === 'string' && v.trim() && hintFor(addressOfAction(action), items)?.duration === 'media') return v.trim();
+  }
+  return null;
+}
+
+/** The duration the cue sets itself (seconds), or 0. */
+export const ownDuration = (item) => (Number(item?.duration) > 0 ? Number(item.duration) : 0);
+
+/** A cue's time in the shared notation (`@studio/schema-form`), whole seconds: 4332 → "1h12m12s", 3600 → "1h"; 0 → "". */
+export const formatDuration = (seconds) => formatTime(Math.round(Number(seconds) || 0));
+
+/** A follow cue's wait (`postWait`, milliseconds) in the same notation, to the millisecond: 1500 → "1.5s", 250 → "250ms"; 0 → "". */
+export const formatWait = (ms) => formatTime(Math.max(0, Number(ms) || 0) / 1000);
+
+/**
+ * What an operator types for a duration → seconds, as every duration field reads it ("1h2m3s", "2m", "90s",
+ * "1:30", a bare number of seconds…). Empty → 0 (no duration of its own). NaN when it cannot be read.
+ */
+export function parseDuration(text) {
+  if (!String(text ?? '').trim()) return 0;
+  return parseTime(text) ?? NaN;
 }
 
 /** Presentation kind of one action: 'note' (no address yet) | 'param' | 'command' | 'bus'. */
@@ -346,7 +378,7 @@ export const CSS = `
 .rd-alert[hidden] { display:none; }
 
 /* rows: number · kind · title/detail · follow or warning · the row's buttons (always visible) */
-.rd-cue { position:relative; display:grid; grid-template-columns:18px 15px minmax(0,1fr) auto auto; align-items:center; column-gap:5px;
+.rd-cue { position:relative; display:grid; grid-template-columns:15px 22px minmax(0,1fr) auto auto; align-items:center; column-gap:5px;
   padding:0 0 0 6px; min-height:28px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; user-select:none; outline:none; background:var(--panel); }
 .rd-cue:hover { background:var(--panel-2); }
 .rd-cue:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
@@ -364,6 +396,8 @@ export const CSS = `
 .rd-cue.onair .rd-n { color:var(--err-text); }
 .rd-cue.up .rd-n { color:var(--ok); }
 .rd-cue.off .rd-main, .rd-cue.off .rd-flags { opacity:.45; }
+/* a note (a cue without actions) only marks the list: its name reads as a comment */
+.rd-cue.note .rd-t { font-weight:500; font-style:italic; color:var(--text-dim); }
 .rd-cue.drop-before::after, .rd-cue.drop-after::after { content:''; position:absolute; left:0; right:0; height:2px; background:var(--accent); pointer-events:none; }
 .rd-cue.drop-before::after { top:-1px; }
 .rd-cue.drop-after::after { bottom:-1px; }
@@ -377,18 +411,26 @@ export const CSS = `
 .rd-add:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .rd-add .sc-ico { width:12px; height:12px; }
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none; } }
-.rd-n { font:10.5px/1 var(--mono); color:var(--text-faint); text-align:right; font-variant-numeric:tabular-nums; }
+.rd-n { font:10.5px/1 var(--mono); color:var(--text-faint); text-align:left; font-variant-numeric:tabular-nums; }
 .rd-ico { width:15px; height:15px; display:grid; place-items:center; color:var(--text-dim); font-size:13px; }
 .rd-ico .sc-ico { width:12px; height:12px; }
 .rd-main { min-width:0; padding:2px 0; }
 .rd-t { font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.rd-s { font-size:11px; color:var(--text-faint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rd-sub { display:flex; align-items:baseline; gap:6px; min-width:0; font-size:11px; color:var(--text-faint); }
+.rd-sub[hidden] { display:none; }
+.rd-s { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rd-flags { display:flex; align-items:center; gap:3px; font:10.5px/1 var(--mono); color:var(--text-faint); }
 .rd-follow { white-space:nowrap; }
+.rd-dur { flex:none; margin-left:auto; white-space:nowrap; font:10.5px var(--mono); color:var(--text-dim); }
+.rd-dur.auto { color:var(--text-faint); }
+.rd-dur:empty { display:none; }
 .rd-warn { display:grid; place-items:center; color:var(--warn); font-size:12px; }
-.rd-warn .sc-ico, .rd-action-warn .sc-ico { width:11px; height:11px; }
+.rd-warn .sc-ico { width:11px; height:11px; }
 .rd-acts { display:flex; align-items:stretch; align-self:stretch; gap:1px; }
 .rd-act { width:22px; height:100%; color:var(--text-dim); background:transparent; }
+/* play: a square as tall as the row (min-height 28px), the row's main target after the row itself */
+.rd-act.fire { width:auto; min-width:28px; aspect-ratio:1; color:var(--text); }
+.rd-act.fire .sc-ico { width:14px; height:14px; }
 .rd-act .sc-ico { width:12px; height:12px; }
 .rd-act:hover { background:var(--header-2); color:var(--text); }
 .rd-act.on { color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }
@@ -400,42 +442,6 @@ export const CSS = `
 .tb-btn.rd-go-hdr { letter-spacing:.12em; }
 .tb-btn.rd-go-hdr:disabled, .tb-btn.rd-go-hdr:disabled:hover { background:var(--panel-2); color:var(--text-faint); }
 
-/* cue editor */
-.rd-sec { padding:4px 6px 6px; border-bottom:1px solid var(--border); --field-label: clamp(58px, 30%, 130px); }
-.rd-meta { display:flex; align-items:center; gap:7px; margin:0 0 6px; font-size:11px; color:var(--text-faint); }
-.rd-meta-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.rd-meta-pos { flex:none; font:11px var(--mono); font-variant-numeric:tabular-nums; }
-.rd-sec-h { display:flex; align-items:center; gap:7px; font:700 9.5px/1 var(--sans); letter-spacing:.14em; text-transform:uppercase; color:var(--text-faint); margin-bottom:6px; }
-.rd-row { display:flex; align-items:center; gap:7px; margin-bottom:6px; }
-.rd-row:last-child { margin-bottom:0; }
-.rd-row > .sc-input { flex:1; min-width:0; }
-.rd-row > .sf-mini { align-self:stretch; min-height:24px; padding:0 8px; }
-.rd-row > .rd-auto { flex:1; min-width:0; max-width:240px; }
-.rd-title-in { font-weight:600; }
-.rd-label { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-dim); white-space:nowrap; }
-.rd-label b { font-weight:600; color:var(--text); }
-.rd-grow { flex:1; min-width:0; }
-.rd-action { border:1px solid var(--border); border-radius:0; background:var(--panel-2); margin-bottom:6px; }
-.rd-action-h { display:flex; align-items:center; gap:4px; padding:3px 5px; border-bottom:1px solid var(--border); }
-.rd-action-kind { font:600 11px/1.4 var(--sans); color:var(--text-dim); white-space:nowrap; }
-.rd-action-subj { flex:0 1 auto; min-width:0; font:11px/1.4 var(--mono); color:var(--text-faint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.rd-action-warn { flex:none; color:var(--warn); font-size:12px; }
-.rd-action-b { padding:4px 6px 5px; }
-.rd-action-empty { padding:2px 0 1px; }
-.rd-check { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-dim); }
-.rd-empty { padding:2px 0 6px; font-size:12px; color:var(--text-faint); }
-.rd-add-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(96px, 1fr)); gap:1px; margin-top:4px; }
-.rd-add-opt { color:var(--text-dim); font-size:11.5px; }
-.rd-add-opt:hover, .rd-add-opt:focus-visible { color:var(--text); background:var(--header-2); }
-.rd-add-opt:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-.rd-gfx { font-weight:600; font-size:13px; }
-
-/* Narrow panels: hide redundant technical subjects, then stack field labels above their controls. */
-@container (max-width: 340px) {
-  .rd-action-subj.rd-tech { display:none; }
-}
-@container (max-width: 280px) {
-  .rd-row { flex-wrap:wrap; }
-  .rd-row > .rd-auto { max-width:none; }
-}
+/* cue editor: the generated form of the cue's schema (its actions are the form's generic list) */
+.rd-cue-form { --field-label: clamp(58px, 30%, 130px); }
 `;

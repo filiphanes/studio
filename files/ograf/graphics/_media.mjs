@@ -6,7 +6,7 @@
 // URL are thin subclasses that only pick kind, box and fit. The engine owns:
 //   - source resolution  (`file`, then `url`; data before the item)
 //   - the picture surface (themed inline card or a full-frame box)
-//   - the <video>/<audio> element (makeMedia, loop, volume)
+//   - the media element (makeMedia, loop, volume; audio plays in a hidden <video>)
 //   - transport          (GO plays, PAUSE holds on air, STOP hides, currentTime seeks)
 //   - the lower-band geometry (width/height, theme border/rounding)
 //   - the auto type of the URL cue (extension → image / video / audio)
@@ -150,7 +150,7 @@ export default class MediaGraphic extends BaseGraphic {
     });
   }
 
-  // The current <video>/<audio> element (null before the first source).
+  // The current media element, a <video> for audio too (null before the first source).
   mediaEl() { return this.__mediaEl || null; }
 
   // `fit` field: contain | cover | fill; the lower band always covers.
@@ -429,7 +429,7 @@ export default class MediaGraphic extends BaseGraphic {
       return `
         <style>
           .${cls} { position: absolute; inset: 0; pointer-events: none; }
-          .${cls} audio { display: none; }
+          .${cls} video { display: none; }
         </style>
         <div class="${cls}"></div>`;
     }

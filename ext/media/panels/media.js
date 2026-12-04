@@ -27,7 +27,11 @@ const CSS = `
 .md-card { cursor:pointer; outline:none; user-select:none; -webkit-user-select:none; content-visibility:auto; contain-intrinsic-size:auto 116px; }
 .md-card:hover { border-color:var(--border-strong); }
 .md-card:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.md-card.live { border-color:var(--tally); border-top-width:3px; background:color-mix(in srgb, var(--tally) 10%, var(--panel-2)); }
+/* On air: one even 2px red frame on every side, drawn above the thumbnail (which is positioned and would cover
+   an outline or inset shadow); it sits over the card's own 1px border. */
+.md-card { position:relative; }
+.md-card.live { border-color:var(--tally); background:color-mix(in srgb, var(--tally) 10%, var(--panel-2)); }
+.md-card.live::after { content:''; position:absolute; inset:-1px; border:2px solid var(--tally); pointer-events:none; z-index:2; }
 .md-card.loaded { border-color:color-mix(in srgb, var(--warn) 45%, var(--border)); }
 /* The transparency checker (8px squares) is a conic pattern so it can take the theme's variables. */
 .md-thumb { position:relative; aspect-ratio:16/9; overflow:hidden; background-color:var(--panel);
@@ -41,7 +45,7 @@ const CSS = `
 .md-sub { min-width:0; }
 .md-folder { display:flex; align-items:center; gap:6px; }
 .md-folder .md-icon { font-size:23px; }
-.md-transport { flex:none; border-top:1px solid var(--border); background:var(--panel); padding:4px 6px 5px; display:flex; flex-direction:column; gap:4px; }
+.md-transport { flex:none; border-bottom:1px solid var(--border); background:var(--panel); padding:4px 6px 5px; display:flex; flex-direction:column; gap:4px; }
 .md-trow { display:flex; align-items:center; flex-wrap:wrap; gap:1px; min-width:0; }
 .md-title { flex:1; min-width:0; font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .md-time { flex:none; font:11.5px var(--mono); color:var(--text-faint); font-variant-numeric:tabular-nums; }
@@ -78,7 +82,11 @@ const CSS = `
 .md-tl.empty .md-tl-handle, .md-tl.empty .md-tl-tip { display:none; }
 .md-tl.empty .md-tl-rail, .md-tl.empty .md-tl-seek { cursor:default; }
 .md-tl.dragging, .md-tl.dragging * { cursor:ew-resize !important; }
-.md-vol { flex:none; width:58px; accent-color:var(--accent); }
+.md-vol-pop { position:fixed; inset:auto; margin:0; padding:8px 5px 5px; border:1px solid var(--border-strong); border-radius:0;
+  background:var(--panel); color:var(--text); box-shadow:0 6px 18px rgba(0,0,0,.45); }
+.md-vol-pop:popover-open { display:flex; flex-direction:column; align-items:center; gap:4px; }
+.md-vol { display:block; width:18px; height:110px; margin:0; writing-mode:vertical-lr; direction:rtl; accent-color:var(--accent); }
+.md-vol-val { font:10.5px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; }
 .md-drag { position:absolute; inset:6px; border:1px dashed var(--accent); border-radius:0; background:color-mix(in srgb, var(--accent) 10%, transparent); display:grid; place-items:center; font:600 13px var(--sans); color:var(--text); pointer-events:none; z-index:5; }
 .md-drag[hidden] { display:none; }
 `;
@@ -563,8 +571,12 @@ export function mount(el, ctx) {
     muteBtn.el.setAttribute('aria-pressed', String(vol <= 0));
     muteBtn.setDisabled(!playable);
     volumeEl.disabled = !playable;
+    if (!playable && volumeOpen()) volumePop.hidePopover();
     speedSel.el.disabled = !playable;
-    if (document.activeElement !== volumeEl) volumeEl.value = String(vol);
+    if (document.activeElement !== volumeEl) {
+      volumeEl.value = String(vol);
+      volumeVal.textContent = String(vol);
+    }
     if (document.activeElement !== speedSel.el) speedSel.value = String(Number(l?.speed ?? 1));
   }
 
@@ -686,10 +698,18 @@ export function mount(el, ctx) {
     );
   }
 
+  /** Append a file to the Rundown as a media cue on this channel (the same cue a drag makes). */
+  const addToRundown = async (entry) => {
+    const title = mediaTitle(entry.name);
+    const res = await ctx.ui.addCue({ item: 'media.media', channel: channelId ?? undefined, value: entry.url, title });
+    if (res) ctx.toast?.(t('added', { title, rundown: res.rundown ?? '' }), 'info');
+    else if (!ctx.ui.canAddCue()) ctx.toast?.(t('noRundown'), 'warn');
+  };
+
   const Card = (entry) => {
     if (isDir(entry)) {
       const name = folderName(entry);
-      return div(
+      const folder = div(
         {
           class: 'md-card sc-card md-folder',
           role: 'option',
@@ -706,6 +726,8 @@ export function mount(el, ctx) {
         div({ class: 'md-thumb', style: 'aspect-ratio:auto;min-height:54px;display:grid;place-items:center' }, span({ class: 'md-icon' }, iconEl('chevronRight', { size: 18 }))),
         div({ class: 'md-meta sc-card-body' }, div({ class: 'md-name sc-card-title' }, entry.name), div({ class: 'md-sub sc-card-sub' }, t('folder'))),
       );
+      ctx.ui.contextMenu(folder, () => [{ icon: 'folder', label: t('open'), onClick: () => enterDir(name) }]);
+      return folder;
     }
     const url = entry.url;
     const current = liveFile() === url;
@@ -734,6 +756,11 @@ export function mount(el, ctx) {
         }
       },
     });
+    // The card's context menu (right-click, a long press, the menu key): what a click and a drag do.
+    ctx.ui.contextMenu(card, () => [
+      { icon: 'play', label: t('take'), onClick: () => take(entry) },
+      { icon: 'plus', label: t('addToRundown'), onClick: () => addToRundown(entry) },
+    ]);
     observeThumb(card, thumb.start);
     return card;
   };
@@ -766,37 +793,48 @@ export function mount(el, ctx) {
     putChannel({ id, name, kind, order });
     applyChannel(id);
   };
-  const renameChannel = async () => {
+  const renameChannel = () => {
     const ch = channel();
     if (!ch) return;
-    const name = await ctx.ui.promptDialog({
-      title: t('channel.rename'),
-      label: t('renamePrompt'),
-      value: ch.name,
-      okLabel: t('common.save'),
-      cancelLabel: t('common.cancel'),
+    // Rename in place: the channel select becomes an input until Enter/Escape.
+    const el = rsel.el;
+    const input = Object.assign(document.createElement('input'), { className: 'sc-input grow', value: ch.name, spellcheck: false, 'aria-label': t('renamePrompt') });
+    el.before(input);
+    el.hidden = true;
+    input.focus();
+    input.select();
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      const name = input.value.trim().slice(0, 60);
+      input.remove();
+      el.hidden = false;
+      el.focus();
+      const current = channel();
+      if (commit && name && name !== ch.name && current?.id === ch.id) putChannel({ ...current, name });
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      }
     });
-    if (!name || name.trim() === ch.name) return;
-    const current = channel();
-    if (current?.id !== ch.id) return; // the selected channel changed while the dialog was open
-    putChannel({ ...current, name: name.trim().slice(0, 60) });
+    input.addEventListener('blur', () => finish(true));
   };
   const setChannelKind = (kind) => {
     const ch = channel();
     if (!ch || kind === ch.kind) return;
     putChannel({ ...ch, kind });
   };
-  const removeChannel = async () => {
+  const removeChannel = () => {
     const ch = channel();
     if (!ch) return;
-    const ok = await ctx.ui.confirmDialog({
-      title: t('channel.remove'),
-      message: t('removeConfirm', { name: ch.name }),
-      okLabel: t('common.remove'),
-      cancelLabel: t('common.cancel'),
-      danger: true,
-    });
-    if (!ok) return;
+    // The channel is one KV record: removing it is a single write, and the menu re-creates it just as fast.
     const rest = channels.val.filter((c) => c.id !== ch.id);
     deleteChannel(ch.id);
     applyChannel(rest[0]?.id ?? null);
@@ -850,19 +888,63 @@ export function mount(el, ctx) {
       }
     },
   });
-  const volumeEl = ctx.header.add(
-    input({
-      class: 'md-vol',
-      type: 'range',
-      min: '0',
-      max: '100',
-      step: '5',
-      title: t('volume'),
-      'aria-label': t('volume'),
-      oninput: (e) => param('volume', Number(e.target.value), { fast: true }),
-      onchange: (e) => param('volume', Number(e.target.value), { fast: true }),
-    }),
-  );
+  // Volume: a vertical slider in a popover under the speaker, open while the pointer is over the speaker or
+  // the slider, or while either has keyboard focus (Tab from the speaker reaches it). A popover sits in the top
+  // layer, so the header's overflow never clips it.
+  const setVolume = (e) => {
+    volumeVal.textContent = e.target.value;
+    param('volume', Number(e.target.value), { fast: true });
+  };
+  const volumeEl = input({
+    class: 'md-vol',
+    type: 'range',
+    min: '0',
+    max: '100',
+    step: '5',
+    title: t('volume'),
+    'aria-label': t('volume'),
+    'aria-orientation': 'vertical',
+    oninput: setVolume,
+    onchange: setVolume,
+  });
+  const volumeVal = div({ class: 'md-vol-val' });
+  const volumePop = div({ class: 'md-vol-pop', popover: 'manual' }, volumeEl, volumeVal);
+  muteBtn.el.after(volumePop);
+  let volumeHide = 0;
+  const volumeOpen = () => volumePop.matches(':popover-open');
+  const showVolume = () => {
+    clearTimeout(volumeHide);
+    if (volumeEl.disabled || volumeOpen()) return;
+    volumePop.showPopover();
+    const r = muteBtn.el.getBoundingClientRect();
+    const left = r.left + r.width / 2 - volumePop.offsetWidth / 2;
+    volumePop.style.left = `${Math.round(Math.max(4, Math.min(left, innerWidth - volumePop.offsetWidth - 4)))}px`;
+    volumePop.style.top = `${Math.round(r.bottom + 2)}px`;
+  };
+  // A short grace period lets the pointer cross the gap from the speaker to the slider.
+  const hideVolume = (ms = 200) => {
+    clearTimeout(volumeHide);
+    volumeHide = setTimeout(() => {
+      const held = volumePop.matches(':hover') || muteBtn.el.matches(':hover') || volumePop.contains(document.activeElement) || document.activeElement === muteBtn.el;
+      if (volumeOpen() && !held) volumePop.hidePopover();
+    }, ms);
+  };
+  for (const target of [muteBtn.el, volumePop]) {
+    target.addEventListener('pointerenter', showVolume);
+    target.addEventListener('pointerleave', () => hideVolume());
+    target.addEventListener('focusin', showVolume);
+    target.addEventListener('focusout', () => hideVolume(0));
+  }
+  volumePop.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    volumePop.hidePopover();
+    muteBtn.el.focus();
+  });
+  ctx.addDisposer(() => {
+    clearTimeout(volumeHide);
+    volumePop.remove();
+  });
   const speedSel = ctx.header.addSelect({
     title: t('speed'),
     options: [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => ({ value: String(v), label: `${v}×` })),
@@ -926,7 +1008,7 @@ export function mount(el, ctx) {
 
   // ── startup ─────────────────────────────────────────────────────────
   const root = div({ class: 'sc-view md-panel' });
-  root.append(scrollEl, transportEl);
+  root.append(transportEl, scrollEl); // the transport above the media cards
   van.add(el, root);
   // A parked panel (inactive tab, display:none) loses its animation frame; restart the playhead
   // ticker when it becomes visible again.
@@ -960,18 +1042,12 @@ export function mount(el, ctx) {
     if (!list?.length) return;
     const known = new Set(entries.val.filter((x) => !isDir(x)).map((x) => x.name));
     let done = 0;
+    let replaced = 0;
     for (const file of list) {
       if (!isMediaFile(file.name)) continue;
-      if (known.has(file.name)) {
-        const ok = await ctx.ui.confirmDialog({
-          title: t('overwriteTitle'),
-          message: t('overwrite', { name: file.name }),
-          okLabel: t('overwriteOk'),
-          cancelLabel: t('common.cancel'),
-          danger: true,
-        });
-        if (!ok) continue;
-      }
+      // No dialog: the upload replaces the file of the same name (it is the same content folder the
+      // library lists), and the toast says how many were replaced.
+      if (known.has(file.name)) replaced++;
       try {
         await files.upload(file, currentPath());
         done++;
@@ -981,6 +1057,7 @@ export function mount(el, ctx) {
     }
     if (done) {
       ctx.toast?.(t('uploaded', { n: done }), 'info');
+      if (replaced) ctx.toast?.(t('overwriteDone', { n: replaced }), 'info');
       await loadDir();
     }
   }

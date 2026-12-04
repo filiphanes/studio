@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { describeLink, fieldKind, linkMenuItems, linkString, matchLink } from '../public/schema-form.js';
+import { describeLink, fieldKind, fitsSegmented, formatDuration, linkMenuItems, linkString, matchLink, parseDuration, unitOf } from '../public/schema-form.js';
 
 test('multiline declarations resolve to a textarea', () => {
   // The bundled OGraf/GDD graphics declare ProCue's `ftype: "textarea"`.
@@ -92,4 +92,46 @@ test('the "other key" item checks what the prompt returned', async () => {
   await linkMenuItems(bad).at(-2).onClick();
   assert.deepEqual(writes, ['custom.key#path']); // a rejected link is never written
   assert.deepEqual(errors, ['link.invalid']);
+});
+
+test('durations show only their non-zero units, unpadded', () => {
+  assert.equal(formatDuration(0), '', 'zero shows nothing');
+  assert.equal(formatDuration(0.5), '500ms');
+  assert.equal(formatDuration(90), '1m30s');
+  assert.equal(formatDuration(3600), '1h', 'no zero units');
+  assert.equal(formatDuration(7500), '2h5m');
+  assert.equal(formatDuration(93784.25), '1d2h3m4.25s');
+  assert.equal(formatDuration(-61), '-1m1s');
+  assert.equal(formatDuration(null), '—');
+});
+
+test('typed durations accept unit groups, clock notation and plain seconds', () => {
+  assert.equal(parseDuration('1d2h3m4.5s'), 93784.5);
+  assert.equal(parseDuration('01m30s'), 90);
+  assert.equal(parseDuration('2h 5m'), 7500);
+  assert.equal(parseDuration('250ms'), 0.25);
+  assert.equal(parseDuration('5m250ms'), 300.25);
+  assert.equal(parseDuration('1:30'), 90);
+  assert.equal(parseDuration('1:02:03'), 3723);
+  assert.equal(parseDuration('12,5'), 12.5);
+  assert.equal(parseDuration(formatDuration(93784.25)), 93784.25); // what is shown types back
+  assert.equal(parseDuration('soon'), null);
+  assert.equal(parseDuration('1::2'), null);
+  assert.equal(parseDuration(''), null);
+});
+
+test('a number property takes its unit from x-ui or from its title', () => {
+  assert.equal(unitOf({ title: 'Attack (ms)' }), 'ms');
+  assert.equal(unitOf({ title: 'Frequency (Hz)' }), 'Hz');
+  assert.equal(unitOf({ title: 'Safe area (% inset)' }), null); // not a bare unit
+  assert.equal(unitOf({ title: 'Gain (dB)', 'x-ui': { unit: '' } }), null); // switched off
+  assert.equal(unitOf({ 'x-ui': { unit: '%' } }), '%');
+});
+
+test('only small enums become segmented toggles', () => {
+  const opts = (...labels) => labels.map((label) => ({ value: label, label }));
+  assert.equal(fitsSegmented(opts('Gate', 'Expander')), true);
+  assert.equal(fitsSegmented(opts('Only')), false);
+  assert.equal(fitsSegmented(opts('a', 'b', 'c', 'd', 'e')), false);
+  assert.equal(fitsSegmented(opts('A very long label', 'Another long label')), false);
 });

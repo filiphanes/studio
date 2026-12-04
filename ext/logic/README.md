@@ -19,6 +19,15 @@ once per revision by V8. (`in` is a JavaScript keyword, so the reactive proxy is
   reads the last message on a bus subject.
 - The returned object is the output: keys are KV keys by default; `bus:subject` (or `$subject`)
   publishes. `undefined` values are skipped.
+- A KV address may name a field inside its record: `"<key>#<path>"` with a dotted path
+  (`input['playout.main.layer.10.gate#openThreshold']`). Reading gives the field. Writing merges the field
+  into the record: the record must exist (a field output never creates one), several fields of one key in
+  one run become one write, field writes of a key land in order, and a merge that changes nothing is not
+  written. Status and Test list such outputs with their `path`.
+- Parameter links are functions too (`public/param-links.js`): an Inspector field's ⇠ link is the generated
+  function `logic.rule.link-<hash>` with `link: { target, source }` and the body
+  `return { '<target>': input['<source>'] };`, and a function whose body names a field's address as a string
+  literal shows on that field as "ƒ <name>" (its manual control locked while the function is enabled).
 - The **first evaluation registers the dependencies**: every property read through `input` becomes a
   watch. A dependency needs a value before an automatic run: a missing KV key or a bus dependency with no
   message yet keeps the function waiting; the Run button still executes it. If the code changes the keys it reads, the dependency set is updated on

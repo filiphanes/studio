@@ -57,5 +57,9 @@
   "outputs.lower": "Biblia – spodný pás",
   "outputs.full": "Biblia – celá obrazovka",
   "outputs.key": "Biblia – spodný pás (priehľadný)",
-  "contributes.rundown.cue.verse": "Verš"
+  "contributes.rundown.cue.verse": "Verš",
+  "take": "Poslať naživo",
+  "addToRundown": "Pridať do scenára",
+  "added": "„{title}“ pridané do {rundown}",
+  "noRundown": "Na pridávanie veršov otvorte v tomto rozložení panel Scenár"
 }

@@ -2,7 +2,8 @@
  * Start a media element, including after a renderer refresh with no user gesture.
  *
  * A freshly loaded page has no user activation, so Chrome/Safari may reject an unmuted `play()` with
- * `NotAllowedError` even though the channel is playing. A muted element is always allowed to start;
+ * `NotAllowedError` even though the channel is playing. A muted `<video>` is always allowed to start (a muted
+ * `<audio>` is not: play sound through a `<video>` element on pages that start without a gesture);
  * restoring the previous muted state afterwards makes the output audible again. This is what lets an
  * on-air video continue on a refreshed renderer page instead of holding a frozen frame.
  *
@@ -31,6 +32,56 @@ export async function playMedia(el) {
       el.muted = muted;
       return false;
     }
+  }
+}
+
+/**
+ * A media file's length in seconds, read from its metadata by a hidden `<video>` (no frame decode, so a
+ * cross-origin URL works too). One probe per URL for the page's lifetime, at most two at a time; 0 when the
+ * length cannot be read (not media, unreachable, a live stream).
+ */
+const durations = new Map(); // url → Promise<number>
+const waiting = [];
+let probing = 0;
+export function probeDuration(url) {
+  const key = String(url ?? '').trim();
+  if (!key) return Promise.resolve(0);
+  if (!durations.has(key)) durations.set(key, new Promise((resolve) => waiting.push({ url: key, resolve })).finally(nextProbe));
+  nextProbe();
+  return durations.get(key);
+}
+/** The length already known for a URL (seconds), else undefined: lets a renderer draw without waiting. */
+export const knownDuration = (url) => settled.get(String(url ?? '').trim());
+const settled = new Map();
+function nextProbe() {
+  while (probing < 2 && waiting.length) {
+    const { url, resolve } = waiting.shift();
+    probing++;
+    const el = document.createElement('video');
+    el.muted = true;
+    el.preload = 'metadata';
+    el.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+    let done = false;
+    const finish = (seconds) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      el.removeAttribute('src');
+      try {
+        el.load();
+      } catch {
+        /* ignore */
+      }
+      el.remove();
+      probing--;
+      settled.set(url, seconds);
+      resolve(seconds);
+    };
+    const timer = setTimeout(() => finish(0), 10_000);
+    el.onloadedmetadata = () => finish(Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0);
+    el.onerror = () => finish(0);
+    document.body.append(el); // a detached element may never fetch in Chromium
+    el.src = url;
   }
 }
 

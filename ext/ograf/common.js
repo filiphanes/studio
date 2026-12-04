@@ -4,7 +4,6 @@
  * styles. The selected source is the layout's selection (`ctx.selection`, kind `ograf.source`, channel = its
  * renderer), so a source picked in Sources or the Compositor opens in the Inspector of the same layout.
  */
-import { promptDialog } from '@studio/ui-kit';
 import { linkRecords, linkTargets, onSchemasChange } from '@studio/schemas';
 import { dataKey, linkKey, paramKey, parseLink, watchRenderers, watchRendererState } from './state.js';
 
@@ -274,24 +273,35 @@ export function draggedGraphic(e) {
   return id ? { graphic: id } : null;
 }
 
-/** Copy text, with a toast. */
+/** Copy text, with a toast. No dialog: a refused clipboard API falls back to a selected textarea. */
 export async function copy(ctx, text) {
   try {
     await navigator.clipboard.writeText(text);
     ctx.toast?.(ctx.t('copied', { text }), 'info');
+    return;
   } catch {
-    await promptDialog({
-      title: ctx.t('copyPrompt'),
-      value: text,
-      okLabel: ctx.t('common.ok'),
-      cancelLabel: ctx.t('common.cancel'),
-    });
+    /* not allowed (insecure context, permission): fall through */
   }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+  document.body.append(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  ctx.toast?.(ok ? ctx.t('copied', { text }) : ctx.t('copyFailed', { text }), ok ? 'info' : 'warn');
 }
 
 export const CSS = `
 /* Panel roots are .sc-view and bodies .sc-scroll (styles.css kit); these are OGraf's own modifiers on top. */
 .og-panel { --field-label: clamp(58px, 30%, 120px); outline: none; }
+.og-form-acts { display: flex; gap: 1px; }
 .og-badge { font: 700 10px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; padding: 3px 5px; background: var(--bg-deep); color: var(--text-faint); white-space: nowrap; }
 .og-badge.preset { background: color-mix(in srgb, var(--accent) 24%, var(--bg-deep)); color: var(--text); }
 /* Icon-only buttons inside rows and cards: transparent until hovered, so the row or card is the hit area. */
@@ -368,13 +378,6 @@ export const CSS = `
 .og-collapsible[open] > summary.sc-sec-h { margin-bottom: 6px; }
 .og-collapsible[open] > summary .og-chev { transform: rotate(90deg); }
 .og-collapsible > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.og-dialog { width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--border-strong); border-radius: 0; background: var(--panel); color: var(--text); }
-.og-dialog::backdrop { background: color-mix(in srgb, var(--bg-deep) 60%, transparent); }
-.og-dialog-head { display: flex; align-items: baseline; gap: 7px; padding: 9px 10px 4px; }
-.og-dialog-head h2 { margin: 0; font-size: 14px; }
-.og-dialog-head span { color: var(--text-faint); font-size: 12px; }
-.og-dialog-body { max-height: 60vh; overflow: auto; padding: 4px 10px 8px; --field-label: clamp(58px, 30%, 120px); }
-.og-dialog-actions { display: flex; justify-content: flex-end; gap: 1px; padding: 8px 10px 9px; border-top: 1px solid var(--border); }
 
 /* compositor and preview */
 .og-comp { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg-deep); outline: none; }

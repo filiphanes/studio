@@ -1,5 +1,5 @@
 /**
- * OGraf Browser panel (./OgrafBrowser): every graphic and preset as a card with a thumbnail.
+ * Graphics panel: every graphic and preset as a card with a thumbnail.
  *
  *  - Graphic thumbnails: the manifest's `thumbnails`, else a live render of the graphic with its default data.
  *  - Preset thumbnails: their explicit thumbnail, else a live render with the preset's data. Factory presets
@@ -8,10 +8,12 @@
  *    source. Cards can be dragged onto the Sources panel or the Compositor: onto a source/box to replace it,
  *    elsewhere for a new source.
  *  - Header: filter, rescan, upload (the graphic's files: its .ograf.json, .mjs and assets).
- *  - User preset cards have a ⋯ menu (rename, thumbnail, update) and a trash button (press and hold to delete);
- *    factory presets can be copied to user presets.
+ *  - Every card has a context menu (right-click, a long press, the menu key): a new source, add to the Rundown;
+ *    a user preset's adds rename, thumbnail and update, a factory preset's a copy to user presets. User presets
+ *    also have a trash button (press and hold to delete).
  */
-import { openMenu } from '@studio/ui-kit';
+export const icon = 'grid'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'browse';
 import { ograf, thumbnail } from '../common.js';
 
 export function mount(el, ctx) {
@@ -68,6 +70,22 @@ export function mount(el, ctx) {
     return res;
   };
 
+  /** Append a graphic (or a preset: its actions) to the Rundown as a cue on the selected renderer. */
+  const addToRundown = async (payload) => {
+    const res = await ctx.ui.addCue({ item: 'ograf.graphic', channel: selection.get().renderer ?? undefined, ...payload });
+    if (res) ctx.toast?.(t('browser.added', { title: payload.title, rundown: res.rundown ?? '' }), 'info');
+    else if (!ctx.ui.canAddCue()) ctx.toast?.(t('browser.noRundown'), 'warn');
+  };
+  /** The cue a preset makes: its graphic, played, with its data (the same cue a drag makes). */
+  const presetCue = (p) => ({
+    title: p.name,
+    actions: [
+      { address: 'ograf.{channel}.cue.graphic', value: p.graphic },
+      { address: 'ograf.{channel}.cue.playing', value: true },
+      ...Object.entries(p.data ?? {}).map(([field, value]) => ({ address: `ograf.{channel}.cue.data.${field}`, value })),
+    ],
+  });
+
   const Card = (g) => {
     const card = div(
       {
@@ -108,6 +126,11 @@ export function mount(el, ctx) {
         ),
       ),
     );
+    // The card's context menu (right-click, a long press, the menu key): what a double-click and a drag do.
+    ctx.ui.contextMenu(card, () => [
+      { icon: 'plus', label: t('browser.add'), onClick: () => loadOn(g, O.nextLayer(state)) },
+      { icon: 'list', label: t('browser.addToRundown'), onClick: () => addToRundown({ value: g.id, title: g.name }) },
+    ]);
     return card;
   };
 
@@ -171,15 +194,6 @@ export function mount(el, ctx) {
   };
 
   const PresetCard = (p) => {
-    const actions = ctx.ui.IconBtn({
-      class: 'og-act',
-      icon: 'more',
-      title: t('presets.menu'),
-      onClick: (e) => {
-        e.stopPropagation();
-        openMenu(actions, presetMenu(p, card), { fromKeyboard: e.detail === 0 });
-      },
-    });
     // Deleting a user preset is destructive: press and hold, never a confirm dialog.
     const remove = p.factory
       ? null
@@ -217,16 +231,7 @@ export function mount(el, ctx) {
         ondragstart: (e) => {
           if (!p.available) return e.preventDefault();
           // Into the Rundown: the preset becomes a cue that carries its graphic and its data.
-          ctx.ui.cueDrag(e, {
-            item: 'ograf.graphic',
-            channel: selection.get().renderer ?? undefined,
-            title: p.name,
-            actions: [
-              { address: 'ograf.{channel}.cue.graphic', value: p.graphic },
-              { address: 'ograf.{channel}.cue.playing', value: true },
-              ...Object.entries(p.data ?? {}).map(([field, value]) => ({ address: `ograf.{channel}.cue.data.${field}`, value })),
-            ],
-          });
+          ctx.ui.cueDrag(e, { item: 'ograf.graphic', channel: selection.get().renderer ?? undefined, ...presetCue(p) });
           e.dataTransfer.setData('application/x-ograf-preset', JSON.stringify({ graphic: p.graphic, data: p.data, name: p.name }));
           e.dataTransfer.setData('application/x-ograf-graphic', p.graphic);
           e.dataTransfer.setData('text/plain', p.name);
@@ -242,12 +247,18 @@ export function mount(el, ctx) {
         span({ class: 'og-badge preset', title: p.factory ? t('presets.factory') : t('presets.user') }, t('browser.preset')),
         div(
           { class: 'sc-card-actions' },
-          actions,
           remove,
           ctx.ui.IconBtn({ class: 'og-act', icon: 'plus', title: t('browser.add'), onClick: (e) => (e.stopPropagation(), loadPreset(p, O.nextLayer(state))) }),
         ),
       ),
     );
+    // The preset's context menu: load it, put it in the Rundown, then its own actions (rename, thumbnail…).
+    ctx.ui.contextMenu(card, () => [
+      { icon: 'plus', label: t('browser.add'), disabled: !p.available, onClick: () => loadPreset(p, O.nextLayer(state)) },
+      { icon: 'list', label: t('browser.addToRundown'), disabled: !p.available, onClick: () => addToRundown(presetCue(p)) },
+      '-',
+      ...presetMenu(p, card),
+    ]);
     return card;
   };
 

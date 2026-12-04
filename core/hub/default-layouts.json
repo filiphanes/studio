@@ -245,10 +245,7 @@
      "tabs": [
       {
        "id": "tpmkb7",
-       "panel": "shell/library",
-       "state": {
-        "source": "lyrics/songs"
-       }
+       "panel": "lyrics/songs"
       },
       {
        "id": "tinsp1",
@@ -343,10 +340,7 @@
      "tabs": [
       {
        "id": "t13gb3h",
-       "panel": "shell/library",
-       "state": {
-        "source": "ograf/graphics"
-       }
+       "panel": "ograf/graphics"
       }
      ],
      "activePanel": "t13gb3h"

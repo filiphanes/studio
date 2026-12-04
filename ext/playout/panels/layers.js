@@ -14,6 +14,7 @@
  */
 export const icon = 'sources'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 export const role = 'operate';
+import { openColorPicker } from '@studio/color-picker';
 import { formatMediaTime, mediaElapsed, mediaKindOfFile, mediaLimit, mediaTitle } from '@studio/media-channel';
 import { schemaFor } from '@studio/schemas';
 import { createTable } from '@studio/table';
@@ -619,50 +620,79 @@ export function mount(container, ctx) {
   });
   const offSelection = selection.on(() => render());
 
-  /** Ask for a layer number (1…): the first free ten-step slot, like a switcher's bus. */
-  async function askLayer(title) {
-    let next = 10;
-    while (layers.has(next)) next += 10;
-    const raw = await ctx.ui.promptDialog({
-      title,
-      label: t('layers.layerNumber'),
-      value: String(next),
-      okLabel: t('common.save'),
-      cancelLabel: t('common.cancel'),
-    });
-    if (raw == null) return null;
-    const n = Number(String(raw).trim());
-    if (!Number.isInteger(n) || n < 1) {
-      ctx.toast(t('layers.invalidLayer'), 'warn');
-      return null;
-    }
-    return n;
+  /** Edit a layer number in place: a header input until Enter/Escape (no dialog). */
+  let inlineField = null;
+  function askLayer(title, value, onCommit) {
+    if (inlineField) return;
+    const field = ctx.header.addInput({ value: String(value), title, grow: false });
+    field.el.style.width = '64px';
+    field.el.setAttribute('aria-label', title);
+    inlineField = field;
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      inlineField = null;
+      const raw = field.value;
+      field.remove();
+      if (commit) onCommit(Number(String(raw).trim()));
+    };
+    field.el.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(true);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(false);
+        }
+      },
+      true,
+    );
+    field.el.addEventListener('blur', () => finish(true));
+    field.focus();
+    field.el.select();
   }
 
-  async function addLayer(colour) {
+  const nextLayer = () => {
+    let next = 10;
+    while (layers.has(next)) next += 10;
+    return next;
+  };
+
+  /** Add a layer at the first free ten-step slot; a colour layer takes its colour from the shared colour picker. */
+  function addLayer(colour) {
     if (!channel) return;
-    const n = await askLayer(colour ? t('layers.addColour') : t('layers.addLayer'));
-    if (n == null) return;
-    if (colour) {
-      const raw = await ctx.ui.promptDialog({
-        title: t('layers.addColour'),
-        label: t('layers.colour'),
-        value: '#000000',
-        okLabel: t('common.save'),
-        cancelLabel: t('common.cancel'),
-      });
-      if (raw == null) return;
-      const value = String(raw).trim();
-      if (!/^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$/.test(value)) {
-        ctx.toast(t('layers.invalidColour'), 'warn');
+    askLayer(colour ? t('layers.addColour') : t('layers.addLayer'), nextLayer(), async (n) => {
+      if (!Number.isInteger(n) || n < 1) return void ctx.toast(t('layers.invalidLayer'), 'warn');
+      if (colour) {
+        // A colour layer is created black at once; its colour comes from the shared picker (palette, recent
+        // colours, alpha) anchored in the header, applied live while picking and closed by light dismiss or Esc.
+        const anchor = h('span', { class: 'px-colour-anchor', 'aria-hidden': 'true' });
+        Object.assign(anchor.style, { display: 'inline-block', width: '1px', height: '22px' });
+        const applyColour = ctx.ui.debounce((color) => write(layerKey(n, 'producer'), { type: 'color', color }), 120);
+        await write(layerKey(n, 'producer'), { type: 'color', color: '#000000' });
+        ctx.header.add(anchor);
+        openColorPicker(anchor, {
+          value: '#000000',
+          alpha: true, // a colour layer may be translucent (the producer takes #RRGGBBAA)
+          t,
+          onInput: (color) => applyColour(color),
+          onClose: () => {
+            anchor.remove();
+            selectShared(channel, n);
+            render();
+          },
+        });
         return;
       }
-      await write(layerKey(n, 'producer'), { type: 'color', color: value });
-    } else if (!layers.has(n)) {
-      await write(layerKey(n, 'label'), t('layers.layerN', { n }));
-    }
-    selectShared(channel, n);
-    render();
+      if (!layers.has(n)) await write(layerKey(n, 'label'), t('layers.layerN', { n }));
+      selectShared(channel, n);
+      render();
+    });
   }
 
   if (channel) select(channel);

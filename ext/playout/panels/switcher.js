@@ -1,7 +1,9 @@
 /**
  * Playout Switcher panel: a program/preview switcher over one layer of a channel.
  *
- * There is no switcher state of its own: program is the bus layer's `producer`, preview its `next`, CUT/AUTO
+ * There is no switcher state of its own: program is the bus layer's `producer`, preview its `next`. One row of
+ * input buttons serves both buses (red program, green preview): click loads preview, double-click or Shift+click
+ * cuts to program. CUT/AUTO
  * are `command.playout.cut|play` with `{ channel, layer: bus }`, the T-bar writes `…layer.<bus>.mix` and the
  * transition controls write `…layer.<bus>.transition` with `swap: true` (the old program goes to preview).
  * The key layers and the black layer above the bus are ordinary layers toggled with `on`; the black layer's
@@ -33,11 +35,8 @@ const CSS = `
 .sw-pvw.preview .sw-bus-label { color:var(--ok); }
 .sw-pvw .plv { flex:1 1 auto; }
 .sw-scroll { display:flex; flex-direction:column; gap:1px; }
-.sw-bus { display:grid; grid-template-columns:58px 1fr; gap:1px; background:var(--border); }
 .sw-bus-label { display:flex; align-items:center; justify-content:center; background:var(--panel-2);
   font:800 10.5px/1 var(--sans); letter-spacing:.14em; color:var(--text-faint); }
-.sw-bus.program .sw-bus-label { color:var(--tally); }
-.sw-bus.preview .sw-bus-label { color:var(--ok); }
 .sw-srcs { display:flex; flex-wrap:wrap; align-content:flex-start; gap:1px; padding:1px; background:var(--panel); min-height:34px; }
 .sw-src { display:flex; align-items:center; gap:5px; min-width:96px; max-width:220px; min-height:32px; padding:0 8px;
   border:0; border-radius:0; background:var(--header-2); color:var(--text); cursor:pointer;
@@ -46,10 +45,12 @@ const CSS = `
 .sw-src:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .sw-src .sw-src-t { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sw-swatch { flex:none; width:9px; height:9px; border:1px solid rgba(255,255,255,.35); }
-.sw-bus.program .sw-src.on-air { background:var(--tally); color:var(--text); }
-.sw-bus.preview .sw-src.is-next { background:var(--ok); color:var(--bg-deep); }
-.sw-tbar { flex:none; height:132px; display:flex; align-items:center; justify-content:center; background:var(--panel-2); border-bottom:1px solid var(--border); }
-.sw-tbar sc-fader { height:120px; min-height:0; --fader-color:var(--accent); }
+.sw-src.is-next { background:var(--ok); color:var(--bg-deep); }
+.sw-src.on-air { background:var(--tally); color:var(--text); }
+/* the same input on program and preview: red, with preview's green along the bottom */
+.sw-src.on-air.is-next { box-shadow:inset 0 -4px 0 var(--ok); }
+.sw-tbar { flex:none; display:flex; align-items:center; padding:4px 8px; background:var(--panel-2); border-bottom:1px solid var(--border); }
+.sw-tbar sc-fader { flex:1; --fader-color:var(--accent); }
 .sw-keys { flex:none; display:flex; flex-wrap:wrap; gap:1px; }
 .sw-keys sc-toggle { flex:1 1 92px; --h:32px; }
 .sw.offline .sw-scroll { opacity:.65; }
@@ -104,15 +105,12 @@ export function mount(el, ctx) {
 
   const root = h('div', { class: 'sw sc-view' }, h('style', {}, CSS));
   const offline = ctx.ui.Banner({ class: 'sw-offline', level: 'warn', hidden: true }, t('common.backendDown'));
-  const programRow = h('div', { class: 'sw-bus program' }, h('span', { class: 'sw-bus-label', title: t('switcher.program') }, t('switcher.pgm')));
-  const previewRow = h('div', { class: 'sw-bus preview' }, h('span', { class: 'sw-bus-label', title: t('switcher.preview') }, t('switcher.pvw')));
-  const programSrcs = h('div', { class: 'sw-srcs' });
-  const previewSrcs = h('div', { class: 'sw-srcs' });
-  programRow.append(programSrcs);
-  previewRow.append(previewSrcs);
+  // One row of inputs for both buses: red is program, green preview. Click loads preview; double-click (or
+  // Shift+click) cuts the input to program and leaves preview as it was.
+  const sources = h('div', { class: 'sw-srcs', role: 'group', 'aria-label': t('switcher.sources') });
   const sourcesHint = ctx.ui.Empty(t('switcher.noSources'));
 
-  const fader = h('sc-fader', { format: 'pct', wheel: '', label: t('switcher.tbar'), style: 'height:120px;min-height:0' });
+  const fader = h('sc-fader', { format: 'pct', wheel: '', orientation: 'horizontal', label: t('switcher.tbar') });
   const tbar = h('div', { class: 'sw-tbar' }, fader);
   fader.addEventListener('input', (e) => {
     tbarDragging = true;
@@ -140,7 +138,7 @@ export function mount(el, ctx) {
   root.append(
     offline,
     previews,
-    h('div', { class: 'sc-scroll sw-scroll' }, programRow, previewRow, sourcesHint, tbar, keysRow),
+    h('div', { class: 'sc-scroll sw-scroll' }, sources, sourcesHint, tbar, keysRow),
   );
   el.append(root);
 
@@ -187,7 +185,7 @@ export function mount(el, ctx) {
   autoBtn.el.dataset.sw = 'auto';
   cutBtn.el.classList.add('sw-cut');
   autoBtn.el.classList.add('sw-auto');
-  ctx.header.addMenu({
+  const settingsBtn = ctx.header.addMenu({
     icon: 'settings',
     title: t('switcher.setup'),
     items: () => [
@@ -274,37 +272,23 @@ export function mount(el, ctx) {
       }));
     sourceList = list;
     sourceRefs = [];
-    programSrcs.replaceChildren();
-    previewSrcs.replaceChildren();
+    sources.replaceChildren();
     for (const source of list) {
-      const swatch = source.colour ? h('span', { class: 'sw-swatch', style: `background:${source.colour}` }) : null;
-      const program = h(
+      const button = h(
         'button',
         {
           type: 'button',
           class: 'sw-src',
           'data-source': source.id,
-          title: `${t('switcher.programTake', { name: source.label })}${source.title ? ` · ${source.title}` : ''}`,
-        },
-        swatch,
-        h('span', { class: 'sw-src-t' }, source.label),
-      );
-      const preview = h(
-        'button',
-        {
-          type: 'button',
-          class: 'sw-src',
-          'data-source': source.id,
-          title: `${t('switcher.previewTake', { name: source.label })}${source.title ? ` · ${source.title}` : ''}`,
+          title: `${t('switcher.sourceTitle', { name: source.label })}${source.title ? ` · ${source.title}` : ''}`,
         },
         source.colour ? h('span', { class: 'sw-swatch', style: `background:${source.colour}` }) : null,
         h('span', { class: 'sw-src-t' }, source.label),
       );
-      program.addEventListener('click', () => takeProgram(source));
-      preview.addEventListener('click', () => setPreview(source));
-      programSrcs.append(program);
-      previewSrcs.append(preview);
-      sourceRefs.push({ source, program, preview });
+      button.addEventListener('click', (e) => clickSource(e, source));
+      button.addEventListener('dblclick', () => cutSource(source));
+      sources.append(button);
+      sourceRefs.push({ source, button });
     }
     sourcesHint.hidden = list.length > 0;
     updateSources();
@@ -334,11 +318,26 @@ export function mount(el, ctx) {
       const onAir = !!air && sameProducer(air, ref.source.producer);
       // A source can be in both buses at once: the same input in program and preview must keep both tallies.
       const isNext = !!next && sameProducer(next, ref.source.producer);
-      ref.program.classList.toggle('on-air', onAir);
-      ref.program.setAttribute('aria-pressed', String(onAir));
-      ref.preview.classList.toggle('is-next', isNext);
-      ref.preview.setAttribute('aria-pressed', String(isNext));
+      ref.button.classList.toggle('on-air', onAir);
+      ref.button.classList.toggle('is-next', isNext);
+      ref.button.setAttribute('aria-pressed', String(onAir || isNext));
+      ref.button.dataset.state = onAir && isNext ? 'program preview' : onAir ? 'program' : isNext ? 'preview' : '';
     }
+  }
+
+  // A double-click starts with a click, which loads preview: remember what preview held so the cut can put it back.
+  let undoNext = null; // { producer, at }
+  function clickSource(e, source) {
+    if (e.shiftKey) return takeProgram(source);
+    if (e.detail >= 2) return; // the second click of a double-click: the dblclick takes it
+    undoNext = { producer: nextProducer(), at: performance.now() };
+    setPreview(source);
+  }
+  function cutSource(source) {
+    const before = undoNext && performance.now() - undoNext.at < 800 ? undoNext.producer : null;
+    undoNext = null;
+    takeProgram(source);
+    if (model.channel && isObj(before) && !sameProducer(before, source.producer)) write(layerKey(model.bus, 'next'), { ...before });
   }
 
   function takeProgram(source) {
@@ -543,58 +542,90 @@ export function mount(el, ctx) {
   });
 
   // ── header menu: the panel's own layout of the channel ──
-  async function editBus() {
-    const raw = await ctx.ui.promptDialog({
-      title: t('switcher.busMenu', { n: model.bus }),
-      label: t('switcher.busPrompt'),
-      value: String(model.bus),
-      okLabel: t('common.save'),
-      cancelLabel: t('common.cancel'),
-    });
-    if (raw == null) return;
-    const n = Number(String(raw).trim());
-    if (!Number.isInteger(n) || n < 1) return void ctx.toast(t('switcher.invalidLayer'), 'warn');
-    model.bus = n;
-    persist();
-    transitionSeeded = false;
-    syncTransition();
-    applyPreviews();
-    updateAll();
+  // No dialogs: a setting is edited in place, in a header input that replaces itself on Enter/Escape.
+  let inlineField = null;
+  function editInline({ label, value, width = '64px', onCommit }) {
+    if (inlineField) return;
+    const field = ctx.header.addInput({ value: String(value), title: label, grow: false });
+    field.el.style.width = width;
+    field.el.setAttribute('aria-label', label);
+    inlineField = field;
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      inlineField = null;
+      const raw = field.value;
+      field.remove();
+      if (commit) onCommit(String(raw).trim());
+      settingsBtn.el.focus?.();
+    };
+    field.el.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(true);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(false);
+        }
+      },
+      true,
+    );
+    field.el.addEventListener('blur', () => finish(true));
+    field.focus();
+    field.el.select();
   }
 
-  async function editKeys() {
-    const raw = await ctx.ui.promptDialog({
-      title: t('switcher.keysMenu', { keys: model.keys.length ? model.keys.join(', ') : '—' }),
+  function editBus() {
+    editInline({
+      label: t('switcher.busPrompt'),
+      value: model.bus,
+      onCommit: (raw) => {
+        const n = Number(raw);
+        if (!Number.isInteger(n) || n < 1) return void ctx.toast(t('switcher.invalidLayer'), 'warn');
+        model.bus = n;
+        persist();
+        transitionSeeded = false;
+        syncTransition();
+        applyPreviews();
+        updateAll();
+      },
+    });
+  }
+
+  function editKeys() {
+    editInline({
       label: t('switcher.keysPrompt'),
       value: model.keys.join(', '),
-      okLabel: t('common.save'),
-      cancelLabel: t('common.cancel'),
+      width: '120px',
+      onCommit: (text) => {
+        const list = text ? text.split(/[,\s]+/).filter(Boolean).map(Number) : [];
+        if (list.some((n) => !Number.isInteger(n) || n < 1)) return void ctx.toast(t('switcher.invalidLayer'), 'warn');
+        model.keys = [...new Set(list)].sort((a, b) => a - b);
+        persist();
+        rebuildKeys();
+        updateAll();
+      },
     });
-    if (raw == null) return;
-    const text = String(raw).trim();
-    const list = text ? text.split(/[,\s]+/).filter(Boolean).map(Number) : [];
-    if (list.some((n) => !Number.isInteger(n) || n < 1)) return void ctx.toast(t('switcher.invalidLayer'), 'warn');
-    model.keys = [...new Set(list)].sort((a, b) => a - b);
-    persist();
-    rebuildKeys();
-    updateAll();
   }
 
-  async function editBlack() {
-    const raw = await ctx.ui.promptDialog({
-      title: t('switcher.blackMenu', { n: model.black }),
+  function editBlack() {
+    editInline({
       label: t('switcher.blackPrompt'),
-      value: String(model.black),
-      okLabel: t('common.save'),
-      cancelLabel: t('common.cancel'),
+      value: model.black,
+      onCommit: (raw) => {
+        const n = Number(raw);
+        if (!Number.isInteger(n) || n < 1) return void ctx.toast(t('switcher.invalidLayer'), 'warn');
+        model.black = n;
+        persist();
+        rebuildKeys();
+        updateAll();
+      },
     });
-    if (raw == null) return;
-    const n = Number(String(raw).trim());
-    if (!Number.isInteger(n) || n < 1) return void ctx.toast(t('switcher.invalidLayer'), 'warn');
-    model.black = n;
-    persist();
-    rebuildKeys();
-    updateAll();
   }
 
   // ── watches: channels, inputs and the selected channel's layers ──

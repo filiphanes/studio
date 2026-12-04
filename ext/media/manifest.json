@@ -19,6 +19,7 @@
         "match": "media.>",
         "order": 30,
         "show": "file",
+        "duration": "media",
         "required": true
       }
     }

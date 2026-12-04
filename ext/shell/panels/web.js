@@ -57,8 +57,6 @@ export function mount(el, ctx) {
     address.value = url;
     if (url) frame.src = url;
     else frame.removeAttribute('src');
-    const out = extensionOutputs().find((o) => o.url === url);
-    ctx.setTitle(out ? out.title : url ? url.replace(/^https?:\/\//, '').split(/[/?#]/)[0] || url : ctx.t('panels.web'));
     renderEmpty();
   };
 

@@ -57,21 +57,18 @@
       "properties": {
         "id": {
           "type": "string",
-          "titleKey": "schemas.list.id",
           "x-ui": {
             "readOnly": true
           }
         },
         "name": {
-          "type": "string",
-          "titleKey": "schemas.list.name"
+          "type": "string"
         },
         "items": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/cue"
-          },
-          "titleKey": "schemas.list.items"
+          }
         }
       },
       "$defs": {
@@ -80,19 +77,23 @@
           "properties": {
             "id": {
               "type": "string",
-              "titleKey": "schemas.cue.id",
               "x-ui": {
-                "readOnly": true
+                "readOnly": true,
+                "order": 0
               }
             },
             "title": {
               "type": "string",
-              "titleKey": "schemas.cue.title"
+              "x-ui": {
+                "order": 1
+              }
             },
             "enabled": {
               "type": "boolean",
-              "titleKey": "schemas.cue.enabled",
-              "default": true
+              "default": true,
+              "x-ui": {
+                "order": 2
+              }
             },
             "continue": {
               "type": "string",
@@ -100,20 +101,40 @@
                 "manual",
                 "follow"
               ],
-              "titleKey": "schemas.cue.continue",
-              "default": "manual"
+              "default": "manual",
+              "x-ui": {
+                "order": 4
+              }
+            },
+            "duration": {
+              "type": "number",
+              "minimum": 0,
+              "x-ui": {
+                "widget": "cueDuration",
+                "order": 3
+              }
             },
             "postWait": {
               "type": "integer",
               "minimum": 0,
-              "titleKey": "schemas.cue.postWait"
+              "x-ui": {
+                "widget": "duration",
+                "visibleWhen": {
+                  "continue": "follow"
+                },
+                "order": 5
+              }
             },
             "actions": {
               "type": "array",
               "items": {
                 "$ref": "#/$defs/action"
               },
-              "titleKey": "schemas.cue.actions"
+              "x-ui": {
+                "order": 6,
+                "block": true,
+                "expanded": true
+              }
             }
           },
           "required": [
@@ -124,16 +145,16 @@
           "type": "object",
           "properties": {
             "address": {
-              "type": "string",
-              "titleKey": "schemas.action.address"
+              "type": "string"
             },
-            "value": {
-              "titleKey": "schemas.action.value"
-            }
+            "value": {}
           },
           "required": [
             "address"
-          ]
+          ],
+          "x-ui": {
+            "widget": "cueAction"
+          }
         }
       }
     }

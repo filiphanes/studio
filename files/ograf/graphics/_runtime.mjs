@@ -661,11 +661,17 @@ class BaseGraphic extends HTMLElement {
   // Media helpers (TASK 81)
   // ================================================================
 
-  // Build an HTML5 media element (video/audio) bound to a source and
-  // tracked for clearMedia().
+  // Build an HTML5 media element bound to a source and tracked for
+  // clearMedia(). Audio plays through a <video> as well: a renderer page
+  // has no user gesture, and Chrome lets a muted <video> start and then
+  // unmute (playMedia's fallback) but refuses a muted <audio> outright, so
+  // an audio cue would stay silent at 0:00. The element carries its kind
+  // in data-kind; an audio one is never shown.
   makeMedia(kind, src, autoplay) {
     this.clearMedia();
-    const el = document.createElement(kind || 'video');
+    const el = document.createElement('video');
+    el.dataset.kind = kind === 'audio' ? 'audio' : 'video';
+    if (kind === 'audio') el.style.display = 'none';
     el.src = toUrl(src);
     if (autoplay) {
       el.autoplay = true;

@@ -1,0 +1,302 @@
+/**
+ * Songs panel: the whole LenVerse song library.
+ *
+ *  - Header: search (title, folder, lyric line; diacritics ignored).
+ *  - Below it, inside a folder, its breadcrumbs: each path segment opens that folder (the first is the root).
+ *  - Without a query: one level at a time, its folders (folder icon, song count) then its songs, with no headings.
+ *  - With a query: the matching songs, each with the folder it lives in.
+ *  - Click loads the song into the Verses panel; double-click loads it and goes live; + adds it to the end of the
+ *    Rundown open in this layout (the same cue a drag makes). The row's context menu (right-click, a long press)
+ *    offers the same three; a folder's opens it.
+ *  - Upload (files dropped on the list, or the button of an empty folder) adds .txt/.md/.xml/.json song files to
+ *    the open folder; a file of the same name is replaced. The backend checks that each file reads as verses.
+ *  - Song order lives in the Rundown; this panel is for ad-hoc songs and browsing.
+ */
+export const icon = 'lyrics'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const role = 'browse';
+import { lyrics } from '../common.js';
+
+export function mount(el, ctx) {
+  const { van, t } = ctx;
+  const { debounce, cx } = ctx.ui;
+  const { div, span, input, nav, button } = van.tags;
+  const L = lyrics(ctx);
+
+  const query = van.state(ctx.state.get().query ?? '');
+  const results = van.state(null); // search response
+  const folders = van.state([]); // [{ folder, count }] every folder, flat
+  const level = van.state(ctx.state.get().folder ?? null); // the open folder, null at the root
+  const songs = van.state([]); // the songs of the open folder
+  const online = van.state(ctx.backend.online);
+  ctx.backend.onChange((up) => (online.val = up));
+
+  // A rejected request with a `code` is the backend answering with an error (surfaced to the caller); without
+  // one the bus or the backend is down, which the shared offline state above already shows.
+  const call = async (fn) => {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err.code) throw err; // the backend answered with an error (an HTTP problem status)
+      return null;
+    }
+  };
+  const arr = (res, fallback = []) => (Array.isArray(res) ? res : fallback);
+  const error = van.state(null); // a backend error while loading (a bus outage shows as offline instead)
+  const load = async (fn, set) => {
+    try {
+      set(arr(await fn()));
+      error.val = null;
+    } catch (err) {
+      if (err.code) error.val = err.message; // the backend answered with an error
+    }
+  };
+  const loadFolders = () => load(() => L.folders(), (v) => (folders.val = v));
+  const loadSongs = () => load(() => L.folder(level.val ?? ''), (v) => (songs.val = v));
+  const openLevel = (path) => {
+    level.val = path || null;
+    ctx.state.set({ folder: level.val });
+    loadSongs();
+  };
+
+  /** The open folder as path segments: the root, then one crumb per folder; the last is where the list is. */
+  const Crumbs = () => {
+    const parts = level.val.split('/');
+    const crumbs = [{ name: t('songs.rootFolder'), path: null }, ...parts.map((name, i) => ({ name, path: parts.slice(0, i + 1).join('/') }))];
+    return nav(
+      { class: 'lyr-crumbs', 'aria-label': t('songs.path') },
+      crumbs.map((c, i) => {
+        const last = i === crumbs.length - 1;
+        return [
+          i ? span({ class: 'lyr-crumb-sep', 'aria-hidden': 'true' }, '›') : null,
+          last
+            ? span({ class: 'lyr-crumb current', 'aria-current': 'location' }, c.name)
+            : button({ class: 'lyr-crumb', type: 'button', onclick: () => openLevel(c.path) }, c.name),
+        ];
+      }),
+    );
+  };
+
+  /**
+   * The direct subfolders of the open level, summed from the flat folder list (folder paths are "a/b"):
+   * the folder itself and its deeper descendants collapse into one row per child.
+   */
+  const subfolders = () => {
+    const base = level.val ? `${level.val}/` : '';
+    const counts = new Map();
+    for (const f of folders.val) {
+      if (!f.folder?.startsWith(base)) continue;
+      const rest = f.folder.slice(base.length);
+      if (!rest) continue; // the open folder itself: its songs are listed below
+      const head = rest.split('/')[0];
+      counts.set(head, (counts.get(head) ?? 0) + (Number(f.count) || 0));
+    }
+    return [...counts]
+      .map(([name, count]) => ({ name, path: `${base}${name}`, count }))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  };
+
+  const search = debounce(async (q) => {
+    ctx.state.set({ query: q });
+    if (!q.trim()) return void (results.val = null);
+    try {
+      results.val = await L.search(q, 120);
+      error.val = null;
+    } catch (err) {
+      if (err.code) error.val = err.message;
+      results.val = { results: [], indexed: 0, total: 0 };
+    }
+  }, 140);
+
+  /** A row's context menu: right-click, a long press on touch, or the menu key (ui-kit contextMenu). */
+  const withMenu = (row, items) => (ctx.ui.contextMenu(row, items), row);
+  const Folder = (f) => {
+    const row = div(
+      {
+        class: 'lyr-folder',
+        tabindex: '0',
+        onclick: () => openLevel(f.path),
+        onkeydown: (e) => e.key === 'Enter' && openLevel(f.path),
+      },
+      span({ class: 'lyr-fico' }, ctx.ui.iconEl('folder', { size: 12 })),
+      span({ class: 'lyr-fname' }, f.name),
+      span({ class: 'lyr-fcount' }, String(f.count)),
+    );
+    return withMenu(row, () => [{ icon: 'folder', label: t('songs.open'), onClick: () => openLevel(f.path) }]);
+  };
+
+  /** Append the song to the Rundown as a song cue (ui-kit's cue sink: this panel never names the Rundown). */
+  const addToRundown = async (s) => {
+    const res = await ctx.ui.addCue({ item: 'lyrics.song', value: s.path, title: s.title });
+    if (res) ctx.toast?.(t('songs.added', { title: s.title, rundown: res.rundown ?? '' }), 'info');
+    else if (!ctx.ui.canAddCue()) ctx.toast?.(t('songs.noRundown'), 'warn');
+  };
+
+  /** One song row. `folder` adds the song's folder line (search results span folders; a folder view does not). */
+  const Song = (s, { folder = false } = {}) => {
+    const row = div(
+      {
+        class: 'lyr-song',
+        tabindex: '0',
+        draggable: 'true', // drag into the Rundown to make it a cue
+        ondragstart: (e) => ctx.ui.cueDrag(e, { item: 'lyrics.song', value: s.path, title: s.title }),
+        onclick: () => L.load(s.path),
+        ondblclick: () => L.loadAndGo(s.path),
+        onkeydown: (e) => e.target === e.currentTarget && e.key === 'Enter' && L.load(s.path),
+      },
+      div(
+        { class: 'lyr-main' },
+        div({ class: 'lyr-t' }, s.title),
+        s.snippet ? div({ class: 'lyr-snip' }, `“${s.snippet}”`) : null,
+        folder && s.folder ? div({ class: 'lyr-f' }, s.folder) : null,
+      ),
+      ctx.ui.IconBtn({
+        class: 'lyr-add',
+        icon: 'plus',
+        title: t('songs.addToRundown'),
+        ondblclick: (e) => e.stopPropagation(), // a quick second click must not take the song live
+        onClick: (e) => {
+          e.stopPropagation(); // adding is not loading
+          addToRundown(s);
+        },
+      }),
+    );
+    return withMenu(row, () => [
+      { icon: 'lyrics', label: t('songs.load'), onClick: () => L.load(s.path) },
+      { icon: 'play', label: t('songs.loadAndGo'), onClick: () => L.loadAndGo(s.path) },
+      { icon: 'plus', label: t('songs.addToRundown'), onClick: () => addToRundown(s) },
+    ]);
+  };
+
+  // ── upload: song files into the open folder ──
+  const SONG_FILE = /\.(txt|md|xml|json)$/i;
+  /** UTF-8 when the bytes are valid UTF-8, else Windows-1250 (older Slovak/Czech song files). */
+  const readText = async (file) => {
+    const buf = await file.arrayBuffer();
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+    } catch {
+      return new TextDecoder('windows-1250').decode(buf);
+    }
+  };
+  const uploading = van.state(false);
+  async function uploadFiles(list) {
+    const files = list.filter((f) => f && f.size >= 0);
+    if (!files.length) return;
+    const folder = level.val ?? '';
+    const where = folder || t('songs.rootFolder');
+    uploading.val = true;
+    const done = [];
+    try {
+      for (const file of files) {
+        try {
+          if (!SONG_FILE.test(file.name)) throw new Error(t('songs.uploadType'));
+          done.push(await L.upload({ folder, name: file.name, text: await readText(file) }));
+        } catch (err) {
+          ctx.toast?.(t('songs.uploadFailed', { name: file.name, error: err.message }), 'error');
+        }
+      }
+    } finally {
+      uploading.val = false;
+    }
+    if (!done.length) return;
+    ctx.toast?.(done.length === 1 ? t('songs.uploadedOne', { title: done[0].title, folder: where }) : t('songs.uploaded', { n: done.length, folder: where }), 'info');
+    reload();
+  }
+  const picker = input({
+    type: 'file',
+    multiple: true,
+    accept: '.txt,.md,.xml,.json,text/plain,text/markdown,application/json,application/xml,text/xml',
+    hidden: true,
+    onchange: (e) => {
+      uploadFiles([...e.target.files]);
+      e.target.value = ''; // the same file can be picked again
+    },
+  });
+  // Files dragged from the desktop (a song row dragged to the Rundown carries no files and is left alone).
+  const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes('Files');
+  const dropping = van.state(false);
+  let dragDepth = 0;
+
+  van.add(
+    el,
+    div(
+      {
+        class: () => cx('sc-view', 'lyr-songs', dropping.val && 'lyr-dropping', uploading.val && 'lyr-uploading'),
+        'data-drop-hint': t('songs.dropHint'),
+        ondragenter: (e) => {
+          if (!hasFiles(e)) return;
+          dragDepth++;
+          dropping.val = true;
+        },
+        ondragover: (e) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        },
+        ondragleave: (e) => {
+          if (!hasFiles(e)) return;
+          dragDepth = Math.max(0, dragDepth - 1);
+          if (!dragDepth) dropping.val = false;
+        },
+        ondrop: (e) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+          dragDepth = 0;
+          dropping.val = false;
+          uploadFiles([...e.dataTransfer.files]);
+        },
+      },
+      picker,
+      // Only inside a folder (the root is the panel itself), and not for search results, which span folders.
+      () => (level.val && !query.val.trim() ? Crumbs() : span({ hidden: true })),
+      div({ class: 'sc-scroll' }, () => {
+        if (!online.val) return ctx.ui.Empty(t('common.backendDown'));
+        if (error.val) {
+          return div({}, ctx.ui.Banner({ level: 'err' }, error.val), div({ class: 'sc-row-acts' }, ctx.ui.Btn({ label: t('songs.retry'), icon: 'refresh', onClick: () => reload() })));
+        }
+        if (query.val.trim()) {
+          const r = results.val;
+          if (!r) return ctx.ui.Empty('…');
+          if (!r.results.length) return ctx.ui.Empty(r.indexed < r.total ? t('noMatchesIndexing', { done: r.indexed, total: r.total }) : t('noMatches'));
+          return div({}, r.results.map((s) => Song(s, { folder: true })));
+        }
+        // The folder level on top, then the songs of this folder: one list, the folder icon tells them apart.
+        const subs = subfolders();
+        if (!subs.length && !songs.val.length) {
+          return div(
+            {},
+            ctx.ui.Empty(t('songs.empty')),
+            div({ class: 'sc-row-acts' }, ctx.ui.Btn({ label: t('songs.uploadBtn'), icon: 'upload', title: t('songs.upload'), disabled: uploading.val, onClick: () => picker.click() })),
+          );
+        }
+        return div({}, subs.map(Folder), songs.val.map((s) => Song(s)));
+      }),
+    ),
+  );
+
+  // ── header ──
+  const searchBox = ctx.header.addInput({
+    value: query.val,
+    type: 'search',
+    placeholder: t('songs.search'),
+    title: t('songs.search'),
+    onInput: (v) => {
+      query.val = v;
+      search(v);
+    },
+    onSubmit: (v) => search(v),
+  });
+  ctx.commands.define({ id: 'lyrics.searchSongs', scope: 'panel', keys: ['/'] });
+  ctx.commands.handle('lyrics.searchSongs', () => searchBox.focus());
+
+  const reload = () => {
+    loadFolders();
+    loadSongs();
+    if (query.val.trim()) search(query.val);
+  };
+  ctx.bus.on('status', (s) => s === 'online' && reload());
+  ctx.backend.onChange((up) => up && reload()); // a backend that starts after the panel opened
+  reload();
+  if (query.val) search(query.val);
+  return () => search.cancel();
+}

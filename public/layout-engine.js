@@ -9,8 +9,9 @@
  *
  * 'tiles' mode: compact header with a panel-type dropdown, plugin toolbar slot,
  *   split / maximize / close. Stacked tabs can be cycled.
- * 'tabs' mode: a tab strip per pane. Tabs drag between panes or onto a pane
- *   edge to dock into a new split.
+ * 'tabs' mode: a tab strip per pane. A tab's context menu (right-click or the menu key) holds the pane
+ *   actions and the panel list; tabs drag between panes or onto a pane edge to dock into a new split.
+ *   Closing a pane's last tab removes the pane.
  *
  * The DOM is persistent and reconciled in place: one element per split/pane node, keyed by node id.
  * A render touches only what changed — changing a panel in one pane rebuilds that pane's chrome and
@@ -223,8 +224,8 @@ export class LayoutEngine {
     const i = pane?.tabs.findIndex((t) => t.id === tabId) ?? -1;
     if (i < 0) return;
     pane.tabs.splice(i, 1);
-    if (!pane.tabs.length) pane.tabs.push({ id: uid('t'), panel: null });
-    if (pane.activePanel === tabId) pane.activePanel = pane.tabs[Math.min(i, pane.tabs.length - 1)].id;
+    if (pane.activePanel === tabId) pane.activePanel = pane.tabs[Math.min(i, pane.tabs.length - 1)]?.id;
+    this.#afterTabRemoved(pane, tabId); // the last tab takes its pane with it
     this.#commit();
   }
 
@@ -581,15 +582,13 @@ export class LayoutEngine {
   }
 
   /**
-   * Pane menu = [split ◫ ⊟ · maximize · close] then the panel list.
-   * Tiling: a button showing the panel icon + title. Docking (compact): a ⋯ button at the end of the tab row.
+   * Pane menu = [split ◫ ⊟ · maximize · close] then the panel list. Tiling: a button showing the
+   * panel icon + title. Docking: the tab's own context menu (right-click, or the menu key).
    */
-  #panelMenu(node, active, { compact = false } = {}) {
-    const def = this.opts.getPanelDef(active.panel);
-    const unknown = !def && active.panel != null; // null = the empty pane's picker
+  #menuItems(node, tab) {
     const solo = this.solo === node.id;
     const locked = this.locked;
-    const items = () => [
+    return [
       {
         row: [
           { icon: 'splitH', title: t('engine.splitH'), disabled: locked, onClick: () => this.splitPane(node.id, 'horizontal') },
@@ -600,12 +599,35 @@ export class LayoutEngine {
       },
       ...[...this.#groups()].flatMap(([g, defs]) => [
         { group: g },
-        ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: d.role ? d.group : null, title: d.description ?? '', active: d.id === active.panel, disabled: locked, onClick: () => this.setPanel(node.id, active.id, d.id) })),
+        ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: d.role ? d.group : null, title: d.description ?? '', active: d.id === tab.panel, disabled: locked, onClick: () => this.setPanel(node.id, tab.id, d.id) })),
       ]),
     ];
-    const open = (e) => openMenu(e.currentTarget, items(), { fromKeyboard: e.detail === 0 });
-    if (compact)
-      return button({ class: cx('hdr-btn', 'pane-menu-btn', solo && 'active'), title: t('engine.paneMenu'), 'aria-label': t('engine.paneMenu'), 'aria-haspopup': 'menu', onclick: open }, iconEl('more', { size: 14 }));
+  }
+
+  #openMenu(e, node, tab, anchor = e.currentTarget) {
+    const fromKeyboard = e.type === 'keydown';
+    const menu = () => openMenu(anchor, this.#menuItems(node, tab), { fromKeyboard });
+    // A context menu opens on the press, and the release that follows light-dismisses a popover shown
+    // during it (the menu would flash): show it once the button is released.
+    if (e.type !== 'contextmenu' || e.button !== 2) return menu();
+    let done = false;
+    const show = () => {
+      if (done) return;
+      done = true;
+      removeEventListener('pointerup', show, true);
+      removeEventListener('mouseup', show, true);
+      setTimeout(menu);
+    };
+    addEventListener('pointerup', show, true);
+    addEventListener('mouseup', show, true);
+    setTimeout(show, 500); // no release follows (touch long-press, synthetic events): open anyway
+  }
+
+  #panelMenu(node, active) {
+    const def = this.opts.getPanelDef(active.panel);
+    const unknown = !def && active.panel != null; // null = the empty pane's picker
+    const solo = this.solo === node.id;
+    const open = (e) => this.#openMenu(e, node, active);
     return button(
       {
         class: cx('panel-menu', unknown && 'missing', solo && 'solo'),
@@ -626,7 +648,7 @@ export class LayoutEngine {
       div(
         { class: 'pane-lead' },
         this.#panelMenu(node, active),
-        this.mode !== 'tabs' && node.tabs.length > 1
+        node.tabs.length > 1
           ? button(
               { class: 'hdr-btn tab-cycle', title: t('engine.cycle'), onclick: () => this.activateTab(node.id, node.tabs[(idx + 1) % node.tabs.length].id) },
               `${idx + 1}/${node.tabs.length}`,
@@ -642,7 +664,7 @@ export class LayoutEngine {
     const tabs = node.tabs.map((tab, i) => {
       const def = this.opts.getPanelDef(tab.panel);
       const unknown = !def && tab.panel != null; // null = the empty pane's picker
-      const label = this.hosts.get(tab.id)?.title ?? def?.title ?? (unknown ? tab.panel : t('engine.emptyTab'));
+      const label = def?.title ?? (unknown ? tab.panel : t('engine.emptyTab'));
       const tabEl = div(
         {
           class: cx('tab', tab === active && 'active', unknown && 'missing'),
@@ -651,8 +673,24 @@ export class LayoutEngine {
           title: tab.panel ?? t('engine.emptyTab'),
           'data-tab': tab.id,
           'aria-selected': String(tab === active),
-          onclick: () => this.activateTab(node.id, tab.id),
+          onclick: (e) => {
+            this.activateTab(node.id, tab.id);
+            if (e.button !== 0) return;
+            // Left-click opens the tab's menu too. Activating an inactive tab rebuilt the tab row, so
+            // anchor the menu on the new tab element (the clicked one is detached by now).
+            const anchor = e.currentTarget.isConnected ? e.currentTarget : this.root.querySelector(`.tab[data-tab="${CSS.escape(tab.id)}"]`);
+            if (anchor) this.#openMenu(e, node, tab, anchor);
+          },
           onauxclick: (e) => e.button === 1 && this.closeTab(node.id, tab.id),
+          oncontextmenu: (e) => {
+            e.preventDefault();
+            this.#openMenu(e, node, tab);
+          },
+          onkeydown: (e) => {
+            if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+            e.preventDefault();
+            this.#openMenu(e, node, tab);
+          },
           ondragstart: (e) => {
             if (this.locked) {
               e.preventDefault();
@@ -714,7 +752,6 @@ export class LayoutEngine {
         tabs,
       ),
       button({ class: 'hdr-btn tab-add', title: t('engine.addTab'), 'aria-label': t('engine.addTab'), onclick: (e) => this.#openPicker(e.currentTarget, (id) => this.addTab(node.id, id), e.detail === 0) }, iconEl('plus', { size: 13 })),
-      this.#panelMenu(node, active, { compact: true }),
     );
   }
 
@@ -812,7 +849,6 @@ export class LayoutEngine {
       if (host.panelId !== tab.panel) {
         this.#unmount(host);
         host.panelId = tab.panel;
-        host.title = null;
         this.#mount(host);
       }
     }
@@ -1068,11 +1104,6 @@ export class LayoutEngine {
           host.tab.state = { ...(host.tab.state ?? {}), ...patch };
           this.#saveSoon();
         },
-      },
-      setTitle: (title) => {
-        host.title = title;
-        const el = this.root.querySelector(`.tab[data-tab="${CSS.escape(host.tabId)}"] .tab-title`);
-        if (el) el.textContent = title;
       },
       reportError: (err) => this.#runtimeError(host, err),
       listPanels: () => this.opts.getPanels(),

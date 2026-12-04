@@ -20,6 +20,7 @@ import * as presenter from '@studio/presenter';
 import * as uiKit from '@studio/ui-kit';
 import van from 'vanjs-core';
 import { commandTitle, extensionCommands, extensionInfo, extensionPanel, extensionPanels, extensionsReady, onExtensionsChange } from './extensions.js';
+import { DEFAULT_PALETTE, setPaletteStore } from './color-picker.js';
 import { scopedSelection, selectionFor } from './selection.js';
 import { stationId, stationName } from './station.js';
 import { toast } from './toast.js';
@@ -96,7 +97,29 @@ export async function mountWorkspace({
 /** Fill a mount ctx (built by the layout engine) with the panel services. `shell` is the page's own
  *  chrome API: { openExtensionManager(), openUrl(url) }; `layoutScope()` is the id of the layout being mounted,
  *  whose selection the panel shares (`ctx.selection`). */
+/**
+ * The studio's shared colour palette (KV `palette.colors`, an array of hex strings) for every colour picker on
+ * this page (public/color-picker.js). Installed once, on the first panel context.
+ */
+let paletteInstalled = false;
+function installPalette() {
+  if (paletteInstalled) return;
+  paletteInstalled = true;
+  const listeners = new Set();
+  let colors = null;
+  bus.kv.watch('palette.colors', (_key, value) => {
+    colors = Array.isArray(value) ? value.filter((c) => typeof c === 'string') : null;
+    for (const fn of listeners) fn();
+  });
+  setPaletteStore({
+    get: () => colors ?? [...DEFAULT_PALETTE],
+    set: (list) => bus.kv.put('palette.colors', list).catch((err) => toast(err.message, 'err')),
+    subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
+  });
+}
+
 export function createExtendContext({ shell, layoutScope = () => 'page' }) {
+  installPalette();
   const extend = (ctx, def) => {
     const scope = bus.scope({ onError: (err) => ctx.reportError(err) });
     // A panel write is best-effort UI: toast a failure instead of leaving an unhandled rejection. `latest`
@@ -251,7 +274,6 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
         get: () => structuredClone(host.state.get()[ns] ?? {}),
         set: (patch) => host.state.set({ [ns]: { ...(host.state.get()[ns] ?? {}), ...patch } }),
       },
-      setTitle: (title) => host.setTitle?.(title),
       reportError: (err) => host.reportError(err),
       listPanels: host.listPanels,
       addDisposer: (fn) => disposers.add(fn),

@@ -4,30 +4,50 @@
 
 export const CSS = `
 .lyr-panel { outline:none; }
-.lyr-song { padding:3px 7px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; user-select:none; outline:none; }
+.lyr-song { display:flex; align-items:stretch; gap:4px; padding:0 0 0 7px; min-height:28px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; user-select:none; outline:none; }
+.lyr-song .lyr-main { flex:1; align-self:center; padding:3px 0; }
+/* "+ to the rundown": a square as tall as the row; quiet until the row is hovered or focused, always there for touch and keyboard. */
+.lyr-add { flex:none; width:auto; min-width:28px; height:auto; aspect-ratio:1; padding:0; justify-content:center; color:var(--text-faint); background:transparent; }
+/* breadcrumbs under the search: the open folder, every segment a way back */
+.lyr-crumbs { flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:0 2px; padding:3px 4px; border-bottom:1px solid var(--border); font-size:12px; }
+.lyr-crumb { min-width:0; max-width:100%; padding:2px 3px; border:0; background:transparent; color:var(--text-dim); font:inherit; cursor:pointer;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+button.lyr-crumb:hover, button.lyr-crumb:focus-visible { color:var(--text); background:var(--panel-2); }
+button.lyr-crumb:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.lyr-crumb.current { color:var(--text); font-weight:600; cursor:default; }
+.lyr-crumb-sep { color:var(--text-faint); }
+.lyr-song:hover .lyr-add, .lyr-song:focus-within .lyr-add { color:var(--text); }
+.lyr-add:hover { background:var(--header-2); }
+/* song files dragged over the Songs list: the whole list is the drop target */
+.lyr-songs { position:relative; }
+.lyr-songs.lyr-dropping::after { content:attr(data-drop-hint); position:absolute; inset:4px; z-index:5; display:grid; place-items:center;
+  border:2px dashed var(--accent); background:color-mix(in srgb, var(--accent) 14%, var(--bg)); color:var(--text);
+  font:600 13px var(--sans); pointer-events:none; }
+.lyr-songs.lyr-uploading .sc-scroll { opacity:.6; }
 .lyr-song:hover { background:var(--panel-2); }
 .lyr-song:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .lyr-main { min-width:0; }
 .lyr-t { font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .lyr-f { font-size:11px; color:var(--text-faint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .lyr-snip { font-size:11px; color:var(--accent); font-style:italic; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.lyr-folder { display:flex; justify-content:space-between; padding:5px 8px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; font-size:13px; }
+.lyr-folder { display:flex; gap:6px; align-items:center; min-height:28px; box-sizing:border-box; padding:0 8px 0 7px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; font-size:13px; }
 .lyr-folder:hover { background:var(--panel-2); }
-.lyr-fname { color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lyr-fico { flex:none; display:grid; place-items:center; color:var(--text-faint); }
+.lyr-fico .sc-ico { width:12px; height:12px; }
+.lyr-fname { flex:1; min-width:0; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .lyr-fcount { flex:none; padding-left:8px; color:var(--text-faint); font:12px var(--mono); }
 /* The loaded song: a fixed heading above the verse list, so the operator always knows what is loaded. */
 .lyr-head { display:flex; align-items:center; gap:1px; flex:none; padding:5px 9px 6px; border-bottom:1px solid var(--border);
   background:var(--panel); font:700 13.5px/1.3 var(--sans); color:var(--text); white-space:nowrap; overflow:hidden; }
 .lyr-title { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .lyr-head.empty { color:var(--text-faint); font-weight:600; }
-/* A compact single-item tally: red = on air elsewhere, amber = the output is blanked. Clicking returns. */
-.lyr-tally { flex:none; max-width:46%; height:18px; padding:0 5px; border:1px solid var(--tally); border-radius:0;
-  background:var(--tally); color:#fff; font:700 10px/1 var(--sans); letter-spacing:.07em; text-transform:uppercase;
+/* A compact single-item tally, amber while the output is blanked (no red "on air elsewhere" variant). Clicking
+   returns to the blanked song. */
+.lyr-tally { flex:none; max-width:46%; height:18px; padding:0 5px; border:1px solid var(--warn); border-radius:0;
+  background:var(--warn); color:var(--on-warn); font:700 10px/1 var(--sans); letter-spacing:.07em; text-transform:uppercase;
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
-.lyr-tally:hover { border-color:color-mix(in srgb, var(--tally) 78%, #fff); background:color-mix(in srgb, var(--tally) 84%, #fff); }
+.lyr-tally:hover { border-color:color-mix(in srgb, var(--warn) 78%, #fff); background:color-mix(in srgb, var(--warn) 84%, #fff); }
 .lyr-tally:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.lyr-tally.blank { border-color:var(--warn); background:var(--warn); color:var(--on-warn); }
-.lyr-tally.blank:hover { border-color:color-mix(in srgb, var(--warn) 78%, #fff); background:color-mix(in srgb, var(--warn) 84%, #fff); }
 .lyr-tally[hidden] { display:none; }
 .lyr-v { display:flow-root; padding:5px 9px 5px 7px; border-left:3px solid transparent; border-bottom:1px solid rgba(255,255,255,.035);
   cursor:pointer; outline:none; }
@@ -83,6 +103,7 @@ export function lyrics(ctx) {
     search: (q, limit) => ctx.bus.request('lyrics.search', { q, limit }),
     folders: () => ctx.bus.request('lyrics.folders'),
     folder: (folder) => ctx.bus.request('lyrics.folder', folder),
+    upload: (song) => ctx.bus.request('lyrics.upload', song), // { folder, name, text } → { path, title, folder, verses }
     // State is the interface: loading a song and taking a verse are parameter writes the backend applies
     // (KV order is kept, so the song is loaded before its first verse is taken).
     load: (path) => put(ctx, 'lyrics.song', path),

@@ -25,7 +25,7 @@ const extensions = fs
 /** The browser modules of an extension that render UI: panels, contributed views and their shared module. */
 function uiFiles(id) {
   const dir = path.join(EXT, id);
-  return [...jsIn(path.join(dir, 'panels')), ...jsIn(path.join(dir, 'inspect')), ...jsIn(path.join(dir, 'library')), ...['common.js'].map((f) => path.join(dir, f)).filter(exists)];
+  return [...jsIn(path.join(dir, 'panels')), ...jsIn(path.join(dir, 'inspect')), ...['common.js'].map((f) => path.join(dir, f)).filter(exists)];
 }
 
 const ICONS = new Set([...fs.readFileSync(path.join(ROOT, 'public', 'icons.js'), 'utf8').matchAll(/^ {2}([a-zA-Z][a-zA-Z0-9]*):/gm)].map((m) => m[1]));
@@ -103,15 +103,15 @@ test("literal t('…') keys exist in the extension's catalog or the shell's", ()
   assert.deepEqual(problems, []);
 });
 
-// A destructive header or row button holds (`hold: true`); a menu item cannot be held, so it asks with the kit's
-// confirmDialog. The browser's native confirm() is never used.
+// A destructive control holds (`hold: true`, also a menu item): the red fill grows while pressed. The
+// browser's native confirm() is never used.
 test('panels go through the commands API and never use native confirm()', () => {
   const problems = [];
   for (const id of extensions) {
     for (const f of uiFiles(id)) {
       const src = fs.readFileSync(f, 'utf8');
       for (const { line } of hits(src, /\.request\(\s*[`'"]command\./g)) problems.push(`${rel(f)}:${line}: request on command.* (use ctx.commands.run, or ctx.commands.request for the reply)`);
-      for (const { line } of hits(src, /(?<![\w.])(?:window\.)?confirm\(/g)) problems.push(`${rel(f)}:${line}: native confirm() (hold, or ctx.ui.confirmDialog from a menu)`);
+      for (const { line } of hits(src, /(?<![\w.])(?:window\.)?confirm\(/g)) problems.push(`${rel(f)}:${line}: native confirm() (use hold, or a toast)`);
     }
   }
   assert.deepEqual(problems, []);

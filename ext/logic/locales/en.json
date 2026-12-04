@@ -1,8 +1,8 @@
 {
   "add": "New function",
-  "addTitle": "New function",
   "code": "Function",
   "collapse": "Collapse",
+  "open": "Open",
   "commands.run": "Run function",
   "commands.run.description": "Run a Logic function now and write its outputs",
   "commands.test": "Test function",

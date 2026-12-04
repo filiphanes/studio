@@ -4,15 +4,17 @@
  *  - Header: rundown picker (the shared active list, KV rundown.active), a ⋯ menu (new rundown,
  *    import a LenVerse setlist as song cues, rename, delete), and the GO transport (the
  *    promoted GO — the next cue's title lives in its tooltip — plus back and reset).
- *  - Rows: numbered; click selects (the Inspector follows the layout's selection), Enter or
- *    double-click fires that cue now (jump), the row's buttons fire, toggle "continue automatically",
- *    and open the ⋯ quick menu (rename in place, enable, duplicate, remove); drag or Alt+↑/↓ reorders
+ *  - Rows: numbered; click selects (the Inspector follows the layout's selection), Enter or double-click
+ *    fires that cue now (jump), the row's play button fires, and its context menu (right-click, a long press on
+ *    touch, or the menu key) offers fire, rename, enable, duplicate, continue automatically and remove; drag or Alt+↑/↓ reorders
  *    (including below the last row), Delete removes. A cue dropped from another panel (the song
  *    library, the media library, the OGraf Browser) is inserted where it lands. A cue with no title
  *    is named by its content.
- *    The last row is Add cue: it appends an empty cue and opens it in the Inspector.
- *    The detail line names the content (song path, verse, graphic, level); ⚠ marks an incomplete
- *    action and ⟶ the auto-continue wait. Red bar = playhead, green = next, blue = selection.
+ *    The last row is Add cue: it appends an empty cue — a note until it gets actions — selects it for the
+ *    Inspector and opens its name for typing.
+ *    The detail line names the content (song path, verse, graphic, level); the duration (10h11m12s) is
+ *    the cue's own or, dimmed, its media file's length; ⚠ marks an incomplete action and ⟶ the
+ *    auto-continue wait. Red bar = playhead, green = next, blue = selection.
  *    The list scrolls itself to keep the next cue in view. When the engine stops answering, the list
  *    stays visible and the transport is disabled.
  *
@@ -23,9 +25,10 @@
 export const icon = 'list'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 export const role = 'sequence';
 import { openMenu } from '@studio/ui-kit';
-import { cueDrop, hasCueDrop, inlineEdit } from '@studio/ui-kit';
+import { contextMenu, cueDrop, hasCueDrop, inlineEdit } from '@studio/ui-kit';
 import { idFrom } from '@studio/subject';
-import { cueIncomplete, cueSelection, detailOf, iconOf, nameOf, newCueId, rundown, summaryOf } from '../common.js';
+import { knownDuration, probeDuration } from '@studio/media-play';
+import { cueIncomplete, cueSelection, detailOf, formatDuration, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
@@ -41,6 +44,7 @@ export function mount(el, ctx) {
   const selId = van.state(null);
   const bump = van.state(0); // local cue patches suppress the KV echo; row bindings restyle on this instead
   let dragFrom = -1;
+  let renameOnMount = null; // the id of a cue just added with the Add row: its name opens for typing once it renders
   const status = div({ class: 'visually-hidden', role: 'status' }); // one announcement per edit
 
   const active = () => lists.val.find((l) => l.id === activeId.val) ?? null;
@@ -216,20 +220,10 @@ export function mount(el, ctx) {
       return rec;
     });
   };
-  const removeAt = async (i) => {
+  const removeAt = (i) => {
     const c = items()[i];
     if (!c) return;
-    if (live.val?.list === activeId.val && liveIdx() === i) {
-      const ok = await ctx.ui.confirmDialog({
-        title: t('cue.removeLiveTitle'),
-        message: t('cue.confirmDeleteLive', { title: cueName(c) }),
-        okLabel: t('cue.remove'),
-        cancelLabel: t('common.cancel'),
-        danger: true,
-      });
-      if (!ok) return;
-    }
-    // The dialog does not stop other stations: re-resolve the cue by id when it closes.
+    // No dialog, also for the live cue: the removal is one KV write and the next cue takes over at once.
     const arr = items();
     const at = arr.findIndex((x) => x.id === c.id);
     if (at < 0) return;
@@ -286,6 +280,7 @@ export function mount(el, ctx) {
   const addCue = () => {
     if (!active()) return;
     const c = { id: newCueId(items()), actions: [] }; // no title: the row derives one, the cue editor starts empty
+    renameOnMount = c.id; // a note is mostly its name: type it at once (Escape keeps the derived one)
     R.mutate(activeId.val, (rec) => (rec.items.push(c), rec));
     selection.set({ cueId: c.id }); // the Inspector opens it when the watch echoes
     status.textContent = t('cue.added', { title: cueName(c) });
@@ -296,10 +291,14 @@ export function mount(el, ctx) {
    * names the cue item it fills (common.js cueFromDrop) and the cue lands where it was dropped (at = -1
    * appends). Dropped over nothing in particular — the empty list, the Add row — it appends.
    */
-  const dropCue = (e, at) => {
-    const built = R.cueFrom(cueDrop(e));
-    if (!built) return;
-    if (!active()) return void ctx.toast?.(t('rundown.pick'), 'warn');
+  /** Insert a cue built from a cue payload (a drop, or another panel's "add to rundown") at `at` (−1 = the end). */
+  const appendCue = (payload, at = -1) => {
+    const built = R.cueFrom(payload);
+    if (!built) return false;
+    if (!active()) {
+      ctx.toast?.(t('rundown.pick'), 'warn');
+      return false;
+    }
     const c = { id: newCueId(items()), ...built };
     R.mutate(activeId.val, (rec) => {
       rec.items.splice(Math.max(0, Math.min(at < 0 ? rec.items.length : at, rec.items.length)), 0, c);
@@ -307,7 +306,11 @@ export function mount(el, ctx) {
     });
     selection.set({ cueId: c.id });
     status.textContent = t('cue.added', { title: cueName(c) });
+    return { title: cueName(c), rundown: active()?.name ?? active()?.id };
   };
+  const dropCue = (e, at) => appendCue(cueDrop(e), at);
+  // Other panels offer content with ctx.ui.addCue(payload) (the Songs "+"): this panel appends it to the end.
+  ctx.addDisposer(ctx.ui.onCueAdd((payload) => appendCue(payload)));
 
   /** Fire a cue now: a write of the parameter rundown.cue (a write is a take: the engine fires it). */
   const fire = (c) => {
@@ -318,13 +321,12 @@ export function mount(el, ctx) {
 
   /** The follow marker: an arrow plus the wait, never a badge that competes with the playhead colors. */
   const followOf = (c) => {
-    const ms = Math.max(0, Number(c.postWait) || 0);
-    const wait = !ms ? '' : ms < 1000 ? `${ms}ms` : ms % 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms / 1000}s`;
-    return { wait, title: ms ? t('cue.followAfter', { ms }) : t('cue.follow') };
+    const wait = formatWait(c.postWait);
+    return { wait, title: wait ? t('cue.followAfter', { time: wait }) : t('cue.follow') };
   };
   const rowLabel = (row, n) => {
     const title = row.querySelector('.rd-t')?.textContent ?? '';
-    const detail = row.querySelector('.rd-s')?.textContent ?? '';
+    const detail = [row.querySelector('.rd-s')?.textContent, row.querySelector('.rd-dur')?.textContent].filter(Boolean).join(', ');
     row.setAttribute('aria-label', [String(n), title, detail, row.dataset.flags].filter(Boolean).join('. '));
   };
 
@@ -335,13 +337,14 @@ export function mount(el, ctx) {
     const detail = detailOf(c, t, R.cues.list());
     const tech = summaryOf(c);
     const incomplete = cueIncomplete(c, R.cues.list());
-    const followTitle = () => (c.continue === 'follow' ? `${followOf(c).title} · ${t('cue.followOff')}` : t('cue.follow'));
+    const followTitle = () => (c.continue === 'follow' ? followOf(c).title : '');
     const tooltip = () =>
       [cueName(c), tech, followTitle(), incomplete ? t('cue.incompleteCue') : '', !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
     const classes = () => {
       const p = playhead(); // one shared derivation; also re-evaluates on local cue patches (bump)
       return cx(
         'rd-cue',
+        !(c.actions ?? []).length && 'note',
         c.enabled === false && 'off',
         selId.val === c.id && 'sel',
         p.liveId === c.id && 'onair',
@@ -360,45 +363,49 @@ export function mount(el, ctx) {
           patchCueById(c.id, { title: v });
         },
       });
-    const quickMenu = (e) =>
-      openMenu(
-        e.currentTarget,
-        [
-          { icon: 'play', label: t('cue.fire'), onClick: () => fire(c) },
-          { icon: 'edit', label: t('cue.rename'), onClick: rename },
-          { icon: c.enabled === false ? 'dot' : 'empty', label: c.enabled === false ? t('cue.enable') : t('cue.disable'), onClick: () => patchCueById(c.id, { enabled: c.enabled === false }) },
-          { icon: 'copy', label: t('cue.duplicate'), onClick: () => duplicate(idx()) },
-          '-',
-          { icon: 'trash', label: t('cue.remove'), onClick: () => removeAt(idx()) },
-        ],
-        { fromKeyboard: e.detail === 0 },
-      );
+    /** The row's context menu (right-click, a long press, or the menu key on the focused row). */
+    const menuItems = () => {
+      selection.set({ cueId: c.id }); // the menu acts on this cue: the Inspector follows it
+      return [
+        { icon: 'play', label: t('cue.fire'), onClick: () => fire(c) },
+        { icon: 'edit', label: t('cue.rename'), onClick: rename },
+        { icon: c.enabled === false ? 'dot' : 'empty', label: c.enabled === false ? t('cue.enable') : t('cue.disable'), onClick: () => patchCueById(c.id, { enabled: c.enabled === false }) },
+        { icon: 'copy', label: t('cue.duplicate'), onClick: () => duplicate(idx()) },
+        { icon: 'follow', label: t('cue.follow'), active: c.continue === 'follow', onClick: toggleFollow },
+        '-',
+        { icon: 'trash', label: t('cue.remove'), hold: true, onClick: () => removeAt(idx()) },
+      ];
+    };
     const afterOf = (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       return e.clientY > r.top + r.height / 2;
     };
-    // "Continue automatically" is a toggle in the row (the cue editor keeps only its wait); the row's own
-    // buttons stay visible, so the control is reachable without hovering.
-    const followBtn = ctx.ui.IconBtn({
-      class: 'rd-act follow',
-      icon: 'follow',
-      title: followTitle(),
-      onClick: (e) => {
-        e.stopPropagation();
-        const follow = c.continue !== 'follow';
-        patchCueById(c.id, { continue: follow ? 'follow' : 'manual' });
-        refresh();
-        status.textContent = t(follow ? 'cue.followSet' : 'cue.followUnset', { title: cueName(c) });
-      },
-    });
+    function toggleFollow() {
+      const follow = c.continue !== 'follow';
+      patchCueById(c.id, { continue: follow ? 'follow' : 'manual' });
+      refresh();
+      status.textContent = t(follow ? 'cue.followSet' : 'cue.followUnset', { title: cueName(c) });
+    }
     const followFlag = span({ class: 'rd-follow', role: 'img' });
+    const durFlag = span({ class: 'rd-dur' });
+    // Second line: what the cue puts on air, then its length (the same notation as every duration field).
+    const sub = div({ class: 'rd-sub' }, detail ? span({ class: 'rd-s' }, detail) : null, durFlag);
+    /** The cue's own duration, else its media file's length (probed once per file, then the row redraws). */
+    function showDuration() {
+      const own = ownDuration(c);
+      const url = own ? null : mediaOfCue(c, R.cues.list());
+      const known = url ? knownDuration(url) : undefined;
+      if (url && known === undefined) probeDuration(url).then(() => row?.isConnected && showDuration());
+      const secs = own || known || 0;
+      durFlag.textContent = formatDuration(secs);
+      sub.hidden = !detail && !durFlag.textContent; // the second line holds the detail and the duration
+      durFlag.classList.toggle('auto', !own);
+      durFlag.title = secs ? t(own ? 'cue.durationRow' : 'cue.durationRowAuto', { time: formatDuration(secs) }) : '';
+    }
     function refresh() {
       if (!row) return;
+      showDuration();
       const follow = c.continue === 'follow' ? followOf(c) : null;
-      followBtn.classList.toggle('on', !!follow);
-      followBtn.setAttribute('aria-pressed', String(!!follow));
-      followBtn.title = followTitle();
-      followBtn.setAttribute('aria-label', followTitle());
       followFlag.hidden = !follow;
       followFlag.title = follow?.title ?? '';
       followFlag.setAttribute('aria-label', follow?.title ?? '');
@@ -413,6 +420,7 @@ export function mount(el, ctx) {
       {
         class: classes,
         tabindex: '0',
+        draggable: 'true',
         title: tooltip(),
         onclick: () => selection.set({ cueId: c.id }),
         ondblclick: (e) => {
@@ -430,8 +438,9 @@ export function mount(el, ctx) {
           e.preventDefault();
         },
         ondragstart: (e) => {
+          if (row.querySelector('input')) return e.preventDefault(); // renaming: a drag selects text
           dragFrom = idx();
-          e.dataTransfer.actionAllowed = 'move';
+          e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', c.id);
           e.currentTarget.classList.add('dragging');
         },
@@ -444,8 +453,7 @@ export function mount(el, ctx) {
           const drop = dragFrom < 0 && hasCueDrop(e); // a cue dragged in from another panel
           if (dragFrom < 0 && !drop) return;
           e.preventDefault();
-          e.dataTransfer.dropAction = drop ? 'copy' : 'move'; // Safari rejects drops without a matching dropAction
-          e.dataTransfer.dropEffect = drop ? 'copy' : 'move';
+          e.dataTransfer.dropEffect = drop ? 'copy' : 'move'; // must match effectAllowed, or the drop is refused
           const after = afterOf(e);
           e.currentTarget.classList.toggle('drop-after', after);
           e.currentTarget.classList.toggle('drop-before', !after);
@@ -463,9 +471,9 @@ export function mount(el, ctx) {
         },
       },
       progressBar(c),
+      span({ class: 'rd-ico' }, ctx.ui.iconEl(iconOf(c, R.cues.list()), { size: 12 })), // the kind first, then the number
       span({ class: 'rd-n' }, String(i0 + 1)),
-      span({ class: 'rd-ico' }, ctx.ui.iconEl(iconOf(c, R.cues.list()), { size: 12 })),
-      div({ class: 'rd-main' }, div({ class: 'rd-t' }, cueName(c)), detail ? div({ class: 'rd-s' }, detail) : null),
+      div({ class: 'rd-main' }, div({ class: 'rd-t' }, cueName(c)), sub),
       div(
         { class: 'rd-flags' },
         incomplete ? span({ class: 'rd-warn', role: 'img', 'aria-label': t('cue.incompleteCue'), title: t('cue.incompleteCue') }, ctx.ui.iconEl('warning', { size: 11 })) : null,
@@ -473,12 +481,15 @@ export function mount(el, ctx) {
       ),
       div(
         { class: 'rd-acts', ondblclick: (e) => e.stopPropagation() },
-        followBtn,
         ctx.ui.IconBtn({ class: 'rd-act fire', icon: 'play', title: t('cue.fire'), onClick: (e) => (e.stopPropagation(), fire(c)) }),
-        ctx.ui.IconBtn({ class: 'rd-act more', icon: 'more', title: t('cue.menu'), onClick: (e) => (e.stopPropagation(), quickMenu(e)) }),
       ),
     );
+    contextMenu(row, menuItems);
     refresh();
+    if (renameOnMount === c.id) {
+      renameOnMount = null;
+      requestAnimationFrame(() => row.isConnected && (row.scrollIntoView({ block: 'nearest' }), rename()));
+    }
     return row;
   };
 
@@ -495,16 +506,17 @@ export function mount(el, ctx) {
       div(
         {
           class: 'rd-scroll',
-          // A cue dropped between rows or on the Add row / empty list appends to the end.
+          // A cue dropped between rows or on the Add row / empty list appends to the end; so does a row dragged there.
           ondragover: (e) => {
-            if (e.target.closest?.('.rd-cue') || !hasCueDrop(e)) return;
+            if (e.target.closest?.('.rd-cue') || (dragFrom < 0 && !hasCueDrop(e))) return;
             e.preventDefault();
-            e.dataTransfer.dropEffect = 'copy';
+            e.dataTransfer.dropEffect = dragFrom >= 0 ? 'move' : 'copy';
           },
           ondrop: (e) => {
-            if (e.target.closest?.('.rd-cue') || !hasCueDrop(e)) return;
+            if (e.target.closest?.('.rd-cue') || (dragFrom < 0 && !hasCueDrop(e))) return;
             e.preventDefault();
-            dropCue(e, -1);
+            if (dragFrom >= 0) move(dragFrom, items().length - 1);
+            else dropCue(e, -1);
           },
         },
         () => {
@@ -543,7 +555,7 @@ export function mount(el, ctx) {
           ...R.cues.imports().map((src) => ({ icon: src.icon ?? 'upload', label: src.title, onClick: () => importFrom(src, h.el, kb) })),
           { icon: 'edit', label: t('rundown.rename'), disabled: !active(), onClick: renameList },
           '-',
-          { icon: 'trash', label: t('rundown.delete'), disabled: !active(), onClick: deleteList },
+          { icon: 'trash', label: t('rundown.delete'), hold: true, disabled: !active(), onClick: deleteList },
         ],
         { fromKeyboard: kb },
       );
@@ -583,50 +595,56 @@ export function mount(el, ctx) {
     await ctx.kv.write('rundown.active', id);
     return id;
   }
-  const newList = async () => {
-    const name = (
-      await ctx.ui.promptDialog({
-        title: t('rundown.promptName'),
-        label: t('rundown.nameLabel'),
-        okLabel: t('rundown.create'),
-        cancelLabel: t('common.cancel'),
-      })
-    )?.trim();
-    if (name) await createList(name, []);
+  /** Create a rundown with a default name and open it; rename it in place (the header select) afterwards. */
+  const newList = () => {
+    const base = t('rundown.newName');
+    let name = base;
+    for (let n = 2; lists.val.some((l) => l.name === name); n++) name = `${base} ${n}`;
+    return createList(name, []);
   };
-  const renameList = async () => {
+  /** Rename the active rundown in place: the list select becomes an input until Enter/Escape. */
+  const renameList = () => {
     const list = active();
     if (!list) return;
-    const name = (
-      await ctx.ui.promptDialog({
-        title: t('rundown.promptRename'),
-        label: t('rundown.nameLabel'),
-        value: list.name ?? '',
-        okLabel: t('rundown.save'),
-        cancelLabel: t('common.cancel'),
-      })
-    )?.trim();
-    if (!name || name === list.name) return;
-    if (activeId.val !== list.id) return; // the active rundown changed while the dialog was open
-    list.name = name; // local: the echo is then identical and skips re-rendering
-    syncHeader();
-    R.mutate(activeId.val, (rec) => ((rec.name = name), rec));
-  };
-  const deleteList = async () => {
-    const list = active();
-    if (!list) return;
-    const ok = await ctx.ui.confirmDialog({
-      title: t('rundown.deleteTitle'),
-      message: t('rundown.confirmDelete', { name: list.name ?? list.id }),
-      okLabel: t('rundown.deleteOk'),
-      cancelLabel: t('common.cancel'),
-      danger: true,
+    const el = picker.el;
+    const input = Object.assign(document.createElement('input'), { className: 'sc-input grow', value: list.name ?? '', spellcheck: false, 'aria-label': t('rundown.nameLabel') });
+    el.before(input);
+    el.hidden = true;
+    input.focus();
+    input.select();
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      const name = input.value.trim();
+      input.remove();
+      el.hidden = false;
+      el.focus();
+      if (!commit || !name || name === list.name) return;
+      if (activeId.val !== list.id) return; // the active rundown changed while the input was open
+      list.name = name; // local: the echo is then identical and skips re-rendering
+      syncHeader();
+      R.mutate(activeId.val, (rec) => ((rec.name = name), rec));
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      }
     });
-    if (!ok) return;
-    await ctx.kv.write(`rundown.list.${list.id}`, undefined);
+    input.addEventListener('blur', () => finish(true));
+  };
+  const deleteList = () => {
+    const list = active();
+    if (!list) return;
+    ctx.kv.write(`rundown.list.${list.id}`, undefined);
     if (activeId.val === list.id) {
       const next = lists.val.find((l) => l.id !== list.id);
-      await ctx.kv.write('rundown.active', next ? next.id : '');
+      ctx.kv.write('rundown.active', next ? next.id : '');
     }
   };
   /**

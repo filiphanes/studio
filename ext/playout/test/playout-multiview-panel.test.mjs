@@ -335,18 +335,16 @@ test(
     assert.equal(await page.eval(`getComputedStyle(document.body).backgroundColor`), 'rgba(0, 0, 0, 0)', 'the overlay page is transparent');
     await page.shot('03-overlay');
 
-    // A layer above the grid would cover the multiview: Build asks before writing it behind that layer.
+    // A layer above the grid would cover the multiview: Build still runs, and a toast names the layers
+    // that sit above it (no dialog between the operator and the take).
     await page.navigate(`http://127.0.0.1:${hub.port}/playout-multiview`);
     await until(() => page.eval(`!!document.querySelector('[data-mv-build]')`), { timeout: 10_000, what: 'the multiview panel again' });
     await bus.kv.put('playout.mv.layer.10.producer', { type: 'color', color: '#0000ff' });
     await bus.kv.put('playout.mv.layer.1.label', 'Sentinel');
     await wait(300); // the panel's layer watch before the click
     await page.eval(`document.querySelector('[data-mv-build]').click()`);
-    await until(() => page.eval(`document.querySelector('.sc-dialog h2')?.textContent === 'Layers above the grid'`), { what: 'the covered-grid confirmation' });
-    await page.eval(`[...document.querySelectorAll('.sc-dialog button')].find((b) => b.textContent === 'Cancel').click()`);
-    await until(() => page.eval(`!document.querySelector('.sc-dialog')`), { what: 'the cancelled confirmation' });
-    await wait(300);
-    assert.equal(await bus.kv.fetch('playout.mv.layer.1.label'), 'Sentinel', 'a cancelled Build writes nothing');
+    await until(() => page.eval(`[...document.querySelectorAll('.toast')].some((t) => /Layers 10 sit above the grid/.test(t.textContent))`), { what: 'the covered-grid warning' });
+    assert.equal(await page.eval(`!!document.querySelector('.sc-dialog')`), false, 'no dialog covers the panel');
 
     // ── the inputs view: one live WHEP target per input, not a channel's layers ──
     await page.eval(`(() => { const s = document.querySelector('[data-mv-mode]'); s.value = 'inputs'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);

@@ -68,6 +68,21 @@ export function mount(el, ctx) {
   const takeRef = (book, chapter, from, to) => put('bible.ref', refOf(book, chapter, from, to));
   /** Drag a passage into the Rundown: a Bible verse cue (`contributes.rundown.cue.verse`). */
   const dragRef = (e, ref, title) => ctx.ui.cueDrag(e, { item: 'bible.verse', value: ref, title });
+  /** The same cue with a click (the context menu's "Add to the Rundown"). */
+  const addToRundown = async (ref, title) => {
+    const res = await ctx.ui.addCue({ item: 'bible.verse', value: ref, title });
+    if (res) ctx.toast?.(msg('added', { title, rundown: res.rundown ?? '' }), 'info');
+    else if (!ctx.ui.canAddCue()) ctx.toast?.(msg('noRundown'), 'warn');
+  };
+  /** A passage's context menu (right-click, a long press, the menu key): take it, or put it in the Rundown. */
+  const passageMenu = (node, passage) =>
+    ctx.ui.contextMenu(node, () => {
+      const { book, chapter, from, to, title } = passage();
+      return [
+        { icon: 'play', label: msg('take'), onClick: () => takeRef(book, chapter, from, to) },
+        { icon: 'plus', label: msg('addToRundown'), onClick: () => addToRundown(refOf(book, chapter, from, to), title) },
+      ];
+    });
   // Reads are requests to the backend's NATS endpoints.
   const api = {
     translations: () => ctx.bus.request('bible.translations'),
@@ -260,8 +275,8 @@ export function mount(el, ctx) {
       return div(
         {},
         div({ class: 'scr-count' }, msg('hits', { n: r.hits.length, ms: r.ms })),
-        r.hits.map((hit) =>
-          button(
+        r.hits.map((hit) => {
+          const node = button(
             {
               class: 'scr-hit',
               title: msg('hitTitle'),
@@ -279,8 +294,10 @@ export function mount(el, ctx) {
             },
             b(hit.ref),
             span(hit.text),
-          ),
-        ),
+          );
+          passageMenu(node, () => ({ book: hit.book, chapter: hit.chapter, from: hit.verse, to: hit.verse, title: hit.ref }));
+          return node;
+        }),
       );
     }
     const v = view.val;
@@ -300,8 +317,8 @@ export function mount(el, ctx) {
         : null,
       div(
         { class: 'scr-verses' },
-        v.verses.map((verse) =>
-          button(
+        v.verses.map((verse) => {
+          const node = button(
             {
               class: () => {
                 const s = sel.val;
@@ -335,8 +352,15 @@ export function mount(el, ctx) {
             },
             span({ class: 'n' }, String(verse.n)),
             span(verse.text),
-          ),
-        ),
+          );
+          // The selected range when the verse is inside it (like a drag), else this verse.
+          passageMenu(node, () => {
+            const s = sel.val;
+            const [from, to] = s && verse.n >= s.from && verse.n <= s.to ? [s.from, s.to] : [verse.n, verse.n];
+            return { book: v.book, chapter: v.chapter, from, to, title: `${v.bookName} ${v.chapter},${from}${to > from ? `-${to}` : ''}` };
+          });
+          return node;
+        }),
       ),
     );
   };

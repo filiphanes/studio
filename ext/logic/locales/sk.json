@@ -1,8 +1,8 @@
 {
   "add": "Nová funkcia",
-  "addTitle": "Nová funkcia",
   "code": "Funkcia",
   "collapse": "Zbaliť",
+  "open": "Otvoriť",
   "commands.run": "Spustiť funkciu",
   "commands.run.description": "Spustí funkciu Logiky teraz a zapíše jej výstupy",
   "commands.test": "Testovať funkciu",

@@ -66,15 +66,15 @@ test(
     await until(() => page.eval(`!!document.querySelector('.sw') && !!document.querySelector('.pi') && !!document.querySelector('.sc-empty')`), { timeout: 20_000, what: 'the three panels' }); // the Inspector is empty until something is selected
 
     // The seeded colour inputs are Switcher sources with their swatches.
-    await until(() => page.eval(`!!document.querySelector('.sw-bus.program .sw-src[data-source="input:red"]')`), { timeout: 20_000, what: 'the red source' });
-    const label = (id) => page.eval(`document.querySelector('.sw-bus.program .sw-src[data-source="input:${id}"] .sw-src-t')?.textContent ?? null`);
-    const swatch = (id) => page.eval(`(() => { const s = document.querySelector('.sw-bus.program .sw-src[data-source="input:${id}"] .sw-swatch'); return s ? getComputedStyle(s).backgroundColor : null; })()`);
+    await until(() => page.eval(`!!document.querySelector('.sw-srcs .sw-src[data-source="input:red"]')`), { timeout: 20_000, what: 'the red source' });
+    const label = (id) => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:${id}"] .sw-src-t')?.textContent ?? null`);
+    const swatch = (id) => page.eval(`(() => { const s = document.querySelector('.sw-srcs .sw-src[data-source="input:${id}"] .sw-swatch'); return s ? getComputedStyle(s).backgroundColor : null; })()`);
     assert.equal(await label('red'), 'Red');
     assert.equal(await swatch('red'), 'rgb(255, 0, 0)');
     assert.equal(await label('blue'), 'Blue');
 
     // A program take writes the ordinary input producer.
-    await page.eval(`document.querySelector('.sw-bus.program .sw-src[data-source="input:red"]').click()`);
+    await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:red"]').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`);
     await until(async () => {
       const v = await bus.kv.fetch('playout.main.layer.10.producer');
       return v?.type === 'input' && v.input === 'red';
@@ -103,10 +103,10 @@ test(
     await until(async () => (await bus.kv.fetch(added.key))?.color === '#ffaa00', { timeout: 5000, what: 'the colour write' });
 
     // The Switcher's source follows the record: a new button, the new label and swatch.
-    await until(() => page.eval(`!!document.querySelector('.sw-bus.program .sw-src[data-source="input:${addedId}"]')`), { timeout: 10_000, what: 'the added source button' });
+    await until(() => page.eval(`!!document.querySelector('.sw-srcs .sw-src[data-source="input:${addedId}"]')`), { timeout: 10_000, what: 'the added source button' });
     assert.equal(await label(addedId), 'Colour 1');
     assert.equal(await swatch(addedId), 'rgb(255, 170, 0)');
-    await page.eval(`document.querySelector('.sw-bus.program .sw-src[data-source="input:${addedId}"]').click()`);
+    await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:${addedId}"]').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`);
     await until(async () => {
       const v = await bus.kv.fetch('playout.main.layer.10.producer');
       return v?.type === 'input' && v.input === addedId;
@@ -124,7 +124,7 @@ test(
       row?.querySelector('.sc-act')?.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }));
     })()`);
     await until(async () => (await bus.kv.fetch(added.key).catch(() => null)) == null, { what: 'the removed colour record' });
-    await until(() => page.eval(`!document.querySelector('.sw-bus.program .sw-src[data-source="input:${addedId}"]')`), { what: 'the removed source button' });
+    await until(() => page.eval(`!document.querySelector('.sw-srcs .sw-src[data-source="input:${addedId}"]')`), { what: 'the removed source button' });
 
     assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
   },

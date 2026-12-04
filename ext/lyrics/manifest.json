@@ -35,12 +35,6 @@
         "icon": "list",
         "request": "lyrics.setlists"
       }
-    },
-    "library.source": {
-      "songs": {
-        "icon": "lyrics",
-        "module": "library/songs.js"
-      }
     }
   },
   "backend": "backend.js",

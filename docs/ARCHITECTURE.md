@@ -1,0 +1,102 @@
+# Architecture summary
+
+A one-page overview of Studio Hub. [AGENTS.md](../AGENTS.md) explains the reasoning behind these decisions, and [README.md](../README.md) is the full reference for flags, subjects and APIs.
+
+## What it is
+
+Studio Hub is a show-control hub for live productions on a local network, such as church services, small studios and event rooms. One hub process runs on the LAN. Several operators open its web UI at the same time, and each arranges their own panels. All the show logic lives in **extensions**. The core knows nothing about lyrics, graphics or video.
+
+## The three layers
+
+```
+ browsers (panels, output pages) ──NATS/WebSocket :4223──┐                    ┌─ Node backends (sdk/node/host.js)
+ nats CLI, devices, other tools ───NATS/TCP :4222────────┤  embedded          ├─ Rust gst-host engine
+ other hubs ───────────────────────leafnode :7422────────┘  nats-server       └─ any executable
+                                                            + JetStream KV
+ browsers ──HTTP :8080── Go hub: UI files · /api/info · /files · extension HTTP mounts · process supervisor
+```
+
+1. **Core** ([core/hub/](../core/hub/), Go): small and stable, and the only part that gets built. It contains:
+   - an embedded `nats-server` with a JetStream KV bucket kept in memory;
+   - the HTTP server for UI files, `/api/info` and `/files`;
+   - the extension manager, which discovers manifests, hot-reloads changes and supervises backends with backoff;
+   - persistence to `data/state.json`.
+
+   The core does not translate messages. Every client talks NATS directly.
+2. **Extensions** ([ext/](../ext/)): one folder each, described by a `manifest.json`. An extension can have:
+   - a backend: a supervised process, either Node or any executable;
+   - panels in `panels/*.js`, which are plain ES modules;
+   - output pages, used as OBS/vMix browser sources;
+   - commands, a schema for its KV properties, events, translations in `locales/`, HTTP mounts, and `contributes` entries that plug into other extensions.
+3. **UI** ([public/](../public/)): plain ES2024 with no build step. [importmap.json](../public/importmap.json) maps `@studio/*`, VanJS and the vendored nats.js. The main pieces:
+   - [layout-engine.js](../public/layout-engine.js): a tiling and docking window manager built on a split tree;
+   - [shell.js](../public/shell.js): the system bar and layout URLs;
+   - [panel-ctx.js](../public/panel-ctx.js): builds the `ctx` object each panel receives;
+   - [bus-client.js](../public/bus-client.js): the bus client, shared with the Node SDK.
+
+## State model
+
+Everything that affects a show is **state in KV**, and every station draws from the same state.
+
+| Concept | Where | Example |
+| --- | --- | --- |
+| **Parameter** | KV key `<ext>.<…>`, written by any client; each write is a "take" | `lyrics.index`, `bible.ref` |
+| **Read-only output** | KV key that only the owning backend writes | `lyrics.live`, `media.<ch>.live` |
+| **Channel** | `channel.<ext>.<id>` record, created by an operator | media channels, OGraf renderers, playout channels |
+| **Command** | NATS request `command.<ext>.<id>` for relative or compound changes | NEXT, BLANK |
+| **Event** | `event.<origin>.<name>` `{ level, message, address, … }`; the shell shows warnings and errors as toasts | `event.bible.error` |
+| **Stream** | plain bus subject, never persisted | `playout.<c>.meter` |
+| **Service** | NATS Services endpoint `<ext>.<op>` that panels call | `lyrics.search` |
+
+The manifest schema declares each key. The Node SDK ([sdk/node/](../sdk/node/)) checks every write against it, clamps the value, restores the last good value if the write is invalid, and enforces `readOnly`. Persistence is a single mechanism: chosen KV prefixes are written to `data/state.json`, throttled to one write every 2 s.
+
+## How extensions connect
+
+- **Contribution points**, declared in manifests rather than registered at runtime:
+  - `rundown.cue`: items in the cue editor's Add menu;
+  - `rundown.import`: whole lists the Rundown can import;
+  - `shell.inspector`: editors for selection kinds.
+- **Host panels:** the shell's **Inspector** edits the current selection, using a contributed editor or a form built from the schema. **Channels** lists every channel of every extension.
+- **Selection** is per layout and is never stored in KV.
+- **Cue addresses:** the Rundown replays any parameter, `$command.…` or `$bus.…`. Any new parameter can be used in a cue as soon as it exists.
+- **Links:** an OGraf source field links to any KV key (`"media.main.live#file"`), so whoever owns a value never needs to know about OGraf.
+
+## Extensions
+
+- **shell**: Inspector, Channels, Clock, Bus Monitor, KV Browser, Extensions, Web, Commands.
+- **lyrics**, **bible**: presenters. They share a presenter kit in `sdk/node/presenter.js` and [public/presenter.js](../public/presenter.js).
+- **ograf**: an EBU OGraf server with layered renderer pages and the bundled graphics in [files/ograf/](../files/ograf/).
+- **media**: timed media channels, synced across machines through the hub clock `hub.time`.
+- **rundown**: cue lists that record and replay state.
+- **recorder**: generic capture of KV and bus traffic.
+- **logic**: reactive JS functions over KV values.
+- **displays**: browser windows on the hub machine's own monitors, controlled over CDP.
+- **playout** and **gst**: live video, described below.
+
+## Live video: playout and gst
+
+- **playout** (Node) holds the operator state: inputs, layers, takes, transitions, tally and audio. From that state it derives three kinds of record:
+  - `gst.producer.*`: source pipelines;
+  - `gst.channel.*`: a `glvideomixer` stage whose layer branches can be added and removed while it runs;
+  - `gst.consumer.*`: output pipelines or screen windows.
+- **gst** is a Rust engine ([ext/gst/engine/](../ext/gst/engine/)). It turns each record into its own GStreamer pipeline. It also:
+  - reports status in `<key>.status`;
+  - publishes meters and loudness;
+  - serves RTSP mounts and WHEP previews;
+  - links in the `stromdsp-*` audio elements statically.
+
+  A take changes a runtime record. Playout never controls GStreamer directly.
+
+## Shipping
+
+`go run ./core/release` packs the app into one executable of about 20 MB per platform, with no cgo. GitHub Actions cross-compiles and smoke-tests it. JavaScript extensions need Node 22+ on the show machine.
+
+## Guiding rules
+
+- No build step outside the core.
+- Each backend runs in its own process, so one crash doesn't take down the others.
+- NATS is the only protocol.
+- State is the source of truth; commands only change it.
+- High-rate data is never written to disk.
+- The hub assumes a trusted LAN and has no authentication.
+- No migrations: when a key or format changes, it changes everywhere.

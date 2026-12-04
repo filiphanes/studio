@@ -162,6 +162,47 @@ test('logic: first run discovers dependencies; KV and bus outputs react to chang
   assert.equal(await bus.kv.fetch('probe.house'), 0.1, 'the failed rule did not write');
 });
 
+test('logic: "<key>#<path>" reads a field and merges a written field into its record', { timeout: 60_000 }, async (t) => {
+  const hub = await startHub();
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` });
+  await bus.connect();
+  t.after(async () => {
+    bus.close();
+    await hub.stop();
+  });
+  await until(async () => (await bus.kv.fetch('ext.logic'))?.status === 'running', { what: 'logic backend' });
+
+  await bus.kv.put('probe.rec', { gate: { open: -40, close: -50 }, label: 'Host' });
+  await bus.kv.put('probe.src', { level: { db: -12 } });
+  await bus.kv.put('logic.rule.field', {
+    name: 'Field link',
+    enabled: true,
+    code: "return { 'probe.rec#gate.open': input['probe.src#level.db'], 'probe.rec#gate.close': input['probe.src#level.db'] - 10 };",
+  });
+  // Both fields land in one merged write; the rest of the record is kept.
+  await until(async () => (await bus.kv.fetch('probe.rec'))?.gate?.open === -12, { what: 'field write' });
+  assert.deepEqual(await bus.kv.fetch('probe.rec'), { gate: { open: -12, close: -22 }, label: 'Host' });
+
+  // A change elsewhere in the source record still re-runs the rule; an unchanged field is not rewritten.
+  await bus.kv.put('probe.src', { level: { db: -6 } });
+  await until(async () => (await bus.kv.fetch('probe.rec'))?.gate?.open === -6, { what: 'field follows' });
+  await bus.kv.put('probe.rec', { ...(await bus.kv.fetch('probe.rec')), label: 'Guest' }); // an operator edit
+  await wait(200);
+  assert.deepEqual(await bus.kv.fetch('probe.rec'), { gate: { open: -6, close: -16 }, label: 'Guest' }, 'the merge keeps other edits');
+
+  const tested = await bus.request('command.logic.test', { id: 'field' }, { timeout: 5000 });
+  assert.equal(tested.ok, true);
+  assert.deepEqual(tested.outputs, [
+    { kind: 'kv', address: 'probe.rec', path: 'gate.open', value: -6 },
+    { kind: 'kv', address: 'probe.rec', path: 'gate.close', value: -16 },
+  ]);
+
+  // A field write never creates a missing record: the error shows in status.
+  await bus.kv.put('logic.rule.orphan', { name: 'Orphan', enabled: true, code: "return { 'probe.none#x': 1 };" });
+  await until(async () => /not a record/.test((await status(bus)).rules.orphan?.lastError?.message ?? ''), { what: 'missing record error' });
+  assert.equal(await bus.kv.fetch('probe.none'), undefined);
+});
+
 test('logic: one batch isolates a throwing rule and a timed-out rule', { timeout: 60_000 }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` });

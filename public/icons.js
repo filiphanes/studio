@@ -13,6 +13,8 @@
 // resolve through GLYPH_ICONS: third-party panels keep working while the built-ins move to names.
 const ICONS = {
   panel: '<rect x="3" y="4" width="18" height="16"/><path d="M3 9h18"/>',
+  // A drag handle (sortable rows, public/reorder.js): six filled dots.
+  grip: '<g fill="currentColor" stroke="none"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></g>',
   empty: '<rect x="3" y="3" width="18" height="18" stroke-dasharray="2 3"/><path d="M9 12h6"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/>',
   bus: '<path d="M2.5 12h4l2.2-6 4.6 12 2.4-6h6"/>',
@@ -86,6 +88,8 @@ const ICONS = {
   tabs: '<rect x="3" y="4" width="18" height="16"/><path d="M3 9h18M8 4v5M14 4v5"/>',
   loop: '<path d="m17 2 4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
   volume: '<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 3.1M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M2 2l20 20"/>',
   volumeOff: '<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="m16 9 5 6M21 9l-5 6"/>',
   arrowLeftRight: '<path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/>',
   arrowUpDown: '<path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/>',

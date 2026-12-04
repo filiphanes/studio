@@ -1,6 +1,6 @@
 /**
  * Lyrics backend over the LenVerse song library and setlists (config paths, LYRICS_ROOT override).
- * Requests: lyrics.search, suggest, lists, setlists, folders, folder. Parameters: lyrics.song|index|blank.
+ * Requests: lyrics.search, suggest, lists, setlists, folders, folder, upload. Parameters: lyrics.song|index|blank.
  * Outputs: lyrics.current|live. Commands: command.lyrics.next|prev|blank|clear. Events: event.lyrics.error.
  * Library layout and parameters: README "Lyrics (LenVerse)".
  */
@@ -243,29 +243,94 @@ export async function activate({ bus, log, warn, config, env, params, createPres
     await load(rel);
   });
 
-  // lyrics.index: take a verse of the loaded song. An explicit selection shows the output; NEXT/PREV (own
-  // writes of the commands) keep the blank state — the same rule as the Bible extension.
+  // A song is framed by two empty slides, so the operator clears the screen before the first verse and after the
+  // last one by stepping, like any verse: index -1 (the cleared state, the song stays loaded) and index `count`
+  // (the end). A song whose own first or last section is already empty needs no frame on that side.
+  const isEmpty = (s) => !String(s?.text ?? '').trim();
+  const frame = () => {
+    const n = current?.sections?.length ?? 0;
+    return { lo: n && isEmpty(current.sections[0]) ? 0 : -1, hi: n && isEmpty(current.sections[n - 1]) ? n - 1 : n };
+  };
+
+  // lyrics.index: take a verse of the loaded song (-1 clears, `count` is the empty end slide). An explicit
+  // selection shows the output; NEXT/PREV (own writes of the commands) keep the blank state — the same rule as
+  // the Bible extension.
   params.on('lyrics.index', (index, { initial, own }) => {
     if (initial) return; // the live record already shows what was taken
-    if (index < 0) return p.clear();
-    if (!current?.sections?.length) throw new Error('no song is loaded');
-    const i = Math.min(current.sections.length - 1, index);
-    const s = current.sections[i];
-    p.update({ path: current.path, title: current.title, index: i, count: current.sections.length, name: s.name, text: s.text });
+    const n = current?.sections?.length ?? 0;
+    if (index < 0) {
+      p.clear();
+      // the loaded song stays the live one, before its first verse: NEXT takes verse 1
+      if (n) p.update({ path: current.path, title: current.title, count: n });
+      return;
+    }
+    if (!n) throw new Error('no song is loaded');
+    const i = Math.min(frame().hi, index);
+    const s = current.sections[i] ?? { name: '', text: '' }; // i === n: the empty end slide
+    p.update({ path: current.path, title: current.title, index: i, count: n, name: s.name, text: s.text });
     if (!own) p.take();
   });
 
-  /** The verse NEXT/PREV take: from the live verse when the loaded song is on air, else its first/last. */
+  /**
+   * The slide NEXT/PREV take: from the live one when the loaded song is on air (the empty frame slides included),
+   * else its first/last verse. Null when there is nowhere to go.
+   */
   const stepTo = (delta) => {
-    if (!current?.sections?.length) return null;
-    if (p.live.path !== current.path || p.live.index < 0) return delta > 0 ? 0 : current.sections.length - 1;
-    return Math.max(0, Math.min(current.sections.length - 1, p.live.index + delta));
+    const n = current?.sections?.length ?? 0;
+    if (!n) return null;
+    if (p.live.path !== current.path) return delta > 0 ? 0 : n - 1;
+    const { lo, hi } = frame();
+    const from = p.live.index < 0 ? -1 : p.live.index;
+    const to = Math.max(lo, Math.min(hi, from + delta));
+    return to === from ? null : to;
   };
   const step = async (delta) => {
     const i = stepTo(delta);
     if (i != null) await params.set('lyrics.index', i);
   };
   // blank/clear/next/prev are registered by the presenter (keys, scope and input: the manifest's "commands").
+
+  /**
+   * Add (or replace) one song file in the library: `{ folder, name, text }`, from the Songs panel's upload. The
+   * name keeps its extension (.txt .md .xml .json, the formats the library reads) and the text must read as at
+   * least one verse, so a wrong file is refused instead of joining the library as an empty song. Written through
+   * a temporary file, then indexed at once (the folder watcher reindexes later as well); a song that is loaded is
+   * reloaded. → { path, title, folder, verses }; an error message leaves out the file name (the caller has it).
+   */
+  const MAX_SONG_BYTES = 512 * 1024;
+  async function upload(d) {
+    const name = String(d?.name ?? '').trim();
+    const folder = String(d?.folder ?? '').trim().replace(/^\/+|\/+$/g, '');
+    const text = typeof d?.text === 'string' ? d.text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') : null;
+    if (!name || /[\\/]/.test(name) || name.startsWith('.') || name.length > 200) throw new Error(`not a file name: ${name || '(empty)'}`);
+    if (!SONG_RE.test(name)) throw new Error('a song is a .txt, .md, .xml or .json file');
+    if (text == null || !text.trim()) throw new Error('the file is empty');
+    if (Buffer.byteLength(text) > MAX_SONG_BYTES) throw new Error(`larger than ${MAX_SONG_BYTES / 1024} KB`);
+    if (folder && folder.split('/').some((seg) => !seg || seg.startsWith('.'))) throw new Error(`not a folder: ${folder}`); // no '', '.', '..' or hidden
+    const rel = folder ? `${folder}/${name}` : name;
+    const abs = safePath(rel);
+    let sections;
+    try {
+      sections = toSections(format.readSong(text, { filename: rel }));
+    } catch (err) {
+      throw new Error(`cannot read the song (${err.message})`);
+    }
+    if (!sections.length) throw new Error('no verses found');
+    await fsp.mkdir(path.dirname(abs), { recursive: true });
+    const tmp = path.join(path.dirname(abs), `.${name}.${process.pid}.upload`);
+    await fsp.writeFile(tmp, text, 'utf8');
+    await fsp.rename(tmp, abs);
+
+    const title = name.replace(SONG_RE, '');
+    const entry = { path: rel, title, folder, key: fold(`${title} ${folder}`), foldedTitle: fold(title) };
+    library = [...library.filter((x) => x.path !== rel), entry].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+    byPath = new Map(library.map((x) => [x.path, x]));
+    const plain = sections.map((x) => x.text).join('\n').slice(0, 6000);
+    fullText.set(rel, { plain, folded: fold(plain) });
+    if (current?.path === rel) await load(rel);
+    log(`uploaded ${rel} (${sections.length} verses)`);
+    return { path: rel, title, folder, verses: sections.length };
+  }
 
   // Reads over the LenVerse library: NATS endpoints of this backend's service.
   const requests = {
@@ -280,6 +345,7 @@ export async function activate({ bus, log, warn, config, env, params, createPres
     setlists: async () => (await readLists()).map((l) => ({ id: l.id, name: l.name, cues: l.songs.map((s) => ({ item: 'lyrics.song', value: s.path, title: s.title || s.path })) })),
     folders: () => folders(),
     folder: (f) => library.filter((x) => x.folder === f).map(({ path: p, title, folder }) => ({ path: p, title, folder })),
+    upload: (d) => upload(d),
   };
   for (const [op, fn] of Object.entries(requests)) bus.serve(`lyrics.${op}`, fn);
 

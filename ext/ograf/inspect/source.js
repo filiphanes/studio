@@ -11,12 +11,12 @@
  *  - Every field has its parameter key (ograf.<renderer>.<source>.data.<field>): anything writing a plain
  *    value there updates the field. "⇠" links a field to a KV key (ograf.<r>.<s>.link.<field> =
  *    "<key>#<path>"): the menu suggests the values read-only records declare (`x-ui.link`) and takes any
- *    other key, and "Show / hide with" plays and stops the source with a value's truthiness
- *    (`x-ui.visibility`, e.g. lyrics.live#visible).
+ *    other key. A `$visible` link (written to its KV key; no control here) plays and stops the source with a
+ *    value's truthiness (`x-ui.visibility`, e.g. lyrics.live#visible).
  *  - Transform: position, size, rotation, opacity and crop (the Compositor edits the same values).
  */
-import { openMenu } from '@studio/ui-kit';
-import { createFilePicker, describeLink, fieldRow, linkMenuItems, recordForm, schemaEditor } from '@studio/schema-form';
+import { createParamLinks } from '@studio/param-links';
+import { createFilePicker, fieldRow, linkActionButton, pairEditor, paramSlider, recordForm, schemaEditor } from '@studio/schema-form';
 import { applyAtPath, emptyValue, validate } from '@studio/schema-registry';
 import { copy, fieldAddress, ograf, sourcesOf } from '../common.js';
 
@@ -61,15 +61,17 @@ export function mount(el, ctx) {
     });
 
   /**
-   * A custom action with a payload schema opens a small native dialog with the shared record form.
-   * Actions with no parameters (schema null / no properties) run immediately.
+   * A custom action with a payload schema opens an inline form in the panel body (no dialog): the record
+   * starts from the schema defaults, is edited there, and Run sends it. Actions without parameters run at once.
    */
-  function openActionDialog(action) {
+  let actionForm = null;
+  function openActionForm(action) {
     const target = layer;
     if (!target) return;
     const schema = action.schema;
     const hasFields = schema && typeof schema === 'object' && Object.keys(schema.properties ?? {}).length > 0;
     if (!hasFields) return O.run('custom', { ...selOf(target), actionId: action.id, payload: {} });
+    actionForm?.remove();
     let payload = emptyValue(schema);
     const form = recordForm(schema, payload, {
       t,
@@ -81,41 +83,54 @@ export function mount(el, ctx) {
         payload = applyAtPath(payload, path, value);
       },
     });
-    const dlg = document.createElement('dialog');
-    dlg.className = 'og-dialog';
-    const heading = div({ class: 'og-dialog-head' }, document.createElement('h2'));
-    heading.querySelector('h2').textContent = action.name ?? action.id;
-    if (action.description) heading.append(span({}, action.description));
-    const run = button({ type: 'button', class: 'sc-btn sc-btn-primary', onclick: () => {
-        const errors = validate(payload, schema);
-        if (errors.length) return form.showErrors(errors);
-        O.run('custom', { ...selOf(target), actionId: action.id, payload });
-        dlg.close();
-      } }, t('inspector.run'));
-    dlg.append(
-      heading,
-      div({ class: 'og-dialog-body' }, form.el),
-      div({ class: 'og-dialog-actions' }, button({ type: 'button', class: 'sc-btn', onclick: () => dlg.close() }, t('inspector.cancel')), run),
+    const run = button(
+      {
+        type: 'button',
+        class: 'sc-btn sc-btn-primary sc-btn-xs',
+        onclick: () => {
+          const errors = validate(payload, schema);
+          if (errors.length) return form.showErrors(errors);
+          O.run('custom', { ...selOf(target), actionId: action.id, payload });
+          close();
+        },
+      },
+      t('inspector.run'),
     );
-    dlg.addEventListener('close', () => dlg.remove());
-    document.body.append(dlg);
-    dlg.showModal();
+    const close = () => {
+      actionForm?.remove();
+      actionForm = null;
+    };
+    actionForm = ctx.ui.Section(
+      { title: action.name ?? action.id, actions: div({ class: 'og-form-acts' }, button({ type: 'button', class: 'sc-btn sc-btn-xs', onclick: close }, t('inspector.cancel')), run) },
+      action.description ? div({ class: 'sc-hint' }, action.description) : null,
+      form.el,
+    );
+    body.prepend(actionForm);
+    actionForm.scrollIntoView?.({ block: 'nearest' });
     run.focus();
   }
 
   /** The field's link string ("<key>#<path>"), or null. */
   const linkOf = (field) => (state && layer ? O.linkOf(state, layer.key, field) : null);
   const setLink = (field, link) => O.link(state.id, layer.key, field, link);
-  /** The live-link bag the field rows and the link buttons share (public/schema-form.js linkMenuItems). */
-  const linkFor = (field) => ({
-    get: () => linkOf(field),
-    set: (l) => setLink(field, l),
-    targets: () => O.presenters(),
-    t,
-    prompt: ctx.ui.promptDialog,
-    validate: (s) => !!O.parseLink(s),
-    onError: O.fail,
-  });
+  // Logic functions that write a field's parameter key (public/param-links.js), shown beside the source link.
+  const fns = createParamLinks(ctx, { targets: () => O.presenters(), t, onError: O.fail });
+  /**
+   * The live-link bag the field rows and the link buttons share (public/schema-form.js linkMenuItems): the
+   * source link is OGraf's own (the backend applies it); functions come from Logic over the parameter key.
+   */
+  const linkFor = (field) => {
+    const fn = state && layer ? fns.bag(fieldAddress(state.id, layer.key, field)) : null;
+    return {
+      get: () => linkOf(field),
+      set: (l) => setLink(field, l),
+      targets: () => O.presenters(),
+      t,
+      validate: (s) => !!O.parseLink(s),
+      onError: O.fail,
+      ...(fn ? { drivers: fn.drivers, createFunction: fn.createFunction, openFunction: fn.openFunction, subscribe: fn.subscribe } : {}),
+    };
+  };
 
   let actionButtons = [];
   /** One header button per custom action, so frequent actions are never buried in a menu. */
@@ -129,41 +144,19 @@ export function mount(el, ctx) {
           ...(icon ? { icon } : {}),
           label: a.name ?? a.id,
           title: a.description ?? a.name ?? a.id,
-          onClick: () => openActionDialog(a),
+          onClick: () => openActionForm(a),
         }),
       );
     }
   }
 
-  /** "⇠ source" button: link one source field to a presenter value. */
-  function LinkButton(field, { visibility = false } = {}) {
-    const btn = button({ class: 'og-mini sc-btn sc-btn-xs', title: t('link.title') });
-    const sync = () => {
-      const link = linkOf(field);
-      btn.className = `og-mini sc-btn sc-btn-xs${link ? ' linked' : ''}`;
-      btn.replaceChildren(ctx.ui.iconEl('link', { size: 11 }), link ? describeLink(link, O.presenters(), { visibility }) : visibility ? t('inspector.showWithNone') : '');
-      btn.title = link ?? t('link.title');
-    };
-    btn.onclick = (e) => {
-      if (!state || !layer) return;
-      openMenu(e.currentTarget, linkMenuItems(linkFor(field), { visibility }), { fromKeyboard: e.detail === 0 });
-    };
-    sync();
-    linkSyncs.push(sync);
-    return btn;
-  }
-
-  /** "⌁" per-field menu: the field's parameter key and the source link, out of the way until needed. */
+  /**
+   * "⌁" per-field menu (the shared kit's): the field's parameter key, the source link and Logic functions. It is
+   * also the field's only link marker — ⇠ while a source link feeds it, ƒ while a function does.
+   */
   function AddrMenu(field) {
-    const btn = button({ class: 'og-mini sc-btn sc-btn-xs', title: t('inspector.addrTitle') }, ctx.ui.iconEl('actions', { size: 11 }));
-    const sync = () => btn.classList.toggle('linked', !!linkOf(field));
-    btn.onclick = (e) => {
-      if (!state || !layer) return;
-      const address = fieldAddress(state.id, layer.key, field);
-      openMenu(e.currentTarget, [{ icon: 'copy', label: t('inspector.copy'), onClick: () => copy(ctx, address) }, '-', ...linkMenuItems(linkFor(field))], { fromKeyboard: e.detail === 0 });
-    };
-    sync();
-    linkSyncs.push(sync);
+    const btn = linkActionButton(linkFor(field), { address: fieldAddress(state.id, layer.key, field), copy: (a) => copy(ctx, a), t });
+    linkSyncs.push(btn.sync);
     return btn;
   }
   let linkSyncs = [];
@@ -185,14 +178,29 @@ export function mount(el, ctx) {
     ['r', t('inspector.cropR')],
     ['b', t('inspector.cropB')],
   ];
-  const sendTransform = ctx.ui.debounce((patch) => layer && O.setTransform(state.id, layer, patch), 120);
+  // Edits within one debounce merge (an XY drag moves x and y together; two quick edits must not drop one).
+  let tfPatch = null;
+  const flushTransform = ctx.ui.debounce(() => {
+    const patch = tfPatch;
+    tfPatch = null;
+    if (patch && layer) O.setTransform(state.id, layer, patch);
+  }, 120);
+  const sendTransform = (patch) => {
+    const crop = patch.crop || tfPatch?.crop ? { crop: { ...tfPatch?.crop, ...patch.crop } } : {};
+    tfPatch = { ...tfPatch, ...patch, ...crop };
+    flushTransform();
+  };
+  /** The renderer default of one transform value (absent values mean these), for display and double-click reset. */
+  const tfDefault = (key) => (key === 'w' ? num(state?.width, 1920) : key === 'h' ? num(state?.height, 1080) : key === 'opacity' ? 1 : 0);
+  // Parameter bars (public/schema-form.js paramSlider): opacity spans 0..1 shown as %; positions, sizes, rotation
+  // and crop scrub a pixel (degree) per pixel dragged, sizes and crop never below 0.
   const TfInput = (key, crop) =>
-    input({
-      class: 'sc-input',
-      type: 'number',
-      step: key === 'opacity' ? 0.05 : 1,
-      ...(key === 'opacity' ? { min: 0, max: 1 } : {}),
-      oninput: (e) => e.target.value !== '' && sendTransform(crop ? { crop: { [key]: Number(e.target.value) } } : { [key]: Number(e.target.value) }),
+    paramSlider({
+      value: crop ? 0 : tfDefault(key),
+      ...(key === 'opacity' ? { min: 0, max: 1, step: 0.01, unit: '%', factor: 100 } : { step: 1, unit: key === 'rotation' ? '°' : 'px' }),
+      ...(crop || key === 'w' || key === 'h' ? { min: 0 } : {}),
+      defaultValue: crop ? 0 : tfDefault(key),
+      onChange: (n) => sendTransform(crop ? { crop: { [key]: n } } : { [key]: n }),
     });
   // Full frame (the renderer's own size, no rotation/opacity/crop) needs no Transform/Crop section; a source
   // the Compositor moved or cropped opens it by default. Absent values are the renderer defaults.
@@ -268,7 +276,19 @@ export function mount(el, ctx) {
         button({ class: 'og-mini sc-btn sc-btn-xs', title: t('inspector.goTitle'), onclick: () => act('goToTime', { timestamp: Number(timeInput.value) || 0 }) }, t('inspector.go')),
       ),
     );
-    TF_FIELDS.forEach(([k]) => (tf[k] = TfInput(k)));
+    // X and Y share one row: an XY pad (relative drag, a pixel per pixel) beside their two bars.
+    const xy = pairEditor({
+      kind: 'xy',
+      t,
+      aspect: num(state?.width, 1920) / num(state?.height, 1080),
+      a: { schema: { type: 'number', default: 0 }, value: num(layer.transform?.x, 0) },
+      b: { schema: { type: 'number', default: 0 }, value: num(layer.transform?.y, 0) },
+      editor: (which, _s, v, _id, onValue) => paramSlider({ value: v, step: 1, unit: 'px', defaultValue: 0, label: which === 'a' ? 'X' : 'Y', onChange: onValue }),
+      onChange: (which, v) => sendTransform({ [which === 'a' ? 'x' : 'y']: v }),
+    });
+    tf.x = { set: xy.setA };
+    tf.y = { set: xy.setB };
+    TF_FIELDS.forEach(([k]) => k !== 'x' && k !== 'y' && (tf[k] = TfInput(k)));
     CROP.forEach(([k]) => (tf[`crop.${k}`] = TfInput(k, true)));
     const transformed = !fullFrame(layer, state);
     const savedOpen = ctx.state.get().transformOpen;
@@ -301,17 +321,15 @@ export function mount(el, ctx) {
           t('inspector.fit'),
         ),
       ),
-      ...TF_FIELDS.map(([k, name]) => ctx.ui.Field({ label: name, control: tf[k] })),
+      ctx.ui.Field({ label: t('inspector.position'), control: xy.el }),
+      ...TF_FIELDS.filter(([k]) => k !== 'x' && k !== 'y').map(([k, name]) => ctx.ui.Field({ label: name, control: tf[k].el })),
       div({ class: 'sc-sec-h og-sub' }, t('inspector.crop')),
-      ...CROP.map(([k, name]) => ctx.ui.Field({ label: name, control: tf[`crop.${k}`] })),
+      ...CROP.map(([k, name]) => ctx.ui.Field({ label: name, control: tf[`crop.${k}`].el })),
     );
     body.replaceChildren(
       ctx.ui.Section(
         { title: t('inspector.graphic') },
         div({ class: 'sc-row-t' }, layer.label ?? layer.name),
-        // The instance id is internal (a graphic handle, not a setting): tooltip only, never visible text.
-        div({ class: 'sc-row-s', title: t('inspector.instanceId', { id: layer.instanceId }) }, `${g.id} · ${layer.key} · ${t('layers.layerN', { n: layer.layer })}`),
-        ctx.ui.Field({ label: t('inspector.showWith'), control: LinkButton('$visible', { visibility: true }) }),
         ctx.ui.Field({ label: t('inspector.layer'), control: layerInput }),
         timeRow,
       ),
@@ -333,67 +351,20 @@ export function mount(el, ctx) {
   }
 
   // ── presets ──
-  // Save the selected source's schema-declared, unlinked data. Factory presets from the graphic's
-  // manifest and user presets from KV are applied through the backend so linked fields are restored.
-  function openPresetDialog() {
+  // Save the selected source's schema-declared, unlinked data under a default name (the source's label):
+  // the record is created at once, so no form stands between the operator and the show; it is renamed or
+  // given a thumbnail from its card's ⋯ menu in the Graphics panel. Factory presets from the graphic's manifest and user
+  // presets from KV are applied through the backend so linked fields are restored.
+  async function createPreset() {
     if (!layer || !g) return;
     const target = layer;
-    const renderer = state.id;
-    let file = null;
-    const nameIn = input({ class: 'sc-input', value: target.label ?? target.name, spellcheck: false, autocomplete: 'off', 'aria-label': t('presets.name') });
-    const thumbIn = input({ class: 'sc-input', type: 'file', accept: 'image/*', 'aria-label': t('presets.thumbnail') });
-    thumbIn.onchange = () => (file = thumbIn.files?.[0] ?? null);
-    const dlg = document.createElement('dialog');
-    dlg.className = 'og-dialog';
-    const heading = div({ class: 'og-dialog-head' }, document.createElement('h2'), span({}, t('presets.saveHint')));
-    heading.querySelector('h2').textContent = t('presets.saveTitle');
-    const save = button(
-      {
-        type: 'button',
-        class: 'sc-btn sc-btn-primary',
-        onclick: async () => {
-          const name = nameIn.value.trim();
-          if (!name) return nameIn.focus();
-          save.disabled = true;
-          try {
-            let thumbnail;
-            if (file) {
-              const safe = file.name.replace(/[^\w.-]+/g, '-').slice(-60) || 'thumbnail';
-              const up = await ctx.files.put(`presets/${Date.now().toString(36)}-${safe}`, file);
-              thumbnail = up.url;
-            }
-            await O.api('presetSave', { name, renderer, graphicInstanceId: target.instanceId, ...(thumbnail ? { thumbnail } : {}) });
-            dlg.close();
-            ctx.toast?.(t('presets.saved', { name }), 'info');
-          } catch (err) {
-            O.fail(err);
-          } finally {
-            save.disabled = false;
-          }
-        },
-      },
-      t('presets.save'),
-    );
-    nameIn.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      e.preventDefault();
-      save.click();
-    });
-    dlg.append(
-      heading,
-      div(
-        { class: 'og-dialog-body' },
-        ctx.ui.Field({ label: t('presets.name'), control: nameIn }),
-        ctx.ui.Field({ label: t('presets.thumbnail'), control: thumbIn }),
-        div({ class: 'sc-hint' }, t('presets.thumbnailHint')),
-      ),
-      div({ class: 'og-dialog-actions' }, button({ type: 'button', class: 'sc-btn', onclick: () => dlg.close() }, t('inspector.cancel')), save),
-    );
-    dlg.addEventListener('close', () => dlg.remove());
-    document.body.append(dlg);
-    dlg.showModal();
-    nameIn.focus();
-    nameIn.select();
+    const name = String(target.label ?? target.name ?? g.id).trim().slice(0, 80);
+    try {
+      await O.api('presetSave', { name, renderer: state.id, graphicInstanceId: target.instanceId });
+      ctx.toast?.(t('presets.saved', { name }), 'info');
+    } catch (err) {
+      O.fail(err);
+    }
   }
 
   const applyPresetItem = (p) => {
@@ -413,7 +384,7 @@ export function mount(el, ctx) {
           }))
         : [{ label: t('presets.none'), disabled: true }]),
       '-',
-      { icon: 'plus', label: t('presets.save'), disabled: !layer, onClick: () => openPresetDialog() },
+      { icon: 'plus', label: t('presets.save'), disabled: !layer, onClick: () => createPreset() },
     ];
   };
 
@@ -421,8 +392,9 @@ export function mount(el, ctx) {
     if (!layer) return;
     for (const [k, ed] of editors) if (!(k in pending)) ed.set(layer.data?.[k]);
     const tr = layer.transform ?? {};
-    for (const [k] of TF_FIELDS) if (tf[k] && document.activeElement !== tf[k]) tf[k].value = k === 'opacity' ? (tr[k] ?? 1) : Math.round((tr[k] ?? 0) * 100) / 100;
-    for (const [k] of CROP) if (tf[`crop.${k}`] && document.activeElement !== tf[`crop.${k}`]) tf[`crop.${k}`].value = tr.crop?.[k] ?? 0;
+    // A bar ignores outside values while it is dragged or typed into.
+    for (const [k] of TF_FIELDS) tf[k]?.set(Math.round(num(tr[k], tfDefault(k)) * 100) / 100);
+    for (const [k] of CROP) tf[`crop.${k}`]?.set(num(tr.crop?.[k], 0));
     if (tfDot) tfDot.hidden = fullFrame(layer, state);
     playBtn.setActive(!!layer.playing);
     if (timeRow) timeRow.hidden = !(g?.supportsNonRealTime && state?.renderType === 'non-realtime');
@@ -446,7 +418,6 @@ export function mount(el, ctx) {
         if (formKey !== key) return;
       }
       renderForm();
-      ctx.setTitle?.(next ? `${t('inspector.title')} · ${next.label ?? next.name}` : t('inspector.title'));
     } else if (!next) renderForm(); // the hint depends on whether there are layers at all
     else syncValues();
   }
@@ -476,6 +447,7 @@ export function mount(el, ctx) {
     offState?.();
     offPresets();
     offLinks();
+    fns.dispose();
     flush.cancel?.();
   };
 }

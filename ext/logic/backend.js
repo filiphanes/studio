@@ -44,6 +44,29 @@ const sameValue = (a, b) => {
   return jsonOf(a) === jsonOf(b);
 };
 /** The comparison key for self-echo detection: primitives as they are, objects as JSON. */
+/** The value at a dotted path inside a record ("gate.openThreshold"); undefined when any step is missing. */
+const atPath = (value, path) => {
+  let cur = value;
+  for (const seg of path.split('.')) {
+    if (cur == null || typeof cur !== 'object') return undefined;
+    cur = cur[seg];
+  }
+  return cur;
+};
+/** A copy of `value` with `next` at the dotted path; missing containers along the way become objects. */
+const withPath = (value, path, next) => {
+  const segs = path.split('.');
+  const root = value != null && typeof value === 'object' && !Array.isArray(value) ? { ...value } : {};
+  let cur = root;
+  for (let i = 0; i < segs.length - 1; i++) {
+    const child = cur[segs[i]];
+    cur[segs[i]] = child != null && typeof child === 'object' && !Array.isArray(child) ? { ...child } : {};
+    cur = cur[segs[i]];
+  }
+  cur[segs[segs.length - 1]] = next;
+  return root;
+};
+const PATH_RE = /^[^.#\s]+(?:\.[^.#\s]+)*$/;
 const fingerprint = (value) => (value !== null && typeof value === 'object' ? jsonOf(value) : value);
 // Addresses are parsed on every proxy read and output; a rule reads the same few keys on every run.
 const refCache = new Map();
@@ -145,7 +168,9 @@ for (let i = 0; i < __batchFns.length; i++) {
 
   // ── addresses ───────────────────────────────────────────────────────
   // Default is KV. A bus subject uses "bus:<subject>" or "$<subject>" (the explicit form is required
-  // for subjects that themselves start with "$").
+  // for subjects that themselves start with "$"). A KV address may name a field inside its record,
+  // "<key>#<path>" (dotted: "playout.main.layer.10.gate#openThreshold"): reading gives the field, writing merges
+  // the field into the record. Values are kept per whole key; the path is applied at the edges.
   const parseRef = (raw) => {
     const text = String(raw ?? '');
     const cached = refCache.get(text);
@@ -161,13 +186,19 @@ for (let i = 0; i < __batchFns.length; i++) {
       kind = 'bus';
       address = address.slice(1);
     }
+    let path = '';
+    if (kind === 'kv' && address.includes('#')) {
+      path = address.slice(address.indexOf('#') + 1);
+      address = address.slice(0, address.indexOf('#'));
+      if (!PATH_RE.test(path)) throw new Error(`invalid field path "${path}" in "${text}"`);
+    }
     if (!isValidSubject(address)) throw new Error(`invalid ${kind === 'kv' ? 'KV key' : 'bus subject'} "${address}"`);
-    const ref = Object.freeze({ kind, address });
+    const ref = Object.freeze(path ? { kind, address, path } : { kind, address });
     if (refCache.size >= 10_000) refCache.clear();
     refCache.set(text, ref);
     return ref;
   };
-  const refKey = (ref) => `${ref.kind}:${ref.address}`;
+  const refKey = (ref) => `${ref.kind}:${ref.address}${ref.path ? `#${ref.path}` : ''}`;
 
   // ── shared input watches ────────────────────────────────────────────
   const ensureKeyWatch = (address) => {
@@ -228,6 +259,11 @@ for (let i = 0; i < __batchFns.length; i++) {
   const depStatus = (rt) => [...rt.deps.values()].map((dep) => ({ ...dep.view }));
 
   const readRef = (rt, ref) => {
+    const whole = readWhole(rt, ref);
+    return ref.path ? atPath(whole, ref.path) : whole;
+  };
+  /** The whole value of a reference's key or subject (every value store holds whole keys). */
+  const readWhole = (rt, ref) => {
     const key = refKey(ref);
     const values = rt.current?.values;
     if (values?.has(key)) return values.get(key);
@@ -497,8 +533,23 @@ for (let i = 0; i < __batchFns.length; i++) {
    * publish is sent in call order. Resolves with what was written and the first error.
    */
   const startWrites = async (rt, outputs) => {
+    // Field outputs of one key ("k#a", "k#b") become one merged write of that key.
+    const fields = new Map(); // address → [output]
+    for (const output of outputs) {
+      if (output.kind !== 'kv' || !output.path) continue;
+      if (!fields.has(output.address)) fields.set(output.address, []);
+      fields.get(output.address).push(output);
+    }
     const jobs = outputs.map((output) => {
       if (runtimes.get(rt.id) !== rt) return null; // deleted or replaced
+      if (output.kind === 'kv' && output.path) {
+        const group = fields.get(output.address);
+        if (group[0] !== output) return Promise.resolve({ output, merged: true });
+        return writeFields(rt, output.address, group).then(
+          () => ({ output, group }),
+          (error) => ({ output, error }),
+        );
+      }
       recordWrite(rt, output.kind, output.address, output.value);
       let write;
       try {
@@ -516,16 +567,46 @@ for (let i = 0; i < __batchFns.length; i++) {
     const written = [];
     let firstError = null;
     for (const item of settled) {
-      if (!item) continue;
+      if (!item || item.merged) continue;
       if (item.error) {
         firstError ??= item.error;
         report(rt.id, item.error, 'write', 'run');
+      } else if (item.group) {
+        for (const o of item.group) written.push({ kind: o.kind, address: `${o.address}#${o.path}`, value: o.value });
       } else {
         written.push(item.output);
       }
     }
     return { written, error: firstError };
   };
+
+  /**
+   * Merge field outputs into their record and write it. Writes of one key are chained, so a later run's merge
+   * starts from the earlier run's result and lands after it. The record is the watched value (a watch is kept
+   * once a key is written by field), else read from the bucket; a field write never creates a missing record.
+   * A merge that changes nothing is not written.
+   */
+  const fieldChains = new Map(); // address → the tail of its write chain
+  function writeFields(rt, address, group) {
+    const entry = ensureKeyWatch(address);
+    const prev = fieldChains.get(address) ?? Promise.resolve();
+    const job = prev
+      .catch(() => {})
+      .then(async () => {
+        const base = entry.has ? entry.value : await kv.get(address).catch(() => undefined);
+        if (base == null || typeof base !== 'object' || Array.isArray(base)) throw new Error(`"${address}" is not a record: a field output needs the record to exist`);
+        let merged = base;
+        for (const o of group) if (!sameValue(atPath(merged, o.path), o.value)) merged = withPath(merged, o.path, o.value);
+        if (merged === base) return;
+        entry.value = merged; // the next merge in this chain starts here, before the echo arrives
+        entry.has = true;
+        recordWrite(rt, 'kv', address, merged);
+        await kv.set(address, merged);
+      });
+    fieldChains.set(address, job);
+    job.finally(() => fieldChains.get(address) === job && fieldChains.delete(address)).catch(() => {});
+    return job;
+  }
 
   /**
    * Settle a run: register its dependencies and start its writes. Synchronous, so an input that changes while

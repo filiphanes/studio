@@ -202,9 +202,9 @@ test(
     await until(() => page.eval(`document.readyState === 'complete'`), { what: 'the first page load' });
     await page.eval(`localStorage.setItem('studio.lang', 'en')`);
     await page.navigate(`http://127.0.0.1:${hub.port}/playout-auto`);
-    await until(() => page.eval(`document.querySelectorAll('.sw-bus.program .sw-src[data-source^="input:"]').length >= 3`), { timeout: 20_000, what: 'the source buttons' });
+    await until(() => page.eval(`document.querySelectorAll('.sw-srcs .sw-src[data-source^="input:"]').length >= 3`), { timeout: 20_000, what: 'the source buttons' });
 
-    const tally = (row, id) => page.eval(`document.querySelector('.sw-bus.${row} .sw-src[data-source="input:${id}"]')?.classList.contains('${row === 'program' ? 'on-air' : 'is-next'}') ?? false`);
+    const tally = (row, id) => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:${id}"]')?.classList.contains('${row === 'program' ? 'on-air' : 'is-next'}') ?? false`);
 
     // First AUTO: cam2 comes to program, cam1 goes to preview.
     await page.eval(`document.querySelector('.sw-auto').click()`);
@@ -217,7 +217,7 @@ test(
     await until(() => tally('preview', 'cam2'), { what: 'the second preview tally (cam2)' });
 
     // Load cam3 and AUTO again: cam3 to program, cam1 to preview.
-    await page.eval(`document.querySelector('.sw-bus.preview .sw-src[data-source="input:cam3"]').click()`);
+    await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam3"]').click()`);
     await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.next?.input === 'cam3' || (await bus.kv.fetch('playout.main.layer.10.next'))?.input === 'cam3', { what: 'cam3 in preview' });
     await page.eval(`document.querySelector('.sw-auto').click()`);
     await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam3', { timeout: 8000, what: 'the third AUTO' });

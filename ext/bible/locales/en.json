@@ -56,5 +56,9 @@
   "outputs.lower": "Bible – lower third",
   "outputs.full": "Bible – full screen",
   "outputs.key": "Bible – lower third (transparent)",
-  "contributes.rundown.cue.verse": "Verse"
+  "contributes.rundown.cue.verse": "Verse",
+  "take": "Take (go live)",
+  "addToRundown": "Add to the Rundown",
+  "added": "“{title}” added to {rundown}",
+  "noRundown": "Open a Rundown panel in this layout to add verses"
 }

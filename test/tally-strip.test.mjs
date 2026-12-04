@@ -186,12 +186,16 @@ test(
     await until(() => page.eval(`document.querySelector('.lyr-title')?.textContent === 'one'`), { what: 'Song A in the panel' });
     assert.equal(await page.eval(`!document.querySelector('.lyr-tally')?.hidden`), false, 'no redundant tally while the live song is loaded');
 
+    // Browsing another song shows no red "on air elsewhere" tally: only a blanked output has one.
     await bus.kv.put('lyrics.song', 'test/two.txt');
     await until(() => page.eval(`document.querySelector('.lyr-title')?.textContent === 'two'`), { what: 'Song B loaded in the panel' });
-    await until(() => page.eval(`!document.querySelector('.lyr-tally')?.hidden`), { what: 'the on-air tally' });
-    assert.equal(await page.eval(`document.querySelector('.lyr-tally').textContent`), 'one');
-    assert.equal(await page.eval(`document.querySelector('.lyr-tally').classList.contains('blank')`), false);
-    assert.match(await page.eval(`document.querySelector('.lyr-tally').title`), /On air: one · verse 2/);
+    await wait(300);
+    assert.equal(await page.eval(`document.querySelector('.lyr-tally')?.hidden`), true, 'no tally for a live song elsewhere');
+
+    await bus.kv.put('lyrics.blank', true);
+    await until(() => page.eval(`document.querySelector('.lyr-tally')?.classList.contains('blank') && !document.querySelector('.lyr-tally')?.hidden`), { what: 'the amber BLANK tally' });
+    assert.equal(await page.eval(`document.querySelector('.lyr-tally').textContent`), 'BLANK');
+    assert.match(await page.eval(`document.querySelector('.lyr-tally').title`), /blanked: one · verse 2/);
 
     // Space on the focused tally jumps back instead of firing the panel's NEXT shortcut.
     await page.eval(`document.querySelector('.lyr-tally').focus()`);
@@ -199,12 +203,7 @@ test(
     await until(async () => (await bus.kv.fetch('lyrics.current'))?.path === 'test/one.txt', { what: 'Space on the tally to return' });
     assert.equal((await bus.kv.fetch('lyrics.live'))?.path, 'test/one.txt', 'Space did not take Song B live');
     await bus.kv.put('lyrics.song', 'test/two.txt');
-    await until(() => page.eval(`!document.querySelector('.lyr-tally')?.hidden`), { what: 'Song B loaded again' });
-
-    await bus.kv.put('lyrics.blank', true);
-    await until(() => page.eval(`document.querySelector('.lyr-tally')?.classList.contains('blank') && !document.querySelector('.lyr-tally')?.hidden`), { what: 'the amber BLANK tally' });
-    assert.equal(await page.eval(`document.querySelector('.lyr-tally').textContent`), 'BLANK');
-    assert.match(await page.eval(`document.querySelector('.lyr-tally').title`), /blanked: one · verse 2/);
+    await until(() => page.eval(`document.querySelector('.lyr-title')?.textContent === 'two'`), { what: 'Song B loaded again' });
 
     // The amber tally returns to the blanked song and never unblanks it.
     await page.eval(`document.querySelector('.lyr-tally').click()`);
@@ -213,15 +212,13 @@ test(
     assert.equal(await page.eval(`!document.querySelector('.lyr-tally')?.hidden && document.querySelector('.lyr-tally').classList.contains('blank')`), true);
     await until(() => page.eval(`document.activeElement?.classList.contains('lyr-panel')`), { what: 'focus returns to the verse list' });
 
-    // Unblank, browse Song B again, and jump back with the red tally.
+    // Unblanked: the tally goes, also while another song is browsed.
     await bus.kv.put('lyrics.blank', false);
-    await until(() => page.eval(`document.querySelector('.lyr-tally')?.hidden === true`), { what: 'the tally gone when the live song is loaded' });
+    await until(() => page.eval(`document.querySelector('.lyr-tally')?.hidden === true`), { what: 'the tally gone when unblanked' });
     await bus.kv.put('lyrics.song', 'test/two.txt');
-    await until(() => page.eval(`!document.querySelector('.lyr-tally')?.hidden`), { what: 'the red tally again' });
-    await page.eval(`document.querySelector('.lyr-tally').click()`);
-    await until(async () => (await bus.kv.fetch('lyrics.current'))?.path === 'test/one.txt', { what: 'the live song loaded by the tally' });
-    assert.equal((await bus.kv.fetch('lyrics.live'))?.path, 'test/one.txt');
-    await until(() => page.eval(`document.querySelector('.lyr-v.live .txt')?.textContent.includes('Twas grace')`), { what: 'the live verse highlighted' });
+    await until(() => page.eval(`document.querySelector('.lyr-title')?.textContent === 'two'`), { what: 'Song B browsed again' });
+    await wait(300);
+    assert.equal(await page.eval(`document.querySelector('.lyr-tally')?.hidden`), true, 'still no red tally');
 
     assert.deepEqual(page.errors(), []);
 

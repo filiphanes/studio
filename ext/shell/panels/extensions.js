@@ -56,6 +56,19 @@ export function mount(el, ctx) {
     empty: t('ext.none'),
     state: ctx.state,
     store: 'extCols',
+    // The row's context menu (right-click, a long press, the menu key): the same actions as its buttons.
+    rowMenu: (x) => {
+      const name = localized(x, 'name');
+      const running = x.hasBackend && x.enabled;
+      return [
+        { icon: 'refresh', label: t('ext.reload'), title: t('ext.reloadTitle'), onClick: () => act(t('toast.reloaded', { name }), 'reload', x.id) },
+        ...(running ? [{ icon: 'reset', label: t('ext.restart'), onClick: () => act(t('toast.restarted', { name }), 'restart', x.id) }] : []),
+        ...(x.id === 'shell'
+          ? []
+          : [{ icon: 'dot', label: t(x.enabled ? 'ext.disable' : 'ext.enable'), onClick: () => act(t(x.enabled ? 'toast.disabled' : 'toast.enabled', { name }), 'toggle', { id: x.id, enabled: !x.enabled }) }]),
+        ...(running ? ['-', { icon: 'stop', label: t('ext.kill'), title: t('ext.killTitle'), disabled: !x.pid, hold: true, onClick: () => act(t('toast.killed', { name }), 'kill', x.id) }] : []),
+      ];
+    },
     columns: [
       {
         id: 'status',

@@ -10,6 +10,7 @@
  *    slot); drag a graphic from the Browser onto a source to replace it, or onto the empty area for a
  *    new source. Keys: ↑/↓ select, Space play/stop, Delete clear (on air it focuses the clear button,
  *    which is held with Enter or Space).
+ *  - The row's context menu (right-click, a long press, the menu key): play, stop, rename, layer number, clear.
  *  - Header: renderer, Stop all, Clear all, open the output page.
  */
 export const icon = 'sources'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
@@ -83,7 +84,26 @@ export function mount(el, ctx) {
     const totalSteps = steps(l);
     const stepText = l.step != null && totalSteps !== 1 ? ` · ${l.step + 1}${totalSteps === -1 ? '' : `/${totalSteps}`}` : '';
     // On air, clearing is press-and-hold; an idle source clears on click. holdable fires without an event.
-    const clearBtn = ctx.ui.IconBtn({ class: 'og-act del', icon: 'stop', title: t('layers.clear'), hold: !!playing, onClick: (e) => (e?.stopPropagation(), clearSource(l)) });
+    const clearBtn = ctx.ui.IconBtn({ class: 'og-act del', icon: 'trash', title: t('layers.clear'), hold: !!playing, onClick: (e) => (e?.stopPropagation(), clearSource(l)) });
+    // Rename in place: the title becomes an input; Enter or blur commits, Escape cancels.
+    const rename = () => ctx.ui.inlineEdit(row.querySelector('.og-row-t'), { value: l.label ?? l.name, onCommit: (label) => run('rename', l, { label }) });
+    /** The layer number in place (same numbers are an exclusive slot). */
+    const editLayer = () => {
+      const host = row.querySelector('.og-layer-n');
+      ctx.ui.inlineEdit(host, {
+        value: String(l.layer),
+        onCommit: (v) => {
+          const to = Number(v);
+          if (!Number.isInteger(to) || to < 0 || to > 999 || to === l.layer) return;
+          param(l, 'layer', to);
+        },
+      });
+      const input = host?.querySelector('input');
+      if (input) {
+        input.inputMode = 'numeric';
+        input.autocomplete = 'off';
+      }
+    };
     const row = div(
       {
         class: cx('sc-row og-row', l.instanceId === sel() && 'is-sel', playing && 'is-live', l.visible === false && 'is-off', groupSize > 1 && 'grouped'),
@@ -95,12 +115,7 @@ export function mount(el, ctx) {
         'data-id': l.instanceId,
         onclick: () => pick(l),
         ondblclick: (e) => {
-          if (e.target.closest('button')) return;
-          // Rename in place: the title becomes an input; Enter or blur commits, Escape cancels.
-          ctx.ui.inlineEdit(e.target.closest('.og-row')?.querySelector('.og-row-t'), {
-            value: l.label ?? l.name,
-            onCommit: (label) => run('rename', l, { label }),
-          });
+          if (!e.target.closest('button')) rename();
         },
         onkeydown: (e) => {
           if (e.target !== row) return; // let the row buttons handle their own keys
@@ -150,20 +165,7 @@ export function mount(el, ctx) {
           title: t('layers.layerEdit', { n: l.layer }),
           ondblclick: (e) => {
             e.stopPropagation(); // do not start the name rename underneath
-            const host = e.currentTarget;
-            ctx.ui.inlineEdit(host, {
-              value: String(l.layer),
-              onCommit: (v) => {
-                const to = Number(v);
-                if (!Number.isInteger(to) || to < 0 || to > 999 || to === l.layer) return;
-                param(l, 'layer', to);
-              },
-            });
-            const input = host.querySelector('input');
-            if (input) {
-              input.inputMode = 'numeric';
-              input.autocomplete = 'off';
-            }
+            editLayer();
           },
         },
         String(l.layer),
@@ -185,6 +187,18 @@ export function mount(el, ctx) {
       ),
       div({ class: 'sc-row-acts' }, clearBtn),
     );
+    // The row's context menu (right-click, a long press, the menu key): its buttons and its in-place edits.
+    ctx.ui.contextMenu(row, () => {
+      pick(l);
+      return [
+        { icon: 'play', label: t('layers.play'), onClick: () => run('play', l) },
+        { icon: 'stop', label: t('layers.stop'), onClick: () => param(l, 'playing', false) },
+        { icon: 'edit', label: t('layers.renameItem'), onClick: rename },
+        { icon: 'arrowUpDown', label: t('layers.layerItem'), onClick: editLayer },
+        '-',
+        { icon: 'trash', label: t('layers.clear'), hold: !!playing, onClick: () => clearSource(l) },
+      ];
+    });
     return row;
   };
 
@@ -260,7 +274,6 @@ export function mount(el, ctx) {
       rename: t('channels.rename'),
       remove: t('channels.remove'),
       menu: t('channels.title'),
-      removeConfirm: (name) => t('channels.removeConfirm', { name }),
     },
     addItems: () => [
       { icon: 'frame', label: '1920×1080', onClick: () => addChannel(1920, 1080) },
@@ -285,7 +298,7 @@ export function mount(el, ctx) {
   });
   ctx.header.addSpacer();
   const stopAllBtn = ctx.header.addButton({ icon: 'stop', label: t('layers.stopAll'), title: t('layers.stopAllTitle'), hold: true, onClick: () => ctx.commands.run('ograf.stopAll') });
-  const clearAllBtn = ctx.header.addButton({ icon: 'stop', title: t('layers.clearAll'), hold: true, onClick: () => ctx.commands.run('ograf.clearAll') });
+  const clearAllBtn = ctx.header.addButton({ icon: 'trash', title: t('layers.clearAll'), hold: true, onClick: () => ctx.commands.run('ograf.clearAll') });
   // The shortcut hint is assigned in the Commands panel (ograf.stopAll/clearAll have no default keys).
   const syncTitles = () => {
     stopAllBtn.setTitle(ctx.commands.titleFor(t('layers.stopAllTitle'), 'ograf.stopAll'));

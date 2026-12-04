@@ -17,7 +17,7 @@ reference is the OGraf section of the top-level `README.md`. This file is for pe
 | `server/api.js` | NATS requests `ograf.<op>` (reads, presets, transport, rescan) and the Server API routes |
 | `state.js` | The one implementation of the key layout; assembles the ordered view (backend, panels, renderer pages) |
 | `renderer.html` / `renderer.js` | The renderer page (an OBS/vMix browser source; two outputs per renderer: black and transparent) |
-| `panels/` | Browser, Sources, Compositor, Inspector, Preview |
+| `panels/` | Graphics, Sources, Compositor, Inspector, Preview |
 
 The server modules share one object, `og`: each module adds its functions to it, and lists the names it uses
 from the other modules at its top (destructured from modules created earlier, late-bound for `links.js`, which
@@ -95,7 +95,7 @@ delivery.
 - Presets: factory presets are the manifest's `v_presets` (read-only); operator presets live in
   `ograf.presets.<id>`. Applying one never overwrites linked fields: the links are reapplied after it.
 - `clientInfo` carries `category` (`v_category` in the manifest, else the folder under `graphics/`, or
-  `paper-shaders`); the Browser's type/category header select filters Graphics, Presets and those categories
+  `paper-shaders`); the Graphics panel's type/category header select filters Graphics, Presets and those categories
   without a second category source in the panel.
 - The Inspector keeps Transform/Crop collapsed for a full-frame source (open when it has a non-default
   transform or the operator opened it) and keeps the internal instance id in the graphic row's tooltip.

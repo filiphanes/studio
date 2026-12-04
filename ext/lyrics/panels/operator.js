@@ -1,6 +1,7 @@
 /**
  * Lyrics Verses panel (./LyricsOperator): the loaded song as a plain top-down list.
- * Click a verse to send it live. A Rundown cue loads songs during the service; the header search
+ * Click a verse to send it live. Empty slides frame the song (before the first verse, after the last) and step
+ * like verses, so NEXT clears the screen at the end. A Rundown cue loads songs during the service; the header search
  * loads an ad-hoc song (title, folder or lyric line) without leaving the panel.
  *
  * Header: song search, the section-label toggle (off by default, saved per panel), then the presenter transport
@@ -24,7 +25,8 @@ export function mount(el, ctx) {
   const live = van.state(null);
   const showLabels = van.state(!!ctx.state.get().labels);
 
-  const liveIndexHere = () => (live.val && current.val && live.val.path === current.val.path ? live.val.index : -1);
+  /** The live slide of the loaded song (-1: cleared before its first verse), or null when it is not the live song. */
+  const liveIndexHere = () => (live.val && current.val && live.val.path === current.val.path ? (live.val.index ?? -1) : null);
 
   // Ad-hoc song search behind the header field: the Rundown is the show order, but a requested song
   // must still be loadable without building a cue. The search helper is shared with the Cue editor.
@@ -34,39 +36,40 @@ export function mount(el, ctx) {
     const c = current.val;
     if (!c) return ui.Empty(t('pickSong'));
     if (!c.sections.length) return ui.Empty(t('noSections'));
-    // Songs that do not start with an empty slide get one, so the operator can clear the screen
-    // before the first verse without touching the transport.
+    // A song is framed by two empty slides, steps like any verse (the backend's -1 and `count`): the operator
+    // clears the screen before the first verse and after the last one with NEXT/PREV or a click. A song whose
+    // own first or last section is already empty keeps it as that frame.
+    const n = c.sections.length;
     const startsEmpty = !(c.sections[0]?.text ?? '').trim();
+    const endsEmpty = !(c.sections[n - 1]?.text ?? '').trim();
+    // The playhead is read inside the binding: Verses() stays bound only to the loaded song, so a step/blank
+    // restyles the affected rows instead of rebuilding every verse node.
+    const rowClass = (i, ...extra) => () => {
+      const li = liveIndexHere();
+      const isLive = li === i;
+      const isNext = li !== null && li + 1 === i;
+      return cx('lyr-v', ...extra, isLive && 'live', isLive && live.val?.blank && 'blanked', isNext && 'next');
+    };
+    const EmptySlide = (i, title) => div({ class: rowClass(i, 'empty'), 'data-index': String(i), tabindex: '-1', title, onclick: () => clickVerse(i) });
     return div(
       {},
-      startsEmpty ? null : div({ class: 'lyr-v empty', tabindex: '-1', title: t('blankSlide'), onclick: () => ctx.commands.run('lyrics.blank', true) }),
+      startsEmpty ? null : EmptySlide(-1, t('blankSlide')),
       c.sections.map((s, i) =>
         div(
-          {
-            // The playhead is read inside the binding: Verses() stays bound only to the loaded song, so a
-            // step/blank restyles the two affected rows instead of rebuilding every verse node.
-            class: () => {
-              const li = liveIndexHere();
-              const isLive = li === i;
-              const isNext = li >= 0 && li + 1 === i;
-              return cx('lyr-v', isLive && 'live', isLive && live.val?.blank && 'blanked', isNext && 'next');
-            },
-            tabindex: '-1',
-            title: t('sendLive'),
-            onclick: () => clickVerse(i),
-          },
+          { class: rowClass(i), 'data-index': String(i), tabindex: '-1', title: t('sendLive'), onclick: () => clickVerse(i) },
           () => (showLabels.val && s.name ? div({ class: 'lbl' }, s.name) : span({ hidden: true })),
           div({ class: 'txt' }, s.text),
         ),
       ),
+      endsEmpty ? null : EmptySlide(n, t('endSlide')),
     );
   };
 
   // The loaded song: a heading above the verse list, folder · format · verse count in its tooltip.
   const songTitle = span({ class: 'lyr-title' }, t('noSong'));
   const songHead = div({ class: 'lyr-head empty' }, songTitle);
-  // The tally keeps the program output visible while the operator browses another song: red when that
-  // song is on air, amber when the output is blanked. Clicking it loads the live song back into the panel.
+  // The tally warns that the output is blanked (amber), also while the operator browses another song.
+  // Clicking it loads the blanked song back into the panel. A live song elsewhere shows no tally.
   let jumpToLive = false;
   const songOfLive = (l) => l?.title || l?.path || t('tally.onAir');
   const verseOfLive = (l) => {
@@ -102,12 +105,11 @@ export function mount(el, ctx) {
     const l = live.val;
     const active = !!l && l.index >= 0 && !!l.text;
     const blank = active && !!l.blank;
-    const away = active && l.path !== current.val?.path;
-    tally.hidden = !(blank || away);
+    tally.hidden = !blank;
     if (tally.hidden) return;
-    tally.classList.toggle('blank', blank);
-    tally.textContent = blank ? t('tally.blank') : songOfLive(l);
-    const label = t(blank ? 'tally.blankTitle' : 'tally.onAirTitle', { title: songOfLive(l), verse: verseOfLive(l) });
+    tally.classList.add('blank');
+    tally.textContent = t('tally.blank');
+    const label = t('tally.blankTitle', { title: songOfLive(l), verse: verseOfLive(l) });
     tally.title = label;
     tally.setAttribute('aria-label', label);
   };
@@ -125,10 +127,53 @@ export function mount(el, ctx) {
     });
   };
 
-  const panelRoot = div({ class: 'sc-view lyr-panel', tabindex: '0' }, songHead, div({ class: 'sc-scroll' }, Verses));
+  const scroller = div({ class: 'sc-scroll' }, Verses);
+  const panelRoot = div({ class: 'sc-view lyr-panel', tabindex: '0' }, songHead, scroller);
+
+  // ── follow the live verse ──
+  // Each step scrolls the live verse near the top, so the verses after it are in view. Scrolling by hand
+  // (wheel, touch, the scrollbar) pauses that: the operator can read ahead without the list jumping back.
+  // Following resumes once the live verse is in view again, on a verse click, and when a song loads.
+  let follow = true;
+  let manual = false; // a hand scroll is in progress; decided when it settles
+  const liveRow = () => {
+    const v = live.val;
+    if (!v || v.path !== current.val?.path) return null;
+    return el.querySelector(`.lyr-v[data-index="${v.index ?? -1}"]`);
+  };
+  const inView = (row) => {
+    const r = row.getBoundingClientRect();
+    const s = scroller.getBoundingClientRect();
+    return r.top >= s.top - 1 && r.bottom <= s.bottom + 1;
+  };
+  const followLive = () => {
+    const row = liveRow();
+    if (!row || !follow) return;
+    // A little of the previous verse stays visible above, so the step reads as a step.
+    const lead = Math.min(scroller.clientHeight * 0.18, 56);
+    const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - lead;
+    scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  };
+  const handScroll = () => {
+    manual = true;
+    follow = false;
+  };
+  scroller.addEventListener('wheel', handScroll, { passive: true });
+  scroller.addEventListener('touchmove', handScroll, { passive: true });
+  scroller.addEventListener('pointerdown', (e) => e.target === scroller && handScroll()); // the scrollbar
+  const settle = () => {
+    if (!manual) return;
+    manual = false;
+    const row = liveRow();
+    follow = !row || inView(row);
+  };
+  if ('onscrollend' in scroller) scroller.addEventListener('scrollend', settle);
+  else scroller.addEventListener('scroll', ctx.ui.debounce(settle, 150));
+
   // A plain div row never takes focus on click, and the verse click re-renders state: put focus on the
   // panel root so panel-scoped keys (→/Space = next) keep working right after a mouse selection.
   const clickVerse = (i) => {
+    follow = true;
     L.take(i);
     requestAnimationFrame(() => panelRoot.contains(document.activeElement) || panelRoot.focus({ preventScroll: true }));
   };
@@ -162,6 +207,10 @@ export function mount(el, ctx) {
   ctx.commands.define({ id: 'lyrics.labels' });
   ctx.commands.handle('lyrics.labels', () => setLabels((labelsToggle.value = !labelsToggle.value)));
   ctx.kv.watch('lyrics.current', (_k, v) => {
+    if (v?.path !== current.val?.path) {
+      follow = true; // a new song starts at the top and follows its live verse
+      scroller.scrollTop = 0;
+    }
     current.val = v ?? null;
     showSong(current.val);
     showTally();
@@ -170,10 +219,6 @@ export function mount(el, ctx) {
     live.val = v ?? null;
     transport.setBlank(v?.blank);
     showTally();
-    requestAnimationFrame(() => {
-      // The virtual empty slide shifts the NodeList by one: only real verses carry .txt.
-      const row = el.querySelectorAll('.lyr-v .txt')[v?.index ?? -1]?.closest('.lyr-v');
-      if (row && v?.path === current.val?.path) row.scrollIntoView({ block: 'nearest' });
-    });
+    requestAnimationFrame(followLive);
   });
 }

@@ -4,7 +4,7 @@
  * re-rendered only when their version changes, so a live table keeps focus and edits.
  *
  *   createTable({ columns, rows, rowKey, rowVersion, rowSelected?, onRowClick?, rowClass?, rowAttrs?, actions?,
- *                 group?, hidden?, state?, store?, sort? })
+ *                 rowMenu?, group?, hidden?, state?, store?, sort? })
  *     → { el, setRows(rows), addRows(rows, { at }), clear(), refresh(), expandAll(), collapseAll(), count }
  *   column: { id, title, width, minWidth, align, mono, multiline, sortable, hideable, value, sortValue,
  *             cell, cellTitle, className, version, expand, expandable, edit }
@@ -19,12 +19,15 @@
  * `minWidth`. `state` (the panel's ctx.state) and `store` (a key in it) remember column order, widths,
  * hidden columns and sort in the workspace layout.
  *
+ * Every row has a context menu (right-click, a long press on touch, the menu key; ui-kit contextMenu): the row's
+ * `actions` as menu items, or what `rowMenu(row)` returns (openMenu items; null or [] leaves the browser's menu).
+ *
  * Example and column details: README "Data tables (for panels)".
  */
 import { t } from './i18n.js';
 import { fieldKind, recordForm, schemaEditor } from './schema-form.js';
 import { applyAtPath, deref, isReadOnly } from './schema-registry.js';
-import { Btn, cx, h, iconEl, inlineEdit, markPickerDismissed, pickerDismissed, placePicker } from './ui-kit.js';
+import { Btn, contextMenu, cx, h, iconEl, inlineEdit, markPickerDismissed, pickerDismissed, placePicker } from './ui-kit.js';
 
 const IGNORE_CLICK = 'button, a, input, select, textarea, label, [contenteditable="true"], sc-toggle, sc-fader, sc-meter';
 
@@ -93,6 +96,7 @@ export function createTable(options = {}) {
     onRowClick,
     group,
     actions = null,
+    rowMenu = null,
     empty = '',
     fill = true,
     label = '',
@@ -590,9 +594,20 @@ export function createTable(options = {}) {
     }));
   }
 
+  /** A row's context menu: `rowMenu(row)`, else its action buttons as items (a separator stays a separator). */
+  function menuOf(row) {
+    if (rowMenu) return rowMenu(row) ?? [];
+    if (!actionsDef?.cell) return [];
+    return (actionsDef.cell(row) ?? [])
+      .filter(Boolean)
+      .map((a) => (a === '-' ? '-' : { icon: a.icon, label: a.label ?? a.title ?? '', title: a.title, disabled: a.disabled, hold: a.hold, active: a.active, onClick: () => a.onClick?.() }));
+  }
+
   function buildRow(key) {
     const el = h('div', { class: 'sc-tbl-row', role: 'row' });
     const view = { key, el, cells: new Map(), versions: new Map(), rowVer: UNSET, attrs: new Set() };
+    // Fields being edited keep the browser's own menu (copy, paste).
+    if (rowMenu || actionsDef) contextMenu(el, (e) => (e.target.closest?.('input, textarea, [contenteditable="true"]') ? [] : menuOf(data.get(key))));
     if (onRowClick) {
       el.tabIndex = 0;
       el.addEventListener('click', (e) => {
@@ -1055,6 +1070,8 @@ export function createTable(options = {}) {
         browseTitle: ed.browseTitle,
         placeholder: ed.placeholder,
         idPrefix: `sc-tbl-${instanceId}-${++editorSeq}`,
+        slider: false, // a cell editor types its value; a drag bar would hide the input it focuses
+        segmentedEnums: false,
       });
       body = h('div', { class: 'sc-tbl-edit-field' }, control.el);
     }
@@ -1127,6 +1144,8 @@ export function createTable(options = {}) {
       browseTitle: ed.browseTitle,
       placeholder: ed.placeholder,
       idPrefix: `sc-tbl-${instanceId}-${++editorSeq}`,
+      slider: false,
+      segmentedEnums: false,
     });
     host.replaceChildren(control.el);
     const first = control.el.matches('input, select, textarea, button') ? control.el : control.el.querySelector('input, select, textarea, button');

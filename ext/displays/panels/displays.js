@@ -18,7 +18,7 @@
  * different windows never collide); live state is `displays.status`.
  */
 import van from 'vanjs-core';
-import { Banner, Empty, Field, IconBtn, Section, healthLevel, iconEl } from '@studio/ui-kit';
+import { Banner, Empty, Field, IconBtn, Section, contextMenu, healthLevel, iconEl } from '@studio/ui-kit';
 import { extensionOutputs, onExtensionsChange } from '@studio/extensions';
 import { idFrom } from '@studio/subject';
 import {
@@ -434,29 +434,30 @@ export function mount(el, ctx) {
 
     const led = scLed();
     const state = span({ class: 'disp-state' }, t('displays.status.idle'));
-    const open = IconBtn({
-      class: 'disp-act',
-      icon: 'play',
-      title: t('displays.openTitle'),
-      onClick: async () => {
-        await pendingSave;
-        run('displays.open', item.id);
-      },
-    });
+    const openWindow = async () => {
+      await pendingSave;
+      run('displays.open', item.id);
+    };
+    const open = IconBtn({ class: 'disp-act', icon: 'play', title: t('displays.openTitle'), onClick: openWindow });
     const close = IconBtn({ class: 'disp-act', icon: 'stop', title: t('displays.closeTitle'), onClick: () => run('displays.close', item.id) });
     const remove = IconBtn({ class: 'disp-act del', icon: 'trash', title: t('displays.removeTitle'), hold: true, onClick: () => removeItem(item.id) });
 
+    const head = div({ class: 'disp-card-h' }, led, name, span({ class: 'sc-grow' }), open, close, remove);
+    // The header's context menu (right-click, a long press, the menu key); the name field keeps the browser's.
+    contextMenu(head, (e) =>
+      e.target.closest?.('input')
+        ? []
+        : [
+            { icon: 'play', label: t('displays.open'), onClick: openWindow },
+            { icon: 'stop', label: t('displays.close'), onClick: () => run('displays.close', item.id) },
+            { icon: 'edit', label: t('displays.rename'), onClick: () => (name.focus(), name.select()) },
+            '-',
+            { icon: 'trash', label: t('displays.remove'), hold: true, onClick: () => removeItem(item.id) },
+          ],
+    );
     const card = div(
       { class: 'disp-card sc-card' },
-      div(
-        { class: 'disp-card-h' },
-        led,
-        name,
-        span({ class: 'sc-grow' }),
-        open,
-        close,
-        remove,
-      ),
+      head,
       div(
         { class: 'disp-card-b' },
         Field({ label: t('displays.output'), control: urlSel }),

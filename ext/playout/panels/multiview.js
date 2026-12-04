@@ -701,23 +701,15 @@ export function mount(el, ctx) {
     ctx.toast(t('multiview.composed', { channel: channelName(id) }), 'ok');
   }
 
-  async function buildGrid() {
+  function buildGrid() {
     if (!model.channel) return void ctx.toast(t('multiview.noChannel'), 'warn');
     const rects = layoutCells(model.layout);
     const { cells, unused } = buildCells(rects);
     // Building into the program channel is a common mistake: its program, key and black layers sit above the
-    // grid (layers 1…n), so the multiview would be hidden behind them.
+    // grid (layers 1…n) and hide the multiview. Only a warning: the grid is built and the toast names those
+    // layers (no dialog in the way of a GO).
     const above = layersAbove(rects);
-    if (above.length) {
-      const ok = await ctx.ui.confirmDialog({
-        title: t('multiview.coveredTitle'),
-        message: t('multiview.covered', { layers: above.join(', ') }),
-        okLabel: t('multiview.buildAnyway'),
-        cancelLabel: t('multiview.cancel'),
-        danger: true,
-      });
-      if (!ok) return;
-    }
+    if (above.length) ctx.toast(t('multiview.covered', { layers: above.join(', ') }), 'warn');
     model.cells = cells;
     persist();
     // A failed grid request is reported by the command bridge; a missing handler (the backend is down) is not.

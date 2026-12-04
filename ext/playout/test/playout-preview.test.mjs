@@ -245,7 +245,7 @@ test(
     await page.shot('01-previews');
 
     // ── a preview-bus click stages the source on the bus layer ──
-    await page.eval(`document.querySelector('.sw-bus.preview .sw-src[data-source="input:cam2"]').click()`);
+    await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').click()`);
     await until(async () => {
       const v = await bus.kv.fetch('playout.main.layer.10.next');
       return v?.type === 'input' && v.input === 'cam2';

@@ -4,12 +4,13 @@
  * Helpers:   h(tag, props, ...children), rafThrottle(fn), clamp(), fmtNum()
  * Icons:     icon(name) / iconEl(value) — the one monochrome line set for every panel and action
  * Components: Btn(), IconBtn(), Field(), Card(), Grid(), Select()
- * Dialogs:   promptDialog() / confirmDialog() — native <dialog>, non-blocking
- * Popovers:  openMenu() / closeMenu(), placePicker(), pickerDismissed(), autocomplete()
+ * Prompts:   promptPopover(anchor) — one field in a popover, never a modal
+ * Popovers:  openMenu() / closeMenu(), contextMenu(), placePicker(), pickerDismissed(), autocomplete()
  * Drag&drop: cueDrag() / hasCueDrop() / cueDrop() — offer content (a song, a media file, a graphic)
- *            to the Rundown, which turns the dropped cue-item payload into a cue
+ *            to the Rundown, which turns the dropped cue-item payload into a cue; addCue() / onCueAdd()
+ *            do the same with a click (a "+" on the item)
  * Channels:  channelPicker(ctx, { ext, value, onChange, … })
- * Elements:  <sc-fader>  smooth vertical broadcast fader
+ * Elements:  <sc-fader>  smooth broadcast fader, vertical or orientation="horizontal" (a T-bar)
  *            <sc-meter>  level meter
  *            <sc-toggle> tally-style latching or momentary button
  *            <sc-led>    status lamp
@@ -126,11 +127,16 @@ export function closeMenu() {
  * Popup menu anchored to its trigger: a native popover="auto" (top layer, light dismiss, Esc),
  * placed in JS (script fallback included), arrow-key navigation via focusgroup (script fallback
  * without it). Keyboard opens focus the first item; closing returns focus to the trigger.
- * items: { label, icon?, title?, active?, disabled?, onClick } | { group } | { row: [{ icon, title, onClick, active?, danger? }] } | '-'.
+ * items: { label, icon?, title?, active?, disabled?, hold?, onClick } | { group } | { row: [{ icon, title, onClick, active?, danger? }] } | '-'.
+ * `at: { x, y }` opens it at a point (a right-click) instead of under the anchor; `detached` puts it in the body
+ * rather than after the anchor (an anchor inside a list, whose children and keys must not see the menu).
+ * `manual` drops the browser's light dismiss for a press outside, Esc or the window losing focus of its own: a menu
+ * opened mid-press (a right-click opens on the press, a long press before the lift) would otherwise close on release.
  */
-export function openMenu(anchor, items, { fromKeyboard = false } = {}) {
+export function openMenu(anchor, items, { fromKeyboard = false, at = null, detached = false, manual = false } = {}) {
   // Clicking the trigger of an open menu: light dismiss already closed it on pointerdown, so don't reopen.
-  if (pickerDismissed(anchor)) return;
+  // A manual menu has no toggling trigger: a second right-click on the same item opens it again.
+  if (!manual && pickerDismissed(anchor)) return;
   closeMenu();
   const run = (fn) => () => {
     menu.hidePopover();
@@ -153,16 +159,35 @@ export function openMenu(anchor, items, { fromKeyboard = false } = {}) {
             )
           : it.group
             ? h('div', { class: 'picker-group', 'aria-hidden': 'true' }, it.group)
-            : h(
-                'button',
-                { type: 'button', class: cx('picker-item', it.active && 'active'), title: it.title ?? '', disabled: !!it.disabled, onclick: run(it.onClick) },
-                h('span', { class: 'picker-ico', 'aria-hidden': 'true' }, iconEl(it.icon, { size: 14 })),
-                it.label,
-                it.hint ? h('span', { class: 'ac-hint' }, it.hint) : null,
-              ),
+            : (() => {
+                // `hold` marks a destructive item: press and hold (or hold Enter/Space), never a dialog.
+                const btn = h(
+                  'button',
+                  { type: 'button', class: cx('picker-item', it.active && 'active'), title: it.title ?? '', disabled: !!it.disabled, ...(it.hold ? {} : { onclick: run(it.onClick) }) },
+                  h('span', { class: 'picker-ico', 'aria-hidden': 'true' }, iconEl(it.icon, { size: 14 })),
+                  it.label,
+                  it.hint ? h('span', { class: 'ac-hint' }, it.hint) : null,
+                );
+                if (it.hold) holdable(btn, { onConfirm: run(it.onClick) });
+                return btn;
+              })(),
     ),
   );
-  const menu = h('div', { class: 'picker', popover: 'auto' }, group);
+  const menu = h('div', { class: 'picker', popover: manual ? 'manual' : 'auto' }, group);
+  const hide = () => menu.hidePopover();
+  menu.addEventListener('contextmenu', (e) => e.preventDefault()); // a right-click on the menu is not the page's
+  const onOutside = (e) => {
+    if (!menu.contains(e.target)) hide();
+  };
+  // Keys the menu takes go no further (the item's own keys, an arrow that would move the selection).
+  const onKey = (e) => {
+    if (e.key === 'Escape') hide();
+    // Opened by the pointer, the focus is still on the item: the arrows step into the menu.
+    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !menu.contains(document.activeElement)) items_().at(e.key === 'ArrowDown' ? 0 : -1)?.focus();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
   const items_ = () => [...group.querySelectorAll('button:not(:disabled)')];
   if (!hasFocusgroup) {
     group.setAttribute('role', 'menu');
@@ -184,25 +209,150 @@ export function openMenu(anchor, items, { fromKeyboard = false } = {}) {
     const b = e.target.closest('button');
     if (b && !b.disabled && document.activeElement !== b) b.focus({ focusVisible: false, preventScroll: true });
   });
+  // `toggle` fires a task later: the closing work waits for it, the opening work runs right after showPopover.
   menu.addEventListener('toggle', (e) => {
     anchor.setAttribute('aria-expanded', String(e.newState === 'open'));
-    if (e.newState === 'open') {
-      placePicker(anchor, menu);
-      if (fromKeyboard) (group.querySelector('.picker-item.active:not(:disabled)') ?? items_()[0])?.focus();
-      return;
-    }
+    if (e.newState === 'open') return;
     if (activePicker?.menu === menu) activePicker = null;
+    document.removeEventListener('pointerdown', onOutside, true);
+    document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('blur', hide);
     markPickerDismissed(anchor);
     if (menu.contains(document.activeElement) || document.activeElement === document.body) anchor.focus({ focusVisible: fromKeyboard, preventScroll: true });
     setTimeout(() => menu.remove(), 200); // after the close transition
   });
   anchor.setAttribute('aria-haspopup', 'menu');
-  anchor.after(menu); // right after its trigger: no implicit aria-details
+  if (detached) document.body.append(menu);
+  else anchor.after(menu); // right after its trigger: no implicit aria-details
   activePicker = { menu };
   menu.showPopover({ source: anchor }); // `source` = implicit anchor for CSS anchor positioning
-  return () => menu.hidePopover();
+  if (at) placePicker({ getBoundingClientRect: () => ({ left: at.x, right: at.x, top: at.y, bottom: at.y }) }, menu, { gap: 2 });
+  else placePicker(anchor, menu);
+  if (manual) {
+    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('blur', hide);
+  }
+  if (fromKeyboard) (group.querySelector('.picker-item.active:not(:disabled)') ?? items_()[0])?.focus();
+  return hide;
 }
 
+/**
+ * The context menu of an item (a cue, a song, a file): right-click opens it at the pointer, a long press opens it
+ * on touch and pen (where the browser fires no `contextmenu` of its own), and the keyboard's menu key or
+ * Shift+F10 opens it under the focused item. `items(e)` builds the entries when it opens (the same entries as
+ * openMenu); an empty list leaves the browser's own menu. Returns a disposer.
+ */
+export function contextMenu(el, items, { delay = 500 } = {}) {
+  let timer = null;
+  let start = null;
+  let pressedAt = -Infinity; // a long press and the browser's own contextmenu for it must open one menu
+  let swallowClick = false;
+  const open = (e, { at = null, fromKeyboard = false } = {}) => {
+    const list = items(e) ?? [];
+    if (!list.length) return false;
+    openMenu(el, list, { at, fromKeyboard, detached: true, manual: true });
+    return true;
+  };
+  const cancel = () => {
+    clearTimeout(timer);
+    timer = null;
+  };
+  const onContext = (e) => {
+    if (performance.now() - pressedAt < 800) return e.preventDefault(); // the long press already opened it
+    // A keyboard-made contextmenu has no pointer position worth using: anchor it to the item instead.
+    const keyboard = e.button !== 2 && !e.clientX && !e.clientY;
+    if (open(e, keyboard ? { fromKeyboard: true } : { at: { x: e.clientX, y: e.clientY } })) e.preventDefault();
+  };
+  const onDown = (e) => {
+    if (e.pointerType === 'mouse' || !e.isPrimary) return;
+    start = { x: e.clientX, y: e.clientY };
+    cancel();
+    timer = setTimeout(() => {
+      timer = null;
+      if (!open(e, { at: start })) return;
+      pressedAt = performance.now();
+      swallowClick = true; // the release must not also click the item
+    }, delay);
+  };
+  const onMove = (e) => {
+    if (timer && start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) cancel(); // a scroll or a drag
+  };
+  const onClick = (e) => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  el.addEventListener('contextmenu', onContext);
+  el.addEventListener('pointerdown', onDown);
+  el.addEventListener('pointermove', onMove);
+  el.addEventListener('pointerup', cancel);
+  el.addEventListener('pointercancel', cancel);
+  el.addEventListener('dragstart', cancel);
+  el.addEventListener('click', onClick, true);
+  return () => {
+    cancel();
+    el.removeEventListener('contextmenu', onContext);
+    el.removeEventListener('pointerdown', onDown);
+    el.removeEventListener('pointermove', onMove);
+    el.removeEventListener('pointerup', cancel);
+    el.removeEventListener('pointercancel', cancel);
+    el.removeEventListener('dragstart', cancel);
+    el.removeEventListener('click', onClick, true);
+  };
+}
+
+
+/**
+ * One-field prompt in a popover anchored to `anchor` (never a modal, never a backdrop): Enter submits,
+ * Escape or a light dismiss cancels. Resolves the raw string or null, so a single value (a link key, a
+ * name) never needs a modal over the show.
+ */
+export function promptPopover(anchor, { label = '', value = '', okLabel = 'OK', cancelLabel = 'Cancel' } = {}) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const input = h('input', { class: 'sc-input', type: 'text', value, autocomplete: 'off', spellcheck: false, 'aria-label': label });
+    const ok = h('button', { type: 'button', class: 'sc-btn sc-btn-primary sc-btn-sm' }, okLabel);
+    const cancel = h('button', { type: 'button', class: 'sc-btn sc-btn-sm' }, cancelLabel);
+    const pop = h(
+      'div',
+      { class: 'picker sc-prompt', popover: 'auto' },
+      label ? h('div', { class: 'sc-prompt-label' }, label) : null,
+      input,
+      h('div', { class: 'sc-prompt-actions' }, cancel, ok),
+    );
+    const finish = (v) => {
+      if (settled) return;
+      settled = true;
+      resolve(v);
+      pop.hidePopover();
+    };
+    ok.onclick = () => finish(input.value);
+    cancel.onclick = () => finish(null);
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(input.value);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(null);
+      }
+    });
+    pop.addEventListener('toggle', (e) => {
+      if (e.newState === 'closed') {
+        finish(null);
+        setTimeout(() => pop.remove(), 200);
+      }
+    });
+    anchor.after(pop);
+    pop.showPopover({ source: anchor });
+    placePicker(anchor, pop);
+    input.focus();
+    input.select();
+  });
+}
 
 /** Run at most once per `ms`; a call during the wait schedules one trailing run. */
 export function throttle(fn, ms) {
@@ -256,17 +406,23 @@ export function fmtNum(v, digits = 2) {
  * holdable(btn): press-and-hold-to-fire for destructive controls (blackout-adjacent buttons, kill, clear).
  * A plain click does nothing; the fill sweeps across the button while held and fires on completion.
  * Works with mouse, touch (long-press) and keyboard (hold Enter/Space). No margins, no dialogs.
+ * The pointer is captured while held, so a hand that drifts off a small control keeps the hold; releasing early
+ * or dragging clearly away (more than 24 px) cancels it. `onShort` runs when a press is released before it fired
+ * (a plain click), so a control can say that it needs a hold.
  */
-export function holdable(btn, { ms = 550, onConfirm } = {}) {
+export function holdable(btn, { ms = 550, onConfirm, onShort = null } = {}) {
   if (!btn || typeof onConfirm !== 'function') return btn;
   let timer = null;
   let raf = 0;
+  let origin = null;
   const paint = (p) => btn.style.setProperty('--hold', p.toFixed(4));
-  const stop = (fire) => {
+  const stop = (fire, { short = false } = {}) => {
     if (!timer) return;
     clearTimeout(timer);
     cancelAnimationFrame(raf);
     timer = null;
+    origin = null;
+    if (!fire && short) onShort?.();
     if (fire) {
       paint(1);
       onConfirm();
@@ -294,16 +450,27 @@ export function holdable(btn, { ms = 550, onConfirm } = {}) {
     if (e.button === 0) {
       e.preventDefault();
       start();
+      if (!timer) return;
+      origin = { x: e.clientX, y: e.clientY };
+      try {
+        btn.setPointerCapture(e.pointerId);
+      } catch {
+        /* a synthetic or already-released pointer: the hold still runs, it just is not captured */
+      }
     }
   });
-  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) btn.addEventListener(ev, () => stop(false));
+  btn.addEventListener('pointermove', (e) => {
+    if (origin && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 24) stop(false);
+  });
+  btn.addEventListener('pointerup', () => stop(false, { short: true }));
+  btn.addEventListener('pointercancel', () => stop(false));
   btn.addEventListener('keydown', (e) => {
     if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
       e.preventDefault();
       start();
     }
   });
-  btn.addEventListener('keyup', (e) => (e.key === 'Enter' || e.key === ' ') && stop(false));
+  btn.addEventListener('keyup', (e) => (e.key === 'Enter' || e.key === ' ') && stop(false, { short: true }));
   btn.addEventListener('contextmenu', (e) => timer && e.preventDefault()); // long-press on touch
   return btn;
 }
@@ -450,86 +617,6 @@ export function Select({ options = [], value, class: cls = '', ...rest } = {}) {
   input.addEventListener('blur', () => finish(true));
 }
 
-// ───────────────────────── modal dialogs ─────────────────────────
-// Native <dialog> in the shared square graphite theme (styles.css `.sc-dialog`). `showModal()` keeps the
-// page live — clock, meters, media playhead and the bus keep running — unlike window.prompt/confirm,
-// which block the tab's main thread and can drop fullscreen focus. Escape and a backdrop click cancel,
-// Enter submits the form, and the element is removed after it closes; the browser restores focus.
-
-let dialogSeq = 0;
-
-/** Build and show one modal; resolves 'ok' when the form is submitted, null on any kind of cancel. */
-function openDialog({ title, body, okLabel = 'OK', cancelLabel = 'Cancel', danger = false, onOpen = null }) {
-  return new Promise((resolve) => {
-    const titleId = `sc-dialog-title-${++dialogSeq}`;
-    const ok = h('button', { type: 'submit', class: cx('sc-btn', danger ? 'is-danger' : 'sc-btn-primary'), value: 'ok' }, okLabel);
-    const cancel = h('button', { type: 'button', class: 'sc-btn', onclick: () => dlg.close('cancel') }, cancelLabel);
-    const dlg = h(
-      'dialog',
-      { class: 'sc-dialog', 'aria-labelledby': titleId },
-      h(
-        'form',
-        { method: 'dialog', class: 'sc-dialog-form' },
-        h('div', { class: 'sc-dialog-head' }, h('h2', { id: titleId }, title)),
-        h('div', { class: 'sc-dialog-body' }, body),
-        h('div', { class: 'sc-dialog-actions' }, cancel, ok),
-      ),
-    );
-    // A backdrop click light-dismisses like Escape; a click inside the form never reaches the dialog.
-    dlg.addEventListener('click', (e) => e.target === dlg && dlg.close('cancel'));
-    // Explicit (the platform already does this): make the cancel path close with a known returnValue.
-    dlg.addEventListener('cancel', () => dlg.close('cancel'));
-    let settled = false;
-    const finish = (value) => {
-      if (settled) return;
-      settled = true;
-      resolve(value);
-    };
-    dlg.addEventListener('close', () => {
-      finish(dlg.returnValue === 'ok' ? 'ok' : null);
-      dlg.remove();
-    });
-    document.body.append(dlg);
-    try {
-      dlg.showModal();
-    } catch {
-      dlg.remove();
-      return finish(null);
-    }
-    if (onOpen) onOpen();
-    else (danger ? cancel : ok).focus();
-  });
-}
-
-/**
- * promptDialog: one labelled text input in a modal. Resolves the raw string on OK (callers trim and
- * validate) or null when cancelled. The input is focused with its text selected, Enter submits.
- */
-export async function promptDialog({ title, label = '', value = '', okLabel = 'OK', cancelLabel = 'Cancel' } = {}) {
-  const input = h('input', { class: 'sc-input', type: 'text', value, autocomplete: 'off', spellcheck: false });
-  const body = label ? h('div', { class: 'sc-field' }, h('span', { class: 'sc-field-label' }, label), h('div', { class: 'sc-field-control' }, input)) : input;
-  const result = await openDialog({
-    title,
-    body,
-    okLabel,
-    cancelLabel,
-    onOpen: () => {
-      input.focus();
-      input.select();
-    },
-  });
-  return result === 'ok' ? input.value : null;
-}
-
-/**
- * confirmDialog: a question with Cancel / OK. Resolves true only on OK. `danger` marks the action
- * destructive (red label) and focuses Cancel, so a stray Enter does not fire it.
- */
-export async function confirmDialog({ title, message = '', okLabel = 'Confirm', cancelLabel = 'Cancel', danger = false } = {}) {
-  const result = await openDialog({ title, body: h('p', { class: 'sc-dialog-message' }, message), okLabel, cancelLabel, danger });
-  return result === 'ok';
-}
-
 // ───────────────────────── cue drag & drop ─────────────────────────
 
 /**
@@ -551,6 +638,24 @@ export function cueDrag(e, payload) {
 
 /** Is this drag a cue drop? Data is unreadable during dragover, so only the type is checked. */
 export const hasCueDrop = (e) => !!e.dataTransfer?.types?.includes(CUE_DROP);
+
+/**
+ * "Add to the rundown" without a drag: a panel that offers content calls addCue(payload) with the same payload
+ * it drags; a panel that collects cues (the Rundown) registers with onCueAdd(fn) while it is mounted. Neither
+ * names the other. The last registered collector wins; addCue resolves what it returned ({ title, rundown }),
+ * or null when no collector is mounted in this page or it refused the payload.
+ */
+const cueSinks = new Set();
+export function onCueAdd(fn) {
+  cueSinks.add(fn);
+  return () => cueSinks.delete(fn);
+}
+export const canAddCue = () => cueSinks.size > 0;
+export async function addCue(payload) {
+  const sink = [...cueSinks].at(-1);
+  if (!sink) return null;
+  return (await sink(payload)) || null;
+}
 
 /** The dropped cue payload ({ item, … }), or null. */
 export function cueDrop(e) {
@@ -859,38 +964,46 @@ export function channelPicker(
       if (items.length) items.push('-');
       items.push({ icon: 'edit', label: labels.rename ?? 'Rename', onClick: () => (rename ? rename(rec) : defaultRename(rec)) });
       if (menuAfter) items.push(...(menuAfter(api) ?? []));
-      items.push('-', { icon: 'trash', label: labels.remove ?? 'Remove', onClick: () => (remove ? remove(rec) : defaultRemove(rec)) });
+      items.push('-', { icon: 'trash', label: labels.remove ?? 'Remove', hold: true, onClick: () => (remove ? remove(rec) : defaultRemove(rec)) });
     } else if (menuAfter) {
       items.push(...(menuAfter(api) ?? []));
     }
     return items;
   };
 
-  async function defaultRename(rec) {
-    const next = await promptDialog({
-      title: labels.rename ?? 'Rename',
-      label: labels.renamePrompt ?? 'Name',
-      value: nameOf(rec),
-      okLabel: labels.ok ?? 'OK',
-      cancelLabel: labels.cancel ?? 'Cancel',
+  /** Rename in place: the header select swaps for an input until Enter/Escape (the form the OGraf panel uses). */
+  function defaultRename(rec) {
+    const el = select.el;
+    const input = Object.assign(document.createElement('input'), { className: 'sc-input grow', value: nameOf(rec), spellcheck: false, 'aria-label': labels.renamePrompt ?? labels.rename ?? 'Name' });
+    el.before(input);
+    el.hidden = true;
+    input.focus();
+    input.select();
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      const name = input.value.trim();
+      input.remove();
+      el.hidden = false;
+      el.focus();
+      if (commit && name && name !== nameOf(rec)) write(rec.id, { name });
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      }
     });
-    if (next == null) return;
-    const name = next.trim();
-    if (name && name !== rec.name) write(rec.id, { name });
+    input.addEventListener('blur', () => finish(true));
   }
 
-  async function defaultRemove(rec) {
-    const message = typeof labels.removeConfirm === 'function' ? labels.removeConfirm(nameOf(rec)) : labels.removeConfirm;
-    if (message) {
-      const ok = await confirmDialog({
-        title: labels.remove ?? 'Remove',
-        message,
-        okLabel: labels.remove ?? 'Remove',
-        cancelLabel: labels.cancel ?? 'Cancel',
-        danger: true,
-      });
-      if (!ok) return;
-    }
+  function defaultRemove(rec) {
+    // The menu item holds before it fires (no dialog); the record can be re-created from the menu.
     write(rec.id, null);
   }
 
@@ -924,10 +1037,17 @@ const FADER_CSS = sheet(`
 .readout { font:600 11px/1 var(--mono, ui-monospace, monospace); color:var(--text, #f2f2f2); font-variant-numeric:tabular-nums; min-width:4ch; text-align:center; white-space:nowrap; }
 .label { font:600 10px/1.1 var(--sans, system-ui); letter-spacing:.06em; text-transform:uppercase; color:var(--text-dim, #a0a0a0); max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .label:empty { display:none; }
+/* horizontal: readout, track, label in a row; 0 at the left */
+:host([orientation=horizontal]) { flex-direction:row; width:100%; height:44px; min-height:0; gap:8px; }
+:host([orientation=horizontal]) .tw { flex:1; height:100%; width:auto; min-width:0; padding:0 12px; align-items:center; cursor:ew-resize; }
+:host([orientation=horizontal]) .track { width:100%; height:4px; }
+:host([orientation=horizontal]) .fill { top:0; bottom:0; left:0; right:auto; width:calc(var(--p,0) * 100%); height:auto; }
+:host([orientation=horizontal]) .thumb { top:50%; left:calc(var(--p,0) * 100%); bottom:auto; width:16px; height:32px; transform:translate(-50%, -50%); }
+:host([orientation=horizontal]) .thumb::after { left:50%; right:auto; top:4px; bottom:4px; width:2px; height:auto; margin:0 0 0 -1px; }
 `);
 
 class ScFader extends HTMLElement {
-  static observedAttributes = ['value', 'label', 'format'];
+  static observedAttributes = ['value', 'label', 'format', 'orientation'];
   #value = 0;
   #dragging = false;
   #holdUntil = 0;
@@ -994,6 +1114,10 @@ class ScFader extends HTMLElement {
     return clamp(this.#value);
   }
 
+  get #horizontal() {
+    return this.getAttribute('orientation') === 'horizontal';
+  }
+
   #set(v, emit, change = false) {
     const clamped = clamp(v);
     if (clamped === this.#value) return;
@@ -1025,7 +1149,7 @@ class ScFader extends HTMLElement {
   #renderStatic() {
     this.setAttribute('aria-valuemin', '0');
     this.setAttribute('aria-valuemax', '1');
-    this.setAttribute('aria-orientation', 'vertical');
+    this.setAttribute('aria-orientation', this.#horizontal ? 'horizontal' : 'vertical');
   }
 
   #onDown = (e) => {
@@ -1035,19 +1159,22 @@ class ScFader extends HTMLElement {
     e.preventDefault();
     this.focus({ preventScroll: true });
     const rect = this.#els.track.getBoundingClientRect();
-    const len = rect.height || 1;
+    const horizontal = this.#horizontal;
+    const len = (horizontal ? rect.width : rect.height) || 1;
+    // the pointer's position along the track, growing toward 1 (up, or right when horizontal)
+    const along = (ev) => (horizontal ? ev.clientX : -ev.clientY);
     let acc = this.#norm;
     if (!path.includes(this.#els.thumb)) {
-      acc = clamp(1 - (e.clientY - rect.top) / len);
+      acc = clamp(horizontal ? (e.clientX - rect.left) / len : 1 - (e.clientY - rect.top) / len);
       this.#set(acc, true);
     }
-    let last = e.clientY;
+    let last = along(e);
     this.#dragging = true;
     this.#els.tw.classList.add('dragging');
     this.setPointerCapture(e.pointerId);
     const move = (ev) => {
-      const delta = ((last - ev.clientY) / len) * (ev.shiftKey ? 0.1 : 1);
-      last = ev.clientY;
+      const delta = ((along(ev) - last) / len) * (ev.shiftKey ? 0.1 : 1);
+      last = along(ev);
       acc = clamp(acc + delta);
       this.#set(acc, true);
     };

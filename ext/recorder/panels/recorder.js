@@ -6,7 +6,7 @@
  * play/stop, filter, follow, save and a held clear. The Patterns toggle opens the watched-key list: inline
  * rename, add and remove, written straight to `recorder.patterns`.
  */
-import { h, inlineEdit, promptDialog } from '@studio/ui-kit';
+import { h, inlineEdit } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { isValidSubject } from '@studio/subject';
 import { CSS } from '../style.js';
@@ -247,7 +247,7 @@ export function mount(el, ctx) {
   // ───────────────────────── patterns ─────────────────────────
   const savePatterns = (next) => {
     const entry = ctx.kv.entry('recorder.patterns');
-    ctx.kv.write('recorder.patterns', next, { expect: entry?.revision, message: t('patterns.conflict') });
+    return ctx.kv.write('recorder.patterns', next, { expect: entry?.revision, message: t('patterns.conflict') });
   };
 
   const renamePattern = (from, to) => {
@@ -272,26 +272,20 @@ export function mount(el, ctx) {
     savePatterns(patterns.filter((p) => p !== pattern));
   };
 
+  // No prompt: the new pattern is a row with a default value, renamed in place (the same inlineEdit as
+  // an existing one). Duplicates are refused, so the default is the first free common pattern.
+  const PATTERN_DEFAULTS = ['>', 'lyrics.>', 'media.>', 'dmx.>', 'channel.>', 'event.>', 'layout.>'];
   const addPattern = async () => {
-    const value = await promptDialog({
-      title: t('patterns.addTitle'),
-      label: t('patterns.pattern'),
-      value: '',
-      okLabel: t('patterns.add'),
-      cancelLabel: t('common.cancel'),
-    });
-    if (value == null || disposed) return;
-    const pattern = value.trim();
-    if (!pattern) return;
-    if (!isValidSubject(pattern, true)) {
-      ctx.toast?.(t('patterns.invalid'), 'error');
-      return;
+    const pattern = PATTERN_DEFAULTS.find((p) => !patterns.includes(p));
+    if (!pattern) return void ctx.toast?.(t('patterns.full'), 'warn');
+    await savePatterns([...patterns, pattern]);
+    // The row is drawn when the KV watch echoes the write, which can be after the write resolves: wait for it
+    // (about half a second at most; a failed write never draws it) and open it for renaming.
+    for (let i = 0; i < 30 && !disposed; i++) {
+      const row = patternList.querySelector(`.rec-pattern[data-pattern="${globalThis.CSS.escape(pattern)}"]`);
+      if (row) return editPattern(row, pattern);
+      await new Promise((r) => requestAnimationFrame(r));
     }
-    if (patterns.includes(pattern)) {
-      ctx.toast?.(t('patterns.duplicate'), 'error');
-      return;
-    }
-    savePatterns([...patterns, pattern]);
   };
 
   const editPattern = (host, pattern) => {
@@ -308,6 +302,7 @@ export function mount(el, ctx) {
       {
         type: 'button',
         class: 'rec-pattern',
+        'data-pattern': pattern,
         title: t('patterns.rename'),
         onclick: () => editPattern(name, pattern),
         onkeydown: (e) => {
@@ -319,7 +314,14 @@ export function mount(el, ctx) {
       pattern,
     );
     // Removing a watched pattern is destructive: press and hold, like every other remove in the shell.
-    return h('div', { class: 'sc-row' }, name, h('div', { class: 'sc-row-acts' }, ctx.ui.IconBtn({ icon: 'trash', title: t('patterns.remove'), hold: true, onClick: () => removePattern(pattern) })));
+    const row = h('div', { class: 'sc-row' }, name, h('div', { class: 'sc-row-acts' }, ctx.ui.IconBtn({ icon: 'trash', title: t('patterns.remove'), hold: true, onClick: () => removePattern(pattern) })));
+    // The row's context menu (right-click, a long press, the menu key).
+    ctx.ui.contextMenu(row, () => [
+      { icon: 'edit', label: t('patterns.rename'), onClick: () => editPattern(name, pattern) },
+      '-',
+      { icon: 'trash', label: t('patterns.remove'), hold: true, onClick: () => removePattern(pattern) },
+    ]);
+    return row;
   };
 
   const patternCount = h('span', { class: 'rec-patterns-count' });

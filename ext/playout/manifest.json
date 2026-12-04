@@ -213,6 +213,7 @@
     "playout.*.layer.*.mix": {
       "type": "number",
       "titleKey": "schemas.layer.mix",
+      "x-ui": { "unit": "%", "factor": 100 },
       "descriptionKey": "schemas.layer.mix.description",
       "minimum": 0,
       "maximum": 1,
@@ -235,6 +236,7 @@
     "playout.*.layer.*.speed": {
       "type": "number",
       "titleKey": "schemas.layer.speed",
+      "x-ui": { "unit": "×", "scale": "log", "origin": 1 },
       "minimum": 0.25,
       "maximum": 4,
       "default": 1
@@ -269,6 +271,7 @@
         "x": {
           "type": "number",
           "titleKey": "schemas.transform.x",
+          "x-ui": { "xy": "y", "pairTitleKey": "schemas.transform.position" },
           "default": 0
         },
         "y": {
@@ -291,6 +294,7 @@
         "anchorX": {
           "type": "number",
           "titleKey": "schemas.transform.anchorX",
+          "x-ui": { "xy": "anchorY", "pairTitleKey": "schemas.transform.anchor" },
           "default": 0
         },
         "anchorY": {
@@ -312,6 +316,7 @@
             "left": {
               "type": "number",
               "titleKey": "schemas.transform.left",
+              "x-ui": { "unit": "%", "factor": 100 },
               "minimum": 0,
               "maximum": 1,
               "default": 0
@@ -319,6 +324,7 @@
             "top": {
               "type": "number",
               "titleKey": "schemas.transform.top",
+              "x-ui": { "unit": "%", "factor": 100 },
               "minimum": 0,
               "maximum": 1,
               "default": 0
@@ -326,6 +332,7 @@
             "right": {
               "type": "number",
               "titleKey": "schemas.transform.right",
+              "x-ui": { "unit": "%", "factor": 100 },
               "minimum": 0,
               "maximum": 1,
               "default": 0
@@ -333,6 +340,7 @@
             "bottom": {
               "type": "number",
               "titleKey": "schemas.transform.bottom",
+              "x-ui": { "unit": "%", "factor": 100 },
               "minimum": 0,
               "maximum": 1,
               "default": 0
@@ -342,6 +350,7 @@
         "opacity": {
           "type": "number",
           "titleKey": "schemas.transform.opacity",
+          "x-ui": { "unit": "%", "factor": 100 },
           "minimum": 0,
           "maximum": 1,
           "default": 1
@@ -411,6 +420,7 @@
         "openThreshold": {
           "type": "number",
           "titleKey": "schemas.gate.openThreshold",
+          "x-ui": { "meter": true },
           "minimum": -120,
           "maximum": 0,
           "default": -40
@@ -418,6 +428,7 @@
         "closeThreshold": {
           "type": "number",
           "titleKey": "schemas.gate.closeThreshold",
+          "x-ui": { "unit": "dB", "rangeEnd": "openThreshold", "pairTitleKey": "schemas.gate.thresholds", "meter": true },
           "descriptionKey": "schemas.gate.closeThreshold.description",
           "minimum": -120,
           "maximum": 0,
@@ -486,6 +497,7 @@
         "threshold": {
           "type": "number",
           "titleKey": "schemas.comp.threshold",
+          "x-ui": { "meter": true },
           "descriptionKey": "schemas.comp.threshold.description",
           "minimum": -60,
           "maximum": 0,
@@ -597,6 +609,7 @@
               "frequency": {
                 "type": "number",
                 "titleKey": "schemas.eq.band.frequency",
+                "x-ui": { "scale": "log" },
                 "minimum": 20,
                 "maximum": 20000,
                 "default": 100
@@ -611,6 +624,7 @@
               "q": {
                 "type": "number",
                 "titleKey": "schemas.eq.band.q",
+                "x-ui": { "scale": "log" },
                 "minimum": 0.1,
                 "maximum": 10,
                 "default": 1
@@ -1942,6 +1956,7 @@
         "duration": {
           "type": "number",
           "titleKey": "schemas.duration",
+          "x-ui": { "widget": "duration" },
           "minimum": 0,
           "default": 0
         },
@@ -2008,6 +2023,7 @@
         "duration": {
           "type": "number",
           "titleKey": "schemas.duration",
+          "x-ui": { "widget": "duration" },
           "minimum": 0,
           "default": 500
         },
@@ -2019,7 +2035,8 @@
           "titleKey": "schemas.transition.color",
           "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
           "x-ui": {
-            "widget": "color"
+            "widget": "color",
+            "alpha": false
           },
           "descriptionKey": "schemas.transition.color.description"
         },
@@ -2038,12 +2055,14 @@
             "softness": {
               "type": "number",
               "titleKey": "schemas.transition.wipe.softness",
+              "x-ui": { "unit": "%", "factor": 100 },
               "minimum": 0,
               "maximum": 1
             },
             "border": {
               "type": "number",
               "titleKey": "schemas.transition.wipe.border",
+              "x-ui": { "unit": "%", "factor": 100 },
               "minimum": 0,
               "maximum": 1
             },

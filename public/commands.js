@@ -206,7 +206,13 @@ export function run(id, arg) {
 export const markUsed = (element) => {
   if (!(element instanceof Element)) return;
   lastUsed.set(element, performance.now());
-  lastPanel = panelOf(element);
+  const next = panelOf(element);
+  // The pane holding that panel is marked .is-current (styles.css frames it), so the operator sees where keys go.
+  if (next !== lastPanel) {
+    lastPanel?.closest('.pane')?.classList.remove('is-current');
+    next?.closest('.pane')?.classList.add('is-current');
+  }
+  lastPanel = next;
 };
 
 let installed = false;
@@ -222,13 +228,16 @@ export function install() {
     },
     true,
   );
+  // Tabbing into a panel makes it the current one too (keyboard-only operation).
+  window.addEventListener('focusin', (e) => markUsed(panelOf(e.target)), true);
   window.addEventListener(
     'keydown',
     (e) => {
       if (state.capturing || e.defaultPrevented || e.isComposing) return;
       const t = e.target;
-      // While typing, only chorded shortcuts (Ctrl/Alt/Meta) apply; never inside open menus.
-      if ((typingTarget(t) && !e.ctrlKey && !e.altKey && !e.metaKey) || t?.closest?.('.picker')) return;
+      // While typing, only chorded shortcuts (Ctrl/Alt/Meta) apply; never while a menu is open (a context menu
+      // leaves the focus on its item, and its Esc and arrows are the menu's).
+      if ((typingTarget(t) && !e.ctrlKey && !e.altKey && !e.metaKey) || t?.closest?.('.picker') || document.querySelector?.('.picker:popover-open')) return;
       const combo = comboFromEvent(e);
       if (!combo) return;
       let best = null;

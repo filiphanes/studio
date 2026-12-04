@@ -160,29 +160,55 @@ window.addEventListener('popstate', () => {
   if (id && id !== presetId.val && layoutMap.has(id)) applyPreset(id, { push: false });
 });
 
-async function saveAs(source = null) {
+/**
+ * Duplicate a layout under a name: the tab strip's "+" becomes an input in place (Enter creates,
+ * Escape cancels), so no dialog covers the show while it is open.
+ */
+function saveAs(source = null) {
   if (locked.val) return;
+  const addBtn = document.querySelector('.ltab-add');
+  if (!addBtn || document.querySelector('.ltab-input')) return;
   const current = source ?? layoutMap.get(presetId.val);
-  const name = (
-    await uiKit.promptDialog({
-      title: t('layouts.add'),
-      label: t('layouts.name'),
-      value: t('layouts.copyName', { name: current ? layoutName(current) : t('layouts.defaultName') }),
-      okLabel: t('common.save'),
-      cancelLabel: t('common.cancel'),
-    })
-  )?.trim();
-  if (!name) return;
-  const id = idFrom(name, layoutMap.keys(), { fallback: 'layout' });
-  const layout = { id, name, order: 50, tree: source?.tree ? structuredClone(source.tree) : engine.getTree(), updated: Date.now() };
-  flushSave();
-  try {
-    layoutMap.set(id, layout);
-    await bus.kv.put(`layout.${id}`, layout);
-    applyPreset(id);
-  } catch (err) {
-    toast(t('layouts.saveFailed', { error: err.message }), 'error');
-  }
+  const input = Object.assign(document.createElement('input'), {
+    className: 'sc-input ltab-input',
+    value: t('layouts.copyName', { name: current ? layoutName(current) : t('layouts.defaultName') }),
+    spellcheck: false,
+    'aria-label': t('layouts.name'),
+  });
+  addBtn.before(input);
+  addBtn.hidden = true;
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (commit) => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim();
+    input.remove();
+    addBtn.hidden = false;
+    if (!commit || !name) return;
+    const id = idFrom(name, layoutMap.keys(), { fallback: 'layout' });
+    const layout = { id, name, order: 50, tree: source?.tree ? structuredClone(source.tree) : engine.getTree(), updated: Date.now() };
+    flushSave();
+    try {
+      layoutMap.set(id, layout);
+      await bus.kv.put(`layout.${id}`, layout);
+      applyPreset(id);
+    } catch (err) {
+      toast(t('layouts.saveFailed', { error: err.message }), 'error');
+    }
+  };
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      finish(true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      finish(false);
+    }
+  });
+  input.addEventListener('blur', () => finish(true));
 }
 
 function renameLayout(layout, name) {
@@ -192,16 +218,9 @@ function renameLayout(layout, name) {
   bus.kv.put(`layout.${layout.id}`, { ...layoutMap.get(layout.id), name, i18n: null, updated: Date.now() }).catch((err) => toast(err.message, 'error'));
 }
 
+// Deleting a layout is destructive, so the tab's ✕ (and the menu item) holds instead of asking.
 async function deleteLayout(layout) {
   if (locked.val || layoutMap.size <= 1) return;
-  const ok = await uiKit.confirmDialog({
-    title: t('layouts.delete'),
-    message: t('layouts.confirmDelete', { name: layoutName(layout) }),
-    okLabel: t('common.delete'),
-    cancelLabel: t('common.cancel'),
-    danger: true,
-  });
-  if (!ok) return;
   if (layoutMap.size <= 1 || !layoutMap.has(layout.id)) return;
   clearTimeout(saveTimer);
   savePending = null;
@@ -211,14 +230,6 @@ async function deleteLayout(layout) {
 /** Restore one built-in layout to the hub's embedded factory record, for every station. */
 async function resetBuiltInLayout(layout) {
   if (locked.val || !layout.builtIn) return;
-  const ok = await uiKit.confirmDialog({
-    title: t('layouts.resetBuiltIn'),
-    message: t('layouts.resetConfirm', { name: layoutName(layout) }),
-    okLabel: t('layouts.resetBuiltIn'),
-    cancelLabel: t('common.cancel'),
-    danger: true,
-  });
-  if (!ok) return;
   flushSave();
   clearTimeout(saveTimer);
   savePending = null;
@@ -514,9 +525,9 @@ function openLayoutMenu(anchor, layout, fromKeyboard = false) {
         },
       },
       { icon: 'copy', label: t('layouts.duplicate'), disabled: locked.val, onClick: () => saveAs(layout) },
-      ...(layout.builtIn ? [{ icon: 'reset', label: t('layouts.resetBuiltIn'), disabled: locked.val, onClick: () => resetBuiltInLayout(layout) }] : []),
+      ...(layout.builtIn ? [{ icon: 'reset', label: t('layouts.resetBuiltIn'), hold: true, disabled: locked.val, onClick: () => resetBuiltInLayout(layout) }] : []),
       '-',
-      { icon: 'trash', label: t('layouts.delete'), disabled: locked.val || layouts.val.length <= 1, onClick: () => deleteLayout(layout) },
+      { icon: 'trash', label: t('layouts.delete'), hold: true, disabled: locked.val || layouts.val.length <= 1, onClick: () => deleteLayout(layout) },
     ],
     { fromKeyboard },
   );
@@ -575,7 +586,8 @@ const LayoutTabs = () =>
                 }
               },
               ondragstart: (e) => {
-                if (locked.val || e.target.closest('.ltab-x')) {
+                // dragstart targets the <a>, never the ✕: a hold in progress on the ✕ must not turn into a drag.
+                if (locked.val || e.currentTarget.querySelector('.ltab-x.holding')) {
                   e.preventDefault();
                   return;
                 }
@@ -613,18 +625,24 @@ const LayoutTabs = () =>
             },
             span({ class: 'ltab-name' }, layoutName(l)),
             active && layouts.val.length > 1
-              ? span(
-                  {
-                    class: 'ltab-x',
-                    role: 'button',
-                    title: t('layouts.delete'),
-                    onclick: (e) => {
-                      e.preventDefault(); // the tab is an <a>: deleting must not navigate away mid-dialog
-                      e.stopPropagation();
-                      deleteLayout(l);
+              ? ((x) =>
+                  // Hold to delete: the ✕ fills red while pressed (no confirm dialog over the show); a plain
+                  // click says so in a toast instead of doing nothing.
+                  (uiKit.holdable(x, { onConfirm: () => deleteLayout(l), onShort: () => toast(t('layouts.deleteHold'), 'info') }), x))(
+                  span(
+                    {
+                      class: 'ltab-x',
+                      role: 'button',
+                      tabindex: '0',
+                      title: t('layouts.deleteHold'),
+                      // The tab is an <a>: a click on the ✕ must never navigate (the hold does the delete).
+                      onclick: (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      },
                     },
-                  },
-                  uiKit.iconEl('close', { size: 11 }),
+                    uiKit.iconEl('close', { size: 11 }),
+                  ),
                 )
               : null,
           );

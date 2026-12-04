@@ -100,7 +100,7 @@ export function transport(ctx, id) {
   const run = (command) => ctx.commands.run(`${id}.${command}`);
   const prev = ctx.header.addButton({ icon: 'chevronLeft', title: t('common.prevTitle'), onClick: () => run('prev') });
   const next = ctx.header.addButton({ icon: 'chevronRight', label: t('common.next'), title: t('common.nextTitle'), variant: 'go', onClick: () => run('next') });
-  const blank = ctx.header.addButton({ icon: 'stop', label: t('common.blank'), title: t('common.blankTitle'), variant: 'danger', onClick: () => run('blank') });
+  const blank = ctx.header.addButton({ icon: 'eye', label: t('common.blank'), title: t('common.blankTitle'), variant: 'danger', onClick: () => run('blank') });
   const clear = ctx.header.addButton({ icon: 'stop', title: t('common.clear'), hold: true, onClick: () => run('clear') });
   const syncTitles = () => {
     prev.setTitle(ctx.commands.titleFor(t('common.prevTitle'), `${id}.prev`));
@@ -110,5 +110,11 @@ export function transport(ctx, id) {
   };
   syncTitles();
   ctx.commands.onChange(syncTitles); // released with the panel's ctx
-  return { setBlank: (v) => blank.setActive(!!v) };
+  // The eye shows what BLANK does: open while the output shows, crossed out while it is blanked.
+  return {
+    setBlank: (v) => {
+      blank.setActive(!!v);
+      blank.setIcon(v ? 'eyeOff' : 'eye');
+    },
+  };
 }

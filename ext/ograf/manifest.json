@@ -38,12 +38,6 @@
         ],
         "module": "inspect/source.js"
       }
-    },
-    "library.source": {
-      "graphics": {
-        "icon": "grid",
-        "module": "library/graphics.js"
-      }
     }
   },
   "backend": "backend.js",

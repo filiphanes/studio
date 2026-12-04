@@ -76,7 +76,10 @@ export function linkTargets(kv) {
     return recordKeys(kv, rec).map(({ key, channel }) => ({
       liveKey: key,
       label: rec.pattern.includes('*') && channel?.name ? `${title} · ${channel.name}` : title,
-      fields: rec.fields.map((f) => ({ path: f.path, label: f.titleKey ? translate(f.titleKey) : f.title ?? f.path })),
+      fields: rec.fields.map((f) => {
+        const label = f.titleKey ? translate(f.titleKey) : null; // a derived key may have no catalog entry
+        return { path: f.path, label: label && label !== f.titleKey ? label : (f.title ?? f.path) };
+      }),
       visibility: rec.visibility,
     }));
   });

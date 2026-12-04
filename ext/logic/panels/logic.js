@@ -14,7 +14,6 @@
 export const icon = 'actions'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
 export const role = 'configure';
 
-import { promptDialog } from '@studio/ui-kit';
 import { idFrom } from '@studio/subject';
 import { CSS } from '../style.js';
 import { emptyRule, outputLabel, preview, ruleKey } from '../common.js';
@@ -223,16 +222,12 @@ export function mount(el, ctx) {
     }
   };
 
+  // No prompt: the function is created with a default name and opened, where its name is edited in place.
   const createRule = async () => {
-    const name = await promptDialog({
-      title: t('addTitle'),
-      label: t('name'),
-      value: t('newName'),
-      okLabel: t('add'),
-      cancelLabel: t('common.cancel'),
-    });
-    if (name == null || !name.trim()) return;
-    const title = name.trim().slice(0, 80);
+    const base = t('newName');
+    let title = base;
+    for (let n = 2; [...rules.values()].some((r) => r.name === title); n++) title = `${base} ${n}`;
+    title = title.slice(0, 80);
     const id = idFrom(title, [...rules.keys()], { fallback: 'function' });
     try {
       const record = emptyRule(title);
@@ -427,6 +422,20 @@ export function mount(el, ctx) {
     );
     if (isOpen) head.append(en, toggle, nameInput, status, run, actions);
     else head.append(en, toggle, run, actions);
+    // The head's context menu (right-click, a long press, the menu key): the row's buttons in one list.
+    ctx.ui.contextMenu(head, (e) =>
+      e.target.closest?.('input, textarea')
+        ? [] // the name field keeps the browser's own menu (copy, paste)
+        : [
+            { icon: 'play', label: t('run'), onClick: () => runRule(id) },
+            { icon: 'check', label: t('test'), onClick: () => runRule(id, { test: true, open: true }) },
+            { icon: isOpen ? 'chevronDown' : 'chevronRight', label: t(isOpen ? 'collapse' : 'open'), onClick: () => toggleOpen(id) },
+            { icon: 'dot', label: t((id === openId && draft ? draft.enabled : rule.enabled) ? 'disable' : 'enable'), onClick: () => toggleEnabled(id) },
+            { icon: 'copy', label: t('duplicate'), onClick: () => duplicate(id) },
+            '-',
+            { icon: 'trash', label: t('delete'), hold: true, onClick: () => remove(id) },
+          ],
+    );
     const body = div({ class: 'lg-fn-body', id: `lg-body-${id}`, hidden: !isOpen });
     root.append(head, body);
     rowViews.set(id, { root, nameEl, nameInput, statusEl: status, enBtn: en, body });
@@ -709,8 +718,29 @@ export function mount(el, ctx) {
   statusTimer = setInterval(loadStatus, 1000);
   loadStatus();
 
+  // Another pane of this browser asks to open a function (public/param-links.js: a parameter's "ƒ" menu). The
+  // record may arrive a moment after the request, so an unknown id waits for its first watch delivery.
+  let revealCh = null;
+  try {
+    revealCh = new BroadcastChannel('studio-logic');
+    revealCh.onmessage = (e) => {
+      const id = e.data?.type === 'reveal' && typeof e.data.id === 'string' ? e.data.id : null;
+      if (!id || disposed) return;
+      const tryOpen = (n = 0) => {
+        if (rules.has(id)) {
+          if (openId !== id) setOpen(id);
+          requestAnimationFrame(() => rowViews.get(id)?.body?.scrollIntoView?.({ block: 'nearest' }));
+        } else if (n < 20) setTimeout(() => tryOpen(n + 1), 100);
+      };
+      tryOpen();
+    };
+  } catch {
+    /* no BroadcastChannel */
+  }
+
   ctx.addDisposer(() => {
     disposed = true;
+    revealCh?.close();
     clearTimeout(saveTimer);
     clearInterval(statusTimer);
     offRules();

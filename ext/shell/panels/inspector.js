@@ -82,7 +82,6 @@ export function mount(el, ctx) {
     mounted?.dispose();
     mounted = null;
     body.replaceChildren();
-    ctx.setTitle?.(t('panels.inspector'));
     if (entry) {
       const view = h('div', { class: 'sc-view' });
       body.append(view);

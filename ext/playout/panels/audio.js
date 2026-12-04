@@ -1,5 +1,5 @@
 /**
- * Playout Audio panel: the master strip and one channel strip per layer of the selected channel.
+ * Playout Audio panel: the master strip on top and one vertical channel strip (a mixer column) per layer.
  *
  * State is the audio contract: `playout.<c>.master`, `playout.<c>.masterProcessor`, and
  * `playout.<c>.layer.<n>.volume|gate|comp|eq`. Every control writes its key; the faders write latest-wins, so
@@ -48,25 +48,28 @@ const CSS = `
 .ap-loud-v { font:700 13px/1 var(--mono); color:var(--text); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ap-loud-cell.silent .ap-loud-v { color:var(--text-faint); }
 
-.ap-scroll { display:flex; flex-direction:column; gap:1px; }
-.ap-rows { display:flex; flex-direction:column; gap:1px; }
-.ap-row { position:relative; display:grid; grid-template-columns:28px minmax(0, 1fr) 48px 12px; align-items:stretch; gap:1px;
-  min-height:64px; background:var(--panel); border:1px solid var(--border); border-radius:0; cursor:pointer; }
+/* Layer strips are mixer columns side by side (top layer on the left), each a vertical fader and meter
+   over the strip's full height; a channel with many layers scrolls sideways. */
+.ap-scroll { display:flex; flex-direction:column; overflow:auto; }
+.ap-rows { flex:1 0 auto; display:flex; flex-direction:row; align-items:stretch; gap:1px; min-height:210px; padding:1px; }
+.ap-rows:empty { display:none; }
+.ap-row { position:relative; flex:none; display:flex; flex-direction:column; align-items:stretch; width:76px; min-height:0;
+  background:var(--panel); border:1px solid var(--border); border-radius:0; cursor:pointer; }
 .ap-row.is-sel { background:var(--select); }
 .ap-row:focus-visible, .ap-master:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 /* On air is the red bar and tint; the selected strip keeps its blue tint under the tally tint. */
 .ap-row.is-live { background:color-mix(in srgb, var(--tally) 12%, var(--panel)); }
 .ap-row.is-live.is-sel { background:color-mix(in srgb, var(--tally) 12%, var(--select)); }
-.ap-row::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; background:transparent; pointer-events:none; }
+.ap-row::before { content:''; position:absolute; left:0; right:0; top:0; height:3px; background:transparent; pointer-events:none; }
 .ap-row.is-live::before { background:var(--tally); }
-.ap-z { display:flex; align-items:center; justify-content:center; background:var(--panel-2); border-right:1px solid var(--border);
+.ap-z { flex:none; display:flex; align-items:center; justify-content:center; height:22px; background:var(--panel-2); border-bottom:1px solid var(--border);
   font:700 12px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; }
-.ap-main { display:flex; flex-direction:column; justify-content:center; gap:3px; padding:4px 6px; min-width:0; }
-.ap-label { font:700 12px/1.2 var(--sans); color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.ap-db { font:600 10.5px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
-.ap-fader { display:flex; align-items:center; justify-content:center; min-height:0; }
-.ap-row sc-fader { width:44px; height:52px; min-height:0; }
-.ap-row sc-meter { align-self:center; height:52px; min-height:0; }
+.ap-main { flex:none; padding:4px 4px 2px; min-width:0; text-align:center; }
+.ap-label { display:block; font:700 11.5px/1.2 var(--sans); color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ap-fader { flex:1; display:flex; align-items:stretch; justify-content:center; gap:4px; min-height:0; padding:2px 0 4px; }
+.ap-row sc-fader { width:44px; height:100%; min-height:0; }
+.ap-row sc-meter { height:auto; min-height:0; margin:8px 0; } /* level with the fader track (its 8px end padding) */
+.ap-db { flex:none; padding:3px 2px 5px; text-align:center; font:600 10.5px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .ap-empty[hidden] { display:none; }
 /* The dB readout lives beside each strip; the fader's own percentage readout would say the same thing twice. */
 .ap sc-fader::part(readout) { display:none; }
@@ -317,9 +320,9 @@ export function mount(container, ctx) {
       'div',
       { class: 'ap-row', 'data-layer': n, tabindex: '0' },
       h('div', { class: 'ap-z' }, String(n)),
-      h('div', { class: 'ap-main' }, label, db),
-      h('div', { class: 'ap-fader' }, fader),
-      meterEl,
+      h('div', { class: 'ap-main' }, label),
+      h('div', { class: 'ap-fader' }, fader, meterEl),
+      db,
     );
     refs.row = row;
     if (liveLayers.has(n)) row.classList.add('is-live');

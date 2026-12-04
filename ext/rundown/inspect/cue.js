@@ -2,36 +2,48 @@
  * The Inspector's editor of a rundown cue (`"contributes": { "shell.inspector": … }`, kind `rundown.cue`): the cue
  * selected in the Rundown panel of the same layout. Mounted by the shell's Inspector as a view of this extension.
  *
+ * The cue's own fields are the form of its declared schema (the manifest's `rundown.list.*` → `$defs.cue`, the same
+ * recordForm the KV Browser and the Inspector's record editor build): a new field in the manifest shows up here
+ * without code. Only `id` stays out; `enabled` is a checkbox, `continue` a
+ * segmented toggle (Wait for GO | Continue, also in the Rundown row's menu) and the wait shows below it while the
+ * cue continues automatically (`x-ui.visibleWhen`). Two fields are
+ * widgets this editor supplies (`x-ui.widget`): `cueDuration` (empty falls back to the media file's length) and
+ * `cueAction`, one action of the form's generic list (its grip, summary line, remove and Add are the list's; the
+ * Add opens the menu of cue items; `x-ui.expanded` keeps every action's form open).
+ *
  * The cue is a flat list of actions, each an address and a value (address.js): a plain key writes that
- * parameter, `$command.<ext>.<id>` runs a command, `$bus.<subject>` publishes. This panel is the structured UI
- * over that model. The top line names the rundown and the cue's position. Adding an action is one click from the
+ * parameter, `$command.<ext>.<id>` runs a command, `$bus.<subject>` publishes. Each action is a row of the actions list
+ * (its line names the cue item and value, its form open below); adding one is one click from the list's Add, a
  * menu of cue items the extensions register (Song, Verse, Graphic, Light…, plus Address); an item may insert
  * several actions (a song is lyrics.song + lyrics.index). Each action is edited in place with the form its
  * schema declares; an extension whose schema depends on the action's value (`x-ui.remote`, such as an OGraf
  * graphic and its data fields) answers `<ext>.schema`, so the panel never names that extension's fields. The
  * Address editor covers everything else and autocompletes the registered items, the declared parameters, the
  * commands and the keys this rundown already writes.
+ * Duration is typed as 10h11m12s, 1:30 or seconds; left empty, the cue lasts as long as its media file (an action
+ * its contributor marks `duration: "media"`), which the field shows as its placeholder.
  * Incomplete actions (an action its contributor marks `required` with no value yet) carry a ⚠ in both views.
  * A text field whose schema names a search endpoint (`x-ui.suggest`) autocompletes from its owner.
  * Value edits go through the fetch-merge-put queue in common.js; nothing here fires except GO-this-cue, which
  * writes the parameter rundown.cue.
  *
- * The body re-renders only when the cue's *structure* changes (selection, actions, continue mode,
- * completeness); value changes flow through explicit set() calls (the OGraf Inspector pattern) so typing
- * never fights a re-render. Label + control rows keep the setup dense; narrow panes stack them.
+ * The body re-renders only when the cue's *structure* changes (selection, the actions' addresses, the values a
+ * dynamic schema depends on); value changes flow through explicit set() calls (the OGraf Inspector pattern) so typing
+ * never fights a re-render. Every field edit — the cue's own and an action value's — is one path into the cue,
+ * merged by one debounced queue. Label + control rows keep the setup dense; narrow panes stack them.
  */
 import { openMenu } from '@studio/ui-kit';
 import { createFilePicker, recordForm, suggestFrom } from '@studio/schema-form';
-import { applyAtPath, isReadOnly, pathKey } from '@studio/schema-registry';
+import { applyAtPath, deref, isReadOnly, pathKey, pathStarts } from '@studio/schema-registry';
 import { commandSchemaFor, busSchemaFor, onSchemasChange, schemaFor, schemaList, schemaT } from '@studio/schemas';
 import { autocomplete } from '@studio/ui-kit';
 import { commandTitle, extensionCommands } from '@studio/extensions';
-import { addressOfAction, cueItemFor, cueSelection, iconOf, isActionIncomplete, KIND_ICON, kindOfAction, rundown, targetOf } from '../common.js';
+import { knownDuration, probeDuration } from '@studio/media-play';
+import { addressOfAction, cueItemFor, cueSelection, formatDuration, isActionIncomplete, KIND_ICON, kindOfAction, mediaOfCue, ownDuration, parseDuration, rundown, targetOf } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
-  const { cx } = ctx.ui;
-  const { div, span, button, input, label, b } = van.tags;
+  const { div, input, label, b } = van.tags;
   const R = rundown(ctx);
   const selection = cueSelection(ctx);
 
@@ -48,7 +60,7 @@ export function mount(el, ctx) {
   // snapshot it was resolved against. Several dynamic actions can be open at once.
   const remoteSchemas = new Map();
   const remoteLoading = new Set();
-  let pendingFocus = -1; // index of a just-added action: focus its first field once the echo renders it
+  let pendingFocus = -1; // index of an action whose address was picked: focus its first field once the echo renders it
 
   const now = () => record.val?.items?.find((x) => x.id === selId.val) ?? null;
 
@@ -62,43 +74,49 @@ export function mount(el, ctx) {
       return out === false ? null : rec;
     });
   };
-  const patchCue = (patch) => mutateCue((x) => Object.assign(x, patch));
-  const mutateAction = (i, fn) => mutateCue((x) => (x.actions?.[i] ? fn(x.actions[i]) : false));
-  const patchAction = (i, patch) => mutateAction(i, (action) => Object.assign(action, patch));
+  // The actions are items of the form's generic list; each row's widget registers how to edit its action, so an
+  // edit goes through the form (its value stays in step for a reorder or removal right after) and then the queue.
+  let actionEditors = new Map(); // index → (fn: action → action)
+  const editAction = (i, fn) => actionEditors.get(i)?.(fn);
+  const patchAction = (i, patch) => editAction(i, (action) => ({ ...action, ...patch }));
   /** One address field: the grammar decides what the action does (address.js). */
   const setAddress = (i, value) => {
     const address = String(value ?? '').trim();
-    mutateAction(i, (action) => {
-      delete action.subject;
-      delete action.key;
-      action.address = address;
-    });
+    editAction(i, ({ subject, key, ...action }) => ({ ...action, address }));
   };
-  // Value fields are edited live: one debounced, path-based merge per action, like the OGraf Inspector.
-  // Each entry remembers its list and cue, so a quick selection change cannot apply the edit to the
-  // cue that happens to sit at the same action index.
-  const pendingEdits = new Map(); // "cueId:index" → { listId, cueId, index, edits: Map(pathKey → { segments, value }) }
+  // Fields are edited live: one debounced, path-based merge per cue, like the OGraf Inspector. A path starts at
+  // the cue (['title'], ['actions', 2, 'value', 'text']). Each entry remembers its list and cue, so a quick
+  // selection change cannot apply the edit to the cue that happens to sit at the same place.
+  const pendingEdits = new Map(); // "listId\0cueId" → { listId, cueId, edits: Map(pathKey → { segments, value }) }
   const flushNow = () => {
-    for (const entry of [...pendingEdits.values()]) {
-      pendingEdits.delete(`${entry.cueId}:${entry.index}`);
+    for (const [key, entry] of [...pendingEdits]) {
+      pendingEdits.delete(key);
       R.mutate(entry.listId, (rec) => {
-        const action = rec.items?.find((x) => x.id === entry.cueId)?.actions?.[entry.index];
-        if (!action) return null;
-        let value = action.value;
-        for (const { segments, value: v } of entry.edits.values()) value = applyAtPath(value, segments, v);
-        action.value = value;
+        const j = rec.items?.findIndex((x) => x.id === entry.cueId) ?? -1;
+        if (j < 0) return null;
+        let cue = rec.items[j];
+        for (const { segments, value } of entry.edits.values()) {
+          // An edit inside one action is dropped when that action is gone; the whole list (an add, a move) always applies.
+          if (segments[0] === 'actions' && segments.length > 1 && !cue.actions?.[segments[1]]) continue;
+          cue = applyAtPath(cue, segments, value);
+        }
+        rec.items[j] = cue;
         return rec;
       });
     }
   };
   const flush = ctx.ui.debounce(flushNow, 250);
-  const queueAction = (i, segments, value) => {
-    const key = `${selId.val}:${i}`;
+  const queueEdit = (segments, value) => {
+    const key = `${activeId.val}\u0000${selId.val}`;
     let entry = pendingEdits.get(key);
-    if (!entry) pendingEdits.set(key, (entry = { listId: activeId.val, cueId: selId.val, index: i, edits: new Map() }));
+    if (!entry) pendingEdits.set(key, (entry = { listId: activeId.val, cueId: selId.val, edits: new Map() }));
+    // The newest edit applies last; an edit of a whole branch (a reorder of the actions) already holds the older
+    // edits inside it, which would otherwise land on the wrong index.
+    for (const [k, edit] of entry.edits) if (pathStarts(edit.segments, segments)) entry.edits.delete(k);
     entry.edits.set(pathKey(segments), { segments, value });
     flush();
   };
+  const queueAction = (i, segments, value) => editAction(i, (action) => applyAtPath(action, ['value', ...segments], value));
   /** The schema for an action's value: the parameter's (KV), the command's input, or the payload's (bus). */
   const schemaOfAction = (action) => {
     const a = addressOfAction(action);
@@ -109,46 +127,49 @@ export function mount(el, ctx) {
     return null;
   };
 
-  /** Add actions (a cue item may insert several) and edit them in place — one click, no adder dialogs. */
-  const addAction = (actions, what = '') => {
-    const list = (Array.isArray(actions) ? actions : [actions]).map((action) => structuredClone(action));
-    mutateCue((x) => {
-      x.actions ??= [];
-      pendingFocus = x.actions.length;
-      x.actions.push(...list);
-    });
-    const name = what || list[0]?.address;
-    status.textContent = name ? t('cue.actionAdded', { what: name }) : t('cue.actionNew');
+  /**
+   * The cue's declared schema: the items of the list record (`rundown.list.*`), as a self-contained root (its
+   * `$defs` travel along) so recordForm resolves `$ref`s and validates against the cue, not the list.
+   */
+  const cueRoots = new WeakMap(); // entry root → cue root (stable per manifest, so the form's validator memo holds)
+  const cueSchema = () => {
+    const hit = schemaFor(`rundown.list.${activeId.val}`);
+    const root = hit?.root; // the entry's root carries the resolved $defs (with their derived catalog keys)
+    const items = root?.properties?.items?.items;
+    if (!items) return null;
+    if (!cueRoots.has(root)) cueRoots.set(root, { ...deref(items, root), $defs: root.$defs });
+    return { root: cueRoots.get(root), extId: hit.extId };
   };
-  const removeAction = (i) => {
-    flushNow(); // pending edits belong to the actions at their current indices
-    flush.cancel();
-    mutateCue((x) => x.actions.splice(i, 1));
-    status.textContent = t('cue.actionRemoved');
-  };
-  const moveAction = (i, d) => {
-    flushNow();
-    flush.cancel();
-    mutateCue((x) => {
-      const j = i + d;
-      if (j < 0 || j >= x.actions.length) return false;
-      const [action] = x.actions.splice(i, 1);
-      x.actions.splice(j, 0, action);
-      status.textContent = t('cue.actionMoved', { n: j + 1 });
-    });
-  };
+  // The id is internal: the cue is the one selected in the Rundown.
+  const ELSEWHERE = new Set(['id']);
 
   // ── action types: every extension registers its cue items in KV; Address is always last ──
   const actionKinds = () => [
     ...R.cues.list().map((item) => ({ kind: 'declared', icon: item.icon, label: item.title, make: () => item.actions })),
     { kind: 'address', icon: KIND_ICON.bus, label: t('cue.address'), make: () => [{ address: '', value: null }] },
   ];
-  const addMenu = (anchor, kb) => {
+  /** The list's Add: the cue items menu (an item may insert several actions — a song is lyrics.song + lyrics.index). */
+  const addMenu = (anchor, insert, kb) => {
     const kinds = actionKinds();
     const address = kinds.find((k) => k.kind === 'address');
     const declared = kinds.filter((k) => k.kind !== 'address');
-    const item = (k) => ({ icon: k.icon, label: k.label, onClick: () => addAction(k.make(), k.label) });
+    const item = (k) => ({
+      icon: k.icon,
+      label: k.label,
+      onClick: () => {
+        insert(structuredClone(k.make()));
+        status.textContent = t('cue.actionAdded', { what: k.label });
+      },
+    });
     openMenu(anchor, [...declared.map(item), ...(declared.length ? ['-'] : []), item(address)], { fromKeyboard: kb });
+  };
+  /** An action's folded line: the cue item (or address), its value, ⚠ while incomplete. */
+  const actionSummary = (action) => {
+    const a = addressOfAction(action);
+    const v = action?.value;
+    const text = typeof v === 'string' ? v.split('/').pop() : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
+    const what = cueItemFor(a, R.cues.list())?.title ?? (a || t('cue.actionNew'));
+    return [isActionIncomplete(action, R.cues.list()) ? '⚠' : '', what, text].filter(Boolean).join(' · ');
   };
 
   // ── raw value helpers (plain text, or JSON when it parses) ──
@@ -337,34 +358,6 @@ export function mount(el, ctx) {
     return rawBody(action, i); // anything else, or a fresh empty action
   };
 
-  const Action = (action, i, total) => {
-    const kind = kindOfAction(action);
-    const a = addressOfAction(action);
-    const cue = cueItemFor(a, R.cues.list());
-    const raw = !cue && kind !== 'note';
-    const title = cue?.title ?? (kind === 'note' ? t('cue.actionNew') : '');
-    // Completeness is patched in place: filling in a field must not rebuild the editor under the operator's
-    // cursor (that also takes the autocomplete dropdown with it).
-    const warn = span({ class: 'rd-action-warn', role: 'img', 'aria-label': t('cue.incomplete'), title: t('cue.incomplete') }, ctx.ui.iconEl('warning', { size: 11 }));
-    warn.hidden = !isActionIncomplete(action, R.cues.list());
-    syncFns.push(() => (warn.hidden = !isActionIncomplete(now()?.actions?.[i], R.cues.list())));
-    return div(
-      { class: 'rd-action' },
-      div(
-        { class: 'rd-action-h', title: a || title },
-        span({ class: 'rd-ico' }, ctx.ui.iconEl(cue?.icon ?? KIND_ICON[kind] ?? 'actions', { size: 12 })),
-        title ? span({ class: 'rd-action-kind' }, title) : null,
-        a ? span({ class: cx('rd-action-subj', !raw && 'rd-tech') }, a) : null,
-        warn,
-        span({ class: 'rd-grow' }),
-        ctx.ui.IconBtn({ class: 'rd-act', icon: 'arrowUp', disabled: i === 0, title: t('cue.up'), onClick: () => moveAction(i, -1) }),
-        ctx.ui.IconBtn({ class: 'rd-act', icon: 'arrowDown', disabled: i === total - 1, title: t('cue.down'), onClick: () => moveAction(i, 1) }),
-        ctx.ui.IconBtn({ class: 'rd-act del', icon: 'trash', title: t('cue.removeAction'), onClick: () => removeAction(i) }),
-      ),
-      div({ class: 'rd-action-b' }, actionBody(action, i)),
-    );
-  };
-
   // ── the body: re-render on structural changes, sync values otherwise ──
   const body = div({ class: 'sc-scroll' });
   // With no cue selected, the key must still track whether data arrived (a stale "create a rundown"
@@ -373,66 +366,95 @@ export function mount(el, ctx) {
   const structural = (c) =>
     !c
       ? ['empty', selId.val ?? '', activeId.val ?? '', record.val ? '1' : '0'].join(':')
-      : [selId.val, c.enabled === false ? 'off' : 'on', c.continue ?? 'manual', (c.actions ?? []).map((action) => addressOfAction(action)).join('|'), remoteContext(c)].join(':');
+      : [selId.val, (c.actions ?? []).map((action) => addressOfAction(action)).join('|'), remoteContext(c)].join(':');
 
   function renderBody() {
     syncFns = [];
+    actionEditors = new Map();
     const c = now();
     if (!activeId.val || !record.val) return body.replaceChildren(ctx.ui.Empty(t('cue.noRundown')));
     if (!c) return body.replaceChildren(ctx.ui.Empty(t('cue.pick')));
 
-    const titleIn = input({
-      class: 'sc-input rd-title-in',
-      spellcheck: false,
-      value: c.title ?? '',
-      'aria-label': t('cue.title'),
-      onchange: (e) => patchCue({ title: e.target.value.trim() }), // empty is allowed: the list derives the name
-    });
-    syncFns.push(() => {
-      const cc = now();
-      if (document.activeElement !== titleIn && titleIn.value !== (cc?.title ?? '')) titleIn.value = cc?.title ?? '';
-    });
+    const cs = cueSchema();
+    if (!cs) return body.replaceChildren(); // the manifest's schemas load with it: onSchemasChange renders again
 
-    // "Continue automatically" is the rundown row's toggle; the cue editor edits only its wait.
-    const waitId = `rd-${ctx.instanceId}-wait`;
-    const waitIn = input({ id: waitId, class: 'sc-input', type: 'number', min: 0, step: 100, style: 'max-width:110px', value: c.postWait ?? 0, onchange: (e) => patchCue({ postWait: Math.max(0, Math.round(Number(e.target.value) || 0)) }) });
-    const waitRow = div({ class: 'sc-field' }, label({ class: 'sc-field-label', for: waitId }, b(t('cue.postWait'))), div({ class: 'sc-field-control' }, waitIn));
-    const syncWait = () => {
-      const cc = now();
-      waitRow.style.display = (cc?.continue ?? 'manual') === 'follow' ? '' : 'none';
-      if (document.activeElement !== waitIn) waitIn.value = cc?.postWait ?? 0;
+    /**
+     * Duration (the cueDuration widget): the cue's own, typed as 10h11m12s, 1:30 or seconds; empty takes its media
+     * file's length, shown as the placeholder. The generic duration bar cannot be emptied, which is the point here.
+     */
+    const cueDuration = ({ id }) => {
+      const durIn = input({
+        id,
+        class: 'sc-input rd-dur-in',
+        spellcheck: false,
+        autocomplete: 'off',
+        value: formatDuration(ownDuration(c)),
+        onkeydown: (e) => {
+          if (e.key === 'Enter') e.target.blur();
+          else if (e.key === 'Escape') {
+            e.target.value = formatDuration(ownDuration(now()));
+            e.target.blur();
+          }
+        },
+        onchange: (e) => {
+          const text = e.target.value;
+          const secs = parseDuration(text);
+          if (Number.isNaN(secs) || secs < 0) {
+            ctx.toast?.(t('cue.durationBad', { text: text.trim() }), 'warn');
+            e.target.value = formatDuration(ownDuration(now()));
+            return;
+          }
+          const rounded = Math.round(secs * 1000) / 1000;
+          e.target.value = formatDuration(rounded);
+          mutateCue((x) => {
+            if (rounded > 0) {
+              if (Number(x.duration) === rounded) return false;
+              x.duration = rounded;
+            } else if (Object.hasOwn(x, 'duration')) delete x.duration;
+            else return false;
+          });
+        },
+      });
+      const sync = () => {
+        const cc = now();
+        if (document.activeElement !== durIn) durIn.value = formatDuration(ownDuration(cc));
+        const url = mediaOfCue(cc, R.cues.list());
+        const known = url ? knownDuration(url) : undefined;
+        if (url && known === undefined) probeDuration(url).then(() => durIn.isConnected && sync());
+        durIn.placeholder = known ? t('cue.durationAuto', { time: formatDuration(known) }) : t('cue.durationPlaceholder');
+      };
+      sync();
+      return { el: durIn, set: sync };
     };
-    syncFns.push(syncWait);
-    syncWait();
 
-    const actions = c.actions ?? [];
-    const kinds = actionKinds();
+    /** One action (the cueAction widget, an item of the form's generic list): the editor its address declares. */
+    const cueAction = ({ value, path, emit }) => {
+      const i = path[path.length - 1];
+      let cur = value;
+      actionEditors.set(i, (fn) => {
+        cur = fn(cur);
+        emit(cur);
+      });
+      return { el: div({ class: 'rd-action-b', 'data-address': addressOfAction(value) }, actionBody(value, i)), set: (v) => (cur = v) };
+    };
+
+    const form = recordForm(cs.root, c, {
+      t: schemaT(cs.extId),
+      idPrefix: `rd-${ctx.instanceId}-cue`,
+      hide: (key, path) => path.length === 1 && ELSEWHERE.has(key),
+      widgets: { cueDuration, cueAction },
+      summary: (path, item) => (path.length === 1 && path[0] === 'actions' ? actionSummary(item) : null),
+      addItem: (path, { anchor, insert, event }) => path.length === 1 && path[0] === 'actions' && (addMenu(anchor, insert, event?.detail === 0), true),
+      onChange: (segments, value) => queueEdit(segments, value),
+    });
+    syncFns.push(() => form.set(now()));
+
     // A structural edit can still rebuild the cards (an address or graphic changed). If the operator was
     // editing a field with a stable id, put focus back into the new node instead of dropping it to the body.
     const focusedId = body.contains(document.activeElement) ? document.activeElement.id : '';
-    body.replaceChildren(
-      div(
-        { class: 'sc-sec' },
-        div({ class: 'rd-row' }, span({ class: 'rd-ico' }, ctx.ui.iconEl(iconOf(c, R.cues.list()), { size: 12 })), titleIn),
-        waitRow,
-      ),
-      div(
-        { class: 'sc-sec' },
-        div({ class: 'sc-sec-h' }, `${t('cue.actions')} · ${actions.length}`),
-        actions.length
-          ? actions.map((action, i) => Action(action, i, actions.length))
-          : div(
-              { class: 'sc-empty' },
-              t('cue.emptyActions'),
-              div(
-                { class: 'rd-add-grid' },
-                kinds.map((k) => button({ class: 'rd-add-opt sc-btn sc-btn-sm', title: k.label, onclick: () => addAction(k.make(), k.label) }, span({ class: 'rd-ico' }, ctx.ui.iconEl(k.icon, { size: 12 })), k.label)),
-              ),
-            ),
-      ),
-    );
+    body.replaceChildren(div({ class: 'sc-sec rd-cue-form' }, form.el));
     if (pendingFocus >= 0) {
-      body.querySelectorAll('.rd-action')[pendingFocus]?.querySelector('.rd-action-b input:not([type=radio]), .rd-action-b button')?.focus();
+      body.querySelectorAll('.rd-action-b')[pendingFocus]?.querySelector('input:not([type=radio]), button')?.focus();
       pendingFocus = -1;
     } else if (focusedId) {
       body.querySelector(`#${CSS.escape(focusedId)}`)?.focus({ preventScroll: true });
@@ -451,14 +473,9 @@ export function mount(el, ctx) {
   function syncHeaderState() {
     const c = now();
     const down = engineDown.val;
-    enabledBtn.value = c ? c.enabled !== false : false;
-    enabledBtn.setDisabled(!c);
-    enabledBtn.setTitle(c ? t('cue.enabledTitle') : t('cue.pick'));
     fireBtn.setDisabled(!c || down);
-    addBtn.setDisabled(!c);
     banner.hidden = !down;
     fireBtn.setTitle(!c ? t('cue.pick') : down ? t('common.backendDown') : t('cue.fireTitle'));
-    ctx.setTitle?.(c ? `${t('cue.panelTitle')} · ${c.title || c.id}` : t('cue.panelTitle'));
   }
 
   function onRecord() {
@@ -475,11 +492,10 @@ export function mount(el, ctx) {
   // ── wiring ──
   const banner = ctx.ui.Banner({ hidden: !engineDown.val }, t('common.backendDown'));
   van.add(el, div({ class: 'sc-view rd-panel' }, status, banner, body));
-  // Header (AGENTS.md order): the cue's enabled state, spacer, fire this cue (transport), then the Add utility.
-  const enabledBtn = ctx.header.addToggle({ icon: 'dot', label: t('cue.enabled'), title: t('cue.enabledTitle'), value: false, disabled: true, onChange: (v) => now() && patchCue({ enabled: v }) });
+  // Header (AGENTS.md order): spacer, then fire this cue (transport). The cue's fields, enabled included, are the
+  // form; adding an action is the actions list's own Add, like any list in a form.
   ctx.header.addSpacer();
   const fireBtn = ctx.header.addButton({ icon: 'play', label: t('cue.fire'), title: t('cue.fireTitle'), disabled: true, onClick: fireSelected });
-  const addBtn = ctx.header.addButton({ icon: 'plus', label: t('cue.add'), title: t('cue.addTitle'), disabled: true, onClick: (e, hdl) => addMenu(hdl.el, e.detail === 0) });
   const offEngine = ctx.backend.onChange((up) => {
     if (disposed) return;
     engineDown.val = !up;
