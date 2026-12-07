@@ -11,16 +11,16 @@
  *
  * Displays are detected automatically: the backend reads the hub machine's real displays (CDP
  * `Emulation.getScreenInfos`, or the OS when Safari/Firefox is the output browser) and publishes
- * them in `displays.status.screens`. The panel asks for a fresh read on mount and when it becomes
+ * them in the `screens` field of `displays/status`. The panel asks for a fresh read on mount and when it becomes
  * visible again; the Window Management API is only a fallback when the backend is not running.
  *
- * Each window is its own record `channel.displays.<id>` (one write per window, so two operators editing
- * different windows never collide); live state is `displays.status`.
+ * Each window is its own record `channel/displays/<id>` (one write per window, so two operators editing
+ * different windows never collide); live state is `displays/status`.
  */
 import van from 'vanjs-core';
 import { Banner, Empty, Field, IconBtn, Section, contextMenu, healthLevel, iconEl } from '@studio/ui-kit';
 import { extensionOutputs, onExtensionsChange } from '@studio/extensions';
-import { idFrom } from '@studio/subject';
+import { idFrom } from '@studio/keyexpr';
 import {
   BROWSERS,
   MODES,
@@ -38,14 +38,14 @@ import {
 import { CSS } from '../style.js';
 
 
-export const icon = 'displays'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'displays'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'configure';
 
 const { div, span, button, input, select, option, optgroup, label } = van.tags;
 const { 'sc-led': scLed } = van.tags;
 
-const WINDOW_PREFIX = 'channel.displays.';
-const STATUS_KEY = 'displays.status';
+const WINDOW_PREFIX = 'channel/displays/';
+const STATUS_KEY = 'displays/status';
 
 const sameScreen = (a, b) => !!a && !!b && screenKey(a) === screenKey(b);
 const usableScreen = (screen) => !!screen && Number(screen.width) > 1 && Number(screen.height) > 1;
@@ -76,7 +76,7 @@ export function mount(el, ctx) {
     if (id === 'safari' || id === 'firefox') return name || id.charAt(0).toUpperCase() + id.slice(1);
     return name || id.charAt(0).toUpperCase() + id.slice(1);
   };
-  const windowRecords = new Map(); // id → channel.displays.<id> record
+  const windowRecords = new Map(); // id → channel/displays/<id> record
   const planOf = () => planFromChannels([...windowRecords], 0);
   const nextId = (name, items) => idFrom(name, (items ?? []).map((i) => i.id), { max: 40, fallback: 'window' });
   let plan = planOf();

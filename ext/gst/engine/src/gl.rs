@@ -1,5 +1,5 @@
 //! The GL context of the channel mixer (`glvideomixer`): its renderer and version,
-//! which `gst.status.gpu` reports, and the context's own GL thread, on which GL calls run.
+//! which `gst/status#gpu` reports, and the context's own GL thread, on which GL calls run.
 //!
 //! The calls go through libgstgl (`gst_gl_context_thread_add`, `gst_gl_context_get_proc_address`) and
 //! `glGetString` from the context's proc table, so no

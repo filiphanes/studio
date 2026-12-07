@@ -1,5 +1,5 @@
 /**
- * Screen outputs: an output of `kind: 'screen'` is a `gst.consumer` of type `screen`. The engine shows the
+ * Screen outputs: an output of `kind: 'screen'` is a `gst/consumer` of type `screen`. The engine shows the
  * channel with glimagesink in a window it places on a monitor (ext/gst/engine/src/screen.rs). Here: the record
  * check, the consumer spec, and the derive step writing it (or reporting the output unavailable).
  *
@@ -39,7 +39,7 @@ test('screen: a bad monitor, mode, size or sound is refused at the write', () =>
 
 test('screen: the consumer is a screen kind; sound adds the audio, a window carries its size', () => {
   assert.deepEqual(consumerSpec('main', 'wall', { name: 'Wall', kind: 'screen' }, STATUS), {
-    key: 'gst.consumer.out=main=wall',
+    key: 'gst/consumer/out=main=wall',
     value: { owner: 'playout', id: 'out=main=wall', channel: 'main', stream: 'video', kind: { type: 'screen', mode: 'fullscreen', display: 0, title: 'Wall' } },
   });
   const windowed = consumerSpec('main', 'wall', { name: 'Wall', kind: 'screen', display: 1, screenMode: 'window', width: 960, height: 540, sound: true }, STATUS).value;
@@ -68,21 +68,21 @@ test('screen: derive writes the consumer while the output is on', () => {
   const snapshot = (on, status = STATUS) =>
     new Map(
       Object.entries({
-        'gst.status': status,
-        'channel.playout.main': CHANNEL,
-        'playout.main.output.wall': { name: 'Wall', kind: 'screen', display: 0 },
-        'playout.main.output.wall.on': on,
+        'gst/status': status,
+        'channel/playout/main': CHANNEL,
+        'playout/main/output/wall': { name: 'Wall', kind: 'screen', display: 0 },
+        'playout/main/output/wall/on': on,
       }).map(([k, value]) => [k, { value, updated: 1 }]),
     );
   const consumers = (snap) => {
     const { entries } = desiredKeys(snap, { filesDir: '/tmp', mixers: new Map(), activeInputs: [] });
-    return [...entries].filter(([k]) => k.startsWith('gst.consumer.')).map(([k, e]) => [k, e.value]);
+    return [...entries].filter(([k]) => k.startsWith('gst/consumer/')).map(([k, e]) => [k, e.value]);
   };
   assert.deepEqual(consumers(snapshot(true)), [
-    ['gst.consumer.out=main=wall', { owner: 'playout', id: 'out=main=wall', channel: 'main', stream: 'video', kind: { type: 'screen', mode: 'fullscreen', display: 0, title: 'Wall' } }],
+    ['gst/consumer/out=main=wall', { owner: 'playout', id: 'out=main=wall', channel: 'main', stream: 'video', kind: { type: 'screen', mode: 'fullscreen', display: 0, title: 'Wall' } }],
   ]);
   assert.deepEqual(consumers(snapshot(false)), []);
   const blind = desiredKeys(snapshot(true, { ...STATUS, display: { available: false, screens: [] } }), { filesDir: '/tmp', mixers: new Map(), activeInputs: [] });
-  assert.deepEqual([...blind.entries.keys()].filter((k) => k.startsWith('gst.consumer.')), []);
-  assert.ok(blind.problems.some((p) => p.runtime === 'window-server' && p.statusKey === 'playout.main.output.wall.status'), JSON.stringify(blind.problems));
+  assert.deepEqual([...blind.entries.keys()].filter((k) => k.startsWith('gst/consumer/')), []);
+  assert.ok(blind.problems.some((p) => p.runtime === 'window-server' && p.statusKey === 'playout/main/output/wall/status'), JSON.stringify(blind.problems));
 });

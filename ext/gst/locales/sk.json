@@ -1,6 +1,6 @@
 {
   "name": "GStreamer engine",
-  "description": "GStreamer engine playout servera: Producenti, Kanály a Výstupy za kľúčmi gst.producer.*, gst.channel.* a gst.consumer.*. Engine spúšťa každý špec v izolovanej pipeline na jednom spoločnom clk a GL kontexte, pripája vetvy vrstiev, zverejňuje stav, merače a zariadenia a obsluhuje RTSP mounts a WHEP. Rustový backend gst-host potrebuje GStreamer 1.24+ a zostane vypnutý, kým ho operátor nepovolí.",
+  "description": "GStreamer engine playout servera: Producenti, Kanály a Výstupy za kľúčmi gst/producer/*, gst/channel/* a gst/consumer/*. Engine spúšťa každý špec v izolovanej pipeline na jednom spoločnom clk a GL kontexte, pripája vetvy vrstiev, zverejňuje stav, merače a zariadenia a obsluhuje RTSP mounts a WHEP. Rustový backend gst-host potrebuje GStreamer 1.24+ a zostane vypnutý, kým ho operátor nepovolí.",
   "schemas.transport": "Transport",
   "schemas.transport.description": "Transport klipu s tvarom a významom ako v media-channel.js.",
   "schemas.transport.paused": "Pozastavené",

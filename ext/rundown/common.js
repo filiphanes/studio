@@ -4,19 +4,19 @@
  *
  * The model is deliberately dumb: a cue is a flat list of actions, each an address plus a value in the grammar
  * every extension shares (address.js): a plain key writes that parameter, `$command.<ext>.<id>` runs a command,
- * `$bus.<subject>` publishes. Presentation comes from the cue items extensions contribute in their manifests
+ * `$bus.<key>` publishes. Presentation comes from the cue items extensions contribute in their manifests
  * (`"contributes": { "rundown.cue": … }`, or the generic kind icon); the engine knows nothing about either.
  */
 import { contributions, onExtensionsChange } from '@studio/extensions';
 import { ownText } from '@studio/i18n';
-import { isValidSubject, matchSubject } from '@studio/subject';
+import { isValidKey, matchKey } from '@studio/keyexpr';
 import { formatDuration as formatTime, parseDuration as parseTime } from '@studio/schema-form';
-import { addressKind, targetOf } from './address.js';
+import { addressKind, normalizeList, targetOf } from './address.js';
 import { addressOfAction, cueKit, firstChannel, hintsKit, newCueId } from './cues.js';
 
 export { addressKind, addressOfAction, newCueId, targetOf };
 // Cue items (what extensions contribute to the Add menu) and cue building: cues.js, shared with the backend.
-export const { isValidAddress, cueItemsFrom, cueFromDrop } = cueKit(isValidSubject);
+export const { isValidAddress, cueItemsFrom, cueFromDrop } = cueKit(isValidKey);
 
 export const KIND_ICON = { note: 'edit', param: 'media', command: 'actions', bus: 'actions' };
 
@@ -24,17 +24,17 @@ export const KIND_ICON = { note: 'edit', param: 'media', command: 'actions', bus
 export function cueItemFor(address, items) {
   const a = String(address ?? '').trim();
   if (!a) return null;
-  const hits = (items ?? []).filter((item) => matchSubject(item.match, a));
-  // An exact address beats a pattern; then the pattern with more literal tokens (`ograf.*.playlist.>` before
-  // `ograf.>`); then the first in menu order.
-  const literal = (item) => item.match.split('.').filter((x) => x !== '*' && x !== '>').length;
+  const hits = (items ?? []).filter((item) => matchKey(item.match, a));
+  // An exact address beats a pattern; then the pattern with more literal chunks (`ograf/*/playlist/**` before
+  // `ograf/**`); then the first in menu order.
+  const literal = (item) => item.match.split('/').filter((x) => x !== '*' && x !== '**').length;
   return hits.find((item) => item.actions.some((e) => e.address === a)) ?? hits.reduce((best, item) => (!best || literal(item) > literal(best) ? item : best), null);
 }
 
 // ── cue duration: the cue's own `duration` (seconds), else the length of the media file it plays ──
 
 /** The naming hint that covers an address, and the media URL a cue plays (`duration: "media"`); see cues.js. */
-export const { hintFor, mediaOfCue } = hintsKit(matchSubject);
+export const { hintFor, mediaOfCue } = hintsKit(matchKey);
 
 /** The duration the cue sets itself (seconds), or 0. */
 export const ownDuration = (item) => (Number(item?.duration) > 0 ? Number(item.duration) : 0);
@@ -96,7 +96,7 @@ function actionDetail(action, item, title, hint) {
 
 /**
  * Human-readable one-liner for a list row: what the cue puts on screen, not the addresses. Consecutive actions
- * of one cue item (a song: lyrics.song + lyrics.index) are named once, by the action the item declares a naming
+ * of one cue item (a song: lyrics/song + lyrics/index) are named once, by the action the item declares a naming
  * hint for (a playlist: its file, not the graphic it loads first). The technical lines stay available in the
  * row's tooltip (`summaryOf`) and in the Inspector's cue editor.
  */
@@ -111,7 +111,7 @@ export function detailOf(item, t, items) {
     else groups.push({ cue, actions: [action] });
   }
   const parts = groups.map(({ cue, actions }) => {
-    const own = (action) => cue?.hints?.find((h) => h.show && matchSubject(h.pattern, addressOfAction(action)));
+    const own = (action) => cue?.hints?.find((h) => h.show && matchKey(h.pattern, addressOfAction(action)));
     const named = actions.find(own);
     const action = named ?? actions[0];
     return actionDetail(action, item, cue?.title ?? null, named ? own(named) : hintFor(addressOfAction(action), items));
@@ -153,7 +153,7 @@ export function nameOf(item, t, items) {
   if (hint?.show === 'percent') return cue?.title ?? a;
   if (addressKind(a) === 'param' && text) return text;
   const target = targetOf(a);
-  return cue?.title ?? (target.startsWith('command.') ? target.slice('command.'.length) : target);
+  return cue?.title ?? (addressKind(a) === 'command' ? a.slice('$command.'.length) : target);
 }
 
 /**
@@ -192,7 +192,7 @@ export function cueSelection(ctx) {
 export function rundown(ctx) {
   ctx.ui.injectCss('rundown-panels', CSS);
   // Reads from other extensions (a dynamic schema, an import) are requests to the endpoints they declare.
-  const request = (subject, data) => ctx.bus.request(subject, data);
+  const request = (key, data) => ctx.bus.request(key, data);
   // Cue items are contributions in the extensions' manifests (`"contributes": { "rundown.cue": … }`): they follow
   // the extensions (enabled, manifest revision), their channels (for `{channel}`) and their catalogs (titles).
   const cueVersion = ctx.van.state(0);
@@ -203,8 +203,8 @@ export function rundown(ctx) {
     cueVersion.val++;
     for (const fn of cueSubs) fn();
   };
-  const channels = new Map(); // channel.<ext>.<id> → record
-  ctx.kv.watch('channel.>', (key, value) => {
+  const channels = new Map(); // channel/<ext>/<id> → record
+  ctx.kv.watch('channel/**', (key, value) => {
     if (value === undefined) channels.delete(key);
     else channels.set(key, value);
     cuesChanged();
@@ -235,8 +235,8 @@ export function rundown(ctx) {
     queue = queue
       .then(async () => {
         if (typeof id !== 'string' || !id) return;
-        const key = `rundown.list.${id}`;
-        const rec = (await ctx.kv.fetch(key).catch(() => null)) ?? { id, name: String(id), items: [] };
+        const key = `rundown/list/${id}`;
+        const rec = normalizeList(await ctx.kv.fetch(key).catch(() => null)) ?? { id, name: String(id), items: [] };
         const out = fn(rec);
         if (out) await ctx.kv.put(key, out);
       })

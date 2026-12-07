@@ -120,12 +120,12 @@ test('playlist M3U: relative paths, lengths and the timeline walk', () => {
       loop: true,
       transition: 'dip',
       items: [
-        { actions: [{ address: 'media.p.file', value: 'a.jpg' }], media: 'a.jpg', continue: 'end', duration: 3, transition: 'slide', transitionDuration: 400 },
-        { actions: [{ address: 'lyrics.song', value: 'x.jpg' }] },
-        { actions: [{ address: 'media.p.file', value: 'b.mp4' }], media: 'b.mp4', continue: 'follow', postWait: 2500 },
-        { actions: [{ address: 'media.p.file', value: 'c.png' }], media: 'c.png' },
-        { actions: [{ address: 'ograf.p.x.data.playlist', value: 's.rundown.json' }], media: 's.rundown.json' },
-        { enabled: false, actions: [{ address: 'media.p.file', value: 'd.png' }], media: 'd.png' },
+        { actions: [{ address: 'media/p/file', value: 'a.jpg' }], media: 'a.jpg', continue: 'end', duration: 3, transition: 'slide', transitionDuration: 400 },
+        { actions: [{ address: 'lyrics/song', value: 'x.jpg' }] },
+        { actions: [{ address: 'media/p/file', value: 'b.mp4' }], media: 'b.mp4', continue: 'follow', postWait: 2500 },
+        { actions: [{ address: 'media/p/file', value: 'c.png' }], media: 'c.png' },
+        { actions: [{ address: 'ograf/p/x/data/playlist', value: 's.rundown.json' }], media: 's.rundown.json' },
+        { enabled: false, actions: [{ address: 'media/p/file', value: 'd.png' }], media: 'd.png' },
       ],
     },
     '/files/rundown/s.rundown.json',
@@ -160,9 +160,9 @@ test('the Playlist graphic: timed, stepped and the same in a window that opens l
       loop: true,
       transition: 'cut',
       items: [
-        { id: 'c-1', actions: [{ address: 'media.program.file', value: '/files/ograf/media/show/a.svg' }], media: '/files/ograf/media/show/a.svg', continue: 'end', duration: 1.5 },
-        { id: 'c-n', actions: [{ address: 'bible.ref', value: 'jn 1' }] }, // nothing a graphic shows: skipped
-        { id: 'c-2', actions: [{ address: 'media.program.file', value: '/files/ograf/media/show/b.svg' }], media: '/files/ograf/media/show/b.svg', transition: 'slide', transitionDuration: 1500 },
+        { id: 'c-1', actions: [{ address: 'media/program/file', value: '/files/ograf/media/show/a.svg' }], media: '/files/ograf/media/show/a.svg', continue: 'end', duration: 1.5 },
+        { id: 'c-n', actions: [{ address: 'bible/ref', value: 'jn 1' }] }, // nothing a graphic shows: skipped
+        { id: 'c-2', actions: [{ address: 'media/program/file', value: '/files/ograf/media/show/b.svg' }], media: '/files/ograf/media/show/b.svg', transition: 'slide', transitionDuration: 1500 },
       ],
     }),
   );
@@ -176,7 +176,7 @@ test('the Playlist graphic: timed, stepped and the same in a window that opens l
   const PORT = await freePort();
   let log = '';
   const hub = spawn(BIN, [], {
-    env: { ...process.env, PORT: String(PORT), NATS_PORT: '-1', NATS_WS_PORT: '-1', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home },
+    env: { ...process.env, PORT: String(PORT), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   hub.stdout.on('data', (d) => (log += String(d)));
@@ -201,7 +201,7 @@ test('the Playlist graphic: timed, stepped and the same in a window that opens l
   await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: `hub HTTP\n${log}` });
   bus = new BusClient(null, { hub: `http://127.0.0.1:${PORT}` }).connect();
   await until(() => bus.status === 'online', { what: 'bus' });
-  await until(async () => (await bus.kv.fetch('ext.ograf').catch(() => null))?.status === 'running', { what: 'ograf backend' });
+  await until(async () => (await bus.kv.fetch('ext/ograf').catch(() => null))?.status === 'running', { what: 'ograf backend' });
   assert.match((await fetch(`http://127.0.0.1:${PORT}${listUrl}`)).headers.get('content-type'), /mpegurl/, 'an M3U file is served as a playlist');
 
   const rendererUrl = `http://127.0.0.1:${PORT}/ext/ograf/renderer.html?renderer=main`;
@@ -215,13 +215,13 @@ test('the Playlist graphic: timed, stepped and the same in a window that opens l
     page.eval(
       `(() => { const g = document.querySelector('.layer[data-source="pl"] .inner > *'); const f = [...(g?.shadowRoot?.querySelectorAll('.pl-frame:not(.pl-pending)') ?? [])].at(-1); return f?.querySelector('img,video')?.getAttribute('src')?.split('/').pop() ?? null; })()`,
     );
-  const state = () => bus.kv.fetch('ograf.main.pl.state').catch(() => null);
+  const state = () => bus.kv.fetch('ograf/main/pl/state').catch(() => null);
 
-  await bus.kv.put('ograf.main.pl.graphic', 'playlist');
+  await bus.kv.put('ograf/main/pl/graphic', 'playlist');
   await until(state, { what: 'the playlist source' });
-  await bus.kv.put('ograf.main.pl.data.playlist', listUrl);
-  await bus.kv.put('ograf.main.pl.data.transition', 'cut');
-  await bus.kv.put('ograf.main.pl.playing', true);
+  await bus.kv.put('ograf/main/pl/data/playlist', listUrl);
+  await bus.kv.put('ograf/main/pl/data/transition', 'cut');
+  await bus.kv.put('ograf/main/pl/playing', true);
   await until(async () => (await shown(pageA)) === 'a.svg', { what: 'the first item' });
   const s0 = await state();
   assert.equal(s0.step, 0);
@@ -231,13 +231,13 @@ test('the Playlist graphic: timed, stepped and the same in a window that opens l
   await until(async () => (await shown(pageA)) === 'b.svg', { timeout: 4000, what: 'the timed advance to the second item' });
 
   // NEXT is a server step from where the list has got to; previous (the custom action with v_step) goes back.
-  await bus.request('command.ograf.nextStep', { renderer: 'main', key: 'pl' });
+  await bus.request('command/ograf/nextStep', { renderer: 'main', key: 'pl' });
   await until(async () => (await shown(pageA)) === 'c.svg', { timeout: 3000, what: 'NEXT to the third item' });
   await until(async () => (await state())?.step === 2, { what: 'the step the graphic reported' });
-  await bus.request('ograf.custom', { renderer: 'main', key: 'pl', actionId: 'prev' });
+  await bus.request('ograf/custom', { renderer: 'main', key: 'pl', actionId: 'prev' });
   await until(async () => (await shown(pageA)) === 'b.svg', { timeout: 3000, what: 'previous to the second item' });
   await until(async () => (await state())?.step === 1, { what: 'the step after previous' });
-  await bus.request('command.ograf.prevStep', { renderer: 'main', key: 'pl' });
+  await bus.request('command/ograf/prevStep', { renderer: 'main', key: 'pl' });
   await until(async () => (await shown(pageA)) === 'a.svg', { timeout: 3000, what: 'the previous-step command' });
 
   // A second window opened now lands on the same item, and both wrap from the last item to the first.
@@ -254,18 +254,18 @@ test('the Playlist graphic: timed, stepped and the same in a window that opens l
   assert.equal(await until(sameItem, { timeout: 1000, what: 'both windows after the wrap' }), 'a.svg');
 
   // Stop: the stage leaves, then the frames go.
-  await bus.kv.put('ograf.main.pl.playing', false);
+  await bus.kv.put('ograf/main/pl/playing', false);
   await until(async () => (await pageA.eval(`document.querySelector('.layer[data-source="pl"] .inner > *')?.shadowRoot?.querySelectorAll('.pl-frame').length ?? -1`)) === 0, { timeout: 4000, what: 'the frames to clear after stop' });
 
   // A video plays straight through on the shared clock: no corrective seeks once it runs (a seek restarts the
   // decoder: a visible stutter), at the point the timeline gives every window.
   if (hasClip) {
-    await bus.kv.put('ograf.main.vid.graphic', 'playlist');
-    await until(() => bus.kv.fetch('ograf.main.vid.state').catch(() => null), { what: 'the video source' });
-    await bus.kv.put('ograf.main.vid.layer', 2);
-    await bus.kv.put('ograf.main.vid.data.playlist', vidUrl);
-    await bus.kv.put('ograf.main.vid.data.loop', false); // no wrap inside the measured span
-    await bus.kv.put('ograf.main.vid.playing', true);
+    await bus.kv.put('ograf/main/vid/graphic', 'playlist');
+    await until(() => bus.kv.fetch('ograf/main/vid/state').catch(() => null), { what: 'the video source' });
+    await bus.kv.put('ograf/main/vid/layer', 2);
+    await bus.kv.put('ograf/main/vid/data/playlist', vidUrl);
+    await bus.kv.put('ograf/main/vid/data/loop', false); // no wrap inside the measured span
+    await bus.kv.put('ograf/main/vid/playing', true);
     const video = (page) =>
       page.eval(`(() => {
         const g = document.querySelector('.layer[data-source="vid"] .inner > *');
@@ -286,11 +286,11 @@ test('the Playlist graphic: timed, stepped and the same in a window that opens l
   } else t.diagnostic('ffmpeg not found: the video part was skipped');
 
   // A rundown file: its timed cue goes on to the one that holds, with that cue's own transition; NEXT wraps (Loop).
-  await bus.kv.put('ograf.main.rd.graphic', 'playlist');
-  await until(() => bus.kv.fetch('ograf.main.rd.state').catch(() => null), { what: 'the rundown source' });
-  await bus.kv.put('ograf.main.rd.layer', 3);
-  await bus.kv.put('ograf.main.rd.data.playlist', rundownUrl);
-  await bus.kv.put('ograf.main.rd.playing', true);
+  await bus.kv.put('ograf/main/rd/graphic', 'playlist');
+  await until(() => bus.kv.fetch('ograf/main/rd/state').catch(() => null), { what: 'the rundown source' });
+  await bus.kv.put('ograf/main/rd/layer', 3);
+  await bus.kv.put('ograf/main/rd/data/playlist', rundownUrl);
+  await bus.kv.put('ograf/main/rd/playing', true);
   const rdShown = (page) =>
     page.eval(`(() => { const g = document.querySelector('.layer[data-source="rd"] .inner > *'); const f = [...(g?.shadowRoot?.querySelectorAll('.pl-frame:not(.pl-pending)') ?? [])].at(-1); return f ? { src: f.querySelector('img')?.getAttribute('src')?.split('/').pop(), anim: f.getAnimations().map((a) => a.effect.getKeyframes().map((k) => k.transform ?? k.opacity).join('>')).join() } : null; })()`);
   await until(async () => (await rdShown(pageB))?.src === 'a.svg', { what: 'the first cue' });
@@ -298,7 +298,7 @@ test('the Playlist graphic: timed, stepped and the same in a window that opens l
   assert.match((await rdShown(pageB)).anim, /translateX\(100%\)>none/, 'the cue comes in with its own transition (slide)');
   await wait(2500);
   assert.equal((await rdShown(pageB))?.src, 'b.svg', 'a cue that waits for GO holds');
-  await bus.request('command.ograf.nextStep', { renderer: 'main', key: 'rd' });
+  await bus.request('command/ograf/nextStep', { renderer: 'main', key: 'rd' });
   await until(async () => (await rdShown(pageB))?.src === 'a.svg', { timeout: 3000, what: 'NEXT wrapping to the first cue (the rundown loops)' });
   assert.deepEqual([...pageA.errors, ...pageB.errors], [], 'no page errors');
   pageA.close();

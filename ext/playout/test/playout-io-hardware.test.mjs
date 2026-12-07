@@ -6,7 +6,7 @@
  *   PLAYOUT_IO_HARDWARE=1 node --test ext/playout/test/playout-io-hardware.test.mjs
  *
  * Without the variable (or without the GStreamer factories) every test skips with the missing piece in its
- * message, so `npm test` stays green on a developer machine and CI. NDI needs the NDI runtime (NDI Tools/SDK)
+ * message, so the Node tests stay green on a developer machine and CI. NDI needs the NDI runtime (NDI Tools/SDK)
  * and gst-plugin-ndi; DeckLink needs Blackmagic's Desktop Video driver, the gst-plugins-bad DeckLink plugin and a
  * card. The graph shapes themselves are covered by ext/playout/test/playout-graphs.test.mjs without any hardware.
  */

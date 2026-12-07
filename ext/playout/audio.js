@@ -1,7 +1,7 @@
 /**
  * The audio contract of playout: dB and linear conversion with the −200
  * floor, the meter byte scale and frame, the neutral strip records and master processor, and the mapping from
- * those records to the element properties the graph builder sets. Pure ES module: no DOM, no NATS, no I/O.
+ * those records to the element properties the graph builder sets. Pure ES module: no DOM, no Zenoh, no I/O.
  *
  * The neutral records repeat the schema defaults in ext/playout/manifest.json. ext/playout/test/playout-audio.test.mjs checks
  * that the two agree, so a default changes in both places or the test fails.
@@ -70,7 +70,7 @@ export function byteToDb(byte) {
 }
 
 /**
- * One `playout.<c>.meter` frame: four bytes per element, in layer order with the master last. Returns one
+ * One `playout/<c>/meter` frame: four bytes per element, in layer order with the master last. Returns one
  * `{ peakL, peakR, rmsL, rmsR }` per element, in dBFS. `frame` may be a Uint8Array, a Buffer, an ArrayBuffer or an
  * array of bytes. `count` is the element count the channel expects (its layers plus the master), or null for any
  * whole number of elements. Returns null when the length does not fit.

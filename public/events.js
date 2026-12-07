@@ -1,13 +1,13 @@
 /**
  * Events: one shape for everything that *happens* (state is KV; an event is a fact about a moment). Browser
- * panels and Node backends use this file; the Go core (core/hub/events.go), sdk/python and sdk/go write the same
- * shape.
+ * panels and Node backends use this file; the Rust core (core/src/events.rs) and native Zenoh clients write the
+ * same shape.
  *
- *   subject   event.<origin>.<name>      origin: the extension id, or a core origin (hub, shared)
+ *   key       event/<origin>/<name>      origin: the extension id, or a core origin (hub, shared)
  *   payload   { level, message?, code?, address?, data?, time }
  *               level    'info' | 'warn' | 'error'           (default 'info')
  *               message  human-readable text                code: a stable machine-readable reason
- *               address  the KV parameter or instance concerned (lyrics.index, channel.media.main)
+ *               address  the KV parameter or instance concerned (lyrics/index, channel/media/main)
  *               data     event-specific detail               time: the hub clock (ms)
  *
  * Names in use: `error` (something failed), `crashed` (the hub saw a backend die), `files` (files under the
@@ -15,9 +15,9 @@
  * (a collection changed; refetch it). Shells toast every warn/error event.
  *
  *   const events = createEvents(bus, 'lyrics')
- *   events.emit('lists', { data: { id } })       events.warn('error', 'song not found', { address: 'lyrics.song' })
+ *   events.emit('lists', { data: { id } })       events.warn('error', 'song not found', { address: 'lyrics/song' })
  *   events.error('error', err, { address })      (err: an Error or a message)
- *   onEvents(bus, 'event.lyrics.>', (event, { origin, name }) => …)
+ *   onEvents(bus, 'event/lyrics/**', (event, { origin, name }) => …)
  */
 const LEVELS = Object.freeze(['info', 'warn', 'error']);
 
@@ -32,27 +32,27 @@ function makeEvent(fields = {}, now = Date.now()) {
   return out;
 }
 
-/** An event emitter for one origin. bus: anything with publish(subject, data) and now(). */
+/** An event emitter for one origin. bus: anything with publish(key, data) and now(). */
 export function createEvents(bus, origin) {
   const now = () => (typeof bus.now === 'function' ? bus.now() : Date.now());
-  const emit = (name, fields = {}) => bus.publish(`event.${origin}.${name}`, makeEvent(fields, now()));
+  const emit = (name, fields = {}) => bus.publish(`event/${origin}/${name}`, makeEvent(fields, now()));
   const at = (level) => (name, message, fields = {}) =>
     emit(name, { ...fields, level, message: message instanceof Error ? message.message : message, code: fields.code ?? (message instanceof Error && message.code != null ? message.code : undefined) });
   return { emit, info: at('info'), warn: at('warn'), error: at('error') };
 }
 
-/** Parse an event.<origin>.<name> message; a bare string payload (a foreign client) is its message. */
-function parseEvent(subject, payload) {
-  const [, origin = '', ...rest] = subject.split('.');
-  const name = rest.join('.');
+/** Parse an event/<origin>/<name> sample; a bare string payload (a foreign client) is its message. */
+function parseEvent(key, payload) {
+  const [, origin = '', ...rest] = key.split('/');
+  const name = rest.join('/');
   const fields = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : { message: payload == null ? undefined : String(payload) };
   return { origin, name, event: makeEvent(fields, fields.time) };
 }
 
-/** Subscribe to events by subject pattern; fn(event, { origin, name, subject }). Returns unsubscribe. */
+/** Subscribe to events by key expression; fn(event, { origin, name, key }). Returns unsubscribe. */
 export function onEvents(bus, pattern, fn) {
-  return bus.subscribe(pattern, (payload, subject) => {
-    const { origin, name, event } = parseEvent(subject, payload);
-    fn(event, { origin, name, subject });
+  return bus.subscribe(pattern, (payload, key) => {
+    const { origin, name, event } = parseEvent(key, payload);
+    fn(event, { origin, name, key, subject: key });
   });
 }

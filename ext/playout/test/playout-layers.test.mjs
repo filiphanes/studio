@@ -190,10 +190,10 @@ test('transport: a media producer maps every field (layer keys, in/out → start
   const producer = { type: 'media', file: 'media/clip.mp4' };
   const keys = { paused: false, position: 3, loop: true, speed: 1.5, in: 1, out: 8 };
   assert.deepEqual(layerTransport('main', 10, 'a', producer, keys, { startedAt: T, duration: 10 }), [{
-    key: 'gst.producer.ly=main=10=a.transport',
+    key: 'gst/producer/ly=main=10=a/transport',
     value: { file: 'media/clip.mp4', paused: false, position: 3, startedAt: T, speed: 1.5, loop: true, start: 1, end: 8, duration: 10 },
   }]);
-  assert.equal(transportKey('aux', 2, 'b'), 'gst.producer.ly=aux=2=b.transport');
+  assert.equal(transportKey('aux', 2, 'b'), 'gst/producer/ly=aux=2=b/transport');
   // startedAt is only what the caller passes: 0 when unknown (the playhead then holds at `position`).
   assert.equal(transportRecord(producer, keys).startedAt, 0);
   assert.equal(transportRecord(producer, keys, { startedAt: T + 7 }).startedAt, T + 7);

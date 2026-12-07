@@ -1,6 +1,6 @@
 /**
  * Browser-level test of the shell's bus contract, driven over CDP with headless Chromium: binary payloads with raw
- * bytes, the hub clock sampled over NATS, events toasted on every station, and commands as requests whose failure
+ * bytes, the hub clock sampled over Zenoh, events toasted on every station, and commands as requests whose failure
  * is toasted. It mounts only the shell extension's own panels, so the test does not depend on any other extension.
  */
 import assert from 'node:assert/strict';
@@ -102,7 +102,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
     path.join(home, 'data', 'state.json'),
     JSON.stringify({
       kv: {
-        'layout.shell-test': {
+        'layout/shell-test': {
           id: 'shell-test',
           name: 'Shell test',
           order: 9,
@@ -113,7 +113,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   );
   const PORT = await freePort();
   const WS_PORT = await freePort();
-  const hubEnv = { ...process.env, PORT: String(PORT), NATS_PORT: '-1', NATS_WS_PORT: String(WS_PORT), STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0' };
+  const hubEnv = { ...process.env, PORT: String(PORT), ZENOH_PORT: '0', ZENOH_WS_PORT: String(WS_PORT), ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0' };
   let hub = spawn(BIN, [], { env: hubEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   hub.stdout.on('data', (d) => (log += d));
@@ -218,45 +218,45 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   assert.equal(await page.eval(`studio.engine.getTree().type`), 'pane', 'the remaining pane takes the split\'s place');
   await page.eval(`studio.engine.setMode('tiles')`);
 
-  // The hub clock: sampled over NATS, and the page and this process agree on it.
-  await until(() => page.eval(`(async () => (await import('/bus-client.js')).bus.clock.source === 'nats')()`), { what: 'NATS clock samples' });
-  await until(() => bus.clock.source === 'nats', { what: 'NATS clock samples (node)' });
+  // The hub clock: sampled over Zenoh, and the page and this process agree on it.
+  await until(() => page.eval(`(async () => (await import('/bus-client.js')).bus.clock.source === 'zenoh')()`), { what: 'Zenoh clock samples' });
+  await until(() => bus.clock.source === 'zenoh', { what: 'Zenoh clock samples (node)' });
   const skew = await page.eval(`(async () => { const { bus } = await import('/bus-client.js'); return bus.now() - Date.now(); })()`);
   assert.ok(Math.abs(skew - bus.serverOffset) < 25, `page and node disagree on the hub clock: ${skew} vs ${bus.serverOffset}`);
 
   // Binary payloads: raw bytes cross from this client to the page as a Uint8Array.
-  await page.eval(`(async () => { const { bus } = await import('/bus-client.js'); window.__got = null; bus.subscribe('probe.bytes', (d) => (window.__got = d instanceof Uint8Array ? Array.from(d) : d)); })()`);
+  await page.eval(`(async () => { const { bus } = await import('/bus-client.js'); window.__got = null; bus.subscribe('probe/bytes', (d) => (window.__got = d instanceof Uint8Array ? Array.from(d) : d)); })()`);
   await wait(300);
-  bus.publish('probe.bytes', new Uint8Array([0, 255, 7]));
+  bus.publish('probe/bytes', new Uint8Array([0, 255, 7]));
   assert.deepEqual(await until(() => page.eval('window.__got'), { what: 'bytes on the page' }), [0, 255, 7]);
 
   // Events: a warn/error event from anywhere is toasted on the station.
-  bus.publish('event.probe.error', { level: 'error', message: 'the probe failed', address: 'probe.level', time: bus.now() });
+  bus.publish('event/probe/error', { level: 'error', message: 'the probe failed', address: 'probe/level', time: bus.now() });
   await until(() => page.eval(`[...document.querySelectorAll('.toast')].some((el) => el.textContent.includes('the probe failed'))`), { what: 'event toast' });
 
   // Commands are the declared commands of running backends (manifest + ext.<id>, nothing in KV). Running one is
   // a request, and a failure (here the command's own error) is toasted on the station.
   const catalog = (expr) => page.eval(`(async () => { const x = await import('/extensions.js'); return ${expr}; })()`);
   const hasCommand = (id) => page.eval(`(async () => (await import('/commands.js')).has(${JSON.stringify(id)}))()`);
-  await until(async () => (await bus.kv.fetch('ext.media').catch(() => null))?.status === 'running', { timeout: 20_000, what: 'the media backend' });
+  await until(async () => (await bus.kv.fetch('ext/media').catch(() => null))?.status === 'running', { timeout: 20_000, what: 'the media backend' });
   await until(() => hasCommand('media.playPause'), { what: 'a declared command of a running backend' });
-  assert.deepEqual(await bus.kv.keys('command.>'), [], 'no command records in KV');
+  assert.deepEqual(await bus.kv.keys('command/**'), [], 'no command records in KV');
   await page.eval(`(async () => (await import('/commands.js')).run('media.playPause', 'no-such-channel'))()`);
   await until(() => page.eval(`[...document.querySelectorAll('.toast')].some((el) => /no-such-channel/.test(el.textContent))`), { what: 'command failure toast' });
   // A served command replies.
-  assert.equal(await page.eval(`(async () => (await import('/bus-client.js')).bus.request('command.media.stop', 'program'))()`), null);
+  assert.equal(await page.eval(`(async () => (await import('/bus-client.js')).bus.request('command/media/stop', 'program'))()`), null);
   // A disabled extension's commands disappear at once, and come back with it.
-  await bus.request('hub.ext.toggle', { id: 'media', enabled: false });
+  await bus.request('hub/ext/toggle', { id: 'media', enabled: false });
   await until(async () => !(await hasCommand('media.playPause')), { what: 'commands of a disabled extension removed' });
   assert.equal(await catalog(`x.extensionPanel('media/media')`), null, 'the cached panel catalog drops a disabled extension at once');
-  await bus.request('hub.ext.toggle', { id: 'media', enabled: true });
+  await bus.request('hub/ext/toggle', { id: 'media', enabled: true });
   await until(() => hasCommand('media.playPause'), { timeout: 20_000, what: 'commands back once the backend runs' });
   assert.ok(await catalog(`x.extensionPanel('media/media')`), 'the panel catalog includes the extension again');
 
   // A crash is one error toast (the hub's event), and the restart is reported once the backend runs again.
-  await until(async () => (await bus.kv.fetch('ext.media').catch(() => null))?.status === 'running', { timeout: 20_000, what: 'media running before the crash' });
-  await bus.request('hub.ext.kill', 'media');
-  await until(async () => (await bus.kv.fetch('ext.media').catch(() => null))?.status === 'running' && (await bus.kv.fetch('ext.media')).restarts > 0, { timeout: 20_000, what: 'media restarted' });
+  await until(async () => (await bus.kv.fetch('ext/media').catch(() => null))?.status === 'running', { timeout: 20_000, what: 'media running before the crash' });
+  await bus.request('hub/ext/kill', 'media');
+  await until(async () => (await bus.kv.fetch('ext/media').catch(() => null))?.status === 'running' && (await bus.kv.fetch('ext/media')).restarts > 0, { timeout: 20_000, what: 'media restarted' });
   await until(() => page.eval(`[...document.querySelectorAll('.toast')].some((el) => /obnovil|recovered/.test(el.textContent))`), { what: 'the recovered toast' });
   assert.equal(await page.eval(`[...document.querySelectorAll('.toast')].filter((el) => /crashed|spadol/.test(el.textContent)).length`), 1, 'one toast per crash');
 
@@ -266,22 +266,22 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   assert.equal(await catalog(`x.extensionPanels() === x.extensionPanels()`), true, 'the derived panel catalog is cached between calls');
   const rendererUrl = (id) => `/ext/ograf/renderer.html?renderer=${id}`;
   await until(() => catalog(`x.extensionOutputs().some((o) => o.url === ${JSON.stringify(rendererUrl('main'))} && o.title === 'Program')`), { what: 'the renderer output of channel.ograf.main' });
-  await bus.kv.put('channel.ograf.side', { name: 'Side screen', width: 1920, height: 1080, frameRate: 50 });
+  await bus.kv.put('channel/ograf/side', { name: 'Side screen', width: 1920, height: 1080, frameRate: 50 });
   await until(() => catalog(`x.extensionOutputs().some((o) => o.url === ${JSON.stringify(rendererUrl('side'))} && o.title === 'Side screen')`), { what: 'an output for an added channel' });
-  await bus.kv.delete('channel.ograf.side');
+  await bus.kv.delete('channel/ograf/side');
   await until(async () => !(await catalog(`x.extensionOutputs().some((o) => o.url === ${JSON.stringify(rendererUrl('side'))})`)), { what: 'the output of a deleted channel gone' });
 
-  // Key overrides are one KV key per command: keymap.<command id>. A stored override replaces the defaults,
+  // Key overrides are one KV key per command: keymap/<command id>. A stored override replaces the defaults,
   // a key set on a station is written to its own key, and deleting it brings the defaults back.
   const keysOf = (id) => page.eval(`(async () => (await import('/commands.js')).keysFor(${JSON.stringify(id)}))()`);
   const defaults = await keysOf('shell.layout1');
   assert.deepEqual(defaults, ['alt+1']);
-  await bus.kv.put('keymap.shell.layout1', ['ctrl+1']);
+  await bus.kv.put('keymap/shell.layout1', ['ctrl+1']);
   await until(async () => (await keysOf('shell.layout1'))?.[0] === 'ctrl+1', { what: 'the stored override on the station' });
   await page.eval(`(async () => (await import('/commands.js')).setKeys('shell.mode', ['ctrl+m']))()`);
-  await until(async () => JSON.stringify(await bus.kv.fetch('keymap.shell.mode').catch(() => null)) === '["ctrl+m"]', { what: 'the override written to its own key' });
-  assert.deepEqual(await bus.kv.fetch('keymap.shell.layout1'), ['ctrl+1'], 'other overrides are untouched');
-  await bus.kv.delete('keymap.shell.layout1');
+  await until(async () => JSON.stringify(await bus.kv.fetch('keymap/shell.mode').catch(() => null)) === '["ctrl+m"]', { what: 'the override written to its own key' });
+  assert.deepEqual(await bus.kv.fetch('keymap/shell.layout1'), ['ctrl+1'], 'other overrides are untouched');
+  await bus.kv.delete('keymap/shell.layout1');
   await until(async () => (await keysOf('shell.layout1'))?.[0] === 'alt+1', { what: 'the defaults back' });
 
   // The command palette (Ctrl/Cmd+K): a searchable list of every active command. Enter and click both
@@ -350,7 +350,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
 
   // Layout Lock is per station (localStorage) and protects the shared layout.<id> record from accidental
   // edits. The seeded built-ins already give the strip several tabs; one more layout joins them.
-  await bus.kv.put('layout.shell-extra', {
+  await bus.kv.put('layout/shell-extra', {
     id: 'shell-extra',
     name: 'Shell extra',
     order: 10,
@@ -468,14 +468,14 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
 
   // Built-in layouts can be restored from the hub's embedded factory record. The context menu item uses the
   // hub.layout.reset service; the reply is the factory record and KV is left with that record for every station.
-  const desk = await bus.kv.fetch('layout.td-desk');
+  const desk = await bus.kv.fetch('layout/td-desk');
   assert.equal(desk?.builtIn, true, 'td-desk is a built-in layout');
-  await bus.kv.put('layout.td-desk', {
+  await bus.kv.put('layout/td-desk', {
     ...desk,
     name: 'Broken desk',
     tree: { type: 'pane', id: 'broken-desk', tabs: [{ id: 'broken-t', panel: 'shell/clock' }], activePanel: 'broken-t' },
   });
-  await until(async () => (await bus.kv.fetch('layout.td-desk'))?.name === 'Broken desk', { what: 'the broken built-in layout' });
+  await until(async () => (await bus.kv.fetch('layout/td-desk'))?.name === 'Broken desk', { what: 'the broken built-in layout' });
   await page.eval(`document.querySelector('.ltab[data-layout="td-desk"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))`);
   await until(() => page.eval(`document.querySelector('.picker:not(.ac)')?.matches(':popover-open') === true`), { what: 'the built-in layout menu' });
   const builtInMenu = await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].map((b) => b.textContent.trim())`);
@@ -485,22 +485,22 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
     const item = document.querySelectorAll('.picker:not(.ac) .picker-item')[2];
     item.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
   })()`);
-  await until(async () => (await bus.kv.fetch('layout.td-desk'))?.name === desk.name, { timeout: 5000, what: 'the factory layout restored' });
-  assert.deepEqual((await bus.kv.fetch('layout.td-desk')).tree, desk.tree, 'the reset restores the factory tree');
+  await until(async () => (await bus.kv.fetch('layout/td-desk'))?.name === desk.name, { timeout: 5000, what: 'the factory layout restored' });
+  assert.deepEqual((await bus.kv.fetch('layout/td-desk')).tree, desk.tree, 'the reset restores the factory tree');
   assert.notEqual(await page.eval(`document.querySelector('.ltab[data-layout="td-desk"] .ltab-name')?.textContent`), 'Broken desk', 'the tab name follows the reset');
 
   // Displays: every window is its own channel record, so two stations adding or editing windows never collide.
   await page.navigate(`http://127.0.0.1:${PORT}/panel.html?panel=displays/displays`);
   await until(() => page.eval(`!!document.querySelector('.disp-add')`), { what: 'the Displays panel' });
-  const windowKeys = async () => (await bus.kv.keys('channel.displays.*')).sort();
+  const windowKeys = async () => (await bus.kv.keys('channel/displays/*')).sort();
   await page.eval(`document.querySelector('.disp-add').click()`);
   await until(async () => (await windowKeys()).length === 1, { what: 'one window record' });
-  await bus.kv.put('channel.displays.other', { name: 'Other station', order: 5, url: '/ext/lyrics/output.html', mode: 'window', auto: false });
+  await bus.kv.put('channel/displays/other', { name: 'Other station', order: 5, url: '/ext/lyrics/output.html', mode: 'window', auto: false });
   await until(() => page.eval(`document.querySelectorAll('.disp-card, .disp-list > *').length >= 2`), { what: 'a window added elsewhere shows up' });
   await page.eval(`document.querySelector('.disp-add').click()`);
   await until(async () => (await windowKeys()).length === 3, { what: 'a second window record next to the other one' });
-  assert.equal((await bus.kv.fetch('channel.displays.other')).name, 'Other station', 'the other station\'s window is untouched');
-  assert.equal(await bus.kv.fetch('config.displays.plan'), undefined, 'no single plan record');
+  assert.equal((await bus.kv.fetch('channel/displays/other')).name, 'Other station', 'the other station\'s window is untouched');
+  assert.equal(await bus.kv.fetch('config/displays/plan'), undefined, 'no single plan record');
 
   // The panel page with no panel is the same picker; the URL carries no panel until one is chosen.
   await page.navigate(`http://127.0.0.1:${PORT}/panel.html`);

@@ -2,24 +2,24 @@
  * The derive step of the playout backend: it turns the playout state
  * into the three engine primitives and writes what changed.
  *
- *   Producer  `gst.producer.in=<i>` / `gst.producer.ly=<c>=<n>=<side>`   one media source each
- *   Channel   `gst.channel.<c>`                                        a stage and mixer
- *   Consumer  `gst.consumer.out=<c>=<o>`                                 an output
+ *   Producer  `gst/producer/in=<i>` / `gst/producer/ly=<c>=<n>=<side>`   one media source each
+ *   Channel   `gst/channel/<c>`                                        a stage and mixer
+ *   Consumer  `gst/consumer/out=<c>=<o>`                                 an output
  *
- * Below a spec: `.transport` and `.volume` (producers), `.layer.<n>` and `.master` (channels, the typed mixer
- * runtime). The engine writes `gst.*.status`; derive never touches it.
+ * Below a spec: `/transport` and `/volume` (producers), `/layer/<n>` and `/master` (channels, the typed mixer
+ * runtime). The engine writes `gst/*\/status`; derive never touches it.
  *
- * The read-only statuses `playout.input.<i>.status` and `playout.<c>.output.<o>.status` are derived keys too: a
+ * The read-only statuses `playout/input/<i>/status` and `playout/<c>/output/<o>/status` are derived keys too: a
  * record the builders refuse, else the engine's status of its graph (`connecting`/`starting` until the engine
  * reports one). An input that is not active and an output that is off have none, so derive deletes them.
  *
  * Pure: `desiredKeys`, `inputStatus`, `outputStatus` and `statusEvent`. Everything else is `createDerive(kv)`,
  * which writes through an injected KV-like object:
- *   get(key) → value | undefined · keys(pattern) → [key] (a NATS subject pattern, as the bucket's keys takes)
+ *   get(key) → value | undefined · keys(pattern) → [key] (a key expression pattern, as the KV's keys takes)
  *   put(key, value) · set(key, value) (latest-wins: the fast layer groups) · delete(key)
  *
- * The snapshot is the keys the step reads: `channel.playout.<c>`, `playout.*`, `gst.status`, `gst.devices`, the
- * status of a producer (its media duration) and the `media.<ch>.live` record each media input follows. Mixer state comes in
+ * The snapshot is the keys the step reads: `channel/playout/<c>`, `playout/*`, `gst/status`, `gst/devices`, the
+ * status of a producer (its media duration) and the `media/<ch>/live` record each media input follows. Mixer state comes in
  * with each sync as `mixers`: a Map `<c>.<n>` → `{ front, transition, at, sides? }`.
  */
 import {
@@ -66,23 +66,23 @@ function desired(text, fast) {
   };
 }
 /** Every key the engine's primitives may hold; `sync` filters it with `derivedKey`. */
-const GRAPH_STORE = 'gst.>';
+const GRAPH_STORE = 'gst/**';
 const stripOf = (status) =>
   status?.elements?.['stromdsp-gate'] === true && status?.elements?.['stromdsp-compressor'] === true && status?.elements?.['stromdsp-equalizer'] === true;
 const masterFxOf = (status) => status?.elements?.['stromdsp-broadcastprocessor'] === true;
 
-/** `gst.<kind>.<id>[.<rest>]` → `{ kind, id, rest }`, or null for any other key. */
+/** `gst/<kind>/<id>[/<rest>]` → `{ kind, id, rest }`, or null for any other key. */
 function primitiveKey(key) {
-  const m = /^gst\.(producer|channel|consumer)\.([^.]+)(?:\.(.+))?$/.exec(key);
+  const m = /^gst\/(producer|channel|consumer)\/([^\/]+)(?:\/(.+))?$/.exec(key);
   return m ? { kind: m[1], id: m[2], rest: m[3] ?? '' } : null;
 }
 
-/** The keys below a primitive derive may write (never `.status`, the engine's). */
-const isDerivedRest = (rest) => rest === '' || rest === 'transport' || rest === 'volume' || rest === 'master' || rest.startsWith('layer.');
+/** The keys below a primitive derive may write (never `/status`, the engine's). */
+const isDerivedRest = (rest) => rest === '' || rest === 'transport' || rest === 'volume' || rest === 'master' || rest.startsWith('layer/');
 
 /**
  * A key derive writes and may delete. WHEP consumers (`wr=…`) are owned by the backend's session table, and
- * the engine's `gst.status`/`gst.devices` are not primitives.
+ * the engine's `gst/status`/`gst/devices` are not primitives.
  */
 const derivedKey = (key) => {
   const k = primitiveKey(key);
@@ -93,7 +93,7 @@ const derivedKey = (key) => {
 };
 
 /** A status key derive owns: deleted when the input or output it describes no longer has one. */
-const STATUS_KEY = /^playout\.(?:input\.[^.]+|[^.]+\.output\.[^.]+)\.status$/;
+const STATUS_KEY = /^playout\/(?:input\/[^\/]+|[^\/]+\/output\/[^\/]+)\/status$/;
 
 /** The playout state of a snapshot, by id: channels, inputs, outputs (with `on`) and layers (by number, then prop). */
 function readState(snapshot) {
@@ -107,7 +107,7 @@ function readState(snapshot) {
   };
   for (const [key, entry] of snapshot) {
     if (entry?.value === undefined) continue;
-    const t = key.split('.');
+    const t = key.split('/');
     if (t[0] === 'channel' && t[1] === OWNER && t.length === 3) channels.set(t[2], entry);
     else if (t[0] === OWNER && t[1] === 'input' && t.length === 3) inputs.set(t[2], entry);
     else if (t[0] === OWNER && t[2] === 'output' && (t.length === 4 || (t.length === 5 && t[4] === 'on'))) {
@@ -130,8 +130,8 @@ function readState(snapshot) {
 export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, activeInputs, mediaAudio, now = Date.now } = {}) {
   const st = readState(snapshot);
   const at = now();
-  const status = snapshot.get('gst.status')?.value ?? null;
-  const devices = snapshot.get('gst.devices')?.value ?? [];
+  const status = snapshot.get('gst/status')?.value ?? null;
+  const devices = snapshot.get('gst/devices')?.value ?? [];
   const active = activeInputs === undefined ? null : new Set(activeInputs);
   const entries = new Map();
   const problems = [];
@@ -209,7 +209,7 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
         }
         if (!broke || seenCycles.has(`${c}.${p.layer}`)) continue;
         seenCycles.add(`${c}.${p.layer}`);
-        problems.push({ kind: 'route', address: `playout.${c}.layer.${p.layer}`, code: 'cycle', message: cycle.message });
+        problems.push({ kind: 'route', address: `playout/${c}/layer/${p.layer}`, code: 'cycle', message: cycle.message });
       }
     }
     if (!cut) break;
@@ -220,9 +220,9 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
   // ── producers: inputs ──
   for (const [id, entry] of st.inputs) {
     if (active && !active.has(id)) continue;
-    const where = { kind: 'input', address: `playout.input.${id}`, statusKey: `playout.input.${id}.status`, updated: entry.updated };
+    const where = { kind: 'input', address: `playout/input/${id}`, statusKey: `playout/input/${id}/status`, updated: entry.updated };
     const record = entry.value;
-    const live = isObj(record) && record.kind === 'media' && typeof record.channel === 'string' ? snapshot.get(`media.${record.channel}.live`)?.value : undefined;
+    const live = isObj(record) && record.kind === 'media' && typeof record.channel === 'string' ? snapshot.get(`media/${record.channel}/live`)?.value : undefined;
     const file = isObj(live) ? live.file : undefined;
     const hasAudio = mediaAudio ? (typeof file === 'string' && mediaAudio.get(file) === true) : true;
     const refused = problems.length;
@@ -234,7 +234,7 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
       put(inputVolumeKey(id), inputHold(record, live, at) ? 0 : 1);
     }
     const since = finite(entry.updated) ?? 0;
-    const engine = snapshot.get(`gst.producer.${inputProducerId(id)}.status`)?.value;
+    const engine = snapshot.get(`gst/producer/${inputProducerId(id)}/status`)?.value;
     put(where.statusKey, problems.length > refused ? problemStatus(problems.at(-1), since) : { ...inputStatus(engine, record, { since, graph: graphs.length > 0 }), ...statusInfo(record, 'input') });
   }
 
@@ -247,9 +247,9 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
         const producer = sides[side];
         if (!producer) continue;
         const machine = mixer.sides?.[side];
-        const lyDuration = snapshot.get(`gst.producer.${layerProducerId(c, layer, side)}.status`)?.value?.duration;
+        const lyDuration = snapshot.get(`gst/producer/${layerProducerId(c, layer, side)}/status`)?.value?.duration;
         const duration = Number.isFinite(lyDuration) && lyDuration > 0 ? lyDuration : undefined;
-        const where = { kind: 'layer', address: `playout.${c}.layer.${layer}` };
+        const where = { kind: 'layer', address: `playout/${c}/layer/${layer}` };
         const file = producer.type === 'media' ? producer.file : undefined;
         const hasAudio = mediaAudio ? (typeof file === 'string' && mediaAudio.get(file) === true) : true;
         for (const g of build(where, () => layerProducer(c, layer, side, producer, status, { filesDir, httpUrl, channel: channel.value, hasAudio }))) put(g.key, g.value);
@@ -259,7 +259,7 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
           const keys = { paused: value('paused'), position: value('position'), loop: value('loop'), speed: value('speed'), in: value('in'), out: value('out') };
           const startedAt = Math.max(propsTime(plans, layer, 'paused') ?? 0, propsTime(plans, layer, 'position') ?? 0);
           for (const t of layerTransport(c, layer, side, producer, keys, { startedAt, duration })) {
-            if (t.key.includes('.transport')) put(t.key, t.value);
+            if (t.key.includes('/transport')) put(t.key, t.value);
             else put(t.key, t.value, true);
           }
         }
@@ -271,12 +271,12 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
   for (const [c, outs] of st.outputs) {
     for (const [o, { record, on }] of outs) {
       if (on?.value !== true || !isObj(record?.value)) continue;
-      const where = { kind: 'output', address: `playout.${c}.output.${o}`, statusKey: `playout.${c}.output.${o}.status`, updated: record.updated };
+      const where = { kind: 'output', address: `playout/${c}/output/${o}`, statusKey: `playout/${c}/output/${o}/status`, updated: record.updated };
       const refused = problems.length;
       const made = build(where, () => consumerSpec(c, o, record.value, status, { platform, devices, filesDir }));
       if (made.key) put(made.key, made.value);
       const since = finite(on.updated) ?? 0;
-      const engine = snapshot.get(`gst.consumer.${consumerId(c, o)}.status`)?.value;
+      const engine = snapshot.get(`gst/consumer/${consumerId(c, o)}/status`)?.value;
       put(where.statusKey, problems.length > refused ? problemStatus(problems.at(-1), since) : { ...outputStatus(engine, { since }), ...statusInfo(record.value, 'output') });
     }
   }
@@ -293,7 +293,7 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
       for (const side of ['a', 'b']) {
         const producer = p.sides[side];
         if (!producer) continue;
-        const source = build({ kind: 'layer', address: `playout.${c}.layer.${p.layer}` }, () =>
+        const source = build({ kind: 'layer', address: `playout/${c}/layer/${p.layer}` }, () =>
           sideSource(c, p.layer, side, producer, { routeSource, hasAudio: mediaAudio && producer.type === 'media' ? mediaAudio.get(producer.file) === true : true }),
         );
         if (!source) continue;
@@ -303,7 +303,7 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
       if (!sides.a && !sides.b) continue;
       mixerLayers.push({ layer: p.layer, sides, front: p.front, hasAudio });
     }
-    const built = build({ kind: 'channel', address: `channel.playout.${c}` }, () => channelSpec(c, channel.value, mixerLayers, { routeSource, hasAudio: true }));
+    const built = build({ kind: 'channel', address: `channel/playout/${c}` }, () => channelSpec(c, channel.value, mixerLayers, { routeSource, hasAudio: true }));
     if (!built.key) continue;
     put(built.key, built.value);
     const pads = new Set();
@@ -355,14 +355,14 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
 
     let processor;
     if (masterFxReady) {
-      const record = snapshot.get(`playout.${c}.masterProcessor`)?.value;
+      const record = snapshot.get(`playout/${c}/masterProcessor`)?.value;
       const master = { ...neutralMasterProcessor(), ...(isObj(record) ? record : {}) };
       const { 'latency-mode': _latency, 'num-bands': _bands, ...runtime } = masterProcessorElementProps(master);
       processor = runtime;
     }
     put(
       masterRuntimeKey(c),
-      masterRuntime({ volume: num(snapshot.get(`playout.${c}.master`)?.value, 0), fx: masterFxGroup(channelFx(plans)), processor }),
+      masterRuntime({ volume: num(snapshot.get(`playout/${c}/master`)?.value, 0), fx: masterFxGroup(channelFx(plans)), processor }),
       true,
     );
   }
@@ -417,7 +417,7 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
       if (canon(await kv.get(key)) === want.text) written.set(key, want.text);
     }
     for (const [key, e] of entries) {
-      if (!key.startsWith('gst.') && canon(snapshot.get(key)?.value) === e.text) written.set(key, e.text);
+      if (!key.startsWith('gst/') && canon(snapshot.get(key)?.value) === e.text) written.set(key, e.text);
     }
   }
 
@@ -436,7 +436,7 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
     }
     const baseOf = (key) => {
       const k = primitiveKey(key);
-      return k ? `gst.${k.kind}.${k.id}` : key;
+      return k ? `gst/${k.kind}/${k.id}` : key;
     };
     const owned = (key) => {
       if (!derivedKey(key)) return false;
@@ -460,12 +460,12 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
     const puts = [];
     const sets = [];
     for (const [key, e] of entries) {
-      if (stored && key.startsWith('gst.') && !owned(key)) continue;
+      if (stored && key.startsWith('gst/') && !owned(key)) continue;
       const inStore = !stored || !derivedKey(key) || stored.has(key);
       if (written.get(key) === e.text && inStore) continue;
       (e.fast ? sets : puts).push([key, e]);
     }
-    const dels = new Set([...written.keys()].filter((key) => !entries.has(key) && (!stored || !key.startsWith('gst.') || owned(key))));
+    const dels = new Set([...written.keys()].filter((key) => !entries.has(key) && (!stored || !key.startsWith('gst/') || owned(key))));
     for (const key of stored ?? []) if (!entries.has(key) && owned(key)) dels.add(key);
     // A status left from before a restart, or by a write derive did not make, goes like any other unwanted key.
     for (const key of snapshot.keys()) if (STATUS_KEY.test(key) && !entries.has(key)) dels.add(key);
@@ -547,14 +547,14 @@ export function statusInfo(record, kind) {
 const FAILED = new Set(['error', 'retry', 'unavailable']);
 
 /**
- * The event a status change makes, `{ subject, payload }`, or null. A failure is news when it is new (another
+ * The event a status change makes, `{ key, payload }`, or null. A failure is news when it is new (another
  * state or message; the engine's retries of the same error are not), and so is the recovery from one:
- * input `lost`/`back` on `event.playout.input`, output `retrying` (`failed` for a record that cannot build) and
- * `connected` on `event.playout.output`.
+ * input `lost`/`back` on `event/playout/input`, output `retrying` (`failed` for a record that cannot build) and
+ * `connected` on `event/playout/output`.
  */
 export function statusEvent(key, before, after, time) {
-  const input = /^playout\.input\.([^.]+)\.status$/.exec(key);
-  const output = input ? null : /^playout\.([^.]+)\.output\.([^.]+)\.status$/.exec(key);
+  const input = /^playout\/input\/([^\/]+)\/status$/.exec(key);
+  const output = input ? null : /^playout\/([^\/]+)\/output\/([^\/]+)\/status$/.exec(key);
   if ((!input && !output) || !isObj(after)) return null;
   const failed = FAILED.has(after.state);
   const wasFailed = FAILED.has(before?.state);
@@ -571,10 +571,10 @@ export function statusEvent(key, before, after, time) {
   const payload = {
     level: failed ? 'warn' : 'info',
     code: failed ? (after.code ?? after.state) : 'state',
-    address: key.slice(0, -'.status'.length),
+    address: key.slice(0, -'/status'.length),
     data,
     time,
   };
   if (failed && after.error) payload.message = after.error;
-  return { subject: `event.${OWNER}.${input ? 'input' : 'output'}`, payload };
+  return { key: `event/${OWNER}/${input ? 'input' : 'output'}`, payload };
 }

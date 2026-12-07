@@ -1,0 +1,101 @@
+//! The bus: a real Zenoh router inside the hub process, with its plugins linked statically.
+//!
+//!   remote_api       the WebSocket every zenoh-ts client uses (browsers, Node backends)
+//!   storage_manager  the KV: one memory storage on <kv prefix>/** (complete, so it answers for every key)
+//!   rest             curl GET/PUT/DELETE on any key expression (optional)
+//!
+//! Native clients (the Rust engine, zenoh-pico devices, the Zenoh CLI tools) and other hubs connect over TCP. The
+//! hub itself opens an in-process session on the same runtime.
+use crate::config::Config;
+use anyhow::{Context, Result, anyhow};
+use serde_json::json;
+use zenoh::internal::plugins::PluginsManager;
+use zenoh::internal::runtime::{Runtime, RuntimeBuilder};
+
+pub struct Router {
+    /// Kept alive for the hub's lifetime: dropping it stops the router.
+    #[allow(dead_code)]
+    pub runtime: Runtime,
+    pub session: zenoh::Session,
+}
+
+fn listen_host(host: &str) -> String {
+    if host.contains(':') { format!("[{host}]") } else { host.to_string() }
+}
+
+pub fn zenoh_config(cfg: &Config) -> serde_json::Value {
+    let host = listen_host(&cfg.zenoh_host);
+    let mut plugins = json!({
+        "remote_api": { "websocket_port": format!("{}:{}", host, cfg.ws_port) },
+        "storage_manager": {
+            "storages": {
+                "kv": {
+                    "key_expr": format!("{}/**", cfg.kv_prefix),
+                    "volume": { "id": "memory" },
+                    "complete": true,
+                }
+            }
+        },
+    });
+    if cfg.kv_replicate {
+        plugins["storage_manager"]["storages"]["kv"]["replication"] = json!({});
+    }
+    if cfg.rest_port != 0 {
+        plugins["rest"] = json!({ "http_port": format!("{}:{}", host, cfg.rest_port) });
+    }
+    json!({
+        "mode": "router",
+        "listen": { "endpoints": [format!("tcp/{}:{}", host, cfg.zenoh_port)] },
+        "connect": { "endpoints": cfg.connect },
+        "scouting": {
+            "multicast": {
+                "enabled": cfg.scouting,
+                // Routers never join each other on their own: linking hubs is a deliberate choice (--connect).
+                "autoconnect": { "router": [], "peer": ["router", "peer"] },
+            },
+            "gossip": { "enabled": true },
+        },
+        // Every sample that passes the hub gets the hub's HLC timestamp: KV revisions, last-writer-wins in the
+        // storage and the order of changes all come from one clock.
+        "timestamping": { "enabled": { "router": true, "peer": true, "client": true }, "drop_future_timestamp": false },
+        "adminspace": { "enabled": true, "permissions": { "read": true, "write": false } },
+        "plugins": plugins,
+    })
+}
+
+/// Starts the router with its plugins and opens the hub's own session.
+pub async fn start(cfg: &Config) -> Result<Router> {
+    let text = zenoh_config(cfg).to_string();
+    let config = zenoh::Config::from_json5(&text).map_err(|e| anyhow!("zenoh config: {e}"))?;
+    let mut plugins = PluginsManager::static_plugins_only();
+    plugins.declare_static_plugin::<zenoh_plugin_remote_api::RemoteApiPlugin, &str>("remote_api", true);
+    plugins.declare_static_plugin::<zenoh_plugin_storage_manager::StoragesPlugin, &str>("storage_manager", true);
+    if cfg.rest_port != 0 {
+        plugins.declare_static_plugin::<zenoh_plugin_rest::RestPlugin, &str>("rest", true);
+    }
+    let mut runtime = RuntimeBuilder::new(config).plugins_manager(plugins).build().await.map_err(|e| anyhow!("zenoh router: {e}"))?;
+    runtime.start().await.map_err(|e| anyhow!("zenoh router did not start: {e}"))?;
+    let session = zenoh::session::init(runtime.clone().into()).await.map_err(|e| anyhow!("zenoh session: {e}"))?;
+    Ok(Router { runtime, session })
+}
+
+/// Waits until the KV storage answers: writes `<prefix>/hub/started` and reads it back. The record stays as the
+/// hub's start marker ({ version, startedAt }).
+pub async fn wait_for_storage(session: &zenoh::Session, cfg: &Config) -> Result<()> {
+    let key = cfg.kv_key("hub/started");
+    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    let value = json!({ "version": cfg.version, "startedAt": started }).to_string();
+    for _ in 0..100 {
+        session.put(&key, value.clone()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await.map_err(|e| anyhow!("{e}"))?;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let replies = session.get(&key).timeout(std::time::Duration::from_millis(500)).await.map_err(|e| anyhow!("{e}"))?;
+        while let Ok(reply) = replies.recv_async().await {
+            if let Ok(sample) = reply.result() {
+                if sample.payload().to_bytes().as_ref() == value.as_bytes() {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err(anyhow!("the KV storage did not start")).context("zenoh storage_manager")
+}

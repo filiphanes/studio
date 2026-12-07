@@ -24,12 +24,13 @@ import { DEFAULT_PALETTE, setPaletteStore } from './color-picker.js';
 import { scopedSelection, selectionFor } from './selection.js';
 import { stationId, stationName } from './station.js';
 import { toast } from './toast.js';
+import { commandKey } from './keyexpr.js';
 
 const { t } = i18n;
 
 // "Add to the rundown" with no Rundown panel in this page (ui-kit addCue): the extension that declares
-// `"contributes": { "shell.cueTarget": { "<id>": { "request": "<subject>" } } }` builds and appends the cue on its
-// backend (the Rundown: `rundown.add`) and answers { title, rundown }. A failure is a toast, not a lost click.
+// `"contributes": { "shell.cueTarget": { "<id>": { "request": "<key>" } } }` builds and appends the cue on its
+// backend (the Rundown: `rundown/add`) and answers { title, rundown }. A failure is a toast, not a lost click.
 const cueTarget = () => contributions('shell.cueTarget').find((e) => typeof e.request === 'string' && e.request) ?? null;
 uiKit.setCueService({
   available: () => !!cueTarget(),
@@ -116,7 +117,7 @@ export async function mountWorkspace({
  *  chrome API: { openExtensionManager(), openUrl(url) }; `layoutScope()` is the id of the layout being mounted,
  *  whose selection the panel shares (`ctx.selection`). */
 /**
- * The studio's shared colour palette (KV `palette.colors`, an array of hex strings) for every colour picker on
+ * The studio's shared colour palette (KV `palette/colors`, an array of hex strings) for every colour picker on
  * this page (public/color-picker.js). Installed once, on the first panel context.
  */
 let paletteInstalled = false;
@@ -125,13 +126,13 @@ function installPalette() {
   paletteInstalled = true;
   const listeners = new Set();
   let colors = null;
-  bus.kv.watch('palette.colors', (_key, value) => {
+  bus.kv.watch('palette/colors', (_key, value) => {
     colors = Array.isArray(value) ? value.filter((c) => typeof c === 'string') : null;
     for (const fn of listeners) fn();
   });
   setPaletteStore({
     get: () => colors ?? [...DEFAULT_PALETTE],
-    set: (list) => bus.kv.put('palette.colors', list).catch((err) => toast(err.message, 'err')),
+    set: (list) => bus.kv.put('palette/colors', list).catch((err) => toast(err.message, 'err')),
     subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
   });
 }
@@ -146,18 +147,18 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
       const done = value === undefined ? scope.kv.delete(key) : latest ? scope.kv.set(key, value) : scope.kv.put(key, value, { expect });
       return done.catch((err) => toast(typeof message === 'function' ? message(err) : (message ?? err.message), 'error'));
     };
-    // The owning backend's online state: `ext.<id>` says whether the hub has its process running. Panels render
+    // The owning backend's online state: `ext/<id>` says whether the hub has its process running. Panels render
     // their offline state from this instead of guessing from a failed request or watching the record themselves.
     const info = def.extension ? extensionInfo(def.extension) : null;
     const hasBackend = !!info?.hasBackend;
-    let backendRecord = def.extension ? (bus.kv.get(`ext.${def.extension}`) ?? null) : null;
+    let backendRecord = def.extension ? (bus.kv.get(`ext/${def.extension}`) ?? null) : null;
     const backendListeners = new Set();
     const backendOnline = () => !hasBackend || (bus.status === 'online' && backendRecord?.enabled !== false && backendRecord?.status === 'running');
     const backendChanged = () => {
       for (const fn of [...backendListeners]) fn(backendOnline(), backendRecord);
     };
     if (hasBackend) {
-      scope.kv.watch(`ext.${def.extension}`, (_key, value) => {
+      scope.kv.watch(`ext/${def.extension}`, (_key, value) => {
         backendRecord = value ?? null;
         backendChanged();
       });
@@ -184,7 +185,7 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
     ctx.onSuspend?.((on) => {
       scope.setSuspended(on);
       if (on) return;
-      if (def.extension) backendRecord = bus.kv.get(`ext.${def.extension}`) ?? null;
+      if (def.extension) backendRecord = bus.kv.get(`ext/${def.extension}`) ?? null;
       backendChanged();
     });
     Object.assign(ctx, {
@@ -229,10 +230,10 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
       define: (meta) => commands.define(panelMeta(meta)),
       /**
        * Run a backend command and get its reply (`run` only reports whether a handler took it). Goes straight to
-       * the backend that serves `command.<ext>.<id>`, past any panel handler, so a panel that overrides a key
+       * the backend that serves `command/<ext>/<id>`, past any panel handler, so a panel that overrides a key
        * for one element (a tally's Space) can still fall through to the command itself.
        */
-      request: (id, arg, { timeout = COMMAND_TIMEOUT } = {}) => ctx.bus.request(`command.${id}`, arg ?? null, { timeout }),
+      request: (id, arg, { timeout = COMMAND_TIMEOUT } = {}) => ctx.bus.request(commandKey(id), arg ?? null, { timeout }),
       /** The argument a panel-scoped backend command gets from this panel (its selected channel/source). */
       context: (fn) => commands.context(fn, { element: ctx.container }),
       handle: (id, fn) => {
@@ -361,7 +362,7 @@ function syncCommands() {
     const release = commands.handle(
       id,
       (_e, _combo, arg) =>
-        bus.request(`command.${id}`, arg ?? null, { timeout: COMMAND_TIMEOUT }).catch((err) => {
+        bus.request(commandKey(id), arg ?? null, { timeout: COMMAND_TIMEOUT }).catch((err) => {
           toast(t('commands.failed', { command: commandTitle(id), error: err.message }), 'error');
         }),
       { extension: def.extension },
@@ -373,12 +374,12 @@ function syncCommands() {
 /** Keyboard shortcuts and the backends' commands: one wiring for every page with panels. */
 function wireCommands() {
   commands.install();
-  // Key overrides: one KV key per command, `keymap.<command id>` = [combo] (absent: the command's default keys).
-  const keymapKey = (id) => `keymap.${id}`;
+  // Key overrides: one KV key per command, `keymap/<command id>` = [combo] (absent: the command's default keys).
+  const keymapKey = (id) => `keymap/${id}`;
   commands.setPersist((id, keys) =>
     (keys === null ? bus.kv.delete(keymapKey(id)) : bus.kv.put(keymapKey(id), keys)).catch((err) => toast(err.message, 'error')),
   );
-  bus.kv.watch('keymap.>', (key, keys) => commands.setOverride(key.slice('keymap.'.length), keys));
+  bus.kv.watch('keymap/*', (key, keys) => commands.setOverride(key.slice('keymap/'.length), keys));
   syncCommands();
   onExtensionsChange((_id, change) => (change.manifest || change.state) && syncCommands());
 }

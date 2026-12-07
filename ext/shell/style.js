@@ -50,7 +50,7 @@ export const CSS = String.raw`
 .bi-mon .mon-time {
   color: var(--text-faint);
 }
-.bi-mon .mon-subject {
+.bi-mon .mon-key {
   color: var(--accent);
 }
 .bi-mon .mon-data {

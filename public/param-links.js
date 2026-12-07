@@ -1,9 +1,9 @@
 /**
  * Parameter links over Logic: any parameter, including a field inside a record, can follow another value or be
- * driven by a function. Both are Logic functions (`logic.rule.<id>`, ext/logic), so one engine applies them and
+ * driven by a function. Both are Logic functions (`logic/rule/<id>`, ext/logic), so one engine applies them and
  * the Logic panel lists them all.
  *
- *  - A link is a generated function, `logic.rule.link-<hash of the target>`:
+ *  - A link is a generated function, `logic/rule/link-<hash of the target>`:
  *      { name, enabled: true, code: "return { '<target>': input['<source>'] };", link: { target, source } }
  *    `target` and `source` are addresses, "<kv key>" or "<kv key>#<dotted path>" (a field inside a record; Logic
  *    merges a written field into its record). Unlinking deletes the function.
@@ -14,9 +14,9 @@
  * field rows take (`fieldRow`'s and `recordForm`'s `link`): get/set/targets/validate plus drivers,
  * createFunction, openFunction and subscribe.
  */
-import { isValidSubject } from './subject.js';
+import { isValidKey } from './keyexpr.js';
 
-const RULE_PREFIX = 'logic.rule.';
+const RULE_PREFIX = 'logic/rule/';
 const PATH_RE = /^[^.#\s]+(?:\.[^.#\s]+)*$/;
 
 /** "<key>" or "<key>#<path>" → { key, path }, or null when it is not an address Logic accepts. */
@@ -26,7 +26,7 @@ export function parseParamLink(text) {
   const at = s.indexOf('#');
   const key = at < 0 ? s : s.slice(0, at);
   const path = at < 0 ? '' : s.slice(at + 1);
-  if (!isValidSubject(key) || /[*>]/.test(key)) return null;
+  if (!isValidKey(key) || key.includes('*')) return null;
   if (at >= 0 && !PATH_RE.test(path)) return null;
   return { key, path };
 }
@@ -60,7 +60,7 @@ export function revealFunction(id) {
 
 /**
  * The suggestions a link menu offers: every live record an extension declares linkable (schemas.js linkTargets).
- * A wildcard record (`media.*.live`) needs its keys and channel records in this panel's cache, so they are watched.
+ * A wildcard record (`media/*\/live`) needs its keys and channel records in this panel's cache, so they are watched.
  */
 function declaredTargets(ctx) {
   const watched = new Set();
@@ -70,7 +70,7 @@ function declaredTargets(ctx) {
   const sync = () => {
     for (const rec of schemas.linkRecords()) {
       if (!rec.pattern.includes('*')) continue;
-      for (const pattern of [rec.pattern, `channel.${rec.extId}.*`]) {
+      for (const pattern of [rec.pattern, `channel/${rec.extId}/*`]) {
         if (watched.has(pattern)) continue;
         watched.add(pattern);
         offs.push(ctx.kv.watch(pattern, () => {}));
@@ -115,7 +115,7 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
       }
     });
   };
-  const off = ctx.kv.watch(`${RULE_PREFIX}>`, (key, value) => {
+  const off = ctx.kv.watch(`${RULE_PREFIX}**`, (key, value) => {
     const id = key.slice(RULE_PREFIX.length);
     if (value === undefined) rules.delete(id);
     else rules.set(id, value);

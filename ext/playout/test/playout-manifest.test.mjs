@@ -2,7 +2,7 @@
  * The playout manifest: every key is declared with the right read-only and
  * persist flags, the schemas stay inside the supported subset (no oneOf/anyOf, local $refs that resolve), every
  * title exists in both catalogs, the reserved ids, and the backend wiring on an in-memory KV (an invalid write is
- * restored with event.playout.error, reserved input ids are refused, the engine mirror, playout.schema).
+ * restored with event/playout/error, reserved input ids are refused, the engine mirror, playout/schema).
  *
  *   node --test ext/playout/test/playout-manifest.test.mjs
  */
@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { deref, matchSchema, resolveRef, schemaEntries, validate } from '../../../public/schema-registry.js';
-import { matchSubject } from '../../../public/subject.js';
+import { matchKey } from '../../../public/keyexpr.js';
 import { createChannels, reservedChannelIds } from '../../../sdk/node/channels.js';
 import { createParams } from '../../../sdk/node/params.js';
 import { EASINGS } from '../easing.js';
@@ -23,37 +23,37 @@ const sk = read('locales/sk.json');
 
 /** Every key: pattern → [readOnly, persist]. */
 const KEYS = {
-  'channel.playout.*': [false, true],
-  'playout.*.layer.*.producer': [false, true],
-  'playout.*.layer.*.next': [false, true],
-  'playout.*.layer.*.transition': [false, true],
-  'playout.*.layer.*.mix': [false, false],
-  'playout.*.layer.*.paused': [false, true],
-  'playout.*.layer.*.position': [false, true],
-  'playout.*.layer.*.loop': [false, true],
-  'playout.*.layer.*.speed': [false, true],
-  'playout.*.layer.*.in': [false, true],
-  'playout.*.layer.*.out': [false, true],
-  'playout.*.layer.*.on': [false, true],
-  'playout.*.layer.*.fade': [false, true],
-  'playout.*.layer.*.transform': [false, true],
-  'playout.*.layer.*.blend': [false, true],
-  'playout.*.layer.*.gate': [false, true],
-  'playout.*.layer.*.comp': [false, true],
-  'playout.*.layer.*.eq': [false, true],
-  'playout.*.layer.*.volume': [false, true],
-  'playout.*.layer.*.label': [false, true],
-  'playout.*.layer.*.live': [true, true],
-  'playout.*.stinger': [false, true],
-  'playout.*.master': [false, true],
-  'playout.*.masterProcessor': [false, true],
-  'playout.*.live': [true, true],
-  'playout.*.output.*': [false, true],
-  'playout.*.output.*.on': [false, true],
-  'playout.*.output.*.status': [true, false],
-  'playout.input.*': [false, true],
-  'playout.input.*.status': [true, false],
-  'playout.input.*.tally': [true, false],
+  'channel/playout/*': [false, true],
+  'playout/*/layer/*/producer': [false, true],
+  'playout/*/layer/*/next': [false, true],
+  'playout/*/layer/*/transition': [false, true],
+  'playout/*/layer/*/mix': [false, false],
+  'playout/*/layer/*/paused': [false, true],
+  'playout/*/layer/*/position': [false, true],
+  'playout/*/layer/*/loop': [false, true],
+  'playout/*/layer/*/speed': [false, true],
+  'playout/*/layer/*/in': [false, true],
+  'playout/*/layer/*/out': [false, true],
+  'playout/*/layer/*/on': [false, true],
+  'playout/*/layer/*/fade': [false, true],
+  'playout/*/layer/*/transform': [false, true],
+  'playout/*/layer/*/blend': [false, true],
+  'playout/*/layer/*/gate': [false, true],
+  'playout/*/layer/*/comp': [false, true],
+  'playout/*/layer/*/eq': [false, true],
+  'playout/*/layer/*/volume': [false, true],
+  'playout/*/layer/*/label': [false, true],
+  'playout/*/layer/*/live': [true, true],
+  'playout/*/stinger': [false, true],
+  'playout/*/master': [false, true],
+  'playout/*/masterProcessor': [false, true],
+  'playout/*/live': [true, true],
+  'playout/*/output/*': [false, true],
+  'playout/*/output/*/on': [false, true],
+  'playout/*/output/*/status': [true, false],
+  'playout/input/*': [false, true],
+  'playout/input/*/status': [true, false],
+  'playout/input/*/tally': [true, false],
 };
 
 /** Every object node of a JSON value, with its path. */
@@ -73,12 +73,12 @@ test('manifest: the extension declaration', () => {
   assert.deepEqual(manifest.outputs, [{ id: 'view', channel: true, url: 'view.html?channel={channel}' }]);
   assert.deepEqual(Object.keys(manifest.contributes['rundown.cue']).sort(), ['layerOn', 'move', 'next', 'output', 'play', 'take']);
   const cue = manifest.contributes['rundown.cue'];
-  assert.equal(cue.play.address, 'playout.{channel}.layer.10.producer');
-  assert.equal(cue.next.address, 'playout.{channel}.layer.10.next');
+  assert.equal(cue.play.address, 'playout/{channel}/layer/10/producer');
+  assert.equal(cue.next.address, 'playout/{channel}/layer/10/next');
   assert.equal(cue.take.address, '$command.playout.play');
-  assert.equal(cue.layerOn.address, 'playout.{channel}.layer.10.on');
-  assert.equal(cue.move.address, 'playout.{channel}.layer.10.transform');
-  assert.match(cue.output.address, /^playout\.\{channel\}\.output\.[a-z0-9_-]+\.on$/);
+  assert.equal(cue.layerOn.address, 'playout/{channel}/layer/10/on');
+  assert.equal(cue.move.address, 'playout/{channel}/layer/10/transform');
+  assert.match(cue.output.address, /^playout\/\{channel\}\/output\/[a-z0-9_-]+\/on$/);
   for (const [id, item] of Object.entries(cue)) assert.ok(item.match && !item.match.includes('{'), `${id}: match uses *`);
 });
 
@@ -94,7 +94,7 @@ test('manifest: every key pattern is declared, with readOnly and persist as in t
   // Each key resolves to its own declaration (no broader pattern shadows it).
   const entries = schemaEntries([manifest]);
   for (const pattern of declared) {
-    const concrete = pattern.replace('channel.playout.*', 'channel.playout.main').replace(/\.\*\.layer\.\*\./, '.main.layer.10.').replace(/^playout\.\*\./, 'playout.main.').replace('.output.*', '.output.srt').replace('playout.input.*', 'playout.input.cam1');
+    const concrete = pattern.replace('channel/playout/*', 'channel/playout/main').replace(/\/\*\/layer\/\*\//, '/main/layer/10/').replace(/^playout\/\*\//, 'playout/main/').replace('/output/*', '/output/srt').replace('playout/input/*', 'playout/input/cam1');
     assert.equal(matchSchema(entries, 'kv', concrete)?.pattern, pattern, concrete);
   }
 });
@@ -110,15 +110,15 @@ test('manifest: commands, events and streams', () => {
   assert.deepEqual(manifest.$defs.layerArg.properties.layer.type, 'integer');
   assert.deepEqual(manifest.$defs.layerArg.required, ['layer']);
   for (const id of ['cut', 'stop', 'pause', 'clear']) assert.equal(manifest.commands[id].input.$ref, '#/$defs/layerArg', id);
-  for (const name of ['error', 'input', 'output', 'stinger']) assert.ok(manifest.events[name] && !manifest.events[name].subject, `event.playout.${name}`);
-  assert.equal(manifest.events.meter.subject, 'playout.*.meter');
+  for (const name of ['error', 'input', 'output', 'stinger']) assert.ok(manifest.events[name] && !manifest.events[name].key, `event/playout/${name}`);
+  assert.equal(manifest.events.meter.key, 'playout/*/meter');
   // A stinger is a compound take, so its command takes only the channel and its event carries the result.
   assert.deepEqual(Object.keys(manifest.commands.stinger.input.properties), ['channel']);
   assert.equal(manifest.commands.stinger.input.required, undefined);
   assert.deepEqual(manifest.commands.stinger.output.properties.state.enum, ['started']);
   assert.deepEqual(manifest.events.stinger.data.properties.state.enum, ['played', 'cancelled', 'failed']);
   assert.deepEqual(manifest.events.stinger.data.required, ['channel', 'state', 'file']);
-  assert.deepEqual(manifest.properties['playout.*.stinger'].required, ['file']);
+  assert.deepEqual(manifest.properties['playout/*/stinger'].required, ['file']);
   const kinds = schemaEntries([manifest]).reduce((acc, e) => ({ ...acc, [e.kind]: (acc[e.kind] ?? 0) + 1 }), {});
   assert.deepEqual(kinds, { kv: 31, command: 9, event: 4, bus: 2 });
 });
@@ -175,22 +175,22 @@ test('reserved ids: the SDK guard reserves only the reserved channel ids', () =>
 test('input ids: channel-key collisions and malformed ids are refused', () => {
   const schemas = createSchemas(manifest);
   for (const id of ['master', 'masterProcessor', 'live', 'stinger', 'output', 'layer']) {
-    assert.equal(keyProblem(`playout.input.${id}`)?.code, 'reserved', id);
-    assert.equal(keyProblem(`playout.input.${id}.status`)?.code, 'reserved', `${id}.status`);
-    assert.equal(writeProblem(schemas, `playout.input.${id}`, {})?.code, 'reserved', id);
+    assert.equal(keyProblem(`playout/input/${id}`)?.code, 'reserved', id);
+    assert.equal(keyProblem(`playout/input/${id}/status`)?.code, 'reserved', `${id}/status`);
+    assert.equal(writeProblem(schemas, `playout/input/${id}`, {})?.code, 'reserved', id);
   }
   // These addresses really do collide with channel schemas; reserving them avoids different client-side matches.
-  assert.equal(matchSchema(schemas.entries, 'kv', 'playout.input.stinger').pattern, 'playout.*.stinger');
-  const collisions = schemas.entries.filter((e) => e.kind === 'kv' && matchSubject(e.pattern, 'playout.input.output.status')).map((e) => e.pattern);
-  assert.ok(collisions.includes('playout.input.*.status') && collisions.includes('playout.*.output.*'));
-  assert.equal(keyProblem('playout.input.a=b')?.code, 'invalid-id');
-  assert.equal(keyProblem('playout.input.cam1'), null);
+  assert.equal(matchSchema(schemas.entries, 'kv', 'playout/input/stinger').pattern, 'playout/*/stinger');
+  const collisions = schemas.entries.filter((e) => e.kind === 'kv' && matchKey(e.pattern, 'playout/input/output/status')).map((e) => e.pattern);
+  assert.ok(collisions.includes('playout/input/*/status') && collisions.includes('playout/*/output/*'));
+  assert.equal(keyProblem('playout/input/a=b')?.code, 'invalid-id');
+  assert.equal(keyProblem('playout/input/cam1'), null);
   // live also matches the read-only channel record, so the SDK refuses a client write before the backend sees it.
-  assert.equal(matchSchema(schemas.entries, 'kv', 'playout.input.live').schema.readOnly, true);
-  assert.equal(writeProblem(schemas, 'playout.input.master', -6)?.code, 'reserved');
-  assert.equal(keyProblem('playout.main.layer.0.on')?.code, 'invalid-id');
-  assert.equal(keyProblem('playout.main.layer.10.on'), null);
-  assert.equal(keyProblem('playout.main.output.a=b')?.code, 'invalid-id');
+  assert.equal(matchSchema(schemas.entries, 'kv', 'playout/input/live').schema.readOnly, true);
+  assert.equal(writeProblem(schemas, 'playout/input/master', -6)?.code, 'reserved');
+  assert.equal(keyProblem('playout/main/layer/0/on')?.code, 'invalid-id');
+  assert.equal(keyProblem('playout/main/layer/10/on'), null);
+  assert.equal(keyProblem('playout/main/output/a=b')?.code, 'invalid-id');
 });
 
 test('producers: the fields per type, null and the schema subset', () => {
@@ -203,21 +203,21 @@ test('producers: the fields per type, null and the schema subset', () => {
     { type: 'input', input: 'cam1' },
     { type: 'route', channel: 'aux', layer: 1 },
   ];
-  for (const p of ok) assert.equal(writeProblem(schemas, 'playout.main.layer.10.producer', p), null, JSON.stringify(p));
-  assert.equal(writeProblem(schemas, 'playout.main.layer.10.next', { type: 'input', input: 'cam1', auto: true }), null);
-  const bad = ['loud', 3, { color: '#000000' }, { type: 'gif' }, { type: 'media' }, { type: 'color', color: 'red' }, { type: 'transport', live: 'media.program.live' }, { type: 'route', channel: 'aux', layers: [1, 9] }, { type: 'color', color: '#000000', transition: { style: 'zoom', duration: 1, easing: 'linear' } }];
-  for (const p of bad) assert.ok(writeProblem(schemas, 'playout.main.layer.10.producer', p), JSON.stringify(p));
+  for (const p of ok) assert.equal(writeProblem(schemas, 'playout/main/layer/10/producer', p), null, JSON.stringify(p));
+  assert.equal(writeProblem(schemas, 'playout/main/layer/10/next', { type: 'input', input: 'cam1', auto: true }), null);
+  const bad = ['loud', 3, { color: '#000000' }, { type: 'gif' }, { type: 'media' }, { type: 'color', color: 'red' }, { type: 'transport', live: 'media/program/live' }, { type: 'route', channel: 'aux', layers: [1, 9] }, { type: 'color', color: '#000000', transition: { style: 'zoom', duration: 1, easing: 'linear' } }];
+  for (const p of bad) assert.ok(writeProblem(schemas, 'playout/main/layer/10/producer', p), JSON.stringify(p));
   assert.ok(producerProblem({ type: 'page' }));
   // A page input is an output page opened in the engine browser; it needs a URL.
   const pageInput = { name: 'Gfx', order: 0, kind: 'page', audio: { gain: 0, delay: 0 }, pageUrl: '/ext/ograf/renderer.html?renderer=main', width: 1280, height: 720, frameRate: 25 };
-  assert.equal(writeProblem(schemas, 'playout.input.gfx', pageInput), null);
-  assert.equal(writeProblem(schemas, 'playout.input.gfx', { ...pageInput, pageUrl: '' })?.code, 'invalid');
+  assert.equal(writeProblem(schemas, 'playout/input/gfx', pageInput), null);
+  assert.equal(writeProblem(schemas, 'playout/input/gfx', { ...pageInput, pageUrl: '' })?.code, 'invalid');
 });
 
 test('outputs and inputs: an invalid SRT or RTMP URI is refused at the write', () => {
   const schemas = createSchemas(manifest);
   const out = (over) => ({ name: 'Out', kind: 'srt', url: 'srt://127.0.0.1:9000', mode: 'listener', video: { bitrate: 6000, keyint: 50 }, audio: { bitrate: 128 }, ...over });
-  const write = (value) => writeProblem(schemas, 'playout.main.output.pgm', value);
+  const write = (value) => writeProblem(schemas, 'playout/main/output/pgm', value);
   assert.equal(write(out()), null);
   assert.equal(write(out({ url: 'srt://127.0.0.1:9000?latency' }))?.code, 'invalid');
   assert.match(write(out({ url: 'srt://127.0.0.1:9000?latency' })).message, /no value/);
@@ -229,7 +229,7 @@ test('outputs and inputs: an invalid SRT or RTMP URI is refused at the write', (
   assert.equal(write(out({ kind: 'rtmp', url: 'rtmp://host/app', key: 'k' })), null);
   assert.equal(write(out({ kind: 'rtmp', url: 'rtmp:///app' }))?.code, 'invalid');
   const input = (over) => ({ name: 'Cam', order: 0, kind: 'srt', uri: 'srt://127.0.0.1:9000', audio: { gain: 0, delay: 0 }, ...over });
-  const inWrite = (value) => writeProblem(schemas, 'playout.input.cam1', value);
+  const inWrite = (value) => writeProblem(schemas, 'playout/input/cam1', value);
   assert.equal(inWrite(input()), null);
   assert.equal(inWrite(input({ mode: 'rendezvous', pbkeylen: 16, passphrase: '0123456789' })), null);
   assert.equal(inWrite(input({ uri: 'srt://:9000' }))?.code, 'invalid', 'a caller needs a host');
@@ -254,14 +254,14 @@ test('channels: main is seeded and validates', () => {
   const seeded = seedChannels(manifest.config.channels);
   assert.deepEqual(Object.keys(seeded), ['main']);
   assert.deepEqual(seeded.main, { name: 'Program', width: 1920, height: 1080, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: true, order: 0 });
-  const e = matchSchema(schemaEntries([manifest]), 'kv', 'channel.playout.main');
+  const e = matchSchema(schemaEntries([manifest]), 'kv', 'channel/playout/main');
   assert.deepEqual(validate(seeded.main, e.schema, e.root), []);
   assert.deepEqual(Object.keys(seedChannels(undefined)), ['main']);
 });
 
-test('playout.schema: producer fields per type, the pickers and the catalog', () => {
+test('playout/schema: producer fields per type, the pickers and the catalog', () => {
   const state = { inputs: [['cam2', { name: 'Cam 2', order: 1, kind: 'srt' }], ['cam1', { name: 'Cam 1', order: 0, kind: 'rtsp' }]], channels: [['main', { name: 'Program', order: 0 }]], devices: [{ id: 'dev0', name: 'FaceTime', class: 'Video/Source', caps: ['video/x-raw,width=1920,height=1080,framerate=30/1', 'video/x-raw,width=1280,height=720,framerate=60/1', 'video/x-raw,width=1080,height=1920,framerate=30/1'] }], layers: new Map([['main', new Map([['10', new Set(['producer'])], ['2', new Set(['on'])]])]]), media: [['main', { name: 'Playback', order: 0 }]] };
-  const address = 'playout.main.layer.10.producer';
+  const address = 'playout/main/layer/10/producer';
   const all = schemaReply(manifest, { address, actions: [] }, state);
   assert.equal(all.extId, 'playout');
   assert.deepEqual(all.dependsOn, [address]);
@@ -272,14 +272,14 @@ test('playout.schema: producer fields per type, the pickers and the catalog', ()
   const input = schemaReply(manifest, { address, actions: [{ address, value: { type: 'input' } }] }, state).schema;
   assert.deepEqual(Object.keys(input.properties).sort(), ['input', 'transition', 'type']);
   assert.deepEqual(input.required, ['type', 'input']);
-  const next = schemaReply(manifest, { address: 'playout.main.layer.10.next', actions: [{ address: 'playout.main.layer.10.next', value: { type: 'page' } }] }, state).schema;
+  const next = schemaReply(manifest, { address: 'playout/main/layer/10/next', actions: [{ address: 'playout/main/layer/10/next', value: { type: 'page' } }] }, state).schema;
   assert.deepEqual(Object.keys(next.properties).sort(), ['auto', 'frameRate', 'height', 'transition', 'type', 'url', 'width']);
-  const rec = schemaReply(manifest, { address: 'playout.input.cam1' }, state).schema;
+  const rec = schemaReply(manifest, { address: 'playout/input/cam1' }, state).schema;
   assert.deepEqual(rec.properties.device.enum, ['dev0']);
   assert.deepEqual(rec.properties.deviceMode.enum, ['1920x1080@30', '1280x720@60', '1080x1920@30']);
   assert.deepEqual(rec.properties.channel.enum, ['main'], 'the media channel picker');
-  assert.equal(schemaReply(manifest, { address: 'playout.input.master' }, state), null);
-  assert.equal(schemaReply(manifest, { address: 'playout.main.master' }, state), null);
+  assert.equal(schemaReply(manifest, { address: 'playout/input/master' }, state), null);
+  assert.equal(schemaReply(manifest, { address: 'playout/main/master' }, state), null);
   const cat = schemaReply(manifest, {}, state);
   assert.deepEqual(cat.inputs.map((i) => i.id), ['cam1', 'cam2']);
   assert.deepEqual(cat.channels, [{ id: 'main', name: 'Program', layers: [2, 10] }]);
@@ -297,7 +297,7 @@ function fakeKv() {
   const watchers = new Set();
   let rev = 0;
   const deliver = (key, value, revision) => {
-    for (const w of watchers) if (matchSubject(w.pattern, key)) queueMicrotask(() => w.fn(key, value, { operation: value === undefined ? 'DEL' : 'PUT', revision, initial: false }));
+    for (const w of watchers) if (matchKey(w.pattern, key)) queueMicrotask(() => w.fn(key, value, { operation: value === undefined ? 'DEL' : 'PUT', revision, initial: false }));
   };
   const put = async (key, value, { expect } = {}) => {
     if (expect === 0 && store.has(key)) throw new Error('key exists');
@@ -321,10 +321,10 @@ function fakeKv() {
       return { ok: true };
     },
     get: async (key) => structuredClone(store.get(key)),
-    keys: async (pattern) => [...store.keys()].filter((k) => matchSubject(pattern, k)),
+    keys: async (pattern) => [...store.keys()].filter((k) => matchKey(pattern, k)),
     watch(pattern, fn) {
       const w = { pattern, fn };
-      const initial = [...store].filter(([k]) => matchSubject(pattern, k)).map(([k, v]) => [k, structuredClone(v), revs.get(k)]);
+      const initial = [...store].filter(([k]) => matchKey(pattern, k)).map(([k, v]) => [k, structuredClone(v), revs.get(k)]);
       let resolve;
       const ready = new Promise((r) => (resolve = r));
       queueMicrotask(() => {
@@ -351,9 +351,9 @@ async function startBackend(seed = {}, kv = fakeKv()) {
   const bus = {
     now: () => Date.now(),
     publish() {},
-    serve(subject, fn) {
-      served.set(subject, fn);
-      const stop = () => served.delete(subject);
+    serve(key, fn) {
+      served.set(key, fn);
+      const stop = () => served.delete(key);
       stop.ready = Promise.resolve();
       return stop;
     },
@@ -366,45 +366,45 @@ async function startBackend(seed = {}, kv = fakeKv()) {
   return { kv, events, served, stop, params };
 }
 
-test('backend: seeds main, restores an invalid volume with event.playout.error, refuses reserved input ids', async () => {
-  const b = await startBackend({ 'ext.gst': { enabled: false, status: 'disabled', restarts: 0, rev: 1 } });
-  assert.equal(b.kv.store.get('channel.playout.main')?.tally, true);
+test('backend: seeds main, restores an invalid volume with event/playout/error, refuses reserved input ids', async () => {
+  const b = await startBackend({ 'ext/gst': { enabled: false, status: 'disabled', restarts: 0, rev: 1 } });
+  assert.equal(b.kv.store.get('channel/playout/main')?.tally, true);
 
-  await b.kv.put('playout.main.layer.10.volume', -6);
+  await b.kv.put('playout/main/layer/10/volume', -6);
   await settle();
-  await b.kv.put('playout.main.layer.10.volume', 'loud');
+  await b.kv.put('playout/main/layer/10/volume', 'loud');
   await settle();
-  assert.equal(b.kv.store.get('playout.main.layer.10.volume'), -6, 'the last good value is back');
-  const invalid = b.events.find((e) => e.address === 'playout.main.layer.10.volume');
+  assert.equal(b.kv.store.get('playout/main/layer/10/volume'), -6, 'the last good value is back');
+  const invalid = b.events.find((e) => e.address === 'playout/main/layer/10/volume');
   assert.equal(invalid?.name, 'error');
   assert.equal(invalid?.code, 'invalid');
 
   // A $ref'd schema the SDK does not resolve is still checked (by the backend): a producer without its field.
-  await b.kv.put('playout.main.layer.10.producer', { type: 'media' });
+  await b.kv.put('playout/main/layer/10/producer', { type: 'media' });
   await settle();
-  assert.equal(b.kv.store.has('playout.main.layer.10.producer'), false);
-  assert.ok(b.events.some((e) => e.address === 'playout.main.layer.10.producer' && e.code === 'invalid'));
-  await b.kv.put('playout.main.layer.10.producer', { type: 'color', color: '#202020' });
+  assert.equal(b.kv.store.has('playout/main/layer/10/producer'), false);
+  assert.ok(b.events.some((e) => e.address === 'playout/main/layer/10/producer' && e.code === 'invalid'));
+  await b.kv.put('playout/main/layer/10/producer', { type: 'color', color: '#202020' });
   await settle();
-  assert.deepEqual(b.kv.store.get('playout.main.layer.10.producer'), { type: 'color', color: '#202020' });
+  assert.deepEqual(b.kv.store.get('playout/main/layer/10/producer'), { type: 'color', color: '#202020' });
 
-  await b.kv.put('playout.input.master', -3);
-  await b.kv.put('playout.input.live', { layers: [], onAir: [], next: [] });
-  await b.kv.put('playout.input.cam1', { name: 'Cam 1', order: 0, kind: 'srt', audio: { gain: 0, delay: 0 }, uri: 'srt://127.0.0.1:9000' });
+  await b.kv.put('playout/input/master', -3);
+  await b.kv.put('playout/input/live', { layers: [], onAir: [], next: [] });
+  await b.kv.put('playout/input/cam1', { name: 'Cam 1', order: 0, kind: 'srt', audio: { gain: 0, delay: 0 }, uri: 'srt://127.0.0.1:9000' });
   await settle();
-  assert.equal(b.kv.store.has('playout.input.master'), false);
-  assert.equal(b.kv.store.has('playout.input.live'), false);
-  assert.equal(b.kv.store.get('playout.input.cam1')?.kind, 'srt');
-  assert.ok(b.events.some((e) => e.address === 'playout.input.master' && e.code === 'reserved'));
-  assert.ok(b.events.some((e) => e.address === 'playout.input.live' && e.code === 'read-only'));
+  assert.equal(b.kv.store.has('playout/input/master'), false);
+  assert.equal(b.kv.store.has('playout/input/live'), false);
+  assert.equal(b.kv.store.get('playout/input/cam1')?.kind, 'srt');
+  assert.ok(b.events.some((e) => e.address === 'playout/input/master' && e.code === 'reserved'));
+  assert.ok(b.events.some((e) => e.address === 'playout/input/live' && e.code === 'read-only'));
 
   // The reserved channel ids, through the SDK guard.
-  await b.kv.put('channel.playout.input', { name: 'Nope' });
+  await b.kv.put('channel/playout/input', { name: 'Nope' });
   await settle();
-  assert.equal(b.kv.store.has('channel.playout.input'), false);
+  assert.equal(b.kv.store.has('channel/playout/input'), false);
 
-  // playout.schema answers from the live state.
-  const cat = await b.served.get('playout.schema')({});
+  // playout/schema answers from the live state.
+  const cat = await b.served.get('playout/schema')({});
   assert.deepEqual(cat.inputs.map((i) => i.id), ['cam1']);
   assert.deepEqual(cat.channels, [{ id: 'main', name: 'Program', layers: [10] }]);
   b.stop();
@@ -412,23 +412,23 @@ test('backend: seeds main, restores an invalid volume with event.playout.error, 
 
 test('backend: an NDI record without the runtime is unavailable, emits ndi-runtime, and the channel keeps running', async () => {
   const b = await startBackend({
-    'ext.gst': { enabled: true, status: 'running', restarts: 0, rev: 1 },
-    'gst.status': { version: '0.1.0', gstreamer: '1.28.9', gpu: { backend: 'metal', adapter: 'Apple M', software: false }, browser: null, elements: {}, encoders: { video: [], audio: [] } },
-    'playout.input.cam': { name: 'Camera', order: 0, kind: 'ndi', audio: { gain: 0, delay: 0 }, ndiName: 'HOST (Camera)', always: true },
+    'ext/gst': { enabled: true, status: 'running', restarts: 0, rev: 1 },
+    'gst/status': { version: '0.1.0', gstreamer: '1.28.9', gpu: { backend: 'metal', adapter: 'Apple M', software: false }, browser: null, elements: {}, encoders: { video: [], audio: [] } },
+    'playout/input/cam': { name: 'Camera', order: 0, kind: 'ndi', audio: { gain: 0, delay: 0 }, ndiName: 'HOST (Camera)', always: true },
   });
   await settle();
-  const status = b.kv.store.get('playout.input.cam.status');
+  const status = b.kv.store.get('playout/input/cam/status');
   assert.equal(status?.state, 'unavailable');
   assert.match(status?.error, /ndisrc/);
   const event = b.events.find((e) => e.code === 'ndi-runtime');
-  assert.ok(event, 'event.playout.error carries the runtime code');
-  assert.equal(event.address, 'playout.input.cam');
-  assert.ok(b.kv.store.has('gst.channel.main'), 'the channel still has its graph');
-  assert.equal(b.kv.store.has('gst.producer.in=cam'), false, 'the NDI graph is not written');
+  assert.ok(event, 'event/playout/error carries the runtime code');
+  assert.equal(event.address, 'playout/input/cam');
+  assert.ok(b.kv.store.has('gst/channel/main'), 'the channel still has its graph');
+  assert.equal(b.kv.store.has('gst/producer/in=cam'), false, 'the NDI graph is not written');
   // A write with an invalid NDI field is refused at the write, before any graph.
-  await b.kv.put('playout.input.cam', { name: 'Camera', order: 0, kind: 'ndi', audio: { gain: 0, delay: 0 }, ndiName: 'HOST (Camera)', bandwidth: 200, always: true });
+  await b.kv.put('playout/input/cam', { name: 'Camera', order: 0, kind: 'ndi', audio: { gain: 0, delay: 0 }, ndiName: 'HOST (Camera)', bandwidth: 200, always: true });
   await settle();
-  assert.equal(b.kv.store.get('playout.input.cam')?.bandwidth, undefined, 'the invalid record was restored to the last good one');
-  assert.ok(b.events.some((e) => e.address === 'playout.input.cam' && e.code === 'invalid'));
+  assert.equal(b.kv.store.get('playout/input/cam')?.bandwidth, undefined, 'the invalid record was restored to the last good one');
+  assert.ok(b.events.some((e) => e.address === 'playout/input/cam' && e.code === 'invalid'));
   b.stop();
 });

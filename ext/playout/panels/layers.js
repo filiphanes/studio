@@ -1,18 +1,18 @@
 /**
  * Playout Layers panel: one channel's layers, top z-order first.
  *
- * State is the monitor: a layer is its keys (`playout.<c>.layer.<n>.*`) plus the backend's read-only
+ * State is the monitor: a layer is its keys (`playout/<c>/layer/<n>/*`) plus the backend's read-only
  * `…live` record, and every control writes the key the manifest declares — `on`, `blend`, `volume` and the
  * transport keys. The list is the shared data table (`@studio/table`), so columns can be hidden, resized,
  * reordered and their setup is saved in the workspace layout. Clicking a row selects the layer for the
  * Inspector (../selection.js), which edits `transform`, `transition` and the audio strip;
  * double-clicking the label edits it in place. Play, stop and clear are the layer commands
- * (`command.playout.*`), clear behind a press-and-hold. A media library item or an output page dropped on a
+ * (`command/playout/*`), clear behind a press-and-hold. A media library item or an output page dropped on a
  * row becomes the layer's `next` (`ctx.ui.cueDrop`), never a local mirror. The red bar is on air (a visible
  * layer of a `tally` channel), the green next line is the preloaded producer. The program picture lives in
  * the shell's Web panel / an output page; the panel itself is the layer list.
  */
-export const icon = 'sources'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'sources'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
 import { openColorPicker } from '@studio/color-picker';
 import { formatMediaTime, mediaElapsed, mediaKindOfFile, mediaLimit, mediaTitle } from '@studio/media-channel';
@@ -21,7 +21,7 @@ import { createTable } from '@studio/table';
 import { valueEdit } from '../fields.js';
 import { playoutSelection } from '../selection.js';
 
-const LAYER_KEY = /^playout\.([^.]+)\.layer\.([1-9][0-9]{0,8})\.(.+)$/;
+const LAYER_KEY = /^playout\/([^\/]+)\/layer\/([1-9][0-9]{0,8})\/(.+)$/;
 /** Producer type → the one icon that names it (no one-off glyphs). */
 const PRODUCER_ICON = { color: 'square', media: 'media', page: 'web', input: 'sources', transport: 'play', route: 'arrowRight' };
 /** The fader law: 0 is silence, 1 is +12 dB, 0 dB at 72/78 of the travel. */
@@ -136,7 +136,7 @@ export function mount(container, ctx) {
   let watchOff = null;
   let channelsReady = false; // the channel watch's initial replay is complete
 
-  const layerKey = (n, prop) => `playout.${channel}.layer.${n}.${prop}`;
+  const layerKey = (n, prop) => `playout/${channel}/layer/${n}/${prop}`;
   const write = (key, value, opts = {}) => ctx.kv.write(key, value, { message: t('layers.writeError'), ...opts });
   /** This panel's selected layer, from the selection shared with the Inspector and Audio. */
   const selectedLayer = () => {
@@ -291,7 +291,7 @@ export function mount(container, ctx) {
     volumeDragging.clear();
     table.clear();
     picker.setValue(channel);
-    if (channel) watchOff = ctx.kv.watch(`playout.${channel}.layer.>`, onLayerKey);
+    if (channel) watchOff = ctx.kv.watch(`playout/${channel}/layer/**`, onLayerKey);
     render();
   }
 
@@ -601,8 +601,8 @@ export function mount(container, ctx) {
     else if (channel && !channels.has(channel)) select(list[0]?.id ?? null);
     else render();
   };
-  const offChannels = ctx.kv.watch('channel.playout.*', (key, value) => {
-    const id = key.slice('channel.playout.'.length);
+  const offChannels = ctx.kv.watch('channel/playout/*', (key, value) => {
+    const id = key.slice('channel/playout/'.length);
     if (value === undefined) channels.delete(id);
     else channels.set(id, { ...value, id });
     picker.setChannels(channelList(), { notify: false, keep: !channelsReady });

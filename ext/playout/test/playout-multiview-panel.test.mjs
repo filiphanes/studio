@@ -1,7 +1,7 @@
 /**
  * Browser test of the playout Multiview panel, over CDP with headless Chromium. A scratch
  * hub serves a seeded multiview channel and a layout with the panel; a real bus client asserts that a click on a
- * cell writes the target layer's `next`, that Build runs `command.playout.grid`, and that overlay.html draws the
+ * cell writes the target layer's `next`, that Build runs `command/playout/grid`, and that overlay.html draws the
  * labels and the clock. No GStreamer engine is started: the WHEP preview stays black, which is the offline path
  * the panel must survive.
  *
@@ -119,8 +119,10 @@ async function startHub({ seed }, attempt = 0) {
     env: {
       ...process.env,
       PORT: String(PORT),
-      NATS_PORT: '-1',
-      NATS_WS_PORT: '-1',
+      ZENOH_PORT: '0',
+      ZENOH_WS_PORT: '0',
+      ZENOH_REST_PORT: '0',
+      ZENOH_SCOUTING: '0',
       STUDIO_MDNS: '0',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
@@ -198,19 +200,19 @@ test(
     };
     const hub = await startHub({
       seed: {
-        'config.ext.playout': { enabled: true },
-        'layout.playout-multiview': { id: 'playout-multiview', name: 'Multiview', order: 0, tree },
-        'channel.playout.main': channelRecord('main', channel),
-        'channel.playout.mv': channelRecord('mv', multi),
-        'playout.input.cam1': { name: 'Camera 1', order: 0, kind: 'rtsp', uri: 'rtsp://example/one', audio: { gain: 0, delay: 0 } },
-        'playout.input.cam2': { name: 'Camera 2', order: 1, kind: 'rtsp', uri: 'rtsp://example/two', audio: { gain: 0, delay: 0 } },
-        'playout.input.cam3': { name: 'Camera 3', order: 2, kind: 'rtsp', uri: 'rtsp://example/three', audio: { gain: 0, delay: 0 } },
-        'playout.mv.layer.1.producer': { type: 'input', input: 'cam1' },
-        'playout.mv.layer.1.label': 'Camera 1',
-        'playout.mv.layer.1.transform': topLeft,
-        'playout.mv.layer.2.producer': { type: 'input', input: 'cam2' },
-        'playout.mv.layer.2.label': 'Camera 2',
-        'playout.mv.layer.2.transform': topRight,
+        'config/ext/playout': { enabled: true },
+        'layout/playout-multiview': { id: 'playout-multiview', name: 'Multiview', order: 0, tree },
+        'channel/playout/main': channelRecord('main', channel),
+        'channel/playout/mv': channelRecord('mv', multi),
+        'playout/input/cam1': { name: 'Camera 1', order: 0, kind: 'rtsp', uri: 'rtsp://example/one', audio: { gain: 0, delay: 0 } },
+        'playout/input/cam2': { name: 'Camera 2', order: 1, kind: 'rtsp', uri: 'rtsp://example/two', audio: { gain: 0, delay: 0 } },
+        'playout/input/cam3': { name: 'Camera 3', order: 2, kind: 'rtsp', uri: 'rtsp://example/three', audio: { gain: 0, delay: 0 } },
+        'playout/mv/layer/1/producer': { type: 'input', input: 'cam1' },
+        'playout/mv/layer/1/label': 'Camera 1',
+        'playout/mv/layer/1/transform': topLeft,
+        'playout/mv/layer/2/producer': { type: 'input', input: 'cam2' },
+        'playout/mv/layer/2/label': 'Camera 2',
+        'playout/mv/layer/2/transform': topRight,
       },
     });
     const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
@@ -227,9 +229,9 @@ test(
     });
 
     await until(() => bus.status === 'online', { what: 'bus' });
-    await until(async () => (await bus.kv.fetch('ext.playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
+    await until(async () => (await bus.kv.fetch('ext/playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
     const commandsReady = await until(
-      () => bus.request('command.playout.clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false),
+      () => bus.request('command/playout/clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false),
       { timeout: 12_000, interval: 300, what: 'playout commands' },
     ).catch(() => false);
     t.diagnostic(commandsReady ? 'playout commands are served: CUT is exercised' : 'playout commands are not served: the double-click check is skipped');
@@ -282,12 +284,12 @@ test(
     // A click writes the cell's producer to the target layer's next.
     await page.eval(`document.querySelector('.mv-cell[data-cell="1"]').click()`);
     await until(async () => {
-      const value = await bus.kv.fetch('playout.main.layer.10.next');
+      const value = await bus.kv.fetch('playout/main/layer/10/next');
       return value?.type === 'input' && value.input === 'cam1';
     }, { timeout: 5000, what: 'the first cell click write' });
     await page.eval(`document.querySelector('.mv-cell[data-cell="2"]').click()`);
     await until(async () => {
-      const value = await bus.kv.fetch('playout.main.layer.10.next');
+      const value = await bus.kv.fetch('playout/main/layer/10/next');
       return value?.type === 'input' && value.input === 'cam2';
     }, { timeout: 5000, what: 'the second cell click write' });
 
@@ -295,30 +297,30 @@ test(
     if (commandsReady) {
       await page.eval(`document.querySelector('.mv-cell[data-cell="1"]').click()`);
       await until(async () => {
-        const value = await bus.kv.fetch('playout.main.layer.10.next');
+        const value = await bus.kv.fetch('playout/main/layer/10/next');
         return value?.type === 'input' && value.input === 'cam1';
       }, { timeout: 5000, what: 'the cell click before the double-click' });
       await wait(300); // the backend's KV watch before the command
       await page.eval(`document.querySelector('.mv-cell[data-cell="1"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
-      await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam1', { timeout: 5000, what: 'the double-click CUT' });
+      await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.producer?.input === 'cam1', { timeout: 5000, what: 'the double-click CUT' });
     }
 
     // With an engine browser source Build can add overlay.html; the panel grid gives way once that page layer exists.
-    await bus.kv.put('gst.status', { browser: 'cef', elements: { x264enc: true, opusenc: true } });
+    await bus.kv.put('gst/status', { browser: 'cef', elements: { x264enc: true, opusenc: true } });
 
     // The layout editor: pick 1+4 and Build; the grid command writes the transforms and the overlay page.
     await page.eval(`(() => { const s = document.querySelector('[data-mv-layout]'); s.value = '1+4'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await page.eval(`document.querySelector('[data-mv-build]').click()`);
-    await until(async () => (await bus.kv.fetch('playout.mv.layer.17.producer'))?.type === 'page', { timeout: 8000, what: 'the overlay page layer' });
-    assert.equal(await bus.kv.fetch('playout.mv.layer.17.producer').then((p) => p.url), '/ext/playout/overlay.html?channel=mv');
+    await until(async () => (await bus.kv.fetch('playout/mv/layer/17/producer'))?.type === 'page', { timeout: 8000, what: 'the overlay page layer' });
+    assert.equal(await bus.kv.fetch('playout/mv/layer/17/producer').then((p) => p.url), '/ext/playout/overlay.html?channel=mv');
     await until(() => page.eval(`!document.querySelector('.mv-hit').classList.contains('labels')`), { what: 'the panel overlay grid to give way to the engine overlay' });
-    const main = await bus.kv.fetch('playout.mv.layer.1.transform');
+    const main = await bus.kv.fetch('playout/mv/layer/1/transform');
     assert.ok(Math.abs(main.width - 2 / 3) < 1e-9, 'the main cell takes 2/3 of the frame');
-    const small = await bus.kv.fetch('playout.mv.layer.2.transform');
+    const small = await bus.kv.fetch('playout/mv/layer/2/transform');
     assert.ok(Math.abs(small.x - 2 / 3) < 1e-9 && Math.abs(small.height - 1 / 4) < 1e-9, 'the second cell is the first small cell');
     // The empty cell is filled from the unused input: Build is a multiview of every input that fits.
-    assert.deepEqual(await bus.kv.fetch('playout.mv.layer.3.producer'), { type: 'input', input: 'cam3' });
-    assert.equal(await bus.kv.fetch('playout.mv.layer.3.label'), 'Camera 3');
+    assert.deepEqual(await bus.kv.fetch('playout/mv/layer/3/producer'), { type: 'input', input: 'cam3' });
+    assert.equal(await bus.kv.fetch('playout/mv/layer/3/label'), 'Camera 3');
     await wait(300);
     await page.shot('02-multiview-built');
 
@@ -339,8 +341,8 @@ test(
     // that sit above it (no dialog between the operator and the take).
     await page.navigate(`http://127.0.0.1:${hub.port}/playout-multiview`);
     await until(() => page.eval(`!!document.querySelector('[data-mv-build]')`), { timeout: 10_000, what: 'the multiview panel again' });
-    await bus.kv.put('playout.mv.layer.10.producer', { type: 'color', color: '#0000ff' });
-    await bus.kv.put('playout.mv.layer.1.label', 'Sentinel');
+    await bus.kv.put('playout/mv/layer/10/producer', { type: 'color', color: '#0000ff' });
+    await bus.kv.put('playout/mv/layer/1/label', 'Sentinel');
     await wait(300); // the panel's layer watch before the click
     await page.eval(`document.querySelector('[data-mv-build]').click()`);
     await until(() => page.eval(`[...document.querySelectorAll('.toast')].some((t) => /Layers 10 sit above the grid/.test(t.textContent))`), { what: 'the covered-grid warning' });
@@ -355,59 +357,59 @@ test(
     assert.deepEqual(await page.eval(`[...document.querySelectorAll('.mv-in-name')].map((e) => e.textContent)`), ['Camera 1', 'Camera 2', 'Camera 3']);
     // A click stages that input on the target layer; the card marks it as next.
     await page.eval(`document.querySelector('.mv-in[data-mv-input="cam2"]').click()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.next'))?.input === 'cam2', { what: 'the input card next write' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/next'))?.input === 'cam2', { what: 'the input card next write' });
     await until(() => page.eval(`document.querySelector('.mv-in[data-mv-input="cam2"]').classList.contains('pvw')`), { what: 'the staged input card' });
     assert.equal(await page.eval(`document.querySelector('.mv-in[data-mv-input="cam1"]').classList.contains('pgm')`), true, 'the target layer keeps cam1 on program');
 
     // A vertical source stays pillarboxed: the target layer can be fitted to its source aspect.
-    const cam1 = await bus.kv.fetch('playout.input.cam1');
-    await bus.kv.put('playout.input.cam1', { ...cam1, aspect: 9 / 16 });
-    await bus.kv.put('playout.main.layer.10.producer', { type: 'input', input: 'cam1' });
+    const cam1 = await bus.kv.fetch('playout/input/cam1');
+    await bus.kv.put('playout/input/cam1', { ...cam1, aspect: 9 / 16 });
+    await bus.kv.put('playout/main/layer/10/producer', { type: 'input', input: 'cam1' });
     await wait(300);
     await page.eval(`document.querySelector('[data-mv-options]').click()`);
     await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.includes('Fit target layer to source'))`), { what: 'the fit-source menu item' });
     await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.includes('Fit target layer to source')).click()`);
     await until(async () => {
-      const t = await bus.kv.fetch('playout.main.layer.10.transform');
+      const t = await bus.kv.fetch('playout/main/layer/10/transform');
       return t && Math.abs(t.width - 0.31640625) < 1e-6 && Math.abs(t.height - 1) < 1e-6 && Math.abs(t.x - 0.341796875) < 1e-6 && t.y === 0;
     }, { timeout: 5000, what: 'the portrait fit transform' });
 
     // A layer reused after a grid build keeps its cell transform; the options menu restores full frame.
-    await bus.kv.put('playout.main.layer.10.transform', { x: 0.1, y: 0.1, width: 0.2, height: 0.2, rotation: 12, opacity: 0.5 });
+    await bus.kv.put('playout/main/layer/10/transform', { x: 0.1, y: 0.1, width: 0.2, height: 0.2, rotation: 12, opacity: 0.5 });
     await wait(500); // the menu trigger ignores a click right after its own menu was dismissed
     await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Multiview options').click()`);
     await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.includes('Reset target layer transform'))`), { what: 'the multiview options menu' });
     await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.includes('Reset target layer transform')).click()`);
     await until(async () => {
-      const t = await bus.kv.fetch('playout.main.layer.10.transform');
+      const t = await bus.kv.fetch('playout/main/layer/10/transform');
       return t && t.x === 0 && t.y === 0 && t.width === 1 && t.height === 1 && t.opacity === 1 && t.rotation === undefined;
     }, { timeout: 5000, what: 'the full-frame target transform' });
 
     // Clear grid, last in the header and held, removes a grid built into a channel (its cells and its own overlay page).
     await page.eval(`document.querySelector('[data-mv-clear]').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }))`);
-    await until(async () => (await bus.kv.fetch('playout.mv.layer.1.producer')) === undefined, { timeout: 8000, what: 'the cleared grid cell 1' });
-    await until(async () => (await bus.kv.fetch('playout.mv.layer.17.producer')) === undefined, { timeout: 8000, what: 'the cleared grid overlay' });
+    await until(async () => (await bus.kv.fetch('playout/mv/layer/1/producer')) === undefined, { timeout: 8000, what: 'the cleared grid cell 1' });
+    await until(async () => (await bus.kv.fetch('playout/mv/layer/17/producer')) === undefined, { timeout: 8000, what: 'the cleared grid overlay' });
 
     // Compose: the inputs become one real GStreamer channel (its own layers, overlay and WHEP page), not an HTML grid.
     // The existing dedicated `mv` channel is reused, so the outputs added to it see the composition.
     await page.eval(`document.querySelector('[data-mv-build]').click()`);
     const composed = await until(async () => {
-      const rec = await bus.kv.fetch('channel.playout.mv');
+      const rec = await bus.kv.fetch('channel/playout/mv');
       return rec ? rec : null;
     }, { timeout: 10_000, what: 'the dedicated multiview channel' });
     assert.equal(composed.name, 'Multiview');
     assert.equal(composed.tally, false);
     for (let i = 1; i <= 3; i += 1) {
-      await until(async () => (await bus.kv.fetch(`playout.mv.layer.${i}.producer`))?.input === `cam${i}`, { what: `the composed input cell ${i}` });
+      await until(async () => (await bus.kv.fetch(`playout/mv/layer/${i}/producer`))?.input === `cam${i}`, { what: `the composed input cell ${i}` });
     }
-    assert.equal((await bus.kv.fetch('playout.mv.layer.17.producer'))?.url, '/ext/playout/overlay.html?channel=mv');
+    assert.equal((await bus.kv.fetch('playout/mv/layer/17/producer'))?.url, '/ext/playout/overlay.html?channel=mv');
     await until(() => page.eval(`document.querySelector('[data-mv-mode]').value === 'channel'`), { what: 'the composed view' });
     await until(() => page.eval(`document.querySelector('[data-mv-channel]').value === 'mv'`), { what: 'the composed channel selected' });
     await until(() => page.eval(`document.querySelector('.mv-stage').dataset.target === 'mv'`), { what: 'the composed WHEP target' });
 
     // The panel's view/channel live in the layout tab state; a refresh keeps them.
     await wait(700);
-    const saved = await bus.kv.fetch('layout.playout-multiview');
+    const saved = await bus.kv.fetch('layout/playout-multiview');
     const tab = saved?.tree?.tabs?.[0];
     assert.equal(tab?.state?.channel, 'mv', 'the selected channel is saved in the layout');
     assert.equal(tab?.state?.mode, 'channel', 'the view is saved in the layout');

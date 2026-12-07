@@ -1,6 +1,7 @@
 {
   "imports": {
     "@studio/bus": "/bus-client.js",
+    "@studio/zenoh": "/zenoh.js",
     "@studio/commands": "/commands.js",
     "@studio/events": "/events.js",
     "@studio/extensions": "/extensions.js",
@@ -21,17 +22,17 @@
     "@studio/schema-registry": "/schema-registry.js",
     "@studio/schemas": "/schemas.js",
     "@studio/selection": "/selection.js",
-    "@studio/subject": "/subject.js",
+    "@studio/keyexpr": "/keyexpr.js",
     "@studio/table": "/table.js",
     "@studio/ui-kit": "/ui-kit.js",
     "vanjs-core": "/vendor/van-1.6.1.js",
-    "@jsr/nats-io__jetstream": "/vendor/node_modules/@jsr/nats-io__jetstream/src/mod.js",
-    "@jsr/nats-io__jetstream/internal": "/vendor/node_modules/@jsr/nats-io__jetstream/src/internal_mod.js",
-    "@jsr/nats-io__nats-core": "/vendor/node_modules/@jsr/nats-io__nats-core/src/mod.js",
-    "@jsr/nats-io__nats-core/internal": "/vendor/node_modules/@jsr/nats-io__nats-core/src/internal_mod.js",
-    "@jsr/nats-io__nkeys": "/vendor/node_modules/@jsr/nats-io__nkeys/src/mod.js",
-    "@jsr/nats-io__nuid": "/vendor/node_modules/@jsr/nats-io__nuid/src/mod.js",
-    "@jsr/nats-io__services": "/vendor/node_modules/@jsr/nats-io__services/src/mod.js",
-    "tweetnacl": "/vendor/tweetnacl.js"
+    "@eclipse-zenoh/zenoh-ts": "/vendor/node_modules/@eclipse-zenoh/zenoh-ts/dist/index.js",
+    "/vendor/node_modules/@eclipse-zenoh/zenoh-ts/dist/key_expr/zenoh_keyexpr_wrapper_bg.wasm": "/vendor/esm/zenoh-keyexpr-wasm.js",
+    "channel-ts": "/vendor/esm/channel-ts.js",
+    "typed-duration": "/vendor/esm/typed-duration.js",
+    "@thi.ng/leb128": "/vendor/node_modules/@thi.ng/leb128/index.js",
+    "@thi.ng/checks/has-wasm": "/vendor/node_modules/@thi.ng/checks/has-wasm.js",
+    "@thi.ng/errors/out-of-bounds": "/vendor/node_modules/@thi.ng/errors/out-of-bounds.js",
+    "@thi.ng/errors/unsupported": "/vendor/node_modules/@thi.ng/errors/unsupported.js"
   }
 }

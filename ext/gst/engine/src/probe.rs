@@ -1,11 +1,10 @@
-//! The engine's status, `gst.status` (EngineStatus): the GStreamer and GPU versions,
+//! The engine's status, `gst/status` (EngineStatus): the GStreamer and GPU versions,
 //! the installed elements and encoders, the hub clock and the display (whether a screen output can open a
 //! window, and the monitors). It is written at start, whenever the clock changes and when the monitors change
 //! (read every few seconds).
 
 use std::collections::BTreeMap;
 
-use async_nats::jetstream::kv::Store;
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use serde_json::json;
@@ -14,7 +13,7 @@ use tokio::sync::watch;
 use crate::clock::ClockSample;
 use crate::kv;
 
-pub const STATUS_KEY: &str = "gst.status";
+pub const STATUS_KEY: &str = "gst/status";
 
 /// The factories the playout graphs use, the browser sources, the WebRTC
 /// and RTSP paths and the channel mixer (`glvideomixer`). Each is reported in `elements`.
@@ -113,7 +112,7 @@ const AUDIO_ENCODERS: &[&str] = &[
     "lamemp3enc",
 ];
 
-/// The GPU the channel mixer renders on, as `gst.status.gpu` reports it: the backend is `gl` (the
+/// The GPU the channel mixer renders on, as `gst/status#gpu` reports it: the backend is `gl` (the
 /// mixer's GL context on Apple's OpenGL, Mesa or a GPU driver), `adapter` is the GL renderer and `version` the GL
 /// version of that context. `software` is always false: there is no software GL fallback.
 #[derive(Debug, Clone, PartialEq)]
@@ -173,7 +172,7 @@ pub fn gpu_info() -> Option<GpuInfo> {
     })
 }
 
-/// What the engine learns once, at start: the parts of `gst.status` that do not change.
+/// What the engine learns once, at start: the parts of `gst/status` that do not change.
 #[derive(Debug)]
 pub struct EngineStatic {
     pub version: &'static str,
@@ -247,7 +246,7 @@ pub fn engine_status(
     })
 }
 
-/// `gst.status.display`: whether a screen output can open a window (`available`), whether the engine places it
+/// `gst/status#display`: whether a screen output can open a window (`available`), whether the engine places it
 /// on the chosen monitor or the sink opens its own (`placement`: `native` or `sink`), and the monitors in the
 /// order a screen output's `display` counts them.
 pub fn display_status() -> serde_json::Value {
@@ -261,9 +260,9 @@ pub fn display_status() -> serde_json::Value {
 /// How often the monitors are read again (a monitor plugged in or out shows up within this).
 const DISPLAY_POLL: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Writes `gst.status` now, whenever the hub clock's best sample changes and whenever the display changes.
+/// Writes `gst/status` now, whenever the hub clock's best sample changes and whenever the display changes.
 pub async fn run(
-    store: Store,
+    bus: crate::kv::Bus,
     statics: EngineStatic,
     mut clock: watch::Receiver<Option<ClockSample>>,
 ) {
@@ -280,9 +279,9 @@ pub async fn run(
         let sample = *clock.borrow_and_update();
         let status = engine_status(&statics, sample, &display);
         if written.as_ref() != Some(&status) {
-            match kv::put_json(&store, STATUS_KEY, &status).await {
+            match kv::put_json(&bus, STATUS_KEY, &status).await {
                 Ok(_) => written = Some(status),
-                Err(err) => tracing::warn!(%err, "cannot write gst.status"),
+                Err(err) => tracing::warn!(%err, "cannot write gst/status"),
             }
         }
         tokio::select! {

@@ -109,7 +109,7 @@ function cdp(wsUrl) {
 }
 
 async function startHub({ seed }, attempt = 0) {
-  if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run npm run test:ograf`);
+  if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run cargo dist`);
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-ogkey-'));
   await fsp.mkdir(path.join(home, 'data'), { recursive: true });
   await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ savedAt: new Date().toISOString(), kv: seed }));
@@ -123,8 +123,10 @@ async function startHub({ seed }, attempt = 0) {
     env: {
       ...process.env,
       PORT: String(PORT),
-      NATS_PORT: '-1',
-      NATS_WS_PORT: '-1',
+      ZENOH_PORT: '0',
+      ZENOH_WS_PORT: '0',
+      ZENOH_REST_PORT: '0',
+      ZENOH_SCOUTING: '0',
       STUDIO_MDNS: '0',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
@@ -167,7 +169,7 @@ test(
     // ograf backend seeding the manifest's config.renderers.
     const hub = await startHub({
       seed: {
-        'layout.ogkey-test': {
+        'layout/ogkey-test': {
           id: 'ogkey-test',
           name: 'OG key test',
           order: 9,
@@ -197,8 +199,8 @@ test(
     });
 
     await until(() => bus.status === 'online', { what: 'bus' });
-    await until(async () => (await bus.kv.fetch('ext.ograf').catch(() => null))?.status === 'running', { what: 'ograf backend' });
-    await until(async () => !!(await bus.kv.fetch('channel.ograf.main').catch(() => null)), { what: 'the seeded renderer channel' });
+    await until(async () => (await bus.kv.fetch('ext/ograf').catch(() => null))?.status === 'running', { what: 'ograf backend' });
+    await until(async () => !!(await bus.kv.fetch('channel/ograf/main').catch(() => null)), { what: 'the seeded renderer channel' });
 
     // Attach CDP to the browser's page target.
     const page = await until(
@@ -300,7 +302,7 @@ test(
     // The menu items are built from extensionOutputs(): wait for the catalog and the channel watch.
     await until(
       () => page1.eval(`import('@studio/extensions').then((m) => m.extensionOutputs().some((o) => o.url.includes('bg=transparent')))`),
-      { what: 'the outputs catalog (manifest + ext.ograf + channel.ograf.main)' },
+      { what: 'the outputs catalog (manifest + ext/ograf + channel/ograf/main)' },
     );
     const catalog = await page1.eval(`import('@studio/extensions').then((m) => m.extensionOutputs().map((o) => ({ id: o.id, title: o.title, url: o.url })))`);
     t.diagnostic(`extensionOutputs(): ${JSON.stringify(catalog)}`);

@@ -1,14 +1,14 @@
 /**
  * Playout backend: the wiring of the playout state model to the `gst` engine.
  *
- * Clients write `playout.<c>.layer.<n>.*`, `playout.<c>.master|masterProcessor|output.*` and
- * `playout.input.<i>`; this backend checks every write (see server/interface.js), keeps the layer state machines
- * (server/layer.js), derives the `gst.producer.*`, `gst.channel.*` and `gst.consumer.*` keys (server/derive.js
- * with the pure builders) and writes back the read-only records: `…layer.<n>.live`, `playout.<c>.live`,
- * `playout.input.<i>.tally`, `playout.<c>.output.<o>.status` and `playout.engine`.
+ * Clients write `playout/<c>/layer/<n>/*`, `playout/<c>/master|masterProcessor|output.*` and
+ * `playout/input/<i>`; this backend checks every write (see server/interface.js), keeps the layer state machines
+ * (server/layer.js), derives the `gst/producer/*`, `gst/channel/*` and `gst/consumer/*` keys (server/derive.js
+ * with the pure builders) and writes back the read-only records: `…layer/<n>/live`, `playout/<c>/live`,
+ * `playout/input/<i>/tally`, `playout/<c>/output/<o>/status` and `playout/engine`.
  *
  * Recovery: the engine replays the three primitive namespaces on its own; this backend replays its
- * persisted keys, restarts the layer machines from them and adopts the `gst.*` keys it already owns, so a restart
+ * persisted keys, restarts the layer machines from them and adopts the `gst/*` keys it already owns, so a restart
  * writes only what changed. A primitive status routes to the input/output status record; a layer producer status
  * and EOS are fed to the layer machine (the engine reports the sides' readiness and the clip duration).
  */
@@ -36,16 +36,16 @@ const execFileAsync = promisify(execFile);
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const finite = (v) => (Number.isFinite(v) ? v : undefined);
 const copy = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
-const layerPrefix = (c, n) => `playout.${c}.layer.${n}.`;
+const layerPrefix = (c, n) => `playout/${c}/layer/${n}/`;
 const machineKey = (c, n) => `${c}.${n}`;
 const splitMachineKey = (key) => {
   const i = key.indexOf('.');
   return [key.slice(0, i), key.slice(i + 1)];
 };
 
-/** `gst.producer.ly=<c>=<n>=<side>.status` → `{ channel, layer, side }`, or null for another producer. */
+/** `gst/producer/ly=<c>=<n>=<side>/status` → `{ channel, layer, side }`, or null for another producer. */
 function layerGraphOf(key) {
-  const m = /^gst\.producer\.ly=([^.=]+)=([^.=]+)=([ab])\.status$/.exec(String(key));
+  const m = /^gst\/producer\/ly=([^\/=]+)=([^\/=]+)=([ab])\/status$/.exec(String(key));
   if (!m || !LAYER_RE.test(m[2])) return null;
   return { channel: m[1], layer: m[2], side: m[3] };
 }
@@ -79,7 +79,7 @@ export async function activate(ctx) {
   };
   const snapshotValue = (key) => snapshot.get(key)?.value;
 
-  const channels = new Map(); // channel id → record (ctx.channels, checked against channel.playout.*)
+  const channels = new Map(); // channel id → record (ctx.channels, checked against channel/playout/*)
   const machines = new Map(); // `<c>.<n>` → { channel, layer, state, mixer }
   const graphStates = new Map(); // `<c>.<n>.<side>` → `{ state, duration }` from statuses that arrived before the machine
   const mediaAudio = new Map(); // file (under the files root) → true when it carries audio, false for a silent clip
@@ -117,17 +117,17 @@ export async function activate(ctx) {
 
   /** A write of this owner: playout keys go through params (read-only records are the owner's), the rest raw. */
   function writeOwn(key, value, { latest = false } = {}) {
-    if (key.startsWith('playout.')) return latest ? params.set(key, value, { latest: true }) : params.set(key, value);
+    if (key.startsWith('playout/')) return latest ? params.set(key, value, { latest: true }) : params.set(key, value);
     return latest ? kv.set(key, value) : kv.put(key, value);
   }
   function deleteOwn(key) {
-    return key.startsWith('playout.') ? params.delete(key) : kv.delete(key);
+    return key.startsWith('playout/') ? params.delete(key) : kv.delete(key);
   }
 
   /**
-   * An output lives while its record does. Its `.on` is dropped with the record — for this owner, a foreign
-   * writer, a deleted channel or a stale `.on` replayed after a restart — before the derive step sees it, so no
-   * consumer is built from an `.on` that has no output behind it. (Its derived `.status` goes with the next sync.)
+   * An output lives while its record does. Its `on` key is dropped with the record — for this owner, a foreign
+   * writer, a deleted channel or a stale `on` key replayed after a restart — before the derive step sees it, so no
+   * consumer is built from an `on` key that has no output behind it. (Its derived `status` key goes with the next sync.)
    */
   async function dropOutputOn(key) {
     if (!snapshot.has(key)) return;
@@ -135,10 +135,10 @@ export async function activate(ctx) {
     await params.delete(key).catch((err) => warn(`playout: ${key}: ${err.message}`));
   }
 
-  // The derive step writes `gst.*` raw and playout's own records through params (see server/derive.js).
+  // The derive step writes `gst/*` raw and playout's own records through params (see server/derive.js).
   const listKeys = ctx.bus?.kv?.keys ? (pattern) => ctx.bus.kv.keys(pattern) : (pattern) => kv.keys(pattern);
   const deriveKv = {
-    get: (key) => (key.startsWith('playout.') ? Promise.resolve(snapshotValue(key)) : kv.get(key)),
+    get: (key) => (key.startsWith('playout/') ? Promise.resolve(snapshotValue(key)) : kv.get(key)),
     keys: listKeys,
     put: (key, value) => writeOwn(key, value),
     set: (key, value) => writeOwn(key, value, { latest: true }),
@@ -146,7 +146,7 @@ export async function activate(ctx) {
   };
 
   // ── parameters: check and store ──
-  // A throw restores the last good value and emits event.playout.error with the key as its address. The schema
+  // A throw restores the last good value and emits event/playout/error with the key as its address. The schema
   // check here resolves the manifest's $defs, which the SDK's own check does not, and adds what a schema cannot
   // say: the reserved and malformed ids, the fields per producer type, and a route that would close a cycle
   // (the snapshot holds the other routes, the candidate is not in it yet).
@@ -157,7 +157,7 @@ export async function activate(ctx) {
     const layers = new Map();
     for (const c of channels.keys()) layers.set(c, new Set());
     for (const [snapKey, entry] of snapshot) {
-      const m = /^playout\.([^.]+)\.layer\.([^.]+)\.(producer|next)$/.exec(snapKey);
+      const m = /^playout\/([^\/]+)\/layer\/([^\/]+)\/(producer|next)$/.exec(snapKey);
       if (!m || !isObj(entry.value)) continue;
       if (!layers.has(m[1])) layers.set(m[1], new Set());
       layers.get(m[1]).add(Number(m[2]));
@@ -188,14 +188,14 @@ export async function activate(ctx) {
   // Every playout key this instance sees: the initial replay, a client's write and this owner's writes. The layer
   // keys feed the machines (own writes are the machine's own changes, never a new write); everything else is
   // state for the derive step.
-  params.on('playout.>', (value, meta) => {
+  params.on('playout/**', (value, meta) => {
     const key = meta.key;
     const at = finite(meta.updated) ?? now();
     setSnapshot(key, value, at);
     // The derive step's own status writes change nothing it reads.
-    if (meta.own && key.endsWith('.status')) return;
-    // An output's record is its life: deleting it takes `.on` with it, whoever deleted it.
-    if (value === undefined && /^playout\.[^.]+\.output\.[^.]+$/.test(key)) void dropOutputOn(`${key}.on`);
+    if (meta.own && key.endsWith('/status')) return;
+    // An output's record is its life: deleting it takes its `on` key with it, whoever deleted it.
+    if (value === undefined && /^playout\/[^\/]+\/output\/[^\/]+$/.test(key)) void dropOutputOn(`${key}/on`);
     const k = parseKey(key);
     if (k?.kind === 'layer' && k.prop !== 'live') {
       if (meta.initial) {
@@ -213,19 +213,19 @@ export async function activate(ctx) {
     scheduleSync();
   });
 
-  // ── channels: seed `main`, follow the rest (a deleted channel's playout.<c>.> keys are purged by the SDK) ──
+  // ── channels: seed `main`, follow the rest (a deleted channel's playout/<c>/** keys are purged by the SDK) ──
   await ctx.channels.ready();
   await ctx.channels.seed(seedChannels(config.channels));
   const offChannels = ctx.channels.watch((id, rec) => {
     if (rec === undefined) {
       channels.delete(id);
-      setSnapshot(`channel.playout.${id}`, undefined);
+      setSnapshot(`channel/playout/${id}`, undefined);
       stingerGenerations.delete(id);
       dropStinger(id, null, 'cancelled'); // the SDK purges the channel's keys; only the timers need dropping
       for (const key of [...machines.keys()]) if (splitMachineKey(key)[0] === id) machines.delete(key);
     } else {
       channels.set(id, rec);
-      setSnapshot(`channel.playout.${id}`, rec);
+      setSnapshot(`channel/playout/${id}`, rec);
     }
     scheduleSync();
   });
@@ -238,7 +238,7 @@ export async function activate(ctx) {
     for (const [key, entry] of snapshot) {
       if (!key.startsWith(prefix)) continue;
       const prop = key.slice(prefix.length);
-      if (!prop || prop.includes('.')) continue;
+      if (!prop || prop.includes('/')) continue;
       stored[prop] = { value: entry.value, updated: entry.updated };
     }
     return stored;
@@ -352,8 +352,8 @@ export async function activate(ctx) {
   async function rebuildMedia(channel) {
     const inputIds = [];
     for (const [key, entry] of snapshot) {
-      if (!/^playout\.input\.[^.]+$/.test(key) || !isObj(entry.value)) continue;
-      if (entry.value.kind === 'media' && entry.value.channel === channel) inputIds.push(key.split('.')[2]);
+      if (!/^playout\/input\/[^\/]+$/.test(key) || !isObj(entry.value)) continue;
+      if (entry.value.kind === 'media' && entry.value.channel === channel) inputIds.push(key.split('/')[2]);
     }
     if (!inputIds.length) return;
     await whep?.invalidateSources(inputIds.map((id) => `in=${id}=v`)).catch(() => {});
@@ -375,9 +375,9 @@ export async function activate(ctx) {
     }
     let soonest = Infinity;
     for (const id of active) {
-      const record = snapshotValue(`playout.input.${id}`);
+      const record = snapshotValue(`playout/input/${id}`);
       if (!isObj(record) || record.kind !== 'media' || typeof record.channel !== 'string') continue;
-      const live = snapshotValue(`media.${record.channel}.live`);
+      const live = snapshotValue(`media/${record.channel}/live`);
       if (!isObj(live) || typeof live.file !== 'string' || !live.file) continue;
       if (live.loop === true || live.paused === true || live.blank === true) continue;
       if (live.itemKind === 'image' || mediaKindOfFile(live.file) === 'image') continue;
@@ -404,17 +404,17 @@ export async function activate(ctx) {
   function activeInputs() {
     const active = new Set();
     for (const [key, entry] of snapshot) {
-      const m = /^playout\..+\.layer\.[^.]+\.(producer|next)$/.exec(key);
+      const m = /^playout\/.+\/layer\/[^\/]+\/(producer|next)$/.exec(key);
       if (!m || !isObj(entry.value)) continue;
       if (entry.value.type === 'input' && typeof entry.value.input === 'string') active.add(entry.value.input);
     }
     for (const [key, entry] of snapshot) {
-      if (!/^playout\.input\.[^.]+$/.test(key) || !isObj(entry.value)) continue;
-      const id = key.split('.')[2];
+      if (!/^playout\/input\/[^\/]+$/.test(key) || !isObj(entry.value)) continue;
+      const id = key.split('/')[2];
       const rec = entry.value;
       if (rec.always === true || (rec.kind === 'srt' && rec.mode === 'listener') || rec.kind === 'whip') active.add(id);
     }
-    for (const id of whep?.activeInputs?.() ?? []) if (isObj(snapshotValue(`playout.input.${id}`))) active.add(id);
+    for (const id of whep?.activeInputs?.() ?? []) if (isObj(snapshotValue(`playout/input/${id}`))) active.add(id);
     return active;
   }
 
@@ -426,7 +426,7 @@ export async function activate(ctx) {
       const text = problemText(p);
       current.add(text);
       // A record with a status key is reported there alone (and by its status event); a missing optional runtime also
-      // emits event.playout.error with the runtime as its code, so the operator sees what to install.
+      // emits event/playout/error with the runtime as its code, so the operator sees what to install.
       if (lastProblems.has(text) || (p.statusKey && !p.runtime)) continue;
       events?.error?.('error', p.message, { code: p.runtime ?? p.code, address: p.address });
     }
@@ -441,13 +441,13 @@ export async function activate(ctx) {
   function tallyState() {
     const chans = {};
     for (const [key, entry] of snapshot) {
-      if (!/^channel\.playout\.[^.]+$/.test(key) || !isObj(entry.value)) continue;
-      chans[key.split('.')[2]] = entry.value;
+      if (!/^channel\/playout\/[^\/]+$/.test(key) || !isObj(entry.value)) continue;
+      chans[key.split('/')[2]] = entry.value;
     }
     const layers = {};
     const at = now();
     for (const [key, entry] of snapshot) {
-      const m = /^playout\.([^.]+)\.layer\.([^.]+)\.(on|live|producer|next|transition)$/.exec(key);
+      const m = /^playout\/([^\/]+)\/layer\/([^\/]+)\/(on|live|producer|next|transition)$/.exec(key);
       if (!m) continue;
       const [, c, n, prop] = m;
       if (!chans[c]) continue;
@@ -470,7 +470,7 @@ export async function activate(ctx) {
   async function runTally() {
     const { outputs, errors } = tallyOutputs(tallyState());
     if (!tallySeeded) {
-      // The first run after a backend restart: the bucket still holds the previous outputs. Seed the diff from
+      // The first run after a backend restart: the KV still holds the previous outputs. Seed the diff from
       // them, so an unchanged live/tally record is not rewritten (and a read-only owner write is not churned).
       tallySeeded = true;
       for (const [key, entry] of snapshot) if (outputs.has(key)) lastTally.set(key, entry.value);
@@ -498,7 +498,7 @@ export async function activate(ctx) {
       const text = e.message;
       cycles.add(text);
       if (lastCycles.has(text)) continue;
-      events?.warn?.('error', text, { code: e.code, address: `playout.${e.channel}.layer.${e.layer}` });
+      events?.warn?.('error', text, { code: e.code, address: `playout/${e.channel}/layer/${e.layer}` });
     }
     lastCycles = cycles;
   }
@@ -507,16 +507,16 @@ export async function activate(ctx) {
   function mediaFiles() {
     const files = new Set();
     for (const [key, entry] of snapshot) {
-      const m = /^playout\..+\.layer\.[^.]+\.(producer|next)$/.exec(key);
+      const m = /^playout\/.+\/layer\/[^\/]+\/(producer|next)$/.exec(key);
       if (!m || !isObj(entry.value)) continue;
       const producer = entry.value;
       if (producer.type === 'media' && typeof producer.file === 'string') files.add(producer.file);
     }
     for (const [key, entry] of snapshot) {
-      if (!/^playout\.input\.[^.]+$/.test(key) || !isObj(entry.value)) continue;
+      if (!/^playout\/input\/[^\/]+$/.test(key) || !isObj(entry.value)) continue;
       const record = entry.value;
       if (record.kind !== 'media' || typeof record.channel !== 'string') continue;
-      const live = snapshotValue(`media.${record.channel}.live`);
+      const live = snapshotValue(`media/${record.channel}/live`);
       if (isObj(live) && typeof live.file === 'string') files.add(live.file);
     }
     return files;
@@ -570,9 +570,9 @@ export async function activate(ctx) {
 
   async function syncNow() {
     if (stopped) return;
-    // An `.on` whose record is gone (a deletion delivered out of order, or replayed after a restart) has no output.
+    // An `on` key whose record is gone (a deletion delivered out of order, or replayed after a restart) has no output.
     for (const key of [...snapshot.keys()]) {
-      const m = /^(playout\.[^.]+\.output\.[^.]+)\.on$/.exec(key);
+      const m = /^(playout\/[^\/]+\/output\/[^\/]+)\/on$/.exec(key);
       if (m && snapshotValue(m[1]) === undefined) await dropOutputOn(key);
     }
     probeMediaFiles();
@@ -582,7 +582,7 @@ export async function activate(ctx) {
     for (const [key, m] of machines) mixers.set(key, m.mixer);
     for (const [key, entry] of snapshot) {
       // Layers that have keys but no machine yet (the startup replay is still arriving).
-      const m = /^playout\.([^.]+)\.layer\.([^.]+)\./.exec(key);
+      const m = /^playout\/([^\/]+)\/layer\/([^\/]+)\//.exec(key);
       if (!m || !LAYER_RE.test(m[2])) continue;
       const k = machineKey(m[1], m[2]);
       if (!machines.has(k)) {
@@ -593,7 +593,7 @@ export async function activate(ctx) {
     const res = await derive.sync(snapshot, { mixers, activeInputs: [...active], mediaAudio });
     reportProblems(res.problems);
     for (const f of res.failed) warn(`playout: ${f.op} ${f.key} failed: ${f.error}`);
-    for (const ev of res.events) bus.publish(ev.subject, ev.payload);
+    for (const ev of res.events) bus.publish(ev.key, ev.payload);
     await runTally();
   }
 
@@ -610,12 +610,12 @@ export async function activate(ctx) {
     if (!hasKeys(c, stingerLayer(c))) return;
     await step(c, stingerLayer(c), { type: 'command', name: 'clear' });
   }
-  /** The event shape `event.playout.stinger`: channel, state, file and the cut point when known. */
+  /** The event shape `event/playout/stinger`: channel, state, file and the cut point when known. */
   function stingerEvent(token, state, { message, code } = {}) {
     const plan = token.plan ?? null;
     const data = { channel: token.channel, state, file: plan?.file ?? token.file ?? '' };
     if (Number.isFinite(plan?.cutPoint)) data.cutPoint = plan.cutPoint;
-    const fields = { level: state === 'failed' ? 'error' : 'info', data, address: `playout.${token.channel}.stinger` };
+    const fields = { level: state === 'failed' ? 'error' : 'info', data, address: `playout/${token.channel}/stinger` };
     if (message) fields.message = message;
     if (code) fields.code = code;
     events?.emit?.('stinger', fields);
@@ -655,7 +655,7 @@ export async function activate(ctx) {
     if (!token) {
       // A start still checking its file has no token yet: a take on the clip layer, on the program layer the
       // preset names, or a clear of all layers is its cancellation. The newest command wins even if it is slower.
-      const record = snapshotValue(`playout.${c}.stinger`);
+      const record = snapshotValue(`playout/${c}/stinger`);
       const target = Number.isInteger(record?.layer) ? record.layer : STINGER_BUS_LAYER;
       if (layer === null || Number(layer) === STINGER_LAYER || Number(layer) === target) {
         stingerGenerations.set(c, (stingerGenerations.get(c) ?? 0) + 1);
@@ -675,7 +675,7 @@ export async function activate(ctx) {
     const end = Date.now() + 4500;
     while (Date.now() < end) {
       if (stingers.get(c) !== token) throw new StingerError(409, 'the stinger was cancelled');
-      const live = snapshotValue(`playout.${c}.layer.${STINGER_LAYER}.live`);
+      const live = snapshotValue(`playout/${c}/layer/${STINGER_LAYER}/live`);
       if (
         isObj(live) &&
         Number.isFinite(live.startedAt) &&
@@ -755,7 +755,7 @@ export async function activate(ctx) {
     stingerEvent(token, 'played');
   }
   /**
-   * `command.playout.stinger`: check the record's clip, stage its `beneath` on the program layer, play the clip
+   * `command/playout/stinger`: check the record's clip, stage its `beneath` on the program layer, play the clip
    * on the reserved top layer, then plan the cut and the clear from the clip's live duration and origin. Returns
    * once the clip is on air (the cut and the clear run on timers).
    */
@@ -767,10 +767,10 @@ export async function activate(ctx) {
     stingerGenerations.set(c, generation);
     const current = () => stingerGenerations.get(c) === generation;
     // Read the record from KV, not the snapshot: a cue may write the preset and run the command back to back.
-    const record = await kv.get(`playout.${c}.stinger`);
+    const record = await kv.get(`playout/${c}/stinger`);
     if (!isObj(record)) throw Object.assign(new Error(`channel ${c} has no stinger preset`), { code: 404 });
     const bad = stingerRecordProblem(record);
-    if (bad) throw Object.assign(new Error(`playout.${c}.stinger: ${bad}`), { code: 400 });
+    if (bad) throw Object.assign(new Error(`playout/${c}/stinger: ${bad}`), { code: 400 });
     let plan;
     try {
       await checkStingerFile(record.file);
@@ -789,7 +789,7 @@ export async function activate(ctx) {
     // with its `play`, the same path as the PLAY command, so the machine's current next is what airs.
     let beneath = plan.beneath;
     if (beneath === null) {
-      const next = await kv.get(`playout.${c}.layer.${plan.layer}.next`);
+      const next = await kv.get(`playout/${c}/layer/${plan.layer}/next`);
       if (!isObj(next)) {
         const e = new StingerError(422, `layer ${c}/${plan.layer} has no next producer to take`);
         stingerEvent({ channel: c, file: plan.file, plan }, 'failed', { message: e.message, code: 'stinger-failed' });
@@ -863,7 +863,7 @@ export async function activate(ctx) {
 
   // ── engine statuses and events ──
   const offs = [
-    ...['gst.producer.*.status', 'gst.consumer.*.status', 'gst.channel.*.status'].map((pattern) =>
+    ...['gst/producer/*/status', 'gst/consumer/*/status', 'gst/channel/*/status'].map((pattern) =>
       kv.watch(pattern, (key, value, meta) => {
         // End of stream is the status turning `eos` (not a replayed one: that clip ended before this backend).
         const ended = value?.eos === true && snapshot.get(key)?.value?.eos !== true && !meta?.initial;
@@ -881,24 +881,24 @@ export async function activate(ctx) {
         }
       }),
     ),
-    kv.watch('gst.status', (_key, value, meta) => {
-      setSnapshot('gst.status', value, finite(meta?.updated) ?? now());
+    kv.watch('gst/status', (_key, value, meta) => {
+      setSnapshot('gst/status', value, finite(meta?.updated) ?? now());
       scheduleSync();
     }),
-    kv.watch('gst.devices', (_key, value, meta) => {
-      setSnapshot('gst.devices', Array.isArray(value) ? value : [], finite(meta?.updated) ?? now());
+    kv.watch('gst/devices', (_key, value, meta) => {
+      setSnapshot('gst/devices', Array.isArray(value) ? value : [], finite(meta?.updated) ?? now());
       scheduleSync();
     }),
-    // The Media extension's channel records: the input picker's catalog (`playout.schema`) and the Inputs
-    // Inspector read them; a media input itself follows `media.<ch>.live`, which the `*.live` watches below carry.
-    kv.watch('channel.media.*', (key, value, meta) => setSnapshot(key, value, finite(meta?.updated) ?? now())),
+    // The Media extension's channel records: the input picker's catalog (`playout/schema`) and the Inputs
+    // Inspector read them; a media input itself follows `media/<ch>/live`, which the `*/live` watches below carry.
+    kv.watch('channel/media/*', (key, value, meta) => setSnapshot(key, value, finite(meta?.updated) ?? now())),
     // A media input follows a Media channel's live record (a key outside playout): keep it in the snapshot.
-    kv.watch('media.*.live', mediaLive),
+    kv.watch('media/*/live', mediaLive),
   ];
   await Promise.all(offs.map((off) => off.ready ?? Promise.resolve()));
 
   function mediaLive(key, value, meta) {
-    const channel = String(key).split('.')[1];
+    const channel = String(key).split('/')[1];
     const file = typeof value?.file === 'string' && value.file ? value.file : null;
     const previous = mediaLiveFiles.get(channel);
     mediaLiveFiles.set(channel, file);
@@ -946,7 +946,7 @@ export async function activate(ctx) {
     const replaced = new Map(cells.map((producer, i) => [i + 1, producer]));
     for (const ch of channels.keys()) layers.set(ch, new Set());
     for (const [snapKey, entry] of snapshot) {
-      const m = /^playout\.([^.]+)\.layer\.([^.]+)\.(producer|next)$/.exec(snapKey);
+      const m = /^playout\/([^\/]+)\/layer\/([^\/]+)\/(producer|next)$/.exec(snapKey);
       if (!m || !isObj(entry.value)) continue;
       const channel = m[1];
       const layer = Number(m[2]);
@@ -982,7 +982,7 @@ export async function activate(ctx) {
     for (let i = 0; i < cells.length; i += 1) {
       const cell = cells[i];
       if (cell === null) continue;
-      const key = `playout.${arg.channel}.layer.${i + 1}.producer`;
+      const key = `playout/${arg.channel}/layer/${i + 1}/producer`;
       // Every other final route is in the state; `writeProblem` adds this candidate back once, so each cell is
       // checked against exactly the assignment the whole command is about to write.
       const others = { ...state, routes: state.routes.filter((r) => !(r.channel === arg.channel && r.layer === i + 1)) };
@@ -996,7 +996,7 @@ export async function activate(ctx) {
   const gridLabel = (cell) =>
     producerLabel(cell, {
       inputName: (id) => {
-        const record = snapshotValue(`playout.input.${id}`);
+        const record = snapshotValue(`playout/input/${id}`);
         return isObj(record) ? record.name : null;
       },
       channelName: (id) => channels.get(id)?.name ?? null,
@@ -1029,12 +1029,12 @@ export async function activate(ctx) {
       return null;
     }
     if (producer.type !== 'input' || typeof producer.input !== 'string') return null;
-    const status = snapshotValue(`playout.input.${producer.input}.status`);
+    const status = snapshotValue(`playout/input/${producer.input}/status`);
     const video = isObj(status?.video) ? status.video : null;
     if (Number.isFinite(video?.width) && Number.isFinite(video?.height) && video.width > 0 && video.height > 0) {
       return video.width / video.height;
     }
-    const record = snapshotValue(`playout.input.${producer.input}`);
+    const record = snapshotValue(`playout/input/${producer.input}`);
     if (!isObj(record)) return null;
     // The capture mode is the explicit source shape; a stale aspect hint must not override it.
     if (record.kind === 'device') {
@@ -1048,7 +1048,7 @@ export async function activate(ctx) {
       return record.width / record.height;
     }
     if (record.kind === 'device') {
-      const devices = Array.isArray(snapshotValue('gst.devices')) ? snapshotValue('gst.devices') : [];
+      const devices = Array.isArray(snapshotValue('gst/devices')) ? snapshotValue('gst/devices') : [];
       const device = devices.find((d) => isObj(d) && d.id === record.device);
       const size = capsSize(device?.caps);
       if (size) return size.width / size.height;
@@ -1105,7 +1105,7 @@ export async function activate(ctx) {
    */
   async function runGrid(arg) {
     const bad = gridProblem(arg);
-    if (bad) throw Object.assign(new Error(`command.playout.grid: ${bad.message}`), { code: bad.code });
+    if (bad) throw Object.assign(new Error(`command/playout/grid: ${bad.message}`), { code: bad.code });
     const c = arg.channel;
     const rects = layoutCells(arg.layout);
     const cells = rects.map((_, i) => arg.cells[i] ?? null);
@@ -1154,8 +1154,8 @@ export async function activate(ctx) {
       throw Object.assign(new Error(`unknown layout ${JSON.stringify(arg.layout)} (one of ${layoutNames.join(', ')})`), { code: 400 });
     }
     const inputs = [...snapshot]
-      .filter(([key]) => /^playout\.input\.[^.]+$/.test(key))
-      .map(([key, entry]) => ({ id: key.slice('playout.input.'.length), record: entry.value }))
+      .filter(([key]) => /^playout\/input\/[^\/]+$/.test(key))
+      .map(([key, entry]) => ({ id: key.slice('playout/input/'.length), record: entry.value }))
       .filter(({ record }) => isObj(record))
       .sort(
         (a, b) =>
@@ -1184,7 +1184,7 @@ export async function activate(ctx) {
   async function clearLayers(arg) {
     const c = commandChannel(arg);
     if (!c) throw Object.assign(new Error('no playout channel'), { code: 404 });
-    const list = arg?.layer !== undefined ? [commandLayer(arg)] : [...new Set([...snapshot.keys()].filter((k) => k.startsWith(`playout.${c}.layer.`)).map((k) => k.split('.')[3]))];
+    const list = arg?.layer !== undefined ? [commandLayer(arg)] : [...new Set([...snapshot.keys()].filter((k) => k.startsWith(`playout/${c}/layer/`)).map((k) => k.split('/')[3]))];
     cancelStingerFor(c, arg?.layer !== undefined ? Number(list[0]) : null, 'cancelled');
     for (const n of list) if (hasKeys(c, n)) await step(c, n, { type: 'command', name: 'clear' });
     await syncNow();
@@ -1195,7 +1195,7 @@ export async function activate(ctx) {
   async function stopAllOutputs(arg) {
     const wanted = namedChannel(arg); // null: every channel
     const keys = [...snapshot.keys()].filter((k) => {
-      const m = /^playout\.([^.]+)\.output\.[^.]+\.on$/.exec(k);
+      const m = /^playout\/([^\/]+)\/output\/[^\/]+\/on$/.exec(k);
       return m && (!wanted || m[1] === wanted);
     });
     for (const key of keys) if (snapshotValue(key) === true) await params.set(key, false);
@@ -1218,34 +1218,34 @@ export async function activate(ctx) {
   };
   const commandStop = ctx.commands?.registerAll ? await ctx.commands.registerAll(commandRuns) : null;
 
-  // ── playout.schema: the pickers' ids and the producer fields per type (x-ui.remote) ──
+  // ── playout/schema: the pickers' ids and the producer fields per type (x-ui.remote) ──
   const schemaState = () => {
     const inputs = [...snapshot]
-      .filter(([key]) => /^playout\.input\.[^.]+$/.test(key))
-      .map(([key, entry]) => [key.split('.')[2], entry.value]);
+      .filter(([key]) => /^playout\/input\/[^\/]+$/.test(key))
+      .map(([key, entry]) => [key.split('/')[2], entry.value]);
     const byLayer = new Map();
     for (const key of snapshot.keys()) {
-      const m = /^playout\.([^.]+)\.layer\.([^.]+)\.([^.]+)$/.exec(key);
+      const m = /^playout\/([^\/]+)\/layer\/([^\/]+)\/([^\/]+)$/.exec(key);
       if (!m) continue;
       if (!byLayer.has(m[1])) byLayer.set(m[1], new Map());
       const layers = byLayer.get(m[1]);
       if (!layers.has(m[2])) layers.set(m[2], new Set());
       layers.get(m[2]).add(m[3]);
     }
-    const devices = Array.isArray(snapshotValue('gst.devices')) ? snapshotValue('gst.devices') : [];
+    const devices = Array.isArray(snapshotValue('gst/devices')) ? snapshotValue('gst/devices') : [];
     const media = [...snapshot]
-      .filter(([key]) => /^channel\.media\.[^.]+$/.test(key))
-      .map(([key, entry]) => [key.split('.')[2], entry.value]);
+      .filter(([key]) => /^channel\/media\/[^\/]+$/.test(key))
+      .map(([key, entry]) => [key.split('/')[2], entry.value]);
     return { inputs, channels: [...channels], devices, layers: byLayer, media };
   };
-  const stopSchema = bus.serve('playout.schema', (req) => schemaReply(manifest, req, schemaState()));
+  const stopSchema = bus.serve('playout/schema', (req) => schemaReply(manifest, req, schemaState()));
   await stopSchema.ready;
 
-  // ── WHEP: the hub's /playout/whep mount → a `playout=wr=<target>` graph → gst.webrtc.offer ──
-  // The primitive status is in the snapshot (the `gst.*.status` watch above); a request waits for it,
+  // ── WHEP: the hub's /playout/whep mount → a `playout=wr=<target>` graph → gst/webrtc/offer ──
+  // The primitive status is in the snapshot (the `gst/*/status` watch above); a request waits for it,
   // because the engine builds a graph a moment after the key is written.
   async function waitForGraph(id, timeout = 4000) {
-    const key = `gst.consumer.${id}.status`;
+    const key = `gst/consumer/${id}/status`;
     const end = Date.now() + timeout;
     while (Date.now() < end) {
       const status = snapshotValue(key);
@@ -1262,9 +1262,9 @@ export async function activate(ctx) {
   whep = createWhep({
     put: (key, value) => kv.put(key, value),
     deleteKey: (key) => kv.delete(key),
-    request: (subject, payload) => bus.request(subject, payload),
+    request: (key, payload) => bus.request(key, payload),
     waitForGraph,
-    status: () => snapshotValue('gst.status'),
+    status: () => snapshotValue('gst/status'),
     state: () => ({
       // A viewer may name a channel by its id or its display name ("Main"): the id is what the derived
       // `ch=<id>=v` and the layer machine keys use.
@@ -1286,7 +1286,7 @@ export async function activate(ctx) {
       channel: (id) => channels.get(id),
       // The machine's mixer entry says which graph side carries the picture (`front`) and what each side holds.
       layer: (channel, layer) => machines.get(machineKey(channel, layer))?.mixer,
-      input: (id) => snapshotValue(`playout.input.${id}`),
+      input: (id) => snapshotValue(`playout/input/${id}`),
     }),
     // A direct input preview is a reference: keep that input running while the multiview watches it. The WHEP
     // table owns the viewer set (pending while a graph opens, then the graph itself), so it is released again
@@ -1298,12 +1298,12 @@ export async function activate(ctx) {
     log: (message) => log(message),
   });
   // A previous backend run's `wr` graphs have no viewers: their sessions died with it.
-  await whep.sweep(await listKeys('gst.consumer.>')).catch((err) => warn(`playout: WHEP sweep: ${err.message}`));
+  await whep.sweep(await listKeys('gst/consumer/**')).catch((err) => warn(`playout: WHEP sweep: ${err.message}`));
 
   const stopHttp =
     typeof bus.serve === 'function'
       ? bus.serve(
-          'ext.playout.http',
+          'ext/playout/http',
           handle(whepRoutes(whep), (err, req) => {
             const status = typeof err?.status === 'number' ? err.status : 500;
             if (status >= 500) warn(`playout: WHEP ${req.method} ${req.path}: ${err.message}`);
@@ -1340,7 +1340,7 @@ export async function activate(ctx) {
       for (const c of channels.keys()) {
         if (stingers.has(c) || !hasKeys(c, stingerLayer(c))) continue;
         await step(c, stingerLayer(c), { type: 'command', name: 'clear' });
-        const record = snapshotValue(`playout.${c}.stinger`);
+        const record = snapshotValue(`playout/${c}/stinger`);
         stingerEvent({ channel: c, file: isObj(record) ? record.file : '', plan: null }, 'cancelled');
       }
       await syncNow();

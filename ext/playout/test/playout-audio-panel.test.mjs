@@ -54,24 +54,24 @@ test(
       width: 1280,
       height: 860,
       seed: {
-        'config.ext.playout': { enabled: true },
-        'layout.playout-audio': { id: 'playout-audio', name: 'Audio', order: 0, tree },
-        'channel.playout.main': channel,
-        'channel.playout.aux': { ...channel, name: 'Aux', order: 1 },
-        'playout.main.master': 0,
-        'playout.main.masterProcessor': { enabled: false, preset: 'ebu-r128', inputGain: 0 },
-        'playout.aux.master': -3,
-        'playout.aux.masterProcessor': { enabled: false, preset: 'streaming', inputGain: -2 },
-        'playout.main.layer.10.label': 'Host',
-        'playout.main.layer.10.volume': -6,
-        'playout.main.layer.10.gate': gate,
-        'playout.main.layer.10.comp': comp,
-        'playout.main.layer.10.eq': eq,
-        'playout.main.layer.20.label': 'Music',
-        'playout.main.layer.20.volume': 0,
+        'config/ext/playout': { enabled: true },
+        'layout/playout-audio': { id: 'playout-audio', name: 'Audio', order: 0, tree },
+        'channel/playout/main': channel,
+        'channel/playout/aux': { ...channel, name: 'Aux', order: 1 },
+        'playout/main/master': 0,
+        'playout/main/masterProcessor': { enabled: false, preset: 'ebu-r128', inputGain: 0 },
+        'playout/aux/master': -3,
+        'playout/aux/masterProcessor': { enabled: false, preset: 'streaming', inputGain: -2 },
+        'playout/main/layer/10/label': 'Host',
+        'playout/main/layer/10/volume': -6,
+        'playout/main/layer/10/gate': gate,
+        'playout/main/layer/10/comp': comp,
+        'playout/main/layer/10/eq': eq,
+        'playout/main/layer/20/label': 'Music',
+        'playout/main/layer/20/volume': 0,
       },
       ready: async (bus) => {
-        await until(async () => (await bus.kv.fetch('ext.playout').catch(() => null))?.status === 'running', { timeout: 30_000, what: 'playout running' });
+        await until(async () => (await bus.kv.fetch('ext/playout').catch(() => null))?.status === 'running', { timeout: 30_000, what: 'playout running' });
       },
     });
 
@@ -90,33 +90,33 @@ test(
     assert.ok(await page.eval(`document.querySelector('.ap-master [data-master-fader]').tabIndex >= 0`), 'the master fader is keyboard reachable');
     await page.shot('01-audio');
 
-    // ── master fader writes playout.<c>.master ──
+    // ── master fader writes playout/<c>/master ──
     await page.eval(`document.querySelector('.ap-master [data-master-fader]').dispatchEvent(new CustomEvent('input', { detail: { value: 1 }, bubbles: true, composed: true }))`);
-    await until(async () => (await bus.kv.fetch('playout.main.master')) === 12, { what: 'the master fader write' });
+    await until(async () => (await bus.kv.fetch('playout/main/master')) === 12, { what: 'the master fader write' });
 
     // ── processor enable (header) and preset (master strip) merge the record ──
     await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Processor').click()`);
-    await until(async () => (await bus.kv.fetch('playout.main.masterProcessor'))?.enabled === true, { what: 'the processor enable write' });
+    await until(async () => (await bus.kv.fetch('playout/main/masterProcessor'))?.enabled === true, { what: 'the processor enable write' });
     await until(() => page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Processor').classList.contains('active')`), { what: 'the processor toggle to show on' });
     await wait(250); // the KV echo into this station's cache before the next merge
     // The master strip selects the master; the Inspector edits the processor record.
     await page.eval(`document.querySelector('.ap-master').click()`);
-    await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record="playout.main.masterProcessor"] select[id$="-masterProcessor-root-preset"]')`), { what: 'the master processor form' });
-    await page.eval(`(() => { const s = document.querySelector('.px [data-inspector-record="playout.main.masterProcessor"] select[id$="-masterProcessor-root-preset"]'); s.value = 'speech'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record="playout/main/masterProcessor"] select[id$="-masterProcessor-root-preset"]')`), { what: 'the master processor form' });
+    await page.eval(`(() => { const s = document.querySelector('.px [data-inspector-record="playout/main/masterProcessor"] select[id$="-masterProcessor-root-preset"]'); s.value = 'speech'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await until(async () => {
-      const rec = await bus.kv.fetch('playout.main.masterProcessor');
+      const rec = await bus.kv.fetch('playout/main/masterProcessor');
       return rec?.preset === 'speech' && rec.enabled === true && rec.inputGain === 0;
     }, { what: 'the preset write, merged into the record' });
-    await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record="playout.main.masterProcessor"] input[id$="-masterProcessor-root-inputGain"]'); i.value = '3'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('playout.main.masterProcessor'))?.inputGain === 3, { what: 'the input gain write' });
+    await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record="playout/main/masterProcessor"] input[id$="-masterProcessor-root-inputGain"]'); i.value = '3'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(async () => (await bus.kv.fetch('playout/main/masterProcessor'))?.inputGain === 3, { what: 'the input gain write' });
 
     // ── layer fader and the three strip forms in the Inspector ──
     await page.eval(`document.querySelector('.ap-row[data-layer="20"] [data-audio-volume]').dispatchEvent(new CustomEvent('input', { detail: { value: 1 }, bubbles: true, composed: true }))`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.20.volume')) === 12, { what: 'the layer fader write' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/20/volume')) === 12, { what: 'the layer fader write' });
 
     await page.eval(`document.querySelector('.ap-row[data-layer="10"] .ap-label').click()`);
     await until(() => page.eval(`document.querySelector('.ap-row[data-layer="10"]').classList.contains('is-sel')`), { what: 'the selected audio strip' });
-    await until(() => page.eval(`document.querySelectorAll('.px [data-inspector-record$=".gate"]').length === 1`), { what: 'the three strip forms' });
+    await until(() => page.eval(`document.querySelectorAll('.px [data-inspector-record$="/gate"]').length === 1`), { what: 'the three strip forms' });
     assert.deepEqual(
       await page.eval(`[...document.querySelectorAll('.px [data-inspector-record] .sc-sec-h')].slice(0, 3).map((e) => e.textContent)`),
       ['Gate', 'Compressor', 'Equalizer'],
@@ -124,26 +124,26 @@ test(
     await page.shot('02-audio-inspector');
 
     await page.eval(`(() => { const i = document.querySelector('.px input[id$="-gate-root-openThreshold"]'); i.value = '-30'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.gate'))?.openThreshold === -30, { timeout: 5000, what: 'the gate form write' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/gate'))?.openThreshold === -30, { timeout: 5000, what: 'the gate form write' });
     await page.eval(`(() => { const i = document.querySelector('.px input[id$="-comp-root-ratio"]'); i.value = '4'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.comp'))?.ratio === 4, { timeout: 5000, what: 'the compressor form write' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/comp'))?.ratio === 4, { timeout: 5000, what: 'the compressor form write' });
     await page.eval(`(() => { const i = document.querySelector('.px input[id$="-eq-bands-0-gain"]'); i.value = '3'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => {
-      const rec = await bus.kv.fetch('playout.main.layer.10.eq');
+      const rec = await bus.kv.fetch('playout/main/layer/10/eq');
       return rec?.bands?.length === 4 && rec.bands[0].gain === 3;
     }, { timeout: 5000, what: 'the EQ form write, merged over four bands' });
 
     // ── meter frame: one four-byte element per layer in ascending order, then the master last ──
     const frame = new Uint8Array([255, 255, 255, 255, 128, 128, 128, 128, 200, 200, 200, 200]);
-    bus.publish('playout.main.meter', frame);
+    bus.publish('playout/main/meter', frame);
     await wait(100);
-    bus.publish('playout.main.meter', frame);
+    bus.publish('playout/main/meter', frame);
     await until(() => page.eval(`document.querySelector('.ap-row[data-layer="10"] [data-audio-meter]').value > 0.99`), { what: 'the layer meter at 0 dBFS' });
     assert.ok((await page.eval(`document.querySelector('.ap-row[data-layer="20"] [data-audio-meter]').value`)) > 0.45, 'the second layer slice');
     assert.ok((await page.eval(`document.querySelector('.ap-master [data-master-meter]').value`)) > 0.7, 'the master (last four bytes)');
 
     // ── loudness readout: compact, and silence reads -200 ──
-    bus.publish('playout.main.loudness', {
+    bus.publish('playout/main/loudness', {
       momentary: -23.1,
       shortTerm: -23,
       integrated: -23.2,
@@ -159,7 +159,7 @@ test(
     assert.equal(await page.eval(`document.querySelector('[data-loud="integrated"]').textContent`), '-23.2');
     assert.equal(await page.eval(`document.querySelector('[data-loud="truePeak"]').textContent`), '-1.2');
     assert.match(await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-text')].map((e) => e.textContent).join(' ')`), /MOM -23\.1/);
-    bus.publish('playout.main.loudness', {
+    bus.publish('playout/main/loudness', {
       momentary: -200,
       shortTerm: -200,
       integrated: -200,
@@ -179,7 +179,7 @@ test(
     await until(() => page.eval(`document.querySelector('.ap-master-db').textContent === '-3.0 dB'`), { what: 'the aux master' });
     assert.equal(await page.eval(`document.querySelectorAll('.ap-row').length`), 0, 'the previous channel’s layers are gone');
     await page.eval(`document.querySelector('.ap-master').click()`);
-    await until(() => page.eval(`document.querySelector('.px [data-inspector-record="playout.aux.masterProcessor"] select[id$="-masterProcessor-root-preset"]')?.value === 'streaming'`), { what: 'the aux processor preset in the Inspector' });
+    await until(() => page.eval(`document.querySelector('.px [data-inspector-record="playout/aux/masterProcessor"] select[id$="-masterProcessor-root-preset"]')?.value === 'streaming'`), { what: 'the aux processor preset in the Inspector' });
     assert.equal(await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Processor').classList.contains('active')`), false);
     assert.equal(await page.eval(`!document.querySelector('.ap-empty').hidden`), true, 'the empty hint shows');
 

@@ -1,5 +1,5 @@
 /**
- * The rundown file format (`<id>.rundown.json`, files/rundown): the Rundown's list record (`rundown.list.<id>` in
+ * The rundown file format (`<id>.rundown.json`, files/rundown): the Rundown's list record (`rundown/list/<id>` in
  * KV) with a header. The Rundown writes these files; other programs (the OGraf Playlist graphic, the Media panel's
  * playlist lengths) only read them. Import-mapped as `@studio/rundown-format`.
  *

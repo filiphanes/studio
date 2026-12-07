@@ -1,20 +1,17 @@
 /**
  * Layout presence for the shell.
  *
- * Each browser tab writes a plain KV record while it is connected:
+ * Each browser tab holds a Zenoh liveliness token while it is connected:
  *
- *   presence.<layout id>.<client id>   "<the operator's name>"
+ *   presence/<layout id>/<client id>/~<the operator's name, URI-encoded>
  *
- * The name is the value, not a JSON wrapper. The KV message timestamp (the `updated` field in a watch
- * callback) is the heartbeat, so late joiners can show exactly who is on a layout and stale tabs can be
- * cleaned up without another key. Names live in localStorage; the client id is per tab (sessionStorage).
+ * The router drops a token the moment its tab disconnects (closed, crashed, offline), so the list needs no
+ * heartbeats and no cleanup; a rename or a layout switch replaces the token. Names live in localStorage; the
+ * client id is per tab (sessionStorage).
  */
-const PREFIX = 'presence.';
+const PREFIX = 'presence/';
 const NAME_KEY = 'studio.name';
 const CLIENT_KEY = 'studio.client';
-const HEARTBEAT_MS = 5_000;
-const STALE_MS = 20_000;
-const CLEANUP_MS = 5_000;
 
 const storageOf = (name) => {
   try {
@@ -54,6 +51,21 @@ const id = () => {
   return (uuid ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`).replace(/[^a-z0-9-]/gi, '');
 };
 
+/** presence/<layout>/<client>/~<name> → { layout, id, name }, or null for another shape. */
+export function parsePresenceKey(key) {
+  const parts = key.split('/');
+  if (parts.length !== 4 || parts[0] !== 'presence' || !parts[3].startsWith('~')) return null;
+  let name;
+  try {
+    name = decodeURIComponent(parts[3].slice(1));
+  } catch {
+    name = parts[3].slice(1);
+  }
+  return { layout: parts[1], id: parts[2], name };
+}
+
+export const presenceKey = (layout, client, name) => `${PREFIX}${layout}/${client}/~${encodeURIComponent(name)}`;
+
 export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) ?? '', onChange = () => {} } = {}) {
   let currentLayout = String(layout ?? '');
   let currentName = cleanName(name);
@@ -63,12 +75,11 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
     write(session, CLIENT_KEY, clientId);
   }
 
-  const entries = new Map(); // key → { key, id, layout, name, updated }
-  const keyFor = (layoutId) => `${PREFIX}${layoutId}.${clientId}`;
+  const entries = new Map(); // token key → { key, id, layout, name, updated }
   const now = () => (typeof bus.now === 'function' ? bus.now() : Date.now());
-  let offWatch = null;
   let started = false;
   let queued = false;
+  let token = null; // { key, undeclare }
 
   const emit = () => {
     if (queued) return;
@@ -79,39 +90,18 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
     });
   };
 
-  const put = () => {
-    if (!started || !currentLayout) return;
-    // The value is the name itself; an empty name is still a presence record ("unnamed").
-    bus.kv.put(keyFor(currentLayout), currentName).catch(() => {});
+  /** Hold the token for the current layout and name (an empty name is still a presence: "unnamed"). */
+  const declare = () => {
+    const key = started && currentLayout ? presenceKey(currentLayout, clientId, currentName) : null;
+    if (token?.key === key) return;
+    token?.undeclare();
+    token = key ? { key, undeclare: bus.token(key) } : null;
   };
 
-  const remove = (layoutId) => {
-    if (!layoutId) return;
-    bus.kv.delete(keyFor(layoutId)).catch(() => {});
-  };
-
-  const cleanStale = () => {
-    const at = now();
-    let changed = false;
-    for (const [key, entry] of entries) {
-      if (entry.id === clientId || at - entry.updated <= STALE_MS) continue;
-      entries.delete(key);
-      bus.kv.delete(key).catch(() => {});
-      changed = true;
-    }
-    if (changed) emit();
-  };
-
-  const visibility = () => {
-    if (document.visibilityState === 'visible') put();
-  };
-
-  const leave = () => remove(currentLayout);
-  const restore = () => put();
   const storage = (event) => {
     if (event.key !== NAME_KEY) return;
     currentName = cleanName(event.newValue);
-    put();
+    declare();
     emit();
   };
 
@@ -129,50 +119,30 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
     setName(value) {
       currentName = cleanName(value);
       write(local, NAME_KEY, currentName);
-      put();
+      declare();
       emit();
     },
     setLayout(layoutId) {
       const next = String(layoutId ?? '');
       if (!next || next === currentLayout) return;
-      const previous = currentLayout;
       currentLayout = next;
-      remove(previous);
-      put();
+      declare();
       emit();
     },
     start() {
       if (started) return;
       started = true;
-      offWatch = bus.kv.watch('presence.>', (key, value, meta) => {
-        const previous = entries.get(key);
-        if (value === undefined) {
-          entries.delete(key);
-          emit();
+      bus.alive(`${PREFIX}**`, (key, alive) => {
+        if (!alive) {
+          if (entries.delete(key)) emit();
           return;
         }
-        const cut = key.lastIndexOf('.');
-        const layoutId = key.slice(PREFIX.length, cut);
-        const client = key.slice(cut + 1);
-        if (!layoutId || !client) return;
-        const name = String(value ?? '');
-        entries.set(key, { key, id: client, layout: layoutId, name, updated: Number(meta?.updated) || now() });
-        // Heartbeats update `updated` in place; only a name, layout or membership change redraws the header.
-        if (!previous || previous.name !== name || previous.layout !== layoutId) emit();
+        const p = parsePresenceKey(key);
+        if (!p || !p.layout || !p.id) return;
+        entries.set(key, { key, id: p.id, layout: p.layout, name: p.name, updated: now() });
+        emit();
       });
-      bus.on?.('status', (status) => status === 'online' && put());
-      // Once the replay is in, drop names left behind by a tab that crashed or was closed hard.
-      offWatch.ready?.then(() => {
-        if (!started) return;
-        cleanStale();
-        put();
-      });
-      put();
-      setInterval(put, HEARTBEAT_MS);
-      setInterval(cleanStale, CLEANUP_MS);
-      document.addEventListener('visibilitychange', visibility);
-      addEventListener('pagehide', leave); // pagehide, not beforeunload: the page stays in the back/forward cache
-      addEventListener('pageshow', restore);
+      declare();
       addEventListener('storage', storage);
       emit();
     },

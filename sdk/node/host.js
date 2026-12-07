@@ -1,8 +1,8 @@
 /**
- * Node extension host: runs one `backend.js` as a NATS client of the hub, imports the module and calls
+ * Node extension host: runs one `backend.js` as a Zenoh client of the hub, imports the module and calls
  * `activate(ctx)` (`deactivate(ctx)` is optional). `ctx` services: bus, kv, params, channels, events, files,
- * commands, config/env, log/warn, createPresenter. Lifecycle: `ext.<id>.ready`, then shutdown on
- * `ext.<id>.shutdown`, SIGTERM or stdin EOF.
+ * commands, config/env, log/warn, createPresenter. Lifecycle: the liveliness token `ext/<id>/ready/<pid>` once
+ * activated, then shutdown on a put to `ext/<id>/shutdown`, SIGTERM or stdin EOF.
  * The full backend contract: README "Writing an extension".
  */
 import fs from 'node:fs';
@@ -15,22 +15,17 @@ import { backendFiles } from './files.js';
 import { createChannels } from './channels.js';
 import { createParams } from './params.js';
 import { createPresenter } from './presenter.js';
-import { connect as tcpConnect } from './vendor/nats-transport-node.js';
 
 const info = JSON.parse(process.env.STUDIO_EXTENSION || '{}');
-if (!info.id || !(process.env.STUDIO_NATS_URL || process.env.STUDIO_NATS_WS_URL)) {
-  console.error('sdk/node/host.js is started by the hub (STUDIO_EXTENSION and STUDIO_NATS_URL are missing)');
+if (!info.id || !process.env.STUDIO_ZENOH_WS_URL) {
+  console.error('sdk/node/host.js is started by the hub (STUDIO_EXTENSION and STUDIO_ZENOH_WS_URL are missing)');
   process.exit(1);
 }
 
-// The same bus client as the browser, so ctx.bus behaves exactly like a panel's bus, but over the hub's loopback
-// TCP listener with the official Node transport (a length-prefixed stream straight into nats-server) instead of
-// WebSocket framing and masking; STUDIO_NATS_WS_URL remains the fallback for a hub that gives no TCP URL.
-// /api/info gives the clock and the bucket. Its serve() endpoints form the NATS service "<extension id>"
-// (see `nats micro ls`).
-const tcp = !!process.env.STUDIO_NATS_URL;
-const bus = new BusClient(tcp ? process.env.STUDIO_NATS_URL : process.env.STUDIO_NATS_WS_URL, {
-  connect: tcp ? tcpConnect : undefined,
+// The same bus client as the browser (zenoh-ts over the hub's loopback WebSocket), so ctx.bus behaves exactly like
+// a panel's bus. /api/info gives the clock and the KV prefix. Its serve() endpoints form the service
+// "<extension id>" (svc/<id>/<instance>, listed by the Extensions panel).
+const bus = new BusClient(process.env.STUDIO_ZENOH_WS_URL, {
   hub: process.env.STUDIO_HTTP_URL,
   name: `ext:${info.id}`,
   service: { name: info.id, version: /^\d+\.\d+\.\d+/.test(info.version ?? '') ? info.version : '0.0.0', description: info.name ?? '' },
@@ -46,20 +41,22 @@ const kv = {
   put: (key, value, opts) => handled(bus.kv.put(key, value, opts), `kv.put ${key}`),
   set: (key, value) => handled(bus.kv.set(key, value), `kv.set ${key}`),
   delete: (key, opts) => handled(bus.kv.delete(key, opts), `kv.delete ${key}`),
-  get: (key) => bus.kv.fetch(key), // backends read the bucket directly (async); panels read their watch cache
-  keys: (pattern) => bus.kv.keys(pattern), // the bucket's matching key names, read from the server
+  get: (key) => bus.kv.fetch(key), // backends read the storage directly (async); panels read their watch cache
+  keys: (pattern) => bus.kv.keys(pattern), // the storage's matching key names, read from the hub
   watch: (pattern, fn) => bus.kv.watch(pattern, fn),
 };
 const ctxBus = {
   now: () => bus.now(),
-  publish: (subject, data, reply) => bus.publish(subject, data, reply),
-  subscribe: (subject, fn) => bus.subscribe(subject, fn),
-  serve: (subject, fn) => bus.serve(subject, fn),
-  request: (subject, data, opts) => bus.request(subject, data, opts),
+  publish: (key, data) => bus.publish(key, data),
+  subscribe: (key, fn) => bus.subscribe(key, fn),
+  serve: (key, fn) => bus.serve(key, fn),
+  request: (key, data, opts) => bus.request(key, data, opts),
+  token: (key) => bus.token(key),
+  alive: (pattern, fn) => bus.alive(pattern, fn),
   kv,
 };
 
-// The SDK helpers read the bucket without the logging wrapper: they report failures themselves.
+// The SDK helpers read the storage without the logging wrapper: they report failures themselves.
 const rawKv = { put: (k, v, o) => bus.kv.put(k, v, o), set: (k, v) => bus.kv.set(k, v), delete: (k, o) => bus.kv.delete(k, o), get: (k) => bus.kv.fetch(k), keys: (p) => bus.kv.keys(p), watch: (p, fn) => bus.kv.watch(p, fn) };
 const events = createEvents(ctxBus, info.id);
 // The manifest's declaration (properties, commands, events): parameter writes and command arguments are checked
@@ -85,7 +82,7 @@ const ctx = Object.freeze({
   channels: createChannels({ id: info.id, kv: rawKv, params, properties, events, warn: (...a) => console.warn(...a) }),
   events,
   files: backendFiles(info.id, { root: process.env.STUDIO_FILES_DIR || path.resolve('files'), hub: process.env.STUDIO_HTTP_URL, bus: ctxBus }),
-  commands: createCommands(info, ctxBus, declared),
+  commands: createCommands(info, ctxBus, declared, { settled: () => bus.kv.settled() }),
   log: (...a) => console.log(...a),
   warn: (...a) => console.warn(...a),
   /** Shared live-output logic for presentation extensions (see sdk/node/presenter.js). */
@@ -94,6 +91,12 @@ const ctx = Object.freeze({
 
 let cleanup = null;
 let shuttingDown = false;
+
+/**
+ * Waits until what this process sent has been handled by the router: a round trip on the same WebSocket (puts are
+ * one-way messages, and the hub answers this request only after everything sent before it).
+ */
+const settle = () => bus.request('hub/time', null, { timeout: 2000 }).catch(() => {});
 
 async function shutdown(code = 0) {
   if (shuttingDown) return;
@@ -106,7 +109,7 @@ async function shutdown(code = 0) {
   }
   ctx.commands.dispose();
   params.stop();
-  await bus.nc?.flush().catch(() => {}); // what cleanup published goes out first
+  await settle(); // what cleanup published goes out first
   bus.close();
   clearTimeout(force);
   process.exit(code);
@@ -117,7 +120,7 @@ process.on('SIGINT', () => {}); // the hub coordinates shutdown
 process.stdin.on('end', () => shutdown(0)); // the hub closed our stdin, or went away
 process.stdin.on('error', () => shutdown(0));
 process.stdin.resume();
-bus.subscribe(`ext.${info.id}.shutdown`, () => shutdown(0));
+bus.subscribe(`ext/${info.id}/shutdown`, () => shutdown(0));
 
 try {
   const mod = await import(pathToFileURL(info.backendPath).href);
@@ -126,8 +129,8 @@ try {
   const ret = await activate(ctx);
   cleanup = typeof ret === 'function' ? ret : mod.deactivate ? () => mod.deactivate(ctx) : null;
   await params.start(); // replay the parameters (initial), then apply every write
-  await bus.nc.flush(); // everything activate() published goes out before "ready"
-  bus.publish(`ext.${info.id}.ready`, { pid: process.pid });
+  await settle(); // everything activate() published goes out before "ready"
+  bus.token(`ext/${info.id}/ready/${process.pid}`);
 } catch (err) {
   console.error(`activation failed: ${err?.stack ?? err}`);
   process.exit(1);

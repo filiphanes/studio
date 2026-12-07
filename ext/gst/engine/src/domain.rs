@@ -4,9 +4,9 @@
 //!
 //! | key | primitive | status |
 //! | --- | --- | --- |
-//! | `gst.producer.<id>` | a source pipeline (`producer.rs`) | `gst.producer.<id>.status` |
-//! | `gst.channel.<id>` | a stage and mixer (`channel.rs`) | `gst.channel.<id>.status` |
-//! | `gst.consumer.<id>` | an output or a WHEP relay (`consumer.rs`) | `gst.consumer.<id>.status` |
+//! | `gst/producer/<id>` | a source pipeline (`producer.rs`) | `gst/producer/<id>/status` |
+//! | `gst/channel/<id>` | a stage and mixer (`channel.rs`) | `gst/channel/<id>/status` |
+//! | `gst/consumer/<id>` | an output or a WHEP relay (`consumer.rs`) | `gst/consumer/<id>/status` |
 //!
 //! Below each spec: `.transport` and `.volume` (producers) and `.layer.<n>` / `.master` (a channel's typed
 //! runtime records). Nothing else is read: the engine writes its own `.status` keys, and their own changes are
@@ -24,7 +24,7 @@
 //!
 //! A unit's `.status` is its whole story: state, error and end of stream (`eos`) are fields of it, and its owner
 //! derives anything else from them. Errors and warnings are also logged; a missing element factory is the hub's
-//! `event.gst.error`. Channels publish their meter frames and loudness JSON as streams (dropped when nobody
+//! `event/gst/error`. Channels publish their meter frames and loudness JSON as streams (dropped when nobody
 //! listens, never queued for a slow client).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,7 +103,7 @@ impl Input {
             }
             Self::Retry { unit, .. } => format!("{} retry", unit.spec_key()),
             Self::Retired { unit } => format!("{} retired", unit.spec_key()),
-            Self::Tick { producer, .. } => format!("gst.producer.{producer} tick"),
+            Self::Tick { producer, .. } => format!("gst/producer/{producer} tick"),
             Self::InitialReplayComplete => "initial replay".into(),
             Self::Shutdown { .. } => "shutdown".into(),
         }
@@ -143,7 +143,7 @@ pub enum Write {
     Publish(Publish),
 }
 
-pub const ENGINE_ERROR_SUBJECT: &str = "event.gst.error";
+pub const ENGINE_ERROR_SUBJECT: &str = "event/gst/error";
 
 const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(2),
@@ -215,11 +215,11 @@ pub enum UnitKey {
 }
 
 impl UnitKey {
-    /// `gst.<kind>.<id>[.<below>]`.
+    /// `gst/<kind>/<id>[/<below>]`.
     pub fn parse(key: &str) -> Option<(Self, Option<&str>)> {
-        let rest = key.strip_prefix("gst.")?;
-        let (kind, rest) = rest.split_once('.')?;
-        let (id, below) = match rest.split_once('.') {
+        let rest = key.strip_prefix("gst/")?;
+        let (kind, rest) = rest.split_once('/')?;
+        let (id, below) = match rest.split_once('/') {
             Some((id, below)) => (id, Some(below)),
             None => (rest, None),
         };
@@ -249,13 +249,13 @@ impl UnitKey {
         }
     }
 
-    /// `gst.<kind>.<id>`: the spec key, the prop-group namespace and the event address.
+    /// `gst/<kind>/<id>`: the spec key, the prop-group namespace and the event address.
     pub fn spec_key(&self) -> String {
-        format!("gst.{}.{}", self.kind(), self.id())
+        format!("gst/{}/{}", self.kind(), self.id())
     }
 
     pub fn status_key(&self) -> String {
-        format!("gst.{}.{}.status", self.kind(), self.id())
+        format!("gst/{}/{}/status", self.kind(), self.id())
     }
 }
 
@@ -438,7 +438,7 @@ pub struct Engine {
     units: BTreeMap<UnitKey, Unit>,
     /// The transport record of every producer, kept whether or not it runs.
     transports: BTreeMap<String, Follow>,
-    /// The typed `gst.producer.<id>.volume` of each producer, kept whether or not it runs.
+    /// The typed `gst/producer/<id>/volume` of each producer, kept whether or not it runs.
     volumes: BTreeMap<String, f64>,
     /// The targets the last runtime record of each channel layer (or master) expanded to, so a changed record
     /// removes the groups of a side that went away.
@@ -626,7 +626,7 @@ impl Engine {
             }
             Some(below) => {
                 if matches!(key, UnitKey::Channel(_)) {
-                    if let Some(layer) = below.strip_prefix("layer.") {
+                    if let Some(layer) = below.strip_prefix("layer/") {
                         if layer.parse::<u32>().is_ok() {
                             self.channel_runtime(&key, below, change.revision, change.value);
                         }

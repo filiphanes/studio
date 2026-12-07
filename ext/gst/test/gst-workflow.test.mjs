@@ -37,10 +37,10 @@ const ENGINE = engineBinary();
 const SKIP = !ENGINE ? `gst has no engine binary for ${process.platform}-${process.arch}` : !fs.existsSync(ENGINE) ? `gst engine binary not found at ${ENGINE} (node ext/gst/install.mjs builds it)` : undefined;
 
 const PRODUCER = 'test=bars';
-const PRODUCER_KEY = `gst.producer.${PRODUCER}`;
-const CHANNEL_KEY = 'gst.channel.test';
-const CONSUMER_KEY = 'gst.consumer.out=test=frames';
-const RUNTIME_KEY = 'gst.channel.test.layer.1';
+const PRODUCER_KEY = `gst/producer/${PRODUCER}`;
+const CHANNEL_KEY = 'gst/channel/test';
+const CONSUMER_KEY = 'gst/consumer/out=test=frames';
+const RUNTIME_KEY = 'gst/channel/test/layer/1';
 const LIMIT = { hub: 15_000, online: 10_000, engine: 30_000, playing: 15_000, restart: 15_000, disable: 10_000 };
 
 function freePort() {
@@ -79,12 +79,12 @@ const alive = (pid) => {
 };
 
 async function startHub() {
-  if (!fs.existsSync(HUB)) throw new Error(`${HUB} not found; run npm run test:ograf`);
+  if (!fs.existsSync(HUB)) throw new Error(`${HUB} not found; run cargo dist`);
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-gst-'));
   const PORT = await freePort();
   let log = '';
   const hub = spawn(HUB, [], {
-    env: { ...process.env, PORT: String(PORT), NATS_PORT: '-1', NATS_WS_PORT: '-1', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, LYRICS_ROOT: path.join(home, 'lenverse'), BIBLE_ROOT: path.join(home, 'bible') },
+    env: { ...process.env, PORT: String(PORT), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, LYRICS_ROOT: path.join(home, 'lenverse'), BIBLE_ROOT: path.join(home, 'bible') },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   hub.stdout.on('data', (d) => (log += String(d)));
@@ -120,8 +120,8 @@ test('gst: a producer/channel/consumer chain plays, takes a pad group, and is re
     for (const off of offs) off();
     try {
       if (bus.status === 'online') {
-        await bus.kv.put('config.ext.gst', { enabled: false });
-        await until(async () => (await bus.kv.fetch('ext.gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext.gst disabled' }).catch((err) => t.diagnostic(err.message));
+        await bus.kv.put('config/ext/gst', { enabled: false });
+        await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
       }
     } finally {
       bus.close();
@@ -138,7 +138,10 @@ test('gst: a producer/channel/consumer chain plays, takes a pad group, and is re
   };
 
   await until(() => bus.status === 'online', { timeout: LIMIT.online, what: 'bus online' });
-  const kv = await bus.kv._open();
+  // Revisions are read back from the KV watch cache, so a watch on the namespace keeps it current.
+  const watch = bus.kv.watch('gst/**', () => {});
+  offs.push(watch);
+  await watch.ready;
   const frames = path.join(hub.home, 'frames.jpg');
 
   const status = (key, state = 'playing') =>
@@ -148,11 +151,11 @@ test('gst: a producer/channel/consumer chain plays, takes a pad group, and is re
       return rec?.state === state ? rec : null;
     }, { timeout: LIMIT.playing, what: `${key} ${state}` }).catch(fail);
 
-  await bus.kv.put('config.ext.gst', { enabled: true });
+  await bus.kv.put('config/ext/gst', { enabled: true });
   const first = await until(async () => {
-    const rec = await bus.kv.fetch('ext.gst');
+    const rec = await bus.kv.fetch('ext/gst');
     return rec?.status === 'running' && rec.pid && rec;
-  }, { timeout: LIMIT.engine, what: 'ext.gst running' }).catch(fail);
+  }, { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
   pids.add(first.pid);
   assert.equal(path.basename(execFileSync('ps', ['-p', String(first.pid), '-o', 'comm='], { encoding: 'utf8' }).trim()), 'gst-host');
   t.diagnostic(`engine running, pid ${first.pid}`);
@@ -160,15 +163,15 @@ test('gst: a producer/channel/consumer chain plays, takes a pad group, and is re
   // One producer: a live videotestsrc. It has no audio, so the harness publishes silence on prod=test=bars=a.
   const producer = { owner: 'test', id: PRODUCER, pipeline: 'videotestsrc is-live=true pattern=smpte', has_video: true, has_audio: false };
   const { revision: producerRev } = await bus.kv.put(PRODUCER_KEY, producer);
-  await status(`${PRODUCER_KEY}.status`);
+  await status(`${PRODUCER_KEY}/status`);
 
   // One channel: layer 1 reads the producer. Its two runtime groups arrive as prop groups.
   const channel = {
     owner: 'test', id: 'test', width: 320, height: 180, fps: '25/1', sample_rate: 48000, audio_channels: 2,
-    background: '#000000', layers: [{ layer: 1, front: 'a', a: { source: `prod=${PRODUCER}`, audio: false } }], meter: 'test.gst.workflow.meter',
+    background: '#000000', layers: [{ layer: 1, front: 'a', a: { source: `prod=${PRODUCER}`, audio: false } }], meter: 'test/gst/workflow/meter',
   };
   const { revision: channelRev } = await bus.kv.put(CHANNEL_KEY, channel);
-  await status(`${CHANNEL_KEY}.status`);
+  await status(`${CHANNEL_KEY}/status`);
 
   // One consumer: the channel picture to a JPEG file.
   const consumer = {
@@ -176,7 +179,7 @@ test('gst: a producer/channel/consumer chain plays, takes a pad group, and is re
     kind: { type: 'pipeline', pipeline: `videoconvert name=in_v ! jpegenc ! filesink location="${frames}"` },
   };
   const { revision: consumerRev } = await bus.kv.put(CONSUMER_KEY, consumer);
-  await status(`${CONSUMER_KEY}.status`);
+  await status(`${CONSUMER_KEY}/status`);
 
   const size = () => (fs.existsSync(frames) ? fs.statSync(frames).size : 0);
   await until(() => size() > 10_000, { timeout: LIMIT.playing, what: 'JPEG frames in the file' }).catch(fail);
@@ -206,25 +209,25 @@ test('gst: a producer/channel/consumer chain plays, takes a pad group, and is re
   const killedAt = Date.now();
   process.kill(first.pid, 'SIGKILL');
   const second = await until(async () => {
-    const rec = await bus.kv.fetch('ext.gst');
+    const rec = await bus.kv.fetch('ext/gst');
     return rec?.status === 'running' && rec.pid !== first.pid && rec;
-  }, { timeout: LIMIT.restart, what: 'ext.gst running with a new pid' }).catch(fail);
+  }, { timeout: LIMIT.restart, what: 'ext/gst running with a new pid' }).catch(fail);
   pids.add(second.pid);
   assert.ok(!alive(first.pid), 'the killed gst-host is gone');
   t.diagnostic(`engine restarted as ${second.pid} after ${Date.now() - killedAt} ms`);
-  await status(`${PRODUCER_KEY}.status`);
-  await status(`${CHANNEL_KEY}.status`);
-  await status(`${CONSUMER_KEY}.status`);
+  await status(`${PRODUCER_KEY}/status`);
+  await status(`${CHANNEL_KEY}/status`);
+  await status(`${CONSUMER_KEY}/status`);
   // The consumer's filesink is recreated by the new process; frames flow again.
   const restartedSize = size();
   await wait(1200);
   assert.ok(size() > restartedSize, 'frames flow again after the restart');
 
   // Nothing was rewritten by a client: the specs and the groups are the revisions written before the kill.
-  assert.equal((await kv.get(PRODUCER_KEY)).revision, producerRev, 'the producer spec was not rewritten');
-  assert.equal((await kv.get(CHANNEL_KEY)).revision, channelRev, 'the channel spec was not rewritten');
-  assert.equal((await kv.get(CONSUMER_KEY)).revision, consumerRev, 'the consumer spec was not rewritten');
-  assert.equal((await kv.get(RUNTIME_KEY)).revision, visibleRev, 'the runtime record was replayed, not rewritten');
+  assert.equal(bus.kv.entry(PRODUCER_KEY)?.revision, producerRev, 'the producer spec was not rewritten');
+  assert.equal(bus.kv.entry(CHANNEL_KEY)?.revision, channelRev, 'the channel spec was not rewritten');
+  assert.equal(bus.kv.entry(CONSUMER_KEY)?.revision, consumerRev, 'the consumer spec was not rewritten');
+  assert.equal(bus.kv.entry(RUNTIME_KEY)?.revision, visibleRev, 'the runtime record was replayed, not rewritten');
 });
 
 /** The engine's on-screen windows (macOS, through helpers/windows.swift), or null where that cannot be read. */
@@ -244,8 +247,8 @@ test('gst: a screen consumer opens a glimagesink window on a monitor, windowed o
   t.after(async () => {
     try {
       if (bus.status === 'online') {
-        await bus.kv.put('config.ext.gst', { enabled: false });
-        await until(async () => (await bus.kv.fetch('ext.gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext.gst disabled' }).catch((err) => t.diagnostic(err.message));
+        await bus.kv.put('config/ext/gst', { enabled: false });
+        await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
       }
     } finally {
       bus.close();
@@ -264,12 +267,12 @@ test('gst: a screen consumer opens a glimagesink window on a monitor, windowed o
     }, { timeout: LIMIT.playing, what: `${key} ${state}` }).catch(fail);
 
   await until(() => bus.status === 'online', { timeout: LIMIT.online, what: 'bus online' });
-  await bus.kv.put('config.ext.gst', { enabled: true });
+  await bus.kv.put('config/ext/gst', { enabled: true });
   const engine = await until(async () => {
-    const rec = await bus.kv.fetch('ext.gst');
+    const rec = await bus.kv.fetch('ext/gst');
     return rec?.status === 'running' && rec.pid && rec;
-  }, { timeout: LIMIT.engine, what: 'ext.gst running' }).catch(fail);
-  const display = (await until(async () => (await bus.kv.fetch('gst.status'))?.display, { timeout: LIMIT.engine, what: 'gst.status.display' }).catch(fail));
+  }, { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
+  const display = (await until(async () => (await bus.kv.fetch('gst/status'))?.display, { timeout: LIMIT.engine, what: 'gst/status.display' }).catch(fail));
   t.diagnostic(`display: ${JSON.stringify(display)}`);
   if (!display.available) return t.skip('the engine has no window server (not in a desktop session)');
   if (process.platform === 'darwin') {
@@ -278,18 +281,18 @@ test('gst: a screen consumer opens a glimagesink window on a monitor, windowed o
     assert.deepEqual(display.screens.map((s) => s.index), display.screens.map((_s, i) => i));
   }
 
-  await bus.kv.put('gst.producer.screen=bars', { owner: 'test', id: 'screen=bars', pipeline: 'videotestsrc is-live=true pattern=smpte', has_video: true, has_audio: false });
-  await bus.kv.put('gst.channel.screen', {
+  await bus.kv.put('gst/producer/screen=bars', { owner: 'test', id: 'screen=bars', pipeline: 'videotestsrc is-live=true pattern=smpte', has_video: true, has_audio: false });
+  await bus.kv.put('gst/channel/screen', {
     owner: 'test', id: 'screen', width: 640, height: 360, fps: '25/1', sample_rate: 48000, audio_channels: 2,
     background: '#000000', layers: [{ layer: 1, front: 'a', a: { source: 'prod=screen=bars', audio: false } }],
   });
-  await status('gst.channel.screen.status');
+  await status('gst/channel/screen/status');
 
   // A 640×360 window on the first monitor.
-  const KEY = 'gst.consumer.out=screen=wall';
+  const KEY = 'gst/consumer/out=screen=wall';
   const spec = (kind) => ({ owner: 'test', id: 'out=screen=wall', channel: 'screen', stream: 'video', kind: { type: 'screen', display: 0, title: 'gst-workflow screen', ...kind } });
   await bus.kv.put(KEY, spec({ mode: 'window', width: 640, height: 360 }));
-  await status(`${KEY}.status`);
+  await status(`${KEY}/status`);
   const windowed = engineWindows(engine.pid);
   if (windowed) {
     t.diagnostic(`windows: ${JSON.stringify(windowed)}`);
@@ -300,7 +303,7 @@ test('gst: a screen consumer opens a glimagesink window on a monitor, windowed o
   // Full screen: the window is replaced by one covering the whole first monitor.
   await bus.kv.put(KEY, spec({ mode: 'fullscreen' }));
   await wait(500);
-  await status(`${KEY}.status`);
+  await status(`${KEY}/status`);
   const full = engineWindows(engine.pid);
   if (full && display.screens?.[0]) {
     t.diagnostic(`windows: ${JSON.stringify(full)}`);
@@ -311,9 +314,9 @@ test('gst: a screen consumer opens a glimagesink window on a monitor, windowed o
 
   // Removing the consumer closes its window; the engine keeps running.
   await bus.kv.delete(KEY);
-  await until(async () => !(await bus.kv.fetch(`${KEY}.status`)), { timeout: LIMIT.playing, what: 'the consumer status removed' }).catch(fail);
+  await until(async () => !(await bus.kv.fetch(`${KEY}/status`)), { timeout: LIMIT.playing, what: 'the consumer status removed' }).catch(fail);
   await wait(500);
   const after = engineWindows(engine.pid);
   if (after) assert.deepEqual(after, [], `no window is left: ${JSON.stringify(after)}`);
-  assert.equal((await bus.kv.fetch('ext.gst'))?.pid, engine.pid, 'the engine did not restart');
+  assert.equal((await bus.kv.fetch('ext/gst'))?.pid, engine.pid, 'the engine did not restart');
 });

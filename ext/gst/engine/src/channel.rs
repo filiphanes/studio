@@ -99,7 +99,7 @@ fn default_side() -> Side {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ChannelSpec {
-    /// One KV key token: `gst.channel.<id>`, `ch=<id>=v`.
+    /// One KV key token: `gst/channel/<id>`, `ch=<id>=v`.
     pub id: String,
     #[serde(default = "default_1920")]
     pub width: u32,
@@ -116,11 +116,11 @@ pub struct ChannelSpec {
     pub background: String,
     #[serde(default)]
     pub layers: Vec<LayerSpec>,
-    /// The subject of the packed meter frame (layers in ascending order, then the master). The engine's
+    /// The bus key of the packed meter frame (layers in ascending order, then the master). The engine's
     /// extension to the sketch: playout names it `playout.<c>.meter`.
     #[serde(default)]
     pub meter: Option<String>,
-    /// The subject of the `stromdsp-meter` loudness JSON (`playout.<c>.loudness`), when the element exists.
+    /// The bus key of the `stromdsp-meter` loudness JSON (`playout/<c>/loudness`), when the element exists.
     #[serde(default)]
     pub loudness: Option<String>,
 }

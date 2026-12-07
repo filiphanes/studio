@@ -12,9 +12,9 @@ reference is the OGraf section of the top-level `README.md`. This file is for pe
 | `server/library.js` | The graphics library (both roots, rescans, Server API DELETE state) and manifest helpers |
 | `server/composition.js` | Renderers, sources, their KV keys, exclusive slots, renderer pages, the shared operations |
 | `server/links.js` | Source-owned links: watch the linked keys, apply values and visibility |
-| `server/presets.js` | Factory (`v_presets`) and user (`ograf.presets.<id>`) presets |
+| `server/presets.js` | Factory (`v_presets`) and user (`ograf/presets/<id>`) presets |
 | `server/parameters.js` | Parameter writes from any client → operations; the startup replay |
-| `server/api.js` | NATS requests `ograf.<op>` (reads, presets, transport, rescan) and the Server API routes |
+| `server/api.js` | Bus requests `ograf/<op>` (reads, presets, transport, rescan) and the Server API routes |
 | `state.js` | The one implementation of the key layout; assembles the ordered view (backend, panels, renderer pages) |
 | `renderer.html` / `renderer.js` | The renderer page (an OBS/vMix browser source; two outputs per renderer: black and transparent) |
 | `panels/` | Graphics, Sources, Compositor, Inspector, Preview |
@@ -25,26 +25,26 @@ from the other modules at its top (destructured from modules created earlier, la
 
 ## Renderers and the composition
 
-- **Renderers are channels:** `channel.ograf.<r>` records. The manifest's `config.renderers` seeds `main` once;
+- **Renderers are channels:** `channel/ograf/<r>` records. The manifest's `config.renderers` seeds `main` once;
   the Sources `⋯` menu writes and deletes channel keys live (add, rename, remove, copy URL), so a stage screen
   is a runtime change, not an edit and a restart. A channel that still has sources is put back when deleted.
 - **One key per parameter.** Each source has a stable slug key `<s>` and its own parameters
-  `ograf.<r>.<s>.graphic` (writing it under a new key creates the source), `.layer` (draw order), `.playing`,
-  `.visible`, `.label`, `.transform`, `.data.<field>` and `.link.<field>`, plus the backend's read-only output
-  `ograf.<r>.<s>.state` (instance id, step, command). Field names outside `[A-Za-z0-9_-]` are encoded as `=` +
-  UTF-8 hex (`$visible` is `link.=24visible`).
+  `ograf/<r>/<s>/graphic` (writing it under a new key creates the source), `/layer` (draw order), `/playing`,
+  `/visible`, `/label`, `/transform`, `/data/<field>` and `/link/<field>`, plus the backend's read-only output
+  `ograf/<r>/<s>/state` (instance id, step, command). Field names outside `[A-Za-z0-9_-]` are encoded as `=` +
+  UTF-8 hex (`$visible` is `link/=24visible`).
 - Data writes arriving in one burst become one `updateAction`.
 - **Exclusive slots:** sources with the same layer number are exclusive. Playing or showing one hides and stops
   the others; stopping or hiding it leaves the slot empty (no fallback). The backend keeps this invariant;
   renderer pages only display the state. This is how lyrics, the Bible and media channels share one output
   without a special setup mode.
-- The composition is persisted by the hub like every `ograf.` key (no state file of its own); the startup replay
+- The composition is persisted by the hub like every `ograf/` key (no state file of its own); the startup replay
   of the parameters is the composition. Keys of a renderer whose channel disappeared while the backend was down
   are deleted at startup.
 
 ## Source links
 
-A source's inputs are its own keys: `ograf.<r>.<s>.link.<field>` = `"<kv key>[#<path>]"`. The backend watches
+A source's inputs are its own keys: `ograf/<r>/<s>/link/<field>` = `"<kv key>[#<path>]"`. The backend watches
 each linked key once and applies it, so any parameter or output of any extension can feed a field. Moving a
 source rewrites nothing; a rename moves its links with the key. The backend keeps an index from linked key to the
 sources that read it (rebuilt when a link is written, never per delivery) and applies deliveries once per frame,
@@ -58,24 +58,24 @@ delivery.
   owns the value, so a typed value is never silently overwritten.
 - Text clears when the record goes off air, unless the source has a `$visible` link (then the graphic animates
   out with its last text).
-- Timed transport links: a source linked to a channel live record's `#file` (e.g. `media.<ch>.live#file`) follows
+- Timed transport links: a source linked to a channel live record's `#file` (e.g. `media/<ch>/live#file`) follows
   that channel's visibility and pause, and is shown only when its graphic's kind matches the item. The check is
-  the link key shape (`<ext>.<channel>.live`) or the record shape (`file` plus `startedAt`/`itemKind`/`paused`),
+  the link key shape (`<ext>/<channel>/live`) or the record shape (`file` plus `startedAt`/`itemKind`/`paused`),
   so a live record from any extension works and the media extension's id is not special. A graphic declares the
   kind it plays with `mediaKind` (`image`/`video`/`audio`/`any`/`external`, default `any`) in its `.ograf.json`;
   the media extension has no graphic-id list. Players derive elapsed time from the channel's `startedAt` and
-  the hub clock; there is no feedback subject. Each renderer page aligns its media elements to that clock every
+  the hub clock; there is no feedback message. Each renderer page aligns its media elements to that clock every
   animation frame: a one-shot seek when the playhead moves, a small `playbackRate` nudge for remaining drift
   (never a seek per frame, which would keep long clips buffering), so several output windows stay within about
   one source frame of each other.
 
 ## Server API and renderer pages
 
-- The standard Server API is served at `/ograf/v1` (an HTTP mount; panels use the NATS requests instead).
+- The standard Server API is served at `/ograf/v1` (an HTTP mount; panels use the bus requests instead).
   Numeric RenderTargets `{ "layer": n }` select the active source in a slot; keyed selectors address one variant.
 - Stay compatible with the specification: the step model, `ReturnPayload`, problem documents.
-- Renderer pages reconcile from KV `ograf.<r>.>` and execute graphic methods on request
-  (`ograf.renderer.<r>.exec`), in order, after `load()` resolves.
+- Renderer pages reconcile from KV `ograf/<r>/**` and execute graphic methods on request
+  (`ograf/renderer/<r>/exec`), in order, after `load()` resolves.
 - Each renderer is offered as two outputs: the black program page (`renderer.html?renderer={channel}`) and the
   transparent one (`…&bg=transparent`, the `key` output). `bg=transparent` adds the class `transparent` to
   `<html>` before the first paint (an inline head script — `renderer.js` is a deferred module), so the page keeps
@@ -93,7 +93,7 @@ delivery.
   0.0.77, Apache-2.0: one shader per graphic, its visual params as data fields, its official looks as
   `v_presets`; OGraf's source transform is authoritative, so the shaders' `sizing` fields are not exposed).
 - Presets: factory presets are the manifest's `v_presets` (read-only); operator presets live in
-  `ograf.presets.<id>`. Applying one never overwrites linked fields: the links are reapplied after it.
+  `ograf/presets/<id>`. Applying one never overwrites linked fields: the links are reapplied after it.
 - `clientInfo` carries `category` (`v_category` in the manifest, else the folder under `graphics/`, or
   `paper-shaders`); the Graphics panel's type/category header select filters Graphics, Presets and those categories
   without a second category source in the panel.

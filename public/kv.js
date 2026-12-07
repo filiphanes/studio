@@ -1,46 +1,87 @@
 /**
- * The studio's KV: the hub's JetStream KV bucket through the official nats.js KV client, plus watches and the cache
- * they keep (so `get` is synchronous for watched keys).
+ * The studio's KV: the hub's Zenoh storage at <prefix>/** (default kv/**), plus watches and the cache they keep
+ * (so `get` is synchronous for watched keys).
  *
  *   kv.watch(pattern, (key, value, { operation, revision, updated, initial }) => …) → unwatch()  (unwatch.ready: Promise)
  *   kv.watch(pattern, fn, { active })   `active()` false: no delivery (the cache still updates); unwatch.refresh()
  *                                       then delivers what changed while it was inactive (a suspended panel)
- *   kv.put(key, value, { expect }) → { ok, revision }   kv.delete(key) → { ok, deleted }   kv.fetch(key) → value
- *   kv.keys(pattern) → [key]   the bucket's matching keys, read from the server
+ *   kv.put(key, value, { expect }) → { ok, revision }   kv.delete(key, { expect }) → { ok, deleted }   kv.fetch(key) → value
+ *   kv.keys(pattern) → [key]   the storage's matching keys, read from the hub
  *   kv.set(key, value) → { ok, revision }   latest-wins put for a parameter that changes fast (a fader drag):
  *                                           one write per key in flight, only the newest waiting value follows
  *   kv.get(key) / kv.entry(key) / kv.entries(pattern)   from the watch cache
  *
- * A watch is an ordered JetStream consumer, one per pattern per client, shared by every watcher of that pattern.
- * After a reconnect (or a hub restart: a new, empty bucket) it replays again and reports keys deleted meanwhile.
+ * A revision is the write's Zenoh timestamp (NTP64) as a decimal string; `updated` is the same
+ * timestamp in ms. A put stamps its own write and so knows its revision without a reply: the timestamp comes
+ * from a hybrid logical clock on the hub's clock (the bus's estimate of it), never older than this client's last
+ * write or the newest revision it has seen, so a write made in response to a value is always newer than that value. Compare-and-set (`expect`; "0" or 0: the key must not exist) and deletes go through the hub's queryables
+ * hub/kv/put and hub/kv/delete, which serialize writes per key.
+ *
+ * A watch is a subscriber on the pattern plus a get from the storage, merged by timestamp: one per pattern per
+ * client, shared by every watcher of that pattern. After a reconnect it reads the storage again and reports keys
+ * deleted meanwhile.
  */
-import { Kvm } from './vendor/node_modules/@jsr/nats-io__kv/src/mod.js';
-import { decodeJSON as decode, encodeJSON } from './payload.js';
-import { isValidSubject, matchSubject } from './subject.js';
+import { CongestionControl, ConsolidationMode, Duration, Priority, SampleKind, Timestamp, ZenohId } from './zenoh.js';
+import { decode, decodeSample, encodeJSON, JSON_ENCODING } from './payload.js';
+import { isValidKey, matchKey } from './keyexpr.js';
+import { newerRevision } from './revision.js';
+
+export { newerRevision };
+
+const revisionOf = (ts) => (ts ? ts.getNtp64().toString() : '');
+const NTP_FRAC = 2 ** 32;
+/** ms since the Unix epoch → NTP64 (seconds in the upper 32 bits, the fraction in the lower). */
+const ntp64Of = (ms) => {
+  const s = Math.floor(ms / 1000);
+  return (BigInt(s) << 32n) | BigInt(Math.floor(((ms - s * 1000) / 1000) * NTP_FRAC));
+};
+/** This client's timestamp source id: random, so no two clients' timestamps can be equal. */
+function randomZid() {
+  const id = new Uint8Array(16);
+  crypto.getRandomValues(id);
+  id[0] |= 1; // never all zeros (not a valid id)
+  return new ZenohId(id);
+}
+const updatedOf = (ts) => (ts ? ts.getMsSinceUnixEpoch() : Date.now());
 
 export class Kv {
-  /** @param {{ whenOnline: () => Promise<void> }} opts  resolves once the bus is connected (writes wait for it) */
-  constructor({ whenOnline }) {
+  /**
+   * @param {{ whenOnline: () => Promise<void>, request: (key, data, opts) => Promise<any>, clock?: () => number }} opts
+   *   whenOnline resolves once the bus is connected (writes wait for it); request is the bus's request(); clock is
+   *   the hub's wall clock in ms (the bus's estimate), which write timestamps follow
+   */
+  constructor({ whenOnline, request, clock = () => Date.now() }) {
+    this._clock = clock;
+    this._zid = randomZid();
+    this._hlc = 0n; // the newest timestamp issued or seen (NTP64)
     this.cache = new Map(); // key → { value, revision, updated }
     this._whenOnline = whenOnline;
+    this._request = request;
     this._watches = new Map(); // pattern → watch
-    this._js = null;
-    this._bucketName = 'studio';
-    this._bucket = null;
+    this._session = null;
+    this.prefix = 'kv';
     this._sets = new Map(); // key → { value, dirty, promise }: latest-wins writes in flight
+    this._writes = new Set(); // every put and delete in flight (settled() waits for them)
   }
 
-  /** Connected: (re)start every watch on this JetStream context. */
-  attach(js, bucketName) {
-    this._js = js;
-    this._bucketName = bucketName;
-    this._bucket = null;
+  /** Connected: (re)start every watch on this session. */
+  attach(session, prefix = 'kv') {
+    this._session = session;
+    this.prefix = prefix;
     for (const w of this._watches.values()) this._startWatch(w);
   }
 
   detach() {
-    this._js = null;
-    for (const w of this._watches.values()) this._stopConsumer(w);
+    this._session = null;
+    for (const w of this._watches.values()) this._stopWatch(w);
+  }
+
+  wire(key) {
+    return `${this.prefix}/${key}`;
+  }
+
+  keyOf(wire) {
+    return wire.startsWith(this.prefix + '/') ? wire.slice(this.prefix.length + 1) : null;
   }
 
   get(key) {
@@ -51,30 +92,72 @@ export class Kv {
     return this.cache.get(key);
   }
 
-  entries(pattern = '>') {
-    return [...this.cache].filter(([k]) => matchSubject(pattern, k)).map(([key, e]) => ({ key, ...e }));
+  entries(pattern = '**') {
+    return [...this.cache].filter(([k]) => matchKey(pattern, k)).map(([key, e]) => ({ key, ...e }));
   }
 
-  async _open() {
+  async _online() {
     await this._whenOnline();
-    return (this._bucket ??= await new Kvm(this._js).open(this._bucketName));
+    return this._session;
   }
 
-  /** expect: the revision the key must have now (0: must not exist). */
-  async put(key, value, { expect } = {}) {
-    if (value === undefined) throw new TypeError(`KV value for "${key}" must not be undefined`);
-    const kv = await this._open();
-    const data = encodeJSON(value);
-    let revision;
+  _checkKey(key) {
+    if (!isValidKey(key)) throw new TypeError(`invalid KV key "${key}"`);
+  }
+
+  /**
+   * Resolves once every write started before the call is stored (or failed). A reply sent after it cannot
+   * overtake the writes that produced it: a put waits for its timestamp first, so a request's reply would.
+   */
+  async settled() {
+    await new Promise((resolve) => setTimeout(resolve, 0)); // writes queued by the caller's last microtasks start
+    if (this._writes.size) await Promise.allSettled([...this._writes]);
+  }
+
+  _track(promise) {
+    this._writes.add(promise);
+    const done = () => this._writes.delete(promise);
+    promise.then(done, done);
+    return promise;
+  }
+
+  /** A new write timestamp: the hub's clock, but always newer than every timestamp issued or seen. */
+  _stamp() {
+    let t = ntp64Of(this._clock());
+    if (t <= this._hlc) t = this._hlc + 1n;
+    this._hlc = t;
+    return new Timestamp(this._zid, t);
+  }
+
+  _observe(ts) {
+    const t = ts?.getNtp64();
+    if (t > this._hlc) this._hlc = t;
+  }
+
+  _observeRevision(revision) {
     try {
-      if (expect == null) revision = await kv.put(key, data);
-      else if (expect === 0) revision = await kv.create(key, data);
-      else revision = await kv.update(key, data, expect);
-    } catch (err) {
-      if (expect != null && /wrong last sequence|key exists/i.test(err.message)) throw new Error(`revision mismatch on "${key}" (expected ${expect})`);
-      throw err;
+      const t = BigInt(revision);
+      if (t > this._hlc) this._hlc = t;
+    } catch {}
+  }
+
+  /** expect: the revision the key must have now (0 or "0": must not exist). */
+  put(key, value, opts) {
+    return this._track(this._put(key, value, opts));
+  }
+
+  async _put(key, value, { expect } = {}) {
+    if (value === undefined) throw new TypeError(`KV value for "${key}" must not be undefined`);
+    this._checkKey(key);
+    if (expect != null) {
+      const res = await this._request('hub/kv/put', { key, value, expect: String(expect) });
+      if (res?.revision) this._observeRevision(res.revision);
+      return { ok: true, revision: res?.revision };
     }
-    return { ok: true, revision };
+    const session = await this._online();
+    const timestamp = this._stamp();
+    await session.put(this.wire(key), encodeJSON(value), { encoding: JSON_ENCODING, timestamp, congestionControl: CongestionControl.BLOCK, priority: Priority.DATA });
+    return { ok: true, revision: revisionOf(timestamp) };
   }
 
   /** Latest-wins write: while a put of this key is in flight, newer values replace each other and only the last is written. */
@@ -102,25 +185,52 @@ export class Kv {
     return st.promise;
   }
 
-  async delete(key, { expect } = {}) {
-    const kv = await this._open();
-    const e = await kv.get(key);
-    if (!e || e.operation !== 'PUT') return { ok: true, deleted: false };
-    if (expect != null && e.revision !== expect) throw new Error(`revision mismatch on "${key}" (expected ${expect})`);
-    await kv.delete(key);
-    return { ok: true, deleted: true };
+  delete(key, opts) {
+    return this._track(this._delete(key, opts));
   }
 
-  /** The bucket's current keys matching a pattern, read from the server (not the watch cache). */
-  async keys(pattern = '>') {
+  async _delete(key, { expect } = {}) {
+    this._checkKey(key);
+    const res = await this._request('hub/kv/delete', expect == null ? { key } : { key, expect: String(expect) });
+    return { ok: true, deleted: !!res?.deleted };
+  }
+
+  /** Every stored sample matching a pattern: [{ key, sample }]. */
+  async _read(pattern, timeout = 5000) {
+    const session = await this._online();
     const out = [];
-    for await (const key of await (await this._open()).keys(pattern)) out.push(key);
+    await new Promise((resolve, reject) => {
+      session
+        .get(this.wire(pattern), {
+          consolidation: ConsolidationMode.NONE,
+          timeout: Duration.milliseconds.of(timeout),
+          handler: [
+            (reply) => {
+              const r = reply.result();
+              if (typeof r.keyexpr !== 'function') return;
+              this._observe(r.timestamp());
+              if (r.kind() !== SampleKind.PUT) return;
+              const key = this.keyOf(r.keyexpr().toString());
+              if (key != null) out.push({ key, sample: r });
+            },
+            resolve,
+          ],
+        })
+        .catch(reject);
+    });
     return out;
   }
 
+  /** The storage's current keys matching a pattern, read from the hub (not the watch cache). */
+  async keys(pattern = '**') {
+    return [...new Set((await this._read(pattern)).map((e) => e.key))];
+  }
+
   async fetch(key) {
-    const e = await (await this._open()).get(key);
-    return e?.operation === 'PUT' ? decode(e.value) : undefined;
+    let best = null;
+    for (const e of await this._read(key)) if (e.key === key && (!best || newerRevision(revisionOf(e.sample.timestamp()), revisionOf(best.timestamp())))) best = e.sample;
+    if (!best) return undefined;
+    return decode(best.payload().toBytes(), best.encoding());
   }
 
   /**
@@ -132,40 +242,37 @@ export class Kv {
    * suspended panel catches up when its tab is shown again. Nothing else about the watch changes.
    */
   watch(pattern, fn, { active } = {}) {
-    if (!isValidSubject(pattern, true)) throw new TypeError(`invalid watch pattern "${pattern}"`);
+    if (!isValidKey(pattern, true)) throw new TypeError(`invalid watch pattern "${pattern}"`);
     let w = this._watches.get(pattern);
     if (!w) {
-      // known: key → { revision, updated } this watch last reported, so a resync reports only what changed
-      w = { pattern, listeners: new Set(), ready: false, everReady: false, gen: 0, msgs: null, seen: null, known: new Map() };
+      // known: key → revision this watch last reported, so a resync reports only what changed
+      w = { pattern, listeners: new Set(), ready: false, everReady: false, gen: 0, sub: null, known: new Map() };
       this._watches.set(pattern, w);
-      if (this._js) this._startWatch(w);
+      if (this._session) this._startWatch(w);
     }
     // seen: key → value this listener last got, so a replay reports only what changed (a replayed value
     // can be a take for a listener that acts on it, not only a redraw).
     const l = { fn, ready: false, resolveReady: null, active: active ?? null, seen: new Map() };
     const ready = new Promise((r) => (l.resolveReady = r));
     w.listeners.add(l);
-    // Joining a watch already (partly) replayed: hand over what the cache holds for it.
-    if (w.ready || w.seen?.size) {
-      const keys = w.ready ? [...this.cache.keys()].filter((k) => matchSubject(pattern, k)) : [...w.seen];
-      const wasReady = w.ready;
+    // Joining a watch already replayed: hand over what the cache holds for it.
+    if (w.ready) {
+      const keys = [...this.cache.keys()].filter((k) => matchKey(pattern, k));
       queueMicrotask(() => {
         if (!w.listeners.has(l)) return;
         for (const key of keys) {
           const e = this.cache.get(key);
           if (e) this._notify(l, key, e.value, { operation: 'PUT', revision: e.revision, updated: e.updated, initial: true });
         }
-        if (wasReady) {
-          l.ready = true;
-          l.resolveReady();
-        }
+        l.ready = true;
+        l.resolveReady();
       });
     }
     const off = () => {
       if (!w.listeners.delete(l)) return;
       l.resolveReady();
       if (!w.listeners.size) {
-        this._stopConsumer(w);
+        this._stopWatch(w);
         this._watches.delete(pattern);
       }
     };
@@ -174,7 +281,7 @@ export class Kv {
       if (!w.listeners.has(l)) return;
       const present = new Set();
       for (const [key, e] of this.cache) {
-        if (!matchSubject(pattern, key)) continue;
+        if (!matchKey(pattern, key)) continue;
         present.add(key);
         if (l.seen.has(key) && l.seen.get(key) === e.value) continue;
         this._notify(l, key, e.value, { operation: 'PUT', revision: e.revision, updated: e.updated, initial: true });
@@ -198,77 +305,99 @@ export class Kv {
     }
   }
 
-  _stopConsumer(w) {
+  _stopWatch(w) {
     w.gen++;
-    w.msgs?.stop();
-    w.msgs = null;
+    const sub = w.sub;
+    w.sub = null;
+    sub?.undeclare().catch(() => {});
   }
 
-  /** (Re)start the watch's ordered consumer: the last value of every key, then live changes. */
+  /**
+   * (Re)start a watch: subscribe first, then read the storage; live samples that arrive during the read are held
+   * and applied after it, so nothing falls between the two and a stale stored value never wins over a newer write.
+   */
   async _startWatch(w) {
-    this._stopConsumer(w);
+    this._stopWatch(w);
     const gen = w.gen;
+    const session = this._session;
     w.ready = false;
-    w.seen = new Set();
-    const prefix = `$KV.${this._bucketName}.`;
+    const held = [];
     try {
-      const oc = await this._js.consumers.getPushConsumer(`KV_${this._bucketName}`, { filter_subjects: [prefix + w.pattern], deliver_policy: 'last_per_subject' });
-      const count = (await oc.info(true)).num_pending;
-      if (gen !== w.gen) return;
-      if (!count) this._watchReady(w);
-      let n = 0;
-      const msgs = await oc.consume({
-        callback: (m) => {
+      const sub = await session.declareSubscriber(this.wire(w.pattern), {
+        handler: (sample) => {
           if (gen !== w.gen) return;
-          const initial = !w.ready;
-          this._onEntry(w, m.subject.slice(prefix.length), m, initial);
-          if (initial && ++n >= count) this._watchReady(w);
+          if (!w.ready) held.push(sample);
+          else this._onSample(w, sample, false);
         },
       });
-      if (gen !== w.gen) msgs.stop();
-      else w.msgs = msgs;
+      if (gen !== w.gen) return void sub.undeclare().catch(() => {});
+      w.sub = sub;
+      const stored = await this._read(w.pattern);
+      if (gen !== w.gen) return;
+      const present = new Set();
+      for (const { key, sample } of stored) {
+        present.add(key);
+        this._onSample(w, sample, true, key);
+      }
+      for (const sample of held) {
+        const key = this.keyOf(sample.keyexpr().toString());
+        if (key != null && sample.kind() === SampleKind.PUT) present.add(key);
+        this._onSample(w, sample, true, key);
+      }
+      this._watchReady(w, present);
     } catch (err) {
       if (gen !== w.gen) return;
-      console.warn(`[bus] KV watch "${w.pattern}" failed: ${err.message}; retrying`);
-      setTimeout(() => gen === w.gen && this._js && this._startWatch(w), 2000);
+      console.warn(`[bus] KV watch "${w.pattern}" failed: ${err?.message ?? err}; retrying`);
+      setTimeout(() => gen === w.gen && this._session && this._startWatch(w), 2000);
     }
   }
 
   /**
-   * One entry of the watch. In a resync (a reconnect replays the last value of every key) a listener that was
-   * already following gets only what changed while it was away, as a live write: replaying an unchanged value
-   * would be a second take (a cue fired again, a verse taken again). Revisions restart with a new bucket after a
-   * hub restart, so an entry is "unchanged" only when both its revision and its timestamp match.
+   * One sample of the watch. In a resync (a reconnect reads the storage again) a listener that was already
+   * following gets only what changed while it was away, as a live write: replaying an unchanged value would be a
+   * second take (a cue fired again, a verse taken again).
    */
-  _onEntry(w, key, m, initial) {
-    const op = m.headers?.get('KV-Operation') || 'PUT';
-    w.seen?.add(key);
-    const known = w.known.get(key);
-    if (op !== 'PUT') {
+  _onSample(w, sample, initial, key = this.keyOf(sample.keyexpr().toString())) {
+    if (key == null) return;
+    const ts = sample.timestamp();
+    this._observe(ts);
+    const revision = revisionOf(ts);
+    let cur = this.cache.get(key);
+    // An older sample than the cache holds (another watch already saw the newer write): report the newer one.
+    if (cur && newerRevision(cur.revision, revision)) return this._report(w, key, cur);
+    if (sample.kind() === SampleKind.DELETE) {
       this.cache.delete(key);
-      // In a replay a delete marker only matters for a key this watch reported (deleted while we were away).
+      // In a resync a delete only matters for a key this watch reported (deleted while we were away).
       if (!w.known.delete(key) && initial) return;
-      for (const l of w.listeners) this._notify(l, key, undefined, { operation: 'DEL', revision: m.seq, initial: !l.ready });
+      for (const l of w.listeners) this._notify(l, key, undefined, { operation: 'DEL', revision, initial: !l.ready });
       return;
     }
-    const value = decode(m.data);
-    const updated = Math.round(m.info.timestampNanos / 1e6);
-    const unchanged = initial && known?.revision === m.seq && known.updated === updated;
-    w.known.set(key, { revision: m.seq, updated });
-    const cur = this.cache.get(key);
-    if (!cur || cur.revision <= m.seq || cur.updated < updated) this.cache.set(key, { value, revision: m.seq, updated });
+    if (!cur || cur.revision !== revision || !revision) {
+      cur = { value: decodeSample(sample, key), revision, updated: updatedOf(ts) };
+      this.cache.set(key, cur);
+    }
+    this._report(w, key, cur);
+  }
+
+  /**
+   * Hand an entry to the watch's listeners. The same revision again (the storage read and the live subscription
+   * both carry a write, or a resync reads it back) reaches only listeners that have not shown it.
+   */
+  _report(w, key, e) {
+    const repeat = !!e.revision && w.known.get(key) === e.revision;
+    w.known.set(key, e.revision);
     for (const l of w.listeners) {
-      if (unchanged && l.ready) continue;
-      this._notify(l, key, value, { operation: 'PUT', revision: m.seq, updated, initial: !l.ready });
+      if (repeat && l.seen.get(key) === e.value) continue;
+      this._notify(l, key, e.value, { operation: 'PUT', revision: e.revision, updated: e.updated, initial: !l.ready });
     }
   }
 
-  _watchReady(w) {
+  _watchReady(w, present) {
     if (w.ready) return;
-    // After a resync, keys of this pattern that vanished without a trace (a new bucket) are reported deleted.
+    // After a resync, keys of this pattern that vanished without a trace are reported deleted.
     if (w.everReady) {
       for (const key of [...w.known.keys()]) {
-        if (w.seen.has(key)) continue;
+        if (present.has(key)) continue;
         w.known.delete(key);
         this.cache.delete(key);
         for (const l of w.listeners) this._notify(l, key, undefined, { operation: 'DEL', initial: !l.ready });
@@ -276,7 +405,6 @@ export class Kv {
     }
     w.ready = true;
     w.everReady = true;
-    w.seen = null;
     for (const l of w.listeners) {
       l.ready = true;
       l.resolveReady();

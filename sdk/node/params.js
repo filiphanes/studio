@@ -7,11 +7,11 @@
  *   ctx.params.set(key, value, { latest }) → revision     delete(key) · get(key) · start()
  *
  * Handlers run one at a time in KV order. A value is checked against the manifest property schema: a
- * coercible write is corrected, an invalid one is reverted with `event.<id>.error`; a read-only property
+ * coercible write is corrected, an invalid one is reverted with `event/<id>/error`; a read-only property
  * accepts only the owner. Keys without a handler are cached for `get`.
  * The state model and validation rules: README "Bus & KV" and "Writing an extension".
  */
-import { matchSubject } from '../../public/subject.js';
+import { matchKey } from '../../public/keyexpr.js';
 import { createValues } from './values.js';
 
 export function createParams({ id, kv, events, properties = {}, warn = console.warn }) {
@@ -30,7 +30,7 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
     let hs = handlerCache.get(key);
     if (hs === undefined) {
       hs = [];
-      for (const h of handlers) if (matchSubject(h.pattern, key)) hs.push(h);
+      for (const h of handlers) if (matchKey(h.pattern, key)) hs.push(h);
       if (handlerCache.size >= 10_000) handlerCache.clear();
       handlerCache.set(key, hs);
     }
@@ -53,7 +53,7 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
       return;
     }
     // Every own key is cached (params.get), not only the ones a handler applies: records such as
-    // rundown.list.<id> have no handler but their owners read them back.
+    // rundown/list/<id> have no handler but their owners read them back.
     if (!hs.length) {
       state.commit(key, value);
       return;
@@ -125,7 +125,7 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
     delete: (key) => state.write(key, undefined, false),
     start() {
       return (started ??= new Promise((resolve) => {
-        off = kv.watch(`${id}.>`, (key, value, meta) => {
+        off = kv.watch(`${id}/**`, (key, value, meta) => {
           state.see(key, meta.revision);
           jobs.push({ key, value, meta });
           pump();

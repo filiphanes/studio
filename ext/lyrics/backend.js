@@ -1,9 +1,9 @@
 /**
  * Lyrics backend over the LenVerse song library and setlists (config paths, LYRICS_ROOT override).
- * Requests: lyrics.search, suggest, lists, setlists, folders, folder, upload, rename, delete. Parameters:
- * lyrics.song|index|blank. Outputs: lyrics.current|live. Commands: command.lyrics.next|prev|blank|clear.
- * Events: event.lyrics.error; event.lyrics.renamed { address: 'lyrics.song', from, to, folder } (a cue that loads the
- * song follows it: the Rundown rewrites the value), event.lyrics.deleted { path, folder }.
+ * Requests: lyrics/search, suggest, lists, setlists, folders, folder, upload, rename, delete. Parameters:
+ * lyrics/song|index|blank. Outputs: lyrics/current|live. Commands: command/lyrics/next|prev|blank|clear.
+ * Events: event/lyrics/error; event/lyrics/renamed { address: 'lyrics/song', from, to, folder } (a cue that loads the
+ * song follows it: the Rundown rewrites the value), event/lyrics/deleted { path, folder }.
  * Library layout and parameters: README "Lyrics (LenVerse)".
  */
 import fs from 'node:fs';
@@ -206,7 +206,7 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
   };
 
   // ── program state: parameters in, the live record out ──
-  let current = (await bus.kv.get('lyrics.current').catch(() => null)) ?? null;
+  let current = (await bus.kv.get('lyrics/current').catch(() => null)) ?? null;
 
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const mirror = (live) => {
@@ -215,14 +215,14 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
     fsp.writeFile(path.resolve(root, 'var/song/verse.txt'), html).catch((err) => warn(`mirror failed: ${err.message}`));
   };
 
-  // `visible` is derived into the record, so a graphic can follow the output with the link `lyrics.live#visible`.
+  // `visible` is derived into the record, so a graphic can follow the output with the link `lyrics/live#visible`.
   const p = await createPresenter({
     id: 'lyrics',
     idle: { index: -1, name: '', text: '' },
     derive: (live) => ({ visible: !live.blank && live.index >= 0 && !!live.text }),
     onUpdate: mirror,
     step: (delta) => step(delta),
-    clear: () => params.set('lyrics.index', -1),
+    clear: () => params.set('lyrics/index', -1),
   });
 
   async function load(rel) {
@@ -235,11 +235,11 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
       format: fmt,
       sections: toSections(model),
     };
-    await params.set('lyrics.current', current); // the owner writes its read-only output through params
+    await params.set('lyrics/current', current); // the owner writes its read-only output through params
   }
 
-  // lyrics.song: load (prepare) a song. Replayed at start only to restore a song that is not loaded yet.
-  params.on('lyrics.song', async (rel, { initial }) => {
+  // lyrics/song: load (prepare) a song. Replayed at start only to restore a song that is not loaded yet.
+  params.on('lyrics/song', async (rel, { initial }) => {
     if (typeof rel !== 'string' || !rel) return;
     if (initial && current?.path === rel) return;
     await load(rel);
@@ -254,10 +254,10 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
     return { lo: n && isEmpty(current.sections[0]) ? 0 : -1, hi: n && isEmpty(current.sections[n - 1]) ? n - 1 : n };
   };
 
-  // lyrics.index: take a verse of the loaded song (-1 clears, `count` is the empty end slide). An explicit
+  // lyrics/index: take a verse of the loaded song (-1 clears, `count` is the empty end slide). An explicit
   // selection shows the output; NEXT/PREV (own writes of the commands) keep the blank state — the same rule as
   // the Bible extension.
-  params.on('lyrics.index', (index, { initial, own }) => {
+  params.on('lyrics/index', (index, { initial, own }) => {
     if (initial) return; // the live record already shows what was taken
     const n = current?.sections?.length ?? 0;
     if (index < 0) {
@@ -288,7 +288,7 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
   };
   const step = async (delta) => {
     const i = stepTo(delta);
-    if (i != null) await params.set('lyrics.index', i);
+    if (i != null) await params.set('lyrics/index', i);
   };
   // blank/clear/next/prev are registered by the presenter (keys, scope and input: the manifest's "commands").
 
@@ -386,10 +386,10 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
     const loaded = current?.path != null ? moved(current.path) : null;
     if (loaded != null) {
       await load(loaded);
-      await params.set('lyrics.song', loaded);
+      await params.set('lyrics/song', loaded);
       if (p.live.path != null && moved(p.live.path) != null) p.update({ path: moved(p.live.path), title: current.title });
     }
-    events.emit('renamed', { data: { address: 'lyrics.song', from, to, folder: isDir } });
+    events.emit('renamed', { data: { address: 'lyrics/song', from, to, folder: isDir } });
     log(`renamed ${from} → ${to}`);
     return { path: to, from };
   }
@@ -409,10 +409,10 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
     return { path: rel };
   }
 
-  // Reads over the LenVerse library: NATS endpoints of this backend's service.
+  // Reads over the LenVerse library: Zenoh endpoints of this backend's service.
   const requests = {
     search: (d) => ({ results: search(d?.q, d?.limit != null ? Number(d.limit) : undefined), indexed: fullText.size, total: library.length }),
-    // The shared suggestion contract (`x-ui.suggest` on lyrics.song): any form that edits a song autocompletes here.
+    // The shared suggestion contract (`x-ui.suggest` on lyrics/song): any form that edits a song autocompletes here.
     suggest: (d) => ({
       items: search(d?.q, d?.limit != null ? Number(d.limit) : 12).map((s) => ({ value: s.path, label: s.title, hint: s.folder, title: s.snippet ? `${s.path}\n${s.snippet}` : s.path })),
     }),
@@ -426,7 +426,7 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
     rename: (d) => rename(d),
     delete: (d) => remove(d),
   };
-  for (const [op, fn] of Object.entries(requests)) bus.serve(`lyrics.${op}`, fn);
+  for (const [op, fn] of Object.entries(requests)) bus.serve(`lyrics/${op}`, fn);
 
   // Reindex when the library changes.
   const watchers = [];

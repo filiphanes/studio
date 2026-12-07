@@ -13,7 +13,7 @@
  *    the open folder; a file of the same name is replaced. The backend checks that each file reads as verses.
  *  - Song order lives in the Rundown; this panel is for ad-hoc songs and browsing.
  */
-export const icon = 'lyrics'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'lyrics'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'browse';
 import { lyrics } from '../common.js';
 
@@ -327,8 +327,8 @@ export function mount(el, ctx) {
   ctx.bus.on('status', (s) => s === 'online' && reload());
   // Another station renamed or deleted something: the lists follow.
   const reloadSoon = debounce(() => reload(), 120);
-  ctx.bus.subscribe('event.lyrics.renamed', reloadSoon);
-  ctx.bus.subscribe('event.lyrics.deleted', reloadSoon);
+  ctx.bus.subscribe('event/lyrics/renamed', reloadSoon);
+  ctx.bus.subscribe('event/lyrics/deleted', reloadSoon);
   ctx.backend.onChange((up) => up && reload()); // a backend that starts after the panel opened
   reload();
   if (query.val) search(query.val);

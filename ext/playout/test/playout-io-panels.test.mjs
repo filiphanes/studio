@@ -1,7 +1,7 @@
 /**
  * Browser-level test of the playout Inputs and Outputs panels, driven over CDP with headless Chromium.
  * A scratch hub serves a layout with both panels; a real bus client asserts that adding an SRT input writes a
- * valid `playout.input.<i>` record, editing it writes the field, and the output toggle writes `.on` (on by a
+ * valid `playout/input/<i>` record, editing it writes the field, and the output toggle writes the `on` key (on by a
  * press, off by a press-and-hold). Zero console errors is part of the acceptance.
  *
  *   HUB_BIN=dist/studio-hub CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
@@ -46,12 +46,12 @@ test(
       prefix: 'studio-playout-io-',
       layout: 'playout-io',
       seed: {
-        'config.ext.playout': { enabled: true },
-        'config.ext.ograf': { enabled: true },
-        'layout.playout-io': { id: 'playout-io', name: 'Playout I/O', order: 0, tree },
-        'channel.playout.main': channel,
-        'channel.media.main': { name: 'Playback', order: 0 },
-        'channel.ograf.main': { name: 'Program', width: 1920, height: 1080, frameRate: 50, order: 0 },
+        'config/ext/playout': { enabled: true },
+        'config/ext/ograf': { enabled: true },
+        'layout/playout-io': { id: 'playout-io', name: 'Playout I/O', order: 0, tree },
+        'channel/playout/main': channel,
+        'channel/media/main': { name: 'Playback', order: 0 },
+        'channel/ograf/main': { name: 'Program', width: 1920, height: 1080, frameRate: 50, order: 0 },
       },
     });
 
@@ -62,8 +62,8 @@ test(
     await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'SRT')`), { what: 'the input add menu' });
     await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'SRT').click()`);
     const inputKey = await until(async () => {
-      const keys = await bus.kv.keys('playout.input.>');
-      return keys.find((k) => /^playout\.input\.[^.]+$/.test(k));
+      const keys = await bus.kv.keys('playout/input/**');
+      return keys.find((k) => /^playout\/input\/[^\/]+$/.test(k));
     }, { timeout: 10_000, what: 'the SRT input record' });
     const input = await bus.kv.fetch(inputKey);
     assert.equal(input.kind, 'srt');
@@ -82,8 +82,8 @@ test(
       row.querySelector('.pi-name').click();
     })()`);
     await until(() => page.eval(`document.querySelector('.pi-tbl .sc-tbl-row.sel .pi-name')?.textContent === 'SRT 1'`), { what: 'the selected input row' });
-    await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record^="playout.input."] input[id$="-name"]')`), { what: 'the input form in the Inspector' });
-    await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record^="playout.input."] input[id$="-name"]'); i.value = 'Camera 1'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record^="playout/input/"] input[id$="-name"]')`), { what: 'the input form in the Inspector' });
+    await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record^="playout/input/"] input[id$="-name"]'); i.value = 'Camera 1'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch(inputKey))?.name === 'Camera 1', { timeout: 5000, what: 'the input name write' });
 
     // ── a text input: the kind defaults and the textarea in the Inspector ──
@@ -92,7 +92,7 @@ test(
     await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'Text')`), { timeout: 10_000, what: 'the Text input item' });
     await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'Text').click()`);
     const textInput = await until(async () => {
-      for (const key of await bus.kv.keys('playout.input.>')) {
+      for (const key of await bus.kv.keys('playout/input/**')) {
         const rec = await bus.kv.fetch(key);
         if (rec?.kind === 'text') return { key, rec };
       }
@@ -108,8 +108,8 @@ test(
       const row = [...document.querySelectorAll('.pi-tbl .sc-tbl-row')].find((r) => r.querySelector('.pi-name')?.textContent === 'Text 1');
       row.querySelector('.pi-name').click();
     })()`);
-    await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record^="playout.input."] textarea[id$="-text"]')`), { what: 'the text field in the Inspector' });
-    await page.eval(`(() => { const t = document.querySelector('.px [data-inspector-record^="playout.input."] textarea[id$="-text"]'); t.value = 'Hello & <world>\\nsecond line'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record^="playout/input/"] textarea[id$="-text"]')`), { what: 'the text field in the Inspector' });
+    await page.eval(`(() => { const t = document.querySelector('.px [data-inspector-record^="playout/input/"] textarea[id$="-text"]'); t.value = 'Hello & <world>\\nsecond line'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch(textInput.key))?.text === 'Hello & <world>\nsecond line', { timeout: 5000, what: 'the text write' });
 
     // ── an extension output page as an input: the OGraf renderer through the Add menu ──
@@ -118,7 +118,7 @@ test(
     await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'Program · Renderer')`), { timeout: 15_000, what: 'the OGraf renderer output item' });
     await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'Program · Renderer').click()`);
     const pageInput = await until(async () => {
-      for (const key of await bus.kv.keys('playout.input.>')) {
+      for (const key of await bus.kv.keys('playout/input/**')) {
         const rec = await bus.kv.fetch(key);
         if (rec?.kind === 'page') return { key, rec };
       }
@@ -138,7 +138,7 @@ test(
     await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'Playback')`), { timeout: 10_000, what: 'the media channel item' });
     await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'Playback').click()`);
     const mediaInput = await until(async () => {
-      for (const key of await bus.kv.keys('playout.input.>')) {
+      for (const key of await bus.kv.keys('playout/input/**')) {
         const rec = await bus.kv.fetch(key);
         if (rec?.kind === 'media') return { key, rec };
       }
@@ -154,7 +154,7 @@ test(
       row.querySelector('.pi-name').click();
     })()`);
     await until(() => page.eval(`(() => {
-      const s = document.querySelector('.px [data-inspector-record^="playout.input."] select[id$="-channel"]');
+      const s = document.querySelector('.px [data-inspector-record^="playout/input/"] select[id$="-channel"]');
       return !!s && [...s.options].some((o) => o.textContent === 'Playback');
     })()`), { timeout: 10_000, what: 'the media channel picker' });
     await wait(400); // the closed input menu leaves the DOM after its 200 ms transition
@@ -164,8 +164,8 @@ test(
     await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'SRT')`), { what: 'the output add menu' });
     await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'SRT').click()`);
     const outputKey = await until(async () => {
-      const keys = await bus.kv.keys('playout.main.output.>');
-      return keys.find((k) => /^playout\.main\.output\.[^.]+$/.test(k));
+      const keys = await bus.kv.keys('playout/main/output/**');
+      return keys.find((k) => /^playout\/main\/output\/[^\/]+$/.test(k));
     }, { timeout: 10_000, what: 'the SRT output record' });
     const output = await bus.kv.fetch(outputKey);
     assert.equal(output.kind, 'srt');
@@ -177,28 +177,28 @@ test(
     assert.equal(output.audio.bitrate, 128);
 
     // Adding an output selects it; the Inspector edits the record, the row's toggle operates it.
-    await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record^="playout.main.output."] input[id$="-name"]')`), { timeout: 10_000, what: 'the output form in the Inspector' });
-    await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record^="playout.main.output."] input[id$="-name"]'); i.value = 'Program SRT'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record^="playout/main/output/"] input[id$="-name"]')`), { timeout: 10_000, what: 'the output form in the Inspector' });
+    await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record^="playout/main/output/"] input[id$="-name"]'); i.value = 'Program SRT'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch(outputKey))?.name === 'Program SRT', { timeout: 5000, what: 'the output name write' });
     await until(() => page.eval(`!!document.querySelector('.po-tbl [data-output-on]')`), { what: 'the output toggle' });
     await page.eval(`document.querySelector('.po-tbl [data-output-on]').shadowRoot.querySelector('button').click()`);
-    await until(async () => (await bus.kv.fetch(`${outputKey}.on`)) === true, { what: 'the output on write' });
+    await until(async () => (await bus.kv.fetch(`${outputKey}/on`)) === true, { what: 'the output on write' });
     await until(() => page.eval(`document.querySelector('.po-tbl [data-output-on]')?.dataset.outputState === 'on'`), { what: 'the on toggle' });
 
     // A plain press on an output that is on does nothing: only the hold stops it.
     await page.eval(`document.querySelector('.po-tbl [data-output-on]').shadowRoot.querySelector('button').click()`);
     await wait(300);
-    assert.equal(await bus.kv.fetch(`${outputKey}.on`), true, 'a press leaves a live output on');
+    assert.equal(await bus.kv.fetch(`${outputKey}/on`), true, 'a press leaves a live output on');
 
     // Turning off is destructive: the hold writes false.
     await page.eval(`document.querySelector('.po-tbl [data-output-on]').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }))`);
     await wait(900);
     await page.eval(`document.querySelector('.po-tbl [data-output-on]').dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }))`);
-    await until(async () => (await bus.kv.fetch(`${outputKey}.on`)) === false, { what: 'the held output stop' });
+    await until(async () => (await bus.kv.fetch(`${outputKey}/on`)) === false, { what: 'the held output stop' });
     // The click generated by releasing the hold must not flip the new row's toggle back on.
     await page.eval(`document.querySelector('.po-tbl [data-output-on]').shadowRoot.querySelector('button').click()`);
     await wait(300);
-    assert.equal(await bus.kv.fetch(`${outputKey}.on`), false, 'the release click after a hold is swallowed');
+    assert.equal(await bus.kv.fetch(`${outputKey}/on`), false, 'the release click after a hold is swallowed');
 
     // The engine is disabled in the scratch hub, so both panels notice that it is not running.
     await until(() => page.eval(`!document.querySelector('.pi-banner').hidden && !document.querySelector('.po-banner').hidden`), { what: 'the engine notice' });

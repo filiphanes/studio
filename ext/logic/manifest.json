@@ -2,11 +2,11 @@
   "id": "logic",
   "name": "Logic",
   "version": "1.0.0",
-  "description": "Reactive functions over the studio's state: read KV keys and bus subjects through input[...], return KV writes or bus messages, and the backend registers the dependencies on the first run. One folding editor lists every function.",
+  "description": "Reactive functions over the studio's state: read KV keys and bus keys through input[...], return KV writes or bus messages, and the backend registers the dependencies on the first run. Bus outputs are also served to gets, and every function is callable as a query. One folding editor lists every function.",
   "i18n": {
     "sk": {
       "name": "Logika",
-      "description": "Reaktívne funkcie nad stavom štúdia: čítajte KV kľúče a zbernicové subjekty cez input[...], vracajte zápisy do KV alebo správy na zbernicu a backend pri prvom behu zaregistruje závislosti. Jeden skladací editor zobrazuje všetky funkcie."
+      "description": "Reaktívne funkcie nad stavom štúdia: čítajte KV kľúče a zbernicové kľúče cez input[...], vracajte zápisy do KV alebo správy na zbernicu a backend pri prvom behu zaregistruje závislosti. Výstupy na zbernicu odpovedajú aj na dopyty a každú funkciu možno zavolať dopytom. Jeden skladací editor zobrazuje všetky funkcie."
     }
   },
   "author": "Studio",
@@ -20,7 +20,7 @@
     "maxRunsPerSecond": 100
   },
   "properties": {
-    "logic.rule.*": {
+    "logic/rule/*": {
       "type": "object",
       "titleKey": "schemas.rule",
       "descriptionKey": "schemas.rule.description",

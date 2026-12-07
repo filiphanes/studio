@@ -1,34 +1,34 @@
 # playout — the playout server
 
 A playout and mixing server in the CasparCG mould, native to Studio Hub. Its state is KV keys under
-`playout.*`; it derives the `gst.producer.*`, `gst.channel.*` and `gst.consumer.*` records the GStreamer engine
-(`ext/gst`) runs, and reads back only their `.status`. Switchers are not a separate extension: they are ways of
+`playout/*`; it derives the `gst/producer/*`, `gst/channel/*` and `gst/consumer/*` records the GStreamer engine
+(`ext/gst`) runs, and reads back only their `status` key. Switchers are not a separate extension: they are ways of
 operating playout layers. This file is the contract and describes what is built.
 
-The extension is off by default (`"enabled": false`). Turn it on with `config.ext.playout = { "enabled": true }`;
+The extension is off by default (`"enabled": false`). Turn it on with `config/ext/playout = { "enabled": true }`;
 it needs `gst` enabled too for anything to reach the screen.
 
 ## Concepts
 
-- **Channel** `channel.playout.<c>`: one mixed output with its format (`width`, `height`, `frameRate`,
+- **Channel** `channel/playout/<c>`: one mixed output with its format (`width`, `height`, `frameRate`,
   `sampleRate`, `audioChannels`), `background` and `tally`. Managed with `ctx.channels`; deleting one purges
-  `playout.<c>.>`. `main` (Program, 1920×1080, 50 fps, 48 kHz stereo, tally) is seeded from `config.channels`.
+  `playout/<c>/**`. `main` (Program, 1920×1080, 50 fps, 48 kHz stereo, tally) is seeded from `config.channels`.
   The `channels` panel adds one at a common format and removes one with a press-and-hold; a click selects the
   record for the Inspector, which edits its whole schema form (name, order, format, background, tally), and a
   double-click edits the writable cell in place (name, format numbers, sample rate, audio channels, tally). The
   channel pickers of the other panels only choose among the records.
-- **Layer** `playout.<c>.layer.<n>.*`: `n` is the z-order, an integer ≥ 1. A layer exists while any of its keys does. Its picture and preloaded side live on two graph sides; the side the picture is on is in `…live.front`, so a backend restart rebuilds the same producers instead of re-plugging the layer.
+- **Layer** `playout/<c>/layer/<n>/*`: `n` is the z-order, an integer ≥ 1. A layer exists while any of its keys does. Its picture and preloaded side live on two graph sides; the side the picture is on is in `…live.front`, so a backend restart rebuilds the same producers instead of re-plugging the layer.
 - **Producer**: what a layer plays, one object with a `type` (`color`, `media`, `page`, `input`, `route`) and an
   optional `transition`, as in CasparCG: a `media` clip has the layer's own playhead (`paused`, `position`,
-  `loop`, …). A write to `…layer.<n>.producer` is a take; `…next` is preloaded. A layer that follows a Media
+  `loop`, …). A write to `…layer/<n>/producer` is a take; `…next` is preloaded. A layer that follows a Media
   channel plays a `media` input.
 - **Route**: a producer that shows another part of playout instead of opening a source: a whole channel (its
   background included), or one layer's picture. Routes are video only; a route that closes a cycle is refused
-  with `event.playout.error` (`code: cycle`).
-- **Input** `playout.input.<i>`: a live source opened once and shared by every channel — a network stream, a
+  with `event/playout/error` (`code: cycle`).
+- **Input** `playout/input/<i>`: a live source opened once and shared by every channel — a network stream, a
   capture device, NDI/DeckLink, a browser page (`kind: "page"`, `pageUrl`), which is how an OGraf renderer
   output becomes an input, a **media channel** (`kind: "media"`, `channel`), which follows the Media
-  extension's `media.<channel>.live` record (file, playhead, pause, loop) so the multiview and the switcher
+  extension's `media/<channel>/live` record (file, playhead, pause, loop) so the multiview and the switcher
   show the same playhead as the Media panel, a **text card** (`kind: "text"`, `text`, `font`, `align`,
   `color`) rendered by GStreamer's `textrender`, a **solid colour** (`kind: "color"`, `color`), a named
   colour source for slates and backgrounds, or a **custom Producer** (`kind: "custom"`, `pipeline`), a
@@ -37,38 +37,38 @@ it needs `gst` enabled too for anything to reach the screen.
   (`1920x1080@30`); the Inputs Inspector fills the choices from the device caps, and `aspect` is the source
   width÷height hint the grid uses to contain the picture (the capture mode and device caps are used when it is
   absent).
-- **Output** `playout.<c>.output.<o>`: a stream of a channel (SRT, RTSP, RTMP, NDI, DeckLink, an MPEG-TS file
+- **Output** `playout/<c>/output/<o>`: a stream of a channel (SRT, RTSP, RTMP, NDI, DeckLink, an MPEG-TS file
   recording, or a custom `gst-launch` chain) or a **screen** (the channel full screen on one of the hub
-  machine's monitors, see "Screen outputs"), running while its `.on` is true.
-- **Status** `playout.input.<i>.status`, `playout.<c>.output.<o>.status`: derived like every engine record, from
-  the record and its graph's `gst.*.status` (`connecting`/`starting` until the engine reports, `live`,
+  machine's monitors, see "Screen outputs"), running while its `on` key is true.
+- **Status** `playout/input/<i>/status`, `playout/<c>/output/<o>/status`: derived like every engine record, from
+  the record and its graph's `gst/*/status` (`connecting`/`starting` until the engine reports, `live`,
   `retry`/`error`, `unavailable` with the missing runtime's `code`). A change to a failure or back is the event
-  `event.playout.input` (`lost`/`back`) or `event.playout.output` (`retrying`/`failed`/`connected`). An input
-  that is not in use and an output that is off have no status. The panels read the engine itself from `ext.gst`
-  and `gst.status`.
+  `event/playout/input` (`lost`/`back`) or `event/playout/output` (`retrying`/`failed`/`connected`). An input
+  that is not in use and an output that is off have no status. The panels read the engine itself from `ext/gst`
+  and `gst/status`.
 
 ## Keys
 
-`…` is `playout.<c>`. RO = read-only (only the backend writes it); "not persisted" = `"persist": false`.
+`…` is `playout/<c>`. RO = read-only (only the backend writes it); "not persisted" = `"persist": false`.
 
 | Key | Shape |
 | --- | --- |
-| `channel.playout.<c>` | `{ name, order, width, height, frameRate, sampleRate, audioChannels: 2\|8\|16, background, tally }` |
-| `…layer.<n>.producer` | Producer or null |
-| `…layer.<n>.next` | Producer + `auto?`, or null |
-| `…layer.<n>.transition` | `{ style, duration, easing, color?, wipe?, sting?, swap? }` |
-| `…layer.<n>.mix` | 0..1, the T-bar (not persisted) |
-| `…layer.<n>.paused` `position` `loop` `speed` `in` `out` | clip transport, as `media.<ch>.*` |
-| `…layer.<n>.on` / `fade` | boolean / `{ duration, easing }` |
-| `…layer.<n>.transform` | `{ x, y, width, height, anchorX, anchorY, rotation, crop, opacity, tween? }`, fractions of the frame |
-| `…layer.<n>.blend` | blend mode (`normal`, `add`, `multiply`, `screen`) |
-| `…layer.<n>.volume` / `…master` | dB, at most +12 (no lower limit: JSON has no −∞, a very low value is silence) |
-| `…layer.<n>.label` | string |
-| `…layer.<n>.live` | LayerLive (RO) |
+| `channel/playout/<c>` | `{ name, order, width, height, frameRate, sampleRate, audioChannels: 2\|8\|16, background, tally }` |
+| `…layer/<n>/producer` | Producer or null |
+| `…layer/<n>/next` | Producer + `auto?`, or null |
+| `…layer/<n>/transition` | `{ style, duration, easing, color?, wipe?, sting?, swap? }` |
+| `…layer/<n>/mix` | 0..1, the T-bar (not persisted) |
+| `…layer/<n>/paused` `position` `loop` `speed` `in` `out` | clip transport, as `media/<ch>/*` |
+| `…layer/<n>/on` / `fade` | boolean / `{ duration, easing }` |
+| `…layer/<n>/transform` | `{ x, y, width, height, anchorX, anchorY, rotation, crop, opacity, tween? }`, fractions of the frame |
+| `…layer/<n>/blend` | blend mode (`normal`, `add`, `multiply`, `screen`) |
+| `…layer/<n>/volume` / `…master` | dB, at most +12 (no lower limit: JSON has no −∞, a very low value is silence) |
+| `…layer/<n>/label` | string |
+| `…layer/<n>/live` | LayerLive (RO) |
 | `…stinger` | `{ file, cutPoint?, mix?, layer?, beneath? }`: a compound-take preset |
 | `…live` | `{ layers, onAir, next }` (RO) |
-| `…output.<o>` / `.on` / `.status` | the output record / boolean / status (RO, not persisted) |
-| `playout.input.<i>` / `.status` / `.tally` | the input record / status (RO, not persisted) / tally (RO, not persisted) |
+| `…output/<o>` / `on` / `status` | the output record / boolean / status (RO, not persisted) |
+| `playout/input/<i>` / `status` / `tally` | the input record / status (RO, not persisted) / tally (RO, not persisted) |
 
 Schemas: the manifest's `properties`. The schema subset has no `oneOf`: a producer is one object whose `type`
 enum names it (`$defs.producer`, no JSON `type` so that null is allowed), and the backend checks the fields
@@ -81,14 +81,14 @@ status would collide with a channel-level wildcard key; input and output ids fol
 
 **Writes.** Every client write is checked against its schema with the manifest's `$defs` resolved, then for
 what a schema cannot say (the reserved ids, the fields per producer type, a route that would close a cycle); a
-refused write is restored to its last good value with `event.playout.error`
+refused write is restored to its last good value with `event/playout/error`
 (`code: invalid | reserved | invalid-id | cycle`, `address`: the key). See `server/interface.js`. Derived GST records
 are adopted and deleted only when their base spec has `owner: "playout"`; another owner's channel and runtime records
 are left alone, and a desired key owned by someone else is reported with `code: owner` instead of overwritten.
 
-**`playout.schema`** (request): with `{ address, actions }` (the Rundown's `x-ui.remote`) it returns the
+**`playout/schema`** (request): with `{ address, actions }` (the Rundown's `x-ui.remote`) it returns the
 producer editor for a layer's `producer`/`next` (only the fields of the type in the cue's value, the input and
-channel pickers filled) or the input record with the devices of `gst.devices`; with no address, the catalog
+channel pickers filled) or the input record with the devices of `gst/devices`; with no address, the catalog
 `{ inputs, channels: [{ id, name, layers }], devices, producers }`.
 
 ## Files
@@ -96,16 +96,16 @@ channel pickers filled) or the input record with the devices of `gst.devices`; w
 | File | What |
 | --- | --- |
 | `manifest.json` | the interface: properties, commands, events and streams, output, HTTP mount, cue items |
-| `backend.js` | the wiring: channels, parameter checks, the layer machines, the derive step, tally, the media audio probe, commands and `playout.schema` |
+| `backend.js` | the wiring: channels, parameter checks, the layer machines, the derive step, tally, the media audio probe, commands and `playout/schema` |
 | `server/interface.js` | pure: key parsing and id rules, producer checks, seeds, schema replies |
 | `server/templates.js` | pure: input, producer, channel and output ProducerSpec/ChannelSpec/ConsumerSpec builders; the encoder table |
 | `server/routes.js` | pure: route source names and the cycle check |
 | `server/layers.js` | pure: layer keys → the typed mixer runtime record; audio groups |
-| `server/transport.js` | pure: a clip's or media input's transport → `gst.producer.<id>.transport` |
-| `server/derive.js` | pure/stateful: the desired `gst.producer.*` / `gst.channel.*` / `gst.consumer.*` keys and the derived input/output statuses with their events |
+| `server/transport.js` | pure: a clip's or media input's transport → `gst/producer/<id>/transport` |
+| `server/derive.js` | pure/stateful: the desired `gst/producer/*` / `gst/channel/*` / `gst/consumer/*` keys and the derived input/output statuses with their events |
 | `server/layer.js` | pure: one layer state machine (take, mix, next, auto, fade, transport) |
 | `server/stinger.js` | pure: the stinger record, its cut point and the take plan |
-| `server/tally.js` | pure: `playout.<c>.live` and `playout.input.<i>.tally` |
+| `server/tally.js` | pure: `playout/<c>/live` and `playout/input/<i>/tally` |
 | `server/whep.js` | pure/session: WHEP targets, the `wr=<target>` Consumer, the session table and the `/playout/whep` routes |
 | `whep-client.js` | the browser WHEP client: recvonly video + audio, DELETE, retry with backoff |
 | `preview.js` | the shared WHEP preview surface of the `switcher` and `multiview` panels |
@@ -113,7 +113,7 @@ channel pickers filled) or the input record with the devices of `gst.devices`; w
 | `overlay.html` | the transparent multiview overlay page: labels, tally borders, meters and the hub clock |
 | `view.html` | the per-channel output page: a full-viewport muted autoplay video over WHEP |
 | `easing.js`, `audio.js` | the 41 tween easings and the audio contract |
-| `engine-notice.js` | the Inputs/Outputs notice when the engine is not running or renders in software (`ext.gst`, `gst.status`) |
+| `engine-notice.js` | the Inputs/Outputs notice when the engine is not running or renders in software (`ext/gst`, `gst/status`) |
 | `selection.js` | the item selection shared by the panels: an input, a channel, an output, a layer or a channel's master |
 | `panels/` | `layers`, `switcher`, `multiview`, `audio`, `inputs`, `outputs`, `channels`, `inspector` |
 | `locales/` | en and sk |
@@ -130,7 +130,7 @@ transition's alpha follows the tween's easing (see `ext/gst/README.md`, "The cha
 Inputs run while a layer references them (or `always`/listener/WHIP, or a WHEP viewer watches `input/<i>`); tally and channel live are computed from
 the layer live records; `play`/`cut`/`stop`/`pause`/`clear`/`stopOutputs` and `multiview` are served. The channel graph has
 the master processor chain and per-layer strip when the engine reports the `stromdsp-*` elements:
-`stromdsp-broadcastprocessor` → `stromdsp-meter` (the `playout.<c>.loudness` stream) → `level`, and gate →
+`stromdsp-broadcastprocessor` → `stromdsp-meter` (the `playout/<c>/loudness` stream) → `level`, and gate →
 compressor → EQ → fader on every audio side. Layer and master gains are in the runtime records; the meter frame
 keeps four bytes per element, layer order then master. A media file is probed once with
 `gst-discoverer-1.0`; a silent clip gets a video-only graph (an audio branch would never preroll), an
@@ -156,14 +156,14 @@ when the tab is suspended, the backend is offline, the pane is too small or the 
 shell Web panel with the registered `view` output (or any WHEP target). A layer's `transform` is edited
 numerically in the Inspector.
 
-**Switcher AUTO/CUT.** The bus transition swaps: AUTO (`command.playout.play`) and CUT (`command.playout.cut`)
+**Switcher AUTO/CUT.** The bus transition swaps: AUTO (`command/playout/play`) and CUT (`command/playout/cut`)
 send the panel's transition explicitly with `swap: true`, and the panel seeds the bus layer with
 `{ style: "mix", duration: 500, easing: "linear", swap: true }` when it has none. CUT still cuts, but the explicit
 `swap` keeps the bus rule even when the staged producer carries an old take's transition. The picture a take
 replaces therefore goes to preview, and its source keeps the green preview tally.
 
 **Multiview.** The `multiview` panel has two views, chosen in the header: **Inputs** (the default) and
-**Composed**. The Inputs view is the switching multiview: one live WHEP preview per `playout.input.<i>`
+**Composed**. The Inputs view is the switching multiview: one live WHEP preview per `playout/input/<i>`
 (`input/<i>` is its own WHEP target), in operator order and arranged in the selected layout's cells
 (`2x2`…`4x4`, `1+4`, `1+5`, `2+8`; the layout select works in both views). Each cell shows the input's status and
 a red/green bar when it is the target layer's program/next; inputs beyond the layout's cells are counted in a
@@ -174,24 +174,24 @@ scale, rotation or crop, so the Multiview options menu has **Reset target layer 
 reference: the backend brings the input up and keeps it running (`WHEP → requestInput`), so cameras stay warm
 for switching even when no layer references them.
 
-**Compose** runs `command.playout.multiview` and switches the panel to the Composed view. The command reuses
+**Compose** runs `command/playout/multiview` and switches the panel to the Composed view. The command reuses
 the dedicated channel (`mv`/`multiview`, created when missing), chooses a layout that fits every input when the
-selected one is too small, and runs `grid` with all `playout.input.*` records in operator order plus the overlay
+selected one is too small, and runs `grid` with all `playout/input/*` records in operator order plus the overlay
 page. That channel is an ordinary GStreamer composition: the panel's one WHEP stream, `view.html?channel=<c>`,
 a stream, NDI, DeckLink or record output all carry the same composed picture. Add those in
 the **Outputs** panel; the Web panel's ★ menu lists the channel's `view` page. The Composed view is the
 composition view:
-`command.playout.grid` writes layers 1…n of a channel as the cells of a layout (`2x2`, `3x3`, `4x4`, `1+4`,
+`command/playout/grid` writes layers 1…n of a channel as the cells of a layout (`2x2`, `3x3`, `4x4`, `1+4`,
 `1+5`, `2+8`), with each cell's producer, `label` and normalized `transform`; a null cell clears its layer, and
 `overlay: true` adds the transparent `overlay.html?channel=<c>` page on layer 17 (above the cells, below the
 switcher's default keys and black, and below the stinger layer 2000). The overlay page draws a labelled box per
-visible cell, red/green tally borders from `playout.input.*.tally`, the layer and master meters from
-`playout.<c>.meter`, and the hub clock. The page needs an engine browser source (`gst.status.browser` is `cef` or
+visible cell, red/green tally borders from `playout/input/*/tally`, the layer and master meters from
+`playout/<c>/meter`, and the hub clock. The page needs an engine browser source (`gst/status` field `browser` is `cef` or
 `wpe`); without one, Build/Compose omit the page and the panel draws the same labels and tally borders over the
 WHEP picture itself (the meters and clock stay in `overlay.html` and need a browser source). The channel is shown over WHEP with hit regions from the same layout: a
 click writes the target layer's `next`, a double-click runs `cut`, and Build runs `grid` for the selected layout.
 Build takes the channel's existing cell layers first and fills the
-empty cells with the unused `playout.input.*` records in their operator order, so a fresh multiview channel
+empty cells with the unused `playout/input/*` records in their operator order, so a fresh multiview channel
 shows every input that fits; if more inputs remain, the panel says to pick a larger layout. A cell layer is
 turned on when it is built, and building into a channel whose program/key/black layers sit above the grid asks
 for confirmation first — a multiview belongs in its own channel, and a fresh panel opens on the channel whose
@@ -209,16 +209,16 @@ highest live layer's FX; a finished effect resets the group to `none`. The engin
 reference frames are documented in `ext/gst/README.md`; the graph shape is tested in
 `ext/playout/test/playout-templates.test.mjs`, the mapping in `ext/playout/test/playout-master-fx.test.mjs`.
 
-**Stingers.** `playout.<c>.stinger` is a persisted preset: a clip, an optional cut point and mix, the
+**Stingers.** `playout/<c>/stinger` is a persisted preset: a clip, an optional cut point and mix, the
 program layer (10 by default) and the Producer the program cuts to (`beneath`, or null for the layer's own
-`next`, taken with `play`). `command.playout.stinger` (channel optional, first by order) checks the clip under
+`next`, taken with `play`). `command/playout/stinger` (channel optional, first by order) checks the clip under
 the files folder, plays it as a `media` producer on the reserved top layer 2000, stages `beneath` as the
 program layer's `next` so its graph preloads, and waits for the clip's live record: the engine reports its
 duration, so the cut is scheduled at `startedAt + cutPoint` (the middle of the clip when the record has none)
 and the clear at `startedAt + durationMs`. A `mix` is a `transition` tween with `startedAt` at the cut point,
 so the engine plays it on the clip clock; a cut is applied on the next engine frame. `stop`/`clear` on the
 stinger or program layer, or a producer take on either, cancels the pending cut and clears the clip; a new
-command replaces the old. The outcome is `event.playout.stinger` (`played`, `cancelled` or `failed`) and the
+command replaces the old. The outcome is `event/playout/stinger` (`played`, `cancelled` or `failed`) and the
 command replies once the clip is on air. A missing record or file is a command error and a `failed` event; the
 program is not touched.
 
@@ -227,15 +227,15 @@ instead of leaving the clip on air. A track-matte clip is a whole picture until
 the mixer has a `sting` transition. A backend restart clears a stinger layer restored by the startup replay after two seconds instead of
 resuming the cut.
 
-**WHEP.** The hub mount `/playout/whep` is served from `ext.playout.http` (the same `sdk/node/ext-http.js`
+**WHEP.** The hub mount `/playout/whep` is served from `ext/playout/http` (the same `sdk/node/ext-http.js`
 router as the OGraf Server API): `POST /playout/whep/<target>` takes an SDP offer and answers 201 with the
 answer and a `location`; `DELETE /playout/whep/session/<id>` releases it. The targets are the channel
 (`<c>`, its id or its display name case-insensitively — so `view.html?channel=main` finds the channel named
 Main), a layer's picture (`<c>/<n>`, the machine's front side), its back side (`<c>/<n>/next`) and an
-input (`input/<i>`). A target ensures `gst.consumer.wr=<target>` — intersrc → videoconvert → H.264
+input (`input/<i>`). A target ensures `gst/consumer/wr=<target>` — intersrc → videoconvert → H.264
 (x264enc when installed, the platform table's encoder otherwise) → h264parse → constrained-baseline caps →
 rtph264pay → `tee t`, plus Opus → rtpopuspay → `tee ta` — waits for the engine's consumer status, then calls
-`gst.webrtc.offer`. The session table lives in the backend; the graph is removed 10 s after its last
+`gst/webrtc/offer`. The session table lives in the backend; the graph is removed 10 s after its last
 session closes, and a stale `wr` graph of a previous run is swept at startup. The derive step does not
 adopt or delete `wr` keys. `view.html?channel=<c>` plays the channel with `whep-client.js` (recvonly video
 and audio, DELETE on close, retry with backoff; the client waits for ICE gathering so the offer carries its
@@ -272,12 +272,12 @@ A layer route reads the routed layer's producer graph, not the routed channel's 
 layers of the same channel is safe when it does not close a loop. A whole-channel route reads `ch=<c2>`, which
 depends on every layer of that channel.
 
-Cycles are refused at the write (`event.playout.error`, `code: cycle`, the key as its address) when a route reads
+Cycles are refused at the write (`event/playout/error`, `code: cycle`, the key as its address) when a route reads
 its own channel output, its own layer, or closes a loop through other routes. Derive also cuts a cycle that
 reaches the store another way (an initial replay or a raw KV write), reports it and keeps the rest of the
 channel. The tally resolves routes recursively, with the same visited set, so a PiP composition channel of two
 input layers routed into `main` layer 10 puts both inputs on program of `main`; only `tally: true` channels feed
-`playout.input.<i>.tally`.
+`playout/input/<i>/tally`.
 
 Limitations: a route carries no audio (a routed clip is silent until its routing layer gets sound another way). A
 layer route reads a layer producer graph, so a layer whose producer is a `color` (inside its channel's mixer), an
@@ -346,10 +346,10 @@ page**: picking an OGraf renderer writes a `kind: "page"` input with its `pageUr
 carries no sound: the input supplies silence at `in=<i>=a`, which keeps a layer's audio source connected.
 
 **Media inputs.** A `kind: "media"` input follows one media channel: its record names the channel (`channel`),
-and the input reads that channel's `media.<channel>.live` record for the file, the playhead, pause and loop.
-The Add menu's **From media channel** group lists the channels (the Media extension's `channel.media.<id>`
+and the input reads that channel's `media/<channel>/live` record for the file, the playhead, pause and loop.
+The Add menu's **From media channel** group lists the channels (the Media extension's `channel/media/<id>`
 records); the Inspector repoints an input to another one. The graph is `uridecodebin3` → `in=<i>=v|a`; the live
-record also becomes the input producer's transport (`gst.producer.in=<i>.transport`), so the engine seeks with
+record also becomes the input producer's transport (`gst/producer/in=<i>/transport`), so the engine seeks with
 the channel, holds the last frame at EOS, or loops while the channel's `loop` is on. A **still image** has no
 transport: `imagefreeze` turns its single decoded frame into a live stream, so a viewer that connects after the
 decode (the Multiview's input cell, a WHEP page) still gets the picture; a blanked still shows black instead. An
@@ -379,7 +379,7 @@ A text input has no sound (a layer still gets silence at `in=<i>=a`). Editing an
 producer, so a text change is a take rather than a live property.
 
 **Invalid options** throw `GraphError` code `invalid`. A client write to an output or input record is checked
-by `writeProblem` (`server/interface.js`), so it is refused and restored with `event.playout.error`, `address`
+by `writeProblem` (`server/interface.js`), so it is refused and restored with `event/playout/error`, `address`
 the record's key and `code: "invalid"`; a record that is already stored (from an older build, or written by a
 foreign client) still fails only its graph, and its status record carries the message and state `error`.
 
@@ -413,7 +413,7 @@ or types are used.
 
 **Runtime.** NDI is optional and never bundled. The machine needs the NDI runtime from Vizrt (NDI Tools or the
 NDI SDK) **and** a GStreamer build with the plugin. Check the plugin with `gst-inspect-1.0 ndisrc`; a missing
-factory is reported in `gst.status.elements` and a record that needs it becomes `unavailable` (below). The
+factory is reported in `gst/status` field `elements` and a record that needs it becomes `unavailable` (below). The
 extension itself starts and runs without NDI.
 
 | Platform | Install |
@@ -447,13 +447,13 @@ capsfilter) into `ndisinkcombiner`, then `ndisink` (`ndi-name`, `async=false`); 
 reports the graph error and rebuilds it after 2, 5, then 10 s, and the channel mixer holds its last frame
 until the sender returns. A sender that restarts under the same name is picked up by the rebuilt graph.
 
-**Unavailable.** When `gst.status.elements` does not report `ndisrc`/`ndisrcdemux` (input) or
+**Unavailable.** When `gst/status` field `elements` does not report `ndisrc`/`ndisrcdemux` (input) or
 `ndisink`/`ndisinkcombiner` (output), the builder refuses the graph with `GraphError` code `unavailable`,
-the record's status becomes `unavailable` with `code: "ndi-runtime"`, and `event.playout.error` carries the
+the record's status becomes `unavailable` with `code: "ndi-runtime"`, and `event/playout/error` carries the
 same code, the missing factory and what to install. No graph is written; the rest of the channel keeps running.
 A plugin that is installed but cannot load the NDI SDK at runtime is the element's own error
 (`Failed loading NDI SDK`): the status is `retry` with that message, the channel keeps running, and no graph
-crashes. A record with an invalid field is refused at the write with `event.playout.error` (`code: "invalid"`).
+crashes. A record with an invalid field is refused at the write with `event/playout/error` (`code: "invalid"`).
 
 **Test.** `ext/playout/test/playout-templates.test.mjs` checks the graphs, settings and unavailable paths without hardware.
 `ext/playout/test/playout-io-hardware.test.mjs` runs a sender and receiver in one `gst-launch-1.0` pipeline when
@@ -468,7 +468,7 @@ DeckLink is Blackmagic's SDI/HDMI facility I/O through gst-plugins-bad's `deckli
 
 **Driver.** The card needs Blackmagic Desktop Video on macOS, Windows and Linux, and a GStreamer build with the
 DeckLink plugin. Check it with `gst-inspect-1.0 decklinkvideosrc`; without the plugin the record becomes
-`unavailable` (below). When `gst.devices` has entries but none is a DeckLink card matching `deviceNumber`, the
+`unavailable` (below). When `gst/devices` has entries but none is a DeckLink card matching `deviceNumber`, the
 record is `unavailable` too (an empty list means the device monitor has not reported yet). A card that is present
 at build time and then loses signal or disappears is the element's own error, so the graph goes to `retry` (the
 engine rebuilds it after 2, 5, then 10 s) with the card's message instead of `unavailable`.
@@ -501,9 +501,9 @@ is a graph error, never a silent conversion.
 `error`, so an operator sees which card and mode the graph runs on. An audio-only output reports the filler
 mode `1080p25` it actually runs.
 
-**Unavailable.** When the needed factories are not in `gst.status.elements`, the builder refuses the graph with
+**Unavailable.** When the needed factories are not in `gst/status` field `elements`, the builder refuses the graph with
 `GraphError` code `unavailable`, the status becomes `unavailable` with `code: "decklink-runtime"`, and
-`event.playout.error` carries the same code with the missing factory and what to install. No graph is written;
+`event/playout/error` carries the same code with the missing factory and what to install. No graph is written;
 the rest of the channel keeps running.
 
 **Test.** `ext/playout/test/playout-templates.test.mjs` checks the graphs, mode/interlace mapping and unavailable paths.
@@ -527,11 +527,11 @@ broken chain is reported on the record's status like any other graph error.
 ## Screen outputs
 
 A `screen` output shows its channel on one of the hub machine's monitors through the engine: a
-`gst.consumer` of type `screen`, which the engine draws with `glimagesink` into a window it places itself
+`gst/consumer` of type `screen`, which the engine draws with `glimagesink` into a window it places itself
 (ext/gst/README.md, "Screen windows"). No browser and no encoder are involved. The record is
 `{ name, kind: 'screen', display?, screenMode?, width?, height?, sound? }`:
 
-- `display`: the monitor, an index into the engine's `gst.status.display.screens` (left to right, then top to
+- `display`: the monitor, an index into the engine's `gst/status` field `display.screens` (left to right, then top to
   bottom; 0 by default). One that is not connected opens on the primary monitor. The Inspector shows the
   monitors as a picker.
 - `screenMode`: `fullscreen` (the default: a borderless window over the whole monitor, above the menu bar) or

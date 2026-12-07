@@ -34,10 +34,10 @@ import {
 
 const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
 const root = { $defs: manifest.$defs };
-const GATE = manifest.properties['playout.*.layer.*.gate'];
-const COMP = manifest.properties['playout.*.layer.*.comp'];
-const EQ = manifest.properties['playout.*.layer.*.eq'];
-const MASTER = manifest.properties['playout.*.masterProcessor'];
+const GATE = manifest.properties['playout/*/layer/*/gate'];
+const COMP = manifest.properties['playout/*/layer/*/comp'];
+const EQ = manifest.properties['playout/*/layer/*/eq'];
+const MASTER = manifest.properties['playout/*/masterProcessor'];
 
 /** The static curve of a downward compressor in dB: above the threshold, the overshoot is divided by the ratio. */
 const compCurve = (inDb, comp) => (inDb <= comp.threshold ? inDb : comp.threshold + (inDb - comp.threshold) / comp.ratio);
@@ -192,9 +192,9 @@ test('the schemas refuse the values the helpers cannot take', () => {
   assert.deepEqual(rules({ ...eq, bands: [{ ...eq.bands[0], type: 'bell' }, ...eq.bands.slice(1)] }, EQ), ['enum']);
 });
 
-test('the loudness stream is a bus subject; its data takes the loudness shape, with -200 as silence', () => {
+test('the loudness stream is a bus key; its data takes the loudness shape, with -200 as silence', () => {
   const event = manifest.events.loudness;
-  assert.equal(event.subject, 'playout.*.loudness');
+  assert.equal(event.key, 'playout/*/loudness');
   const sample = {
     momentary: -23.1,
     shortTerm: -23.0,

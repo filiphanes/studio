@@ -1,0 +1,66 @@
+# The Studio Hub core: the embedded Zenoh router (bus, storage, queryables, liveliness) with its plugins
+# linked statically, the HTTP server, persistence and the extension process manager. One static binary.
+[workspace]
+# The release tool (core/release) shares this lock file and target folder.
+members = [".", "release"]
+# Patched third-party crates (see vendor/README.md): path dependencies, not members.
+exclude = ["vendor"]
+
+# The project's version: the hub reports it, and the release tool names the archives and checks v* tags by it.
+[workspace.package]
+version = "1.0.0"
+
+[package]
+name = "studio-hub"
+version.workspace = true
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+[dependencies]
+zenoh = { version = "=1.10.2", features = ["unstable", "internal", "plugins", "shared-memory"] }
+zenoh-ext = { version = "=1.10.2", features = ["unstable"] }
+zenoh-config = "=1.10.2"
+zenoh-plugin-trait = "=1.10.2"
+zenoh-plugin-remote-api = { version = "=1.10.2", default-features = false }
+zenoh-plugin-storage-manager = { version = "=1.10.2", default-features = false }
+zenoh-plugin-rest = { version = "=1.10.2", default-features = false }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query"] }
+futures = "0.3"
+mdns-sd = "0.13"
+if-addrs = "0.13"
+flate2 = "1"
+tar = "0.4"
+sha2 = "0.10"
+hmac = "0.12"
+hex = "0.4"
+rand = "0.9"
+regex = "1"
+base64 = "0.22"
+percent-encoding = "2"
+httpdate = "1"
+mime_guess = "2"
+bytes = "1"
+tokio-util = { version = "0.7", features = ["io"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[features]
+# Embeds payload/app.tar.gz (written by core/release): a release executable carries the app.
+payload = []
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+# zenoh-plugin-remote-api 1.10.2 with a batching WebSocket writer (vendor/README.md).
+[patch.crates-io]
+zenoh-plugin-remote-api = { path = "vendor/zenoh-plugin-remote-api" }

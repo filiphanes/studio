@@ -1,4 +1,4 @@
-//! The owners' status records (`ext.<id>`, the hub's live status of each extension), watched so the
+//! The owners' status records (`ext/<id>`, the hub's live status of each extension), watched so the
 //! engine knows which owners are idle. An owner whose status is `disabled` or `stopped` takes its units
 //! to NULL.
 
@@ -32,13 +32,13 @@ pub fn is_idle_status(status: &str) -> bool {
     matches!(status, "disabled" | "stopped")
 }
 
-/// The owner id of an `ext.<id>` status key. Keys such as `ext.<id>.ready` name no owner.
+/// The owner id of an `ext/<id>` status key. Keys below it (`ext/<id>/…`) name no owner.
 pub fn owner_of(key: &str) -> Option<&str> {
-    key.strip_prefix("ext.")
-        .filter(|id| !id.is_empty() && !id.contains('.'))
+    key.strip_prefix("ext/")
+        .filter(|id| !id.is_empty() && !id.contains('/'))
 }
 
-/// Applies one `ext.>` event to `owners` now (the engine calls this for the record it just received).
+/// Applies one `ext/*` event to `owners` now (the engine calls this for the record it just received).
 pub fn track(owners: &mut Owners, event: Event) {
     let Event::Change(change) = event else {
         return;

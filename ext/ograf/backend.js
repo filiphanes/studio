@@ -1,8 +1,8 @@
 /**
  * OGraf server: EBU OGraf graphics on layered renderers, driven by KV parameters, the Server API and the panels.
- * Renderers are `channel.ograf.<r>` instances; their sources are `ograf.<r>.<s>.…` keys. The modules in
+ * Renderers are `channel/ograf/<r>` instances; their sources are `ograf/<r>/<s>/…` keys. The modules in
  * ./server/ extend one `og` object in creation order: library, composition, links, presets, parameters, api.
- * The Server API is mounted at `/ograf/v1`; owner requests are `ograf.<op>`.
+ * The Server API is mounted at `/ograf/v1`; owner requests are `ograf/<op>`.
  * Keys, links, modules and the API: ext/ograf/README.md.
  */
 import { badRequest } from '../../sdk/node/ext-http.js';
@@ -76,18 +76,18 @@ export async function activate(ctx) {
   await og.startLibrary();
   unsubs.push(og.stopLibrary);
 
-  // Renderers are channel.ograf.<id> records; the manifest seeds the first. seed() returns the current list,
+  // Renderers are channel/ograf/<id> records; the manifest seeds the first. seed() returns the current list,
   // including the defaults it just wrote (the channel watch may not have delivered them yet).
   const defs = normalizeDefs(Array.isArray(config.renderers) && config.renderers.length ? config.renderers : [{ id: 'main', name: 'Program' }]);
   const instanceList = await ctx.channels.seed(Object.fromEntries(defs.map((d, i) => [d.id, instanceConfig(d, i)])));
   // The parameter replay is the composition: restore it, then apply every write.
   await ctx.params.start();
   // Source keys of a renderer that no longer exists (its channel was deleted while this backend was down) are
-  // stale: delete them. Presets are the only other persisted namespace under ograf.
+  // stale: delete them. Presets are the only other persisted namespace under ograf/
   const rendererIds = new Set(instanceList.map(([id]) => id));
   let staleKeys = 0;
   for (const key of [...restored.keys()]) {
-    const t = key.split('.');
+    const t = key.split('/');
     if (t.length < 4 || t[1] === 'presets' || rendererIds.has(t[1])) continue;
     restored.delete(key);
     staleKeys++;
@@ -104,7 +104,7 @@ export async function activate(ctx) {
   }
   restored.clear();
   // The service starts only now: a request that arrives during activation must not see a half-built renderer
-  // list (ograf.graphics answered before the seeded channel existed, and clear/load then failed with 404).
+  // list (ograf/graphics answered before the seeded channel existed, and clear/load then failed with 404).
   unsubs.push(...og.serve());
   og.markBooted();
   // A graphic written while the backend was down (no loaded state yet) is taken now.
@@ -118,7 +118,7 @@ export async function activate(ctx) {
   // applies one change at a time and puts a record back when applyInstance throws.
   unsubs.push(ctx.channels.watch((id, cfg, meta) => (meta?.initial ? undefined : applyInstance(id, cfg))));
 
-  unsubs.push(ctx.bus.subscribe('ograf.renderer.*.hello', (_d, subject) => og.lastSeen.set(subject.split('.')[2], Date.now())));
+  unsubs.push(ctx.bus.subscribe('ograf/renderer/*/hello', (_d, key) => og.lastSeen.set(key.split('/')[2], Date.now())));
 
   log(`OGraf Server API at /ograf/v1 · renderers: ${[...renderers.keys()].join(', ')}`);
   return async () => {

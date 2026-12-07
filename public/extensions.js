@@ -1,5 +1,5 @@
 /**
- * Extensions in the browser and the one catalog of what they offer: the live `ext.<id>` status merged with
+ * Extensions in the browser and the one catalog of what they offer: the live `ext/<id>` status merged with
  * the hub-resolved manifest (`/ext/<id>/manifest.json`, fetched once per rev). Panels, outputs and commands
  * are derived, never copied into KV.
  *
@@ -160,11 +160,11 @@ export function extensionPanels() {
 /** One panel by its `<extension>/<panel>` id, from the same cached catalog. */
 export const extensionPanel = (id) => (extensionPanels(), panelsById.get(id) ?? null);
 
-// Channel outputs follow channel.<ext>.* records: watched once something asks for outputs.
+// Channel outputs follow channel/<ext>/* records: watched once something asks for outputs.
 let channelWatch = null;
 const watchChannels = () =>
-  (channelWatch ??= bus.kv.watch('channel.>', (key) => {
-    const ext = key.split('.')[1];
+  (channelWatch ??= bus.kv.watch('channel/**', (key) => {
+    const ext = key.split('/')[1];
     if (statuses.has(ext)) notify(ext, { outputs: true });
   }));
 
@@ -182,7 +182,7 @@ export function extensionOutputs() {
         out.push({ ...base, id: `${ext.id}/${o.id}`, title: ownText(`outputs.${o.id}`, ext.id) ?? o.id, url: resolveUrl(o.url, ext) });
         continue;
       }
-      const prefix = `channel.${ext.id}.`;
+      const prefix = `channel/${ext.id}/`;
       const channels = bus.kv.entries(`${prefix}*`).sort((a, b) => (Number(a.value?.order) || 0) - (Number(b.value?.order) || 0) || a.key.localeCompare(b.key));
       // The output's own title says which page it is ("Renderer (transparent)"); `title` stays the channel's name.
       const detail = ownText(`outputs.${o.id}`, ext.id) || undefined;
@@ -202,7 +202,7 @@ export function extensionOutputs() {
   return out;
 }
 
-/** The declared commands of every running backend (it serves them as requests on `command.<ext>.<id>`). */
+/** The declared commands of every running backend (it serves them as requests on `command/<ext>/<id>`). */
 export function extensionCommands() {
   const out = [];
   for (const ext of enabledList()) {
@@ -243,8 +243,8 @@ export function contributions(point) {
   return out;
 }
 
-const extWatch = bus.kv.watch('ext.>', (key, value) => {
-  const id = key.slice('ext.'.length);
+const extWatch = bus.kv.watch('ext/*', (key, value) => {
+  const id = key.slice('ext/'.length);
   const prev = statuses.get(id);
   if (value === undefined) {
     statuses.delete(id);

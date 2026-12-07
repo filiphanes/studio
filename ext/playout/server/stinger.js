@@ -4,7 +4,7 @@
  *
  * A stinger is a **compound take**, not a transition style. The record is a preset:
  *
- *   playout.<c>.stinger = { file, cutPoint?, mix?, layer?, beneath? }
+ *   playout/<c>/stinger = { file, cutPoint?, mix?, layer?, beneath? }
  *
  * - `file` is a path under `STUDIO_FILES_DIR` (a `/files/…` hub URL is accepted and normalized). It is required.
  * - `cutPoint` is an integer of ms into the clip. Without it the program changes at the middle of the clip.
@@ -24,7 +24,7 @@
  */
 import { producerProblem } from './interface.js';
 
-/** The reserved top layer a stinger clip plays on. Clients cannot take it; `command.playout.stinger` does. */
+/** The reserved top layer a stinger clip plays on. Clients cannot take it; `command/playout/stinger` does. */
 export const STINGER_LAYER = 2000;
 
 /** The program (bus) layer a stinger takes beneath when the record names none. */

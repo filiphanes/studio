@@ -1,26 +1,26 @@
 /**
- * Playout Inputs panel: every shared live source (`playout.input.<i>`).
+ * Playout Inputs panel: every shared live source (`playout/input/<i>`).
  *
  * Inputs are global, not per channel: a source is opened once and every layer that names it reads the same
- * graph. The table follows the records and the backend's read-only `.status` / `.tally`; a row is added from
+ * graph. The table follows the records and the backend's read-only `status` / `tally` keys; a row is added from
  * the header menu by kind and removed with a press-and-hold. Clicking a row selects the input for the Inspector
  * (../selection.js), which edits its schema form; double-clicking the name or kind cell edits that writable field
  * in place. The red row bar is program tally, the green one preview. The panel keeps no mirror: the table renders
  * what the watch delivers.
  */
-export const icon = 'sources'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'sources'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'configure';
 import { defaultsFor } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
 import { extensionOutputs } from '@studio/extensions';
-import { idFrom } from '@studio/subject';
+import { idFrom } from '@studio/keyexpr';
 import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
 import { PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
 import { engineNotice } from '../engine-notice.js';
 
-const INPUT_KEY = /^playout\.input\.([^.]+)(?:\.(status|tally))?$/;
+const INPUT_KEY = /^playout\/input\/([^\/]+)(?:\/(status|tally))?$/;
 const INPUT_KINDS = ['color', 'text', 'srt', 'rtsp', 'uri', 'device', 'ndi', 'whip', 'decklink', 'custom'];
 
 const CSS = `
@@ -61,20 +61,20 @@ export function mount(container, ctx) {
   const { h } = ctx.ui;
   const { t } = ctx;
   const records = new Map(); // input id → { value } (the record; status and tally are separate maps)
-  const statuses = new Map(); // input id → `playout.input.<i>.status`
-  const tallies = new Map(); // input id → `playout.input.<i>.tally`
-  const devices = []; // `playout.schema` catalog: the default capture device of a new device input
-  const mediaChannels = new Map(); // media channel id → `channel.media.<id>` (the media input's link)
+  const statuses = new Map(); // input id → `playout/input/<i>/status`
+  const tallies = new Map(); // input id → `playout/input/<i>/tally`
+  const devices = []; // `playout/schema` catalog: the default capture device of a new device input
+  const mediaChannels = new Map(); // media channel id → `channel/media/<id>` (the media input's link)
   let backendOnline = ctx.backend.online;
 
   const write = (key, value) => ctx.kv.write(key, value, { message: t('inputs.writeError') });
-  const editField = (r, prop) => fieldEdit(ctx, { key: `playout.input.${r.id}`, record: r.record, prop, message: t('inputs.writeError') });
+  const editField = (r, prop) => fieldEdit(ctx, { key: `playout/input/${r.id}`, record: r.record, prop, message: t('inputs.writeError') });
 
-  // ── engine banner: the backend, then the engine's own records (`ext.gst`, `gst.status`) ──
+  // ── engine banner: the backend, then the engine's own records (`ext/gst`, `gst/status`) ──
   const bannerText = h('span', {});
   const banner = ctx.ui.Banner({ class: 'pi-banner', level: 'warn', hidden: true }, bannerText);
   function updateBanner() {
-    const text = engineNotice(t, { online: backendOnline, ext: ctx.kv.get('ext.gst'), status: ctx.kv.get('gst.status') });
+    const text = engineNotice(t, { online: backendOnline, ext: ctx.kv.get('ext/gst'), status: ctx.kv.get('gst/status') });
     bannerText.textContent = text;
     banner.hidden = !text;
   }
@@ -281,7 +281,7 @@ export function mount(container, ctx) {
     const name = defaultName(kind);
     const id = nextId(name);
     if (!id) return void ctx.toast(t('inputs.duplicate'), 'warn');
-    const key = `playout.input.${id}`;
+    const key = `playout/input/${id}`;
     const hit = schemaFor(key);
     const base = hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : { audio: { gain: 0, delay: 0 } };
     const record = { ...base, name, order: nextOrder(), kind, ...kindDefaults(kind, name) };
@@ -305,7 +305,7 @@ export function mount(container, ctx) {
     const name = uniqueName(label);
     const id = nextId(name);
     if (!id) return void ctx.toast(t('inputs.duplicate'), 'warn');
-    const key = `playout.input.${id}`;
+    const key = `playout/input/${id}`;
     const hit = schemaFor(key);
     const base = hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : { audio: { gain: 0, delay: 0 } };
     const record = { ...base, name, order: nextOrder(), kind: 'media', channel };
@@ -320,7 +320,7 @@ export function mount(container, ctx) {
     return [
       { group: t('inputs.fromMedia') },
       ...(list.length
-        ? list.map(([id, rec]) => ({ icon: 'media', label: String(rec?.name || id), title: `media.${id}.live`, onClick: () => addMediaInput(id) }))
+        ? list.map(([id, rec]) => ({ icon: 'media', label: String(rec?.name || id), title: `media/${id}/live`, onClick: () => addMediaInput(id) }))
         : [{ label: t('inputs.noMediaChannels'), disabled: true }]),
     ];
   }
@@ -330,12 +330,12 @@ export function mount(container, ctx) {
     const name = outputLabel(output).slice(0, 80);
     const id = nextId(name);
     if (!id) return void ctx.toast(t('inputs.duplicate'), 'warn');
-    const key = `playout.input.${id}`;
+    const key = `playout/input/${id}`;
     const hit = schemaFor(key);
     const base = hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : { audio: { gain: 0, delay: 0 } };
     const record = { ...base, name, order: nextOrder(), kind: 'page', pageUrl: output.url };
     // A channel output names the size its page is laid out for; open the browser at that viewport.
-    const channel = output.channel ? ctx.kv.get(`channel.${output.extension}.${output.channel}`) : null;
+    const channel = output.channel ? ctx.kv.get(`channel/${output.extension}/${output.channel}`) : null;
     if (isObj(channel)) {
       if (Number.isInteger(channel.width)) record.width = channel.width;
       if (Number.isInteger(channel.height)) record.height = channel.height;
@@ -363,7 +363,7 @@ export function mount(container, ctx) {
   }
 
   function removeInput(id) {
-    ctx.kv.write(`playout.input.${id}`, undefined, { message: t('inputs.deleteError') });
+    ctx.kv.write(`playout/input/${id}`, undefined, { message: t('inputs.deleteError') });
   }
 
   // ── header: utilities last (an input is global, so there is no channel picker) ──
@@ -379,13 +379,13 @@ export function mount(container, ctx) {
     ],
   });
 
-  // Watches: every input record and its read-only records; `ext.gst` and `gst.status` are the notice above the table.
-  ctx.kv.watch('playout.input.>', onKey);
-  ctx.kv.watch('ext.gst', updateBanner);
-  ctx.kv.watch('gst.status', updateBanner);
-  // The media channels the Add menu can link an input to (the Media extension's `channel.media.<id>` records).
-  ctx.kv.watch('channel.media.*', (key, value) => {
-    const m = /^channel\.media\.([^.]+)$/.exec(key);
+  // Watches: every input record and its read-only records; `ext/gst` and `gst/status` are the notice above the table.
+  ctx.kv.watch('playout/input/**', onKey);
+  ctx.kv.watch('ext/gst', updateBanner);
+  ctx.kv.watch('gst/status', updateBanner);
+  // The media channels the Add menu can link an input to (the Media extension's `channel/media/<id>` records).
+  ctx.kv.watch('channel/media/*', (key, value) => {
+    const m = /^channel\/media\/([^\/]+)$/.exec(key);
     if (!m) return;
     if (value === undefined) mediaChannels.delete(m[1]);
     else mediaChannels.set(m[1], value);
@@ -398,7 +398,7 @@ export function mount(container, ctx) {
   });
   // The capture device picker is the backend's catalog, not a list hard-coded here.
   ctx.bus
-    .request('playout.schema', {}, { timeout: 2000 })
+    .request('playout/schema', {}, { timeout: 2000 })
     .then((reply) => {
       if (!Array.isArray(reply?.devices)) return;
       devices.splice(0, devices.length, ...reply.devices.filter((d) => isObj(d) && typeof d.id === 'string' && d.id));

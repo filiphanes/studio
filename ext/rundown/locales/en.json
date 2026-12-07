@@ -65,7 +65,7 @@
   "cue.value": "Value",
   "cue.valueHint": "plain text or JSON",
   "cue.address": "Address",
-  "cue.addressPh": "a parameter (lyrics.index), $command.<ext>.<id> or $bus.<subject>",
+  "cue.addressPh": "a parameter (lyrics/index), $command.<ext>.<id> or $bus.<key>",
   "commands.go": "GO — next cue",
   "commands.go.description": "Go to the next cue of the active rundown and move the playhead",
   "commands.back": "Playhead back one cue",

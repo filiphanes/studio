@@ -17,10 +17,10 @@ export const inputProducerId = (input) => `in=${input}`;
 export const layerProducerId = (channel, layer, side) => `ly=${channel}=${layer}=${side}`;
 /** A Channel's id (the playout channel id). */
 export const channelId = (channel) => channel;
-/** A channel layer's typed runtime record (`gst.channel.<c>.layer.<n>`). */
-export const layerRuntimeKey = (channel, layer) => `gst.channel.${channelId(channel)}.layer.${layer}`;
-/** A channel's master runtime record (`gst.channel.<c>.master`). */
-export const masterRuntimeKey = (channel) => `gst.channel.${channelId(channel)}.master`;
+/** A channel layer's typed runtime record (`gst/channel/<c>/layer/<n>`). */
+export const layerRuntimeKey = (channel, layer) => `gst/channel/${channelId(channel)}/layer/${layer}`;
+/** A channel's master runtime record (`gst/channel/<c>/master`). */
+export const masterRuntimeKey = (channel) => `gst/channel/${channelId(channel)}/master`;
 /** An output's Consumer id. */
 export const consumerId = (channel, output) => `out=${channel}=${output}`;
 

@@ -1,19 +1,19 @@
 /**
  * Cue items and cue building, without the browser: shared by the Rundown panel (common.js) and the backend's
- * `rundown.add` request, so a cue added from another panel is the same cue whether or not a Rundown panel is open.
+ * `rundown/add` request, so a cue added from another panel is the same cue whether or not a Rundown panel is open.
  *
  * Extensions contribute cue items in their manifests (`"contributes": { "rundown.cue": … }`); cueItemsFrom turns
  * the contributions into items, cueFromDrop turns a payload naming one (`{ item, channel?, value?, title?,
- * actions? }`, ui-kit's cue drag/add payload) into a cue's `{ title?, actions }`. Subject checks are passed in
- * (public/subject.js in Node, `@studio/subject` in the browser): cueKit(isValidSubject).
+ * actions? }`, ui-kit's cue drag/add payload) into a cue's `{ title?, actions }`. Key checks are passed in
+ * (public/keyexpr.js in Node, `@studio/keyexpr` in the browser): cueKit(isValidKey).
  */
-import { makeAddressCheck } from './address.js';
+import { makeAddressCheck, normalizeAddress } from './address.js';
 
 const CUE_ORDER = 100;
 const SHOWS = new Set(['value', 'file', 'leaf', 'percent']);
 
-/** The address of an action ('' for a fresh action). */
-export const addressOfAction = (action) => (typeof action?.address === 'string' ? action.address.trim() : '');
+/** The address of an action ('' for a fresh action), in the slash grammar (a dotted address from before is read as one). */
+export const addressOfAction = (action) => normalizeAddress(typeof action?.address === 'string' ? action.address.trim() : '');
 
 /** A new cue id, unique in the list. */
 export function newCueId(items = []) {
@@ -24,16 +24,16 @@ export function newCueId(items = []) {
   return id;
 }
 
-/** The first channel of an extension (`channel.<ext>.<id>` records, by `order` then id), or null. */
+/** The first channel of an extension (`channel/<ext>/<id>` records, by `order` then id), or null. */
 export function firstChannel(channels, ext) {
-  const prefix = `channel.${ext}.`;
+  const prefix = `channel/${ext}/`;
   const order = (v) => (Number.isFinite(Number(v?.order)) ? Number(v.order) : Number.MAX_SAFE_INTEGER);
   const ids = [...channels].filter(([k]) => k.startsWith(prefix)).sort(([a, x], [b, y]) => order(x) - order(y) || a.localeCompare(b));
   return ids[0]?.[0].slice(prefix.length) ?? null;
 }
 
-export function cueKit(isValidSubject) {
-  const isValidAddress = makeAddressCheck(isValidSubject);
+export function cueKit(isValidKey) {
+  const isValidAddress = makeAddressCheck(isValidKey);
   const actionOf = (e) => {
     const address = typeof e?.address === 'string' ? e.address.trim() : '';
     if (!isValidAddress(address)) return null;
@@ -55,7 +55,7 @@ export function cueKit(isValidSubject) {
     if (!show && !required && !duration) return null;
     const raw = typeof action?.match === 'string' && action.match.trim() ? action.match.trim() : String(action?.address ?? '').trim();
     const pattern = raw.replaceAll('{channel}', '*');
-    return pattern && isValidSubject(pattern, true) ? { pattern, show, required, duration } : null;
+    return pattern && isValidKey(pattern, true) ? { pattern, show, required, duration } : null;
   }
 
   /**
@@ -82,7 +82,7 @@ export function cueKit(isValidSubject) {
       const actions = raw.map((action) => actionOf({ ...action, address: fill(action.address) }));
       if (!actions.length || actions.some((action) => !action)) continue;
       const match = typeof e.match === 'string' && e.match.trim() ? fill(e.match.trim()) : actions[0].address;
-      if (!match || !isValidSubject(match, true)) continue;
+      if (!match || !isValidKey(match, true)) continue;
       out.push({
         id: `${extension}.${id}`,
         extension,
@@ -135,14 +135,14 @@ export function cueKit(isValidSubject) {
 /**
  * What cue items declare about an action's address (their `hints`): `hintFor(address, items)` is the first hint
  * whose pattern matches, `mediaOfCue(cue, items)` the value of the first action a contributor marks
- * `duration: "media"` (the file the cue plays), or null. matchSubject is passed in (browser and Node resolve it
+ * `duration: "media"` (the file the cue plays), or null. matchKey is passed in (browser and Node resolve it
  * differently).
  */
-export function hintsKit(matchSubject) {
+export function hintsKit(matchKey) {
   const hintFor = (address, items) => {
     const a = String(address ?? '').trim();
     if (!a) return null;
-    for (const item of items ?? []) for (const h of item.hints ?? []) if (matchSubject(h.pattern, a)) return h;
+    for (const item of items ?? []) for (const h of item.hints ?? []) if (matchKey(h.pattern, a)) return h;
     return null;
   };
   const mediaOfCue = (cue, items) => {

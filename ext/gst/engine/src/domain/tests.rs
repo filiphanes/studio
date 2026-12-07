@@ -74,30 +74,30 @@ fn status_message(writes: &[Write], key: &str) -> Option<String> {
 #[test]
 fn keys_split_into_primitive_id_and_below() {
     assert_eq!(
-        UnitKey::parse("gst.producer.in=cam1"),
+        UnitKey::parse("gst/producer/in=cam1"),
         Some((UnitKey::Producer("in=cam1".into()), None))
     );
     assert_eq!(
-        UnitKey::parse("gst.producer.in=cam1.transport"),
+        UnitKey::parse("gst/producer/in=cam1/transport"),
         Some((UnitKey::Producer("in=cam1".into()), Some("transport")))
     );
     assert_eq!(
-        UnitKey::parse("gst.channel.main.layer.2"),
-        Some((UnitKey::Channel("main".into()), Some("layer.2")))
+        UnitKey::parse("gst/channel/main/layer/2"),
+        Some((UnitKey::Channel("main".into()), Some("layer/2")))
     );
     assert_eq!(
-        UnitKey::parse("gst.channel.main.master"),
+        UnitKey::parse("gst/channel/main/master"),
         Some((UnitKey::Channel("main".into()), Some("master")))
     );
     assert_eq!(
-        UnitKey::parse("gst.producer.in=cam1.volume"),
+        UnitKey::parse("gst/producer/in=cam1/volume"),
         Some((UnitKey::Producer("in=cam1".into()), Some("volume")))
     );
-    assert_eq!(UnitKey::parse("gst.graph.x"), None);
-    assert_eq!(UnitKey::parse("gst.producer."), None);
+    assert_eq!(UnitKey::parse("gst/graph/x"), None);
+    assert_eq!(UnitKey::parse("gst/producer/"), None);
     assert_eq!(
         UnitKey::Channel("main".into()).status_key(),
-        "gst.channel.main.status"
+        "gst/channel/main/status"
     );
 }
 
@@ -157,7 +157,7 @@ fn a_spec_id_must_match_its_key() {
 fn malformed_json_is_a_permanent_spec_error() {
     let (mut engine, mut writes) = engine();
     let key = UnitKey::Channel("main".into());
-    engine.malformed("gst.channel.main", "expected value at line 1 column 1");
+    engine.malformed("gst/channel/main", "expected value at line 1 column 1");
     let unit = engine.units.get(&key).expect("the errored unit");
     assert!(unit.errored);
     let message = status_message(&drain(&mut writes), &key.status_key()).expect("an error status");
@@ -207,7 +207,7 @@ fn an_idle_owner_replacement_tears_down_the_old_unit() {
     owner::track(
         &mut engine.owners,
         Event::Change(Change {
-            key: "ext.playout".into(),
+            key: "ext/playout".into(),
             revision: 1,
             value: Some(json!({ "status": "stopped" })),
         }),
@@ -255,7 +255,7 @@ fn removing_a_spec_keeps_the_transport_and_deletes_the_status() {
 fn meter_and_loudness_streams_clear_when_the_spec_goes_away() {
     let mut unit = Unit::new(Json::Null, None, 0, 0);
     let meter = MeterSpec {
-        subject: "playout.main.meter".into(),
+        subject: "playout/main/meter".into(),
         elements: vec!["lv_1".into()],
     };
     apply_meter_spec(&mut unit, Some(&meter));
@@ -275,7 +275,7 @@ fn meter_and_loudness_streams_clear_when_the_spec_goes_away() {
     );
 
     let loudness = LoudnessSpec {
-        subject: "playout.main.loudness".into(),
+        subject: "playout/main/loudness".into(),
         element: Some("mmeter".into()),
         interval: 500,
     };
@@ -303,7 +303,7 @@ fn a_loudness_change_needs_a_rebuild() {
     assert!(!loudness_changed(&old, &same));
 
     let new: crate::channel::ChannelSpec =
-        serde_json::from_value(json!({ "id": "main", "loudness": "playout.main.loudness" }))
+        serde_json::from_value(json!({ "id": "main", "loudness": "playout/main/loudness" }))
             .unwrap();
     assert!(loudness_changed(&old, &new));
 }

@@ -1,0 +1,525 @@
+//! The release tool: builds the single-executable releases of Studio Hub — the Rust core with the app (UI,
+//! extensions, SDK runtimes, bundled files) embedded — one per target, packaged with a QUICKSTART and a .sha256
+//! file. Run it from the project folder (`cargo rel` is the alias in .cargo/config.toml for
+//! `cargo run --manifest-path core/Cargo.toml -p studio-release --release --`):
+//!
+//!   cargo rel                                        all targets → dist/release/
+//!   cargo rel --targets host --smoke                 this machine only, then smoke-test it
+//!   cargo rel --targets macos-arm64,macos-amd64
+//!   cargo rel smoke dist/release/studio-hub-1.0.0-macos-arm64/studio-hub
+//!   cargo rel pack release                           archive downloaded build folders (the release job)
+//!   cargo rel formula release                        refresh the Homebrew formula from the archives
+//!   cargo rel dist                                   the hub for this checkout → dist/studio-hub (`cargo dist`)
+//!
+//! The version is core/Cargo.toml's `[workspace.package] version`.
+//!
+//! Each target is a `cargo build --release --features payload --target <triple>` of core/. Cargo cross-compiles
+//! between the macOS targets on a Mac; Linux and Windows build on their own runners (CI), Linux as a static musl
+//! executable (needs musl-tools: `apt install musl-tools`).
+
+mod formula;
+mod smoke;
+
+use anyhow::{Context, Result, anyhow, bail};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Os {
+    Macos,
+    Windows,
+    Linux,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Target {
+    pub name: &'static str,
+    pub os: Os,
+    pub triple: &'static str,
+}
+
+pub const ALL_TARGETS: &[Target] = &[
+    Target { name: "macos-arm64", os: Os::Macos, triple: "aarch64-apple-darwin" },
+    Target { name: "macos-amd64", os: Os::Macos, triple: "x86_64-apple-darwin" },
+    Target { name: "windows-amd64", os: Os::Windows, triple: "x86_64-pc-windows-msvc" },
+    Target { name: "linux-amd64", os: Os::Linux, triple: "x86_64-unknown-linux-musl" },
+    Target { name: "linux-arm64", os: Os::Linux, triple: "aarch64-unknown-linux-musl" },
+];
+
+pub fn host_target() -> &'static str {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "macos-arm64",
+        ("macos", "x86_64") => "macos-amd64",
+        ("windows", "x86_64") => "windows-amd64",
+        ("linux", "x86_64") => "linux-amd64",
+        ("linux", "aarch64") => "linux-arm64",
+        _ => "unsupported",
+    }
+}
+
+fn names() -> String {
+    ALL_TARGETS.iter().map(|t| t.name).collect::<Vec<_>>().join(", ")
+}
+
+pub fn die(msg: impl std::fmt::Display) -> ! {
+    eprintln!("✖ {msg}");
+    std::process::exit(1);
+}
+
+const USAGE: &str = "Usage: release [--targets all|host|<list>] [--version <v>] [--smoke] [--no-archives] [--out <dir>]
+       release dist
+       release smoke <executable>
+       release pack <dir>
+       release formula [--version <v>] [--formula <file>] [<dir>]";
+
+/// `--name value` / `--name=value` options and bare flags, then positional arguments.
+struct Opts {
+    values: Vec<(String, String)>,
+    flags: Vec<String>,
+    rest: Vec<String>,
+}
+
+impl Opts {
+    fn parse(args: &[String], flags: &[&str]) -> Opts {
+        let mut o = Opts { values: Vec::new(), flags: Vec::new(), rest: Vec::new() };
+        let mut i = 0;
+        while i < args.len() {
+            let a = &args[i];
+            if let Some(name) = a.strip_prefix("--") {
+                if let Some((n, v)) = name.split_once('=') {
+                    o.values.push((n.into(), v.into()));
+                } else if flags.contains(&name) {
+                    o.flags.push(name.into());
+                } else if i + 1 < args.len() {
+                    o.values.push((name.into(), args[i + 1].clone()));
+                    i += 1;
+                } else {
+                    die(format!("--{name} needs a value\n{USAGE}"));
+                }
+            } else {
+                o.rest.push(a.clone());
+            }
+            i += 1;
+        }
+        o
+    }
+    fn get(&self, name: &str) -> Option<&str> {
+        self.values.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+    fn has(&self, name: &str) -> bool {
+        self.flags.iter().any(|f| f == name)
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}\nTargets: {}", names());
+        return;
+    }
+    match args.first().map(String::as_str) {
+        Some("smoke") if args.len() > 1 => {
+            if !smoke::smoke(Path::new(&args[1])) {
+                std::process::exit(1);
+            }
+        }
+        Some("pack") if args.len() > 1 => {
+            if let Err(e) = pack_dir(Path::new(&args[1])) {
+                die(format!("pack: {e:#}"));
+            }
+        }
+        Some("dist") => {
+            let root = project_root();
+            if let Err(e) = dist(&root) {
+                die(format!("dist: {e:#}"));
+            }
+        }
+        Some("formula") => {
+            let o = Opts::parse(&args[1..], &[]);
+            let root = project_root();
+            let version = o.get("version").map(String::from).or_else(|| workspace_version(&root)).unwrap_or_else(|| die("no version: set --version or core/Cargo.toml"));
+            let formula = o.get("formula").map(PathBuf::from).unwrap_or_else(|| root.join("Formula").join("studio-hub.rb"));
+            let dir = o.rest.first().map(PathBuf::from).unwrap_or_else(|| root.join("dist").join("release"));
+            if let Err(e) = formula::update_formula(&formula, &dir, &version) {
+                die(format!("formula: {e:#}"));
+            }
+        }
+        _ => build(&args),
+    }
+}
+
+/// The project folder: the working folder, which must hold core/Cargo.toml and public/index.html.
+fn project_root() -> PathBuf {
+    let root = std::env::current_dir().unwrap_or_else(|e| die(e));
+    if !root.join("core").join("Cargo.toml").exists() || !root.join("public").join("index.html").exists() {
+        die("run from the project folder (cargo rel)");
+    }
+    root
+}
+
+/// The `version` of core/Cargo.toml's `[workspace.package]` table.
+pub fn workspace_version(root: &Path) -> Option<String> {
+    parse_workspace_version(&fs::read_to_string(root.join("core").join("Cargo.toml")).ok()?)
+}
+
+fn parse_workspace_version(toml: &str) -> Option<String> {
+    let mut in_table = false;
+    for line in toml.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_table = line == "[workspace.package]";
+            continue;
+        }
+        if in_table {
+            if let Some(rest) = line.strip_prefix("version") {
+                let value = rest.trim_start().strip_prefix('=')?.trim();
+                return Some(value.trim_matches('"').to_string()).filter(|v| !v.is_empty());
+            }
+        }
+    }
+    None
+}
+
+/// The hub for this checkout (no payload: it runs the app from the checkout) → dist/studio-hub, the executable
+/// the tests start by default.
+fn dist(root: &Path) -> Result<()> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let status = Command::new(&cargo)
+        .args(["build", "--release", "-p", "studio-hub", "--manifest-path"])
+        .arg(root.join("core").join("Cargo.toml"))
+        .status()
+        .with_context(|| format!("cannot run {cargo}"))?;
+    if !status.success() {
+        bail!("cargo build failed ({status})");
+    }
+    let exe = if cfg!(windows) { "studio-hub.exe" } else { "studio-hub" };
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| root.join("core").join("target"));
+    let dst = root.join("dist").join(exe);
+    fs::create_dir_all(root.join("dist"))?;
+    // Replace rather than overwrite in place: a running hub keeps its (unlinked) executable.
+    let _ = fs::remove_file(&dst);
+    fs::copy(target_dir.join("release").join(exe), &dst)?;
+    println!("▸ {}", rel(root, &dst));
+    Ok(())
+}
+
+fn rel(root: &Path, p: &Path) -> String {
+    p.strip_prefix(root).unwrap_or(p).display().to_string()
+}
+
+fn build(args: &[String]) {
+    let o = Opts::parse(args, &["smoke", "no-archives"]);
+    if let Some(extra) = o.rest.first() {
+        die(format!("unknown argument {extra:?}\n{USAGE}"));
+    }
+    let root = project_root();
+    let version = o.get("version").map(String::from).or_else(|| workspace_version(&root)).unwrap_or_else(|| die("no version: set --version or core/Cargo.toml"));
+    let github_ref = std::env::var("GITHUB_REF").unwrap_or_default();
+    let ref_name = std::env::var("GITHUB_REF_NAME").unwrap_or_default();
+    if github_ref.starts_with("refs/tags/v") && ref_name != format!("v{version}") {
+        die(format!("tag {ref_name} does not match version {version}"));
+    }
+
+    let wanted = match o.get("targets").unwrap_or("all") {
+        "all" => ALL_TARGETS.iter().map(|t| t.name.to_string()).collect::<Vec<_>>(),
+        "host" => vec![host_target().to_string()],
+        list => list.split(',').map(|s| s.trim().to_string()).collect(),
+    };
+    let targets: Vec<Target> = wanted
+        .iter()
+        .map(|n| *ALL_TARGETS.iter().find(|t| t.name == n).unwrap_or_else(|| die(format!("unknown target {n:?} ({})", names()))))
+        .collect();
+
+    let payload = root.join("core").join("payload").join("app.tar.gz");
+    let (n, size) = write_payload(&root, &payload).unwrap_or_else(|e| die(format!("payload: {e:#}")));
+    println!("▸ payload: {n} files, {:.1} MB → {}", size as f64 / 1e6, rel(&root, &payload));
+
+    let out_dir = root.join(o.get("out").unwrap_or("dist/release"));
+    let mut host_exe = None;
+    for t in &targets {
+        let name = format!("studio-hub-{version}-{}", t.name);
+        let stage = out_dir.join(&name);
+        let _ = fs::remove_dir_all(&stage);
+        fs::create_dir_all(&stage).unwrap_or_else(|e| die(e));
+        let exe = if t.os == Os::Windows { "studio-hub.exe" } else { "studio-hub" };
+        let start = Instant::now();
+        let built = cargo_build(&root, t, &version).unwrap_or_else(|e| die(format!("build {}: {e:#}", t.name)));
+        fs::copy(&built, stage.join(exe)).unwrap_or_else(|e| die(format!("copy {}: {e}", built.display())));
+        let mb = fs::metadata(stage.join(exe)).map(|m| m.len() as f64 / 1e6).unwrap_or(0.0);
+        println!("▸ {}: {} ({mb:.1} MB, {:.1}s)", t.name, rel(&root, &stage.join(exe)), start.elapsed().as_secs_f64());
+        fs::write(stage.join("QUICKSTART.txt"), quickstart(&version, t, exe)).unwrap_or_else(|e| die(e));
+        if !o.has("no-archives") {
+            let archive = pack(&out_dir, &name, t.os).unwrap_or_else(|e| die(format!("package {}: {e:#}", t.name)));
+            println!("  → {}", rel(&root, &archive));
+        }
+        if t.name == host_target() {
+            host_exe = Some(stage.join(exe));
+        }
+    }
+    if o.has("smoke") {
+        let Some(exe) = host_exe else { die(format!("--smoke needs the target for this machine ({})", host_target())) };
+        if !smoke::smoke(&exe) {
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `cargo build --release --features payload --target <triple>` of the core; returns the executable it made.
+fn cargo_build(root: &Path, t: &Target, version: &str) -> Result<PathBuf> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    // A cross target's standard library may be missing: rustup adds it (ignored without rustup).
+    let _ = Command::new("rustup").args(["target", "add", t.triple]).output();
+    let manifest = root.join("core").join("Cargo.toml");
+    let status = Command::new(&cargo)
+        .args(["build", "--release", "--locked", "-p", "studio-hub", "--features", "payload", "--target", t.triple, "--manifest-path"])
+        .arg(&manifest)
+        .env("STUDIO_VERSION", version)
+        .status()
+        .with_context(|| format!("cannot run {cargo}"))?;
+    if !status.success() {
+        bail!("cargo build failed ({status})");
+    }
+    let exe = if t.os == Os::Windows { "studio-hub.exe" } else { "studio-hub" };
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| root.join("core").join("target"));
+    let built = target_dir.join(t.triple).join("release").join(exe);
+    if !built.exists() {
+        bail!("{} was not built", built.display());
+    }
+    Ok(built)
+}
+
+/// What a release needs at run time, as app.tar.gz. Reproducible: sorted, fixed times and owners.
+pub fn write_payload(root: &Path, dst: &Path) -> Result<(usize, usize)> {
+    // The gst engine's bin/ is built on this machine (install.mjs) and gitignored; a release must never carry the
+    // builder's host binary under every target's payload.
+    let gst_bin = root.join("ext").join("gst").join("bin");
+    let mut list: Vec<(PathBuf, String)> = Vec::new();
+    fn walk(dir: &Path, as_: &str, gst_bin: &Path, list: &mut Vec<(PathBuf, String)>) -> Result<()> {
+        for entry in fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
+            let entry = entry?;
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let kind = entry.file_type()?;
+            let skip = if name == "node_modules" {
+                // only the vendored browser/Node packages ship
+                !path.ends_with(Path::new("public").join("vendor").join("node_modules"))
+            } else {
+                // A build folder (cargo marks its target folders with CACHEDIR.TAG) never ships.
+                path == gst_bin || name.starts_with('.') || name == "__pycache__" || (kind.is_dir() && path.join("CACHEDIR.TAG").exists())
+            };
+            if skip {
+                continue;
+            }
+            let as_name = format!("{as_}/{name}");
+            if kind.is_dir() {
+                walk(&path, &as_name, gst_bin, list)?;
+            } else if kind.is_file() {
+                list.push((path, as_name));
+            } else if kind.is_symlink() && fs::metadata(&path).map(|m| m.is_file()).unwrap_or(false) {
+                list.push((path, as_name));
+            }
+        }
+        Ok(())
+    }
+    for (dir, as_) in [
+        ("public", "public"),
+        ("ext", "ext"),
+        ("sdk/node", "sdk/node"),
+        ("files/ograf/graphics", "files/ograf/graphics"), // seeded into the working folder's files/ on first start
+        ("files/ograf/paper-shaders", "files/ograf/paper-shaders"), // the Paper Shaders graphics collection
+    ] {
+        walk(&root.join(dir), as_, &gst_bin, &mut list)?;
+    }
+    // `"type": "module"` for every JS file of the app, as in a checkout.
+    list.push((root.join("package.json"), "package.json".into()));
+    list.sort_by(|a, b| a.1.cmp(&b.1));
+
+    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    let mut tw = tar::Builder::new(gz);
+    for (src, name) in &list {
+        let data = fs::read(src).with_context(|| format!("read {}", src.display()))?;
+        let mut h = tar::Header::new_gnu();
+        h.set_size(data.len() as u64);
+        h.set_mode(if is_executable(src) { 0o755 } else { 0o644 });
+        h.set_mtime(0);
+        h.set_uid(0);
+        h.set_gid(0);
+        h.set_entry_type(tar::EntryType::Regular);
+        tw.append_data(&mut h, name, data.as_slice())?;
+    }
+    let bytes = tw.into_inner()?.finish()?;
+    if let Some(dir) = dst.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::write(dst, &bytes)?;
+    Ok((list.len(), bytes.len()))
+}
+
+#[cfg(unix)]
+fn is_executable(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(p).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_executable(p: &Path) -> bool {
+    // No executable bit on Windows: scripts with a shebang keep theirs in the archive.
+    fs::read(p).map(|b| b.starts_with(b"#!")).unwrap_or(false)
+}
+
+fn file_mode(p: &Path) -> u32 {
+    if is_executable(p) { 0o755 } else { 0o644 }
+}
+
+/// Makes <name>.zip (macOS, Windows) or <name>.tar.gz (Linux: keeps the executable bit) and its .sha256.
+pub fn pack(out_dir: &Path, name: &str, os: Os) -> Result<PathBuf> {
+    let stage = out_dir.join(name);
+    let mut entries: Vec<PathBuf> = fs::read_dir(&stage)?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_file()).collect();
+    entries.sort();
+    let (archive, bytes) = if os == Os::Linux {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let mut tw = tar::Builder::new(gz);
+        for p in &entries {
+            let data = fs::read(p)?;
+            let mut h = tar::Header::new_gnu();
+            h.set_size(data.len() as u64);
+            h.set_mode(file_mode(p));
+            h.set_mtime(fs::metadata(p)?.modified()?.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
+            h.set_entry_type(tar::EntryType::Regular);
+            tw.append_data(&mut h, format!("{name}/{}", p.file_name().unwrap().to_string_lossy()), data.as_slice())?;
+        }
+        (out_dir.join(format!("{name}.tar.gz")), tw.into_inner()?.finish()?)
+    } else {
+        let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for p in &entries {
+            let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).unix_permissions(file_mode(p));
+            zw.start_file(format!("{name}/{}", p.file_name().unwrap().to_string_lossy()), opts)?;
+            zw.write_all(&fs::read(p)?)?;
+        }
+        (out_dir.join(format!("{name}.zip")), zw.finish()?.into_inner())
+    };
+    fs::write(&archive, &bytes)?;
+    let sum = hex::encode(Sha256::digest(&bytes));
+    let base = archive.file_name().unwrap().to_string_lossy().to_string();
+    fs::write(archive.with_file_name(format!("{base}.sha256")), format!("{sum}  {base}\n"))?;
+    Ok(archive)
+}
+
+/// Archives the staged build folders downloaded from CI artifacts, leaving only the release archives (and their
+/// checksums) behind for the release job to publish.
+fn pack_dir(dir: &Path) -> Result<()> {
+    let mut found = 0;
+    let mut names: Vec<String> = fs::read_dir(dir)?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.starts_with("studio-hub-"))
+        .collect();
+    names.sort();
+    for name in names {
+        let Some(t) = ALL_TARGETS.iter().find(|t| name.ends_with(&format!("-{}", t.name))) else { continue };
+        let archive = pack(dir, &name, t.os)?;
+        println!("▸ {}", archive.file_name().unwrap().to_string_lossy());
+        fs::remove_dir_all(dir.join(&name))?;
+        found += 1;
+    }
+    if found == 0 {
+        return Err(anyhow!("no staged builds found in {}", dir.display()));
+    }
+    Ok(())
+}
+
+fn quickstart(version: &str, t: &Target, exe: &str) -> String {
+    let run = if t.os == Os::Windows { exe.to_string() } else { format!("./{exe}") };
+    let notes = match t.os {
+        Os::Macos => "First start on macOS
+  The app is ad-hoc signed, not notarized. If macOS refuses to open it after downloading, run once:
+    xattr -d com.apple.quarantine ./studio-hub",
+        Os::Windows => "First start on Windows
+  The app is not code-signed. If SmartScreen warns, choose \"More info\" → \"Run anyway\".
+  Allow it through the firewall so other computers (and Zenoh clients) can reach it.",
+        Os::Linux => "Linux\n  A static executable (musl): no glibc version requirements.",
+    };
+    let line = |cmd: String, what: &str| format!("  {cmd:<34} {what}\n");
+    let mut options = String::new();
+    options += &line(run.clone(), "start on http://localhost:8080, Zenoh on port 7447 (WebSocket 10000, REST 8000)");
+    options += &line(format!("{run} --port 8090"), "another port");
+    options += &line(format!("{run} --data ./data"), "where layouts and settings are saved (default ./data)");
+    options += &line(format!("{run} --files ./files"), "uploads and the bundled OGraf graphics (default ./files)");
+    options += &line(format!("{run} --connect tcp/host:7447"), "link to another hub's router");
+    options += &line(format!("{run} --help"), "all options");
+    format!(
+        "Studio Hub {version} ({name})
+One executable: the hub core, its Zenoh router (pub/sub, queryables, in-memory storage) and the app are all inside.
+
+{options}
+Then open http://localhost:8080 (or http://<this-computer>:8080 from other machines).
+
+Extensions
+  JavaScript extensions (the bundled ones) need Node.js 22 or newer: install it from nodejs.org, or put a
+  node executable next to studio-hub, or set STUDIO_NODE. Compiled extensions need nothing.
+{export}
+Folders created next to where you start it
+  data/   layouts, settings, extension state     files/  uploads and the bundled OGraf graphics (copied on first start)
+
+{notes}
+",
+        name = t.name,
+        export = line(format!("{run} --export-ext ./ext"), "copy the bundled extensions to customise them"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_target_has_a_unique_name_and_the_host_is_known() {
+        let mut names: Vec<_> = ALL_TARGETS.iter().map(|t| t.name).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), ALL_TARGETS.len());
+        assert!(ALL_TARGETS.iter().any(|t| t.name == host_target()), "host {} is a release target", host_target());
+    }
+
+    #[test]
+    fn the_version_is_the_workspace_package_version() {
+        let toml = "[workspace]\nmembers = [\".\"]\n\n[workspace.package]\nversion = \"2.3.4\"\n\n[package]\nversion = \"9.9.9\"\n";
+        assert_eq!(parse_workspace_version(toml).as_deref(), Some("2.3.4"));
+        assert_eq!(parse_workspace_version("[package]\nversion = \"1.0.0\"\n"), None);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
+        assert_eq!(workspace_version(root).as_deref(), Some(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn quickstart_names_the_zenoh_ports_and_no_nats() {
+        let t = ALL_TARGETS[0];
+        let q = quickstart("9.9.9", &t, "studio-hub");
+        assert!(q.contains("Studio Hub 9.9.9 (macos-arm64)"));
+        assert!(q.contains("7447") && q.contains("--connect tcp/host:7447"));
+        assert!(!q.to_lowercase().contains("nats"));
+    }
+
+    #[test]
+    fn pack_writes_the_archive_and_its_checksum() {
+        let dir = std::env::temp_dir().join(format!("studio-release-test-{}", std::process::id()));
+        let stage = dir.join("studio-hub-1.0.0-linux-amd64");
+        fs::create_dir_all(&stage).unwrap();
+        fs::write(stage.join("studio-hub"), b"exe").unwrap();
+        fs::write(stage.join("QUICKSTART.txt"), b"hi").unwrap();
+        pack_dir(&dir).unwrap();
+        let archive = dir.join("studio-hub-1.0.0-linux-amd64.tar.gz");
+        let sum = fs::read_to_string(dir.join("studio-hub-1.0.0-linux-amd64.tar.gz.sha256")).unwrap();
+        assert_eq!(sum, format!("{}  studio-hub-1.0.0-linux-amd64.tar.gz\n", hex::encode(Sha256::digest(fs::read(&archive).unwrap()))));
+        assert!(!stage.exists(), "the staged folder is removed");
+        let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(&archive).unwrap()));
+        let mut names: Vec<String> = ar.entries().unwrap().map(|e| e.unwrap().path().unwrap().display().to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["studio-hub-1.0.0-linux-amd64/QUICKSTART.txt", "studio-hub-1.0.0-linux-amd64/studio-hub"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

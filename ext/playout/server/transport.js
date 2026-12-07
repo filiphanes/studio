@@ -1,6 +1,6 @@
 /**
  * A layer's clip transport → the engine's Transport record.
- * Pure: it returns the record, or the `{ key, value }` list for `gst.producer.<ly=<c>=<n>=<side>>.transport`
+ * Pure: it returns the record, or the `{ key, value }` list for `gst/producer/<ly=<c>=<n>=<side>>/transport`
  * (a whole key, not a prop group), and does no I/O.
  *
  * The record uses the field names of `public/media-channel.js` (`file`, `paused`, `position`, `startedAt`,
@@ -13,7 +13,7 @@
  *   state, passed in by the caller (0 when it is unknown: the playhead then stays at `position`, as
  *   `mediaElapsed` treats a record without an origin); `duration` is the media's, when the caller knows it.
  *   Missing keys are the `MEDIA_DEFAULTS` values: playing, at 0, no loop, speed 1, no trim.
- * - **`media` input:** a `playout.input.<i>` of kind `media` follows its media channel's `live` record
+ * - **`media` input:** a `playout/input/<i>` of kind `media` follows its media channel's `live` record
  *   (`inputTransport`, on the input graph's own key): the record supplies `file` and the whole transport, origin
  *   included, and its `blank` is folded into `paused` (`mediaElapsed` holds a blank record like a paused one). A
  *   layer that follows a Media channel plays such an input. The engine's EOS rule then
@@ -29,11 +29,11 @@ const num = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : 
 const bool = (v, fallback) => (typeof v === 'boolean' ? v : fallback);
 
 /** The transport key of a layer side's producer graph. */
-export const transportKey = (channel, layer, side) => `gst.producer.${layerProducerId(channel, layer, side)}.transport`;
+export const transportKey = (channel, layer, side) => `gst/producer/${layerProducerId(channel, layer, side)}/transport`;
 /** The transport key of an input graph (a media input follows its media channel's live record). */
-export const inputTransportKey = (input) => `gst.producer.${inputProducerId(input)}.transport`;
+export const inputTransportKey = (input) => `gst/producer/${inputProducerId(input)}/transport`;
 /** The media input's own audio fader (the graph's `fader` element), used to mute a held last frame. */
-export const inputVolumeKey = (input) => `gst.producer.${inputProducerId(input)}.volume`;
+export const inputVolumeKey = (input) => `gst/producer/${inputProducerId(input)}/volume`;
 /** How much of the tail a held video loops (s): about two frames at 50 fps. */
 export const INPUT_HOLD_SECONDS = 0.04;
 
@@ -71,7 +71,7 @@ function liveTransport(live) {
 }
 
 /**
- * The transport of a media input (`playout.input.<i>` kind `media`), or null for any other input / no file.
+ * The transport of a media input (`playout/input/<i>` kind `media`), or null for any other input / no file.
  * A non-looping video at its out point holds its last frame by looping a short tail (the graph's audio is muted
  * by `inputVolumeKey` while it holds); the transport keeps the original `startedAt`, so the derived value is
  * stable until the Media channel changes.

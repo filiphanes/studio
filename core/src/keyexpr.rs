@@ -1,0 +1,129 @@
+//! Key expression rules, identical to public/keyexpr.js (browser panels and Node backends use that file, checked
+//! against the same cases): chunks are separated by "/"; in patterns "*" matches exactly one chunk and "**" zero
+//! or more chunks (Zenoh's semantics). `$`, `?` and `#` are never part of a key (Zenoh reserves them).
+
+/// A valid key or (with `wildcards`) pattern: non-empty chunks without whitespace or reserved characters, "*" and
+/// "**" only as whole chunks, and never "**/**" (Zenoh's canonical form).
+pub fn is_valid_key(s: &str, wildcards: bool) -> bool {
+    if s.is_empty() || s.len() > 1024 {
+        return false;
+    }
+    let mut prev_double = false;
+    for chunk in s.split('/') {
+        if chunk.is_empty() || chunk.chars().any(|c| c.is_whitespace() || c == '$' || c == '?' || c == '#') {
+            return false;
+        }
+        if chunk.contains('*') {
+            if !wildcards || (chunk != "*" && chunk != "**") || (chunk == "**" && prev_double) {
+                return false;
+            }
+        }
+        prev_double = chunk == "**";
+    }
+    true
+}
+
+/// Matches a valid pattern against a key.
+pub fn match_key(pattern: &str, key: &str) -> bool {
+    if pattern == key || pattern == "**" {
+        return true;
+    }
+    let p: Vec<&str> = pattern.split('/').collect();
+    let k: Vec<&str> = key.split('/').collect();
+    match_chunks(&p, &k)
+}
+
+fn match_chunks(p: &[&str], k: &[&str]) -> bool {
+    match p.first() {
+        None => k.is_empty(),
+        Some(&"**") => {
+            let rest = &p[1..];
+            if rest.is_empty() {
+                return true;
+            }
+            (0..=k.len()).any(|i| match_chunks(rest, &k[i..]))
+        }
+        Some(&chunk) => !k.is_empty() && (chunk == "*" || chunk == k[0]) && match_chunks(&p[1..], &k[1..]),
+    }
+}
+
+/// Whether `pattern` matches `key` or any key under it: "media/*/live" covers "media/main/live" and
+/// "media/main/live/title".
+pub fn covers(pattern: &str, key: &str) -> bool {
+    if match_key(pattern, key) {
+        return true;
+    }
+    let p: Vec<&str> = pattern.split('/').collect();
+    let k: Vec<&str> = key.split('/').collect();
+    // The key continues under a match of the whole pattern: some prefix of the key matches it.
+    (1..k.len()).any(|n| match_chunks(&p, &k[..n]))
+}
+
+/// One chunk of a KV key: letters, digits and - _ = . (no separator, wildcard, whitespace or punctuation).
+/// Boundary check for an id a client supplies (hub/layout/reset's id), so "<prefix>/"+s names exactly one key.
+pub fn is_key_chunk(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 255 && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'=' | b'.'))
+}
+
+/// A KV key: a valid key (no wildcards) whose every chunk is in the KV alphabet.
+pub fn is_valid_kv_key(key: &str) -> bool {
+    is_valid_key(key, false) && key.split('/').all(is_key_chunk)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validity() {
+        for ok in ["a", "a/b", "lyrics/index", "media/main/live", "a-b_c/d.e"] {
+            assert!(is_valid_key(ok, false), "{ok}");
+        }
+        for bad in ["", "a//b", "/a", "a/", "a b", "a/*", "a/**", "a$b", "a?b", "a#b"] {
+            assert!(!is_valid_key(bad, false), "{bad}");
+        }
+        for ok in ["*", "**", "a/*", "a/**", "a/*/c", "**/c", "a/**/c"] {
+            assert!(is_valid_key(ok, true), "{ok}");
+        }
+        for bad in ["a*", "a/b*", "***", "**/**", "a/**/**"] {
+            assert!(!is_valid_key(bad, true), "{bad}");
+        }
+    }
+
+    #[test]
+    fn matching() {
+        assert!(match_key("a/*", "a/b"));
+        assert!(!match_key("a/*", "a/b/c"));
+        assert!(!match_key("a/*", "a"));
+        assert!(match_key("a/**", "a/b/c"));
+        assert!(match_key("a/**", "a"));
+        assert!(match_key("**", "x/y"));
+        assert!(match_key("a/**/c", "a/c"));
+        assert!(match_key("a/**/c", "a/b/x/c"));
+        assert!(!match_key("a/**/c", "a/b/x/d"));
+        assert!(match_key("*/b", "a/b"));
+        assert!(!match_key("a/b", "a/b/c"));
+    }
+
+    #[test]
+    fn covering() {
+        assert!(covers("media/*/live", "media/main/live"));
+        assert!(covers("media/*/live", "media/main/live/title"));
+        assert!(!covers("media/*/live", "media/main/file"));
+        assert!(covers("displays/status", "displays/status/x/y"));
+        assert!(!covers("displays/status", "displays/statusx"));
+        assert!(!covers("a/b/c", "a/b"));
+    }
+
+    #[test]
+    fn kv_keys() {
+        assert!(is_valid_kv_key("layout/worship"));
+        assert!(is_valid_kv_key("ograf/main/lower-third/data/name"));
+        assert!(!is_valid_kv_key("layout/wor ship"));
+        assert!(!is_valid_kv_key("layout/*"));
+        assert!(!is_valid_kv_key("a/b%c"));
+        assert!(is_key_chunk("worship"));
+        assert!(!is_key_chunk("a/b"));
+        assert!(!is_key_chunk(""));
+    }
+}

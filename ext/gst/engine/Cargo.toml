@@ -30,11 +30,8 @@ gst-plugin-fallbackswitch = "0.15.4"
 # `publish = false` upstream). It pulls `strom-dsp` 0.2.4 in itself. The library name is `gststromdsp`,
 # and it is registered statically in main.rs like the plugins above. Never a branch: a revision.
 gst-plugin-stromdsp = { git = "https://github.com/Eyevinn/strom-dsp", rev = "3309b00f360a4094b7bc9aae48c229e74febfe81" }
-async-nats = "0.53"
-# Not on the dependency list, but required to consume async-nats subscriptions at all:
-# its Subscriber is only a futures Stream (no inherent recv/next), and async-nats documents
-# futures_util::StreamExt for it. Remove if the list is amended.
-futures-util = "0.3"
+# The bus: a Zenoh client of the hub's router over TCP (the hub embeds zenohd 1.10.2; keep the versions equal).
+zenoh = { version = "=1.10.2", default-features = false, features = ["transport_tcp"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -56,3 +53,10 @@ dispatch2 = "0.3"
 
 [lints.cargo]
 unused_dependencies = "allow"
+
+# Dev/test builds of the GStreamer bindings and their C dependencies are what balloon the target
+# folder (tens of GB of debug info and incremental artifacts); keep them small. install.mjs builds
+# --release, which is unaffected.
+[profile.dev]
+debug = 0
+incremental = false

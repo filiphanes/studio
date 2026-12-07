@@ -1,7 +1,7 @@
 /**
- * Displays backend: launches and supervises one browser window per `channel.displays.<id>` record on the
+ * Displays backend: launches and supervises one browser window per `channel/displays/<id>` record on the
  * hub machine. Chromium uses CDP placement (flags fallback); Safari/Firefox use the direct runner.
- * Live state is `displays.status`; commands are `command.displays.*`.
+ * Live state is `displays/status`; commands are `command/displays/*`.
  * Modules: ./server/{browsers,screens,cdp-runner,flags-runner,direct-runner,manager}.js.
  * Placement, detection and status: README "Displays (multi-screen output windows)".
  */

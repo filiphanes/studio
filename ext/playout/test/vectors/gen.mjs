@@ -11,7 +11,7 @@
  * The engine's Rust ports (tween.rs, transport.rs) are tested against these files. The run
  * is deterministic — no clock, no randomness — so two runs write byte-identical files;
  * re-run `node ext/playout/test/vectors/gen.mjs` whenever ext/playout/easing.js or the case list changes
- * and commit the result. The file is a plain script: `npm test` does not collect it
+ * and commit the result. The file is a plain script: `node --test` does not collect it
  * (the test-runner name patterns never match gen.mjs), so a test run never rewrites the
  * fixtures.
  */

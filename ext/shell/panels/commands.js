@@ -7,7 +7,7 @@ import { commandText, extensionTitle } from '@studio/extensions';
 import * as commands from '@studio/commands';
 import { useStyle } from '../common.js';
 
-export const icon = 'actions'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'actions'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'system';
 
 const { div, span, button, label, kbd } = van.tags;

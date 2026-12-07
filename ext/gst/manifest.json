@@ -2,11 +2,11 @@
   "id": "gst",
   "name": "GStreamer Engine",
   "version": "0.1.0",
-  "description": "The GStreamer engine of the playout server: a declarative pipeline host behind the gst.* keys. Desired graphs and element properties are written as parameters and the engine reconciles its running pipelines to them, reporting status, devices and streams. The Rust backend gst-host needs GStreamer 1.24+ and stays off until an operator enables it.",
+  "description": "The GStreamer engine of the playout server: a declarative pipeline host behind the gst/* keys. Desired graphs and element properties are written as parameters and the engine reconciles its running pipelines to them, reporting status, devices and streams. The Rust backend gst-host needs GStreamer 1.24+ and stays off until an operator enables it.",
   "i18n": {
     "sk": {
       "name": "GStreamer engine",
-      "description": "GStreamer engine playout servera: deklaratívny hostiteľ pipeline za kľúčmi gst.*. Žiadané grafy a vlastnosti prvkov sa zapisujú ako parametre a engine ich premieta do bežiacich pipeline, pričom hlási stav, zariadenia a prúdy. Rustový backend gst-host potrebuje GStreamer 1.24+ a zostane vypnutý, kým ho operátor nepovolí."
+      "description": "GStreamer engine playout servera: deklaratívny hostiteľ pipeline za kľúčmi gst/*. Žiadané grafy a vlastnosti prvkov sa zapisujú ako parametre a engine ich premieta do bežiacich pipeline, pričom hlási stav, zariadenia a prúdy. Rustový backend gst-host potrebuje GStreamer 1.24+ a zostane vypnutý, kým ho operátor nepovolí."
     }
   },
   "author": "Studio",
@@ -636,60 +636,60 @@
     }
   },
   "properties": {
-    "gst.producer.*": {
+    "gst/producer/*": {
       "$ref": "#/$defs/producerSpec",
       "persist": false
     },
-    "gst.producer.*.transport": {
+    "gst/producer/*/transport": {
       "$ref": "#/$defs/transport",
       "persist": false
     },
-    "gst.producer.*.status": {
+    "gst/producer/*/status": {
       "$ref": "#/$defs/graphStatus",
       "persist": false,
       "readOnly": true
     },
-    "gst.channel.*": {
+    "gst/channel/*": {
       "$ref": "#/$defs/channelSpec",
       "persist": false
     },
-    "gst.channel.*.status": {
+    "gst/channel/*/status": {
       "$ref": "#/$defs/graphStatus",
       "persist": false,
       "readOnly": true
     },
-    "gst.consumer.*": {
+    "gst/consumer/*": {
       "$ref": "#/$defs/consumerSpec",
       "persist": false
     },
-    "gst.consumer.*.status": {
+    "gst/consumer/*/status": {
       "$ref": "#/$defs/graphStatus",
       "persist": false,
       "readOnly": true
     },
-    "gst.status": {
+    "gst/status": {
       "$ref": "#/$defs/engineStatus",
       "persist": false,
       "readOnly": true
     },
-    "gst.devices": {
+    "gst/devices": {
       "$ref": "#/$defs/devices",
       "persist": false,
       "readOnly": true
     },
-    "gst.producer.*.volume": {
+    "gst/producer/*/volume": {
       "type": "number",
       "titleKey": "schemas.producer.volume",
       "minimum": 0,
       "maximum": 10,
       "persist": false
     },
-    "gst.channel.*.layer.*": {
+    "gst/channel/*/layer/*": {
       "type": "object",
       "titleKey": "schemas.channel.layerRuntime",
       "persist": false
     },
-    "gst.channel.*.master": {
+    "gst/channel/*/master": {
       "type": "object",
       "titleKey": "schemas.channel.masterRuntime",
       "persist": false

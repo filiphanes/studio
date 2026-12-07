@@ -11,26 +11,26 @@
  * A command is a named state transition an operator triggers (Next verse, Blackout, Stop all): `run` changes
  * state — it writes parameters (ctx.params.set) — and its return value is the reply, but only when the manifest
  * declares an `output` for it (otherwise the reply is null). Running a command is a
- * request on `command.<ext>.<id>`, served here as an endpoint of the extension's NATS service: the caller gets
+ * request on `command/<ext>/<id>`, served here as a queryable of the extension's service: the caller gets
  * the reply, or the error at once when no backend serves it, so an operator's GO never disappears silently.
  * `arg` is the context a panel or cue forwards (a channel id, a verse), or null.
  *
  * The declaration is the manifest's and nothing is written to KV: browsers list an extension's declared commands
- * while its status record (`ext.<id>`) says it is running, so a crashed backend leaves nothing stale. `input` is
+ * while its status record (`ext/<id>`) says it is running, so a crashed backend leaves nothing stale. `input` is
  * the argument's JSON Schema (checked and coerced before `run`; an invalid argument fails with code 400 and never
  * reaches it), `output` describes the reply, `keys`/`scope` are the default shortcut and where it applies,
  * `safe`/`idempotent` say what running it twice does. Titles and descriptions are locale keys
  * `commands.<id>[.description]` in the extension's catalog. A command missing from the manifest can still be
- * served (any NATS client may request it), but no station lists it.
+ * served (any Zenoh client may request it), but no station lists it.
  */
 import { coerce, deref } from '../../public/schema-registry.js';
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
-export function createCommands(info, bus, manifest = {}) {
+export function createCommands(info, bus, manifest = {}, { settled } = {}) {
   const declared = manifest.commands ?? manifest; // a manifest, or a bare command map (tests)
   const served = new Map(); // id → stop serving
-  const subject = (id) => `command.${info.id}.${id}`;
+  const subject = (id) => `command/${info.id}/${id}`;
   const checked = (def) => async (arg) => {
     let value = arg ?? null;
     // The input may `$ref` a manifest-wide `$defs` entry; validate against the resolved schema.
@@ -47,6 +47,8 @@ export function createCommands(info, bus, manifest = {}) {
       value = res.value;
     }
     const result = await def.run(value);
+    // The caller reads what the command wrote as soon as it has the reply: store those writes first.
+    if (settled) await settled();
     return def.output ? (result ?? null) : null;
   };
 

@@ -6,7 +6,7 @@ import { t } from '@studio/i18n';
 import { isInternal } from '@studio/bus';
 import { copyText, pad, useStyle } from '../common.js';
 
-export const icon = 'bus'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'bus'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'system';
 
 const { label } = van.tags;
@@ -16,7 +16,7 @@ export function mount(el, ctx) {
   const MAX = 250;
   let pending = []; // received since the last render (raw data; serialized lazily)
   let seq = 0;
-  let pattern = ctx.state.get().pattern ?? '>';
+  let pattern = ctx.state.get().pattern ?? '**';
   let paused = false;
   let count = 0;
   let off = null;
@@ -56,7 +56,7 @@ export function mount(el, ctx) {
     store: 'busCols',
     columns: [
       { id: 'time', title: t('mon.time'), width: '106px', mono: true, sortable: true, value: (r) => r.id, cell: (r) => r.ts, className: 'mon-time' },
-      { id: 'subject', title: t('mon.subject'), width: 'minmax(90px, 28%)', mono: true, sortable: true, value: (r) => r.subject, cell: (r) => r.subject, className: 'mon-subject' },
+      { id: 'key', title: t('mon.subject'), width: 'minmax(90px, 28%)', mono: true, sortable: true, value: (r) => r.key, cell: (r) => r.key, className: 'mon-key' },
       {
         id: 'data',
         title: t('mon.data'),
@@ -74,7 +74,7 @@ export function mount(el, ctx) {
       width: '64px',
       title: '',
       cell: (r) => [
-        { icon: 'crosshair', title: t('mon.usePattern'), onClick: () => applyPattern(r.subject) },
+        { icon: 'crosshair', title: t('mon.usePattern'), onClick: () => applyPattern(r.key) },
         {
           icon: 'copy',
           title: t('table.copy'),
@@ -101,14 +101,14 @@ export function mount(el, ctx) {
   const subscribe = () => {
     off?.();
     try {
-      // NATS's own traffic also matches wildcards (see isInternal); it is listed only for a pattern starting with "$".
-      const hideInternal = !pattern.startsWith('$');
-      off = ctx.bus.subscribe(pattern, (data, subject) => {
-        if (hideInternal && isInternal(subject, data)) return;
+      // Zenoh's admin space (@/…, see isInternal) is listed only for a pattern starting with "@".
+      const hideInternal = !pattern.startsWith('@');
+      off = ctx.bus.subscribe(pattern, (data, key) => {
+        if (hideInternal && isInternal(key)) return;
         count++;
         if (paused) return;
         const d = new Date();
-        pending.push({ id: ++seq, ts: `${d.toTimeString().slice(0, 8)}.${pad(d.getMilliseconds(), 3)}`, subject, data });
+        pending.push({ id: ++seq, ts: `${d.toTimeString().slice(0, 8)}.${pad(d.getMilliseconds(), 3)}`, key, data });
         if (pending.length > MAX * 4) pending = pending.slice(-MAX);
         render();
       });
@@ -118,9 +118,9 @@ export function mount(el, ctx) {
   };
 
   van.add(el, table.el);
-  // Header: [subject pattern][msg/s] [❚❚][⌫]
+  // Header: [key pattern][msg/s] [❚❚][⌫]
   const applyPattern = (v) => {
-    const next = String(v).trim() || '>';
+    const next = String(v).trim() || '**';
     if (next === pattern) return;
     pattern = next;
     ctx.state.set({ pattern });
@@ -129,7 +129,7 @@ export function mount(el, ctx) {
     if (patternInput && patternInput.value !== next) patternInput.value = next;
     subscribe();
   };
-  patternInput = ctx.header.addInput({ value: pattern, placeholder: '>', title: t('mon.patternTitle'), mono: true, onSubmit: applyPattern });
+  patternInput = ctx.header.addInput({ value: pattern, placeholder: '**', title: t('mon.patternTitle'), mono: true, onSubmit: applyPattern });
   patternInput.el.addEventListener('change', () => applyPattern(patternInput.value)); // also on blur
   const rateText = ctx.header.addText(t('mon.rate', { n: 0 }), { mono: true });
   subscribe();

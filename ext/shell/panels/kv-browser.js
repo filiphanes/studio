@@ -8,7 +8,7 @@ import { applyAtPath, isReadOnly, pathKey } from '@studio/schema-registry';
 import { onSchemasChange, schemaFor, schemaT } from '@studio/schemas';
 import { copyText, useStyle } from '../common.js';
 
-export const icon = 'kv'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'kv'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'system';
 
 const { div, button, label, pre } = van.tags;
@@ -308,7 +308,7 @@ export function mount(el, ctx) {
   ctx.header.addButton({ icon: 'expand', title: t('kv.expandAll'), onClick: () => table.expandAll() });
   ctx.header.addButton({ icon: 'collapse', title: t('kv.collapseAll'), onClick: () => table.collapseAll() });
 
-  ctx.kv.watch('>', (key, value, meta) => {
+  ctx.kv.watch('**', (key, value, meta) => {
     if (value === undefined) {
       entries.delete(key);
       details.delete(key);

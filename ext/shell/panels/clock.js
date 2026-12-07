@@ -4,7 +4,7 @@ import { cx } from '@studio/ui-kit';
 import { t, formatDate } from '@studio/i18n';
 import { fmtDuration, pad, useStyle } from '../common.js';
 
-export const icon = 'clock'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'clock'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'monitor';
 
 const { div, label } = van.tags;
@@ -51,7 +51,7 @@ export function mount(el, ctx) {
   };
   tick();
 
-  const putTimer = (t) => ctx.kv.write('timer.onair', t);
+  const putTimer = (t) => ctx.kv.write('timer/onair', t);
   const startBtn = ctx.header.addButton({
     icon: 'play',
     label: t('clock.start'),
@@ -67,7 +67,7 @@ export function mount(el, ctx) {
     startBtn.setActive(timer.val.running);
     startBtn.setLabel(t(timer.val.running ? 'clock.stop' : 'clock.start'));
   };
-  ctx.kv.watch('timer.onair', (_k, v) => setTimer(v));
+  ctx.kv.watch('timer/onair', (_k, v) => setTimer(v));
   return () => {
     cancelAnimationFrame(raf);
     io.disconnect();

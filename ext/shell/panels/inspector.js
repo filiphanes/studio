@@ -9,7 +9,7 @@
  * extension swaps it. An item no extension edits but that names one KV record (`address`) gets the record's
  * declared schema as a form, so a parameter is editable the moment its extension declares it.
  */
-export const icon = 'sliders'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'sliders'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'inspect';
 import { contributions, extensionInfo, onExtensionsChange } from '@studio/extensions';
 import { recordForm } from '@studio/schema-form';

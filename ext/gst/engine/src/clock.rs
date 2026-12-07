@@ -1,4 +1,4 @@
-//! The hub clock. The hub answers `hub.time` with its wall clock in ms. This module
+//! The hub clock. The hub answers `hub/time` (a queryable) with its wall clock in ms. This module
 //! samples it NTP-style, keeps the offset from this process's monotonic clock, and maps hub
 //! milliseconds onto pipeline running time. The rule is the one in `public/bus-client.js`: the reply
 //! is taken to be at the middle of the round trip, and the lowest round trip of the last `WINDOW`
@@ -74,34 +74,34 @@ pub fn hub_ms_to_running_time(hub_ms: f64, offset_ms: f64, base_time_ns: u64) ->
 
 /// Samples the hub clock for the life of the engine: a burst at start, then one sample every
 /// `PERIOD`. Each sample that is the best of the window is published on `out`.
-pub async fn run(client: async_nats::Client, out: watch::Sender<Option<ClockSample>>) {
+pub async fn run(bus: crate::kv::Bus, out: watch::Sender<Option<ClockSample>>) {
     let mut window = ClockWindow::default();
     for _ in 0..BURST {
-        sample(&client, &mut window, &out).await;
+        sample(&bus, &mut window, &out).await;
         tokio::time::sleep(BURST_GAP).await;
     }
     loop {
         tokio::time::sleep(PERIOD).await;
-        sample(&client, &mut window, &out).await;
+        sample(&bus, &mut window, &out).await;
     }
 }
 
 async fn sample(
-    client: &async_nats::Client,
+    bus: &crate::kv::Bus,
     window: &mut ClockWindow,
     out: &watch::Sender<Option<ClockSample>>,
 ) {
     let sent_ms = local_ms();
-    let reply = tokio::time::timeout(REQUEST_TIMEOUT, client.request("hub.time", "".into())).await;
+    let reply = tokio::time::timeout(REQUEST_TIMEOUT, bus.request_json("hub/time", REQUEST_TIMEOUT)).await;
     let received_ms = local_ms();
     let hub_ms = match reply {
-        Ok(Ok(message)) => serde_json::from_slice::<f64>(&message.payload).ok(),
+        Ok(Ok(value)) => value.as_f64(),
         Ok(Err(err)) => {
-            tracing::debug!(%err, "hub.time failed");
+            tracing::debug!(%err, "hub/time failed");
             None
         }
         Err(_) => {
-            tracing::debug!("hub.time timed out");
+            tracing::debug!("hub/time timed out");
             None
         }
     };

@@ -58,7 +58,7 @@ pub struct ProducerSpec {
 }
 
 impl ProducerSpec {
-    /// The id must be one KV key token: it becomes `gst.producer.<id>` and `prod=<id>=v`.
+    /// The id must be one KV key token: it becomes `gst/producer/<id>` and `prod=<id>=v`.
     pub fn validate(&self) -> anyhow::Result<()> {
         ensure!(!self.id.is_empty(), "a producer has no id");
         ensure!(

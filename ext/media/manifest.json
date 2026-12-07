@@ -14,9 +14,9 @@
     "rundown.cue": {
       "media": {
         "icon": "media",
-        "address": "media.{channel}.file",
+        "address": "media/{channel}/file",
         "value": "",
-        "match": "media.>",
+        "match": "media/**",
         "order": 30,
         "show": "file",
         "duration": "media",
@@ -26,7 +26,7 @@
   },
   "backend": "backend.js",
   "properties": {
-    "channel.media.*": {
+    "channel/media/*": {
       "type": "object",
       "titleKey": "schemas.channel",
       "required": [
@@ -64,33 +64,33 @@
         }
       }
     },
-    "media.*.file": {
+    "media/*/file": {
       "type": "string",
       "minLength": 1,
       "titleKey": "schemas.file",
       "descriptionKey": "schemas.file.description"
     },
-    "media.*.paused": {
+    "media/*/paused": {
       "type": "boolean",
       "titleKey": "schemas.paused",
       "descriptionKey": "schemas.paused.description"
     },
-    "media.*.blank": {
+    "media/*/blank": {
       "type": "boolean",
       "titleKey": "schemas.blank",
       "descriptionKey": "schemas.blank.description"
     },
-    "media.*.position": {
+    "media/*/position": {
       "type": "number",
       "minimum": 0,
       "titleKey": "schemas.position",
       "descriptionKey": "schemas.position.description"
     },
-    "media.*.loop": {
+    "media/*/loop": {
       "type": "boolean",
       "titleKey": "schemas.loop"
     },
-    "media.*.volume": {
+    "media/*/volume": {
       "type": "number",
       "minimum": 0,
       "maximum": 100,
@@ -98,7 +98,7 @@
       "descriptionKey": "schemas.volume.description",
       "default": 100
     },
-    "media.*.speed": {
+    "media/*/speed": {
       "type": "number",
       "minimum": 0.25,
       "maximum": 4,
@@ -106,25 +106,25 @@
       "descriptionKey": "schemas.speed.description",
       "default": 1
     },
-    "media.*.in": {
+    "media/*/in": {
       "type": "number",
       "minimum": 0,
       "titleKey": "schemas.in",
       "descriptionKey": "schemas.in.description"
     },
-    "media.*.out": {
+    "media/*/out": {
       "type": "number",
       "minimum": 0,
       "titleKey": "schemas.out",
       "descriptionKey": "schemas.out.description"
     },
-    "media.*.duration": {
+    "media/*/duration": {
       "type": "number",
       "minimum": 0,
       "titleKey": "schemas.duration",
       "descriptionKey": "schemas.duration.description"
     },
-    "media.*.live": {
+    "media/*/live": {
       "type": "object",
       "readOnly": true,
       "titleKey": "schemas.live",

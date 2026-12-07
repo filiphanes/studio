@@ -1,6 +1,6 @@
 /**
  * Shared by the OGraf panels (browser, sources, compositor, preview) and the Inspector's source editor
- * (inspect/source.js): API client, the selection, field subjects, declared live-record link suggestions and
+ * (inspect/source.js): API client, the selection, field keys, declared live-record link suggestions and
  * styles. The selected source is the layout's selection (`ctx.selection`, kind `ograf.source`, channel = its
  * renderer), so a source picked in Sources or the Compositor opens in the Inspector of the same layout.
  */
@@ -73,9 +73,9 @@ export const fieldAddress = (renderer, source, key) => dataKey(renderer, source,
 export function ograf(ctx) {
   ctx.ui.injectCss('ograf-panels', CSS);
   const selection = ografSelection(ctx);
-  // Owner operations are requests to the backend's NATS endpoints `ograf.<op>`. A rejection carries the
+  // Owner operations are requests to the backend's endpoints `ograf/<op>`. A rejection carries the
   // service error code in `.code` (400, 404, …); with no `.code` the backend is down or the bus offline.
-  const api = (op, data = {}, timeout = 10_000) => ctx.bus.request(`ograf.${op}`, data, { timeout });
+  const api = (op, data = {}, timeout = 10_000) => ctx.bus.request(`ograf/${op}`, data, { timeout });
   const fail = (err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error');
 
   // graphics list (cached per panel, refreshed when the backend rescans)
@@ -90,7 +90,7 @@ export function ograf(ctx) {
       for (const fn of graphicSubs) fn(graphics, err);
     }
   };
-  ctx.bus.subscribe('event.ograf.graphics', () => {
+  ctx.bus.subscribe('event/ograf/graphics', () => {
     full.clear();
     loadGraphics();
   });
@@ -109,11 +109,11 @@ export function ograf(ctx) {
       for (const fn of presetSubs) fn(presets, err);
     }
   };
-  ctx.bus.subscribe('event.ograf.presets', () => loadPresets());
+  ctx.bus.subscribe('event/ograf/presets', () => loadPresets());
   ctx.bus.on?.('status', (s) => s === 'online' && loadPresets());
 
   // Link suggestions come from the read-only records extensions declare; public/schemas.js resolves them to
-  // concrete keys (a wildcard record such as media.*.live is one per channel), so a new presenter needs only
+  // concrete keys (a wildcard record such as media/*/live is one per channel), so a new presenter needs only
   // its own manifest and catalog, never an OGraf change.
   const sourceSubs = new Set();
   const notifySources = () => {
@@ -124,7 +124,7 @@ export function ograf(ctx) {
   const syncRecordWatches = () => {
     for (const rec of linkRecords()) {
       if (!rec.pattern.includes('*')) continue;
-      for (const pattern of [rec.pattern, `channel.${rec.extId}.*`]) {
+      for (const pattern of [rec.pattern, `channel/${rec.extId}/*`]) {
         if (recordWatches.has(pattern)) continue;
         recordWatches.add(pattern);
         ctx.kv.watch(pattern, notifySources);
@@ -167,7 +167,7 @@ export function ograf(ctx) {
       return full.get(id);
     },
     /** Live channel definitions: fn([{ id, name, width, height, frameRate, renderType }]) from the renderer
-     *  instances (channel.ograf.<id>; the watch replays them, so no separate initial fetch is needed). The
+     *  instances (channel/ograf/<id>; the watch replays them, so no separate initial fetch is needed). The
      *  selection's renderer is kept valid: it names the channel that owns the selected source. */
     onRenderers: (fn) =>
       watchRenderers(ctx.kv, (list) => {
@@ -175,7 +175,7 @@ export function ograf(ctx) {
         fn(list);
       }),
     /** Add or edit a channel (an instance record), or remove it (cfg null). */
-    putRenderer: (id, cfg) => put(`channel.ograf.${id}`, cfg ?? undefined),
+    putRenderer: (id, cfg) => put(`channel/ograf/${id}`, cfg ?? undefined),
     /** Live state of a renderer: (state) => … on every change (assembled from its keys, see ./state.js). */
     watchRenderer(rid, fn) {
       return watchRendererState(ctx.kv, rid, fn);
@@ -196,8 +196,8 @@ export function ograf(ctx) {
     },
     onLinks(fn) {
       sourceSubs.add(fn);
-      // Links are source keys (ograf.<r>.<s>.link.<field>); declared live records add suggestions.
-      const offLinks = ctx.kv.watch('ograf.*.*.link.*', () => sourceSubs.forEach((f) => f()));
+      // Links are source keys (ograf/<r>/<s>/link/<field>); declared live records add suggestions.
+      const offLinks = ctx.kv.watch('ograf/*/*/link/*', () => sourceSubs.forEach((f) => f()));
       return () => {
         sourceSubs.delete(fn);
         offLinks();

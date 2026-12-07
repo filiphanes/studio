@@ -32,7 +32,7 @@ test('direct: an input on a shown layer is on air and on program of its tally ch
   const r = run({ main: chan(0) }, { main: { 10: layer(input('cam1')) } });
   assert.deepEqual(r.live('main'), { layers: [10], onAir: ['cam1'], next: [] });
   assert.deepEqual(r.tally('cam1'), { program: ['main'], preview: [] });
-  assert.deepEqual([...r.outputs.keys()], ['playout.main.live', 'playout.input.cam1.tally']);
+  assert.deepEqual([...r.outputs.keys()], ['playout/main/live', 'playout/input/cam1/tally']);
   assert.deepEqual(r.errors, []);
 });
 
@@ -71,7 +71,7 @@ test('cycle: a route that closes a loop is cut and reported as an error value; t
     ['main', 10, 'cycle', ['main/10', 'aux/1', 'main/10']],
     ['aux', 1, 'cycle', ['aux/1', 'main/10', 'aux/1']],
   ]);
-  assert.equal(r.errors[0].message, 'playout.main.layer.10: a route closes a cycle (main/10 → aux/1 → main/10)');
+  assert.equal(r.errors[0].message, 'playout/main/layer/10: a route closes a cycle (main/10 → aux/1 → main/10)');
 });
 
 test('cycle: a layer whose route shows its own channel is a loop of one', () => {
@@ -94,7 +94,7 @@ test('tally: false: the channel keeps its live record, feeds no input tally, and
   assert.deepEqual(r.tally('cam2'), { program: ['main'], preview: [] });
   const alone = run({ aux: chan(0, false) }, { aux: { 1: layer(input('cam1')) } });
   assert.equal(alone.tally('cam1'), undefined);
-  assert.deepEqual([...alone.outputs.keys()], ['playout.aux.live']);
+  assert.deepEqual([...alone.outputs.keys()], ['playout/aux/live']);
 });
 
 test('mid-transition: both inputs are on program while a take runs, with no preview; the completed take swaps them', () => {
@@ -133,7 +133,7 @@ test('on and visibility: an off layer, or one at zero visibility, is not on air;
     },
   );
   assert.deepEqual(r.live('main'), { layers: [12], onAir: ['cam3'], next: [] });
-  assert.deepEqual([...r.outputs.keys()], ['playout.main.live', 'playout.input.cam3.tally']);
+  assert.deepEqual([...r.outputs.keys()], ['playout/main/live', 'playout/input/cam3/tally']);
 });
 
 test('PiP composition: a tally: false composition of two input layers routed whole into main layer 10 shows both on program', () => {
@@ -172,14 +172,14 @@ test('nested composition: a PiP channel routed through another still resolves bo
 test('diffOutputs: a first write writes everything; an unchanged state writes nothing; a change writes and deletes only what moved', () => {
   const first = run({ main: chan(0) }, { main: { 10: layer(input('cam1')) } }).outputs;
   const initial = diffOutputs(new Map(), first);
-  assert.deepEqual(initial.writes.map((w) => w.key), ['playout.main.live', 'playout.input.cam1.tally']);
+  assert.deepEqual(initial.writes.map((w) => w.key), ['playout/main/live', 'playout/input/cam1/tally']);
   assert.deepEqual(initial.deletes, []);
   assert.deepEqual(diffOutputs(first, run({ main: chan(0) }, { main: { 10: layer(input('cam1')) } }).outputs), { writes: [], deletes: [] });
 
   const moved = run({ main: chan(0) }, { main: { 10: layer(input('cam2')) } }).outputs;
   const change = diffOutputs(first, moved);
-  assert.deepEqual(change.writes.map((w) => w.key), ['playout.main.live', 'playout.input.cam2.tally']);
-  assert.deepEqual(change.deletes, ['playout.input.cam1.tally']);
+  assert.deepEqual(change.writes.map((w) => w.key), ['playout/main/live', 'playout/input/cam2/tally']);
+  assert.deepEqual(change.deletes, ['playout/input/cam1/tally']);
 
   // A stored value that differs only in key order is not a change.
   assert.deepEqual(diffOutputs(new Map([['k', { b: 1, a: 2 }]]), new Map([['k', { a: 2, b: 1 }]])), { writes: [], deletes: [] });

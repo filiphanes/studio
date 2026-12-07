@@ -9,9 +9,9 @@
  *   renderer.html?thumb=<id>&main=<url>&data=<json>  one graphic for browser thumbnails (default data,
  *                                          or the preset's data when the query carries it)
  *
- * The layer list comes from the renderer's KV keys (`channel.ograf.<id>` and `ograf.<id>.<source>.…`, assembled by
+ * The layer list comes from the renderer's KV keys (`channel/ograf/<id>` and `ograf/<id>/<source>/…`, assembled by
  * ./state.js; reconnects and late joiners rebuild from them, and a burst of writes is applied once). Graphic
- * methods arrive as requests on `ograf.renderer.<id>.exec` and are run in order per GraphicInstance, after
+ * methods arrive as requests on `ograf/renderer/<id>/exec` and are run in order per GraphicInstance, after
  * load() has resolved, as the OGraf spec requires. Removing a source removes the element and calls dispose().
  */
 import { BusClient } from '/bus-client.js';
@@ -210,7 +210,7 @@ if (thumbId) {
   hubClock = () => bus.now();
   const infos = new Map(); // graphicId → Promise<{ mainUrl, stepCount }>
   const info = (graphicId) => {
-    if (!infos.has(graphicId)) infos.set(graphicId, bus.request('ograf.graphic', { graphicId }, { timeout: 8000 }).catch((err) => (infos.delete(graphicId), Promise.reject(err))));
+    if (!infos.has(graphicId)) infos.set(graphicId, bus.request('ograf/graphic', { graphicId }, { timeout: 8000 }).catch((err) => (infos.delete(graphicId), Promise.reject(err))));
     return infos.get(graphicId);
   };
   let state = null;
@@ -315,7 +315,7 @@ if (thumbId) {
   let syncRaf = 0;
   let syncRetry = 0;
 
-  /** The live record whose file feeds a source (a `<ext>.<ch>.live#file` link), or null. */
+  /** The live record whose file feeds a source (a `<ext>/<ch>/live#file` link), or null. */
   function mediaLiveOf(links) {
     for (const link of Object.values(links ?? {})) {
       const p = parseLink(link);
@@ -434,11 +434,11 @@ if (thumbId) {
   let chain = Promise.resolve();
   watchRendererState(bus.kv, rid, (st) => (chain = chain.then(() => reconcile(st)).catch((err) => console.error(err))));
   // Every renderer page — the OBS output and the Preview/Compositor panels — executes and answers the
-  // backend's method requests: the first reply wins, every page runs the method (queue groups are off),
+  // backend's method requests: the first reply wins, every page runs the method (each page is its own queryable),
   // and previews keep working when no output page is connected at all. Presence likewise: any page counts.
-  bus.serve(`ograf.renderer.${rid}.exec`, exec);
-  bus.subscribe('event.ograf.graphics', () => infos.clear());
-  bus.on('status', (st) => st === 'online' && bus.publish(`ograf.renderer.${rid}.hello`)); // presence for the backend
+  bus.serve(`ograf/renderer/${rid}/exec`, exec);
+  bus.subscribe('event/ograf/graphics', () => infos.clear());
+  bus.on('status', (st) => st === 'online' && bus.publish(`ograf/renderer/${rid}/hello`)); // presence for the backend
   requestSync();
   bus.connect();
 }

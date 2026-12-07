@@ -13,17 +13,17 @@
   "backend": "backend.js",
   "config": {},
   "properties": {
-    "rundown.active": {
+    "rundown/active": {
       "type": "string",
       "titleKey": "schemas.active",
       "descriptionKey": "schemas.active.description"
     },
-    "rundown.cue": {
+    "rundown/cue": {
       "type": "string",
       "titleKey": "schemas.cue",
       "descriptionKey": "schemas.cue.description"
     },
-    "rundown.live": {
+    "rundown/live": {
       "type": "object",
       "readOnly": true,
       "titleKey": "schemas.live",
@@ -51,7 +51,7 @@
         }
       }
     },
-    "rundown.list.*": {
+    "rundown/list/*": {
       "type": "object",
       "titleKey": "schemas.list",
       "properties": {
@@ -256,7 +256,7 @@
   "contributes": {
     "shell.cueTarget": {
       "rundown": {
-        "request": "rundown.add"
+        "request": "rundown/add"
       }
     },
     "shell.inspector": {

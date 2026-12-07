@@ -60,8 +60,10 @@ async function startHub() {
     env: {
       ...process.env,
       PORT: String(PORT),
-      NATS_PORT: '-1',
-      NATS_WS_PORT: '-1',
+      ZENOH_PORT: '0',
+      ZENOH_WS_PORT: '0',
+      ZENOH_REST_PORT: '0',
+      ZENOH_SCOUTING: '0',
       STUDIO_MDNS: '0',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
@@ -148,7 +150,7 @@ function cdp(wsUrl) {
 }
 
 const connect = (hub) => new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-const running = (bus, id) => until(async () => (await bus.kv.fetch(`ext.${id}`))?.status === 'running', { timeout: 20_000, what: `${id} running` });
+const running = (bus, id) => until(async () => (await bus.kv.fetch(`ext/${id}`))?.status === 'running', { timeout: 20_000, what: `${id} running` });
 
 test(
   'tally: browsing away keeps the live song / passage clickable in the sub-header',
@@ -174,11 +176,11 @@ test(
     const base = `http://127.0.0.1:${hub.port}`;
 
     // ── Lyrics: Song A verse 2 is live, then Song B is loaded into the panel ──
-    await bus.kv.put('lyrics.song', 'test/one.txt');
-    await until(async () => (await bus.kv.fetch('lyrics.current'))?.path === 'test/one.txt', { what: 'Song A loaded' });
-    await bus.kv.put('lyrics.index', 1);
+    await bus.kv.put('lyrics/song', 'test/one.txt');
+    await until(async () => (await bus.kv.fetch('lyrics/current'))?.path === 'test/one.txt', { what: 'Song A loaded' });
+    await bus.kv.put('lyrics/index', 1);
     await until(async () => {
-      const l = await bus.kv.fetch('lyrics.live');
+      const l = await bus.kv.fetch('lyrics/live');
       return l?.path === 'test/one.txt' && l.index === 1 && !!l.text;
     }, { what: 'Song A verse 2 live' });
 
@@ -187,12 +189,12 @@ test(
     assert.equal(await page.eval(`!document.querySelector('.lyr-tally')?.hidden`), false, 'no redundant tally while the live song is loaded');
 
     // Browsing another song shows no red "on air elsewhere" tally: only a blanked output has one.
-    await bus.kv.put('lyrics.song', 'test/two.txt');
+    await bus.kv.put('lyrics/song', 'test/two.txt');
     await until(() => page.eval(`document.querySelector('.lyr-title')?.textContent === 'two'`), { what: 'Song B loaded in the panel' });
     await wait(300);
     assert.equal(await page.eval(`document.querySelector('.lyr-tally')?.hidden`), true, 'no tally for a live song elsewhere');
 
-    await bus.kv.put('lyrics.blank', true);
+    await bus.kv.put('lyrics/blank', true);
     await until(() => page.eval(`document.querySelector('.lyr-tally')?.classList.contains('blank') && !document.querySelector('.lyr-tally')?.hidden`), { what: 'the amber BLANK tally' });
     assert.equal(await page.eval(`document.querySelector('.lyr-tally').textContent`), 'BLANK');
     assert.match(await page.eval(`document.querySelector('.lyr-tally').title`), /blanked: one · verse 2/);
@@ -200,22 +202,22 @@ test(
     // Space on the focused tally jumps back instead of firing the panel's NEXT shortcut.
     await page.eval(`document.querySelector('.lyr-tally').focus()`);
     await page.key(' ', 'Space', 32);
-    await until(async () => (await bus.kv.fetch('lyrics.current'))?.path === 'test/one.txt', { what: 'Space on the tally to return' });
-    assert.equal((await bus.kv.fetch('lyrics.live'))?.path, 'test/one.txt', 'Space did not take Song B live');
-    await bus.kv.put('lyrics.song', 'test/two.txt');
+    await until(async () => (await bus.kv.fetch('lyrics/current'))?.path === 'test/one.txt', { what: 'Space on the tally to return' });
+    assert.equal((await bus.kv.fetch('lyrics/live'))?.path, 'test/one.txt', 'Space did not take Song B live');
+    await bus.kv.put('lyrics/song', 'test/two.txt');
     await until(() => page.eval(`document.querySelector('.lyr-title')?.textContent === 'two'`), { what: 'Song B loaded again' });
 
     // The amber tally returns to the blanked song and never unblanks it.
     await page.eval(`document.querySelector('.lyr-tally').click()`);
     await until(() => page.eval(`document.querySelector('.lyr-title')?.textContent === 'one'`), { what: 'the blanked song back in the panel' });
-    assert.equal((await bus.kv.fetch('lyrics.live'))?.blank, true);
+    assert.equal((await bus.kv.fetch('lyrics/live'))?.blank, true);
     assert.equal(await page.eval(`!document.querySelector('.lyr-tally')?.hidden && document.querySelector('.lyr-tally').classList.contains('blank')`), true);
     await until(() => page.eval(`document.activeElement?.classList.contains('lyr-panel')`), { what: 'focus returns to the verse list' });
 
     // Unblanked: the tally goes, also while another song is browsed.
-    await bus.kv.put('lyrics.blank', false);
+    await bus.kv.put('lyrics/blank', false);
     await until(() => page.eval(`document.querySelector('.lyr-tally')?.hidden === true`), { what: 'the tally gone when unblanked' });
-    await bus.kv.put('lyrics.song', 'test/two.txt');
+    await bus.kv.put('lyrics/song', 'test/two.txt');
     await until(() => page.eval(`document.querySelector('.lyr-title')?.textContent === 'two'`), { what: 'Song B browsed again' });
     await wait(300);
     assert.equal(await page.eval(`document.querySelector('.lyr-tally')?.hidden`), true, 'still no red tally');
@@ -228,9 +230,9 @@ test(
       page.close();
       return;
     }
-    await bus.kv.put('bible.translation', 'kjv');
-    await bus.kv.put('bible.ref', 'Jn 3,16');
-    await until(async () => (await bus.kv.fetch('bible.live'))?.ref === 'John 3:16', { what: 'John 3:16 live' });
+    await bus.kv.put('bible/translation', 'kjv');
+    await bus.kv.put('bible/ref', 'Jn 3,16');
+    await until(async () => (await bus.kv.fetch('bible/live'))?.ref === 'John 3:16', { what: 'John 3:16 live' });
     await page.navigate(`${base}/panel.html?panel=bible/operator`);
     await until(() => page.eval(`document.querySelector('.scr-v[data-n="16"].live') != null`), { what: 'the live verse highlighted' });
     await until(() => page.eval(`document.querySelector('.scr-tally')?.textContent === 'John 3:16'`), { what: 'the Bible tally' });
@@ -241,13 +243,13 @@ test(
     assert.equal(await page.eval(`document.querySelector('.scr-tally')?.textContent`), 'John 3:16');
     assert.equal(await page.eval(`document.querySelector('.scr-tally').classList.contains('live')`), true);
 
-    await bus.kv.put('bible.blank', true);
+    await bus.kv.put('bible/blank', true);
     await until(() => page.eval(`document.querySelector('.scr-tally')?.classList.contains('blank')`), { what: 'the amber Bible tally' });
     assert.match(await page.eval(`document.querySelector('.scr-tally').title`), /blanked: John 3:16/);
     await page.eval(`document.querySelector('.scr-tally').click()`);
     await until(() => page.eval(`document.querySelector('.scr-h')?.textContent === 'John 3'`), { what: 'the tally back to John 3' });
-    assert.equal((await bus.kv.fetch('bible.live'))?.ref, 'John 3:16');
-    assert.equal((await bus.kv.fetch('bible.live'))?.blank, true);
+    assert.equal((await bus.kv.fetch('bible/live'))?.ref, 'John 3:16');
+    assert.equal((await bus.kv.fetch('bible/live'))?.blank, true);
 
     // Space on the focused tally also returns to the passage instead of advancing the live verse.
     await page.eval(`[...document.querySelectorAll('.scr-chaps .scr-chip')].find((b) => b.textContent === '1').click()`);
@@ -255,8 +257,8 @@ test(
     await page.eval(`document.querySelector('.scr-tally').focus()`);
     await page.key(' ', 'Space', 32);
     await until(() => page.eval(`document.querySelector('.scr-h')?.textContent === 'John 3'`), { what: 'Space on the Bible tally' });
-    assert.equal((await bus.kv.fetch('bible.live'))?.ref, 'John 3:16', 'Space did not advance the live passage');
-    assert.equal((await bus.kv.fetch('bible.live'))?.blank, true);
+    assert.equal((await bus.kv.fetch('bible/live'))?.ref, 'John 3:16', 'Space did not advance the live passage');
+    assert.equal((await bus.kv.fetch('bible/live'))?.blank, true);
 
     assert.deepEqual(page.errors(), []);
     page.close();

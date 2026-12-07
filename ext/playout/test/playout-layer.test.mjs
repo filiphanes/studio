@@ -2,14 +2,14 @@
  * The layer state machine (ext/playout/server/layer.js): cut, mix, next and play with swap,
  * auto, fade, stop, clear, restart and interruption. The machine is pure, so the tests drive it with events at fixed
  * hub times. The engine is a fake: it reports a side's producer state when the test says so (`L.ready`), and the
- * rig runs the machine through derive.js, whose `gst.*` writes the fake engine answers after a delay the test
+ * rig runs the machine through derive.js, whose `gst/*` writes the fake engine answers after a delay the test
  * controls.
  *
  *   node --test ext/playout/test/playout-layer.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matchSubject } from '../../../public/subject.js';
+import { matchKey } from '../../../public/keyexpr.js';
 import { createDerive } from '../server/derive.js';
 import { PRELOAD_TIMEOUT, startLayer, stepLayer, takeConfig } from '../server/layer.js';
 import { layerPad } from '../server/names.js';
@@ -442,7 +442,7 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 /**
  * A layer on channel `main`, layer 10, in a store (the KV of derive.js and of the layer's keys). The engine answers each
  * graph spec that playout writes: after `delay` ms of hub time it reports the spec's state (`playing` or `paused`) as the
- * graph's status and sends it to the machine as a graph event, as the engine would on `gst.event`.
+ * graph's status and sends it to the machine as a graph event, as the engine would on `gst/event`.
  */
 function rig({ delay = 40, at = T } = {}) {
   let now = at;
@@ -453,7 +453,7 @@ function rig({ delay = 40, at = T } = {}) {
       return store.has(key) ? clone(store.get(key).value) : undefined;
     },
     async keys(pattern) {
-      return [...store.keys()].filter((k) => matchSubject(pattern, k)).sort();
+      return [...store.keys()].filter((k) => matchKey(pattern, k)).sort();
     },
     async put(key, value) {
       put(key, value);
@@ -469,28 +469,28 @@ function rig({ delay = 40, at = T } = {}) {
     },
   };
   const derive = createDerive(kv, { now: () => now, filesDir: FILES, httpUrl: HTTP });
-  put('gst.status', STATUS);
-  put('gst.devices', []);
-  put('channel.playout.main', CHANNEL);
-  const layerKey = (prop) => `playout.main.layer.10.${prop}`;
+  put('gst/status', STATUS);
+  put('gst/devices', []);
+  put('channel/playout/main', CHANNEL);
+  const layerKey = (prop) => `playout/main/layer/10/${prop}`;
   const L = layer({}, at);
   const seen = new Map(); // graph id → canon text of the spec the engine last answered
   const pending = []; // { at, side, state, key }
-  const ids = (spec) => `gst.producer.ly=main=10=${spec}`;
+  const ids = (spec) => `gst/producer/ly=main=10=${spec}`;
 
   const sync = async () => {
     await derive.sync(new Map(store), { mixers: new Map([['main.10', L.mixer]]) });
     for (const [key, entry] of store) {
-      const m = /^gst\.producer\.ly=main=10=([ab])$/.exec(key);
+      const m = /^gst\/producer\/ly=main=10=([ab])$/.exec(key);
       if (!m) continue;
       const side = m[1];
-      const transport = store.get(`gst.producer.ly=main=10=${side}.transport`)?.value;
+      const transport = store.get(`gst/producer/ly=main=10=${side}/transport`)?.value;
       // A producer with a holding transport starts PAUSED; without one it plays.
       const state = transport && transport.paused !== false ? 'paused' : 'playing';
       const text = `${JSON.stringify(entry.value)}|${state}`;
       if (seen.get(side) === text) continue;
       seen.set(side, text);
-      pending.push({ at: now + delay, side, state, key: `gst.producer.ly=main=10=${side}.status` });
+      pending.push({ at: now + delay, side, state, key: `gst/producer/ly=main=10=${side}/status` });
     }
   };
   /** Applies a machine result: its changes go to the layer's keys. */
@@ -509,7 +509,7 @@ function rig({ delay = 40, at = T } = {}) {
   return {
     store,
     L,
-    keysOf: () => Object.fromEntries([...store].filter(([k]) => k.startsWith('playout.main.layer.10.')).map(([k, e]) => [k.slice(22), e.value])),
+    keysOf: () => Object.fromEntries([...store].filter(([k]) => k.startsWith('playout/main/layer/10/')).map(([k, e]) => [k.slice(22), e.value])),
     get now() {
       return now;
     },
@@ -548,13 +548,13 @@ test('through derive: a cut, then next and play with swap reach the engine as gs
   await r.advance(100);
   assert.equal(r.L.state.air.producer.file, 'a.mp4', 'the engine preloaded it, so it cut in');
   const frontA = r.L.state.front;
-  const runtime = () => r.store.get('gst.channel.main.layer.10')?.value;
+  const runtime = () => r.store.get('gst/channel/main/layer/10')?.value;
   const pad = (side) => runtime()?.pads?.mix?.[layerPad(10, side)]?.transition;
   assert.equal(pad(frontA).values['transition-style'], 'cut', 'the transition is on the picture pad');
 
   await r.write('next', media('b.mp4', SWAP));
   await r.advance(100);
-  assert.equal(r.store.get(`${r.ids(other(frontA))}.status`).value.state, 'paused', 'the next clip is preloaded paused on the back side');
+  assert.equal(r.store.get(`${r.ids(other(frontA))}/status`).value.state, 'paused', 'the next clip is preloaded paused on the back side');
   assert.match(r.store.get(r.ids(other(frontA))).value.pipeline, /b\.mp4/);
 
   await r.command('play');
@@ -562,15 +562,15 @@ test('through derive: a cut, then next and play with swap reach the engine as gs
   const running = pad(frontA).values;
   assert.equal(running['transition-position'], 1, 'the transition tweens to the incoming side');
   assert.equal(pad(frontA).tween.duration, 500);
-  assert.equal(r.store.get(`${r.ids(other(frontA))}.status`).value.state, 'playing', 'the incoming plays');
+  assert.equal(r.store.get(`${r.ids(other(frontA))}/status`).value.state, 'playing', 'the incoming plays');
 
   await r.advance(400);
   const frontB = other(frontA);
   assert.equal(r.L.state.front, frontB, 'the sides swapped');
   assert.equal(pad(frontB).values['transition-position'], 0, 'the picture pad rests at 0');
   assert.equal(pad(frontA), undefined, 'the old picture pad no longer carries the transition');
-  assert.equal(r.store.get(`${r.ids(frontB)}.status`).value.state, 'playing', 'the new picture is on the swapped side');
-  assert.equal(r.store.get(`${r.ids(frontA)}.status`).value.state, 'paused', 'and the old one preloads paused on the other');
+  assert.equal(r.store.get(`${r.ids(frontB)}/status`).value.state, 'playing', 'the new picture is on the swapped side');
+  assert.equal(r.store.get(`${r.ids(frontA)}/status`).value.state, 'paused', 'and the old one preloads paused on the other');
   assert.equal(r.keysOf().producer.file, 'b.mp4');
   assert.equal(r.keysOf().next.file, 'a.mp4');
 });

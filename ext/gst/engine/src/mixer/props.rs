@@ -1,7 +1,7 @@
 //! The mapping from a channel layer runtime's pad groups to `glvideomixer` pad properties.
 //!
 //! A layer's groups (`identity`, `transform`, `look`, `visibility`, `transition`; `levels` is not supported yet) arrive
-//! in the layer runtime record (`gst.channel.<c>.layer.<n>.pads.mix.sink_<p>`). The engine translates the whole pad
+//! in the layer runtime record (`gst/channel/<c>/layer/<n>#pads.mix.sink_<p>`). The engine translates the whole pad
 //! state whenever one of them changes, because some properties come from more than one group and from the
 //! layer's transition:
 //!

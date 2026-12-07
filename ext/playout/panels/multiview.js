@@ -2,12 +2,12 @@
  * Playout Multiview panel: one view for switching.
  *
  * The **Channel** view is the WHEP picture of a multiview channel with hit regions for its cells, and a layout
- * editor that runs `command.playout.grid`; a cell click stages its producer on the target layer, a double-click
- * cuts it. The **Inputs** view is the switching multiview: one live WHEP preview per `playout.input.<i>` (`input/<i>`
+ * editor that runs `command/playout/grid`; a cell click stages its producer on the target layer, a double-click
+ * cuts it. The **Inputs** view is the switching multiview: one live WHEP preview per `playout/input/<i>` (`input/<i>`
  * is a WHEP target of its own), in operator order, with the input's status and a red/green bar for the target
  * layer's program/next. A card click stages the input on the target layer, a double-click cuts it.
  *
- * The target is `{ channel, layer }`: `playout.<target.channel>.layer.<target.layer>.next` is the staged side and
+ * The target is `{ channel, layer }`: `playout/<channel>/layer/<layer>/next` is the staged side and
  * `producer` the program side. The channel view's video is muted and object-fit: contain; its hit regions sit
  * exactly on the letterboxed picture. The engine may be offline: previews stay black and clicks still write KV.
  *
@@ -15,7 +15,7 @@
  * client, ResizeObserver and listener is released on unmount. Channel cells are 1…n, layer n (the `grid`
  * convention); layer 17 is the overlay page, not a cell.
  */
-export const icon = 'grid'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'grid'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'monitor';
 import { cellCount, FULL_FRAME, isLayout, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel } from '../multiview.js';
 import { createPreview, frameRect } from '../preview.js';
@@ -72,7 +72,7 @@ const CSS = `
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const integer = (v, fallback) => (Number.isInteger(v) && v >= 1 ? v : fallback);
-const INPUT_KEY = /^playout\.input\.([^.]+)(?:\.(status|tally))?$/;
+const INPUT_KEY = /^playout\/input\/([^\/]+)(?:\/(status|tally))?$/;
 
 /** A status state in the panel's language; an unknown state falls back to its token, not a locale key. */
 function stateLabel(t, state) {
@@ -99,8 +99,8 @@ export function mount(el, ctx) {
   };
   const channels = new Map(); // channel id → record
   const inputs = new Map(); // input id → record
-  const statuses = new Map(); // input id → playout.input.<i>.status
-  const tallies = new Map(); // input id → playout.input.<i>.tally
+  const statuses = new Map(); // input id → playout/input/<i>/status
+  const tallies = new Map(); // input id → playout/input/<i>/tally
   const layers = new Map(); // layer number → Map(prop → value)
   const targetValues = new Map(); // the target layer's prop → value (producer, next, live, …)
   const cards = new Map(); // input id → { el, preview, name, kind, state, led }
@@ -122,7 +122,7 @@ export function mount(el, ctx) {
   preview.overlay.append(hit);
   const hint = Empty(t('multiview.noChannel'), null, { class: 'mv-hint' });
   stage.append(hint);
-  // The inputs view: one WHEP preview per `playout.input.<i>` (the `input/<i>` target), arranged in the
+  // The inputs view: one WHEP preview per `playout/input/<i>` (the `input/<i>` target), arranged in the
   // selected layout's cells (the same `multiview.js` rectangles as the channel grid).
   const inputNoteText = h('span', {});
   const inputNote = Banner({ class: 'mv-note', level: 'warn', hidden: true }, inputNoteText);
@@ -137,7 +137,7 @@ export function mount(el, ctx) {
 
   const channelName = (id) => String(channels.get(id)?.name || id || '');
   const inputName = (id) => (isObj(inputs.get(id)) ? String(inputs.get(id).name || id) : null);
-  const targetKey = (prop) => `playout.${model.target.channel}.layer.${model.target.layer}.${prop}`;
+  const targetKey = (prop) => `playout/${model.target.channel}/layer/${model.target.layer}/${prop}`;
 
   const persist = () =>
     ctx.state.set({
@@ -255,7 +255,7 @@ export function mount(el, ctx) {
 
   // ── the selected channel: its layer records drive the cells ──
   function onLayerKey(key, value) {
-    const m = /^playout\.([^.]+)\.layer\.([1-9][0-9]{0,8})\.(.+)$/.exec(key);
+    const m = /^playout\/([^\/]+)\/layer\/([1-9][0-9]{0,8})\/(.+)$/.exec(key);
     if (!m || m[1] !== model.channel) return;
     const n = Number(m[2]);
     let props = layers.get(n);
@@ -274,7 +274,7 @@ export function mount(el, ctx) {
     layersOff?.();
     layersOff = null;
     layers.clear();
-    if (model.channel) layersOff = ctx.kv.watch(`playout.${model.channel}.layer.>`, onLayerKey);
+    if (model.channel) layersOff = ctx.kv.watch(`playout/${model.channel}/layer/**`, onLayerKey);
   }
 
   function applyChannel(id) {
@@ -509,10 +509,10 @@ export function mount(el, ctx) {
       scheduleInputs();
       return;
     }
-    const prefix = `playout.${model.target.channel}.layer.${model.target.layer}.`;
-    targetOff = ctx.kv.watch(`${prefix}>`, (key, value) => {
+    const prefix = `playout/${model.target.channel}/layer/${model.target.layer}/`;
+    targetOff = ctx.kv.watch(`${prefix}**`, (key, value) => {
       const prop = key.slice(prefix.length);
-      if (!prop || prop.includes('.')) return;
+      if (!prop || prop.includes('/')) return;
       if (value === undefined) targetValues.delete(prop);
       else targetValues.set(prop, value);
       scheduleInputs();
@@ -654,7 +654,7 @@ export function mount(el, ctx) {
   }
 
   /**
-   * Compose every input into the dedicated GStreamer multiview channel (`command.playout.multiview`), then show
+   * Compose every input into the dedicated GStreamer multiview channel (`command/playout/multiview`), then show
    * that channel: its `view` page and any stream output all carry the same one composed picture.
    */
   async function composeInputs() {
@@ -681,10 +681,10 @@ export function mount(el, ctx) {
       ctx.toast(t('multiview.overflow', { n: list.length - reply.inputs, layout: reply.layout ?? model.layout }), 'warn');
     }
     const id = typeof reply?.channel === 'string' && reply.channel ? reply.channel : 'multiview';
-    let record = await ctx.kv.fetch(`channel.playout.${id}`).catch(() => null);
+    let record = await ctx.kv.fetch(`channel/playout/${id}`).catch(() => null);
     if (!isObj(record)) {
       await new Promise((resolve) => setTimeout(resolve, 120)); // the command's channel write may still be in flight
-      record = await ctx.kv.fetch(`channel.playout.${id}`).catch(() => null);
+      record = await ctx.kv.fetch(`channel/playout/${id}`).catch(() => null);
     }
     if (isObj(record)) channels.set(id, { ...record, id });
     if (isLayout(reply?.layout)) {
@@ -728,8 +728,8 @@ export function mount(el, ctx) {
     else applyChannel(defaultChannel());
     syncTargetOptions();
   };
-  const offChannels = ctx.kv.watch('channel.playout.*', (key, value) => {
-    const id = key.slice('channel.playout.'.length);
+  const offChannels = ctx.kv.watch('channel/playout/*', (key, value) => {
+    const id = key.slice('channel/playout/'.length);
     if (value === undefined) channels.delete(id);
     else channels.set(id, { ...value, id });
     // The initial replay arrives one channel at a time; the picker must not auto-select the first one before the
@@ -746,7 +746,7 @@ export function mount(el, ctx) {
     settleChannels();
   });
 
-  ctx.kv.watch('playout.input.>', (key, value) => {
+  ctx.kv.watch('playout/input/**', (key, value) => {
     const m = INPUT_KEY.exec(key);
     if (!m) return;
     const id = m[1];
@@ -766,13 +766,13 @@ export function mount(el, ctx) {
     scheduleInputs();
   });
 
-  ctx.kv.watch('gst.devices', (_key, value) => {
+  ctx.kv.watch('gst/devices', (_key, value) => {
     devices = Array.isArray(value) ? value : [];
   });
 
   // The GStreamer overlay page (overlay.html) needs an engine browser source. Without one, the panel draws
   // the labels and tally borders itself over the channel WHEP.
-  ctx.kv.watch('gst.status', (_key, value) => {
+  ctx.kv.watch('gst/status', (_key, value) => {
     const next = isObj(value) && typeof value.browser === 'string' && value.browser.length > 0;
     overlayToggle.setTitle(next ? t('multiview.overlay') : t('multiview.overlay.panel'));
     if (next === engineBrowser) return;

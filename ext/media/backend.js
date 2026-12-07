@@ -1,11 +1,11 @@
 /**
- * Media channels backend. A channel is `channel.media.<ch>`; clients write `media.<ch>.<param>` and this
- * backend applies each take and keeps the read-only `media.<ch>.live` record for OGraf links and renderers.
- * Commands: command.media.playPause|stop|restart. Events: event.media.error.
+ * Media channels backend. A channel is `channel/media/<ch>`; clients write `media/<ch>/<param>` and this
+ * backend applies each take and keeps the read-only `media/<ch>/live` record for OGraf links and renderers.
+ * Commands: command/media/playPause|stop|restart. Events: event/media/error.
  * Keys and playback semantics: README "Media".
  */
 import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '../../public/media-channel.js';
-import { idFrom } from '../../public/subject.js';
+import { idFrom } from '../../public/keyexpr.js';
 
 const PARAMS = ['file', 'paused', 'blank', 'position', 'loop', 'volume', 'speed', 'in', 'out', 'duration'];
 
@@ -46,14 +46,14 @@ export async function activate(ctx) {
   const channels = new Map(); // channel id → { p, name, kind }
 
   async function makeChannel(id) {
-    const p = await createPresenter({ id: `media.${id}`, idle: { ...MEDIA_DEFAULTS }, blank: false, derive: (live) => ({ visible: mediaVisible(live) }) });
+    const p = await createPresenter({ id: `media/${id}`, idle: { ...MEDIA_DEFAULTS }, blank: false, derive: (live) => ({ visible: mediaVisible(live) }) });
     // Records saved before the origin existed keep their committed position; anchor it now.
     if (p.live?.file && !p.live.blank && !p.live.paused && !(Number(p.live.startedAt) > 0)) p.update({ startedAt: now() });
     return p;
   }
 
   const channelOf = (key) => {
-    const id = key.split('.')[1];
+    const id = key.split('/')[1];
     const entry = channels.get(id);
     if (!entry) throw new Error(`unknown media channel "${id}"`);
     return entry.p;
@@ -135,7 +135,7 @@ export async function activate(ctx) {
     },
   };
   for (const name of PARAMS) {
-    params.on(`media.*.${name}`, (value, meta) => {
+    params.on(`media/*/${name}`, (value, meta) => {
       if (meta.initial || meta.deleted) return;
       handlers[name](channelOf(meta.key), value);
     });
@@ -146,7 +146,7 @@ export async function activate(ctx) {
   const seed = Array.isArray(config.channels) && config.channels.length ? config.channels : [{ id: 'program', name: 'Program', kind: 'any' }];
   await ctx.channels.seed(channelRecords(seed));
 
-  // ctx.channels runs this one change at a time; a removed channel's keys (media.<id>.…) are deleted by the SDK.
+  // ctx.channels runs this one change at a time; a removed channel's keys (media/<id>/…) are deleted by the SDK.
   async function sync(id, rec) {
     const entry = channels.get(id);
     if (rec === undefined) {
@@ -174,21 +174,21 @@ export async function activate(ctx) {
     async playPause(arg) {
       const { id, l } = target(arg);
       if (!l.file) throw new Error('choose a media file');
-      if (!l.blank && !l.paused && !mediaEnded(l, now())) await params.set(`media.${id}.paused`, true);
-      else if (l.blank) await params.set(`media.${id}.blank`, false);
-      else await params.set(`media.${id}.paused`, false);
+      if (!l.blank && !l.paused && !mediaEnded(l, now())) await params.set(`media/${id}/paused`, true);
+      else if (l.blank) await params.set(`media/${id}/blank`, false);
+      else await params.set(`media/${id}/paused`, false);
     },
     async stop(arg) {
       const { id, l } = target(arg);
-      if (l.file) await params.set(`media.${id}.blank`, true);
+      if (l.file) await params.set(`media/${id}/blank`, true);
     },
     async restart(arg) {
       const { id, l } = target(arg);
       if (!l.file) throw new Error('choose a media file');
       // Seek while held, then play: the item starts from its in point without a visible jump.
-      await params.set(`media.${id}.position`, Math.max(0, num(l.start)));
-      await params.set(`media.${id}.paused`, false);
-      await params.set(`media.${id}.blank`, false);
+      await params.set(`media/${id}/position`, Math.max(0, num(l.start)));
+      await params.set(`media/${id}/paused`, false);
+      await params.set(`media/${id}/blank`, false);
     },
   };
   await commands.registerAll(run); // keys and input: the manifest's "commands"

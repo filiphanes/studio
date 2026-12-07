@@ -1,6 +1,6 @@
 /**
  * Stinger planning: the record, its validation, the cut-point rule and the take
- * plan. Pure: no hub, no NATS and no clock, so the timing rules are checked on fixed durations.
+ * plan. Pure: no hub, no Zenoh and no clock, so the timing rules are checked on fixed durations.
  *
  *   node --test ext/playout/test/playout-stinger.test.mjs
  */
@@ -52,8 +52,8 @@ test('stinger records: file is required; cutPoint, mix, layer and beneath are ch
   assert.match(stingerRecordProblem(record({ beneath: { type: 'media' } })), /beneath/);
   assert.match(stingerRecordProblem(record({ beneath: { type: 'gif' } })), /beneath/);
   // The removed analysis fields are not part of the record any more.
-  assert.equal(writeProblem(schemas, 'playout.main.stinger', record({ layout: 'auto' })), null, 'unknown fields are ignored');
-  assert.equal(writeProblem(schemas, 'playout.main.stinger', record({ beneath: null, layer: 10 })), null);
+  assert.equal(writeProblem(schemas, 'playout/main/stinger', record({ layout: 'auto' })), null, 'unknown fields are ignored');
+  assert.equal(writeProblem(schemas, 'playout/main/stinger', record({ beneath: null, layer: 10 })), null);
 });
 
 test('producer: a media producer whose own take is a cut', () => {

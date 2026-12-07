@@ -1,24 +1,24 @@
 /**
  * Playout Audio panel: the master strip on top and one vertical channel strip (a mixer column) per layer.
  *
- * State is the audio contract: `playout.<c>.master`, `playout.<c>.masterProcessor`, and
- * `playout.<c>.layer.<n>.volume|gate|comp|eq`. Every control writes its key; the faders write latest-wins, so
- * nothing here is a local mirror. Meters come from the bus stream `playout.<c>.meter` (four bytes per element,
- * layer order then master) and the loudness readout from `playout.<c>.loudness` (JSON at 2 Hz). Layers are the
- * union of the keys under `playout.<c>.layer.>` (a layer exists while any of its keys does) and
- * `playout.<c>.live.layers` (what the backend reports as listed), so a strip is usable before its layer is on
+ * State is the audio contract: `playout/<c>/master`, `playout/<c>/masterProcessor`, and
+ * `playout/<c>/layer/<n>/volume|gate|comp|eq`. Every control writes its key; the faders write latest-wins, so
+ * nothing here is a local mirror. Meters come from the bus stream `playout/<c>/meter` (four bytes per element,
+ * layer order then master) and the loudness readout from `playout/<c>/loudness` (JSON at 2 Hz). Layers are the
+ * union of the keys under `playout/<c>/layer/**` (a layer exists while any of its keys does) and
+ * `playout/<c>/live/layers` (what the backend reports as listed), so a strip is usable before its layer is on
  * air and a take never hides it.
  *
  * A strip or the master is selected by clicking it (../selection.js): the Inspector shows the layer's gate,
  * compressor and EQ records, or the master processor, while the panel keeps the faders and meters the operator
  * works with all service. The processor enable toggle stays in the header (channel, readouts, processor).
  */
-export const icon = 'volume'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'volume'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
 import { DB_FLOOR, METER_FLOOR_DB, parseMeterFrame, neutralMasterProcessor } from '../audio.js';
 import { playoutSelection } from '../selection.js';
 
-const LAYER_KEY = /^playout\.([^.]+)\.layer\.([1-9][0-9]{0,8})\.(.+)$/;
+const LAYER_KEY = /^playout\/([^\/]+)\/layer\/([1-9][0-9]{0,8})\/(.+)$/;
 /** The fader law: 0 is silence, 1 is +12 dB, 0 dB at 60/72 of the travel (the same law as the Layers panel). */
 const VOL_MIN = -60;
 const VOL_MAX = 12;
@@ -116,17 +116,17 @@ export function mount(container, ctx) {
   let channel = typeof saved.channel === 'string' && saved.channel ? saved.channel : null;
   const channels = new Map(); // channel id → record
   const layers = new Map(); // layer number → Map(prop → value)
-  const liveLayers = new Set(); // `playout.<c>.live.layers`: the layers the backend lists
+  const liveLayers = new Set(); // `playout/<c>/live/layers`: the layers the backend lists
   const rows = new Map(); // layer number → the row's live references
   let lastSig = '';
-  let meter = null; // the last parsed `playout.<c>.meter` frame
+  let meter = null; // the last parsed `playout/<c>/meter` frame
   let loudness = null;
   let offs = []; // watches and subscriptions of the selected channel
   let channelsReady = false; // the channel watch's initial replay is complete
 
-  const keyOf = (n, prop) => `playout.${channel}.layer.${n}.${prop}`;
-  const masterKey = () => `playout.${channel}.master`;
-  const processorKey = () => `playout.${channel}.masterProcessor`;
+  const keyOf = (n, prop) => `playout/${channel}/layer/${n}/${prop}`;
+  const masterKey = () => `playout/${channel}/master`;
+  const processorKey = () => `playout/${channel}/masterProcessor`;
   const write = (key, value, opts = {}) => ctx.kv.write(key, value, { message: t('audio.writeError'), ...opts });
   const currentProcessor = () => {
     const rec = ctx.kv.get(processorKey());
@@ -134,7 +134,7 @@ export function mount(container, ctx) {
   };
   const writeProcessor = (patch) => {
     // A channel switch subscribes to the record and replays it, but a toggle click can race that replay. When
-    // the cache has no record yet, read it from the bucket so a merge never drops the channel's preset/gain.
+    // the cache has no record yet, read it from the KV so a merge never drops the channel's preset/gain.
     const merge = (base) => write(processorKey(), { ...(isObj(base) ? base : neutralMasterProcessor()), ...patch });
     const base = ctx.kv.get(processorKey());
     return isObj(base) ? merge(base) : ctx.kv.fetch(processorKey()).catch(() => null).then(merge);
@@ -222,7 +222,7 @@ export function mount(container, ctx) {
     masterDb.textContent = fmtDb(value);
   }
 
-  /** The processor toggle follows `playout.<c>.masterProcessor`; its form is the Inspector's master item. */
+  /** The processor toggle follows `playout/<c>/masterProcessor`; its form is the Inspector's master item. */
   function updateProcessor() {
     processorToggle.value = currentProcessor()?.enabled === true;
   }
@@ -434,16 +434,16 @@ export function mount(container, ctx) {
     updateProcessor();
     if (channel) {
       offs.push(
-        ctx.kv.watch(`playout.${channel}.layer.>`, onLayerKey),
+        ctx.kv.watch(`playout/${channel}/layer/**`, onLayerKey),
         ctx.kv.watch(masterKey(), () => updateMaster()),
         ctx.kv.watch(processorKey(), () => updateProcessor()),
-        ctx.kv.watch(`playout.${channel}.live`, (_key, value) => {
+        ctx.kv.watch(`playout/${channel}/live`, (_key, value) => {
           liveLayers.clear();
           for (const n of Array.isArray(value?.layers) ? value.layers : []) if (Number.isInteger(n) && n >= 1) liveLayers.add(n);
           render();
         }),
-        ctx.bus.subscribe(`playout.${channel}.meter`, onMeter),
-        ctx.bus.subscribe(`playout.${channel}.loudness`, onLoudness),
+        ctx.bus.subscribe(`playout/${channel}/meter`, onMeter),
+        ctx.bus.subscribe(`playout/${channel}/loudness`, onLoudness),
       );
     }
     render();
@@ -465,8 +465,8 @@ export function mount(container, ctx) {
     else if (channel && !channels.has(channel)) select(list[0]?.id ?? null);
     else render();
   };
-  const offChannels = ctx.kv.watch('channel.playout.*', (key, value) => {
-    const id = key.slice('channel.playout.'.length);
+  const offChannels = ctx.kv.watch('channel/playout/*', (key, value) => {
+    const id = key.slice('channel/playout/'.length);
     if (value === undefined) channels.delete(id);
     else channels.set(id, { ...value, id });
     picker.setChannels(channelList(), { notify: false, keep: !channelsReady });

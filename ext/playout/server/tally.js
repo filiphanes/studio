@@ -1,15 +1,15 @@
 /**
- * The tally and the channel live (`playout.<c>.live` and `playout.input.<i>.tally`). Pure: no
+ * The tally and the channel live (`playout/<c>/live` and `playout/input/<i>/tally`). Pure: no
  * I/O and no clock. `tallyOutputs` turns the playout state, as plain JSON, into the KV values; `diffOutputs` compares
  * them with the values last written, so the backend writes and deletes only what changed.
  *
  *   node --test ext/playout/test/playout-tally.test.mjs
  *
  * The state is `{ channels, layers }`:
- * - `channels`: `{ <c>: <channel record> }` (`channel.playout.<c>`). Only `tally` (feeds the input tally when `=== true`)
+ * - `channels`: `{ <c>: <channel record> }` (`channel/playout/<c>`). Only `tally` (feeds the input tally when `=== true`)
  *   and `order` (the order of the channels in the output lists) are read.
- * - `layers`: `{ <c>: { <n>: { on, visibility, live } } }`. `live` is the layer's LayerLive (`…layer.<n>.live`); only its
- *   `producer`, `next` and `transition` are read. `on` is the `…layer.<n>.on` key (absent means on, as in layers.js).
+ * - `layers`: `{ <c>: { <n>: { on, visibility, live } } }`. `live` is the layer's LayerLive (`…layer/<n>/live`); only its
+ *   `producer`, `next` and `transition` are read. `on` is the `…layer/<n>/on` key (absent means on, as in layers.js).
  *   `visibility` is the layer's current visibility, 0..1 (absent: 1 when on, else 0). The backend computes it from `on`
  *   and `fade`, so this module never needs a clock.
  *
@@ -30,8 +30,8 @@ import { LAYER_RE } from './interface.js';
 import { stronglyConnected } from './routes.js';
 
 /** The KV keys this module writes. */
-export const liveKey = (channel) => `playout.${channel}.live`;
-export const tallyKey = (input) => `playout.input.${input}.tally`;
+export const liveKey = (channel) => `playout/${channel}/live`;
+export const tallyKey = (input) => `playout/input/${input}/tally`;
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const num = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
@@ -39,8 +39,8 @@ const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const EMPTY = new Set();
 
 /**
- * The outputs of a state: `{ outputs, errors }`. `outputs` is a Map of KV key → value: `playout.<c>.live`
- * (`{ layers, onAir, next }`) for every channel, and `playout.input.<i>.tally` (`{ program, preview }`, the channels in
+ * The outputs of a state: `{ outputs, errors }`. `outputs` is a Map of KV key → value: `playout/<c>/live`
+ * (`{ layers, onAir, next }`) for every channel, and `playout/input/<i>/tally` (`{ program, preview }`, the channels in
  * their order) for every input that is on program or preview on a tally channel. An input that is on neither has no
  * key. `errors` holds one `{ code: 'cycle', channel, layer, path, message }` per layer whose route is cut; `path` is the
  * cycle as `<channel>/<layer>` ids, from the layer back to itself.
@@ -116,7 +116,7 @@ export function tallyOutputs(state) {
     if (to === undefined) continue;
     const { channel, layer } = nodes.get(id);
     const path = cycleOf(id, to);
-    errors.push({ code: 'cycle', channel, layer, path, message: `playout.${channel}.layer.${layer}: a route closes a cycle (${path.join(' → ')})` });
+    errors.push({ code: 'cycle', channel, layer, path, message: `playout/${channel}/layer/${layer}: a route closes a cycle (${path.join(' → ')})` });
   }
 
   // Inputs on air: memoized per layer. Cut edges leave a DAG, so the recursion ends.

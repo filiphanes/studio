@@ -1,6 +1,6 @@
 /**
  * SRT/RTMP hardening end to end against a scratch hub: an SRT caller output keeps streaming while a
- * local SRT listener is restarted, an invalid URI is refused at the write with `event.playout.error` (and no
+ * local SRT listener is restarted, an invalid URI is refused at the write with `event/playout/error` (and no
  * pipeline), a passphrase-protected stream connects with the right passphrase and not with a wrong one, and an
  * unreachable RTMP server reaches the output's `retry` status through the engine's own rebuild.
  *
@@ -88,12 +88,12 @@ async function until(fn, { timeout = 10_000, interval = 50, what = 'condition' }
 }
 
 async function startHub() {
-  if (!fs.existsSync(HUB)) throw new Error(`${HUB} not found; run npm run test:ograf`);
+  if (!fs.existsSync(HUB)) throw new Error(`${HUB} not found; run cargo dist`);
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-playout-srt-'));
   const PORT = await freePort();
   let log = '';
   const hub = spawn(HUB, [], {
-    env: { ...process.env, PORT: String(PORT), NATS_PORT: '-1', NATS_WS_PORT: '-1', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, LYRICS_ROOT: path.join(home, 'lenverse'), BIBLE_ROOT: path.join(home, 'bible') },
+    env: { ...process.env, PORT: String(PORT), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, LYRICS_ROOT: path.join(home, 'lenverse'), BIBLE_ROOT: path.join(home, 'bible') },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   hub.stdout.on('data', (d) => (log += String(d)));
@@ -171,10 +171,10 @@ test('playout SRT/RTMP: an SRT output survives a listener restart, bad URIs are 
     for (const off of offs) off();
     try {
       if (bus.status === 'online') {
-        await bus.kv.put('config.ext.playout', { enabled: false }).catch(() => {});
-        await bus.kv.put('config.ext.gst', { enabled: false }).catch(() => {});
-        await until(async () => (await bus.kv.fetch('ext.playout'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext.playout disabled' }).catch((err) => t.diagnostic(err.message));
-        await until(async () => (await bus.kv.fetch('ext.gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext.gst disabled' }).catch((err) => t.diagnostic(err.message));
+        await bus.kv.put('config/ext/playout', { enabled: false }).catch(() => {});
+        await bus.kv.put('config/ext/gst', { enabled: false }).catch(() => {});
+        await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
       }
     } finally {
       bus.close();
@@ -186,24 +186,24 @@ test('playout SRT/RTMP: an SRT output survives a listener restart, bad URIs are 
     throw err;
   };
   const errors = [];
-  offs.push(bus.subscribe('event.playout.error', (data) => errors.push(data)));
+  offs.push(bus.subscribe('event/playout/error', (data) => errors.push(data)));
 
   await until(() => bus.status === 'online', { timeout: LIMIT.online, what: 'bus online' });
-  await bus.kv.put('config.ext.gst', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext.gst'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext.gst running' }).catch(fail);
-  await until(async () => (await bus.kv.fetch('gst.status'))?.elements && (await bus.kv.fetch('gst.status')), { timeout: LIMIT.engine, what: 'gst.status' }).catch(fail);
-  await bus.kv.put('config.ext.playout', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext.playout'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext.playout running' }).catch(fail);
-  await until(async () => bus.kv.fetch('channel.playout.main'), { timeout: LIMIT.playing, what: 'the seeded main channel' }).catch(fail);
+  await bus.kv.put('config/ext/gst', { enabled: true });
+  await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch('gst/status'))?.elements && (await bus.kv.fetch('gst/status')), { timeout: LIMIT.engine, what: 'gst/status' }).catch(fail);
+  await bus.kv.put('config/ext/playout', { enabled: true });
+  await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
+  await until(async () => bus.kv.fetch('channel/playout/main'), { timeout: LIMIT.playing, what: 'the seeded main channel' }).catch(fail);
 
   const output = (over = {}) => ({ name: 'SRT', kind: 'srt', mode: 'caller', latency: 200, video: { bitrate: 1500, keyint: 50 }, audio: { bitrate: 128 }, ...over });
 
-  // 1. An invalid URI is refused at the write: event.playout.error with the record's address, and no record.
-  await bus.kv.put('playout.main.output.bad', output({ url: 'srt://127.0.0.1:9000?latency' }));
-  const rule = await until(() => errors.find((e) => e?.address === 'playout.main.output.bad'), { timeout: 5000, what: 'event.playout.error for the invalid output URI' }).catch(fail);
+  // 1. An invalid URI is refused at the write: event/playout/error with the record's address, and no record.
+  await bus.kv.put('playout/main/output/bad', output({ url: 'srt://127.0.0.1:9000?latency' }));
+  const rule = await until(() => errors.find((e) => e?.address === 'playout/main/output/bad'), { timeout: 5000, what: 'event/playout/error for the invalid output URI' }).catch(fail);
   assert.equal(rule.code, 'invalid');
   assert.match(rule.message, /no value/);
-  assert.equal(await bus.kv.fetch('playout.main.output.bad'), undefined, 'the invalid record was not stored');
+  assert.equal(await bus.kv.fetch('playout/main/output/bad'), undefined, 'the invalid record was not stored');
   t.diagnostic(`invalid URI refused: ${rule.message}`);
 
   // 2. A caller output and a local listener: live, and the listener's file grows.
@@ -211,10 +211,10 @@ test('playout SRT/RTMP: an SRT output survives a listener restart, bad URIs are 
   const { port: srtPort, listener: first } = await startBoundListener(fileA);
   let listener = first;
   listeners.push(listener);
-  await bus.kv.put('playout.main.output.srt1', output({ url: `srt://127.0.0.1:${srtPort}` }));
-  await bus.kv.put('playout.main.output.srt1.on', true);
+  await bus.kv.put('playout/main/output/srt1', output({ url: `srt://127.0.0.1:${srtPort}` }));
+  await bus.kv.put('playout/main/output/srt1/on', true);
   const live = await until(async () => {
-    const s = await bus.kv.fetch('playout.main.output.srt1.status');
+    const s = await bus.kv.fetch('playout/main/output/srt1/status');
     return s?.state === 'live' && s;
   }, { timeout: LIMIT.playing, what: 'the SRT caller output live' }).catch(fail);
   assert.equal(live.state, 'live');
@@ -237,10 +237,10 @@ test('playout SRT/RTMP: an SRT output survives a listener restart, bad URIs are 
   const resumed = Date.now() - t0;
   t.diagnostic(`the output resumed after ${resumed} ms`);
   assert.ok(resumed < RESUME_MS, `resumed in ${resumed} ms (budget ${RESUME_MS} ms)`);
-  const stillLive = await until(async () => (await bus.kv.fetch('playout.main.output.srt1.status'))?.state === 'live', { timeout: 5000, what: 'the output live again' }).catch(fail);
+  const stillLive = await until(async () => (await bus.kv.fetch('playout/main/output/srt1/status'))?.state === 'live', { timeout: 5000, what: 'the output live again' }).catch(fail);
   assert.equal(stillLive, true);
-  await bus.kv.put('playout.main.output.srt1.on', false);
-  await until(async () => (await bus.kv.fetch('playout.main.output.srt1.status')) === undefined, { timeout: 5000, what: 'the output status cleared' }).catch(fail);
+  await bus.kv.put('playout/main/output/srt1/on', false);
+  await until(async () => (await bus.kv.fetch('playout/main/output/srt1/status')) === undefined, { timeout: 5000, what: 'the output status cleared' }).catch(fail);
   await stopListener(listener);
 
   // 4. A passphrase-protected stream: the right passphrase connects, a wrong one never does and the hub stays up.
@@ -248,11 +248,11 @@ test('playout SRT/RTMP: an SRT output survives a listener restart, bad URIs are 
   const secret = '0123456789';
   const { port: passPort, listener: right } = await startBoundListener(fileC, `&passphrase=${secret}&pbkeylen=16`);
   listeners.push(right);
-  await bus.kv.put('playout.main.output.secure', output({ name: 'Secure', url: `srt://127.0.0.1:${passPort}`, passphrase: secret, pbkeylen: 16 }));
-  await bus.kv.put('playout.main.output.secure.on', true);
+  await bus.kv.put('playout/main/output/secure', output({ name: 'Secure', url: `srt://127.0.0.1:${passPort}`, passphrase: secret, pbkeylen: 16 }));
+  await bus.kv.put('playout/main/output/secure/on', true);
   await until(async () => (await sizeOf(fileC)) > 50_000, { timeout: LIMIT.playing, what: `the protected listener to receive data (${await sizeOf(fileC)} bytes)` }).catch(async (err) => {
     t.diagnostic(`listener log: ${right.log().slice(-1500)}`);
-    t.diagnostic(`status: ${JSON.stringify(await bus.kv.fetch('playout.main.output.secure.status'))}`);
+    t.diagnostic(`status: ${JSON.stringify(await bus.kv.fetch('playout/main/output/secure/status'))}`);
     fail(err);
   });
   t.diagnostic(`protected listener received ${await sizeOf(fileC)} bytes`);
@@ -265,27 +265,27 @@ test('playout SRT/RTMP: an SRT output survives a listener restart, bad URIs are 
   assert.equal(wrong.child.exitCode, null, `the wrong-passphrase listener is up: ${wrong.log().slice(-500)}`);
   await wait(2500);
   assert.ok((await sizeOf(fileD)) < 50_000, 'a wrong passphrase never connects');
-  assert.equal((await bus.kv.fetch('ext.gst'))?.status, 'running', 'the engine survived the rejected handshake');
+  assert.equal((await bus.kv.fetch('ext/gst'))?.status, 'running', 'the engine survived the rejected handshake');
   t.diagnostic(`wrong passphrase received ${await sizeOf(fileD)} bytes`);
   await stopListener(wrong);
-  await bus.kv.put('playout.main.output.secure.on', false);
+  await bus.kv.put('playout/main/output/secure/on', false);
 
   // 5. RTMP with no server: rtmp2sink (async=false) errors, and the engine's rebuild reaches the output's retry.
   const rtmpPort = await freePort();
-  await bus.kv.put('playout.main.output.rtmp1', { name: 'RTMP', kind: 'rtmp', url: `rtmp://127.0.0.1:${rtmpPort}/live`, key: 'test', video: { bitrate: 1500, keyint: 50 }, audio: { bitrate: 128 } });
-  await bus.kv.put('playout.main.output.rtmp1.on', true);
+  await bus.kv.put('playout/main/output/rtmp1', { name: 'RTMP', kind: 'rtmp', url: `rtmp://127.0.0.1:${rtmpPort}/live`, key: 'test', video: { bitrate: 1500, keyint: 50 }, audio: { bitrate: 128 } });
+  await bus.kv.put('playout/main/output/rtmp1/on', true);
   const retry = await until(async () => {
-    const s = await bus.kv.fetch('playout.main.output.rtmp1.status');
+    const s = await bus.kv.fetch('playout/main/output/rtmp1/status');
     return s?.state === 'retry' && s;
   }, { timeout: LIMIT.retry, what: 'the RTMP output retry (no server)' }).catch(fail);
   assert.equal(retry.state, 'retry');
   assert.ok(typeof retry.error === 'string' && retry.error, `the retry names the error: ${JSON.stringify(retry)}`);
   // The engine rebuilds it after 2 s; the second failure is a new `since`, so the retry loop is real.
   const again = await until(async () => {
-    const s = await bus.kv.fetch('playout.main.output.rtmp1.status');
+    const s = await bus.kv.fetch('playout/main/output/rtmp1/status');
     return s?.state === 'retry' && s.since > retry.since ? s : null;
   }, { timeout: LIMIT.retry, what: 'the RTMP output to be rebuilt and fail again' }).catch(fail);
   assert.ok(again.since > retry.since);
   t.diagnostic(`RTMP retried at ${again.since} (first failure at ${retry.since})`);
-  await bus.kv.put('playout.main.output.rtmp1.on', false);
+  await bus.kv.put('playout/main/output/rtmp1/on', false);
 });

@@ -1,4 +1,4 @@
-//! WHEP sessions on the engine (`gst.webrtc.offer` / `gst.webrtc.close`).
+//! WHEP sessions on the engine (the queryables `gst/webrtc/offer` / `gst/webrtc/close`).
 //!
 //! A WHEP graph (`playout=wr=<target>`) ends in a video `tee` (`t`) and optionally an audio `tee`
 //! (`ta`). For each viewer this module adds one `webrtcbin` to that graph's running pipeline, attaches a
@@ -35,7 +35,7 @@
 //! descriptions cannot hold the graph lock forever, and every failure path releases the elements and tee
 //! pads the handshake added.
 //!
-//! Errors are the Services Framework's standard errors: 400 for a malformed request or SDP, 404 for an
+//! Errors are studio service errors (a Zenoh error reply `{ message, code }`): 400 for a malformed request or SDP, 404 for an
 //! unknown graph or tee, 415 when the offer lists no H264 (or Opus for the audio tee), 409 when the graph
 //! changes under a handshake, 500 for a GStreamer failure or a handshake step that times out.
 
@@ -44,8 +44,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::anyhow;
-use async_nats::service::ServiceExt;
-use futures_util::StreamExt;
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_sdp as gst_sdp;
@@ -70,10 +68,10 @@ impl std::fmt::Display for ServiceFailure {
 impl std::error::Error for ServiceFailure {}
 
 /// The offer request: `{ graph, video, audio?, sdp }`.
-pub const OFFER_SUBJECT: &str = "gst.webrtc.offer";
+pub const OFFER_SUBJECT: &str = "gst/webrtc/offer";
 /// The close request: `{ session }`.
-pub const CLOSE_SUBJECT: &str = "gst.webrtc.close";
-/// The NATS service name the engine registers its requests under (the extension id).
+pub const CLOSE_SUBJECT: &str = "gst/webrtc/close";
+/// The service name the engine announces at `svc/<name>/<instance>` (the extension id).
 pub const SERVICE_NAME: &str = "gst";
 
 /// ICE gathering before the answer is sent (host candidates only, at most 2 s).
@@ -954,139 +952,172 @@ fn teardown(session: &Session) {
     }
 }
 
-/// Requests `gst.webrtc.offer` / `gst.webrtc.close`. Keep it alive while the endpoints are served.
+/// Request/reply statistics of one endpoint, as the studio's service listings show them.
+#[derive(Default)]
+struct EndpointStats {
+    requests: u64,
+    errors: u64,
+    processing_ns: u128,
+    last_error: String,
+}
+
+#[derive(Default)]
+struct Stats {
+    offer: EndpointStats,
+    close: EndpointStats,
+}
+
+/// The queryables `gst/webrtc/offer` / `gst/webrtc/close` and the service record `svc/gst/<instance>`.
+/// Keep it alive while the endpoints are served.
 pub struct WebRtcService {
-    _service: async_nats::service::Service,
-    offer: async_nats::service::endpoint::Endpoint,
-    close: async_nats::service::endpoint::Endpoint,
+    bus: crate::kv::Bus,
+    offer: zenoh::query::Queryable<zenoh::handlers::FifoChannelHandler<zenoh::query::Query>>,
+    close: zenoh::query::Queryable<zenoh::handlers::FifoChannelHandler<zenoh::query::Query>>,
+    info: zenoh::query::Queryable<zenoh::handlers::FifoChannelHandler<zenoh::query::Query>>,
     registry: Arc<Registry>,
 }
 
-/// Registers the two endpoints and waits for their subscriptions, so a request after `ext.gst.ready` finds
-/// them.
-pub async fn start(
-    client: async_nats::Client,
-    registry: Arc<Registry>,
-) -> anyhow::Result<WebRtcService> {
-    // A per-process queue group: in a leafnode subject space every hub's engine receives a request, and
-    // its own hub's playout has to be answered locally. async-nats rejects an empty group, so the engine
-    // uses one no other process shares.
-    let queue_group = format!("gst-webrtc-{}", std::process::id());
-    let service = client
-        .service_builder()
-        .description("WHEP sessions on the graph tees")
-        .queue_group(queue_group)
-        .start(SERVICE_NAME, env!("CARGO_PKG_VERSION"))
-        .await
-        .map_err(|err| anyhow!("cannot start the {SERVICE_NAME} service: {err}"))?;
-    let offer = service
-        .endpoint(OFFER_SUBJECT)
-        .await
-        .map_err(|err| anyhow!("cannot add the {OFFER_SUBJECT} endpoint: {err}"))?;
-    let close = service
-        .endpoint(CLOSE_SUBJECT)
-        .await
-        .map_err(|err| anyhow!("cannot add the {CLOSE_SUBJECT} endpoint: {err}"))?;
-    client
-        .flush()
-        .await
-        .map_err(|err| anyhow!("cannot flush the WebRTC subscriptions: {err}"))?;
-    tracing::info!(
-        offer = OFFER_SUBJECT,
-        close = CLOSE_SUBJECT,
-        "WebRTC service ready"
-    );
-    Ok(WebRtcService {
-        _service: service,
-        offer,
-        close,
-        registry,
-    })
+/// Declares the queryables, so a request after the engine is ready finds them.
+pub async fn start(bus: crate::kv::Bus, registry: Arc<Registry>) -> anyhow::Result<WebRtcService> {
+    let declare = |key: String| {
+        let session = bus.session.clone();
+        async move {
+            session
+                .declare_queryable(&key)
+                .await
+                .map_err(|err| anyhow!("cannot declare the {key} queryable: {err}"))
+        }
+    };
+    let offer = declare(OFFER_SUBJECT.into()).await?;
+    let close = declare(CLOSE_SUBJECT.into()).await?;
+    let info = declare(format!("svc/{SERVICE_NAME}/{}", bus.session.zid())).await?;
+    tracing::info!(offer = OFFER_SUBJECT, close = CLOSE_SUBJECT, "WebRTC service ready");
+    Ok(WebRtcService { bus, offer, close, info, registry })
+}
+
+/// Answers a query with JSON, or with the studio's error reply `{ message, code }`.
+async fn answer(query: &zenoh::query::Query, result: Result<Vec<u8>, ServiceFailure>) {
+    let sent = match result {
+        Ok(body) => query
+            .reply(query.key_expr().clone(), body)
+            .encoding(zenoh::bytes::Encoding::APPLICATION_JSON)
+            .await,
+        Err(failure) => query
+            .reply_err(serde_json::json!({ "message": failure.message, "code": failure.code }).to_string())
+            .encoding(zenoh::bytes::Encoding::APPLICATION_JSON)
+            .await,
+    };
+    if let Err(err) = sent {
+        tracing::warn!(%err, key = %query.key_expr(), "cannot reply");
+    }
+}
+
+fn payload_of(query: &zenoh::query::Query) -> Vec<u8> {
+    query.payload().map(|p| p.to_bytes().to_vec()).unwrap_or_default()
+}
+
+fn account(stats: &Mutex<Stats>, offer: bool, started: std::time::Instant, failure: Option<&ServiceFailure>) {
+    let mut stats = stats.lock().unwrap();
+    let ep = if offer { &mut stats.offer } else { &mut stats.close };
+    ep.requests += 1;
+    ep.processing_ns += started.elapsed().as_nanos();
+    if let Some(failure) = failure {
+        ep.errors += 1;
+        ep.last_error = failure.message.clone();
+    }
 }
 
 impl WebRtcService {
-    /// Serves both endpoints and the session-expiry events for the life of the engine.
+    /// Serves both endpoints, the service record and the session-expiry events for the life of the engine.
     pub async fn run(self) -> anyhow::Result<()> {
-        let WebRtcService {
-            _service,
-            mut offer,
-            mut close,
-            registry,
-        } = self;
+        let WebRtcService { bus, offer, close, info, registry } = self;
+        let stats = Arc::new(Mutex::new(Stats::default()));
         let (expired_tx, mut expired_rx) = mpsc::unbounded_channel::<String>();
         let offer_registry = registry.clone();
         let offer_expired = expired_tx.clone();
+        let offer_stats = stats.clone();
         let offer_task: tokio::task::JoinHandle<anyhow::Result<()>> = tokio::spawn(async move {
-            while let Some(request) = offer.next().await {
+            while let Ok(query) = offer.recv_async().await {
                 let registry = offer_registry.clone();
                 let expired = offer_expired.clone();
+                let stats = offer_stats.clone();
                 tokio::spawn(async move {
-                    let reply =
-                        match serde_json::from_slice::<OfferRequest>(&request.message.payload) {
-                            Ok(parsed) => match registry.negotiate(&parsed, &expired).await {
-                                Ok(negotiated) => {
-                                    let body = serde_json::to_vec(&negotiated.reply)
-                                        .expect("an OfferReply always serializes");
-                                    let response = request.respond(Ok(body.into())).await;
-                                    // The answer goes first, then the encoder is asked for a keyframe,
-                                    // so the viewer has a picture from its first decoded frame.
-                                    if let Some(tee) = negotiated.keyframe {
-                                        force_key_unit(&tee);
-                                    }
-                                    response
+                    let started = std::time::Instant::now();
+                    match serde_json::from_slice::<OfferRequest>(&payload_of(&query)) {
+                        Ok(parsed) => match registry.negotiate(&parsed, &expired).await {
+                            Ok(negotiated) => {
+                                let body = serde_json::to_vec(&negotiated.reply).expect("an OfferReply always serializes");
+                                answer(&query, Ok(body)).await;
+                                account(&stats, true, started, None);
+                                // The answer goes first, then the encoder is asked for a keyframe,
+                                // so the viewer has a picture from its first decoded frame.
+                                if let Some(tee) = negotiated.keyframe {
+                                    force_key_unit(&tee);
                                 }
-                                Err(failure) => {
-                                    request
-                                        .respond(Err(async_nats::service::error::Error {
-                                            status: failure.message,
-                                            code: usize::from(failure.code),
-                                        }))
-                                        .await
-                                }
-                            },
-                            Err(err) => {
-                                request
-                                    .respond(Err(async_nats::service::error::Error {
-                                        status: format!("invalid request: {err}"),
-                                        code: 400,
-                                    }))
-                                    .await
                             }
-                        };
-                    if let Err(err) = reply {
-                        tracing::warn!(%err, "cannot reply to a WebRTC offer");
+                            Err(failure) => {
+                                account(&stats, true, started, Some(&failure));
+                                answer(&query, Err(failure)).await;
+                            }
+                        },
+                        Err(err) => {
+                            let failure = ServiceFailure { code: 400, message: format!("invalid request: {err}") };
+                            account(&stats, true, started, Some(&failure));
+                            answer(&query, Err(failure)).await;
+                        }
                     }
                 });
             }
-            anyhow::bail!("the {OFFER_SUBJECT} endpoint closed")
+            anyhow::bail!("the {OFFER_SUBJECT} queryable closed")
         });
 
         let close_registry = registry.clone();
+        let close_stats = stats.clone();
         let close_task: tokio::task::JoinHandle<anyhow::Result<()>> = tokio::spawn(async move {
-            while let Some(request) = close.next().await {
-                let reply = match serde_json::from_slice::<CloseRequest>(&request.message.payload) {
+            while let Ok(query) = close.recv_async().await {
+                let started = std::time::Instant::now();
+                let result = match serde_json::from_slice::<CloseRequest>(&payload_of(&query)) {
                     Ok(CloseRequest { session }) => {
                         let released = close_registry.close(&session);
                         tracing::info!(session = %session, released, "WHEP session closed");
-                        Ok(serde_json::json!({ "released": released })
-                            .to_string()
-                            .into())
+                        Ok(serde_json::json!({ "released": released }).to_string().into_bytes())
                     }
-                    Err(err) => Err(async_nats::service::error::Error {
-                        status: format!("invalid request: {err}"),
-                        code: 400,
-                    }),
+                    Err(err) => Err(ServiceFailure { code: 400, message: format!("invalid request: {err}") }),
                 };
-                if let Err(err) = request.respond(reply).await {
-                    tracing::warn!(%err, "cannot reply to a WebRTC close");
-                }
+                account(&close_stats, false, started, result.as_ref().err());
+                answer(&query, result).await;
             }
-            anyhow::bail!("the {CLOSE_SUBJECT} endpoint closed")
+            anyhow::bail!("the {CLOSE_SUBJECT} queryable closed")
+        });
+
+        // The service record: what `bus.services()` lists for the engine.
+        let info_stats = stats.clone();
+        let instance = bus.session.zid().to_string();
+        let info_task: tokio::task::JoinHandle<()> = tokio::spawn(async move {
+            while let Ok(query) = info.recv_async().await {
+                let record = {
+                    let stats = info_stats.lock().unwrap();
+                    let ep = |name: &str, key: &str, s: &EndpointStats| {
+                        serde_json::json!({
+                            "name": name, "key": key, "num_requests": s.requests, "num_errors": s.errors,
+                            "average_processing_time": if s.requests > 0 { (s.processing_ns / s.requests as u128) as u64 } else { 0 },
+                            "last_error": s.last_error,
+                        })
+                    };
+                    serde_json::json!({
+                        "name": SERVICE_NAME, "id": instance, "version": env!("CARGO_PKG_VERSION"),
+                        "description": "WHEP sessions on the graph tees",
+                        "endpoints": [ep("offer", OFFER_SUBJECT, &stats.offer), ep("close", CLOSE_SUBJECT, &stats.close)],
+                    })
+                };
+                answer(&query, Ok(record.to_string().into_bytes())).await;
+            }
         });
 
         let mut offer_task = offer_task;
         let mut close_task = close_task;
         let _keepalive = expired_tx;
+        let _info_task = info_task;
         loop {
             tokio::select! {
                 id = expired_rx.recv() => {

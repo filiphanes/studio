@@ -23,7 +23,7 @@
  *       - `{ type: 'command', name, arg }`: `play`, `cut`, `stop`, `pause` or `clear`; `play` and
  *         `cut` accept an internal `startAt` (a stinger schedules its take beneath the clip);
  *       - `{ type: 'graph', side, state, duration? }`: an engine status of a side's graph (`playing`, `paused`, …);
- *       - `{ type: 'eos', side }`: end of stream of a side's graph (the engine's `gst.event`);
+ *       - `{ type: 'eos', side }`: end of stream of a side's graph (its status turning `eos`);
  *       - `{ type: 'tick' }`: the clock moved (a transition or a fade may have run out).
  *       The result: `state` (a new object); `changes`, the layer keys to write in order, `{ prop, op: 'set', value,
  *       fast? }` or `{ prop, op: 'delete' }`, with `live` (LayerLive) among them; and `mixer`, the entry derive.js
@@ -68,7 +68,7 @@ export const PRELOAD_TIMEOUT = 3000;
 const MIXER_STYLES = new Set(['mix', 'dip', 'wipe', 'push', 'slide']);
 /** The engine states in which a preloaded graph is ready for a take ("playing or paused"). */
 const READY = new Set(['playing', 'paused']);
-/** LayerLive's transport fields (manifest `playout.*.layer.*.live`), taken from the picture's transport record. */
+/** LayerLive's transport fields (manifest `playout/*\/layer/*\/live`), taken from the picture's transport record. */
 const TRANSPORT_FIELDS = ['file', 'paused', 'position', 'startedAt', 'start', 'end', 'loop', 'speed', 'duration'];
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);

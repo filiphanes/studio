@@ -126,8 +126,10 @@ async function startHub({ seed }, attempt = 0) {
     env: {
       ...process.env,
       PORT: String(PORT),
-      NATS_PORT: '-1',
-      NATS_WS_PORT: '-1',
+      ZENOH_PORT: '0',
+      ZENOH_WS_PORT: '0',
+      ZENOH_REST_PORT: '0',
+      ZENOH_SCOUTING: '0',
       STUDIO_MDNS: '0',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
@@ -187,20 +189,20 @@ test(
     };
     const hub = await startHub({
       seed: {
-        'config.ext.playout': { enabled: true },
-        'layout.playout-preview': { id: 'playout-preview', name: 'Playout preview', order: 0, tree },
-        'channel.playout.main': channel,
-        'playout.input.cam1': { name: 'Camera 1', order: 0, kind: 'rtsp', uri: 'rtsp://example/one', audio: { gain: 0, delay: 0 } },
-        'playout.input.cam2': { name: 'Camera 2', order: 1, kind: 'rtsp', uri: 'rtsp://example/two', audio: { gain: 0, delay: 0 } },
-        'playout.main.layer.10.label': 'Opening',
-        'playout.main.layer.10.producer': red,
-        'playout.main.layer.10.next': cam1,
-        'playout.main.layer.10.on': true,
-        'playout.main.layer.10.live': { producer: red, next: cam1, visible: true, inputs: ['cam1'], transition: null, fade: null, tweens: {} },
-        'playout.main.layer.20.label': 'PiP',
-        'playout.main.layer.20.producer': green,
-        'playout.main.layer.20.on': true,
-        'playout.main.layer.20.live': { producer: green, next: null, visible: true, inputs: [], transition: null, fade: null, tweens: {} },
+        'config/ext/playout': { enabled: true },
+        'layout/playout-preview': { id: 'playout-preview', name: 'Playout preview', order: 0, tree },
+        'channel/playout/main': channel,
+        'playout/input/cam1': { name: 'Camera 1', order: 0, kind: 'rtsp', uri: 'rtsp://example/one', audio: { gain: 0, delay: 0 } },
+        'playout/input/cam2': { name: 'Camera 2', order: 1, kind: 'rtsp', uri: 'rtsp://example/two', audio: { gain: 0, delay: 0 } },
+        'playout/main/layer/10/label': 'Opening',
+        'playout/main/layer/10/producer': red,
+        'playout/main/layer/10/next': cam1,
+        'playout/main/layer/10/on': true,
+        'playout/main/layer/10/live': { producer: red, next: cam1, visible: true, inputs: ['cam1'], transition: null, fade: null, tweens: {} },
+        'playout/main/layer/20/label': 'PiP',
+        'playout/main/layer/20/producer': green,
+        'playout/main/layer/20/on': true,
+        'playout/main/layer/20/live': { producer: green, next: null, visible: true, inputs: [], transition: null, fade: null, tweens: {} },
       },
     });
     const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
@@ -217,7 +219,7 @@ test(
     });
 
     await until(() => bus.status === 'online', { what: 'bus' });
-    await until(async () => (await bus.kv.fetch('ext.playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
+    await until(async () => (await bus.kv.fetch('ext/playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
 
     const page0 = await until(async () => {
       const targets = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json();
@@ -247,13 +249,13 @@ test(
     // ── a preview-bus click stages the source on the bus layer ──
     await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').click()`);
     await until(async () => {
-      const v = await bus.kv.fetch('playout.main.layer.10.next');
+      const v = await bus.kv.fetch('playout/main/layer/10/next');
       return v?.type === 'input' && v.input === 'cam2';
     }, { what: 'the switcher preview write' });
 
     // ── existing panel controls still write ──
     await page.eval(`document.querySelector('.pl-row[data-layer="10"] [data-layer-on]').shadowRoot.querySelector('button').click()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.on')) === false, { what: 'the on toggle' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/on')) === false, { what: 'the on toggle' });
 
     // A pane too small for a preview hides it instead of crushing the controls (container queries).
     await page.resize(500, 600);

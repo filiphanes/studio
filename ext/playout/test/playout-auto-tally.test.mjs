@@ -113,8 +113,10 @@ async function startHub({ seed }, attempt = 0) {
     env: {
       ...process.env,
       PORT: String(PORT),
-      NATS_PORT: '-1',
-      NATS_WS_PORT: '-1',
+      ZENOH_PORT: '0',
+      ZENOH_WS_PORT: '0',
+      ZENOH_REST_PORT: '0',
+      ZENOH_SCOUTING: '0',
       STUDIO_MDNS: '0',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
@@ -162,18 +164,18 @@ test(
     };
     const hub = await startHub({
       seed: {
-        'config.ext.playout': { enabled: true },
-        'layout.playout-auto': { id: 'playout-auto', name: 'Playout auto', order: 0, tree },
-        'channel.playout.main': channel,
-        'playout.input.cam1': input('cam1', 'Camera 1', 0),
-        'playout.input.cam2': input('cam2', 'Camera 2', 1),
-        'playout.input.cam3': { name: 'OGraf', order: 2, kind: 'page', pageUrl: '/ext/ograf/renderer.html?renderer=main', width: 1920, height: 1080, frameRate: 50, audio: { gain: 0, delay: 0 } },
-        'playout.main.layer.10.label': 'Bus',
-        'playout.main.layer.10.producer': cam1,
-        'playout.main.layer.10.next': cam2,
-        'playout.main.layer.10.on': true,
-        'playout.main.layer.10.transition': { style: 'mix', duration: 150, easing: 'linear', swap: true },
-        'playout.main.layer.10.live': { producer: cam1, next: cam2, visible: true, inputs: ['cam1'], transition: null, fade: null, tweens: {} },
+        'config/ext/playout': { enabled: true },
+        'layout/playout-auto': { id: 'playout-auto', name: 'Playout auto', order: 0, tree },
+        'channel/playout/main': channel,
+        'playout/input/cam1': input('cam1', 'Camera 1', 0),
+        'playout/input/cam2': input('cam2', 'Camera 2', 1),
+        'playout/input/cam3': { name: 'OGraf', order: 2, kind: 'page', pageUrl: '/ext/ograf/renderer.html?renderer=main', width: 1920, height: 1080, frameRate: 50, audio: { gain: 0, delay: 0 } },
+        'playout/main/layer/10/label': 'Bus',
+        'playout/main/layer/10/producer': cam1,
+        'playout/main/layer/10/next': cam2,
+        'playout/main/layer/10/on': true,
+        'playout/main/layer/10/transition': { style: 'mix', duration: 150, easing: 'linear', swap: true },
+        'playout/main/layer/10/live': { producer: cam1, next: cam2, visible: true, inputs: ['cam1'], transition: null, fade: null, tweens: {} },
       },
     });
     const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
@@ -190,8 +192,8 @@ test(
     });
 
     await until(() => bus.status === 'online', { what: 'bus' });
-    await until(async () => (await bus.kv.fetch('ext.playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
-    await until(() => bus.request('command.playout.clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false), { timeout: 15_000, interval: 250, what: 'playout commands' });
+    await until(async () => (await bus.kv.fetch('ext/playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
+    await until(() => bus.request('command/playout/clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false), { timeout: 15_000, interval: 250, what: 'playout commands' });
 
     const page0 = await until(async () => {
       const targets = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json();
@@ -208,22 +210,22 @@ test(
 
     // First AUTO: cam2 comes to program, cam1 goes to preview.
     await page.eval(`document.querySelector('.sw-auto').click()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam2', { timeout: 8000, what: 'the first AUTO' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.producer?.input === 'cam2', { timeout: 8000, what: 'the first AUTO' });
     await until(() => tally('preview', 'cam1'), { what: 'the first preview tally (cam1)' });
 
     // Second AUTO with no new preview: cam1 comes back to program, cam2 goes to preview.
     await page.eval(`document.querySelector('.sw-auto').click()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam1', { timeout: 8000, what: 'the second AUTO' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.producer?.input === 'cam1', { timeout: 8000, what: 'the second AUTO' });
     await until(() => tally('preview', 'cam2'), { what: 'the second preview tally (cam2)' });
 
     // Load cam3 and AUTO again: cam3 to program, cam1 to preview.
     await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam3"]').click()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.next?.input === 'cam3' || (await bus.kv.fetch('playout.main.layer.10.next'))?.input === 'cam3', { what: 'cam3 in preview' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.next?.input === 'cam3' || (await bus.kv.fetch('playout/main/layer/10/next'))?.input === 'cam3', { what: 'cam3 in preview' });
     await page.eval(`document.querySelector('.sw-auto').click()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam3', { timeout: 8000, what: 'the third AUTO' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.producer?.input === 'cam3', { timeout: 8000, what: 'the third AUTO' });
     await until(() => tally('preview', 'cam1'), { what: 'the third preview tally (cam1)' });
 
-    const live = await bus.kv.fetch('playout.main.layer.10.live');
+    const live = await bus.kv.fetch('playout/main/layer/10/live');
     assert.equal(live.producer.input, 'cam3');
     assert.equal(live.next.input, 'cam1', 'the third AUTO stages the replaced picture');
     assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
@@ -235,9 +237,9 @@ test(
     await page.eval(`document.querySelector('.sw-auto').click()`);
     await wait(40);
     await page.eval(`document.querySelector('.sw-auto').click()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam1', { timeout: 8000, what: 'the interrupted AUTO pair' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.producer?.input === 'cam1', { timeout: 8000, what: 'the interrupted AUTO pair' });
     await until(() => tally('preview', 'cam3'), { what: 'the preview tally after an interrupted pair (cam3)' });
-    const afterPair = await bus.kv.fetch('playout.main.layer.10.live');
+    const afterPair = await bus.kv.fetch('playout/main/layer/10/live');
     assert.equal(afterPair.next.input, 'cam3', 'the interrupted pair stages the picture it replaced');
     assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
   },

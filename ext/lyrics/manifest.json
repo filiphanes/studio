@@ -16,24 +16,24 @@
         "icon": "lyrics",
         "actions": [
           {
-            "address": "lyrics.song",
+            "address": "lyrics/song",
             "value": "",
             "show": "leaf",
             "required": true
           },
           {
-            "address": "lyrics.index",
+            "address": "lyrics/index",
             "value": 0
           }
         ],
-        "match": "lyrics.>",
+        "match": "lyrics/**",
         "order": 10
       }
     },
     "rundown.import": {
       "setlists": {
         "icon": "list",
-        "request": "lyrics.setlists"
+        "request": "lyrics/setlists"
       }
     }
   },
@@ -53,7 +53,7 @@
     }
   ],
   "properties": {
-    "lyrics.song": {
+    "lyrics/song": {
       "type": [
         "string",
         "null"
@@ -61,26 +61,26 @@
       "titleKey": "schemas.song",
       "descriptionKey": "schemas.song.description",
       "x-ui": {
-        "suggest": "lyrics.suggest"
+        "suggest": "lyrics/suggest"
       }
     },
-    "lyrics.index": {
+    "lyrics/index": {
       "type": "integer",
       "minimum": -1,
       "default": 0,
       "titleKey": "schemas.index",
       "descriptionKey": "schemas.index.description"
     },
-    "lyrics.blank": {
+    "lyrics/blank": {
       "type": "boolean",
       "titleKey": "schemas.blank"
     },
-    "lyrics.current": {
+    "lyrics/current": {
       "type": "object",
       "readOnly": true,
       "titleKey": "schemas.current"
     },
-    "lyrics.live": {
+    "lyrics/live": {
       "type": "object",
       "readOnly": true,
       "titleKey": "schemas.live",

@@ -1,17 +1,17 @@
 /**
  * Recorder panel: one live take of KV changes.
  *
- * The table is a window on the backend's service endpoint `recorder.events`, polled incrementally by `seq`
+ * The table is a window on the backend's service endpoint `recorder/events`, polled incrementally by `seq`
  * (the recorder is one owner and the event log never touches KV). The header is the transport: record/stop,
  * play/stop, filter, follow, save and a held clear. The Patterns toggle opens the watched-key list: inline
- * rename, add and remove, written straight to `recorder.patterns`.
+ * rename, add and remove, written straight to `recorder/patterns`.
  */
 import { h, inlineEdit } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
-import { isValidSubject } from '@studio/subject';
+import { isValidKey } from '@studio/keyexpr';
 import { CSS } from '../style.js';
 
-export const icon = 'record'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'record'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
 
 const LIMIT = 5000; // rows kept in the table and in the panel's local mirror
@@ -246,14 +246,14 @@ export function mount(el, ctx) {
 
   // ───────────────────────── patterns ─────────────────────────
   const savePatterns = (next) => {
-    const entry = ctx.kv.entry('recorder.patterns');
-    return ctx.kv.write('recorder.patterns', next, { expect: entry?.revision, message: t('patterns.conflict') });
+    const entry = ctx.kv.entry('recorder/patterns');
+    return ctx.kv.write('recorder/patterns', next, { expect: entry?.revision, message: t('patterns.conflict') });
   };
 
   const renamePattern = (from, to) => {
     const pattern = String(to ?? '').trim();
     if (!pattern || pattern === from) return;
-    if (!isValidSubject(pattern, true)) {
+    if (!isValidKey(pattern, true)) {
       ctx.toast?.(t('patterns.invalid'), 'error');
       return;
     }
@@ -274,7 +274,7 @@ export function mount(el, ctx) {
 
   // No prompt: the new pattern is a row with a default value, renamed in place (the same inlineEdit as
   // an existing one). Duplicates are refused, so the default is the first free common pattern.
-  const PATTERN_DEFAULTS = ['>', 'lyrics.>', 'media.>', 'channel.>', 'event.>', 'layout.>'];
+  const PATTERN_DEFAULTS = ['**', 'lyrics/**', 'media/**', 'channel/**', 'event/**', 'layout/**'];
   const addPattern = async () => {
     const pattern = PATTERN_DEFAULTS.find((p) => !patterns.includes(p));
     if (!pattern) return void ctx.toast?.(t('patterns.full'), 'warn');
@@ -413,7 +413,7 @@ export function mount(el, ctx) {
       let since = lastSeq;
 
       for (let attempt = 0; attempt < 3; attempt++) {
-        res = await ctx.bus.request('recorder.events', { since, limit: LIMIT }, { timeout: 2000 });
+        res = await ctx.bus.request('recorder/events', { since, limit: LIMIT }, { timeout: 2000 });
         if (!res || disposed) return;
         if (epoch === null) {
           epoch = res.epoch;
@@ -542,7 +542,7 @@ export function mount(el, ctx) {
   });
   syncClearTitle();
 
-  const offPatterns = ctx.kv.watch('recorder.patterns', (_key, value) => {
+  const offPatterns = ctx.kv.watch('recorder/patterns', (_key, value) => {
     patterns = Array.isArray(value) ? value.filter((p) => typeof p === 'string') : [];
     renderPatterns();
   });

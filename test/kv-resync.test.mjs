@@ -50,7 +50,7 @@ async function startHub() {
   const port = await freePort();
   let log = '';
   const hub = spawn(BIN, [], {
-    env: { ...process.env, PORT: String(port), NATS_PORT: '-1', NATS_WS_PORT: '-1', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_EXT_DIR: path.join(home, 'ext') },
+    env: { ...process.env, PORT: String(port), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_EXT_DIR: path.join(home, 'ext') },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   hub.stdout.on('data', (d) => (log += d));
@@ -80,44 +80,45 @@ test('a KV resync reports only the keys that changed while the client was away',
   });
   await until(() => reader.status === 'online' && writer.status === 'online', { what: 'bus' });
 
-  await writer.kv.put('resync.a', 1);
-  await writer.kv.put('resync.b', 2);
-  await writer.kv.put('resync.gone', true);
+  await writer.kv.put('resync/a', 1);
+  await writer.kv.put('resync/b', 2);
+  await writer.kv.put('resync/gone', true);
 
   const seen = [];
-  const off = reader.kv.watch('resync.>', (key, value, meta) => seen.push({ key, value, initial: meta.initial }));
+  const off = reader.kv.watch('resync/**', (key, value, meta) => seen.push({ key, value, initial: meta.initial }));
   await off.ready;
-  assert.deepEqual(seen.map((e) => [e.key, e.initial]).sort(), [['resync.a', true], ['resync.b', true], ['resync.gone', true]]);
+  assert.deepEqual(seen.map((e) => [e.key, e.initial]).sort(), [['resync/a', true], ['resync/b', true], ['resync/gone', true]]);
 
   // The reader goes away; meanwhile one key changes, one is added and one is deleted.
   seen.length = 0;
-  const js = reader.kv._js;
+  const s = reader.kv._session;
+  const p = reader.kv.prefix;
   reader.kv.detach();
-  await writer.kv.put('resync.b', 3);
-  await writer.kv.put('resync.c', 4);
-  await writer.kv.delete('resync.gone');
-  reader.kv.attach(js, reader.kv._bucketName);
+  await writer.kv.put('resync/b', 3);
+  await writer.kv.put('resync/c', 4);
+  await writer.kv.delete('resync/gone');
+  reader.kv.attach(s, p);
 
-  await until(() => seen.some((e) => e.key === 'resync.c') && seen.some((e) => e.key === 'resync.gone'), { what: 'resync' });
+  await until(() => seen.some((e) => e.key === 'resync/c') && seen.some((e) => e.key === 'resync/gone'), { what: 'resync' });
   await wait(300);
   assert.deepEqual(
     seen.sort((x, y) => x.key.localeCompare(y.key)),
     [
-      { key: 'resync.b', value: 3, initial: false },
-      { key: 'resync.c', value: 4, initial: false },
-      { key: 'resync.gone', value: undefined, initial: false },
+      { key: 'resync/b', value: 3, initial: false },
+      { key: 'resync/c', value: 4, initial: false },
+      { key: 'resync/gone', value: undefined, initial: false },
     ],
-    'the unchanged resync.a is not reported again',
+    'the unchanged resync/a is not reported again',
   );
-  assert.equal(reader.kv.get('resync.a'), 1);
-  assert.equal(reader.kv.get('resync.b'), 3);
+  assert.equal(reader.kv.get('resync/a'), 1);
+  assert.equal(reader.kv.get('resync/b'), 3);
 
   // A second watcher joining after the resync still gets the full current state.
   const late = [];
-  const off2 = reader.kv.watch('resync.>', (key, value, meta) => late.push([key, value, meta.initial]));
+  const off2 = reader.kv.watch('resync/**', (key, value, meta) => late.push([key, value, meta.initial]));
   await off2.ready;
   await wait(50);
-  assert.deepEqual(late.sort(), [['resync.a', 1, true], ['resync.b', 3, true], ['resync.c', 4, true]]);
+  assert.deepEqual(late.sort(), [['resync/a', 1, true], ['resync/b', 3, true], ['resync/c', 4, true]]);
   off();
   off2();
 });

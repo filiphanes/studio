@@ -5,7 +5,7 @@
  *    a playing source carries the on-air bar. Sources with the same layer number are exclusive: one is on
  *    at a time and the latest visible wins.
  *  - Click selects (shared with the Inspector and Compositor). Double-click renames the source; the
- *    slugified name is the source key used by bus subjects and presenter links, independent of the
+ *    slugified name is the source key used by bus keys and presenter links, independent of the
  *    layer number. Drag a source onto another to use its layer number (same numbers are an exclusive
  *    slot); drag a graphic from the Browser onto a source to replace it, or onto the empty area for a
  *    new source. Keys: ↑/↓ select, Space play/stop, Delete clear (on air it focuses the clear button,
@@ -13,7 +13,7 @@
  *  - The row's context menu (right-click, a long press, the menu key): play, stop, rename, layer number, clear.
  *  - Header: renderer, Stop all, Clear all, open the output page.
  */
-export const icon = 'sources'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'sources'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
 import { draggedGraphic, hasGraphicDrop, ograf, sourcesOf, RENDERER_PAGE, copy } from '../common.js';
 import { sourceWarnings } from '../requirements.js';
@@ -315,7 +315,7 @@ export function mount(el, ctx) {
     return l ? { renderer: state.id, key: l.key, layer: l.layer, graphicInstanceId: l.instanceId } : undefined;
   });
 
-  // ── channels: renderer instances (channel.ograf.<id>; the backend applies changes immediately) ──
+  // ── channels: renderer instances (channel/ograf/<id>; the backend applies changes immediately) ──
   let channelDefs = [];
   const offRenderers = O.onRenderers((rs) => {
     channelDefs = rs;

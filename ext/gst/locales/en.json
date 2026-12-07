@@ -1,6 +1,6 @@
 {
   "name": "GStreamer Engine",
-  "description": "The GStreamer engine of the playout server: Producers, Channels and Consumers behind gst.producer.*, gst.channel.* and gst.consumer.*. The engine runs each spec in an isolated pipeline on one shared clock and GL context, hot-plugs layer branches, publishes status, meters and devices, and serves RTSP mounts and WHEP. The Rust backend gst-host needs GStreamer 1.24+ and stays off until an operator enables it.",
+  "description": "The GStreamer engine of the playout server: Producers, Channels and Consumers behind gst/producer/*, gst/channel/* and gst/consumer/*. The engine runs each spec in an isolated pipeline on one shared clock and GL context, hot-plugs layer branches, publishes status, meters and devices, and serves RTSP mounts and WHEP. The Rust backend gst-host needs GStreamer 1.24+ and stays off until an operator enables it.",
   "schemas.transport": "Transport",
   "schemas.transport.description": "The clip transport, with the shape and meaning of media-channel.js.",
   "schemas.transport.paused": "Paused",

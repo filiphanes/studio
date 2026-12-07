@@ -1,10 +1,9 @@
-//! The device list, `gst.devices`: a GstDeviceMonitor over video and audio sources,
+//! The device list, `gst/devices`: a GstDeviceMonitor over video and audio sources,
 //! written at start and after every hotplug. The monitor runs on its own thread because its bus
 //! blocks; each new list goes to the async side, which writes it.
 
 use std::collections::HashSet;
 
-use async_nats::jetstream::kv::Store;
 use gst::prelude::*;
 use gstreamer as gst;
 use serde_json::{Map, Value, json};
@@ -12,7 +11,7 @@ use tokio::sync::mpsc;
 
 use crate::kv;
 
-pub const DEVICES_KEY: &str = "gst.devices";
+pub const DEVICES_KEY: &str = "gst/devices";
 
 const CLASSES: [&str; 2] = ["Video/Source", "Audio/Source"];
 
@@ -37,7 +36,7 @@ pub fn spawn(out: mpsc::UnboundedSender<Value>) {
                 monitor.add_filter(Some(class), None);
             }
             if let Err(err) = monitor.start() {
-                tracing::warn!(%err, "the device monitor did not start; gst.devices stays empty");
+                tracing::warn!(%err, "the device monitor did not start; gst/devices stays empty");
                 return;
             }
             let mut warned = HashSet::new();
@@ -65,11 +64,11 @@ pub fn spawn(out: mpsc::UnboundedSender<Value>) {
     }
 }
 
-/// Writes every new device list to `gst.devices`.
-pub async fn publish(store: Store, mut lists: mpsc::UnboundedReceiver<Value>) {
+/// Writes every new device list to `gst/devices`.
+pub async fn publish(bus: crate::kv::Bus, mut lists: mpsc::UnboundedReceiver<Value>) {
     while let Some(devices) = lists.recv().await {
-        if let Err(err) = kv::put_json(&store, DEVICES_KEY, &devices).await {
-            tracing::warn!(%err, "cannot write gst.devices");
+        if let Err(err) = kv::put_json(&bus, DEVICES_KEY, &devices).await {
+            tracing::warn!(%err, "cannot write gst/devices");
         }
     }
 }

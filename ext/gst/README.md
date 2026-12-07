@@ -5,13 +5,13 @@ isolated `gst::Pipeline`s on one shared `SystemClock`, base time and GL display/
 
 | key | primitive | runs | status |
 | --- | --- | --- | --- |
-| `gst.producer.<id>` | a **Producer** (`producer.rs`) | one source pipeline from a `gst-launch` string, normalized to `prod=<id>=v` / `=a` | `gst.producer.<id>.status` |
-| `gst.channel.<id>` | a **Channel** (`channel.rs`) | one fixed `glvideomixer`/`audiomixer` backbone with hot-plugged layer branches, normalized to `ch=<id>=v` / `=a` | `gst.channel.<id>.status` |
-| `gst.consumer.<id>` | a **Consumer** (`consumer.rs`) | one output chain reading a channel (`ch=<id>=v|a`), or a screen window (`screen.rs`) | `gst.consumer.<id>.status` |
+| `gst/producer/<id>` | a **Producer** (`producer.rs`) | one source pipeline from a `gst-launch` string, normalized to `prod=<id>=v` / `=a` | `gst/producer/<id>/status` |
+| `gst/channel/<id>` | a **Channel** (`channel.rs`) | one fixed `glvideomixer`/`audiomixer` backbone with hot-plugged layer branches, normalized to `ch=<id>=v` / `=a` | `gst/channel/<id>/status` |
+| `gst/consumer/<id>` | a **Consumer** (`consumer.rs`) | one output chain reading a channel (`ch=<id>=v|a`), or a screen window (`screen.rs`) | `gst/consumer/<id>/status` |
 
-Below a spec: `.transport` and `.volume` (producers) and the typed runtime records
-`gst.channel.<c>.layer.<n>` and `gst.channel.<c>.master` (channels; see "Layer runtime and tweens"). Everything
-else below a primitive is the engine's own status and is ignored. An owner (`ext.<id>`) that is `disabled` or `stopped` idles its units; a failed unit goes to NULL and is
+Below a spec: `/transport` and `/volume` (producers) and the typed runtime records
+`gst/channel/<c>/layer/<n>` and `gst/channel/<c>/master` (channels; see "Layer runtime and tweens"). Everything
+else below a primitive is the engine's own status and is ignored. An owner (`ext/<id>`) that is `disabled` or `stopped` idles its units; a failed unit goes to NULL and is
 retried after 2, 5, then 10 s while the others run. A spec that cannot be parsed or validated is reported once and
 not retried: only a new value can fix it.
 
@@ -34,24 +34,24 @@ rewrite the Channel or its consumers. Sources with no audio get live silence, so
 black filler, so every `intersrc` a channel holds has a producer on the other end. Producers and Consumers link
 their named `in_v`/`in_a` entry elements; a Consumer with a `mount` is served by the engine's RTSP server instead
 of running.
-The engine also serves WHEP (`gst.webrtc.offer|close`) on consumers that end in tees `t`/`ta`, and publishes
-`gst.status` (capabilities, GPU, clock), `gst.devices`, the channel meter frames and loudness JSON.
+The engine also serves WHEP (`gst/webrtc/offer|close`) on consumers that end in tees `t`/`ta`, and publishes
+`gst/status` (capabilities, GPU, clock), `gst/devices`, the channel meter frames and loudness JSON.
 
 The extension ships **disabled** (`"enabled": false`): machines without GStreamer stay untouched until an
-operator enables it in the Extensions panel (`config.ext.gst = { "enabled": true }`). It needs GStreamer 1.24+,
+operator enables it in the Extensions panel (`config/ext/gst = { "enabled": true }`). It needs GStreamer 1.24+,
 the Rust plugins (`gst-plugin-inter`, `-livesync`, `-fallbackswitch`, `gst-plugin-stromdsp`) statically linked
 and a GL context for the mixer (without one it runs on per-pipeline contexts and pays the copy);
 `node ext/gst/install.mjs` builds and installs `gst-host`.
 
-`ext.gst.ready` is published once the initial replay of all three namespaces is in the engine.
+The liveliness token `ext/gst/ready/<pid>` is declared once the initial replay of all three namespaces is in the engine.
 
 ## No element reconciler
 
-The element-level reconciler (`graph.rs`, `diff.rs`, `reconcile.rs`, `export.rs`) is gone, and no `gst.graph.*`
+The element-level reconciler (`graph.rs`, `diff.rs`, `reconcile.rs`, `export.rs`) is gone, and no `gst/graph/*`
 key exists. Nothing diffs an element/link graph any more: a changed Producer or Consumer is replaced (NULL,
 drop, spawn), and a Channel hot-plugs only the layer branches whose source changed.
 
-**Owner idling** survives, keyed by primitive: the `ext.<id>` status records are replayed before the three spec
+**Owner idling** survives, keyed by primitive: the `ext/<id>` status records are replayed before the three spec
 watches, so a unit of an already idle owner never starts. `disabled` or `stopped` takes the owner's units to
 NULL (a mount is unmounted) and reports `idle`; `starting`, `restarting` and `crashed` leave them idle;
 `running`, or the record being deleted, builds them again. A spec written while its owner is idle is kept and
@@ -69,7 +69,7 @@ work on ordinary elements and pads.
 One write per layer, applied as one value:
 
 ```json
-"gst.channel.<c>.layer.<n>": {
+"gst/channel/<c>/layer/<n>": {
   "front": "a",
   "pads": { "mix": { "sink_<k>": {
     "identity": { "values": { "layer": 1, "side": "a" } },
@@ -85,7 +85,7 @@ One write per layer, applied as one value:
     "eq_<n>_<side>": { "eq": { "values": {…} } } } }
 ```
 
-`gst.channel.<c>.master` has the same `elements` map with `master` (`audio`), `vfx` (`fx`) and `mfx`
+`gst/channel/<c>/master` has the same `elements` map with `master` (`audio`), `vfx` (`fx`) and `mfx`
 (`audio`). The engine expands a record into its internal groups and applies it: a group that replaces an older
 one on the same target keeps the old value for a tween's start; targets a record no longer names are removed.
 Playout rewrites the whole record when any part of it changes (a T-bar move, a fader), so only the groups that
@@ -94,7 +94,7 @@ EQ and compressor values, its wipe latch). The mixer pads of the layers whose pa
 again, both sides of each, and a pad whose placement (pixels, transform tween) is unchanged is not placed again,
 because a transform tween applied again mid-flight would restart from the pad's current value. A
 new record therefore replaces the layer's runtime as a whole, whether or not its branch or a pad exists yet, and
-a branch a Channel hot-plugs gets the current record when it appears. `gst.producer.<id>.volume` is a producer's
+a branch a Channel hot-plugs gets the current record when it appears. `gst/producer/<id>/volume` is a producer's
 linear fader (`0..10`, 1 when deleted). Pad `sink_<k>` is `2·n` for side `a` and `2·n+1` for side `b`; the
 `front` side carries identity `a`.
 
@@ -120,7 +120,7 @@ within 1.7e-3 through GStreamer's controller (`src/tween.rs`).
 
 ## Transport following
 
-`gst.producer.<id>.transport` has the shape and meaning of `public/media-channel.js` (`{ paused, position,
+`gst/producer/<id>/transport` has the shape and meaning of `public/media-channel.js` (`{ paused, position,
 startedAt, speed, loop, start, end, duration? }`, `startedAt` in hub ms). `transport.rs` ports `mediaElapsed`,
 `mediaLimit` and `mediaEnded` with JavaScript's `Number()` and truthiness rules, tested against the 52 cases of
 `ext/playout/test/vectors/transport.json` within 1e-9. The target is `mediaElapsed(record, hub now, loaded duration)`; the
@@ -172,22 +172,22 @@ seek plan, the loop wrap and the held limit (`src/transport.rs`).
 
 ## Meters, status and delivery
 
-- **Meter** (`meter: { subject, elements }` on a Channel spec): every listed element must be a `level`; the
+- **Meter** (`meter`, the bus key of the packed frame on a Channel spec; playout names it `playout/<c>/meter`): every element the engine lists must be a `level`; the
   builder sets `post-messages=true` and `interval=40 ms`. The channel's bus watch keeps each element's last
   levels and publishes one frame every 40 ms while any of them has posted in the last 120 ms (then one silent
   frame): `[peakL, peakR, rmsL, rmsR]` per element, in order, each `round(clamp((dB + 60) / 60, 0, 1) × 255)`,
   silence and NaN as 0, mono reading channel 0 for both sides. `Channel::meter_spec` lists one `lv_<layer>` per
   layer, then `master_level`. Meters of a mounted Consumer are not collected (the RTSP server owns that
   pipeline's bus).
-- **Loudness** (`loudness: { subject, element?, interval }`): the channel's `stromdsp-meter` (`mmeter`) posts
+- **Loudness** (`loudness`, the bus key of the loudness JSON on a Channel spec; playout names it `playout/<c>/loudness`, when the element exists): the channel's `stromdsp-meter` (`mmeter`) posts
   its message on the channel's bus and the engine publishes the loudness JSON shape (below).
-- **Status:** a unit's `.status` is the whole story: its state, the error message, and `eos: true` once a
+- **Status:** a unit's `/status` is the whole story: its state, the error message, and `eos: true` once a
   source has ended (playout takes the auto `next` from that edge). Errors and warnings from a pipeline's bus are
   logged (`unit error` / `unit warning`, with the element), not published. A missing element or a failed start is
   `state: "error"` with the message, then retries after 2, 5 and then every 10 s. An invalid spec (bad JSON, an invalid id, an unparseable pipeline) is reported once
-  and not retried; writing a new spec is the only fix. `event.gst.error` is the engine's own failures; today that
+  and not retried; writing a new spec is the only fix. `event/gst/error` is the engine's own failures; today that
   is an RTSP port that cannot be bound, with `code: "rtsp-port"`.
-- **Delivery:** the engine's KV writes and its messages (`event.gst.error`) go through one ordered
+- **Delivery:** the engine's KV writes and its messages (`event/gst/error`) go through one ordered
   writer (`kv::write_all`); meter and loudness frames use a bounded queue of 64 beside it and are dropped when
   it is full, never queued for a slow connection.
 
@@ -204,7 +204,7 @@ window the sink draws into (`src/screen.rs`), so the picture lands on the chosen
 
 - **Fields.** `mode` is `fullscreen` (the default: a borderless window covering the whole monitor, above the
   menu bar and on every Space) or `window` (a titled `width`×`height` window, default 1280×720, centred on the
-  monitor); `display` indexes `gst.status.display.screens`; `title` names the window. A size from 16 to 7680 and
+  monitor); `display` indexes `gst/status#display.screens`; `title` names the window. A size from 16 to 7680 and
   a title of up to 200 characters are accepted; anything else is a spec error. `stream` is `video` or
   `audio_video` (a screen without video is a spec error).
 - **The window (macOS).** AppKit windows and the `glimagesink` Cocoa view live on the main thread, so `main`
@@ -214,13 +214,13 @@ window the sink draws into (`src/screen.rs`), so the picture lands on the chosen
   before the pipeline starts. Dropping the Consumer stops the pipeline first and then closes the window, so a
   replaced Consumer or a changed `display` closes the old window before the new one draws. A titled window's
   close button only hides it; the Consumer keeps playing.
-- **Elsewhere.** On Linux and Windows the sink opens its own window (`gst.status.display.placement` is
+- **Elsewhere.** On Linux and Windows the sink opens its own window (`gst/status#display.placement` is
   `sink`): `display` and `mode` are not applied yet.
 - **Clock.** Without audio the sink is not clock-synced: it shows each frame as the channel mixes it. With audio
   both sinks are synced for lip-sync and the video queue holds a second instead of the two leaky frames every
   other consumer uses: a synced `glimagesink` behind the two-frame queue, beside `autoaudiosink` (about 200 ms
   of latency), showed 4.5 fps of a 50 fps source; with the 1 s queue, 50 fps (measured with `gst-launch-1.0`).
-- **Status.** `gst.status.display` is `{ available, placement, screens: [{ index, name, x, y, width, height,
+- **Status.** `gst/status#display` is `{ available, placement, screens: [{ index, name, x, y, width, height,
   scale, primary }] }`, the monitors in points, top-left origin, ordered left to right then top to bottom, read
   again every 5 s (a monitor plugged in shows up). Without a window server `available` is false, a screen
   Consumer fails with "no window server", and playout reports the output `unavailable` with code
@@ -233,7 +233,7 @@ window the sink draws into (`src/screen.rs`), so the picture lands on the chosen
 
 The engine runs a `gstreamer-rtsp-server` `RTSPServer` on `config.rtspPort` (default 8554, all
 interfaces), with its GLib main loop on a thread of its own and a main context of its own. If the port is
-taken, the engine keeps running without it: Consumers with a mount report the error, and `event.gst.error`
+taken, the engine keeps running without it: Consumers with a mount report the error, and `event/gst/error`
 says so once. Pick another port in the manifest's `config` when 8554 is used by another RTSP server.
 
 A Consumer with `mount` (a path such as `/main/pgm`) is not run by the engine: it becomes a shared
@@ -255,7 +255,7 @@ ends with `Got EOS` once 100 buffers arrived.
 ## The channel mixer mapping
 
 The channel uses `glvideomixer`; playout writes semantic layer groups in the layer runtime record
-(`gst.channel.<c>.layer.<n>.pads.mix.sink_<p>`), and the engine translates them to the element's own pad
+(`gst/channel/<c>/layer/<n>#pads.mix.sink_<p>`), and the engine translates them to the element's own pad
 properties (`src/mixer/props.rs`, applied by `Holds::apply_mixer`). The element's pads do not
 understand `x`, `opacity`, `transition-style` or a crop in fractions; the engine does, and it has what
 the mapping needs: the output size (the mixer's src caps) and each source's size (the sink pad's caps).
@@ -390,7 +390,7 @@ glvideomixer → glshader (vfx) → gldownload → capsfilter (RGBA) → queue �
 one source of truth. The `gldownload` is required because a standalone `glshader` emits GLMemory and the
 channel's capsfilter intersink takes system memory (every Consumer can read that today).
 
-The group is `gst.channel.<c>.master.elements.vfx.fx` (the element is `vfx`):
+The group is `gst/channel/<c>/master#elements.vfx.fx` (the element is `vfx`):
 
 | Value | Type | Meaning |
 | --- | --- | --- |
@@ -440,13 +440,13 @@ against hardware.
 
 ## Integration test
 
-`node --test ext/gst/test/gst-workflow.test.mjs` (also part of `npm test`) runs the engine under a scratch hub
-(`dist/studio-hub`, a free port, a temporary home): it enables `gst`, writes `gst.producer.test=bars`
-(live `videotestsrc` SMPTE bars) and `gst.channel.test` (layer 1 reads `prod=test=bars`), waits for
-`playing`, and writes `gst.consumer.out=test=frames` (the channel picture to a JPEG file). A 320×180 layer
-produces JPEGs; then the layer runtime's `look` group (`gst.channel.test.layer.1.pads.mix.sink_2.look`,
+`node --test ext/gst/test/gst-workflow.test.mjs` (part of `node --test test ext/*/test`) runs the engine under a scratch hub
+(`dist/studio-hub`, a free port, a temporary home): it enables `gst`, writes `gst/producer/test=bars`
+(live `videotestsrc` SMPTE bars) and `gst/channel/test` (layer 1 reads `prod=test=bars`), waits for
+`playing`, and writes `gst/consumer/out=test=frames` (the channel picture to a JPEG file). A 320×180 layer
+produces JPEGs; then the layer runtime's `look` group (`gst/channel/test/layer/1#pads.mix.sink_2.look`,
 `{ values: { opacity: 0 } }`) hides it, and the file's growth drops. Then `gst-host` gets SIGKILL:
-`ext.gst` must go through `crashed`/`restarting` to `running` with a new pid, the three primitives and the
+`ext/gst` must go through `crashed`/`restarting` to `running` with a new pid, the three primitives and the
 layer runtime are replayed from KV (the test writes nothing after the kill), and frames flow again. Each wait
 has its own limit; a run takes about 12 s. The file is skipped when `bin/<goos>-<goarch>/gst-host` is missing;
 `GST_HOST_BIN` overrides the path checked, while the hub always starts the manifest's binary. The engine
@@ -486,11 +486,11 @@ installs the binary to `ext/gst/bin/<goos>-<goarch>/gst-host[.exe]`, where `<goo
 hub's extension watcher never restarts the backend on a half-copied executable (a finished binary
 does restart it, which is what you want after a rebuild).
 
-Then enable the extension in the Extensions panel. The engine needs `STUDIO_NATS_URL` etc., which
+Then enable the extension in the Extensions panel. The engine needs `STUDIO_ZENOH_URL` etc., which
 the hub passes to every backend; running `gst-host` standalone without them fails fast.
 
 Checks: `cargo fmt --check && cargo clippy -- -D warnings && cargo test` in `engine/`
-(rustup on `PATH`), `node --check ext/gst/install.mjs`, and `npm test` at the repo root.
+(rustup on `PATH`), `node --check ext/gst/install.mjs`, and `cargo dist && node --test test ext/*/test` at the repo root.
 
 `install.mjs` reads the engine's `rust-version` (`1.92`) and checks `rustc --version` before it starts
 cargo, so an old toolchain fails with “gst-host needs Rust 1.92 or newer” instead of a cargo error or a
@@ -499,7 +499,7 @@ linker failure halfway through the build.
 ## Optional NDI and DeckLink runtimes
 
 The engine does not bundle either runtime. Both are optional: `probe.rs` reports the eight factories in
-`gst.status.elements`, and playout turns a record into `unavailable` with an `event.playout.error` code
+`gst/status#elements`, and playout turns a record into `unavailable` with an `event/playout/error` code
 (`ndi-runtime`, `decklink-runtime`) when a needed one is missing.
 
 | Runtime | Factories | Install |
@@ -529,7 +529,7 @@ registers it with `gststromdsp::plugin_register_static()` after `gst::init()`, n
 interleaved `F32LE`; a channel converts at the edges with `audioconvert` / `audioresample` and explicit
 caps, which the master chain and the per-layer strip do.
 
-All twelve are in `engine/src/probe.rs`, so `gst.status.elements` reports them:
+All twelve are in `engine/src/probe.rs`, so `gst/status#elements` reports them:
 
 `stromdsp-gate`, `stromdsp-compressor`, `stromdsp-equalizer`, `stromdsp-limiter`, `stromdsp-ducker`,
 `stromdsp-deesser`, `stromdsp-delay`, `stromdsp-stereo`, `stromdsp-cleanup`, `stromdsp-declipper`,
@@ -537,18 +537,18 @@ All twelve are in `engine/src/probe.rs`, so `gst.status.elements` reports them:
 
 `cargo test` registers the plugin in `tests::the_stromdsp_plugin_registers_its_meter` and checks that
 `gst::ElementFactory::find("stromdsp-meter")` finds it; `probe::tests::the_stromdsp_elements_are_all_probed`
-checks the probe list. A scratch hub enabled with `config.ext.gst = {"enabled": true}` reports
-`ext.gst` `running` and `gst.status.elements` true for every one of the twelve (verified on this Mac,
+checks the probe list. A scratch hub enabled with `config/ext/gst = {"enabled": true}` reports
+`ext/gst` `running` and `gst/status#elements` true for every one of the twelve (verified on this Mac,
 GStreamer 1.28.9, with `GST_PLUGIN_PATH` unset; `gst-inspect-1.0 stromdsp-meter` outside the engine
 finds nothing, which is the point of the static registration).
 
-**Loudness stream.** A Channel spec may carry `loudness = { subject, element?, interval }`; the engine
+**Loudness stream.** A Channel spec may carry `loudness`, a bus key; the engine
 reads the element's `stromdsp-meter` message on the channel's bus thread and publishes this JSON shape on
-`subject` (`momentary`, `shortTerm`, `integrated`, `range`, `truePeak`, `samplePeak`, `rms`, `correlation`,
+that key (`momentary`, `shortTerm`, `integrated`, `range`, `truePeak`, `samplePeak`, `rms`, `correlation`,
 `channels`, `time` on the hub clock; silence stays −200). The element's `interval` property must be set at
 construction (`channel.rs` sets it when it makes `mmeter`); setting it again after the element is created
-deadlocks in the plugin, so `configure_meters` only checks the declaration. Playout names the subject
-`playout.<c>.loudness`. The broadcast processor adds 269 frames in `standard` mode at 48 kHz (5.60 ms, 257 at
+deadlocks in the plugin, so `configure_meters` only checks the declaration. Playout names the key
+`playout/<c>/loudness`. The broadcast processor adds 269 frames in `standard` mode at 48 kHz (5.60 ms, 257 at
 44.1 kHz, 133 in `low` mode); the channel budget is one frame at the channel rate (20 ms at 50p).
 
 **License:** `MIT OR Apache-2.0`, copyright © 2026 Eyevinn Technology. Both license texts are in
@@ -566,33 +566,32 @@ dependencies (`ebur128`, `realfft`, `rustfft`, `fearless_simd`); that is include
 
 ## Debugging a pipeline
 
-The `gst.graph.launch` request and the exporter behind it went with the reconciler: there is no service that
+The `gst/graph/launch` request and the exporter behind it went with the reconciler: there is no service that
 renders a graph as a `gst-launch-1.0` line any more. The specs already are launch strings — a Producer's
 `pipeline` and a Consumer's `pipeline` — so a pipeline is debugged directly:
 
 - a Producer's string pasted into `gst-launch-1.0 -v <string> ! fakesink` (its tails are the producer's, and
   the harness adds them), or a Consumer's chain with `in_v`/`in_a` replaced by a test source;
 - the running engine with `GST_DEBUG=…` (the hub logs its stderr);
-- `gst-inspect-1.0 <factory>` for an element's properties, and `gst.status.elements` for what this build has.
+- `gst-inspect-1.0 <factory>` for an element's properties, and `gst/status#elements` for what this build has.
 
 Nothing in the hub executes an arbitrary pipeline: a spec is data, and the engine (a supervised process of its
 own) is the only thing that builds and runs it, in that Producer's or Consumer's isolated `gst::Pipeline`.
 
 ## WebRTC (WHEP)
 
-**Result: PASS (engine + playout + a headless browser).** The engine serves `gst.webrtc.offer` and
-`gst.webrtc.close`; playout's `/playout/whep` mount writes a `gst.consumer.wr=<target>` Consumer, keeps the
+**Result: PASS (engine + playout + a headless browser).** The engine serves `gst/webrtc/offer` and
+`gst/webrtc/close`; playout's `/playout/whep` mount writes a `gst/consumer/wr=<target>` Consumer, keeps the
 session table and removes the Consumer 10 s after its last viewer; `ext/playout/view.html?channel=…`
 plays a channel through it. The browser test
 (`ext/playout/test/playout-whep-browser.test.mjs`, scratch hub, Brave headless, 1920×1080p50 channel) saw
-`currentTime` advance, `framesDecoded` grow, `DELETE` answer 200 then 404, and the `wr` graph key gone
+`currentTime` advance, `framesDecoded` grow, `DELETE` answer 200 then 404, and the `gst/consumer/wr` key gone
 after the grace period. No glass-to-glass latency is claimed for the service.
 
-**Service.** `src/webrtc.rs` registers two endpoints on the `gst` service, in a per-process queue group
-(every hub's engine receives leafnode requests; its own hub's playout must be answered locally):
+**Service.** `src/webrtc.rs` declares two queryables, `gst/webrtc/offer` and `gst/webrtc/close`, and the service record `svc/gst/<instance>`. Each hub's engine declares the same queryables; a query is answered by the first reply, whichever hub's engine sends it:
 
-- `gst.webrtc.offer` `{ graph, video: "t", audio?: "ta", sdp }` → `{ session, sdp }`;
-- `gst.webrtc.close` `{ session }` → `{ released }` (idempotent; playout turns an unknown id into 404).
+- `gst/webrtc/offer` `{ graph, video: "t", audio?: "ta", sdp }` → `{ session, sdp }`;
+- `gst/webrtc/close` `{ session }` → `{ released }` (idempotent; playout turns an unknown id into 404).
 
 The engine publishes each running Consumer's pipeline and element map to a shared `Registry` after a
 build, and forgets it when the Consumer is torn down, rebuilt, idled or fails. A request finds the

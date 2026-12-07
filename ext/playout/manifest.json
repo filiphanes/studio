@@ -15,22 +15,22 @@
     "rundown.cue": {
       "play": {
         "icon": "play",
-        "address": "playout.{channel}.layer.10.producer",
+        "address": "playout/{channel}/layer/10/producer",
         "value": {
           "type": "color",
           "color": "#000000"
         },
-        "match": "playout.*.layer.*.producer",
+        "match": "playout/*/layer/*/producer",
         "order": 40
       },
       "next": {
         "icon": "chevronRight",
-        "address": "playout.{channel}.layer.10.next",
+        "address": "playout/{channel}/layer/10/next",
         "value": {
           "type": "color",
           "color": "#000000"
         },
-        "match": "playout.*.layer.*.next",
+        "match": "playout/*/layer/*/next",
         "order": 41
       },
       "take": {
@@ -44,14 +44,14 @@
       },
       "layerOn": {
         "icon": "circle",
-        "address": "playout.{channel}.layer.10.on",
+        "address": "playout/{channel}/layer/10/on",
         "value": true,
-        "match": "playout.*.layer.*.on",
+        "match": "playout/*/layer/*/on",
         "order": 43
       },
       "move": {
         "icon": "frame",
-        "address": "playout.{channel}.layer.10.transform",
+        "address": "playout/{channel}/layer/10/transform",
         "value": {
           "x": 0,
           "y": 0,
@@ -68,14 +68,14 @@
           },
           "opacity": 1
         },
-        "match": "playout.*.layer.*.transform",
+        "match": "playout/*/layer/*/transform",
         "order": 44
       },
       "output": {
         "icon": "upload",
-        "address": "playout.{channel}.output.stream.on",
+        "address": "playout/{channel}/output/stream/on",
         "value": true,
-        "match": "playout.*.output.*.on",
+        "match": "playout/*/output/*/on",
         "order": 45
       }
     },
@@ -104,7 +104,7 @@
     }
   ],
   "properties": {
-    "channel.playout.*": {
+    "channel/playout/*": {
       "type": "object",
       "titleKey": "schemas.channel",
       "descriptionKey": "schemas.channel.description",
@@ -189,7 +189,7 @@
         "tally"
       ]
     },
-    "playout.*.layer.*.producer": {
+    "playout/*/layer/*/producer": {
       "$ref": "#/$defs/producer",
       "titleKey": "schemas.layer.producer",
       "descriptionKey": "schemas.layer.producer.description",
@@ -197,7 +197,7 @@
         "remote": true
       }
     },
-    "playout.*.layer.*.next": {
+    "playout/*/layer/*/next": {
       "$ref": "#/$defs/producer",
       "titleKey": "schemas.layer.next",
       "descriptionKey": "schemas.layer.next.description",
@@ -205,12 +205,12 @@
         "remote": true
       }
     },
-    "playout.*.layer.*.transition": {
+    "playout/*/layer/*/transition": {
       "$ref": "#/$defs/transition",
       "titleKey": "schemas.layer.transition",
       "descriptionKey": "schemas.layer.transition.description"
     },
-    "playout.*.layer.*.mix": {
+    "playout/*/layer/*/mix": {
       "type": "number",
       "titleKey": "schemas.layer.mix",
       "x-ui": { "unit": "%", "factor": 100 },
@@ -219,21 +219,21 @@
       "maximum": 1,
       "persist": false
     },
-    "playout.*.layer.*.paused": {
+    "playout/*/layer/*/paused": {
       "type": "boolean",
       "titleKey": "schemas.layer.paused"
     },
-    "playout.*.layer.*.position": {
+    "playout/*/layer/*/position": {
       "type": "number",
       "titleKey": "schemas.layer.position",
       "descriptionKey": "schemas.layer.position.description",
       "minimum": 0
     },
-    "playout.*.layer.*.loop": {
+    "playout/*/layer/*/loop": {
       "type": "boolean",
       "titleKey": "schemas.layer.loop"
     },
-    "playout.*.layer.*.speed": {
+    "playout/*/layer/*/speed": {
       "type": "number",
       "titleKey": "schemas.layer.speed",
       "x-ui": { "unit": "×", "scale": "log", "origin": 1 },
@@ -241,29 +241,29 @@
       "maximum": 4,
       "default": 1
     },
-    "playout.*.layer.*.in": {
+    "playout/*/layer/*/in": {
       "type": "number",
       "titleKey": "schemas.layer.in",
       "descriptionKey": "schemas.layer.in.description",
       "minimum": 0
     },
-    "playout.*.layer.*.out": {
+    "playout/*/layer/*/out": {
       "type": "number",
       "titleKey": "schemas.layer.out",
       "descriptionKey": "schemas.layer.out.description",
       "minimum": 0
     },
-    "playout.*.layer.*.on": {
+    "playout/*/layer/*/on": {
       "type": "boolean",
       "titleKey": "schemas.layer.on",
       "descriptionKey": "schemas.layer.on.description"
     },
-    "playout.*.layer.*.fade": {
+    "playout/*/layer/*/fade": {
       "$ref": "#/$defs/timing",
       "titleKey": "schemas.layer.fade",
       "descriptionKey": "schemas.layer.fade.description"
     },
-    "playout.*.layer.*.transform": {
+    "playout/*/layer/*/transform": {
       "type": "object",
       "titleKey": "schemas.layer.transform",
       "descriptionKey": "schemas.layer.transform.description",
@@ -373,7 +373,7 @@
         "opacity"
       ]
     },
-    "playout.*.layer.*.blend": {
+    "playout/*/layer/*/blend": {
       "type": "string",
       "titleKey": "schemas.layer.blend",
       "default": "normal",
@@ -392,7 +392,7 @@
         }
       }
     },
-    "playout.*.layer.*.gate": {
+    "playout/*/layer/*/gate": {
       "type": "object",
       "titleKey": "schemas.layer.gate",
       "descriptionKey": "schemas.layer.gate.description",
@@ -484,7 +484,7 @@
         "ratio"
       ]
     },
-    "playout.*.layer.*.comp": {
+    "playout/*/layer/*/comp": {
       "type": "object",
       "titleKey": "schemas.layer.comp",
       "descriptionKey": "schemas.layer.comp.description",
@@ -550,7 +550,7 @@
         "knee"
       ]
     },
-    "playout.*.layer.*.eq": {
+    "playout/*/layer/*/eq": {
       "type": "object",
       "titleKey": "schemas.layer.eq",
       "descriptionKey": "schemas.layer.eq.description",
@@ -675,19 +675,19 @@
         "bands"
       ]
     },
-    "playout.*.layer.*.volume": {
+    "playout/*/layer/*/volume": {
       "type": "number",
       "titleKey": "schemas.layer.volume",
       "descriptionKey": "schemas.volume.description",
       "maximum": 12,
       "default": 0
     },
-    "playout.*.layer.*.label": {
+    "playout/*/layer/*/label": {
       "type": "string",
       "titleKey": "schemas.layer.label",
       "maxLength": 80
     },
-    "playout.*.layer.*.live": {
+    "playout/*/layer/*/live": {
       "type": "object",
       "titleKey": "schemas.layer.live",
       "descriptionKey": "schemas.layer.live.description",
@@ -849,7 +849,7 @@
         "tweens"
       ]
     },
-    "playout.*.stinger": {
+    "playout/*/stinger": {
       "type": "object",
       "titleKey": "schemas.stinger",
       "descriptionKey": "schemas.stinger.description",
@@ -891,14 +891,14 @@
         "file"
       ]
     },
-    "playout.*.master": {
+    "playout/*/master": {
       "type": "number",
       "titleKey": "schemas.master",
       "descriptionKey": "schemas.volume.description",
       "maximum": 12,
       "default": 0
     },
-    "playout.*.masterProcessor": {
+    "playout/*/masterProcessor": {
       "type": "object",
       "titleKey": "schemas.masterProcessor",
       "descriptionKey": "schemas.masterProcessor.description",
@@ -941,7 +941,7 @@
         "inputGain"
       ]
     },
-    "playout.*.live": {
+    "playout/*/live": {
       "type": "object",
       "titleKey": "schemas.channelLive",
       "descriptionKey": "schemas.channelLive.description",
@@ -976,7 +976,7 @@
         "next"
       ]
     },
-    "playout.*.output.*": {
+    "playout/*/output/*": {
       "type": "object",
       "titleKey": "schemas.output",
       "descriptionKey": "schemas.output.description",
@@ -1226,12 +1226,12 @@
         "kind"
       ]
     },
-    "playout.*.output.*.on": {
+    "playout/*/output/*/on": {
       "type": "boolean",
       "titleKey": "schemas.output.on",
       "descriptionKey": "schemas.output.on.description"
     },
-    "playout.*.output.*.status": {
+    "playout/*/output/*/status": {
       "type": "object",
       "titleKey": "schemas.output.status",
       "readOnly": true,
@@ -1294,7 +1294,7 @@
         "since"
       ]
     },
-    "playout.input.*": {
+    "playout/input/*": {
       "type": "object",
       "titleKey": "schemas.input",
       "descriptionKey": "schemas.input.description",
@@ -1608,7 +1608,7 @@
         "audio"
       ]
     },
-    "playout.input.*.status": {
+    "playout/input/*/status": {
       "type": "object",
       "titleKey": "schemas.input.status",
       "readOnly": true,
@@ -1700,7 +1700,7 @@
         "since"
       ]
     },
-    "playout.input.*.tally": {
+    "playout/input/*/tally": {
       "type": "object",
       "titleKey": "schemas.input.tally",
       "descriptionKey": "schemas.input.tally.description",
@@ -2549,7 +2549,7 @@
       }
     },
     "meter": {
-      "subject": "playout.*.meter",
+      "key": "playout/*/meter",
       "data": {
         "type": "string",
         "contentMediaType": "application/octet-stream",
@@ -2557,7 +2557,7 @@
       }
     },
     "loudness": {
-      "subject": "playout.*.loudness",
+      "key": "playout/*/loudness",
       "data": {
         "type": "object",
         "descriptionKey": "events.loudness.description",

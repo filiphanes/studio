@@ -6,7 +6,7 @@
  * shrunk twice. The frame is a checkerboard (the classic transparency indicator: keyed graphics have
  * no background); the letterbox around it stays the plain panel gray.
  */
-export const icon = 'preview'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'preview'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'monitor';
 import { ograf, RENDERER_PAGE } from '../common.js';
 

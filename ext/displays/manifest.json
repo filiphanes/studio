@@ -15,13 +15,13 @@
     "startDelayMs": 350
   },
   "properties": {
-    "displays.status": {
+    "displays/status": {
       "type": "object",
       "readOnly": true,
       "persist": false,
       "titleKey": "schemas.status"
     },
-    "channel.displays.*": {
+    "channel/displays/*": {
       "type": "object",
       "titleKey": "schemas.item",
       "properties": {

@@ -1,38 +1,38 @@
 /**
- * The studio bus: the official NATS JavaScript client (nats.js, vendored unmodified in vendor/node_modules),
- * connected over WebSocket straight to the hub's NATS server, with the small API panels use. Browsers and Node
- * extension backends (sdk/node/host.js) use this same file.
+ * The studio bus: zenoh-ts, the official Zenoh TypeScript client (vendored unmodified in vendor/node_modules),
+ * connected over WebSocket to the hub's Zenoh router (its remote_api plugin), with the small API panels use.
+ * Browsers and Node extension backends (sdk/node/host.js) use this same file.
  *
- *   bus.subscribe('playout.*.meter', (data, subject, reply) => …) → unsubscribe()
- *   bus.publish('meters.main', levels)                    dropped while offline (ephemeral data); JSON, a
+ *   bus.subscribe('playout/*\/meter', (data, key) => …) → unsubscribe()
+ *   bus.publish('meters/main', levels)                    dropped while offline (ephemeral data); JSON, a
  *                                                         Uint8Array goes as raw bytes (payload.js)
- *   const res = await bus.request('hub.ext.restart', 'lyrics') rejects on timeout, when nobody serves it, or with the
- *                                                         service's error (message + code)
- *   bus.serve('my.service', async (data, subject) => result)   an endpoint of this client's NATS service (services.js)
- *   await bus.services()                                  every service in the studio: info + live stats ($SRV)
- *   bus.kv.watch / put / delete / fetch / get / entries   the hub's KV bucket (kv.js)
- *   bus.now()                  the hub's clock (ms), sampled over NATS (hub.time) with the lowest round trip
+ *   const res = await bus.request('hub/ext/restart', 'lyrics') rejects on timeout, when nobody serves it, or with
+ *                                                         the service's error (message + code)
+ *   bus.serve('my/service', async (data, key) => result)  a queryable of this client's service (services.js)
+ *   await bus.services()                                  every service in the studio: info + live stats (svc/**)
+ *   bus.kv.watch / put / delete / fetch / get / entries   the hub's KV storage (kv.js)
+ *   bus.token('presence/main/c1/~Ann') → undeclare()      a liveliness token: alive while this client is connected
+ *   bus.alive('presence/**', (key, alive, { initial }) => …) → off()   tokens appearing and vanishing (off.ready)
+ *   bus.now()                  the hub's clock (ms), sampled with the hub/time queryable at the lowest round trip
  *   bus.on('status', s => …)   'connecting' | 'online' | 'reconnecting' | 'idle';  'hello', 'clock' too
  *   bus.scope({ onError })     → tracked API whose dispose() releases everything
  *
+ * Keys are Zenoh key expressions: chunks separated by "/", "*" one chunk, "**" any number (keyexpr.js).
+ *
  * This file is the connection: discovery (hub-info.js), connect and reconnect, status, clock, pub/sub and
- * request. KV and services are their own modules, attached while connected.
+ * request. KV and services are their own modules, attached while connected. zenoh-ts does not reconnect by
+ * itself: a closed WebSocket ends the session, and this client opens a new one and declares everything again.
  */
-import { headers as natsHeaders, NoRespondersError, TimeoutError, wsconnect } from './vendor/node_modules/@jsr/nats-io__nats-core/src/mod.js';
-import { jetstream } from './vendor/node_modules/@jsr/nats-io__jetstream/src/mod.js';
-import { fetchHubInfo, natsUrl } from './hub-info.js';
+import { Config, CongestionControl, ConsolidationMode, Duration, QueryTarget, SampleKind, Session } from './zenoh.js';
+import { fetchHubInfo, zenohUrl, normalizeLocator } from './hub-info.js';
 import { Kv } from './kv.js';
-import { decodeMsg, encodePayload } from './payload.js';
-import { listServices, serviceError, Services } from './services.js';
-import { isValidSubject } from './subject.js';
+import { decode, decodeSample, encodePayload } from './payload.js';
+import { listServices, replyError, Services } from './services.js';
+import { isValidKey } from './keyexpr.js';
 
-/**
- * NATS's own traffic, which wildcard subscriptions also receive: JetStream API calls and advisories, KV writes and
- * every KV watch delivery ($JS…, $KV…), JetStream acknowledgements, service discovery ($SRV…).
- */
-export function isInternal(subject, data) {
-  if (subject.startsWith('$')) return true;
-  return !!data && typeof data === 'object' && ((typeof data.stream === 'string' && 'seq' in data) || String(data.type).startsWith('io.nats.'));
+/** Zenoh's own key space, which a "**" subscription does not receive anyway: the admin space (@/…). */
+export function isInternal(key) {
+  return key.startsWith('@');
 }
 
 const pageOrigin = () => (typeof location === 'undefined' ? 'http://localhost:8080' : location.origin);
@@ -43,39 +43,60 @@ const monoNow = () => performance.timeOrigin + performance.now();
 /** Clock sampling: a burst when connected, then one sample per period; the lowest-RTT sample of the window wins. */
 const CLOCK = { burst: 4, burstGap: 250, every: 15_000, window: 8 };
 
-/** Encodes a payload and the headers that mark it (raw bytes); JSON needs none. */
-function wire(data) {
-  const { data: out, type } = encodePayload(data);
-  if (!type) return { data: out };
-  const h = natsHeaders();
-  h.set('Content-Type', type);
-  return { data: out, headers: h };
+/** Declarations and other control messages wait this long for the router's answer (zenoh-ts default: 500 ms). */
+const MESSAGE_TIMEOUT_MS = 5000;
+
+/** Whether a WebSocket endpoint accepts a connection (zenoh-ts would otherwise retry for minutes). */
+function probe(url, timeout = 3000) {
+  return new Promise((resolve) => {
+    let ws;
+    const done = (ok) => {
+      clearTimeout(timer);
+      if (ws) ws.onopen = ws.onerror = ws.onclose = null;
+      try {
+        ws?.close();
+      } catch {
+        /* ignore */
+      }
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), timeout);
+    try {
+      ws = new WebSocket(url);
+    } catch {
+      return done(false);
+    }
+    ws.onopen = () => done(true);
+    ws.onerror = ws.onclose = () => done(false);
+  });
 }
+
+const failure = (message, code) => Object.assign(new Error(message), { code });
 
 export class BusClient {
   /**
-   * @param {string|null} url  a fixed NATS URL; null (default) discovers the WebSocket URL from the hub
-   * @param {{ hub?: string, name?: string, service?: { name, version?, description? }, connect?: Function }} opts
+   * @param {string|null} url  a fixed WebSocket URL (ws://host:port or the Zenoh locator ws/host:port); null
+   *   (default) discovers it from the hub
+   * @param {{ hub?: string, name?: string, service?: { name, version?, description? } }} opts
    *   hub: the hub's HTTP origin (default: this page's) · service: how this client's serve() endpoints are announced
-   *   connect: the nats.js connect function matching `url` (default wsconnect). Node backends pass the TCP
-   *   transport's (sdk/node/vendor/nats-transport-node.js) with the hub's nats:// URL; this file stays
-   *   browser-safe because it never imports a Node module itself.
    */
-  constructor(url = null, { hub, name = 'studio-browser', service = {}, connect = wsconnect } = {}) {
-    this._fixedUrl = url;
-    this._connect = connect;
+  constructor(url = null, { hub, name = 'studio-browser', service = {} } = {}) {
+    this._fixedUrl = url ? normalizeLocator(url) : null;
     this.hub = hub ?? pageOrigin();
     this.name = name;
-    this.url = url;
+    this.url = this._fixedUrl;
     this.status = 'idle';
     this.server = null; // /api/info of the hub
     this.clock = { offset: 0, rtt: null, samples: 0, source: 'local' }; // offset: hub clock − monotonic local clock
     this._clockSamples = [];
     this._clockTimer = null;
-    this.nc = null; // the nats.js connection
-    this.kv = new Kv({ whenOnline: () => this._whenOnline() });
+    this._clockFailures = 0;
+    this.session = null; // the zenoh-ts session
+    this.kv = new Kv({ whenOnline: () => this._whenOnline(), request: (k, d, o) => this.request(k, d, o), clock: () => this.now() });
     this._services = new Services({ name: 'studio-browser', ...service });
-    this._subs = new Set(); // { subject, fn, sub }
+    this._subs = new Set(); // { key, fn, active, sub: Promise<Subscriber>|null }
+    this._tokens = new Set(); // { key, decl: Promise<LivelinessToken>|null }
+    this._alive = new Set(); // liveliness watches
     this._listeners = new Map();
     this._onlineWaiters = new Set();
     this._retry = 0;
@@ -125,29 +146,35 @@ export class BusClient {
   }
 
   /** One NTP-style sample: hub time at the midpoint of the round trip. */
-  async _sampleClock(nc) {
+  async _sampleClock(session) {
     const t0 = performance.now();
-    const m = await nc.request('hub.time', undefined, { timeout: 2000 });
+    const hub = await this.request('hub/time', null, { timeout: 2000 });
     const t1 = performance.now();
-    const hub = decodeMsg(m);
-    if (typeof hub !== 'number' || this.nc !== nc) return;
+    if (typeof hub !== 'number' || this.session !== session) return;
     const rtt = t1 - t0;
     this._clockSamples.push({ offset: hub + rtt / 2 - (performance.timeOrigin + t1), rtt });
     if (this._clockSamples.length > CLOCK.window) this._clockSamples.shift();
     const best = this._clockSamples.reduce((a, b) => (b.rtt < a.rtt ? b : a));
-    this._setClock(best.offset, best.rtt, 'nats');
+    this._setClock(best.offset, best.rtt, 'zenoh');
   }
 
-  _followClock(nc) {
+  _followClock(session) {
     clearTimeout(this._clockTimer);
     this._clockSamples = [];
+    this._clockFailures = 0;
     let n = 0;
     const tick = () => {
-      if (this.nc !== nc) return;
-      this._sampleClock(nc)
-        .catch(() => {}) // a hub without hub.time keeps the /api/info estimate
+      if (this.session !== session) return;
+      this._sampleClock(session)
+        .then(
+          () => (this._clockFailures = 0),
+          (err) => {
+            // The clock doubles as the keepalive: a hub that stops answering is a dead link.
+            if (/timed out/.test(err?.message) && ++this._clockFailures >= 3) this._dropped(session);
+          },
+        )
         .finally(() => {
-          if (this.nc === nc) this._clockTimer = setTimeout(tick, ++n < CLOCK.burst ? CLOCK.burstGap : CLOCK.every);
+          if (this.session === session) this._clockTimer = setTimeout(tick, ++n < CLOCK.burst ? CLOCK.burstGap : CLOCK.every);
         });
     };
     tick();
@@ -171,7 +198,7 @@ export class BusClient {
 
   // ── connection ──
   connect() {
-    if (this.nc || this._opening) return this;
+    if (this.session || this._opening) return this;
     this._manualClose = false;
     this._opening = true;
     this._setStatus(this._retry ? 'reconnecting' : 'connecting');
@@ -183,15 +210,17 @@ export class BusClient {
     this._manualClose = true;
     clearTimeout(this._timer);
     clearTimeout(this._clockTimer);
-    this.nc?.close();
+    const session = this.session;
+    if (session) this._dropped(session);
+    else this._setStatus('idle');
   }
 
-  /** Hub info and clock (discovery): needed to find NATS, refreshed after reconnects. */
+  /** Hub info and clock (discovery): needed to find the router, refreshed after reconnects. */
   async _hello() {
     const hello = await fetchHubInfo(this.hub);
     if (hello) {
       this.server = hello.info;
-      // A first estimate from /api/info until NATS samples are in.
+      // A first estimate from /api/info until the hub/time samples are in.
       if (!this._clockSamples.length) this._setClock(Date.now() + hello.offset - monoNow(), null, 'http');
     } else if (!this._fixedUrl) console.warn(`[bus] hub ${this.hub} not reachable`);
     return hello?.info ?? null;
@@ -201,37 +230,57 @@ export class BusClient {
     const info = await this._hello();
     if (this._manualClose) return this._setStatus('idle');
     if (!this._fixedUrl && !info) return this._retryLater();
-    const url = this._fixedUrl ?? natsUrl(this.hub, info);
+    const url = this._fixedUrl ?? zenohUrl(this.hub, info);
     this.url = url;
-    let nc;
-    try {
-      // noAsyncTraces: nats.js otherwise builds two Error objects (stack captures) for every request — every
-      // KV put — in case it fails; with it the same errors are created only when one does. request() below
-      // gives failures its own messages anyway.
-      nc = await this._connect({ servers: url, name: this.name, maxReconnectAttempts: -1, reconnectTimeWait: 1000, pingInterval: 3000, maxPingOut: 3, ignoreClusterUpdates: true, noAsyncTraces: true });
-    } catch (err) {
-      console.warn(`[bus] cannot connect to ${url}: ${err.message}`);
+    if (!(await probe(url))) {
+      console.warn(`[bus] cannot connect to ${url}`);
       return this._retryLater();
     }
-    if (this._manualClose) return nc.close();
-    this.nc = nc;
-    this._js = jetstream(nc);
+    let session;
+    try {
+      session = await Session.open(new Config(url, MESSAGE_TIMEOUT_MS));
+    } catch (err) {
+      console.warn(`[bus] cannot open a Zenoh session at ${url}: ${err?.message ?? err}`);
+      return this._retryLater();
+    }
+    if (this._manualClose) return void session.close().catch(() => {});
+    this.session = session;
+    // zenoh-ts keeps its WebSocket to itself and does not report a lost connection; its close event is the signal
+    // (its own handlers only log, an event object dump per failure, so this client reports instead).
+    const ws = session.inner?.link?.ws;
+    if (ws) {
+      ws.onerror = null;
+      ws.onclose = null;
+      ws.addEventListener('close', () => {
+        if (this.session === session && !this._manualClose) console.warn(`[bus] connection to ${url} lost`);
+        this._dropped(session);
+      });
+    }
     for (const s of this._subs) this._attach(s);
-    this._services.attach(nc);
+    for (const t of this._tokens) this._declareToken(t);
+    for (const w of this._alive) this._startAlive(w);
+    this._services.attach(session);
+    this.kv.attach(session, info?.zenoh?.kv ?? 'kv'); // (re)sync every watch
     this._retry = 0;
-    this._online();
-    this._followStatus(nc);
-    nc.closed().then(() => {
-      if (this.nc !== nc) return;
-      this.nc = null;
-      clearTimeout(this._clockTimer);
-      for (const s of this._subs) s.sub = null;
-      this.kv.detach();
-      this._services.detach();
-      if (this._manualClose) return this._setStatus('idle');
-      this._setStatus('reconnecting');
-      this._retryLater();
-    });
+    this._setStatus('online');
+    if (this.server) this._emit('hello', this.server);
+    this._followClock(session);
+  }
+
+  /** The session is gone (closed, or its WebSocket dropped): release it and reconnect unless closed on purpose. */
+  _dropped(session) {
+    if (this.session !== session) return;
+    this.session = null;
+    clearTimeout(this._clockTimer);
+    for (const s of this._subs) s.sub = null;
+    for (const t of this._tokens) t.decl = null;
+    for (const w of this._alive) this._stopAlive(w);
+    this.kv.detach();
+    this._services.detach();
+    session.close().catch(() => {});
+    if (this._manualClose) return this._setStatus('idle');
+    this._setStatus('reconnecting');
+    this._retryLater();
   }
 
   _retryLater() {
@@ -243,107 +292,230 @@ export class BusClient {
     }, delay);
   }
 
-  _online() {
-    this._setStatus('online');
-    if (this.server) this._emit('hello', this.server);
-    this.kv.attach(this._js, this.server?.nats?.bucket ?? 'studio'); // (re)sync every watch
-    this._followClock(this.nc);
-  }
-
-  async _followStatus(nc) {
-    for await (const s of nc.status()) {
-      if (this.nc !== nc) return;
-      if (s.type === 'disconnect') this._setStatus('reconnecting');
-      else if (s.type === 'reconnect') {
-        await this._hello(); // fresh hub info and clock (the hub may have restarted)
-        this._online();
-      }
-    }
-  }
-
   // ── pub/sub, request ──
   _attach(s) {
-    s.sub = this.nc.subscribe(s.subject, {
-      callback: (err, m) => {
-        if (err) return console.warn(`[bus] subscription "${s.subject}": ${err.message}`);
-        try {
-          // A suspended scope (a hidden tab's panel) drops the message before it is decoded.
+    const session = this.session;
+    const sub = session
+      .declareSubscriber(s.key, {
+        handler: (sample) => {
+          // A suspended scope (a hidden tab's panel) drops the sample before it is decoded.
           if (s.active && !s.active()) return;
-          s.fn(decodeMsg(m), m.subject, m.reply || undefined);
-        } catch (e) {
-          console.error(`[bus] subscriber for "${s.subject}" threw`, e);
-        }
-      },
+          const key = sample.keyexpr().toString();
+          try {
+            s.fn(decodeSample(sample, key), key);
+          } catch (e) {
+            console.error(`[bus] subscriber for "${s.key}" threw`, e);
+          }
+        },
+      })
+      .catch((err) => {
+        console.warn(`[bus] subscription "${s.key}": ${err?.message ?? err}`);
+        return null;
+      });
+    s.sub = sub;
+    sub.then((x) => {
+      // Unsubscribed (or reconnected) while the declaration was on its way.
+      if (x && (s.sub !== sub || !this._subs.has(s))) x.undeclare().catch(() => {});
     });
   }
 
   /**
-   * The subscription itself. `active` (when given) is a predicate checked before a message is decoded
-   * and dispatched; false drops it, which is what a suspended scope uses. Messages are ephemeral, so
+   * The subscription itself. `active` (when given) is a predicate checked before a sample is decoded
+   * and dispatched; false drops it, which is what a suspended scope uses. Samples are ephemeral, so
    * nothing needs replaying when the predicate turns true again.
    */
-  _subscribe(subject, fn, active = null) {
-    if (!isValidSubject(subject, true)) throw new TypeError(`invalid subject "${subject}"`);
-    const s = { subject, fn, active, sub: null };
+  _subscribe(key, fn, active = null) {
+    if (!isValidKey(key, true)) throw new TypeError(`invalid key expression "${key}"`);
+    const s = { key, fn, active, sub: null };
     this._subs.add(s);
-    if (this.nc) this._attach(s);
+    if (this.session) this._attach(s);
     return () => {
       if (!this._subs.delete(s)) return;
-      s.sub?.unsubscribe();
+      const sub = s.sub;
+      s.sub = null;
+      sub?.then((x) => x?.undeclare().catch(() => {}));
     };
   }
 
-  subscribe(subject, fn) {
-    return this._subscribe(subject, fn);
+  subscribe(key, fn) {
+    return this._subscribe(key, fn);
   }
 
-  /**
-   * Fire-and-forget. Messages published while offline are dropped (ephemeral data).
-   * @param {string|{ reply?: string }} [opts]  a reply subject, or options
-   */
-  publish(subject, data, opts) {
-    const { reply } = typeof opts === 'string' ? { reply: opts } : (opts ?? {});
-    if (!isValidSubject(subject) || (reply && !isValidSubject(reply))) {
-      console.warn(`[bus] invalid publish subject "${subject}"`);
+  /** Fire-and-forget. Samples published while offline are dropped (ephemeral data); so are those a slow link cannot take. */
+  publish(key, data) {
+    if (!isValidKey(key)) {
+      console.warn(`[bus] invalid publish key "${key}"`);
       return false;
     }
-    if (this.status !== 'online') return false;
-    const w = wire(data);
-    this.nc.publish(subject, w.data, reply || w.headers ? { reply: reply || undefined, headers: w.headers } : undefined);
+    if (this.status !== 'online' || !this.session) return false;
+    const w = encodePayload(data);
+    this.session.put(key, w.data, { encoding: w.encoding, congestionControl: CongestionControl.DROP }).catch((err) => console.warn(`[bus] publish "${key}": ${err?.message ?? err}`));
     return true;
   }
 
-  /** Request/reply. Rejects on timeout, when offline, at once when nobody serves the subject, or with the service's error. */
-  async request(subject, data, { timeout = 5000 } = {}) {
-    if (this.status !== 'online') throw new Error('bus offline');
-    let m;
+  /**
+   * Request/reply: a Zenoh get, answered by every queryable on the key; the first reply wins. Rejects on timeout,
+   * when offline, at once when nobody serves the key, or with the service's error.
+   */
+  async request(key, data, { timeout = 5000 } = {}) {
+    if (!isValidKey(key)) throw new TypeError(`invalid key "${key}"`);
+    if (this.status !== 'online' || !this.session) throw new Error('bus offline');
+    const session = this.session;
+    const w = data === undefined || data === null ? null : encodePayload(data);
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const settle = (fn, v) => {
+        if (settled) return;
+        settled = true;
+        fn(v);
+      };
+      session
+        .get(key, {
+          payload: w?.data,
+          encoding: w?.encoding,
+          target: QueryTarget.ALL,
+          consolidation: ConsolidationMode.NONE,
+          timeout: Duration.milliseconds.of(timeout),
+          handler: [
+            (reply) => {
+              const r = reply.result();
+              if (typeof r.keyexpr === 'function') return settle(resolve, decode(r.payload().toBytes(), r.encoding()));
+              const err = replyError(r);
+              // zenoh answers a get that ran out of time with an error reply "Timeout".
+              if (/^timeout$/i.test(err.message)) return settle(reject, failure(`request "${key}" timed out`, 504));
+              settle(reject, err);
+            },
+            () => settle(reject, failure(`no responders for "${key}"`, 503)),
+          ],
+        })
+        .catch((err) => settle(reject, err instanceof Error ? err : new Error(String(err))));
+    });
+  }
+
+  // ── liveliness ──
+  /** A liveliness token on `key`: alive while this client is connected (declared again after a reconnect). */
+  token(key) {
+    if (!isValidKey(key)) throw new TypeError(`invalid key "${key}"`);
+    const t = { key, decl: null };
+    this._tokens.add(t);
+    if (this.session) this._declareToken(t);
+    return () => {
+      if (!this._tokens.delete(t)) return;
+      const decl = t.decl;
+      t.decl = null;
+      decl?.then((x) => x?.undeclare().catch(() => {}));
+    };
+  }
+
+  _declareToken(t) {
+    const decl = this.session
+      .liveliness()
+      .declareToken(t.key)
+      .catch((err) => {
+        console.warn(`[bus] liveliness token "${t.key}": ${err?.message ?? err}`);
+        return null;
+      });
+    t.decl = decl;
+    decl.then((x) => x && (t.decl !== decl || !this._tokens.has(t)) && x.undeclare().catch(() => {}));
+  }
+
+  /**
+   * Follow the liveliness tokens matching a pattern: fn(key, alive, { initial }) for every token that appears or
+   * vanishes. The current tokens come first (initial; off.ready resolves after them); after a reconnect the watch
+   * reads them again and reports only the difference.
+   */
+  alive(pattern, fn) {
+    if (!isValidKey(pattern, true)) throw new TypeError(`invalid key expression "${pattern}"`);
+    const w = { pattern, fn, keys: new Set(), gen: 0, sub: null, resolveReady: null };
+    const ready = new Promise((r) => (w.resolveReady = r));
+    this._alive.add(w);
+    if (this.session) this._startAlive(w);
+    const off = () => {
+      if (!this._alive.delete(w)) return;
+      w.resolveReady();
+      this._stopAlive(w);
+    };
+    off.ready = ready;
+    return off;
+  }
+
+  _stopAlive(w) {
+    w.gen++;
+    const sub = w.sub;
+    w.sub = null;
+    sub?.undeclare().catch(() => {});
+  }
+
+  async _startAlive(w) {
+    this._stopAlive(w);
+    const gen = w.gen;
+    const session = this.session;
+    const held = [];
+    let live = false;
+    const call = (key, alive, initial) => {
+      if (alive === w.keys.has(key)) return;
+      if (alive) w.keys.add(key);
+      else w.keys.delete(key);
+      try {
+        w.fn(key, alive, { initial });
+      } catch (err) {
+        console.error(`[bus] liveliness watcher for "${w.pattern}" threw`, err);
+      }
+    };
     try {
-      const w = wire(data);
-      m = await this.nc.request(subject, w.data, { timeout, headers: w.headers });
+      const sub = await session.liveliness().declareSubscriber(w.pattern, {
+        handler: (sample) => {
+          if (gen !== w.gen) return;
+          const ev = [sample.keyexpr().toString(), sample.kind() === SampleKind.PUT];
+          if (live) call(...ev, false);
+          else held.push(ev);
+        },
+      });
+      if (gen !== w.gen) return void sub.undeclare().catch(() => {});
+      w.sub = sub;
+      const present = new Set();
+      await new Promise((resolve, reject) => {
+        session
+          .liveliness()
+          .get(w.pattern, {
+            timeout: Duration.milliseconds.of(5000),
+            handler: [
+              (reply) => {
+                const r = reply.result();
+                if (typeof r.keyexpr === 'function') present.add(r.keyexpr().toString());
+              },
+              resolve,
+            ],
+          })
+          .catch(reject);
+      });
+      if (gen !== w.gen) return;
+      for (const key of [...w.keys]) if (!present.has(key)) call(key, false, true);
+      for (const key of present) call(key, true, true);
+      for (const ev of held) call(...ev, true);
+      live = true;
+      w.resolveReady();
     } catch (err) {
-      if (err instanceof NoRespondersError || err?.cause instanceof NoRespondersError) throw new Error(`no responders for "${subject}"`);
-      if (err instanceof TimeoutError || err?.cause instanceof TimeoutError) throw new Error(`request "${subject}" timed out`);
-      throw err;
+      if (gen !== w.gen) return;
+      console.warn(`[bus] liveliness watch "${w.pattern}" failed: ${err?.message ?? err}; retrying`);
+      setTimeout(() => gen === w.gen && this.session && this._startAlive(w), 2000);
     }
-    const failure = serviceError(m);
-    if (failure) throw failure;
-    return decodeMsg(m);
   }
 
-  /** Answer requests as an endpoint of this client's NATS service; returns stop() (stop.ready: registered). */
-  serve(subject, fn) {
-    return this._services.serve(subject, fn);
+  /** Answer requests as a queryable of this client's service; returns stop() (stop.ready: declared). */
+  serve(key, fn) {
+    return this._services.serve(key, fn);
   }
 
-  /** Every NATS service in the studio with live stats. */
+  /** Every service in the studio with live stats. */
   async services(opts) {
-    return this.status === 'online' ? listServices(this.nc, opts) : [];
+    return this.status === 'online' && this.session ? listServices(this.session, opts) : [];
   }
 
   /**
    * A tracked view of the bus. dispose() releases every subscription it created.
    *
-   * setSuspended(true) silences the scope: bus subscriptions drop messages before decoding, KV watches
+   * setSuspended(true) silences the scope: bus subscriptions drop samples before decoding, KV watches
    * stop delivering to this scope's listeners (the page-level cache keeps updating) and `on` handlers
    * keep working (status is rare and a panel must not miss a transition). setSuspended(false) replays
    * each watch from the cache — only keys whose value changed while suspended — so a panel returns to
@@ -374,9 +546,11 @@ export class BusClient {
     };
     return {
       now: () => self.now(),
-      request: (subject, data, opts) => self.request(subject, data, opts),
+      request: (key, data, opts) => self.request(key, data, opts),
       services: (opts) => self.services(opts),
-      subscribe: (subject, fn) => track(self._subscribe(subject, guard(fn), () => !suspended)),
+      subscribe: (key, fn) => track(self._subscribe(key, guard(fn), () => !suspended)),
+      token: (key) => track(self.token(key)),
+      alive: (pattern, fn) => track(self.alive(pattern, guard(fn))),
       on: (event, fn) => track(self.on(event, guard(fn))),
       kv: {
         get: (k) => self.kv.get(k),
@@ -384,7 +558,7 @@ export class BusClient {
         entries: (p) => self.kv.entries(p),
         put: (k, v, o) => self.kv.put(k, v, o),
         set: (k, v) => self.kv.set(k, v),
-        delete: (k) => self.kv.delete(k),
+        delete: (k, o) => self.kv.delete(k, o),
         fetch: (k) => self.kv.fetch(k),
         watch: (p, fn) => {
           const off = self.kv.watch(p, guard(fn), { active: () => !suspended });

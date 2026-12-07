@@ -4,7 +4,7 @@
  * never read here.
  *
  * A layer side `s` of layer `n` is the pad `layerPad(n, s)` of the mixer `MIXER`; its groups are the pad groups
- * of `gst.channel.<c>.layer.<n>`. The groups are named after what feeds them:
+ * of `gst/channel/<c>/layer/<n>`. The groups are named after what feeds them:
  *
  * | group        | from the layer keys              | engine pad properties                                           |
  * | ------------ | -------------------------------- | --------------------------------------------------------------- |
@@ -142,7 +142,7 @@ export function visibilityGroup(on, fade, writtenAt) {
 }
 
 /**
- * The `transition` group of a layer's `a` pad, from the mixer transition runs (not the `…layer.<n>.transition`
+ * The `transition` group of a layer's `a` pad, from the mixer transition runs (not the `…layer/<n>/transition`
  * default, which only says how the next take goes): `{ style, position, color?, wipe?, duration?, easing? }`.
  * `position` is where `transition-position` goes (0 = a only, 1 = b only): a take writes 1 with its `duration`
  * and `easing` from `writtenAt` (the hub ms of the take), a `mix` write sets it directly (no duration).

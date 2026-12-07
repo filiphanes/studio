@@ -66,7 +66,7 @@
   "cue.value": "Hodnota",
   "cue.valueHint": "text alebo JSON",
   "cue.address": "Adresa",
-  "cue.addressPh": "parameter (lyrics.index), $command.<ext>.<id> alebo $bus.<subjekt>",
+  "cue.addressPh": "parameter (lyrics/index), $command.<ext>.<id> alebo $bus.<kľúč>",
   "commands.go": "GO — ďalšia položka",
   "commands.go.description": "Prejde na ďalšiu položku aktívneho rundownu a posunie ukazovateľ",
   "commands.back": "Ukazovateľ o položku späť",

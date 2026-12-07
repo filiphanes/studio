@@ -24,8 +24,8 @@
  * only keeps the output record consistent with them.
  */
 export async function createPresenter({ bus, params, commands, warn = console.warn, id, idle = {}, onUpdate, derive, blank: hasBlank = true, step, clear }) {
-  const kvKey = `${id}.live`;
-  const blankKey = `${id}.blank`;
+  const kvKey = `${id}/live`;
+  const blankKey = `${id}/blank`;
   const restored = await Promise.resolve(bus.kv.get(kvKey)).catch(() => null);
   const withDerived = (rec) => (derive ? { ...rec, ...derive(rec) } : rec);
   const saved = (restored && 'value' in restored && 'revision' in restored ? restored.value : restored) ?? null;

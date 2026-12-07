@@ -11,7 +11,7 @@ import * as i18n from '@studio/i18n';
 import * as commands from '@studio/commands';
 import { createExtendContext, extensionsReady, getPanelDef, getPanels, loadPanelModule, loadShellCatalogs, mountWorkspace } from './panel-ctx.js';
 import { onEvents } from '@studio/events';
-import { idFrom } from '@studio/subject';
+import { idFrom } from '@studio/keyexpr';
 import { commandText, extensionInfo, extensionList, extensionTitle, onExtensionsChange } from './extensions.js';
 import { createPresence } from './presence.js';
 import { announce, toast } from './toast.js';
@@ -115,7 +115,7 @@ function saveLayout(tree) {
     storedJson.set(id, json);
     sentJson.push(json);
     if (sentJson.length > 20) sentJson.shift();
-    bus.kv.put(`layout.${id}`, { ...layout, tree, updated: Date.now() }).catch((err) => toast(t('layouts.notSaved', { error: err.message }), 'error'));
+    bus.kv.put(`layout/${id}`, { ...layout, tree, updated: Date.now() }).catch((err) => toast(t('layouts.notSaved', { error: err.message }), 'error'));
   };
   saveTimer = setTimeout(savePending, 250);
 }
@@ -128,7 +128,7 @@ window.addEventListener('beforeunload', flushSave);
 // Built-in layouts that were never renamed (no `i18n` field at all) also get a name from the shell catalog.
 const layoutName = (l) => {
   if (l?.builtIn && l.i18n === undefined) {
-    const key = `layout.${l.id}`;
+    const key = `layout/${l.id}`;
     const v = t(key);
     if (v !== key) return v;
   }
@@ -192,7 +192,7 @@ function saveAs(source = null) {
     flushSave();
     try {
       layoutMap.set(id, layout);
-      await bus.kv.put(`layout.${id}`, layout);
+      await bus.kv.put(`layout/${id}`, layout);
       applyPreset(id);
     } catch (err) {
       toast(t('layouts.saveFailed', { error: err.message }), 'error');
@@ -215,7 +215,7 @@ function renameLayout(layout, name) {
   if (locked.val || !name || name === layoutName(layout)) return;
   flushSave();
   // A custom name replaces the built-in translations.
-  bus.kv.put(`layout.${layout.id}`, { ...layoutMap.get(layout.id), name, i18n: null, updated: Date.now() }).catch((err) => toast(err.message, 'error'));
+  bus.kv.put(`layout/${layout.id}`, { ...layoutMap.get(layout.id), name, i18n: null, updated: Date.now() }).catch((err) => toast(err.message, 'error'));
 }
 
 // Deleting a layout is destructive, so the tab's ✕ (and the menu item) holds instead of asking.
@@ -224,7 +224,7 @@ async function deleteLayout(layout) {
   if (layoutMap.size <= 1 || !layoutMap.has(layout.id)) return;
   clearTimeout(saveTimer);
   savePending = null;
-  await bus.kv.delete(`layout.${layout.id}`).catch((err) => toast(err.message, 'error'));
+  await bus.kv.delete(`layout/${layout.id}`).catch((err) => toast(err.message, 'error'));
 }
 
 /** Restore one built-in layout to the hub's embedded factory record, for every station. */
@@ -234,7 +234,7 @@ async function resetBuiltInLayout(layout) {
   clearTimeout(saveTimer);
   savePending = null;
   try {
-    const rec = await bus.request('hub.layout.reset', { id: layout.id });
+    const rec = await bus.request('hub/layout/reset', { id: layout.id });
     if (!rec || typeof rec !== 'object' || !rec.tree) throw new Error(t('layouts.resetNoReply'));
     layoutMap.set(layout.id, rec);
     storedJson.set(layout.id, JSON.stringify(rec.tree));
@@ -261,7 +261,7 @@ function setMode(m) {
 // ───────────────────────── events ─────────────────────────
 // One shape for everything that happens (public/events.js): a warn/error event from any backend, or from the hub
 // (a crashed driver), is toasted on every station; so is the hub's `recovered` once a crashed backend runs again.
-onEvents(bus, 'event.>', (event, { origin, name }) => {
+onEvents(bus, 'event/**', (event, { origin, name }) => {
   const who = localized(extensionInfo(origin), 'name') ?? origin;
   if (name === 'recovered' && event.code === 'recovered') return toast(t('toast.recovered', { name: who }), 'ok', 2500);
   if (event.level === 'info') return;
@@ -504,7 +504,7 @@ function reorderLayouts(dragId, targetId, after) {
   });
   layouts.val = list;
   for (const record of changed) {
-    bus.kv.put(`layout.${record.id}`, { ...record, updated: Date.now() }).catch((err) => toast(t('layouts.notSaved', { error: err.message }), 'error'));
+    bus.kv.put(`layout/${record.id}`, { ...record, updated: Date.now() }).catch((err) => toast(t('layouts.notSaved', { error: err.message }), 'error'));
   }
   announce(t('layouts.moved', { name: layoutName(moved), n: list.findIndex((l) => l.id === dragId) + 1 }));
   return true;
@@ -702,11 +702,11 @@ const BusIcon = () =>
           `${busText(busStatus.val)}${clock.val?.rtt != null && busStatus.val === 'online' ? ` · ${t('bus.rtt', { ms: clock.val.rtt.toFixed(1) })}` : ''}`,
           s ? `${s.host}:${s.port} (${t(s.mdns ? 'bus.mdnsOn' : 'bus.mdnsOff')})` : '',
           s?.addresses?.length ? t('bus.lan', { list: s.addresses.map((a) => `${a}:${s.port}`).join(', ') }) : '',
-          s ? t('bus.runtime', { runtime: s.runtime, nats: s.nats?.server?.version ?? '?' }) : '',
-          s?.nats ? t('bus.nats', { url: s.nats.url }) : '',
-          s?.nats ? t('bus.natsKv', { bucket: s.nats.bucket }) : '',
+          s ? t('bus.runtime', { runtime: s.runtime, zenoh: s.zenoh?.version ?? '?' }) : '',
+          s?.zenoh ? t('bus.zenoh', { url: bus.url ?? '', zid: s.zenoh.zid ?? '' }) : '',
+          s?.zenoh ? t('bus.zenohKv', { prefix: `${s.zenoh.kv}/**` }) : '',
           // The shared clock: how far this machine's clock is from the hub's, and how precisely that is known.
-          clock.val.source === 'nats' && clock.val.rtt != null ? t('bus.clock', { offset: (bus.serverOffset >= 0 ? '+' : '') + bus.serverOffset.toFixed(1), err: (clock.val.rtt / 2).toFixed(1) }) : '',
+          clock.val.source === 'zenoh' && clock.val.rtt != null ? t('bus.clock', { offset: (bus.serverOffset >= 0 ? '+' : '') + bus.serverOffset.toFixed(1), err: (clock.val.rtt / 2).toFixed(1) }) : '',
         ]
           .filter(Boolean)
           .join('\n');
@@ -743,8 +743,8 @@ onExtensionsChange(refreshExtensions);
 refreshExtensions();
 
 let presetRetry = null;
-const layoutWatch = bus.kv.watch('layout.>', (key, value) => {
-  const id = key.slice('layout.'.length);
+const layoutWatch = bus.kv.watch('layout/*', (key, value) => {
+  const id = key.slice('layout/'.length);
   if (value === undefined) {
     layoutMap.delete(id);
     storedJson.delete(id);

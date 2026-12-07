@@ -22,7 +22,7 @@ export function createComposition(ctx, og) {
 
   // ───────────────────────── renderers and sources ─────────────────────────
 
-  // Renderers are instances (KV channel.ograf.<id>, persisted; managed live from the panels' Channels menu).
+  // Renderers are instances (KV channel/ograf/<id>, persisted; managed live from the panels' Channels menu).
   // normalizeDefs checks one or several definitions ({ id, …config }).
   const normalizeDefs = (list) => {
     const seen = new Set();
@@ -120,7 +120,7 @@ export function createComposition(ctx, og) {
     return !props || Object.prototype.hasOwnProperty.call(props, field);
   };
   // ── the composition in KV: one key per parameter (./state.js) ──
-  // `written` mirrors what KV holds under ograf.<r>.<s>.…: the startup replay fills it, and every write (ours
+  // `written` mirrors what KV holds under ograf/<r>/<s>/…: the startup replay fills it, and every write (ours
   // and the clients') updates it, so publish() writes only what changed. Every key goes through ctx.params
   // (the echo is recognized as our own and not applied again), including the read-only state.
   const written = new Map();
@@ -156,7 +156,7 @@ export function createComposition(ctx, og) {
   }
   /** Bring the renderer's keys in line with its in-memory composition. */
   const publish = (r) => {
-    const prefix = `ograf.${r.id}.`;
+    const prefix = `ograf/${r.id}/`;
     const want = new Map();
     for (const l of [...r.layers].sort((x, y) => x.layer - y.layer)) for (const [k, v] of sourceEntries(r.id, l, r.links?.[l.key])) want.set(k, v);
     for (const [k, v] of linkEntries(r.id, r.links)) if (!want.has(k)) want.set(k, v); // links of a cleared key stay
@@ -229,7 +229,7 @@ export function createComposition(ctx, og) {
     return changed;
   };
 
-  /** The instance record of a renderer (what channel.ograf.<id> holds). */
+  /** The instance record of a renderer (what channel/ograf/<id> holds). */
   const instanceConfig = (d, order) => ({
     name: d.name,
     ...(d.description ? { description: d.description } : {}),
@@ -250,8 +250,8 @@ export function createComposition(ctx, og) {
     return r;
   }
 
-  /** Apply one channel.ograf.<id> change live: a new channel appears, an edit applies, an empty one goes.
-   *  The record has already been checked against the manifest's `channel.ograf.*` schema; a throw from here
+  /** Apply one channel/ograf/<id> change live: a new channel appears, an edit applies, an empty one goes.
+   *  The record has already been checked against the manifest's `channel/ograf/*` schema; a throw from here
    *  makes ctx.channels put the previous record back. A channel still holding sources is put back, so it
    *  never becomes unreachable. */
   async function applyInstance(id, cfg) {
@@ -259,8 +259,8 @@ export function createComposition(ctx, og) {
     if (cfg === undefined) {
       if (!r) return;
       if (r.layers.length) {
-        ctx.events.warn('error', `renderer "${id}" still has ${r.layers.length} source(s); clear them before removing the channel`, { code: 'renderer-in-use', address: `channel.ograf.${id}` });
-        await ctx.channels.put(id, r.instance ?? instanceConfig(r)).catch((err) => warn(`channel.ograf.${id}: ${err.message}`));
+        ctx.events.warn('error', `renderer "${id}" still has ${r.layers.length} source(s); clear them before removing the channel`, { code: 'renderer-in-use', address: `channel/ograf/${id}` });
+        await ctx.channels.put(id, r.instance ?? instanceConfig(r)).catch((err) => warn(`channel/ograf/${id}: ${err.message}`));
         return;
       }
       r.links = {};
@@ -271,9 +271,9 @@ export function createComposition(ctx, og) {
       return;
     }
     const def = rendererDef(id, cfg);
-    // Ids that would collide with other `ograf.<token>` keys cannot be expressed in the schema: refuse them,
+    // Ids that would collide with other `ograf/<token>` keys cannot be expressed in the schema: refuse them,
     // so the channel record is rolled back instead of leaving an unreachable renderer.
-    if (!def) throw Object.assign(new Error(`channel.ograf.${id} is not a valid renderer`), { code: 'invalid' });
+    if (!def) throw Object.assign(new Error(`channel/ograf/${id} is not a valid renderer`), { code: 'invalid' });
     if (!r) {
       await addRenderer(def, cfg);
       log(`renderer ${id} added (${def.width}×${def.height})`);
@@ -296,7 +296,7 @@ export function createComposition(ctx, og) {
   async function exec(r, l, method, params = {}) {
     if (!(await present(r))) return null;
     try {
-      const res = await bus.request(`ograf.renderer.${r.id}.exec`, { instanceId: l.instanceId, method, params }, { timeout: method === 'load' ? 8000 : 4000 });
+      const res = await bus.request(`ograf/renderer/${r.id}/exec`, { instanceId: l.instanceId, method, params }, { timeout: method === 'load' ? 8000 : 4000 });
       lastSeen.set(r.id, Date.now());
       return res;
     } catch {
@@ -315,17 +315,17 @@ export function createComposition(ctx, og) {
     };
   };
 
-  /** How many renderer pages answer for a renderer (they reply to a ping on the exec subject). */
+  /** How many renderer pages answer for a renderer (they reply to a ping on the exec key). */
   async function rendererPages(r) {
     try {
-      const res = await bus.request(`ograf.renderer.${r.id}.exec`, { method: 'ping' }, { timeout: 600 });
+      const res = await bus.request(`ograf/renderer/${r.id}/exec`, { method: 'ping' }, { timeout: 600 });
       return res?.pages ?? 1;
     } catch {
       return 0;
     }
   }
 
-  // ── operations (shared by the Server API, the bus API and the field subjects) ──
+  // ── operations (shared by the Server API, the bus API and the field keys) ──
 
   /** Make `active` own its layer number: every other source in the slot is hidden and stopped. */
   const takeSlot = (r, active) => {
@@ -342,7 +342,7 @@ export function createComposition(ctx, og) {
   };
   /** Stop the graphics that just lost their slot; the state is already hidden, so never block the take. */
   function stopSources(r, list) {
-    for (const l of list) exec(r, l, 'stopAction', { skipAnimation: true }).catch((err) => warn(`ograf.${r.id}.${l.key}: ${err.message}`));
+    for (const l of list) exec(r, l, 'stopAction', { skipAnimation: true }).catch((err) => warn(`ograf/${r.id}/${l.key}: ${err.message}`));
   }
 
   async function load(rid, sel, graphicId, params = {}) {
@@ -584,7 +584,7 @@ export function createComposition(ctx, og) {
     return { graphicInstanceId: l.instanceId, key: l.key, layer: l.layer, visible: l.visible };
   }
 
-  /** Set or clear one source field's link: a KV key string ("lyrics.live#text"), or null to unlink. */
+  /** Set or clear one source field's link: a KV key string ("lyrics/live#text"), or null to unlink. */
   async function setSourceLink(rid, sel, field, link) {
     const r = getRenderer(rid);
     const l = findSource(r, sel);

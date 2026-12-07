@@ -1,25 +1,25 @@
 /**
- * Playout Channels panel: the extension's mix outputs (`channel.playout.<c>`).
+ * Playout Channels panel: the extension's mix outputs (`channel/playout/<c>`).
  *
  * A channel is an instance, not a view: its record carries the format, order and tally, and its layers,
- * outputs, master and processor live under `playout.<c>.`. This panel is the one place that adds and removes
+ * outputs, master and processor live under `playout/<c>/`. This panel is the one place that adds and removes
  * channels; the other playout panels' pickers only choose among them. Rows follow the records and the
- * backend's read-only `playout.<c>.live` (the red bar is a channel with a layer on air). Clicking a row selects
+ * backend's read-only `playout/<c>/live` (the red bar is a channel with a layer on air). Clicking a row selects
  * the channel for the Inspector (../selection.js), whose schema form edits the whole record; double-clicking a
  * cell edits that writable field in place (name, format numbers, sample rate, audio channels, tally). The panel
  * keeps no mirror: the table renders what the watch delivers.
  */
-export const icon = 'frame'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'frame'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'configure';
 import { defaultsFor } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
-import { idFrom } from '@studio/subject';
+import { idFrom } from '@studio/keyexpr';
 import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
 
-const CHANNEL_KEY = /^channel\.playout\.([^.]+)$/;
-const LIVE_KEY = /^playout\.([^.]+)\.live$/;
+const CHANNEL_KEY = /^channel\/playout\/([^\/]+)$/;
+const LIVE_KEY = /^playout\/([^\/]+)\/live$/;
 
 /** The formats the add menu offers; every other field comes from the manifest's schema defaults. */
 const PRESETS = [
@@ -49,9 +49,9 @@ export function mount(container, ctx) {
   const { h } = ctx.ui;
   const { t } = ctx;
   const records = new Map(); // channel id → record
-  const lives = new Map(); // channel id → playout.<c>.live
+  const lives = new Map(); // channel id → playout/<c>/live
   const write = (key, value) => ctx.kv.write(key, value, { message: t('channel.writeError') });
-  const editField = (r, prop) => fieldEdit(ctx, { key: `channel.playout.${r.id}`, record: r.record, prop, message: t('channel.writeError') });
+  const editField = (r, prop) => fieldEdit(ctx, { key: `channel/playout/${r.id}`, record: r.record, prop, message: t('channel.writeError') });
 
   // ── table ──
   const table = createTable({
@@ -244,7 +244,7 @@ export function mount(container, ctx) {
   function addChannel(preset) {
     const name = defaultName();
     const id = idFrom(name, new Set(records.keys()), { max: 40, fallback: 'channel' });
-    const key = `channel.playout.${id}`;
+    const key = `channel/playout/${id}`;
     const hit = schemaFor(key);
     const base = hit
       ? (defaultsFor(hit.schema, hit.root) ?? {})
@@ -253,7 +253,7 @@ export function mount(container, ctx) {
   }
 
   function removeChannel(id) {
-    ctx.kv.write(`channel.playout.${id}`, undefined, { message: t('channel.deleteError') });
+    ctx.kv.write(`channel/playout/${id}`, undefined, { message: t('channel.deleteError') });
   }
 
   // ── header: utilities last (a channel list is global, so there is no channel picker) ──
@@ -264,8 +264,8 @@ export function mount(container, ctx) {
     items: () => [{ group: t('channel.add') }, ...PRESETS.map((p) => ({ icon: p.icon, label: p.label, onClick: () => addChannel({ width: p.width, height: p.height }) }))],
   });
 
-  ctx.kv.watch('channel.playout.*', onKey);
-  ctx.kv.watch('playout.*.live', onLive);
+  ctx.kv.watch('channel/playout/*', onKey);
+  ctx.kv.watch('playout/*/live', onLive);
   const offSelection = selection.on(schedule);
   render();
   // The ctx releases the watches; selection belongs to the Inspector, writable table cells edit in place.

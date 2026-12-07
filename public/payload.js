@@ -1,39 +1,42 @@
 /**
- * Bus payloads and KV values are JSON. One exception keeps binary streams cheap: a Uint8Array is sent as raw bytes
- * marked `Content-Type: application/octet-stream` (an audio meter frame). The standard header also marks
- * text:
+ * Bus payloads and KV values are JSON. Zenoh's per-sample encoding marks the exceptions, so binary streams stay
+ * cheap: a Uint8Array is sent as raw bytes with `application/octet-stream` (an audio meter frame).
  *
- *   (no header) / application/json (or …+json)   JSON
- *   application/octet-stream                     raw bytes (Uint8Array)
- *   text/*                                       a string (UTF-8)
+ *   application/json (or …+json, text/json)       JSON          what every studio client writes
+ *   application/octet-stream                      raw bytes (Uint8Array)
+ *   text/* , zenoh/string                         a string (UTF-8)
+ *   zenoh/bytes (the default of any Zenoh client) read leniently: JSON, else UTF-8 text, else raw bytes
  *
- * No value is an empty payload (null). A headerless payload that is not valid JSON came from a foreign client and
- * is read leniently as UTF-8 text, then as raw bytes, so `nats pub hub.ext.restart lyrics` arrives as "lyrics".
+ * No value is an empty payload (null). The lenient reading means `z_put -k event/x/y -p hello` or
+ * `curl -X PUT -d lyrics …/hub/ext/restart` arrives as the string it looks like.
  */
-const BYTES_TYPE = 'application/octet-stream';
+import { Encoding } from './vendor/node_modules/@eclipse-zenoh/zenoh-ts/dist/index.js';
+
 const td = new TextDecoder();
 const tdStrict = new TextDecoder('utf-8', { fatal: true });
+const te = new TextEncoder();
 const EMPTY = new Uint8Array(0);
 
-const isBytes = (data) => data instanceof Uint8Array;
+export const JSON_ENCODING = Encoding.APPLICATION_JSON;
+export const BYTES_ENCODING = Encoding.APPLICATION_OCTET_STREAM;
 
-/** A value → { data, type }: JSON text, or raw bytes with their Content-Type (null/undefined → empty payload). */
-export function encodePayload(data) {
-  if (data === undefined || data === null) return { data: EMPTY, type: null };
-  if (isBytes(data)) return { data, type: BYTES_TYPE };
-  if (ArrayBuffer.isView(data)) return { data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength), type: BYTES_TYPE };
-  return { data: JSON.stringify(data), type: null };
+/** A value → { data: Uint8Array, encoding }: JSON, or raw bytes (null/undefined → empty payload). */
+export function encodePayload(value) {
+  if (value === undefined || value === null) return { data: EMPTY, encoding: JSON_ENCODING };
+  if (value instanceof Uint8Array) return { data: value, encoding: BYTES_ENCODING };
+  if (ArrayBuffer.isView(value)) return { data: new Uint8Array(value.buffer, value.byteOffset, value.byteLength), encoding: BYTES_ENCODING };
+  return { data: te.encode(JSON.stringify(value)), encoding: JSON_ENCODING };
 }
 
 /** KV values are JSON records. */
-export const encodeJSON = (data) => JSON.stringify(data === undefined ? null : data);
+export const encodeJSON = (value) => te.encode(JSON.stringify(value === undefined ? null : value));
 
 function lenient(bytes) {
   let text;
   try {
     text = tdStrict.decode(bytes);
   } catch {
-    return bytes; // not UTF-8: raw bytes (the payload is a view, never reused; see `decode`)
+    return bytes;
   }
   try {
     return JSON.parse(text);
@@ -42,43 +45,40 @@ function lenient(bytes) {
   }
 }
 
-/**
- * Payload bytes → a value. `contentType` is the message's Content-Type header (or null).
- *
- * Raw bytes are returned as a view of the payload rather than a copy: nats.js hands out a fresh frame
- * per WebSocket message (a message's payload is a `subarray` of it) and never writes into it again, so
- * the view is stable for as long as anyone holds it — and a meter frame is no longer copied per
- * delivery. Treat it as read-only, like every other decoded value.
- *
- * @param {Uint8Array} bytes  @param {string|null|undefined} contentType
- */
-export function decode(bytes, contentType) {
+/** The media type of an encoding (a zenoh-ts Encoding or its string), lower-case, without schema/parameters. */
+export function mediaType(encoding) {
+  if (!encoding) return '';
+  const s = typeof encoding === 'string' ? encoding : encoding.toString();
+  const semi = s.indexOf(';');
+  return (semi < 0 ? s : s.slice(0, semi)).trim().toLowerCase();
+}
+
+/** Payload bytes → a value. Raw bytes come back as the given view (treat it as read-only). */
+export function decode(bytes, encoding) {
   if (!bytes?.length) return null;
-  if (contentType != null) {
-    const semi = contentType.indexOf(';');
-    const type = (semi < 0 ? contentType : contentType.slice(0, semi)).trim().toLowerCase();
-    if (type === BYTES_TYPE) return bytes;
-    if (type.startsWith('text/')) return td.decode(bytes);
+  const type = mediaType(encoding);
+  if (type === 'application/octet-stream') return bytes;
+  if (type.startsWith('text/') && type !== 'text/json') return td.decode(bytes);
+  if (type === 'zenoh/string') return td.decode(bytes);
+  if (type === 'application/json' || type === 'text/json' || type.endsWith('+json')) {
+    try {
+      return JSON.parse(td.decode(bytes));
+    } catch {
+      return lenient(bytes);
+    }
   }
   return lenient(bytes);
 }
 
 /** A KV value (JSON); a non-JSON value written by another client is returned as text. */
-export const decodeJSON = (bytes) => decode(bytes, null);
+export const decodeJSON = (bytes, encoding) => decode(bytes, encoding);
 
-/** The Content-Type of a nats.js message (or null). No headers → undefined, without a header lookup. */
-const contentTypeOf = (msg) => msg?.headers?.get('Content-Type') || null;
-
-// One decoded value per delivered message: every subscription it matches (a wildcard and a narrower
-// pattern, two panels' patterns) gets the same value instead of decoding and parsing the payload again.
-// nats.js gives each subscription its own view of the payload, so identity cannot be matched; the memo
-// is the last message decoded per subject, recognised by exact bytes (and content type), which is how a
-// duplicate delivery is recognised. Two publishers sending identical bytes to one subject share the
-// decoded value too — values are read-only everywhere, as KV cache values already are. Only the last
-// message per subject is kept, and only up to RECENT_MAX_BYTES (a big record is not worth retaining).
-const recent = new Map(); // subject → { type, bytes, value }
+// One decoded value per delivered sample: every subscription it matches (a wildcard and a narrower pattern, two
+// panels' patterns) gets the same value instead of parsing the payload again. The memo is the last sample decoded
+// per key, recognised by exact bytes and encoding; values are read-only everywhere.
+const recent = new Map(); // key → { type, bytes, value }
 const RECENT_MAX = 64;
-const RECENT_MAX_BYTES = 8192; // bigger payloads (a whole song, a search result) are not retained
+const RECENT_MAX_BYTES = 8192;
 
 function sameBytes(a, b) {
   if (a.length !== b.length) return false;
@@ -86,18 +86,17 @@ function sameBytes(a, b) {
   return true;
 }
 
-/** Decode a nats.js message (once per message, however many subscriptions it reaches). */
-export function decodeMsg(msg) {
-  const bytes = msg.data;
+/** Decode a zenoh-ts Sample (once per sample, however many subscriptions it reaches). */
+export function decodeSample(sample, key = sample.keyexpr().toString()) {
+  const bytes = sample.payload().toBytes();
   if (!bytes?.length) return null;
-  const type = contentTypeOf(msg);
+  const type = mediaType(sample.encoding());
   if (bytes.length > RECENT_MAX_BYTES) return decode(bytes, type);
-  const subject = msg.subject;
-  const seen = recent.get(subject);
+  const seen = recent.get(key);
   if (seen && seen.type === type && sameBytes(seen.bytes, bytes)) return seen.value;
   const value = decode(bytes, type);
-  if (seen) recent.delete(subject);
-  else if (recent.size >= RECENT_MAX) recent.delete(recent.keys().next().value); // least recently decoded
-  recent.set(subject, { type, bytes, value });
+  if (seen) recent.delete(key);
+  else if (recent.size >= RECENT_MAX) recent.delete(recent.keys().next().value);
+  recent.set(key, { type, bytes, value });
   return value;
 }

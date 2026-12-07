@@ -3,10 +3,10 @@
  *
  * | builder | record | key |
  * | --- | --- | --- |
- * | `inputProducer` | `playout.input.<i>` | `gst.producer.in=<i>` |
- * | `layerProducer` | a layer side's media/page producer | `gst.producer.ly=<c>=<n>=<side>` |
- * | `channelSpec` | `channel.playout.<c>` and its layers | `gst.channel.<c>` |
- * | `consumerSpec` | `playout.<c>.output.<o>` | `gst.consumer.out=<c>=<o>` |
+ * | `inputProducer` | `playout/input/<i>` | `gst/producer/in=<i>` |
+ * | `layerProducer` | a layer side's media/page producer | `gst/producer/ly=<c>=<n>=<side>` |
+ * | `channelSpec` | `channel/playout/<c>` and its layers | `gst/channel/<c>` |
+ * | `consumerSpec` | `playout/<c>/output/<o>` | `gst/consumer/out=<c>=<o>` |
  *
  * No I/O: what a builder needs from outside (the files root, the hub's HTTP URL, an engine status, the platform,
  * a probed media audio flag) is an argument. A record the builder refuses throws a `GraphError` with a `code`;
@@ -92,7 +92,7 @@ function pangoColor(color) {
 /**
  * A media file as a `file://` URI under the files root (`STUDIO_FILES_DIR`, passed in). `file` is a path under
  * that folder (`ograf/media/clip.mp4`) or the hub URL of one (`/files/ograf/media/clip%20a.mp4`, the form a
- * `media.<ch>.live#file` holds). Absolute paths, `..` and empty segments are refused.
+ * `media/<ch>/live#file` holds). Absolute paths, `..` and empty segments are refused.
  */
 function fileParts(root, file) {
   if (typeof root !== 'string' || !root) fail('no-files-dir', 'the files root (STUDIO_FILES_DIR) is not known');
@@ -421,7 +421,7 @@ export const STREAM_MODES = Object.freeze(['audio_video', 'video', 'audio']);
 /** `record.stream` (`audio_video` by default), or a GraphError naming the record. */
 /**
  * A screen output's settings: `{ display, mode, width, height, sound }`. `display` is the monitor, an index
- * into the engine's `gst.status.display.screens` (left to right, then top to bottom; 0 by default; one that is
+ * into the engine's `gst/status` field `display.screens` (left to right, then top to bottom; 0 by default; one that is
  * not connected opens on the primary monitor). `screenMode` is `fullscreen` (the default) or `window`, whose
  * size is `width`×`height` (1280×720 by default). `sound` plays the channel's mix on the machine's default
  * audio device too.
@@ -450,7 +450,7 @@ function streamMode(record, where) {
 }
 
 /**
- * The settings of an NDI record (`playout.input.<i>` with `mode: 'input'`, `playout.<c>.output.<o>` with
+ * The settings of an NDI record (`playout/input/<i>` with `mode: 'input'`, `playout/<c>/output/<o>` with
  * `mode: 'output'`): `{ stream, name, url, bandwidth }`. An input needs `ndiName` or `url`; an output needs
  * `ndiName` (the name it publishes). `bandwidth` is an integer -10..100 and is input-only.
  */
@@ -624,7 +624,7 @@ function decklinkCaps(mode, videoFormat) {
 const decklinkAudioConnection = (connection) => (['sdi', 'hdmi', 'optical-sdi'].includes(connection) ? 'embedded' : 'auto');
 
 /**
- * Refuses a DeckLink record whose card is not in `gst.devices` when the list has entries: the device monitor
+ * Refuses a DeckLink record whose card is not in `gst/devices` when the list has entries: the device monitor
  * sees the DeckLink provider's cards as `decklinkvideosrc`/`decklinkaudiosrc` elements. An empty list means the
  * monitor has not reported yet, so the element gets its chance instead. This is what turns "no card" into
  * `unavailable` before a pipeline is built; a card that disappears later is the element's own error (retry).
@@ -634,13 +634,13 @@ function requireDecklinkDevice(devices, deviceNumber, where) {
   if (!list.length) return;
   const cards = list.filter((d) => isObj(d) && (d.element === 'decklinkvideosrc' || d.element === 'decklinkaudiosrc'));
   if (!cards.length) {
-    fail('unavailable', `${where}: no DeckLink card in gst.devices (device ${deviceNumber} is not present); connect the card or install the Blackmagic Desktop Video driver`, 'decklink-runtime');
+    fail('unavailable', `${where}: no DeckLink card in gst/devices (device ${deviceNumber} is not present); connect the card or install the Blackmagic Desktop Video driver`, 'decklink-runtime');
   }
   const present = cards.some((d) => {
     const number = isObj(d.props) ? d.props['device-number'] : undefined;
     return number === undefined || number === null || Number(number) === deviceNumber;
   });
-  if (!present) fail('unavailable', `${where}: DeckLink device ${deviceNumber} is not in gst.devices; choose a connected card`, 'decklink-runtime');
+  if (!present) fail('unavailable', `${where}: DeckLink device ${deviceNumber} is not in gst/devices; choose a connected card`, 'decklink-runtime');
 }
 
 /**
@@ -672,7 +672,7 @@ export function decklinkSettings(record, { output = false, where = '' } = {}) {
 
 /**
  * The factories a graph of `runtime` needs. A machine without the optional plugin reports them false (or does not
- * list them) in `gst.status.elements`; the record then cannot become a graph, but nothing crashes and the channel
+ * list them) in `gst/status` field `elements`; the record then cannot become a graph, but nothing crashes and the channel
  * keeps running. The message names the missing factory and the install, and `runtime` becomes the event code.
  */
 function requireFactories(status, factories, runtime, where, hint) {
@@ -744,7 +744,7 @@ export const ENCODERS = Object.freeze({
 /**
  * The platform of the engine as `process.platform` names it. The engine runs on the hub's machine, as playout
  * does, so a caller passes its own `process.platform`; without one it is read from the GPU backend in
- * `gst.status` (metal → darwin, dx12 → win32, anything else → linux).
+ * `gst/status` (metal → darwin, dx12 → win32, anything else → linux).
  */
 export function platformOf(status) {
   const backend = status?.gpu?.backend;
@@ -753,7 +753,7 @@ export function platformOf(status) {
   return 'linux';
 }
 
-/** Whether `gst.status` reports a factory installed: `elements[name]` true, or listed in `encoders.video|audio`. */
+/** Whether `gst/status` reports a factory installed: `elements[name]` true, or listed in `encoders.video|audio`. */
 export function hasElement(status, name) {
   if (status?.elements?.[name] === true) return true;
   const enc = status?.encoders;
@@ -763,7 +763,7 @@ export function hasElement(status, name) {
 /**
  * The encoder for `codec` (`h264`, `aac`, `opus`): the first one in the platform's preference order that the
  * engine reports installed, with the software encoders first when the engine renders on a software adapter
- * (`gst.status.gpu.software`). `{ factory, ...entry }`, or null when none is installed.
+ * (`gst/status` field `gpu.software`). `{ factory, ...entry }`, or null when none is installed.
  */
 export function chooseEncoder(codec, status, platform = platformOf(status)) {
   const table = ENCODERS[codec];
@@ -861,11 +861,11 @@ function fileTag(file) {
 }
 
 /**
- * The graph of input `id` (`playout.input.<i>`): its video at intersink `in=<i>=v`, its audio at `in=<i>=a`.
+ * The graph of input `id` (`playout/input/<i>`): its video at intersink `in=<i>=v`, its audio at `in=<i>=a`.
  * - `rtsp`: rtspsrc itself: the record's latency (200 ms by default), a decodebin on each stream, and the
  *   transport as `protocols`.
  * - `srt`, `uri`: fallbacksrc (reconnects, a dummy stream while the source is away).
- * - `device`: the device's element with its props, from `devices` (`gst.devices`), by the record's `device` id.
+ * - `device`: the device's element with its props, from `devices` (`gst/devices`), by the record's `device` id.
  * - `ndi`: ndisrc → ndisrcdemux, its `video`/`audio` sometimes pads into `in=<i>=v|a`; `ndiName` or `url`
  *   selects the sender, `bandwidth` its receive mode, `stream` drops one branch.
  * - `decklink`: decklinkvideosrc (always, also for audio-only, drained to a fakesink) and decklinkaudiosrc on the
@@ -923,7 +923,7 @@ export function inputRecordProblem(record) {
     else if (record.kind === 'decklink') decklinkSettings(record, { where: 'decklink input' });
     else if (record.kind === 'page') pageUrl(record.pageUrl, 'http://localhost');
     else if (record.kind === 'media') {
-      // The media channel the input follows; the file and the transport come from `media.<channel>.live`.
+      // The media channel the input follows; the file and the transport come from `media/<channel>/live`.
       if (typeof record.channel !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(record.channel)) {
         fail('invalid', 'a media input needs a media channel id in "channel"');
       }
@@ -975,7 +975,7 @@ function rtspOutput(record, where = '') {
 /**
  * Why an output record's kind-specific fields cannot become a graph (a message), or null. It is the URL and
  * option check of `outputGraph` without the encoders or the engine status, so `writeProblem` (interface.js)
- * can refuse an invalid URI or NDI/DeckLink field at the write, with `event.playout.error` naming the record,
+ * can refuse an invalid URI or NDI/DeckLink field at the write, with `event/playout/error` naming the record,
  * instead of only failing the graph later. Only the kinds `OUTPUT_KINDS` names are checked.
  */
 export function outputRecordProblem(record) {
@@ -999,7 +999,7 @@ export function outputRecordProblem(record) {
 }
 
 /**
- * The graph of output `o` of channel `c` (`playout.<c>.output.<o>`):
+ * The graph of output `o` of channel `c` (`playout/<c>/output/<o>`):
  * - `srt`: H.264 + AAC → mpegtsmux → [leaky queue when calling] → srtsink (`uri`, `mode`
  *   caller|listener|rendezvous, `latency`, `passphrase`, `pbkeylen`, `auto-reconnect`, `wait-for-connection`);
  * - `rtmp`: H.264 + AAC → flvmux streamable → rtmp2sink `location` = `<url>/<key>` (`async=false`, so an
@@ -1015,8 +1015,8 @@ export function outputRecordProblem(record) {
  *   `decklinkMode`, `videoFormat`, `audioChannels`, `keyer`); no encoder.
  * - `record`: H.264 + AAC → mpegtsmux → `filesink` at `file`, a path under the files root.
  * - `custom`: the operator's own chain, with `in_v`/`in_a` entry elements like every other consumer.
- * `opts.platform` picks the encoder table (default: from `gst.status`, `platformOf`); `opts.devices` is the
- * engine's `gst.devices` list, which a DeckLink output checks for its card.
+ * `opts.platform` picks the encoder table (default: from `gst/status`, `platformOf`); `opts.devices` is the
+ * engine's `gst/devices` list, which a DeckLink output checks for its card.
  */
 
 // ── the CasparCG primitives ─────────────────────────────────────────────────────────────
@@ -1027,9 +1027,9 @@ export const OUTPUT_KINDS = Object.freeze(['srt', 'rtmp', 'rtsp', 'record', 'ndi
 /** The producer types whose layer side carries audio into the channel (a page has none). */
 export const AUDIO_TYPES = Object.freeze(['media', 'input']);
 
-/** The producer key and the `gst.producer.<id>` record. */
+/** The producer key and the `gst/producer/<id>` record. */
 const producer = (id, pipeline, hasVideo, hasAudio) => ({
-  key: `gst.producer.${id}`,
+  key: `gst/producer/${id}`,
   value: { owner: OWNER, id, pipeline, has_video: hasVideo, has_audio: hasAudio },
 });
 
@@ -1038,7 +1038,7 @@ function pagePipeline(status, url, { width = 1920, height = 1080, fps = '50/1' }
   const caps = `video/x-raw,format=BGRA,width=${width},height=${height},framerate=${fps}`;
   if (status?.browser === 'wpe') return `wpesrc location="${url}" draw-background=false ! ${caps} ! queue name=pageout`;
   if (status?.browser === 'cef') return `cefsrc url="${url}" ! ${caps} ! cefdemux name=d d.video ! queue`;
-  fail('no-browser', 'the engine has no browser source (gst.status.browser is neither wpe nor cef)');
+  fail('no-browser', 'the engine has no browser source (gst/status field browser is neither wpe nor cef)');
 }
 
 /** The pipeline of an input record, with the streams it carries. */
@@ -1081,7 +1081,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
   if (input.kind === 'device') {
     const list = Array.isArray(devices) ? devices : [];
     const device = list.find((d) => isObj(d) && d.id === input.device);
-    if (!device) fail('no-device', `input "${opts.id ?? ''}": no device "${input.device ?? ''}" in gst.devices`);
+    if (!device) fail('no-device', `input "${opts.id ?? ''}": no device "${input.device ?? ''}" in gst/devices`);
     if (typeof device.element !== 'string' || !device.element) fail('no-device', `device "${device.id}" names no element`);
     const cls = String(device.class ?? '');
     const mode = cls.startsWith('Video/') ? parseDeviceMode(input.deviceMode) : null;
@@ -1189,7 +1189,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
   fail('unsupported', `input "${opts.id ?? ''}": kind "${input.kind}" is not supported yet`);
 }
 
-/** The `gst.producer.in=<i>` of an input, or null when it plays nothing (a media input with no file). */
+/** The `gst/producer/in=<i>` of an input, or null when it plays nothing (a media input with no file). */
 export function inputProducer(id, input, status, devices = [], opts = {}) {
   if (!isObj(input)) fail('invalid', `input "${id}" has no record`);
   const made = inputPipeline(input, status, devices, { ...opts, id });
@@ -1197,7 +1197,7 @@ export function inputProducer(id, input, status, devices = [], opts = {}) {
   return [{ ...producer(`in=${id}`, made.pipeline, made.has_video, made.has_audio), id }];
 }
 
-/** The `gst.producer.ly=<c>=<n>=<side>` of a layer side, or [] for a source that opens none. */
+/** The `gst/producer/ly=<c>=<n>=<side>` of a layer side, or [] for a source that opens none. */
 export function layerProducer(c, n, side, value, status, opts = {}) {
   if (side !== 'a' && side !== 'b') fail('invalid', `layer side "${side}" is not a or b`);
   if (!isObj(value) || !OWN_GRAPH_TYPES.includes(value.type)) return [];
@@ -1243,7 +1243,7 @@ export function sideSource(c, n, side, value, opts = {}) {
 }
 
 /**
- * `gst.channel.<c>`: the Stage and Mixer. `layers` are `{ layer, sides: { a, b }, front }` records from
+ * `gst/channel/<c>`: the Stage and Mixer. `layers` are `{ layer, sides: { a, b }, front }` records from
  * derive; only a side that carries something is in the spec.
  */
 export function channelSpec(c, channel, layers, opts = {}) {
@@ -1273,7 +1273,7 @@ export function channelSpec(c, channel, layers, opts = {}) {
     });
   }
   return {
-    key: `gst.channel.${c}`,
+    key: `gst/channel/${c}`,
     value: {
       owner: OWNER,
       id: c,
@@ -1284,7 +1284,7 @@ export function channelSpec(c, channel, layers, opts = {}) {
       audio_channels: audioChannels,
       background: channel.background ?? '#000000',
       layers: out,
-      ...(opts.meter === false ? {} : { meter: `playout.${c}.meter`, loudness: `playout.${c}.loudness` }),
+      ...(opts.meter === false ? {} : { meter: `playout/${c}/meter`, loudness: `playout/${c}/loudness` }),
     },
   };
 }
@@ -1346,7 +1346,7 @@ function decklinkPipeline(record, status, devices) {
 }
 
 /**
- * `gst.consumer.out=<c>=<o>`: a whole output. `{ kind, pipeline?, mount? }`.
+ * `gst/consumer/out=<c>=<o>`: a whole output. `{ kind, pipeline?, mount? }`.
  */
 export function consumerSpec(c, o, record, status, opts = {}) {
   if (!isObj(record)) fail('invalid', `output "${o}" has no record`);
@@ -1369,7 +1369,7 @@ export function consumerSpec(c, o, record, status, opts = {}) {
   if (record.kind === 'custom') {
     const pipeline = String(record.pipeline ?? '').trim();
     if (!pipeline) fail('invalid', `output "${o}": a custom output needs a "pipeline"`);
-    return { key: `gst.consumer.${id}`, value: { ...base, kind: { type: 'pipeline', pipeline } } };
+    return { key: `gst/consumer/${id}`, value: { ...base, kind: { type: 'pipeline', pipeline } } };
   }
   if (record.kind === 'record') {
     if (!opts.filesDir) fail('no-files-dir', `output "${o}": the files folder (STUDIO_FILES_DIR) is not known`);
@@ -1377,7 +1377,7 @@ export function consumerSpec(c, o, record, status, opts = {}) {
     const platform = opts.platform ?? platformOf(status);
     const chains = encoderChain(status, platform, record);
     return {
-      key: `gst.consumer.${id}`,
+      key: `gst/consumer/${id}`,
       value: {
         ...base,
         kind: {
@@ -1388,10 +1388,10 @@ export function consumerSpec(c, o, record, status, opts = {}) {
     };
   }
   if (record.kind === 'ndi') {
-    return { key: `gst.consumer.${id}`, value: { ...base, kind: { type: 'pipeline', pipeline: ndiPipeline(record, status) } } };
+    return { key: `gst/consumer/${id}`, value: { ...base, kind: { type: 'pipeline', pipeline: ndiPipeline(record, status) } } };
   }
   if (record.kind === 'decklink') {
-    return { key: `gst.consumer.${id}`, value: { ...base, kind: { type: 'pipeline', pipeline: decklinkPipeline(record, status, opts.devices) } } };
+    return { key: `gst/consumer/${id}`, value: { ...base, kind: { type: 'pipeline', pipeline: decklinkPipeline(record, status, opts.devices) } } };
   }
   if (record.kind === 'screen') {
     // The engine writes the chain itself (glimagesink in a window it places, ext/gst/engine/src/screen.rs).
@@ -1402,7 +1402,7 @@ export function consumerSpec(c, o, record, status, opts = {}) {
     requireFactories(status, ['glimagesink', ...(s.sound ? ['autoaudiosink'] : [])], 'screen-runtime', `output "${o}"`, 'the GStreamer OpenGL plugin (gst-plugins-base gl)');
     const kind = { type: 'screen', mode: s.mode, display: s.display, title: [...String(record.name || o)].slice(0, 80).join('') };
     if (s.mode === 'window') Object.assign(kind, { width: s.width, height: s.height });
-    return { key: `gst.consumer.${id}`, value: { ...base, stream: s.sound ? 'audio_video' : 'video', kind } };
+    return { key: `gst/consumer/${id}`, value: { ...base, stream: s.sound ? 'audio_video' : 'video', kind } };
   }
   const platform = opts.platform ?? platformOf(status);
   const chains = encoderChain(status, platform, record);
@@ -1413,7 +1413,7 @@ export function consumerSpec(c, o, record, status, opts = {}) {
     const sink = element('srtsink', srt.sink);
     const queue = srt.queue ? ` ! ${element('queue', srt.queue)}` : '';
     return {
-      key: `gst.consumer.${id}`,
+      key: `gst/consumer/${id}`,
       value: {
         ...base,
         kind: {
@@ -1425,7 +1425,7 @@ export function consumerSpec(c, o, record, status, opts = {}) {
   }
   if (rtmp) {
     return {
-      key: `gst.consumer.${id}`,
+      key: `gst/consumer/${id}`,
       value: {
         ...base,
         kind: {
@@ -1437,7 +1437,7 @@ export function consumerSpec(c, o, record, status, opts = {}) {
   }
   if (rtsp.mode === 'serve') {
     return {
-      key: `gst.consumer.${id}`,
+      key: `gst/consumer/${id}`,
       value: {
         ...base,
         kind: {
@@ -1449,7 +1449,7 @@ export function consumerSpec(c, o, record, status, opts = {}) {
     };
   }
   return {
-    key: `gst.consumer.${id}`,
+    key: `gst/consumer/${id}`,
     value: {
       ...base,
       kind: {

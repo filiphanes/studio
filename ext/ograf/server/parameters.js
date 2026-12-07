@@ -1,5 +1,5 @@
 /**
- * Parameter writes from any client (`ograf.<r>.<s>.…`): a write is a take. Data fields written in one burst
+ * Parameter writes from any client (`ograf/<r>/<s>/…`): a write is a take. Data fields written in one burst
  * become one updateAction; the startup replay is collected in `restored` and becomes the composition.
  */
 import { notFound, badRequest } from '../../../sdk/node/ext-http.js';
@@ -48,7 +48,7 @@ export function createParameters(ctx, og) {
   };
 
   function applyParam(key, value) {
-    const [, rid, s, kind, ...rest] = key.split('.');
+    const [, rid, s, kind, ...rest] = key.split('/');
     const fail = (err) => {
       warn(`${key}: ${err.message}`);
       ctx.events.error('error', err, { address: key });
@@ -111,7 +111,7 @@ export function createParameters(ctx, og) {
     }
   }
 
-  ctx.params.on('ograf.*.*.>', async (value, meta) => {
+  ctx.params.on('ograf/*/*/*/**', async (value, meta) => {
     const { key } = meta;
     if (meta.initial) {
       if (value !== undefined) {

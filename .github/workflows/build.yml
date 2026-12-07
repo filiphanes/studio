@@ -1,10 +1,12 @@
-# Single-executable releases of Studio Hub: the Go core with NATS (JetStream) and the app embedded.
+# Single-executable releases of Studio Hub: the Rust core with its Zenoh router and the app embedded.
 #
-#   push / pull request   vet + test, build every target, smoke-test each native one; built folders kept as artifacts
+#   push / pull request   test, build every target, smoke-test each native one; built folders kept as artifacts
 #   tag v*                pack the downloaded folders and publish the archives with their .sha256 files
 #
-# Go cross-compiles without cgo, so any runner can build any target; the native runners also run the smoke
-# test (with Node.js installed, since the bundled extensions are JavaScript).
+# The release tool (core/release) runs `cargo build --release --features payload --target <triple>` per target.
+# macOS builds both Mac targets; Linux builds on x86_64 and arm64 runners (static musl executables, musl-tools);
+# Windows builds on its own runner. Every runner smoke-tests the executable for its own machine (with Node.js
+# installed, since the bundled extensions are JavaScript).
 name: Build
 
 on:
@@ -21,22 +23,24 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   test:
-    name: Vet and test
+    name: Test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/setup-go@v6
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
         with:
-          go-version-file: go.mod
+          workspaces: core
 
-      - name: Vet
-        run: go vet ./...
-
-      - name: Test
-        run: go test ./...
+      - name: Test (core and release tool)
+        run: cargo test --manifest-path core/Cargo.toml --workspace --locked
 
   build:
     name: ${{ matrix.targets }}
@@ -46,25 +50,31 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, targets: macos-arm64, smoke: true, artifact: macos-arm64 }
-          - { os: windows-latest, targets: windows-amd64, smoke: true, artifact: windows-amd64 }
-          - { os: ubuntu-latest, targets: linux-amd64, smoke: true, artifact: linux-amd64 }
-          - { os: ubuntu-latest, targets: 'linux-arm64,macos-amd64', smoke: false, artifact: linux-arm64-macos-amd64 }
+          - { os: macos-latest, targets: 'macos-arm64,macos-amd64', artifact: macos }
+          - { os: windows-latest, targets: windows-amd64, artifact: windows-amd64 }
+          - { os: ubuntu-latest, targets: linux-amd64, artifact: linux-amd64, musl: true }
+          - { os: ubuntu-24.04-arm, targets: linux-arm64, artifact: linux-arm64, musl: true }
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/setup-go@v6
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
         with:
-          go-version-file: go.mod
+          workspaces: core
+          key: ${{ matrix.artifact }}
+
+      - name: musl toolchain
+        if: matrix.musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - uses: actions/setup-node@v5
-        if: matrix.smoke
         with:
           node-version: '26.13.1' # latest stable LTS (27 is still alpha)
 
-      - name: Build ${{ matrix.targets }}${{ matrix.smoke && ' + smoke test' || '' }}
+      - name: Build ${{ matrix.targets }} + smoke test
         shell: bash
-        run: go run ./core/release --targets '${{ matrix.targets }}' --no-archives ${{ matrix.smoke && '--smoke' || '' }}
+        run: cargo run --manifest-path core/Cargo.toml -p studio-release --release --locked -- --targets '${{ matrix.targets }}' --no-archives --smoke
 
       - uses: actions/upload-artifact@v7
         with:
@@ -82,9 +92,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/setup-go@v6
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
         with:
-          go-version-file: go.mod
+          workspaces: core
+
+      - name: Build the release tool
+        run: cargo build --manifest-path core/Cargo.toml -p studio-release --release --locked
 
       - uses: actions/download-artifact@v8
         with:
@@ -92,7 +107,7 @@ jobs:
           merge-multiple: true
 
       - name: Pack the downloaded builds
-        run: go run ./core/release pack release
+        run: core/target/release/release pack release
 
       - name: Publish
         env:
@@ -110,7 +125,7 @@ jobs:
         run: |
           git fetch origin main
           git checkout main
-          go run ./core/release formula --version "${GITHUB_REF_NAME#v}" release
+          core/target/release/release formula --version "${GITHUB_REF_NAME#v}" release
           if git diff --quiet -- Formula/studio-hub.rb; then exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

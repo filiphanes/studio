@@ -2,22 +2,23 @@
  * Recorder backend: one universal take of KV changes.
  *
  * Parameters
- *   recorder.patterns  array of NATS key patterns (lyrics.>, media.>, channel.> …); applies live, also while recording
- *   recorder.state     read-only live take status (status, startedAt, endedAt, duration, count, epoch, error)
+ *   recorder/patterns  array of key expressions (lyrics/**, media/**, channel/** …); applies live, also while recording
+ *   recorder/state     read-only live take status (status, startedAt, endedAt, duration, count, epoch, error)
  * Commands (requests)
- *   command.recorder.start | stop | clear | play | stopPlayback | save
- * Read (NATS service endpoint)
- *   recorder.events { since?, limit? } → { epoch, seq, first, reset, events, state }
+ *   command/recorder/start | stop | clear | play | stopPlayback | save
+ * Read (service endpoint)
+ *   recorder/events { since?, limit? } → { epoch, seq, first, reset, events, state }
  *     event: { seq, at, key, value, op: "put"|"del", revision, initial }
  *     `at` is milliseconds since the take started; `initial` marks the starting value of each matching key.
  *
  * A take is kept in memory; a backend restart loses it. The event log is never written to KV: it can be
  * high-rate, and the table reads it through the service endpoint. `config.maxEvents` bounds the take; when it
- * is reached the recorder stops with `event.recorder.error` (code "overflow") and keeps what it captured.
+ * is reached the recorder stops with `event/recorder/error` (code "overflow") and keeps what it captured.
  */
-import { isValidSubject } from '../../public/subject.js';
+import { isValidKey } from '../../public/keyexpr.js';
+import { newerRevision } from '../../public/revision.js';
 
-const DEFAULT_PATTERNS = ['lyrics.>', 'media.>', 'ograf.>', 'rundown.>'];
+const DEFAULT_PATTERNS = ['lyrics/**', 'media/**', 'ograf/**', 'rundown/**'];
 const MAX_REQUEST_LIMIT = 10000;
 
 /**
@@ -90,7 +91,7 @@ export async function activate({ bus, kv, params, commands, events, config, file
       const raw = value[i];
       const pattern = typeof raw === 'string' ? raw.trim() : '';
       if (!pattern) continue;
-      if (!isValidSubject(pattern, true)) throw new Error(`invalid pattern "${pattern}"`);
+      if (!isValidKey(pattern, true)) throw new Error(`invalid pattern "${pattern}"`);
       seen.add(pattern);
     }
     if (!seen.size) throw new Error('at least one pattern is required');
@@ -98,17 +99,17 @@ export async function activate({ bus, kv, params, commands, events, config, file
   };
 
   // Seed the defaults once; afterwards the KV record is the config.
-  const stored = await kv.get('recorder.patterns').catch(() => undefined);
+  const stored = await kv.get('recorder/patterns').catch(() => undefined);
   if (stored === undefined) {
     patterns = DEFAULT_PATTERNS;
-    await kv.put('recorder.patterns', patterns).catch((err) => warn(`recorder.patterns: ${err.message}`));
+    await kv.put('recorder/patterns', patterns).catch((err) => warn(`recorder/patterns: ${err.message}`));
   } else {
     try {
       patterns = normalize(stored);
     } catch (err) {
       patterns = DEFAULT_PATTERNS;
-      warn(`recorder.patterns: ${err.message}; restoring the defaults`);
-      await kv.put('recorder.patterns', patterns).catch((e) => warn(`recorder.patterns: ${e.message}`));
+      warn(`recorder/patterns: ${err.message}; restoring the defaults`);
+      await kv.put('recorder/patterns', patterns).catch((e) => warn(`recorder/patterns: ${e.message}`));
     }
   }
 
@@ -126,7 +127,7 @@ export async function activate({ bus, kv, params, commands, events, config, file
   });
 
   const publishState = () =>
-    params.set('recorder.state', snapshot()).catch((err) => warn(`recorder.state: ${err.message}`));
+    params.set('recorder/state', snapshot()).catch((err) => warn(`recorder/state: ${err.message}`));
 
   const stopWatches = () => {
     watchGen++;
@@ -160,16 +161,17 @@ export async function activate({ bus, kv, params, commands, events, config, file
     stop('overflow');
     events.error('error', `recorder stopped: more than ${maxEvents} events`, {
       code: 'overflow',
-      address: 'recorder.state',
+      address: 'recorder/state',
     });
   };
 
   const record = (key, value, meta) => {
-    if (!recording || key.startsWith('recorder.')) return;
-    const revision = Number(meta?.revision) || 0;
-    if (revision > 0) {
+    if (!recording || key.startsWith('recorder/')) return;
+    // A KV revision is a decimal string (Zenoh timestamp), not a sequence number: compare with newerRevision.
+    const revision = meta?.revision ?? '';
+    if (revision !== '' && String(revision) !== '0') {
       const prev = lastRevision.get(key);
-      if (prev !== undefined && revision <= prev) return;
+      if (prev !== undefined && !newerRevision(revision, prev)) return;
       lastRevision.set(key, revision);
     }
     if (recorded.length >= maxEvents) return overflow();
@@ -182,7 +184,7 @@ export async function activate({ bus, kv, params, commands, events, config, file
       key,
       value: value === undefined ? null : value,
       op: meta?.operation === 'DEL' ? 'del' : 'put',
-      revision,
+      revision: revision || 0,
       initial: Boolean(meta?.initial),
     });
   };
@@ -200,7 +202,7 @@ export async function activate({ bus, kv, params, commands, events, config, file
           }),
         );
       } catch (err) {
-        events.error('error', `cannot watch "${pattern}": ${err.message}`, { address: 'recorder.patterns' });
+        events.error('error', `cannot watch "${pattern}": ${err.message}`, { address: 'recorder/patterns' });
       }
     }
   };
@@ -241,7 +243,7 @@ export async function activate({ bus, kv, params, commands, events, config, file
       try {
         while (playAppliedIndex < playTargetIndex && (playing || playStopping)) {
           const event = recorded[playAppliedIndex++];
-          if (!event || event.key.startsWith('recorder.')) continue;
+          if (!event || event.key.startsWith('recorder/')) continue;
           try {
             if (event.op === 'del') await kv.delete(event.key);
             else await kv.put(event.key, event.value);
@@ -392,12 +394,12 @@ export async function activate({ bus, kv, params, commands, events, config, file
     return { file, url, count: take.count };
   };
 
-  params.on('recorder.patterns', (value) => {
+  params.on('recorder/patterns', (value) => {
     let next;
     try {
       next = normalize(value);
     } catch (err) {
-      warn(`recorder.patterns: ${err.message}`);
+      warn(`recorder/patterns: ${err.message}`);
       return;
     }
     patterns = next;
@@ -407,7 +409,7 @@ export async function activate({ bus, kv, params, commands, events, config, file
     }
   });
 
-  const stopEvents = bus.serve('recorder.events', (req) => {
+  const stopEvents = bus.serve('recorder/events', (req) => {
     const since = Math.max(0, Math.floor(Number(req?.since) || 0));
     const limit = Math.min(MAX_REQUEST_LIMIT, Math.max(1, Math.floor(Number(req?.limit) || defaultLimit)));
     const len = recorded.length;
@@ -423,7 +425,7 @@ export async function activate({ bus, kv, params, commands, events, config, file
     const reset = since === 0 || since > seq || gap || selectedCount > eventsSlice.length;
     return { epoch, seq, first, reset, events: eventsSlice, state: snapshot() };
   });
-  await stopEvents.ready.catch((err) => warn(`recorder.events: ${err.message}`));
+  await stopEvents.ready.catch((err) => warn(`recorder/events: ${err.message}`));
 
   await commands.registerAll({
     start,
@@ -434,7 +436,7 @@ export async function activate({ bus, kv, params, commands, events, config, file
     clear,
   });
 
-  await params.set('recorder.state', snapshot()).catch((err) => warn(`recorder.state: ${err.message}`));
+  await params.set('recorder/state', snapshot()).catch((err) => warn(`recorder/state: ${err.message}`));
 
   return async () => {
     if (playing) await stopPlayback('shutdown');

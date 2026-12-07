@@ -10,7 +10,7 @@
  * Commands (see the manifest; keys are reassignable in the Commands panel): H blank (anywhere) · with the panel
  * focused: → ↓ Space PgDn next, ← ↑ PgUp previous, Esc clear, / focuses the song search. Clicking a verse sends it live.
  */
-export const icon = 'lyrics'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'lyrics'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
 import * as commands from '@studio/commands';
 import { lyrics, songSearch } from '../common.js';
@@ -202,11 +202,11 @@ export function mount(el, ctx) {
   };
   const labelsToggle = ctx.header.addToggle({ icon: 'labels', title: t('labelsTitle'), value: showLabels.val, onChange: setLabels });
   const transport = ctx.presenter.transport(ctx, 'lyrics'); // ‹ NEXT › BLANK ■, shared with the Bible
-  // Show commands live in the backend (requests on command.lyrics.<id>). This one is a view preference:
+  // Show commands live in the backend (requests on command/lyrics/<id>). This one is a view preference:
   // define it while the panel is mounted.
   ctx.commands.define({ id: 'lyrics.labels' });
   ctx.commands.handle('lyrics.labels', () => setLabels((labelsToggle.value = !labelsToggle.value)));
-  ctx.kv.watch('lyrics.current', (_k, v) => {
+  ctx.kv.watch('lyrics/current', (_k, v) => {
     if (v?.path !== current.val?.path) {
       follow = true; // a new song starts at the top and follows its live verse
       scroller.scrollTop = 0;
@@ -215,7 +215,7 @@ export function mount(el, ctx) {
     showSong(current.val);
     showTally();
   });
-  ctx.kv.watch('lyrics.live', (_k, v) => {
+  ctx.kv.watch('lyrics/live', (_k, v) => {
     live.val = v ?? null;
     transport.setBlank(v?.blank);
     showTally();

@@ -1,4 +1,4 @@
-//! Transport following. A Producer with a `gst.producer.<id>.transport` key plays
+//! Transport following. A Producer with a `gst/producer/<id>/transport` key plays
 //! its media at the position the record names on the hub clock: the record has the shape and meaning of
 //! `public/media-channel.js` (`{ paused, position, startedAt, speed, loop, start, end, duration? }`), and the
 //! target is computed with the Rust ports of `mediaElapsed`, `mediaLimit` and `mediaEnded` below, which match

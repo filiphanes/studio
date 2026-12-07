@@ -6,10 +6,10 @@
  *   put(p, body, opts)  write through the hub's /files API (string, ArrayBuffer or JSON-able object)
  *   remove(p)
  *   rename(p, name)     a new name in the same folder (the hub refuses a move or an existing name)
- *   onChange(fn({ op, path }))   every change in this namespace (the event event.<id>.file)
+ *   onChange(fn({ op, path }))   every change in this namespace (the event event/<id>/file)
  *
  * Writes and deletions go through the hub's /files API (public/files.js, the same client panels use), so the rules
- * live in one place, the hub: size limit, hidden names refused, and the event.<id>.file event. The backend sends
+ * live in one place, the hub: size limit, hidden names refused, and the event/<id>/file event. The backend sends
  * its files token (STUDIO_FILES_TOKEN), so it may rename and delete outside the folders its manifest opens to
  * every client (`files.managed`).
  */

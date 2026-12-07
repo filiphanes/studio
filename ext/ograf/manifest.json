@@ -17,41 +17,41 @@
         "icon": "grid",
         "actions": [
           {
-            "address": "ograf.{channel}.cue.graphic",
+            "address": "ograf/{channel}/cue/graphic",
             "value": "",
-            "match": "ograf.*.*.graphic",
+            "match": "ograf/*/*/graphic",
             "show": "value",
             "required": true
           },
           {
-            "address": "ograf.{channel}.cue.playing",
+            "address": "ograf/{channel}/cue/playing",
             "value": true
           }
         ],
-        "match": "ograf.>",
+        "match": "ograf/**",
         "order": 30
       },
       "playlist": {
         "icon": "list",
         "actions": [
           {
-            "address": "ograf.{channel}.playlist.graphic",
+            "address": "ograf/{channel}/playlist/graphic",
             "value": "playlist"
           },
           {
-            "address": "ograf.{channel}.playlist.data.playlist",
+            "address": "ograf/{channel}/playlist/data/playlist",
             "value": "",
-            "match": "ograf.*.*.data.playlist",
+            "match": "ograf/*/*/data/playlist",
             "show": "file",
             "duration": "media",
             "required": true
           },
           {
-            "address": "ograf.{channel}.playlist.playing",
+            "address": "ograf/{channel}/playlist/playing",
             "value": true
           }
         ],
-        "match": "ograf.*.playlist.>",
+        "match": "ograf/*/playlist/**",
         "order": 31
       }
     },
@@ -81,7 +81,7 @@
     }
   ],
   "properties": {
-    "channel.ograf.*": {
+    "channel/ograf/*": {
       "type": "object",
       "titleKey": "schemas.renderer",
       "descriptionKey": "schemas.renderer.description.help",
@@ -142,7 +142,7 @@
         }
       }
     },
-    "ograf.*.*.graphic": {
+    "ograf/*/*/graphic": {
       "type": [
         "string",
         "null"
@@ -153,23 +153,23 @@
         "remote": true
       }
     },
-    "ograf.*.*.layer": {
+    "ograf/*/*/layer": {
       "type": "integer",
       "minimum": 0,
       "maximum": 999,
       "titleKey": "schemas.source.layer",
       "descriptionKey": "schemas.source.layer.description"
     },
-    "ograf.*.*.playing": {
+    "ograf/*/*/playing": {
       "type": "boolean",
       "titleKey": "schemas.source.playing",
       "descriptionKey": "schemas.source.playing.description"
     },
-    "ograf.*.*.visible": {
+    "ograf/*/*/visible": {
       "type": "boolean",
       "titleKey": "schemas.source.visible"
     },
-    "ograf.*.*.label": {
+    "ograf/*/*/label": {
       "type": [
         "string",
         "null"
@@ -177,7 +177,7 @@
       "maxLength": 80,
       "titleKey": "schemas.source.label"
     },
-    "ograf.*.*.transform": {
+    "ograf/*/*/transform": {
       "type": [
         "object",
         "null"
@@ -218,26 +218,26 @@
         }
       }
     },
-    "ograf.*.*.data.*": {
+    "ograf/*/*/data/*": {
       "titleKey": "schemas.source.data",
       "descriptionKey": "schemas.source.data.description",
       "x-ui": {
         "remote": true
       }
     },
-    "ograf.*.*.link.*": {
+    "ograf/*/*/link/*": {
       "type": "string",
       "minLength": 1,
       "titleKey": "schemas.source.link",
       "descriptionKey": "schemas.source.link.description"
     },
-    "ograf.*.*.state": {
+    "ograf/*/*/state": {
       "type": "object",
       "readOnly": true,
       "titleKey": "schemas.source.state",
       "descriptionKey": "schemas.source.state.description"
     },
-    "ograf.presets.*": {
+    "ograf/presets/*": {
       "type": "object",
       "titleKey": "schemas.presets",
       "required": [

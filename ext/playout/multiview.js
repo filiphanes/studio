@@ -7,7 +7,7 @@
  *   layoutNames             the layout names in menu order
  *   producerLabel(producer) a cell's label: the input's or routed channel's name, else the producer type
  *
- * The `grid` command writes cell n to layer n (`playout.<c>.layer.<n>`) and uses these rectangles for the
+ * The `grid` command writes cell n to layer n (`playout/<c>/layer/<n>`) and uses these rectangles for the
  * layer's `transform`; the Multiview panel draws its hit regions from the same list, and overlay.html reads the
  * transforms and labels the command wrote (it never needs the layout itself).
  *
@@ -98,8 +98,8 @@ export const isOverlayPage = (producer) =>
   isObj(producer) && producer.type === 'page' && typeof producer.url === 'string' && /(^|\/)overlay\.html(?:[?#]|$)/.test(producer.url);
 
 /**
- * The label of a producer's cell: the input's `name` (`playout.input.<i>`), the routed channel's `name`
- * (`channel.playout.<c>`), or the producer type when the record has no name. Never a raw id while a name
+ * The label of a producer's cell: the input's `name` (`playout/input/<i>`), the routed channel's `name`
+ * (`channel/playout/<c>`), or the producer type when the record has no name. Never a raw id while a name
  * exists. `lookups` are the owners' records: `inputName(id)` and `channelName(id)` return a record's name or
  * null (the backend reads its snapshot, the panel its watches).
  */

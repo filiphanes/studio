@@ -6,7 +6,7 @@
  *    #rgb, #rgba, #rrggbb, #rrggbbaa, rgb()/rgba() or "transparent"; it is normalized before it is written.
  *  - The picker is one flat popover: a saturation/value square, a hue bar, an alpha bar (alpha fields only), the
  *    hex text, the studio palette and this browser's recent colours. Every change applies live.
- *  - The palette is shared by every operator (KV `palette.colors`, an array of hex strings): "+" adds the current
+ *  - The palette is shared by every operator (KV `palette/colors`, an array of hex strings): "+" adds the current
  *    colour, a right-click on a swatch removes it. Until anyone edits it, a default broadcast set is shown.
  *    The store is installed once per page by the panel context (`setPaletteStore`); without one (Node tests) the
  *    default set is used read-only.

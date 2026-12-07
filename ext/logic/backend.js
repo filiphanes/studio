@@ -1,15 +1,15 @@
 /**
  * Logic backend: reactive functions over KV and bus values.
  *
- * A rule is one KV record, `logic.rule.<id>`:
+ * A rule is one KV record, `logic/rule/<id>`:
  *   { name, enabled, code }
  *
  * The body is a function of `input`, `now` and `ctx`, compiled once per record revision by V8. It reads
  * dependencies through `input["…"]` and returns an object of outputs:
  *
  *   return {
- *     "media.background.volume": input["media.program.volume"] * 0.7,   // KV by default
- *     "bus:probe.out": input["bus:probe.in"],                            // bus with the bus: prefix
+ *     "media/background/volume": input["media/program/volume"] * 0.7,   // KV by default
+ *     "bus:probe/out": input["bus:probe/in"],                            // bus with the bus: prefix
  *   };
  *
  * The first evaluation is also the dependency registration: every key read through `input` is watched,
@@ -18,18 +18,25 @@
  * keeps the rule waiting until its first message. Returning a key removes the input/output declaration
  * tables entirely; the panel shows the discovered dependencies and last written outputs.
  *
+ * Bus outputs are live values: a rule's `bus:<key>` output is published to subscribers on every change, and the
+ * backend also answers a get on that key (a Zenoh queryable) with the last value, so a station that starts later,
+ * the REST API or another rule reads the current value without waiting for the next change.
+ *
  * Commands
- *   command.logic.run  { id } → run now and write outputs
- *   command.logic.test { id } → dry run; returns dependencies, outputs, logs and a possible error
- * Service
- *   logic.status { rules, engine }  in-memory status (deps, runs, errors, last outputs)
+ *   command/logic/run  { id } → run now and write outputs
+ *   command/logic/test { id } → dry run; returns dependencies, outputs, logs and a possible error
+ * Queryables
+ *   logic/status        { rules, engine }  in-memory status (deps, runs, errors, last outputs)
+ *   logic/fn/<id>       { input?: { <address>: value } } → a dry run of the function with the given inputs over
+ *                       the current values: the function as a callable service ({ ok, outputs, deps, logs, ms })
+ *   <bus output key>    the last value a rule published there
  * Events
- *   event.logic.error  a compile/run/write error; throttled per rule
+ *   event/logic/error  a compile/run/write error; throttled per rule
  */
 import { compileFunction, createContext, Script } from 'node:vm';
-import { isValidSubject } from '../../public/subject.js';
+import { isValidKey } from '../../public/keyexpr.js';
 
-const RULE_PREFIX = 'logic.rule.';
+const RULE_PREFIX = 'logic/rule/';
 const jsonOf = (value) => {
   try {
     return JSON.stringify(value);
@@ -84,7 +91,7 @@ export async function activate({ bus, kv, params, commands, events, config, log,
   const maxDeps = Math.max(1, Math.floor(Number(config.maxDeps) || 64));
   const maxOutputs = Math.max(1, Math.floor(Number(config.maxOutputs) || 64));
   // A rule that runs more often than this (per second) is paused as a possible loop. Tune it up for a
-  // legitimate fast stream (a bus subject at 200 Hz); the pause is the only thing between a feedback loop
+  // legitimate fast stream (a bus key at 200 Hz); the pause is the only thing between a feedback loop
   // and a busy backend, so it stays finite.
   const maxRunsPerSecond = Math.max(1, Math.floor(Number(config.maxRunsPerSecond) || 100));
   // 0 schedules the batch in the next event-loop turn (setImmediate). A positive value waits that many
@@ -104,7 +111,7 @@ export async function activate({ bus, kv, params, commands, events, config, log,
     name: 'logic',
     codeGeneration: { strings: false, wasm: false },
   });
-  const runner = new Script('__fn(__input, __now, __ctx)', { filename: 'logic.rule.run' });
+  const runner = new Script('__fn(__input, __now, __ctx)', { filename: 'logic-rule-run' });
   // One sandboxed call for a whole batch: Node's vm watchdog costs a few dozen microseconds per
   // runInContext({ timeout }) call, so batching amortizes it over every function due in the turn.
   const batchRunner = new Script(
@@ -121,7 +128,7 @@ for (let i = 0; i < __batchFns.length; i++) {
   __batchResults.push(failure === null ? { ok: true, value, ms: Date.now() - started } : { ok: false, error: failure, ms: Date.now() - started });
 }
 `,
-    { filename: 'logic.rule.batch' },
+    { filename: 'logic-rule-batch' },
   );
 
   const runtimes = new Map();
@@ -167,9 +174,9 @@ for (let i = 0; i < __batchFns.length; i++) {
   };
 
   // ── addresses ───────────────────────────────────────────────────────
-  // Default is KV. A bus subject uses "bus:<subject>" or "$<subject>" (the explicit form is required
-  // for subjects that themselves start with "$"). A KV address may name a field inside its record,
-  // "<key>#<path>" (dotted: "playout.main.layer.10.gate#openThreshold"): reading gives the field, writing merges
+  // Default is KV. A bus key uses "bus:<key>" or "$<key>" (Zenoh keys never contain "$"). A KV address may
+  // name a field inside its record, "<key>#<path>" (the path is dotted: "playout/main/layer/10/gate#openThreshold"):
+  // reading gives the field, writing merges
   // the field into the record. Values are kept per whole key; the path is applied at the edges.
   const parseRef = (raw) => {
     const text = String(raw ?? '');
@@ -192,7 +199,7 @@ for (let i = 0; i < __batchFns.length; i++) {
       address = address.slice(0, address.indexOf('#'));
       if (!PATH_RE.test(path)) throw new Error(`invalid field path "${path}" in "${text}"`);
     }
-    if (!isValidSubject(address)) throw new Error(`invalid ${kind === 'kv' ? 'KV key' : 'bus subject'} "${address}"`);
+    if (!isValidKey(address)) throw new Error(`invalid ${kind === 'kv' ? 'KV key' : 'bus key'} "${address}"`);
     const ref = Object.freeze(path ? { kind, address, path } : { kind, address });
     if (refCache.size >= 10_000) refCache.clear();
     refCache.set(text, ref);
@@ -216,25 +223,58 @@ for (let i = 0; i < __batchFns.length; i++) {
     return entry;
   };
 
-  /** The last message on a watched subject (undefined before the first). */
-  const busValue = (subject) => {
-    const entry = busWatches.get(subject);
-    return entry?.has ? entry.value : undefined;
+  /** The last message on a watched bus key (undefined before the first), else the last value a rule published there. */
+  const busValue = (key) => {
+    const entry = busWatches.get(key);
+    if (entry?.has) return entry.value;
+    const out = served.get(key);
+    return out?.has ? out.value : undefined;
   };
 
-  const ensureBusWatch = (subject) => {
-    let entry = busWatches.get(subject);
+  const ensureBusWatch = (key) => {
+    let entry = busWatches.get(key);
     if (!entry) {
-      entry = { subject, listeners: new Set(), value: undefined, has: false, at: null, off: null };
-      entry.off = bus.subscribe(subject, (value) => {
+      entry = { key, listeners: new Set(), value: undefined, has: false, at: null, off: null };
+      // A value a rule of this backend already published counts as the first message.
+      const out = served.get(key);
+      if (out?.has) Object.assign(entry, { value: out.value, has: true, at: out.at });
+      entry.off = bus.subscribe(key, (value) => {
         entry.value = value;
         entry.has = true;
         entry.at = bus.now();
         for (const fn of entry.listeners) fn(value);
       });
-      busWatches.set(subject, entry);
+      busWatches.set(key, entry);
     }
     return entry;
+  };
+
+  // ── served bus outputs ──────────────────────────────────────────────
+  // Every bus output of a live rule is also a queryable on its key answering the last value, so a get (a station
+  // that starts later, the REST API, `z_get`) sees the current value, while subscribers still get every change.
+  const served = new Map(); // key → { value, has, at, owners: Set<rule id>, stop }
+  const serveOutput = (rt, key, value) => {
+    let out = served.get(key);
+    if (!out) {
+      out = { value: undefined, has: false, at: null, owners: new Set(), stop: null };
+      served.set(key, out);
+      out.stop = bus.serve(key, () => {
+        if (!out.has) throw Object.assign(new Error(`no value published on "${key}" yet`), { code: 404 });
+        return out.value;
+      });
+    }
+    out.owners.add(rt.id);
+    out.value = value;
+    out.has = true;
+    out.at = bus.now();
+  };
+  /** A rule is gone: stop answering for the keys only it published. */
+  const releaseOutputs = (id) => {
+    for (const [key, out] of served) {
+      if (!out.owners.delete(id) || out.owners.size) continue;
+      out.stop?.();
+      served.delete(key);
+    }
   };
 
   // ── rule shape and compilation ──────────────────────────────────────
@@ -252,7 +292,7 @@ for (let i = 0; i < __batchFns.length; i++) {
   const compile = (id, code) =>
     compileFunction(String(code), ['input', 'now', 'ctx'], {
       parsingContext: context,
-      filename: `logic.rule.${id}.js`,
+      filename: `logic-rule-${id}.js`,
     });
 
   // ── dependency values ───────────────────────────────────────────────
@@ -262,7 +302,7 @@ for (let i = 0; i < __batchFns.length; i++) {
     const whole = readWhole(rt, ref);
     return ref.path ? atPath(whole, ref.path) : whole;
   };
-  /** The whole value of a reference's key or subject (every value store holds whole keys). */
+  /** The whole value of a reference's key (every value store holds whole keys). */
   const readWhole = (rt, ref) => {
     const key = refKey(ref);
     const values = rt.current?.values;
@@ -551,6 +591,7 @@ for (let i = 0; i < __batchFns.length; i++) {
         );
       }
       recordWrite(rt, output.kind, output.address, output.value);
+      if (output.kind === 'bus') serveOutput(rt, output.address, output.value);
       let write;
       try {
         write = output.kind === 'kv'
@@ -583,7 +624,7 @@ for (let i = 0; i < __batchFns.length; i++) {
   /**
    * Merge field outputs into their record and write it. Writes of one key are chained, so a later run's merge
    * starts from the earlier run's result and lands after it. The record is the watched value (a watch is kept
-   * once a key is written by field), else read from the bucket; a field write never creates a missing record.
+   * once a key is written by field), else read from the storage; a field write never creates a missing record.
    * A merge that changes nothing is not written.
    */
   const fieldChains = new Map(); // address → the tail of its write chain
@@ -660,7 +701,7 @@ for (let i = 0; i < __batchFns.length; i++) {
   // ── dependency registration ─────────────────────────────────────────
   const mayHydrate = (dep) => dep.hydrate?.();
 
-  /** Set a dependency's value and its status view together; the view is what `logic.status` serves. */
+  /** Set a dependency's value and its status view together; the view is what `logic/status` serves. */
   const setDep = (dep, value, ready = true) => {
     dep.value = value;
     dep.has = value !== undefined;
@@ -729,7 +770,7 @@ for (let i = 0; i < __batchFns.length; i++) {
         entry.listeners.delete(listener);
         if (!entry.listeners.size) {
           entry.off?.();
-          busWatches.delete(entry.subject);
+          busWatches.delete(entry.key);
         }
       };
     }
@@ -794,6 +835,7 @@ for (let i = 0; i < __batchFns.length; i++) {
     rt.deps.clear();
     rt.depsView.length = 0;
     runtimes.delete(id);
+    releaseOutputs(id);
   };
 
   const build = async (id, raw) => {
@@ -836,7 +878,7 @@ for (let i = 0; i < __batchFns.length; i++) {
       rule,
       fn,
       deps: new Map(),
-      depsView: [], // the same array `logic.status` serves: dep values update in place
+      depsView: [], // the same array `logic/status` serves: dep values update in place
       recentWrites: new Map(),
       current: null, // the running evaluation (reads, values, logs)
       input: null, // the input proxy, one per runtime
@@ -869,7 +911,8 @@ for (let i = 0; i < __batchFns.length; i++) {
   };
 
   // ── commands ────────────────────────────────────────────────────────
-  async function testRule(id) {
+  /** A dry run; `overrides` ({ <address>: value }) replace the current value of those inputs. */
+  async function testRule(id, overrides = null) {
     const raw = await kv.get(`${RULE_PREFIX}${id}`).catch(() => undefined);
     if (raw === undefined) throw Object.assign(new Error(`rule "${id}" not found`), { code: 404 });
     let rule;
@@ -882,6 +925,27 @@ for (let i = 0; i < __batchFns.length; i++) {
     }
     const temp = { id, rule, fn, deps: new Map(), recentWrites: new Map() };
     const values = new Map();
+    if (overrides != null && typeof overrides === 'object' && !Array.isArray(overrides)) {
+      for (const [raw, value] of Object.entries(overrides)) {
+        let ref;
+        try {
+          ref = parseRef(raw);
+        } catch (err) {
+          throw Object.assign(err, { code: 400 });
+        }
+        // A field override is applied over the whole value when the function reads the key itself.
+        if (ref.path) continue;
+        values.set(refKey(ref), value);
+      }
+      for (const [raw, value] of Object.entries(overrides)) {
+        const ref = parseRef(raw);
+        if (!ref.path) continue;
+        const whole = { kind: ref.kind, address: ref.address };
+        const key = refKey(whole);
+        const base = values.has(key) ? values.get(key) : await kv.get(ref.address).catch(() => undefined);
+        values.set(key, withPath(base, ref.path, value));
+      }
+    }
     let last = null;
     for (let pass = 0; pass < 4; pass++) {
       last = evaluate(temp, values, true);
@@ -925,7 +989,7 @@ for (let i = 0; i < __batchFns.length; i++) {
     return { id, ...result };
   }
 
-  const offRule = params.on('logic.rule.*', (value, meta) => {
+  const offRule = params.on('logic/rule/*', (value, meta) => {
     const id = String(meta.key).slice(RULE_PREFIX.length);
     if (value === undefined) {
       teardown(id);
@@ -951,7 +1015,14 @@ for (let i = 0; i < __batchFns.length; i++) {
     },
   });
 
-  const statusService = bus.serve('logic.status', () => ({
+  // The function as a callable service: a dry run with the caller's inputs over the current values.
+  const fnService = bus.serve('logic/fn/*', (data, key) => {
+    const id = key.split('/')[2] ?? '';
+    if (!id) throw Object.assign(new Error('the key is logic/fn/<id>'), { code: 400 });
+    return testRule(id, data?.input ?? null);
+  });
+
+  const statusService = bus.serve('logic/status', () => ({
     now: bus.now(),
     engine: {
       rules: runtimes.size,
@@ -965,7 +1036,7 @@ for (let i = 0; i < __batchFns.length; i++) {
     },
     rules: Object.fromEntries(statuses),
   }));
-  await statusService.ready.catch((err) => warn(`logic.status: ${err.message}`));
+  await Promise.all([statusService.ready, fnService.ready]).catch((err) => warn(`logic services: ${err.message}`));
 
   log(`logic ready: ${statuses.size} function(s), ${timeoutMs > 0 ? `timeout ${timeoutMs} ms` : 'no timeout'}`);
 
@@ -978,6 +1049,9 @@ for (let i = 0; i < __batchFns.length; i++) {
     keyWatches.clear();
     for (const entry of busWatches.values()) entry.off?.();
     busWatches.clear();
+    for (const out of served.values()) out.stop?.();
+    served.clear();
     statusService();
+    fnService();
   };
 }

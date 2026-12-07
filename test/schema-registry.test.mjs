@@ -21,11 +21,11 @@ const entries = schemaEntries([
     id: 'media',
     $defs: { channelArg: { type: 'object', properties: { channel: { type: 'string' } } } },
     properties: {
-      'config.media.channels': { type: 'array', items: { $ref: '#/$defs/channel' }, $defs: { channel: { type: 'object' } } },
-      'media.>': { type: 'object' },
-      'config.ograf.renderers': { type: 'array' }, // foreign: dropped
-      'not a subject': { type: 'object' }, // invalid: dropped
-      'media.bad': 'not a schema', // not an object: dropped
+      'config/media/channels': { type: 'array', items: { $ref: '#/$defs/channel' }, $defs: { channel: { type: 'object' } } },
+      'media/**': { type: 'object' },
+      'config/ograf/renderers': { type: 'array' }, // foreign: dropped
+      'not a key': { type: 'object' }, // invalid: dropped
+      'media/bad': 'not a schema', // not an object: dropped
     },
     commands: {
       stop: { input: { $ref: '#/$defs/channelArg' } },
@@ -33,8 +33,8 @@ const entries = schemaEntries([
     },
     events: {
       error: { data: { type: 'object' } },
-      levels: { subject: 'media.*.levels', data: { type: 'string', contentMediaType: 'application/octet-stream' } },
-      foreign: { subject: 'ograf.x' }, // foreign stream: dropped
+      levels: { key: 'media/*/levels', data: { type: 'string', contentMediaType: 'application/octet-stream' } },
+      foreign: { key: 'ograf/x' }, // foreign stream: dropped
     },
   },
 ]);
@@ -42,7 +42,7 @@ const entries = schemaEntries([
 test('schemaEntries keeps only owned, valid entries', () => {
   assert.deepEqual(
     entries.map((e) => `${e.kind}:${e.pattern}`).sort(),
-    ['bus:media.*.levels', 'command:media.stop', 'event:event.media.error', 'kv:config.media.channels', 'kv:media.>'],
+    ['bus:media/*/levels', 'command:media.stop', 'event:event/media/error', 'kv:config/media/channels', 'kv:media/**'],
   );
 });
 
@@ -51,8 +51,8 @@ test('linkableRecords reads a presenter record from its own declaration', () => 
     {
       id: 'quiz',
       properties: {
-        'quiz.question': { type: 'integer' },
-        'quiz.live': {
+        'quiz/question': { type: 'integer' },
+        'quiz/live': {
           type: 'object',
           readOnly: true,
           properties: {
@@ -63,35 +63,35 @@ test('linkableRecords reads a presenter record from its own declaration', () => 
         },
       },
     },
-    { id: 'plain', properties: { 'plain.live': { type: 'object', readOnly: true, properties: { text: { type: 'string' } } } } },
+    { id: 'plain', properties: { 'plain/live': { type: 'object', readOnly: true, properties: { text: { type: 'string' } } } } },
   ]);
   const [record] = linkableRecords(declared);
   assert.equal(record.extId, 'quiz');
-  assert.equal(record.pattern, 'quiz.live');
+  assert.equal(record.pattern, 'quiz/live');
   assert.deepEqual(record.fields, [{ path: 'question', titleKey: 'live.question', title: null }]);
   assert.equal(record.visibility, 'visible');
   assert.equal(linkableRecords(declared).length, 1, 'a read-only record without link markers adds no suggestion');
 });
 
 test('matchSchema prefers an exact key, then the most specific wildcard', () => {
-  assert.equal(matchSchema(entries, 'kv', 'config.media.channels').pattern, 'config.media.channels');
-  assert.equal(matchSchema(entries, 'kv', 'media.channels').pattern, 'media.>');
-  assert.equal(matchSchema(entries, 'bus', 'media.main.levels').pattern, 'media.*.levels');
+  assert.equal(matchSchema(entries, 'kv', 'config/media/channels').pattern, 'config/media/channels');
+  assert.equal(matchSchema(entries, 'kv', 'media/channels').pattern, 'media/**');
+  assert.equal(matchSchema(entries, 'bus', 'media/main/levels').pattern, 'media/*/levels');
   const stop = matchSchema(entries, 'command', 'media.stop');
   assert.equal(deref(stop.schema, stop.root).properties.channel.type, 'string');
-  const channels = matchSchema(entries, 'kv', 'config.media.channels');
+  const channels = matchSchema(entries, 'kv', 'config/media/channels');
   assert.equal(deref(channels.schema.items, channels.root).type, 'object', 'a schema-local $defs still resolves');
   assert.equal(matchSchema(entries, 'command', 'media.restart'), null);
-  assert.equal(matchSchema(entries, 'kv', 'tmux.x'), null);
-  assert.equal(matchSchema(entries, 'bus', 'config.media.channels'), null);
+  assert.equal(matchSchema(entries, 'kv', 'tmux/x'), null);
+  assert.equal(matchSchema(entries, 'bus', 'config/media/channels'), null);
 });
 
 test('specificity: more literal tokens wins over a shorter wildcard', () => {
   const list = schemaEntries([
-    { id: 'a', properties: { 'a.>': { type: 'object' }, 'a.*.name': { type: 'string' } } },
+    { id: 'a', properties: { 'a/**': { type: 'object' }, 'a/*/name': { type: 'string' } } },
   ]);
-  assert.equal(matchSchema(list, 'kv', 'a.b.name').pattern, 'a.*.name');
-  assert.equal(matchSchema(list, 'kv', 'a.b.other').pattern, 'a.>');
+  assert.equal(matchSchema(list, 'kv', 'a/b/name').pattern, 'a/*/name');
+  assert.equal(matchSchema(list, 'kv', 'a/b/other').pattern, 'a/**');
 });
 
 test('resolveRef and deref stay inside the schema document', () => {

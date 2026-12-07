@@ -5,7 +5,7 @@ import { t } from '@studio/i18n';
 import { extensionOutputs, onExtensionsChange } from '@studio/extensions';
 import { useStyle } from '../common.js';
 
-export const icon = 'web'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'web'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'monitor';
 
 const { div, button, iframe, label } = van.tags;

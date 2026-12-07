@@ -6,8 +6,8 @@
     <title>Playout overlay</title>
     <!-- The multiview overlay: a transparent browser-source page over a grid channel
          (`overlay.html?channel=<c>`). It draws a labelled box per visible layer from the layer keys the `grid`
-         command writes, tally borders from `playout.input.*.tally`, the layer and master meters from
-         `playout.<c>.meter`, and the hub clock. It never touches the picture: a page producer in the channel
+         command writes, tally borders from `playout/input/*/tally`, the layer and master meters from
+         `playout/<c>/meter`, and the hub clock. It never touches the picture: a page producer in the channel
          (layer 17) carries it, so the cells, the labels and the meters stay in sync with the same channel. -->
     <style>
       html,
@@ -136,11 +136,11 @@
       import { FULL_FRAME, isOverlayPage, producerLabel } from './multiview.js';
 
       // The same id rule as the channel records (`server/interface.js`), so a hand-edited URL cannot make an
-      // invalid NATS subject and take the page down.
+      // invalid key expression and take the page down.
       const CHANNEL_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
       const requested = (new URLSearchParams(location.search).get('channel') ?? '').replace(/^\/+|\/+$/g, '');
       const channel = CHANNEL_ID.test(requested) ? requested : '';
-      const layerPrefix = `playout.${channel}.layer.`;
+      const layerPrefix = `playout/${channel}/layer/`;
       const cellsEl = document.getElementById('cells');
       const clockEl = document.getElementById('clock');
       const noticeEl = document.getElementById('notice');
@@ -148,11 +148,11 @@
       const masterR = document.getElementById('master-r');
 
       const layers = new Map(); // layer number → Map(prop → value)
-      const inputs = new Map(); // input id → `playout.input.<i>` (names for labels)
-      const channels = new Map(); // channel id → `channel.playout.<c>` (names for route labels)
-      const tallies = new Map(); // input id → `playout.input.<i>.tally`
-      const channelLive = new Map(); // channel id → `playout.<c>.live` (for route tally)
-      let frames = []; // the last parsed `playout.<c>.meter` frame (one level per element, master last)
+      const inputs = new Map(); // input id → `playout/input/<i>` (names for labels)
+      const channels = new Map(); // channel id → `channel/playout/<c>` (names for route labels)
+      const tallies = new Map(); // input id → `playout/input/<i>/tally`
+      const channelLive = new Map(); // channel id → `playout/<c>/live` (for route tally)
+      let frames = []; // the last parsed `playout/<c>/meter` frame (one level per element, master last)
       let status = 'connecting';
       let noticeKey = null;
       const meterRefs = new Map(); // layer number → { l, r } fills of the current render
@@ -194,7 +194,7 @@
 
       /**
        * The input ids a producer currently puts on screen. An input is exact; a route uses the routed channel's
-       * on-air set (`playout.<c>.live.onAir`), which is exact for a whole-channel route and the routed channel's
+       * on-air set (`playout/<c>/live/onAir`), which is exact for a whole-channel route and the routed channel's
        * superset for a layer/range route — the overlay has no per-range mix to ask, and the tally records are the
        * source of truth for what is program/preview.
        */
@@ -206,7 +206,7 @@
 
       /**
        * `program` (red), `preview` (green) or `''` (neutral) for a cell producer, read literally from
-       * `playout.input.*.tally`. A channel that carries a multiview grid should set `tally: false`: a tally
+       * `playout/input/*\/tally`. A channel that carries a multiview grid should set `tally: false`: a tally
        * channel feeds its visible cells into the input tally (by design), which would make every cell program.
        */
       function tallyOf(producer) {
@@ -310,7 +310,7 @@
 
       if (channel) {
         offs.push(
-          bus.subscribe(`playout.${channel}.meter`, (data) => {
+          bus.subscribe(`playout/${channel}/meter`, (data) => {
             if (!(data instanceof Uint8Array)) return;
             const parsed = parseMeterFrame(data);
             if (!parsed) return;
@@ -318,8 +318,8 @@
             updateMeters();
           }),
         );
-        offs.push(bus.kv.watch(`${layerPrefix}>`, (key, value) => {
-          const m = /^playout\.[^.]+\.layer\.([1-9][0-9]{0,8})\.(.+)$/.exec(key);
+        offs.push(bus.kv.watch(`${layerPrefix}**`, (key, value) => {
+          const m = /^playout\/[^\/]+\/layer\/([1-9][0-9]{0,8})\/(.+)$/.exec(key);
           if (!m) return;
           const n = Number(m[1]);
           let props = layers.get(n);
@@ -333,26 +333,26 @@
           }
           render();
         }));
-        offs.push(bus.kv.watch('playout.input.*', (key, value) => {
-          const id = key.slice('playout.input.'.length);
+        offs.push(bus.kv.watch('playout/input/*', (key, value) => {
+          const id = key.slice('playout/input/'.length);
           if (value === undefined) inputs.delete(id);
           else inputs.set(id, value);
           render();
         }));
-        offs.push(bus.kv.watch('playout.input.*.tally', (key, value) => {
-          const id = key.slice('playout.input.'.length, -'.tally'.length);
+        offs.push(bus.kv.watch('playout/input/*/tally', (key, value) => {
+          const id = key.slice('playout/input/'.length, -'/tally'.length);
           if (value === undefined) tallies.delete(id);
           else tallies.set(id, value);
           render();
         }));
-        offs.push(bus.kv.watch('channel.playout.*', (key, value) => {
-          const id = key.slice('channel.playout.'.length);
+        offs.push(bus.kv.watch('channel/playout/*', (key, value) => {
+          const id = key.slice('channel/playout/'.length);
           if (value === undefined) channels.delete(id);
           else channels.set(id, value);
           render();
         }));
-        offs.push(bus.kv.watch('playout.*.live', (key, value) => {
-          const m = /^playout\.([^.]+)\.live$/.exec(key);
+        offs.push(bus.kv.watch('playout/*/live', (key, value) => {
+          const m = /^playout\/([^\/]+)\/live$/.exec(key);
           if (!m) return;
           if (value === undefined) channelLive.delete(m[1]);
           else channelLive.set(m[1], value);

@@ -56,7 +56,7 @@
           "role": "src"
         },
         "x-ui": {
-          "suggest": "rundown.suggest"
+          "suggest": "rundown/suggest"
         }
       },
       "imageDuration": {

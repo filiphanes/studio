@@ -1,6 +1,6 @@
 /**
- * Hub discovery: GET /api/info tells a client where the hub's NATS WebSocket listener is, which KV bucket to use,
- * and the hub's clock (for a shared wall clock). Everything else is on NATS.
+ * Hub discovery: GET /api/info tells a client where the hub's Zenoh WebSocket (the remote_api plugin) listens,
+ * the KV prefix, and the hub's clock (for a shared wall clock). Everything else is on Zenoh.
  */
 
 /** → { info, offset } (offset: hub clock − local clock, ms), or null when the hub is unreachable. */
@@ -16,9 +16,18 @@ export async function fetchHubInfo(hub, { timeout = 3000 } = {}) {
   }
 }
 
-/** The NATS WebSocket URL for a hub: its WebSocket port directly, or /nats on the HTTP port for HTTPS pages. */
-export function natsUrl(hub, info) {
+/** A Zenoh WebSocket locator (ws/host:port) → the URL zenoh-ts and WebSocket accept (ws://host:port). */
+export function normalizeLocator(url) {
+  const m = /^(wss?)\/(.+)$/.exec(url);
+  return m ? `${m[1]}://${m[2]}` : url;
+}
+
+/**
+ * The Zenoh WebSocket URL for a hub: its WebSocket port directly, or /zenoh on the page's own host for HTTPS pages
+ * (a TLS reverse proxy forwards that path to the WebSocket port).
+ */
+export function zenohUrl(hub, info) {
   const u = new URL(hub);
-  const port = info?.nats?.websocketPort;
-  return port && u.protocol === 'http:' ? `ws://${u.hostname}:${port}` : `${u.protocol === 'https:' ? 'wss' : 'ws'}://${u.host}/nats`;
+  const port = info?.zenoh?.websocketPort;
+  return port && u.protocol === 'http:' ? `ws://${u.hostname}:${port}` : `${u.protocol === 'https:' ? 'wss' : 'ws'}://${u.host}/zenoh`;
 }

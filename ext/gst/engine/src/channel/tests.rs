@@ -254,7 +254,7 @@ fn a_take_updates_the_same_branches_and_pads() {
     };
     assert_eq!(alpha(), (1.0, 1.0), "both sides start as attached branches");
 
-    let graph = "gst.channel.main";
+    let graph = "gst/channel/main";
     let target = |pad: &str, group: &str| crate::holds::PropTarget {
         element: "mix".into(),
         pad: Some(pad.into()),
@@ -562,19 +562,19 @@ fn a_look_group_sets_the_mixer_pads_alpha() {
         group: "identity".into(),
     };
     holds.put(
-        "gst.channel.main",
+        "gst/channel/main",
         identity.clone(),
         1,
         serde_json::json!({ "values": { "layer": 1, "side": "a" } }),
     );
     holds.put(
-        "gst.channel.main",
+        "gst/channel/main",
         target.clone(),
         2,
         serde_json::json!({ "values": { "opacity": 0.0, "blend": "normal" } }),
     );
-    holds.apply_target("gst.channel.main", &identity, &mix, None);
-    holds.apply_target("gst.channel.main", &target, &mix, None);
+    holds.apply_target("gst/channel/main", &identity, &mix, None);
+    holds.apply_target("gst/channel/main", &target, &mix, None);
     assert_eq!(
         pad.property::<f64>("alpha"),
         0.0,
@@ -619,7 +619,7 @@ fn a_backbone_change_needs_a_new_pipeline() {
 fn every_layer_has_an_audio_bus_and_a_meter_even_without_sound() {
     gst::init().unwrap();
     let mut spec = channel_spec(serde_json::json!([color(1, "a", "#ff0000")]));
-    spec.meter = Some("playout.main.meter".into());
+    spec.meter = Some("playout/main/meter".into());
     let channel = Channel::new(&spec).unwrap();
     assert!(has(channel.pipeline(), "audiomixer"));
     assert!(
@@ -627,7 +627,7 @@ fn every_layer_has_an_audio_bus_and_a_meter_even_without_sound() {
         "the silent fallback"
     );
     let meter = channel.meter_spec().expect("the meter");
-    assert_eq!(meter.subject, "playout.main.meter");
+    assert_eq!(meter.subject, "playout/main/meter");
     assert_eq!(meter.elements, vec!["lv_1", "master_level"]);
 }
 

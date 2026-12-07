@@ -2,7 +2,7 @@
  * The Inspector's editor for a rundown's own settings (selection kind `rundown.list`, picked from the Rundown panel's
  * manage menu): its name, Loop, and the default transition a graphic uses between cues when it plays the rundown
  * file. The cues are edited in the Rundown panel and the cue editor, so the form leaves `items` out; it is the
- * manifest's `rundown.list.*` schema, written with a revision check like every record form.
+ * manifest's `rundown/list/*` schema, written with a revision check like every record form.
  */
 import { recordForm } from '@studio/schema-form';
 import { deref } from '@studio/schema-registry';
@@ -26,7 +26,7 @@ export function mount(el, ctx) {
   };
 
   function editor(id) {
-    const key = `rundown.list.${id}`;
+    const key = `rundown/list/${id}`;
     const hit = schemaFor(key);
     if (!hit) {
       el.append(div({ class: 'sc-empty' }, ctx.t('list.noSchema')));

@@ -31,9 +31,9 @@ use crate::screen::{self, WindowSpec};
 /// What a consumer carries.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ConsumerSpec {
-    /// One KV key token: `gst.consumer.<id>`.
+    /// One KV key token: `gst/consumer/<id>`.
     pub id: String,
-    /// The channel whose mix it reads; `gst.channel.<channel>` / `ch=<channel>=v`.
+    /// The channel whose mix it reads; `gst/channel/<channel>` / `ch=<channel>=v`.
     pub channel: String,
     /// An explicit producer base name instead of the channel mix (`prod=in=cam1`, `prod=ly=ch=1=a`),
     /// used by WHEP viewers of a single input or layer. The engine appends `=v`/`=a`.

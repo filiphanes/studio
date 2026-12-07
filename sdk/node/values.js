@@ -5,9 +5,10 @@
  *
  * Callers deliver changes one at a time in KV order. A rejected value (schema or a throwing listener) is put
  * back with `expect: <revision>` — or removed when the key never had a good value — silently, so its watch
- * delivery is consumed as an own echo and never applied again. Errors are `event.<id>.error`.
+ * delivery is consumed as an own echo and never applied again. Errors are `event/<id>/error`.
  */
 import { coerce, isReadOnly, matchSchema, schemaEntries } from '../../public/schema-registry.js';
+import { newerRevision } from '../../public/revision.js';
 
 /** Equality for coerce: primitives and identical references are compared directly, only objects serialize. */
 const same = (a, b) => {
@@ -122,7 +123,7 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
           return mark;
         }
         // Our write has a lower revision than this delivery and was never seen: forget it.
-        if (revision != null && mark.revision < revision) {
+        if (revision != null && newerRevision(revision, mark.revision)) {
           remove(key, list, i);
           i--;
         }
@@ -147,7 +148,7 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
         drop(key, mark);
         return mark;
       }
-      if (mark.revision == null || (revision != null && mark.revision < revision)) drop(key, mark);
+      if (mark.revision == null || (revision != null && newerRevision(revision, mark.revision))) drop(key, mark);
     }
     return null;
   };
@@ -158,8 +159,8 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
    */
   const hasNewerWrite = (key, revision) => {
     const seen = latest.get(key);
-    if (seen != null && (revision == null || seen > revision)) return true;
-    return (echoes.get(key) ?? []).some((m) => m.revision == null || revision == null || m.revision > revision);
+    if (seen != null && (revision == null || newerRevision(seen, revision))) return true;
+    return (echoes.get(key) ?? []).some((m) => m.revision == null || revision == null || newerRevision(m.revision, revision));
   };
 
   const commit = (key, value) => {

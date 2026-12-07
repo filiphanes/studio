@@ -885,7 +885,7 @@ export function channelPicker(
   const nameOf = (c) => String(c?.name ?? c?.id ?? '');
   const orderOf = (c) => (Number.isFinite(c?.order) ? c.order : 1e9);
   const sort = () => [...records.values()].sort((a, b) => orderOf(a) - orderOf(b) || nameOf(a).localeCompare(nameOf(b)));
-  const keyOf = (id) => `channel.${ext}.${id}`;
+  const keyOf = (id) => `channel/${ext}/${id}`;
   const write = (id, patch) => {
     if (patch === null) {
       if (removeChannel) return removeChannel(id);

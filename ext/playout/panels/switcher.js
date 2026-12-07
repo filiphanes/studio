@@ -4,15 +4,15 @@
  * There is no switcher state of its own: program is the bus layer's `producer`, preview its `next`. One row of
  * input buttons serves both buses (red program, green preview): click loads preview, double-click or Shift+click
  * cuts to program. CUT/AUTO
- * are `command.playout.cut|play` with `{ channel, layer: bus }`, the T-bar writes `…layer.<bus>.mix` and the
- * transition controls write `…layer.<bus>.transition` with `swap: true` (the old program goes to preview).
+ * are `command/playout/cut|play` with `{ channel, layer: bus }`, the T-bar writes `…layer/<bus>/mix` and the
+ * transition controls write `…layer/<bus>/transition` with `swap: true` (the old program goes to preview).
  * The key layers and the black layer above the bus are ordinary layers toggled with `on`; the black layer's
  * colour producer is created on demand. Layout of the panel — bus, keys, black — is `ctx.state`, edited from
  * the header menu; the number keys 1–9 are a panel-local command that loads preview. The two previews above the
  * buses are WHEP: program is the channel mix, preview is the bus layer's back side (`<c>/<bus>/next`); the
  * preview toggle is `ctx.state.showPreview`.
  */
-export const icon = 'arrowLeftRight'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'arrowLeftRight'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
 import { deref } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
@@ -142,7 +142,7 @@ export function mount(el, ctx) {
   );
   el.append(root);
 
-  const layerKey = (n, prop) => `playout.${model.channel}.layer.${n}.${prop}`;
+  const layerKey = (n, prop) => `playout/${model.channel}/layer/${n}/${prop}`;
   const transitionKey = () => layerKey(model.bus, 'transition');
   const mixKey = () => layerKey(model.bus, 'mix');
   const write = (key, value, opts = {}) => ctx.kv.write(key, value, { message: t('switcher.writeError'), ...opts });
@@ -155,7 +155,7 @@ export function mount(el, ctx) {
     title: t('switcher.channel'),
   });
 
-  const hit = schemaFor('playout.main.layer.10.transition');
+  const hit = schemaFor('playout/main/layer/10/transition');
   const transitionSchema = hit ? deref(hit.schema, hit.root) : null;
   const styleProp = transitionSchema?.properties?.style;
   const easingProp = transitionSchema?.properties?.easing ? deref(transitionSchema.properties.easing, hit.root) : null;
@@ -233,14 +233,14 @@ export function mount(el, ctx) {
     transitionSeeded = false;
     ctx.state.set({ channel: model.channel, showPreview: model.showPreview });
     picker.setValue(model.channel);
-    if (model.channel) watchOff = ctx.kv.watch(`playout.${model.channel}.layer.>`, onLayerKey);
+    if (model.channel) watchOff = ctx.kv.watch(`playout/${model.channel}/layer/**`, onLayerKey);
     syncTransition();
     applyPreviews();
     updateAll();
   }
 
   function onLayerKey(key, value) {
-    const m = /^playout\.([^.]+)\.layer\.([1-9][0-9]{0,8})\.(.+)$/.exec(key);
+    const m = /^playout\/([^\/]+)\/layer\/([1-9][0-9]{0,8})\/(.+)$/.exec(key);
     if (!m || m[1] !== model.channel) return;
     const n = Number(m[2]);
     let props = layers.get(n);
@@ -636,8 +636,8 @@ export function mount(el, ctx) {
     else if (model.channel && !channels.has(model.channel)) selectChannel(list[0]?.id ?? null);
     else updateAll();
   };
-  const offChannels = ctx.kv.watch('channel.playout.*', (key, value) => {
-    const id = key.slice('channel.playout.'.length);
+  const offChannels = ctx.kv.watch('channel/playout/*', (key, value) => {
+    const id = key.slice('channel/playout/'.length);
     if (value === undefined) channels.delete(id);
     else channels.set(id, { ...value, id });
     picker.setChannels(channelList(), { notify: false, keep: !channelsReady });
@@ -652,8 +652,8 @@ export function mount(el, ctx) {
     channelsSettled();
   });
 
-  ctx.kv.watch('playout.input.*', (key, value) => {
-    const id = key.slice('playout.input.'.length);
+  ctx.kv.watch('playout/input/*', (key, value) => {
+    const id = key.slice('playout/input/'.length);
     if (value === undefined) inputs.delete(id);
     else inputs.set(id, value);
     rebuildSources();

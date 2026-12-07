@@ -8,11 +8,11 @@
  *    live-link chrome are the shared inspector kit (public/schema-form.js): the label (whose title carries the
  *    full schema text), the ⇠ badge naming the KV key that feeds a linked field (its manual control locked),
  *    and the ⌁ address menu per field.
- *  - Every field has its parameter key (ograf.<renderer>.<source>.data.<field>): anything writing a plain
- *    value there updates the field. "⇠" links a field to a KV key (ograf.<r>.<s>.link.<field> =
+ *  - Every field has its parameter key (ograf/<renderer>/<source>/data/<field>): anything writing a plain
+ *    value there updates the field. "⇠" links a field to a KV key (ograf/<r>/<s>/link/<field> =
  *    "<key>#<path>"): the menu suggests the values read-only records declare (`x-ui.link`) and takes any
  *    other key. A `$visible` link (written to its KV key; no control here) plays and stops the source with a
- *    value's truthiness (`x-ui.visibility`, e.g. lyrics.live#visible).
+ *    value's truthiness (`x-ui.visibility`, e.g. lyrics/live#visible).
  *  - Transform: position, size, rotation, opacity and crop (the Compositor edits the same values).
  */
 import { createParamLinks } from '@studio/param-links';
@@ -27,8 +27,8 @@ export function mount(el, ctx) {
   const selection = O.selection; // the layout's selection (kind ograf.source)
   /** Folder menu: files in the ograf media folder, plus upload. */
   const fileMenu = createFilePicker(ctx.files, { uploadLabel: t('inspector.upload'), groupLabel: t('inspector.media'), onError: O.fail });
-  // A field that names its owner's search (`x-ui.suggest`): the playlist graphic offers the rundowns (rundown.suggest).
-  const suggest = suggestFrom((subject, data) => ctx.bus.request(subject, data));
+  // A field that names its owner's search (`x-ui.suggest`): the playlist graphic offers the rundowns (rundown/suggest).
+  const suggest = suggestFrom((key, data) => ctx.bus.request(key, data));
 
   let state = null;
   let layer = null;

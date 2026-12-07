@@ -6,7 +6,7 @@
  * that re-checks a whole record after every keystroke.
  * Manifest ownership and the property/command/event vocabulary: README "Writing an extension".
  */
-import { isValidSubject, matchSubject } from './subject.js';
+import { isValidKey, matchKey } from './keyexpr.js';
 
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
@@ -23,15 +23,15 @@ const matchesType = (v, t) => {
 /** Deep copy of a JSON value (undefined stays undefined). */
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 
-/** The extension a schema belongs to: `<id>.…`, `config.<id>.…`, or `$bus.<id>.…`. */
+/** The extension a schema belongs to: `<id>/…`, `config/<id>/…` or `channel/<id>/…`. */
 const ownsKey = (id, pattern) =>
-  pattern.startsWith(`${id}.`) || pattern.startsWith(`config.${id}.`) || pattern === `config.${id}` || pattern.startsWith(`channel.${id}.`);
+  pattern.startsWith(`${id}/`) || pattern.startsWith(`config/${id}/`) || pattern === `config/${id}` || pattern.startsWith(`channel/${id}/`);
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /**
  * Catalog keys a property may leave out, derived from where it is declared: a property `p` of the entry
- * `<ext>.list.*` (the pattern without the extension and its wildcards) is `schemas.list.p`, a property of
+ * `<ext>/list/*` (the pattern without the extension and its wildcards) is `schemas.list.p`, a property of
  * `$defs.cue` is `schemas.cue.p`, a nested one adds its parent (`schemas.cue.p.q`); its description is the same key
  * plus `.description`. An explicit `titleKey`/`descriptionKey` wins (a key shared by many properties), and a
  * key the catalog lacks falls back to `title` and the property name, so deriving never hides a label.
@@ -60,20 +60,20 @@ export function withDerivedKeys(schema, base) {
   return out;
 }
 const derivedDefs = (defs) => Object.fromEntries(Object.entries(defs).map(([name, d]) => [name, withDerivedKeys(d, name)]));
-/** The key base of an address: `rundown.list.*` → `list`, `media.*.volume` → `volume`. */
+/** The catalog key base of an address: `rundown/list/*` → `list`, `media/*\/volume` → `volume` (catalog keys are dotted). */
 const baseOf = (id, pattern) =>
   pattern
     .slice(id.length + 1)
-    .split('.')
-    .filter((x) => x && x !== '*' && x !== '>')
+    .split('/')
+    .filter((x) => x && x !== '*' && x !== '**')
     .join('.');
 
 /**
  * Flatten manifests (`{ id, properties?, commands?, events? }`) into resolvable entries of four kinds:
  *   kv      a property: pattern = the KV key pattern
  *   command a command's input: pattern = `<id>.<command>` (the part after `command.`)
- *   bus     a stream event: pattern = its subject
- *   event   a notification event: pattern = `event.<id>.<name>`, schema = its `data`
+ *   bus     a stream event: pattern = its key expression (`key` in the manifest)
+ *   event   a notification event: pattern = `event/<id>/<name>`, schema = its `data`
  * Entries with a malformed pattern, a schema that is not an object, or an address the extension does not own are
  * dropped (the hub warns about them at load).
  */
@@ -87,7 +87,7 @@ export function schemaEntries(sources = []) {
     // carries the schema itself too, so `deref(root, root)` sees its type and properties.
     const rootFor = (schema) => ({ ...(isObj(schema) ? schema : {}), $defs: { ...manifestDefs, ...(isObj(schema?.$defs) ? derivedDefs(schema.$defs) : {}) } });
     for (const [pattern, raw] of Object.entries(isObj(src.properties) ? src.properties : {})) {
-      if (!isObj(raw) || !isValidSubject(pattern, true) || !ownsKey(id, pattern)) continue;
+      if (!isObj(raw) || !isValidKey(pattern, true) || !ownsKey(id, pattern)) continue;
       const schema = withDerivedKeys(raw, baseOf(id, pattern));
       out.push({ extId: id, kind: 'kv', pattern, schema, root: rootFor(schema) });
     }
@@ -100,9 +100,9 @@ export function schemaEntries(sources = []) {
       if (!NAME_RE.test(name) || !isObj(def)) continue;
       const schema = withDerivedKeys(isObj(def.data) ? def.data : {}, name);
       const root = rootFor(schema);
-      if (typeof def.subject === 'string') {
-        if (isValidSubject(def.subject, true) && def.subject.startsWith(`${id}.`)) out.push({ extId: id, kind: 'bus', pattern: def.subject, schema, root, def });
-      } else out.push({ extId: id, kind: 'event', pattern: `event.${id}.${name}`, schema, root, def });
+      if (typeof def.key === 'string') {
+        if (isValidKey(def.key, true) && def.key.startsWith(`${id}/`)) out.push({ extId: id, kind: 'bus', pattern: def.key, schema, root, def });
+      } else out.push({ extId: id, kind: 'event', pattern: `event/${id}/${name}`, schema, root, def });
     }
   }
   return out.sort((a, b) => a.extId.localeCompare(b.extId) || a.kind.localeCompare(b.kind) || a.pattern.localeCompare(b.pattern));
@@ -110,8 +110,8 @@ export function schemaEntries(sources = []) {
 
 /** Specificity of a pattern: more literal tokens, then more tokens, then fewer wildcards wins. */
 const specificity = (pattern) => {
-  const tokens = pattern.split('.');
-  const wild = tokens.filter((t) => t === '*' || t === '>').length;
+  const tokens = pattern.split('/');
+  const wild = tokens.filter((t) => t === '*' || t === '**').length;
   return [tokens.length - wild, tokens.length, -wild];
 };
 const moreSpecific = (a, b) => {
@@ -131,7 +131,7 @@ export function matchSchema(entries, kind, address) {
   for (const e of entries) {
     if (e.kind !== kind) continue;
     if (e.pattern === address) return e;
-    if (!matchSubject(e.pattern, address)) continue;
+    if (!matchKey(e.pattern, address)) continue;
     if (!best || moreSpecific(e.pattern, best.pattern)) best = e;
   }
   return best;

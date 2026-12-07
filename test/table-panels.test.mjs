@@ -109,7 +109,7 @@ test('data table: resize, reorder, sort and remember the setup in the layout', {
     path.join(home, 'data', 'state.json'),
     JSON.stringify({
       kv: {
-        [`layout.${layoutId}`]: {
+        [`layout/${layoutId}`]: {
           id: layoutId,
           name: 'Table test',
           order: 9,
@@ -125,7 +125,7 @@ test('data table: resize, reorder, sort and remember the setup in the layout', {
   );
   const PORT = await freePort();
   const WS_PORT = await freePort();
-  const hubEnv = { ...process.env, PORT: String(PORT), NATS_PORT: '-1', NATS_WS_PORT: String(WS_PORT), STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0' };
+  const hubEnv = { ...process.env, PORT: String(PORT), ZENOH_PORT: '0', ZENOH_WS_PORT: String(WS_PORT), ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0' };
   let hub = spawn(BIN, [], { env: hubEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   hub.stdout.on('data', (d) => (log += d));
@@ -184,7 +184,7 @@ test('data table: resize, reorder, sort and remember the setup in the layout', {
   const afterResize = await widthByLabel();
 
   // Saving happens on pointerup: the tab state carries the width under the store.
-  const savedSetup = () => bus.kv.fetch(`layout.${layoutId}`).then((v) => v?.tree?.tabs?.[0]?.state?.commandCols ?? null);
+  const savedSetup = () => bus.kv.fetch(`layout/${layoutId}`).then((v) => v?.tree?.tabs?.[0]?.state?.commandCols ?? null);
   const resized = await until(async () => {
     const setup = await savedSetup();
     return setup?.widths && Object.keys(setup.widths).length ? setup : null;

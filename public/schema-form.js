@@ -35,7 +35,7 @@
  * `summary(path, item, i)` (an item's folded line, or null for the default), `addItem(path, { anchor, insert, event })`
  * (its own Add — a menu, several items at once: return true and call `insert([...items])`). A list of records
  * marked `x-ui.expanded: true` keeps every item's form open under its summary line instead of one at a time. A text field whose schema
- * names a search endpoint (`"x-ui": { "suggest": "<ext>.<op>" }`) autocompletes from it when the consumer passes
+ * names a search endpoint (`"x-ui": { "suggest": "<ext>/<op>" }`) autocompletes from it when the consumer passes
  * `suggest(endpoint, query)` → Promise<[{ value, label?, hint?, title? }]> (`suggestFrom(ctx)` builds one): the
  * owner of the value answers, so no consumer knows what a song or a file is. Validation is soft: the
  * form displays `schema.*` messages and blocks only writes that break type/range/enum/pattern rules.

@@ -1,13 +1,13 @@
 /**
  * Media panel: control a media channel's file, transport and settings.
  *
- * The panel is deliberately independent of OGraf: it only owns `media.<channel>.live` and its
+ * The panel is deliberately independent of OGraf: it only owns `media/<channel>/live` and its
  * commands. The playhead is derived from the record's playback origin and the hub clock; whether
  * (and which) OGraf sources consume the channel is not its concern.
  */
-export const icon = 'media'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'media'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'browse';
-import { idFrom } from '@studio/subject';
+import { idFrom } from '@studio/keyexpr';
 import { iconEl } from '@studio/ui-kit';
 import {
   MEDIA_CHANNEL_KINDS,
@@ -125,7 +125,7 @@ export function mount(el, ctx) {
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
   const channel = () => channels.val.find((c) => c.id === channelId) ?? null;
-  const chId = () => `media.${channelId}`;
+  const chId = () => `media/${channelId}`;
   const kindOf = (item) => mediaKindOfFile(item?.name ?? item?.url ?? '');
   const liveFile = () => live.val?.file ?? null;
 
@@ -401,14 +401,14 @@ export function mount(el, ctx) {
 
   // ── channel parameters ──────────────────────────────────────────────
   // State is the interface: taking a file, seeking, trimming, loop, volume and speed are writes of the
-  // channel's parameters (media.<channel>.<param>), which the backend applies for every station. Fast
+  // channel's parameters (media/<channel>/<param>), which the backend applies for every station. Fast
   // controls (the scrubber, sliders) use latest-wins writes, one write in flight. The relative transport
   // changes (play/pause, stop, restart) are backend commands.
   const toastError = (err) => ctx.toast?.(t('error', { error: err.message }), 'error');
   const paramError = (err) => t('error', { error: err.message });
   const param = (name, value, { fast = false } = {}) => {
     if (!channelId) return Promise.resolve();
-    return ctx.kv.write(`media.${channelId}.${name}`, value, { latest: fast, message: paramError });
+    return ctx.kv.write(`media/${channelId}/${name}`, value, { latest: fast, message: paramError });
   };
 
   const hubNow = () => (typeof ctx.bus?.now === 'function' ? ctx.bus.now() : Date.now());
@@ -713,10 +713,10 @@ export function mount(el, ctx) {
   // ── playlists ───────────────────────────────────────────────────────
   // A playlist is a rundown (files/rundown/<id>.rundown.json, the Rundown's file) whose cues each show an image or a
   // video, each going on at its end: the OGraf Playlist graphic plays it with its transitions and loop, and GO plays it
-  // on the media channel. Here they are made (a folder, the files in view, a file's menu: `rundown.create`), shown at
-  // the top of the library, and appended to (`rundown.add`); their cues are edited where every rundown is, in the
+  // on the media channel. Here they are made (a folder, the files in view, a file's menu: `rundown/create`), shown at
+  // the top of the library, and appended to (`rundown/add`); their cues are edited where every rundown is, in the
   // Rundown panel and the cue editor. An M3U file in the library imports as one. Which rundowns are playlists, and
-  // where their files are, the Rundown says (`rundown.lists { media: true }`, again on `event.rundown.lists`): this
+  // where their files are, the Rundown says (`rundown/lists { media: true }`, again on `event/rundown/lists`): this
   // panel never reads or writes its records.
   let lists = []; // [{ id, name, url, cues, loop }]
   const playlists = () => lists;
@@ -786,7 +786,7 @@ export function mount(el, ctx) {
     if (!base) return null;
     try {
       const cues = await Promise.all(list.map((x) => (x.entry ? cueOf(x.entry, x.duration) : cueOf(x))));
-      const res = await ctx.bus.request('rundown.create', { name: base, loop: true, cues });
+      const res = await ctx.bus.request('rundown/create', { name: base, loop: true, cues });
       ctx.toast?.(t('playlist.made', { name: res.name, n: res.n }), 'info');
       return res.id;
     } catch (err) {
@@ -825,7 +825,7 @@ export function mount(el, ctx) {
     try {
       let n = 0;
       for (const entry of list) {
-        await ctx.bus.request('rundown.add', { ...(await cueOf(entry)), list: id });
+        await ctx.bus.request('rundown/add', { ...(await cueOf(entry)), list: id });
         n++;
       }
       ctx.toast?.(t('playlist.added', { name: nameOfList(lists.find((rec) => rec.id === id)) || id, n }), 'info');
@@ -833,7 +833,7 @@ export function mount(el, ctx) {
       toastError(err);
     }
   }
-  const deleteList = (id) => ctx.bus.request('rundown.delete', { id }).catch(toastError);
+  const deleteList = (id) => ctx.bus.request('rundown/delete', { id }).catch(toastError);
   const playlistCue = (rec) => ({ item: 'ograf.playlist', value: rec.url, title: nameOfList(rec) });
   const playlistToRundown = async (rec) => {
     const res = await ctx.ui.addCue(playlistCue(rec));
@@ -1024,9 +1024,9 @@ export function mount(el, ctx) {
   }
 
   // ── header / channel menu ───────────────────────────────────────────
-  // Channels are instances: one KV record channel.media.<id> each; the backend brings them up or down.
-  const putChannel = (c) => ctx.kv.write(`channel.media.${c.id}`, { name: c.name, kind: c.kind, ...(Number.isInteger(c.order) ? { order: c.order } : {}) }, { message: paramError });
-  const deleteChannel = (id) => ctx.kv.write(`channel.media.${id}`, undefined, { message: paramError });
+  // Channels are instances: one KV record channel/media/<id> each; the backend brings them up or down.
+  const putChannel = (c) => ctx.kv.write(`channel/media/${c.id}`, { name: c.name, kind: c.kind, ...(Number.isInteger(c.order) ? { order: c.order } : {}) }, { message: paramError });
+  const deleteChannel = (id) => ctx.kv.write(`channel/media/${id}`, undefined, { message: paramError });
   const nextChannelId = (base, list) => idFrom(base, list.map((c) => c.id), { max: 40, fallback: 'channel', numericPrefix: 'layer' });
   const kindLabel = (kind) => t(`kind.${kind}`);
   const addChannel = (kind) => {
@@ -1222,7 +1222,7 @@ export function mount(el, ctx) {
       live.val = null;
       return;
     }
-    liveOff = ctx.kv.watch(`media.${channelId}.live`, (_k, value) => {
+    liveOff = ctx.kv.watch(`media/${channelId}/live`, (_k, value) => {
       const prev = live.val;
       const fileChanged = !prev || prev.file !== value?.file;
       live.val = value ?? null;
@@ -1270,7 +1270,7 @@ export function mount(el, ctx) {
   });
   visible.observe(root);
 
-  // Kernel: channel list (channel.media.<id>); the picker sorts by order, then name.
+  // Kernel: channel list (channel/media/<id>); the picker sorts by order, then name.
   const instanceMap = new Map();
   const setChannels = (list) => {
     const next = (Array.isArray(list) ? list : [])
@@ -1282,8 +1282,8 @@ export function mount(el, ctx) {
     else renderGrid();
   };
   const refreshChannels = () => setChannels([...instanceMap].map(([id, rec]) => ({ ...rec, id })));
-  const offChannels = ctx.kv.watch('channel.media.*', (key, value) => {
-    const id = key.slice('channel.media.'.length);
+  const offChannels = ctx.kv.watch('channel/media/*', (key, value) => {
+    const id = key.slice('channel/media/'.length);
     if (value && typeof value === 'object') instanceMap.set(id, value);
     else instanceMap.delete(id);
     refreshChannels();
@@ -1351,13 +1351,13 @@ export function mount(el, ctx) {
   let listLoads = 0;
   const loadLists = ctx.ui.debounce(async () => {
     const run = ++listLoads;
-    const res = await ctx.bus.request('rundown.lists', { media: true }).catch(() => null);
+    const res = await ctx.bus.request('rundown/lists', { media: true }).catch(() => null);
     if (run !== listLoads || disposed) return;
     lists = Array.isArray(res?.items) ? res.items : [];
     if (!dir) renderGrid();
   }, 60);
-  ctx.bus.subscribe('event.rundown.lists', () => loadLists());
-  ctx.bus.subscribe('ext.rundown.ready', () => loadLists()); // a Rundown that starts after the panel
+  ctx.bus.subscribe('event/rundown/lists', () => loadLists());
+  ctx.bus.alive('ext/rundown/ready/*', (_key, alive) => alive && loadLists()); // a Rundown that starts after the panel
   ctx.bus.on('status', (s) => s === 'online' && loadLists());
   loadLists();
   ctx.addDisposer(() => {

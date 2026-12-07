@@ -8,14 +8,14 @@
  *              they are listed even when no panel is open; the shell and panels define their own with define(). Titles and descriptions are
  *              locale keys `commands.<id>[.description]` in the extension's catalog, not data in KV.
  *   Handlers   handle(id, fn, { element, extension }) attaches the behaviour (ctx.commands.handle scopes it to
- *              the panel). A backend command's fallback is a request on `command.<ext>.<id>`, which the
+ *              the panel). A backend command's fallback is a request on `command/<ext>/<id>`, which the
  *              extension backend serves: its reply confirms the command, a failure is toasted. A panel supplies
  *              context (the selected channel/source) with context(fn, { element }), which the fallback receives
  *              as its argument; a panel-scoped key only reaches the handler of its own extension.
  *   Running    run(id) performs a command from anywhere (buttons, the Commands panel, other code). It prefers the
  *              focused or most recently used panel's handler, then the backend fallback.
  *   Shortcuts  keys are bindings of commands. `keys` in the definition are the defaults; user overrides live in KV
- *              `keymap.<command id>` = [combo] (one key per overridden command; [] unbinds it, no key = the defaults),
+ *              `keymap/<command id>` = [combo] (one key per overridden command; [] unbinds it, no key = the defaults),
  *              wired with setOverride()/setPersist(). A key press runs the command:
  *              'global' commands anywhere except while typing, 'panel' commands only when focus is inside the panel
  *              that handles them. When two commands share a combo, the more specific binding wins: the focused

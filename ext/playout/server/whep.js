@@ -1,6 +1,6 @@
 /**
  * WHEP on the playout side: the target parser, the `playout=wr=<target>` graph
- * builder, the session table, and the `ext.playout.http` routes behind the hub's `/playout/whep` mount.
+ * builder, the session table, and the `ext/playout/http` routes behind the hub's `/playout/whep` mount.
  *
  * Targets:
  * - `<c>`: the channel mix, `ch=<c>=v` / `ch=<c>=a`;
@@ -13,10 +13,10 @@
  * is `in=<i>=v|a`; a `color` producer has no producer of its own, so it has no WHEP stream (404) — the
  * channel target shows it mixed.
  *
- * The `wr` Consumer is a KV `gst.consumer.*` key like any other: it is written here, read by the engine, and its
+ * The `wr` Consumer is a KV `gst/consumer/*` key like any other: it is written here, read by the engine, and its
  * status is read-only. Sessions live only in this backend's memory. The Consumer is removed 10 s after its
  * last session closes, so a reconnecting viewer finds it again; its key is `persist:false` by the `gst`
- * extension's rule (the hub never persists `gst.consumer.*`).
+ * extension's rule (the hub never persists `gst/consumer/*`).
  *
  * Pure graph building: `parseTarget`, `resolveTarget`, `wrGraph` take no I/O; `createWhep` takes a small
  * dependency object (`put`, `deleteKey`, `request`, `waitForGraph`, `status`) so the tests use a fake bus
@@ -30,7 +30,7 @@ export const WHEP_PREFIX = '/playout/whep';
 /** How long a `wr` graph stays after its last viewer leaves (a reconnect window). */
 export const WHEP_GRAPH_GRACE_MS = 10_000;
 /** The KV prefix of the graphs this module owns. */
-export const WR_GRAPH_PREFIX = 'gst.consumer.wr=';
+export const WR_GRAPH_PREFIX = 'gst/consumer/wr=';
 
 const GRAPH_ID = /^[-_=a-zA-Z0-9]+$/;
 
@@ -78,9 +78,9 @@ export function videoPt(sdp) {
   return m ? Number(m[1]) : null;
 }
 
-/** `gst.consumer.<id>` of a target. */
+/** `gst/consumer/<id>` of a target. */
 export function wrGraphKey(target) {
-  return `gst.consumer.${wrGraphId(target)}`;
+  return `gst/consumer/${wrGraphId(target)}`;
 }
 
 /** The side of a layer machine that carries the picture: the front side, or the other for `next`. */
@@ -145,7 +145,7 @@ export function wrGraph(target, sources, { status = null, platform, pt = 102, id
     throw new GraphError('no-encoder', 'no H.264 encoder is installed for the WHEP graph (x264enc, vtenc_h264_hw, …)');
   }
   const graphId = id ?? wrGraphId(target);
-  const key = `gst.consumer.${graphId}`;
+  const key = `gst/consumer/${graphId}`;
   const base = (name) => {
     const text = String(name).replace(/=[va]$/, '');
     return text.startsWith('in=') || text.startsWith('ly=') ? `prod=${text}` : text;
@@ -202,10 +202,10 @@ const engineFailure = (err) => {
 
 /**
  * The session table and graph lifetime. Dependencies (all injectable for tests):
- * - `put(key, value)`, `deleteKey(key)`: KV writes of the `gst.*` keys;
- * - `request(subject, payload)`: the bus request (`gst.webrtc.offer|close`);
+ * - `put(key, value)`, `deleteKey(key)`: KV writes of the `gst/*` keys;
+ * - `request(key, payload)`: the bus request (`gst/webrtc/offer|close`);
  * - `waitForGraph(id)`: resolves when the engine reports the graph playing/paused, rejects when it errors;
- * - `status()`: `gst.status`, for the encoder table;
+ * - `status()`: `gst/status`, for the encoder table;
  * - `state()`: `{ channel(id), layer(channel, layer), input(id) }` for the live records;
  * - `requestInput(id)`: brings a directly viewed input up (an `input/<i>` viewer is a reference);
  * - `onInputsChange()`: a viewer set changed; the backend re-derives the active inputs;
@@ -365,7 +365,7 @@ export function createWhep({
       disarmRemoval(graph);
       let answer;
       try {
-        answer = await request('gst.webrtc.offer', {
+        answer = await request('gst/webrtc/offer', {
           graph: graph.id,
           video: graph.plan.video,
           ...(graph.plan.audio ? { audio: graph.plan.audio } : {}),
@@ -379,7 +379,7 @@ export function createWhep({
       if (!current(gen)) {
         // closeAll removed the table while the offer was in flight: the engine session is this open's
         // to release, and it never enters the session table.
-        if (typeof session === 'string' && session) await request('gst.webrtc.close', { session }).catch(() => {});
+        if (typeof session === 'string' && session) await request('gst/webrtc/close', { session }).catch(() => {});
         throw closing();
       }
       if (typeof session !== 'string' || !session) {
@@ -410,7 +410,7 @@ export function createWhep({
       if (!graph.sessions.size) armRemoval(graph);
     }
     try {
-      await request('gst.webrtc.close', { session });
+      await request('gst/webrtc/close', { session });
     } catch (err) {
       log(`whep: close ${session}: ${err.message}`);
     }
@@ -428,7 +428,7 @@ export function createWhep({
     for (const id of ids) {
       sessions.delete(id);
       try {
-        await request('gst.webrtc.close', { session: id });
+        await request('gst/webrtc/close', { session: id });
       } catch {
         /* the engine may already be gone */
       }

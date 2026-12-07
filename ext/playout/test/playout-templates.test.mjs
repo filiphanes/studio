@@ -61,7 +61,7 @@ test('pageUrl keeps absolute URLs and resolves a relative one against the hub', 
 
 test('an srt input is one fallbacksrc producer with the validated connection in its URI', () => {
   const list = inputProducer('cam1', { kind: 'srt', uri: 'srt://:9000', mode: 'listener', latency: 120, passphrase: 'pass word+1', streamid: '#!::r=live' }, MAC, [], OPTS);
-  assert.equal(list[0].key, 'gst.producer.in=cam1');
+  assert.equal(list[0].key, 'gst/producer/in=cam1');
   const spec = list[0].value;
   assert.equal(spec.owner, 'playout');
   assert.equal(spec.id, 'in=cam1');
@@ -182,11 +182,11 @@ test('a channel spec names producer, route and colour sides and carries the mete
     { layer: 13, front: 'b', sides: { a: null, b: { type: 'route', channel: 'aux' } }, hasAudio: { b: false } },
   ];
   const built = channelSpec('main', CHANNEL, layers, { routeSource: () => 'ch=aux' });
-  assert.equal(built.key, 'gst.channel.main');
+  assert.equal(built.key, 'gst/channel/main');
   assert.equal(built.value.owner, 'playout');
   assert.equal(built.value.fps, '50/1');
-  assert.equal(built.value.meter, 'playout.main.meter');
-  assert.equal(built.value.loudness, 'playout.main.loudness');
+  assert.equal(built.value.meter, 'playout/main/meter');
+  assert.equal(built.value.loudness, 'playout/main/loudness');
   assert.deepEqual(built.value.layers, [
     { layer: 10, front: 'a', a: { source: 'prod=ly=main=10=a', audio: true } },
     { layer: 11, front: 'a', a: { source: 'prod=in=cam1', audio: true } },
@@ -201,7 +201,7 @@ const output = (kind, extra = {}) => ({ name: kind, kind, video: { bitrate: 6000
 
 test('an srt output is a ConsumerSpec whose chain links in_v and in_a and names pay elements', () => {
   const built = consumerSpec('main', 'srt1', output('srt', { url: 'srt://10.0.0.9:9000', mode: 'caller' }), MAC);
-  assert.equal(built.key, 'gst.consumer.out=main=srt1');
+  assert.equal(built.key, 'gst/consumer/out=main=srt1');
   assert.equal(built.value.channel, 'main');
   assert.equal(built.value.stream, 'audio_video');
   assert.equal(built.value.kind.type, 'pipeline');

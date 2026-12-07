@@ -155,7 +155,7 @@ export class Manager {
 
   /**
    * Read the hub machine's displays through the CDP browser (`Emulation.getScreenInfos`) and publish
-   * them in `displays.status`. The operator browser's Window Management API is not used: privacy
+   * them in `displays/status`. The operator browser's Window Management API is not used: privacy
    * browsers and the panel's own screen can return farbled or zero-size records.
    */
   async detectScreens({ keepOpen = false } = {}) {

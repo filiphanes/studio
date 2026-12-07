@@ -1,25 +1,25 @@
 /**
- * Rundown backend: the cue engine. A rundown is a cue list in KV (rundown.list.<id>); each cue is a flat list of
+ * Rundown backend: the cue engine. A rundown is a cue list in KV (rundown/list/<id>); each cue is a flat list of
  * actions — parameter writes, command runs and, rarely, bus publishes. This process owns the playhead (KV
- * rundown.live, restored after a crash) and fires cues on GO and on a write of rundown.cue.
+ * rundown/live, restored after a crash) and fires cues on GO and on a write of rundown/cue.
  *
  * The model is deliberately dumb: kinds and pickers live in the panels; the engine only knows actions. An action
  * has one **address** and a value, in the grammar every extension shares (address.js):
- *   <key>                 a parameter write (KV), e.g. lyrics.song "…", lyrics.index 0 — awaited in order
+ *   <key>                 a parameter write (KV), e.g. lyrics/song "…", lyrics/index 0 — awaited in order
  *   $command.<ext>.<id>   run an operator command (a request; the value is its argument; awaited)
- *   $bus.<subject>        publish a message
+ *   $bus.<key>            publish a message
  * A new parameter of any extension is cue-able the moment it exists — no change here.
  *
  * Parameters (KV; any client writes them)
- *   rundown.active   "list id"   the rundown GO drives (the Rundown panel's picker)
- *   rundown.cue      "cue id"    fire that cue now — even a disabled one — and move the playhead there (a write is
+ *   rundown/active   "list id"   the rundown GO drives (the Rundown panel's picker)
+ *   rundown/cue      "cue id"    fire that cue now — even a disabled one — and move the playhead there (a write is
  *                                a take: writing the same id again fires it again)
  * Output (KV, read-only)
- *   rundown.live     { list, cue, index, followAt, followDuration } — the playhead; restored after a restart,
+ *   rundown/live     { list, cue, index, followAt, followDuration } — the playhead; restored after a restart,
  *                    chains are not resumed. followAt is the hub time (ms) when a pending auto-continue fires
  *                    (0 when none), followDuration its wait (ms), so every station can show the countdown.
  * Records (KV, edited by the panels with revision checks)
- *   rundown.list.<id>  { id, name, loop?, transition?, transitionDuration?, items: [{ id, title, actions: [{ address,
+ *   rundown/list/<id>  { id, name, loop?, transition?, transitionDuration?, items: [{ id, title, actions: [{ address,
  *                      value }], continue: manual|follow|end, postWait, duration?, transition?, transitionDuration?,
  *                      enabled }] }
  *   `continue: "end"` goes on when the cue's own `duration` (seconds) has run; `loop` makes GO and auto-continue go
@@ -28,34 +28,33 @@
  *   with a format header), loaded into KV at start (a list only in KV, from before, is written out) and written back
  *   on every change; a file written by someone else (an upload) is loaded. KV keeps persisting them too (a copy:
  *   at start the file wins, and a list found only in KV is written out).
- * Commands  command.rundown.go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset
- * Requests  rundown.create { name, cues: [cue payload], loop?, transition?, transitionDuration? } → { id, name, url, n }
+ * Commands  command/rundown/go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset
+ * Requests  rundown/create { name, cues: [cue payload], loop?, transition?, transitionDuration? } → { id, name, url, n }
  *           — a new rundown of those cues (its file written before the reply, so `url` plays at once); it does not
  *           become the active one. The Media panel makes its playlists this way.
- *           rundown.add { item, value?, title?, actions?, channel?, list?, at? } → { id, list, rundown, title } — append
+ *           rundown/add { item, value?, title?, actions?, channel?, list?, at? } → { id, list, rundown, title } — append
  *           (or insert at `at`) the cue a contributed cue item builds (ui-kit's cue payload, see cues.js) to the
  *           active rundown (or `list`). The shell sends a panel's "add to the rundown" here when no Rundown panel is
  *           open (`shell.cueTarget` in the manifest). The items are the enabled extensions' manifest contributions.
  *           A payload may carry the cue's own fields too: continue, postWait, duration, transition,
  *           transitionDuration, enabled.
- *           rundown.suggest { q, limit? } → { items: [{ value, label, hint }] } — rundown files by name (the value is the
+ *           rundown/suggest { q, limit? } → { items: [{ value, label, hint }] } — rundown files by name (the value is the
  *           file's URL), for fields that take a rundown (the OGraf Playlist graphic's file, `x-ui.suggest`)
- *           rundown.continue { address, value? } → { advanced } — a presenter at the end of what a cue gave it (the
+ *           rundown/continue { address, value? } → { advanced } — a presenter at the end of what a cue gave it (the
  *           last page of a Bible passage, then NEXT) asks the show to go on: GO, but only when the cue on air is
  *           the one that wrote it (an action with that address, and that value when given)
- * Events    event.rundown.error — an action failed (address: the action's address); firing continues, the show is
+ * Events    event/rundown/error — an action failed (address: the action's address); firing continues, the show is
  *           never stuck
  */
 import fs from 'node:fs/promises';
 import { renamedUrl } from '../../public/files.js';
 import { mediaKindOfFile } from '../../public/media-channel.js';
 import { parseRundown, serializeRundown } from '../../public/rundown-format.js';
-import { matchSubject } from '../../public/subject.js';
-import { addressKind, makeAddressCheck, targetOf } from './address.js';
+import { addressKind, makeAddressCheck, normalizeAddress, normalizeList, targetOf } from './address.js';
 import { cueKit, firstChannel, hintsKit, newCueId } from './cues.js';
-import { idFrom, isValidSubject } from '../../public/subject.js';
+import { idFrom, isValidKey, matchKey } from '../../public/keyexpr.js';
 
-const isValidAddress = makeAddressCheck(isValidSubject);
+const isValidAddress = makeAddressCheck(isValidKey);
 
 /** How long a cue waits for a command action's reply before reporting it failed (and moving on). */
 const COMMAND_TIMEOUT = 4000;
@@ -102,16 +101,16 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     return next;
   };
 
-  const listKey = (id) => `rundown.list.${String(id ?? '')}`;
-  // The parameters and records are in ctx.params' cache (it keeps every key under rundown.), so a GO reads
+  const listKey = (id) => `rundown/list/${String(id ?? '')}`;
+  // The parameters and records are in ctx.params' cache (it keeps every key under rundown/), so a GO reads
   // them without a KV round trip.
   const readList = (id) => {
     if (!id || typeof id !== 'string') return null;
-    const rec = params.get(listKey(id));
+    const rec = normalizeList(params.get(listKey(id)));
     return rec && typeof rec === 'object' && Array.isArray(rec.items) ? rec : null;
   };
   const activeList = (live) => {
-    const id = params.get('rundown.active') ?? live.list ?? null;
+    const id = params.get('rundown/active') ?? live.list ?? null;
     if (typeof id !== 'string' || !id) throw new Error('no rundown is selected (pick one in the Rundown panel)');
     return id;
   };
@@ -127,7 +126,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
         if (!isValidAddress(address)) throw new Error(`invalid address "${address}"`);
         const target = targetOf(address);
         if (kind === 'param') await kv.put(target, value === undefined ? null : value);
-        else if (kind === 'command' && target.startsWith(`command.${extension.id}.`)) {
+        else if (kind === 'command' && target.startsWith(`command/${extension.id}/`)) {
           // The engine's own commands (a cue that GOes on) queue behind this one: awaiting them would deadlock.
           bus.request(target, value ?? null, { timeout: COMMAND_TIMEOUT }).catch((err) => report(item, list, address, err));
         } else if (kind === 'command') await bus.request(target, value ?? null, { timeout: COMMAND_TIMEOUT });
@@ -190,7 +189,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
 
   /** Auto-continue: when the cue's wait is over, fire the next enabled cue of the same list. A manual command cancels. */
   async function chainStep(listId, cueId, index, due) {
-    const active = params.get('rundown.active');
+    const active = params.get('rundown/active');
     if (active != null && active !== listId) return clearFollow(); // switched rundowns mid-chain: stop
     const list = readList(listId);
     if (!list) return clearFollow(); // deleted mid-chain
@@ -247,8 +246,8 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
   p = await createPresenter({ id: 'rundown', idle: { cue: null, index: -1, followAt: 0, followDuration: 0 }, blank: false });
   clearFollow(); // chains are not resumed after a restart: a restored schedule is stale history
 
-  // rundown.cue: a write fires that cue. The value replayed at start is history, not a request.
-  params.on('rundown.cue', async (id, { initial }) => {
+  // rundown/cue: a write fires that cue. The value replayed at start is history, not a request.
+  params.on('rundown/cue', async (id, { initial }) => {
     if (initial || id == null || id === '') return;
     await serialized(() => takeCue(String(id)));
   });
@@ -256,10 +255,11 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
   const run = { go: () => serialized(goOnce), back: () => serialized(backOnce), reset: () => serialized(resetOnce) };
   await commands.registerAll(run); // keys: the manifest's "commands"
 
-  // rundown.continue: the content a cue put on air has run out (a Bible passage's last page, and NEXT). The show
+  // rundown/continue: the content a cue put on air has run out (a Bible passage's last page, and NEXT). The show
   // goes on only from the cue that wrote it, so a passage the operator took by hand never moves the playhead.
   const same = (a, b) => String(a ?? '').trim() === String(b ?? '').trim();
-  bus.serve('rundown.continue', async ({ address, value } = {}) => {
+  bus.serve('rundown/continue', async ({ address: asked, value } = {}) => {
+    const address = normalizeAddress(asked); // a dotted address from before the slash keys
     const list = readList(p.live.list);
     const listId = activeList(p.live);
     if (!list || !address || p.live.list !== listId) return { advanced: false };
@@ -271,15 +271,15 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     return { advanced: p.live.cue !== before }; // the last cue of the list has nothing to go on to
   });
 
-  // rundown.add: a cue offered by another panel, added with no Rundown panel open. Cue items come from the enabled
+  // rundown/add: a cue offered by another panel, added with no Rundown panel open. Cue items come from the enabled
   // extensions' manifests (served by the hub, as browsers read them) and their channels (for `{channel}`).
-  const { cueItemsFrom, cueFromDrop } = cueKit(isValidSubject);
+  const { cueItemsFrom, cueFromDrop } = cueKit(isValidKey);
   const statuses = new Map(); // ext id → status record (enabled, rev)
-  const channels = new Map(); // channel.<ext>.<id> → record
+  const channels = new Map(); // channel/<ext>/<id> → record
   const manifests = new Map(); // ext id → { rev, data: Promise }
   const watched = [
-    kv.watch('ext.>', (key, value) => (value === undefined ? statuses.delete(key.slice(4)) : statuses.set(key.slice(4), value))),
-    kv.watch('channel.>', (key, value) => (value === undefined ? channels.delete(key) : channels.set(key, value))),
+    kv.watch('ext/**', (key, value) => (value === undefined ? statuses.delete(key.slice('ext/'.length)) : statuses.set(key.slice('ext/'.length), value))),
+    kv.watch('channel/**', (key, value) => (value === undefined ? channels.delete(key) : channels.set(key, value))),
   ];
   const hub = process.env.STUDIO_HTTP_URL;
   const manifestOf = (id, rev) => {
@@ -327,11 +327,11 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     edits = next.catch(() => {});
     return next;
   };
-  bus.serve('rundown.create', async ({ name, cues = [], loop, transition, transitionDuration } = {}) => {
+  bus.serve('rundown/create', async ({ name, cues = [], loop, transition, transitionDuration } = {}) => {
     const items = await cueItems();
     return queued(async () => {
       const title = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Rundown';
-      const ids = (await kv.keys('rundown.list.>').catch(() => [])).map((k) => k.slice('rundown.list.'.length));
+      const ids = (await kv.keys(`${LIST}**`).catch(() => [])).map((k) => k.slice(LIST.length));
       const id = idFrom(title, ids, { max: 64, fallback: 'rundown' });
       const list = [];
       for (const payload of Array.isArray(cues) ? cues : []) {
@@ -347,14 +347,14 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
       return { id, name: title, url: files.url(`${id}.rundown.json`), n: list.length };
     });
   });
-  bus.serve('rundown.add', async (payload = {}) => {
+  bus.serve('rundown/add', async (payload = {}) => {
     const cueItemList = await cueItems();
     const built = cueFromDrop(payload, { items: cueItemList, channelOf: (ext) => firstChannel(channels, ext) });
     if (!built) throw new Error(`nothing to add: "${payload?.item ?? ''}" is no cue item (is its extension running?)`);
     const add = async () => {
       const listId = typeof payload.list === 'string' && payload.list ? payload.list : activeList(p.live);
       const key = listKey(listId);
-      const rec = await kv.get(key).catch(() => null);
+      const rec = normalizeList(await kv.get(key).catch(() => null));
       if (!rec || !Array.isArray(rec.items)) throw new Error(`no rundown "${listId}" (create one in the Rundown panel)`);
       const cue = { id: newCueId(rec.items), ...built, ...extrasOf(payload) };
       const at = Number.isInteger(payload.at) && payload.at >= 0 ? Math.min(payload.at, rec.items.length) : rec.items.length;
@@ -367,16 +367,17 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
 
   // A stored file renamed anywhere (the Media panel's Rename…, a rundown file renamed through the hub): every cue
   // value that names it, or something in a renamed folder, follows it, so cues and playlists keep playing.
-  bus.subscribe('event.*.file', (e, subject) => {
+  bus.subscribe('event/*/file', (e, key) => {
     const d = e?.data ?? {};
-    const ns = String(subject ?? '').split('.')[1];
+    const ns = String(key ?? '').split('/')[1];
     if (d.op !== 'rename' || !ns || !d.from || !d.path) return;
     queued(() => retarget((v) => renamedUrl(v, ns, d.from, d.path), d.from, d.path)).catch((err) => warn(`following the rename of ${ns}/${d.from}: ${err.message}`));
   });
-  // A library item renamed by its owner (`event.<ext>.renamed { address, from, to, folder? }`, e.g. a song): the
+  // A library item renamed by its owner (`event/<ext>/renamed { address, from, to, folder? }`, e.g. a song): the
   // value of every action on that address that names it (or something in a renamed folder) follows it.
-  bus.subscribe('event.*.renamed', (e) => {
-    const { address, from, to, folder } = e?.data ?? {};
+  bus.subscribe('event/*/renamed', (e) => {
+    const { address: owned, from, to, folder } = e?.data ?? {};
+    const address = normalizeAddress(owned); // a dotted address from before the slash keys
     if (typeof address !== 'string' || typeof from !== 'string' || typeof to !== 'string' || !from || !to) return;
     const follow = (v, action) => (action?.address === address && typeof v === 'string' && (v === from || (folder && v.startsWith(`${from}/`))) ? to + v.slice(from.length) : null);
     queued(() => retarget(follow, from, to)).catch((err) => warn(`following the rename of ${from}: ${err.message}`));
@@ -388,8 +389,8 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     // A cue (or a playlist) named after what was renamed, with or without the extension, takes the new name.
     const newTitle = (title) => (title === bare(from) ? bare(to) : title === noExt(from) && noExt(from) !== bare(from) ? noExt(to) : null);
     let n = 0;
-    for (const key of await kv.keys(`${LIST}>`).catch(() => [])) {
-      const rec = await kv.get(key).catch(() => null);
+    for (const key of await kv.keys(`${LIST}**`).catch(() => [])) {
+      const rec = normalizeList(await kv.get(key).catch(() => null));
       if (!rec || !Array.isArray(rec.items)) continue;
       let changed = 0;
       const walk = (v, action) => {
@@ -414,22 +415,22 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     if (n) log(`${from} renamed to ${to}: ${n} cue value(s) follow it`);
   };
 
-  // rundown.delete: remove a list (and its file). The show's active rundown is refused: pick another one first.
-  bus.serve('rundown.delete', ({ id } = {}) =>
+  // rundown/delete: remove a list (and its file). The show's active rundown is refused: pick another one first.
+  bus.serve('rundown/delete', ({ id } = {}) =>
     queued(async () => {
       if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('not a rundown id');
-      if ((params.get('rundown.active') ?? p.live.list) === id) throw new Error(`"${id}" is the show's rundown; pick another one first`);
+      if ((params.get('rundown/active') ?? p.live.list) === id) throw new Error(`"${id}" is the show's rundown; pick another one first`);
       if (!(await kv.get(listKey(id)).catch(() => null))) throw new Error(`no rundown "${id}"`);
       await kv.delete(listKey(id));
       return { id };
     }),
   );
-  // rundown.lists: the lists with their file, for a panel that offers them; `media: true` keeps the ones that are
-  // playlists (every enabled cue shows an image or video, as the cue items declare). Changes: event.rundown.lists.
-  bus.serve('rundown.lists', async ({ media = false } = {}) => {
+  // rundown/lists: the lists with their file, for a panel that offers them; `media: true` keeps the ones that are
+  // playlists (every enabled cue shows an image or video, as the cue items declare). Changes: event/rundown/lists.
+  bus.serve('rundown/lists', async ({ media = false } = {}) => {
     const items = media ? await cueItems() : null;
     const out = [];
-    for (const key of await kv.keys(`${LIST}>`).catch(() => [])) {
+    for (const key of await kv.keys(`${LIST}**`).catch(() => [])) {
       const rec = await kv.get(key).catch(() => null);
       if (!rec || !Array.isArray(rec.items)) continue;
       const id = key.slice(LIST.length);
@@ -442,21 +443,21 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     return { items: out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || a.id.localeCompare(b.id)) };
   });
   let listsTimer = null;
-  kv.watch(`${LIST}>`, (_key, _value, meta) => {
+  kv.watch(`${LIST}**`, (_key, _value, meta) => {
     if (meta?.initial) return;
     clearTimeout(listsTimer);
     listsTimer = setTimeout(() => events.emit('lists'), 100);
   });
 
-  // rundown.suggest: rundown files by name, for a field that plays one (the OGraf Playlist graphic).
+  // rundown/suggest: rundown files by name, for a field that plays one (the OGraf Playlist graphic).
   const fold = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  bus.serve('rundown.suggest', async ({ q = '', limit = 12 } = {}) => {
+  bus.serve('rundown/suggest', async ({ q = '', limit = 12 } = {}) => {
     const words = fold(q).split(/\s+/).filter(Boolean);
     const items = [];
-    for (const key of await kv.keys('rundown.list.>').catch(() => [])) {
+    for (const key of await kv.keys(`${LIST}**`).catch(() => [])) {
       const rec = params.get(key);
       if (!rec || !Array.isArray(rec.items)) continue;
-      const id = key.slice('rundown.list.'.length);
+      const id = key.slice(LIST.length);
       const name = typeof rec.name === 'string' && rec.name ? rec.name : id;
       const hay = fold(`${name} ${id}`);
       if (words.every((w) => hay.includes(w))) items.push({ value: files.url(`${id}.rundown.json`), label: name, hint: String(rec.items.length) });
@@ -469,12 +470,12 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
 }
 
 // ── files: the lists' storage ─────────────────────────────────────────────────────────────────────────────────────
-const LIST = 'rundown.list.';
+const LIST = 'rundown/list/';
 const SUFFIX = '.rundown.json';
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
- * Keep files/rundown/<id>.rundown.json and KV rundown.list.<id> the same list. At start the files win (a list only
+ * Keep files/rundown/<id>.rundown.json and KV rundown/list/<id> the same list. At start the files win (a list only
  * in KV is written out once); afterwards a KV change is written to its file (debounced per list) and a file changed
  * by someone else is loaded. Our own writes come back as file events and KV echoes: equal content is skipped.
  */
@@ -486,7 +487,7 @@ async function syncFiles({ kv, files, log, warn, withMedia = async (rec) => rec 
   const readFile = async (id) => {
     const text = await fs.readFile(files.path(`${id}${SUFFIX}`), 'utf8').catch(() => null);
     if (text == null) return null;
-    const rec = parseRundown(text);
+    const rec = normalizeList(parseRundown(text));
     if (!rec) {
       warn(`${id}${SUFFIX} is not a rundown file; left alone`);
       return null;
@@ -528,7 +529,7 @@ async function syncFiles({ kv, files, log, warn, withMedia = async (rec) => rec 
 
   // KV → file, debounced per list (a drag writes the list several times in a row).
   const pending = new Map(); // id → timer
-  kv.watch(`${LIST}>`, (key, value, meta) => {
+  kv.watch(`${LIST}**`, (key, value, meta) => {
     if (meta?.initial) return; // the start-up sync covered what was there
     const id = key.slice(LIST.length);
     if (!ID_RE.test(id)) return;
@@ -556,7 +557,7 @@ async function syncFiles({ kv, files, log, warn, withMedia = async (rec) => rec 
       const oldId = old.endsWith(SUFFIX) && !old.includes('/') ? old.slice(0, -SUFFIX.length) : '';
       if (oldId && oldId !== id && written.has(oldId)) {
         written.delete(oldId);
-        if ((await kv.get('rundown.active').catch(() => null)) === oldId) await kv.put('rundown.active', id);
+        if ((await kv.get('rundown/active').catch(() => null)) === oldId) await kv.put('rundown/active', id);
         kv.delete(`${LIST}${oldId}`);
       }
     }
@@ -575,7 +576,7 @@ async function syncFiles({ kv, files, log, warn, withMedia = async (rec) => rec 
   });
   // Every list written again (only those whose text changes): after the media declarations became known.
   const refresh = async () => {
-    for (const key of await kv.keys(`${LIST}>`).catch(() => [])) {
+    for (const key of await kv.keys(`${LIST}**`).catch(() => [])) {
       const id = key.slice(LIST.length);
       if (!ID_RE.test(id) || pending.has(id)) continue;
       const rec = await kv.get(key).catch(() => null);
@@ -586,7 +587,7 @@ async function syncFiles({ kv, files, log, warn, withMedia = async (rec) => rec 
 }
 
 /** The record with each cue's `media` (the file it shows, as the cue items declare it), for its file. */
-const { mediaOfCue: mediaOf } = hintsKit(matchSubject);
+const { mediaOfCue: mediaOf } = hintsKit(matchKey);
 function withMedia(rec, items) {
   return { ...rec, items: rec.items.map((c) => (c && typeof c === 'object' && mediaOf(c, items) ? { ...c, media: mediaOf(c, items) } : c)) };
 }

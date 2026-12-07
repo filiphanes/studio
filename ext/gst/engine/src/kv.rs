@@ -1,11 +1,60 @@
-//! The hub's KV bucket from the engine's side. `watch` delivers the history of a key
-//! pattern and then every change, in order, to one consumer. `put_json` writes the engine's own keys,
-//! and `write_all` applies the engine's KV writes and its bus messages.
-//! The bucket is the hub's official JetStream KV; the engine keeps no copy of its own.
+//! The hub's KV from the engine's side: the Zenoh storage at `<prefix>/**` (STUDIO_KV_PREFIX, default `kv`),
+//! reached through the engine's own Zenoh session (`Bus`). `watch` delivers the current values of a key pattern
+//! and then every change, in order, to one consumer. `put_json` writes the engine's own keys, and `write_all`
+//! applies the engine's KV writes and its bus messages. The engine keeps no copy of its own.
+//!
+//! A revision is the write's Zenoh timestamp (the hub's HLC, NTP64) as a u64: it orders the changes of a key.
 
-use async_nats::jetstream::kv::{Operation, Store};
-use futures_util::StreamExt;
+use std::collections::HashMap;
+use std::time::Duration;
+
 use tokio::sync::mpsc;
+use zenoh::bytes::Encoding;
+use zenoh::qos::CongestionControl;
+use zenoh::query::{ConsolidationMode, QueryTarget};
+use zenoh::sample::{Sample, SampleKind};
+
+/// The engine's Zenoh session and the KV prefix. Cheap to clone.
+#[derive(Clone)]
+pub struct Bus {
+    pub session: zenoh::Session,
+    pub prefix: String,
+}
+
+impl Bus {
+    /// Opens a client session to the hub's router (`tcp/127.0.0.1:<port>`).
+    pub async fn open(url: &str, prefix: &str) -> anyhow::Result<Self> {
+        let config = serde_json::json!({
+            "mode": "client",
+            "connect": { "endpoints": [url] },
+            "scouting": { "multicast": { "enabled": false }, "gossip": { "enabled": false } },
+        });
+        let config = zenoh::Config::from_json5(&config.to_string()).map_err(|err| anyhow::anyhow!("zenoh config: {err}"))?;
+        let session = zenoh::open(config).await.map_err(|err| anyhow::anyhow!("{err}"))?;
+        Ok(Self { session, prefix: prefix.trim_matches('/').to_string() })
+    }
+
+    /// The wire key of a KV key or pattern.
+    pub fn wire(&self, key: &str) -> String {
+        format!("{}/{key}", self.prefix)
+    }
+
+    fn key_of<'a>(&self, wire: &'a str) -> Option<&'a str> {
+        wire.strip_prefix(self.prefix.as_str()).and_then(|rest| rest.strip_prefix('/'))
+    }
+
+    /// The first reply to a get on `key` (a queryable such as `hub/time`), as JSON.
+    pub async fn request_json(&self, key: &str, timeout: Duration) -> anyhow::Result<serde_json::Value> {
+        let replies = self.session.get(key).timeout(timeout).await.map_err(|err| anyhow::anyhow!("{err}"))?;
+        match replies.recv_async().await {
+            Ok(reply) => match reply.result() {
+                Ok(sample) => Ok(serde_json::from_slice(&sample.payload().to_bytes())?),
+                Err(err) => anyhow::bail!("{key}: {}", String::from_utf8_lossy(&err.payload().to_bytes())),
+            },
+            Err(_) => anyhow::bail!("no reply on {key}"),
+        }
+    }
+}
 
 /// One change of a watched key. `value` is `None` when the key was deleted or purged.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,87 +78,108 @@ pub enum Event {
     Replayed,
 }
 
-/// Whether a pattern (`prefix.>`, or an exact key) names the key.
+/// Whether a pattern (`prefix/**`, or an exact key) names the key. `**` here always has a chunk below it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn matches_pattern(pattern: &str, key: &str) -> bool {
-    match pattern.strip_suffix('>') {
+    match pattern.strip_suffix("**") {
         Some(prefix) => key.starts_with(prefix) && key.len() > prefix.len(),
         None => pattern == key,
     }
 }
 
-/// Whether any live key of the bucket matches the pattern right now.
-async fn has_live_keys(store: &Store, pattern: &str) -> anyhow::Result<bool> {
-    let mut keys = store.keys().await?;
-    while let Some(key) = keys.next().await {
-        if matches_pattern(pattern, &key?) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+fn revision_of(sample: &Sample) -> u64 {
+    sample.timestamp().map(|ts| ts.get_time().as_u64()).unwrap_or(0)
 }
 
-/// Watches `pattern` until the consumer goes away. Changes arrive in order and `Replayed` follows the
-/// history. A watch that ends or fails is returned as an error.
-pub async fn watch(
-    store: Store,
-    pattern: &str,
-    events: mpsc::UnboundedSender<Event>,
-) -> anyhow::Result<()> {
-    // The watch is created before the live-key check, so the history it replays is the history the
-    // check sees.
-    let mut changes = store.watch_with_history(pattern).await?;
-    // The end of the history is marked on an entry (`seen_current`). A pattern with no live key may
-    // have no such entry, so it is announced at once. Otherwise the entry that completes the history
-    // announces it.
-    let mut replayed = !has_live_keys(&store, pattern).await?;
-    if replayed {
-        let _ = events.send(Event::Replayed);
+/// Watches `pattern` until the consumer goes away: the stored values first (oldest write first), then
+/// `Replayed`, then every change. A subscriber is declared before the storage is read and the samples it gets
+/// meanwhile follow the stored ones, so nothing falls between; a sample older than what a key already
+/// delivered is dropped. A watch that ends is returned as an error.
+pub async fn watch(bus: Bus, pattern: &str, events: mpsc::UnboundedSender<Event>) -> anyhow::Result<()> {
+    let wire = bus.wire(pattern);
+    let (live_tx, mut live) = mpsc::unbounded_channel::<Sample>();
+    let _subscriber = bus
+        .session
+        .declare_subscriber(&wire)
+        .callback(move |sample| {
+            let _ = live_tx.send(sample);
+        })
+        .await
+        .map_err(|err| anyhow::anyhow!("cannot subscribe to {wire}: {err}"))?;
+    let replies = bus
+        .session
+        .get(&wire)
+        .target(QueryTarget::BestMatching)
+        .consolidation(ConsolidationMode::None)
+        .timeout(Duration::from_secs(10))
+        .await
+        .map_err(|err| anyhow::anyhow!("cannot read {wire}: {err}"))?;
+    let mut stored = Vec::new();
+    while let Ok(reply) = replies.recv_async().await {
+        if let Ok(sample) = reply.result()
+            && sample.kind() == SampleKind::Put
+        {
+            stored.push(sample.clone());
+        }
     }
-    while let Some(entry) = changes.next().await {
-        let entry = entry?;
-        let event = match entry.operation {
-            Operation::Put => match serde_json::from_slice(&entry.value) {
-                Ok(value) => Some(Event::Change(Change {
-                    key: entry.key.clone(),
-                    revision: entry.revision,
-                    value: Some(value),
-                })),
+    stored.sort_by_key(revision_of);
+    let mut last: HashMap<String, u64> = HashMap::new();
+    let emit = |sample: Sample, last: &mut HashMap<String, u64>| -> bool {
+        let Some(key) = bus.key_of(sample.key_expr().as_str()).map(str::to_string) else { return true };
+        let revision = revision_of(&sample);
+        if last.get(&key).is_some_and(|seen| *seen >= revision) {
+            return true;
+        }
+        last.insert(key.clone(), revision);
+        let event = match sample.kind() {
+            SampleKind::Put => match serde_json::from_slice(&sample.payload().to_bytes()) {
+                Ok(value) => Event::Change(Change { key, revision, value: Some(value) }),
                 Err(err) => {
-                    tracing::warn!(key = %entry.key, %err, "a KV value is not JSON");
-                    Some(Event::Malformed {
-                        key: entry.key.clone(),
-                        revision: entry.revision,
-                        message: err.to_string(),
-                    })
+                    tracing::warn!(key = %key, %err, "a KV value is not JSON");
+                    Event::Malformed { key, revision, message: err.to_string() }
                 }
             },
-            Operation::Delete | Operation::Purge => Some(Event::Change(Change {
-                key: entry.key.clone(),
-                revision: entry.revision,
-                value: None,
-            })),
+            SampleKind::Delete => Event::Change(Change { key, revision, value: None }),
         };
-        if let Some(event) = event
-            && events.send(event).is_err()
-        {
+        events.send(event).is_ok()
+    };
+    for sample in stored {
+        if !emit(sample, &mut last) {
             return Ok(());
         }
-        if !replayed && entry.seen_current {
-            replayed = true;
-            let _ = events.send(Event::Replayed);
+    }
+    while let Ok(sample) = live.try_recv() {
+        if !emit(sample, &mut last) {
+            return Ok(());
+        }
+    }
+    if events.send(Event::Replayed).is_err() {
+        return Ok(());
+    }
+    while let Some(sample) = live.recv().await {
+        if !emit(sample, &mut last) {
+            return Ok(());
         }
     }
     anyhow::bail!("the watch of {pattern} ended")
 }
 
-/// Writes a JSON value under `key` and returns the new revision.
-pub async fn put_json(store: &Store, key: &str, value: &serde_json::Value) -> anyhow::Result<u64> {
-    Ok(store.put(key, value.to_string().into()).await?)
+/// Writes a JSON value under `key` with a timestamp from the session and returns it as the revision.
+pub async fn put_json(bus: &Bus, key: &str, value: &serde_json::Value) -> anyhow::Result<u64> {
+    let ts = bus.session.new_timestamp();
+    bus.session
+        .put(bus.wire(key), value.to_string())
+        .encoding(Encoding::APPLICATION_JSON)
+        .congestion_control(CongestionControl::Block)
+        .timestamp(ts)
+        .await
+        .map_err(|err| anyhow::anyhow!("{err}"))?;
+    Ok(ts.get_time().as_u64())
 }
 
-/// A message the engine publishes on the bus: a JSON payload (`gst.event`, `event.gst.error`), or raw bytes
-/// marked `Content-Type: application/octet-stream` (a tap's JPEG, a meter frame), the way hub clients send a
-/// `Uint8Array` (`public/payload.js`).
+/// A message the engine publishes on the bus: a JSON payload (`event/gst/error`), or raw bytes with the encoding
+/// `application/octet-stream` (a tap's JPEG, a meter frame), the way hub clients send a `Uint8Array`
+/// (`public/payload.js`). `subject` is the bus key (Zenoh key expression) it goes to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Publish {
     pub subject: String,
@@ -149,44 +219,38 @@ pub fn send_stream(streams: &Streams, publish: Publish) {
     let _ = streams.try_send(publish);
 }
 
-async fn publish(client: &async_nats::Client, publish: Publish) -> anyhow::Result<()> {
-    if publish.bytes {
-        let mut headers = async_nats::HeaderMap::new();
-        headers.insert("Content-Type", "application/octet-stream");
-        client
-            .publish_with_headers(publish.subject, headers, publish.payload.into())
-            .await?;
+async fn publish(bus: &Bus, publish: Publish) -> anyhow::Result<()> {
+    let (encoding, congestion) = if publish.bytes {
+        (Encoding::APPLICATION_OCTET_STREAM, CongestionControl::Drop)
     } else {
-        client
-            .publish(publish.subject, publish.payload.into())
-            .await?;
-    }
-    Ok(())
+        (Encoding::APPLICATION_JSON, CongestionControl::Block)
+    };
+    bus.session
+        .put(publish.subject, publish.payload)
+        .encoding(encoding)
+        .congestion_control(congestion)
+        .await
+        .map_err(|err| anyhow::anyhow!("{err}"))
 }
 
 /// Writes one of the engine's own keys: a value, or a deletion (`None`).
-async fn write_key(
-    store: &Store,
-    key: &str,
-    value: Option<&serde_json::Value>,
-) -> anyhow::Result<()> {
+async fn write_key(bus: &Bus, key: &str, value: Option<&serde_json::Value>) -> anyhow::Result<()> {
     match value {
-        Some(value) => put_json(store, key, value).await.map(|_| ()),
-        None => store
-            .delete(key)
-            .await
-            .map_err(|err| anyhow::anyhow!("{err}")),
+        Some(value) => put_json(bus, key, value).await.map(|_| ()),
+        None => {
+            let ts = bus.session.new_timestamp();
+            bus.session.delete(bus.wire(key)).timestamp(ts).await.map_err(|err| anyhow::anyhow!("{err}"))
+        }
     }
 }
 
-/// Applies the engine's own writes in the order they were queued, one at a time, so the bucket sees a key's
-/// values in the order the engine produced them; the engine's publishes (`gst.event`) keep their place
+/// Applies the engine's own writes in the order they were queued, one at a time, so the storage sees a key's
+/// values in the order the engine produced them; the engine's publishes (`event/gst/error`) keep their place
 /// among them. Stream frames come through their own bounded queue and go out between those writes. A failed
 /// key write is retried with its latest value: the engine dedupes statuses, so dropping it would lose that
 /// status until the next change.
 pub async fn write_all(
-    store: Store,
-    client: async_nats::Client,
+    bus: Bus,
     mut writes: mpsc::UnboundedReceiver<crate::domain::Write>,
     mut streams: mpsc::Receiver<Publish>,
 ) {
@@ -206,7 +270,7 @@ pub async fn write_all(
             _ = tokio::time::sleep_until(retry_at.unwrap_or_else(Instant::now)), if retry_at.is_some() => {
                 let pending = std::mem::take(&mut retries);
                 for (key, value) in pending {
-                    if let Err(err) = write_key(&store, &key, value.as_ref()).await {
+                    if let Err(err) = write_key(&bus, &key, value.as_ref()).await {
                         tracing::warn!(%err, key = %key, "cannot write an engine key; retrying its latest value");
                         retries.insert(key, value);
                     }
@@ -216,7 +280,7 @@ pub async fn write_all(
             write = writes.recv() => {
                 let Some(write) = write else { break };
                 match &write {
-                    Write::Put { key, value } => match put_json(&store, key, value).await {
+                    Write::Put { key, value } => match put_json(&bus, key, value).await {
                         Ok(_) => {
                             retries.remove(key);
                         }
@@ -226,7 +290,7 @@ pub async fn write_all(
                             retry_at.get_or_insert_with(|| Instant::now() + RETRY);
                         }
                     },
-                    Write::Delete { key } => match write_key(&store, key, None).await {
+                    Write::Delete { key } => match write_key(&bus, key, None).await {
                         Ok(()) => {
                             retries.remove(key);
                         }
@@ -237,7 +301,7 @@ pub async fn write_all(
                         }
                     },
                     Write::Publish(message) => {
-                        if let Err(err) = publish(&client, message.clone()).await {
+                        if let Err(err) = publish(&bus, message.clone()).await {
                             tracing::warn!(%err, ?write, "cannot write an engine key or message");
                         }
                     }
@@ -246,7 +310,7 @@ pub async fn write_all(
             frame = streams.recv(), if streams_open => {
                 match frame {
                     Some(frame) => {
-                        if let Err(err) = publish(&client, frame).await {
+                        if let Err(err) = publish(&bus, frame).await {
                             tracing::debug!(%err, "cannot publish a stream frame");
                         }
                     }

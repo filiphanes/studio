@@ -1,7 +1,7 @@
 /**
  * Rundown panel (./Rundown): the cue list with the GO transport.
  *
- *  - Header: rundown picker (the shared active list, KV rundown.active), a ⋯ menu (new rundown,
+ *  - Header: rundown picker (the shared active list, KV rundown/active), a ⋯ menu (new rundown,
  *    import a LenVerse setlist as song cues, rename, delete), and the GO transport (the
  *    promoted GO — the next cue's title lives in its tooltip — plus back and reset).
  *  - Rows: numbered; click selects (the Inspector follows the layout's selection), Enter or double-click
@@ -18,15 +18,15 @@
  *    The list scrolls itself to keep the next cue in view. When the engine stops answering, the list
  *    stays visible and the transport is disabled.
  *
- *  The panel is a pure editor/renderer: every change goes to KV — the list records, rundown.active,
- *  rundown.cue to fire a cue now — GO/back/reset run the engine's commands, and the engine (backend.js)
+ *  The panel is a pure editor/renderer: every change goes to KV — the list records, rundown/active,
+ *  rundown/cue to fire a cue now — GO/back/reset run the engine's commands, and the engine (backend.js)
  *  owns the playhead.
  */
-export const icon = 'list'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'list'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'sequence';
 import { openMenu } from '@studio/ui-kit';
 import { contextMenu, cueDrop, hasCueDrop, inlineEdit } from '@studio/ui-kit';
-import { idFrom } from '@studio/subject';
+import { idFrom } from '@studio/keyexpr';
 import { knownDuration, probeDuration } from '@studio/media-play';
 import { cueIncomplete, cueSelection, detailOf, formatDuration, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf } from '../common.js';
 
@@ -37,9 +37,9 @@ export function mount(el, ctx) {
   const R = rundown(ctx);
   const selection = cueSelection(ctx); // the layout's selection: a picked cue opens in the Inspector
 
-  const lists = van.state([]); // [{ id, name, items }] from KV rundown.list.>
-  const activeId = van.state(null); // KV rundown.active
-  const live = van.state(null); // KV rundown.live — the playhead
+  const lists = van.state([]); // [{ id, name, items }] from KV rundown/list/**
+  const activeId = van.state(null); // KV rundown/active
+  const live = van.state(null); // KV rundown/live — the playhead
   const engineDown = van.state(!ctx.backend.online);
   const selId = van.state(null);
   const bump = van.state(0); // local cue patches suppress the KV echo; row bindings restyle on this instead
@@ -54,15 +54,15 @@ export function mount(el, ctx) {
   const cueName = (c) => nameOf(c, t, R.cues.list());
 
   // Auto-activate the first list only after BOTH watches have replayed. A late list entry can arrive
-  // after rundown.active and must not make the active id look stale (that would clobber a shared show).
+  // after rundown/active and must not make the active id look stale (that would clobber a shared show).
   let activeKnown = false;
   let listsKnown = false;
   const checkAuto = () => {
     if (!activeKnown || !listsKnown || !lists.val.length || lists.val.some((l) => l.id === activeId.val)) return;
-    ctx.kv.write('rundown.active', lists.val[0].id);
+    ctx.kv.write('rundown/active', lists.val[0].id);
   };
-  const offLists = ctx.kv.watch('rundown.list.>', (key, value) => {
-    const id = key.slice('rundown.list.'.length);
+  const offLists = ctx.kv.watch('rundown/list/**', (key, value) => {
+    const id = key.slice('rundown/list/'.length);
     const cur = lists.val.find((l) => l.id === id) ?? null;
     if (cur && value && same(cur, value)) return; // our own save echoing back: keep the row nodes (focus, scroll)
     const next = new Map(lists.val.map((l) => [l.id, l]));
@@ -71,7 +71,7 @@ export function mount(el, ctx) {
     lists.val = [...next.values()].sort((a, b) => String(a.name ?? a.id).localeCompare(String(b.name ?? b.id), undefined, { numeric: true }));
     checkAuto();
   });
-  const offActive = ctx.kv.watch('rundown.active', (_k, v) => {
+  const offActive = ctx.kv.watch('rundown/active', (_k, v) => {
     activeId.val = typeof v === 'string' ? v : null;
     selection.set({ cueId: null }); // the selection belongs to the list on screen
     syncHeader();
@@ -85,7 +85,7 @@ export function mount(el, ctx) {
       checkAuto();
     })
     .catch(() => {});
-  ctx.kv.watch('rundown.live', (_k, v) => {
+  ctx.kv.watch('rundown/live', (_k, v) => {
     live.val = v ?? null;
     syncTransport(); // the next cue changed: GO's target and enabled state follow
     requestAnimationFrame(scrollToPlayhead); // keep the next cue in view without hunting for the red bar
@@ -140,7 +140,7 @@ export function mount(el, ctx) {
   const nextIdx = () => playhead().nextIndex;
 
   /**
-   * The auto-continue countdown behind the on-air row. The schedule is in `rundown.live` on the hub clock, so
+   * The auto-continue countdown behind the on-air row. The schedule is in `rundown/live` on the hub clock, so
    * a station that joins mid-wait offsets its sweep with a negative animation delay and lands in step; the
    * bar is gone as soon as the next cue lands or a manual command cancels the chain. No text, no space.
    * The span is always in the row (VanJS drops a binding whose first value is null); `hidden` shows it only
@@ -314,10 +314,10 @@ export function mount(el, ctx) {
   // Other panels offer content with ctx.ui.addCue(payload) (the Songs "+"): this panel appends it to the end.
   ctx.addDisposer(ctx.ui.onCueAdd((payload) => appendCue(payload)));
 
-  /** Fire a cue now: a write of the parameter rundown.cue (a write is a take: the engine fires it). */
+  /** Fire a cue now: a write of the parameter rundown/cue (a write is a take: the engine fires it). */
   const fire = (c) => {
     if (engineDown.val) return ctx.toast?.(t('common.backendDown'), 'error');
-    ctx.kv.write('rundown.cue', c.id, { message: (err) => t('error', { error: err.message }) });
+    ctx.kv.write('rundown/cue', c.id, { message: (err) => t('error', { error: err.message }) });
     status.textContent = t('cue.fired', { title: cueName(c) });
   };
 
@@ -544,7 +544,7 @@ export function mount(el, ctx) {
   const picker = ctx.header.addSelect({
     title: t('rundown.select'),
     onChange: (id) => {
-      ctx.kv.write('rundown.active', id);
+      ctx.kv.write('rundown/active', id);
       selection.set({ cueId: null });
     },
   });
@@ -596,12 +596,12 @@ export function mount(el, ctx) {
     picker.el.title = active()?.name ? `${t('rundown.select')}: ${active().name}` : t('rundown.select');
     syncTransport();
   }
-  const offHeader = ctx.kv.watch('rundown.list.>', () => syncHeader());
+  const offHeader = ctx.kv.watch('rundown/list/**', () => syncHeader());
 
   async function createList(name, cues) {
     const id = idFrom(name, lists.val.map((l) => l.id), { max: 64, fallback: 'rundown' });
-    await ctx.kv.write(`rundown.list.${id}`, { id, name, items: cues });
-    await ctx.kv.write('rundown.active', id);
+    await ctx.kv.write(`rundown/list/${id}`, { id, name, items: cues });
+    await ctx.kv.write('rundown/active', id);
     return id;
   }
   /** Create a rundown with a default name and open it; rename it in place (the header select) afterwards. */
@@ -663,10 +663,10 @@ export function mount(el, ctx) {
   const deleteList = () => {
     const list = active();
     if (!list) return;
-    ctx.kv.write(`rundown.list.${list.id}`, undefined);
+    ctx.kv.write(`rundown/list/${list.id}`, undefined);
     if (activeId.val === list.id) {
       const next = lists.val.find((l) => l.id !== list.id);
-      ctx.kv.write('rundown.active', next ? next.id : '');
+      ctx.kv.write('rundown/active', next ? next.id : '');
     }
   };
   /**

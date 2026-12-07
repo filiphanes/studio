@@ -4,9 +4,9 @@
  * Manifests are already fetched once per revision by public/extensions.js; this module flattens their
  * `properties`, `commands` and `events` into resolvable entries and resolves one address at a time:
  *
- *   schemaFor('media.program.volume')    → { extId: 'media', kind: 'kv', pattern, schema } | null  (a property)
+ *   schemaFor('media/program/volume')    → { extId: 'media', kind: 'kv', pattern, schema } | null  (a property)
  *   commandSchemaFor('media.playPause')  → { extId: 'media', kind: 'command', pattern, schema, def } | null (its input)
- *   busSchemaFor('playout.main.meter')   → { extId: 'playout', kind: 'bus', pattern, schema } | null (a stream)
+ *   busSchemaFor('playout/main/meter')   → { extId: 'playout', kind: 'bus', pattern, schema } | null (a stream)
  *   linkRecords()                        → read-only records whose fields can feed another extension's links
  *   linkTargets(kv)                      → those records resolved to concrete keys (the link menu's suggestions)
  *   schemaT(extId)                       → (key, params) => translated label in the owner's catalog
@@ -52,19 +52,19 @@ export const schemaFor = (key) => matchSchema(entries, 'kv', key);
 /** The input schema of one command (`<ext>.<id>`), or null when it declares none. */
 export const commandSchemaFor = (id) => matchSchema(entries, 'command', id);
 
-/** The schema for one bus subject, or null. */
-export const busSchemaFor = (subject) => matchSchema(entries, 'bus', subject);
+/** The schema for one bus key, or null. */
+export const busSchemaFor = (key) => matchSchema(entries, 'bus', key);
 
 /**
  * Read-only records that declare link values (`x-ui.link`) and/or a visibility value
- * (`x-ui.visibility`): the live outputs another extension can follow, such as `lyrics.live` or
- * `media.*.live`. The owner declares which fields are useful links; a consumer never hard-codes them.
+ * (`x-ui.visibility`): the live outputs another extension can follow, such as `lyrics/live` or
+ * `media/*\/live`. The owner declares which fields are useful links; a consumer never hard-codes them.
  */
 export const linkRecords = () => linkableRecords(entries);
 
 /**
  * The declared linkable values resolved to concrete keys: one target per live record,
- * `{ liveKey, label, fields: [{ path, label }], visibility }`. A wildcard record (`media.*.live`) becomes one
+ * `{ liveKey, label, fields: [{ path, label }], visibility }`. A wildcard record (`media/*\/live`) becomes one
  * target per `channel.<ext>.<id>` record, named with that channel; labels resolve in the owner's catalog.
  * This is the suggestion list a link menu shows (public/schema-form.js), so a new presenter — a live record
  * with `x-ui.link` fields — needs no change here or in any inspector.
@@ -89,11 +89,11 @@ export function linkTargets(kv) {
 function recordKeys(kv, rec) {
   if (!rec.pattern.includes('*')) return [{ key: rec.pattern }];
   const keys = new Map(); // live key → the channel record that names it (null for a bare live key)
-  const tokens = rec.pattern.split('.');
+  const tokens = rec.pattern.split('/');
   if (tokens.length === 3 && tokens[1] === '*') {
-    for (const { key: channelKey, value } of kv.entries(`channel.${rec.extId}.*`)) {
-      const id = channelKey.slice(`channel.${rec.extId}.`.length);
-      keys.set(`${tokens[0]}.${id}.${tokens[2]}`, value);
+    for (const { key: channelKey, value } of kv.entries(`channel/${rec.extId}/*`)) {
+      const id = channelKey.slice(`channel/${rec.extId}/`.length);
+      keys.set(`${tokens[0]}/${id}/${tokens[2]}`, value);
     }
   }
   for (const { key } of kv.entries(rec.pattern)) if (!keys.has(key)) keys.set(key, null);

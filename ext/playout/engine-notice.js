@@ -1,7 +1,7 @@
 /**
  * The notice the Inputs and Outputs panels show above their tables, read from the engine's own records: the
- * backend offline, the gst extension not running (`ext.gst`, `missing` when it is not installed), or the mixer
- * rendering in software (`gst.status.gpu`). An empty string when all is well.
+ * backend offline, the gst extension not running (`ext/gst`, `missing` when it is not installed), or the mixer
+ * rendering in software (`gst/status` field `gpu.software`). An empty string when all is well.
  */
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 

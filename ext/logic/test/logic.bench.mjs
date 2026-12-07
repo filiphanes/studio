@@ -2,7 +2,7 @@
  * Logic engine benchmark: execution of functions triggered by KV changes.
  *
  * Runs the real ext/logic/backend.js against an in-process KV/bus mock, so the numbers are the engine's
- * own: watch fan-out, scheduling, the sandboxed run, dependency sync and output writes. No hub, no NATS,
+ * own: watch fan-out, scheduling, the sandboxed run, dependency sync and output writes. No hub, no Zenoh,
  * no browser — the real end-to-end path is covered by ext/logic/test/logic\.test.mjs.
  *
  *   node ext/logic/test/logic\.bench.mjs [--json] [--no-timeout]
@@ -10,7 +10,7 @@
  * Reported per scenario: trigger→output latency (p50/p95), rule-runs per second and CPU per trigger.
  * `--no-timeout` sets config.timeoutMs = 0: the engine without Node's per-sample watchdog.
  * Run it before and after a change to the engine; the mock's KV notifications are synchronous, so
- * latencies are a floor for a real hub (which adds NATS delivery and JetStream acks).
+ * latencies are a floor for a real hub (which adds Zenoh delivery and the storage round trip).
  */
 import { activate } from '../backend.js';
 
@@ -120,9 +120,9 @@ function createHarness() {
       return writeCount;
     },
     async putRule(id, record) {
-      const key = `logic.rule.${id}`;
+      const key = `logic/rule/${id}`;
       values.set(key, record);
-      for (const h of ruleHandlers) if (h.pattern === 'logic.rule.*') await h.fn(record, { key, revision: ++revision, initial: false, own: false, deleted: false, previous: undefined });
+      for (const h of ruleHandlers) if (h.pattern === 'logic/rule/*') await h.fn(record, { key, revision: ++revision, initial: false, own: false, deleted: false, previous: undefined });
     },
     /** A client write to a KV key: stores it and notifies matching watchers. */
     emit(key, value) {
@@ -147,12 +147,12 @@ function createHarness() {
   };
 }
 
-const codeFor = ({ deps = 1, outputs = 1, distinct = false, index = 0, outputPrefix = 'bench.out' }) => {
+const codeFor = ({ deps = 1, outputs = 1, distinct = false, index = 0, outputPrefix = 'bench/out' }) => {
   const reads = [];
-  for (let d = 0; d < deps; d++) reads.push(`input['bench.in${distinct ? `.${d}` : ''}']`);
+  for (let d = 0; d < deps; d++) reads.push(`input['bench/in${distinct ? `/${d}` : ''}']`);
   const expr = deps === 1 ? reads[0] : reads.join(' + ');
   const lines = [];
-  for (let o = 0; o < outputs; o++) lines.push(`  '${outputPrefix}.${o}': ${expr} + ${o},`);
+  for (let o = 0; o < outputs; o++) lines.push(`  '${outputPrefix}/${o}': ${expr} + ${o},`);
   return `return {\n${lines.join('\n')}\n};`;
 };
 
@@ -171,7 +171,7 @@ async function start({ rules = 1, deps = 1, outputs = 1, shared = true, enabled 
   });
   const depKeys = [];
   for (let d = 0; d < deps; d++) {
-    const key = `bench.in${shared ? '' : `.${d}`}`;
+    const key = `bench/in${shared ? '' : `/${d}`}`;
     depKeys.push(key);
     h.values.set(key, 0);
   }
@@ -179,7 +179,7 @@ async function start({ rules = 1, deps = 1, outputs = 1, shared = true, enabled 
     await h.putRule(`r${r}`, {
       name: `Rule ${r}`,
       enabled,
-      code: codeFor({ deps, outputs, distinct: !shared, outputPrefix: `bench.out.${r}` }),
+      code: codeFor({ deps, outputs, distinct: !shared, outputPrefix: `bench/out/${r}` }),
     });
   }
   await sleep(60); // the initial run after loading
@@ -248,8 +248,8 @@ const results = [];
 for (const cfg of scenarioConfigs()) {
   const { h, errors, cleanup } = await start(cfg);
   try {
-    const depKey = h.values.has('bench.in') ? 'bench.in' : 'bench.in.0';
-    const outputKeys = Array.from({ length: cfg.rules }, (_, r) => `bench.out.${r}.0`);
+    const depKey = h.values.has('bench/in') ? 'bench/in' : 'bench/in/0';
+    const outputKeys = Array.from({ length: cfg.rules }, (_, r) => `bench/out/${r}/0`);
     // Warm up at the same 12 ms spacing, so the 100 runs/s loop guard never sees a burst.
     for (let i = 0; i < 10; i++) {
       if (cfg.enabled !== false) {

@@ -1,7 +1,7 @@
 /**
  * Extensions panel: every extension's state and control (reload, restart, kill, enable), and — the Services
- * view toggle in the header — every NATS service endpoint in the studio with its request/error stats
- * ($SRV.STATS: the hub, extension backends, pages that serve something). One place for system health.
+ * view toggle in the header — every service endpoint in the studio with its request/error stats
+ * (svc/**: the hub, extension backends, pages that serve something). One place for system health.
  */
 import van from 'vanjs-core';
 import { cx, fmtNum, holdable, iconEl } from '@studio/ui-kit';
@@ -10,7 +10,7 @@ import { t, localized, ownText } from '@studio/i18n';
 import { extensionList, extensionOutputs, onExtensionsChange } from '@studio/extensions';
 import { STATUS_RANK, statusInfo, useStyle } from '../common.js';
 
-export const icon = 'extensions'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'extensions'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'system';
 
 const { div, span, button, input, label } = van.tags;
@@ -27,9 +27,9 @@ function fmtAgo(ts) {
 export function mount(el, ctx) {
   useStyle(ctx);
   let outputs = [];
-  // Extension control is a NATS service of the hub (hub.ext.*), so any NATS client can do the same.
+  // Extension control is a service of the hub (hub/ext/*), so any Zenoh client can do the same.
   const act = (msg, op, data) =>
-    ctx.bus.request(`hub.ext.${op}`, data ?? null, { timeout: 10_000 }).then(
+    ctx.bus.request(`hub/ext/${op}`, data ?? null, { timeout: 10_000 }).then(
       () => ctx.toast?.(msg, 'ok', 2500),
       (err) => ctx.toast?.(err.message, 'error'),
     );
@@ -211,8 +211,8 @@ export function mount(el, ctx) {
 
   const svcTable = createTable({
     label: t('ext.services'),
-    rowKey: (e) => `${e.service}|${e.subject}`,
-    rowVersion: (e) => `${e.service}|${e.subject}|${e.num_requests ?? 0}|${e.num_errors ?? 0}|${e.average_processing_time ?? 0}|${e.last_error ?? ''}`,
+    rowKey: (e) => `${e.service}|${e.key}`,
+    rowVersion: (e) => `${e.service}|${e.key}|${e.num_requests ?? 0}|${e.num_errors ?? 0}|${e.average_processing_time ?? 0}|${e.last_error ?? ''}`,
     empty: t('ext.svcNone'),
     sort: { column: 'service', dir: 1 },
     state: ctx.state,
@@ -231,8 +231,8 @@ export function mount(el, ctx) {
         width: 'minmax(140px, 1.4fr)',
         mono: true,
         sortable: true,
-        value: (e) => e.subject,
-        cell: (e) => e.subject,
+        value: (e) => e.key,
+        cell: (e) => e.key,
         expandable: (e) => !!e.last_error,
         expand: (e) => e.last_error || null,
       },

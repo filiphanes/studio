@@ -114,21 +114,21 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     JSON.stringify({
       savedAt: new Date().toISOString(),
       kv: {
-        [`layout.${layoutId}`]: { id: layoutId, name: 'Schema edit', order: 9, tree },
-        'config.ext.playout': { enabled: true },
-        'channel.playout.main': channel,
-        'playout.input.cam': { name: 'Camera 1', order: 0, kind: 'srt', uri: 'srt://0.0.0.0:9000', mode: 'listener', audio: { gain: 0, delay: 0 } },
-        'playout.input.cam.status': { state: 'idle' },
-        'playout.main.output.out': { name: 'Stream', kind: 'srt', url: 'srt://0.0.0.0:9100', mode: 'listener' },
-        'playout.main.output.out.on': true,
-        'playout.main.layer.30.label': 'Lower',
-        'rundown.active': 'test-list',
+        [`layout/${layoutId}`]: { id: layoutId, name: 'Schema edit', order: 9, tree },
+        'config/ext/playout': { enabled: true },
+        'channel/playout/main': channel,
+        'playout/input/cam': { name: 'Camera 1', order: 0, kind: 'srt', uri: 'srt://0.0.0.0:9000', mode: 'listener', audio: { gain: 0, delay: 0 } },
+        'playout/input/cam/status': { state: 'idle' },
+        'playout/main/output/out': { name: 'Stream', kind: 'srt', url: 'srt://0.0.0.0:9100', mode: 'listener' },
+        'playout/main/output/out/on': true,
+        'playout/main/layer/30/label': 'Lower',
+        'rundown/active': 'test-list',
       },
     }),
   );
   const PORT = await freePort();
   const WS_PORT = await freePort();
-  const hubEnv = { ...process.env, PORT: String(PORT), NATS_PORT: '-1', NATS_WS_PORT: String(WS_PORT), STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0' };
+  const hubEnv = { ...process.env, PORT: String(PORT), ZENOH_PORT: '0', ZENOH_WS_PORT: String(WS_PORT), ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0' };
   const hub = spawn(BIN, [], { env: hubEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   hub.stdout.on('data', (d) => (log += d));
@@ -157,7 +157,7 @@ test('schema table editing: inline scalars, record form popover and writable-onl
   await page.navigate(`http://127.0.0.1:${PORT}/${layoutId}`);
   await until(() => page.eval(`document.readyState === 'complete' && !!studio.engine`), { what: `the shell\n${log}` });
   await until(() => page.eval(`(async () => (await import('/bus-client.js')).bus.status === 'online')()`), { what: 'page bus online' });
-  await until(() => page.eval(`(async () => !!(await import('/schemas.js')).schemaFor('rundown.active') && !!(await import('/schemas.js')).schemaFor('channel.playout.main'))()`), {
+  await until(() => page.eval(`(async () => !!(await import('/schemas.js')).schemaFor('rundown/active') && !!(await import('/schemas.js')).schemaFor('channel/playout/main'))()`), {
     timeout: 20_000,
     what: 'the declared schemas',
   });
@@ -170,9 +170,9 @@ test('schema table editing: inline scalars, record form popover and writable-onl
 
   // ── KV Browser: a scalar schema field edits inline through the schema control ──
   await activate('shell/kv-browser');
-  await until(() => page.eval(`[...document.querySelectorAll('.bi-kv .sc-tbl-row')].some((r) => r.querySelector('.kv-key')?.textContent === 'rundown.active')`), { timeout: 20_000, what: 'the KV rows' });
+  await until(() => page.eval(`[...document.querySelectorAll('.bi-kv .sc-tbl-row')].some((r) => r.querySelector('.kv-key')?.textContent === 'rundown/active')`), { timeout: 20_000, what: 'the KV rows' });
   await page.eval(`(() => {
-    const row = [...document.querySelectorAll('.bi-kv .sc-tbl-row')].find((r) => r.querySelector('.kv-key')?.textContent === 'rundown.active');
+    const row = [...document.querySelectorAll('.bi-kv .sc-tbl-row')].find((r) => r.querySelector('.kv-key')?.textContent === 'rundown/active');
     row.querySelector('.kv-val').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
   })()`);
   await until(() => page.eval(`!!document.querySelector('.bi-kv .kv-val input')`), { what: 'the scalar schema editor' });
@@ -182,14 +182,14 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   })()`);
-  await until(async () => (await valueOf('rundown.active')) === 'next-list', { what: 'the scalar schema write' });
+  await until(async () => (await valueOf('rundown/active')) === 'next-list', { what: 'the scalar schema write' });
 
   // A read-only declared value is not an edit target at all (no pencil, no editor on double-click).
-  await until(() => page.eval(`[...document.querySelectorAll('.bi-kv .sc-tbl-row')].some((r) => r.querySelector('.kv-key')?.textContent === 'playout.input.cam.status')`), {
+  await until(() => page.eval(`[...document.querySelectorAll('.bi-kv .sc-tbl-row')].some((r) => r.querySelector('.kv-key')?.textContent === 'playout/input/cam/status')`), {
     what: 'the read-only KV row',
   });
   const readOnlyCell = await page.eval(`(() => {
-    const row = [...document.querySelectorAll('.bi-kv .sc-tbl-row')].find((r) => r.querySelector('.kv-key')?.textContent === 'playout.input.cam.status');
+    const row = [...document.querySelectorAll('.bi-kv .sc-tbl-row')].find((r) => r.querySelector('.kv-key')?.textContent === 'playout/input/cam/status');
     const cell = row?.querySelector('.kv-val');
     if (!cell) return null;
     const editable = cell.classList.contains('sc-edit');
@@ -202,7 +202,7 @@ test('schema table editing: inline scalars, record form popover and writable-onl
 
   // ── KV Browser: an object opens the schema record form in a popover ──
   await page.eval(`(() => {
-    const row = [...document.querySelectorAll('.bi-kv .sc-tbl-row')].find((r) => r.querySelector('.kv-key')?.textContent === 'channel.playout.main');
+    const row = [...document.querySelectorAll('.bi-kv .sc-tbl-row')].find((r) => r.querySelector('.kv-key')?.textContent === 'channel/playout/main');
     row.querySelector('.kv-val').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
   })()`);
   await until(() => page.eval(`!!document.querySelector('.sc-tbl-edit-pop:popover-open .sf-form input[id$="-name"]')`), { what: 'the record form popover' });
@@ -212,7 +212,7 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     input.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('.sc-tbl-edit-pop:popover-open .sc-tbl-edit-actions .sc-btn-primary').click();
   })()`);
-  await until(async () => (await valueOf('channel.playout.main'))?.name === 'Program A', { what: 'the record form write' });
+  await until(async () => (await valueOf('channel/playout/main'))?.name === 'Program A', { what: 'the record form write' });
 
   // ── Channels: a text cell and a numeric cell inline edit from their schemas ──
   await activate('playout/channels');
@@ -228,7 +228,7 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   })()`);
-  await until(async () => (await valueOf('channel.playout.main'))?.name === 'Program B', { what: 'the channel name write' });
+  await until(async () => (await valueOf('channel/playout/main'))?.name === 'Program B', { what: 'the channel name write' });
 
   await until(() => page.eval(`!!document.querySelector('.ch-tbl [data-channel-width]')`), { what: 'the channel width cell' });
   await page.eval(`(() => {
@@ -242,7 +242,7 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   })()`);
-  await until(async () => (await valueOf('channel.playout.main'))?.width === 1280, { what: 'the channel width write' });
+  await until(async () => (await valueOf('channel/playout/main'))?.width === 1280, { what: 'the channel width write' });
 
   // ── Inputs: the kind is a schema enum select and writes the record ──
   await activate('playout/inputs');
@@ -258,7 +258,7 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   })()`);
-  await until(async () => (await valueOf('playout.input.cam'))?.name === 'Camera A', { what: 'the input name write' });
+  await until(async () => (await valueOf('playout/input/cam'))?.name === 'Camera A', { what: 'the input name write' });
   await until(() => page.eval(`!!document.querySelector('.pi-tbl .sc-tbl-row .sc-cell:nth-child(2)')`), { what: 'the input kind cell' });
   await page.eval(`(() => {
     const cell = document.querySelector('.pi-tbl .sc-tbl-row .sc-cell:nth-child(2)');
@@ -270,7 +270,7 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     select.value = 'rtsp';
     select.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
-  await until(async () => (await valueOf('playout.input.cam'))?.kind === 'rtsp', { what: 'the input kind write' });
+  await until(async () => (await valueOf('playout/input/cam'))?.kind === 'rtsp', { what: 'the input kind write' });
 
   // ── Outputs: the name cell edits the output record ──
   await activate('playout/outputs');
@@ -286,7 +286,7 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   })()`);
-  await until(async () => (await valueOf('playout.main.output.out'))?.name === 'Stream A', { what: 'the output name write' });
+  await until(async () => (await valueOf('playout/main/output/out'))?.name === 'Stream A', { what: 'the output name write' });
 
   // ── Layers: the label cell is a schema edit of the layer's own key ──
   await activate('playout/layers');
@@ -299,7 +299,7 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   })()`);
-  await until(async () => (await valueOf('playout.main.layer.30.label')) === 'Lower third', { what: 'the layer label write' });
+  await until(async () => (await valueOf('playout/main/layer/30/label')) === 'Lower third', { what: 'the layer label write' });
 
   assert.deepEqual(page.errors(), [], `no console errors: ${page.errors().join('\n')}`);
 });

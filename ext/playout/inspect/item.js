@@ -77,26 +77,26 @@ export function mount(container, ctx) {
   container.append(root);
 
   // The media channels a media input can follow; a change rebuilds an open input form unless the operator is typing.
-  const offMedia = ctx.kv.watch('channel.media.*', (key, value) => {
-    const m = /^channel\.media\.([^.]+)$/.exec(key);
+  const offMedia = ctx.kv.watch('channel/media/*', (key, value) => {
+    const m = /^channel\/media\/([^\/]+)$/.exec(key);
     if (!m) return;
     if (value === undefined) mediaChannels.delete(m[1]);
     else mediaChannels.set(m[1], value);
     if (!disposed && selection.get().kind === 'input' && !body.contains(document.activeElement)) renderSelection();
   });
 
-  // The hub machine's monitors as the engine counts them (`gst.status.display.screens`, left to right): a screen
+  // The hub machine's monitors as the engine counts them (`gst/status` field `display.screens`, left to right): a screen
   // output's display picker. A changed list rebuilds an open screen output form unless the operator is typing.
   let screens = [];
   let screensSig = '[]';
-  const offDisplays = ctx.kv.watch('gst.status', (_key, value) => {
+  const offDisplays = ctx.kv.watch('gst/status', (_key, value) => {
     const list = isObj(value?.display) && Array.isArray(value.display.screens) ? value.display.screens.filter(isObj) : [];
     const sig = JSON.stringify(list.map((s) => [s.name, s.x, s.y, s.width, s.height, s.primary]));
     if (sig === screensSig) return;
     screens = list;
     screensSig = sig;
     const cur = selection.get();
-    const record = cur.kind === 'output' ? ctx.kv.get(`playout.${cur.channel}.output.${cur.id}`) : null;
+    const record = cur.kind === 'output' ? ctx.kv.get(`playout/${cur.channel}/output/${cur.id}`) : null;
     if (!disposed && isObj(record) && record.kind === 'screen' && !body.contains(document.activeElement)) renderSelection();
   });
 
@@ -120,7 +120,7 @@ export function mount(container, ctx) {
   const sanitize = (s) => String(s).replace(/[^a-z0-9_-]+/gi, '-');
 
   const channelName = () => {
-    const rec = records.get(`channel.playout.${sel.channel}`);
+    const rec = records.get(`channel/playout/${sel.channel}`);
     return isObj(rec) && rec.name ? String(rec.name) : sel.channel ?? '';
   };
 
@@ -133,7 +133,7 @@ export function mount(container, ctx) {
     let name = '';
     let sub = '';
     if (sel.kind === 'channel') {
-      const rec = records.get(`channel.playout.${sel.channel}`);
+      const rec = records.get(`channel/playout/${sel.channel}`);
       kind = t('schemas.channel');
       name = String(rec?.name ?? sel.channel ?? '');
       const format = [];
@@ -143,10 +143,10 @@ export function mount(container, ctx) {
       if (Number.isInteger(rec?.audioChannels)) format.push(`${rec.audioChannels} ch`);
       sub = format.join(' · ');
     } else if (sel.kind === 'input') {
-      const key = `playout.input.${sel.id}`;
+      const key = `playout/input/${sel.id}`;
       const rec = records.get(key);
-      const status = records.get(`${key}.status`);
-      const tally = records.get(`${key}.tally`);
+      const status = records.get(`${key}/status`);
+      const tally = records.get(`${key}/tally`);
       kind = t('schemas.input');
       name = String(rec?.name ?? sel.id ?? '');
       const state = isObj(status) && typeof status.state === 'string' ? status.state : null;
@@ -155,10 +155,10 @@ export function mount(container, ctx) {
       if (state === 'error' || state === 'lost') headSub.classList.add('error');
       else if (tallyNow.level) headSub.classList.add(tallyNow.level);
     } else if (sel.kind === 'output') {
-      const key = `playout.${sel.channel}.output.${sel.id}`;
+      const key = `playout/${sel.channel}/output/${sel.id}`;
       const rec = records.get(key);
-      const status = records.get(`${key}.status`);
-      const on = records.get(`${key}.on`) === true;
+      const status = records.get(`${key}/status`);
+      const on = records.get(`${key}/on`) === true;
       kind = t('schemas.output');
       name = String(rec?.name ?? sel.id ?? '');
       const state = isObj(status) && typeof status.state === 'string' ? status.state : on ? 'starting' : 'idle';
@@ -169,13 +169,13 @@ export function mount(container, ctx) {
       else if (state === 'live') headSub.classList.add('live');
     } else if (sel.kind === 'layer') {
       kind = `${t('inspector.layer')} ${sel.id}`;
-      const label = records.get(`playout.${sel.channel}.layer.${sel.id}.label`);
+      const label = records.get(`playout/${sel.channel}/layer/${sel.id}/label`);
       name = typeof label === 'string' ? label.trim() : '';
       sub = channelName();
     } else if (sel.kind === 'master') {
       kind = t('audio.master');
       name = channelName();
-      const db = records.get(`playout.${sel.channel}.master`);
+      const db = records.get(`playout/${sel.channel}/master`);
       sub = Number.isFinite(Number(db)) ? `${Number(db) > 0 ? '+' : ''}${Number(db).toFixed(1)} dB` : '';
     }
     headKind.textContent = kind;
@@ -183,7 +183,7 @@ export function mount(container, ctx) {
     if (sub) headSub.textContent = sub;
   }
 
-  /** The PGM/PVW halves of `playout.input.<i>.tally` in the panel's short labels, with the live colour. */
+  /** The PGM/PVW halves of `playout/input/<i>/tally` in the panel's short labels, with the live colour. */
   function tallyOf(tally) {
     if (!isObj(tally)) return { text: '', level: null };
     const program = Array.isArray(tally.program) ? tally.program.filter(Boolean) : [];
@@ -211,7 +211,7 @@ export function mount(container, ctx) {
   /** Follow every key of one record prefix (a layer's parameters, its live record included). */
   function watchPrefix(prefix) {
     offs.push(
-      ctx.kv.watch(`${prefix}.>`, (key, value) => {
+      ctx.kv.watch(`${prefix}/**`, (key, value) => {
         records.set(key, value);
         if (value !== undefined && !pending.has(key)) editors.get(key)?.set(value);
         updateHead();
@@ -221,18 +221,18 @@ export function mount(container, ctx) {
 
   /**
    * The live level of one layer of a channel (or 'master'), as recordForm's `level`: a subscribe function fed the
-   * louder of the two peaks in dBFS from `playout.<c>.meter` (25 Hz). The frame holds the layers of
-   * `playout.<c>.live.layers` in ascending order, then the master; a frame whose size does not fit that list is
+   * louder of the two peaks in dBFS from `playout/<c>/meter` (25 Hz). The frame holds the layers of
+   * `playout/<c>/live/layers` in ascending order, then the master; a frame whose size does not fit that list is
    * skipped. The level is taken after the layer's processing and fader: the engine has no pre-processing meter.
    * Released with the selection.
    */
   function levelSource(channel, which) {
     const listeners = new Set();
     let layers = [];
-    const offLive = ctx.kv.watch(`playout.${channel}.live`, (_key, v) => {
+    const offLive = ctx.kv.watch(`playout/${channel}/live`, (_key, v) => {
       layers = Array.isArray(v?.layers) ? v.layers.filter(Number.isInteger).sort((x, y) => x - y) : [];
     });
-    const offMeter = ctx.bus.subscribe(`playout.${channel}.meter`, (frame) => {
+    const offMeter = ctx.bus.subscribe(`playout/${channel}/meter`, (frame) => {
       if (!listeners.size) return;
       const m = parseMeterFrame(frame);
       if (!m) return;
@@ -366,7 +366,7 @@ export function mount(container, ctx) {
           changed = true;
         }
         // The media channels a media input can follow; the picker lists the channel records the Media extension
-        // owns. It is built from the catalog and the `channel.media.*` watch, not from the record, so it exists
+        // owns. It is built from the catalog and the `channel/media/*` watch, not from the record, so it exists
         // before the record's first watch delivery.
         if (isObj(properties.channel)) {
           const list = [...mediaChannels.entries()].sort(
@@ -441,42 +441,42 @@ export function mount(container, ctx) {
       return;
     }
     if (sel.kind === 'channel') {
-      const key = `channel.playout.${sel.channel}`;
+      const key = `channel/playout/${sel.channel}`;
       if (!sel.channel) return;
       watch(key, { clear: true });
       recordSection(key, t('schemas.channel'));
       return;
     }
     if (sel.kind === 'input') {
-      const key = `playout.input.${sel.id}`;
+      const key = `playout/input/${sel.id}`;
       watch(key, { clear: true });
-      watch(`${key}.status`, { set: false });
-      watch(`${key}.tally`, { set: false });
+      watch(`${key}/status`, { set: false });
+      watch(`${key}/tally`, { set: false });
       inputSection(key);
       return;
     }
     // Outputs, layers and the master belong to a channel: its name is part of the head's readout. A removed
     // channel takes its selection with it (there is nothing left to edit).
-    watch(`channel.playout.${sel.channel}`, { set: false, clear: true });
+    watch(`channel/playout/${sel.channel}`, { set: false, clear: true });
     if (sel.kind === 'output') {
-      const key = `playout.${sel.channel}.output.${sel.id}`;
+      const key = `playout/${sel.channel}/output/${sel.id}`;
       watch(key, { clear: true });
-      watch(`${key}.on`, { set: false });
-      watch(`${key}.status`, { set: false });
+      watch(`${key}/on`, { set: false });
+      watch(`${key}/status`, { set: false });
       outputSection(key);
     } else if (sel.kind === 'layer') {
       if (!Number.isInteger(sel.id) || sel.id < 1) return;
-      const prefix = `playout.${sel.channel}.layer.${sel.id}`;
+      const prefix = `playout/${sel.channel}/layer/${sel.id}`;
       watchPrefix(prefix);
-      labelSection(`${prefix}.label`);
+      labelSection(`${prefix}/label`);
       // A layer picked in Audio opens on its sound first; the same layer picked in Layers opens on its picture.
       const order = sel.focus === 'audio' ? [...AUDIO_RECORDS, ...LAYER_RECORDS.filter((p) => !AUDIO_RECORDS.includes(p))] : LAYER_RECORDS;
       const level = levelSource(sel.channel, sel.id);
-      for (const prop of order) recordSection(`${prefix}.${prop}`, t(`schemas.layer.${prop}`), { level });
+      for (const prop of order) recordSection(`${prefix}/${prop}`, t(`schemas.layer.${prop}`), { level });
     } else if (sel.kind === 'master') {
-      watch(`playout.${sel.channel}.master`, { set: false });
-      watch(`playout.${sel.channel}.masterProcessor`);
-      recordSection(`playout.${sel.channel}.masterProcessor`, t('schemas.masterProcessor'));
+      watch(`playout/${sel.channel}/master`, { set: false });
+      watch(`playout/${sel.channel}/masterProcessor`);
+      recordSection(`playout/${sel.channel}/masterProcessor`, t('schemas.masterProcessor'));
     }
     updateHead();
   }
@@ -484,7 +484,7 @@ export function mount(container, ctx) {
   // The capture devices are the backend's catalog; a form already open when they arrive is rebuilt only if the
   // operator is not typing in it (a rebuild would drop focus).
   ctx.bus
-    .request('playout.schema', {}, { timeout: 2000 })
+    .request('playout/schema', {}, { timeout: 2000 })
     .then((reply) => {
       if (disposed) return;
       if (Array.isArray(reply?.devices)) devices = reply.devices.filter((d) => isObj(d) && typeof d.id === 'string' && d.id);

@@ -111,7 +111,8 @@ function cdp(wsUrl) {
 async function startHub({ seed }, attempt = 0) {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-kv-'));
   await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-  await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ savedAt: new Date().toISOString(), kv: seed }));
+  // format 2: the key-expression state (core/src/persist.rs FORMAT); without it the hub migrates the seed as a pre-Zenoh file.
+  await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, savedAt: new Date().toISOString(), kv: seed }));
   await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
   const PORT = await freePort();
   let log = '';
@@ -119,8 +120,10 @@ async function startHub({ seed }, attempt = 0) {
     env: {
       ...process.env,
       PORT: String(PORT),
-      NATS_PORT: '-1',
-      NATS_WS_PORT: '-1',
+      ZENOH_PORT: '0',
+      ZENOH_WS_PORT: '0',
+      ZENOH_REST_PORT: '0',
+      ZENOH_SCOUTING: '0',
       STUDIO_MDNS: '0',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
@@ -160,13 +163,13 @@ test(
   async (t) => {
     const hub = await startHub({
       seed: {
-        'layout.kv-test': {
+        'layout/kv-test': {
           id: 'kv-test',
           name: 'KV test',
           order: 9,
           tree: { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'shell/kv-browser' }], activePanel: 't1' },
         },
-        'channel.media.program': { name: 'Program', kind: 'any' },
+        'channel/media/program': { name: 'Program', kind: 'any' },
       },
     });
     const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
@@ -204,7 +207,7 @@ test(
     await page.eval(`localStorage.setItem('studio.lang', 'en')`);
     await page.navigate(`http://127.0.0.1:${hub.port}/kv-test`);
 
-    const rowExpr = `[...document.querySelectorAll('.sc-tbl-row')].find((r) => r.textContent.includes('channel.media.program'))`;
+    const rowExpr = `[...document.querySelectorAll('.sc-tbl-row')].find((r) => r.textContent.includes('channel/media/program'))`;
     await until(() => page.eval(`!!${rowExpr}`), { what: 'the KV row' });
     await page.eval(`(() => { const r = ${rowExpr}; r.scrollIntoView({ block: 'center' }); (r.querySelector('.kv-val') ?? r.querySelectorAll('.sc-cell')[2]).click(); })()`);
     try {
@@ -228,13 +231,13 @@ test(
 
     // A form edit writes the merged instance record; the media backend keeps it.
     await page.eval(`(() => { const i = [...document.querySelectorAll('.bi-kv-detail input')].find((i) => i.value === 'Program'); i.focus(); i.value = 'Program HD'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('channel.media.program'))?.name === 'Program HD', { what: 'the KV write' });
+    await until(async () => (await bus.kv.fetch('channel/media/program'))?.name === 'Program HD', { what: 'the KV write' });
     await wait(300);
     assert.equal(await page.eval(`document.activeElement?.value`), 'Program HD', 'the echo does not move focus or overwrite the typing');
 
     // An external write appears in the open form (focus is elsewhere).
     await page.eval(`document.activeElement?.blur()`);
-    await bus.kv.put('channel.media.program', { name: 'External', kind: 'video' });
+    await bus.kv.put('channel/media/program', { name: 'External', kind: 'video' });
     await until(() => page.eval(`[...document.querySelectorAll('.bi-kv-detail input')].some((i) => i.value === 'External')`), { what: 'the external value in the form' });
 
     // JSON mode shows the same record; Form mode comes back.
@@ -244,7 +247,7 @@ test(
     await until(() => page.eval(`document.querySelectorAll('.bi-kv-detail .sc-field').length >= 2`), { what: 'the form view again' });
 
     // The OGraf renderer instance (numeric fields, defaults) renders from the same schema machinery.
-    const renderers = `[...document.querySelectorAll('.sc-tbl-row')].find((r) => r.textContent.includes('channel.ograf.main'))`;
+    const renderers = `[...document.querySelectorAll('.sc-tbl-row')].find((r) => r.textContent.includes('channel/ograf/main'))`;
     await until(() => page.eval(`!!${renderers}`), { what: 'the renderers row' });
     await page.eval(`(() => { const r = ${renderers}; r.scrollIntoView({ block: 'center' }); (r.querySelector('.kv-val') ?? r.querySelectorAll('.sc-cell')[2]).click(); })()`);
     await until(() => page.eval(`document.querySelectorAll('.bi-kv-detail input[type=number]').length >= 3`), { what: 'the numeric schema form' });

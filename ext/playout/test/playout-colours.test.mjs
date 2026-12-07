@@ -1,5 +1,5 @@
 /**
- * Colour inputs browser test: a colour source is an ordinary `playout.input.<i>` record (`kind: "color"`), so the
+ * Colour inputs browser test: a colour source is an ordinary `playout/input/<i>` record (`kind: "color"`), so the
  * Inputs panel adds it, the Inspector recolours it and the Switcher lists it as a source with a swatch and takes it
  * as the normal input producer. Removing the record removes the source.
  *
@@ -51,15 +51,15 @@ test(
       width: 1400,
       height: 900,
       seed: {
-        'config.ext.playout': { enabled: true },
-        'layout.playout-colours': { id: 'playout-colours', name: 'Playout colours', order: 0, tree },
-        'channel.playout.main': channel,
-        'playout.main.layer.10.label': 'Bus',
-        'playout.main.layer.10.producer': { type: 'color', color: '#000000' },
-        'playout.main.layer.10.on': true,
-        'playout.main.layer.10.live': { producer: { type: 'color', color: '#000000' }, next: null, visible: true, inputs: [], transition: null, fade: null, tweens: {} },
-        'playout.input.red': { name: 'Red', order: 0, kind: 'color', color: '#ff0000', audio: { gain: 0, delay: 0 } },
-        'playout.input.blue': { name: 'Blue', order: 1, kind: 'color', color: '#0000ff', audio: { gain: 0, delay: 0 } },
+        'config/ext/playout': { enabled: true },
+        'layout/playout-colours': { id: 'playout-colours', name: 'Playout colours', order: 0, tree },
+        'channel/playout/main': channel,
+        'playout/main/layer/10/label': 'Bus',
+        'playout/main/layer/10/producer': { type: 'color', color: '#000000' },
+        'playout/main/layer/10/on': true,
+        'playout/main/layer/10/live': { producer: { type: 'color', color: '#000000' }, next: null, visible: true, inputs: [], transition: null, fade: null, tweens: {} },
+        'playout/input/red': { name: 'Red', order: 0, kind: 'color', color: '#ff0000', audio: { gain: 0, delay: 0 } },
+        'playout/input/blue': { name: 'Blue', order: 1, kind: 'color', color: '#0000ff', audio: { gain: 0, delay: 0 } },
       },
     });
 
@@ -76,7 +76,7 @@ test(
     // A program take writes the ordinary input producer.
     await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:red"]').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`);
     await until(async () => {
-      const v = await bus.kv.fetch('playout.main.layer.10.producer');
+      const v = await bus.kv.fetch('playout/main/layer/10/producer');
       return v?.type === 'input' && v.input === 'red';
     }, { what: 'the red take' });
 
@@ -85,21 +85,21 @@ test(
     await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'Colour')`), { what: 'the colour add item' });
     await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'Colour').click()`);
     const added = await until(async () => {
-      for (const key of await bus.kv.keys('playout.input.>')) {
+      for (const key of await bus.kv.keys('playout/input/**')) {
         const rec = await bus.kv.fetch(key);
-        if (rec?.kind === 'color' && !['red', 'blue'].includes(key.slice('playout.input.'.length))) return { key, rec };
+        if (rec?.kind === 'color' && !['red', 'blue'].includes(key.slice('playout/input/'.length))) return { key, rec };
       }
       return null;
     }, { timeout: 10_000, what: 'the added colour input' });
-    const addedId = added.key.slice('playout.input.'.length);
+    const addedId = added.key.slice('playout/input/'.length);
     assert.equal(added.rec.color, '#ff0000');
     assert.equal(added.rec.name, 'Colour 1');
     assert.deepEqual(added.rec.audio, { gain: 0, delay: 0 });
     assert.equal(Number.isInteger(added.rec.order), true);
 
     // The new row is selected; the Inspector recolours it.
-    await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record="playout.input.${addedId}"] input[id$="-color"]')`), { timeout: 10_000, what: 'the colour field' });
-    await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record="playout.input.${addedId}"] input[id$="-color"]'); i.value = '#ffaa00'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record="playout/input/${addedId}"] input[id$="-color"]')`), { timeout: 10_000, what: 'the colour field' });
+    await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record="playout/input/${addedId}"] input[id$="-color"]'); i.value = '#ffaa00'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch(added.key))?.color === '#ffaa00', { timeout: 5000, what: 'the colour write' });
 
     // The Switcher's source follows the record: a new button, the new label and swatch.
@@ -108,7 +108,7 @@ test(
     assert.equal(await swatch(addedId), 'rgb(255, 170, 0)');
     await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:${addedId}"]').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`);
     await until(async () => {
-      const v = await bus.kv.fetch('playout.main.layer.10.producer');
+      const v = await bus.kv.fetch('playout/main/layer/10/producer');
       return v?.type === 'input' && v.input === addedId;
     }, { what: 'the added colour take' });
 

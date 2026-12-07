@@ -1,8 +1,8 @@
 /**
  * Channels (ctx.channels): the named, operator-created units of an extension — media channels, OGraf
- * renderers, playout programs, display windows. Each is one KV record `channel.<ext>.<id>` ({ name?, order?, …its
+ * renderers, playout programs, display windows. Each is one KV record `channel/<ext>/<id>` ({ name?, order?, …its
  * config }), persisted by the hub. Any client adds, edits or removes a channel by writing or deleting that key;
- * the backend brings it up or down. The channel's parameters live under `<ext>.<id>.…` (media.main.file), so
+ * the backend brings it up or down. The channel's parameters live under `<ext>/<id>/…` (media/main/file), so
  * every channel of every extension is addressed the same way.
  *
  *   ctx.channels.watch((id, config | undefined, meta) => …) → off   current channels first (meta.initial);
@@ -15,18 +15,18 @@
  *
  * Listeners run one at a time in KV order (an async listener finishes before the next change is handled), so
  * bringing a channel up and taking it down never interleave. The same pipeline as ctx.params checks a record
- * against the manifest's `channel.<id>.*` schema: a coercible one is corrected, an invalid one (or one whose
- * listener throws) is put back with `event.<id>.error` and a CAS restore, or removed when it never had a good
+ * against the manifest's `channel/<id>/*` schema: a coercible one is corrected, an invalid one (or one whose
+ * listener throws) is put back with `event/<id>/error` and a CAS restore, or removed when it never had a good
  * value. A deleted channel takes its parameters with it: once the listeners have run, every key under
- * `<ext>.<id>.` is deleted — unless a listener kept the channel by writing its record back (OGraf refuses to
+ * `<ext>/<id>/` is deleted — unless a listener kept the channel by writing its record back (OGraf refuses to
  * remove a renderer that still has sources), and never when the deletion was rejected or restored.
  *
- * Some ids are not channels at all: every literal second segment of the manifest's `<id>.…` property patterns
- * (and of a per-channel stream subject `<id>.<seg>.*`) is reserved (see `reservedChannelIds`) because it names
- * an extension-level collection — `input` in `playout.input.>`, `presets` in `ograf.presets.*`. A channel of
+ * Some ids are not channels at all: every literal second chunk of the manifest's `<id>/…` property patterns
+ * (and of a per-channel stream key `<id>/<seg>/*`) is reserved (see `reservedChannelIds`) because it names
+ * an extension-level collection — `input` in `playout/input/**`, `presets` in `ograf/presets/*`. A channel of
  * that name would have its purge delete the collection, so a write to
- * `channel.<id>.<reserved>` is rejected before any listener runs (the record is removed, `event.<id>.error` with
- * `code: "reserved"`), and the purge never touches `<id>.<reserved>.>`.
+ * `channel/<id>/<reserved>` is rejected before any listener runs (the record is removed, `event/<id>/error` with
+ * `code: "reserved"`), and the purge never touches `<id>/<reserved>/**`.
  */
 import { createValues } from './values.js';
 
@@ -35,12 +35,12 @@ const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 /**
  * The channel ids a manifest reserves (a `Set` of strings).
  *
- * - Every `properties` pattern `<id>.<seg>.…` whose second segment `<seg>` is a literal (not `*` or `>`):
- *   `<seg>` names an extension-level collection (`playout.input.>`, `ograf.presets.*`), so a channel of
+ * - Every `properties` pattern `<id>/<seg>/…` whose second chunk `<seg>` is a literal (not `*` or `**`):
+ *   `<seg>` names an extension-level collection (`playout/input/**`, `ograf/presets/*`), so a channel of
  *   that name would have its purge delete the collection.
- * - Every stream `events.<name>.subject` pattern `<id>.<seg>.<field>` whose second segment is a literal and
+ * - Every stream `events.<name>.key` pattern `<id>/<seg>/<field>` whose second chunk is a literal and
  *   whose third is a wildcard: the stream is per-`<seg>`, so a channel named `<seg>` would share the
- *   namespace. An extension-wide stream with two tokens (`playout.stats`) does not reserve a channel id.
+ *   namespace. An extension-wide stream with two chunks (`playout/stats`) does not reserve a channel id.
  *
  * Exported for panels, which hold the same resolved manifest (`/ext/<id>/manifest.json`) and must not offer
  * a reserved name.
@@ -51,20 +51,20 @@ export function reservedChannelIds(manifest) {
   const properties = manifest?.properties;
   if (typeof id !== 'string' || !id || typeof properties !== 'object' || properties === null) return out;
   for (const pattern of Object.keys(properties)) {
-    const segs = String(pattern).split('.');
+    const segs = String(pattern).split('/');
     const seg = segs[1];
-    if (segs[0] !== id || segs.length < 2 || !seg || seg === '*' || seg === '>') continue;
+    if (segs[0] !== id || segs.length < 2 || !seg || seg === '*' || seg === '**') continue;
     out.add(seg);
   }
   const events = manifest?.events;
   if (typeof events === 'object' && events !== null) {
     for (const event of Object.values(events)) {
-      const subject = event?.subject;
-      if (typeof subject !== 'string') continue;
-      const segs = subject.split('.');
+      const key = event?.key;
+      if (typeof key !== 'string') continue;
+      const segs = key.split('/');
       const seg = segs[1];
-      const perChannel = segs.length >= 3 && (segs[2] === '*' || segs[2] === '>');
-      if (segs[0] !== id || !seg || seg === '*' || seg === '>' || !perChannel) continue;
+      const perChannel = segs.length >= 3 && (segs[2] === '*' || segs[2] === '**');
+      if (segs[0] !== id || !seg || seg === '*' || seg === '**' || !perChannel) continue;
       out.add(seg);
     }
   }
@@ -72,12 +72,12 @@ export function reservedChannelIds(manifest) {
 }
 
 export function createChannels({ id, kv, warn = console.warn, properties = {}, events, params }) {
-  const prefix = `channel.${id}.`;
+  const prefix = `channel/${id}/`;
   // `params` is a createParams instance (or its values core): the helpers then share the manifest schema
   // entries, own-write echoes and CAS restores. A standalone caller passes `properties`/`events` instead.
   const state = params?.values ?? params ?? createValues({ id, kv, events, properties, warn });
   const report = events ?? state.events;
-  const reserved = reservedChannelIds({ id, properties }); // ids naming `<id>.<seg>.…` collections, never channels
+  const reserved = reservedChannelIds({ id, properties }); // ids naming `<id>/<seg>/…` collections, never channels
   const listeners = new Set();
   let queue = Promise.resolve();
   let started = null;
@@ -103,9 +103,9 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
   };
   /** A deleted channel's parameters go with it, unless a listener put the record back. */
   const purge = async (instanceId) => {
-    if (reserved.has(instanceId)) return; // `<id>.<reserved>.>` is the extension's own collection, not parameters
+    if (reserved.has(instanceId)) return; // `<id>/<reserved>/**` is the extension's own collection, not parameters
     if ((await kv.get(`${prefix}${instanceId}`)) !== undefined) return;
-    const keys = await kv.keys(`${id}.${instanceId}.>`);
+    const keys = await kv.keys(`${id}/${instanceId}/**`);
     await Promise.allSettled(keys.map((key) => kv.delete(key)));
   };
   async function apply(key, value, meta) {
@@ -178,7 +178,7 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
      */
     async seed(defaults) {
       await ready();
-      // Read the bucket, not the applied cache: a record another client (or a previous seed) just wrote may
+      // Read the storage, not the applied cache: a record another client (or a previous seed) just wrote may
       // not have reached the watch queue yet.
       const existing = await kv.keys(`${prefix}*`);
       if (existing.length) {

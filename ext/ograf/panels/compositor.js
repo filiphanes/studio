@@ -9,7 +9,7 @@
  *   arrow keys      nudge 1 px (Shift: 10 px) · Esc deselects · right-click: fit, center, order, hide
  * Click selects the topmost source under the pointer (shared with Sources and Inspector).
  */
-export const icon = 'compositor'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'compositor'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
 import { openMenu } from '@studio/ui-kit';
 import { draggedGraphic, hasGraphicDrop, ograf, sourcesOf, RENDERER_PAGE } from '../common.js';

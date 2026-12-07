@@ -1,11 +1,10 @@
 /**
  * The playout interface as pure functions over the manifest and plain values: key
  * classification and the id rules, the full-root schema check of a write, the per-type producer check (a
- * producer is one object with a `type`, never a oneOf), the default channels, the `playout.schema` replies
+ * producer is one object with a `type`, never a oneOf), the default channels, the `playout/schema` replies
  * for `x-ui.remote`. No bus, no KV, no filesystem: backend.js wires it.
  */
 import { coerce, deref, isReadOnly, matchSchema, schemaEntries } from '../../../public/schema-registry.js';
-import { isValidSubject } from '../../../public/subject.js';
 import { deviceModes, outputRecordProblem, inputRecordProblem } from './templates.js';
 import { routeCycleProblem } from './routes.js';
 
@@ -20,8 +19,8 @@ export const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 export const LAYER_RE = /^[1-9][0-9]{0,8}$/;
 /**
  * Input ids that would make the input record or one of its outputs collide with a channel-level key. Reserve the
- * structural words as a group: `playout.input.stinger` is also `playout.*.stinger`, and `playout.input.output.status`
- * is also `playout.*.output.*`. Wildcard specificity alone cannot make those addresses unambiguous to every client.
+ * structural words as a group: `playout/input/stinger` is also `playout/*\/stinger`, and `playout/input/output/status`
+ * is also `playout/*\/output/*`. Wildcard specificity alone cannot make those addresses unambiguous to every client.
  */
 export const RESERVED_INPUT_IDS = Object.freeze(['layer', 'output', 'master', 'masterProcessor', 'live', 'stinger']);
 
@@ -39,13 +38,13 @@ export const PRODUCER_TYPES = Object.freeze(Object.keys(PRODUCER_FIELDS));
 export const DEFAULT_CHANNEL = Object.freeze({ name: 'Program', width: 1920, height: 1080, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: true });
 
 /**
- * What a `playout.…` key addresses: `{ kind: 'input', input, prop }`,
+ * What a `playout/…` key addresses: `{ kind: 'input', input, prop }`,
  * `{ kind: 'channel', channel, prop }` (master, live), `{ kind: 'layer', channel, layer, prop }`,
  * `{ kind: 'output', channel, output, prop }` (prop null for the record), `{ kind: 'other' }`, or null for a key
- * outside `playout.`. Only the shape is read here; `keyProblem` judges the ids.
+ * outside `playout/`. Only the shape is read here; `keyProblem` judges the ids.
  */
 export function parseKey(key) {
-  const t = String(key ?? '').split('.');
+  const t = String(key ?? '').split('/');
   if (t[0] !== 'playout' || t.length < 2) return null;
   if (t[1] === 'input' && (t.length === 3 || t.length === 4)) return { kind: 'input', input: t[2], prop: t[3] ?? null };
   if (t.length === 3) return { kind: 'channel', channel: t[1], prop: t[2] };
@@ -84,7 +83,7 @@ export function producerProblem(value) {
 /**
  * The manifest's resolvable schemas: `check(key, value)` validates a write against its schema with the
  * manifest-wide `$defs` (the full root, so `$ref`s resolve) and returns the blocking errors; `entry(key)` is the
- * matched entry; `writable` lists the property patterns under `playout.` a client may write.
+ * matched entry; `writable` lists the property patterns under `playout/` a client may write.
  */
 export function createSchemas(manifest) {
   const entries = schemaEntries([manifest]);
@@ -92,7 +91,7 @@ export function createSchemas(manifest) {
   return {
     entries,
     entry,
-    writable: entries.filter((e) => e.kind === 'kv' && e.pattern.startsWith('playout.') && !isReadOnly(e.schema)).map((e) => e.pattern),
+    writable: entries.filter((e) => e.kind === 'kv' && e.pattern.startsWith('playout/') && !isReadOnly(e.schema)).map((e) => e.pattern),
     check(key, value) {
       const e = entry(key);
       return e ? coerce(value, e.schema, e.root).errors : [];
@@ -160,7 +159,7 @@ const named = (pairs) => Object.fromEntries(pairs.map(([id, rec]) => [id, String
  */
 export function producerSchema(manifest, prop, type, { inputs = [], channels = [] } = {}) {
   const base = clone(manifest.$defs.producer);
-  const declared = manifest.properties[`playout.*.layer.*.${prop}`] ?? {};
+  const declared = manifest.properties[`playout/*/layer/*/${prop}`] ?? {};
   for (const k of ['titleKey', 'descriptionKey']) if (declared[k]) base[k] = declared[k];
   if (prop !== 'next') delete base.properties.auto;
   const spec = PRODUCER_FIELDS[type];
@@ -183,7 +182,7 @@ export function producerSchema(manifest, prop, type, { inputs = [], channels = [
 
 /** The input record editor: the manifest's schema with the device and media-channel pickers filled. */
 export function inputSchema(manifest, { devices = [], media = [] } = {}) {
-  const base = clone(deref(manifest.properties['playout.input.*'], { $defs: manifest.$defs }));
+  const base = clone(deref(manifest.properties['playout/input/*'], { $defs: manifest.$defs }));
   const list = (Array.isArray(devices) ? devices : []).filter((d) => isObj(d) && typeof d.id === 'string' && d.id);
   if (list.length) {
     base.properties.device.enum = list.map((d) => d.id);
@@ -200,7 +199,7 @@ export function inputSchema(manifest, { devices = [], media = [] } = {}) {
 }
 
 /**
- * The reply of `playout.schema`. With an `address` (the Rundown Cue panel's `x-ui.remote` request,
+ * The reply of `playout/schema`. With an `address` (the Rundown Cue panel's `x-ui.remote` request,
  * `{ address, actions }`): `{ extId, schema, root, dependsOn }` for a layer's `producer`/`next` (the fields of
  * the type the cue's value names) and for an input record (the devices), else null. Without an address: the
  * catalog `{ extId, inputs, channels: [{ id, name, layers }], devices, producers }` for any client.

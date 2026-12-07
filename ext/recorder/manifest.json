@@ -2,11 +2,11 @@
   "id": "recorder",
   "name": "Recorder",
   "version": "1.0.0",
-  "description": "Universal KV recorder: watch any NATS key patterns, record a take of their changes, replay it or save it as JSON, and inspect it in a live event table. It knows nothing about lyrics, media or timelines.",
+  "description": "Universal KV recorder: watch any key expressions, record a take of their changes, replay it or save it as JSON, and inspect it in a live event table. It knows nothing about lyrics, media or timelines.",
   "i18n": {
     "sk": {
       "name": "Záznamník",
-      "description": "Univerzálny záznamník KV: sleduje ľubovoľné vzory NATS kľúčov, zaznamenáva zmeny do záznamu, prehrá ho alebo uloží ako JSON a zobrazuje udalosti v živej tabuľke. O textoch, médiách ani časových osiach nič nevie."
+      "description": "Univerzálny záznamník KV: sleduje ľubovoľné výrazy kľúčov Zenoh, zaznamenáva zmeny do záznamu, prehrá ho alebo uloží ako JSON a zobrazuje udalosti v živej tabuľke. O textoch, médiách ani časových osiach nič nevie."
     }
   },
   "author": "Studio",
@@ -15,7 +15,7 @@
     "maxEvents": 20000
   },
   "properties": {
-    "recorder.patterns": {
+    "recorder/patterns": {
       "type": "array",
       "titleKey": "schemas.patterns",
       "descriptionKey": "schemas.patterns.description",
@@ -27,13 +27,13 @@
         "maxLength": 255
       },
       "default": [
-        "lyrics.>",
-        "media.>",
-        "ograf.>",
-        "rundown.>"
+        "lyrics/**",
+        "media/**",
+        "ograf/**",
+        "rundown/**"
       ]
     },
-    "recorder.state": {
+    "recorder/state": {
       "type": "object",
       "readOnly": true,
       "persist": false,

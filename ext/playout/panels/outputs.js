@@ -1,25 +1,25 @@
 /**
- * Playout Outputs panel: the streams of one channel (`playout.<c>.output.<o>`).
+ * Playout Outputs panel: the streams of one channel (`playout/<c>/output/<o>`).
  *
- * An output runs only while its `.on` is true; turning it on is a plain press and turning it off is held,
- * because stopping a stream is destructive. The row follows the record, the read-only `.status` (state, kbps
- * and the error text a failed graph reports) and the toggle writes `.on`. Clicking a row selects the output for
+ * An output runs only while its `on` key is true; turning it on is a plain press and turning it off is held,
+ * because stopping a stream is destructive. The row follows the record, the read-only `status` key (state, kbps
+ * and the error text a failed graph reports) and the toggle writes the `on` key. Clicking a row selects the output for
  * the Inspector (../selection.js), which edits the whole output record; double-clicking the name or kind cell
  * edits that writable field in place. The channel is per panel (`ctx.state`), chosen in the header, and outputs
  * never write another channel's keys.
  */
-export const icon = 'upload'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'upload'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'configure';
 import { defaultsFor } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
-import { idFrom } from '@studio/subject';
+import { idFrom } from '@studio/keyexpr';
 import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
 import { CONSUMER_DRAFT, CONSUMER_TEMPLATES } from '../pipelines.js';
 import { engineNotice } from '../engine-notice.js';
 
-const OUTPUT_KEY = /^playout\.([^.]+)\.output\.([^.]+)(?:\.(on|status))?$/;
+const OUTPUT_KEY = /^playout\/([^\/]+)\/output\/([^\/]+)(?:\/(on|status))?$/;
 const OUTPUT_KINDS = ['srt', 'rtsp', 'rtmp', 'record', 'ndi', 'decklink', 'screen', 'custom'];
 
 const CSS = `
@@ -62,15 +62,15 @@ export function mount(container, ctx) {
   let watchOff = null;
   let channelsReady = false; // the channel watch's initial replay is complete
 
-  const keyOf = (id) => `playout.${channel}.output.${id}`;
+  const keyOf = (id) => `playout/${channel}/output/${id}`;
   const write = (key, value) => ctx.kv.write(key, value, { message: t('outputs.writeError') });
   const editField = (r, prop) => channel && fieldEdit(ctx, { key: keyOf(r.id), record: r.record, prop, message: t('outputs.writeError') });
 
-  // ── engine banner: the backend, then the engine's own records (`ext.gst`, `gst.status`) ──
+  // ── engine banner: the backend, then the engine's own records (`ext/gst`, `gst/status`) ──
   const bannerText = h('span', {});
   const banner = ctx.ui.Banner({ class: 'po-banner', level: 'warn', hidden: true }, bannerText);
   function updateBanner() {
-    const text = engineNotice(t, { online: backendOnline, ext: ctx.kv.get('ext.gst'), status: ctx.kv.get('gst.status') });
+    const text = engineNotice(t, { online: backendOnline, ext: ctx.kv.get('ext/gst'), status: ctx.kv.get('gst/status') });
     bannerText.textContent = text;
     banner.hidden = !text;
   }
@@ -98,7 +98,7 @@ export function mount(container, ctx) {
           suppressClick = true;
           heldOff.add(id);
           toggle.checked = false;
-          write(`${keyOf(id)}.on`, false);
+          write(`${keyOf(id)}/on`, false);
         },
       });
     } else {
@@ -128,7 +128,7 @@ export function mount(container, ctx) {
       { capture: true },
     );
     toggle.addEventListener('change', () => {
-      if (toggle.checked) write(`${keyOf(id)}.on`, true);
+      if (toggle.checked) write(`${keyOf(id)}/on`, true);
     });
     return toggle;
   }
@@ -319,14 +319,14 @@ export function mount(container, ctx) {
   }
 
   /**
-   * Removing an output removes its whole life: the record, its `.on` and its read-only `.status` (a deletion is
+   * Removing an output removes its whole life: the record, its `on` key and its read-only `status` key (a deletion is
    * allowed; the backend would drop the last two itself, but the panel should not leave them for a race to show).
    */
   function removeOutput(id) {
     const key = keyOf(id);
     ctx.kv.write(key, undefined, { message: t('outputs.deleteError') });
-    ctx.kv.write(`${key}.on`, undefined, { message: t('outputs.deleteError') });
-    ctx.kv.write(`${key}.status`, undefined, { message: t('outputs.deleteError') });
+    ctx.kv.write(`${key}/on`, undefined, { message: t('outputs.deleteError') });
+    ctx.kv.write(`${key}/status`, undefined, { message: t('outputs.deleteError') });
   }
 
   // ── header: channel first, utilities (add) last ──
@@ -356,7 +356,7 @@ export function mount(container, ctx) {
     picker.setValue(channel);
     addButton.setDisabled(!channel);
     render();
-    if (channel) watchOff = ctx.kv.watch(`playout.${channel}.output.>`, onKey);
+    if (channel) watchOff = ctx.kv.watch(`playout/${channel}/output/**`, onKey);
   }
 
   // Channel records feed the picker; a deletion selects the next channel by order.
@@ -367,8 +367,8 @@ export function mount(container, ctx) {
     else if (channel && !channels.has(channel)) select(list[0]?.id ?? null);
     else render();
   };
-  const offChannels = ctx.kv.watch('channel.playout.*', (key, value) => {
-    const id = key.slice('channel.playout.'.length);
+  const offChannels = ctx.kv.watch('channel/playout/*', (key, value) => {
+    const id = key.slice('channel/playout/'.length);
     if (value === undefined) channels.delete(id);
     else channels.set(id, { ...value, id });
     picker.setChannels(channelList(), { notify: false, keep: !channelsReady });
@@ -379,8 +379,8 @@ export function mount(container, ctx) {
     channelsReady = true;
     channelsSettled();
   });
-  ctx.kv.watch('ext.gst', updateBanner);
-  ctx.kv.watch('gst.status', updateBanner);
+  ctx.kv.watch('ext/gst', updateBanner);
+  ctx.kv.watch('gst/status', updateBanner);
   const offSelection = selection.on(schedule);
   ctx.backend.onChange((up) => {
     backendOnline = up;

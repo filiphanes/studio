@@ -5,7 +5,7 @@
 #
 # It installs the release executable (the app is embedded in it) from the GitHub release.
 # The sha256 lines are written by the release workflow:
-#   go run ./core/release formula release
+#   cargo rel formula release   (the release tool, core/release)
 # See README.md, "Homebrew".
 class StudioHub < Formula
   desc "Distributed broadcast and show-control hub"
@@ -40,7 +40,7 @@ class StudioHub < Formula
     bin.install Dir["**/studio-hub"].first
   end
 
-  # brew services start studio-hub runs the hub in the background; its data/, files/ and nats/
+  # brew services start studio-hub runs the hub in the background; its data/ and files/
   # folders live in $(brew --prefix)/var/studio-hub.
   service do
     run [opt_bin/"studio-hub"]

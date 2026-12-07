@@ -17,7 +17,7 @@ fn the_mixer_is_listed() {
     assert!(ELEMENTS.contains(&"glvideomixer"));
 }
 
-/// The twelve `stromdsp-*` factories are in the probe list, so `gst.status.elements`
+/// The twelve `stromdsp-*` factories are in the probe list, so `gst/status#elements`
 /// reports them.
 #[test]
 fn the_stromdsp_elements_are_all_probed() {

@@ -55,7 +55,7 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   const PORT = await freePort();
   const WS_PORT = await freePort();
   const hub = spawn(BIN, [], {
-    env: { ...process.env, PORT: String(PORT), NATS_PORT: '-1', NATS_WS_PORT: String(WS_PORT), STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0' },
+    env: { ...process.env, PORT: String(PORT), ZENOH_PORT: '0', ZENOH_WS_PORT: String(WS_PORT), ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -79,7 +79,7 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { what: `hub HTTP\n${log}` });
   bus.connect();
   await until(() => bus.status === 'online', { what: 'bus' });
-  for (const ext of ['ograf', 'media']) await until(async () => (await bus.kv.fetch(`ext.${ext}`))?.status === 'running', { what: `${ext} backend` });
+  for (const ext of ['ograf', 'media']) await until(async () => (await bus.kv.fetch(`ext/${ext}`))?.status === 'running', { what: `${ext} backend` });
 
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json()).find((x) => x.type === 'page'), { what: 'CDP page' });
   const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -152,11 +152,11 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   await clickChannelMenu();
   assert.ok((await menuTexts()).some((text) => text.includes('1280')), 'the Sources menu adds a resolution channel');
   await pickMenuItem('1280');
-  await until(async () => (await bus.kv.keys('channel.ograf.*')).length >= 2, { what: 'a new OGraf channel' });
+  await until(async () => (await bus.kv.keys('channel/ograf/*')).length >= 2, { what: 'a new OGraf channel' });
   await until(async () => (await selectInfo())?.options?.length >= 2, { what: 'the Sources select options' });
   const ografChannel = (await selectInfo()).value;
   assert.notEqual(ografChannel, 'main', 'the new channel is selected');
-  assert.ok((await bus.kv.keys('channel.ograf.*')).includes(`channel.ograf.${ografChannel}`));
+  assert.ok((await bus.kv.keys('channel/ograf/*')).includes(`channel/ograf/${ografChannel}`));
 
   // Rename it inline: the select swaps for an input and the record gets the new name (regression:
   // the picker's element was undefined and the rename threw).
@@ -175,7 +175,7 @@ test('one channel picker: every channel panel selects, adds and follows a channe
     return true;
   })()`);
   assert.equal(renameStarted, true, `the rename input replaces the select; diag: ${JSON.stringify(diag)} errors: ${JSON.stringify(errors)}`);
-  await until(async () => (await bus.kv.fetch(`channel.ograf.${ografChannel}`))?.name === 'Renamed', { what: 'the renamed OGraf channel' });
+  await until(async () => (await bus.kv.fetch(`channel/ograf/${ografChannel}`))?.name === 'Renamed', { what: 'the renamed OGraf channel' });
 
   // Preview and Compositor follow the selected and then explicitly changed channel.
   await open('ograf/preview');
@@ -193,7 +193,7 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   await clickChannelMenu();
   assert.ok((await menuTexts()).some((text) => /Video|video/.test(text)), 'the Media menu adds a video channel');
   await evaluate(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => /Video|video/.test(e.textContent))?.click()`);
-  await until(async () => (await bus.kv.keys('channel.media.*')).length >= 2, { what: 'a new media channel' });
+  await until(async () => (await bus.kv.keys('channel/media/*')).length >= 2, { what: 'a new media channel' });
   await until(async () => (await selectInfo())?.options?.length >= 2, { what: 'the Media select options' });
   assert.notEqual((await selectInfo()).value, 'program', 'the new media channel is selected');
 

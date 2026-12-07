@@ -2,7 +2,7 @@
  * Logic panel: one folding editor for every reactive function.
  *
  * A rule is `{ name, enabled, code }`. The code reads values through `input["…"]` (KV by default,
- * `input["bus:subject"]` for a bus) and returns `{ "key": value }` (a `bus:` key publishes). The first
+ * `input["bus:key"]` for a bus) and returns `{ "key": value }` (a `bus:` key publishes). The first
  * evaluation discovers the dependencies; the backend watches them and re-runs the function when one
  * changes. This panel never asks the operator to declare an input/output table: it shows the discovered
  * dependencies and the last written outputs as chips.
@@ -11,10 +11,10 @@
  * name is edited in place in the row. The code editor grows with its lines, up to 90 % of the panel.
  * The selected id, like the open/help state, is view state (`ctx.state`), not KV.
  */
-export const icon = 'actions'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'actions'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'configure';
 
-import { idFrom } from '@studio/subject';
+import { idFrom } from '@studio/keyexpr';
 import { CSS } from '../style.js';
 import { emptyRule, outputLabel, preview, ruleKey } from '../common.js';
 
@@ -279,7 +279,7 @@ export function mount(el, ctx) {
       }
     }
     try {
-      const res = await ctx.bus.request(test ? 'command.logic.test' : 'command.logic.run', { id }, { timeout: 8000 });
+      const res = await ctx.bus.request(test ? 'command/logic/test' : 'command/logic/run', { id }, { timeout: 8000 });
       if (id === openId) {
         lastResult = { ...res, kind: test ? 'test' : 'run' };
         renderResult();
@@ -626,8 +626,8 @@ export function mount(el, ctx) {
   };
 
   // ── data ────────────────────────────────────────────────────────────
-  const offRules = ctx.kv.watch('logic.rule.>', (key, value) => {
-    const id = key.slice('logic.rule.'.length);
+  const offRules = ctx.kv.watch('logic/rule/*', (key, value) => {
+    const id = key.slice('logic/rule/'.length);
     if (value === undefined) {
       rules.delete(id);
       if (id === openId) {
@@ -661,7 +661,7 @@ export function mount(el, ctx) {
   const loadStatus = async () => {
     if (disposed || ctx.suspended || !isOnline()) return;
     try {
-      const res = await ctx.bus.request('logic.status', null, { timeout: 1500 });
+      const res = await ctx.bus.request('logic/status', null, { timeout: 1500 });
       if (disposed) return;
       statuses = res?.rules ?? {};
       renderStatusAll();

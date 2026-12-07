@@ -14,9 +14,9 @@
     "rundown.cue": {
       "verse": {
         "icon": "bible",
-        "address": "bible.ref",
+        "address": "bible/ref",
         "value": "",
-        "match": "bible.>",
+        "match": "bible/**",
         "order": 20,
         "show": "value",
         "required": true
@@ -39,7 +39,7 @@
     }
   ],
   "properties": {
-    "bible.ref": {
+    "bible/ref": {
       "type": [
         "string",
         "null"
@@ -47,12 +47,12 @@
       "titleKey": "schemas.ref",
       "descriptionKey": "schemas.ref.description"
     },
-    "bible.translation": {
+    "bible/translation": {
       "type": "string",
       "titleKey": "schemas.translation",
       "descriptionKey": "schemas.translation.description"
     },
-    "bible.translation2": {
+    "bible/translation2": {
       "type": [
         "string",
         "null"
@@ -60,11 +60,11 @@
       "titleKey": "schemas.translation2",
       "descriptionKey": "schemas.translation2.description"
     },
-    "bible.blank": {
+    "bible/blank": {
       "type": "boolean",
       "titleKey": "schemas.blank"
     },
-    "bible.per": {
+    "bible/per": {
       "type": "integer",
       "minimum": 0,
       "maximum": 20,
@@ -72,7 +72,7 @@
       "titleKey": "schemas.per",
       "descriptionKey": "schemas.per.description"
     },
-    "bible.live": {
+    "bible/live": {
       "type": "object",
       "readOnly": true,
       "titleKey": "schemas.live",

@@ -23,7 +23,7 @@ dependency and the elements are registered in-process, like `gstrsinter`, `gstli
 `gstfallbackswitch`. The `rtsan` and `gungraun` features (bench- and sanitizer-only) are not
 enabled, and none of Strom's block, type or server crates are a dependency.
 
-**Licensed elements** (all twelve are in `engine/src/probe.rs`, so `gst.status.elements` reports
+**Licensed elements** (all twelve are in `engine/src/probe.rs`, so `gst/status#elements` reports
 them, and every one works on interleaved `F32LE`; the caps conversion happens at the graph edges):
 
 - `stromdsp-gate` — noise gate / downward expander

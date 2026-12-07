@@ -1,15 +1,16 @@
 /**
  * Graphic presets: factory presets from a graphic's manifest (`v_presets`, read-only) and user presets in KV
- * `ograf.presets.<key>`, shared by every station.
+ * `ograf/presets/<key>`, shared by every station.
  */
 import { ApiError, notFound, badRequest } from '../../../sdk/node/ext-http.js';
 import { uniqueKey } from '../keys.js';
+import { decodeToken } from '../state.js';
 
 export function createPresets(ctx, og) {
   const { kv, warn } = ctx;
   const { absUrl, actionDuration, applySourceLinks, exec, findSource, getRenderer, graphics, hidden, presetData, publish, resultOf, visibleGraphics } = og;
 
-  const PRESET_PREFIX = 'ograf.presets.';
+  const PRESET_PREFIX = 'ograf/presets/';
   /** user preset key → { key, name, graphic, data, thumbnail, updated, revision } */
   let userPresets = new Map();
   /** Normalize a KV preset into the in-memory form; ignore malformed records. */
@@ -31,7 +32,7 @@ export function createPresets(ctx, og) {
 
   // ───────────────────────── presets ─────────────────────────
   // A preset is a named set of a graphic's schema-declared data fields. Factory presets come from the
-  // graphic package (`v_presets`, read-only); user presets live in KV `ograf.presets.<key>` and are
+  // graphic package (`v_presets`, read-only); user presets live in KV `ograf/presets/<key>` and are
   // shared by every station. Both carry an optional thumbnail; without one the Browser renders a live
   // thumbnail with the preset's data.
 
@@ -92,7 +93,15 @@ export function createPresets(ctx, og) {
       g = graphics.get(l.graphicId);
       if (!g) throw notFound(`Graphic "${l.graphicId}"`);
       graphic = g.manifest.id;
-      data = presetData(g.manifest, l.data, d.includeLinked === true ? null : (r.links?.[l.key] ?? null));
+      let linked = null;
+      if (d.includeLinked !== true) {
+        linked = { ...(r.links?.[l.key] ?? {}) };
+        // The stored links are the truth: a link written just before this request can still be on its way to
+        // the watch (a KV write and a request travel separately).
+        const prefix = `ograf/${d.renderer}/${l.key}/link/`;
+        for (const key of await kv.keys(`${prefix}*`).catch(() => [])) linked[decodeToken(key.slice(prefix.length))] ??= true;
+      }
+      data = presetData(g.manifest, l.data, linked);
     } else {
       if (!g) throw notFound(`Graphic "${graphic}"`);
       if (d.data !== undefined) data = presetData(g.manifest, d.data);
@@ -158,7 +167,7 @@ export function createPresets(ctx, og) {
 
   // User presets are ordinary KV records under the extension's own prefix: the hub persists them,
   // every station sees them, and the backend is the only writer (revision CAS on edit).
-  const presetWatch = kv.watch('ograf.presets.*', (key, value, meta) => {
+  const presetWatch = kv.watch('ograf/presets/*', (key, value, meta) => {
     const id = key.slice(PRESET_PREFIX.length);
     const rec = userPreset(id, value, meta);
     if (rec) userPresets.set(id, rec);

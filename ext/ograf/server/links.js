@@ -1,5 +1,5 @@
 /**
- * Source-owned links: a field of a source follows any KV key (`ograf.<r>.<s>.link.<field>` =
+ * Source-owned links: a field of a source follows any KV key (`ograf/<r>/<s>/link/<field>` =
  * "<kv key>[#<path>]"). The backend watches each linked key once and applies its values and visibility.
  *
  * Deliveries are coalesced: `onLinkedKey` only records the value and which sources read the key (an index kept
@@ -19,8 +19,8 @@ export function createLinks(ctx, og) {
 
   // ── source-owned links ───────────────────────────────────────────────
   // A link lives on the source key (`r.links[key][field] = "<kv key>#<path>"`, ./state.js) and names any KV
-  // key: a presenter's live record (`lyrics.live#text`), a media channel (`media.program.live#file`) or a plain
-  // value (`media.program.volume`). The backend watches every linked key once, applies the resolved values to the
+  // key: a presenter's live record (`lyrics/live#text`), a media channel (`media/program/live#file`) or a plain
+  // value (`media/program/volume`). The backend watches every linked key once, applies the resolved values to the
   // linked fields and drives visibility; the key's owner knows nothing about its consumers. Nothing has to be
   // rewritten when a source is renamed or moved.
 
@@ -63,7 +63,7 @@ export function createLinks(ctx, og) {
    * extension id is not media-specific); a record of that shape from a plain key counts too.
    *
    * The KV write (publish) and the renderer requests are started in this order before anything is awaited, so
-   * overlapping deliveries still reach a renderer in value order (NATS preserves the order of one connection);
+   * overlapping deliveries still reach a renderer in value order (Zenoh preserves the order of one connection);
    * callers that await the result still see errors from it.
    */
   async function applySourceLinks(r, l) {

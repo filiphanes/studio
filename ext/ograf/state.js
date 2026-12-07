@@ -2,21 +2,21 @@
  * OGraf state in KV: one key per thing an operator changes (the studio's state model, AGENTS.md). Pure ES module
  * shared by the backend, the renderer pages and the panels, so the key layout exists once.
  *
- *   channel.ograf.<r>                 renderer (channel) config { name, description?, width, height, frameRate,
+ *   channel/ograf/<r>                 renderer (channel) config { name, description?, width, height, frameRate,
  *                                       renderType, order? } — clients add/rename/remove channels by writing it
- *   ograf.<r>.<s>.graphic               graphic id; writing it loads that graphic on source <s> (a new key creates
+ *   ograf/<r>/<s>/graphic               graphic id; writing it loads that graphic on source <s> (a new key creates
  *                                       the source, a repeated write reloads it), deleting it clears the source
- *   ograf.<r>.<s>.layer                 integer draw order 0…999 (same number = exclusive slot)
- *   ograf.<r>.<s>.playing               true plays from the first step (a take), false stops
- *   ograf.<r>.<s>.visible               show/hide without stopping
- *   ograf.<r>.<s>.label                 display name (renaming that changes the key is the panel API's `rename`)
- *   ograf.<r>.<s>.transform             { x, y, w, h, rotation, opacity, crop }; null fits the frame
- *   ograf.<r>.<s>.data.<field>          one graphic data field (updateAction)
- *   ograf.<r>.<s>.link.<field>          a link: the KV key whose value feeds the field, as a string
- *                                       "<key>" or "<key>#<path>" ("lyrics.live#text", "media.program.live#file",
- *                                       "media.program.volume"); `$visible` shows/hides the source by the value's
- *                                       truthiness ("lyrics.live#visible"). A link survives clearing the source
- *   ograf.<r>.<s>.state                 OUTPUT (read-only): { graphicId, instanceId, name, step, stepAt, action,
+ *   ograf/<r>/<s>/layer                 integer draw order 0…999 (same number = exclusive slot)
+ *   ograf/<r>/<s>/playing               true plays from the first step (a take), false stops
+ *   ograf/<r>/<s>/visible               show/hide without stopping
+ *   ograf/<r>/<s>/label                 display name (renaming that changes the key is the panel API's `rename`)
+ *   ograf/<r>/<s>/transform             { x, y, w, h, rotation, opacity, crop }; null fits the frame
+ *   ograf/<r>/<s>/data/<field>          one graphic data field (updateAction)
+ *   ograf/<r>/<s>/link/<field>          a link: the KV key whose value feeds the field, as a string
+ *                                       "<key>" or "<key>#<path>" ("lyrics/live#text", "media/program/live#file",
+ *                                       "media/program/volume"); `$visible` shows/hides the source by the value's
+ *                                       truthiness ("lyrics/live#visible"). A link survives clearing the source
+ *   ograf/<r>/<s>/state                 OUTPUT (read-only): { graphicId, instanceId, name, step, stepAt, action,
  *                                       loadedAt, activeAt } — what is loaded, written by the backend only;
  *                                       stepAt is the hub time (ms) the step began
  *
@@ -25,7 +25,7 @@
  */
 export const PARAMS = ['graphic', 'layer', 'playing', 'visible', 'label', 'transform'];
 
-/** Renderer ids that would collide with other `ograf.<token>` keys. */
+/** Renderer ids that would collide with other `ograf/<token>` keys. */
 export const RESERVED_RENDERERS = new Set(['presets', 'renderers']);
 
 const te = new TextEncoder();
@@ -41,13 +41,13 @@ export function decodeToken(token) {
   }
 }
 
-export const sourcePrefix = (rid, key) => `ograf.${rid}.${key}.`;
-export const paramKey = (rid, key, param) => `ograf.${rid}.${key}.${param}`;
-export const dataKey = (rid, key, field) => `ograf.${rid}.${key}.data.${encodeToken(field)}`;
-export const linkKey = (rid, key, field) => `ograf.${rid}.${key}.link.${encodeToken(field)}`;
+export const sourcePrefix = (rid, key) => `ograf/${rid}/${key}/`;
+export const paramKey = (rid, key, param) => `ograf/${rid}/${key}/${param}`;
+export const dataKey = (rid, key, field) => `ograf/${rid}/${key}/data/${encodeToken(field)}`;
+export const linkKey = (rid, key, field) => `ograf/${rid}/${key}/link/${encodeToken(field)}`;
 
 // ── links: "<kv key>" or "<kv key>#<path>" ──
-const LINK_KEY_RE = /^[-/_=A-Za-z0-9]+(\.[-/_=A-Za-z0-9]+)*$/;
+const LINK_KEY_RE = /^[-_=.A-Za-z0-9]+(\/[-_=.A-Za-z0-9]+)*$/;
 const LINK_PATH_RE = /^[^.#]+(\.[^.#]+)*$/;
 // The same handful of link strings is parsed on every assembly and every renderer frame; the parse is pure
 // and the result is never mutated, so it is cached (bounded, cleared when an operator edits many links).
@@ -80,13 +80,13 @@ export function resolveLink(value, path = '') {
 }
 
 /**
- * The channel whose live record a link reads (`<ext>.<channel>.live…`, e.g. `media.program.live#file`),
+ * The channel whose live record a link reads (`<ext>/<channel>/live…`, e.g. `media/program/live#file`),
  * or null. The extension id is deliberately not checked: any channel's live record is a timed
  * transport when its shape says so (`isMediaTransport` in public/media-channel.js).
  */
 export function liveChannelOfLink(link) {
   const p = typeof link === 'string' ? parseLink(link) : link;
-  const m = p && /^[^.]+\.([^.]+)\.live$/.exec(p.key);
+  const m = p && /^[^/]+\/([^/]+)\/live$/.exec(p.key);
   return m ? m[1] : null;
 }
 
@@ -139,7 +139,7 @@ export function linkEntries(rid, links) {
  * assembled state itself is cached until an entry or the config changes.
  */
 export function createRendererAssembler(rid) {
-  const prefix = `ograf.${rid}.`;
+  const prefix = `ograf/${rid}/`;
   const rows = new Map(); // source key → { key, fields: Map<kind, value>, data: Map<field, value>, dataVersion }
   const links = new Map(); // source key → { fields: Map<field, link string>, version, obj }
   let dirty = true;
@@ -148,7 +148,7 @@ export function createRendererAssembler(rid) {
 
   function update(key, value) {
     if (!key.startsWith(prefix)) return;
-    const [s, kind, ...rest] = key.slice(prefix.length).split('.');
+    const [s, kind, ...rest] = key.slice(prefix.length).split('/');
     if (!s || !kind) return;
     if (kind === 'link') {
       if (rest.length !== 1) return;
@@ -277,7 +277,7 @@ export function createRendererAssembler(rid) {
  * `layers` is the ordered list (bottom → top) of loaded sources, `sources` the same keyed by source key,
  * `links` maps source key → field → link string, and `pending` lists keys that have parameters but nothing loaded
  * (a graphic written while the backend was down).
- * @param {string} rid  @param {Map<string, any>|Iterable} entries  key → value (keys under ograf.<rid>.)
+ * @param {string} rid  @param {Map<string, any>|Iterable} entries  key → value (keys under ograf/<rid>/)
  * @param {object|null} config  the instance record
  */
 export function assembleRenderer(rid, entries, config = null) {
@@ -304,11 +304,11 @@ export function watchRendererState(kv, rid, fn, { delay = 16 } = {}) {
     if (!timer) timer = setTimeout(flush, delay);
   };
   const offs = [
-    kv.watch(`ograf.${rid}.>`, (key, value) => {
+    kv.watch(`ograf/${rid}/**`, (key, value) => {
       assembler.update(key, value);
       kick();
     }),
-    kv.watch(`channel.ograf.${rid}`, (_key, value) => {
+    kv.watch(`channel/ograf/${rid}`, (_key, value) => {
       config = value ?? null;
       kick();
     }),
@@ -326,8 +326,8 @@ export const rendererList = (map) => [...map].map(([id, c]) => ({ ...c, id }));
 export function watchRenderers(kv, fn, { delay = 0 } = {}) {
   const map = new Map();
   let timer = 0;
-  const off = kv.watch('channel.ograf.*', (key, value) => {
-    const id = key.slice('channel.ograf.'.length);
+  const off = kv.watch('channel/ograf/*', (key, value) => {
+    const id = key.slice('channel/ograf/'.length);
     if (value === undefined) map.delete(id);
     else map.set(id, value);
     if (!timer) timer = setTimeout(() => ((timer = 0), fn(rendererList(map))), delay);

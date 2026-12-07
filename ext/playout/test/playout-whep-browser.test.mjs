@@ -40,7 +40,7 @@ const ENGINE = (() => {
 const SKIP = !CHROME
   ? 'no Chromium-based browser found (set CHROME_BIN)'
   : !fs.existsSync(HUB)
-    ? `${HUB} not found (run npm run test:ograf)`
+    ? `${HUB} not found (run cargo dist)`
     : !ENGINE || !fs.existsSync(ENGINE)
       ? `the gst engine binary is missing (${ENGINE ?? 'no build for this platform'}; run node ext/gst/install.mjs)`
       : undefined;
@@ -127,8 +127,10 @@ async function startHub() {
     env: {
       ...process.env,
       PORT: String(PORT),
-      NATS_PORT: '-1',
-      NATS_WS_PORT: '-1',
+      ZENOH_PORT: '0',
+      ZENOH_WS_PORT: '0',
+      ZENOH_REST_PORT: '0',
+      ZENOH_SCOUTING: '0',
       STUDIO_MDNS: '0',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
@@ -191,14 +193,14 @@ test('WHEP: view.html plays the channel, getStats decodes frames, DELETE closes,
   });
 
   await until(() => bus.status === 'online', { timeout: 20_000, what: 'bus online' });
-  await bus.kv.put('config.ext.gst', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext.gst'))?.status === 'running', { timeout: 30_000, what: 'ext.gst running' });
-  await until(async () => (await bus.kv.fetch('gst.status'))?.elements, { timeout: 30_000, what: 'gst.status' });
-  await bus.kv.put('config.ext.playout', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext.playout'))?.status === 'running', { timeout: 30_000, what: 'ext.playout running' });
+  await bus.kv.put('config/ext/gst', { enabled: true });
+  await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'running', { timeout: 30_000, what: 'ext/gst running' });
+  await until(async () => (await bus.kv.fetch('gst/status'))?.elements, { timeout: 30_000, what: 'gst/status' });
+  await bus.kv.put('config/ext/playout', { enabled: true });
+  await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'running', { timeout: 30_000, what: 'ext/playout running' });
   // The seeded `main` channel's graph: its mix is what `view.html?channel=main` streams.
   await until(
-    async () => (await bus.kv.fetch('gst.channel.main.status'))?.state === 'playing',
+    async () => (await bus.kv.fetch('gst/channel/main/status'))?.state === 'playing',
     { timeout: 30_000, what: 'the channel graph playing' },
   );
 
@@ -250,7 +252,7 @@ test('WHEP: view.html plays the channel, getStats decodes frames, DELETE closes,
     assert.equal(await page.eval(`window.whep.state`), 'stopped');
 
     // The graph is removed 10 s after the last session closed.
-    await until(async () => (await bus.kv.fetch('gst.consumer.wr=main')) === undefined, {
+    await until(async () => (await bus.kv.fetch('gst/consumer/wr=main')) === undefined, {
       timeout: 20_000,
       interval: 500,
       what: 'the wr graph removed after the grace period',
@@ -267,8 +269,8 @@ test('WHEP: view.html plays the channel, getStats decodes frames, DELETE closes,
         error: document.querySelector('video')?.error?.message ?? null,
       })`)
       .catch((error) => ({ evalError: error.message }));
-    const graphKeys = (await bus.kv.keys('gst.consumer.>').catch(() => [])).filter((key) => key.startsWith('gst.consumer.wr='));
-    const graphStatus = await bus.kv.fetch('gst.consumer.wr=main.status').catch(() => null);
+    const graphKeys = (await bus.kv.keys('gst/consumer/**').catch(() => [])).filter((key) => key.startsWith('gst/consumer/wr='));
+    const graphStatus = await bus.kv.fetch('gst/consumer/wr=main/status').catch(() => null);
     err.message += `\n--- page ---\n${JSON.stringify(pageState)}\n--- wr keys ---\n${graphKeys.join(', ')}\n--- wr status ---\n${JSON.stringify(graphStatus)}\n--- hub log (tail) ---\n${hub.logs().slice(-8000)}`;
     throw err;
   }
@@ -305,19 +307,19 @@ test('WHEP: a still media input has a picture at input/<i>', { timeout: 180_000,
   await until(() => bus.status === 'online', { timeout: 20_000, what: 'bus online' });
   await fsp.mkdir(path.join(hub.home, 'files', 'ograf', 'media'), { recursive: true });
   await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'graphics', 'ebu-ograf', 'headline', 'thumbnails', '1280x720.png'), path.join(hub.home, 'files', 'ograf', 'media', 'still.png'));
-  await bus.kv.put('config.ext.gst', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext.gst'))?.status === 'running', { timeout: 30_000, what: 'ext.gst running' });
-  await until(async () => (await bus.kv.fetch('gst.status'))?.elements, { timeout: 30_000, what: 'gst.status' });
-  await bus.kv.put('config.ext.playout', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext.playout'))?.status === 'running', { timeout: 30_000, what: 'ext.playout running' });
+  await bus.kv.put('config/ext/gst', { enabled: true });
+  await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'running', { timeout: 30_000, what: 'ext/gst running' });
+  await until(async () => (await bus.kv.fetch('gst/status'))?.elements, { timeout: 30_000, what: 'gst/status' });
+  await bus.kv.put('config/ext/playout', { enabled: true });
+  await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'running', { timeout: 30_000, what: 'ext/playout running' });
   // Disable Media so this test writes the live record the media input follows (the same shape the Media panel writes).
-  await bus.kv.put('config.ext.media', { enabled: false });
-  await until(async () => (await bus.kv.fetch('ext.media'))?.status === 'disabled', { timeout: 10_000, what: 'ext.media disabled' });
+  await bus.kv.put('config/ext/media', { enabled: false });
+  await until(async () => (await bus.kv.fetch('ext/media'))?.status === 'disabled', { timeout: 10_000, what: 'ext/media disabled' });
 
-  const liveKey = 'media.main.live';
-  const inputKey = 'playout.input.playback';
-  const graphKey = 'gst.producer.in=playback';
-  await bus.kv.put('channel.media.main', { name: 'Playback', order: 0 });
+  const liveKey = 'media/main/live';
+  const inputKey = 'playout/input/playback';
+  const graphKey = 'gst/producer/in=playback';
+  await bus.kv.put('channel/media/main', { name: 'Playback', order: 0 });
   await bus.kv.put(liveKey, {
     file: '/files/ograf/media/still.png',
     title: 'Still',
@@ -332,8 +334,8 @@ test('WHEP: a still media input has a picture at input/<i>', { timeout: 180_000,
     duration: 0,
   });
   await bus.kv.put(inputKey, { name: 'Playback', order: 0, kind: 'media', channel: 'main', always: true, audio: { gain: 0, delay: 0 } });
-  await until(async () => { const s = await bus.kv.fetch(`${graphKey}.status`); return s?.state === 'playing' && !s.eos; }, { timeout: 30_000, what: 'the still input playing (imagefreeze)' });
-  await until(async () => (await bus.kv.fetch(`${inputKey}.status`))?.state === 'live', { timeout: 10_000, what: 'the still input live' });
+  await until(async () => { const s = await bus.kv.fetch(`${graphKey}/status`); return s?.state === 'playing' && !s.eos; }, { timeout: 30_000, what: 'the still input playing (imagefreeze)' });
+  await until(async () => (await bus.kv.fetch(`${inputKey}/status`))?.state === 'live', { timeout: 10_000, what: 'the still input live' });
 
   const target = await until(
     async () => {
@@ -392,20 +394,20 @@ test('WHEP: view.html?channel=main finds the channel named Main (its id is chann
   });
 
   await until(() => bus.status === 'online', { timeout: 20_000, what: 'bus online' });
-  await bus.kv.put('config.ext.gst', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext.gst'))?.status === 'running', { timeout: 30_000, what: 'ext.gst running' });
-  await until(async () => (await bus.kv.fetch('gst.status'))?.elements, { timeout: 30_000, what: 'gst.status' });
-  await bus.kv.put('config.ext.playout', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext.playout'))?.status === 'running', { timeout: 30_000, what: 'ext.playout running' });
+  await bus.kv.put('config/ext/gst', { enabled: true });
+  await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'running', { timeout: 30_000, what: 'ext/gst running' });
+  await until(async () => (await bus.kv.fetch('gst/status'))?.elements, { timeout: 30_000, what: 'gst/status' });
+  await bus.kv.put('config/ext/playout', { enabled: true });
+  await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'running', { timeout: 30_000, what: 'ext/playout running' });
 
   // Reproduce a store where the channel is `channel-1` named "Main" and no channel key `main` exists: the
   // viewer's `?channel=main` must find it by its display name.
-  const main = await bus.kv.fetch('channel.playout.main');
+  const main = await bus.kv.fetch('channel/playout/main');
   assert.ok(main, 'the seeded channel exists');
-  await bus.kv.put('channel.playout.channel-1', { ...main, name: 'Main', order: 1 });
-  await bus.kv.delete('channel.playout.main');
-  await until(async () => (await bus.kv.fetch('gst.channel.channel-1.status'))?.state === 'playing', { timeout: 30_000, what: 'channel-1 playing' });
-  await until(async () => (await bus.kv.fetch('gst.channel.main')) === undefined, { timeout: 15_000, what: 'the old main channel gone' });
+  await bus.kv.put('channel/playout/channel-1', { ...main, name: 'Main', order: 1 });
+  await bus.kv.delete('channel/playout/main');
+  await until(async () => (await bus.kv.fetch('gst/channel/channel-1/status'))?.state === 'playing', { timeout: 30_000, what: 'channel-1 playing' });
+  await until(async () => (await bus.kv.fetch('gst/channel/main')) === undefined, { timeout: 15_000, what: 'the old main channel gone' });
 
   const target = await until(
     async () => {
@@ -419,7 +421,7 @@ test('WHEP: view.html?channel=main finds the channel named Main (its id is chann
   try {
     await until(() => page.eval(`document.readyState === 'complete'`), { timeout: 10_000, what: 'the page load' });
     await until(() => page.eval(`document.querySelector('video')?.currentTime > 0.5`), { timeout: 20_000, what: 'the first video frames' });
-    const consumer = await bus.kv.fetch('gst.consumer.wr=main');
+    const consumer = await bus.kv.fetch('gst/consumer/wr=main');
     assert.equal(consumer?.source, 'ch=channel-1', 'the viewer follows the channel named Main');
     assert.equal(await page.eval(`document.querySelector('video').videoWidth > 0`), true, 'the video has a picture');
     assert.deepEqual(page.errors(), [], `no console errors: ${page.errors().join(' | ')}`);

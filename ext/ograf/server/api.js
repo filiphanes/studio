@@ -1,6 +1,6 @@
 /**
- * The interfaces: NATS requests `ograf.<op>` for the panels and the Rundown, and the EBU OGraf Server API
- * (HTTP, mounted by the hub at /ograf/v1 and forwarded to ext.ograf.http).
+ * The interfaces: bus requests `ograf/<op>` for the panels and the Rundown, and the EBU OGraf Server API
+ * (HTTP, mounted by the hub at /ograf/v1 and forwarded to ext/ograf/http).
  */
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -27,7 +27,7 @@ export function createApi(ctx, og) {
   const { bus, kv, files, warn } = ctx;
   const { absUrl, activeSourceAt, applyPreset, clear, clientInfo, custom, deletePreset, getGraphic, getRenderer, goToTime, graphics, hidden, layerNo, nameOf, names, listInfo, load, move, play, presetsList, rename, rendererPages, renderers, savePreset, scan, stop, update, visibleGraphics } = og;
 
-  // ───────────────────────── requests (panels, Rundown): ograf.<op> ─────────────────────────
+  // ───────────────────────── requests (panels, Rundown): ograf/<op> ─────────────────────────
 
   const ops = {
     /**
@@ -38,27 +38,27 @@ export function createApi(ctx, og) {
     schema: (d) => {
       const address = typeof d?.address === 'string' ? d.address.trim() : '';
       const actions = Array.isArray(d?.actions) ? d.actions : [];
-      const data = /^(ograf\.[^.]+\.[^.]+)\.data\.([\w-]+)$/.exec(address);
+      const data = /^(ograf\/[^/]+\/[^/]+)\/data\/([\w-]+)$/.exec(address);
       if (data) {
         const [, base, field] = data;
-        const [, rid, key] = base.split('.');
+        const [, rid, key] = base.split('/');
         const source = renderers.get(rid)?.layers?.find((l) => l.key === key);
-        const chosen = actions.find((a) => a?.address === `${base}.graphic`)?.value;
+        const chosen = actions.find((a) => a?.address === `${base}/graphic`)?.value;
         const graphicId = typeof chosen === 'string' && chosen ? chosen : source?.graphicId;
         const g = graphicId ? graphics.get(graphicId) : null;
         const prop = g?.manifest?.schema?.properties?.[field];
         if (!prop) throw notFound(`No field "${field}" on graphic "${graphicId ?? address}"`);
         const root = { ...prop, $defs: { ...(g.manifest.$defs ?? {}), ...(g.manifest.schema?.$defs ?? {}) } };
-        return { extId: 'ograf', schema: prop, root, dependsOn: [`${base}.graphic`] };
+        return { extId: 'ograf', schema: prop, root, dependsOn: [`${base}/graphic`] };
       }
-      if (/^ograf\.[^.]+\.[^.]+\.graphic$/.test(address)) {
+      if (/^ograf\/[^/]+\/[^/]+\/graphic$/.test(address)) {
         const list = visibleGraphics();
-        const base = address.slice(0, -'.graphic'.length);
+        const base = address.slice(0, -'/graphic'.length);
         const chosen = actions.find((a) => a?.address === address)?.value;
         const g = typeof chosen === 'string' && chosen ? graphics.get(chosen) : null;
         const defaults = Object.entries(g?.manifest?.schema?.properties ?? {})
           .filter(([, p]) => p && Object.hasOwn(p, 'default'))
-          .map(([field, p]) => ({ address: `${base}.data.${field}`, value: structuredClone(p.default) }));
+          .map(([field, p]) => ({ address: `${base}/data/${field}`, value: structuredClone(p.default) }));
         return {
           extId: 'ograf',
           schema: {
@@ -70,7 +70,7 @@ export function createApi(ctx, og) {
             gddOptions: { labels: Object.fromEntries(list.map((x) => [x.manifest.id, nameOf(x)])) },
           },
           dependsOn: [address],
-          actionsPrefix: `${base}.data.`,
+          actionsPrefix: `${base}/data/`,
           actions: defaults,
         };
       }
@@ -91,13 +91,13 @@ export function createApi(ctx, og) {
       const next = Object.fromEntries(names);
       if (!name || name === g.manifest.name) delete next[id];
       else next[id] = name;
-      await kv.put('config.ograf.names', next);
+      await kv.put('config/ograf/names', next);
       return { graphicId: id, name: name || g.manifest.name || id };
     },
     graphicDelete: async (d) => {
       const g = getGraphic(d?.graphicId);
       hidden.add(g.manifest.id);
-      await kv.put('config.ograf.hidden', [...hidden]);
+      await kv.put('config/ograf/hidden', [...hidden]);
       return { graphicId: g.manifest.id };
     },
     presetApply: (d) => applyPreset(d),
@@ -129,15 +129,15 @@ export function createApi(ctx, og) {
       async ([id], req) => {
         const g = getGraphic(id);
         hidden.add(g.manifest.id); // hidden right away; on-air instances keep working
-        await kv.put('config.ograf.hidden', [...hidden]);
+        await kv.put('config/ograf/hidden', [...hidden]);
         if (req.query.force === 'true' || req.query.force === '1') {
           // Delete through the hub's /files API (like every write): the rules live in one place and
-          // watchers get files.ograf.changed. Already gone is fine (force).
+          // watchers get event/ograf/file. Already gone is fine (force).
           await files.remove(g.file).catch((err) => {
             if (err?.status !== 404) throw err;
           });
           hidden.delete(g.manifest.id);
-          await kv.put('config.ograf.hidden', [...hidden]);
+          await kv.put('config/ograf/hidden', [...hidden]);
           await scan();
         }
         return {};
@@ -253,12 +253,12 @@ export function createApi(ctx, og) {
     };
   }
 
-  /** Answer the requests (`ograf.<op>`) and the Server API mount; returns the stop functions. */
+  /** Answer the requests (`ograf/<op>`) and the Server API mount; returns the stop functions. */
   function serve() {
     return [
-      ...Object.entries(ops).map(([op, fn]) => bus.serve(`ograf.${op}`, (d) => fn(d ?? {}))),
+      ...Object.entries(ops).map(([op, fn]) => bus.serve(`ograf/${op}`, (d) => fn(d ?? {}))),
       bus.serve(
-        `ext.${ctx.extension.id}.http`,
+        `ext/${ctx.extension.id}/http`,
         handle(routes, (err, req) => {
           if (!(err instanceof ApiError)) warn(`Server API ${req.method} ${req.path}: ${err.message}`);
         }),

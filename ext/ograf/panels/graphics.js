@@ -3,7 +3,7 @@
  *
  *  - Graphic thumbnails: the manifest's `thumbnails`, else a live render of the graphic with its default data.
  *  - Preset thumbnails: their explicit thumbnail, else a live render with the preset's data. Factory presets
- *    (`v_presets` in the graphic manifest) and user presets (`ograf.presets.*` in KV) are both listed.
+ *    (`v_presets` in the graphic manifest) and user presets (`ograf/presets/*` in KV) are both listed.
  *  - Double-click (or Enter) loads the graphic/preset on a new source of the selected renderer; ＋ adds another
  *    source. Cards can be dragged onto the Sources panel or the Compositor: onto a source/box to replace it,
  *    elsewhere for a new source.
@@ -12,7 +12,7 @@
  *    a user preset's adds rename, thumbnail and update, a factory preset's a copy to user presets. User presets
  *    also have a trash button (press and hold to delete).
  */
-export const icon = 'grid'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'grid'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'browse';
 import { ograf, thumbnail } from '../common.js';
 
@@ -80,9 +80,9 @@ export function mount(el, ctx) {
   const presetCue = (p) => ({
     title: p.name,
     actions: [
-      { address: 'ograf.{channel}.cue.graphic', value: p.graphic },
-      { address: 'ograf.{channel}.cue.playing', value: true },
-      ...Object.entries(p.data ?? {}).map(([field, value]) => ({ address: `ograf.{channel}.cue.data.${field}`, value })),
+      { address: 'ograf/{channel}/cue/graphic', value: p.graphic },
+      { address: 'ograf/{channel}/cue/playing', value: true },
+      ...Object.entries(p.data ?? {}).map(([field, value]) => ({ address: `ograf/{channel}/cue/data/${field}`, value })),
     ],
   });
 

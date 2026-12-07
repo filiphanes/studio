@@ -10,7 +10,7 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { createDerive } from '../server/derive.js';
 import { GraphError } from '../server/templates.js';
-import { matchSubject } from '../../../public/subject.js';
+import { matchKey } from '../../../public/keyexpr.js';
 import { handle } from '../../../sdk/node/ext-http.js';
 import { createWhep, parseTarget, resolveTarget, sdpOf, videoPt, wrGraph, wrGraphId, wrGraphKey, whepRoutes } from '../server/whep.js';
 
@@ -100,9 +100,9 @@ function harness({ engine = null, inputs = {}, requestInput = null, waitForGraph
       deletes.push(key);
       store.delete(key);
     },
-    request: async (subject, payload) => {
-      requests.push({ subject, payload });
-      if (engine) return engine(subject, payload);
+    request: async (key, payload) => {
+      requests.push({ key, payload });
+      if (engine) return engine(key, payload);
       return answer(payload);
     },
     waitForGraph,
@@ -124,14 +124,14 @@ test('a direct input viewer starts the input before the wr graph reads it', asyn
   const { whep, inputRequests, timers } = harness({
     inputs: { cam1: { name: 'Camera 1' } },
     requestInput: async () => order.push('input'),
-    engine: async (subject) => {
-      order.push(subject);
+    engine: async (key) => {
+      order.push(key);
       return { session: 's1', sdp: 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\n' };
     },
   });
   await whep.open('input/cam1', SDP);
   assert.deepEqual(inputRequests, ['cam1']);
-  assert.deepEqual(order, ['input', 'gst.webrtc.offer'], 'the input is brought up before the offer');
+  assert.deepEqual(order, ['input', 'gst/webrtc/offer'], 'the input is brought up before the offer');
   assert.deepEqual([...whep.activeInputs()], ['cam1'], 'the input graph is a reference while the viewer is attached');
   // An unknown input is 404 and is never requested.
   await assert.rejects(whep.open('input/nope', SDP), (err) => err.status === 404);
@@ -198,8 +198,8 @@ test('closeAll prevents a graph that was still waiting on the engine and removes
 
   assert.equal(h.whep.graphs.size, 0);
   assert.deepEqual([...h.whep.sessions.keys()], []);
-  assert.deepEqual(h.deletes, ['gst.consumer.wr=main'], 'the late graph key was removed by its own open');
-  assert.equal(h.requests.filter((r) => r.subject === 'gst.webrtc.offer').length, 0, 'no offer followed');
+  assert.deepEqual(h.deletes, ['gst/consumer/wr=main'], 'the late graph key was removed by its own open');
+  assert.equal(h.requests.filter((r) => r.key === 'gst/webrtc/offer').length, 0, 'no offer followed');
 });
 
 test('closeAll removes a graph key written by an open that was still in the KV write', async () => {
@@ -212,20 +212,20 @@ test('closeAll removes a graph key written by an open that was still in the KV w
   writing.resolve();
   await assert.rejects(opening, (err) => err.status === 503);
 
-  assert.deepEqual(h.deletes, ['gst.consumer.wr=main']);
+  assert.deepEqual(h.deletes, ['gst/consumer/wr=main']);
   assert.equal(h.whep.graphs.size, 0);
 });
 
 test('closeAll releases a session the engine made for an offer that was in flight', async () => {
   const answering = deferred();
   const h = harness({
-    engine: async (subject, payload) => {
-      if (subject === 'gst.webrtc.offer') return answering.promise;
+    engine: async (key, payload) => {
+      if (key === 'gst/webrtc/offer') return answering.promise;
       return {};
     },
   });
   const opening = h.whep.open('main', SDP);
-  await until(() => h.requests.some((r) => r.subject === 'gst.webrtc.offer'));
+  await until(() => h.requests.some((r) => r.key === 'gst/webrtc/offer'));
   assert.equal(h.whep.graphs.size, 1);
 
   assert.equal(await h.whep.closeAll(), 0);
@@ -233,9 +233,9 @@ test('closeAll releases a session the engine made for an offer that was in fligh
   await assert.rejects(opening, (err) => err.status === 503 && /closing/.test(err.message));
 
   assert.equal(h.whep.sessions.has('late'), false, 'the late session never entered the table');
-  assert.ok(h.requests.some((r) => r.subject === 'gst.webrtc.close' && r.payload.session === 'late'), 'and was closed on the engine');
+  assert.ok(h.requests.some((r) => r.key === 'gst/webrtc/close' && r.payload.session === 'late'), 'and was closed on the engine');
   assert.equal(h.whep.graphs.size, 0);
-  assert.deepEqual(h.deletes, ['gst.consumer.wr=main']);
+  assert.deepEqual(h.deletes, ['gst/consumer/wr=main']);
 });
 
 test('targets parse as the four forms with the interface id rules', () => {
@@ -252,7 +252,7 @@ test('targets parse as the four forms with the interface id rules', () => {
   }
   const target = parseTarget('main/10/next');
   assert.equal(wrGraphId(target), 'wr=main_10_next');
-  assert.equal(wrGraphKey(target), 'gst.consumer.wr=main_10_next');
+  assert.equal(wrGraphKey(target), 'gst/consumer/wr=main_10_next');
   assert.equal(wrGraphId(parseTarget('Main/10')), 'wr=Main_10');
 });
 
@@ -310,7 +310,7 @@ test('the WHEP graph uses the offer’s H.264 payload type, not the first video 
 test('the WHEP consumer is the encode chain with both tees', () => {
   const target = parseTarget('main/10');
   const plan = wrGraph(target, { video: 'ly=main=10=a=v', audio: 'ly=main=10=a=a' }, { status: STATUS });
-  assert.equal(plan.key, 'gst.consumer.wr=main_10');
+  assert.equal(plan.key, 'gst/consumer/wr=main_10');
   assert.equal(plan.video, 't');
   assert.equal(plan.audio, 'ta');
   assert.equal(plan.value.owner, 'playout');
@@ -342,7 +342,7 @@ test('the session table keeps one graph for every viewer and removes it 10 s aft
   const first = await h.whep.open('main', SDP);
   assert.equal(first.location, '/playout/whep/session/s1');
   assert.equal(h.puts.length, 1);
-  assert.equal(h.puts[0].key, 'gst.consumer.wr=main');
+  assert.equal(h.puts[0].key, 'gst/consumer/wr=main');
   assert.deepEqual(
     { graph: h.requests[0].payload.graph, video: h.requests[0].payload.video, audio: h.requests[0].payload.audio },
     { graph: 'wr=main', video: 't', audio: 'ta' },
@@ -359,7 +359,7 @@ test('the session table keeps one graph for every viewer and removes it 10 s aft
   assert.deepEqual(h.timers.delays(), [10_000]);
   h.timers.run();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.deepEqual(h.deletes, ['gst.consumer.wr=main']);
+  assert.deepEqual(h.deletes, ['gst/consumer/wr=main']);
   assert.equal(await h.whep.close('nope'), false);
 });
 
@@ -368,7 +368,7 @@ test('a second payload type gets its own graph, so another viewer can watch the 
   const first = await h.whep.open('main', SDP);
   const second = await h.whep.open('main', SDP_96);
   assert.equal(h.puts.length, 2, 'the other PT gets its own graph');
-  assert.deepEqual(h.puts.map((p) => p.key), ['gst.consumer.wr=main', 'gst.consumer.wr=main_96']);
+  assert.deepEqual(h.puts.map((p) => p.key), ['gst/consumer/wr=main', 'gst/consumer/wr=main_96']);
   assert.deepEqual(h.requests.map((r) => r.payload.graph), ['wr=main', 'wr=main_96']);
   assert.equal(h.requests[1].payload.sdp, SDP_96);
   assert.notEqual(first.session, second.session);
@@ -379,7 +379,7 @@ test('a second payload type gets its own graph, so another viewer can watch the 
   assert.equal(h.timers.pending(), 2, 'each graph has its own removal timer');
   h.timers.run();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.deepEqual(h.deletes.sort(), ['gst.consumer.wr=main', 'gst.consumer.wr=main_96']);
+  assert.deepEqual(h.deletes.sort(), ['gst/consumer/wr=main', 'gst/consumer/wr=main_96']);
 });
 
 test('a viewer reconnecting inside the grace period cancels the removal', async () => {
@@ -408,7 +408,7 @@ test('unknown targets are 404 and an engine rejection keeps its code', async () 
   assert.equal(rejecting.timers.pending(), 1);
   rejecting.timers.run();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.deepEqual(rejecting.deletes, ['gst.consumer.wr=main']);
+  assert.deepEqual(rejecting.deletes, ['gst/consumer/wr=main']);
 });
 
 test('a changed media source invalidates its WHEP viewers and leaves the others alone', async () => {
@@ -418,7 +418,7 @@ test('a changed media source invalidates its WHEP viewers and leaves the others 
   assert.equal(h.puts.length, 2);
   const before = h.deletes.length;
   assert.equal(await h.whep.invalidateSources(['ch=main=v']), 1);
-  assert.deepEqual(h.deletes.slice(before), ['gst.consumer.wr=main']);
+  assert.deepEqual(h.deletes.slice(before), ['gst/consumer/wr=main']);
   assert.equal(h.whep.graphs.has('wr=input_cam1'), true, 'the input viewer stays');
   assert.equal(await h.whep.invalidateSources(['in=cam1=v']), 1);
   assert.equal(h.whep.graphs.has('wr=input_cam1'), false);
@@ -427,14 +427,14 @@ test('a changed media source invalidates its WHEP viewers and leaves the others 
 test('the startup sweep removes only the previous run\'s wr graphs', async () => {
   const h = harness();
   const removed = await h.whep.sweep([
-    'gst.consumer.wr=main_10',
-    'gst.consumer.wr=old',
-    'gst.channel.main',
-    'gst.channel.main.status',
-    'gst.status',
+    'gst/consumer/wr=main_10',
+    'gst/consumer/wr=old',
+    'gst/channel/main',
+    'gst/channel/main/status',
+    'gst/status',
   ]);
   assert.equal(removed, 2);
-  assert.deepEqual(h.deletes.sort(), ['gst.consumer.wr=main_10', 'gst.consumer.wr=old']);
+  assert.deepEqual(h.deletes.sort(), ['gst/consumer/wr=main_10', 'gst/consumer/wr=old']);
 });
 
 test('the HTTP routes answer WHEP and DELETE closes the session', async () => {
@@ -484,19 +484,19 @@ test('a binary SDP body (the hub bodyBase64 path) is decoded', () => {
 
 test('the derive step leaves the WHEP graphs alone', async () => {
   // The same in-memory KV shape as the derive's contract: get/keys/put/set/delete.
-  const store = new Map([['gst.consumer.wr=main', { owner: 'playout', state: 'playing', elements: {}, links: [] }]]);
+  const store = new Map([['gst/consumer/wr=main', { owner: 'playout', state: 'playing', elements: {}, links: [] }]]);
   const kv = {
     get: async (key) => store.get(key),
-    keys: async (pattern) => [...store.keys()].filter((key) => matchSubject(pattern, key)),
+    keys: async (pattern) => [...store.keys()].filter((key) => matchKey(pattern, key)),
     put: async (key, value) => store.set(key, structuredClone(value)),
     set: async (key, value) => store.set(key, structuredClone(value)),
     delete: async (key) => store.delete(key),
   };
   const derive = createDerive(kv, { now: () => 1000 });
   await derive.sync(new Map(), {});
-  assert.ok(store.has('gst.consumer.wr=main'), 'the first sync did not delete the WHEP graph');
+  assert.ok(store.has('gst/consumer/wr=main'), 'the first sync did not delete the WHEP graph');
   await derive.sync(new Map(), {});
-  assert.ok(store.has('gst.consumer.wr=main'), 'a later sync did not delete it either');
+  assert.ok(store.has('gst/consumer/wr=main'), 'a later sync did not delete it either');
 });
 
 // ── the browser client: fetch/offer abort, timeouts and stop/start generations ──

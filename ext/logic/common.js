@@ -2,7 +2,7 @@
  * Shared by the Logic panel and its backend tests: rule keys, the empty rule and value labels.
  * The reactive contract itself lives in backend.js and the panel help.
  */
-export const RULE_PREFIX = 'logic.rule.';
+export const RULE_PREFIX = 'logic/rule/';
 
 export const ruleKey = (id) => `${RULE_PREFIX}${id}`;
 
@@ -26,7 +26,7 @@ export function preview(value) {
   }
 }
 
-/** `key` / `bus:subject` for an output label. */
+/** `key` / `bus:key` for an output label. */
 export function outputLabel(out) {
   return out.kind === 'bus' ? `bus:${out.address}` : out.address;
 }

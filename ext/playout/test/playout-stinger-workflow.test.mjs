@@ -2,7 +2,7 @@
  * Stinger playback end to end: a scratch hub with the real engine, a generated
  * classic RGBA PNG-in-MOV clip, and the playout command. Checks the clip on the reserved layer, the program take
  * beneath at the record's cut point (within one 50p frame), the clip's clear at its duration, the cancellation
- * and the `event.playout.stinger` record.
+ * and the `event/playout/stinger` record.
  *
  *   node --test ext/playout/test/playout-stinger-workflow.test.mjs
  *
@@ -37,7 +37,7 @@ const ENGINE = engineBinary();
 const Gst = spawnSync('gst-launch-1.0', ['--version'], { encoding: 'utf8' });
 const tools = ['pngenc', 'qtmux'].every((name) => spawnSync('gst-inspect-1.0', [name], { stdio: 'ignore' }).status === 0);
 const SKIP = !fs.existsSync(HUB)
-  ? `${HUB} not found; run npm run build`
+  ? `${HUB} not found; run cargo dist`
   : !ENGINE || !fs.existsSync(ENGINE)
     ? `gst has no engine binary for ${process.platform}-${process.arch}`
     : Gst.status !== 0
@@ -79,7 +79,7 @@ async function startHub() {
   const PORT = await freePort();
   let log = '';
   const hub = spawn(HUB, [], {
-    env: { ...process.env, PORT: String(PORT), NATS_PORT: '-1', NATS_WS_PORT: '-1', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, LYRICS_ROOT: path.join(home, 'lenverse'), BIBLE_ROOT: path.join(home, 'bible') },
+    env: { ...process.env, PORT: String(PORT), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, LYRICS_ROOT: path.join(home, 'lenverse'), BIBLE_ROOT: path.join(home, 'bible') },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   hub.stdout.on('data', (d) => (log += String(d)));
@@ -134,10 +134,10 @@ test('stinger workflow: the clip cuts the program on the clip clock', { timeout:
     for (const off of offs) off();
     try {
       if (bus.status === 'online') {
-        await bus.kv.put('config.ext.playout', { enabled: false }).catch(() => {});
-        await bus.kv.put('config.ext.gst', { enabled: false }).catch(() => {});
-        await until(async () => (await bus.kv.fetch('ext.playout'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext.playout disabled' }).catch((err) => t.diagnostic(err.message));
-        await until(async () => (await bus.kv.fetch('ext.gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext.gst disabled' }).catch((err) => t.diagnostic(err.message));
+        await bus.kv.put('config/ext/playout', { enabled: false }).catch(() => {});
+        await bus.kv.put('config/ext/gst', { enabled: false }).catch(() => {});
+        await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
       }
     } finally {
       bus.close();
@@ -152,10 +152,10 @@ test('stinger workflow: the clip cuts the program on the clip clock', { timeout:
 
   // The live records are the source of truth; watch them, plus the stinger events.
   const live = new Map();
-  offs.push(bus.kv.watch('playout.main.layer.10.live', (key, value) => live.set('program', value)));
-  offs.push(bus.kv.watch('playout.main.layer.2000.live', (key, value) => live.set('stinger', value)));
-  offs.push(bus.subscribe('event.playout.stinger', (payload) => events.push(payload)));
-  const layerKeys = async (n) => (await bus.kv.keys(`playout.main.layer.${n}.>`)).length;
+  offs.push(bus.kv.watch('playout/main/layer/10/live', (key, value) => live.set('program', value)));
+  offs.push(bus.kv.watch('playout/main/layer/2000/live', (key, value) => live.set('stinger', value)));
+  offs.push(bus.subscribe('event/playout/stinger', (payload) => events.push(payload)));
+  const layerKeys = async (n) => (await bus.kv.keys(`playout/main/layer/${n}/**`)).length;
 
   // Clips in the scratch hub's files folder.
   const dir = path.join(hub.home, 'files', 'stingers');
@@ -168,21 +168,21 @@ test('stinger workflow: the clip cuts the program on the clip clock', { timeout:
   }
 
   // 1. Enable the engine and playout.
-  await bus.kv.put('config.ext.gst', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext.gst'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext.gst running' }).catch(fail);
-  await bus.kv.put('config.ext.playout', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext.playout'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext.playout running' }).catch(fail);
+  await bus.kv.put('config/ext/gst', { enabled: true });
+  await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
+  await bus.kv.put('config/ext/playout', { enabled: true });
+  await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
 
   // 2. A program colour on the bus layer.
-  await bus.kv.put('playout.main.layer.10.producer', { type: 'color', color: '#c02020' });
+  await bus.kv.put('playout/main/layer/10/producer', { type: 'color', color: '#c02020' });
   await until(() => live.get('program')?.producer?.color === '#c02020', { timeout: LIMIT.playing, what: 'program colour live' }).catch(fail);
 
   /** Run one stinger and wait for its clip's live record; returns the command result and the take's transition. */
   async function take(record, expectedCut) {
     live.delete('stinger');
     const before = events.length;
-    await bus.kv.put('playout.main.stinger', record);
-    const result = await bus.request('command.playout.stinger', { channel: 'main' }).catch(fail);
+    await bus.kv.put('playout/main/stinger', record);
+    const result = await bus.request('command/playout/stinger', { channel: 'main' }).catch(fail);
     assert.equal(result.state, 'started');
     const planCut = Number.isInteger(expectedCut) ? expectedCut : result.cutPoint;
     const stinger = await until(() => {
@@ -206,19 +206,19 @@ test('stinger workflow: the clip cuts the program on the clip clock', { timeout:
   assert.ok(Math.abs(classic.result.cutPoint - Math.floor(classic.result.durationMs / 2)) <= 1, 'the default cut is the middle of the clip');
   assert.deepEqual(live.get('stinger').producer, { type: 'media', file: 'stingers/classic.mov', transition: { style: 'cut', duration: 0, easing: 'linear' } });
   await until(async () => (await layerKeys(2000)) === 0, { timeout: LIMIT.take, what: 'the stinger layer cleared' }).catch(fail);
-  await until(() => events.slice(classic.before).some((e) => e.data?.state === 'played'), { timeout: LIMIT.take, what: 'event.playout.stinger played' }).catch(fail);
+  await until(() => events.slice(classic.before).some((e) => e.data?.state === 'played'), { timeout: LIMIT.take, what: 'event/playout/stinger played' }).catch(fail);
   assert.equal(live.get('program').producer.color, '#2a6fdb', 'the program is the take beneath the clip');
 
   // 4. Stop before the cut: the program stays where it was and the clip layer is cleared.
   const before = live.get('program').producer.color;
   live.delete('stinger');
-  await bus.kv.put('playout.main.stinger', { file: 'stingers/classic-long.mov', cutPoint: 800, mix: 0, beneath: { type: 'color', color: '#f0a020' } });
-  const stopped = await bus.request('command.playout.stinger', { channel: 'main' }).catch(fail);
+  await bus.kv.put('playout/main/stinger', { file: 'stingers/classic-long.mov', cutPoint: 800, mix: 0, beneath: { type: 'color', color: '#f0a020' } });
+  const stopped = await bus.request('command/playout/stinger', { channel: 'main' }).catch(fail);
   assert.equal(stopped.cutPoint, 800);
   await until(() => Number.isFinite(live.get('stinger')?.startedAt), { timeout: LIMIT.take, what: 'the stopped clip starts' }).catch(fail);
   const cancelledFrom = events.length;
-  await bus.request('command.playout.stop', { channel: 'main', layer: 2000 }).catch(fail);
+  await bus.request('command/playout/stop', { channel: 'main', layer: 2000 }).catch(fail);
   await until(async () => (await layerKeys(2000)) === 0, { timeout: LIMIT.take, what: 'the cancelled clip layer cleared' }).catch(fail);
   assert.equal(live.get('program').producer.color, before, 'the program never took the beneath producer');
-  await until(() => events.slice(cancelledFrom).some((e) => e.data?.state === 'cancelled'), { timeout: LIMIT.take, what: 'event.playout.stinger cancelled' }).catch(fail);
+  await until(() => events.slice(cancelledFrom).some((e) => e.data?.state === 'cancelled'), { timeout: LIMIT.take, what: 'event/playout/stinger cancelled' }).catch(fail);
 });

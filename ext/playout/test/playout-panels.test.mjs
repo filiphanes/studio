@@ -52,24 +52,24 @@ test(
       prefix: 'studio-playout-panels-',
       layout: 'playout-panels',
       seed: {
-        'config.ext.playout': { enabled: true },
-        'layout.playout-panels': { id: 'playout-panels', name: 'Playout panels', order: 0, tree },
-        'channel.playout.main': channel,
-        'playout.input.cam1': { name: 'Camera 1', order: 0, kind: 'rtsp', uri: 'rtsp://example/one', audio: { gain: 0, delay: 0 } },
-        'playout.input.cam2': { name: 'Camera 2', order: 1, kind: 'rtsp', uri: 'rtsp://example/two', audio: { gain: 0, delay: 0 } },
-        'playout.main.layer.10.label': 'Opening',
-        'playout.main.layer.10.producer': red,
-        'playout.main.layer.10.next': green,
-        'playout.main.layer.10.on': true,
-        'playout.main.layer.10.blend': 'normal',
-        'playout.main.layer.10.volume': 0,
-        'playout.main.layer.10.live': { producer: red, next: green, visible: true, inputs: [], transition: null, fade: null, tweens: {} },
-        'playout.main.layer.20.label': 'Clip',
-        'playout.main.layer.20.producer': { type: 'media', file: 'ograf/media/clip.mp4' },
-        'playout.main.layer.20.volume': -6,
-        'playout.main.layer.20.paused': false,
-        'playout.main.layer.20.position': 0,
-        'playout.main.layer.20.live': {
+        'config/ext/playout': { enabled: true },
+        'layout/playout-panels': { id: 'playout-panels', name: 'Playout panels', order: 0, tree },
+        'channel/playout/main': channel,
+        'playout/input/cam1': { name: 'Camera 1', order: 0, kind: 'rtsp', uri: 'rtsp://example/one', audio: { gain: 0, delay: 0 } },
+        'playout/input/cam2': { name: 'Camera 2', order: 1, kind: 'rtsp', uri: 'rtsp://example/two', audio: { gain: 0, delay: 0 } },
+        'playout/main/layer/10/label': 'Opening',
+        'playout/main/layer/10/producer': red,
+        'playout/main/layer/10/next': green,
+        'playout/main/layer/10/on': true,
+        'playout/main/layer/10/blend': 'normal',
+        'playout/main/layer/10/volume': 0,
+        'playout/main/layer/10/live': { producer: red, next: green, visible: true, inputs: [], transition: null, fade: null, tweens: {} },
+        'playout/main/layer/20/label': 'Clip',
+        'playout/main/layer/20/producer': { type: 'media', file: 'ograf/media/clip.mp4' },
+        'playout/main/layer/20/volume': -6,
+        'playout/main/layer/20/paused': false,
+        'playout/main/layer/20/position': 0,
+        'playout/main/layer/20/live': {
           producer: { type: 'media', file: 'ograf/media/clip.mp4' },
           next: null,
           visible: true,
@@ -93,7 +93,7 @@ test(
     // The panels, commands and schemas follow the extension's enabled state; the backend's own wiring
     // may still be landing, so the command-driven checks below are skipped when it is not serving yet.
     const commandsReady = await until(
-      () => bus.request('command.playout.clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false),
+      () => bus.request('command/playout/clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false),
       { timeout: 12_000, interval: 300, what: 'playout commands' },
     ).catch(() => false);
     t.diagnostic(commandsReady ? 'playout commands are served: AUTO, CUT and the T-bar are exercised' : 'playout commands are not served yet: command checks skipped');
@@ -108,11 +108,11 @@ test(
 
     // On, blend and volume write their keys.
     await page.eval(`document.querySelector('.pl-row[data-layer="10"] [data-layer-on]').shadowRoot.querySelector('button').click()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.on')) === false, { what: 'the on toggle write' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/on')) === false, { what: 'the on toggle write' });
     await page.eval(`(() => { const s = document.querySelector('.pl-row[data-layer="10"] [data-blend]'); s.value = 'screen'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.blend')) === 'screen', { what: 'the blend write' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/blend')) === 'screen', { what: 'the blend write' });
     await page.eval(`document.querySelector('.pl-row[data-layer="10"] [data-volume]').dispatchEvent(new CustomEvent('input', { detail: { value: 1 }, bubbles: true, composed: true }))`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.volume')) === 12, { what: 'the volume fader write' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/volume')) === 12, { what: 'the volume fader write' });
 
     // Clicking a layer selects it; the Inspector edits the manifest forms.
     await page.eval(`document.querySelector('.pl-row[data-layer="10"] .pl-label').click()`);
@@ -123,16 +123,16 @@ test(
       ['Transform', 'Transition', 'Gate', 'Compressor', 'Equalizer'],
     );
     await page.shot('02-layers-inspector');
-    await page.eval(`(() => { const i = document.querySelector('[data-inspector-record="playout.main.layer.10.label"] input'); i.value = 'Overture'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.label')) === 'Overture', { timeout: 5000, what: 'the label write' });
-    await page.eval(`(() => { const i = document.querySelector('[data-inspector-record="playout.main.layer.10.transform"] input[id$="-transform-root-x"]'); i.value = '0.25'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.transform'))?.x === 0.25, { timeout: 5000, what: 'the transform form write' });
+    await page.eval(`(() => { const i = document.querySelector('[data-inspector-record="playout/main/layer/10/label"] input'); i.value = 'Overture'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/label')) === 'Overture', { timeout: 5000, what: 'the label write' });
+    await page.eval(`(() => { const i = document.querySelector('[data-inspector-record="playout/main/layer/10/transform"] input[id$="-transform-root-x"]'); i.value = '0.25'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/transform'))?.x === 0.25, { timeout: 5000, what: 'the transform form write' });
 
     // The media transport's mini play/pause writes the layer's `paused` key.
     await page.eval(`document.querySelector('.pl-row[data-layer="20"] [data-playpause]').click()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.20.paused')) === true, { what: 'the transport pause write' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/20/paused')) === true, { what: 'the transport pause write' });
     await page.eval(`document.querySelector('.pl-row[data-layer="20"] [data-playpause]').click()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.20.paused')) === false, { what: 'the transport resume write' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/20/paused')) === false, { what: 'the transport resume write' });
 
     // A media library drag onto a row writes `next`, converting the /files URL to a producer path.
     await page.eval(`(() => {
@@ -143,7 +143,7 @@ test(
       row.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
     })()`);
     await until(async () => {
-      const v = await bus.kv.fetch('playout.main.layer.20.next');
+      const v = await bus.kv.fetch('playout/main/layer/20/next');
       return v?.type === 'media' && v.file === 'ograf/media/other.mp4';
     }, { what: 'the media drop write' });
     // An output page dropped on a row becomes a `page` producer (the same cue-drag path).
@@ -154,7 +154,7 @@ test(
       row.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
     })()`);
     await until(async () => {
-      const v = await bus.kv.fetch('playout.main.layer.20.next');
+      const v = await bus.kv.fetch('playout/main/layer/20/next');
       return v?.type === 'page' && v.url === '/ext/ograf/renderer.html?renderer=main';
     }, { what: 'the output-page drop write' });
     assert.equal(await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].some((b) => b.title === 'Add layer')`), true, 'the add-layer menu is in the header');
@@ -164,7 +164,7 @@ test(
     assert.equal(await page.eval(`document.querySelectorAll('.sw-src .sw-thumb').length`), 0, 'the switcher source buttons have no thumbnails');
     await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam1"]').click()`);
     await until(async () => {
-      const v = await bus.kv.fetch('playout.main.layer.10.next');
+      const v = await bus.kv.fetch('playout/main/layer/10/next');
       return v?.type === 'input' && v.input === 'cam1';
     }, { what: 'the preview write' });
     if (commandsReady) {
@@ -172,59 +172,59 @@ test(
       await wait(300);
       // AUTO takes the preview; the program button turns red from the layer's live record.
       await page.eval(`document.querySelector('.sw-auto').click()`);
-      await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam1', { timeout: 5000, what: 'AUTO to take the preview' });
+      await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.producer?.input === 'cam1', { timeout: 5000, what: 'AUTO to take the preview' });
       await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam1"]').classList.contains('on-air')`), { what: 'the AUTO tally' });
     }
     await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`);
     await until(async () => {
-      const v = await bus.kv.fetch('playout.main.layer.10.producer');
+      const v = await bus.kv.fetch('playout/main/layer/10/producer');
       return v?.type === 'input' && v.input === 'cam2' && v.transition?.style === 'cut';
     }, { what: 'the program cut write' });
     if (commandsReady) {
-      await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam2', { timeout: 5000, what: 'the program cut to land' });
+      await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.producer?.input === 'cam2', { timeout: 5000, what: 'the program cut to land' });
       await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').classList.contains('on-air')`), { what: 'the program tally' });
     }
 
     // Header transition controls write the bus transition with swap forced on.
     await page.eval(`(() => { const s = document.querySelector('.pane-toolbar select[title="Transition style"]'); s.value = 'dip'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await until(async () => {
-      const t = await bus.kv.fetch('playout.main.layer.10.transition');
+      const t = await bus.kv.fetch('playout/main/layer/10/transition');
       return t?.style === 'dip' && t.swap === true;
     }, { what: 'the transition style write' });
     await page.eval(`(() => { const i = document.querySelector('.pane-toolbar input[title="Duration (ms)"]'); i.value = '900'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.transition'))?.duration === 900, { timeout: 5000, what: 'the transition duration write' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/transition'))?.duration === 900, { timeout: 5000, what: 'the transition duration write' });
 
     // The T-bar writes mix latest-wins; dragged to 1 it completes a manual take.
     await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam1"]').click()`);
     await until(async () => {
-      const v = await bus.kv.fetch('playout.main.layer.10.next');
+      const v = await bus.kv.fetch('playout/main/layer/10/next');
       return v?.type === 'input' && v.input === 'cam1';
     }, { what: 'the second preview write' });
     await wait(300); // the backend's KV watch before the mix writes
     await page.eval(`document.querySelector('.sw-tbar sc-fader').dispatchEvent(new CustomEvent('input', { detail: { value: 0.5 }, bubbles: true, composed: true }))`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.mix')) === 0.5, { what: 'the T-bar mix write' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/mix')) === 0.5, { what: 'the T-bar mix write' });
     await page.eval(`document.querySelector('.sw-tbar sc-fader').dispatchEvent(new CustomEvent('input', { detail: { value: 1 }, bubbles: true, composed: true }))`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.10.mix')) === 1, { what: 'the T-bar at 1' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/mix')) === 1, { what: 'the T-bar at 1' });
     if (commandsReady) {
-      await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam1', { timeout: 5000, what: 'the T-bar take to complete' });
+      await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.producer?.input === 'cam1', { timeout: 5000, what: 'the T-bar take to complete' });
       await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam1"]').classList.contains('on-air')`), { what: 'the T-bar program tally' });
-      await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.next?.input === 'cam2', { what: 'swap to put the old program on preview' });
+      await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.next?.input === 'cam2', { what: 'swap to put the old program on preview' });
       await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').classList.contains('is-next')`), { what: 'the preview tally' });
 
       // CUT takes the preview immediately, with the same swap rule.
       await wait(300);
       await page.eval(`document.querySelector('.sw-cut').click()`);
-      await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam2', { timeout: 5000, what: 'CUT to take the preview' });
+      await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.producer?.input === 'cam2', { timeout: 5000, what: 'CUT to take the preview' });
       await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').classList.contains('on-air')`), { what: 'the CUT tally' });
       // The CUT still swaps: the picture it replaced is the new preview (the program click's own cut transition
       // must not travel with that picture and turn the next CUT into a consume).
-      await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.next?.input === 'cam1', { what: 'the CUT stages the replaced picture' });
+      await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.next?.input === 'cam1', { what: 'the CUT stages the replaced picture' });
       await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam1"]').classList.contains('is-next')`), { what: 'the preview tally after CUT' });
 
       // The same input in program and preview keeps both tallies.
       await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').click()`);
       await until(async () => {
-        const v = await bus.kv.fetch('playout.main.layer.10.next');
+        const v = await bus.kv.fetch('playout/main/layer/10/next');
         return v?.type === 'input' && v.input === 'cam2';
       }, { what: 'the same-input preview write' });
       await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').classList.contains('on-air') && document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').classList.contains('is-next')`), { what: 'both tallies for the same input' });
@@ -232,19 +232,19 @@ test(
 
     // Key and black layers toggle `on`; black creates its colour producer.
     await page.eval(`document.querySelector('.sw-keys [data-key-layer="20"]').shadowRoot.querySelector('button').click()`);
-    await until(async () => (await bus.kv.fetch('playout.main.layer.20.on')) === false, { what: 'the key toggle' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/20/on')) === false, { what: 'the key toggle' });
     await until(() => page.eval(`!document.querySelector('.sw-keys [data-key-layer="20"]').checked`), { what: 'the key toggle to show off' });
     await page.eval(`document.querySelector('.sw-keys [data-key-black]').shadowRoot.querySelector('button').click()`);
     await until(async () => {
-      const p = await bus.kv.fetch('playout.main.layer.1000.producer');
-      return p?.type === 'color' && p.color === '#000000' && (await bus.kv.fetch('playout.main.layer.1000.on')) === true;
+      const p = await bus.kv.fetch('playout/main/layer/1000/producer');
+      return p?.type === 'color' && p.color === '#000000' && (await bus.kv.fetch('playout/main/layer/1000/on')) === true;
     }, { what: 'the black layer write' });
 
     // Number keys 1–9 load preview with the panel-local command.
     await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam1"]').focus()`);
     await page.key('Digit2');
     await until(async () => {
-      const v = await bus.kv.fetch('playout.main.layer.10.next');
+      const v = await bus.kv.fetch('playout/main/layer/10/next');
       return v?.type === 'input' && v.input === 'cam2';
     }, { what: 'the number-key preview' });
     await page.shot('03-switcher');
@@ -253,15 +253,15 @@ test(
       // The row's play/stop actions run the same layer commands with their explicit layer.
       await wait(300); // the KV `next` write before the take
       await page.eval(`document.querySelector('.pl-row[data-layer="10"] [data-layer-action="play"]').click()`);
-      await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer?.input === 'cam2', { timeout: 5000, what: 'the row play action' });
+      await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.producer?.input === 'cam2', { timeout: 5000, what: 'the row play action' });
       await page.eval(`document.querySelector('.pl-row[data-layer="10"] [data-layer-action="stop"]').click()`);
-      await until(async () => (await bus.kv.fetch('playout.main.layer.10.live'))?.producer === null, { timeout: 5000, what: 'the row stop action' });
+      await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.producer === null, { timeout: 5000, what: 'the row stop action' });
 
       // Clear is destructive and held: a press alone does nothing, a 550 ms hold removes the layer.
       await page.eval(`document.querySelector('.pl-row[data-layer="20"] [data-layer-action="clear"]').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }))`);
       await wait(900);
       await page.eval(`document.querySelector('.pl-row[data-layer="20"] [data-layer-action="clear"]')?.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }))`);
-      await until(async () => (await bus.kv.fetch('playout.main.layer.20.producer')) === undefined, { timeout: 5000, what: 'the held clear' });
+      await until(async () => (await bus.kv.fetch('playout/main/layer/20/producer')) === undefined, { timeout: 5000, what: 'the held clear' });
     }
 
     assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
@@ -284,9 +284,9 @@ test(
       prefix: 'studio-playout-channels-',
       layout: 'playout-channels',
       seed: {
-        'config.ext.playout': { enabled: true },
-        'layout.playout-channels': { id: 'playout-channels', name: 'Playout channels', order: 0, tree },
-        'channel.playout.main': channel,
+        'config/ext/playout': { enabled: true },
+        'layout/playout-channels': { id: 'playout-channels', name: 'Playout channels', order: 0, tree },
+        'channel/playout/main': channel,
       },
     });
 
@@ -303,7 +303,7 @@ test(
     await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Add channel').click()`);
     await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === '1920 × 1080')`), { what: 'the add-channel menu' });
     await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === '1920 × 1080').click()`);
-    const key = await until(async () => (await bus.kv.keys('channel.playout.>')).find((k) => k !== 'channel.playout.main'), { timeout: 10_000, what: 'the new channel record' });
+    const key = await until(async () => (await bus.kv.keys('channel/playout/**')).find((k) => k !== 'channel/playout/main'), { timeout: 10_000, what: 'the new channel record' });
     const record = await bus.kv.fetch(key);
     assert.equal(record.name, 'Channel 1');
     assert.equal(record.order, 1);
@@ -357,10 +357,10 @@ test(
       prefix: 'studio-playout-refresh-',
       layout: 'playout-refresh',
       seed: {
-        'config.ext.playout': { enabled: true },
-        'layout.playout-refresh': { id: 'playout-refresh', name: 'Playout refresh', order: 0, tree },
-        'channel.playout.main': channel,
-        'channel.playout.side': { ...channel, name: 'Side', order: 1, tally: false },
+        'config/ext/playout': { enabled: true },
+        'layout/playout-refresh': { id: 'playout-refresh', name: 'Playout refresh', order: 0, tree },
+        'channel/playout/main': channel,
+        'channel/playout/side': { ...channel, name: 'Side', order: 1, tally: false },
       },
     });
 
@@ -385,11 +385,11 @@ test(
       return s?.value === 'side';
     })()`), { timeout: 20_000, what: 'Side still selected after refresh' });
     const saved = await until(async () => {
-      const rec = await bus.kv.fetch('layout.playout-refresh');
+      const rec = await bus.kv.fetch('layout/playout-refresh');
       return rec?.tree?.a?.tabs?.[0]?.state?.channel === 'side' && rec;
     }, { timeout: 10_000, what: 'the layout tab state with channel side' });
     assert.equal(saved.tree.a.tabs[0].state.channel, 'side');
-    assert.ok(await bus.kv.fetch('channel.playout.side'), 'the Side channel record survives');
+    assert.ok(await bus.kv.fetch('channel/playout/side'), 'the Side channel record survives');
     assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
   },
 );

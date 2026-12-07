@@ -7,7 +7,7 @@
  * WORDS: full-text search through web-overlays' prebuilt binary index.
  * Keys (panel focused, outside inputs): → ↓ Space next · ← ↑ previous · B blank · Esc clear.
  */
-export const icon = 'bible'; // the panel menu reads this literal (core/hub/manifest.go discoverPanels)
+export const icon = 'bible'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
 import * as commands from '@studio/commands';
 const CSS = `
@@ -64,10 +64,10 @@ export function mount(el, ctx) {
   const { div, button, span, input, b } = van.tags;
   const saved = ctx.state.get();
   // State is the interface: taking a passage and switching the translation are parameter writes the backend
-  // applies (bible.ref, bible.translation, bible.translation2); next/prev/blank/clear are its commands.
+  // applies (bible/ref, bible/translation, bible/translation2); next/prev/blank/clear are its commands.
   const put = (key, value) => ctx.kv.write(key, value, { message: (err) => msg('error', { error: err.message }) });
   const refOf = (book, chapter, from, to) => `${book} ${chapter},${from}${to > from ? `-${to}` : ''}`;
-  const takeRef = (book, chapter, from, to) => put('bible.ref', refOf(book, chapter, from, to));
+  const takeRef = (book, chapter, from, to) => put('bible/ref', refOf(book, chapter, from, to));
   /** Drag a passage into the Rundown: a Bible verse cue (`contributes.rundown.cue.verse`). */
   const dragRef = (e, ref, title) => ctx.ui.cueDrag(e, { item: 'bible.verse', value: ref, title });
   /** The same cue with a click (the context menu's "Add to the Rundown"). */
@@ -124,11 +124,11 @@ export function mount(el, ctx) {
         { icon: 'plus', label: msg('addToRundown'), onClick: () => addToRundown(refOf(book, chapter, from, to), title) },
       ];
     });
-  // Reads are requests to the backend's NATS endpoints.
+  // Reads are requests to the backend's Zenoh endpoints.
   const api = {
-    translations: () => ctx.bus.request('bible.translations'),
-    lookup: (params) => ctx.bus.request('bible.lookup', params),
-    search: (params) => ctx.bus.request('bible.search', params),
+    translations: () => ctx.bus.request('bible/translations'),
+    lookup: (params) => ctx.bus.request('bible/lookup', params),
+    search: (params) => ctx.bus.request('bible/search', params),
   };
   const msg = ctx.t; // message lookup (`t` is the selected-translation state below)
 
@@ -217,11 +217,11 @@ export function mount(el, ctx) {
   const setTranslation = (id, which) => {
     (which === 2 ? t2 : t).val = id;
     syncSelects();
-    put(which === 2 ? 'bible.translation2' : 'bible.translation', which === 2 ? t2.val || null : t.val);
+    put(which === 2 ? 'bible/translation2' : 'bible/translation', which === 2 ? t2.val || null : t.val);
     if (view.val) lookup({ book: view.val.book, chapter: view.val.chapter });
   };
 
-  // The live passage tally: return the panel to it without touching bible.ref, so a blanked output
+  // The live passage tally: return the panel to it without touching bible/ref, so a blanked output
   // stays blanked and an on-air passage keeps its range.
   const returnLive = () => {
     const l = live.val;
@@ -249,7 +249,7 @@ export function mount(el, ctx) {
       if (e.key === 'Enter' && e.shiftKey && mode.val === 'ref') {
         e.preventDefault();
         addTyped();
-      } else if (e.key === 'Enter' && mode.val === 'ref' && q.val.trim()) put('bible.ref', q.val.trim());
+      } else if (e.key === 'Enter' && mode.val === 'ref' && q.val.trim()) put('bible/ref', q.val.trim());
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         el.querySelector('.scr-v, .scr-hit')?.focus();
@@ -431,15 +431,15 @@ export function mount(el, ctx) {
   t2Sel.el.setAttribute('aria-label', msg('parallel'));
   ctx.header.add(qInput);
   ctx.header.addButton({ icon: 'plus', title: msg('addTyped'), onClick: () => addTyped() });
-  // How many verses of a longer passage are on screen at a time (bible.per; NEXT shows the next ones).
+  // How many verses of a longer passage are on screen at a time (bible/per; NEXT shows the next ones).
   const perSel = ctx.header.addSelect({
     title: msg('perTitle'),
     options: [0, 1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: n ? msg('perN', { n }) : msg('perAll') })),
-    onChange: (v) => put('bible.per', Number(v)),
+    onChange: (v) => put('bible/per', Number(v)),
   });
   perSel.el.classList.add('scr-per');
   perSel.el.setAttribute('aria-label', msg('perTitle'));
-  ctx.kv.watch('bible.per', (_k, v) => (perSel.value = String(Number.isInteger(v) ? v : 0)));
+  ctx.kv.watch('bible/per', (_k, v) => (perSel.value = String(Number.isInteger(v) ? v : 0)));
   ctx.header.add(tally);
   ctx.header.add(
     div(
@@ -466,7 +466,7 @@ export function mount(el, ctx) {
   const transport = ctx.presenter.transport(ctx, 'bible');
   ctx.commands.define({ id: 'bible.search', scope: 'panel', keys: ['/'] });
   ctx.commands.handle('bible.search', () => qInput.focus());
-  ctx.kv.watch('bible.live', (_k, v) => {
+  ctx.kv.watch('bible/live', (_k, v) => {
     const prev = live.val;
     const cur = view.val;
     live.val = v ?? null;
@@ -480,14 +480,14 @@ export function mount(el, ctx) {
     else if (!cur && !prev && v?.book && translations.val.length && mode.val === 'ref') lookup({ book: v.book, chapter: v.chapter });
   });
   // The selectors follow the parameters, not a per-station copy: a switch on one station reaches every panel.
-  ctx.kv.watch('bible.translation', (_k, v) => {
+  ctx.kv.watch('bible/translation', (_k, v) => {
     const id = typeof v === 'string' ? v : '';
     if (!id || id === t.val) return;
     t.val = id;
     syncSelects();
     if (view.val && mode.val === 'ref') lookup({ book: view.val.book, chapter: view.val.chapter });
   });
-  ctx.kv.watch('bible.translation2', (_k, v) => {
+  ctx.kv.watch('bible/translation2', (_k, v) => {
     const id = typeof v === 'string' ? v : '';
     if (id === t2.val) return;
     t2.val = id;

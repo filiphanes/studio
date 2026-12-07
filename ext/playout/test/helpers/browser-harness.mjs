@@ -131,8 +131,10 @@ export async function startHub({ seed, prefix = 'studio-playout-' }, attempt = 0
       env: {
         ...process.env,
         PORT: String(port),
-        NATS_PORT: '-1',
-        NATS_WS_PORT: '-1',
+        ZENOH_PORT: '0',
+        ZENOH_WS_PORT: '0',
+        ZENOH_REST_PORT: '0',
+        ZENOH_SCOUTING: '0',
         STUDIO_MDNS: '0',
         STUDIO_ROOT: ROOT,
         STUDIO_HOME: home,
@@ -197,7 +199,7 @@ export async function startStation(t, { seed, prefix, layout, width = 1720, heig
     if (ready) {
       await ready(bus, hub);
     } else {
-      await until(async () => (await bus.kv.fetch('ext.playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
+      await until(async () => (await bus.kv.fetch('ext/playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
     }
     profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
     const debugPort = await freePort();

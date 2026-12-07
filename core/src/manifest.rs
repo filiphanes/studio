@@ -1,0 +1,406 @@
+//! manifest.json, read and checked. Everything here is pure: no KV, no processes, no HTTP.
+//!
+//!   panels  [{ id, module, icon, role }]   optional: panels/<id>.js files are panels without an entry
+//!   outputs [{ id, title, url, i18n }]
+//!   properties { "<kv key pattern>": { …JSON Schema… } }                       the extension's KV keys
+//!   commands   { "<id>": { input?, output?, keys?, scope?, safe?, idempotent? } } what an operator can run
+//!   events     { "<name>": { data?, key? } }                                    what it announces / streams
+//!   contributes { "<ext>.<point>": { "<id>": { … } } }                         what it offers another extension
+//!   backend, http, config, i18n, enabled (absent = on), files { managed }
+//!
+//! Keys and patterns are key expressions ("lyrics/index", "media/*/live"). Persistence is not opt-in: every KV
+//! key under the extension's own id prefix is saved unless its property schema says `"persist": false`.
+use crate::keyexpr::{is_key_chunk, is_valid_key};
+use regex::Regex;
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+/// The top-level namespaces the core owns: an extension id is its own top-level namespace (<id>/… keys,
+/// files/<id>, event/<id>/…), so it may not be one of these.
+const RESERVED: [&str; 17] =
+    ["channel", "command", "config", "event", "ext", "files", "hub", "keymap", "kv", "layout", "panel", "presence", "shared", "studio", "svc", "timer", "bus"];
+
+static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[a-z0-9][a-z0-9_-]{0,63}$").unwrap());
+static HTTP_PREFIX_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/[\w./-]+$").unwrap());
+static LOCALE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[a-z]{2,3}([_-][a-z0-9]{2,8})*$").unwrap());
+static DECL_NAME_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$").unwrap());
+static PANEL_ICON_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^export\s+const\s+icon\s*=\s*['"]([A-Za-z0-9_-]+)['"]"#).unwrap());
+static PANEL_ROLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^export\s+const\s+role\s*=\s*['"]([a-z]+)['"]"#).unwrap());
+const PANEL_ROLES: [&str; 7] = ["operate", "browse", "inspect", "monitor", "sequence", "configure", "system"];
+const COMMAND_MEMBERS: [&str; 8] = ["input", "output", "keys", "scope", "safe", "idempotent", "titleKey", "descriptionKey"];
+
+pub fn is_valid_id(id: &str) -> bool {
+    ID_RE.is_match(id)
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Manifest {
+    pub doc: Map<String, Value>,
+    pub http_paths: Vec<String>,
+    pub ui_set: HashSet<String>,
+    pub backend_entry: String,
+    pub managed: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Read {
+    pub id: String,
+    pub dir_name: String,
+    pub dir_path: PathBuf,
+    pub manifest: Manifest,
+}
+
+fn get<'a>(doc: &'a Map<String, Value>, k: &str) -> &'a Value {
+    doc.get(k).unwrap_or(&Value::Null)
+}
+
+fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+pub fn read_manifest(dir_path: &Path, dir_name: &str) -> anyhow::Result<Read> {
+    // The folder name is the extension's identity (its default id, the watcher's key, its files/<id> namespace):
+    // it becomes a key chunk (ext/<id>, config/ext/<id>), so a name that cannot be one is rejected here.
+    if !is_key_chunk(dir_name) || dir_name.contains('.') {
+        anyhow::bail!("folder name {dir_name:?} is not one key chunk (letters, digits, - and _; no dots, spaces or wildcards)");
+    }
+    let raw = std::fs::read(dir_path.join("manifest.json"))?;
+    let doc: Map<String, Value> = serde_json::from_slice(&raw).map_err(|e| anyhow::anyhow!("manifest.json: {e}"))?;
+    let id = match get(&doc, "id").as_str() {
+        Some(s) if !s.is_empty() => s.to_string(),
+        _ => dir_name.to_string(),
+    };
+    if !is_valid_id(&id) {
+        anyhow::bail!("invalid extension id {id:?} (use letters, digits, - and _)");
+    }
+    if RESERVED.contains(&id.to_ascii_lowercase().as_str()) {
+        anyhow::bail!("extension id {id:?} is reserved for the core (it is a top-level key namespace)");
+    }
+    let mut m = Manifest { doc, ..Default::default() };
+    m.http_paths = m.parse_http_prefixes();
+    m.ui_set = m.compute_ui_files(dir_path);
+    m.backend_entry = backend_entry(get(&m.doc, "backend"));
+    m.managed = get(&m.doc, "files").get("managed").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+    Ok(Read { id, dir_name: dir_name.to_string(), dir_path: dir_path.to_path_buf(), manifest: m })
+}
+
+/// The backend's source file relative to the extension folder ("" for none): static serving refuses it.
+fn backend_entry(v: &Value) -> String {
+    match v.as_str() {
+        Some(s) if !s.is_empty() => {
+            let p = Path::new(s).components().filter(|c| !matches!(c, std::path::Component::CurDir)).collect::<PathBuf>();
+            p.to_string_lossy().replace('\\', "/")
+        }
+        _ => String::new(),
+    }
+}
+
+impl Manifest {
+    pub fn field(&self, k: &str) -> &Value {
+        get(&self.doc, k)
+    }
+
+    pub fn has_backend(&self) -> bool {
+        match self.field("backend") {
+            Value::Null | Value::Bool(false) => false,
+            Value::String(s) => !s.is_empty(),
+            _ => true,
+        }
+    }
+
+    /// The default enable state: an absent "enabled" means true; a non-boolean is ignored as true.
+    pub fn enabled_default(&self) -> bool {
+        self.field("enabled").as_bool().unwrap_or(true)
+    }
+
+    pub fn name(&self, id: &str) -> String {
+        self.field("name").as_str().filter(|s| !s.is_empty()).unwrap_or(id).to_string()
+    }
+
+    pub fn version(&self) -> String {
+        self.field("version").as_str().filter(|s| !s.is_empty()).unwrap_or("0.0.0").to_string()
+    }
+
+    /// The panels an extension offers: every panels/<id>.js file, plus manifest entries that add or override.
+    pub fn panels(&self, dir_path: &Path) -> Vec<Value> {
+        let mut ids: Vec<String> = Vec::new();
+        let mut by_id: HashMap<String, Map<String, Value>> = HashMap::new();
+        let mut add = |p: Map<String, Value>| {
+            let id = p.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            if let Some(cur) = by_id.get_mut(&id) {
+                cur.extend(p);
+            } else {
+                ids.push(id.clone());
+                by_id.insert(id, p);
+            }
+        };
+        for p in discover_panels(dir_path) {
+            add(p);
+        }
+        if let Some(list) = self.field("panels").as_array() {
+            for p in list.iter().filter_map(Value::as_object) {
+                if is_valid_id(p.get("id").and_then(Value::as_str).unwrap_or("")) {
+                    add(p.clone());
+                }
+            }
+        }
+        ids.into_iter().filter_map(|id| by_id.remove(&id)).filter(|p| !p.get("module").and_then(Value::as_str).unwrap_or("").is_empty()).map(Value::Object).collect()
+    }
+
+    /// The extension's own properties whose schema says `"persist": false` (a pattern covers the matching keys
+    /// and everything under them). Core-persisted keys (config/<id>/…, channel/<id>/…) cannot opt out.
+    pub fn ephemeral_patterns(&self, id: &str) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .field("properties")
+            .as_object()
+            .map(|props| {
+                props
+                    .iter()
+                    .filter(|(pattern, p)| p.get("persist") == Some(&Value::Bool(false)) && pattern.starts_with(&format!("{id}/")) && is_valid_key(pattern, true))
+                    .map(|(k, _)| k.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort();
+        out
+    }
+
+    fn parse_http_prefixes(&self) -> Vec<String> {
+        self.field("http")
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|p| HTTP_PREFIX_RE.is_match(p) && !p.starts_with("/api/") && !p.starts_with("/ext/") && !p.starts_with("/files/"))
+                    .map(|p| p.trim_end_matches('/').to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Files whose change only needs a panel remount (no backend restart); panels/ is UI too.
+    fn compute_ui_files(&self, dir_path: &Path) -> HashSet<String> {
+        let norm = |f: &str| f.trim_start_matches("./").to_string();
+        let mut ui: HashSet<String> = self.panels(dir_path).iter().map(|p| norm(str_of(p, "module"))).collect();
+        if let Some(points) = self.field("contributes").as_object() {
+            for entries in points.values().filter_map(Value::as_object) {
+                for e in entries.values() {
+                    let m = str_of(e, "module");
+                    if !m.is_empty() {
+                        ui.insert(norm(m));
+                    }
+                }
+            }
+        }
+        ui
+    }
+
+    /// Checks properties, commands, events, contributes and "enabled" without rejecting the extension.
+    pub fn declaration_issues(&self, id: &str) -> Vec<String> {
+        let mut issues = Vec::new();
+        if let Some(v) = self.doc.get("enabled") {
+            if !v.is_boolean() {
+                issues.push(r#""enabled" ignored: it must be true or false"#.to_string());
+            }
+        }
+        let mut objects = |field: &str| -> Map<String, Value> {
+            match self.field(field) {
+                Value::Null => Map::new(),
+                Value::Object(m) => m.clone(),
+                _ => {
+                    issues.push(format!("{field:?} ignored: it must be an object"));
+                    Map::new()
+                }
+            }
+        };
+        let props = objects("properties");
+        let commands = objects("commands");
+        let events = objects("events");
+        let contributes = objects("contributes");
+        let schema_ok = |issues: &mut Vec<String>, wh: &str, v: &Value| -> bool {
+            if !v.is_object() {
+                issues.push(format!("{wh} ignored: the schema must be an object"));
+                return false;
+            }
+            if !local_refs(v) {
+                issues.push(format!(r##"{wh} ignored: only local $ref values ("#/$defs/…") are supported"##));
+                return false;
+            }
+            true
+        };
+        let own = [format!("{id}/"), format!("config/{id}/"), format!("channel/{id}/")];
+        for (pattern, schema) in &props {
+            let wh = format!("property {pattern:?}");
+            if !is_valid_key(pattern, true) || !own.iter().any(|p| pattern.starts_with(p.as_str())) {
+                issues.push(format!(r#"{wh} ignored: a property must start with "{id}/", "config/{id}/" or "channel/{id}/""#));
+                continue;
+            }
+            if let Some(persist) = schema.get("persist") {
+                match persist.as_bool() {
+                    None => issues.push(format!("{wh}: persist must be true or false")),
+                    Some(false) if !pattern.starts_with(&format!("{id}/")) => issues.push(format!(r#"{wh}: only the extension's own keys ("{id}/…") can opt out of persistence"#)),
+                    _ => {}
+                }
+            }
+            schema_ok(&mut issues, &wh, schema);
+        }
+        for (name, def) in &commands {
+            let wh = format!("command {name:?}");
+            let Some(obj) = def.as_object().filter(|_| DECL_NAME_RE.is_match(name)) else {
+                issues.push(format!("{wh} ignored: the id must match {} and the declaration be an object", DECL_NAME_RE.as_str()));
+                continue;
+            };
+            for (k, v) in obj {
+                if !COMMAND_MEMBERS.contains(&k.as_str()) {
+                    issues.push(format!("{wh}: unknown member {k:?}"));
+                } else if k == "input" || k == "output" {
+                    schema_ok(&mut issues, &format!("{wh} {k}"), v);
+                } else if k == "scope" && v != "global" && v != "panel" {
+                    issues.push(format!(r#"{wh}: scope must be "global" or "panel""#));
+                }
+            }
+        }
+        for (name, def) in &events {
+            let wh = format!("event {name:?}");
+            let Some(obj) = def.as_object().filter(|_| DECL_NAME_RE.is_match(name)) else {
+                issues.push(format!("{wh} ignored: the name must match {} and the declaration be an object", DECL_NAME_RE.as_str()));
+                continue;
+            };
+            if let Some(key) = obj.get("key") {
+                let k = key.as_str().unwrap_or("");
+                if !is_valid_key(k, true) || !k.starts_with(&format!("{id}/")) {
+                    issues.push(format!(r#"{wh} ignored: a stream's key must be this extension's ("{id}/…")"#));
+                    continue;
+                }
+            }
+            if let Some(data) = obj.get("data") {
+                schema_ok(&mut issues, &format!("{wh} data"), data);
+            }
+        }
+        for (point, raw) in &contributes {
+            let wh = format!("contribution point {point:?}");
+            let valid = point.split_once('.').is_some_and(|(owner, name)| is_valid_id(owner) && DECL_NAME_RE.is_match(name));
+            let Some(entries) = raw.as_object().filter(|_| valid) else {
+                issues.push(format!(r#"{wh} ignored: it must be "<extension>.<name>" and hold an object of entries"#));
+                continue;
+            };
+            for (eid, entry) in entries {
+                if !DECL_NAME_RE.is_match(eid) || !entry.is_object() {
+                    issues.push(format!("{wh}: entry {eid:?} ignored: the id must match {} and the entry be an object", DECL_NAME_RE.as_str()));
+                }
+            }
+        }
+        issues.sort();
+        issues
+    }
+}
+
+/// Every "$ref" in a schema points inside the same schema document.
+fn local_refs(v: &Value) -> bool {
+    match v {
+        Value::Object(m) => {
+            if let Some(Value::String(r)) = m.get("$ref") {
+                if !r.starts_with("#/") {
+                    return false;
+                }
+            }
+            m.values().all(local_refs)
+        }
+        Value::Array(a) => a.iter().all(local_refs),
+        _ => true,
+    }
+}
+
+/// Every panels/<id>.js file is a panel with that id; its icon and role are read statically from the source.
+fn discover_panels(dir_path: &Path) -> Vec<Map<String, Value>> {
+    let Ok(entries) = std::fs::read_dir(dir_path.join("panels")) else { return Vec::new() };
+    let mut names: Vec<String> = entries.filter_map(|e| e.ok()).filter(|e| e.file_type().map(|t| !t.is_dir()).unwrap_or(false)).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    let mut out = Vec::new();
+    for name in names {
+        let Some(id) = name.strip_suffix(".js") else { continue };
+        if !is_valid_id(id) {
+            continue;
+        }
+        let mut p = Map::new();
+        p.insert("id".into(), json!(id));
+        p.insert("module".into(), json!(format!("panels/{name}")));
+        if let Ok(src) = std::fs::read(dir_path.join("panels").join(&name)) {
+            let head = String::from_utf8_lossy(&src[..src.len().min(16 << 10)]).into_owned();
+            if let Some(c) = PANEL_ICON_RE.captures(&head) {
+                p.insert("icon".into(), json!(&c[1]));
+            }
+            if let Some(c) = PANEL_ROLE_RE.captures(&head) {
+                if PANEL_ROLES.contains(&&c[1]) {
+                    p.insert("role".into(), json!(&c[1]));
+                }
+            }
+        }
+        out.push(p);
+    }
+    out
+}
+
+/// An extension's catalogs are its locales/*.json files, the file name being the language.
+pub fn locale_langs(dir_path: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir_path.join("locales")) else { return Vec::new() };
+    let set: BTreeSet<String> = entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().map(|t| !t.is_dir()).unwrap_or(false))
+        .filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".json").map(String::from))
+        .filter(|l| LOCALE_RE.is_match(l))
+        .collect();
+    set.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(v: Value) -> Manifest {
+        Manifest { doc: v.as_object().unwrap().clone(), ..Default::default() }
+    }
+
+    #[test]
+    fn ephemeral() {
+        let m = manifest(json!({ "properties": {
+            "media/*/live": { "persist": false }, "media/*/file": {}, "config/media/x": { "persist": false }, "other/x": { "persist": false }
+        }}));
+        assert_eq!(m.ephemeral_patterns("media"), vec!["media/*/live".to_string()]);
+    }
+
+    #[test]
+    fn issues() {
+        let m = manifest(json!({
+            "enabled": "yes",
+            "properties": { "lyrics/index": { "type": "integer" }, "lyrics.bad": {}, "config/lyrics/x": { "persist": false } },
+            "commands": { "next": { "input": { "$ref": "http://x" } }, "bad.id": {} },
+            "events": { "lists": { "key": "lyrics/lists" }, "meter": { "key": "other/meter" } },
+            "contributes": { "rundown.cue": { "song": {} }, "nodot": {} }
+        }));
+        let issues = m.declaration_issues("lyrics");
+        let text = issues.join("\n");
+        assert!(text.contains(r#""enabled" ignored"#));
+        assert!(text.contains(r#"property "lyrics.bad" ignored"#));
+        assert!(text.contains(r#"property "config/lyrics/x": only the extension's own keys"#));
+        assert!(text.contains(r#"command "next" input ignored"#));
+        assert!(text.contains(r#"command "bad.id" ignored"#));
+        assert!(text.contains(r#"event "meter" ignored"#));
+        assert!(!text.contains(r#"event "lists""#));
+        assert!(text.contains(r#"contribution point "nodot" ignored"#));
+        assert!(!text.contains("rundown.cue"));
+    }
+
+    #[test]
+    fn backend_and_http() {
+        let mut m = manifest(json!({ "backend": "./backend.js", "http": ["/ograf/v1/", "/api/x", "bad prefix"] }));
+        m.http_paths = m.parse_http_prefixes();
+        assert!(m.has_backend());
+        assert_eq!(backend_entry(m.field("backend")), "backend.js");
+        assert_eq!(m.http_paths, vec!["/ograf/v1".to_string()]);
+        assert!(!manifest(json!({ "backend": false })).has_backend());
+        assert!(!manifest(json!({})).has_backend());
+    }
+}

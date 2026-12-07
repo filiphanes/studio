@@ -1,18 +1,18 @@
 //! gst-host: the GStreamer engine of the `gst` extension.
 //!
-//! The engine watches three KV namespaces — `gst.producer.>`, `gst.channel.>` and `gst.consumer.>` — and keeps
+//! The engine watches three KV namespaces — `gst/producer/**`, `gst/channel/**` and `gst/consumer/**` — and keeps
 //! one pipeline (or, for a mounted consumer, one RTSP media) per primitive in step with its spec, on one shared
 //! `SystemClock`, base time and GL display/context (`engine_context.rs`). Producers (`producer.rs`) wrap a
 //! `gst-launch` source and publish normalized `prod=<id>=v|a`; Channels (`channel.rs`) own a fixed
 //! `glvideomixer`/`audiomixer` backbone and hot-plug layer branches; Consumers (`consumer.rs`) read a channel's
 //! mix into an output chain. The manager is `domain.rs`; runtime groups (`holds.rs`), transports
 //! (`transport.rs`), meters/loudness (`streams.rs`), RTSP mounts (`rtsp.rs`), WebRTC (`webrtc.rs`), devices
-//! (`devices.rs`) and `gst.status` (`probe.rs`) complete the engine.
+//! (`devices.rs`) and `gst/status` (`probe.rs`) complete the engine.
 //!
-//! It writes `gst.status` and `gst.devices`, watches the owners' status records (`ext.<id>`, idling their units),
-//! serves the `gst` service's WebRTC and RTSP work, announces `ext.gst.ready` once every initial replay
-//! (the owners and the three spec namespaces) is in its queue, and exits cleanly on `ext.gst.shutdown` or
-//! stdin EOF with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
+//! It is a Zenoh client of the hub's router (STUDIO_ZENOH_URL). It writes `gst/status` and `gst/devices`, watches
+//! the owners' status records (`ext/<id>`, idling their units), serves the `gst` service's WebRTC queryables and
+//! RTSP work, declares the liveliness token `ext/gst/ready/<pid>` once every initial replay (the owners and the
+//! three spec namespaces) is in its queue, and exits cleanly on a put to `ext/gst/shutdown` or stdin EOF with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
 //!
 //! A screen output's window (`screen.rs`) is an AppKit window on macOS, and AppKit runs on the main thread, so
 //! there `main` runs the NSApplication event loop and the engine runs on a thread of its own, which ends the
@@ -44,12 +44,11 @@ mod webrtc;
 use std::io::Read;
 
 use anyhow::Context;
-use futures_util::StreamExt;
 use gstreamer as gst;
 use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot, watch};
 
-/// The extension id: its ready/shutdown subjects and status record are `ext.gst.*`.
+/// The extension id: its ready token, shutdown key and status record are under `ext/gst`.
 const EXT_ID: &str = "gst";
 
 /// The part of `STUDIO_EXTENSION` that matters here: the manifest's `config`. The hub's other fields
@@ -120,25 +119,26 @@ fn register_plugins() -> anyhow::Result<()> {
 /// Runs a KV watch for the life of the engine. A watch that breaks leaves the engine blind, so the
 /// engine exits and the hub restarts it. The restart replays the whole pattern.
 fn spawn_watch(
-    store: async_nats::jetstream::kv::Store,
+    bus: kv::Bus,
     pattern: &'static str,
     events: mpsc::UnboundedSender<kv::Event>,
 ) {
     tokio::spawn(async move {
-        if let Err(err) = kv::watch(store, pattern, events).await {
+        if let Err(err) = kv::watch(bus, pattern, events).await {
             tracing::error!(%err, pattern, "KV watch failed; exiting so the hub restarts the engine");
             std::process::exit(1);
         }
     });
 }
 
-/// Waits for the hub's `ext.gst.shutdown` message or for stdin to hit EOF (the hub is gone); either
+/// Waits for the hub's put on `ext/gst/shutdown` or for stdin to hit EOF (the hub is gone); either
 /// way the caller tears down and exits at once.
-async fn wait_for_shutdown(client: &async_nats::Client) -> anyhow::Result<()> {
-    let mut shutdown = client
-        .subscribe(format!("ext.{EXT_ID}.shutdown"))
+async fn wait_for_shutdown(bus: &kv::Bus) -> anyhow::Result<()> {
+    let shutdown = bus
+        .session
+        .declare_subscriber(format!("ext/{EXT_ID}/shutdown"))
         .await
-        .context("cannot subscribe to ext.gst.shutdown")?;
+        .map_err(|err| anyhow::anyhow!("cannot subscribe to ext/gst/shutdown: {err}"))?;
     let (eof_tx, eof_rx) = oneshot::channel();
     // A plain thread: reading stdin is blocking and must notice EOF on every OS.
     let _stdin_thread = std::thread::spawn(move || {
@@ -152,10 +152,10 @@ async fn wait_for_shutdown(client: &async_nats::Client) -> anyhow::Result<()> {
         let _ = eof_tx.send(());
     });
     tokio::select! {
-        message = shutdown.next() => {
+        message = shutdown.recv_async() => {
             match message {
-                Some(msg) => tracing::info!(subject = %msg.subject, "shutdown requested"),
-                None => tracing::warn!("ext.gst.shutdown subscription closed"),
+                Ok(sample) => tracing::info!(key = %sample.key_expr(), "shutdown requested"),
+                Err(_) => tracing::warn!("ext/gst/shutdown subscription closed"),
             }
         }
         _ = eof_rx => tracing::info!("stdin closed (the hub is gone)"),
@@ -233,13 +233,13 @@ fn run_macos(
 /// Starts one KV watch, forwards its events to the engine and resolves once its replay is complete. The
 /// replay marker is forwarded first, so the engine knows the history of this pattern is in its queue.
 fn spawn_domain_watch(
-    store: async_nats::jetstream::kv::Store,
+    bus: kv::Bus,
     pattern: &'static str,
     input: mpsc::UnboundedSender<domain::Input>,
     owner: bool,
 ) -> oneshot::Receiver<()> {
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
-    spawn_watch(store, pattern, events_tx);
+    spawn_watch(bus, pattern, events_tx);
     let (replayed_tx, replayed_rx) = oneshot::channel();
     let forward = input;
     tokio::spawn(async move {
@@ -263,30 +263,22 @@ fn spawn_domain_watch(
 }
 
 async fn engine_main() -> anyhow::Result<()> {
-    let nats_url = std::env::var("STUDIO_NATS_URL")
-        .context("STUDIO_NATS_URL is not set (the hub always passes it to a backend)")?;
-    let bucket = std::env::var("STUDIO_KV_BUCKET").unwrap_or_default();
-    anyhow::ensure!(
-        !bucket.is_empty(),
-        "STUDIO_KV_BUCKET is not set (the hub always passes it to a backend)"
-    );
+    let zenoh_url = std::env::var("STUDIO_ZENOH_URL")
+        .context("STUDIO_ZENOH_URL is not set (the hub always passes it to a backend)")?;
+    let prefix = std::env::var("STUDIO_KV_PREFIX").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| "kv".into());
     let config = parse_config(&std::env::var("STUDIO_EXTENSION").unwrap_or_default());
-    tracing::info!(nats = %nats_url, bucket = %bucket, rtsp_port = config.rtsp_port, transport_drift = config.transport_drift, "gst-host starting");
+    tracing::info!(zenoh = %zenoh_url, kv = %prefix, rtsp_port = config.rtsp_port, transport_drift = config.transport_drift, "gst-host starting");
 
-    let client = async_nats::connect(nats_url.as_str())
+    let bus = kv::Bus::open(&zenoh_url, &prefix)
         .await
-        .with_context(|| format!("cannot connect to the NATS server at {nats_url}"))?;
-    let store = async_nats::jetstream::new(client.clone())
-        .get_key_value(bucket.as_str())
-        .await
-        .with_context(|| format!("cannot open the KV bucket {bucket}"))?;
+        .with_context(|| format!("cannot connect to the hub's Zenoh router at {zenoh_url}"))?;
 
     // The WHEP service: playout's HTTP mount forwards a viewer's SDP offer here, and the
     // engine publishes each running Consumer's tees so a session can attach to it. Starting before the
-    // domain engine means a request that arrives with `ext.gst.ready` finds the endpoint; a Consumer that has
+    // domain engine means a request that arrives once the engine is ready finds the endpoint; a Consumer that has
     // not been replayed yet is a 404 and the viewer retries (playout waits for its status first).
     let webrtc_registry = std::sync::Arc::new(webrtc::Registry::new());
-    match webrtc::start(client.clone(), webrtc_registry.clone()).await {
+    match webrtc::start(bus.clone(), webrtc_registry.clone()).await {
         Ok(service) => {
             tokio::spawn(async move {
                 if let Err(err) = service.run().await {
@@ -300,25 +292,25 @@ async fn engine_main() -> anyhow::Result<()> {
     // Creating the GL context can take a moment on some drivers, so it runs on a blocking thread.
     let gpu = tokio::task::spawn_blocking(probe::gpu_info).await?;
     if gpu.is_none() {
-        tracing::warn!("no GL context for the channel mixer; gst.status reports gpu: null");
+        tracing::warn!("no GL context for the channel mixer; gst/status reports gpu: null");
     }
     let statics = probe::EngineStatic::detect(gpu);
 
     // The hub clock: samples on a timer, the best one goes to the status writer.
     let (clock_tx, clock_rx) = watch::channel(None);
-    tokio::spawn(clock::run(client.clone(), clock_tx));
+    tokio::spawn(clock::run(bus.clone(), clock_tx));
 
     // The desired state of the three primitives, replayed in order to the engine, which also takes the
     // owners' status records, the bus messages of its pipelines, its retry timers, the transport ticks and the
     // shutdown. Owners come first: no unit of an idle owner starts before the engine knows it is idle.
     let (input_tx, input_rx) = mpsc::unbounded_channel();
-    spawn_domain_watch(store.clone(), "ext.>", input_tx.clone(), true)
+    spawn_domain_watch(bus.clone(), "ext/*", input_tx.clone(), true)
         .await
         .context("the watch of the owners' status records ended before its replay")?;
     let mut replays = Vec::new();
-    for pattern in ["gst.producer.>", "gst.channel.>", "gst.consumer.>"] {
+    for pattern in ["gst/producer/**", "gst/channel/**", "gst/consumer/**"] {
         replays.push(spawn_domain_watch(
-            store.clone(),
+            bus.clone(),
             pattern,
             input_tx.clone(),
             false,
@@ -330,7 +322,7 @@ async fn engine_main() -> anyhow::Result<()> {
             .context("a spec watch ended before its replay")?;
     }
     // The three spec replays and the owner replay are now queued. Announce the barrier after all of them so
-    // `ext.gst.ready` never races a half-replayed namespace.
+    // the ready token never races a half-replayed namespace.
     if input_tx.send(domain::Input::InitialReplayComplete).is_err() {
         anyhow::bail!("the engine input queue closed before the initial replay completed");
     }
@@ -340,8 +332,7 @@ async fn engine_main() -> anyhow::Result<()> {
     let (writes_tx, writes_rx) = mpsc::unbounded_channel();
     let (streams_tx, streams_rx) = mpsc::channel(kv::STREAM_QUEUE);
     tokio::spawn(kv::write_all(
-        store.clone(),
-        client.clone(),
+        bus.clone(),
         writes_rx,
         streams_rx,
     ));
@@ -378,34 +369,34 @@ async fn engine_main() -> anyhow::Result<()> {
     );
     tokio::spawn(domain::run(input_rx, engine, ready_tx));
 
-    tokio::spawn(probe::run(store.clone(), statics, clock_rx));
+    tokio::spawn(probe::run(bus.clone(), statics, clock_rx));
 
     let (devices_tx, devices_rx) = mpsc::unbounded_channel();
     devices::spawn(devices_tx);
-    tokio::spawn(devices::publish(store.clone(), devices_rx));
+    tokio::spawn(devices::publish(bus.clone(), devices_rx));
 
-    // The ready message the hub waits for. Its pid must be this process (core/hub/process.go).
-    let ready_client = client.clone();
-    tokio::spawn(async move {
+    // The readiness the hub waits for: the liveliness token ext/gst/ready/<pid>, held until the engine exits.
+    // Its pid must be this process (core/src/ext.rs).
+    let ready_bus = bus.clone();
+    let ready_token = tokio::spawn(async move {
         if ready_rx.await.is_err() {
-            return;
+            return None;
         }
-        let ready = serde_json::json!({ "pid": std::process::id() });
-        if let Err(err) = ready_client
-            .publish(format!("ext.{EXT_ID}.ready"), ready.to_string().into())
-            .await
-        {
-            tracing::error!(%err, "cannot publish ext.gst.ready");
-            return;
+        let key = format!("ext/{EXT_ID}/ready/{}", std::process::id());
+        match ready_bus.session.liveliness().declare_token(&key).await {
+            Ok(token) => {
+                tracing::info!("ready: the initial replay is in the engine");
+                Some(token)
+            }
+            Err(err) => {
+                tracing::error!(%err, "cannot declare {key}");
+                None
+            }
         }
-        if let Err(err) = ready_client.flush().await {
-            tracing::error!(%err, "cannot flush the NATS connection");
-            return;
-        }
-        tracing::info!("ready: the initial replay is in the engine");
     });
 
-    wait_for_shutdown(&client).await?;
+    wait_for_shutdown(&bus).await?;
+    ready_token.abort();
     // Every pipeline to NULL before the exit, within the second the hub allows.
     let (done_tx, done_rx) = oneshot::channel();
     if input_tx

@@ -12,7 +12,7 @@
 //! - **Elsewhere.** The sink opens its own window (X11, Wayland or Win32 through `glimagesink`); `display` and
 //!   `mode` are not applied there yet, and the record says so in the engine status (`display.placement`).
 //!
-//! `gst.status.display` reports `{ available, placement, screens }`: whether a screen output can open at all, and
+//! `gst/status#display` reports `{ available, placement, screens }`: whether a screen output can open at all, and
 //! the monitors ordered left to right, then top to bottom (the index a screen output's `display` names).
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -77,7 +77,7 @@ impl WindowSpec {
     }
 }
 
-/// One monitor of the hub machine, as `gst.status.display.screens` lists it.
+/// One monitor of the hub machine, as `gst/status#display.screens` lists it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ScreenInfo {
     pub index: u32,

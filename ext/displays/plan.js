@@ -2,7 +2,7 @@
  * Display plan and screen helpers, shared by the Displays panel (panels/displays.js) and the
  * backend. Pure: no DOM, no bus, no Node APIs, so both runtimes can import it.
  *
- * Each window is a channel record `channel.displays.<id>`, so two operators editing different windows never
+ * Each window is a channel record `channel/displays/<id>`, so two operators editing different windows never
  * overwrite each other:
  *
  *   { name, order, url, screen, mode: 'fullscreen' | 'kiosk' | 'window',

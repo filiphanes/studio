@@ -1,7 +1,7 @@
 /**
  * Media channel transport contract, shared by the media extension, OGraf and any other renderer.
  *
- * A media channel is an instance (`channel.media.<channel>`) whose transport is state: clients write
+ * A media channel is an instance (`channel/media/<channel>`) whose transport is state: clients write
  * its parameters (`media.<channel>.file|paused|blank|position|loop|volume|speed|in|out|duration`) and
  * the media backend derives the read-only live record `media.<channel>.live` (MEDIA_DEFAULTS is its
  * shape, plus the derived `visible`); OGraf source links decide which fields take those values. Nothing

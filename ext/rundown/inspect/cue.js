@@ -2,7 +2,7 @@
  * The Inspector's editor of a rundown cue (`"contributes": { "shell.inspector": … }`, kind `rundown.cue`): the cue
  * selected in the Rundown panel of the same layout. Mounted by the shell's Inspector as a view of this extension.
  *
- * The cue's own fields are the form of its declared schema (the manifest's `rundown.list.*` → `$defs.cue`, the same
+ * The cue's own fields are the form of its declared schema (the manifest's `rundown/list/*` → `$defs.cue`, the same
  * recordForm the KV Browser and the Inspector's record editor build): a new field in the manifest shows up here
  * without code. Only `id` stays out; `enabled` is a checkbox, `continue` a
  * segmented toggle (Wait for GO | Continue, also in the Rundown row's menu) and the wait shows below it while the
@@ -12,12 +12,12 @@
  * Add opens the menu of cue items; `x-ui.expanded` keeps every action's form open).
  *
  * The cue is a flat list of actions, each an address and a value (address.js): a plain key writes that
- * parameter, `$command.<ext>.<id>` runs a command, `$bus.<subject>` publishes. Each action is a row of the actions list
+ * parameter, `$command.<ext>.<id>` runs a command, `$bus.<key>` publishes. Each action is a row of the actions list
  * (its line names the cue item and value, its form open below); adding one is one click from the list's Add, a
  * menu of cue items the extensions register (Song, Verse, Graphic, Light…, plus Address); an item may insert
  * several actions (a song is lyrics.song + lyrics.index). Each action is edited in place with the form its
  * schema declares; an extension whose schema depends on the action's value (`x-ui.remote`, such as an OGraf
- * graphic and its data fields) answers `<ext>.schema`, so the panel never names that extension's fields. The
+ * graphic and its data fields) answers `<ext>/schema`, so the panel never names that extension's fields. The
  * Address editor covers everything else and autocompletes the registered items, the declared parameters, the
  * commands and the keys this rundown already writes.
  * Duration is typed as 10h11m12s, 1:30 or seconds; left empty, the cue lasts as long as its media file (an action
@@ -25,7 +25,7 @@
  * Incomplete actions (an action its contributor marks `required` with no value yet) carry a ⚠ in both views.
  * A text field whose schema names a search endpoint (`x-ui.suggest`) autocompletes from its owner.
  * Value edits go through the fetch-merge-put queue in common.js; nothing here fires except GO-this-cue, which
- * writes the parameter rundown.cue.
+ * writes the parameter rundown/cue.
  *
  * The body re-renders only when the cue's *structure* changes (selection, the actions' addresses, the values a
  * dynamic schema depends on); value changes flow through explicit set() calls (the OGraf Inspector pattern) so typing
@@ -48,7 +48,7 @@ export function mount(el, ctx) {
   const selection = cueSelection(ctx);
 
   const activeId = van.state(null);
-  const record = van.state(null); // the active list record (KV rundown.list.<id>)
+  const record = van.state(null); // the active list record (KV rundown/list/<id>)
   const selId = van.state(selection.get().cueId ?? null);
   const engineDown = van.state(!ctx.backend.online);
   const status = div({ class: 'visually-hidden', role: 'status' });
@@ -128,12 +128,12 @@ export function mount(el, ctx) {
   };
 
   /**
-   * The cue's declared schema: the items of the list record (`rundown.list.*`), as a self-contained root (its
+   * The cue's declared schema: the items of the list record (`rundown/list/*`), as a self-contained root (its
    * `$defs` travel along) so recordForm resolves `$ref`s and validates against the cue, not the list.
    */
   const cueRoots = new WeakMap(); // entry root → cue root (stable per manifest, so the form's validator memo holds)
   const cueSchema = () => {
-    const hit = schemaFor(`rundown.list.${activeId.val}`);
+    const hit = schemaFor(`rundown/list/${activeId.val}`);
     const root = hit?.root; // the entry's root carries the resolved $defs (with their derived catalog keys)
     const items = root?.properties?.items?.items;
     if (!items) return null;
@@ -192,7 +192,7 @@ export function mount(el, ctx) {
       onError: (err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error'),
     });
 
-  // ── dynamic schemas: an extension answers `<ext>.schema { address, actions }` for `x-ui.remote` actions ──
+  // ── dynamic schemas: an extension answers `<ext>/schema { address, actions }` for `x-ui.remote` actions ──
   const actionsKey = (actions = []) => JSON.stringify(actions.map((action) => [addressOfAction(action), action?.value ?? null]));
   const schemaCacheKey = (action, actions) => `${addressOfAction(action)}\u0000${actionsKey(actions)}`;
   const remoteSchemaFor = (action, actions) => remoteSchemas.get(schemaCacheKey(action, actions)) ?? null;
@@ -201,7 +201,7 @@ export function mount(el, ctx) {
     const key = schemaCacheKey(action, c?.actions);
     if (!hit?.extId || remoteSchemas.has(key) || remoteLoading.has(key)) return;
     remoteLoading.add(key);
-    R.request(`${hit.extId}.schema`, { address: addressOfAction(action), actions: c?.actions ?? [] })
+    R.request(`${hit.extId}/schema`, { address: addressOfAction(action), actions: c?.actions ?? [] })
       .then((res) => remoteSchemas.set(key, res?.schema ? { ...res, extId: res.extId ?? hit.extId } : { failed: true }), () => remoteSchemas.set(key, { failed: true }))
       .finally(() => {
         remoteLoading.delete(key);
@@ -241,7 +241,7 @@ export function mount(el, ctx) {
     };
     for (const item of R.cues.list()) for (const action of item.actions) add({ value: action.address, icon: item.icon, label: item.title, title: action.address });
     for (const e of schemaList()) {
-      if (e.kind !== 'kv' || /[*>]/.test(e.pattern) || isReadOnly(e.schema) || !e.pattern.startsWith(`${e.extId}.`)) continue;
+      if (e.kind !== 'kv' || e.pattern.includes('*') || isReadOnly(e.schema) || !e.pattern.startsWith(`${e.extId}/`)) continue;
       add({ value: e.pattern, icon: KIND_ICON.param, title: e.pattern, hint: t('cue.kindParam') });
     }
     for (const { id } of extensionCommands().sort((a, b) => a.id.localeCompare(b.id))) add({ value: `$command.${id}`, icon: 'actions', label: commandTitle(id), title: `$command.${id}`, hint: t('cue.kindCommand') });
@@ -262,7 +262,7 @@ export function mount(el, ctx) {
     flush.cancel();
     const actions = (c.actions ?? []).map((x, j) => (j === i ? { ...x, value } : x));
     try {
-      const next = await R.request(`${hit.extId}.schema`, { address: addressOfAction(action), actions });
+      const next = await R.request(`${hit.extId}/schema`, { address: addressOfAction(action), actions });
       if (!next?.actionsPrefix || !Array.isArray(next.actions)) return;
       mutateCue((x) => {
         const at = x.actions.findIndex((y) => addressOfAction(y) === addressOfAction(action));
@@ -461,12 +461,12 @@ export function mount(el, ctx) {
     }
   }
 
-  /** GO this cue: a write of the parameter rundown.cue (a write is a take: the engine fires it now). */
+  /** GO this cue: a write of the parameter rundown/cue (a write is a take: the engine fires it now). */
   const fireSelected = () => {
     const c = now();
     if (!c) return;
     if (engineDown.val) return ctx.toast?.(t('common.backendDown'), 'error');
-    ctx.kv.write('rundown.cue', c.id, { message: (err) => ctx.t('error', { error: err.message }) });
+    ctx.kv.write('rundown/cue', c.id, { message: (err) => ctx.t('error', { error: err.message }) });
     status.textContent = t('cue.fired', { title: c.title });
   };
 
@@ -507,10 +507,10 @@ export function mount(el, ctx) {
     offList = null;
     record.val = null;
     formKey = '';
-    if (typeof id === 'string' && id) offList = ctx.kv.watch(`rundown.list.${id}`, (_k, v) => ((record.val = v ?? null), onRecord()));
+    if (typeof id === 'string' && id) offList = ctx.kv.watch(`rundown/list/${id}`, (_k, v) => ((record.val = v ?? null), onRecord()));
     onRecord(); // never leave a deleted or not-yet-loaded list showing the previous cue
   };
-  ctx.kv.watch('rundown.active', (_k, v) => {
+  ctx.kv.watch('rundown/active', (_k, v) => {
     activeId.val = typeof v === 'string' ? v : null;
     pendingFocus = -1;
     watchList(activeId.val);
