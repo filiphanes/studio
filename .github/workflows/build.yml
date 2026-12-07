@@ -104,3 +104,15 @@ jobs:
             --title "Studio Hub ${GITHUB_REF_NAME}" \
             --generate-notes \
             --verify-tag
+
+      # The repository is its own Homebrew tap, so the formula on main must name this release.
+      - name: Update the Homebrew formula
+        run: |
+          git fetch origin main
+          git checkout main
+          go run ./core/release formula --version "${GITHUB_REF_NAME#v}" release
+          if git diff --quiet -- Formula/studio-hub.rb; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Homebrew formula for ${GITHUB_REF_NAME}" -- Formula/studio-hub.rb
+          git push origin main

@@ -7,6 +7,7 @@
 //	go run ./core/release --targets macos-arm64,windows-amd64
 //	go run ./core/release smoke dist/release/studio-hub-1.0.0-macos-arm64/studio-hub
 //	go run ./core/release pack release                    archive downloaded build folders (release job)
+//	go run ./core/release formula release                 refresh the Homebrew formula from the archives
 //
 // No cgo: every target builds from any OS.
 package main
@@ -18,7 +19,6 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -68,6 +68,10 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "formula" {
+		formulaCommand(os.Args[2:])
+		return
+	}
 	targetsFlag := flag.String("targets", "all", `"all", "host" or a comma-separated list (`+names()+`)`)
 	versionFlag := flag.String("version", "", "version (default: package.json)")
 	doSmoke := flag.Bool("smoke", false, "smoke-test the executable built for this machine")
@@ -81,12 +85,7 @@ func main() {
 	}
 	version := *versionFlag
 	if version == "" {
-		var pkg struct {
-			Version string `json:"version"`
-		}
-		b, _ := os.ReadFile(filepath.Join(root, "package.json"))
-		json.Unmarshal(b, &pkg)
-		version = pkg.Version
+		version = packageVersion(root)
 	}
 	if version == "" {
 		die("no version: set --version or package.json")

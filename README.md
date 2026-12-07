@@ -567,7 +567,20 @@ go run ./core/release smoke dist/release/studio-hub-1.0.0-macos-arm64/studio-hub
 - **Runtimes for extensions:** the bundled extensions are JavaScript, so the target machine needs Node.js 22+ on `PATH`, or a `node` executable placed next to `studio-hub` (or `STUDIO_NODE`). The core itself needs nothing.
 - **Paths:** everything the hub writes goes next to where you start it: `./data` (`state.json`: layouts, settings, saved extension state), `./files` (uploads, plus the bundled OGraf graphics, copied there on first start and again after an upgrade, never overwriting files you changed) and `./nats` (the JetStream working folder). Override with `--data`, `--files` and `--nats-store`. Relative extension paths (`../lenverse`, `../web-overlays`) resolve against the working directory too (override with `STUDIO_HOME`).
 - **Smoke test:** starts the executable in an empty folder and checks the UI, the unpacked app, seeded files, the bundled backends (when Node is present), the OGraf API, bus and KV over WebSocket, and a clean stop.
-- **GitHub Actions** (`.github/workflows/build.yml`): every push to `main` and every pull request vets and tests the core in one job, then builds all five targets, smoke-tests macOS arm64, Windows x64 and Linux x64 on their own runners, and keeps the built executables as workflow artifacts named by target. Pushing a tag `v<version>` that matches `package.json` packs the downloaded folders and publishes a GitHub release with every archive and its checksum.
+- **GitHub Actions** (`.github/workflows/build.yml`): every push to `main` and every pull request vets and tests the core in one job, then builds all five targets, smoke-tests macOS arm64, Windows x64 and Linux x64 on their own runners, and keeps the built executables as workflow artifacts named by target. Pushing a tag `v<version>` that matches `package.json` packs the downloaded folders, publishes a GitHub release with every archive and its checksum, and commits the refreshed Homebrew formula ([Homebrew](#homebrew)) to `main`.
+
+## Homebrew
+
+On macOS and Linux the release executable installs with Homebrew. This repository is its own tap (`Formula/studio-hub.rb`):
+
+```bash
+brew tap filiphanes/studio https://github.com/filiphanes/studio
+brew trust filiphanes/studio
+brew install studio-hub
+brew services start studio-hub     # optional: keep the hub running in the background
+```
+
+`brew install` also installs Node.js, since the bundled extensions are JavaScript. Started with `brew services`, the hub runs from `$(brew --prefix)/var/studio-hub`, so its `data/`, `files/` and `nats/` folders live there; started by hand, they stay in the current folder. The repository and its release archives must be public: `brew` does not sign in to GitHub for downloads.
 
 ## Bus & KV
 

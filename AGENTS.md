@@ -112,6 +112,7 @@ ext/<id>/               Each extension: manifest.json, backend.js, panels/<id>.j
                          engine-placed window) and the statically linked
                          stromdsp-* audio elements
 .github/workflows/       build.yml: vet, test, cross-build, smoke-test, release on v* tags
+Formula/studio-hub.rb    The Homebrew formula: the repo is its own tap, and `go run ./core/release formula` refreshes its version and checksums from the release archives
 files/                   File storage root (see "On-disk layout"). Tracked: files/ograf/graphics and files/ograf/paper-shaders (the bundled OGraf graphics)
 data/  nats/             Runtime state, gitignored. NEVER edit or delete casually
 ```
@@ -265,7 +266,7 @@ Rules of thumb: *anything a browser or output page may fetch* → `files/`; *sta
 
 ### Build and release
 
-`go run ./core/release` packs the app (`public/`, `ext/`, `sdk/node`, `files/ograf/graphics`, `files/ograf/paper-shaders`) into `core/payload/app.tar.gz`, builds `./core/studio-hub` with `-tags payload -trimpath`, `CGO_ENABLED=0` for macOS arm64/amd64, Windows amd64 and Linux amd64/arm64, and writes `dist/release/studio-hub-<version>-<target>.zip|.tar.gz` with a QUICKSTART and a `.sha256`. On first start the executable unpacks the payload into a per-version cache. `--smoke` (or `go run ./core/release smoke <exe>`) runs the smoke test. `.github/workflows/build.yml` vets, tests, builds every target, smoke-tests the native ones and publishes releases on `v*` tags (which must match `package.json`'s version).
+`go run ./core/release` packs the app (`public/`, `ext/`, `sdk/node`, `files/ograf/graphics`, `files/ograf/paper-shaders`) into `core/payload/app.tar.gz`, builds `./core/studio-hub` with `-tags payload -trimpath`, `CGO_ENABLED=0` for macOS arm64/amd64, Windows amd64 and Linux amd64/arm64, and writes `dist/release/studio-hub-<version>-<target>.zip|.tar.gz` with a QUICKSTART and a `.sha256`. `Formula/studio-hub.rb` is the Homebrew formula (the repo is its own tap); the release job runs `go run ./core/release formula release` after publishing and commits the refreshed version and checksums to `main`. On first start the executable unpacks the payload into a per-version cache. `--smoke` (or `go run ./core/release smoke <exe>`) runs the smoke test. `.github/workflows/build.yml` vets, tests, builds every target, smoke-tests the native ones and publishes releases on `v*` tags (which must match `package.json`'s version).
 
 ## Working in this repo
 
