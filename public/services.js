@@ -169,16 +169,17 @@ export class Services {
     Promise.resolve()
       .then(work)
       .then(
+        // Accounted when the work settles, so a reply that then fails to go out still counts its processing time.
         async (out) => {
+          account?.();
           const { data, encoding } = encodePayload(out ?? null);
           await query.reply(replyKey, data, { encoding });
-          account?.();
         },
         async (err) => {
+          account?.(err instanceof Error ? err : new Error(String(err)));
           const code = Number.isInteger(err?.code) ? err.code : 500;
           const message = err?.message ?? String(err);
           await query.replyErr(te.encode(JSON.stringify({ message, code })), { encoding: JSON_ENCODING });
-          account?.(err instanceof Error ? err : new Error(String(err)));
         },
       )
       .catch((err) => console.warn(`[bus] reply on "${replyKey}" failed: ${err?.message ?? err}`))

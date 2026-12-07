@@ -1,134 +1,67 @@
 /**
- * Logic engine benchmark: execution of functions triggered by KV changes.
+ * Logic engine benchmark: execution of rules triggered by value changes.
  *
- * Runs the real ext/logic/backend.js against an in-process KV/bus mock, so the numbers are the engine's
- * own: watch fan-out, scheduling, the sandboxed run, dependency sync and output writes. No hub, no Zenoh,
- * no browser — the real end-to-end path is covered by ext/logic/test/logic\.test.mjs.
+ * Runs the real engine (ext/logic/backend.js createLogicEngine) against an in-memory transport, so the numbers
+ * are the engine's own: input fan-out, the batch scheduler, the compiled run and output writes. No hub, no Zenoh,
+ * no browser: the end-to-end path is ext/logic/test/logic.hub.bench.mjs, the behaviour ext/logic/test/logic.test.mjs.
  *
- *   node ext/logic/test/logic\.bench.mjs [--json] [--no-timeout]
+ *   node ext/logic/test/logic.bench.mjs [--json]
  *
  * Reported per scenario: trigger→output latency (p50/p95), rule-runs per second and CPU per trigger.
- * `--no-timeout` sets config.timeoutMs = 0: the engine without Node's per-sample watchdog.
- * Run it before and after a change to the engine; the mock's KV notifications are synchronous, so
- * latencies are a floor for a real hub (which adds Zenoh delivery and the storage round trip).
+ * The transport delivers synchronously, so latencies are a floor for a real hub (which adds Zenoh delivery and
+ * the storage round trip).
  */
-import { activate } from '../backend.js';
+import { createLogicEngine } from '../backend.js';
 
 const args = new Set(process.argv.slice(2));
 const JSON_OUT = args.has('--json');
-const TIMEOUT_MS = args.has('--no-timeout') ? 0 : 50;
 const now = () => performance.now();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const percentile = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
 const round = (n, digits = 2) => Number(n.toFixed(digits));
 
-/** A KV/bus mock with the same call contract the backend sees (ctx.kv, ctx.bus, ctx.params). */
+/** An in-memory transport with the engine's contract (sub/get/pub/serve/now), counting output writes. */
 function createHarness() {
   const values = new Map();
-  const watchers = new Set();
-  const subscribers = new Map();
-  const ruleHandlers = new Set();
+  const subs = new Map(); // key → Set<fn>
   const waiters = new Map(); // key → [resolve]
   const writes = new Map(); // key → count
-  let revision = 0;
-  let writeCount = 0;
 
-  const notifyWaiters = (key) => {
-    const list = waiters.get(key);
-    if (!list?.length) return;
-    waiters.delete(key);
-    for (const resolve of list) resolve(now());
-  };
-  const recordWrite = (key) => {
-    writes.set(key, (writes.get(key) ?? 0) + 1);
-    writeCount++;
-    notifyWaiters(key);
+  const notify = (key, value) => {
+    const set = subs.get(key);
+    if (set) for (const fn of [...set]) fn(value, key);
   };
 
-  const watch = (pattern, fn) => {
-    const w = { pattern, fn };
-    watchers.add(w);
-    const off = () => watchers.delete(w);
-    off.ready = Promise.resolve();
-    return off;
-  };
-  const kvs = {
-    watch,
-    async get(key) {
-      return values.get(key);
-    },
-    async put(key, value) {
-      return kvs.set(key, value);
-    },
-    async set(key, value) {
-      values.set(key, value);
-      recordWrite(key);
-      // A real watch delivers live writes after the ack; synchronous here keeps the benchmark deterministic.
-      const meta = { operation: 'PUT', revision: ++revision, updated: Date.now(), initial: false };
-      for (const w of [...watchers]) if (w.pattern === key) w.fn(key, value, meta);
-      return { ok: true, revision };
-    },
-    async delete(key) {
-      values.delete(key);
-      const meta = { operation: 'DEL', revision: ++revision, updated: Date.now(), initial: false };
-      for (const w of [...watchers]) if (w.pattern === key) w.fn(key, undefined, meta);
-      return { ok: true, deleted: true };
-    },
-  };
-
-  const bus = {
-    now: () => performance.timeOrigin + performance.now(),
-    subscribe(subject, fn) {
-      let set = subscribers.get(subject);
-      if (!set) subscribers.set(subject, (set = new Set()));
+  const transport = {
+    now,
+    sub(key, fn) {
+      let set = subs.get(key);
+      if (!set) subs.set(key, (set = new Set()));
       set.add(fn);
       return () => set.delete(fn);
     },
-    publish(subject, value) {
-      const set = subscribers.get(subject);
-      if (set) for (const fn of [...set]) fn(value);
-      return true;
+    get: (key) => values.get(key),
+    pub: (key) => (value) => {
+      values.set(key, value);
+      writes.set(key, (writes.get(key) ?? 0) + 1);
+      const list = waiters.get(key);
+      if (list) {
+        waiters.delete(key);
+        for (const resolve of list) resolve(now());
+      }
+      notify(key, value);
     },
-    serve(subject, fn) {
-      const off = () => {};
-      off.ready = Promise.resolve();
-      off.handler = fn;
-      return off;
-    },
-    async request() {
-      return null;
-    },
-    kv: kvs,
-  };
-
-  const params = {
-    on(pattern, fn) {
-      const h = { pattern, fn };
-      ruleHandlers.add(h);
-      return () => ruleHandlers.delete(h);
-    },
+    serve: () => () => {},
   };
 
   return {
-    bus,
-    kv: kvs,
-    params,
+    transport,
     values,
-    writes,
-    get writeCount() {
-      return writeCount;
-    },
-    async putRule(id, record) {
-      const key = `logic/rule/${id}`;
-      values.set(key, record);
-      for (const h of ruleHandlers) if (h.pattern === 'logic/rule/*') await h.fn(record, { key, revision: ++revision, initial: false, own: false, deleted: false, previous: undefined });
-    },
-    /** A client write to a KV key: stores it and notifies matching watchers. */
+    /** A client write to an input key. */
     emit(key, value) {
       values.set(key, value);
-      const meta = { operation: 'PUT', revision: ++revision, updated: Date.now(), initial: false };
-      for (const w of [...watchers]) if (w.pattern === key) w.fn(key, value, meta);
+      notify(key, value);
     },
     nextWrite(key) {
       return new Promise((resolve) => {
@@ -137,54 +70,31 @@ function createHarness() {
         list.push(resolve);
       });
     },
-    clearCounts() {
-      writes.clear();
-      writeCount = 0;
-    },
-    count(key) {
-      return writes.get(key) ?? 0;
-    },
+    clearCounts: () => writes.clear(),
+    count: (key) => writes.get(key) ?? 0,
   };
 }
 
-const codeFor = ({ deps = 1, outputs = 1, distinct = false, index = 0, outputPrefix = 'bench/out' }) => {
-  const reads = [];
-  for (let d = 0; d < deps; d++) reads.push(`input['bench/in${distinct ? `/${d}` : ''}']`);
-  const expr = deps === 1 ? reads[0] : reads.join(' + ');
-  const lines = [];
-  for (let o = 0; o < outputs; o++) lines.push(`  '${outputPrefix}/${o}': ${expr} + ${o},`);
-  return `return {\n${lines.join('\n')}\n};`;
+/** A rule reading `deps` inputs (one shared key, or distinct ones) and writing `outputs` outputs. */
+const ruleFor = ({ r, deps, outputs, shared, enabled }) => {
+  const inp = {};
+  for (let d = 0; d < deps; d++) inp[`a${d}`] = shared ? 'bench/in' : `bench/in/${d}`;
+  const out = {};
+  for (let o = 0; o < outputs; o++) out[`o${o}`] = `bench/out/${r}/${o}`;
+  const sum = Object.keys(inp).map((a) => `inp.${a}`).join(' + ');
+  const code = Object.keys(out).map((a, o) => `out.${a} = ${sum} + ${o};`).join('\n');
+  return { name: `Rule ${r}`, enabled, in: inp, out, code };
 };
 
 async function start({ rules = 1, deps = 1, outputs = 1, shared = true, enabled = true }) {
   const h = createHarness();
   const errors = [];
-  const cleanup = await activate({
-    bus: h.bus,
-    kv: h.kv,
-    params: h.params,
-    commands: { registerAll: async () => {} },
-    events: { error: (level, message) => errors.push({ level, message }) },
-    config: { timeoutMs: TIMEOUT_MS, maxRules: 500, maxDeps: 64, maxOutputs: 64 },
-    log: () => {},
-    warn: () => {},
-  });
-  const depKeys = [];
-  for (let d = 0; d < deps; d++) {
-    const key = `bench/in${shared ? '' : `/${d}`}`;
-    depKeys.push(key);
-    h.values.set(key, 0);
-  }
-  for (let r = 0; r < rules; r++) {
-    await h.putRule(`r${r}`, {
-      name: `Rule ${r}`,
-      enabled,
-      code: codeFor({ deps, outputs, distinct: !shared, outputPrefix: `bench/out/${r}` }),
-    });
-  }
+  for (let d = 0; d < deps; d++) h.values.set(shared ? 'bench/in' : `bench/in/${d}`, 0);
+  const engine = createLogicEngine(h.transport, { maxRunsPerSecond: 100, onError: (id, err) => errors.push({ id, err }) });
+  for (let r = 0; r < rules; r++) engine.setRule(`r${r}`, ruleFor({ r, deps, outputs, shared, enabled }));
   await sleep(60); // the initial run after loading
   h.clearCounts();
-  return { h, errors, cleanup, depKeys };
+  return { h, errors, cleanup: () => engine.close() };
 }
 
 /**
@@ -238,7 +148,7 @@ function scenarioConfigs() {
     { name: '10 rules · shared dep', rules: 10, deps: 1, outputs: 1 },
     { name: '50 rules · shared dep', rules: 50, deps: 1, outputs: 1 },
     { name: '100 rules · shared dep', rules: 100, deps: 1, outputs: 1 },
-    { name: '1 rule · 16 deps', rules: 1, deps: 16, outputs: 1 },
+    { name: '1 rule · 16 deps', rules: 1, deps: 16, outputs: 1, shared: false },
     { name: '1 rule · 1 dep · 8 outputs', rules: 1, deps: 1, outputs: 8 },
     { name: '100 disabled rules · shared dep', rules: 100, deps: 1, outputs: 1, enabled: false },
   ];

@@ -18,6 +18,7 @@ Rust (the version in `core/Cargo.toml`, 1.92 or newer) builds the core. Node.js 
 | `--port` / `PORT=9000` | HTTP port for the UI, `/api/info` and `/files` (default 8080) |
 | `--zenoh-port` / `ZENOH_PORT` | Zenoh router TCP port for backends, devices and other hubs (default 7447; `0` = random) |
 | `--zenoh-host` / `ZENOH_HOST` | Zenoh listen address (default `0.0.0.0`) |
+| `--zenoh-udp-port` / `ZENOH_UDP_PORT` | Zenoh router UDP listener for native clients and hub-to-hub links (default 0 = off; the Node SDK and browsers stay on WebSocket) |
 | `--ws-port` / `ZENOH_WS_PORT` | Zenoh WebSocket (remote API), where browsers and Node backends connect (default 10000; `0` = random) |
 | `--rest-port` / `ZENOH_REST_PORT` | Zenoh REST API: `curl` GET/PUT/DELETE on keys (default 8000; `0` = off) |
 | `--connect` / `ZENOH_CONNECT` | link to another hub's router, e.g. `tcp/10.0.0.5:7447` (repeatable; see [Zenoh](#zenoh)) |
@@ -57,9 +58,11 @@ core/
   payload/            the app embedded in a release executable
   studio-hub/         the hub executable: flags/env, finding the app, unpacking a release payload
   release/            the release tool (Rust): payload, per-target builds, packaging, smoke test, Homebrew formula
+  vendor/             zenoh-plugin-remote-api, patched to batch WebSocket writes (see its README)
 sdk/
   node/               host.js (runs a JS backend on public/bus-client.js) + params, channels, commands, presenter,
                       files (via /files)
+  node/zenoh/         the native Zenoh client for backends: the wire protocol over UDP or TCP, zenoh-ts' session API
 public/
   index.html          the shell page
   importmap.json      the import map: @studio/*, vanjs-core, the Zenoh client; the hub inserts it into every HTML page it serves
@@ -68,7 +71,8 @@ public/
                       so browsers (import map) and Node resolve it alike
   shell.js            VanJS system bar (layout tabs, tiling/docking toggle, language, extensions, bus icon), URL routing
   layout-engine.js    recursive split tree, splitters, Blender headers, tab docking, error boundaries
-  bus-client.js       the bus: zenoh-ts with the panel API (WebSocket in browsers and Node backends; the shell-wide singleton),
+  bus-client.js       the bus: a Zenoh session with the panel API (zenoh-ts over WebSocket in browsers, the native client
+                      in Node backends; the shell-wide singleton),
                       composed of kv.js, services.js, hub-info.js and payload.js (JSON payloads)
   events.js           the event shape (event/<origin>/<name>): emit, parse, subscribe
   commands.js         the command registry (@studio/commands): handlers, run(), shortcuts and their keymap/ overrides
@@ -103,8 +107,8 @@ ext/
                       and renderer helpers live in public/media-*.js)
   recorder/           universal KV recorder: configurable key expression patterns, a live event table and the
                       recorder/events read endpoint (no domain knowledge)
-  logic/              reactive JavaScript functions over KV/bus values (one folding panel; dependencies
-                      discovered from input[...], compiled by V8 in one backend, run/test commands)
+  logic/              reactive JavaScript rules over KV/bus values (one folding panel; declared inputs and
+                      outputs, the engine straight on the backend's Zenoh session, run/test commands)
   displays/           the Displays panel, and the backend that detects the hub machine's displays (OS level) and
                       launches and supervises the browser windows; plan.js is shared by both
   playout/            playout server (Node): channels, layers, takes, transitions, tally, audio and outputs;
@@ -364,22 +368,24 @@ The `recorder` extension is a universal KV recorder: it captures every change un
 
 ## Logic
 
-The `logic` extension is a small reactive layer: a function reads studio state through `input[...]`, and the backend discovers and watches the keys it reads. All functions live in one folding panel; a collapsed row is just its name and Run button.
+The `logic` extension is a small reactive layer: a rule declares the values it reads and writes, and its code computes the outputs from the inputs. All rules live in one folding panel; a collapsed row is its name, status and Run button. [ext/logic/README.md](ext/logic/README.md) has the details.
 
 ```js
 {
   name: 'Duck the music while lyrics are up',
   enabled: true,
-  code: "return { 'media/music/volume': input['lyrics/live']?.visible ? 30 : 80 };"
+  in: { lyrics: ['lyrics/live', null] },
+  out: { volume: 'media/music/volume' },
+  code: 'out.volume = inp.lyrics?.visible ? 30 : 80;'
 }
 ```
 
-- **Inputs are discovered, not declared.** `input["lyrics/index"]` reads a KV key; `input["bus:media/main/live"]` (or `$media/main/live`) reads the last message on a bus key. The first evaluation registers every key the body reads. A dependency needs a value before an automatic run: a missing KV key or a bus dependency with no message yet keeps the function waiting; the Run button still executes it. If the code branch changes the keys it reads, the dependency set follows on the next run.
-- **Outputs are the returned object.** Its keys are KV keys by default and `bus:<key>` / `$<key>` publishes. Values of `undefined` are skipped. There is no output table and no alias: the actual address is the key, so integration with cues, the recorder and the KV Browser needs no separate declaration.
-- **Reactive runs:** enabled functions run once after loading, then whenever a discovered dependency changes. Disabled functions still run a dry discovery so their dependencies are visible, but never write or react. The per-function Run button (and the command `logic.run`) executes immediately even when disabled; Test (`logic.test`) is a dry run with the same dependencies, outputs and `ctx.log`.
-- **Execution:** V8 compiles the body once per record revision (`vm.compileFunction`) in a context without `process`, `require` or `fetch`; `eval`/`new Function` are disabled. `now` is hub time in ms and `ctx` carries `ctx.log`/`ctx.rule`. The timeout is `config.timeoutMs` (50 ms default). More than `config.maxRunsPerSecond` (100) runs in one second pauses the function as a possible loop, and a direct write back to the same input with the same value is ignored for 250 ms.
-- **The panel** folds every function to its name and Run button. Opening one shows the code editor (line numbers, Tab indentation, Ctrl/Cmd+Enter to run, Ctrl/Cmd+S to save), the discovered `input[...]` dependencies with their current values, and the last written outputs. The backend status is in memory (`logic/status`), never in KV; the panel polls it once a second. A conflict from another station offers Reload or Overwrite.
-- **External API:** the commands `logic.run` and `logic.test` take `{ id }`; the queryable `logic/status` returns dependencies, run counts, last outputs and errors. `logic/fn/<id>` is the function as a callable service: a dry run with the given `input` overrides, which writes nothing. `logic/rule/<id>` is the record `{ name, enabled, code }` and persists with the extension's other keys.
+- **Inputs and outputs are declared.** `in` maps an alias to a key, or to `[key, default]`; `out` maps an alias to a key. A plain key is a KV key, `bus:<key>` a bus key. An input without a default must have a value before the rule runs; one with a default runs with it until a value arrives.
+- **The code** is the body of `function (inp, out, state, now)`: it reads `inp.<alias>`, assigns `out.<alias>` (`undefined` writes nothing, an unchanged value is not written again) and may keep values in `state`. `now` is hub time in ms. It is compiled once per record revision and runs as plain JavaScript in the Logic backend: no sandbox and no time limit.
+- **Reactive runs:** an enabled rule runs once when ready, then whenever an input changes. Changes are batched per event-loop turn (`config.debounceMs` waits longer), and a rule fed by another rule's output runs in the same batch. More than `config.maxRunsPerSecond` (100) runs a second pauses a rule as a possible loop until it is edited. The engine runs straight on the backend's Zenoh session (`ext/logic/transport.js`).
+- **The panel** shows the open rule's inputs and outputs (alias, key, default) and a code editor (line numbers, Tab indentation, Ctrl/Cmd+Enter to run, Ctrl/Cmd+S to save), with Test results. The backend status is in memory (`logic/status`), never in KV; the panel polls it once a second. A conflict from another station offers Reload or Overwrite.
+- **External API:** the commands `logic.run` (evaluate and write, even when disabled) and `logic.test` (the same without writing) take `{ id }` and return `{ ok, outputs: [{ alias, key, value }], ms }`. The queryable `logic/status` returns readiness, run counts and errors; `logic/eval/<id>` is the rule as a callable service: a dry run with the given `{ <alias or key>: value }` overrides, returning the outputs by alias. `logic/rule/<id>` is the record `{ name, enabled, in, out, code }` and persists with the extension's other keys.
+- **Old records** (`input[...]` and `return { ... }`) are not run: a parameter link converts itself, any other shows "old format" until it is edited.
 
 ## Shell
 
@@ -524,16 +530,25 @@ Not translated on purpose: data coming from drivers (file titles, channel names)
 
 ## Performance
 
-The figures below were measured on the NATS bus, on an Apple Silicon laptop (a real hub with real browser clients; Go 1.27, NATS 2.15; numbers vary by machine). They have not been measured again on Zenoh.
+Measured on an Apple M5 Pro with a real hub and real WebSocket clients (`node test/fanout.bench.mjs`,
+`node ext/logic/test/logic.hub.bench.mjs`). [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the full tables, the
+frozen NATS baseline and how they compare.
 
 | | |
 | --- | --- |
-| WebSocket flood, 10 clients | 1.39M msg/s delivered, p50 1.7 ms, p99 5.7 ms |
-| Steady 60k deliveries/s (3000 pub/s × 20 clients) | p50 0.4 / p99 1.2 ms at 23 % hub CPU |
+| Steady 60k deliveries/s (3000 pub/s × 20 clients) | p50 0.97 / p99 2.60 ms at 16 % hub CPU |
+| Steady 400k deliveries/s (20000 pub/s × 20 clients) | p50 0.88 / p99 2.41 ms at 60 % hub CPU |
+| Flood, 2 publishers × 10 clients | 2.66M msg/s delivered, all of it, at 3.2 cores |
+| One KV hop (write → another client's watch) | p50 0.18–0.36 ms |
+| Logic rule end to end (station write → rule → station) | p50 0.4–0.6 ms (1–10 rules), 2.0 ms (100 rules) |
 
-- **Fan-out** was nats-server's, on several cores, straight to each browser's WebSocket. Two other designs were measured on NATS and dropped: a translating gateway in the hub (26 % CPU in the steady case) and routing browsers through an HTTP byte-pipe (69 %: each delivery crosses a second socket). Browsers now connect to the Zenoh WebSocket (remote API) directly, so the same comparison has to be measured again on Zenoh.
+- **Fan-out** is the Zenoh router's. Browsers connect straight to its WebSocket (remote API), Node backends to its
+  TCP or UDP listener. The hub links a patched remote-api plugin (`core/vendor/`) that batches each connection's
+  writes. Upstream made one syscall per delivery, which was most of the hub's CPU.
+- **KV writes** are stamped by the client (a hybrid logical clock on the hub's clock), so a put is one message
+  with no round trip first.
 - **Browser:** the Bus Monitor renders incrementally (new rows only, stable striping, `content-visibility`), the Inspector applies values once per animation frame, faders and meters don't rewrite static ARIA attributes, and panel roots use CSS containment. A suspended (hidden) panel gets no bus or KV dispatch at all: its samples are dropped before they are decoded, so per-message work scales with the visible panels, not the mounted ones.
-- On NATS, a single-client flood (about 190k msg/s) was limited by the load generator's JavaScript protocol codec, not by the hub.
+- A single publishing client tops out at about 130k msg/s on zenoh-ts, which writes one WebSocket frame per message. Node backends use the SDK's native client (TCP or UDP, one batch per event-loop turn): 1.5–2.2M msg/s per publisher, about half the hub CPU per delivery (`docs/BENCHMARKS.md`).
 - Search paths are fast on their own: lyrics full-text 1.5 ms p50, Bible search 0.4 ms, lookups 0.2 ms.
 
 ## Zenoh
@@ -550,7 +565,8 @@ z_sub -k 'event/**'                                       # what happens (one ev
 z_sub -k 'lyrics/**'                                      # all lyrics traffic (payloads are JSON)
 ```
 
-- **Browsers and Node backends** (`public/bus-client.js`: zenoh-ts with the panel API) read `/api/info` on every connect, for the hub's details, the WebSocket port and the KV prefix, then connect to `ws://<hub>:10000` directly. Any zenoh-ts client can connect to that URL.
+- **Browsers** (`public/bus-client.js`: zenoh-ts with the panel API) read `/api/info` on every connect, for the hub's details, the WebSocket port and the KV prefix, then connect to `ws://<hub>:10000` directly. Any zenoh-ts client can connect to that URL.
+- **Node backends** run the same `bus-client.js` on the SDK's native Zenoh client (`sdk/node/zenoh`), straight to the router over loopback UDP (`--zenoh-udp-port`, `STUDIO_ZENOH_UDP_URL`) or TCP (`STUDIO_ZENOH_URL`). `STUDIO_BUS_LINK=udp|tcp|ws` picks the link; `ws` is zenoh-ts over the WebSocket, like a browser.
 - **Devices and tools:** zenoh-pico clients join the router over TCP, and the Zenoh tools (`z_put`, `z_get`, `z_sub`) and the REST API (`curl`) can read and write any key.
 - **KV** is a Zenoh storage: an in-memory `storage_manager` storage on `kv/**` (the prefix is `STUDIO_KV_PREFIX`, `kv` by default), so `lyrics/index` is stored at `kv/lyrics/index`. It is complete, so it answers for every key under the prefix.
 - **Linking hubs (routers).** Start the other hubs with `--connect tcp/<that-host>:7447` (repeatable, or `ZENOH_CONNECT`): their routers form one network, so pub/sub and queries cross the link. Hubs with the same `STUDIO_KV_PREFIX` share one KV (`--kv-replicate` aligns their storages); with a different prefix, each keeps its state its own. Routers never join each other on their own: linking is a deliberate choice. Run each driver extension on one hub only.
@@ -598,7 +614,7 @@ brew services start studio-hub     # optional: keep the hub running in the backg
 
 ## Bus & KV
 
-- **The wire** is the Zenoh protocol everywhere. Browsers and Node backends speak it over WebSocket through zenoh-ts. Each subscription is its own Zenoh subscriber. A publish is fire-and-forget: a sample that a congested link cannot take is dropped, not queued.
+- **The wire** is the Zenoh protocol everywhere. Browsers speak it over WebSocket through zenoh-ts, Node backends over UDP or TCP through the SDK's native client. Each subscription is its own Zenoh subscriber. A publish is fire-and-forget: a sample that a congested link cannot take is dropped, not queued.
 - **Request/reply** is a Zenoh get: `await bus.request('my/key', { q })` is answered by the queryable on that key, and the first reply wins. A request nobody serves fails at once ("no responders", code 503) instead of timing out; a timeout is code 504. It is how panels reach their backends (`<ext>/<op>` endpoints, see **Requests** in [Writing an extension](#writing-an-extension)), how commands run (`command/<ext>/<id>`), and the hub's own `studio-hub` control service.
 - **Services** are queryables with stats: `bus.serve(key, fn)` adds an endpoint to the client's service, which is named after the extension for backends (`studio-hub` for the hub's own control, `ograf-renderer` for renderer pages, `studio-browser` for other pages). Every service answers its info on `svc/<name>/<instance>`, so `bus.services()` and the Extensions panel's Services view list every endpoint with request counts, errors and processing times. Several servers on one key all receive each request (two renderer pages for one renderer both execute) and the first reply wins.
 - **Errors** are error replies: a handler that throws (an `Error` whose `code` is a number sets the code, default 500) answers with `{ message, code }`, and `bus.request()` rejects with an `Error` carrying `message` and `code`.
@@ -619,7 +635,7 @@ brew services start studio-hub     # optional: keep the hub running in the backg
   | Rundown | `rundown/active` list id (what GO drives) · `rundown/cue` cue id (a take: fire that cue now, even a disabled one) · lists `rundown/list/<id>` | `rundown/live` playhead `{ list, cue, index, followAt, followDuration }` | `go`, `back`, `reset` | `error` (a cue action failed; `address` names it) |
   | Media (per channel `channel/media/<ch>` = `{ name, kind, order? }`) | `media/<ch>/file` URL (a take: plays from the start) · `.../paused` · `.../blank` (true stops) · `.../position` s (seek) · `.../loop` · `.../volume` 0–100 · `.../speed` 0.25–4 · `.../in` / `.../out` s (0 = none) · `.../duration` s | `media/<ch>/live` (transport record: `startedAt` on the hub clock) | `playPause`, `stop`, `restart` (arg `{ channel }`) | `error` |
   | Recorder | `recorder/patterns` array of key expression patterns | `recorder/state` live take status `{ status, startedAt, endedAt, duration, count, epoch, error, playStartedAt, playEndedAt, playDuration }` | `start`, `stop`, `play`, `stopPlayback`, `save`, `clear` (optional `{ query }` removes only matching events) | `error` (overflow or an invalid pattern) |
-  | Logic | `logic/rule/<id>` one function record `{ name, enabled, code }` | queryable `logic/status` (in-memory dependencies, runs, outputs and errors; not KV) | `run`, `test` (arg `{ id }`) | `error` (compile/run/write failure; `address` is the rule key) |
+  | Logic | `logic/rule/<id>` one rule record `{ name, enabled, in, out, code }` | queryable `logic/status` (in-memory readiness, runs and errors; not KV), `logic/eval/<id>` (a dry run) | `run`, `test` (arg `{ id }`) | `error` (compile/run/write failure; `address` is the rule key) |
 
   Backends answer reads as service endpoints (`bus.request(key, data)`). Lyrics: `lyrics/search` `{ q, limit? }`, `lyrics/lists`, `lyrics/folders`, `lyrics/folder` `"folder"`, `lyrics/upload` `{ folder, name, text }` (writes one song file into the library), `lyrics/rename` `{ path, name }`, `lyrics/delete` `{ path }` (the Rundown imports a setlist through `lyrics/lists`). Bible: `bible/translations`, `bible/lookup` `{ q, t }` or `{ t, book, chapter }`, `bible/search` `{ q, t, limit? }`. OGraf: `ograf/<op>` (see OGraf above).
 - **KV** holds all state late joiners need: the parameters and read-only properties above, `channel/<ext>/<id>`, `keymap/<command id>` (shortcut overrides), `ext/<id>` (live status only — the static manifest is `/ext/<id>/manifest.json`), `layout/<preset>`, `timer/onair`, `ograf/presets/<id>` (operator presets for graphic params). Presence is not in KV: it is a liveliness token (`presence/<layout>/<client>/~<name>`). A manifest's `properties` declare the parameters and read-only properties (see "The interface is declared"); they are static manifest data, never KV keys. `watch(pattern)` first replays the current entries and then streams changes. After a reconnect, only keys that changed in the meantime are delivered again (as live writes), and keys deleted meanwhile are reported as deletions. **The key is the unit of atomic change:** values that must change together are one record; everything else is its own key, so writes stay small and two operators editing different things never collide (`kv.put(key, value, { expect })` protects a record several clients edit). KV keys are `/`-separated chunks of letters, digits and `- _ = .`. Bus messages and KV changes are separate samples and are not ordered with each other, so a backend that replies to a request after changing KV, and wants the requester to see the change, should `await kv.put(…)` before replying.
@@ -683,7 +699,7 @@ These titles are looked up in the extension's own catalog only (`ownText`, see [
 
 The contract is the same for every language:
 
-- **Environment:** `STUDIO_ZENOH_URL` (connect here: `tcp/127.0.0.1:7447`, a native client's TCP link; the Node SDK uses `STUDIO_ZENOH_WS_URL`, the same router over WebSocket), `STUDIO_KV_PREFIX` (the KV prefix, `kv` by default), `STUDIO_EXTENSION` (JSON: `id`, `name`, `version`, `dir`, `backendPath`, `config`), `STUDIO_FILES_DIR` (your files are in `<that>/<id>`), `STUDIO_HTTP_URL`, `STUDIO_HOME`. The working directory is `STUDIO_HOME`.
+- **Environment:** `STUDIO_ZENOH_URL` (connect here: `tcp/127.0.0.1:7447`, a native client's TCP link; the Node SDK uses `STUDIO_ZENOH_WS_URL`, the same router over WebSocket), `STUDIO_ZENOH_UDP_URL` (`udp/127.0.0.1:<port>`, only when the hub runs a UDP listener: a native client that supports the UDP link may use it), `STUDIO_KV_PREFIX` (the KV prefix, `kv` by default), `STUDIO_EXTENSION` (JSON: `id`, `name`, `version`, `dir`, `backendPath`, `config`), `STUDIO_FILES_DIR` (your files are in `<that>/<id>`), `STUDIO_HTTP_URL`, `STUDIO_HOME`. The working directory is `STUDIO_HOME`.
 - **Ready:** declare the liveliness token `ext/<id>/ready/<pid>` once you are up (the Node SDK does this after `activate` returns); until then the hub shows the extension as starting and its HTTP mounts answer 503.
 - **Stop:** the hub puts to `ext/<id>/shutdown` and closes your stdin at the same time; then SIGTERM after 1.5 s and SIGKILL after 3 s (Windows: kill). Exit when stdin reaches EOF: that is also how you learn the hub itself died.
 - **Logs:** stdout goes to the hub's log, stderr too (as errors); the last stderr lines become `lastError` when the process crashes.

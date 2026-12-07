@@ -27,6 +27,8 @@ pub struct Config {
     pub ws_port: u16,
     /// The REST plugin's port (curl GET/PUT/DELETE on keys); 0 = off.
     pub rest_port: u16,
+    /// The router's UDP listener (native clients, devices, hub-to-hub links); 0 = off.
+    pub udp_port: u16,
     /// Other routers (hubs) to connect to: Zenoh endpoints such as tcp/10.0.0.5:7447.
     pub connect: Vec<String>,
     /// Multicast scouting: devices and clients on the LAN find the hub without configuration.

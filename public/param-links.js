@@ -3,12 +3,14 @@
  * driven by a function. Both are Logic functions (`logic/rule/<id>`, ext/logic), so one engine applies them and
  * the Logic panel lists them all.
  *
- *  - A link is a generated function, `logic/rule/link-<hash of the target>`:
- *      { name, enabled: true, code: "return { '<target>': input['<source>'] };", link: { target, source } }
- *    `target` and `source` are addresses, "<kv key>" or "<kv key>#<dotted path>" (a field inside a record; Logic
- *    merges a written field into its record). Unlinking deletes the function.
- *  - A function drives a parameter when its code names the target address as a string literal. It shows on the
- *    field as "ƒ <name>"; the menu opens it in the Logic panel or starts a new one.
+ *  - A link is a generated function, `logic/rule/link-<hash of the target>` (linkRule):
+ *      { name, enabled: true, in: { src: '<source key>' }, out: { dst: '<target key>' }, code: 'out.dst = inp.src;',
+ *        link: { target, source } }
+ *    `target` and `source` are addresses, "<kv key>" or "<kv key>#<dotted path>" (a field inside a record). A source
+ *    path is read in the code; a target path merges the field into the record, read as the input `cur` (so the
+ *    record must exist: a link never creates one). Unlinking deletes the function.
+ *  - A function drives a parameter when one of its outputs is the target's key (a link only drives its own
+ *    target). It shows on the field as "ƒ <name>"; the menu opens it in the Logic panel or starts a new one.
  *
  * `createParamLinks(ctx)` watches the functions once per panel; `bag(target)` is the option bag the schema-form
  * field rows take (`fieldRow`'s and `recordForm`'s `link`): get/set/targets/validate plus drivers,
@@ -41,11 +43,45 @@ export function linkRuleId(target) {
   return `link-${h.toString(36)}`;
 }
 
-/** The generated function of a link: one output, the source's value (a JS literal on each side). */
-export const linkCode = (target, source) => `return { ${JSON.stringify(target)}: input[${JSON.stringify(source)}] };`;
+/** `expr` followed down a dotted path, as code: inp.src?.["a"]?.["b"]. */
+const readPath = (expr, path) => (path ? path.split('.').reduce((e, seg) => `${e}?.[${JSON.stringify(seg)}]`, expr) : expr);
 
-/** Whether a function body names `target` as a string literal (', " or `). */
-export const codeNames = (code, target) => typeof code === 'string' && [`'${target}'`, `"${target}"`, `\`${target}\``].some((l) => code.includes(l));
+/**
+ * The Logic function of a link (ext/logic's rule format): the source's value, or a field of it, into the target
+ * key, or merged into a field of the target's record. null when an address is invalid.
+ */
+export function linkRule(target, source, name = `Link · ${target}`) {
+  const dst = parseParamLink(target);
+  const src = parseParamLink(source);
+  if (!dst || !src) return null;
+  const read = readPath('inp.src', src.path);
+  const rule = { name, enabled: true, in: { src: src.key }, out: { dst: dst.key }, code: '', link: { target, source } };
+  if (!dst.path) {
+    rule.code = `out.dst = ${read};`;
+    return rule;
+  }
+  const segs = dst.path.split('.');
+  rule.in.cur = dst.key;
+  rule.code = [
+    `const v = ${read};`,
+    `if (v !== undefined && inp.cur !== null && typeof inp.cur === 'object' && !Array.isArray(inp.cur)) {`,
+    `  const rec = { ...inp.cur };`,
+    `  let at = rec;`,
+    `  for (const k of ${JSON.stringify(segs.slice(0, -1))}) at = at[k] = at[k] !== null && typeof at[k] === 'object' && !Array.isArray(at[k]) ? { ...at[k] } : {};`,
+    `  at[${JSON.stringify(segs.at(-1))}] = v;`,
+    `  out.dst = rec;`,
+    `}`,
+  ].join('\n');
+  return rule;
+}
+
+/** Whether a rule writes `target`'s key (a link rule only drives its own target). */
+export function drives(rule, target) {
+  if (!rule || typeof rule !== 'object') return false;
+  if (rule.link) return rule.link.target === target;
+  const key = parseParamLink(target)?.key;
+  return !!key && Object.values(rule.out ?? {}).includes(key);
+}
 
 /** Ask the Logic panel (in any pane of this browser) to open a function. */
 export function revealFunction(id) {
@@ -131,7 +167,7 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
     const out = [];
     for (const [id, r] of rules) {
       if (id === own && linkOf(target)) continue; // the link itself is shown as the link
-      if (codeNames(r?.code, target)) out.push({ id, name: r.name || id, enabled: r.enabled !== false });
+      if (drives(r, target)) out.push({ id, name: r.name || id, enabled: r.enabled !== false });
     }
     return out;
   };
@@ -157,7 +193,11 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
       set: (source) => {
         const key = `${RULE_PREFIX}${linkRuleId(target)}`;
         const write = source
-          ? ready().then(() => ctx.kv.put(key, { name: shortName(`${t('link.ruleName')} · ${target}`), enabled: true, code: linkCode(target, source), link: { target, source } }))
+          ? ready().then(() => {
+              const rule = linkRule(target, source, shortName(`${t('link.ruleName')} · ${target}`));
+              if (!rule) throw new Error(`"${source}" cannot be linked to "${target}"`);
+              return ctx.kv.put(key, rule);
+            })
           : ctx.kv.delete(key);
         return Promise.resolve(write).catch(fail);
       },
@@ -165,10 +205,11 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
       /** A new, disabled function that writes this parameter, opened in the Logic panel to be written. */
       createFunction: async () => {
         const id = `fn-${linkRuleId(target).slice(5)}-${Date.now().toString(36)}`;
-        const code = `// ${t('link.functionHint')}\nreturn { ${JSON.stringify(target)}: input['…'] };`;
+        const dst = parseParamLink(target);
+        const code = `// ${t('link.functionHint')}\nout.dst = inp.x;`;
         try {
           await ready();
-          await ctx.kv.put(`${RULE_PREFIX}${id}`, { name: shortName(`${t('link.functionName')} · ${target}`), enabled: false, code });
+          await ctx.kv.put(`${RULE_PREFIX}${id}`, { name: shortName(`${t('link.functionName')} · ${target}`), enabled: false, in: {}, out: { dst: dst?.key ?? target }, code });
           revealFunction(id);
           ctx.toast?.(t('link.functionCreated'), 'info');
         } catch (err) {

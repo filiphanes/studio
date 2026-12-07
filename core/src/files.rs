@@ -4,7 +4,7 @@
 //! them. Every write, delete or rename is announced as the event event/<ns>/file ({ data: { op, path, from? } }).
 use crate::events::{self, Event};
 use crate::ext::Manager;
-use crate::http::{etag_of, mime_of, send_json, serve_file, set_cors};
+use crate::http::{send_json, serve_file, set_cors};
 use axum::body::Body;
 use axum::http::{HeaderValue, Method, Request, Response};
 use futures::StreamExt;
@@ -335,7 +335,6 @@ impl FileStore {
             };
         }
         let Ok(md) = md else { return fail(ferr(404, "not found")) };
-        let _ = (etag_of, mime_of);
         let mut r = serve_file(req.headers(), method == Method::HEAD, &abs, &md, Some(FILES_CSP)).await;
         set_cors(r.headers_mut());
         r.headers_mut().insert("access-control-expose-headers", HeaderValue::from_static("etag, content-range, content-length"));

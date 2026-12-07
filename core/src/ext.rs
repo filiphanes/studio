@@ -752,6 +752,10 @@ impl Manager {
             ("STUDIO_HTTP_URL".into(), format!("http://127.0.0.1:{}", c.port)),
             ("STUDIO_HOME".into(), c.home.to_string_lossy().into_owned()),
         ]);
+        if c.udp_port != 0 {
+            // A native backend may use the UDP link instead of TCP (the Node SDK cannot: zenoh-ts is WebSocket).
+            env.push(("STUDIO_ZENOH_UDP_URL".into(), format!("udp/127.0.0.1:{}", c.udp_port)));
+        }
         env
     }
 

@@ -1,11 +1,10 @@
 /**
  * Logic panel: one folding editor for every reactive function.
  *
- * A rule is `{ name, enabled, code }`. The code reads values through `input["…"]` (KV by default,
- * `input["bus:key"]` for a bus) and returns `{ "key": value }` (a `bus:` key publishes). The first
- * evaluation discovers the dependencies; the backend watches them and re-runs the function when one
- * changes. This panel never asks the operator to declare an input/output table: it shows the discovered
- * dependencies and the last written outputs as chips.
+ * A rule is `{ name, enabled, in, out, code }` (ext/logic/common.js): inputs and outputs are aliases of keys
+ * (KV keys, `bus:<key>` for a bus key; an input may have a default), the code reads `inp.<alias>` and writes
+ * `out.<alias>`, and the backend runs it whenever an input changes (once every input without a default has a
+ * value). The open function shows its inputs and outputs as two small tables above the code.
  *
  * The list folds to the name and trigger (Run) button; only the open function has an editor, and its
  * name is edited in place in the row. The code editor grows with its lines, up to 90 % of the panel.
@@ -16,7 +15,7 @@ export const role = 'configure';
 
 import { idFrom } from '@studio/keyexpr';
 import { CSS } from '../style.js';
-import { emptyRule, outputLabel, preview, ruleKey } from '../common.js';
+import { emptyRule, inputOf, isAlias, isLegacyRule, isRuleKey, preview, ruleKey, ruleProblems } from '../common.js';
 
 const SAVE_MS = 450;
 
@@ -61,27 +60,36 @@ export function mount(el, ctx) {
   const entry = () => (openId ? ctx.kv.entry(ruleKey(openId)) : null);
   const currentStatus = (id = openId) => (id ? statuses[id] : null);
   const isOnline = () => ctx.backend.online;
-  const canSave = () => !!draft && String(draft.name ?? '').trim().length > 0 && String(draft.code ?? '').trim().length > 0 && String(draft.code ?? '').length <= 20000;
+  /** An alias typed twice on one side: the draft (an object) keeps only one, so the rule must not be saved. */
+  const duplicateAlias = () => {
+    if (!editor?.io) return false;
+    return ['in', 'out'].some((side) => {
+      const seen = new Set();
+      for (const row of editor.io.querySelectorAll(`.lg-io-side.${side} .lg-io-row`)) {
+        const alias = row.querySelector('[data-role="alias"]').value.trim();
+        const key = row.querySelector('[data-role="key"]').value.trim();
+        if (!alias && !key) continue;
+        if (seen.has(alias)) return true;
+        seen.add(alias);
+      }
+      return false;
+    });
+  };
+  const canSave = () => !!draft && !isLegacyRule(draft) && ruleProblems(draft).length === 0 && !duplicateAlias();
 
   // ── small status helpers ────────────────────────────────────────────
   const statusInfo = (id) => {
     const s = currentStatus(id);
     if (!isOnline()) return { text: t('status.offline'), cls: 'off', title: '' };
     if (!s) return { text: '—', cls: 'idle', title: '' };
-    if (!s.compiled) return { text: t('status.error'), cls: 'err', title: s.lastError?.message ?? '' };
-    if (s.tripped) return { text: t('status.loop'), cls: 'err', title: s.lastError?.message ?? '' };
-    if (s.lastError) return { text: t('status.error'), cls: 'err', title: s.lastError.message ?? '' };
+    if (s.errorKind === 'format') return { text: t('status.oldFormat'), cls: 'err', title: s.lastError ?? '' };
+    if (s.compiled === false) return { text: t('status.error'), cls: 'err', title: s.lastError ?? '' };
+    if (s.tripped) return { text: t('status.loop'), cls: 'err', title: s.lastError ?? '' };
+    if (s.lastError) return { text: t('status.error'), cls: 'err', title: s.lastError };
     if (!s.enabled) return { text: t('status.disabled'), cls: 'off', title: '' };
-    if ((s.deps ?? []).some((d) => !d.ready || !d.has)) return { text: t('status.waiting'), cls: 'wait', title: t('status.waitingTitle') };
-    if (s.lastRun == null) return { text: t('status.ready'), cls: 'idle', title: '' };
-    return { text: t('status.ran', { ms: Math.round(Number(s.lastMs) || 0) }), cls: 'ok', title: t('status.lastRun', { time: clock(s.lastRun) }) };
-  };
-  const clock = (ms) => {
-    try {
-      return new Date(Number(ms)).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    } catch {
-      return '';
-    }
+    if (!s.ready) return { text: t('status.waiting'), cls: 'wait', title: t('status.waitingTitle') };
+    if (!s.runs) return { text: t('status.ready'), cls: 'idle', title: '' };
+    return { text: t('status.runs', { n: s.runs }), cls: 'ok', title: '' };
   };
   const toggleClass = (node, on) => node.classList.toggle('on', !!on);
 
@@ -92,6 +100,12 @@ export function mount(el, ctx) {
   };
   const markDirty = () => {
     if (!draft) return;
+    if (isLegacyRule(draft)) {
+      // An old record (input[...] and return) takes the new shape on its first edit; its code is rewritten by hand.
+      draft.in = {};
+      draft.out = {};
+      if (editor) editor.legacy.hidden = true;
+    }
     dirty = true;
     lastResult = null;
     renderResult();
@@ -163,6 +177,7 @@ export function mount(el, ctx) {
       const nameInput = rowViews.get(openId)?.nameInput;
       if (nameInput && document.activeElement !== nameInput) nameInput.value = draft.name ?? '';
       if (document.activeElement !== editor.code) editor.code.value = draft.code ?? '';
+      renderIo(editor);
       updateGutter(editor);
     }
     updateHeader(openId);
@@ -291,7 +306,7 @@ export function mount(el, ctx) {
       }
     } catch (err) {
       if (id === openId) {
-        lastResult = { ok: false, error: err.message, logs: [], outputs: [], deps: [], ms: 0, kind: test ? 'test' : 'run' };
+        lastResult = { ok: false, error: err.message, outputs: [], ms: 0, kind: test ? 'test' : 'run' };
         renderResult();
       }
       ctx.toast?.(t(test ? 'testFailed' : 'runFailed', { error: err.message }), 'error');
@@ -328,8 +343,8 @@ export function mount(el, ctx) {
     [...rules]
       .filter(([id, rule]) => {
         if (!filter) return true;
-        const s = currentStatus(id);
-        const hay = `${rule?.name ?? ''} ${(s?.deps ?? []).map((d) => d.address).join(' ')} ${(s?.lastOutputs ?? []).map((o) => o.address).join(' ')}`.toLowerCase();
+        const keys = [...Object.values(rule?.in ?? {}).map((spec) => inputOf(spec).key), ...Object.values(rule?.out ?? {})];
+        const hay = `${rule?.name ?? ''} ${keys.join(' ')}`.toLowerCase();
         return hay.includes(filter);
       })
       .sort(([a, x], [b, y]) => String(x?.name ?? a).localeCompare(String(y?.name ?? b), undefined, { numeric: true }));
@@ -456,8 +471,8 @@ export function mount(el, ctx) {
     helpEl.replaceChildren(
       div({ class: 'lg-help-title' }, t('helpTitle')),
       div(t('help.inputs')),
-      div(t('help.context')),
       div(t('help.outputs')),
+      div(t('help.context')),
       div(t('help.reactive')),
       div(t('help.limits')),
       pre({ class: 'mono' }, t('help.example')),
@@ -561,18 +576,121 @@ export function mount(el, ctx) {
       node = div(
         { class: 'lg-result-line ok' },
         span({ class: 'lg-result-kind' }, t('result.test')),
-        span({ class: 'lg-result-text' }, t('result.outputs', { text: lastResult.outputs?.length ? lastResult.outputs.map((o) => `${outputLabel(o)} = ${preview(o.value)}`).join(' · ') : t('result.none') })),
+        span({ class: 'lg-result-text' }, t('result.outputs', { text: lastResult.outputs?.length ? lastResult.outputs.map((o) => `${o.key} = ${preview(o.value)}`).join(' · ') : t('result.none') })),
         span({ class: 'lg-result-ms' }, t('ms', { ms: Math.round(Number(lastResult.ms) || 0) })),
       );
     } else if (!lastResult && !isOnline()) {
       node = div({ class: 'lg-result-line off' }, t('offline'));
     } else if (!lastResult && s?.lastError) {
-      node = div({ class: 'lg-result-line err' }, span({ class: 'lg-result-kind' }, t(`error.${s.lastError.kind ?? 'run'}`)), span({ class: 'lg-result-text' }, s.lastError.message), span({ class: 'lg-result-ms' }, s.lastError.at ? clock(s.lastError.at) : ''));
+      node = div({ class: 'lg-result-line err' }, span({ class: 'lg-result-kind' }, t(`error.${s.errorKind ?? (s.compiled === false ? 'compile' : 'run')}`)), span({ class: 'lg-result-text', title: s.lastError }, s.lastError));
+    } else if (!lastResult && draft) {
+      const problems = ruleProblems(draft);
+      if (duplicateAlias()) problems.push({ key: 'problem.duplicate' });
+      if (problems.length) node = div({ class: 'lg-result-line err' }, span({ class: 'lg-result-kind' }, t('problem.title')), span({ class: 'lg-result-text' }, [...new Set(problems.map((p) => t(p.key)))].join(' · ')));
     }
-    const logs = lastResult?.logs?.length ? div({ class: 'lg-result-logs mono' }, ...lastResult.logs.slice(-6).map((line) => div(line))) : null;
-    resultEl.replaceChildren(...(node ? [node] : []), ...(logs ? [logs] : []));
-    resultEl.hidden = !node && !logs;
+    resultEl.replaceChildren(...(node ? [node] : []));
+    resultEl.hidden = !node;
   };
+
+  // ── DOM: inputs and outputs ─────────────────────────────────────────
+  /** A default as typed: JSON when it parses (0, true, "x", {…}), else the text itself. */
+  const parseDefault = (text) => {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return text;
+    }
+  };
+  const rowsOf = (ed, side) => [...ed.io.querySelectorAll(`.lg-io-side.${side} .lg-io-row`)];
+  const field = (row, role) => row.querySelector(`[data-role="${role}"]`);
+
+  /** Marks aliases and keys the engine would refuse (and an alias used twice on one side). */
+  const markIo = (ed = editor) => {
+    if (!ed) return;
+    for (const side of ['in', 'out']) {
+      const rows = rowsOf(ed, side);
+      const count = new Map();
+      for (const row of rows) count.set(field(row, 'alias').value.trim(), (count.get(field(row, 'alias').value.trim()) ?? 0) + 1);
+      for (const row of rows) {
+        const alias = field(row, 'alias').value.trim();
+        const key = field(row, 'key').value.trim();
+        const used = alias || key;
+        const badAlias = used && (!isAlias(alias) || count.get(alias) > 1);
+        const badKey = used && !isRuleKey(key);
+        field(row, 'alias').classList.toggle('bad', !!badAlias);
+        field(row, 'alias').title = badAlias ? t(count.get(alias) > 1 ? 'problem.duplicate' : 'problem.alias') : '';
+        field(row, 'key').classList.toggle('bad', !!badKey);
+        field(row, 'key').title = badKey ? t('problem.key') : '';
+      }
+    }
+  };
+
+  /** The tables' rows back into the draft (a row with neither alias nor key is ignored). */
+  const syncIo = () => {
+    if (!draft || !editor) return;
+    const next = { in: {}, out: {} };
+    for (const side of ['in', 'out']) {
+      for (const row of rowsOf(editor, side)) {
+        const alias = field(row, 'alias').value.trim();
+        const key = field(row, 'key').value.trim();
+        if (!alias && !key) continue;
+        const def = side === 'in' ? field(row, 'def').value.trim() : '';
+        next[side][alias] = def ? [key, parseDefault(def)] : key;
+      }
+    }
+    markDirty();
+    draft.in = next.in;
+    draft.out = next.out;
+    markIo();
+    renderResult();
+  };
+
+  const ioRow = (side, alias = '', spec = '') => {
+    const { key, hasDefault, def } = side === 'in' ? inputOf(spec) : { key: spec };
+    const cell = (role, value, placeholder, title) => input({ class: 'sc-input', 'data-role': role, value, placeholder, title, spellcheck: false, autocomplete: 'off', 'aria-label': placeholder });
+    const parts = [cell('alias', alias, t('alias'), ''), cell('key', key ?? '', t('keyPlaceholder'), '')];
+    if (side === 'in') parts.push(cell('def', hasDefault ? JSON.stringify(def ?? null) : '', t('default'), t('defaultTitle')));
+    const row = div({ class: 'lg-io-row' }, ...parts);
+    row.append(
+      ctx.ui.IconBtn({
+        class: 'lg-act',
+        icon: 'close',
+        title: t('removeRow'),
+        onClick: () => {
+          row.remove();
+          syncIo();
+        },
+      }),
+    );
+    row.addEventListener('input', syncIo);
+    return row;
+  };
+
+  const ioSide = (side) => {
+    const rows = div({ class: 'lg-io-rows' });
+    for (const [alias, spec] of Object.entries(draft?.[side] ?? {})) rows.append(ioRow(side, alias, spec));
+    const label = t(side === 'in' ? 'inputs' : 'outputs');
+    const add = ctx.ui.IconBtn({
+      icon: 'plus',
+      size: 'xs',
+      title: t(side === 'in' ? 'addInput' : 'addOutput'),
+      onClick: () => {
+        const row = ioRow(side);
+        rows.append(row);
+        field(row, 'alias').focus();
+      },
+    });
+    return div({ class: `lg-io-side ${side}` }, div({ class: 'lg-io-title' }, span(label), add), rows);
+  };
+
+  /** Rebuild the tables from the draft, unless the operator is typing in them. */
+  function renderIo(ed = editor) {
+    if (!ed || !draft) return;
+    ed.legacy.hidden = !isLegacyRule(draft);
+    if (ed.io.contains(document.activeElement)) return;
+    ed.io.replaceChildren(ioSide('in'), ioSide('out'));
+    markIo(ed);
+  }
 
   const buildEditor = (host) => {
     if (!draft) return;
@@ -582,9 +700,12 @@ export function mount(el, ctx) {
     const result = div({ class: 'lg-result', hidden: true });
     const conflictLine = div({ class: 'lg-conflict', hidden: true });
     const codeWrap = div({ class: 'lg-code-wrap' }, gutter, code);
-    host.replaceChildren(codeWrap, conflictLine, result);
+    const legacy = div({ class: 'lg-legacy', hidden: true }, t('legacy'));
+    const io = div({ class: 'lg-io' });
+    host.replaceChildren(legacy, io, codeWrap, conflictLine, result);
 
-    editor = { host, gutter, code, codeWrap };
+    editor = { host, gutter, code, codeWrap, io, legacy };
+    renderIo(editor);
     resultEl = result;
     conflictEl = conflictLine;
 

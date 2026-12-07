@@ -29,6 +29,7 @@ impl Hub {
                 "version": "1.10.2",
                 "zid": self.session.zid().to_string(),
                 "port": self.cfg.zenoh_port, "websocketPort": self.cfg.ws_port,
+                "udpPort": if self.cfg.udp_port != 0 { json!(self.cfg.udp_port) } else { Value::Null },
                 "restPort": if self.cfg.rest_port != 0 { json!(self.cfg.rest_port) } else { Value::Null },
                 "kv": self.cfg.kv_prefix,
             },
@@ -63,6 +64,11 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
     if cfg.rest_port != 0 {
         let l = bind(&cfg.zenoh_host, cfg.rest_port, "Zenoh REST", "Set ZENOH_REST_PORT or --rest-port (0 turns it off)")?;
         cfg.rest_port = l.local_addr()?.port();
+    }
+    if cfg.udp_port != 0 {
+        let l = std::net::UdpSocket::bind((cfg.zenoh_host.as_str(), cfg.udp_port))
+            .with_context(|| format!("Zenoh UDP port {} is not available (another hub running?). Set ZENOH_UDP_PORT or --zenoh-udp-port (0 turns it off)", cfg.udp_port))?;
+        cfg.udp_port = l.local_addr()?.port();
     }
     let cfg = Arc::new(cfg);
 

@@ -9,7 +9,7 @@ Studio Hub is a show-control hub for live productions on a local network, such a
 ## The three layers
 
 ```
- browsers (panels, output pages) ──Zenoh/WebSocket :10000──┐                  ┌─ Node backends (sdk/node/host.js)
+ browsers (panels, output pages) ──Zenoh/WebSocket :10000──┐                  ┌─ Node backends (sdk/node/host.js, Zenoh/UDP or TCP)
  Zenoh tools, devices, other tools ──Zenoh/TCP :7447───────┤  embedded        ├─ Rust gst-host engine
  other hubs (routers) ──────────────Zenoh/TCP :7447────────┘  Zenoh router    └─ any executable
                                                               + KV storage

@@ -36,6 +36,30 @@ export function matchKey(pattern, key) {
   return matchChunks(chunks(pattern), 0, chunks(key), 0);
 }
 
+function meetChunks(a, i, b, j) {
+  while (true) {
+    const ai = i < a.length ? a[i] : undefined;
+    const bj = j < b.length ? b[j] : undefined;
+    if (ai === '**') return meetChunks(a, i + 1, b, j) || (bj !== undefined && meetChunks(a, i, b, j + 1));
+    if (bj === '**') return meetChunks(a, i, b, j + 1) || (ai !== undefined && meetChunks(a, i + 1, b, j));
+    if (ai === undefined || bj === undefined) return ai === bj;
+    if (ai !== bj && ai !== '*' && bj !== '*') return false;
+    i++;
+    j++;
+  }
+}
+
+/**
+ * Whether two valid patterns have a key in common; both may hold wildcards ("a/*\/c" and "a/b/**" do). Zenoh routes
+ * by intersection; the Node SDK's native client uses it to deliver its own puts, queries and tokens locally. JS
+ * only: the core leaves routing to the router.
+ */
+export function intersects(a, b) {
+  if (a === b || a === '**' || b === '**') return true;
+  if (!a.includes('*') && !b.includes('*')) return false;
+  return meetChunks(chunks(a), 0, chunks(b), 0);
+}
+
 /** Whether `pattern` matches `key` or any key under it: "media/*\/live" covers "media/main/live/title". */
 export function coversKey(pattern, key) {
   if (matchKey(pattern, key)) return true;

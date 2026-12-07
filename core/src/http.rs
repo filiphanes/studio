@@ -292,11 +292,18 @@ async fn ext_http(hub: &Hub, req: Request<Body>, id: &str, prefix: &str, status:
         fwd["bodyBase64"] = Value::String(body_b64);
     }
     let key = format!("ext/{id}/http");
-    let replies = match hub.session.get(&key).payload(fwd.to_string()).encoding(Encoding::APPLICATION_JSON).timeout(Duration::from_secs(15)).await {
+    const TIMEOUT: Duration = Duration::from_secs(15);
+    let asked = std::time::Instant::now();
+    let replies = match hub.session.get(&key).payload(fwd.to_string()).encoding(Encoding::APPLICATION_JSON).timeout(TIMEOUT).await {
         Ok(r) => r,
         Err(e) => return problem(502, &e.to_string(), &instance),
     };
     let Ok(reply) = replies.recv_async().await else {
+        // No reply at all: at once when nobody serves the key, after the timeout when the backend did not answer
+        // in time (the same 504 as the router's "Timeout" error reply below).
+        if asked.elapsed() >= TIMEOUT {
+            return problem(504, &format!("request {key:?} timed out"), &instance);
+        }
         return problem(503, &format!("extension {id:?} is not answering HTTP requests"), &instance);
     };
     let out = match reply.result() {
@@ -347,6 +354,8 @@ async fn ext_http(hub: &Hub, req: Request<Body>, id: &str, prefix: &str, status:
         if !r.headers().contains_key(header::CONTENT_TYPE) {
             r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(default_type));
         }
+        // HEAD gets the length of the body GET would send, as serve_bytes does.
+        r.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(b.len()));
         if method != Method::HEAD {
             *r.body_mut() = Body::from(b);
         }

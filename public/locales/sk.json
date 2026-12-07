@@ -128,7 +128,7 @@
   "link.unlink": "Zrušiť prepojenie",
   "link.ruleName": "Prepojenie",
   "link.functionName": "Riadi",
-  "link.functionHint": "Vráťte hodnotu, ktorú má parameter nasledovať: ľubovoľný kľúč čítajte cez input['<kľúč>'] alebo input['<kľúč>#<cesta>'].",
+  "link.functionHint": "Nastavte out.dst na hodnotu kľúča tohto parametra (pri poli v zázname celý záznam so zmeneným poľom). Každý čítaný kľúč pridajte ako vstup a čítajte ho cez inp.<alias>.",
   "link.functionCreated": "V Logike vznikla nová funkcia (vypnutá, kým ju nezapnete)",
   "link.openFunction": "Otvoriť túto funkciu v Logike",
   "link.newFunction": "Riadiť novou funkciou…",

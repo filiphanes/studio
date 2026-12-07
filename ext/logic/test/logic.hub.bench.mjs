@@ -1,12 +1,15 @@
 /**
  * Logic end-to-end benchmark through a real hub: a station's KV write → the router and its storage → the Logic
- * backend's watch → the sandboxed run → the backend's KV write → the station's watch. Everything is a Zenoh client over
- * the hub's WebSocket listener, exactly as in production (ext/logic/test/logic\.bench.mjs measures the engine alone).
+ * backend's watch → the rule run → the backend's KV write → the station's watch. Everything is a Zenoh client over
+ * the hub's router, exactly as in production (ext/logic/test/logic\.bench.mjs measures the engine alone): the
+ * backend on the Node SDK's native session (TCP, or UDP with ZENOH_UDP_PORT; STUDIO_BUS_LINK=ws for zenoh-ts), the
+ * station on zenoh-ts over the WebSocket like a browser (BENCH_LINK=tcp|udp: a native session too).
  *
  *   node ext/logic/test/logic.hub.bench.mjs [--json] [--quick] [--saturate]
- *     --no-timeout    config.timeoutMs = 0: the engine without Node's per-call vm watchdog
  *     --saturate      capacity instead of latency: unpaced writes, loop guard lifted (see saturate())
  *     HUB_BIN=…       another hub build (default dist/studio-hub)
+ *     STUDIO_BUS_LINK=udp|tcp|ws   the backend's link (default: UDP when ZENOH_UDP_PORT is set, else TCP)
+ *     BENCH_LINK=tcp|udp           the station on a native session instead of zenoh-ts
  *     SCENARIO=…      only the scenarios whose name contains this
  *     PROFILE_DIR=…   write a V8 CPU profile of the Logic backend there (--cpu-prof)
  *
@@ -28,6 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
+import { NativeSession } from '../../../sdk/node/zenoh/session.js';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -35,7 +39,6 @@ const args = new Set(process.argv.slice(2));
 const JSON_OUT = args.has('--json');
 const QUICK = args.has('--quick');
 const SATURATE = args.has('--saturate');
-const NO_TIMEOUT = args.has('--no-timeout');
 class Done extends Error {}
 const ITER = QUICK ? 60 : 200;
 const LOAD_MS = QUICK ? 1000 : 2000;
@@ -132,13 +135,18 @@ async function startHub(configPatch = {}) {
   };
 }
 
-const codeFor = ({ deps, outputs, rule, distinct }) => {
-  const reads = [];
-  for (let d = 0; d < deps; d++) reads.push(`input['bench/in${distinct ? `/${rule}` : ''}${deps > 1 ? `/d${d}` : ''}']`);
-  const expr = reads.length === 1 ? reads[0] : `${reads[0]} + 0 * (${reads.slice(1).join(' + ')})`;
+/** A rule record (ext/logic/backend.js): `deps` inputs, the first one copied to `outputs` outputs. */
+const ruleFor = ({ id, deps, outputs, rule, distinct, source }) => {
+  const inp = {};
+  for (let d = 0; d < deps; d++) inp[`i${d}`] = source ?? `bench/in${distinct ? `/${rule}` : ''}${deps > 1 ? `/d${d}` : ''}`;
+  const expr = deps === 1 ? 'inp.i0' : `inp.i0 + 0 * (${Object.keys(inp).slice(1).map((a) => `inp.${a}`).join(' + ')})`;
+  const out = {};
   const lines = [];
-  for (let o = 0; o < outputs; o++) lines.push(`  'bench/out/${rule}/${o}': ${expr},`);
-  return `return {\n${lines.join('\n')}\n};`;
+  for (let o = 0; o < outputs; o++) {
+    out[`o${o}`] = `bench/out/${rule}/${o}`;
+    lines.push(`out.o${o} = ${expr};`);
+  }
+  return { name: id, enabled: true, in: inp, out, code: lines.join('\n') };
 };
 
 const SCENARIOS = [
@@ -178,10 +186,10 @@ async function scenario(bus, hubPid, cfg) {
   await Promise.all([offOut.ready, offIn.ready]);
 
   for (const key of allInputs) await bus.kv.put(key, 0);
-  for (let r = 0; r < rules; r++) await bus.kv.put(`logic/rule/${ids[r]}`, { name: ids[r], enabled: true, code: codeFor({ deps, outputs, rule: r, distinct }) });
+  for (let r = 0; r < rules; r++) await bus.kv.put(`logic/rule/${ids[r]}`, ruleFor({ id: ids[r], deps, outputs, rule: r, distinct }));
   await until(async () => {
     const s = await bus.request('logic/status', null, { timeout: 2000 });
-    return ids.every((id) => s.rules[id]?.compiled && s.rules[id].deps.length === deps && s.rules[id].deps.every((d) => d.ready) && s.rules[id].runs >= 1);
+    return ids.every((id) => s.rules[id]?.ready && s.rules[id].compiled !== false && s.rules[id].runs >= 1);
   }, { what: 'rules ready', timeout: 30_000 });
   await wait(100);
 
@@ -302,11 +310,11 @@ async function saturate(bus, hubPid, rules, outputs = 1, rate = Infinity, viaBus
   });
   await offOut.ready;
   await bus.kv.put('bench/in', 0);
-  for (let r = 0; r < rules; r++) await bus.kv.put(`logic/rule/${ids[r]}`, { name: ids[r], enabled: true, code: viaBus ? codeFor({ deps: 1, outputs, rule: r, distinct: false }).replaceAll("input['bench/in']", "input['bus:bench/bus']") : codeFor({ deps: 1, outputs, rule: r, distinct: false }) });
+  for (let r = 0; r < rules; r++) await bus.kv.put(`logic/rule/${ids[r]}`, ruleFor({ id: ids[r], deps: 1, outputs, rule: r, distinct: false, source: viaBus ? 'bus:bench/bus' : undefined }));
   if (viaBus) for (let i = 0; i < 5; i++) { bus.publish('bench/bus', 0); await wait(20); }
   const runsOf = async () => {
     const s = await bus.request('logic/status', null, { timeout: 5000 });
-    return { runs: ids.reduce((n, id) => n + (s.rules[id]?.runs ?? 0), 0), tripped: ids.filter((id) => s.rules[id]?.tripped).length, ready: ids.every((id) => s.rules[id]?.compiled && s.rules[id].deps.every((d) => d.ready)) };
+    return { runs: ids.reduce((n, id) => n + (s.rules[id]?.runs ?? 0), 0), tripped: ids.filter((id) => s.rules[id]?.tripped).length, ready: ids.every((id) => s.rules[id]?.ready && s.rules[id].compiled !== false) };
   };
   await until(async () => (await runsOf()).ready && (await runsOf()).runs >= rules, { what: 'rules ready', timeout: 30_000 });
   await wait(200);
@@ -352,8 +360,15 @@ async function saturate(bus, hubPid, rules, outputs = 1, rate = Infinity, viaBus
   };
 }
 
-const hub = await startHub({ ...(SATURATE ? { maxRunsPerSecond: 1_000_000 } : {}), ...(NO_TIMEOUT ? { timeoutMs: 0 } : {}) });
-const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'bench-station' });
+const hub = await startHub(SATURATE ? { maxRunsPerSecond: 1_000_000 } : {});
+const hubUrl = `http://127.0.0.1:${hub.port}`;
+const LINK = process.env.BENCH_LINK;
+let bus;
+if (LINK === 'tcp' || LINK === 'udp') {
+  const { zenoh } = await (await fetch(`${hubUrl}/api/info`)).json();
+  const url = `${LINK}/127.0.0.1:${LINK === 'udp' ? zenoh.udpPort : zenoh.port}`;
+  bus = new BusClient(url, { hub: hubUrl, name: 'bench-station', openSession: () => NativeSession.open(url) });
+} else bus = new BusClient(null, { hub: hubUrl, name: 'bench-station' });
 bus.connect();
 const results = [];
 try {

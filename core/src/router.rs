@@ -23,8 +23,20 @@ fn listen_host(host: &str) -> String {
     if host.contains(':') { format!("[{host}]") } else { host.to_string() }
 }
 
+/// The router's listen endpoints: TCP for every client, plus UDP for native clients (and hub-to-hub links)
+/// when a UDP port is configured. The remote API (browsers, Node backends) is WebSocket over TCP regardless.
+pub fn listen_endpoints(host: &str, tcp_port: u16, udp_port: u16) -> Vec<String> {
+    let host = listen_host(host);
+    let mut out = vec![format!("tcp/{host}:{tcp_port}")];
+    if udp_port != 0 {
+        out.push(format!("udp/{host}:{udp_port}"));
+    }
+    out
+}
+
 pub fn zenoh_config(cfg: &Config) -> serde_json::Value {
     let host = listen_host(&cfg.zenoh_host);
+    let listen = listen_endpoints(&cfg.zenoh_host, cfg.zenoh_port, cfg.udp_port);
     let mut plugins = json!({
         "remote_api": { "websocket_port": format!("{}:{}", host, cfg.ws_port) },
         "storage_manager": {
@@ -45,7 +57,7 @@ pub fn zenoh_config(cfg: &Config) -> serde_json::Value {
     }
     json!({
         "mode": "router",
-        "listen": { "endpoints": [format!("tcp/{}:{}", host, cfg.zenoh_port)] },
+        "listen": { "endpoints": listen },
         "connect": { "endpoints": cfg.connect },
         "scouting": {
             "multicast": {
@@ -98,4 +110,16 @@ pub async fn wait_for_storage(session: &zenoh::Session, cfg: &Config) -> Result<
         }
     }
     Err(anyhow!("the KV storage did not start")).context("zenoh storage_manager")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn udp_is_an_optional_extra_listener() {
+        assert_eq!(listen_endpoints("127.0.0.1", 7447, 0), vec!["tcp/127.0.0.1:7447"]);
+        assert_eq!(listen_endpoints("127.0.0.1", 7447, 7448), vec!["tcp/127.0.0.1:7447", "udp/127.0.0.1:7448"]);
+        assert_eq!(listen_endpoints("::", 7447, 7447), vec!["tcp/[::]:7447", "udp/[::]:7447"]);
+    }
 }

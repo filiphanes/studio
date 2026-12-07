@@ -1,7 +1,7 @@
 /**
  * Node extension host: runs one `backend.js` as a Zenoh client of the hub, imports the module and calls
  * `activate(ctx)` (`deactivate(ctx)` is optional). `ctx` services: bus, kv, params, channels, events, files,
- * commands, config/env, log/warn, createPresenter. Lifecycle: the liveliness token `ext/<id>/ready/<pid>` once
+ * commands, config/env, log/warn, createPresenter; session/onSession/kvPrefix for direct Zenoh access. Lifecycle: the liveliness token `ext/<id>/ready/<pid>` once
  * activated, then shutdown on a put to `ext/<id>/shutdown`, SIGTERM or stdin EOF.
  * The full backend contract: README "Writing an extension".
  */
@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BusClient } from '../../public/bus-client.js';
+import { NativeSession } from './zenoh/session.js';
 import { createCommands } from './commands.js';
 import { createEvents } from '../../public/events.js';
 import { backendFiles } from './files.js';
@@ -17,18 +18,29 @@ import { createParams } from './params.js';
 import { createPresenter } from './presenter.js';
 
 const info = JSON.parse(process.env.STUDIO_EXTENSION || '{}');
-if (!info.id || !process.env.STUDIO_ZENOH_WS_URL) {
-  console.error('sdk/node/host.js is started by the hub (STUDIO_EXTENSION and STUDIO_ZENOH_WS_URL are missing)');
+// The link to the hub's router: the native Zenoh client (sdk/node/zenoh) over UDP when the hub listens on UDP,
+// else over TCP; zenoh-ts over the loopback WebSocket only when asked (STUDIO_BUS_LINK=ws) or neither is offered.
+// STUDIO_BUS_LINK=udp|tcp|ws picks one.
+const links = { udp: process.env.STUDIO_ZENOH_UDP_URL, tcp: process.env.STUDIO_ZENOH_URL, ws: process.env.STUDIO_ZENOH_WS_URL };
+const linkKind = process.env.STUDIO_BUS_LINK || ['udp', 'tcp', 'ws'].find((k) => links[k]);
+const link = links[linkKind];
+if (!info.id || !link) {
+  console.error(
+    info.id
+      ? `sdk/node/host.js: no Zenoh endpoint for STUDIO_BUS_LINK=${linkKind} (STUDIO_ZENOH_UDP_URL, STUDIO_ZENOH_URL or STUDIO_ZENOH_WS_URL)`
+      : 'sdk/node/host.js is started by the hub (STUDIO_EXTENSION and the STUDIO_ZENOH_* endpoints are missing)',
+  );
   process.exit(1);
 }
 
-// The same bus client as the browser (zenoh-ts over the hub's loopback WebSocket), so ctx.bus behaves exactly like
-// a panel's bus. /api/info gives the clock and the KV prefix. Its serve() endpoints form the service
-// "<extension id>" (svc/<id>/<instance>, listed by the Extensions panel).
-const bus = new BusClient(process.env.STUDIO_ZENOH_WS_URL, {
+// The same bus client as the browser, so ctx.bus behaves exactly like a panel's bus; only the session under it
+// differs (the native one has zenoh-ts' API). /api/info gives the clock and the KV prefix. Its serve() endpoints
+// form the service "<extension id>" (svc/<id>/<instance>, listed by the Extensions panel).
+const bus = new BusClient(link, {
   hub: process.env.STUDIO_HTTP_URL,
   name: `ext:${info.id}`,
   service: { name: info.id, version: /^\d+\.\d+\.\d+/.test(info.version ?? '') ? info.version : '0.0.0', description: info.name ?? '' },
+  openSession: linkKind === 'ws' ? null : () => NativeSession.open(link),
 }).connect();
 await new Promise((resolve) => (bus.status === 'online' ? resolve() : bus.on('status', (s) => s === 'online' && resolve())));
 
@@ -70,11 +82,30 @@ try {
 const properties = declared.properties ?? {};
 const params = createParams({ id: info.id, kv: rawKv, events, properties, warn: (...a) => console.warn(...a) });
 
+/**
+ * The Zenoh session under ctx.bus (the native one, or zenoh-ts with STUDIO_BUS_LINK=ws), for a backend whose hot path
+ * talks to Zenoh directly (ext/logic). onSession(fn) calls fn(session) now and after every reconnect, fn(null) while
+ * disconnected; the caller declares its own subscriptions again on each new session.
+ */
+const onSession = (fn) => {
+  let last = bus.status === 'online' ? bus.session : null;
+  if (last) fn(last);
+  return bus.on('status', (s) => {
+    const next = s === 'online' ? bus.session : null;
+    if (next === last) return;
+    last = next;
+    fn(next);
+  });
+};
+
 const ctx = Object.freeze({
   extension: info,
   config: info.config ?? {},
   env: process.env,
   bus: ctxBus,
+  session: () => bus.session,
+  onSession,
+  kvPrefix: bus.server?.zenoh?.kv ?? process.env.STUDIO_KV_PREFIX ?? 'kv',
   kv,
   params,
   // Channels ride on the params pipeline: same manifest schema, echo tracking and CAS restores. The
@@ -93,7 +124,7 @@ let cleanup = null;
 let shuttingDown = false;
 
 /**
- * Waits until what this process sent has been handled by the router: a round trip on the same WebSocket (puts are
+ * Waits until what this process sent has been handled by the router: a round trip on the same link (puts are
  * one-way messages, and the hub answers this request only after everything sent before it).
  */
 const settle = () => bus.request('hub/time', null, { timeout: 2000 }).catch(() => {});

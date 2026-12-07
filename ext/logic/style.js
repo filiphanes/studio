@@ -3,7 +3,7 @@ export const CSS = String.raw`
 .lg-panel { display:flex; flex-direction:column; height:100%; min-height:0; container-type:inline-size; outline:none; }
 .lg-body { flex:1; min-height:0; overflow:auto; }
 .lg-list { min-height:100%; }
-.lg-list[hidden], .lg-empty[hidden], .lg-help-card[hidden], .lg-fn-body[hidden], .lg-result[hidden], .lg-conflict[hidden] { display:none; }
+.lg-list[hidden], .lg-empty[hidden], .lg-help-card[hidden], .lg-fn-body[hidden], .lg-result[hidden], .lg-conflict[hidden], .lg-legacy[hidden] { display:none; }
 .lg-empty { flex:1; display:flex; flex-direction:column; align-items:flex-start; gap:8px; padding:16px; }
 .lg-hint { max-width:40em; font-size:13px; line-height:1.45; color:var(--text-faint); }
 .lg-filter { flex:0 1 260px; width:260px; max-width:100%; }
@@ -53,6 +53,18 @@ export const CSS = String.raw`
   background:transparent; color:var(--text); font:11.5px/18px var(--mono); tab-size:2; white-space:pre; overflow:auto; }
 .lg-code:focus { box-shadow:inset 2px 0 var(--accent); }
 
+.lg-io { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1px; background:var(--border); }
+.lg-io-side { display:flex; flex-direction:column; gap:2px; padding:4px 6px 5px; background:var(--panel); min-width:0; }
+.lg-io-title { display:flex; align-items:center; gap:4px; font:600 10px var(--mono); color:var(--text-faint);
+  text-transform:uppercase; letter-spacing:.04em; }
+.lg-io-title .sc-btn { margin-left:auto; }
+.lg-io-row { display:grid; grid-template-columns:minmax(4em,.7fr) minmax(0,1.6fr) auto; gap:3px; align-items:center; }
+.lg-io-side.in .lg-io-row { grid-template-columns:minmax(4em,.7fr) minmax(0,1.6fr) minmax(3em,.7fr) auto; }
+.lg-io-row input { height:22px; min-width:0; font:11px var(--mono); }
+.lg-io-row input.bad { border-color:var(--err); }
+.lg-io-empty { font-size:11px; color:var(--text-faint); }
+.lg-legacy { padding:4px 7px; font-size:11.5px; color:var(--warn); background:color-mix(in srgb, var(--warn) 10%, var(--panel)); }
+
 .lg-conflict { display:flex; align-items:center; gap:6px; padding:4px 7px; font-size:11.5px; color:var(--err-text);
   background:color-mix(in srgb, var(--err) 13%, var(--panel)); border-top:1px solid color-mix(in srgb, var(--err) 30%, transparent); }
 .lg-result { padding:3px 7px; border-top:1px solid var(--border); font-size:11px; color:var(--text-dim); }
@@ -76,5 +88,6 @@ export const CSS = String.raw`
   .lg-fn-status { display:none; }
   .lg-run .sc-btn-label { display:none; }
   .lg-run { width:28px; padding:0; }
+  .lg-io { grid-template-columns:minmax(0,1fr); }
 }
 `;

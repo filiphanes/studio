@@ -64,7 +64,9 @@ export function parsePresenceKey(key) {
   return { layout: parts[1], id: parts[2], name };
 }
 
-export const presenceKey = (layout, client, name) => `${PREFIX}${layout}/${client}/~${encodeURIComponent(name)}`;
+// encodeURIComponent leaves `*` as it is, and a `*` inside a key chunk is not a valid Zenoh key ("Ann *").
+const encodeName = (name) => encodeURIComponent(name).replace(/\*/g, '%2A');
+export const presenceKey = (layout, client, name) => `${PREFIX}${layout}/${client}/~${encodeName(name)}`;
 
 export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) ?? '', onChange = () => {} } = {}) {
   let currentLayout = String(layout ?? '');
@@ -95,7 +97,14 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
     const key = started && currentLayout ? presenceKey(currentLayout, clientId, currentName) : null;
     if (token?.key === key) return;
     token?.undeclare();
-    token = key ? { key, undeclare: bus.token(key) } : null;
+    token = null;
+    if (!key) return;
+    try {
+      token = { key, undeclare: bus.token(key) };
+    } catch (err) {
+      // Presence is a convenience: a key it cannot hold (an odd layout id) must not take the shell down.
+      console.warn(`[presence] ${err?.message ?? err}`);
+    }
   };
 
   const storage = (event) => {

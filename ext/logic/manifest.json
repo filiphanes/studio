@@ -2,21 +2,17 @@
   "id": "logic",
   "name": "Logic",
   "version": "1.0.0",
-  "description": "Reactive functions over the studio's state: read KV keys and bus keys through input[...], return KV writes or bus messages, and the backend registers the dependencies on the first run. Bus outputs are also served to gets, and every function is callable as a query. One folding editor lists every function.",
+  "description": "Reactive functions over the studio's state: each declares its inputs (KV keys, or bus keys with bus:) and outputs, reads inp.<alias> and writes out.<alias>; it runs whenever an input changes. Bus outputs are also served to gets, and every function can be dry-run as a query. One folding editor lists every function.",
   "i18n": {
     "sk": {
       "name": "Logika",
-      "description": "Reaktívne funkcie nad stavom štúdia: čítajte KV kľúče a zbernicové kľúče cez input[...], vracajte zápisy do KV alebo správy na zbernicu a backend pri prvom behu zaregistruje závislosti. Výstupy na zbernicu odpovedajú aj na dopyty a každú funkciu možno zavolať dopytom. Jeden skladací editor zobrazuje všetky funkcie."
+      "description": "Reaktívne funkcie nad stavom štúdia: každá deklaruje vstupy (KV kľúče alebo zbernicové kľúče s bus:) a výstupy, číta inp.<alias> a zapisuje out.<alias>; spustí sa pri každej zmene vstupu. Výstupy na zbernicu odpovedajú aj na dopyty a každú funkciu možno skúšobne spustiť dopytom. Jeden skladací editor zobrazuje všetky funkcie."
     }
   },
   "author": "Studio",
   "backend": "backend.js",
   "config": {
-    "timeoutMs": 50,
     "debounceMs": 0,
-    "maxRules": 200,
-    "maxDeps": 64,
-    "maxOutputs": 64,
     "maxRunsPerSecond": 100
   },
   "properties": {
@@ -41,10 +37,65 @@
           "default": false,
           "titleKey": "schemas.rule.enabled"
         },
+        "in": {
+          "type": "object",
+          "titleKey": "schemas.rule.in",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+          },
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^\\s*?$#]+(?:/[^\\s*?$#]+)*$"
+              },
+              {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[^\\s*?$#]+(?:/[^\\s*?$#]+)*$"
+                  },
+                  {}
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            ]
+          }
+        },
+        "out": {
+          "type": "object",
+          "titleKey": "schemas.rule.out",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\s*?$#]+(?:/[^\\s*?$#]+)*$"
+          }
+        },
         "code": {
           "type": "string",
           "maxLength": 20000,
           "titleKey": "schemas.rule.code"
+        },
+        "link": {
+          "type": "object",
+          "titleKey": "schemas.rule.link",
+          "properties": {
+            "target": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          }
         }
       }
     }

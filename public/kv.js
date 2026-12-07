@@ -150,6 +150,7 @@ export class Kv {
     if (value === undefined) throw new TypeError(`KV value for "${key}" must not be undefined`);
     this._checkKey(key);
     if (expect != null) {
+      await this._whenOnline(); // like a plain put: wait out a reconnect instead of failing "bus offline"
       const res = await this._request('hub/kv/put', { key, value, expect: String(expect) });
       if (res?.revision) this._observeRevision(res.revision);
       return { ok: true, revision: res?.revision };
@@ -191,6 +192,7 @@ export class Kv {
 
   async _delete(key, { expect } = {}) {
     this._checkKey(key);
+    await this._whenOnline();
     const res = await this._request('hub/kv/delete', expect == null ? { key } : { key, expect: String(expect) });
     return { ok: true, deleted: !!res?.deleted };
   }

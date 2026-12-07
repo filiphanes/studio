@@ -1,5 +1,6 @@
 /**
- * Pub/sub fan-out through a real hub over its WebSocket listener (the browsers' path): paced loads, then a flood.
+ * Pub/sub fan-out through a real hub: paced loads, then a flood. The clients are BusClients on zenoh-ts over the
+ * WebSocket (the browsers' path), or on the Node SDK's native session over TCP or UDP (BENCH_LINK).
  * Subscribers run in worker processes (several clients each), the publisher(s) in others; latency is publish →
  * delivery on the machine clock (performance.timeOrigin + now), sampled every 7th delivery. Results and the NATS-era
  * baseline are in docs/BENCHMARKS.md.
@@ -7,6 +8,7 @@
  *   node test/fanout.bench.mjs              HUB_BIN=… another hub build (default dist/studio-hub)
  *   SCENARIO=200k node test/fanout.bench.mjs   only the scenarios whose name contains this
  *   BENCH_SECONDS=30 …                      a longer publishing window (to profile the hub meanwhile)
+ *   BENCH_LINK=tcp|udp …                    native sessions (sdk/node/zenoh) instead of zenoh-ts over WebSocket
  *
  * The hub runs in a scratch root with only the shell extension (public/ and sdk/ symlinked) and a scratch home, on
  * random ports with scouting and mDNS off: nothing of the user's state or live hub is touched.
@@ -21,10 +23,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
+import { NativeSession } from '../sdk/node/zenoh/session.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SELF = fileURLToPath(import.meta.url);
 const KEY = 'bench/fan';
+const LINK = process.env.BENCH_LINK || 'ws';
+/** A bus client on the chosen link (BENCH_URL: the router's tcp/udp locator, set by the main process). */
+const busClient = (hub, name) =>
+  LINK === 'ws' ? new BusClient(null, { hub, name }) : new BusClient(process.env.BENCH_URL, { hub, name, openSession: () => NativeSession.open(process.env.BENCH_URL) });
 const clock = () => performance.timeOrigin + performance.now();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 20000) => {
@@ -51,7 +58,7 @@ if (process.argv[2] === 'sub') {
   let count = 0;
   let measuring = false;
   for (let i = 0; i < Number(n); i++) {
-    const bus = new BusClient(null, { hub, name: `sub-${process.pid}-${i}` }).connect();
+    const bus = busClient(hub, `sub-${process.pid}-${i}`).connect();
     await until(() => bus.status === 'online');
     const c = { bus, probed: false };
     bus.subscribe(KEY, (m) => {
@@ -85,7 +92,7 @@ if (process.argv[2] === 'sub') {
   // ── worker: one publisher, paced (messages/s) or flat out ──
   quiet();
   const [, , , hub, rate, seconds] = process.argv;
-  const bus = new BusClient(null, { hub, name: `pub-${process.pid}` }).connect();
+  const bus = busClient(hub, `pub-${process.pid}`).connect();
   await until(() => bus.status === 'online');
   process.send({ type: 'ready' });
   process.on('message', async (msg) => {
@@ -116,19 +123,23 @@ if (process.argv[2] === 'sub') {
   // ── main ──
   quiet();
   const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
-  const port = await new Promise((res) => {
-    const s = net.createServer().listen(0, '127.0.0.1', () => {
-      const p = s.address().port;
-      s.close(() => res(p));
+  const freePort = () =>
+    new Promise((res) => {
+      const s = net.createServer().listen(0, '127.0.0.1', () => {
+        const p = s.address().port;
+        s.close(() => res(p));
+      });
     });
-  });
+  const port = await freePort();
+  const zenohPort = await freePort(); // TCP; the UDP listener takes the same number (UDP and TCP ports are separate)
+  process.env.BENCH_URL = `${LINK}/127.0.0.1:${zenohPort}`; // inherited by the workers
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fanout-root-'));
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'fanout-home-'));
   await fs.mkdir(path.join(root, 'ext'));
   await fs.cp(path.join(ROOT, 'ext', 'shell'), path.join(root, 'ext', 'shell'), { recursive: true });
   for (const name of ['public', 'sdk', 'package.json']) await fs.symlink(path.join(ROOT, name), path.join(root, name));
   const hubProc = spawn(BIN, [], {
-    env: { ...process.env, PORT: String(port), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: root, STUDIO_HOME: home },
+    env: { ...process.env, PORT: String(port), ZENOH_PORT: String(zenohPort), ZENOH_UDP_PORT: LINK === 'udp' ? String(zenohPort) : '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: root, STUDIO_HOME: home },
     stdio: 'ignore',
   });
   const hub = `http://127.0.0.1:${port}`;
@@ -156,7 +167,7 @@ if (process.argv[2] === 'sub') {
     if (process.env.BENCH_SECONDS) seconds = Number(process.env.BENCH_SECONDS);
     const subs = Array.from({ length: workers }, () => worker('sub', hub, String(perWorker)));
     await Promise.all(subs.map((c) => once(c, 'subscribed')));
-    const probe = new BusClient(null, { hub, name: 'probe' }).connect();
+    const probe = busClient(hub, 'probe').connect();
     await until(() => probe.status === 'online');
     await until(async () => {
       probe.publish(KEY, { probe: true });
@@ -184,6 +195,7 @@ if (process.argv[2] === 'sub') {
     await wait(1000);
   }
 
+  console.log(`clients: ${LINK === 'ws' ? 'zenoh-ts over WebSocket' : `native sessions over ${LINK.toUpperCase()}`}`);
   try {
     await scenario('3000 pub/s × 20 clients (60k/s)', { workers: 4, perWorker: 5, publishers: 1, rate: 3000, seconds: 6 });
     await scenario('10000 pub/s × 20 clients (200k/s)', { workers: 5, perWorker: 4, publishers: 1, rate: 10000, seconds: 6 });

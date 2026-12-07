@@ -77,11 +77,14 @@ export class BusClient {
   /**
    * @param {string|null} url  a fixed WebSocket URL (ws://host:port or the Zenoh locator ws/host:port); null
    *   (default) discovers it from the hub
-   * @param {{ hub?: string, name?: string, service?: { name, version?, description? } }} opts
-   *   hub: the hub's HTTP origin (default: this page's) · service: how this client's serve() endpoints are announced
+   * @param {{ hub?: string, name?: string, service?: { name, version?, description? }, openSession?: Function }} opts
+   *   hub: the hub's HTTP origin (default: this page's) · service: how this client's serve() endpoints are announced ·
+   *   openSession: () => Promise<session>, a session other than zenoh-ts over WebSocket (the Node SDK's native
+   *   TCP/UDP client, sdk/node/zenoh): same API, plus onClose(fn) to report a lost link; url is then a label
    */
-  constructor(url = null, { hub, name = 'studio-browser', service = {} } = {}) {
-    this._fixedUrl = url ? normalizeLocator(url) : null;
+  constructor(url = null, { hub, name = 'studio-browser', service = {}, openSession = null } = {}) {
+    this._openSession = openSession;
+    this._fixedUrl = url ? (openSession ? url : normalizeLocator(url)) : null;
     this.hub = hub ?? pageOrigin();
     this.name = name;
     this.url = this._fixedUrl;
@@ -232,13 +235,13 @@ export class BusClient {
     if (!this._fixedUrl && !info) return this._retryLater();
     const url = this._fixedUrl ?? zenohUrl(this.hub, info);
     this.url = url;
-    if (!(await probe(url))) {
+    if (!this._openSession && !(await probe(url))) {
       console.warn(`[bus] cannot connect to ${url}`);
       return this._retryLater();
     }
     let session;
     try {
-      session = await Session.open(new Config(url, MESSAGE_TIMEOUT_MS));
+      session = await (this._openSession ? this._openSession() : Session.open(new Config(url, MESSAGE_TIMEOUT_MS)));
     } catch (err) {
       console.warn(`[bus] cannot open a Zenoh session at ${url}: ${err?.message ?? err}`);
       return this._retryLater();
@@ -248,7 +251,12 @@ export class BusClient {
     // zenoh-ts keeps its WebSocket to itself and does not report a lost connection; its close event is the signal
     // (its own handlers only log, an event object dump per failure, so this client reports instead).
     const ws = session.inner?.link?.ws;
-    if (ws) {
+    if (typeof session.onClose === 'function') {
+      session.onClose((reason) => {
+        if (this.session === session && !this._manualClose) console.warn(`[bus] connection to ${url} lost: ${reason}`);
+        this._dropped(session);
+      });
+    } else if (ws) {
       ws.onerror = null;
       ws.onclose = null;
       ws.addEventListener('close', () => {

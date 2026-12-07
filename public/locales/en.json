@@ -128,7 +128,7 @@
   "link.unlink": "Unlink",
   "link.ruleName": "Link",
   "link.functionName": "Drives",
-  "link.functionHint": "Return the value this parameter follows: read any key with input['<key>'] or input['<key>#<path>'].",
+  "link.functionHint": "Set out.dst to the value of this parameter's key (for a field inside a record, the whole record with the field changed). Add every key you read as an input and read it as inp.<alias>.",
   "link.functionCreated": "New function created in Logic (disabled until you enable it)",
   "link.openFunction": "Open this function in Logic",
   "link.newFunction": "Drive with a new function…",

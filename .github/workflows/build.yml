@@ -42,6 +42,18 @@ jobs:
       - name: Test (core and release tool)
         run: cargo test --manifest-path core/Cargo.toml --workspace --locked
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+
+      # The extensions, the SDK and the UI modules against a real hub (dist/studio-hub). Tests that need a
+      # Chromium browser (CHROME_BIN), the gst engine binary (GStreamer) or hardware skip themselves here;
+      # the gst engine's own Rust tests (ext/gst/engine) need GStreamer too and are run by hand.
+      - name: Test (Node)
+        run: |
+          cargo dist
+          node --test test ext/*/test
+
   build:
     name: ${{ matrix.targets }}
     needs: test
