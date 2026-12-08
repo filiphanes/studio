@@ -116,6 +116,8 @@ ext/
                       recorder/events read endpoint (no domain knowledge)
   logic/              reactive JavaScript rules over KV/bus values (one folding panel; declared inputs and
                       outputs, the engine straight on the backend's Zenoh session, run/test commands)
+  chat/               operator chat: one shared, persistent message history in KV, a panel with a composer
+                      and a held clear (the backend owns the read-only messages and trims the old ones)
   displays/           the Displays panel, and the backend that detects the hub machine's displays (OS level) and
                       launches and supervises the browser windows; plan.js is shared by both
   playout/            playout server (Node): channels, layers, takes, transitions, tally, audio and outputs;
@@ -397,6 +399,14 @@ The `logic` extension is a small reactive layer: a rule declares the values it r
 - **The panel** shows the open rule's inputs and outputs (alias, key, default) and a code editor (line numbers, Tab indentation, Ctrl/Cmd+Enter to run, Ctrl/Cmd+S to save), with Test results. The backend status is in memory (`logic/status`), never in KV; the panel polls it once a second. A conflict from another station offers Reload or Overwrite.
 - **External API:** the commands `logic.run` (evaluate and write, even when disabled) and `logic.test` (the same without writing) take `{ id }` and return `{ ok, outputs: [{ alias, key, value }], ms }`. The queryable `logic/status` returns readiness, run counts and errors; `logic/eval/<id>` is the rule as a callable service: a dry run with the given `{ <alias or key>: value }` overrides, returning the outputs by alias. `logic/rule/<id>` is the record `{ name, enabled, in, out, code }` and persists with the extension's other keys.
 - **Old records** (`input[...]` and `return { ... }`) are not run: a parameter link converts itself, any other shows "old format" until it is edited.
+
+## Chat
+
+The `chat` extension is the operators' shared chat: every station on the hub reads and writes the same history.
+
+- **One history, one owner.** Each message is its own KV record, `chat/message/<id>` = `{ text, author, station, time }` (`time` is hub time), written by the backend as a read-only property. The panel only reads them, so two stations sending at once never overwrite each other. The newest `config.maxMessages` (default 500) are kept and the rest are deleted; the history persists in `data/state.json` like any extension state.
+- **Commands:** `chat.send { text, author?, station? }` posts a message and returns its key (the panel fills the author and station from the station's own name and id); `chat.clear` deletes the history and returns `{ deleted }`.
+- **Panel:** the log fills the panel, the composer sits at the bottom (Enter sends, Shift+Enter is a newline), and a jump-to-latest control appears when the log is scrolled up. The header's held Clear empties the history. While the backend is offline the history stays readable and the composer is disabled.
 
 ## Shell
 

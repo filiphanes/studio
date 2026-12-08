@@ -1,0 +1,102 @@
+{
+  "id": "chat",
+  "name": "Chat",
+  "version": "1.0.0",
+  "description": "Operator chat shared by every station on the hub: one persistent message history, a live panel and a held clear.",
+  "i18n": {
+    "sk": {
+      "name": "Chat",
+      "description": "Chat operátorov spoločný pre všetky stanice na hube: jedna trvalá história správ, živý panel a podržaním potvrdzované vymazanie."
+    }
+  },
+  "author": "Studio",
+  "backend": "backend.js",
+  "config": {
+    "maxMessages": 500
+  },
+  "properties": {
+    "chat/message/*": {
+      "type": "object",
+      "readOnly": true,
+      "titleKey": "schemas.message",
+      "descriptionKey": "schemas.message.description",
+      "required": [
+        "text",
+        "author",
+        "station",
+        "time"
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "titleKey": "schemas.message.text"
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 80,
+          "titleKey": "schemas.message.author"
+        },
+        "station": {
+          "type": "string",
+          "maxLength": 80,
+          "titleKey": "schemas.message.station"
+        },
+        "time": {
+          "type": "number",
+          "minimum": 0,
+          "titleKey": "schemas.message.time"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "commands": {
+    "send": {
+      "titleKey": "commands.send",
+      "descriptionKey": "commands.send.description",
+      "input": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "author": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "station": {
+            "type": "string",
+            "maxLength": 80
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "string"
+      }
+    },
+    "clear": {
+      "titleKey": "commands.clear",
+      "descriptionKey": "commands.clear.description",
+      "output": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  },
+  "events": {
+    "error": {}
+  }
+}

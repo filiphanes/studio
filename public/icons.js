@@ -23,6 +23,8 @@ const ICONS = {
   extensions: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
   displays: '<rect x="2.5" y="4" width="19" height="13"/><path d="M8 21h8M12 17v4"/>',
   web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-8 8H7l-4 3v-5.5A8 8 0 0 1 3 12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z"/><path d="M8 10h8M8 14h5"/>',
+  send: '<path d="m3 11 18-8-8 18-2.5-7.5L3 11Z"/><path d="M21 3 10.5 13.5"/>',
   actions: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>',
   lyrics: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
   bible: '<path d="M2.5 4.5H9a3 3 0 0 1 3 3V21a3 3 0 0 0-3-3H2.5Z"/><path d="M21.5 4.5H15a3 3 0 0 0-3 3V21a3 3 0 0 1 3-3h6.5Z"/>',
