@@ -25,12 +25,17 @@ pub struct Config {
     pub zenoh_port: u16,
     /// The remote-api WebSocket port browsers and Node backends connect to (zenoh-ts).
     pub ws_port: u16,
+    /// The WebTransport (HTTP/3, UDP) port browsers open native Zenoh sessions on (webtransport.rs); 0 = off.
+    pub wt_port: u16,
     /// The REST plugin's port (curl GET/PUT/DELETE on keys); 0 = off.
     pub rest_port: u16,
     /// The router's UDP listener (native clients, devices, hub-to-hub links); 0 = off.
     pub udp_port: u16,
     /// Other routers (hubs) to connect to: Zenoh endpoints such as tcp/10.0.0.5:7447.
     pub connect: Vec<String>,
+    /// A JSON5 file of Zenoh settings merged over the generated router config (transport, scouting, timeouts,
+    /// access control…); the hub keeps its own listen/connect endpoints and plugins.
+    pub zenoh_config: Option<PathBuf>,
     /// Multicast scouting: devices and clients on the LAN find the hub without configuration.
     pub scouting: bool,
     /// The key-expression prefix of the KV storage ("kv": keys live at kv/<key>). Hubs that share a prefix

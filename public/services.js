@@ -4,7 +4,7 @@
  * svc/<name>/<instance>, so `get svc/**` (listServices) lists every service in the studio, the hub's included.
  *
  *   const services = new Services({ name, version, description })
- *   services.attach(session) / detach()              (on connect / disconnect)
+ *   services.attach(session, zid) / detach()          (on connect / disconnect; zid = the session's Zenoh ID)
  *   const stop = services.serve(key, fn)             fn(data, key) → result; throw to fail (err.code = code)
  *   await stop.ready                                 the queryable is declared at the hub
  *   await listServices(session)                      [{ name, id, version, description, endpoints: [{ name, key,
@@ -53,6 +53,22 @@ export async function listServices(session, { timeout = 800 } = {}) {
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 
+/**
+ * The session's Zenoh ID, the service instance id (the hub's own service is `svc/studio-hub/<session zid>`
+ * too). zenoh-ts's info() is async, the native session's is not; a session without one keeps a random id.
+ */
+export async function sessionZid(session) {
+  try {
+    const info = session?.info?.();
+    const resolved = info && typeof info.then === 'function' ? await info : info;
+    const zid = resolved?.zid?.();
+    if (zid != null) return String(zid);
+  } catch {
+    /* no id */
+  }
+  return randomId();
+}
+
 export class Services {
   constructor({ name, version = '1.0.0', description = '' }) {
     this.config = { name, version, description };
@@ -66,8 +82,9 @@ export class Services {
     return `svc/${this.config.name}/${this.id}`;
   }
 
-  attach(session) {
+  attach(session, zid = randomId()) {
     this._session = session;
+    this.id = zid; // the session's Zenoh ID: a new session is a new instance
     this._info = null;
     for (const ep of this._endpoints) this._declare(ep);
   }

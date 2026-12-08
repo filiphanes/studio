@@ -8,7 +8,10 @@
  * length as a VLE. Extensions are TLV: a header byte |Z|ENC|M|ID| then nothing, a VLE or a length + bytes.
  *
  * Readers hand out views into the received buffer (no copy). Writers write into one growing buffer.
+ *
+ * Runs in Node and in browsers (bytes.js: Buffer where there is one, Uint8Array elsewhere).
  */
+import { alloc, copy, copyOf, EMPTY, utf8Length, utf8Read, utf8Write } from './bytes.js';
 
 export const VERSION = 0x09;
 
@@ -38,7 +41,6 @@ const EXT_MANDATORY = 0x10;
 /** The 32-bit SN resolution (the default) masks frame sequence numbers to 28 bits. */
 export const SN_MASK = 0x0fffffff;
 const DEFAULT_RESOLUTION = 0x0a; // frame SN 32 bit | request id 32 bit << 2
-const EMPTY = Buffer.alloc(0);
 
 export class DecodeError extends Error {}
 const EOF = () => new DecodeError('truncated message');
@@ -62,14 +64,14 @@ export function zLen(v) {
 
 export class Writer {
   constructor(size = 1 << 16, minGrow = 0) {
-    this.buf = Buffer.allocUnsafe(size);
+    this.buf = alloc(size);
     this.pos = 0;
     this._minGrow = minGrow;
   }
 
   _grow(n) {
-    const b = Buffer.allocUnsafe(Math.max(this.buf.length * 2, this._minGrow, this.pos + n));
-    if (this.pos > 0) this.buf.copy(b, 0, 0, this.pos);
+    const b = alloc(Math.max(this.buf.length * 2, this._minGrow, this.pos + n));
+    if (this.pos > 0) copy(this.buf, b, 0, 0, this.pos);
     this.buf = b;
   }
 
@@ -157,7 +159,7 @@ export class Writer {
       for (let i = 0; i < len; i++) {
         const c = s.charCodeAt(i);
         if (c >= 0x80) {
-          const n = b.write(s, start + 1, 'utf8');
+          const n = utf8Write(b, s, start + 1, len * 3);
           b[start] = n;
           this.pos = start + 1 + n;
           return;
@@ -168,10 +170,10 @@ export class Writer {
       this.pos = p;
       return;
     }
-    const n = Buffer.byteLength(s, 'utf8');
+    const n = utf8Length(s);
     this.z(n);
     if (this.pos + n > this.buf.length) this._grow(n);
-    this.pos += this.buf.write(s, this.pos, n, 'utf8');
+    this.pos += utf8Write(this.buf, s, this.pos, n);
   }
 
   u16le(v) {
@@ -292,7 +294,7 @@ export class Reader {
     const p = this.pos;
     if (n > this.end - p) throw EOF();
     this.pos = p + n;
-    return this.buf.utf8Slice ? this.buf.utf8Slice(p, p + n) : this.buf.toString('utf8', p, p + n);
+    return utf8Read(this.buf, p, p + n);
   }
 
   rest() {
@@ -433,10 +435,10 @@ export function readInitAck(r, h) {
     const b = r.take(2);
     batchSize = b[0] | (b[1] << 8);
   }
-  const cookie = Buffer.from(r.bytes());
+  const cookie = copyOf(r.bytes());
   let patch = 0;
   if (h & FLAG_Z) readExts(r, (id, v) => id === 0x7 && (patch = v));
-  return { version, whatami, zid: Buffer.from(zid), resolution, batchSize, cookie, patch };
+  return { version, whatami, zid: copyOf(zid), resolution, batchSize, cookie, patch };
 }
 
 /** OpenSyn |Z|T|A=0|OPEN| lease (s if T, else ms) initial_sn cookie [exts]. */
@@ -514,12 +516,13 @@ export function writePush(w, key, { del = false, payload, encId = 0, encSchema, 
 }
 
 /** Zero-allocation Request writer supporting sender-mapped ExprIds (`kid > 0`). */
-export function writeRequestFast(w, rid, kid, key, target, timeoutMs, consolidation, parameters, payload, encId, encSchema) {
-  const exts = (target !== 0 ? 1 : 0) + (timeoutMs != null ? 1 : 0);
+export function writeRequestFast(w, rid, kid, key, target, timeoutMs, consolidation, parameters, payload, encId, encSchema, qos = 5) {
+  const exts = (qos !== 5 ? 1 : 0) + (target !== 0 ? 1 : 0) + (timeoutMs != null ? 1 : 0);
   w.u8(N.REQUEST | (kid > 0 ? F6 : F5) | (exts ? FLAG_Z : 0));
   w.z(rid);
   writeScopedKey(w, kid, key);
   let left = exts;
+  if (qos !== 5) extZ64(w, 0x1, qos, --left > 0);
   if (target !== 0) extZ64(w, 0x4, target, --left > 0, true);
   if (timeoutMs != null) extZ64(w, 0x6, timeoutMs, --left > 0);
   const hasBody = payload != null;
@@ -530,7 +533,7 @@ export function writeRequestFast(w, rid, kid, key, target, timeoutMs, consolidat
     // ValueType extension: ZBuf header 0x03 whose length covers the encoding and the payload (no inner length).
     const hasSchema = encSchema != null && encSchema !== '';
     const encHeader = ((encId << 1) | (hasSchema ? 1 : 0)) >>> 0;
-    const schemaBytes = hasSchema ? Buffer.byteLength(encSchema, 'utf8') : 0;
+    const schemaBytes = hasSchema ? utf8Length(encSchema) : 0;
     const encLen = zLen(encHeader) + (hasSchema ? zLen(schemaBytes) + schemaBytes : 0);
     w.u8(0x03 | ENC_ZBUF);
     w.z(encLen + payload.length);
@@ -538,7 +541,7 @@ export function writeRequestFast(w, rid, kid, key, target, timeoutMs, consolidat
     if (hasSchema) {
       w.z(schemaBytes);
       w.ensure(schemaBytes);
-      w.pos += w.buf.write(encSchema, w.pos, schemaBytes, 'utf8');
+      w.pos += utf8Write(w.buf, encSchema, w.pos, schemaBytes);
     }
     w.raw(payload);
   }
@@ -548,8 +551,8 @@ export function writeRequestFast(w, rid, kid, key, target, timeoutMs, consolidat
  * Request |Z|M|N|REQUEST| request_id key [Target] [Timeout] then
  *   Query |Z|P|C|QUERY| [consolidation] [parameters] [body ext 0x03: encoding + payload]
  */
-export function writeRequest(w, rid, key, { target = 0, timeoutMs, consolidation = 0, parameters = '', payload, encId = 0, encSchema }) {
-  writeRequestFast(w, rid, 0, key, target, timeoutMs, consolidation, parameters, payload, encId, encSchema);
+export function writeRequest(w, rid, key, { target = 0, timeoutMs, consolidation = 0, parameters = '', payload, encId = 0, encSchema, qos = 5 }) {
+  writeRequestFast(w, rid, 0, key, target, timeoutMs, consolidation, parameters, payload, encId, encSchema, qos);
 }
 
 /** Zero-allocation Response writer supporting sender-mapped ExprIds (`kid > 0`). */
@@ -723,7 +726,7 @@ export function readNetwork(r, out) {
       if (qh & FLAG_Z)
         readExts(r, (id, v) => {
           if (id === 0x3 && v) {
-            const vr = new Reader(Buffer.isBuffer(v) ? v : Buffer.from(v), 0, v.length);
+            const vr = new Reader(v, 0, v.length);
             ({ id: encId, schema: encSchema } = readEncoding(vr));
             payload = vr.rest();
           }
@@ -870,10 +873,10 @@ function readDeclaration(r) {
         readExts(r, (eid, v) => {
           // WireExprExt 0x0f: flags(N=1, M=2) scope [suffix = the rest]
           if (eid === 0x0f && v) {
-            const er = new Reader(Buffer.isBuffer(v) ? v : Buffer.from(v));
+            const er = new Reader(v);
             const flags = er.u8();
             const scope = er.z();
-            const suffix = flags & 1 ? er.rest().toString('utf8') : '';
+            const suffix = flags & 1 ? utf8Read(er.buf, er.pos, er.end) : '';
             we = { scope, suffix, sender: (flags & 2) !== 0 };
           }
         });

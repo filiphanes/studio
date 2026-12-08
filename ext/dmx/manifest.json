@@ -1,0 +1,1192 @@
+{
+  "id": "dmx",
+  "name": "DMX Lighting",
+  "version": "0.1.0",
+  "description": "Lighting control: fixtures, groups, presets, cuelists and effects compiled into a DMX engine that sends Art-Net and sACN. The C backend dmx-host (zenoh-pico) is built with node ext/dmx/install.mjs and stays off until an operator enables it.",
+  "i18n": {
+    "sk": {
+      "name": "DMX svetlá",
+      "description": "Riadenie svetiel: svietidlá, skupiny, predvoľby, cuelisty a efekty skompilované do DMX enginu, ktorý vysiela Art-Net a sACN. C backend dmx-host (zenoh-pico) sa zostaví príkazom node ext/dmx/install.mjs a zostane vypnutý, kým ho operátor nepovolí."
+    }
+  },
+  "author": "Studio",
+  "enabled": false,
+  "backend": {
+    "command": {
+      "darwin-arm64": "bin/darwin-arm64/dmx-host",
+      "darwin-amd64": "bin/darwin-amd64/dmx-host",
+      "linux-amd64": "bin/linux-amd64/dmx-host",
+      "linux-arm64": "bin/linux-arm64/dmx-host"
+    }
+  },
+  "files": {
+    "managed": [
+      "shows",
+      "gdtf",
+      "media"
+    ]
+  },
+  "config": {
+    "tickHz": 44,
+    "compileMs": 50,
+    "artnet": true,
+    "sacn": true
+  },
+  "$defs": {
+    "value": {
+      "type": "object",
+      "titleKey": "schemas.value",
+      "properties": {
+        "fixtureId": {
+          "type": "integer",
+          "minimum": 1,
+          "titleKey": "schemas.fixture",
+          "x-ui": {
+            "ref": "fixture"
+          }
+        },
+        "subId": {
+          "type": "integer",
+          "titleKey": "schemas.subId",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 0
+        },
+        "channelType": {
+          "type": "integer",
+          "minimum": 1,
+          "titleKey": "schemas.channelType",
+          "x-ui": {
+            "ref": "channel-type"
+          }
+        },
+        "value": {
+          "type": "number",
+          "titleKey": "schemas.value",
+          "minimum": -1,
+          "maximum": 1,
+          "default": 0
+        }
+      },
+      "required": [
+        "fixtureId",
+        "subId",
+        "channelType",
+        "value"
+      ]
+    },
+    "values": {
+      "type": "array",
+      "titleKey": "schemas.values",
+      "items": {
+        "$ref": "#/$defs/value"
+      },
+      "x-ui": {
+        "block": true
+      }
+    },
+    "blend": {
+      "type": "string",
+      "enum": [
+        "htp",
+        "ltp",
+        "min",
+        "mult"
+      ],
+      "default": "htp",
+      "titleKey": "schemas.blend"
+    },
+    "level": {
+      "type": "number",
+      "titleKey": "schemas.level",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 1
+    }
+  },
+  "properties": {
+    "dmx/family/*": {
+      "type": "object",
+      "titleKey": "schemas.family",
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "",
+          "maxLength": 80,
+          "titleKey": "schemas.name"
+        },
+        "blend": {
+          "$ref": "#/$defs/blend"
+        },
+        "reactGm": {
+          "type": "boolean",
+          "default": true,
+          "titleKey": "schemas.reactGm"
+        }
+      },
+      "required": [
+        "name",
+        "blend",
+        "reactGm"
+      ]
+    },
+    "dmx/channel-type/*": {
+      "type": "object",
+      "titleKey": "schemas.channelType",
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "",
+          "maxLength": 80,
+          "titleKey": "schemas.name"
+        },
+        "family": {
+          "type": "integer",
+          "minimum": 1,
+          "titleKey": "schemas.family",
+          "x-ui": {
+            "ref": "family"
+          }
+        },
+        "blend": {
+          "$ref": "#/$defs/blend"
+        },
+        "reactGm": {
+          "type": "boolean",
+          "default": true,
+          "titleKey": "schemas.reactGm"
+        },
+        "defaultValue": {
+          "type": "number",
+          "titleKey": "schemas.defaultValue",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0
+        }
+      },
+      "required": [
+        "name",
+        "family",
+        "blend",
+        "reactGm",
+        "defaultValue"
+      ]
+    },
+    "dmx/fixture-type/*": {
+      "type": "object",
+      "titleKey": "schemas.fixtureType",
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "",
+          "maxLength": 80,
+          "titleKey": "schemas.name"
+        },
+        "image": {
+          "type": "string",
+          "default": "",
+          "titleKey": "schemas.image",
+          "x-ui": {
+            "widget": "dmxImage"
+          }
+        },
+        "gobos": {
+          "type": "array",
+          "titleKey": "schemas.gobos",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "default": "",
+                "maxLength": 80,
+                "titleKey": "schemas.name"
+              },
+              "image": {
+                "type": "string",
+                "default": "",
+                "titleKey": "schemas.image"
+              }
+            },
+            "required": [
+              "name",
+              "image"
+            ]
+          }
+        },
+        "channels": {
+          "type": "array",
+          "titleKey": "schemas.channels",
+          "x-ui": {
+            "block": true
+          },
+          "items": {
+            "type": "object",
+            "properties": {
+              "channelType": {
+                "type": "integer",
+                "minimum": 1,
+                "titleKey": "schemas.channelType",
+                "x-ui": {
+                  "ref": "channel-type"
+                }
+              },
+              "subId": {
+                "type": "integer",
+                "titleKey": "schemas.subId",
+                "minimum": 0,
+                "maximum": 255,
+                "default": 0
+              },
+              "dmxChannel": {
+                "type": "integer",
+                "titleKey": "schemas.dmxChannel",
+                "minimum": 1,
+                "maximum": 512,
+                "default": 1
+              },
+              "res": {
+                "type": "string",
+                "enum": [
+                  "8bit",
+                  "16bit"
+                ],
+                "default": "8bit",
+                "titleKey": "schemas.res"
+              },
+              "invert": {
+                "type": "boolean",
+                "default": false,
+                "titleKey": "schemas.invert"
+              },
+              "defaultValue": {
+                "type": "number",
+                "titleKey": "schemas.defaultValue",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0
+              }
+            },
+            "required": [
+              "channelType",
+              "subId",
+              "dmxChannel",
+              "res",
+              "invert",
+              "defaultValue"
+            ]
+          }
+        }
+      },
+      "required": [
+        "name",
+        "image",
+        "gobos",
+        "channels"
+      ]
+    },
+    "dmx/fixture/*": {
+      "type": "object",
+      "titleKey": "schemas.fixture",
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "",
+          "maxLength": 80,
+          "titleKey": "schemas.name"
+        },
+        "fixtureType": {
+          "type": "integer",
+          "minimum": 1,
+          "titleKey": "schemas.fixtureType",
+          "x-ui": {
+            "ref": "fixture-type"
+          }
+        },
+        "universe": {
+          "type": "integer",
+          "titleKey": "schemas.universe",
+          "minimum": 1,
+          "maximum": 16,
+          "default": 1
+        },
+        "address": {
+          "type": "integer",
+          "titleKey": "schemas.address",
+          "minimum": 1,
+          "maximum": 512,
+          "default": 1
+        }
+      },
+      "required": [
+        "name",
+        "fixtureType",
+        "universe",
+        "address"
+      ]
+    },
+    "dmx/group/*": {
+      "type": "object",
+      "titleKey": "schemas.group",
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "",
+          "maxLength": 80,
+          "titleKey": "schemas.name"
+        },
+        "lines": {
+          "type": "array",
+          "titleKey": "schemas.lines",
+          "items": {
+            "type": "object",
+            "properties": {
+              "plus": {
+                "type": "boolean",
+                "default": true,
+                "titleKey": "schemas.plus"
+              },
+              "target": {
+                "type": "string",
+                "enum": [
+                  "fixture",
+                  "group"
+                ],
+                "default": "fixture",
+                "titleKey": "schemas.target"
+              },
+              "from": {
+                "type": "integer",
+                "titleKey": "schemas.from",
+                "minimum": 1,
+                "default": 1
+              },
+              "thru": {
+                "type": "boolean",
+                "default": false,
+                "titleKey": "schemas.thru"
+              },
+              "to": {
+                "type": "integer",
+                "titleKey": "schemas.to",
+                "minimum": 1,
+                "default": 1
+              }
+            },
+            "required": [
+              "plus",
+              "target",
+              "from",
+              "thru",
+              "to"
+            ]
+          }
+        }
+      },
+      "required": [
+        "name",
+        "lines"
+      ]
+    },
+    "dmx/group/*/master": {
+      "type": "number",
+      "titleKey": "schemas.groupMaster",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 1
+    },
+    "dmx/preset/*": {
+      "type": "object",
+      "titleKey": "schemas.preset",
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "",
+          "maxLength": 80,
+          "titleKey": "schemas.name"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "subfixture",
+            "fixture-type",
+            "same-channels"
+          ],
+          "default": "subfixture",
+          "titleKey": "schemas.scope"
+        },
+        "values": {
+          "$ref": "#/$defs/values"
+        }
+      },
+      "required": [
+        "name",
+        "scope",
+        "values"
+      ]
+    },
+    "dmx/cuelist/*": {
+      "type": "object",
+      "titleKey": "schemas.cuelist",
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "",
+          "maxLength": 80,
+          "titleKey": "schemas.name"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "chaser",
+            "solo",
+            "override"
+          ],
+          "default": "normal",
+          "titleKey": "schemas.mode"
+        },
+        "tracking": {
+          "type": "string",
+          "enum": [
+            "none",
+            "cuelist",
+            "call"
+          ],
+          "default": "none",
+          "titleKey": "schemas.tracking"
+        },
+        "fadeSec": {
+          "type": "number",
+          "titleKey": "schemas.fadeSec",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 1,
+          "x-ui": {
+            "unit": "s"
+          }
+        },
+        "offFadeSec": {
+          "type": "number",
+          "titleKey": "schemas.offFadeSec",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 1,
+          "x-ui": {
+            "unit": "s"
+          }
+        },
+        "tcEnabled": {
+          "type": "boolean",
+          "default": false,
+          "titleKey": "schemas.tcEnabled"
+        },
+        "tcOffset": {
+          "type": "number",
+          "titleKey": "schemas.tcOffset",
+          "minimum": -86400,
+          "maximum": 86400,
+          "default": 0,
+          "x-ui": {
+            "unit": "s"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "mode",
+        "tracking",
+        "fadeSec",
+        "offFadeSec",
+        "tcEnabled",
+        "tcOffset"
+      ]
+    },
+    "dmx/cuelist/*/level": {
+      "type": "number",
+      "titleKey": "schemas.cuelistLevel",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 1
+    },
+    "dmx/cuelist/*/current": {
+      "type": "number",
+      "titleKey": "schemas.current",
+      "minimum": 0,
+      "default": 0,
+      "descriptionKey": "schemas.current.description"
+    },
+    "dmx/cuelist/*/live": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.cuelistLive",
+      "properties": {
+        "current": {
+          "type": "number",
+          "titleKey": "schemas.current",
+          "minimum": 0
+        },
+        "next": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "titleKey": "schemas.next"
+        },
+        "previous": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "titleKey": "schemas.previous"
+        },
+        "fading": {
+          "type": "boolean",
+          "titleKey": "schemas.fading"
+        },
+        "startedAt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "titleKey": "schemas.startedAt"
+        }
+      }
+    },
+    "dmx/cue/*/*": {
+      "type": "object",
+      "titleKey": "schemas.cue",
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "",
+          "maxLength": 80,
+          "titleKey": "schemas.name"
+        },
+        "fadeSec": {
+          "type": "number",
+          "titleKey": "schemas.fadeSec",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 1,
+          "x-ui": {
+            "unit": "s"
+          }
+        },
+        "delaySec": {
+          "type": "number",
+          "titleKey": "schemas.delaySec",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 0,
+          "x-ui": {
+            "unit": "s"
+          }
+        },
+        "autoFollowSec": {
+          "type": "number",
+          "titleKey": "schemas.autoFollowSec",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 0,
+          "x-ui": {
+            "unit": "s"
+          }
+        },
+        "timeSec": {
+          "type": "number",
+          "titleKey": "schemas.timeSec",
+          "minimum": 0,
+          "maximum": 86400,
+          "default": 0,
+          "x-ui": {
+            "unit": "s"
+          }
+        },
+        "values": {
+          "$ref": "#/$defs/values"
+        }
+      },
+      "required": [
+        "name",
+        "fadeSec",
+        "delaySec",
+        "autoFollowSec",
+        "timeSec",
+        "values"
+      ]
+    },
+    "dmx/effect/*": {
+      "type": "object",
+      "titleKey": "schemas.effect",
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "",
+          "maxLength": 80,
+          "titleKey": "schemas.name"
+        },
+        "speedHz": {
+          "type": "number",
+          "titleKey": "schemas.speedHz",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 1,
+          "x-ui": {
+            "unit": "Hz"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "titleKey": "schemas.rows",
+          "x-ui": {
+            "block": true
+          },
+          "items": {
+            "type": "object",
+            "properties": {
+              "group": {
+                "type": "integer",
+                "minimum": 1,
+                "titleKey": "schemas.group",
+                "x-ui": {
+                  "ref": "group"
+                }
+              },
+              "channelType": {
+                "type": "integer",
+                "minimum": 1,
+                "titleKey": "schemas.channelType",
+                "x-ui": {
+                  "ref": "channel-type"
+                }
+              },
+              "curve": {
+                "type": "string",
+                "enum": [
+                  "linear",
+                  "smooth",
+                  "sine",
+                  "triangle",
+                  "ramp",
+                  "square",
+                  "cosine",
+                  "ramp-down",
+                  "ease",
+                  "bounce",
+                  "random",
+                  "noise",
+                  "square-pwm"
+                ],
+                "default": "sine",
+                "titleKey": "schemas.curve"
+              },
+              "curveOrigin": {
+                "type": "number",
+                "titleKey": "schemas.curveOrigin",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0.5
+              },
+              "rateHz": {
+                "type": "number",
+                "titleKey": "schemas.rateHz",
+                "minimum": -100,
+                "maximum": 100,
+                "default": 1,
+                "x-ui": {
+                  "unit": "Hz"
+                }
+              },
+              "size": {
+                "type": "number",
+                "titleKey": "schemas.size",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 1
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "relative",
+                  "absolute",
+                  "attracted"
+                ],
+                "default": "relative",
+                "titleKey": "schemas.effectMode"
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "forward",
+                  "backward",
+                  "bounce"
+                ],
+                "default": "forward",
+                "titleKey": "schemas.direction"
+              },
+              "buddying": {
+                "type": "integer",
+                "titleKey": "schemas.buddying",
+                "minimum": 1,
+                "maximum": 512,
+                "default": 1
+              },
+              "wings": {
+                "type": "integer",
+                "titleKey": "schemas.wings",
+                "minimum": 1,
+                "maximum": 512,
+                "default": 1
+              },
+              "offset": {
+                "type": "number",
+                "titleKey": "schemas.offset",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0
+              },
+              "swing": {
+                "type": "number",
+                "titleKey": "schemas.swing",
+                "minimum": 0,
+                "maximum": 0.95,
+                "default": 0
+              },
+              "seed": {
+                "type": "number",
+                "titleKey": "schemas.seed",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0
+              },
+              "width": {
+                "type": "number",
+                "titleKey": "schemas.width",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0.5
+              },
+              "master": {
+                "type": "integer",
+                "titleKey": "schemas.master",
+                "minimum": 0,
+                "default": 0
+              }
+            },
+            "required": [
+              "group",
+              "channelType",
+              "curve",
+              "curveOrigin",
+              "rateHz",
+              "size",
+              "mode",
+              "direction",
+              "buddying",
+              "wings",
+              "offset",
+              "swing",
+              "seed",
+              "width",
+              "master"
+            ]
+          }
+        }
+      },
+      "required": [
+        "name",
+        "speedHz",
+        "rows"
+      ]
+    },
+    "dmx/effect/*/size": {
+      "type": "number",
+      "titleKey": "schemas.effectSize",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 0
+    },
+    "dmx/speed-master/*": {
+      "type": "object",
+      "titleKey": "schemas.speedMaster",
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "",
+          "maxLength": 80,
+          "titleKey": "schemas.name"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "dmx/speed-master/*/bpm": {
+      "type": "number",
+      "titleKey": "schemas.bpm",
+      "minimum": 0,
+      "maximum": 1000,
+      "default": 120,
+      "x-ui": {
+        "unit": "bpm"
+      }
+    },
+    "dmx/universe/*": {
+      "type": "object",
+      "titleKey": "schemas.universe",
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "",
+          "maxLength": 80,
+          "titleKey": "schemas.name"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "dmx/interface/*": {
+      "type": "object",
+      "titleKey": "schemas.interface",
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "",
+          "maxLength": 80,
+          "titleKey": "schemas.name"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "titleKey": "schemas.enabled"
+        },
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "artnet",
+            "sacn",
+            "both"
+          ],
+          "default": "artnet",
+          "titleKey": "schemas.protocol"
+        },
+        "host": {
+          "type": "string",
+          "default": "2.255.255.255",
+          "maxLength": 64,
+          "titleKey": "schemas.host"
+        },
+        "port": {
+          "type": "integer",
+          "titleKey": "schemas.port",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 6454
+        },
+        "net": {
+          "type": "integer",
+          "titleKey": "schemas.net",
+          "minimum": 0,
+          "maximum": 127,
+          "default": 0
+        },
+        "subnet": {
+          "type": "integer",
+          "titleKey": "schemas.subnet",
+          "minimum": 0,
+          "maximum": 15,
+          "default": 0
+        },
+        "artUniverse": {
+          "type": "integer",
+          "titleKey": "schemas.artUniverse",
+          "minimum": 0,
+          "maximum": 15,
+          "default": 0
+        },
+        "universe": {
+          "type": "integer",
+          "titleKey": "schemas.universe",
+          "minimum": 1,
+          "maximum": 16,
+          "default": 1
+        }
+      },
+      "required": [
+        "name",
+        "enabled",
+        "protocol",
+        "host",
+        "port",
+        "net",
+        "subnet",
+        "artUniverse",
+        "universe"
+      ]
+    },
+    "dmx/programmer/*/*/*": {
+      "type": "number",
+      "titleKey": "schemas.programmerValue",
+      "minimum": 0,
+      "maximum": 1,
+      "persist": false
+    },
+    "dmx/gm": {
+      "type": "number",
+      "titleKey": "schemas.gm",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 1
+    },
+    "dmx/blackout": {
+      "type": "boolean",
+      "default": false,
+      "titleKey": "schemas.blackout"
+    },
+    "dmx/timecode/source": {
+      "type": "string",
+      "enum": [
+        "off",
+        "mtc",
+        "manual"
+      ],
+      "default": "off",
+      "titleKey": "schemas.tcSource"
+    },
+    "dmx/timecode/fps": {
+      "type": "integer",
+      "titleKey": "schemas.fps",
+      "minimum": 1,
+      "maximum": 120,
+      "default": 30
+    },
+    "dmx/timecode/running": {
+      "type": "boolean",
+      "default": false,
+      "titleKey": "schemas.tcRunning"
+    },
+    "dmx/timecode/position": {
+      "type": "number",
+      "titleKey": "schemas.tcPosition",
+      "minimum": 0,
+      "maximum": 86400,
+      "default": 0,
+      "x-ui": {
+        "unit": "s"
+      },
+      "persist": false
+    },
+    "dmx/timecode/live": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.tcLive",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "time": {
+          "type": "number"
+        },
+        "h": {
+          "type": "integer"
+        },
+        "m": {
+          "type": "integer"
+        },
+        "s": {
+          "type": "integer"
+        },
+        "f": {
+          "type": "integer"
+        },
+        "fps": {
+          "type": "integer"
+        },
+        "running": {
+          "type": "boolean"
+        }
+      }
+    },
+    "dmx/status": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.status",
+      "properties": {
+        "compiled": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "tickHz": {
+          "type": "number"
+        },
+        "universes": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "outputs": {
+          "type": "integer"
+        }
+      }
+    }
+  },
+  "commands": {
+    "go": {
+      "keys": [
+        "space"
+      ],
+      "scope": "panel",
+      "input": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "cuelist": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "back": {
+      "keys": [
+        "arrowleft"
+      ],
+      "scope": "panel",
+      "input": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "cuelist": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "off": {
+      "scope": "panel",
+      "input": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "cuelist": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "idempotent": true
+    },
+    "release": {
+      "keys": [
+        "escape"
+      ],
+      "scope": "panel",
+      "idempotent": true
+    },
+    "blackout": {
+      "input": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      }
+    },
+    "save": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9 _.-]{1,64}$"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    "load": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9 _.-]{1,64}$"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    }
+  },
+  "events": {
+    "error": {}
+  },
+  "contributes": {
+    "shell.inspector": {
+      "object": {
+        "kinds": [
+          "dmx.family",
+          "dmx.channel-type",
+          "dmx.fixture-type",
+          "dmx.fixture",
+          "dmx.group",
+          "dmx.preset",
+          "dmx.cuelist",
+          "dmx.cue",
+          "dmx.effect",
+          "dmx.speed-master",
+          "dmx.universe",
+          "dmx.interface"
+        ],
+        "module": "inspect/object.js"
+      }
+    },
+    "rundown.cue": {
+      "cue": {
+        "icon": "play",
+        "actions": [
+          {
+            "address": "dmx/cuelist/1/current",
+            "value": 1,
+            "match": "dmx/cuelist/*/current",
+            "show": "value",
+            "required": true
+          }
+        ],
+        "match": "dmx/cuelist/*/current",
+        "order": 60
+      },
+      "go": {
+        "icon": "play",
+        "address": "$command.dmx.go",
+        "value": {
+          "cuelist": 1
+        },
+        "order": 61
+      }
+    }
+  }
+}

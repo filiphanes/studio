@@ -35,10 +35,6 @@ const CSS = `
 .po-error { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:10px/1.15 var(--mono); color:var(--err-text); }
 .po-on { --h:24px; }
 .po-on.holding::part(button) { color:var(--text); background:color-mix(in srgb, var(--err) calc(var(--hold, 0) * 100%), var(--header-2)); }
-/* On air is the row's red bar and tint; the status light shows health only (ctx.ui.healthLevel). */
-.po-tbl .sc-tbl-body > .sc-tbl-row { position:relative; }
-.po-tbl .sc-tbl-body > .sc-tbl-row.is-live { background:color-mix(in srgb, var(--tally) 12%, var(--panel)); }
-.po-tbl .sc-tbl-body > .sc-tbl-row.is-live::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:1; pointer-events:none; background:var(--tally); }
 `;
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);

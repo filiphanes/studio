@@ -1,10 +1,10 @@
 # Studio Hub: broadcast & show-control
 
-A small, stable **Rust core** runs the studio: an embedded **Zenoh** router (the bus, with an in-memory storage for the KV state), the web UI, file storage and the extension process manager. **Everything talks to Zenoh directly**: browsers and Node backends over WebSocket, extensions in other languages and devices over TCP, other tools and hubs as ordinary Zenoh clients. The **UI** stays zero-build: vanilla ES2024, no TypeScript, JSX or bundler, every file runs as written. The shell uses [VanJS](https://vanjs.org) (1 KB gzipped, vendored in `public/vendor/`, MIT); each extension can use VanJS from the shared scope, plain DOM, or anything else.
+A small, stable **Rust core** runs the studio: an embedded **Zenoh** router (the bus, with an in-memory storage for the KV state), the web UI, file storage and the extension process manager. **Everything talks to Zenoh directly**: browsers over WebTransport (or WebSocket), Node backends over TCP or UDP, extensions in other languages and devices over TCP, other tools and hubs as ordinary Zenoh clients. The **UI** stays zero-build: vanilla ES2024, no TypeScript, JSX or bundler, every file runs as written. The shell uses [VanJS](https://vanjs.org) (1 KB gzipped, vendored in `public/vendor/`, MIT); each extension can use VanJS from the shared scope, plain DOM, or anything else.
 
 ```bash
 node public/vendor/fetch.mjs # once after cloning: the Zenoh TypeScript client and its dependencies (pinned)
-cargo hub                    # the hub from this checkout → http://localhost:8080 (and http://studio.local:8080), Zenoh on :7447 (WebSocket :10000, REST :8000)
+cargo hub                    # the hub from this checkout → http://localhost:8080 (and http://studio.local:8080), Zenoh on :7447 (WebSocket :10000, WebTransport udp :10001, REST :8000)
 cargo dist                   # build it → dist/studio-hub
 cargo test --workspace --manifest-path core/Cargo.toml   # the core's tests
 node --test test ext/*/test  # the Node tests of the UI and the extensions (they start dist/studio-hub)
@@ -19,10 +19,12 @@ Rust (the version in `core/Cargo.toml`, 1.92 or newer) builds the core. Node.js 
 | `--port` / `PORT=9000` | HTTP port for the UI, `/api/info` and `/files` (default 8080) |
 | `--zenoh-port` / `ZENOH_PORT` | Zenoh router TCP port for backends, devices and other hubs (default 7447; `0` = random) |
 | `--zenoh-host` / `ZENOH_HOST` | Zenoh listen address (default `0.0.0.0`) |
-| `--zenoh-udp-port` / `ZENOH_UDP_PORT` | Zenoh router UDP listener for native clients and hub-to-hub links (default 0 = off; the Node SDK and browsers stay on WebSocket) |
+| `--zenoh-udp-port` / `ZENOH_UDP_PORT` | Zenoh router UDP listener for native clients and hub-to-hub links (default 0 = off) |
 | `--ws-port` / `ZENOH_WS_PORT` | Zenoh WebSocket (remote API), where browsers and Node backends connect (default 10000; `0` = random) |
+| `--wt-port` / `ZENOH_WT_PORT` | WebTransport (HTTP/3 on UDP) for browsers: native Zenoh, piped byte for byte into the router's TCP listener (default 10001; `0` = off; a busy port turns it off with a warning, browsers then use the WebSocket) |
 | `--rest-port` / `ZENOH_REST_PORT` | Zenoh REST API: `curl` GET/PUT/DELETE on keys (default 8000; `0` = off) |
 | `--connect` / `ZENOH_CONNECT` | link to another hub's router, e.g. `tcp/10.0.0.5:7447` (repeatable; see [Zenoh](#zenoh)) |
+| `--zenoh-config` / `ZENOH_CONFIG` | a JSON5 file of Zenoh router settings merged over the generated config (transport compression, scouting, timeouts, access control…); the hub keeps its ports, plugins and KV |
 | `--kv-prefix` / `STUDIO_KV_PREFIX` | key prefix of the KV storage (default `kv`); hubs with the same prefix share one KV |
 | `--kv-replicate` / `STUDIO_KV_REPLICATE=1` | align the KV with the storages of other hubs with the same prefix |
 | `--no-scouting` / `ZENOH_SCOUTING=0` | no Zenoh multicast scouting |
@@ -37,6 +39,7 @@ Rust (the version in `core/Cargo.toml`, 1.92 or newer) builds the core. Node.js 
 core/
   src/                the core (Rust, binary `studio-hub`)
     router.rs         the embedded Zenoh router: remote_api (WebSocket), storage_manager (the KV), rest (optional)
+    webtransport.rs   WebTransport for browsers: a self-signed certificate (trusted by hash), each stream piped to the router's TCP port
     kv.rs             the hub's handle on the KV storage: writes, compare-and-set, revisions
     control.rs        the service studio-hub (hub/ext/*, hub/layout/reset, hub/kv/put|delete, hub/time)
     services.rs       service endpoints: queryables with stats, the svc/<name>/<instance> info
@@ -52,7 +55,7 @@ core/
     migrate.rs        the one-time conversion of a NATS-era state.json (format 1)
     events.rs         the event shape for the hub's own events (crashed backends, file changes)
     payload.rs        bus payloads: JSON, raw bytes / text marked by their encoding
-    mdns.rs           <name>.local for the UI (_http._tcp) and the router (_zenoh._tcp)
+    mdns.rs           <name>.local for the UI (_http._tcp); Zenoh clients find the router by Zenoh scouting
     watch.rs          polling hot-reload watcher (batched, debounced)
     default-layouts.json  seed layouts, written to KV only when absent; `hub/layout/reset` writes one back
     hub.rs, config.rs, home.rs, log.rs, main.rs
@@ -63,7 +66,7 @@ core/
 sdk/
   node/               host.js (runs a JS backend on public/bus-client.js) + params, channels, commands, presenter,
                       files (via /files)
-  node/zenoh/         the native Zenoh client for backends: the wire protocol over UDP or TCP, zenoh-ts' session API
+  node/zenoh/         the native Zenoh client for backends: public/zenoh-native over UDP or TCP
 public/
   index.html          the shell page
   importmap.json      the import map: @studio/*, vanjs-core, the Zenoh client; the hub inserts it into every HTML page it serves
@@ -73,9 +76,11 @@ public/
                       (pinned versions and integrity hashes, only the packages zenoh-ts reaches at run time)
   shell.js            VanJS system bar (layout tabs, tiling/docking toggle, language, extensions, bus icon), URL routing
   layout-engine.js    recursive split tree, splitters, Blender headers, tab docking, error boundaries
-  bus-client.js       the bus: a Zenoh session with the panel API (zenoh-ts over WebSocket in browsers, the native client
-                      in Node backends; the shell-wide singleton),
+  bus-client.js       the bus: a Zenoh session with the panel API (in browsers the native client over WebTransport,
+                      else zenoh-ts over WebSocket; the native client in Node backends; the shell-wide singleton),
                       composed of kv.js, services.js, hub-info.js and payload.js (JSON payloads)
+  zenoh-native/       the native Zenoh client, for Node and browsers: codec.js (the 1.x wire protocol), session.js
+                      (zenoh-ts' session API over any link), matcher.js, webtransport.js (the browser link)
   events.js           the event shape (event/<origin>/<name>): emit, parse, subscribe
   commands.js         the command registry (@studio/commands): handlers, run(), shortcuts and their keymap/ overrides
   i18n.js             t(), ownText(), plural rules, catalogs (@studio/i18n)
@@ -120,6 +125,10 @@ ext/
   gst/                GStreamer engine (Rust gst-host, ext/gst/engine): reconciles gst/producer/*, gst/channel/* and
                       gst/consumer/*, GL mixer with hot-plugged layers, meters/loudness, RTSP mounts, the
                       gst/webrtc/offer and gst/webrtc/close queryables and the statically linked stromdsp-* audio elements
+  dmx/                lighting (C backend dmx-host on zenoh-pico, ext/dmx/engine, built by `node ext/dmx/install.mjs`):
+                      one KV record per show object under dmx/, Art-Net/sACN output, GDTF import, and the playback/
+                      programmer/keypad/color/cues/fixtures/groups/presets/effects/types/outputs/monitor panels
+                      with a WASM engine mirror
 ```
 
 ## Bible (web-overlays)
@@ -400,7 +409,7 @@ The `logic` extension is a small reactive layer: a rule declares the values it r
 - **Who is here:** click your name chip in the system bar to set a name (stored in this browser's `localStorage`). The chips list everyone connected to the current layout. Presence is a liveliness token `presence/<layout>/<client>/~<name>`: it exists while the tab is connected, goes away when the tab closes or switches layout, and is never stored in KV or `data/state.json`.
 - **One accent vocabulary everywhere:** red = on air, green = next up, blue = selection. In lists the state is a strong bar and tint on the row, no text badges; a status light shows health only.
 - **Destructive controls are held, not clicked:** `hold: true` on a header button (or `holdable()` from the UI kit) makes it fire only after a press-and-hold sweep — blackout-adjacent buttons, kill, clear and timer reset. BLANK stays instant on purpose: it is the panic control.
-- **Pane header:** in tiling mode it reads `[panel selector][the panel's own header items]`, and the selector's menu holds split ◫ ⊟, maximize ⛶ and close × above the panel list. In docking mode the tab already names the panel, so there is no selector: clicking or right-clicking a tab (or the menu key) opens the same menu for that tab, the tab row ends with `+` (add tab), and the header underneath holds only the panel's own items. It is hidden when the panel adds none. Only the active tab shows its ×; closing a pane's last tab closes the pane.
+- **Pane header:** in tiling mode it reads `[panel selector][the panel's own header items]`, and the selector's menu holds split ◫ ⊟, maximize ⛶ and close × above the panel list. In docking mode the tab already names the panel, so there is no selector: clicking another tab switches to it, and clicking the active tab or right-clicking any tab (or the menu key) opens the same menu for that tab, the tab row ends with `+` (add tab), and the header underneath holds only the panel's own items. It is hidden when the panel adds none. Only the active tab shows its ×; closing a pane's last tab closes the pane.
 - **Extensions:** the header icon opens a regular **Extensions** panel. It shows one value per column — status, name, description, id, version, pid, uptime, restarts, panels, outputs — and the enable/disable switch plus reload/restart/kill actions. Its **Services** toggle switches to every service endpoint in the studio (`bus.services()`) with request, error and timing stats.
 - **Web panel:** any URL in an iframe, with an address bar in its header (`host:port/path` and `/path` work), reload, a 16:9 frame toggle, open in a new window, and a ★ Outputs menu listing every output page extensions register.
 
@@ -567,12 +576,13 @@ z_sub -k 'event/**'                                       # what happens (one ev
 z_sub -k 'lyrics/**'                                      # all lyrics traffic (payloads are JSON)
 ```
 
-- **Browsers** (`public/bus-client.js`: zenoh-ts with the panel API) read `/api/info` on every connect, for the hub's details, the WebSocket port and the KV prefix, then connect to `ws://<hub>:10000` directly. Any zenoh-ts client can connect to that URL.
+- **Browsers** (`public/bus-client.js`: a Zenoh session with the panel API) read `/api/info` on every connect, for the hub's details, the KV prefix and where to connect. They prefer **WebTransport** (`https://<hub>:10001/zenoh`): the native Zenoh protocol (`public/zenoh-native`, the same client as Node backends) on one HTTP/3 stream, which the hub pipes byte for byte into the router's TCP listener, so nothing translates messages on the way (`core/src/webtransport.rs`). The hub's certificate is self-signed (ECDSA, 13 days, renewed every 5) and trusted by the SHA-256 `/api/info` hands out (`serverCertificateHashes`). WebTransport exists only in secure contexts: an `https://` page or `http://localhost`/`127.0.0.1`. A page on `http://<lan-address>` (or a browser without WebTransport, a blocked UDP port, `--wt-port 0`) uses zenoh-ts over the **WebSocket** (`ws://<hub>:10000`), as does a page whose WebTransport attempt failed once; `new BusClient(null, { transport: 'websocket' })` never tries it, and `bus.transport` tells which one is in use. Any zenoh-ts client can connect to the WebSocket URL.
 - **Node backends** run the same `bus-client.js` on the SDK's native Zenoh client (`sdk/node/zenoh`), straight to the router over loopback UDP (`--zenoh-udp-port`, `STUDIO_ZENOH_UDP_URL`) or TCP (`STUDIO_ZENOH_URL`). `STUDIO_BUS_LINK=udp|tcp|ws` picks the link; `ws` is zenoh-ts over the WebSocket, like a browser.
 - **Devices and tools:** zenoh-pico clients join the router over TCP, and the Zenoh tools (`z_put`, `z_get`, `z_sub`) and the REST API (`curl`) can read and write any key.
 - **KV** is a Zenoh storage: an in-memory `storage_manager` storage on `kv/**` (the prefix is `STUDIO_KV_PREFIX`, `kv` by default), so `lyrics/index` is stored at `kv/lyrics/index`. It is complete, so it answers for every key under the prefix.
 - **Linking hubs (routers).** Start the other hubs with `--connect tcp/<that-host>:7447` (repeatable, or `ZENOH_CONNECT`): their routers form one network, so pub/sub and queries cross the link. Hubs with the same `STUDIO_KV_PREFIX` share one KV (`--kv-replicate` aligns their storages); with a different prefix, each keeps its state its own. Routers never join each other on their own: linking is a deliberate choice. Run each driver extension on one hub only.
-- **mDNS** advertises `_zenoh._tcp` next to the web UI (`_http._tcp`), so devices can find the router port. Zenoh's own multicast scouting finds the router too (`ZENOH_SCOUTING=0` turns it off).
+- **mDNS** advertises the web UI as `<name>.local` (`_http._tcp`). Zenoh clients find the router with Zenoh's own multicast scouting (`ZENOH_SCOUTING=0` turns it off), so no second discovery record is advertised.
+- **Tuning the router:** `--zenoh-config zenoh.json5` (or `ZENOH_CONFIG`) deep-merges a JSON5 overlay over the generated configuration: transport options (e.g. `transport.unicast.compression.enabled` for a WAN link between hubs), scouting, query timeouts, `access_control`, and so on. The hub re-applies `mode`, `listen`, `connect` and `plugins` after the merge, so the overlay cannot remove the bus, its ports or the KV storage.
 - **Admin space:** the router's own state is in Zenoh's admin space (`@/…`). The Bus Monitor hides `@` keys unless its pattern starts with `@`.
 - **No authentication**, like the rest of the hub: it is for a trusted LAN.
 
@@ -616,9 +626,10 @@ brew services start studio-hub     # optional: keep the hub running in the backg
 
 ## Bus & KV
 
-- **The wire** is the Zenoh protocol everywhere. Browsers speak it over WebSocket through zenoh-ts, Node backends over UDP or TCP through the SDK's native client. Each subscription is its own Zenoh subscriber. A publish is fire-and-forget: a sample that a congested link cannot take is dropped, not queued.
+- **The wire** is the Zenoh protocol everywhere. Browsers speak it over WebTransport through the native client (or over WebSocket through zenoh-ts), Node backends over UDP or TCP through the SDK's native client. Each subscription is its own Zenoh subscriber. A publish is fire-and-forget: a sample that a congested link cannot take is dropped, not queued.
+- **QoS classes** map what a key carries to Zenoh's priority and congestion control (`public/qos.js`): `control` (a request whose reply an operator waits for: commands, hub control, compare-and-set writes), `state` (KV writes, never dropped), `event` (facts about a moment), `stream` (meters, taps, telemetry: high rate, each sample worthless alone, so the newest wins). A publish defaults to `event`, a request to `control`; `bus.publish(key, data, { qos: 'stream' })` picks another. A class only decides what a congested link drops or queues first.
 - **Request/reply** is a Zenoh get: `await bus.request('my/key', { q })` is answered by the queryable on that key, and the first reply wins. A request nobody serves fails at once ("no responders", code 503) instead of timing out; a timeout is code 504. It is how panels reach their backends (`<ext>/<op>` endpoints, see **Requests** in [Writing an extension](#writing-an-extension)), how commands run (`command/<ext>/<id>`), and the hub's own `studio-hub` control service.
-- **Services** are queryables with stats: `bus.serve(key, fn)` adds an endpoint to the client's service, which is named after the extension for backends (`studio-hub` for the hub's own control, `ograf-renderer` for renderer pages, `studio-browser` for other pages). Every service answers its info on `svc/<name>/<instance>`, so `bus.services()` and the Extensions panel's Services view list every endpoint with request counts, errors and processing times. Several servers on one key all receive each request (two renderer pages for one renderer both execute) and the first reply wins.
+- **Services** are queryables with stats: `bus.serve(key, fn)` adds an endpoint to the client's service, which is named after the extension for backends (`studio-hub` for the hub's own control, `ograf-renderer` for renderer pages, `studio-browser` for other pages). Every service answers its info on `svc/<name>/<instance>` (the instance is the client session's Zenoh ID), so `bus.services()` and the Extensions panel's Services view list every endpoint with request counts, errors and processing times. Several servers on one key all receive each request (two renderer pages for one renderer both execute) and the first reply wins.
 - **Errors** are error replies: a handler that throws (an `Error` whose `code` is a number sets the code, default 500) answers with `{ message, code }`, and `bus.request()` rejects with an `Error` carrying `message` and `code`.
 - **Liveliness:** `bus.token(key)` holds a liveliness token while the client is connected, and `bus.alive(pattern, fn)` reports tokens appearing and vanishing. Presence uses this, so nothing heartbeats.
 - **State is KV; the bus carries what is not state.** The studio is stateful, in one model for every extension (audio, video, graphics alike):
@@ -893,7 +904,7 @@ HTTP is for what a browser needs before it reaches Zenoh, and for what has to be
 
 | Method | Path | Body |
 | --- | --- | --- |
-| GET | `/api/info` | hub details (`zenoh: { version, zid, port, websocketPort, restPort, kv }`), the clock |
+| GET | `/api/info` | hub details (`zenoh: { version, zid, port, websocketPort, webtransport: { port, path, certificateHash } \| null, restPort, kv }`), the clock |
 | GET | `/files/<ns>/<path>` | a stored file (ETag, Range) |
 | GET | `/files/<ns>/<dir>/` | JSON listing `{ path, entries }` (empty if the folder doesn't exist) |
 | PUT | `/files/<ns>/<path>` | raw file body → `{ path, size, sha256, url }` |

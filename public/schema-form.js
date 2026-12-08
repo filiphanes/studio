@@ -1426,6 +1426,7 @@ export function recordForm(schema, value, opts = {}) {
     return {
       el: box,
       group: path.length > 0,
+      fields: path.length === 0,
       set(next) {
         const o = next != null && typeof next === 'object' && !Array.isArray(next) ? next : {};
         for (const [k, n] of nodes) n.set(o[k]);
@@ -1626,7 +1627,9 @@ export function recordForm(schema, value, opts = {}) {
   };
 
   rootNode = buildNode(root, current ?? emptyValue(root, root), []);
-  form.append(rootNode.group || rootNode.repeater || !(root?.titleKey || root?.title) ? rootNode.el : row('value', deref(root, root), rootNode, [], false));
+  // A titled scalar or widget root is one labelled row; a record's fields are the form itself (its title is the
+  // host's heading), so they never sit in a row whose label column would take a third of the width.
+  form.append(rootNode.group || rootNode.repeater || rootNode.fields || !(root?.titleKey || root?.title) ? rootNode.el : row('value', deref(root, root), rootNode, [], false));
   showErrors(validator.validate(current ?? emptyValue(root, root)));
   refreshVisibility();
 

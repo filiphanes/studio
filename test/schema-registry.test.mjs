@@ -94,6 +94,20 @@ test('specificity: more literal tokens wins over a shorter wildcard', () => {
   assert.equal(matchSchema(list, 'kv', 'a/b/other').pattern, 'a/**');
 });
 
+test('a $ref property keeps the target title, never a derived key', () => {
+  const [e] = schemaEntries([
+    {
+      id: 'quiz',
+      $defs: { values: { type: 'array', titleKey: 'schemas.values' } },
+      properties: { 'quiz/board': { type: 'object', properties: { name: { type: 'string' }, values: { $ref: '#/$defs/values' } } } },
+    },
+  ]);
+  assert.equal(e.schema.properties.values.titleKey, undefined, 'no derived key on the $ref wrapper');
+  assert.equal(e.schema.properties.values.titleKeyDerived, undefined);
+  assert.equal(deref(e.schema.properties.values, e.root).titleKey, 'schemas.values', 'the target title survives');
+  assert.equal(e.schema.properties.name.titleKey, 'schemas.board.name', 'a plain property still derives one');
+});
+
 test('resolveRef and deref stay inside the schema document', () => {
   const root = { $defs: { name: { type: 'string', title: 'Name' } }, items: { $ref: '#/$defs/name' } };
   assert.deepEqual(resolveRef('#/$defs/name', root), { type: 'string', title: 'Name' });

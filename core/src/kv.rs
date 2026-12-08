@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use zenoh::bytes::Encoding;
+use zenoh::qos::{CongestionControl, Priority};
 use zenoh::query::{ConsolidationMode, QueryTarget};
 use zenoh::sample::SampleKind;
 
@@ -150,10 +151,18 @@ impl Kv {
     }
 
     /// Writes a JSON value; returns its revision. The hub timestamps its own writes, so the revision is known.
+    /// State is never dropped (QoS `state`): it waits for space instead.
     pub async fn put_raw(&self, key: &str, json: Vec<u8>) -> Result<String> {
         let ts = self.session.new_timestamp();
         Kv::note(&self.revs, key, ts.get_time().as_u64(), false);
-        self.session.put(self.wire(key), json).encoding(Encoding::APPLICATION_JSON).timestamp(ts).await.map_err(|e| anyhow!("{e}"))?;
+        self.session
+            .put(self.wire(key), json)
+            .encoding(Encoding::APPLICATION_JSON)
+            .timestamp(ts)
+            .congestion_control(CongestionControl::Block)
+            .priority(Priority::Data)
+            .await
+            .map_err(|e| anyhow!("{e}"))?;
         Ok(revision_of(Some(&ts)))
     }
 
@@ -164,7 +173,13 @@ impl Kv {
     pub async fn delete(&self, key: &str) -> Result<()> {
         let ts = self.session.new_timestamp();
         Kv::note(&self.revs, key, ts.get_time().as_u64(), true);
-        self.session.delete(self.wire(key)).timestamp(ts).await.map_err(|e| anyhow!("{e}"))
+        self.session
+            .delete(self.wire(key))
+            .timestamp(ts)
+            .congestion_control(CongestionControl::Block)
+            .priority(Priority::Data)
+            .await
+            .map_err(|e| anyhow!("{e}"))
     }
 
     /// Calls `f` for every change under a KV pattern (puts and deletes), until the returned subscriber is dropped.

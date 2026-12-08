@@ -11,18 +11,20 @@
  *                                           one write per key in flight, only the newest waiting value follows
  *   kv.get(key) / kv.entry(key) / kv.entries(pattern)   from the watch cache
  *
- * A revision is the write's Zenoh timestamp (NTP64) as a decimal string; `updated` is the same
- * timestamp in ms. A put stamps its own write and so knows its revision without a reply: the timestamp comes
- * from a hybrid logical clock on the hub's clock (the bus's estimate of it), never older than this client's last
- * write or the newest revision it has seen, so a write made in response to a value is always newer than that value. Compare-and-set (`expect`; "0" or 0: the key must not exist) and deletes go through the hub's queryables
- * hub/kv/put and hub/kv/delete, which serialize writes per key.
+ * A revision is the write's Zenoh timestamp (NTP64, with a per-client tie-breaker in the sub-millisecond
+ * bits) as a decimal string; `updated` is the same timestamp in ms. A put stamps its own write and so knows its
+ * revision without a reply: the timestamp comes from a hybrid logical clock on the hub's clock (the bus's estimate
+ * of it), never older than this client's last write or the newest revision it has seen, so a write made in response
+ * to a value is always newer than that value. Compare-and-set (`expect`; "0" or 0: the key must not exist) and
+ * deletes go through the hub's queryables hub/kv/put and hub/kv/delete, which serialize writes per key.
  *
  * A watch is a subscriber on the pattern plus a get from the storage, merged by timestamp: one per pattern per
  * client, shared by every watcher of that pattern. After a reconnect it reads the storage again and reports keys
  * deleted meanwhile.
  */
-import { CongestionControl, ConsolidationMode, Duration, Priority, SampleKind, Timestamp, ZenohId } from './zenoh.js';
+import { ConsolidationMode, Duration, SampleKind, Timestamp, ZenohId } from './zenoh.js';
 import { decode, decodeSample, encodeJSON, JSON_ENCODING } from './payload.js';
+import { qos } from './qos.js';
 import { isValidKey, matchKey } from './keyexpr.js';
 import { newerRevision } from './revision.js';
 
@@ -30,6 +32,8 @@ export { newerRevision };
 
 const revisionOf = (ts) => (ts ? ts.getNtp64().toString() : '');
 const NTP_FRAC = 2 ** 32;
+/** Bits of the sub-millisecond fraction a client's tie-breaker uses (one ms is 2^32 NTP units). */
+const TIE_MASK = (1n << 20n) - 1n;
 /** ms since the Unix epoch → NTP64 (seconds in the upper 32 bits, the fraction in the lower). */
 const ntp64Of = (ms) => {
   const s = Math.floor(ms / 1000);
@@ -53,6 +57,11 @@ export class Kv {
   constructor({ whenOnline, request, clock = () => Date.now() }) {
     this._clock = clock;
     this._zid = randomZid();
+    // A per-client tie-breaker in the sub-millisecond fraction: two clients stamping a write in the same
+    // millisecond must not produce the same revision. The storage orders equal timestamps by arrival alone,
+    // and a watch takes an equal revision for a repeat, so the second write would be missed.
+    const zid = this._zid.toLeBytes();
+    this._tie = ((BigInt(zid[0]) << 12n) | (BigInt(zid[1]) << 4n) | BigInt(zid[2] & 0x0f)) & TIE_MASK;
     this._hlc = 0n; // the newest timestamp issued or seen (NTP64)
     this.cache = new Map(); // key → { value, revision, updated }
     this._whenOnline = whenOnline;
@@ -121,9 +130,9 @@ export class Kv {
     return promise;
   }
 
-  /** A new write timestamp: the hub's clock, but always newer than every timestamp issued or seen. */
+  /** A new write timestamp: the hub's clock plus this client's tie-breaker, but always newer than every timestamp issued or seen. */
   _stamp() {
-    let t = ntp64Of(this._clock());
+    let t = ntp64Of(this._clock()) + this._tie;
     if (t <= this._hlc) t = this._hlc + 1n;
     this._hlc = t;
     return new Timestamp(this._zid, t);
@@ -157,7 +166,8 @@ export class Kv {
     }
     const session = await this._online();
     const timestamp = this._stamp();
-    await session.put(this.wire(key), encodeJSON(value), { encoding: JSON_ENCODING, timestamp, congestionControl: CongestionControl.BLOCK, priority: Priority.DATA });
+    const q = qos('state');
+    await session.put(this.wire(key), encodeJSON(value), { encoding: JSON_ENCODING, timestamp, congestionControl: q.congestionControl, priority: q.priority });
     return { ok: true, revision: revisionOf(timestamp) };
   }
 

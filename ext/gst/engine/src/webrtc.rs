@@ -1140,14 +1140,14 @@ impl WebRtcService {
 
 /// Asks the encoder upstream of a tee for a keyframe.
 fn force_key_unit(tee: &gst::Element) {
-    let Some(sink) = tee.static_pad("sink") else {
-        return;
-    };
     let event = gst_video::UpstreamForceKeyUnitEvent::builder()
         .all_headers(true)
         .count(1)
         .build();
-    if !sink.send_event(event) {
+    // An upstream event is injected on a src pad; gst_element_send_event picks a linked one,
+    // and the tee forwards it through its sink pad to the encoder. Sending it straight on the
+    // sink pad is the wrong direction and GStreamer drops it with a warning.
+    if !tee.send_event(event) {
         tracing::debug!(tee = %tee.name(), "the keyframe request did not travel upstream");
     }
 }

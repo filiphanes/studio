@@ -35,8 +35,6 @@ const CSS = `
 .pl-tbl { flex:1; min-height:0; height:auto; }
 .pl-tbl .sc-cell { min-height:28px; }
 .pl-row { position:relative; }
-.pl-tbl .sc-tbl-body > .sc-tbl-row.is-live { background:color-mix(in srgb, var(--tally) 12%, var(--panel)); }
-.pl-row.is-live::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:1; pointer-events:none; background:var(--tally); }
 .pl-row.drop { outline:1px dashed var(--accent); outline-offset:-1px; background:color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 .pl-z { font:700 12px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; }
 .pl-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:700 12px/1.2 var(--sans); color:var(--text); }

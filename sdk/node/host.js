@@ -59,7 +59,7 @@ const kv = {
 };
 const ctxBus = {
   now: () => bus.now(),
-  publish: (key, data) => bus.publish(key, data),
+  publish: (key, data, opts) => bus.publish(key, data, opts),
   subscribe: (key, fn) => bus.subscribe(key, fn),
   serve: (key, fn) => bus.serve(key, fn),
   request: (key, data, opts) => bus.request(key, data, opts),

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 use zenoh::bytes::Encoding;
-use zenoh::qos::CongestionControl;
+use zenoh::qos::{CongestionControl, Priority};
 use zenoh::query::{ConsolidationMode, QueryTarget};
 use zenoh::sample::{Sample, SampleKind};
 
@@ -220,15 +220,18 @@ pub fn send_stream(streams: &Streams, publish: Publish) {
 }
 
 async fn publish(bus: &Bus, publish: Publish) -> anyhow::Result<()> {
-    let (encoding, congestion) = if publish.bytes {
-        (Encoding::APPLICATION_OCTET_STREAM, CongestionControl::Drop)
+    // Meters and taps are streams: high rate, each frame worthless on its own, so they sit below state and
+    // commands and are dropped when the link cannot take them. JSON bus messages are events: kept, in order.
+    let (encoding, congestion, priority) = if publish.bytes {
+        (Encoding::APPLICATION_OCTET_STREAM, CongestionControl::Drop, Priority::DataLow)
     } else {
-        (Encoding::APPLICATION_JSON, CongestionControl::Block)
+        (Encoding::APPLICATION_JSON, CongestionControl::Block, Priority::Data)
     };
     bus.session
         .put(publish.subject, publish.payload)
         .encoding(encoding)
         .congestion_control(congestion)
+        .priority(priority)
         .await
         .map_err(|err| anyhow::anyhow!("{err}"))
 }

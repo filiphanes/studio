@@ -1,0 +1,118 @@
+# DMX (`ext/dmx`)
+
+Lighting control: a DMX show engine (fixtures, groups, presets, cuelists, effects, speed masters, timecode) that sends Art-Net and sACN. The engine comes from the `dmx-engine` project (the C/ESP32 upstream). This folder holds the subset studio runs: the compiled DAG engine, the show model, the Art-Net/sACN transmitters, GDTF import, and the operator panels.
+
+- **Backend:** `dmx-host`, a C executable (`engine/`) on [zenoh-pico](https://github.com/eclipse-zenoh/zenoh-pico) 1.10.2. It is a native client of the hub's router, like `gst-host`, and the same C core can run on an ESP32 or RPi node. Build it with `node ext/dmx/install.mjs`, which writes `bin/<os>-<arch>/dmx-host` (gitignored). The extension is off until an operator enables it.
+- **Panels:** plain ES modules in `panels/`. They render live DMX from a **local WASM copy of the engine** (`lib/show.wasm`, built from `engine/src` with `engine/build_wasm.sh`, which needs zig ≥ 0.14). The mirror is fed by the same KV records as the backend, so no 512-channel frames ever cross the network.
+
+## State (KV, all under `dmx/`)
+
+The show is **one record per object**. Live controls are their own small keys next to the record. Records are persisted (`data/state.json`). The programmer is not (`"persist": false`).
+
+| Key | Value | Kind |
+| --- | --- | --- |
+| `dmx/family/<id>` | `{ name, blend, reactGm }` | record |
+| `dmx/channel-type/<id>` | `{ name, family, blend, reactGm, defaultValue }` | record |
+| `dmx/fixture-type/<id>` | `{ name, image, gobos: [{ name, image }], channels: [{ channelType, subId, dmxChannel, res, invert, defaultValue }] }` | record |
+| `dmx/fixture/<id>` | `{ name, fixtureType, universe, address }` (1-based universe `1..16` and address) | record |
+| `dmx/group/<id>` | `{ name, lines: [{ plus, target, from, thru, to }] }` | record |
+| `dmx/group/<id>/master` | `0..1` group master | fast parameter |
+| `dmx/preset/<id>` | `{ name, scope, values: [value] }` | record |
+| `dmx/cuelist/<id>` | `{ name, mode, tracking, fadeSec, offFadeSec, tcEnabled, tcOffset }` | record |
+| `dmx/cuelist/<id>/level` | `0..1` cuelist master | fast parameter |
+| `dmx/cuelist/<id>/current` | the active cue id (`0` = off). A write is a take: it crossfades to that cue | parameter |
+| `dmx/cuelist/<id>/live` | `{ current, next, previous, fading, startedAt }`: `next`/`previous` are the cues GO/BACK take (wrapping; `null` without cues), `startedAt` the last take in hub time (ms) | read-only |
+| `dmx/cue/<cuelist>/<cue>` | `{ name, fadeSec, delaySec, autoFollowSec, timeSec, values: [value] }`; the cue id is a decimal (`1`, `1.5`) | record |
+| `dmx/effect/<id>` | `{ name, speedHz, rows: [{ group, channelType, curve, curveOrigin, rateHz, size, mode, direction, buddying, wings, offset, swing, seed, width, master }] }` | record |
+| `dmx/effect/<id>/size` | `0..1` effect amplitude (`0` = stopped) | fast parameter |
+| `dmx/speed-master/<id>` | `{ name }` | record |
+| `dmx/speed-master/<id>/bpm` | `0..1000` | fast parameter |
+| `dmx/universe/<n>` | `{ name }` | record |
+| `dmx/interface/<id>` | `{ name, enabled, protocol, host, port, net, subnet, artUniverse, universe }`: one Art-Net/sACN output route | record |
+| `dmx/programmer/<fixture>/<sub>/<channelType>` | `0..1` programmer value; deleting the key releases it | fast parameter, not persisted |
+| `dmx/gm` | `0..1` grand master | fast parameter |
+| `dmx/blackout` | `true` sends zero intensity without moving the grand master | parameter (panic) |
+| `dmx/timecode/source` | `off` \| `mtc` \| `manual` | parameter |
+| `dmx/timecode/fps` | `1..120` | parameter |
+| `dmx/timecode/running` | manual free-run | parameter |
+| `dmx/timecode/position` | seconds; a write seeks the clock | parameter, not persisted |
+| `dmx/timecode/live` | `{ source, time, h, m, s, f, fps, running }` | read-only |
+| `dmx/status` | `{ compiled, error, revision, tickHz, universes, outputs }` | read-only |
+
+A **value** (preset, cue) is `{ fixtureId, subId, channelType, value }`. A cue value of `-1` releases that attribute. A record field that names another object declares it with `"x-ui": { "ref": "<kind>" }` (for example `fixtureType` → `fixture-type`). The dmx inspector and sheets render it as a select of those records, labelled by name.
+
+The bundled demo show (`demo.show.json`, loaded with `dmx.load` `{ "name": "demo" }`) ships its two Art-Net interfaces **disabled**, so loading it on a show network never drives real fixtures.
+
+Enums are lowercase strings:
+- `blend`: `htp` `ltp` `min` `mult`
+- `scope`: `subfixture` `fixture-type` `same-channels`
+- `mode` (cuelist): `normal` `chaser` `solo` `override`
+- `tracking`: `none` `cuelist` `call`
+- `target`: `fixture` `group`
+- `res`: `8bit` `16bit`
+- `protocol`: `artnet` `sacn` `both`
+- `curve`: `linear` `smooth` `sine` `triangle` `ramp` `square` `cosine` `ramp-down` `ease` `bounce` `random` `noise` `square-pwm`
+- `mode` (effect row): `relative` `absolute` `attracted`
+- `direction`: `forward` `backward` `bounce`
+
+**Writes.** A record write creates or replaces the object. Deleting the key deletes it, along with its live keys (and, for a cuelist, its cues). `dmx-host` validates every write against the manifest schema and against the show (a fixture that overlaps another one's addresses, or a missing fixture type, is refused). It answers a refused write with `event/dmx/error` (`address` = the key) and puts the previous value back with compare-and-set. Structural writes (a changed patch, cue values, an effect's rows) are compiled on a debounce (`config.compileMs`, 50 ms). Live fields (levels, sizes, rates, programmer values, the grand master) reach the running engine at the next tick, with no recompile. The engine advances cuelists by itself (auto-follow, chasers, timecode) and writes `dmx/cuelist/<id>/current` like any other client would.
+
+**Bus.** `dmx/timecode/qf` (a plain key, not KV) takes one MIDI Time Code quarter-frame byte per publish. The first one arms an `off` clock to `mtc`.
+
+## Commands
+
+| Command | Argument | Action |
+| --- | --- | --- |
+| `dmx.go` | `{ cuelist? }` | next cue of the cuelist (default: the playback target) |
+| `dmx.back` | `{ cuelist? }` | previous cue |
+| `dmx.off` | `{ cuelist? }` | release the cuelist (`current` = 0) |
+| `dmx.release` | none | clear the programmer |
+| `dmx.blackout` | `true`/`false`, none toggles | `dmx/blackout` |
+| `dmx.save` | `{ name }` | write the show to `files/dmx/shows/<name>.show.json` |
+| `dmx.load` | `{ name }` | replace the show with that file (`demo` loads the bundled demo show) |
+
+Queries (`ctx.bus.request`):
+- `dmx/import` `{ file }` (`gdtf/<name>.gdtf` or `<name>.gdtf`) imports a GDTF fixture definition uploaded to `files/dmx/gdtf/`. It answers `{ fixtureTypes: [id] }`, writes the new family, channel-type and fixture-type records, and extracts the artwork (thumbnail, gobo images) into `files/dmx/media/` (the records' `image` is `/files/dmx/media/<file>`).
+- `dmx/shows` lists the saved shows: `{ shows: [{ name, file, size, modified, bundled? }] }` (`file` relative to `files/dmx/`, `modified` in ms; the bundled demo has `bundled: true`).
+
+A show file is `{ "format": 1, "records": { "<key without dmx/>": value } }`: every persisted, writable key (no outputs, no programmer). `dmx.load` deletes the current show's keys, then writes the file's in dependency order; a cue's `current` is restored without a fade.
+
+## Panels
+
+One panel per object, built from `lib/objects.js` (tiles operate, the table edits, the view toggles in the header):
+
+| Panel | Role | Replaces (dmx-engine console) |
+| --- | --- | --- |
+| `playback` | operate | playback bar + grand master / blackout + show files |
+| `programmer` | operate | programmer + grandMA command line |
+| `keypad` | operate | input |
+| `color` | operate | color-picker |
+| `cues` | sequence | table-cuelists / table-cuelist |
+| `fixtures` | operate | grid-fixtures + table-fixtures (tiles select, the table patches) |
+| `groups` | operate | grid-groups + group masters |
+| `presets` | operate | grid-presets + table-presets |
+| `effects` | operate | grid-effects + table-effects + speed masters |
+| `types` | configure | table-fixture-types, table-channel-types, table-families |
+| `outputs` | configure | table-interfaces + table-universes |
+| `monitor` | monitor | dmx / dmx-grid |
+
+The Inspector edits a selected show object through the `shell.inspector` contribution (`inspect/object.js`, kinds `dmx.fixture`, `dmx.group`, …). Selection kinds are `dmx.<kind>` with `{ id, address }`. Golden-Layout workspaces became studio layouts (the factory `Lighting` layout), SlickGrid became `@studio/table`, and the OSC protocol is gone.
+
+## Code map
+
+- `engine/src/` is the C core (from dmx-engine `c/`, unchanged where possible):
+  - `dmx_show.*`: the show model
+  - `dag/dmxe.*`: the compiled engine
+  - `artnet.*`, `sacn.*`: transmitters (`artnet.c` sends the ArtDmx OpCode `0x5000`; upstream wrote `0x0000`)
+  - `server/tree_*`: the path-addressed apply layer, formerly `osc_leaf`/`osc_addr`/`osc_enums`/`osc_proto` minus the OSC wire
+  - `server/gdtf_*`: GDTF import
+  - `server/deps`: vendored yyjson, puff, the ETCLabs sACN stack and etcpal
+- `engine/host/` is new, the zenoh-pico adapter:
+  - `main.c`: env, session, the event queue (Zenoh callbacks only enqueue; the main thread does the rest), KV replay and watch, liveliness, the tick loop, Art-Net/sACN output
+  - `kv.c`: the KV cache, own timestamped writes (HLC on the hub clock), echo recognition by revision, compare-and-set restores, events, requests
+  - `schema.c`: the manifest's property and command schemas, read at runtime (validation, SDK-style scalar coercion)
+  - `records.c`: KV keys ↔ tree paths (record diffs, list items, cascades), the `live`/`status`/timecode outputs
+  - `commands.c`: `command/dmx/*`, the `dmx/shows` and `dmx/import` queries, show files, `svc/dmx/<pid>`
+  - `http.c`: PUTs to the hub's `/files` API (show files, GDTF artwork)
+- Build: `node ext/dmx/install.mjs` downloads zenoh-pico 1.10.2 (pinned sha256) into `engine/.deps/`, runs `make` in `engine/` (objects in `engine/.build/`) and installs `bin/<os>-<arch>/dmx-host`. `make -C ext/dmx/engine test` runs the GDTF importer test; `node --test ext/dmx/test/host.test.mjs` runs the backend against `dist/studio-hub`.
+- `lib/` holds the browser modules: `store.js` (records → the show model), `mirror.js` (show.wasm), `objects.js` (the one show-object view every object panel configures: tiles or table, add, menu, selection) with its pure view math in `views.js`, `ui.js` (selection, playback, the command line, schema field helpers, the extension's CSS), the command-line parser, the thumbnails and the patch math.

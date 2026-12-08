@@ -3,7 +3,7 @@
  * into an O(1) verbatim-key table and a wildcard list, backed by a 2-generation cache so hot keys survive bursts of
  * dynamic keys without cliff-edge cache wipes.
  */
-import { intersects } from '../../../public/keyexpr.js';
+import { intersects } from '../keyexpr.js';
 
 const EMPTY = Object.freeze([]);
 const isWild = (k) => k.includes('*') || k.includes('$');

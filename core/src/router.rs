@@ -34,7 +34,7 @@ pub fn listen_endpoints(host: &str, tcp_port: u16, udp_port: u16) -> Vec<String>
     out
 }
 
-pub fn zenoh_config(cfg: &Config) -> serde_json::Value {
+pub fn zenoh_config(cfg: &Config) -> Result<serde_json::Value> {
     let host = listen_host(&cfg.zenoh_host);
     let listen = listen_endpoints(&cfg.zenoh_host, cfg.zenoh_port, cfg.udp_port);
     let mut plugins = json!({
@@ -55,7 +55,7 @@ pub fn zenoh_config(cfg: &Config) -> serde_json::Value {
     if cfg.rest_port != 0 {
         plugins["rest"] = json!({ "http_port": format!("{}:{}", host, cfg.rest_port) });
     }
-    json!({
+    let mut out = json!({
         "mode": "router",
         "listen": { "endpoints": listen },
         "connect": { "endpoints": cfg.connect },
@@ -71,13 +71,50 @@ pub fn zenoh_config(cfg: &Config) -> serde_json::Value {
         // storage and the order of changes all come from one clock.
         "timestamping": { "enabled": { "router": true, "peer": true, "client": true }, "drop_future_timestamp": false },
         "adminspace": { "enabled": true, "permissions": { "read": true, "write": false } },
-        "plugins": plugins,
-    })
+    });
+    if let Some(path) = &cfg.zenoh_config {
+        let text = std::fs::read_to_string(path).with_context(|| format!("zenoh config {}", path.display()))?;
+        let overlay = parse_overlay(&text).with_context(|| format!("zenoh config {}", path.display()))?;
+        merge(&mut out, overlay);
+        // The bus itself stays the hub's: the overlay tunes Zenoh (transport, scouting, timeouts, access
+        // control…), it cannot remove the listeners, the links or the plugins the hub runs.
+        out["mode"] = json!("router");
+        out["listen"] = json!({ "endpoints": listen });
+        out["connect"] = json!({ "endpoints": cfg.connect });
+    }
+    out["plugins"] = plugins;
+    Ok(out)
+}
+
+/// A --zenoh-config file: JSON5 (comments, unquoted keys), one object of Zenoh settings.
+fn parse_overlay(text: &str) -> Result<serde_json::Value> {
+    let value: serde_json::Value = json5::from_str(text).map_err(|e| anyhow!("{e}"))?;
+    if !value.is_object() {
+        return Err(anyhow!("expected a JSON5 object of Zenoh settings"));
+    }
+    Ok(value)
+}
+
+/// Deep merge: objects merge key by key; anything else (arrays, scalars) is replaced.
+fn merge(base: &mut serde_json::Value, over: serde_json::Value) {
+    match (base, over) {
+        (serde_json::Value::Object(base), serde_json::Value::Object(over)) => {
+            for (key, value) in over {
+                match base.get_mut(&key) {
+                    Some(slot) => merge(slot, value),
+                    None => {
+                        base.insert(key, value);
+                    }
+                }
+            }
+        }
+        (base, over) => *base = over,
+    }
 }
 
 /// Starts the router with its plugins and opens the hub's own session.
 pub async fn start(cfg: &Config) -> Result<Router> {
-    let text = zenoh_config(cfg).to_string();
+    let text = zenoh_config(cfg)?.to_string();
     let config = zenoh::Config::from_json5(&text).map_err(|e| anyhow!("zenoh config: {e}"))?;
     let mut plugins = PluginsManager::static_plugins_only();
     plugins.declare_static_plugin::<zenoh_plugin_remote_api::RemoteApiPlugin, &str>("remote_api", true);
@@ -121,5 +158,31 @@ mod tests {
         assert_eq!(listen_endpoints("127.0.0.1", 7447, 0), vec!["tcp/127.0.0.1:7447"]);
         assert_eq!(listen_endpoints("127.0.0.1", 7447, 7448), vec!["tcp/127.0.0.1:7447", "udp/127.0.0.1:7448"]);
         assert_eq!(listen_endpoints("::", 7447, 7447), vec!["tcp/[::]:7447", "udp/[::]:7447"]);
+    }
+
+    #[test]
+    fn an_overlay_merges_deeply_and_replaces_leaves() {
+        let mut base = json!({
+            "transport": { "unicast": { "compression": { "enabled": false }, "qos": { "enabled": true } } },
+            "listen": { "endpoints": ["tcp/127.0.0.1:7447"] },
+        });
+        merge(
+            &mut base,
+            json!({
+                "transport": { "unicast": { "compression": { "enabled": true } } },
+                "listen": { "endpoints": ["tcp/127.0.0.1:7448"] },
+            }),
+        );
+        assert_eq!(base["transport"]["unicast"]["compression"]["enabled"], json!(true));
+        assert_eq!(base["transport"]["unicast"]["qos"]["enabled"], json!(true)); // untouched
+        assert_eq!(base["listen"]["endpoints"], json!(["tcp/127.0.0.1:7448"])); // arrays replace
+    }
+
+    #[test]
+    fn an_overlay_is_a_json5_object() {
+        let over = parse_overlay("{ // a comment\n transport: { unicast: { compression: { enabled: true } } } }").unwrap();
+        assert_eq!(over["transport"]["unicast"]["compression"]["enabled"], json!(true));
+        assert!(parse_overlay("[1, 2]").is_err());
+        assert!(parse_overlay("{ not json").is_err());
     }
 }

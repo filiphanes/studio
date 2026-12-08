@@ -27,13 +27,6 @@ const CSS = `
 .pi { position:relative; }
 .pi-body { flex:1; min-height:0; display:flex; flex-direction:column; }
 .pi.offline .pi-body { opacity:.65; }
-/* Program is the red bar and tint (on air), preview the green bar (next up); the kit's vocabulary on table rows. */
-.pi-tbl .sc-tbl-body > .sc-tbl-row { position:relative; }
-.pi-tbl .sc-tbl-body > .sc-tbl-row.is-live { background:color-mix(in srgb, var(--tally) 12%, var(--panel)); }
-.pi-tbl .sc-tbl-body > .sc-tbl-row.is-live::before,
-.pi-tbl .sc-tbl-body > .sc-tbl-row.is-next::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:1; pointer-events:none; }
-.pi-tbl .sc-tbl-body > .sc-tbl-row.is-live::before { background:var(--tally); }
-.pi-tbl .sc-tbl-body > .sc-tbl-row.is-next::before { background:color-mix(in srgb, var(--ok) 65%, transparent); }
 .pi-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pi-state { display:flex; flex-direction:column; justify-content:center; gap:1px; min-width:0; }
 .pi-state-line { display:flex; align-items:center; gap:5px; min-width:0; }

@@ -174,8 +174,10 @@ fn macos_application() -> objc2::rc::Retained<objc2_app_kit::NSApplication> {
 }
 
 fn main() -> anyhow::Result<()> {
+    // The hub stamps every extension line it forwards, so the engine's own records carry no time.
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
+        .without_time()
         .init();
 
     #[cfg(target_os = "macos")]

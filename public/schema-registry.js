@@ -50,9 +50,10 @@ export function withDerivedKeys(schema, base) {
       const key = base ? `${base}.${k}` : k;
       const child = withDerivedKeys(p, key);
       // `title`/`description` stay the fallback for a catalog without the key; `titleKeyDerived` lets a consumer
-      // treat a derived key that resolves to nothing as no title at all.
-      if (child.titleKey == null) Object.assign(child, { titleKey: `schemas.${key}`, titleKeyDerived: true });
-      if (child.descriptionKey == null) child.descriptionKey = `schemas.${key}.description`;
+      // treat a derived key that resolves to nothing as no title at all. A `$ref` brings its target's own keys:
+      // deriving one here would override them (schemas.preset.values over schemas.values).
+      if (child.$ref == null && child.titleKey == null) Object.assign(child, { titleKey: `schemas.${key}`, titleKeyDerived: true });
+      if (child.$ref == null && child.descriptionKey == null) child.descriptionKey = `schemas.${key}.description`;
       out.properties[k] = child;
     }
   }

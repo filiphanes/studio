@@ -1,0 +1,161 @@
+/* host.h — dmx-host: the studio backend of the DMX extension.
+ *
+ * One process, one zenoh-pico client session to the hub's router. Zenoh
+ * callbacks (KV samples, queries, the shutdown key) only enqueue events;
+ * the main thread owns the show and does everything else in order: the KV
+ * pipeline (validate, apply, restore), commands and queries, the engine
+ * tick and the Art-Net/sACN output.
+ *
+ *   main.c      env, session, declarations, the event queue, the loop, outputs
+ *   kv.c        the KV cache, own writes (timestamped puts/deletes), the hub
+ *               clock, compare-and-set restores, events, requests
+ *   schema.c    the manifest's property schemas: matching, validation
+ *   records.c   KV keys ↔ tree paths: records, live keys, cascades, live/status outputs
+ *   commands.c  command/dmx/<id> and the dmx/shows, dmx/import queries; show files
+ *   http.c      a tiny blocking HTTP/1.1 client for the hub's /files API
+ */
+#ifndef DMX_HOST_H
+#define DMX_HOST_H
+
+#include <pthread.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <zenoh-pico.h>
+
+#include "tree_priv.h"
+#include "deps/yyjson.h"
+
+/* ── the KV cache: every dmx/ key this process knows ───────────────── */
+typedef struct entry {
+    char       *key;       /* KV key without the prefix ("dmx/fixture/5") */
+    char       *raw;       /* the JSON as stored (show files save this)    */
+    yyjson_doc *doc;       /* the validated, normalized value              */
+    uint64_t    rev;       /* revision (NTP64) of the value                */
+    int         output;    /* a read-only output this process writes       */
+    struct entry *next;
+} entry_t;
+
+entry_t *kv_find(const char *key);
+entry_t *kv_set(const char *key, const char *raw, yyjson_doc *doc, uint64_t rev); /* takes doc */
+void     kv_forget(const char *key);
+/* Visit every entry whose key starts with `prefix` (safe against kv_forget
+   of the visited entry). */
+void     kv_each(const char *prefix, void (*fn)(entry_t *e, void *arg), void *arg);
+/* Collect the keys under `prefix` (malloc'd array of strdup'd keys). */
+int      kv_keys(const char *prefix, char ***out);
+void     kv_free_keys(char **keys, int n);
+
+/* Own writes: timestamped with the hub clock (HLC), so revisions order
+   with every client's writes. The value is stored as this process's (and
+   applied by the caller beforehand). */
+uint64_t kv_put_own(const char *key, const char *json);
+void     kv_delete_own(const char *key);
+/* Put back `prev` (JSON, or NULL = delete) after a rejected write with
+   revision `rejected`: a compare-and-set through hub/kv/put|delete, so a
+   newer write wins. */
+void     kv_restore(const char *key, const char *prev, uint64_t rejected);
+/* Whether `rev` of `key` is the echo of this process's own write. */
+int      kv_take_echo(const char *key, uint64_t rev);
+void     kv_note_rev(uint64_t rev);           /* advance the HLC */
+
+/* event/dmx/<name>: { level, message, code, address, time } */
+void     emit_event(const char *level, const char *code, const char *address, const char *fmt, ...);
+#define  ERR_EVENT(code, address, ...) emit_event("error", code, address, __VA_ARGS__)
+
+/* A blocking request (z_get) answered by a studio service: the first
+   reply. Returns 0 and the reply JSON doc (caller frees) or -1 with the
+   message (and code) of an error reply / timeout. */
+int      bus_request(const char *key, const char *json, int timeout_ms,
+                     yyjson_doc **out, char *err, size_t errcap, int *code);
+void     bus_publish(const char *key, const char *json);
+
+/* The hub clock (ms since the epoch, a float with µs precision), sampled
+   NTP-style from hub/time. */
+double   hub_now_ms(void);
+void     hub_clock_sample(int burst);
+int64_t  mono_us(void);
+
+/* ── schema.c ───────────────────────────────────────────────────────── */
+typedef struct {
+    yyjson_val *schema;        /* NULL: not a declared key */
+    int         read_only;
+    int         persist;       /* 0: "persist": false */
+} prop_t;
+int  schema_load(const char *manifest_path, char *err, size_t errcap);
+prop_t schema_prop(const char *key);
+/* A command's input schema (NULL: none). */
+yyjson_val *schema_command_input(const char *id);
+/* Validate `val` against `schema`: returns a normalized copy (caller frees)
+   or NULL with the reason. `top` coerces/clamps a scalar like the SDK
+   (`*coerced` set when the stored value must be corrected). */
+yyjson_doc *schema_check(yyjson_val *val, yyjson_val *schema, int top,
+                         int *coerced, char *err, size_t errcap);
+
+/* ── records.c ──────────────────────────────────────────────────────── */
+/* The handling of one KV change. `initial`: the startup replay (restore,
+   do not act). `own`: this process wrote it (no validation round trip).
+   Returns 0 applied, -1 rejected (already reported and restored). */
+int  rec_put(const char *key, const char *raw, uint64_t rev, int initial);
+int  rec_delete(const char *key, uint64_t rev, int initial);
+/* Apply an own write (a command's parameter write) locally, then put it. */
+int  rec_write(const char *key, const char *json, char *err, size_t errcap);
+/* The same for a show load: a restore (a cue's `current` snaps, no fade). */
+int  rec_import(const char *key, const char *json, char *err, size_t errcap);
+int  rec_remove(const char *key);
+/* Order of the startup replay / a show load: dependencies first. */
+int  rec_rank(const char *key);
+/* Reset the show to empty (cache and engine). */
+void rec_reset(void);
+/* Per-frame outputs: cuelist live records whose fade ended, the timecode
+   live record, the status record. */
+void rec_frame(void);
+void rec_on_current(void *opaque, dmx_id_t cuelist, float cue);
+void rec_on_compiled(void *opaque, int fresh);
+/* A cuelist's cue ids in order (returns the count; out has room for CAP_CUES_PER_CL). */
+int  rec_cue_ids(dmx_id_t cl, float *out);
+float rec_current(dmx_id_t cl);
+void rec_publish_live(dmx_id_t cl, int force);
+/* Records for objects the GDTF import created (families, channel types,
+   fixture types not known before) — written to KV as own writes. */
+void rec_publish_object(const char *kind, dmx_id_t id);
+
+/* ── commands.c ─────────────────────────────────────────────────────── */
+void cmd_handle(const char *key, const char *payload, size_t len, z_owned_query_t *q);
+void svc_reply_info(z_owned_query_t *q);
+
+/* ── http.c ─────────────────────────────────────────────────────────── */
+/* PUT body to `${STUDIO_HTTP_URL}<path>` with the files token. Returns the
+   HTTP status (or -1 with err). */
+int  http_put(const char *path, const char *ctype, const void *body, size_t len,
+              char *err, size_t errcap);
+
+/* ── the process ────────────────────────────────────────────────────── */
+typedef struct {
+    z_owned_session_t session;
+    char  prefix[64];          /* STUDIO_KV_PREFIX */
+    char  ext_dir[1024];       /* the extension folder (manifest.json, demo.show.json) */
+    char  files_dir[1024];     /* STUDIO_FILES_DIR */
+    char  http_url[256];       /* STUDIO_HTTP_URL */
+    char  files_token[256];    /* STUDIO_FILES_TOKEN */
+    char  version[32];
+    char  svc_id[24];          /* svc/dmx/<id> */
+    tree_ctx_t *tree;
+    double tick_hz;
+    int    compile_ms;
+    int    artnet_on, sacn_on;
+    int    ready;              /* the startup replay is done */
+    volatile int stop;
+} host_t;
+extern host_t H;
+
+/* yyjson helpers */
+double jnum(yyjson_val *o, const char *k, double def);
+long long jint(yyjson_val *o, const char *k, long long def);
+int    jbool(yyjson_val *o, const char *k, int def);
+const char *jstr(yyjson_val *o, const char *k, const char *def);
+/* Parse a key segment as a positive integer id (0 = invalid). */
+dmx_id_t seg_id(const char *s, size_t n);
+
+#define LOG(...) do { fprintf(stderr, "[dmx-host] " __VA_ARGS__); fputc('\n', stderr); } while (0)
+
+#endif /* DMX_HOST_H */

@@ -294,15 +294,17 @@ fn cargo_build(root: &Path, t: &Target, version: &str) -> Result<PathBuf> {
 
 /// What a release needs at run time, as app.tar.gz. Reproducible: sorted, fixed times and owners.
 pub fn write_payload(root: &Path, dst: &Path) -> Result<(usize, usize)> {
-    // The gst engine's bin/ is built on this machine (install.mjs) and gitignored; a release must never carry the
-    // builder's host binary under every target's payload.
-    let gst_bin = root.join("ext").join("gst").join("bin");
+    // A native engine's bin/ (gst, dmx: an extension with an install.mjs) is built on this machine and gitignored; a
+    // release must never carry the builder's host binary under every target's payload.
+    let local_bins: Vec<PathBuf> = fs::read_dir(root.join("ext"))
+        .map(|dir| dir.flatten().map(|e| e.path()).filter(|p| p.join("install.mjs").is_file()).map(|p| p.join("bin")).collect())
+        .unwrap_or_default();
     // The vendored npm packages are not tracked: a fresh clone has none, and an app without the Zenoh client is broken.
     if !root.join("public/vendor/node_modules/@eclipse-zenoh/zenoh-ts/dist/index.js").exists() {
         bail!("public/vendor/node_modules is missing zenoh-ts: run `node public/vendor/fetch.mjs`");
     }
     let mut list: Vec<(PathBuf, String)> = Vec::new();
-    fn walk(dir: &Path, as_: &str, gst_bin: &Path, list: &mut Vec<(PathBuf, String)>) -> Result<()> {
+    fn walk(dir: &Path, as_: &str, local_bins: &[PathBuf], list: &mut Vec<(PathBuf, String)>) -> Result<()> {
         for entry in fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
             let entry = entry?;
             let path = entry.path();
@@ -313,14 +315,14 @@ pub fn write_payload(root: &Path, dst: &Path) -> Result<(usize, usize)> {
                 !path.ends_with(Path::new("public").join("vendor").join("node_modules"))
             } else {
                 // A build folder (cargo marks its target folders with CACHEDIR.TAG) never ships.
-                path == gst_bin || name.starts_with('.') || name == "__pycache__" || (kind.is_dir() && path.join("CACHEDIR.TAG").exists())
+                local_bins.contains(&path) || name.starts_with('.') || name == "__pycache__" || (kind.is_dir() && path.join("CACHEDIR.TAG").exists())
             };
             if skip {
                 continue;
             }
             let as_name = format!("{as_}/{name}");
             if kind.is_dir() {
-                walk(&path, &as_name, gst_bin, list)?;
+                walk(&path, &as_name, local_bins, list)?;
             } else if kind.is_file() {
                 list.push((path, as_name));
             } else if kind.is_symlink() && fs::metadata(&path).map(|m| m.is_file()).unwrap_or(false) {
@@ -336,7 +338,7 @@ pub fn write_payload(root: &Path, dst: &Path) -> Result<(usize, usize)> {
         ("files/ograf/graphics", "files/ograf/graphics"), // seeded into the working folder's files/ on first start
         ("files/ograf/paper-shaders", "files/ograf/paper-shaders"), // the Paper Shaders graphics collection
     ] {
-        walk(&root.join(dir), as_, &gst_bin, &mut list)?;
+        walk(&root.join(dir), as_, &local_bins, &mut list)?;
     }
     // `"type": "module"` for every JS file of the app, as in a checkout.
     list.push((root.join("package.json"), "package.json".into()));
@@ -455,6 +457,7 @@ fn quickstart(version: &str, t: &Target, exe: &str) -> String {
     options += &line(format!("{run} --data ./data"), "where layouts and settings are saved (default ./data)");
     options += &line(format!("{run} --files ./files"), "uploads and the bundled OGraf graphics (default ./files)");
     options += &line(format!("{run} --connect tcp/host:7447"), "link to another hub's router");
+    options += &line(format!("{run} --zenoh-config zenoh.json5"), "tune Zenoh: compression, timeouts, access control");
     options += &line(format!("{run} --help"), "all options");
     format!(
         "Studio Hub {version} ({name})

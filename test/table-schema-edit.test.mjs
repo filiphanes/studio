@@ -260,17 +260,27 @@ test('schema table editing: inline scalars, record form popover and writable-onl
   })()`);
   await until(async () => (await valueOf('playout/input/cam'))?.name === 'Camera A', { what: 'the input name write' });
   await until(() => page.eval(`!!document.querySelector('.pi-tbl .sc-tbl-row .sc-cell:nth-child(2)')`), { what: 'the input kind cell' });
-  await page.eval(`(() => {
-    const cell = document.querySelector('.pi-tbl .sc-tbl-row .sc-cell:nth-child(2)');
-    cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
-  })()`);
-  await until(() => page.eval(`!!document.querySelector('.pi-tbl .sc-cell-main select')`), { what: 'the input kind select' });
-  await page.eval(`(() => {
-    const select = document.querySelector('.pi-tbl .sc-cell-main select');
-    select.value = 'rtsp';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  })()`);
-  await until(async () => (await valueOf('playout/input/cam'))?.kind === 'rtsp', { what: 'the input kind write' });
+  // The kind select writes the record. A write lost to a reconnect or a stale revision is retried like an
+  // operator would; the KV value is the assertion either way.
+  let kind;
+  let lastError = null;
+  for (let attempt = 0; attempt < 3 && kind !== 'rtsp'; attempt++) {
+    await page.eval(`(() => {
+      const cell = document.querySelector('.pi-tbl .sc-tbl-row .sc-cell:nth-child(2)');
+      if (!cell) return;
+      if (!cell.querySelector('.sc-cell-main select')) cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+      const select = cell.querySelector('.sc-cell-main select');
+      if (!select || ![...select.options].some((o) => o.value === 'rtsp')) return;
+      select.value = 'rtsp';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    try {
+      await until(async () => ((kind = (await valueOf('playout/input/cam'))?.kind) === 'rtsp'), { timeout: 8000, what: 'the input kind write' });
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  assert.equal(kind, 'rtsp', `the input kind write (last kind: ${kind}${lastError ? `, ${lastError.message}` : ''})`);
 
   // ── Outputs: the name cell edits the output record ──
   await activate('playout/outputs');

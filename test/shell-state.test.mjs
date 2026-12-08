@@ -200,17 +200,22 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   assert.equal(await page.eval(`document.querySelector('.picker:popover-open')?.querySelectorAll('.picker-item').length > 0`), true, 'the menu stays open after the right-click');
   await page.eval(`document.querySelector('.picker:popover-open')?.hidePopover()`);
   await wait(250);
-  // Left-click on a tab: it activates the tab and opens the same menu.
+  // Left-click on the active tab opens the same menu.
+  await page.eval(`(() => { const t = studio.engine.getTree().a; studio.engine.activateTab(t.id, 'dk-t1'); })()`);
   await page.eval(`document.querySelector('.tab[data-tab="dk-t1"]').click()`);
-  await openTabMenu(null, 'the menu of a left-clicked tab');
-  assert.equal(await page.eval(`studio.engine.getTree().a.activePanel`), 'dk-t1', 'the left-clicked tab is active');
+  await openTabMenu(null, 'the menu of the left-clicked active tab');
+  assert.equal(await page.eval(`studio.engine.getTree().a.activePanel`), 'dk-t1', 'the clicked tab stays active');
   await page.eval(`document.querySelector('.picker:popover-open')?.hidePopover()`);
   await wait(250);
-  // An inactive tab: activating it rebuilds the tab row, and the menu still opens on the new tab.
+  // Left-click on an inactive tab only switches to it: no menu.
   await page.eval(`document.querySelector('.tab[data-tab="dk-t2"]').click()`);
-  await openTabMenu(null, 'the menu of a left-clicked inactive tab');
-  assert.equal(await page.eval(`studio.engine.getTree().a.activePanel`), 'dk-t2', 'the left-clicked inactive tab is active');
-  assert.equal(await page.eval(`document.querySelector('.picker:popover-open').previousElementSibling?.dataset.tab`), 'dk-t2', 'the menu sits on the live tab');
+  await until(() => page.eval(`studio.engine.getTree().a.activePanel === 'dk-t2'`), { what: 'the left-clicked inactive tab active' });
+  await wait(250);
+  assert.equal(await page.eval(`!!document.querySelector('.picker:popover-open')`), false, 'switching tabs opens no menu');
+  // A second click, now on the active tab, opens its menu.
+  await page.eval(`document.querySelector('.tab[data-tab="dk-t2"]').click()`);
+  await openTabMenu(null, 'the menu of the newly active tab');
+  assert.equal(await page.eval(`document.querySelector('.picker:popover-open').previousElementSibling?.dataset.tab`), 'dk-t2', 'the menu sits on the clicked tab');
   await page.eval(`document.querySelector('.picker:popover-open')?.hidePopover()`);
   await wait(250);
   await page.eval(`document.querySelector('.tab[data-tab="dk-t3"] .tab-close').click()`);

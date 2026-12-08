@@ -674,12 +674,9 @@ export class LayoutEngine {
           'data-tab': tab.id,
           'aria-selected': String(tab === active),
           onclick: (e) => {
-            this.activateTab(node.id, tab.id);
-            if (e.button !== 0) return;
-            // Left-click opens the tab's menu too. Activating an inactive tab rebuilt the tab row, so
-            // anchor the menu on the new tab element (the clicked one is detached by now).
-            const anchor = e.currentTarget.isConnected ? e.currentTarget : this.root.querySelector(`.tab[data-tab="${CSS.escape(tab.id)}"]`);
-            if (anchor) this.#openMenu(e, node, tab, anchor);
+            // A click on another tab only switches to it; a left-click on the tab already shown opens its menu.
+            if (node.activePanel !== tab.id) return void this.activateTab(node.id, tab.id);
+            if (e.button === 0) this.#openMenu(e, node, tab);
           },
           onauxclick: (e) => e.button === 1 && this.closeTab(node.id, tab.id),
           oncontextmenu: (e) => {

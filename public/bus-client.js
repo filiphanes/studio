@@ -4,8 +4,9 @@
  * Browsers and Node extension backends (sdk/node/host.js) use this same file.
  *
  *   bus.subscribe('playout/*\/meter', (data, key) => …) → unsubscribe()
- *   bus.publish('meters/main', levels)                    dropped while offline (ephemeral data); JSON, a
- *                                                         Uint8Array goes as raw bytes (payload.js)
+ *   bus.publish('meters/main', levels, { qos: 'stream' }) dropped while offline (ephemeral data); JSON, a
+ *                                                         Uint8Array goes as raw bytes (payload.js). The QoS
+ *                                                         class (qos.js) picks the Zenoh priority; default event
  *   const res = await bus.request('hub/ext/restart', 'lyrics') rejects on timeout, when nobody serves it, or with
  *                                                         the service's error (message + code)
  *   bus.serve('my/service', async (data, key) => result)  a queryable of this client's service (services.js)
@@ -22,12 +23,17 @@
  * This file is the connection: discovery (hub-info.js), connect and reconnect, status, clock, pub/sub and
  * request. KV and services are their own modules, attached while connected. zenoh-ts does not reconnect by
  * itself: a closed WebSocket ends the session, and this client opens a new one and declares everything again.
+ *
+ * Browsers prefer the native Zenoh session over WebTransport when the hub offers it and the page may use it
+ * (zenoh-native/webtransport.js: no remote-API translation on the way); zenoh-ts over WebSocket otherwise, and
+ * for the rest of the page's life once WebTransport failed.
  */
-import { Config, CongestionControl, ConsolidationMode, Duration, QueryTarget, SampleKind, Session } from './zenoh.js';
-import { fetchHubInfo, zenohUrl, normalizeLocator } from './hub-info.js';
+import { Config, ConsolidationMode, Duration, QueryTarget, SampleKind, Session } from './zenoh.js';
+import { fetchHubInfo, zenohUrl, normalizeLocator, webTransportOf } from './hub-info.js';
 import { Kv } from './kv.js';
 import { decode, decodeSample, encodePayload } from './payload.js';
-import { listServices, replyError, Services } from './services.js';
+import { qos } from './qos.js';
+import { listServices, replyError, Services, sessionZid } from './services.js';
 import { isValidKey } from './keyexpr.js';
 
 /** Zenoh's own key space, which a "**" subscription does not receive anyway: the admin space (@/…). */
@@ -77,13 +83,17 @@ export class BusClient {
   /**
    * @param {string|null} url  a fixed WebSocket URL (ws://host:port or the Zenoh locator ws/host:port); null
    *   (default) discovers it from the hub
-   * @param {{ hub?: string, name?: string, service?: { name, version?, description? }, openSession?: Function }} opts
+   * @param {{ hub?: string, name?: string, service?: { name, version?, description? }, openSession?: Function,
+   *   transport?: 'auto'|'websocket' }} opts
    *   hub: the hub's HTTP origin (default: this page's) · service: how this client's serve() endpoints are announced ·
    *   openSession: () => Promise<session>, a session other than zenoh-ts over WebSocket (the Node SDK's native
-   *   TCP/UDP client, sdk/node/zenoh): same API, plus onClose(fn) to report a lost link; url is then a label
+   *   TCP/UDP client, sdk/node/zenoh): same API, plus onClose(fn) to report a lost link; url is then a label ·
+   *   transport: 'auto' (default) tries the hub's WebTransport first when there is no fixed url; 'websocket' never
    */
-  constructor(url = null, { hub, name = 'studio-browser', service = {}, openSession = null } = {}) {
+  constructor(url = null, { hub, name = 'studio-browser', service = {}, openSession = null, transport = 'auto' } = {}) {
     this._openSession = openSession;
+    this._webTransport = transport === 'auto' && !url && !openSession; // cleared for good once it fails
+    this.transport = null; // 'webtransport' | 'websocket' | 'native' (openSession) while connected
     this._fixedUrl = url ? (openSession ? url : normalizeLocator(url)) : null;
     this.hub = hub ?? pageOrigin();
     this.name = name;
@@ -94,7 +104,7 @@ export class BusClient {
     this._clockSamples = [];
     this._clockTimer = null;
     this._clockFailures = 0;
-    this.session = null; // the zenoh-ts session
+    this.session = null; // the zenoh-ts session, or a native one (zenoh-native) with the same API
     this.kv = new Kv({ whenOnline: () => this._whenOnline(), request: (k, d, o) => this.request(k, d, o), clock: () => this.now() });
     this._services = new Services({ name: 'studio-browser', ...service });
     this._subs = new Set(); // { key, fn, active, sub: Promise<Subscriber>|null }
@@ -233,19 +243,38 @@ export class BusClient {
     const info = await this._hello();
     if (this._manualClose) return this._setStatus('idle');
     if (!this._fixedUrl && !info) return this._retryLater();
-    const url = this._fixedUrl ?? zenohUrl(this.hub, info);
+    let session = null;
+    let url;
+    let transport = this._openSession ? 'native' : 'websocket';
+    const wt = this._webTransport ? webTransportOf(this.hub, info) : null;
+    if (wt) {
+      try {
+        const { openWebTransport } = await import('./zenoh-native/webtransport.js');
+        session = await openWebTransport(wt.url, wt);
+        url = wt.url;
+        transport = 'webtransport';
+      } catch (err) {
+        this._webTransport = false;
+        console.warn(`[bus] ${err?.message ?? err}; using the WebSocket`);
+        if (this._manualClose) return this._setStatus('idle');
+      }
+    }
+    if (!session) {
+      url = this._fixedUrl ?? zenohUrl(this.hub, info);
+      this.url = url;
+      if (!this._openSession && !(await probe(url))) {
+        console.warn(`[bus] cannot connect to ${url}`);
+        return this._retryLater();
+      }
+      try {
+        session = await (this._openSession ? this._openSession() : Session.open(new Config(url, MESSAGE_TIMEOUT_MS)));
+      } catch (err) {
+        console.warn(`[bus] cannot open a Zenoh session at ${url}: ${err?.message ?? err}`);
+        return this._retryLater();
+      }
+    }
     this.url = url;
-    if (!this._openSession && !(await probe(url))) {
-      console.warn(`[bus] cannot connect to ${url}`);
-      return this._retryLater();
-    }
-    let session;
-    try {
-      session = await (this._openSession ? this._openSession() : Session.open(new Config(url, MESSAGE_TIMEOUT_MS)));
-    } catch (err) {
-      console.warn(`[bus] cannot open a Zenoh session at ${url}: ${err?.message ?? err}`);
-      return this._retryLater();
-    }
+    this.transport = transport;
     if (this._manualClose) return void session.close().catch(() => {});
     this.session = session;
     // zenoh-ts keeps its WebSocket to itself and does not report a lost connection; its close event is the signal
@@ -267,7 +296,7 @@ export class BusClient {
     for (const s of this._subs) this._attach(s);
     for (const t of this._tokens) this._declareToken(t);
     for (const w of this._alive) this._startAlive(w);
-    this._services.attach(session);
+    this._services.attach(session, await sessionZid(session));
     this.kv.attach(session, info?.zenoh?.kv ?? 'kv'); // (re)sync every watch
     this._retry = 0;
     this._setStatus('online');
@@ -279,6 +308,7 @@ export class BusClient {
   _dropped(session) {
     if (this.session !== session) return;
     this.session = null;
+    this.transport = null;
     clearTimeout(this._clockTimer);
     for (const s of this._subs) s.sub = null;
     for (const t of this._tokens) t.decl = null;
@@ -349,26 +379,32 @@ export class BusClient {
     return this._subscribe(key, fn);
   }
 
-  /** Fire-and-forget. Samples published while offline are dropped (ephemeral data); so are those a slow link cannot take. */
-  publish(key, data) {
+  /**
+   * Fire-and-forget. Samples published while offline are dropped (ephemeral data); so are those a slow link
+   * cannot take. `qos` names the traffic class (qos.js): `event` by default, `stream` for meters and telemetry.
+   */
+  publish(key, data, { qos: qosName = 'event' } = {}) {
     if (!isValidKey(key)) {
       console.warn(`[bus] invalid publish key "${key}"`);
       return false;
     }
     if (this.status !== 'online' || !this.session) return false;
+    const q = qos(qosName);
     const w = encodePayload(data);
-    this.session.put(key, w.data, { encoding: w.encoding, congestionControl: CongestionControl.DROP }).catch((err) => console.warn(`[bus] publish "${key}": ${err?.message ?? err}`));
+    this.session.put(key, w.data, { encoding: w.encoding, priority: q.priority, congestionControl: q.congestionControl }).catch((err) => console.warn(`[bus] publish "${key}": ${err?.message ?? err}`));
     return true;
   }
 
   /**
    * Request/reply: a Zenoh get, answered by every queryable on the key; the first reply wins. Rejects on timeout,
-   * when offline, at once when nobody serves the key, or with the service's error.
+   * when offline, at once when nobody serves the key, or with the service's error. `qos` names the traffic class
+   * (qos.js): `control` by default, so a command is not queued behind streams.
    */
-  async request(key, data, { timeout = 5000 } = {}) {
+  async request(key, data, { timeout = 5000, qos: qosName = 'control' } = {}) {
     if (!isValidKey(key)) throw new TypeError(`invalid key "${key}"`);
     if (this.status !== 'online' || !this.session) throw new Error('bus offline');
     const session = this.session;
+    const q = qos(qosName);
     const w = data === undefined || data === null ? null : encodePayload(data);
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -384,6 +420,8 @@ export class BusClient {
           target: QueryTarget.ALL,
           consolidation: ConsolidationMode.NONE,
           timeout: Duration.milliseconds.of(timeout),
+          priority: q.priority,
+          congestionControl: q.congestionControl,
           handler: [
             (reply) => {
               const r = reply.result();

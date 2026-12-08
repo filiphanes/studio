@@ -1,5 +1,5 @@
-//! mDNS: <name>.local for the web UI (_http._tcp) and the Zenoh router (_zenoh._tcp), so devices and other hubs
-//! can find the studio without configuration. (Zenoh's own multicast scouting finds the router too.)
+//! mDNS: <name>.local for the web UI (_http._tcp), so people reach the hub without an IP. Zenoh clients find
+//! the router with Zenoh's own multicast scouting, so no second discovery record is advertised.
 use crate::config::Config;
 use crate::{info, warn};
 use std::collections::HashMap;
@@ -48,7 +48,6 @@ pub fn start(cfg: &Config) -> Option<mdns_sd::ServiceDaemon> {
         }
     };
     reg(format!("Studio Hub {host}"), "_http._tcp.local.", cfg.port, HashMap::from([("path".into(), "/".into())]));
-    reg(format!("Studio Hub Zenoh {host}"), "_zenoh._tcp.local.", cfg.zenoh_port, HashMap::from([("kv".into(), cfg.kv_prefix.clone())]));
     Some(daemon)
 }
 

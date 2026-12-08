@@ -31,9 +31,6 @@ const PRESETS = [
 
 const CSS = `
 .ch-body { flex:1; min-height:0; display:flex; flex-direction:column; }
-.ch-tbl .sc-tbl-body > .sc-tbl-row { position:relative; }
-.ch-tbl .sc-tbl-body > .sc-tbl-row.is-live { background:color-mix(in srgb, var(--tally) 12%, var(--panel)); }
-.ch-tbl .sc-tbl-body > .sc-tbl-row.is-live::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:1; pointer-events:none; background:var(--tally); }
 .ch-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ch-num { font:600 11px/1.2 var(--mono); color:var(--text); font-variant-numeric:tabular-nums; }
 .ch-tally { font:600 10.5px/1.2 var(--mono); color:var(--text-faint); }

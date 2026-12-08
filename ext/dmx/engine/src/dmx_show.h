@@ -1,0 +1,525 @@
+#ifndef DMX_SHOW_H
+#define DMX_SHOW_H
+
+/*
+ * dmx_show — the operator-facing lighting data model, layered on top of
+ * the dmxe DAG engine (c/dag/dmxe.c).
+ *
+ * While dmxe is a low-level node-graph builder (vectors over a float
+ * arena), dmx_show is the *show* the lighting designer actually edits:
+ * fixture types, patching, groups, presets, cuelists, cues and effects.
+ * dmx_show_compile() walks that show and emits a dmxe_engine_t graph
+ * that, each tick, composites every fixture channel and writes DMX.
+ *
+ * ── Terminology ──────────────────────────────────────────────────────
+ * The vocabulary is a pragmatic blend, cross-referenced so operators
+ * coming from any console can find their bearings:
+ *
+ *   BlinderKitten      GrandMA3            ChamSys
+ *   ─────────────      ──────────          ───────
+ *   ChannelFamily      —                   —             (a group of ChannelTypes)
+ *   ChannelType        feature attribute   channel       (the parameter identity)
+ *   FixtureType        fixture type /      fixture
+ *                      preset type          personality
+ *   Fixture            channel (exec)      fixture (patched)
+ *   FixturePatch       (patch line)        universe/dimmer
+ *   Group              Group               Group           (stored selection)
+ *   Preset             Preset              Palette        (stored channel values)
+ *   Cuelist            Sequence            Cue list        (ordered cues)
+ *   Cue                Cue                 Cue             (a stored look + timing)
+ *   Effect             Effect              Shape           (running modulation)
+ *   EffectRow          Effect layer        Shape row
+ *   EffectParam        — (per-attribute)   —
+ *   buddying/wings     MAtricks (blocks/   —
+ *                      wings/phase)
+ *   Grand Master       Grand Master        Grand Master
+ *   Programmer         Programmer          Programmer
+ *   tracking           tracking            tracking
+ *
+ * BK's `ChannelType`/`SubFixture`/`Effect` term set is the structural
+ * backbone (it is what the .olga loader and the TS show-model speak); the
+ * MA3/ChamSys names are kept as inline aliases in comments so an operator
+ * can map between consoles without renaming concepts.
+ *
+ * ── Editing model ────────────────────────────────────────────────────
+ * A show is built by calling the `dmx_show_add_*` / `dmx_show_*_set_*`
+ * builders. These mutate the show's flat arrays and return the index of
+ * the new object (or DMX_ID_NONE on a bad argument). After any structural
+ * change the operator recompiles with dmx_show_compile(); the previous
+ * engine, if any, is destroyed.
+ *
+ * ── Live controls (no recompile) ────────────────────────────────────
+ * Once compiled, the following change between ticks without rebuilding
+ * the graph — they write into live arena scalars / value buffers that the
+ * compiled nodes re-read every tick:
+ *
+ *   dmx_show_grand_master()        global grand master fader
+ *   dmx_show_cuelist_go()          trigger the compiled crossfade ("go")
+ *   dmx_show_cuelist_goto()        load a cue's target + trigger go
+ *   dmx_show_cuelist_off()         release a cuelist back to base
+ *   dmx_show_cuelist_level()       cuelist master fader (HTP/LTP master level)
+ *   dmx_show_effect_size()          effect amplitude (0 = stopped)
+ *   dmx_show_set_channel_type_default()  channel-type default value
+ *                                  (home value — rewrites the base arena)
+ *   dmx_show_programmer_set/clear   programmer values (snap via a reserved
+ *                                  cuelist slot — highest priority)
+ *
+ * Editing the show structure (add a fixture/cue/effect row, repatch)
+ * requires dmx_show_compile() again.
+ *
+ * ── v0 scope note ───────────────────────────────────────────────────
+ * This is the first show layer over the DAG engine. It implements the
+ * common core: patching, groups, presets, cuelists with crossfades,
+ * effects with phase distribution (buddying/offset), grand master and a
+ * programmer. Tracking is modelled as `none` (untracked) at the blend
+ * level — each Go crossfades the touched attributes from their *current
+ * live value* to the new cue's target, which is the behaviour a single
+ * fader operator expects; tracked/call semantics (§BK 6.2) are deferred.
+ * 16-bit fine channels are supported; 24-bit is not, yet.
+ */
+
+#include "dag/dmxe.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ── Ids & sizes ───────────────────────────────────────────────────────
+   Object `id`s are operator-assigned, 1-based numbers (DMX convention).
+   Internally they map to dense array indices; dmx_show_*_find() does the
+   lookup. DMX_ID_NONE (0) is the invalid sentinel. */
+
+typedef uint32_t dmx_id_t;
+#define DMX_ID_NONE ((dmx_id_t)0)
+
+/* Engine sizing hints (arena/cuelist caps). */
+#define DMX_SHOW_MAX_CUELISTS  (DMXE_MAX_CLISTS)  /* 32: one slot is reserved for the programmer */
+
+/* DMX universe capacity: the model, the compiled engine's wire buffers,
+   and the server's /wire enumeration all agree on this bound. The OSC
+   Query metadata (osc_query.c) and the leaf write validation (osc_leaf.c)
+   reference the SAME constant — one source of truth. */
+#define DMX_MAX_UNIVERSES      16
+
+/* Largest fixture set a group selection can span (dense index cap). */
+#define DMX_SHOW_MAX_FIXTURES  2048
+
+/* ── Enums ───────────────────────────────────────────────────────────── */
+
+/* Blend priority of a ChannelType (§BK 3.4). GrandMA3 "HTP/LTP";
+   ChamSys "LTP/HTP". */
+typedef enum {
+    DMX_BLEND_LTP  = 0,   /* latest takes precedence (positions, colours) */
+    DMX_BLEND_HTP  = 1,   /* highest takes precedence  (intensities)       */
+    DMX_BLEND_MIN  = 2,   /* minimum                                       */
+    DMX_BLEND_MULT = 3    /* multiply                                       */
+} dmx_blend_t;
+
+/* DMX resolution of a fixture-type channel slot. */
+typedef enum {
+    DMX_RES_8BIT  = 0,
+    DMX_RES_16BIT = 1
+} dmx_res_t;
+
+/* Cuelist playback mode (§BK 6.2). GrandMA3 sequence modes;
+   ChamSys cue/chase/sFX. */
+typedef enum {
+    DMX_CL_NORMAL   = 0,   /* theatrical cue list */
+    DMX_CL_CHASER   = 1,   /* stepped chase (loops) */
+    DMX_CL_SOLO     = 2,   /* mutually exclusive within a solo pool */
+    DMX_CL_OVERRIDE = 3    /* highest-priority override */
+} dmx_cl_mode_t;
+
+/* Tracking semantics (§BK 6.2). v0 blend implements DMX_TRACK_NONE only. */
+typedef enum {
+    DMX_TRACK_NONE     = 0,
+    DMX_TRACK_CUELIST  = 1,
+    DMX_TRACK_CALL     = 2
+} dmx_track_t;
+
+/* Effect combine mode (§BK 6.3). */
+typedef enum {
+    DMX_EFF_RELATIVE  = 0,   /* value += lfo * size          (most LFO effects) */
+    DMX_EFF_ABSOLUTE  = 1,   /* value  = base + lfo * size   (position sweeps)  */
+    DMX_EFF_ATTRACTED = 2    /* value  = lerp(size, value, base + lfo*size)      */
+} dmx_eff_mode_t;
+
+/* Effect direction (§BK 6.3). */
+typedef enum {
+    DMX_EFF_FORWARD  = 0,
+    DMX_EFF_BACKWARD = 1,
+    DMX_EFF_BOUNCE   = 2
+} dmx_eff_dir_t;
+
+/* Preset scope (§BK 5.2). Affects how a preset applies across fixtures. */
+typedef enum {
+    DMX_PRESET_SUBFIXTURE    = 0,   /* exact recorded subfixtures only    */
+    DMX_PRESET_FIXTURE_TYPE  = 1,   /* same fixture type as a recorded one */
+    DMX_PRESET_SAME_CHANNELS = 2    /* any subfixture with these channel types */
+} dmx_preset_scope_t;
+
+/* Selection target for a group line / cue command. */
+typedef enum {
+    DMX_SEL_FIXTURE = 0,
+    DMX_SEL_GROUP   = 1
+} dmx_sel_target_t;
+
+/* ── Show object ─────────────────────────────────────────────────────── */
+
+typedef struct dmx_show_s dmx_show_t;
+
+/* An engine holds a compiled dmxe_engine_t plus the integer handles the
+   live-control functions write to. Obtained from dmx_show_compile();
+   destroyed by dmx_show_destroy(). */
+typedef struct dmx_show_engine_s dmx_show_engine_t;
+
+/* ── Lifecycle ───────────────────────────────────────────────────────── */
+
+dmx_show_t       *dmx_show_create(void);
+void              dmx_show_destroy(dmx_show_t *s);
+const char       *dmx_show_error(const dmx_show_t *s);   /* NULL when ok */
+void              dmx_show_clear_error(dmx_show_t *s);   /* clear after a successful op */
+
+/* ── Universes ─────────────────────────────────────────────────────────
+   Universes are the DMX output ports (1-based).  They have a name for
+   console display; the default is "Universe {n}".  Names live in the
+   show model (reset by /demo), but do not affect engine compilation. */
+const char *dmx_show_universe_name(const dmx_show_t *s, uint32_t universe);
+void        dmx_show_universe_set_name(dmx_show_t *s, uint32_t universe,
+                                       const char *name);
+
+/* ── DMX output interfaces ────────────────────────────────────────────
+   An interface transmits one engine universe's wire buffer to a network
+   protocol stream (Art-Net v1). Configuration storage like universe
+   names: no engine-compile impact, lives in the show model (persisted,
+   reset by /demo). `host` is a dotted IPv4 destination (broadcast
+   "2.255.255.255" for Art-Net); `net`/`subnet`/`art_uni` are the
+   Art-Net address; `universe` is the SOURCE engine universe (1-based,
+   1..DMX_MAX_UNIVERSES). Returns the dense index or DMX_ID_NONE. */
+dmx_id_t dmx_show_interface_add(dmx_show_t *s, dmx_id_t id, const char *name,
+                                 const char *protocol, const char *host,
+                                 uint16_t dst_port, int net, int subnet,
+                                 int art_uni, int universe);
+
+/* ── Channel families & channel types ──────────────────────────────────
+   A ChannelFamily ("Color", "Position", "Dimmers") owns a set of
+   ChannelTypes. ChannelTypes carry only identity + blend + grand-master
+   reactivity (§BK 4.2); range/resolution live per fixture type. Returns
+   the dense index or DMX_ID_NONE. */
+
+dmx_id_t dmx_show_add_family(dmx_show_t *s, dmx_id_t id, const char *name,
+                             dmx_blend_t default_blend, int react_gm);
+
+dmx_id_t dmx_show_add_channel_type(dmx_show_t *s, dmx_id_t id,
+                                   dmx_id_t family_id, const char *name,
+                                   dmx_blend_t blend, int react_gm,
+                                   float default_value);
+
+/* ── Fixture types ──────────────────────────────────────────────────────
+   FixtureType (= MA3 "fixture type" / ChamSys "personality") lists the
+   real DMX channel slots. Channels are 1-based dmxChannel offsets within
+   the fixture footprint; resolution controls 8/16-bit slot width. */
+
+dmx_id_t dmx_show_add_fixture_type(dmx_show_t *s, dmx_id_t id, const char *name);
+
+/* Append a channel slot to fixture type `ft_id`: drives `channel_type_id`
+   in subfixture `sub_id` (0 = whole-fixture/main body, ≥1 = a cell), at
+   DMX offset `dmx_channel` (1-based within the footprint). */
+int dmx_show_ft_add_channel(dmx_show_t *s, dmx_id_t ft_id, dmx_id_t channel_type_id,
+                            int sub_id, int dmx_channel, dmx_res_t res,
+                            int invert, int killed_by_swop, float default_value);
+
+/* ── Fixtures (patched instances) ──────────────────────────────────────
+   A Fixture (MA3 "channel" / ChamSys "fixture") is one physical light:
+   a fixtureType patched at `universe` (1-based) : `address` (1-based, 1..512)
+   on its interface. §BK 4.4 / 4.6. */
+
+dmx_id_t dmx_show_add_fixture(dmx_show_t *s, dmx_id_t id, const char *name,
+                              dmx_id_t ft_id, int universe, int address);
+
+/* ── Groups (stored selections) ────────────────────────────────────────
+   A Group is an ordered list of selection lines (§BK 5.1). Each line adds
+   ("+") or removes ("-") a fixture range / group range to the running set.
+   Resolved at compile time. v0 supports fixtures, groups and thru ranges
+   (no pattern/bbw/layout filters — those are additive on top later). */
+
+dmx_id_t dmx_show_add_group(dmx_show_t *s, dmx_id_t id, const char *name);
+
+/* Append a selection line to group `group_id`. */
+int dmx_show_group_add_line(dmx_show_t *s, dmx_id_t group_id,
+                            int plus,                   /* 1 = add, 0 = remove */
+                            dmx_sel_target_t target,   /* fixture or group ids */
+                            dmx_id_t from, int thru, dmx_id_t to);
+
+/* Resolve `group_id` to the fixture ids it selects, in fixture order,
+   using the SAME semantics dmx_show_compile() applies (group-of-groups
+   references are depth-1, exactly like the compiler). Returns the count
+   written to `out_ids` (capped at `cap`). UI clients (the operator
+   console's group expansion) call this instead of re-deriving selection
+   rules in JS. */
+int dmx_show_group_fixture_ids(const dmx_show_t *s, dmx_id_t group_id,
+                               dmx_id_t *out_ids, int cap);
+
+/* ── Presets (stored channel values = MA3 Preset / ChamSys Palette) ───
+   §BK 5.2. A preset is a named set of (subfixture → channelType → value)
+   tuples, applied by a cue or programmer with a scope rule. The library
+   is referenced by id from cue/programmer values. v0 stores exact
+   per-subfixture values (DMX_PRESET_SUBFIXTURE); the broader scopes are
+   carried as metadata for a future apply-time resolver. */
+
+dmx_id_t dmx_show_add_preset(dmx_show_t *s, dmx_id_t id, const char *name,
+                             dmx_preset_scope_t scope);
+
+int dmx_show_preset_add_value(dmx_show_t *s, dmx_id_t preset_id,
+                              dmx_id_t fixture_id, int sub_id,
+                              dmx_id_t channel_type_id, float value);
+
+/* ── Cuelists & cues (MA3 Sequence / ChamSys cue list) ─────────────────
+   A cuelist is an ordered set of cues with a playback mode, tracking
+   style and master fader. §BK 6.2. v0 compiles one crossfade per cuelist
+   that goes from the current live value to the loaded cue's target. */
+
+dmx_id_t dmx_show_add_cuelist(dmx_show_t *s, dmx_id_t id, const char *name,
+                              dmx_cl_mode_t mode, dmx_track_t tracking,
+                              float fade_sec, float off_fade_sec);
+
+/* Add a cue to cuelist `cl_id`. `cue_id` is the operator's fractional
+   cue number (1, 1.5, 2 ...); cues are kept ordered by it. */
+dmx_id_t dmx_show_cuelist_add_cue(dmx_show_t *s, dmx_id_t cl_id,
+                                  float cue_id, const char *name,
+                                  float fade_sec, float delay_sec,
+                                  float auto_follow_sec);
+
+/* Set a cue entry: fixture `fixture_id` subfixture `sub_id` channel
+   `channel_type_id` takes `value` (0..1; pass <0 to mark "transparent"/
+   release — the cue leaves that attribute alone). Caller may also pass a
+   `preset_id` (≥1) to expand a preset of the same scope. */
+int dmx_show_cue_set(dmx_show_t *s, dmx_id_t cl_id, float cue_id,
+                     dmx_id_t fixture_id, int sub_id,
+                     dmx_id_t channel_type_id, float value);
+
+/* ── Effects (MA3 Effect / ChamSys Shape) ──────────────────────────────
+   An effect is a running, phase-distributed modulation across a selection.
+   §BK 6.3. Composed of rows; each row has one channel type, a curve, a
+   selection and phase parameters. */
+
+typedef struct {
+    dmx_id_t channel_type_id;   /* the parameter this row drives        */
+    uint8_t  curve_id;          /* a DMXE_CURVE_* form id               */
+    float    curve_origin;      /* baseline the curve oscillates around  */
+    float    rate_hz;           /* cycles/sec                            */
+    float    size;              /* amplitude multiplier (also live)      */
+    dmx_eff_mode_t mode;        /* relative/absolute/attracted (baked)   */
+    dmx_eff_dir_t  direction;   /* forward/backward/bounce (baked)       */
+    float    swing;             /* asymmetric attack 0..0.95, 0 = even   */
+    float    seed;              /* random/noise form seed 0..1           */
+    float    width;             /* square_pwm duty cycle 0..1, 0.5 = even */
+    dmx_id_t master_id;         /* speedmaster id (0 = local rate_hz)    */
+} dmx_effect_row_desc_t;
+
+dmx_id_t dmx_show_add_effect(dmx_show_t *s, dmx_id_t id, const char *name,
+                             float speed_hz, float size);
+
+/* Append a row to effect `eff_id`. `group_id` selects the fixtures the
+   row runs over; `buddying` groups fixtures sharing a phase (MA3
+   "MAtricks blocks"), `wings` mirrors partitions (MA3 "wings"); `offset`
+   is a per-fixture phase spread 0..1. The resolved fixture list is baked
+   into the graph as a gather/scatter index vector. */
+int dmx_show_effect_add_row(dmx_show_t *s, dmx_id_t eff_id,
+                            dmx_id_t group_id,
+                            const dmx_effect_row_desc_t *desc,
+                            int buddying, int wings, float offset);
+
+/* ── Programmer ────────────────────────────────────────────────────────
+   The live programmer (§BK 8.5 / 7.8) is the always-on input path. In
+   the compiled graph it is a coverage mask + value buffer applied as a
+   topmost LTP override after effects and before grand master, so
+   programmer values snap in above every cuelist/effect and are
+   live-controllable without recompiling. dmx_show_programmer_set()
+   expands `preset_id` if ≥1.  After any mutation call
+   dmx_show_apply_programmer() on the running engine (the server and
+   the wasm mirror both do) so the DMX output follows instantly. */
+int dmx_show_programmer_set(dmx_show_t *s, dmx_id_t fixture_id, int sub_id,
+                            dmx_id_t channel_type_id, float value,
+                            dmx_id_t preset_id);
+void dmx_show_programmer_clear(dmx_show_t *s);
+void dmx_show_programmer_release(dmx_show_t *s, dmx_id_t fixture_id, int sub_id,
+                                 dmx_id_t channel_type_id);
+void dmx_show_apply_programmer(dmx_show_engine_t *se);
+
+/* ── Compile & run ──────────────────────────────────────────────────────
+   dmx_show_compile() builds a fresh dmxe_engine_t from the show and
+   returns a dmx_show_engine_t holding it plus the live-control handles.
+   Returns NULL on a compile error (dmx_show_error()). The graph:
+   per attribute a "values" vector (base → cuelist crossfades → grand
+   master) is composited each tick and quantized into per-universe wire
+   buffers; effect rows add their modulation on top via gather/scatter.
+   dmx_show_engine_destroy() frees the engine. */
+
+dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s);
+void               dmx_show_engine_destroy(dmx_show_engine_t *se);
+const char        *dmx_show_engine_error(const dmx_show_engine_t *se);
+
+/* Arena telemetry (floats). `estimate` is the sizing formula compile
+   used; when `capacity` exceeds it an alloc passed the estimate and the
+   engine grew — the formula in dmx_show_compile drifted and should be
+   corrected (todo/24). used <= capacity always. */
+uint32_t           dmx_show_arena_estimate(const dmx_show_engine_t *se);
+uint32_t           dmx_show_arena_used(const dmx_show_engine_t *se);
+uint32_t           dmx_show_arena_capacity(const dmx_show_engine_t *se);
+
+void dmx_show_tick(dmx_show_engine_t *se, uint64_t delta_us);
+
+/* After a tick, drain auto-follow advances produced inside the engine.
+ * Each entry is a cuelist whose active cue changed (the new cue id is in
+ * out_cues[i]). The server pushes these as /cuelists/{id}/current state
+ * leaves so clients stay in sync without replaying impulses.
+ * Returns the number of events written (≤ max). Clears the queue. */
+int dmx_show_drain_follow(dmx_show_engine_t *se, dmx_id_t *out_ids,
+                          float *out_cues, int max);
+
+/* Copy one universe (1-based `universe`) out of the wire buffer into a
+ * 512-byte DMX array. Returns 0 on success, -1 if that universe has no
+ * patched fixture. The bytes are post-quantize — ready for ArtNet/sACN. */
+int dmx_show_wire_u8(const dmx_show_engine_t *se, int universe,
+                     uint8_t *out512);
+
+/* Introspection. */
+uint32_t dmx_show_num_universes(const dmx_show_engine_t *se);
+uint64_t dmx_show_time_us(const dmx_show_engine_t *se);
+uint32_t dmx_show_program_len(const dmx_show_engine_t *se);
+
+/* Live engine readback (protocol layer).  Returns 0 on ok.  `current_cue`
+   is the active cue id (0 = none), `level` the cuelist master (0..1). */
+int   dmx_show_engine_cuelist(const dmx_show_engine_t *se, dmx_id_t cl_id,
+                              float *current_cue, float *level);
+float dmx_show_engine_effect_size(const dmx_show_engine_t *se, dmx_id_t eff_id);
+
+/* Serialize the whole show into JSON for the operator console is a
+   SERVER concern — these live in c/server/show_json.c, not in the
+   model (see show_json.h). */
+
+/* Snap a cuelist to a cue with a ~0 crossfade (target reached next tick).
+   Mirror clients use it to adopt the server's live state without lag. */
+void dmx_show_cuelist_snap(dmx_show_engine_t *se, dmx_id_t cl_id, float cue_id);
+
+/* ── live-state preservation across recompiles ────────────────────────
+   The compiled engine owns the live playback state (engine clock,
+   grand master, group masters, active cue + fade progress, cuelist
+   levels, effect sizes). A recompile builds a fresh engine, so the
+   server captures the runtime state before compiling and re-applies it
+   afterwards — otherwise a model edit would reset the running show.
+   The programmer lives in the show model and survives compile on its
+   own. The snap layout is in dmx_show_internal.h (shared with the
+   server layer, incl. the /runtime JSON writer). */
+typedef struct dmx_show_runtime_snap dmx_show_runtime_snap_t;
+dmx_show_runtime_snap_t *dmx_show_runtime_capture(const dmx_show_engine_t *se);
+void dmx_show_runtime_restore(dmx_show_engine_t *se,
+                              const dmx_show_runtime_snap_t *snap);
+void dmx_show_runtime_snap_free(dmx_show_runtime_snap_t *snap);
+
+/* ── Live controls ───────────────────────────────────────────────────── */
+
+void dmx_show_grand_master(dmx_show_engine_t *se, float level);   /* 0..1 */
+void dmx_show_group_master(dmx_show_engine_t *se, dmx_id_t group_id, float level); /* 0..1 per-group fader */
+
+/* Trigger the compiled crossfade of cuelist `cl_id` to its currently
+ * loaded cue, fading from the *current live value* (snapshot at go time).
+ * `goto` first loads `cue_id` as the target, then triggers go. `off`
+ * releases the cuelist: the target becomes the base/transparent value so
+ * the contribution fades back to base over `off_fade`. */
+void dmx_show_cuelist_go(dmx_show_engine_t *se, dmx_id_t cl_id);
+void dmx_show_cuelist_goto(dmx_show_engine_t *se, dmx_id_t cl_id, float cue_id);
+void dmx_show_cuelist_off(dmx_show_engine_t *se, dmx_id_t cl_id);
+void dmx_show_cuelist_back(dmx_show_engine_t *se, dmx_id_t cl_id);
+void dmx_show_cuelist_level(dmx_show_engine_t *se, dmx_id_t cl_id, float level);
+
+/* Effect amplitude (live, no recompile). size == 0 stops the effect. */
+void dmx_show_effect_size(dmx_show_engine_t *se, dmx_id_t eff_id, float size);
+
+/* Per-effect-row live controls (no recompile). Each rewrites a live arena
+   scalar the compiled LFO/scale nodes re-read every tick:
+   rate (Hz, direction sign folded in), origin (curve baseline), offset
+   (phase spread 0..1), size (per-row amplitude under the master), swing
+   (asymmetric attack, clamped to 0..0.95), seed (random/noise forms,
+   0..1) and width (square_pwm duty cycle, clamped to 0..1). */
+void dmx_show_effect_row_rate  (dmx_show_engine_t *se, dmx_id_t eff_id,
+                                int row_idx, float rate_hz);
+void dmx_show_effect_row_origin(dmx_show_engine_t *se, dmx_id_t eff_id,
+                                int row_idx, float origin);
+void dmx_show_effect_row_offset(dmx_show_engine_t *se, dmx_id_t eff_id,
+                                int row_idx, float offset);
+void dmx_show_effect_row_size  (dmx_show_engine_t *se, dmx_id_t eff_id,
+                                int row_idx, float size);
+void dmx_show_effect_row_swing (dmx_show_engine_t *se, dmx_id_t eff_id,
+                                int row_idx, float swing);
+void dmx_show_effect_row_seed  (dmx_show_engine_t *se, dmx_id_t eff_id,
+                                int row_idx, float seed);
+void dmx_show_effect_row_width (dmx_show_engine_t *se, dmx_id_t eff_id,
+                                int row_idx, float width);
+
+/* Cuelist default fade / off-fade (live, no recompile): read at the next
+   GO / off to set the crossfade duration. */
+void dmx_show_cuelist_set_fade    (dmx_show_engine_t *se, dmx_id_t cl_id, float fade_sec);
+void dmx_show_cuelist_set_off_fade(dmx_show_engine_t *se, dmx_id_t cl_id, float off_fade_sec);
+
+/* Refill a cuelist's live crossfade target from the (mutated) model when
+   `cue_id` is the cuelist's active cue — editing cue values reaches the
+   running output without a recompile. No-op if that cue isn't live. */
+void dmx_show_refresh_cue_target(dmx_show_engine_t *se, dmx_id_t cl_id, float cue_id);
+
+/* Channel-type default value (live, no recompile). Rewrites the per-attr
+   home value in the engine's base arena buffer + refreshes cuelist targets
+   and the programmer buffer that fall back to it. Matches a recompile. */
+void dmx_show_set_channel_type_default(dmx_show_engine_t *se, dmx_id_t ct_id,
+                                       float value);
+/* Fixture-type channel-slot default value (live, no recompile) — same
+   base-arena home value, applied to every fixture of that type. */
+void dmx_show_set_ft_channel_default(dmx_show_engine_t *se, dmx_id_t ft_id,
+                                     int slot, float value);
+
+/* ── Structural edits for the protocol layer (PUT/DELETE semantics) ──
+   Creates go through the dmx_show_add_* builders above.  Updates mutate
+   existing objects in place (the protocol layer writes fields directly
+   via dmx_show_internal.h).  Deletes compact the arrays.  All return 0
+   on ok, -1 on error (dmx_show_error()). */
+int dmx_show_delete_family(dmx_show_t *s, dmx_id_t id);
+int dmx_show_delete_channel_type(dmx_show_t *s, dmx_id_t id);
+int dmx_show_delete_fixture_type(dmx_show_t *s, dmx_id_t id);
+int dmx_show_delete_fixture(dmx_show_t *s, dmx_id_t id);
+int dmx_show_delete_group(dmx_show_t *s, dmx_id_t id);
+int dmx_show_delete_preset(dmx_show_t *s, dmx_id_t id);
+int dmx_show_delete_cuelist(dmx_show_t *s, dmx_id_t id);
+int dmx_show_delete_effect(dmx_show_t *s, dmx_id_t id);
+int dmx_show_delete_interface(dmx_show_t *s, dmx_id_t id);
+
+/* ── Speed masters (todo/06): named global rate sources ────────────────
+   Effect rows bind to one via their `master` leaf (0 = local rate_hz).
+   A bound row's live LFO rate is bpm/60 with the row's direction sign
+   still folded in; writing the bpm leaf rewrites every bound row's rate
+   in place — no recompile. Deleting a master leaves rows bound to a
+   missing id; the next compile falls back to their local rate_hz. */
+dmx_id_t dmx_show_add_speedmaster(dmx_show_t *s, dmx_id_t id,
+                                  const char *name, float bpm);
+int dmx_show_delete_speedmaster(dmx_show_t *s, dmx_id_t id);
+/* Live: retarget every compiled row bound to `sm_id` (engine side). */
+void dmx_show_speedmaster_bpm(dmx_show_engine_t *se, dmx_id_t sm_id, float bpm);
+
+int dmx_show_ft_del_channel(dmx_show_t *s, dmx_id_t ft_id, int slot);
+int dmx_show_ft_del_gobo(dmx_show_t *s, dmx_id_t ft_id, int slot);
+int dmx_show_ft_set_image(dmx_show_t *s, dmx_id_t ft_id, const char *url);
+int dmx_show_ft_add_gobo(dmx_show_t *s, dmx_id_t ft_id,
+                         const char *name, const char *image);
+int dmx_show_group_del_line(dmx_show_t *s, dmx_id_t group_id, int line);
+int dmx_show_effect_del_row(dmx_show_t *s, dmx_id_t eff_id, int row);
+int dmx_show_cue_delete(dmx_show_t *s, dmx_id_t cl_id, float cue_id);
+int dmx_show_cue_del_entry(dmx_show_t *s, dmx_id_t cl_id, float cue_id,
+                           dmx_id_t fixture_id, int sub_id, dmx_id_t channel_type_id);
+int dmx_show_preset_del_value(dmx_show_t *s, dmx_id_t preset_id,
+                              dmx_id_t fixture_id, int sub_id, dmx_id_t channel_type_id);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* DMX_SHOW_H */

@@ -21,7 +21,7 @@ test('a put is stamped with the hub clock and returns that revision', async () =
   assert.equal(puts.length, 1);
   assert.equal(puts[0].key, 'kv/a');
   assert.equal(revision, puts[0].ts.getNtp64().toString());
-  assert.ok(Math.abs(puts[0].ts.getMsSinceUnixEpoch() - clock.now) < 0.001);
+  assert.ok(puts[0].ts.getMsSinceUnixEpoch() - clock.now < 1); // the tie-breaker stays in the sub-millisecond fraction
 });
 
 test('timestamps strictly increase even when the clock stands still or steps back', async () => {
@@ -44,12 +44,15 @@ test('a write after seeing a revision is newer than it, whatever the local clock
   assert.ok(newerRevision(revision, seen));
 });
 
-test('two clients never produce the same timestamp', async () => {
+test('two clients never produce the same revision, even in the same millisecond', async () => {
   const clock = { now: 1_765_000_000_000 };
   const one = kvWithClock(clock);
   const two = kvWithClock(clock);
   await one.kv.put('k', 1);
   await two.kv.put('k', 2);
-  assert.equal(one.puts[0].ts.getNtp64(), two.puts[0].ts.getNtp64());
+  // The NTP64 differs by a per-client tie-breaker (a watch takes an equal revision for a repeat and
+  // would miss the second write) …
+  assert.notEqual(one.puts[0].ts.getNtp64(), two.puts[0].ts.getNtp64());
+  // … and the source ids differ too (Zenoh's Timestamp is (ZenohId, NTP64)).
   assert.notDeepEqual(one.puts[0].ts.getId().toLeBytes(), two.puts[0].ts.getId().toLeBytes());
 });

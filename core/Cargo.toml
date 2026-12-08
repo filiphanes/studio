@@ -48,6 +48,8 @@ httpdate = "1"
 mime_guess = "2"
 bytes = "1"
 tokio-util = { version = "0.7", features = ["io"] }
+wtransport = "0.7"
+json5 = "0.4"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -1,0 +1,1825 @@
+{
+  "format": 1,
+  "records": {
+    "family/1": {
+      "name": "Dimmers",
+      "blend": "htp",
+      "reactGm": true
+    },
+    "family/2": {
+      "name": "Color",
+      "blend": "htp",
+      "reactGm": true
+    },
+    "channel-type/1": {
+      "name": "Intensity",
+      "family": 1,
+      "blend": "htp",
+      "reactGm": true,
+      "defaultValue": 0
+    },
+    "channel-type/2": {
+      "name": "Red",
+      "family": 2,
+      "blend": "htp",
+      "reactGm": true,
+      "defaultValue": 0
+    },
+    "channel-type/3": {
+      "name": "Green",
+      "family": 2,
+      "blend": "htp",
+      "reactGm": true,
+      "defaultValue": 0
+    },
+    "channel-type/4": {
+      "name": "Blue",
+      "family": 2,
+      "blend": "htp",
+      "reactGm": true,
+      "defaultValue": 0
+    },
+    "channel-type/5": {
+      "name": "White",
+      "family": 2,
+      "blend": "htp",
+      "reactGm": true,
+      "defaultValue": 0
+    },
+    "channel-type/6": {
+      "name": "Amber",
+      "family": 2,
+      "blend": "htp",
+      "reactGm": true,
+      "defaultValue": 0
+    },
+    "channel-type/7": {
+      "name": "UV",
+      "family": 2,
+      "blend": "htp",
+      "reactGm": true,
+      "defaultValue": 0
+    },
+    "channel-type/8": {
+      "name": "CW",
+      "family": 2,
+      "blend": "htp",
+      "reactGm": true,
+      "defaultValue": 0
+    },
+    "fixture-type/1": {
+      "name": "Dimmer",
+      "image": "",
+      "gobos": [],
+      "channels": [
+        {
+          "channelType": 1,
+          "subId": 0,
+          "dmxChannel": 1,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        }
+      ]
+    },
+    "fixture-type/2": {
+      "name": "RGB Spot",
+      "image": "",
+      "gobos": [],
+      "channels": [
+        {
+          "channelType": 2,
+          "subId": 0,
+          "dmxChannel": 1,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 0,
+          "dmxChannel": 2,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 0,
+          "dmxChannel": 3,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        }
+      ]
+    },
+    "fixture-type/3": {
+      "name": "RGBW Wash",
+      "image": "",
+      "gobos": [],
+      "channels": [
+        {
+          "channelType": 2,
+          "subId": 0,
+          "dmxChannel": 1,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 0,
+          "dmxChannel": 2,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 0,
+          "dmxChannel": 3,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 5,
+          "subId": 0,
+          "dmxChannel": 4,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        }
+      ]
+    },
+    "fixture-type/4": {
+      "name": "LED Bar 18xRGBWAUV",
+      "image": "",
+      "gobos": [],
+      "channels": [
+        {
+          "channelType": 2,
+          "subId": 1,
+          "dmxChannel": 1,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 1,
+          "dmxChannel": 2,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 1,
+          "dmxChannel": 3,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 1,
+          "dmxChannel": 4,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 1,
+          "dmxChannel": 5,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 1,
+          "dmxChannel": 6,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 2,
+          "dmxChannel": 7,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 2,
+          "dmxChannel": 8,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 2,
+          "dmxChannel": 9,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 2,
+          "dmxChannel": 10,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 2,
+          "dmxChannel": 11,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 2,
+          "dmxChannel": 12,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 3,
+          "dmxChannel": 13,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 3,
+          "dmxChannel": 14,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 3,
+          "dmxChannel": 15,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 3,
+          "dmxChannel": 16,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 3,
+          "dmxChannel": 17,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 3,
+          "dmxChannel": 18,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 4,
+          "dmxChannel": 19,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 4,
+          "dmxChannel": 20,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 4,
+          "dmxChannel": 21,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 4,
+          "dmxChannel": 22,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 4,
+          "dmxChannel": 23,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 4,
+          "dmxChannel": 24,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 5,
+          "dmxChannel": 25,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 5,
+          "dmxChannel": 26,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 5,
+          "dmxChannel": 27,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 5,
+          "dmxChannel": 28,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 5,
+          "dmxChannel": 29,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 5,
+          "dmxChannel": 30,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 6,
+          "dmxChannel": 31,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 6,
+          "dmxChannel": 32,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 6,
+          "dmxChannel": 33,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 6,
+          "dmxChannel": 34,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 6,
+          "dmxChannel": 35,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 6,
+          "dmxChannel": 36,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 7,
+          "dmxChannel": 37,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 7,
+          "dmxChannel": 38,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 7,
+          "dmxChannel": 39,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 7,
+          "dmxChannel": 40,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 7,
+          "dmxChannel": 41,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 7,
+          "dmxChannel": 42,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 8,
+          "dmxChannel": 43,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 8,
+          "dmxChannel": 44,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 8,
+          "dmxChannel": 45,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 8,
+          "dmxChannel": 46,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 8,
+          "dmxChannel": 47,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 8,
+          "dmxChannel": 48,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 9,
+          "dmxChannel": 49,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 9,
+          "dmxChannel": 50,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 9,
+          "dmxChannel": 51,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 9,
+          "dmxChannel": 52,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 9,
+          "dmxChannel": 53,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 9,
+          "dmxChannel": 54,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 10,
+          "dmxChannel": 55,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 10,
+          "dmxChannel": 56,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 10,
+          "dmxChannel": 57,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 10,
+          "dmxChannel": 58,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 10,
+          "dmxChannel": 59,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 10,
+          "dmxChannel": 60,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 11,
+          "dmxChannel": 61,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 11,
+          "dmxChannel": 62,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 11,
+          "dmxChannel": 63,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 11,
+          "dmxChannel": 64,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 11,
+          "dmxChannel": 65,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 11,
+          "dmxChannel": 66,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 12,
+          "dmxChannel": 67,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 12,
+          "dmxChannel": 68,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 12,
+          "dmxChannel": 69,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 12,
+          "dmxChannel": 70,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 12,
+          "dmxChannel": 71,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 12,
+          "dmxChannel": 72,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 13,
+          "dmxChannel": 73,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 13,
+          "dmxChannel": 74,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 13,
+          "dmxChannel": 75,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 13,
+          "dmxChannel": 76,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 13,
+          "dmxChannel": 77,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 13,
+          "dmxChannel": 78,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 14,
+          "dmxChannel": 79,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 14,
+          "dmxChannel": 80,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 14,
+          "dmxChannel": 81,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 14,
+          "dmxChannel": 82,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 14,
+          "dmxChannel": 83,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 14,
+          "dmxChannel": 84,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 15,
+          "dmxChannel": 85,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 15,
+          "dmxChannel": 86,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 15,
+          "dmxChannel": 87,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 15,
+          "dmxChannel": 88,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 15,
+          "dmxChannel": 89,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 15,
+          "dmxChannel": 90,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 16,
+          "dmxChannel": 91,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 16,
+          "dmxChannel": 92,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 16,
+          "dmxChannel": 93,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 16,
+          "dmxChannel": 94,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 16,
+          "dmxChannel": 95,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 16,
+          "dmxChannel": 96,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 17,
+          "dmxChannel": 97,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 17,
+          "dmxChannel": 98,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 17,
+          "dmxChannel": 99,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 17,
+          "dmxChannel": 100,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 17,
+          "dmxChannel": 101,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 17,
+          "dmxChannel": 102,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 2,
+          "subId": 18,
+          "dmxChannel": 103,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 3,
+          "subId": 18,
+          "dmxChannel": 104,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 4,
+          "subId": 18,
+          "dmxChannel": 105,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 8,
+          "subId": 18,
+          "dmxChannel": 106,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 6,
+          "subId": 18,
+          "dmxChannel": 107,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        },
+        {
+          "channelType": 7,
+          "subId": 18,
+          "dmxChannel": 108,
+          "res": "8bit",
+          "invert": false,
+          "defaultValue": 0
+        }
+      ]
+    },
+    "fixture/1": {
+      "name": "1 - Dimmer A",
+      "fixtureType": 1,
+      "universe": 1,
+      "address": 1
+    },
+    "fixture/2": {
+      "name": "2 - Dimmer B",
+      "fixtureType": 1,
+      "universe": 1,
+      "address": 2
+    },
+    "fixture/3": {
+      "name": "3 - RGB Spot",
+      "fixtureType": 2,
+      "universe": 1,
+      "address": 3
+    },
+    "fixture/4": {
+      "name": "4 - RGB Spot 2",
+      "fixtureType": 2,
+      "universe": 1,
+      "address": 6
+    },
+    "fixture/5": {
+      "name": "5 - RGBW Wash",
+      "fixtureType": 3,
+      "universe": 1,
+      "address": 9
+    },
+    "fixture/6": {
+      "name": "6 - LED Bar 18xRGBWAUV",
+      "fixtureType": 4,
+      "universe": 2,
+      "address": 1
+    },
+    "group/1": {
+      "name": "All",
+      "lines": [
+        {
+          "plus": true,
+          "target": "fixture",
+          "from": 1,
+          "thru": true,
+          "to": 6
+        }
+      ]
+    },
+    "group/2": {
+      "name": "Color",
+      "lines": [
+        {
+          "plus": true,
+          "target": "fixture",
+          "from": 3,
+          "thru": true,
+          "to": 6
+        }
+      ]
+    },
+    "preset/1": {
+      "name": "Open white",
+      "scope": "subfixture",
+      "values": [
+        {
+          "fixtureId": 1,
+          "subId": 0,
+          "channelType": 1,
+          "value": 1
+        },
+        {
+          "fixtureId": 2,
+          "subId": 0,
+          "channelType": 1,
+          "value": 1
+        }
+      ]
+    },
+    "preset/2": {
+      "name": "Spots red",
+      "scope": "subfixture",
+      "values": [
+        {
+          "fixtureId": 3,
+          "subId": 0,
+          "channelType": 2,
+          "value": 1
+        },
+        {
+          "fixtureId": 4,
+          "subId": 0,
+          "channelType": 2,
+          "value": 1
+        }
+      ]
+    },
+    "cuelist/1": {
+      "name": "Main",
+      "mode": "normal",
+      "tracking": "none",
+      "fadeSec": 1,
+      "offFadeSec": 1,
+      "tcEnabled": false,
+      "tcOffset": 0
+    },
+    "cuelist/1/level": 1,
+    "cuelist/1/current": 0,
+    "cue/1/1": {
+      "name": "Cue 1 - full",
+      "fadeSec": 0.5,
+      "delaySec": 0,
+      "autoFollowSec": 0,
+      "timeSec": 0,
+      "values": [
+        {
+          "fixtureId": 1,
+          "subId": 0,
+          "channelType": 1,
+          "value": 1
+        },
+        {
+          "fixtureId": 2,
+          "subId": 0,
+          "channelType": 1,
+          "value": 1
+        }
+      ]
+    },
+    "cue/1/2": {
+      "name": "Cue 2 - half",
+      "fadeSec": 0.5,
+      "delaySec": 0,
+      "autoFollowSec": 0,
+      "timeSec": 0,
+      "values": [
+        {
+          "fixtureId": 1,
+          "subId": 0,
+          "channelType": 1,
+          "value": 0.5
+        },
+        {
+          "fixtureId": 2,
+          "subId": 0,
+          "channelType": 1,
+          "value": 0.5
+        }
+      ]
+    },
+    "cue/1/3": {
+      "name": "RGB spots red",
+      "fadeSec": 0.5,
+      "delaySec": 0,
+      "autoFollowSec": 0,
+      "timeSec": 0,
+      "values": [
+        {
+          "fixtureId": 3,
+          "subId": 0,
+          "channelType": 2,
+          "value": 1
+        },
+        {
+          "fixtureId": 4,
+          "subId": 0,
+          "channelType": 2,
+          "value": 1
+        }
+      ]
+    },
+    "cue/1/4": {
+      "name": "RGBW wash white",
+      "fadeSec": 0.5,
+      "delaySec": 0,
+      "autoFollowSec": 0,
+      "timeSec": 0,
+      "values": [
+        {
+          "fixtureId": 5,
+          "subId": 0,
+          "channelType": 5,
+          "value": 1
+        }
+      ]
+    },
+    "cue/1/5": {
+      "name": "Bar CW",
+      "fadeSec": 0.5,
+      "delaySec": 0,
+      "autoFollowSec": 1,
+      "timeSec": 0,
+      "values": [
+        {
+          "fixtureId": 6,
+          "subId": 1,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 2,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 3,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 4,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 5,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 6,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 7,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 8,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 9,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 10,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 11,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 12,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 13,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 14,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 15,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 16,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 17,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 18,
+          "channelType": 8,
+          "value": 1
+        }
+      ]
+    },
+    "cue/1/6": {
+      "name": "Bar UV",
+      "fadeSec": 0.5,
+      "delaySec": 0,
+      "autoFollowSec": 0,
+      "timeSec": 0,
+      "values": [
+        {
+          "fixtureId": 6,
+          "subId": 1,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 1,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 2,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 2,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 3,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 3,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 4,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 4,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 5,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 5,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 6,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 6,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 7,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 7,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 8,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 8,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 9,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 9,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 10,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 10,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 11,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 11,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 12,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 12,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 13,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 13,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 14,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 14,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 15,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 15,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 16,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 16,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 17,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 17,
+          "channelType": 6,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 18,
+          "channelType": 7,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 18,
+          "channelType": 6,
+          "value": 1
+        }
+      ]
+    },
+    "cue/1/7": {
+      "name": "All white",
+      "fadeSec": 0.5,
+      "delaySec": 0,
+      "autoFollowSec": 0,
+      "timeSec": 0,
+      "values": [
+        {
+          "fixtureId": 1,
+          "subId": 0,
+          "channelType": 1,
+          "value": 1
+        },
+        {
+          "fixtureId": 2,
+          "subId": 0,
+          "channelType": 1,
+          "value": 1
+        },
+        {
+          "fixtureId": 3,
+          "subId": 0,
+          "channelType": 2,
+          "value": 1
+        },
+        {
+          "fixtureId": 3,
+          "subId": 0,
+          "channelType": 3,
+          "value": 1
+        },
+        {
+          "fixtureId": 3,
+          "subId": 0,
+          "channelType": 4,
+          "value": 1
+        },
+        {
+          "fixtureId": 4,
+          "subId": 0,
+          "channelType": 2,
+          "value": 1
+        },
+        {
+          "fixtureId": 4,
+          "subId": 0,
+          "channelType": 3,
+          "value": 1
+        },
+        {
+          "fixtureId": 4,
+          "subId": 0,
+          "channelType": 4,
+          "value": 1
+        },
+        {
+          "fixtureId": 5,
+          "subId": 0,
+          "channelType": 2,
+          "value": 1
+        },
+        {
+          "fixtureId": 5,
+          "subId": 0,
+          "channelType": 3,
+          "value": 1
+        },
+        {
+          "fixtureId": 5,
+          "subId": 0,
+          "channelType": 4,
+          "value": 1
+        },
+        {
+          "fixtureId": 5,
+          "subId": 0,
+          "channelType": 5,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 1,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 2,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 3,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 4,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 5,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 6,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 7,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 8,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 9,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 10,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 11,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 12,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 13,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 14,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 15,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 16,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 17,
+          "channelType": 8,
+          "value": 1
+        },
+        {
+          "fixtureId": 6,
+          "subId": 18,
+          "channelType": 8,
+          "value": 1
+        }
+      ]
+    },
+    "speed-master/1": {
+      "name": "Main"
+    },
+    "speed-master/1/bpm": 120,
+    "effect/1": {
+      "name": "Sine",
+      "speedHz": 1,
+      "rows": [
+        {
+          "group": 1,
+          "channelType": 1,
+          "curve": "sine",
+          "curveOrigin": 0,
+          "rateHz": 1,
+          "size": 1,
+          "mode": "relative",
+          "direction": "forward",
+          "buddying": 1,
+          "wings": 1,
+          "offset": 1,
+          "swing": 0,
+          "seed": 0,
+          "width": 0.5,
+          "master": 1
+        }
+      ]
+    },
+    "effect/1/size": 0,
+    "effect/2": {
+      "name": "Random steps",
+      "speedHz": 0.5,
+      "rows": [
+        {
+          "group": 2,
+          "channelType": 1,
+          "curve": "random",
+          "curveOrigin": 0,
+          "rateHz": 1,
+          "size": 1,
+          "mode": "relative",
+          "direction": "forward",
+          "buddying": 1,
+          "wings": 1,
+          "offset": 0.9,
+          "swing": 0,
+          "seed": 0.42,
+          "width": 0.5,
+          "master": 0
+        }
+      ]
+    },
+    "effect/2/size": 0,
+    "universe/1": {
+      "name": "Universe 1"
+    },
+    "universe/2": {
+      "name": "Universe 2"
+    },
+    "interface/1": {
+      "name": "Art-Net 0",
+      "enabled": false,
+      "protocol": "artnet",
+      "host": "2.255.255.255",
+      "port": 6454,
+      "net": 0,
+      "subnet": 0,
+      "artUniverse": 0,
+      "universe": 1
+    },
+    "interface/2": {
+      "name": "Art-Net 1",
+      "enabled": false,
+      "protocol": "artnet",
+      "host": "2.255.255.255",
+      "port": 6454,
+      "net": 0,
+      "subnet": 0,
+      "artUniverse": 1,
+      "universe": 2
+    },
+    "gm": 1,
+    "blackout": false
+  }
+}
