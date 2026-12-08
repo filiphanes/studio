@@ -165,5 +165,3 @@ export function iconEl(value, opts) {
   el.setAttribute('aria-hidden', 'true');
   return el;
 }
-
-export const ICON_NAMES = Object.keys(ICONS);

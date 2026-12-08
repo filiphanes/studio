@@ -13,6 +13,7 @@
  *
  * Nothing here touches the DOM at import time, so the parsing helpers are tested in Node.
  */
+import { clamp } from './util.js';
 
 export const DEFAULT_PALETTE = Object.freeze(['#ffffff', '#c0c0c0', '#808080', '#000000', '#e53935', '#fb8c00', '#fdd835', '#43a047', '#00acc1', '#1e88e5', '#3949ab', '#8e24aa']);
 const RECENT_KEY = 'studio.recentColors';
@@ -20,7 +21,6 @@ const RECENT_MAX = 8;
 
 // ───────────────────────── parsing and formatting ─────────────────────────
 
-const clamp01 = (n) => Math.min(1, Math.max(0, n));
 const hex2 = (n) => Math.round(Math.min(255, Math.max(0, n))).toString(16).padStart(2, '0');
 
 /** Any supported colour text → { r, g, b, a } (channels 0–255, a 0–1), or null. */
@@ -48,7 +48,7 @@ export function parseColor(text) {
 export function formatColor(c, { alpha = false } = {}) {
   const base = `#${hex2(c.r)}${hex2(c.g)}${hex2(c.b)}`;
   if (!alpha) return base;
-  const a = clamp01(c.a ?? 1);
+  const a = clamp(c.a ?? 1);
   return alpha === 'always' || a < 1 ? `${base}${hex2(a * 255)}` : base;
 }
 
@@ -151,7 +151,7 @@ const el = (tag, attrs = {}, ...children) => {
 function dragSurface(surface, fn) {
   const at = (e) => {
     const r = surface.getBoundingClientRect();
-    fn(clamp01((e.clientX - r.left) / (r.width || 1)), clamp01((e.clientY - r.top) / (r.height || 1)));
+    fn(clamp((e.clientX - r.left) / (r.width || 1)), clamp((e.clientY - r.top) / (r.height || 1)));
   };
   surface.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
@@ -159,13 +159,12 @@ function dragSurface(surface, fn) {
     surface.setPointerCapture?.(e.pointerId);
     surface.focus?.();
     at(e);
-    const move = (ev) => at(ev);
     const up = () => {
-      surface.removeEventListener('pointermove', move);
+      surface.removeEventListener('pointermove', at);
       surface.removeEventListener('pointerup', up);
       surface.removeEventListener('pointercancel', up);
     };
-    surface.addEventListener('pointermove', move);
+    surface.addEventListener('pointermove', at);
     surface.addEventListener('pointerup', up);
     surface.addEventListener('pointercancel', up);
   });
@@ -271,14 +270,14 @@ export async function openColorPicker(anchor, { value = '#000000', alpha = false
     emit();
   };
   hue.addEventListener('keydown', (e) => keyStep(e, (d) => (hsv = { ...hsv, h: (hsv.h + d + 360) % 360 })));
-  alphaBar?.addEventListener('keydown', (e) => keyStep(e, (d) => (a = clamp01(a + d / 100))));
+  alphaBar?.addEventListener('keydown', (e) => keyStep(e, (d) => (a = clamp(a + d / 100))));
   sv.addEventListener('keydown', (e) => {
     const big = e.shiftKey ? 0.1 : 0.01;
     const ds = e.key === 'ArrowRight' ? big : e.key === 'ArrowLeft' ? -big : 0;
     const dv = e.key === 'ArrowUp' ? big : e.key === 'ArrowDown' ? -big : 0;
     if (!ds && !dv) return;
     e.preventDefault();
-    hsv = { ...hsv, s: clamp01(hsv.s + ds), v: clamp01(hsv.v + dv) };
+    hsv = { ...hsv, s: clamp(hsv.s + ds), v: clamp(hsv.v + dv) };
     paint();
     emit();
   });

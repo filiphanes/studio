@@ -9,7 +9,8 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CHROME, startStation, until, wait } from './helpers/browser-harness.mjs';
+import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { startStation } from './helpers/browser-harness.mjs';
 
 const channel = {
   name: 'Program',

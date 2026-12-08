@@ -20,6 +20,7 @@ import { schemaFor } from '@studio/schemas';
 import { createTable } from '@studio/table';
 import { valueEdit } from '../fields.js';
 import { playoutSelection } from '../selection.js';
+import { isObj, clamp } from '@studio/util';
 
 const LAYER_KEY = /^playout\/([^\/]+)\/layer\/([1-9][0-9]{0,8})\/(.+)$/;
 /** Producer type → the one icon that names it (no one-off glyphs). */
@@ -53,16 +54,14 @@ const CSS = `
 .pl-db { flex:none; width:50px; text-align:right; font:9.5px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
 `;
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
 /** The fader's 0..1 position of a dB value; the bottom is silence, not −60 dB. */
 const volToNorm = (db) => {
   const n = Number(db);
   if (!Number.isFinite(n) || n <= VOL_MIN) return 0;
-  return clamp01((Math.min(VOL_MAX, n) - VOL_MIN) / (VOL_MAX - VOL_MIN));
+  return clamp((Math.min(VOL_MAX, n) - VOL_MIN) / (VOL_MAX - VOL_MIN));
 };
-const normToVol = (norm) => (norm <= 0.001 ? SILENT : Math.round((VOL_MIN + (VOL_MAX - VOL_MIN) * clamp01(norm)) * 10) / 10);
+const normToVol = (norm) => (norm <= 0.001 ? SILENT : Math.round((VOL_MIN + (VOL_MAX - VOL_MIN) * clamp(norm)) * 10) / 10);
 const formatDb = (db) => (Number(db) <= SILENT ? '−∞' : `${Number(db) > 0 ? '+' : ''}${Number(db).toFixed(1)} dB`);
 
 /** A page or media URL as the producer's `file` path (the media producer takes a path under files/). */
@@ -124,7 +123,6 @@ export function mount(container, ctx) {
   const saved = ctx.state.get() ?? {};
   let channel = typeof saved.channel === 'string' && saved.channel ? saved.channel : null;
   let cfg = null;
-  const channels = new Map(); // channel id → its record
   const layers = new Map(); // layer number → Map(prop → value)
   const rendered = new Set(); // layer numbers currently in the table (to clear a selection when one goes)
   const transportRefs = new Map(); // layer number → its transport controls (live updates without a rebuild)
@@ -132,7 +130,6 @@ export function mount(container, ctx) {
   const volumeDragging = new Set();
   let ticker = 0;
   let watchOff = null;
-  let channelsReady = false; // the channel watch's initial replay is complete
 
   const layerKey = (n, prop) => `playout/${channel}/layer/${n}/${prop}`;
   const write = (key, value, opts = {}) => ctx.kv.write(key, value, { message: t('layers.writeError'), ...opts });
@@ -281,7 +278,7 @@ export function mount(container, ctx) {
     watchOff = null;
     channel = id ?? null;
     ctx.state.set({ channel });
-    cfg = channel ? (channels.get(channel) ?? null) : null;
+    cfg = channel ? (picker.get(channel) ?? null) : null;
     layers.clear();
     rendered.clear();
     transportRefs.clear();
@@ -455,7 +452,7 @@ export function mount(container, ctx) {
     slider.addEventListener('input', (e) => {
       volumeDragging.add(n);
       const norm = Number.isFinite(Number(e.detail?.value)) && e.detail?.value != null ? Number(e.detail.value) : Number(slider.value);
-      slider.value = String(clamp01(norm));
+      slider.value = String(clamp(norm));
       const value = normToVol(norm);
       db.textContent = formatDb(value);
       write(layerKey(n, 'volume'), value, { latest: true });
@@ -592,25 +589,14 @@ export function mount(container, ctx) {
   });
 
   // Channel records feed the picker; a deletion selects the next channel by order.
-  const channelList = () => [...channels.values()].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.name ?? a.id).localeCompare(String(b.name ?? b.id)));
-  const channelsSettled = () => {
-    const list = channelList();
-    if (!channel && list.length) select(list[0].id);
-    else if (channel && !channels.has(channel)) select(list[0]?.id ?? null);
-    else render();
-  };
-  const offChannels = ctx.kv.watch('channel/playout/*', (key, value) => {
-    const id = key.slice('channel/playout/'.length);
-    if (value === undefined) channels.delete(id);
-    else channels.set(id, { ...value, id });
-    picker.setChannels(channelList(), { notify: false, keep: !channelsReady });
-    if (id === channel) cfg = channels.get(id) ?? null;
-    // The initial replay has no order; wait for its end before choosing the first channel by order.
-    if (channelsReady) channelsSettled();
-  });
-  offChannels.ready.then(() => {
-    channelsReady = true;
-    channelsSettled();
+  ctx.ui.followChannels(ctx, picker, {
+    ext: 'playout',
+    current: () => channel,
+    onSelect: select,
+    onSettle: render,
+    onUpdate: (_id, record) => {
+      cfg = record;
+    },
   });
   ctx.backend.onChange((up) => {
     root.classList.toggle('offline', !up);

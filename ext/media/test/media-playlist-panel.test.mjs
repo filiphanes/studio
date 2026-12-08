@@ -13,6 +13,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { parseRundown } from '../../../public/rundown-format.js';
+import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -20,73 +21,9 @@ const CHROME =
   process.env.CHROME_BIN ??
   ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => fs.existsSync(p)) ??
   null;
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
-  });
-}
 
-async function until(fn, { timeout = 10_000, interval = 50, what = 'condition' } = {}) {
-  const end = Date.now() + timeout;
-  let last;
-  while (Date.now() < end) {
-    try {
-      last = await fn();
-      if (last) return last;
-    } catch (err) {
-      last = err;
-    }
-    await wait(interval);
-  }
-  throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : last != null ? ` (last: ${JSON.stringify(last)})` : ''}`);
-}
 
-async function cdp(wsUrl) {
-  let seq = 0;
-  const pending = new Map();
-  const errors = [];
-  const ws = new WebSocket(wsUrl);
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id);
-      pending.delete(msg.id);
-      msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result);
-    } else if (msg.method === 'Runtime.exceptionThrown') {
-      errors.push(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text);
-    }
-  };
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = () => reject(new Error(`CDP connect failed: ${wsUrl}`));
-  });
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const id = ++seq;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  await send('Runtime.enable');
-  await send('Page.enable');
-  await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
-  return {
-    errors,
-    navigate: (url) => send('Page.navigate', { url }),
-    async eval(expr) {
-      const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
-      if (res.exceptionDetails) throw new Error(`page threw: ${res.exceptionDetails.exception?.description ?? res.exceptionDetails.text}`);
-      return res.result.value;
-    },
-    close: () => ws.close(),
-  };
-}
 
 const svg = (fill) => `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="${fill}"/></svg>`;
 
@@ -225,6 +162,6 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
   await page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].find((b) => b.textContent.trim() === 'Delete the playlist').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`);
   await until(async () => !fs.existsSync(listFile) && (await bus.kv.fetch('rundown/list/show')) === undefined, { what: 'the playlist deleted' });
   await until(() => page.eval(`!${cardNamed('show', 'md-playlist')}`), { what: 'its card gone' });
-  assert.deepEqual(page.errors, [], 'no page errors');
+  assert.deepEqual(page.errors(), [], 'no page errors');
   page.close();
 });

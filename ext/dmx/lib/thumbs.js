@@ -4,25 +4,11 @@
  * Everything comes from records the page already has; nothing crosses the network. Painters take a 2D-context-like
  * object, so tests drive them with a mock.
  */
-import { PALETTE, WIRE_BG, colorIndex } from './render.js';
+import { PALETTE, WIRE_BG, colorIndex, colorRule } from './render.js';
 import { cuesOf } from './model.js';
 
-const COLOR_RULES = [
-  { re: /\b(?:cw|cold|cool)\b/, rgb: [0.78, 0.87, 1.0] },
-  { re: /\b(?:ww|warm)\b/, rgb: [1.0, 0.8, 0.52] },
-  { re: /\buv\b/, rgb: [0.56, 0.16, 1.0] },
-  { re: /amber/, rgb: [1.0, 0.62, 0.14] },
-  { re: /red/, rgb: [1.0, 0.08, 0.08] },
-  { re: /green/, rgb: [0.12, 1.0, 0.16] },
-  { re: /blue/, rgb: [0.1, 0.42, 1.0] },
-  { re: /white/, rgb: [1.0, 1.0, 1.0] },
-];
-const colorRgb = (name) => {
-  const n = String(name ?? '').toLowerCase();
-  for (const r of COLOR_RULES) if (r.re.test(n)) return r.rgb;
-  return null;
-};
-const isIntensity = (name) => /intensity|dimmer|master|\bwhite\b/i.test(name ?? '');
+const colorRgb = (name) => colorRule(name)?.rgb ?? null;
+const isIntensity = (name) => colorIndex(name) === 1;
 const isPosition = (name) => /\bpan\b|\btilt\b|pan_?tilt/i.test(name ?? '');
 
 /** Channel-type id → name. */

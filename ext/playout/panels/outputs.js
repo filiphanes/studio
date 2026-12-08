@@ -18,6 +18,7 @@ import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
 import { CONSUMER_DRAFT, CONSUMER_TEMPLATES } from '../pipelines.js';
 import { engineNotice } from '../engine-notice.js';
+import { isObj } from '@studio/util';
 
 const OUTPUT_KEY = /^playout\/([^\/]+)\/output\/([^\/]+)(?:\/(on|status))?$/;
 const OUTPUT_KINDS = ['srt', 'rtsp', 'rtmp', 'record', 'ndi', 'decklink', 'screen', 'custom'];
@@ -37,7 +38,6 @@ const CSS = `
 .po-on.holding::part(button) { color:var(--text); background:color-mix(in srgb, var(--err) calc(var(--hold, 0) * 100%), var(--header-2)); }
 `;
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 function stateLabel(t, state) {
   const key = `state.${state}`;
@@ -52,11 +52,9 @@ export function mount(container, ctx) {
   const saved = ctx.state.get() ?? {};
   let channel = typeof saved.channel === 'string' && saved.channel ? saved.channel : null;
   let backendOnline = ctx.backend.online;
-  const channels = new Map(); // channel id → its record
   const outputs = new Map(); // output id → { record, on, status }
   const heldOff = new Set(); // output ids whose hold completed: swallow the click the release generates
   let watchOff = null;
-  let channelsReady = false; // the channel watch's initial replay is complete
 
   const keyOf = (id) => `playout/${channel}/output/${id}`;
   const write = (key, value) => ctx.kv.write(key, value, { message: t('outputs.writeError') });
@@ -356,25 +354,7 @@ export function mount(container, ctx) {
   }
 
   // Channel records feed the picker; a deletion selects the next channel by order.
-  const channelList = () => [...channels.values()].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.name ?? a.id).localeCompare(String(b.name ?? b.id)));
-  const channelsSettled = () => {
-    const list = channelList();
-    if (!channel && list.length) select(list[0].id);
-    else if (channel && !channels.has(channel)) select(list[0]?.id ?? null);
-    else render();
-  };
-  const offChannels = ctx.kv.watch('channel/playout/*', (key, value) => {
-    const id = key.slice('channel/playout/'.length);
-    if (value === undefined) channels.delete(id);
-    else channels.set(id, { ...value, id });
-    picker.setChannels(channelList(), { notify: false, keep: !channelsReady });
-    // The initial replay has no order; wait for its end before choosing the first channel by order.
-    if (channelsReady) channelsSettled();
-  });
-  offChannels.ready.then(() => {
-    channelsReady = true;
-    channelsSettled();
-  });
+  ctx.ui.followChannels(ctx, picker, { ext: 'playout', current: () => channel, onSelect: select, onSettle: render });
   ctx.kv.watch('ext/gst', updateBanner);
   ctx.kv.watch('gst/status', updateBanner);
   const offSelection = selection.on(schedule);

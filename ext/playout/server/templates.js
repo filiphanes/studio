@@ -15,8 +15,10 @@
  * helpers (SRT, NDI, DeckLink, encoder choice, files/pages) are the same ones the UI uses for write checks.
  */
 import { mediaKindOfFile } from '../../../public/media-channel.js';
+import { filesRelative } from '../../../sdk/node/files.js';
 import { element, props, SRT_DEFAULT_LATENCY, srtQueueTime } from '../pipelines.js';
 import { parseDeviceMode } from '../source-aspect.js';
+import { isObj } from '../../../public/util.js';
 
 export { SRT_DEFAULT_LATENCY, srtQueueTime, parseDeviceMode };
 
@@ -40,7 +42,6 @@ export class GraphError extends Error {
 const fail = (code, message, runtime) => {
   throw new GraphError(code, message, runtime);
 };
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 // ── time and colour helpers ──
 
@@ -96,18 +97,9 @@ function pangoColor(color) {
  */
 function fileParts(root, file) {
   if (typeof root !== 'string' || !root) fail('no-files-dir', 'the files root (STUDIO_FILES_DIR) is not known');
-  let rel = String(file ?? '').trim();
-  if (rel.startsWith('/files/')) {
-    try {
-      rel = decodeURIComponent(rel.slice('/files/'.length).split(/[?#]/)[0]);
-    } catch {
-      fail('invalid-file', `file ${JSON.stringify(file)} is not a valid /files/ URL`);
-    }
-  }
+  const rel = filesRelative(file);
+  if (!rel) fail('invalid-file', `file ${JSON.stringify(file)} is not a path under the files folder`);
   const parts = rel.split(/[\\/]/);
-  if (!rel || rel.startsWith('/') || /^[a-z]:/i.test(rel) || parts.some((p) => p === '' || p === '.' || p === '..')) {
-    fail('invalid-file', `file ${JSON.stringify(file)} is not a path under the files folder`);
-  }
   const base = root.replace(/\\/g, '/').replace(/\/+$/, '');
   const drive = /^[a-z]:(\/|$)/i.test(base); // a Windows root, C:/…
   if (!drive && !base.startsWith('/')) fail('no-files-dir', `the files root ${JSON.stringify(root)} is not an absolute path`);

@@ -7,7 +7,6 @@ import { execFileAsync, fileId, sleep, tail } from './util.js';
 import { seedFirefoxProfile } from './browsers.js';
 
 const asAppleString = (value) => JSON.stringify(String(value));
-const macWindowBounds = (screen, mode) => screenBounds(screen, mode);
 const toAppleRect = (b) => `{${Math.round(b.left)}, ${Math.round(b.top)}, ${Math.round(b.left + b.width)}, ${Math.round(b.top + b.height)}}`;
 
 export async function osascript(lines, timeout = 8000) {
@@ -74,7 +73,7 @@ export class DirectRunner {
     if (process.platform !== 'darwin') throw new Error('Safari is available only on macOS');
     const profile = path.join(this.runDir, `safari-${fileId(item.id)}-${Date.now().toString(36)}`);
     await fsp.mkdir(profile, { recursive: true });
-    const b = macWindowBounds(item.screen, item.mode);
+    const b = screenBounds(item.screen, item.mode);
     const lines = [
       'tell application "Safari"',
       '  activate',
@@ -101,7 +100,7 @@ export class DirectRunner {
 
   /** Place a normal window on its display and optionally fullscreen it. */
   async placeNative(runtime, item, pid) {
-    const b = macWindowBounds(item.screen, item.mode);
+    const b = screenBounds(item.screen, item.mode);
     if (process.platform === 'darwin') {
       try {
         await osascript([

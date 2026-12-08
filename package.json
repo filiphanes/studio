@@ -1,4 +1,7 @@
 {
   "private": true,
-  "type": "module"
+  "type": "module",
+  "imports": {
+    "#link": "./public/link.js"
+  }
 }

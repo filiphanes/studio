@@ -19,22 +19,31 @@ export const PALETTE = [
 ];
 export const WIRE_BG = '#0b0e13'; // data colour: the wire's dark ground
 
-const RULES = [
-  { re: /\b(?:cw|cold|cool)\b/, i: 5 },
-  { re: /\b(?:ww|warm)\b/, i: 6 },
-  { re: /\buv\b/, i: 7 },
-  { re: /amber/, i: 8 },
-  { re: /red/, i: 2 },
-  { re: /green/, i: 3 },
-  { re: /blue/, i: 4 },
-  { re: /intensity|dimmer|master|white/, i: 1 },
+/**
+ * What a channel-type name says about the light it makes, first match wins: `rgb` (0..1, null for a pure
+ * intensity channel) is what thumbnails mix, `index` the wire's palette entry.
+ */
+export const CHANNEL_COLORS = [
+  { re: /\b(?:cw|cold|cool)\b/, rgb: [0.78, 0.87, 1.0], index: 5 },
+  { re: /\b(?:ww|warm)\b/, rgb: [1.0, 0.8, 0.52], index: 6 },
+  { re: /\buv\b/, rgb: [0.56, 0.16, 1.0], index: 7 },
+  { re: /amber/, rgb: [1.0, 0.62, 0.14], index: 8 },
+  { re: /red/, rgb: [1.0, 0.08, 0.08], index: 2 },
+  { re: /green/, rgb: [0.12, 1.0, 0.16], index: 3 },
+  { re: /blue/, rgb: [0.1, 0.42, 1.0], index: 4 },
+  { re: /white/, rgb: [1.0, 1.0, 1.0], index: 1 },
+  { re: /intensity|dimmer|master/, rgb: null, index: 1 },
 ];
+
+/** The colour rule a channel-type name matches, or null. */
+export function colorRule(name) {
+  const n = String(name ?? '').toLowerCase();
+  return CHANNEL_COLORS.find((r) => r.re.test(n)) ?? null;
+}
 
 /** Palette index of a channel-type name. */
 export function colorIndex(name) {
-  const n = String(name ?? '').toLowerCase();
-  for (const r of RULES) if (r.re.test(n)) return r.i;
-  return 0;
+  return colorRule(name)?.index ?? 0;
 }
 
 /**

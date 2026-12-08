@@ -4,17 +4,15 @@
  * producer is one object with a `type`, never a oneOf), the default channels, the `playout/schema` replies
  * for `x-ui.remote`. No bus, no KV, no filesystem: backend.js wires it.
  */
-import { coerce, deref, isReadOnly, matchSchema, schemaEntries } from '../../../public/schema-registry.js';
+import { coerce, deref, errorsText, isReadOnly, matchSchema, schemaEntries } from '../../../public/schema-registry.js';
 import { deviceModes, outputRecordProblem, inputRecordProblem } from './templates.js';
 import { routeCycleProblem } from './routes.js';
+import { isObj, clone, isId } from '../../../public/util.js';
 
 export { inputRecordProblem, outputRecordProblem };
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 
-/** Input and output ids: one key token that is also safe inside a graph id (`playout=in=<i>`, never `=`). */
-export const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+/** Input and output ids are instance ids: one key token, also safe inside a graph id (`playout=in=<i>`, never `=`). */
 /** A layer is an integer z-order ≥ 1, written as its plain decimal token (`10`, not `010`). */
 export const LAYER_RE = /^[1-9][0-9]{0,8}$/;
 /**
@@ -60,10 +58,10 @@ export function keyProblem(key) {
   const k = parseKey(key);
   if (k?.kind === 'input') {
     if (RESERVED_INPUT_IDS.includes(k.input)) return problem('reserved', `input id "${k.input}" is reserved`);
-    if (!ID_RE.test(k.input)) return problem('invalid-id', `input id "${k.input}" must match ${ID_RE}`);
+    if (!isId(k.input)) return problem('invalid-id', `input id "${k.input}" must be 1-64 letters, digits, "-" or "_", starting with a letter or digit`);
   }
   if (k?.kind === 'layer' && !LAYER_RE.test(k.layer)) return problem('invalid-id', `layer "${k.layer}" must be an integer ≥ 1`);
-  if (k?.kind === 'output' && !ID_RE.test(k.output)) return problem('invalid-id', `output id "${k.output}" must match ${ID_RE}`);
+  if (k?.kind === 'output' && !isId(k.output)) return problem('invalid-id', `output id "${k.output}" must be 1-64 letters, digits, "-" or "_", starting with a letter or digit`);
   return null;
 }
 
@@ -100,7 +98,7 @@ export function createSchemas(manifest) {
 }
 
 /** The message for blocking schema errors (as values.js words them). */
-export const errorText = (key, errors) => `${key}: invalid value (${errors.map((e) => `${e.path.join('.') || 'value'}: ${e.rule}`).join(', ')})`;
+export const errorText = (key, errors) => `${key}: invalid value (${errorsText(errors)})`;
 
 /**
  * Why a client write to `key` must be refused (`{ code, message }`), or null: the id rules, the schema with its
@@ -142,7 +140,7 @@ export function seedChannels(list) {
   const items = Array.isArray(list) && list.length ? list : [{ id: 'main' }];
   items.forEach((c, i) => {
     const id = String(c?.id ?? '').trim();
-    if (!ID_RE.test(id) || out[id]) return;
+    if (!isId(id) || out[id]) return;
     const { id: _, ...rest } = isObj(c) ? c : {};
     out[id] = { ...DEFAULT_CHANNEL, ...rest, order: Number.isInteger(c?.order) ? c.order : i };
   });

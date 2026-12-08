@@ -95,6 +95,7 @@
   "playlist.fromFolder": "Make a playlist",
   "playlist.fromHere": "New playlist from the files in view",
   "playlist.nothing": "No images or videos to make a playlist of",
+  "playlist.noService": "No playlist service is available",
   "playlist.delete": "Delete the playlist",
   "playlist.loops": "loops",
   "playlist.m3u": "M3U playlist",

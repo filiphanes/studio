@@ -22,27 +22,10 @@
 import van from 'vanjs-core';
 import { icon, iconEl } from './icons.js';
 import { t } from './i18n.js';
+import { byOrderThenName, clamp } from './util.js';
 
-export { icon, iconEl };
+export { icon, iconEl, clamp };
 const PROPS = new Set(['value', 'checked', 'disabled', 'hidden', 'selected', 'textContent', 'htmlFor', 'tabIndex', 'type', 'placeholder', 'min', 'max', 'step']);
-
-/** A tiny shared selection store (the one deliberate module-level state a panel page may keep). */
-export function createStore(initial = {}, { onSet } = {}) {
-  let value = { ...initial };
-  const subs = new Set();
-  return {
-    get: () => ({ ...value }),
-    set(patch) {
-      Object.assign(value, patch);
-      onSet?.(value, patch);
-      for (const fn of [...subs]) fn({ ...value });
-    },
-    on(fn) {
-      subs.add(fn);
-      return () => subs.delete(fn);
-    },
-  };
-}
 
 /** Add one panel stylesheet to the document, once per id (a remount must not duplicate it). */
 export function injectCss(id, css) {
@@ -80,8 +63,6 @@ export function h(tag, props, ...children) {
   if (deferredValue !== undefined) el.value = deferredValue;
   return el;
 }
-
-export const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 
 /** Join truthy class names: cx('a', cond && 'b') → "a b". */
 export const cx = (...xs) => xs.filter(Boolean).join(' ');
@@ -1027,6 +1008,41 @@ export function channelPicker(
   }
   render();
   return channelApi;
+}
+
+/**
+ * Follow `channel/<ext>/*` into a picker: one watch for the channel records, kept in order, holding the current
+ * selection until the initial replay completes (a saved channel must not be replaced by the first one seen).
+ * Then `onSelect(id)` runs when the channel must change (none chosen, or the current one was deleted) and
+ * `onSettle()` when it does not (the panel renders with the final records). `onUpdate(id, record)` runs when the
+ * current channel's record changes. Returns { get(id), list(), dispose() }.
+ */
+export function followChannels(ctx, picker, { ext, current, onSelect, onSettle = () => {}, onUpdate = () => {} }) {
+  const records = new Map();
+  let ready = false;
+  const list = () =>
+    [...records.values()].sort(byOrderThenName);
+  const settle = () => {
+    const cur = current();
+    const l = list();
+    if (!cur && l.length) onSelect(l[0].id);
+    else if (cur && !records.has(cur)) onSelect(l[0]?.id ?? null);
+    else onSettle();
+  };
+  const off = ctx.kv.watch(`channel/${ext}/*`, (key, value) => {
+    const id = key.slice(`channel/${ext}/`.length);
+    if (value === undefined) records.delete(id);
+    else records.set(id, { ...value, id });
+    // The initial replay has no order; wait for its end before choosing the first channel by order.
+    picker.setChannels(list(), { notify: false, keep: !ready });
+    if (id === current()) onUpdate(id, records.get(id) ?? null);
+    if (ready) settle();
+  });
+  off.ready.then(() => {
+    ready = true;
+    settle();
+  });
+  return { get: (id) => records.get(id) ?? null, list, dispose: () => off() };
 }
 
 const sheet = (css) => {

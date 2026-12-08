@@ -9,9 +9,9 @@
  *
  * Import-mapped as `@studio/m3u`. Only the file format: playing one is @studio/sequence.
  */
-const PLAYLIST_EXT = new Set(['m3u', 'm3u8']);
+import { pathOf } from './util.js';
 
-const pathOf = (name) => String(name ?? '').split(/[?#]/)[0];
+const PLAYLIST_EXT = new Set(['m3u', 'm3u8']);
 // Paths resolve on a placeholder origin, so this works for site-relative URLs in Node too.
 const ORIGIN = 'http://playlist.invalid';
 /** `ref` resolved against `base` (a file's own URL); a site-relative result stays site-relative. */

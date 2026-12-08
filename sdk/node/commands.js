@@ -23,9 +23,9 @@
  * `commands.<id>[.description]` in the extension's catalog. A command missing from the manifest can still be
  * served (any Zenoh client may request it), but no station lists it.
  */
-import { coerce, deref } from '../../public/schema-registry.js';
+import { coerce, deref, errorsText } from '../../public/schema-registry.js';
+import { isId } from '../../public/util.js';
 
-const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
 export function createCommands(info, bus, manifest = {}, { settled } = {}) {
   const declared = manifest.commands ?? manifest; // a manifest, or a bare command map (tests)
@@ -41,7 +41,7 @@ export function createCommands(info, bus, manifest = {}, { settled } = {}) {
     if (input) {
       const res = coerce(value, input);
       if (res.errors.length) {
-        const why = res.errors.map((e) => `${e.path.join('.') || 'argument'}: ${e.rule}`).join(', ');
+        const why = errorsText(res.errors, 'argument');
         throw Object.assign(new Error(`${subject(def.id)}: invalid argument (${why})`), { code: 400 });
       }
       value = res.value;
@@ -55,7 +55,7 @@ export function createCommands(info, bus, manifest = {}, { settled } = {}) {
   const api = {
     /** Serve (or replace) one command; resolves once the endpoint is up. */
     async register({ id, run }) {
-      if (!ID_RE.test(String(id ?? ''))) throw new TypeError(`command id must match ${ID_RE}`);
+      if (!isId(id)) throw new TypeError('command id must be 1-64 letters, digits, "-" or "_", starting with a letter or digit');
       if (typeof run !== 'function') throw new TypeError(`command ${id}: run must be a function`);
       if (!declared?.[id]) console.warn(`[commands] ${subject(id)} is not declared in the manifest: it is served, but no station lists it`);
       served.get(id)?.();

@@ -18,7 +18,8 @@ import { BusClient } from '/bus-client.js';
 import { mediaKindOfFile } from '@studio/media-channel';
 import { MediaFollower } from '@studio/media-follower';
 import { playMedia } from '@studio/media-play';
-import { liveChannelOfLink, parseLink, watchRendererState } from './state.js';
+import { liveChannelOfLink, watchRendererState } from './state.js';
+import { parseLink } from '@studio/link';
 
 const q = new URLSearchParams(location.search);
 const thumbId = q.get('thumb');

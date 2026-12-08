@@ -17,6 +17,7 @@ export const icon = 'volume'; // the panel menu reads this literal (core/src/man
 export const role = 'operate';
 import { DB_FLOOR, METER_FLOOR_DB, parseMeterFrame, neutralMasterProcessor } from '../audio.js';
 import { playoutSelection } from '../selection.js';
+import { isObj, clamp } from '@studio/util';
 
 const LAYER_KEY = /^playout\/([^\/]+)\/layer\/([1-9][0-9]{0,8})\/(.+)$/;
 /** The fader law: 0 is silence, 1 is +12 dB, 0 dB at 60/72 of the travel (the same law as the Layers panel). */
@@ -83,16 +84,14 @@ const CSS = `
 }
 `;
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
 /** The fader position of a dB value; the bottom is silence, not −60 dB. */
 const volToNorm = (db) => {
   const n = Number(db);
   if (!Number.isFinite(n) || n <= VOL_MIN) return 0;
-  return clamp01((Math.min(VOL_MAX, n) - VOL_MIN) / (VOL_MAX - VOL_MIN));
+  return clamp((Math.min(VOL_MAX, n) - VOL_MIN) / (VOL_MAX - VOL_MIN));
 };
-const normToVol = (norm) => (norm <= 0.001 ? DB_FLOOR : Math.round((VOL_MIN + (VOL_MAX - VOL_MIN) * clamp01(norm)) * 10) / 10);
+const normToVol = (norm) => (norm <= 0.001 ? DB_FLOOR : Math.round((VOL_MIN + (VOL_MAX - VOL_MIN) * clamp(norm)) * 10) / 10);
 const fmtDb = (db) => {
   const n = Number(db);
   if (!Number.isFinite(n) || n <= DB_FLOOR) return '−∞';
@@ -106,7 +105,7 @@ const fmtLoud = (v) => {
   return `${n > 0 ? '+' : ''}${n.toFixed(1)}`;
 };
 /** A meter dBFS value (byte scale −60..0) as <sc-meter>'s 0..1. */
-const meterNorm = (db) => (Number.isFinite(db) ? clamp01((db - METER_FLOOR_DB) / -METER_FLOOR_DB) : 0);
+const meterNorm = (db) => (Number.isFinite(db) ? clamp((db - METER_FLOOR_DB) / -METER_FLOOR_DB) : 0);
 
 export function mount(container, ctx) {
   const { clearSelection, isSelected, selectLayer, selectMaster, selection } = playoutSelection(ctx); // the layout's selection
@@ -114,7 +113,6 @@ export function mount(container, ctx) {
   const { t } = ctx;
   const saved = ctx.state.get() ?? {};
   let channel = typeof saved.channel === 'string' && saved.channel ? saved.channel : null;
-  const channels = new Map(); // channel id → record
   const layers = new Map(); // layer number → Map(prop → value)
   const liveLayers = new Set(); // `playout/<c>/live/layers`: the layers the backend lists
   const rows = new Map(); // layer number → the row's live references
@@ -122,7 +120,6 @@ export function mount(container, ctx) {
   let meter = null; // the last parsed `playout/<c>/meter` frame
   let loudness = null;
   let offs = []; // watches and subscriptions of the selected channel
-  let channelsReady = false; // the channel watch's initial replay is complete
 
   const keyOf = (n, prop) => `playout/${channel}/layer/${n}/${prop}`;
   const masterKey = () => `playout/${channel}/master`;
@@ -458,26 +455,7 @@ export function mount(container, ctx) {
   });
 
   // Channel records feed the picker; a deletion selects the next channel by order.
-  const channelList = () => [...channels.values()].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.name ?? a.id).localeCompare(String(b.name ?? b.id)));
-  const channelsSettled = () => {
-    const list = channelList();
-    if (!channel && list.length) select(list[0].id);
-    else if (channel && !channels.has(channel)) select(list[0]?.id ?? null);
-    else render();
-  };
-  const offChannels = ctx.kv.watch('channel/playout/*', (key, value) => {
-    const id = key.slice('channel/playout/'.length);
-    if (value === undefined) channels.delete(id);
-    else channels.set(id, { ...value, id });
-    picker.setChannels(channelList(), { notify: false, keep: !channelsReady });
-    // The initial replay has no order: wait for its end before choosing, or an auxiliary channel delivered
-    // first would become the selection and its (possibly empty) layer set would stay.
-    if (channelsReady) channelsSettled();
-  });
-  offChannels.ready.then(() => {
-    channelsReady = true;
-    channelsSettled();
-  });
+  ctx.ui.followChannels(ctx, picker, { ext: 'playout', current: () => channel, onSelect: select, onSettle: render });
   ctx.backend.onChange((up) => {
     root.classList.toggle('offline', !up);
     offline.hidden = up;

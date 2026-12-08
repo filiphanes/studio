@@ -22,6 +22,8 @@
  * to Chrome (window bounds or --window-position).
  */
 
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
 export const MODES = ['fullscreen', 'kiosk', 'window'];
 export const BROWSERS = ['auto', 'chrome', 'edge', 'chromium', 'brave', 'firefox', 'safari'];
 
@@ -30,7 +32,6 @@ export const DEFAULT_PLAN = {
   items: [],
 };
 
-const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const num = (v, fallback) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : fallback;
@@ -78,7 +79,7 @@ export function normalizeScreen(screen, index = 0) {
 export function normalizeScreens(list) {
   const out = [];
   for (const raw of Array.isArray(list) ? list : []) {
-    if (!isObject(raw)) continue;
+    if (!isObj(raw)) continue;
     const width = Number(raw.width);
     const height = Number(raw.height);
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) continue;
@@ -154,14 +155,14 @@ export function screenBounds(screen, mode = 'fullscreen') {
 }
 
 export function normalizeItem(raw, index = 0) {
-  if (!isObject(raw)) return null;
+  if (!isObj(raw)) return null;
   const id = str(raw.id, 64).trim();
   if (!id) return null;
   return {
     id,
     name: str(raw.name, 60).trim() || id || `Window ${index + 1}`,
     url: str(raw.url, 2000).trim(),
-    screen: isObject(raw.screen) ? normalizeScreen(raw.screen, raw.screen.index ?? index) : null,
+    screen: isObj(raw.screen) ? normalizeScreen(raw.screen, raw.screen.index ?? index) : null,
     mode: MODES.includes(raw.mode) ? raw.mode : 'fullscreen',
     browser: BROWSERS.includes(raw.browser) ? raw.browser : 'auto',
     auto: raw.auto !== false,
@@ -169,7 +170,7 @@ export function normalizeItem(raw, index = 0) {
 }
 
 export function normalizePlan(raw) {
-  const p = isObject(raw) ? raw : {};
+  const p = isObj(raw) ? raw : {};
   const seen = new Set();
   const items = (Array.isArray(p.items) ? p.items.map((item, index) => normalizeItem(item, index)).filter(Boolean) : []).filter((item) =>
     seen.has(item.id) ? false : (seen.add(item.id), true),
@@ -182,7 +183,7 @@ export function normalizePlan(raw) {
 
 /** Window channel records ([[id, record]]) → the plan the manager follows, ordered by `order`, then name. */
 export function planFromChannels(entries, startDelayMs) {
-  const list = (Array.isArray(entries) ? entries : []).filter(([, rec]) => isObject(rec));
+  const list = (Array.isArray(entries) ? entries : []).filter(([, rec]) => isObj(rec));
   list.sort(([a, x], [b, y]) => num(x.order, Infinity) - num(y.order, Infinity) || str(x.name || a).localeCompare(str(y.name || b)));
   return normalizePlan({ startDelayMs, items: list.map(([id, rec]) => ({ ...rec, id })) });
 }

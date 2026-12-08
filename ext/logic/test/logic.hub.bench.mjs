@@ -32,6 +32,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { NativeSession } from '../../../sdk/node/zenoh/session.js';
+import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -43,7 +44,6 @@ class Done extends Error {}
 const ITER = QUICK ? 60 : 200;
 const LOAD_MS = QUICK ? 1000 : 2000;
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const now = () => performance.now();
 const pct = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
 const r3 = (n) => (n == null ? null : Number(n.toFixed(3)));
@@ -52,31 +52,7 @@ const stats = (samples) => {
   return { p50: r3(pct(s, 0.5)), p95: r3(pct(s, 0.95)), max: r3(s.at(-1)) };
 };
 
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
-  });
-}
 
-async function until(fn, { timeout = 15_000, interval = 20, what = 'condition' } = {}) {
-  const end = Date.now() + timeout;
-  let last;
-  while (Date.now() < end) {
-    try {
-      last = await fn();
-      if (last) return last;
-    } catch (err) {
-      last = err;
-    }
-    await wait(interval);
-  }
-  throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
-}
 
 /** CPU time of a process in µs (ps: [[dd-]hh:]mm:ss.cc). */
 function cpuUs(pid) {

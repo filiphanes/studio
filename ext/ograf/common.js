@@ -5,36 +5,38 @@
  * renderer), so a source picked in Sources or the Compositor opens in the Inspector of the same layout.
  */
 import { linkRecords, linkTargets, onSchemasChange } from '@studio/schemas';
-import { dataKey, linkKey, paramKey, parseLink, watchRenderers, watchRendererState } from './state.js';
+import { parseLink } from '@studio/link';
+import { dataKey, linkKey, paramKey, watchRenderers, watchRendererState } from './state.js';
 
 export const RENDERER_PAGE = '/ext/ograf/renderer.html';
 
 /** Sources of a renderer state, sorted bottom → top by their layer number (state.js assembleRenderer). */
 export const sourcesOf = (state) => state?.layers ?? [];
 
-function readPref(k) {
-  if (typeof localStorage === 'undefined') return null;
+// The renderer new graphics load onto while no source is selected: a view preference of this browser (the
+// one persisted bit), never the layout's selection, so an automatic fix-up cannot take the Inspector away.
+// It is not panel state: nothing is kept at module scope, every panel reads the browser's value and follows
+// the same event when another panel changes it.
+const RENDERER_PREF_KEY = 'ograf.renderer';
+const RENDERER_PREF_EVENT = 'ograf:renderer-pref';
+
+function readRendererPref() {
+  if (typeof localStorage === 'undefined') return 'main';
   try {
-    return localStorage.getItem(k);
+    return localStorage.getItem(RENDERER_PREF_KEY) || 'main';
   } catch {
-    return null;
+    return 'main';
   }
 }
 
-// The renderer new graphics load onto while no source is selected: a view preference of this browser (the
-// one persisted bit), never the layout's selection, so an automatic fix-up cannot take the Inspector away.
-let rendererPref = readPref('ograf.renderer') ?? 'main';
-const prefSubs = new Set();
-const setRendererPref = (id) => {
-  if (!id || id === rendererPref) return;
-  rendererPref = id;
+function writeRendererPref(id) {
   try {
-    localStorage.setItem('ograf.renderer', id);
+    localStorage.setItem(RENDERER_PREF_KEY, id);
   } catch {
     /* private mode */
   }
-  for (const fn of [...prefSubs]) fn();
-};
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(RENDERER_PREF_EVENT, { detail: id }));
+}
 
 export const SOURCE_KIND = 'ograf.source';
 
@@ -44,23 +46,33 @@ export const SOURCE_KIND = 'ograf.source';
  * `on(fn)` after any OGraf selection or renderer change (released with the panel).
  */
 export function ografSelection(ctx) {
+  let pref = readRendererPref(); // this panel's view of the browser preference, kept in step by the event
   const get = () => {
     const s = ctx.selection.get('ograf');
-    return s.kind === SOURCE_KIND ? { renderer: s.channel ?? rendererPref, instanceId: s.id ?? null, graphicId: s.graphicId ?? null } : { renderer: rendererPref, instanceId: null, graphicId: null };
+    return s.kind === SOURCE_KIND ? { renderer: s.channel ?? pref, instanceId: s.id ?? null, graphicId: s.graphicId ?? null } : { renderer: pref, instanceId: null, graphicId: null };
   };
   return {
     get,
     set(patch = {}) {
       const next = { ...get(), ...patch };
-      if ('renderer' in patch) setRendererPref(next.renderer);
+      if (patch.renderer && patch.renderer !== pref) {
+        pref = next.renderer;
+        writeRendererPref(pref);
+      }
       if (next.instanceId) ctx.selection.set({ kind: SOURCE_KIND, channel: next.renderer, id: next.instanceId, graphicId: next.graphicId ?? null });
       else if ('instanceId' in patch && ctx.selection.get('ograf').kind === SOURCE_KIND) ctx.selection.clear('ograf');
     },
     on(fn) {
       const offSel = ctx.selection.on((_cur, { ext }) => ext === 'ograf' && fn(get()));
-      const onPref = () => fn(get());
-      prefSubs.add(onPref);
-      const off = () => (offSel(), prefSubs.delete(onPref));
+      const onPref = (e) => {
+        pref = e?.detail ?? readRendererPref();
+        fn(get());
+      };
+      if (typeof window !== 'undefined') window.addEventListener(RENDERER_PREF_EVENT, onPref);
+      const off = () => {
+        offSel();
+        if (typeof window !== 'undefined') window.removeEventListener(RENDERER_PREF_EVENT, onPref);
+      };
       ctx.addDisposer?.(off);
       return off;
     },

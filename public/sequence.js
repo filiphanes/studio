@@ -14,13 +14,13 @@
 import { mediaKindOfFile } from './media-channel.js';
 import { isM3uFile, parseM3u, resolveUrl } from './m3u.js';
 import { isRundownFile, parseRundown, TRANSITIONS } from './rundown-format.js';
+import { pathOf } from './util.js';
 
 /** The length an image gets when neither the playlist nor the player names one (seconds). */
 export const DEFAULT_IMAGE_SECONDS = 5;
 export const DEFAULT_TRANSITION_MS = 800;
 const MIN_SECONDS = 0.04; // one frame: a zero length must not stall a timeline walk
 
-const pathOf = (name) => String(name ?? '').split(/[?#]/)[0];
 const transitionOf = (v) => (TRANSITIONS.includes(v) ? v : null);
 const msOf = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Math.max(0, Number(v)));
 

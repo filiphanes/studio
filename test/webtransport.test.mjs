@@ -12,7 +12,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { CHROME, cdp, freePort, ROOT, BIN, until, wait } from '../ext/playout/test/helpers/browser-harness.mjs';
+import { BIN, CHROME, cdp, freePort, ROOT, until, wait } from './helpers/browser-harness.mjs';
 import { NativeSession } from '../sdk/node/zenoh/session.js';
 
 function freeUdpPort() {

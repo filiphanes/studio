@@ -1,7 +1,7 @@
 /**
  * Logic backend: rules with declared inputs and outputs (ext/logic/backend.js createLogicEngine on the backend's
  * native Zenoh session) react to KV and bus values, answer test/run and dry-run queries, and parameter links
- * (public/param-links.js linkRule) read and merge record fields. Runs a real hub in a scratch home; no browser.
+ * (public/link-rule.js linkRule) read and merge record fields. Runs a real hub in a scratch home; no browser.
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -13,37 +13,13 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
-import { linkRule } from '../../../public/param-links.js';
+import { linkRule } from '../../../public/link-rule.js';
+import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
-  });
-}
 
-async function until(fn, { timeout = 15_000, interval = 50, what = 'condition' } = {}) {
-  const end = Date.now() + timeout;
-  let last;
-  while (Date.now() < end) {
-    try {
-      last = await fn();
-      if (last) return last;
-    } catch (err) {
-      last = err;
-    }
-    await wait(interval);
-  }
-  throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
-}
 
 async function startHub() {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-logic-'));

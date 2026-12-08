@@ -3,7 +3,8 @@
  * become one updateAction; the startup replay is collected in `restored` and becomes the composition.
  */
 import { notFound, badRequest } from '../../../sdk/node/ext-http.js';
-import { decodeToken, parseLink, sourcePrefix } from '../state.js';
+import { decodeToken, sourcePrefix } from '../state.js';
+import { parseLink } from '../../../public/link.js';
 
 export function createParameters(ctx, og) {
   const { warn } = ctx;

@@ -28,13 +28,12 @@
 import { canon } from './canon.js';
 import { LAYER_RE } from './interface.js';
 import { stronglyConnected } from './routes.js';
+import { isObj, num } from '../../../public/util.js';
 
 /** The KV keys this module writes. */
 export const liveKey = (channel) => `playout/${channel}/live`;
 export const tallyKey = (input) => `playout/input/${input}/tally`;
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const num = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const EMPTY = new Set();
 

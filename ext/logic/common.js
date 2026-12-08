@@ -1,15 +1,13 @@
 /**
- * Shared by the Logic panel and its backend tests: rule keys, the empty rule, the rule check and value labels.
- * The engine itself lives in backend.js (createLogicEngine), the panel help explains the format:
+ * Shared by the Logic panel and its backend tests: the empty rule, the rule check and value labels.
+ * The engine itself lives in backend.js (createLogicEngine), the panel help explains the format, and the
+ * rule keys and the record format of a parameter link live in public/link-rule.js:
  *
  *   { name, enabled, in: { <alias>: "<key>" | ["<key>", <default>] }, out: { <alias>: "<key>" }, code }
  *
  * A key is a KV key, or `bus:<key>` for a bus key. The code reads inp.<alias>, writes out.<alias> (undefined
  * writes nothing) and may keep values in `state` between runs; `now` is the hub clock in ms.
  */
-export const RULE_PREFIX = 'logic/rule/';
-
-export const ruleKey = (id) => `${RULE_PREFIX}${id}`;
 
 /** A fresh, disabled rule. The editor is the only place code is authored. */
 export function emptyRule(name = 'New function') {

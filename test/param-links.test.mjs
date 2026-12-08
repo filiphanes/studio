@@ -4,7 +4,8 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createParamLinks, drives, linkRule, linkRuleId, parseParamLink } from '../public/param-links.js';
+import { createParamLinks, parseParamLink } from '../public/param-links.js';
+import { drives, linkRule, linkRuleId } from '../public/link-rule.js';
 
 test('addresses: a KV key, optionally with a dotted field path', () => {
   assert.deepEqual(parseParamLink('lyrics/live#text'), { key: 'lyrics/live', path: 'text' });

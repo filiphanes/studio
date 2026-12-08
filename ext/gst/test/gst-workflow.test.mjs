@@ -19,10 +19,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
+import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const HUB = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function engineBinary() {
   if (process.env.GST_HOST_BIN) return path.resolve(process.env.GST_HOST_BIN);
@@ -43,31 +43,7 @@ const CONSUMER_KEY = 'gst/consumer/out=test=frames';
 const RUNTIME_KEY = 'gst/channel/test/layer/1';
 const LIMIT = { hub: 15_000, online: 10_000, engine: 30_000, playing: 15_000, restart: 15_000, disable: 10_000 };
 
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
-  });
-}
 
-async function until(fn, { timeout = 10_000, interval = 50, what = 'condition' } = {}) {
-  const end = Date.now() + timeout;
-  let last;
-  while (Date.now() < end) {
-    try {
-      last = await fn();
-      if (last) return last;
-    } catch (err) {
-      last = err;
-    }
-    await wait(interval);
-  }
-  throw new Error(`timed out after ${timeout} ms waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
-}
 
 const alive = (pid) => {
   try {

@@ -25,6 +25,8 @@
  * with the grid and the overlay composited by the engine; the Multiview panel shows that same WHEP picture.
  */
 
+const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+
 /** The layer that carries `overlay.html` when a grid is built with `overlay: true` (cells are 1…16, the stinger owns 2000+). */
 export const OVERLAY_LAYER = 17;
 
@@ -91,7 +93,6 @@ export function layoutCells(name) {
 /** How many cells a layout has, or 0 for an unknown name. */
 export const cellCount = (name) => (isLayout(name) ? LAYOUTS[name].length : 0);
 
-const isObj = (value) => value != null && typeof value === 'object' && !Array.isArray(value);
 
 /** Whether a producer is the multiview overlay page (`overlay.html`, with any query): it must not label itself. */
 export const isOverlayPage = (producer) =>

@@ -22,8 +22,8 @@
  */
 
 import { layerProducerId } from './names.js';
+import { isObj } from '../../../public/util.js';
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const isChannel = (v) => typeof v === 'string' && v !== '';
 
 /** Whether the route reads the whole routed channel (`ch=`), background included. */

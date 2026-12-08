@@ -53,6 +53,7 @@ import { parseRundown, serializeRundown } from '../../public/rundown-format.js';
 import { addressKind, makeAddressCheck, normalizeAddress, normalizeList, targetOf } from './address.js';
 import { cueKit, firstChannel, hintsKit, newCueId } from './cues.js';
 import { idFrom, isValidKey, matchKey } from '../../public/keyexpr.js';
+import { isObj } from '../../public/util.js';
 
 const isValidAddress = makeAddressCheck(isValidKey);
 
@@ -291,7 +292,6 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     manifests.set(id, { rev, data });
     return data;
   };
-  const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
   const cueItems = async () => {
     await Promise.all(watched.map((w) => w.ready));
     const enabled = [...statuses].filter(([, st]) => st?.enabled !== false);
@@ -299,7 +299,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     const entries = [];
     enabled.forEach(([extension], i) => {
       const point = loaded[i]?.contributes?.['rundown.cue'];
-      if (isObject(point)) for (const [id, entry] of Object.entries(point)) if (isObject(entry)) entries.push({ ...entry, extension, id });
+      if (isObj(point)) for (const [id, entry] of Object.entries(point)) if (isObj(entry)) entries.push({ ...entry, extension, id });
     });
     return cueItemsFrom(entries, { channelOf: (ext) => firstChannel(channels, ext) });
   };

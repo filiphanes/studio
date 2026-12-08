@@ -23,9 +23,8 @@
  */
 import { MEDIA_DEFAULTS, mediaEnded, mediaKindOfFile, mediaLimit } from '../../../public/media-channel.js';
 import { inputProducerId, layerProducerId } from './names.js';
+import { isObj, num } from '../../../public/util.js';
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const num = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 const bool = (v, fallback) => (typeof v === 'boolean' ? v : fallback);
 
 /** The transport key of a layer side's producer graph. */

@@ -1,0 +1,190 @@
+/**
+ * Shared test harness: the hub executable, a scratch hub on ephemeral ports, one headless Chromium page
+ * driven over CDP, and the polling helpers around them. Zero dependencies, plain Node ESM.
+ *
+ * `startHub` always runs from its own `STUDIO_HOME` with ephemeral ports (the checkout's data/ is never
+ * used); `setup(home)` prepares files or extra extensions before it starts and `env` adds variables.
+ */
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+export const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+export const CHROME =
+  process.env.CHROME_BIN ??
+  (fs.existsSync('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
+    ? '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser'
+    : fs.existsSync('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
+      ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+      : null);
+
+export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+    srv.on('error', reject);
+  });
+}
+
+export async function until(fn, { timeout = 15_000, interval = 100, what = 'condition' } = {}) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    try {
+      last = await fn();
+      if (last) return last;
+    } catch (err) {
+      last = err;
+    }
+    await wait(interval);
+  }
+  throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
+}
+
+const KEY_CODES = { Escape: 27, Enter: 13, Tab: 9, ArrowDown: 40, ArrowUp: 38, Digit1: 49, Digit2: 50, Digit3: 51 };
+
+export function cdp(wsUrl, { width = 1720, height = 980 } = {}) {
+  let seq = 0;
+  const pending = new Map();
+  const errors = [];
+  const warnings = [];
+  const ws = new WebSocket(wsUrl);
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result);
+    } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
+      errors.push(msg.params.args.map((a) => a.value ?? a.description ?? '').join(' '));
+    } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'warning') {
+      warnings.push(msg.params.args.map((a) => a.value ?? a.description ?? '').join(' '));
+    } else if (msg.method === 'Runtime.exceptionThrown') {
+      errors.push(msg.params.exceptionDetails.text + ' ' + (msg.params.exceptionDetails.exception?.description ?? ''));
+    }
+  };
+  const send = async (method, params = {}) => {
+    await ready;
+    return new Promise((resolve, reject) => {
+      const id = ++seq;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  };
+  const ready = new Promise((resolve, reject) => {
+    ws.onopen = () => resolve();
+    ws.onerror = () => reject(new Error(`CDP connect failed: ${wsUrl}`));
+  });
+  return {
+    errors: () => errors,
+    warnings: () => warnings,
+    send,
+    async init() {
+      await ready;
+      await send('Runtime.enable');
+      await send('Page.enable');
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      return this;
+    },
+    navigate: (url) => send('Page.navigate', { url }),
+    reload: () => send('Page.reload', { ignoreCache: false }),
+    addInitScript: (source) => send('Page.addScriptToEvaluateOnNewDocument', { source }),
+    resize: (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }),
+    mouse(type, x, y, { buttons = 1 } = {}) {
+      return send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 });
+    },
+    /** Press and release a mouse button at a point (a right press fires `contextmenu` before the release). */
+    async click(x, y, button = 'left') {
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: 1 });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: 1 });
+    },
+    async key(key) {
+      const code = KEY_CODES[key] ?? 0;
+      const actual = key.startsWith('Digit') ? key.slice(5) : key;
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: actual, code: key.startsWith('Digit') ? key : undefined, windowsVirtualKeyCode: code });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: actual, code: key.startsWith('Digit') ? key : undefined, windowsVirtualKeyCode: code });
+    },
+    async eval(expr) {
+      const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+      if (res.exceptionDetails) throw new Error(`page threw: ${res.exceptionDetails.exception?.description ?? res.exceptionDetails.text}`);
+      return res.result.value;
+    },
+    async shot(name) {
+      if (!process.env.SHOTS) return;
+      const res = await send('Page.captureScreenshot', { format: 'png' });
+      await fsp.mkdir(path.resolve(process.env.SHOTS), { recursive: true });
+      await fsp.writeFile(path.join(path.resolve(process.env.SHOTS), `${name}.png`), Buffer.from(res.data, 'base64'));
+    },
+    close: () => ws.close(),
+  };
+}
+
+/**
+ * Start the hub executable on a scratch home seeded with `seed` as `data/state.json` (format 2), retrying a
+ * couple of times (a port can be taken between `freePort` and the listen). `setup(home)` prepares anything else
+ * the test needs before the hub starts; `env` overrides environment variables (or is a function of the home
+ * folder); `home` reuses an existing folder. `stop({ keep })` is safe to call more than once.
+ */
+export async function startHub({ seed = {}, prefix = 'studio-test-', env = {}, setup, format = 2, home: reuse, attempts = 3 } = {}, attempt = 0) {
+  const home = reuse ?? (await fsp.mkdtemp(path.join(os.tmpdir(), prefix)));
+  if (seed && Object.keys(seed).length) {
+    await fsp.mkdir(path.join(home, 'data'), { recursive: true });
+    const state = { savedAt: new Date().toISOString(), kv: seed };
+    if (format) state.format = format;
+    await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify(state));
+  }
+  if (setup) await setup(home);
+  const port = await freePort();
+  let log = '';
+  let hub = null;
+  try {
+    hub = spawn(BIN, [], {
+      env: {
+        ...process.env,
+        PORT: String(port),
+        ZENOH_PORT: '0',
+        ZENOH_WS_PORT: '0',
+        ZENOH_REST_PORT: '0',
+        ZENOH_SCOUTING: '0',
+        STUDIO_MDNS: '0',
+        STUDIO_ROOT: ROOT,
+        STUDIO_HOME: home,
+        ...(typeof env === 'function' ? env(home) : env),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    hub.stdout.on('data', (d) => (log += String(d)));
+    hub.stderr.on('data', (d) => (log += String(d)));
+    await until(async () => (await fetch(`http://127.0.0.1:${port}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
+  } catch (err) {
+    if (hub?.exitCode == null) hub?.kill('SIGKILL');
+    if (!reuse) await fsp.rm(home, { recursive: true, force: true });
+    if (attempt + 1 < attempts) return startHub({ seed, prefix, env, setup, format, home: reuse, attempts }, attempt + 1);
+    throw new Error(`${err.message}\n${log}`);
+  }
+  return {
+    home,
+    port,
+    logs: () => log,
+    async stop({ keep = false } = {}) {
+      if (hub.exitCode == null) {
+        hub.kill('SIGINT');
+        await Promise.race([once(hub, 'exit'), wait(3000)]);
+        if (hub.exitCode == null) hub.kill('SIGKILL');
+      }
+      if (!keep) await fsp.rm(home, { recursive: true, force: true });
+    },
+  };
+}

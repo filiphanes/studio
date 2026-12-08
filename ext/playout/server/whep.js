@@ -22,7 +22,8 @@
  * dependency object (`put`, `deleteKey`, `request`, `waitForGraph`, `status`) so the tests use a fake bus
  * and KV. `whepRoutes` is the route table for the SDK's `ext-http` router (`sdk/node/ext-http.js`).
  */
-import { ID_RE, LAYER_RE } from './interface.js';
+import { LAYER_RE } from './interface.js';
+import { isId } from '../../../public/util.js';
 import { AUDIO_TYPES, chooseEncoder, encoderElement, ENCODERS, GraphError, hasElement, OWNER } from './templates.js';
 
 /** The hub mount the manifest declares. */
@@ -49,11 +50,11 @@ export function parseTarget(spec) {
   const raw = String(spec ?? '').replace(/^\/+|\/+$/g, '');
   if (!raw) return null;
   const parts = raw.split('/');
-  if (parts.length === 1 && parts[0] !== 'input' && ID_RE.test(parts[0])) return { kind: 'channel', channel: parts[0], path: raw };
-  if (parts.length === 2 && parts[0] === 'input' && ID_RE.test(parts[1])) return { kind: 'input', input: parts[1], path: raw };
+  if (parts.length === 1 && parts[0] !== 'input' && isId(parts[0])) return { kind: 'channel', channel: parts[0], path: raw };
+  if (parts.length === 2 && parts[0] === 'input' && isId(parts[1])) return { kind: 'input', input: parts[1], path: raw };
   if (
     (parts.length === 2 || parts.length === 3) &&
-    ID_RE.test(parts[0]) &&
+    isId(parts[0]) &&
     LAYER_RE.test(parts[1]) &&
     (parts.length === 2 || parts[2] === 'next')
   ) {

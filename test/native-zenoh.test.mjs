@@ -19,10 +19,10 @@ import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
 import { intersects } from '../public/keyexpr.js';
 import { NativeSession } from '../sdk/node/zenoh/session.js';
+import { until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const td = new TextDecoder();
 
 function freeTcpPort() {
@@ -47,19 +47,6 @@ function freeUdpPort() {
   });
 }
 
-async function until(fn, { timeout = 10_000, what = 'condition' } = {}) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    try {
-      const v = await fn();
-      if (v) return v;
-    } catch {
-      /* retry */
-    }
-    await wait(25);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
 
 async function startHub() {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-native-'));

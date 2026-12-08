@@ -3,7 +3,8 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { screenBounds } from '../plan.js';
-import { exists, isObject } from './util.js';
+import { exists } from './util.js';
+import { isObj } from '../../../public/util.js';
 
 const isBrave = (browser) =>
   !!browser && (browser.id === 'brave' || /brave/i.test(browser.name ?? '') || /brave/i.test(browser.path ?? ''));
@@ -22,12 +23,12 @@ export async function seedBraveProfile(profile, browser) {
     let state = {};
     try {
       const parsed = JSON.parse(await fsp.readFile(file, 'utf8'));
-      if (isObject(parsed)) state = parsed;
+      if (isObj(parsed)) state = parsed;
     } catch {
       /* a new profile has no Local State yet */
     }
-    const brave = isObject(state.brave) ? state.brave : (state.brave = {});
-    const p3a = isObject(brave.p3a) ? brave.p3a : (brave.p3a = {});
+    const brave = isObj(state.brave) ? state.brave : (state.brave = {});
+    const p3a = isObj(brave.p3a) ? brave.p3a : (brave.p3a = {});
     p3a.notice_acknowledged = true;
     await fsp.writeFile(file, JSON.stringify(state));
     return true;

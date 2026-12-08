@@ -3,7 +3,8 @@
  * backend offline, the gst extension not running (`ext/gst`, `missing` when it is not installed), or the mixer
  * rendering in software (`gst/status` field `gpu.software`). An empty string when all is well.
  */
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+
+import { isObj } from '@studio/util';
 
 export function engineNotice(t, { online, ext, status }) {
   if (!online) return t('offline');

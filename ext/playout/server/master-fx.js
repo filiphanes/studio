@@ -15,8 +15,8 @@
  * derive.js writes from the layer machine's transition. Pure: no I/O, no clock.
  */
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const clamp01 = (v) => Math.min(1, Math.max(0, v));
+import { isObj, clamp } from '../../../public/util.js';
+
 
 /**
  * The eleven effects by their `transition.style` / `master-fx` name. `base` is the pad transition that
@@ -66,7 +66,7 @@ export function channelFx(plans) {
     const layer = Number(plan.layer) || 0;
     const duration = Number(transition.duration);
     const running = mixer.phase === 'run' && duration > 0 && Number.isFinite(mixer.at);
-    const position = clamp01(Number(transition.position));
+    const position = clamp(Number(transition.position));
     const manual = mixer.phase === 'manual' && position > 0 && position < 1;
     if (!running && !manual) continue;
     if (best && layer < best.layer) continue;
@@ -93,7 +93,7 @@ export function masterFxGroup(fx) {
   return {
     values: {
       'master-fx': mode,
-      'master-fx-progress': mode === 'none' ? 0 : running ? 0 : clamp01(Number(fx.position) || 0),
+      'master-fx-progress': mode === 'none' ? 0 : running ? 0 : clamp(Number(fx.position) || 0),
       'master-fx-start': running ? Number(fx.startedAt) : 0,
       'master-fx-duration': running ? Number(fx.duration) : 0,
       'master-fx-intensity': 1,

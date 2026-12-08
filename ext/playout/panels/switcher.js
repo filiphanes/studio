@@ -19,6 +19,7 @@ import { schemaFor } from '@studio/schemas';
 import { ease } from '../easing.js';
 import { createPreview } from '../preview.js';
 import { canon } from '../server/canon.js';
+import { isObj, clamp } from '@studio/util';
 
 const PREVIEW_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const DEFAULT_TRANSITION = { style: 'mix', duration: 500, easing: 'linear' };
@@ -59,8 +60,6 @@ const CSS = `
 @container (max-height: 420px) { .sw-previews { display:none; } }
 `;
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const integer = (v, fallback, min = 1) => (Number.isInteger(v) && v >= min ? v : fallback);
 
 /** A stable text for a producer without its take-only fields, so equal sources compare equal. */
@@ -88,12 +87,10 @@ export function mount(el, ctx) {
     black: integer(saved.black, 1000),
     showPreview: saved.showPreview !== false,
   };
-  const channels = new Map(); // channel id → record
   const inputs = new Map(); // input id → record
   const layers = new Map(); // layer number → Map(prop → value)
   const keyRefs = new Map(); // key layer → { el, label }
   let watchOff = null;
-  let channelsReady = false; // the channel watch's initial replay is complete
   let sourceList = []; // [{ id, label, producer, colour? }]
   let sourceRefs = []; // [{ source, program, preview }]
   let transitionValue = { ...DEFAULT_TRANSITION };
@@ -353,7 +350,7 @@ export function mount(el, ctx) {
 
   function writeMix(value) {
     if (!model.channel) return;
-    write(mixKey(), clamp01(Number(value) || 0), { latest: true });
+    write(mixKey(), clamp(Number(value) || 0), { latest: true });
   }
 
   // ── transition (the bus layer's default; swap keeps the old program on preview) ──
@@ -447,10 +444,10 @@ export function mount(el, ctx) {
     const tr = live?.transition;
     if (isObj(tr) && tr.manual !== true && Number.isFinite(tr.startedAt) && Number(tr.duration) > 0) {
       const t = Math.min(1, Math.max(0, (ctx.bus.now() - tr.startedAt) / Number(tr.duration)));
-      return clamp01(ease(tr.easing, t));
+      return clamp(ease(tr.easing, t));
     }
     const mix = busProps()?.get('mix');
-    return clamp01(Number(mix) || 0);
+    return clamp(Number(mix) || 0);
   }
 
   function updateTbar() {
@@ -629,27 +626,12 @@ export function mount(el, ctx) {
   }
 
   // ── watches: channels, inputs and the selected channel's layers ──
-  const channelList = () => [...channels.values()].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.name ?? a.id).localeCompare(String(b.name ?? b.id)));
-  const channelsSettled = () => {
-    const list = channelList();
-    if (!model.channel && list.length) selectChannel(list[0].id);
-    else if (model.channel && !channels.has(model.channel)) selectChannel(list[0]?.id ?? null);
-    else updateAll();
-  };
-  const offChannels = ctx.kv.watch('channel/playout/*', (key, value) => {
-    const id = key.slice('channel/playout/'.length);
-    if (value === undefined) channels.delete(id);
-    else channels.set(id, { ...value, id });
-    picker.setChannels(channelList(), { notify: false, keep: !channelsReady });
-    // The initial replay has no order; wait for its end before choosing the first channel by order.
-    if (channelsReady) {
-      if (!model.channel || !channels.has(model.channel)) channelsSettled();
-      else if (id === model.channel) updateAll();
-    }
-  });
-  offChannels.ready.then(() => {
-    channelsReady = true;
-    channelsSettled();
+  ctx.ui.followChannels(ctx, picker, {
+    ext: 'playout',
+    current: () => model.channel,
+    onSelect: selectChannel,
+    onSettle: updateAll,
+    onUpdate: () => updateAll(),
   });
 
   ctx.kv.watch('playout/input/*', (key, value) => {

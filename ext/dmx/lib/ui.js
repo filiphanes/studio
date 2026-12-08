@@ -7,8 +7,9 @@ import { deref, emptyValue, isReadOnly } from '@studio/schema-registry';
 import { schemaFor, schemaT } from '@studio/schemas';
 import { executeCommand, suggest } from './command.js';
 import { channelsOf, cueKey, fmtCue, get, list, progKey, recordKey } from './model.js';
-import { currentOf, nextCueId, prevCueId } from './sequencer.js';
+import { nextCueId, prevCueId } from './sequencer.js';
 import { paint } from './thumbs.js';
+import { isObj } from '@studio/util';
 
 // ───────────────────────── styles ─────────────────────────
 
@@ -383,8 +384,6 @@ export function commandLine(ctx, show, sel, { placeholder = '' } = {}) {
 
 // ───────────────────────── references in schema forms ─────────────────────────
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-
 /**
  * A schema in which every field declaring `x-ui.ref: "<kind>"` (a fixture, a channel type, a group…) is a select
  * of that kind's records, labelled `<id> · <name>`. Returns { schema, t }: the translator resolves the generated
@@ -532,7 +531,7 @@ export function newRecord(model, kind, id, t) {
 /** A cue record from a cuelist's defaults. */
 export const newCue = (model, cl, values = [], name = '') => ({ name, fadeSec: get(model, 'cuelist', cl)?.fadeSec ?? 1, delaySec: 0, autoFollowSec: 0, timeSec: 0, values });
 
-export { currentOf, nextCueId, prevCueId };
+export { nextCueId, prevCueId };
 
 /**
  * A new item of a record's list, ready to be written: the schema's defaults plus a real reference in every

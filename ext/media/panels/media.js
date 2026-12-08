@@ -8,6 +8,7 @@
 export const icon = 'media'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'browse';
 import { idFrom } from '@studio/keyexpr';
+import { contributions, onExtensionsChange } from '@studio/extensions';
 import { iconEl } from '@studio/ui-kit';
 import {
   MEDIA_CHANNEL_KINDS,
@@ -23,6 +24,7 @@ import { isM3uFile } from '@studio/m3u';
 import { DEFAULT_IMAGE_SECONDS, loadPlaylist, loadSequence, playlistSeconds, playlistTitle } from '@studio/sequence';
 import { probeDuration } from '@studio/media-play';
 import { formatDuration } from '@studio/schema-form';
+import { clamp } from '@studio/util';
 import { MIN_TRIM, createTimeline, round1 } from '../timeline.js';
 
 const CSS = `
@@ -121,8 +123,6 @@ export function mount(el, ctx) {
   let thumbObserver = null;
   let thumbStarts = new WeakMap(); // card element → the queueing step its observation runs
   let disposed = false;
-
-  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
   const channel = () => channels.val.find((c) => c.id === channelId) ?? null;
   const chId = () => `media/${channelId}`;
@@ -713,12 +713,19 @@ export function mount(el, ctx) {
   // ── playlists ───────────────────────────────────────────────────────
   // A playlist is a rundown (files/rundown/<id>.rundown.json, the Rundown's file) whose cues each show an image or a
   // video, each going on at its end: the OGraf Playlist graphic plays it with its transitions and loop, and GO plays it
-  // on the media channel. Here they are made (a folder, the files in view, a file's menu: `rundown/create`), shown at
-  // the top of the library, and appended to (`rundown/add`); their cues are edited where every rundown is, in the
-  // Rundown panel and the cue editor. An M3U file in the library imports as one. Which rundowns are playlists, and
-  // where their files are, the Rundown says (`rundown/lists { media: true }`, again on `event/rundown/lists`): this
-  // panel never reads or writes its records.
+  // on the media channel. Here they are made (a folder, the files in view, a file's menu), shown at the top of the
+  // library, and appended to; their cues are edited where every rundown is, in the Rundown panel and the cue editor.
+  // An M3U file in the library imports as one. Which rundowns are playlists, and where their files are, the provider
+  // says: this panel names no extension, it uses the service one declares for `media.playlists` (the Rundown does,
+  // in its manifest: list/create/append/remove requests, its lists event and its ready pattern) and never reads or
+  // writes rundown records.
   let lists = []; // [{ id, name, url, cues, loop }]
+  const playlistApi = () => contributions('media.playlists')[0] ?? null;
+  const playlistCall = (op, arg) => {
+    const api = playlistApi();
+    if (!api?.[op]) return Promise.reject(new Error(t('playlist.noService')));
+    return ctx.bus.request(api[op], arg);
+  };
   const playlists = () => lists;
   const nameOfList = (rec) => rec?.name || rec?.id || '';
   const m3uEntries = () => entries.val.filter((x) => !isDir(x) && isM3uFile(x.name));
@@ -786,7 +793,7 @@ export function mount(el, ctx) {
     if (!base) return null;
     try {
       const cues = await Promise.all(list.map((x) => (x.entry ? cueOf(x.entry, x.duration) : cueOf(x))));
-      const res = await ctx.bus.request('rundown/create', { name: base, loop: true, cues });
+      const res = await playlistCall('create', { name: base, loop: true, cues });
       ctx.toast?.(t('playlist.made', { name: res.name, n: res.n }), 'info');
       return res.id;
     } catch (err) {
@@ -825,7 +832,7 @@ export function mount(el, ctx) {
     try {
       let n = 0;
       for (const entry of list) {
-        await ctx.bus.request('rundown/add', { ...(await cueOf(entry)), list: id });
+        await playlistCall('append', { ...(await cueOf(entry)), list: id });
         n++;
       }
       ctx.toast?.(t('playlist.added', { name: nameOfList(lists.find((rec) => rec.id === id)) || id, n }), 'info');
@@ -833,7 +840,7 @@ export function mount(el, ctx) {
       toastError(err);
     }
   }
-  const deleteList = (id) => ctx.bus.request('rundown/delete', { id }).catch(toastError);
+  const deleteList = (id) => playlistCall('remove', { id }).catch(toastError);
   const playlistCue = (rec) => ({ item: 'ograf.playlist', value: rec.url, title: nameOfList(rec) });
   const playlistToRundown = async (rec) => {
     const res = await ctx.ui.addCue(playlistCue(rec));
@@ -1347,19 +1354,28 @@ export function mount(el, ctx) {
     renderGrid();
   }, 350);
   const offFiles = files.onChange(() => refreshFiles());
-  // Playlists are rundowns: the Rundown lists them and says when they change (here, in the Rundown, another station).
+  // Playlists are rundowns: the provider lists them and says when they change (here, in the Rundown, another station).
   let listLoads = 0;
   const loadLists = ctx.ui.debounce(async () => {
     const run = ++listLoads;
-    const res = await ctx.bus.request('rundown/lists', { media: true }).catch(() => null);
+    const res = await playlistCall('list', { media: true }).catch(() => null);
     if (run !== listLoads || disposed) return;
     lists = Array.isArray(res?.items) ? res.items : [];
     if (!dir) renderGrid();
   }, 60);
-  ctx.bus.subscribe('event/rundown/lists', () => loadLists());
-  ctx.bus.alive('ext/rundown/ready/*', (_key, alive) => alive && loadLists()); // a Rundown that starts after the panel
+  let offListEvent = null;
+  let offListReady = null;
+  const bindPlaylistProvider = () => {
+    offListEvent?.();
+    offListReady?.();
+    const api = playlistApi();
+    offListEvent = api?.event ? ctx.bus.subscribe(api.event, () => loadLists()) : null;
+    offListReady = api?.ready ? ctx.bus.alive(api.ready, (_key, alive) => alive && loadLists()) : null; // a provider that starts after the panel
+    loadLists();
+  };
+  ctx.addDisposer(onExtensionsChange(bindPlaylistProvider));
+  bindPlaylistProvider();
   ctx.bus.on('status', (s) => s === 'online' && loadLists());
-  loadLists();
   ctx.addDisposer(() => {
     disposed = true;
     if (ticker) cancelAnimationFrame(ticker);

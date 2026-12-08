@@ -56,7 +56,6 @@ export function mount(el, ctx) {
     return span({ class: 'og-progress', style: `animation-duration:${a.duration}ms;animation-delay:-${Math.max(0, elapsed)}ms` });
   };
 
-  const acceptGraphic = (e) => hasGraphicDrop(e);
   /** Mark a dragover target as a copy drop (Safari rejects drops whose dropEffect does not match). */
   const allowDrop = (e) => {
     e.preventDefault();
@@ -144,7 +143,7 @@ export function mount(el, ctx) {
           el.querySelectorAll('.drop-same, .drop-add').forEach((x) => x.classList.remove('drop-same', 'drop-add'));
         },
         ondragover: (e) => {
-          if (!dragFrom && !acceptGraphic(e)) return;
+          if (!dragFrom && !hasGraphicDrop(e)) return;
           allowDrop(e);
           row.classList.add(dragFrom ? 'drop-same' : 'drop-add');
         },
@@ -241,7 +240,7 @@ export function mount(el, ctx) {
   let graphicsRev = 0;
 
   Object.assign(drop, {
-    ondragover: (e) => (acceptGraphic(e) ? (allowDrop(e), drop.classList.add('over')) : null),
+    ondragover: (e) => (hasGraphicDrop(e) ? (allowDrop(e), drop.classList.add('over')) : null),
     ondragleave: () => drop.classList.remove('over'),
     ondrop: (e) => {
       e.preventDefault();

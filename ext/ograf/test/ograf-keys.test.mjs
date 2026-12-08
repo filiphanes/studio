@@ -28,7 +28,8 @@ test('idFrom is the one name-to-id helper: slug, fallback, numeric prefix, dupli
 });
 
 test('source links are KV key strings: "<key>" or "<key>#<path>"', async () => {
-  const { assembleRenderer, formatLink, linkKey, liveChannelOfLink, parseLink, resolveLink } = await import('../state.js');
+  const { assembleRenderer, linkKey, liveChannelOfLink } = await import('../state.js');
+  const { formatLink, parseLink, resolveLink } = await import('../../../public/link.js');
   assert.deepEqual(parseLink('lyrics/live#text'), { key: 'lyrics/live', path: 'text' });
   assert.deepEqual(parseLink('media/program/volume'), { key: 'media/program/volume', path: '' });
   assert.deepEqual(parseLink('probe/rec#a.b'), { key: 'probe/rec', path: 'a.b' });

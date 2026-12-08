@@ -96,6 +96,7 @@
   "playlist.fromFolder": "Vytvoriť playlist",
   "playlist.fromHere": "Nový playlist zo zobrazených súborov",
   "playlist.nothing": "Žiadne obrázky ani videá pre playlist",
+  "playlist.noService": "Služba playlistov nie je dostupná",
   "playlist.delete": "Vymazať playlist",
   "playlist.loops": "opakuje sa",
   "playlist.m3u": "Playlist M3U",

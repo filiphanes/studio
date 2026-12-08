@@ -7,9 +7,12 @@
  * Manifest ownership and the property/command/event vocabulary: README "Writing an extension".
  */
 import { isValidKey, matchKey } from './keyexpr.js';
+import { clone, isObj } from './util.js';
 
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+
+/** Coercion errors in a few words: "path.to.field: rule, other: rule" (`fallback` names the root). */
+export const errorsText = (errors, fallback = 'value') => (errors ?? []).map((e) => `${e.path.join('.') || fallback}: ${e.rule}`).join(', ');
 
 const matchesType = (v, t) => {
   if (t === 'number') return typeof v === 'number' && Number.isFinite(v);
@@ -19,9 +22,6 @@ const matchesType = (v, t) => {
   if (t === 'object') return isObj(v);
   return typeof v === t;
 };
-
-/** Deep copy of a JSON value (undefined stays undefined). */
-const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 
 /** The extension a schema belongs to: `<id>/…`, `config/<id>/…` or `channel/<id>/…`. */
 const ownsKey = (id, pattern) =>

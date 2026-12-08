@@ -14,6 +14,12 @@
  * Ids are integers, except cue ids, which are decimals (`1`, `1.5`).
  */
 
+// This module runs in browser panels and in Node tests. `@studio/util` resolves only in the browser
+// (import map) and `../../public/util.js` only in Node (the hub serves public/ at the URL root), so the
+// two helpers stay local rather than gaining a specifier that works in one runtime and 404s in the other.
+const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+
 /** The record kinds, as their KV segment. */
 export const KINDS = ['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'preset', 'cuelist', 'effect', 'speed-master', 'universe', 'interface'];
 
@@ -32,8 +38,6 @@ export const ENUMS = {
 
 const enumInt = (table, v, fallback = 0) => (Object.hasOwn(table, v) ? table[v] : fallback);
 const bit = (v) => (v ? 1 : 0);
-const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 export function createShow() {
   return {
@@ -212,15 +216,6 @@ export function channelsOf(show, fixtureId) {
   const f = show.rec.fixture.get(Number(fixtureId));
   const ft = f && show.rec['fixture-type'].get(f.fixtureType);
   return Array.isArray(ft?.channels) ? ft.channels : [];
-}
-
-/** Ids between two positions of a visible order (inclusive, either direction): the press-and-swipe range. */
-export function rangeIds(order, a, b) {
-  const lo = Math.max(0, Math.min(a, b));
-  const hi = Math.min(order.length - 1, Math.max(a, b));
-  const out = [];
-  for (let i = lo; i <= hi; i++) if (order[i] != null) out.push(order[i]);
-  return out;
 }
 
 /** The programmer as [{ fixtureId, subId, channelType, value }] (the value shape of presets and cues). */

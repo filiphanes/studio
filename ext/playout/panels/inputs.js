@@ -19,6 +19,7 @@ import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
 import { PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
 import { engineNotice } from '../engine-notice.js';
+import { isObj } from '@studio/util';
 
 const INPUT_KEY = /^playout\/input\/([^\/]+)(?:\/(status|tally))?$/;
 const INPUT_KINDS = ['color', 'text', 'srt', 'rtsp', 'uri', 'device', 'ndi', 'whip', 'decklink', 'custom'];
@@ -39,7 +40,6 @@ const CSS = `
 .pi-tally.none { color:var(--text-faint); }
 `;
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const listOf = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
 
 /** A status state in the panel's language; an unknown state falls back to its token, not a locale key. */

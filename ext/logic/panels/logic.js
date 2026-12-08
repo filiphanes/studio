@@ -15,11 +15,11 @@ export const role = 'configure';
 
 import { idFrom } from '@studio/keyexpr';
 import { CSS } from '../style.js';
-import { emptyRule, inputOf, isAlias, isLegacyRule, isRuleKey, preview, ruleKey, ruleProblems } from '../common.js';
+import { emptyRule, inputOf, isAlias, isLegacyRule, isRuleKey, preview, ruleProblems } from '../common.js';
+import { REVEAL_CHANNEL, ruleKey } from '@studio/link-rule';
 
 const SAVE_MS = 450;
 
-const clone = (value) => structuredClone(value);
 const same = (a, b) => {
   try {
     return JSON.stringify(a) === JSON.stringify(b);
@@ -128,7 +128,7 @@ export function mount(el, ctx) {
     saving = true;
     const saveId = openId;
     updateHeader(saveId);
-    const snapshot = clone(draft);
+    const snapshot = structuredClone(draft);
     savingSnapshot = snapshot;
     try {
       const res = await ctx.kv.put(ruleKey(saveId), snapshot, { expect: rev });
@@ -163,7 +163,7 @@ export function mount(el, ctx) {
   const adopt = (value) => {
     if (!value) return;
     clearSaveTimer();
-    draft = clone(value);
+    draft = structuredClone(value);
     rev = entry()?.revision ?? rev;
     dirty = false;
     conflict = false;
@@ -198,7 +198,7 @@ export function mount(el, ctx) {
   const overwriteRule = async () => {
     if (!draft || !openId) return;
     try {
-      const snapshot = clone(draft);
+      const snapshot = structuredClone(draft);
       const res = await ctx.kv.put(ruleKey(openId), snapshot);
       rev = res.revision;
       lastSaved = snapshot;
@@ -221,7 +221,7 @@ export function mount(el, ctx) {
         const key = ruleKey(id);
         const cur = await ctx.kv.fetch(key).catch(() => null);
         if (!cur) return;
-        const next = fn(clone(cur));
+        const next = fn(structuredClone(cur));
         if (next) await ctx.kv.put(key, next);
       })
       .catch(writeError);
@@ -261,7 +261,7 @@ export function mount(el, ctx) {
     const name = `${cur.name ?? id} ${t('copySuffix')}`;
     const nextId = idFrom(name, [...rules.keys()], { fallback: 'function' });
     try {
-      const record = { ...clone(cur), name: name.slice(0, 80), enabled: false };
+      const record = { ...structuredClone(cur), name: name.slice(0, 80), enabled: false };
       await ctx.kv.put(ruleKey(nextId), record, { expect: 0 });
       rules.set(nextId, record);
       setOpen(nextId);
@@ -294,7 +294,7 @@ export function mount(el, ctx) {
       }
     }
     try {
-      const res = await ctx.bus.request(test ? 'command/logic/test' : 'command/logic/run', { id }, { timeout: 8000 });
+      const res = await ctx.commands.request(test ? 'logic/test' : 'logic/run', { id }, { timeout: 8000 });
       if (id === openId) {
         lastResult = { ...res, kind: test ? 'test' : 'run' };
         renderResult();
@@ -318,7 +318,7 @@ export function mount(el, ctx) {
     if (id === openId) return;
     if (dirty) await saveNow();
     openId = id;
-    draft = id ? clone(rules.get(id) ?? null) : null;
+    draft = id ? structuredClone(rules.get(id) ?? null) : null;
     if (draft) rev = entry()?.revision ?? rev;
     else rev = 0;
     dirty = false;
@@ -833,7 +833,7 @@ export function mount(el, ctx) {
   ctx.header.addButton({ icon: 'plus', title: t('add'), onClick: createRule });
 
   renderHelp();
-  if (openId && rules.has(openId)) draft = clone(rules.get(openId));
+  if (openId && rules.has(openId)) draft = structuredClone(rules.get(openId));
   else if (openId) draft = null;
   renderList(true);
   statusTimer = setInterval(loadStatus, 1000);
@@ -843,7 +843,7 @@ export function mount(el, ctx) {
   // record may arrive a moment after the request, so an unknown id waits for its first watch delivery.
   let revealCh = null;
   try {
-    revealCh = new BroadcastChannel('studio-logic');
+    revealCh = new BroadcastChannel(REVEAL_CHANNEL);
     revealCh.onmessage = (e) => {
       const id = e.data?.type === 'reveal' && typeof e.data.id === 'string' ? e.data.id : null;
       if (!id || disposed) return;

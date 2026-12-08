@@ -39,6 +39,7 @@
 import { layerPad, MIXER } from './names.js';
 import { baseTransition, isMasterFx } from './master-fx.js';
 import { dbToLinear } from '../audio.js';
+import { isObj, num } from '../../../public/util.js';
 
 /** The full frame (transform default), in the playout record's field names. */
 export const TRANSFORM_DEFAULTS = Object.freeze({
@@ -62,8 +63,6 @@ export const WIPE_DEFAULTS = Object.freeze({ pattern: 1, softness: 0, border: 0,
 /** The transition styles whose shape the `wipe` record gives (its description: "a wipe, push or slide"). */
 const WIPE_STYLES = new Set(['wipe', 'push', 'slide']);
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const num = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 
 /** `#RRGGBB` or `#RRGGBBAA` → the engine's uint `0xRRGGBBAA` (opaque when the alpha is missing); `fallback` otherwise. */
 export function colorToUint(color, fallback = 0x000000ff) {

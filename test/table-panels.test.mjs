@@ -16,6 +16,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
+import { cdp, freePort, until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -23,83 +24,9 @@ const CHROME =
   process.env.CHROME_BIN ??
   ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => fs.existsSync(p)) ??
   null;
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
-  });
-}
 
-async function until(fn, { timeout = 15_000, interval = 100, what = 'condition' } = {}) {
-  const end = Date.now() + timeout;
-  let last;
-  while (Date.now() < end) {
-    try {
-      const v = await fn();
-      if (v) return v;
-    } catch (err) {
-      last = err;
-    }
-    await wait(interval);
-  }
-  throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
-}
 
-function cdp(wsUrl) {
-  let seq = 0;
-  const pending = new Map();
-  const errors = [];
-  const ws = new WebSocket(wsUrl);
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id);
-      pending.delete(msg.id);
-      msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result);
-    } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
-      errors.push(msg.params.args.map((a) => a.value ?? a.description ?? '').join(' '));
-    } else if (msg.method === 'Runtime.exceptionThrown') {
-      errors.push(msg.params.exceptionDetails.text + ' ' + (msg.params.exceptionDetails.exception?.description ?? ''));
-    }
-  };
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const id = ++seq;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  const ready = new Promise((resolve, reject) => {
-    ws.onopen = () => resolve();
-    ws.onerror = () => reject(new Error(`CDP connect failed: ${wsUrl}`));
-  });
-  return {
-    errors: () => errors,
-    async init() {
-      await ready;
-      await send('Runtime.enable');
-      await send('Page.enable');
-      await send('Emulation.setDeviceMetricsOverride', { width: 1720, height: 980, deviceScaleFactor: 1, mobile: false });
-      return this;
-    },
-    navigate: (url) => send('Page.navigate', { url }),
-    reload: () => send('Page.reload', { ignoreCache: false }),
-    async eval(expr) {
-      const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
-      if (res.exceptionDetails) throw new Error(`page threw: ${res.exceptionDetails.exception?.description ?? res.exceptionDetails.text}`);
-      return res.result.value;
-    },
-    mouse(type, x, y, { buttons = 1 } = {}) {
-      return send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 });
-    },
-    close: () => ws.close(),
-  };
-}
 
 test('data table: resize, reorder, sort and remember the setup in the layout', { timeout: 90_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-table-'));

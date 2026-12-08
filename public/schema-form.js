@@ -21,7 +21,7 @@
  *
  * The inspector field row (fieldRow) is one implementation of the label + control + trailing grammar; with a
  * `link` option it also renders the live-link chrome shared by link-capable inspectors: a ⇠ badge naming the
- * KV key that feeds the field (linkString/matchLink/describeLink over the declared values of schemas.js
+ * KV key that feeds the field (formatLink/matchLink/describeLink over the declared values of schemas.js
  * `linkTargets`), the link menu (linkMenuItems: the suggestions, "Other KV key…", Unlink), and the manual
  * control locked while the field is linked. Link strings are "<key>" or "<key>#<path>"; the kit only renders
  * and copies them — parsing and validation belong to the extension whose link parameters carry them.
@@ -46,6 +46,7 @@
 import { BLOCKING_RULES, applyAtPath, createValidator, deref, emptyValue, isReadOnly, pathKey, pathStarts } from './schema-registry.js';
 import { colorAlphaOf, colorField } from './color-picker.js';
 import { iconEl } from './icons.js';
+import { formatLink, splitLink } from './link.js';
 import { sortable } from './reorder.js';
 
 /** The control kind for one schema property: select | checkbox | color | number | textarea | json | file | filelist | text. */
@@ -1037,17 +1038,9 @@ export function createFilePicker(files, { uploadLabel = 'Upload…', groupLabel 
 // ───────────────────────── inspector field rows and live links ─────────────────────────
 
 /**
- * The link string of a value: "<key>" or "<key>#<path>". This is only how the kit renders and copies link
- * strings; the grammar itself (parsing and validation) is owned by the extension whose link parameters carry
- * it (ext/ograf/state.js) — keep the two shapes in sync.
+ * The link string of a value: "<key>" or "<key>#<path>". The grammar lives in ./link.js.
  */
-export const linkString = (key, path = '') => (path ? `${key}#${path}` : key);
-
-/** A link string split for display: { key, path } (path '' = the whole value). Never a validation. */
-const splitLink = (link) => {
-  const at = String(link ?? '').indexOf('#');
-  return at < 0 ? { key: String(link ?? ''), path: '' } : { key: String(link).slice(0, at), path: String(link).slice(at + 1) };
-};
+export { formatLink };
 
 /** The declared value a link points at ({ target, field }), or null when it names something else. */
 export function matchLink(link, targets = []) {
@@ -1079,13 +1072,13 @@ export function linkMenuItems(link, { visibility = false, anchor = null } = {}) 
   const items = targets().flatMap((target) => {
     if (visibility) {
       if (!target.visibility) return []; // records without a visibility value (media) follow their own transport
-      const str = linkString(target.liveKey, target.visibility);
+      const str = formatLink(target.liveKey, target.visibility);
       return [{ icon: 'dot', label: target.label, active: get() === str, onClick: () => set(str) }];
     }
     return [
       { group: target.label },
       ...target.fields.map((f) => {
-        const str = linkString(target.liveKey, f.path);
+        const str = formatLink(target.liveKey, f.path);
         return { icon: 'arrowLeft', label: f.label ?? f.path, title: str, active: get() === str, onClick: () => set(str) };
       }),
     ];
@@ -1207,22 +1200,6 @@ export function fieldRow(key, p, node, { t = null, required = false, actions = n
 }
 
 // ───────────────────────── whole-record forms ─────────────────────────
-
-const valueText = (v, p, t) => {
-  if (v == null) return '';
-  if (Array.isArray(p?.enum)) {
-    const o = optionsOf(p, t).find((x) => String(x.value) === String(v));
-    if (o) return o.label;
-  }
-  if (typeof v === 'object') {
-    try {
-      return JSON.stringify(v);
-    } catch {
-      return '…';
-    }
-  }
-  return String(v);
-};
 
 const pathId = (path) => (path.length ? path.map((p) => String(p).replace(/[^a-zA-Z0-9_-]+/g, '_')).join('-') : 'root');
 

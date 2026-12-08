@@ -22,7 +22,9 @@
  * and the clear at `clip.startedAt + durationMs` once the live record carries both. The layer machine (layer.js)
  * does the actual take: this module only resolves the plan. The backend owns the timers (hub clock) and the events.
  */
+import { filesRelative } from '../../../sdk/node/files.js';
 import { producerProblem } from './interface.js';
+import { isObj } from '../../../public/util.js';
 
 /** The reserved top layer a stinger clip plays on. Clients cannot take it; `command/playout/stinger` does. */
 export const STINGER_LAYER = 2000;
@@ -33,7 +35,6 @@ export const STINGER_BUS_LAYER = 10;
 /** The media producer's own take: the clip appears on its first frame; the program change is the beneath take. */
 export const STINGER_TRANSITION = Object.freeze({ style: 'cut', duration: 0, easing: 'linear' });
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 /** A stinger failure with the HTTP-like code a command or a client write reports. */
 export class StingerError extends Error {
@@ -50,18 +51,8 @@ export class StingerError extends Error {
  * rule `templates.js`'s `fileUri` applies; the backend repeats it against the real folder.
  */
 export function stingerRelative(file) {
-  let rel = typeof file === 'string' ? file.trim() : '';
-  if (rel.startsWith('/files/')) {
-    try {
-      rel = decodeURIComponent(rel.slice('/files/'.length).split(/[?#]/)[0]);
-    } catch {
-      throw new StingerError(400, `file ${JSON.stringify(file)} is not a valid /files/ URL`);
-    }
-  }
-  const parts = rel.split(/[\\/]/);
-  if (!rel || rel.startsWith('/') || /^[a-z]:/i.test(rel) || parts.some((p) => p === '' || p === '.' || p === '..')) {
-    throw new StingerError(400, `file ${JSON.stringify(file)} is not a path under the files folder`);
-  }
+  const rel = filesRelative(file);
+  if (!rel) throw new StingerError(400, `file ${JSON.stringify(file)} is not a path under the files folder`);
   return rel;
 }
 

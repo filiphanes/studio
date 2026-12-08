@@ -15,6 +15,7 @@ import { fieldRow, recordForm, schemaEditor } from '@studio/schema-form';
 import { schemaFor } from '@studio/schemas';
 import { parseMeterFrame } from '../audio.js';
 import { playoutSelection } from '../selection.js';
+import { isObj } from '@studio/util';
 
 /** The layer records the Inspector edits, picture first and sound second (the selecting panel flips the order). */
 const LAYER_RECORDS = ['transform', 'transition', 'gate', 'comp', 'eq'];
@@ -35,7 +36,6 @@ const CSS = `
 .px-sub.error { color:var(--err-text); }
 `;
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 /** A status state in the panel's language; an unknown state falls back to its token, not a locale key. */
 function stateLabel(t, state) {

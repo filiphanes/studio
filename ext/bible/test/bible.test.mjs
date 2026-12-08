@@ -9,6 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
+import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 // The Bible data of web-overlays, read only (the backend never writes it).
@@ -22,33 +23,8 @@ const CHROME =
       ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
       : null);
 const SHOTS = null;
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
-  });
-}
 
-async function until(fn, { timeout = 10_000, interval = 50, what = 'condition' } = {}) {
-  const end = Date.now() + timeout;
-  let last;
-  while (Date.now() < end) {
-    try {
-      last = await fn();
-      if (last) return last;
-    } catch (err) {
-      last = err;
-    }
-    await wait(interval);
-  }
-  throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
-}
 
 async function startHub({ seed } = {}) {
   if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run cargo dist`);
@@ -101,69 +77,6 @@ async function startHub({ seed } = {}) {
 
 
 /** A minimal CDP session over the built-in WebSocket client: evaluate(), navigate(), console errors. */
-function cdp(wsUrl) {
-  let seq = 0;
-  const pending = new Map();
-  const errors = []; // console.error calls and uncaught exceptions
-  const warnings = []; // console.warn calls (a stuck KV watch retry loop would spam here)
-  const ws = new WebSocket(wsUrl);
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id);
-      pending.delete(msg.id);
-      msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result);
-    } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
-      errors.push(msg.params.args.map((a) => a.value ?? a.description ?? '').join(' '));
-    } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'warning') {
-      warnings.push(msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 160));
-    } else if (msg.method === 'Runtime.exceptionThrown') {
-      errors.push(msg.params.exceptionDetails.text + ' ' + (msg.params.exceptionDetails.exception?.description ?? ''));
-    }
-  };
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const id = ++seq;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  const ready = new Promise((resolve, reject) => {
-    ws.onopen = () => resolve();
-    ws.onerror = () => reject(new Error(`CDP connect failed: ${wsUrl}`));
-  });
-  return {
-    ready,
-    errors: () => errors,
-    warnings: () => warnings,
-    async init() {
-      await this.ready;
-      await send('Runtime.enable');
-      await send('Page.enable');
-      await send('Emulation.setDeviceMetricsOverride', { width: 1720, height: 980, deviceScaleFactor: 1, mobile: false });
-      return this;
-    },
-    navigate: (url) => send('Page.navigate', { url }),
-    /** Press a key in the page, as the operator would. */
-    async key(name, code, vk) {
-      for (const type of ['keyDown', 'keyUp'])
-        await send('Input.dispatchKeyEvent', { type, key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
-    },
-    /** eval(expr) → the JSON result of the expression (an awaitPromise expression is awaited). */
-    async eval(expr) {
-      const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
-      if (res.exceptionDetails) throw new Error(`page threw: ${res.exceptionDetails.exception?.description ?? res.exceptionDetails.text}`);
-      return res.result.value;
-    },
-    /** Save a PNG of the current page (only when SHOTS=<dir> is set). */
-    async shot(name) {
-      if (!SHOTS) return;
-      const res = await send('Page.captureScreenshot', { format: 'png' });
-      await fsp.mkdir(SHOTS, { recursive: true });
-      await fsp.writeFile(path.join(SHOTS, `${name}.png`), Buffer.from(res.data, 'base64'));
-    },
-    close: () => ws.close(),
-  };
-}
 
 const connect = (hub) => new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
 const running = (bus, id) => until(async () => (await bus.kv.fetch(`ext/${id}`))?.status === 'running', { timeout: 20_000, what: `${id} running` });

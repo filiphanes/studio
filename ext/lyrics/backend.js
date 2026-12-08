@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { resolveWithin } from '../../sdk/node/files.js';
 
 const SONG_RE = /\.(txt|md|xml|json)$/i;
 const fold = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -101,9 +102,11 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
   }
 
   const safePath = (rel) => {
-    const abs = path.resolve(songsDir, String(rel ?? ''));
-    if (!abs.startsWith(songsDir + path.sep)) throw new Error('path outside songs directory');
-    return abs;
+    try {
+      return resolveWithin(songsDir, rel);
+    } catch {
+      throw new Error('path outside songs directory');
+    }
   };
 
   async function readModel(rel) {

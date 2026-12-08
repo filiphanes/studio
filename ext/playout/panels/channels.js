@@ -17,6 +17,7 @@ import { idFrom } from '@studio/keyexpr';
 import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
+import { isObj } from '@studio/util';
 
 const CHANNEL_KEY = /^channel\/playout\/([^\/]+)$/;
 const LIVE_KEY = /^playout\/([^\/]+)\/live$/;
@@ -39,7 +40,6 @@ const CSS = `
 .ch-layers.is-live { color:var(--tally); }
 `;
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 export function mount(container, ctx) {
   const { clearSelection, isSelected, selectChannel, selection } = playoutSelection(ctx); // the layout's selection

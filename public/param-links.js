@@ -16,77 +16,16 @@
  * field rows take (`fieldRow`'s and `recordForm`'s `link`): get/set/targets/validate plus drivers,
  * createFunction, openFunction and subscribe.
  */
-import { isValidKey } from './keyexpr.js';
-
-const RULE_PREFIX = 'logic/rule/';
-const PATH_RE = /^[^.#\s]+(?:\.[^.#\s]+)*$/;
+import { drives, linkRule, linkRuleId, REVEAL_CHANNEL, RULE_PREFIX } from './link-rule.js';
+import { parseLink } from './link.js';
 
 /** "<key>" or "<key>#<path>" → { key, path }, or null when it is not an address Logic accepts. */
-export function parseParamLink(text) {
-  const s = String(text ?? '').trim();
-  if (!s) return null;
-  const at = s.indexOf('#');
-  const key = at < 0 ? s : s.slice(0, at);
-  const path = at < 0 ? '' : s.slice(at + 1);
-  if (!isValidKey(key) || key.includes('*')) return null;
-  if (at >= 0 && !PATH_RE.test(path)) return null;
-  return { key, path };
-}
-
-/** A short, stable id for one target address (FNV-1a, base 36): the generated link function's id. */
-export function linkRuleId(target) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < target.length; i++) {
-    h ^= target.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return `link-${h.toString(36)}`;
-}
-
-/** `expr` followed down a dotted path, as code: inp.src?.["a"]?.["b"]. */
-const readPath = (expr, path) => (path ? path.split('.').reduce((e, seg) => `${e}?.[${JSON.stringify(seg)}]`, expr) : expr);
-
-/**
- * The Logic function of a link (ext/logic's rule format): the source's value, or a field of it, into the target
- * key, or merged into a field of the target's record. null when an address is invalid.
- */
-export function linkRule(target, source, name = `Link · ${target}`) {
-  const dst = parseParamLink(target);
-  const src = parseParamLink(source);
-  if (!dst || !src) return null;
-  const read = readPath('inp.src', src.path);
-  const rule = { name, enabled: true, in: { src: src.key }, out: { dst: dst.key }, code: '', link: { target, source } };
-  if (!dst.path) {
-    rule.code = `out.dst = ${read};`;
-    return rule;
-  }
-  const segs = dst.path.split('.');
-  rule.in.cur = dst.key;
-  rule.code = [
-    `const v = ${read};`,
-    `if (v !== undefined && inp.cur !== null && typeof inp.cur === 'object' && !Array.isArray(inp.cur)) {`,
-    `  const rec = { ...inp.cur };`,
-    `  let at = rec;`,
-    `  for (const k of ${JSON.stringify(segs.slice(0, -1))}) at = at[k] = at[k] !== null && typeof at[k] === 'object' && !Array.isArray(at[k]) ? { ...at[k] } : {};`,
-    `  at[${JSON.stringify(segs.at(-1))}] = v;`,
-    `  out.dst = rec;`,
-    `}`,
-  ].join('\n');
-  return rule;
-}
-
-/** Whether a rule writes `target`'s key (a link rule only drives its own target). */
-export function drives(rule, target) {
-  if (!rule || typeof rule !== 'object') return false;
-  if (rule.link) return rule.link.target === target;
-  const key = parseParamLink(target)?.key;
-  return !!key && Object.values(rule.out ?? {}).includes(key);
-}
+export const parseParamLink = parseLink;
 
 /** Ask the Logic panel (in any pane of this browser) to open a function. */
 export function revealFunction(id) {
   try {
-    const ch = new BroadcastChannel('studio-logic');
+    const ch = new BroadcastChannel(REVEAL_CHANNEL);
     ch.postMessage({ type: 'reveal', id });
     ch.close();
   } catch {

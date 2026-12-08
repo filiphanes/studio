@@ -39,7 +39,7 @@ its Zenoh session (`transport.js`), with no BusClient on the hot path.
 - The code is plain JavaScript in the backend's process: there is no sandbox and no time limit, so an endless
   loop freezes the Logic backend until it is restarted. A rule that runs more than `config.maxRunsPerSecond` (100)
   times a second is paused as a possible feedback loop; editing it (or toggling enabled) clears that.
-- Parameter links are rules too (`public/param-links.js`): an Inspector field's ⇠ link is the rule
+- Parameter links are rules too (`public/link-rule.js` is the record format, `public/param-links.js` the Inspector's link chrome): an Inspector field's ⇠ link is the rule
   `logic/rule/link-<hash>` with `link: { target, source }`, `in: { src }`, `out: { dst }`. A link to or from a
   field of a record (`<key>#<path>`) reads the record and merges the field (`in.cur` is the target record, which
   must exist). A rule whose `out` names a field's key shows on that field as "ƒ <name>", its manual control

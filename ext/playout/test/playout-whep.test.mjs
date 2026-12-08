@@ -13,6 +13,7 @@ import { GraphError } from '../server/templates.js';
 import { matchKey } from '../../../public/keyexpr.js';
 import { handle } from '../../../sdk/node/ext-http.js';
 import { createWhep, parseTarget, resolveTarget, sdpOf, videoPt, wrGraph, wrGraphId, wrGraphKey, whepRoutes } from '../server/whep.js';
+import { until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 // The client is a browser module (its import map entry is not a Node package): resolve the one bare
 // specifier for this file so the same source can be exercised with fake WebRTC and fetch.
@@ -30,23 +31,8 @@ const SDP = 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TL
 const SDP_96 = 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n';
 const STATUS = { elements: { x264enc: true, opusenc: true }, gpu: { backend: 'metal', software: false } };
 const CHANNEL = { name: 'Program', width: 1920, height: 1080, frameRate: 50 };
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-async function until(fn, { timeout = 1000, interval = 2 } = {}) {
-  const end = Date.now() + timeout;
-  let last;
-  while (Date.now() < end) {
-    try {
-      last = await fn();
-      if (last) return last;
-    } catch (err) {
-      last = err;
-    }
-    await wait(interval);
-  }
-  throw new Error(`timed out${last instanceof Error ? `: ${last.message}` : ''}`);
-}
 
 function deferred() {
   let resolve;

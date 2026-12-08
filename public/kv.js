@@ -28,8 +28,6 @@ import { qos } from './qos.js';
 import { isValidKey, matchKey } from './keyexpr.js';
 import { newerRevision } from './revision.js';
 
-export { newerRevision };
-
 const revisionOf = (ts) => (ts ? ts.getNtp64().toString() : '');
 const NTP_FRAC = 2 ** 32;
 /** Bits of the sub-millisecond fraction a client's tie-breaker uses (one ms is 2^32 NTP units). */

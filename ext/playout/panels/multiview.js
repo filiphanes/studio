@@ -20,6 +20,7 @@ export const role = 'monitor';
 import { cellCount, FULL_FRAME, isLayout, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel } from '../multiview.js';
 import { createPreview, frameRect } from '../preview.js';
 import { sourceAspect as aspectOf } from '../source-aspect.js';
+import { isObj, clone } from '@studio/util';
 
 const CSS = `
 .mv { position:relative; background:var(--bg); }
@@ -69,8 +70,6 @@ const CSS = `
 }
 `;
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const integer = (v, fallback) => (Number.isInteger(v) && v >= 1 ? v : fallback);
 const INPUT_KEY = /^playout\/input\/([^\/]+)(?:\/(status|tally))?$/;
 

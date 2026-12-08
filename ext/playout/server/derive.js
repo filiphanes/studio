@@ -42,12 +42,9 @@ import { routeCycleProblem, routeSourceName } from './routes.js';
 import { layerTransport, transportKey, inputHold, inputTransport, inputTransportKey, inputVolumeKey } from './transport.js';
 import { DB_FLOOR, linearToDb, compElementProps, eqElementProps, gateElementProps, masterProcessorElementProps, neutralComp, neutralEq, neutralGate, neutralMasterProcessor } from '../audio.js';
 import { canon } from './canon.js';
+import { isObj, num } from '../../../public/util.js';
 
-export { canon } from './canon.js';
-
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const finite = (v) => (Number.isFinite(v) ? v : undefined);
-const num = (v, fallback) => (Number.isFinite(v) ? v : fallback);
 
 /** A desired key: its canonical `text`, and its `value` parsed from that text on first use. */
 function desired(text, fast) {

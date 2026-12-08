@@ -11,6 +11,7 @@
  */
 import { bus } from '@studio/bus';
 import { catalogVersion, loadCatalogs, locale, localized, ownText } from '@studio/i18n';
+import { isObj } from './util.js';
 
 const statuses = new Map(); // id → ext.<id> KV value (dynamic state only)
 const manifests = new Map(); // id → { rev, data }
@@ -46,7 +47,6 @@ export const onExtensionsChange = (fn) => (listeners.add(fn), () => listeners.de
 const baseUrl = (id) => `/ext/${encodeURIComponent(id)}/`;
 const hasBackend = (backend) => !(backend == null || backend === false || backend === '');
 const list = (v) => (Array.isArray(v) ? v : []);
-const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 function loadManifest(id, rev) {
   const cached = manifests.get(id);
@@ -130,7 +130,7 @@ export function extensionPanels() {
   const out = [];
   for (const ext of enabledList()) {
     for (const p of ext.panels) {
-      if (!isObject(p) || !p.id || !p.module) continue;
+      if (!isObj(p) || !p.id || !p.module) continue;
       out.push({
         id: `${ext.id}/${p.id}`,
         panel: p.id,
@@ -176,7 +176,7 @@ export function extensionOutputs() {
   const out = [];
   for (const ext of enabledList()) {
     for (const o of ext.outputs) {
-      if (!isObject(o) || !o.id || typeof o.url !== 'string' || !o.url) continue;
+      if (!isObj(o) || !o.id || typeof o.url !== 'string' || !o.url) continue;
       const base = { extension: ext.id, group: extensionTitle(ext.id) };
       if (o.channel !== true) {
         out.push({ ...base, id: `${ext.id}/${o.id}`, title: ownText(`outputs.${o.id}`, ext.id) ?? o.id, url: resolveUrl(o.url, ext) });
@@ -206,9 +206,9 @@ export function extensionOutputs() {
 export function extensionCommands() {
   const out = [];
   for (const ext of enabledList()) {
-    if (ext.status !== 'running' || !isObject(ext.commands)) continue;
+    if (ext.status !== 'running' || !isObj(ext.commands)) continue;
     for (const [id, def] of Object.entries(ext.commands)) {
-      if (!isObject(def)) continue;
+      if (!isObj(def)) continue;
       out.push({
         id: `${ext.id}.${id}`,
         extension: ext.id,
@@ -237,8 +237,8 @@ export function contributions(point) {
   const out = [];
   for (const ext of enabledList()) {
     const entries = ext.contributes?.[point];
-    if (!isObject(entries)) continue;
-    for (const [id, entry] of Object.entries(entries)) if (isObject(entry)) out.push({ ...entry, extension: ext.id, id });
+    if (!isObj(entries)) continue;
+    for (const [id, entry] of Object.entries(entries)) if (isObj(entry)) out.push({ ...entry, extension: ext.id, id });
   }
   return out;
 }

@@ -61,13 +61,6 @@ export function intersects(a, b) {
 }
 
 /** Whether `pattern` matches `key` or any key under it: "media/*\/live" covers "media/main/live/title". */
-export function coversKey(pattern, key) {
-  if (matchKey(pattern, key)) return true;
-  const p = chunks(pattern);
-  const k = chunks(key);
-  for (let n = 1; n < k.length; n++) if (matchChunks(p, 0, k.slice(0, n), 0)) return true;
-  return false;
-}
 
 /**
  * A valid key, or (with `wildcards`) pattern: non-empty chunks without whitespace or reserved characters, "*"
@@ -88,7 +81,6 @@ export function isValidKey(s, wildcards = false) {
 }
 
 /** One chunk of a KV key: letters, digits and - _ = . (no separator, wildcard, whitespace or punctuation). */
-export const isKeyChunk = (s) => typeof s === 'string' && /^[A-Za-z0-9_=.-]{1,255}$/.test(s);
 
 /**
  * A stable id from a display name: lower-case ASCII words joined by dashes, with `-2`, `-3`… when `taken`

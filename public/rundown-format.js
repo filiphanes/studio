@@ -14,9 +14,9 @@
  */
 export const RUNDOWN_FORMAT = 'studio.rundown';
 export const RUNDOWN_VERSION = 1;
-export const TRANSITIONS = ['cut', 'fade', 'dip', 'slide', 'zoom'];
+import { pathOf } from './util.js';
 
-const pathOf = (name) => String(name ?? '').split(/[?#]/)[0];
+export const TRANSITIONS = ['cut', 'fade', 'dip', 'slide', 'zoom'];
 /** Whether a file name or URL is a rundown file (`<id>.rundown.json`). */
 export const isRundownFile = (name) => /\.rundown\.json$/i.test(pathOf(name));
 

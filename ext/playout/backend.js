@@ -18,24 +18,25 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { isReadOnly } from '../../public/schema-registry.js';
 import { handle } from '../../sdk/node/ext-http.js';
+import { filesUrlPath, resolveWithin } from '../../sdk/node/files.js';
 import { mediaElapsed, mediaKindOfFile, mediaLimit } from '../../public/media-channel.js';
+import { clone, hubNow, isId } from '../../public/util.js';
 import { ease } from './easing.js';
 import { createDerive } from './server/derive.js';
 import { parseDeviceMode } from './server/templates.js';
-import { createSchemas, DEFAULT_CHANNEL, ID_RE, LAYER_RE, parseKey, schemaReply, seedChannels, writeProblem } from './server/interface.js';
+import { createSchemas, DEFAULT_CHANNEL, LAYER_RE, parseKey, schemaReply, seedChannels, writeProblem } from './server/interface.js';
 import { FULL_FRAME, isLayout, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel } from './multiview.js';
 import { startLayer, stepLayer } from './server/layer.js';
 import { planStinger, StingerError, stingerProducer, stingerRecordProblem, stingerRelative, STINGER_BUS_LAYER, STINGER_LAYER } from './server/stinger.js';
 import { diffOutputs, tallyOutputs } from './server/tally.js';
 import { inputHold } from './server/transport.js';
 import { createWhep, WhepError, whepRoutes } from './server/whep.js';
+import { isObj } from '../../public/util.js';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
 const execFileAsync = promisify(execFile);
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const finite = (v) => (Number.isFinite(v) ? v : undefined);
-const copy = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const layerPrefix = (c, n) => `playout/${c}/layer/${n}/`;
 const machineKey = (c, n) => `${c}.${n}`;
 const splitMachineKey = (key) => {
@@ -65,7 +66,7 @@ const visibleOf = (on) => (on === false ? 0 : 1);
 export async function activate(ctx) {
   const { params, bus, kv, config, log, warn } = ctx;
   const events = ctx.events;
-  const now = () => (typeof bus?.now === 'function' ? bus.now() : Date.now());
+  const now = () => hubNow(bus);
   const schemas = createSchemas(manifest);
   const filesDir = ctx.env?.STUDIO_FILES_DIR || process.env.STUDIO_FILES_DIR || 'files';
   const httpUrl = ctx.env?.STUDIO_HTTP_URL || process.env.STUDIO_HTTP_URL || '';
@@ -75,7 +76,7 @@ export async function activate(ctx) {
   let whep = null; // the WHEP session table (created below); its input viewers are references too
   const setSnapshot = (key, value, updated = now()) => {
     if (value === undefined) snapshot.delete(key);
-    else snapshot.set(key, { value: copy(value), updated });
+    else snapshot.set(key, { value: clone(value), updated });
   };
   const snapshotValue = (key) => snapshot.get(key)?.value;
 
@@ -524,15 +525,7 @@ export async function activate(ctx) {
 
   /** A file or `/files/` URL as a path under the files root, or null when it is not one. */
   function probePath(file) {
-    let rel = String(file ?? '').trim();
-    if (rel.startsWith('/files/')) {
-      try {
-        rel = decodeURIComponent(rel.slice('/files/'.length).split(/[?#]/)[0]);
-      } catch {
-        return null;
-      }
-    }
-    return rel;
+    return filesUrlPath(file);
   }
 
   /**
@@ -545,8 +538,11 @@ export async function activate(ctx) {
     for (const file of mediaFiles()) {
       if (mediaAudio.has(file) || probing.has(file)) continue;
       const rel = probePath(file);
-      const abs = rel ? path.resolve(root, rel) : '';
-      if (!rel || !abs.startsWith(root + path.sep)) {
+      let abs = '';
+      try {
+        if (rel) abs = resolveWithin(root, rel);
+      } catch {}
+      if (!abs) {
         mediaAudio.set(file, false);
         continue;
       }
@@ -623,9 +619,12 @@ export async function activate(ctx) {
   /** The clip's path under the files folder: 400 for a path outside it, 404 for a missing file. */
   async function checkStingerFile(file) {
     const rel = stingerRelative(file);
-    const root = path.resolve(filesDir);
-    const abs = path.resolve(root, rel);
-    if (!abs.startsWith(root + path.sep)) throw new StingerError(400, `file ${JSON.stringify(file)} is outside the files folder`);
+    let abs;
+    try {
+      abs = resolveWithin(filesDir, rel);
+    } catch {
+      throw new StingerError(400, `file ${JSON.stringify(file)} is outside the files folder`);
+    }
     let stat;
     try {
       stat = await fs.promises.stat(abs);
@@ -1086,7 +1085,7 @@ export async function activate(ctx) {
       }
     }
     return {
-      ...(isObj(previous) ? copy(previous) : {}),
+      ...(isObj(previous) ? clone(previous) : {}),
       x: fit.x,
       y: fit.y,
       width: fit.width,
@@ -1149,7 +1148,7 @@ export async function activate(ctx) {
 
   async function runMultiview(arg) {
     const wanted = typeof arg?.channel === 'string' && arg.channel ? arg.channel : 'multiview';
-    if (!ID_RE.test(wanted)) throw Object.assign(new Error(`invalid channel id "${wanted}"`), { code: 'invalid-id' });
+    if (!isId(wanted)) throw Object.assign(new Error(`invalid channel id "${wanted}"`), { code: 'invalid-id' });
     if (arg?.layout !== undefined && !isLayout(arg.layout)) {
       throw Object.assign(new Error(`unknown layout ${JSON.stringify(arg.layout)} (one of ${layoutNames.join(', ')})`), { code: 400 });
     }

@@ -22,18 +22,15 @@
  * and `test` (evaluate without writing), queryables `logic/status` and `logic/eval/<id>`, errors as
  * `event/logic/error`.
  */
-import { linkRule } from '../../public/param-links.js';
+import { isAlias, isLegacyRule, isRuleKey } from './common.js';
+import { linkRule, ruleKey, RULE_PREFIX } from '../../public/link-rule.js';
 import { zenohTransport } from './transport.js';
 
-const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-const KEY_RE = /^[^\s*?$#]+(?:\/[^\s*?$#]+)*$/;
-const BANNED = new Set(['__proto__', 'prototype', 'constructor']);
-
 const assertIdent = (name) => {
-  if (!IDENT_RE.test(name) || BANNED.has(name)) throw new Error(`invalid alias "${name}"`);
+  if (!isAlias(name)) throw new Error(`invalid alias "${name}"`);
 };
 const assertKey = (key) => {
-  if (typeof key !== 'string' || !KEY_RE.test(key)) throw new Error(`invalid Zenoh key "${key}"`);
+  if (!isRuleKey(key)) throw new Error(`invalid Zenoh key "${key}"`);
 };
 
 /** Fast structural equality without JSON.stringify allocations or key-order sensitivity. */
@@ -461,11 +458,10 @@ export function createLogicEngine(zenoh, config = {}) {
 
 // ── Studio backend (sdk/node/host.js) ─────────────────────────────────
 
-const RULE_PREFIX = 'logic/rule/';
 const LEGACY = 'old rule format (input[...] and return): declare the inputs and outputs, read inp.<alias>, write out.<alias>';
 
 /** A record from before in/out: no in, no out. A parameter link is regenerated; anything else needs editing. */
-const isLegacy = (rule) => rule !== null && typeof rule === 'object' && !('in' in rule) && !('out' in rule) && typeof rule.fn !== 'function';
+const isLegacy = (rule) => isLegacyRule(rule) && typeof rule.fn !== 'function';
 
 export async function activate(ctx) {
   const { config = {} } = ctx;
@@ -476,7 +472,7 @@ export async function activate(ctx) {
     const message = String(err?.message ?? err);
     // A rule that does not compile is reported in the status from here; a running rule keeps its own lastError.
     if (kind !== 'run') errors.set(id, { message, kind, at: ctx.bus.now() });
-    ctx.events.error('error', message, { code: 422, address: `${RULE_PREFIX}${id}`, data: { rule: id, kind } });
+    ctx.events.error('error', message, { code: 422, address: ruleKey(id), data: { rule: id, kind } });
   };
 
   const transport = zenohTransport({ kvPrefix: ctx.kvPrefix, now: () => ctx.bus.now(), queryKeys: ['logic/status', 'logic/eval/*'] });

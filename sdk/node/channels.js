@@ -29,8 +29,7 @@
  * `code: "reserved"`), and the purge never touches `<id>/<reserved>/**`.
  */
 import { createValues } from './values.js';
-
-const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+import { isId } from '../../public/util.js';
 
 /**
  * The channel ids a manifest reserves (a `Set` of strings).
@@ -82,7 +81,7 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
   let queue = Promise.resolve();
   let started = null;
   const check = (instanceId) => {
-    if (!ID_RE.test(String(instanceId ?? ''))) throw new TypeError(`instance id must match ${ID_RE}`);
+    if (!isId(instanceId)) throw new TypeError('instance id must be 1-64 letters, digits, "-" or "_", starting with a letter or digit');
     return `${prefix}${instanceId}`;
   };
   const enqueue = (job) => {

@@ -7,18 +7,13 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { ApiError, notFound, badRequest } from '../../../sdk/node/ext-http.js';
 import { slugify, uniqueKey } from '../keys.js';
-import { linkEntries, parseLink, RESERVED_RENDERERS, sourceEntries } from '../state.js';
+import { linkEntries, RESERVED_RENDERERS, sourceEntries } from '../state.js';
+import { parseLink } from '../../../public/link.js';
+import { hubNow } from '../../../public/util.js';
 
 export function createComposition(ctx, og) {
   const { bus, kv, log, warn } = ctx;
-  /** Hub time (ms): the clock renderer pages read through bus.now(), so a step origin means the same moment there. */
-  const hubNow = () => (typeof bus?.now === 'function' ? bus.now() : Date.now());
   const { actionDuration, adoptResult, defaults, getGraphic, graphics } = og;
-  // links.js is created after this module (the two call each other), so its functions are bound late.
-  const applyAllLinks = (...args) => og.applyAllLinks(...args);
-  const applySourceLinks = (...args) => og.applySourceLinks(...args);
-  const linkChanged = (...args) => og.linkChanged(...args);
-  const syncLinkWatches = (...args) => og.syncLinkWatches(...args);
 
   // ───────────────────────── renderers and sources ─────────────────────────
 
@@ -162,7 +157,7 @@ export function createComposition(ctx, og) {
     for (const [k, v] of linkEntries(r.id, r.links)) if (!want.has(k)) want.set(k, v); // links of a cleared key stay
     for (const k of [...written.keys()]) if (k.startsWith(prefix) && !want.has(k)) writeKey(k, undefined);
     for (const [k, v] of want) writeKey(k, v);
-    syncLinkWatches();
+    og.syncLinkWatches();
   };
   /** Normalize restored sources: valid layer numbers, unique keys, the instance id in `v_epochID`. */
   const validSources = (rows) => {
@@ -245,7 +240,7 @@ export function createComposition(ctx, og) {
     const r = { ...def, instance: cfg ?? null, layers, links };
     settleExclusive(r);
     renderers.set(def.id, r);
-    linkChanged(def.id); // the restored links are the index's start (watches follow once startLinks runs)
+    og.linkChanged(def.id); // the restored links are the index's start (watches follow once startLinks runs)
     publish(r);
     return r;
   }
@@ -264,7 +259,7 @@ export function createComposition(ctx, og) {
         return;
       }
       r.links = {};
-      linkChanged(id);
+      og.linkChanged(id);
       publish(r); // removes its remaining keys (links of cleared sources)
       renderers.delete(id);
       log(`renderer ${id} removed`);
@@ -278,7 +273,7 @@ export function createComposition(ctx, og) {
       await addRenderer(def, cfg);
       log(`renderer ${id} added (${def.width}×${def.height})`);
       // A channel added while sources may already link to it gets its links applied right away.
-      await applyAllLinks().catch((err) => warn(`links: ${err.message}`));
+      await og.applyAllLinks().catch((err) => warn(`links: ${err.message}`));
       return;
     }
     Object.assign(r, def, { instance: cfg });
@@ -389,7 +384,7 @@ export function createComposition(ctx, og) {
     publish(r);
     stopSources(r, losers);
     const result = resultOf(r, l, await exec(r, l, 'load', { data: l.data }));
-    applySourceLinks(r, l).catch((err) => warn(`links ${l.key}: ${err.message}`));
+    og.applySourceLinks(r, l).catch((err) => warn(`links ${l.key}: ${err.message}`));
     return result;
   }
 
@@ -422,7 +417,7 @@ export function createComposition(ctx, og) {
     l.step = toEnd || zeroStep ? null : Math.max(0, target);
     // The step's origin on the hub clock: a timed graphic (a playlist) counts from it, so every renderer page —
     // and one that opens later — computes the same position (OGraf vendor timing, `v_timing.atEpoch`).
-    l.stepAt = l.step == null ? null : Math.round(hubNow());
+    l.stepAt = l.step == null ? null : Math.round(hubNow(bus));
     if (l.playing) l.visible = true;
     const duration = params.skipAnimation ? 0 : actionDuration(manifest, 'playAction', { step: target });
     l.action = duration > 0 ? { type: 'playAction', at: Date.now(), duration } : null;
@@ -565,7 +560,7 @@ export function createComposition(ctx, og) {
       if (r.links?.[oldKey]) {
         r.links[key] = r.links[oldKey];
         delete r.links[oldKey];
-        linkChanged(rid);
+        og.linkChanged(rid);
       }
     }
     publish(r);
@@ -593,7 +588,7 @@ export function createComposition(ctx, og) {
       if (r.links?.[l.key]?.[field]) {
         delete r.links[l.key][field];
         if (!Object.keys(r.links[l.key]).length) delete r.links[l.key];
-        linkChanged(rid);
+        og.linkChanged(rid);
         publish(r);
       }
       return { graphicInstanceId: l.instanceId, key: l.key, links: r.links?.[l.key] ?? {} };
@@ -601,9 +596,9 @@ export function createComposition(ctx, og) {
     if (!parseLink(link)) throw badRequest(`"${link}" is not a link: use "<kv key>" or "<kv key>#<path>"`);
     if (field !== '$visible' && !sourceHasField(l, field)) throw badRequest(`Source "${l.key}" has no field "${field}"`);
     ((r.links ??= {})[l.key] ??= {})[field] = link;
-    linkChanged(rid);
+    og.linkChanged(rid);
     publish(r);
-    await applySourceLinks(r, l);
+    await og.applySourceLinks(r, l);
     return { graphicInstanceId: l.instanceId, key: l.key, links: r.links[l.key] };
   }
 

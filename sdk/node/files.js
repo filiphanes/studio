@@ -15,9 +15,9 @@
  */
 import path from 'node:path';
 import { createFiles } from '../../public/files.js';
+import { pathOf } from '../../public/util.js';
 
-export function backendFiles(namespace, { root, hub, bus, token = process.env.STUDIO_FILES_TOKEN }) {
-  const http = createFiles(namespace, { bus, base: hub, headers: token ? { 'x-studio-files-token': token } : {} });
+export function backendFiles(namespace, { root, hub, bus, token = process.env.STUDIO_FILES_TOKEN }) {  const http = createFiles(namespace, { bus, base: hub, headers: token ? { 'x-studio-files-token': token } : {} });
   const dir = path.join(root, namespace);
   const segments = (rel = '') => {
     const segs = String(rel).replaceAll('\\', '/').split('/').filter((s) => s && s !== '.');
@@ -33,3 +33,38 @@ export function backendFiles(namespace, { root, hub, bus, token = process.env.ST
     onChange: (fn) => http.onChange(fn),
   });
 }
+
+/**
+ * A `/files/<ns>/…` URL (or a plain path) as a relative path under the files root: decoded, query and hash
+ * dropped. Not validated; `null` when the URL's encoding is broken.
+ */
+export function filesUrlPath(file) {
+  const s = String(file ?? '').trim();
+  if (!s.startsWith('/files/')) return s;
+  try {
+    return decodeURIComponent(pathOf(s.slice('/files/'.length)));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `filesUrlPath` validated as a path under the files root: non-empty, relative, no empty/`.`/`..` segment and
+ * no Windows drive. Null when it is not one.
+ */
+export function filesRelative(file) {
+  const rel = filesUrlPath(file);
+  if (!rel) return null;
+  const parts = rel.split(/[\\/]/);
+  if (rel.startsWith('/') || /^[a-z]:/i.test(rel) || parts.some((p) => p === '' || p === '.' || p === '..')) return null;
+  return rel;
+}
+
+/** The absolute path of `rel` under `root`; throws when it would escape the folder. */
+export function resolveWithin(root, rel) {
+  const base = path.resolve(root);
+  const abs = path.resolve(base, String(rel ?? ''));
+  if (!abs.startsWith(base + path.sep)) throw new Error(`path ${JSON.stringify(rel)} is outside ${JSON.stringify(root)}`);
+  return abs;
+}
+

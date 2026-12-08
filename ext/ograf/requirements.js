@@ -11,11 +11,12 @@
  * state (`width`, `height`, `frameRate`, `renderType`) or the Server API's `renderCharacteristics`.
  */
 
-const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
 
 /** Does a number satisfy a NumberConstraint (exact/min/max; ideal is only a preference)? */
 export function numberMatches(constraint, value) {
-  if (!isObject(constraint)) return true;
+  if (!isObj(constraint)) return true;
   if (!Number.isFinite(value)) return false;
   if (Number.isFinite(constraint.exact) && value !== constraint.exact) return false;
   if (Number.isFinite(constraint.min) && value < constraint.min) return false;
@@ -25,7 +26,7 @@ export function numberMatches(constraint, value) {
 
 /** Does a boolean satisfy a BooleanConstraint (exact; ideal is only a preference)? */
 export function booleanMatches(constraint, value) {
-  if (!isObject(constraint)) return true;
+  if (!isObj(constraint)) return true;
   if (typeof constraint.exact === 'boolean' && value !== constraint.exact) return false;
   return true;
 }
@@ -33,9 +34,9 @@ export function booleanMatches(constraint, value) {
 /** Engine requirements need a reported engine; until the renderer reports one, they cannot be met. */
 function engineMatches(engines, engine) {
   if (!Array.isArray(engines) || !engines.length) return true;
-  if (!isObject(engine) || typeof engine.type !== 'string') return false;
+  if (!isObj(engine) || typeof engine.type !== 'string') return false;
   return engines.some((req) => {
-    if (!isObject(req) || req.type !== engine.type) return false;
+    if (!isObj(req) || req.type !== engine.type) return false;
     const min = req.version?.min;
     if (min == null || !Number.isFinite(engine.version)) return true;
     const wanted = parseFloat(min);
@@ -45,7 +46,7 @@ function engineMatches(engines, engine) {
 
 /** One `renderRequirements` entry against a renderer/renderCharacteristics object. */
 export function requirementMatches(requirement, renderer = {}) {
-  if (!isObject(requirement)) return false;
+  if (!isObj(requirement)) return false;
   const width = renderer.width ?? renderer.resolution?.width;
   const height = renderer.height ?? renderer.resolution?.height;
   const frameRate = renderer.frameRate;

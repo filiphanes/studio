@@ -7,7 +7,8 @@
  * drag at 60/s therefore costs one pass and one update per source per frame instead of one per delivery.
  */
 import { isMediaTransport, mediaItemKind, mediaVisible } from '../../../public/media-channel.js';
-import { liveChannelOfLink, parseLink, resolveLink } from '../state.js';
+import { parseLink, resolveLink } from '../../../public/link.js';
+import { liveChannelOfLink } from '../state.js';
 import { sameValue } from './library.js';
 
 /** Link bursts are applied once per frame: a value is at most one 60 Hz frame late, which is invisible. */

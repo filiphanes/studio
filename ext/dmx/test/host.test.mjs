@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { BusClient } from '../../../public/bus-client.js';
 import { NativeSession } from '../../../sdk/node/zenoh/session.js';
+import { until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const EXT = path.join(ROOT, 'ext', 'dmx');
@@ -28,7 +29,6 @@ const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-
 const GOOS = { darwin: 'darwin', linux: 'linux' }[process.platform];
 const GOARCH = { x64: 'amd64', arm64: 'arm64' }[process.arch];
 const HOST_BIN = path.join(EXT, 'bin', `${GOOS}-${GOARCH}`, 'dmx-host');
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function freeTcpPort() {
   return new Promise((resolve, reject) => {
@@ -41,20 +41,6 @@ function freeTcpPort() {
   });
 }
 
-async function until(fn, { timeout = 10_000, what = 'condition' } = {}) {
-  const end = Date.now() + timeout;
-  let last;
-  while (Date.now() < end) {
-    try {
-      const v = await fn();
-      if (v) return v;
-    } catch (err) {
-      last = err;
-    }
-    await wait(25);
-  }
-  throw new Error(`timed out waiting for ${what}${last ? ` (${last.message})` : ''}`);
-}
 
 async function startHub() {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-dmx-'));

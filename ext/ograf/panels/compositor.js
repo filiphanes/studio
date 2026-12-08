@@ -132,9 +132,8 @@ export function mount(el, ctx) {
   }, 33);
 
   // ── drop a graphic from the Browser: add it as a new source ──
-  const acceptGraphicDrag = (e) => hasGraphicDrop(e);
   overlay.addEventListener('dragover', (e) => {
-    if (!acceptGraphicDrag(e)) return;
+    if (!hasGraphicDrop(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     overlay.classList.add('dropping');

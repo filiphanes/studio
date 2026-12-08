@@ -18,7 +18,6 @@ export function capsSize(caps) {
   return null;
 }
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const dimensions = (record) =>
   isObj(record) && Number.isInteger(record.width) && Number.isInteger(record.height) && record.width > 0 && record.height > 0
     ? record.width / record.height
@@ -28,6 +27,8 @@ const dimensions = (record) =>
  * A producer's source width÷height. `channel(id)`, `input(id)` and `status(id)` return the current records;
  * `devices` is the engine's device list. An explicit capture mode wins over a stale aspect hint.
  */
+const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+
 export function sourceAspect(producer, { channel = () => null, input = () => null, status = () => null, devices = [] } = {}) {
   if (!isObj(producer)) return null;
   if (producer.type === 'page') return dimensions(producer);

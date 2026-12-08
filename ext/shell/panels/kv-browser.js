@@ -3,7 +3,7 @@ import van from 'vanjs-core';
 import { openMenu, throttle } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t } from '@studio/i18n';
-import { createFilePicker, linkString, recordForm } from '@studio/schema-form';
+import { createFilePicker, formatLink, recordForm } from '@studio/schema-form';
 import { applyAtPath, isReadOnly, pathKey } from '@studio/schema-registry';
 import { onSchemasChange, schemaFor, schemaT } from '@studio/schemas';
 import { copyText, useStyle } from '../common.js';
@@ -94,7 +94,7 @@ export function mount(el, ctx) {
   const fieldMenu = (key, path) => {
     const btn = button({ type: 'button', class: 'sf-mini sc-btn sc-btn-xs', title: t('kv.refTitle') }, ctx.ui.iconEl('actions', { size: 11 }));
     btn.onclick = (e) => {
-      const link = linkString(key, path.map(String).join('.'));
+      const link = formatLink(key, path.map(String).join('.'));
       openMenu(
         e.currentTarget,
         [

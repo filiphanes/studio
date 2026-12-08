@@ -19,6 +19,8 @@
  *   events.error('error', err, { address })      (err: an Error or a message)
  *   onEvents(bus, 'event/lyrics/**', (event, { origin, name }) => …)
  */
+import { hubNow } from './util.js';
+
 const LEVELS = Object.freeze(['info', 'warn', 'error']);
 
 /** A normalized event record. */
@@ -34,7 +36,7 @@ function makeEvent(fields = {}, now = Date.now()) {
 
 /** An event emitter for one origin. bus: anything with publish(key, data) and now(). */
 export function createEvents(bus, origin) {
-  const now = () => (typeof bus.now === 'function' ? bus.now() : Date.now());
+  const now = () => hubNow(bus);
   const emit = (name, fields = {}) => bus.publish(`event/${origin}/${name}`, makeEvent(fields, now()));
   const at = (level) => (name, message, fields = {}) =>
     emit(name, { ...fields, level, message: message instanceof Error ? message.message : message, code: fields.code ?? (message instanceof Error && message.code != null ? message.code : undefined) });

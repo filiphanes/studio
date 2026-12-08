@@ -9,6 +9,8 @@
  * heartbeats and no cleanup; a rename or a layout switch replaces the token. Names live in localStorage; the
  * client id is per tab (sessionStorage).
  */
+import { hubNow } from './util.js';
+
 const PREFIX = 'presence/';
 const NAME_KEY = 'studio.name';
 const CLIENT_KEY = 'studio.client';
@@ -78,7 +80,7 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
   }
 
   const entries = new Map(); // token key → { key, id, layout, name, updated }
-  const now = () => (typeof bus.now === 'function' ? bus.now() : Date.now());
+  const now = () => hubNow(bus);
   let started = false;
   let queued = false;
   let token = null; // { key, undeclare }

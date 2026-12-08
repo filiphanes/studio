@@ -24,6 +24,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
 import { NativeSession } from '../sdk/node/zenoh/session.js';
+import { wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SELF = fileURLToPath(import.meta.url);
@@ -33,7 +34,6 @@ const LINK = process.env.BENCH_LINK || 'ws';
 const busClient = (hub, name) =>
   LINK === 'ws' ? new BusClient(null, { hub, name }) : new BusClient(process.env.BENCH_URL, { hub, name, openSession: () => NativeSession.open(process.env.BENCH_URL) });
 const clock = () => performance.timeOrigin + performance.now();
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 20000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) {

@@ -71,7 +71,6 @@ export function decode(bytes, encoding) {
 }
 
 /** A KV value (JSON); a non-JSON value written by another client is returned as text. */
-export const decodeJSON = (bytes, encoding) => decode(bytes, encoding);
 
 // One decoded value per delivered sample: every subscription it matches (a wildcard and a narrower pattern, two
 // panels' patterns) gets the same value instead of parsing the payload again. The memo is the last sample decoded

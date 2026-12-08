@@ -15,6 +15,8 @@
  * per-animation-frame rule every renderer page uses to stay inside one frame of the others.
  */
 
+import { clamp, pathOf } from './util.js';
+
 export const MEDIA_CHANNEL_KINDS = ['any', 'image', 'video', 'audio'];
 
 export const MEDIA_DEFAULTS = Object.freeze({
@@ -38,7 +40,7 @@ const VIDEO_EXT = new Set(['mp4', 'm4v', 'webm', 'ogv', 'mov', 'mkv']);
 const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'opus']);
 
 const extensionOf = (name) => {
-  const clean = String(name ?? '').split(/[?#]/)[0];
+  const clean = pathOf(name);
   const m = /\.([a-z0-9]+)$/i.exec(clean);
   return m ? m[1].toLowerCase() : '';
 };
@@ -124,8 +126,6 @@ export function mediaEnded(live, now = Date.now(), fallbackDuration = 0) {
   const at = l.paused ? Math.max(0, Number(l.position) || 0) : mediaElapsed(l, now);
   return at >= limit - 1e-3;
 }
-
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 /** Drift beyond this (seconds) is a last-resort seek. Smaller drift — including the residue after
  *  a slow seek — is smoothed with playbackRate so the decoder is never restarted every frame. The

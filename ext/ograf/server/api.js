@@ -5,6 +5,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { handle, ApiError, notFound, badRequest } from '../../../sdk/node/ext-http.js';
+import { resolveWithin } from '../../../sdk/node/files.js';
 import { slugify } from '../keys.js';
 
 const SERVER_INFO = {
@@ -155,8 +156,12 @@ export function createApi(ctx, og) {
         // Absolute URLs stay redirects: they are outside the graphic package.
         if (/^(https?:)?\/\//.test(file) || file.startsWith('/')) return { redirect: absUrl(g, file) };
         const base = path.resolve(path.dirname(g.abs));
-        const abs = path.resolve(base, file);
-        if (!abs.startsWith(base + path.sep)) throw notFound(`Thumbnail "${file}"`);
+        let abs;
+        try {
+          abs = resolveWithin(base, file);
+        } catch {
+          throw notFound(`Thumbnail "${file}"`);
+        }
         let buf;
         try {
           buf = await fsp.readFile(abs);

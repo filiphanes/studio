@@ -6,6 +6,7 @@
  */
 import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '../../public/media-channel.js';
 import { idFrom } from '../../public/keyexpr.js';
+import { clamp, hubNow } from '../../public/util.js';
 
 const PARAMS = ['file', 'paused', 'blank', 'position', 'loop', 'volume', 'speed', 'in', 'out', 'duration'];
 
@@ -16,7 +17,6 @@ const num = (value, fallback = 0) => {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 };
-const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 const decodedTitle = (file) => {
   const raw = mediaTitle(file);
@@ -41,7 +41,7 @@ function channelRecords(list) {
 
 export async function activate(ctx) {
   const { config, createPresenter, log, bus, params, commands } = ctx;
-  const now = () => (typeof bus?.now === 'function' ? bus.now() : Date.now());
+  const now = () => hubNow(bus);
 
   const channels = new Map(); // channel id → { p, name, kind }
 

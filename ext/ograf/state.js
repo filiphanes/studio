@@ -23,6 +23,8 @@
  * <s> is the source key (a slug). Field names that are not key-safe are encoded: every character outside
  * [A-Za-z0-9_-] becomes `=` + its UTF-8 bytes in hex (`$visible` → `=24visible`).
  */
+import { parseLink } from '#link';
+
 export const PARAMS = ['graphic', 'layer', 'playing', 'visible', 'label', 'transform'];
 
 /** Renderer ids that would collide with other `ograf/<token>` keys. */
@@ -45,39 +47,6 @@ export const sourcePrefix = (rid, key) => `ograf/${rid}/${key}/`;
 export const paramKey = (rid, key, param) => `ograf/${rid}/${key}/${param}`;
 export const dataKey = (rid, key, field) => `ograf/${rid}/${key}/data/${encodeToken(field)}`;
 export const linkKey = (rid, key, field) => `ograf/${rid}/${key}/link/${encodeToken(field)}`;
-
-// ── links: "<kv key>" or "<kv key>#<path>" ──
-const LINK_KEY_RE = /^[-_=.A-Za-z0-9]+(\/[-_=.A-Za-z0-9]+)*$/;
-const LINK_PATH_RE = /^[^.#]+(\.[^.#]+)*$/;
-// The same handful of link strings is parsed on every assembly and every renderer frame; the parse is pure
-// and the result is never mutated, so it is cached (bounded, cleared when an operator edits many links).
-const linkCache = new Map();
-
-/** A link string → { key, path } (path '' = the whole value), or null when it is not one. */
-export function parseLink(link) {
-  if (typeof link !== 'string') return null;
-  if (linkCache.has(link)) return linkCache.get(link);
-  const at = link.indexOf('#');
-  const key = (at < 0 ? link : link.slice(0, at)).trim();
-  const path = at < 0 ? '' : link.slice(at + 1).trim();
-  const parsed = !LINK_KEY_RE.test(key) || (at >= 0 && !LINK_PATH_RE.test(path)) ? null : { key, path };
-  if (linkCache.size >= 512) linkCache.clear();
-  linkCache.set(link, parsed);
-  return parsed;
-}
-
-export const formatLink = (key, path = '') => (path ? `${key}#${path}` : key);
-
-/** The value a link takes from its key's value: the whole value, or the dot path into a record (undefined if absent). */
-export function resolveLink(value, path = '') {
-  if (!path) return value;
-  let v = value;
-  for (const part of path.split('.')) {
-    if (v == null || typeof v !== 'object') return undefined;
-    v = v[part];
-  }
-  return v;
-}
 
 /**
  * The channel whose live record a link reads (`<ext>/<channel>/live…`, e.g. `media/program/live#file`),

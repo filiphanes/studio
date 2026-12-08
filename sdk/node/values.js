@@ -7,7 +7,7 @@
  * back with `expect: <revision>` — or removed when the key never had a good value — silently, so its watch
  * delivery is consumed as an own echo and never applied again. Errors are `event/<id>/error`.
  */
-import { coerce, isReadOnly, matchSchema, schemaEntries } from '../../public/schema-registry.js';
+import { coerce, errorsText, isReadOnly, matchSchema, schemaEntries } from '../../public/schema-registry.js';
 import { newerRevision } from '../../public/revision.js';
 
 /** Equality for coerce: primitives and identical references are compared directly, only objects serialize. */
@@ -190,7 +190,7 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
     if (!s || value === undefined) return { ok: true, value };
     const checked = coerce(value, s);
     if (checked.errors.length) {
-      const why = checked.errors.map((e) => `${e.path.join('.') || 'value'}: ${e.rule}`).join(', ');
+      const why = errorsText(checked.errors);
       events?.error('error', `${key}: invalid value (${why})`, { code: 'invalid', address: key, data: { value } });
       await restore(key, last.has(key) ? last.get(key) : undefined, revision);
       return { ok: false, value };

@@ -6,8 +6,6 @@ import dgram from 'node:dgram';
 import net from 'node:net';
 import { NativeSession as Session, STREAM_BATCH } from '../../../public/zenoh-native/session.js';
 
-export { ReplyError, Sample } from '../../../public/zenoh-native/session.js';
-
 /** Largest UDP datagram the platform takes by default (zenoh-link-udp uses the same limits). */
 const UDP_BATCH = process.platform === 'darwin' ? 9_216 : 65_535 - 8 - 40;
 const SOCKET_BUFFER = 4 * 1024 * 1024;

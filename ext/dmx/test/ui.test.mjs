@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { applyChange, createShow, cueKey, get, list, nextId, parseKey, programmerValues, rangeIds, resolveGroup, structuralKey, toMirrorManifest } from '../lib/model.js';
+import { applyChange, createShow, cueKey, get, list, nextId, parseKey, programmerValues, resolveGroup, structuralKey, toMirrorManifest } from '../lib/model.js';
 import { duplicateFixture, footprintOf, incrementName, nextFreeAddress, occupiedRanges, overlaps } from '../lib/patch-math.js';
 import { currentOf, nextCueId, prevCueId } from '../lib/sequencer.js';
 import { columnShape, orderFields, pickView, refKinds, swipeIds, withUnit } from '../lib/views.js';
@@ -115,7 +115,7 @@ test('groups resolve their lines (thru ranges, minus lines, nested groups)', () 
   assert.deepEqual(resolveGroup(show, 1), [1, 2, 3, 4, 5, 6]);
   applyChange(show, 'dmx/group/3', { name: 'Not 4', lines: [{ plus: true, target: 'group', from: 2, thru: false, to: 2 }, { plus: false, target: 'fixture', from: 4, thru: false, to: 4 }] });
   assert.deepEqual(resolveGroup(show, 3), [3, 5, 6]);
-  assert.deepEqual(rangeIds([5, 1, 3, 2], 3, 1), [1, 3, 2]); // positions, either direction
+  assert.deepEqual(swipeIds([5, 1, 3, 2], 3, 1), [1, 3, 2]); // positions, either direction
 });
 
 // ───────────────────────── mirror ─────────────────────────

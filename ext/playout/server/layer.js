@@ -60,6 +60,7 @@ import { OWN_GRAPH_TYPES } from './templates.js';
 import { MASTER_FX } from './master-fx.js';
 import { transportRecord } from './transport.js';
 import { mediaElapsed } from '../../../public/media-channel.js';
+import { isObj, clamp, num, clone } from '../../../public/util.js';
 
 /** How long a take waits for its preload before it takes anyway (3 s). */
 export const PRELOAD_TIMEOUT = 3000;
@@ -71,11 +72,7 @@ const READY = new Set(['playing', 'paused']);
 /** LayerLive's transport fields (manifest `playout/*\/layer/*\/live`), taken from the picture's transport record. */
 const TRANSPORT_FIELDS = ['file', 'paused', 'position', 'startedAt', 'start', 'end', 'loop', 'speed', 'duration'];
 
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const finite = (v) => (Number.isFinite(v) ? v : undefined);
-const num = (v, fallback) => (Number.isFinite(v) ? v : fallback);
-const clamp01 = (v) => Math.min(1, Math.max(0, v));
-const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const other = (side) => (side === 'b' ? 'a' : 'b');
 const sameValue = (a, b) => canon(a ?? null) === canon(b ?? null);
 const isMedia = (p) => isObj(p) && p.type === 'media';
@@ -151,14 +148,14 @@ function positionAt(s, at) {
   const t = s.take;
   if (!t) return 0;
   if (t.phase === 'manual') return s.mixPos;
-  if (t.phase === 'run') return t.from + (1 - t.from) * ease(t.config.easing, clamp01((at - t.start) / t.config.duration));
+  if (t.phase === 'run') return t.from + (1 - t.from) * ease(t.config.easing, clamp((at - t.start) / t.config.duration));
   return t.from;
 }
 
 /** The visibility at `at`: a running fade's value, else the `on` key (visible unless `false`). */
 function visibilityAt(s, at) {
   const f = s.fade;
-  if (f) return f.from + (f.to - f.from) * ease(f.easing, clamp01((at - f.startedAt) / f.duration));
+  if (f) return f.from + (f.to - f.from) * ease(f.easing, clamp((at - f.startedAt) / f.duration));
   return s.keys.on === false ? 0 : 1;
 }
 
@@ -365,7 +362,7 @@ function write(s, prop, value, at, changes) {
       if (!s.take) placeBack(s, value, at); // while a take runs, `next` waits until the back side is free
       return;
     case 'mix':
-      s.keys.mix = clamp01(num(value, 0));
+      s.keys.mix = clamp(num(value, 0));
       mixWrite(s, s.keys.mix, at, changes);
       return;
     case 'paused':
@@ -503,7 +500,7 @@ export function mixerOf(s) {
     transition = { ...t.shape, position: 1, duration: t.config.duration, easing: t.config.easing };
     at = t.start;
   }
-  const backState = !s.back.producer ? null : running(s) || !needsPreload(s.back.producer) ? 'playing' : 'paused';
+  const backState = !s.back.producer ? null : running(s) || !isMedia(s.back.producer) ? 'playing' : 'paused';
   const front = s.front;
   return {
     front,
@@ -520,7 +517,6 @@ export function mixerOf(s) {
 }
 
 /** A producer that is preloaded paused: a clip (its first frame), not a live graph. */
-const needsPreload = (p) => isMedia(p);
 
 /** LayerLive of the state: the picture and the back side, the running changes, and the picture's transport. */
 function liveOf(s) {
