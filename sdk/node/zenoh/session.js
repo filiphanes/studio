@@ -2,29 +2,6 @@
  * A Zenoh client session for Node, in plain JavaScript over the router's TCP or UDP listener: the native protocol
  * (sdk/node/zenoh/codec.js), with none of the WebSocket remote API's per-message costs. Many messages go out in one
  * frame and one write; a received batch is decoded in place.
- *
- *   const s = await NativeSession.open('udp/127.0.0.1:7448')     or tcp/127.0.0.1:7447
- *   s.put(key, bytes, { encoding, timestamp, congestionControl, priority, express })
- *   s.delete(key, { timestamp })
- *   await s.declareSubscriber(key, { handler: (sample) => … })                → { undeclare() }
- *   await s.declareQueryable(key, { handler: (query) => …, complete })       → { undeclare() }
- *   s.get(key, { payload, encoding, target, consolidation, timeout, handler: [onReply, onDone] })
- *   s.liveliness().declareToken(key) / .declareSubscriber(key, { handler, history }) / .get(key, { handler, timeout })
- *   s.onClose(fn)   s.close()
- *
- * The objects handed to handlers answer the same calls as zenoh-ts's (Sample: keyexpr() payload().toBytes()
- * encoding() timestamp() kind(); Query: keyExpr() payload() encoding() parameters() reply() replyErr() finalize();
- * Reply: result()), so the studio's bus modules run on either. Replies are not consolidated locally (the studio asks
- * for ConsolidationMode.NONE everywhere).
- *
- * Like any Zenoh session it delivers its own puts, queries and liveliness tokens to its own matching subscribers,
- * queryables and liveliness subscribers (the router never sends a message back to where it came from). Its own puts
- * reach its subscribers in the order zenoh-ts gives them (its session lives in the router): behind what the router
- * had queued for this session, which a get on SYNC_KEY after them marks. A KV watch drops a sample older than the
- * one it holds, so delivering a backend's reaction before the client write it had not yet seen would lose that write.
- *
- * UDP: the router's UDP link has no retransmission, so a lost datagram loses its messages. On loopback that takes
- * a full socket buffer (the buffers are raised to a few MB); across a network prefer TCP.
  */
 import dgram from 'node:dgram';
 import net from 'node:net';
@@ -54,13 +31,14 @@ import {
   writeFrameHeader,
   writeInitSyn,
   writeInterest,
-  writeKeepAlive,
+  writeKeyExpr,
   writeOpenSyn,
-  writePush,
-  writeRequest,
-  writeResponse,
+  writePushFast,
+  writeRequestFast,
+  writeResponseFast,
   writeResponseFinal,
   writeUndeclare,
+  zLen,
 } from './codec.js';
 import { intersects } from '../../../public/keyexpr.js';
 import { KeyMatcher } from './matcher.js';
@@ -76,17 +54,31 @@ const TCP_BATCH = 65_328;
 const FRAME_OVERHEAD = 1 + 4;
 /** Flush early once this much is waiting (a tight publishing loop). */
 const FLUSH_BYTES = 256 * 1024;
+/** Target pooled TX slab capacity (holds FLUSH_BYTES plus one full batch without reallocating). */
+const DEFAULT_TX_BUF_SIZE = FLUSH_BYTES + 65_536;
+const MAX_POOLED_BUF_SIZE = 1024 * 1024;
+const MAX_TX_POOL = 6;
+/** Small flushes copy via Node's 8 KB slab allocator; larger flushes rotate slabs zero-copy. */
+const ZERO_COPY_THRESHOLD = 4096;
 const SOCKET_BUFFER = 4 * 1024 * 1024;
 /** A put with drop congestion control is dropped while this much waits to be written (Zenoh's drop semantics). */
 const CONGESTED_BYTES = 4 * 1024 * 1024;
-/**
- * A key no queryable can serve (a verbatim chunk: no "*" or "**" matches it). A get on it is answered at once with
- * a final reply, behind everything the router had queued for this session: the moment our own puts are delivered
- * to our own subscribers (see _flush).
- */
+/** Maximum hot outgoing keys aliased via D_KEYEXPR over TCP. */
+const MAX_OUT_KEYS = 2048;
+const MAX_SEEN_KEYS = 4096;
+/** Negotiated SN bitmasks indexed by resolution bits 1:0 (8-bit, 16-bit, 32-bit, 64-bit clamped to 32-bit). */
+const SN_MASKS = [0x7f, 0x3fff, 0x0fffffff, 0xffffffff];
+
 const SYNC_KEY = '@studio-sync';
-/** Our own puts reach our subscribers after this long even if the sync reply is lost (UDP). */
 const SYNC_FALLBACK_MS = 250;
+
+const EMPTY_BUF = Buffer.alloc(0);
+const EMPTY_ARR = Object.freeze([]);
+const EMPTY_OPTS = Object.freeze({});
+const RESOLVED = Promise.resolve();
+const TIMEOUT_BYTES = Buffer.from('Timeout', 'utf8');
+const KEEP_ALIVE_TCP = Buffer.from([0x01, 0x00, T.KEEP_ALIVE]);
+const KEEP_ALIVE_UDP = Buffer.from([T.KEEP_ALIVE]);
 
 // ── Values handed to handlers (zenoh-ts compatible) ───────────────────────────────────────────────────────────────
 
@@ -98,6 +90,20 @@ function encodingOf(id, schema) {
   return e;
 }
 
+const strEncodingCache = new Map();
+function resolveEncoding(enc) {
+  if (enc instanceof Encoding) return enc;
+  if (typeof enc === 'string') {
+    let e = strEncodingCache.get(enc);
+    if (!e) {
+      e = Encoding.from(enc);
+      if (strEncodingCache.size < 256) strEncodingCache.set(enc, e);
+    }
+    return e;
+  }
+  return Encoding.from(enc);
+}
+
 class Bytes {
   constructor(bytes) {
     this._b = bytes;
@@ -106,12 +112,15 @@ class Bytes {
     return this._b;
   }
   toString() {
-    return Buffer.from(this._b.buffer, this._b.byteOffset, this._b.byteLength).toString('utf8');
+    const b = this._b;
+    return Buffer.isBuffer(b) ? b.toString('utf8') : Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString('utf8');
   }
   len() {
     return this._b.length;
   }
 }
+
+const EMPTY_BYTES = new Bytes(EMPTY_BUF);
 
 function timestampOf(view) {
   const { ntp64, id } = readTimestamp(view);
@@ -121,13 +130,19 @@ function timestampOf(view) {
 export class Sample {
   constructor(key, body) {
     this._key = key;
-    this._body = body; // { kind, payload, encId, encSchema, ts (view) | timestamp (Timestamp) }
+    this._body = body; // { kind, payload, encId, encSchema, ts, timestamp }
+    this._payload = null;
   }
   keyexpr() {
     return this._key;
   }
   payload() {
-    return new Bytes(this._body.payload);
+    let p = this._payload;
+    if (p === null) {
+      const raw = this._body.payload;
+      this._payload = p = raw.length === 0 ? EMPTY_BYTES : new Bytes(raw);
+    }
+    return p;
   }
   kind() {
     return this._body.kind === 1 ? SampleKind.DELETE : SampleKind.PUT;
@@ -137,8 +152,11 @@ export class Sample {
   }
   timestamp() {
     const b = this._body;
-    if (b.timestamp === undefined) b.timestamp = b.ts ? timestampOf(b.ts) : undefined;
-    return b.timestamp;
+    if (b.ts !== null) {
+      b.timestamp = timestampOf(b.ts);
+      b.ts = null;
+    }
+    return b.timestamp ?? undefined;
   }
   attachment() {
     return undefined;
@@ -150,9 +168,10 @@ export class ReplyError {
     this._payload = payload;
     this._encId = encId;
     this._encSchema = encSchema;
+    this._bytes = null;
   }
   payload() {
-    return new Bytes(this._payload);
+    return (this._bytes ??= this._payload.length === 0 ? EMPTY_BYTES : new Bytes(this._payload));
   }
   encoding() {
     return encodingOf(this._encId, this._encSchema);
@@ -173,7 +192,11 @@ class Query {
     this._s = session;
     this._rid = rid;
     this._key = key;
-    this._msg = msg;
+    this._parameters = msg.parameters ?? '';
+    this._payload = msg.payload;
+    this._encId = msg.encId;
+    this._encSchema = msg.encSchema;
+    this._bytes = null;
     this._done = done;
     this._finalized = false;
   }
@@ -181,56 +204,74 @@ class Query {
     return this._key;
   }
   selector() {
-    return this._msg.parameters ? `${this._key}?${this._msg.parameters}` : this._key;
+    return this._parameters ? `${this._key}?${this._parameters}` : this._key;
   }
   parameters() {
-    return this._msg.parameters ?? '';
+    return this._parameters;
   }
   payload() {
-    return this._msg.payload ? new Bytes(this._msg.payload) : undefined;
+    if (!this._payload) return undefined;
+    return (this._bytes ??= this._payload.length === 0 ? EMPTY_BYTES : new Bytes(this._payload));
   }
   encoding() {
-    return this._msg.payload ? encodingOf(this._msg.encId, this._msg.encSchema) : undefined;
+    return this._payload ? encodingOf(this._encId, this._encSchema) : undefined;
   }
-  async reply(key, payload, opts = {}) {
-    if (this._finalized) throw new Error('query already finalized');
-    const [encId, encSchema] = encodingArgs(opts.encoding);
-    const ts = timestampArgs(opts.timestamp);
-    this._done.reply(String(key), { err: false, payload: toBytes(payload), encId, encSchema, ...ts });
+  reply(key, payload, opts = EMPTY_OPTS) {
+    if (this._finalized) return Promise.reject(new Error('query already finalized'));
+    let encId = 0;
+    let encSchema;
+    if (opts.encoding != null) {
+      const e = resolveEncoding(opts.encoding);
+      encId = e.id;
+      encSchema = e.schema;
+    }
+    let ntp64;
+    let tsId;
+    if (opts.timestamp) {
+      ntp64 = opts.timestamp.getNtp64();
+      tsId = opts.timestamp.getId().toLeBytes();
+    }
+    this._done.reply(typeof key === 'string' ? key : String(key), false, toBytes(payload), encId, encSchema, ntp64, tsId);
+    return RESOLVED;
   }
-  async replyErr(payload, opts = {}) {
-    if (this._finalized) throw new Error('query already finalized');
-    const [encId, encSchema] = encodingArgs(opts.encoding);
-    this._done.reply(this._key, { err: true, payload: toBytes(payload), encId, encSchema });
+  replyErr(payload, opts = EMPTY_OPTS) {
+    if (this._finalized) return Promise.reject(new Error('query already finalized'));
+    let encId = 0;
+    let encSchema;
+    if (opts.encoding != null) {
+      const e = resolveEncoding(opts.encoding);
+      encId = e.id;
+      encSchema = e.schema;
+    }
+    this._done.reply(this._key, true, toBytes(payload), encId, encSchema, undefined, undefined);
+    return RESOLVED;
   }
-  async finalize() {
-    if (this._finalized) return;
-    this._finalized = true;
-    this._done.finalize();
+  finalize() {
+    if (!this._finalized) {
+      this._finalized = true;
+      this._done.finalize();
+    }
+    return RESOLVED;
   }
 }
 
 // ── Argument helpers ──────────────────────────────────────────────────────────────────────────────────────────────
 
-const te = new TextEncoder();
 function toBytes(v) {
-  if (v == null) return Buffer.alloc(0);
+  if (v == null) return EMPTY_BUF;
   if (v instanceof Uint8Array) return v;
-  if (typeof v === 'string') return te.encode(v);
+  if (typeof v === 'string') return v.length === 0 ? EMPTY_BUF : Buffer.from(v, 'utf8');
   if (typeof v.toBytes === 'function') return v.toBytes();
   if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
-  return te.encode(String(v));
+  return Buffer.from(String(v), 'utf8');
 }
 
-function encodingArgs(enc) {
-  if (enc == null) return [0, undefined];
-  const e = Encoding.from(enc);
-  return [e.id, e.schema];
-}
-
-function timestampArgs(ts) {
-  if (!ts) return {};
-  return { ntp64: ts.getNtp64(), tsId: ts.getId().toLeBytes() };
+function toWirePayload(v) {
+  if (v == null) return EMPTY_BUF;
+  if (typeof v === 'string' || v instanceof Uint8Array) return v;
+  if (typeof v.toBytes === 'function') return v.toBytes();
+  if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  return String(v);
 }
 
 function toMs(d, fallback) {
@@ -256,7 +297,7 @@ function randomZid() {
 
 export class NativeSession {
   /** Connects and opens a session with the router at `locator` (tcp/host:port or udp/host:port). */
-  static async open(locator, { leaseMs = LEASE_MS } = {}) {
+  static async open(locator, { leaseMs = LEASE_MS } = EMPTY_OPTS) {
     const s = new NativeSession(parseLocator(locator), leaseMs);
     await s._open();
     return s;
@@ -268,38 +309,69 @@ export class NativeSession {
     this._leaseMs = leaseMs;
     this._zid = randomZid();
     this._closed = false;
+    this._closing = false;
     this._closeFns = new Set();
     // tx
-    this._w = new Writer(1 << 17);
+    this._w = new Writer(1 << 16, DEFAULT_TX_BUF_SIZE);
+    this._txPool = [];
     this._batchMax = this._streamed ? TCP_BATCH : UDP_BATCH;
-    /** A batch's bytes besides its messages: the TCP length prefix counts against the MTU too. */
     this._overhead = FRAME_OVERHEAD + (this._streamed ? 2 : 0);
-    this._batchStart = -1; // where the open batch starts in _w (-1: none)
-    this._frameData = 0; // where its first network message starts
-    this._datagrams = []; // UDP: [start, end) of each finished batch in _w
+    this._batchStart = -1;
+    this._frameData = 0;
+    this._datagrams = [];
     this._sn = 0;
+    this._snMask = SN_MASK;
     this._flushScheduled = false;
+    this._flushBound = () => this._flush();
     this._lastTx = 0;
     // rx
     this._lastRx = Date.now();
-    this._pending = null; // TCP: bytes of an incomplete batch
-    this._frag = [null, null]; // per channel (0 best effort, 1 reliable): { sn, parts }
+    this._rxChunks = [];
+    this._rxBytes = 0;
+    this._frag = [null, null];
     this._handshake = null;
-    // entities
+    this._rxMsg = {
+      type: 0,
+      rid: 0,
+      interestId: null,
+      id: 0,
+      mode: 0,
+      options: 0,
+      hasWe: false,
+      target: 0,
+      timeoutMs: null,
+      consolidation: 0,
+      parameters: '',
+      payload: null,
+      encId: 0,
+      encSchema: undefined,
+      err: false,
+      we: { scope: 0, suffix: '', sender: false },
+      body: null,
+      decl: null,
+    };
+    // entities & keyexpr mappings
     this._eid = 1;
     this._rid = 0;
     this._iid = 1;
-    this._subs = new KeyMatcher(); // id → { key, handler }
+    this._subs = new KeyMatcher();
     this._queryables = new KeyMatcher();
-    this._tokens = new Map(); // our liveliness tokens: id → key
-    this._liveSubs = new Map(); // interest id → { key, handler }
-    this._remoteTokens = new Map(); // router's token id → key
-    this._gets = new Map(); // request id → { onReply, onDone, timer, local, remote }
-    this._echoes = []; // our own samples for our own subscribers, waiting for the next sync
-    this._waiters = []; // declarations waiting for the next sync (resolved once the router has them)
-    this._syncs = new Map(); // sync request id → { samples, waiters, timer }
-    this._liveGets = new Map(); // interest id → { onReply, onDone, timer }
-    this._keyexprs = new Map(); // the router's declared expression ids → key
+    this._tokens = new Map();
+    this._liveSubs = new KeyMatcher();
+    this._remoteTokens = new Map();
+    this._gets = new Map();
+    this._echoes = [];
+    this._waiters = [];
+    this._syncs = new Map();
+    this._syncTimer = null;
+    this._onSyncTimerBound = () => this._onSyncTimer();
+    this._liveGets = new Map();
+    this._keyexprs = new Map(); // router's declared ExprIds → key
+    this._localKeyexprs = new Map(); // our declared ExprIds → key
+    this._outKeys = new Map(); // key → our declared ExprId
+    this._seenKeys = new Set(); // 1st-hit filter before declaring D_KEYEXPR on TCP
+    this._nextOutKid = 1;
+    this._liveliness = null;
   }
 
   // ── link and handshake ──
@@ -343,7 +415,10 @@ export class NativeSession {
           }
         }
       }
-      sock.on('message', (msg) => this._onBatch(msg, 0, msg.length));
+      sock.on('message', (msg) => {
+        this._lastRx = Date.now();
+        this._onBatch(msg, 0, msg.length);
+      });
       sock.on('error', (err) => this._lost(`connection error: ${err.message}`));
     }
     try {
@@ -352,7 +427,8 @@ export class NativeSession {
       this._teardown();
       throw err;
     }
-    const tick = Math.max(250, Math.floor(this._leaseMs / 4));
+    const minLease = Math.min(this._leaseMs, this._routerLeaseMs ?? this._leaseMs);
+    const tick = Math.max(50, Math.floor(minLease / 4));
     this._keepAlive = setInterval(() => this._onTick(), tick);
     this._keepAlive.unref?.();
   }
@@ -375,27 +451,34 @@ export class NativeSession {
     const ack = await exchange((w) => writeInitSyn(w, { zid: this._zid, batchSize: this._batchMax }), T.INIT);
     this._routerZid = new ZenohId(padId(ack.zid));
     this._batchMax = Math.min(this._batchMax, ack.batchSize);
-    this._sn = Math.floor(Math.random() * SN_MASK);
+    this._snMask = SN_MASKS[ack.resolution & 0b11];
+    this._sn = Math.floor(Math.random() * this._snMask);
     const open = await exchange((w) => writeOpenSyn(w, { leaseMs: this._leaseMs, initialSn: this._sn, cookie: ack.cookie }), T.OPEN);
     this._routerLeaseMs = open.leaseMs;
     this._handshake = null;
     this._lastRx = Date.now();
   }
 
-  /** One transport message alone in a batch (handshake, keep-alive, close), sent at once. */
+  /** One transport message alone in a batch (handshake, close), sent at once. */
   _sendControl(write) {
     const w = new Writer(256);
     if (this._streamed) w.u16le(0);
     write(w);
     if (this._streamed) w.buf.writeUInt16LE(w.pos - 2, 0);
-    this._write(w.buf.subarray(0, w.pos));
+    this._lastTx = Date.now();
+    this._writeRaw(w.buf.subarray(0, w.pos));
   }
 
-  _write(buf) {
+  _writeRaw(buf) {
     if (this._closed && this._handshake === null && !this._closing) return;
-    this._lastTx = Date.now();
     if (this._streamed) this._sock.write(buf);
     else this._sock.send(buf);
+  }
+
+  _recycleTx(buf) {
+    if (buf.length <= MAX_POOLED_BUF_SIZE && this._txPool.length < MAX_TX_POOL) {
+      this._txPool.push(buf);
+    }
   }
 
   /** Whether the socket is behind: what waits in Node's write queue plus what this session has not flushed yet. */
@@ -407,36 +490,80 @@ export class NativeSession {
   _onTick() {
     const now = Date.now();
     if (now - this._lastRx > (this._routerLeaseMs ?? this._leaseMs)) return this._lost('the router stopped answering');
-    if (now - this._lastTx >= this._leaseMs / 4) this._sendControl(writeKeepAlive);
+    if (now - this._lastTx >= this._leaseMs / 4) {
+      if (this._w.pos > 0) this._flush();
+      else {
+        this._lastTx = now;
+        this._writeRaw(this._streamed ? KEEP_ALIVE_TCP : KEEP_ALIVE_UDP);
+      }
+    }
   }
 
-  // ── tx: batching ──
+  // ── tx: outgoing keyexpr aliasing & batching ──
 
-  /** Queues one network message (`encode(w)` writes it); everything queued in this turn goes out together. */
-  _send(encode) {
-    if (this._closed) return false;
-    const w = this._w;
+  /** On reliable TCP, promotes repeated keys (>= 4 chars) to compact D_KEYEXPR numeric aliases. */
+  _resolveOutKey(key, scheduleFlush = true) {
+    if (!this._streamed || key.length < 4) return 0;
+    const existing = this._outKeys.get(key);
+    if (existing !== undefined) return existing;
+    if (this._nextOutKid > MAX_OUT_KEYS) return 0;
+    if (this._seenKeys.has(key)) {
+      this._seenKeys.delete(key);
+      const kid = this._nextOutKid++;
+      this._outKeys.set(key, kid);
+      this._localKeyexprs.set(kid, key);
+      const mark = this._preWrite();
+      writeKeyExpr(this._w, kid, key);
+      this._postWrite(mark, scheduleFlush);
+      return kid;
+    }
+    if (this._seenKeys.size < MAX_SEEN_KEYS) this._seenKeys.add(key);
+    return 0;
+  }
+
+  _preWrite() {
     if (this._batchStart < 0) this._beginBatch();
-    const mark = w.pos;
-    encode(w);
-    if (w.pos - this._batchStart > this._batchMax) {
-      const msg = Buffer.from(w.buf.subarray(mark, w.pos));
-      w.pos = mark;
-      if (mark !== this._frameData) {
+    return this._w.pos;
+  }
+
+  _postWrite(mark, scheduleFlush = true) {
+    const w = this._w;
+    const msgEnd = w.pos;
+    if (msgEnd - this._batchStart > this._batchMax) {
+      const msgLen = msgEnd - mark;
+      if (msgLen + this._overhead <= this._batchMax) {
+        // Fits in a fresh batch: shift right in-place by the exact new frame header size (zero allocations).
+        const hdrLen = (this._streamed ? 2 : 0) + 1 + zLen(this._sn);
+        w.ensure(hdrLen);
+        w.pos = mark;
         this._endBatch();
+        w.buf.copyWithin(mark + hdrLen, mark, msgEnd);
         this._beginBatch();
-      }
-      if (msg.length + this._overhead <= this._batchMax) w.raw(msg);
-      else {
-        this._cancelBatch();
+        w.pos = mark + hdrLen + msgLen;
+      } else {
+        // Larger than a batch: copy once and split into consecutive T.FRAGMENT batches.
+        const msg = Buffer.allocUnsafe(msgLen);
+        w.buf.copy(msg, 0, mark, msgEnd);
+        w.pos = mark;
+        if (mark !== this._frameData) this._endBatch();
+        else this._cancelBatch();
         this._fragment(msg);
       }
     }
-    if (w.pos >= FLUSH_BYTES) this._flush();
-    else if (!this._flushScheduled) {
-      this._flushScheduled = true;
-      setImmediate(() => this._flush());
+    if (scheduleFlush) {
+      if (w.pos >= FLUSH_BYTES) this._flush();
+      else if (!this._flushScheduled) {
+        this._flushScheduled = true;
+        setImmediate(this._flushBound);
+      }
     }
+  }
+
+  _send(encode) {
+    if (this._closed) return false;
+    const mark = this._preWrite();
+    encode(this._w);
+    this._postWrite(mark, true);
     return true;
   }
 
@@ -445,7 +572,7 @@ export class NativeSession {
     this._batchStart = w.pos;
     if (this._streamed) w.u16le(0);
     writeFrameHeader(w, this._sn, true);
-    this._sn = (this._sn + 1) & SN_MASK;
+    this._sn = (this._sn + 1) & this._snMask;
     this._frameData = w.pos;
   }
 
@@ -453,13 +580,13 @@ export class NativeSession {
     if (this._batchStart < 0) return;
     this._w.pos = this._batchStart;
     this._batchStart = -1;
-    this._sn = (this._sn - 1) & SN_MASK;
+    this._sn = (this._sn - 1) & this._snMask;
   }
 
   _endBatch() {
     if (this._batchStart < 0) return;
     const w = this._w;
-    if (w.pos === this._frameData) return this._cancelBatch(); // nothing in it
+    if (w.pos === this._frameData) return this._cancelBatch();
     if (this._streamed) w.buf.writeUInt16LE(w.pos - this._batchStart - 2, this._batchStart);
     else this._datagrams.push(this._batchStart, w.pos);
     this._batchStart = -1;
@@ -469,12 +596,14 @@ export class NativeSession {
   _fragment(msg) {
     const w = this._w;
     const room = this._batchMax - this._overhead;
+    const chunks = Math.ceil(msg.length / room) || 1;
+    w.ensure(msg.length + chunks * this._overhead);
     for (let off = 0; off < msg.length; off += room) {
       const end = Math.min(msg.length, off + room);
       const start = w.pos;
       if (this._streamed) w.u16le(0);
       writeFragmentHeader(w, this._sn, end < msg.length, true);
-      this._sn = (this._sn + 1) & SN_MASK;
+      this._sn = (this._sn + 1) & this._snMask;
       w.raw(msg.subarray(off, end));
       if (this._streamed) w.buf.writeUInt16LE(w.pos - start - 2, start);
       else this._datagrams.push(start, w.pos);
@@ -483,100 +612,206 @@ export class NativeSession {
 
   _flush() {
     this._flushScheduled = false;
-    if (this._echoes.length || this._waiters.length) this._sync();
+    if (!this._closed && (this._echoes.length > 0 || this._waiters.length > 0)) this._sync();
     this._endBatch();
     const w = this._w;
-    if (w.pos === 0 || this._closed) {
+    const total = w.pos;
+    if (total === 0 || this._closed) {
       w.pos = 0;
       this._datagrams.length = 0;
       return;
     }
+    this._lastTx = Date.now();
+    const buf = w.buf;
+
     if (this._streamed) {
-      this._write(Buffer.from(w.buf.subarray(0, w.pos)));
+      w.pos = 0;
+      if (total <= ZERO_COPY_THRESHOLD) {
+        const out = Buffer.allocUnsafe(total);
+        buf.copy(out, 0, 0, total);
+        this._sock.write(out);
+      } else {
+        w.buf = this._txPool.pop() ?? Buffer.allocUnsafe(DEFAULT_TX_BUF_SIZE);
+        this._sock.write(buf.subarray(0, total), () => this._recycleTx(buf));
+      }
+      return;
+    }
+
+    const d = this._datagrams;
+    const count = d.length;
+    w.pos = 0;
+    if (total <= ZERO_COPY_THRESHOLD) {
+      for (let i = 0; i < count; i += 2) {
+        const start = d[i];
+        const len = d[i + 1] - start;
+        const out = Buffer.allocUnsafe(len);
+        buf.copy(out, 0, start, start + len);
+        this._sock.send(out);
+      }
+      d.length = 0;
     } else {
-      const d = this._datagrams;
-      for (let i = 0; i < d.length; i += 2) this._write(Buffer.from(w.buf.subarray(d[i], d[i + 1])));
+      w.buf = this._txPool.pop() ?? Buffer.allocUnsafe(DEFAULT_TX_BUF_SIZE);
+      let pending = count >>> 1;
+      const onSent = (err) => {
+        if (err) this._lost(`connection error: ${err.message}`);
+        if (--pending === 0) this._recycleTx(buf);
+      };
+      for (let i = 0; i < count; i += 2) {
+        this._sock.send(buf, d[i], d[i + 1] - d[i], onSent);
+      }
       d.length = 0;
     }
-    w.pos = 0;
   }
 
   /**
-   * A get on SYNC_KEY after the queued own samples and declarations; its final reply releases them (_releaseSync):
-   * the router has handled everything sent before it.
+   * Appends a get on SYNC_KEY directly to the active batch before _endBatch; its final reply releases queued own
+   * samples and declaration waiters once the router has processed everything sent ahead of it.
    */
   _sync() {
-    const samples = this._echoes;
-    const waiters = this._waiters;
-    this._echoes = [];
-    this._waiters = [];
+    const samples = this._echoes.length > 0 ? this._echoes : EMPTY_ARR;
+    const waiters = this._waiters.length > 0 ? this._waiters : EMPTY_ARR;
+    if (samples.length > 0) this._echoes = [];
+    if (waiters.length > 0) this._waiters = [];
     const rid = this._rid;
     this._rid = (this._rid + 1) >>> 0;
-    const timer = setTimeout(() => this._releaseSync(rid), SYNC_FALLBACK_MS);
-    this._syncs.set(rid, { samples, waiters, timer });
-    this._send((w) => writeRequest(w, rid, SYNC_KEY, { target: 0, timeoutMs: SYNC_FALLBACK_MS, consolidation: 0, parameters: '', payload: null }));
+    this._syncs.set(rid, { samples, waiters, deadline: Date.now() + SYNC_FALLBACK_MS });
+    this._ensureSyncTimer();
+    const kid = this._resolveOutKey(SYNC_KEY, false);
+    const mark = this._preWrite();
+    writeRequestFast(this._w, rid, kid, SYNC_KEY, 0, SYNC_FALLBACK_MS, 0, '', null, 0, undefined);
+    this._postWrite(mark, false);
+  }
+
+  _ensureSyncTimer() {
+    if (this._syncTimer !== null) return;
+    this._syncTimer = setTimeout(this._onSyncTimerBound, SYNC_FALLBACK_MS);
+    this._syncTimer.unref?.();
+  }
+
+  _onSyncTimer() {
+    this._syncTimer = null;
+    if (this._closed || this._syncs.size === 0) return;
+    const now = Date.now();
+    let nextDelay = SYNC_FALLBACK_MS;
+    for (const [rid, s] of this._syncs) {
+      const rem = s.deadline - now;
+      if (rem <= 0) this._releaseSync(rid);
+      else {
+        nextDelay = Math.max(10, rem);
+        break;
+      }
+    }
+    if (this._syncs.size > 0 && this._syncTimer === null) {
+      this._syncTimer = setTimeout(this._onSyncTimerBound, nextDelay);
+      this._syncTimer.unref?.();
+    }
   }
 
   _releaseSync(rid) {
     const s = this._syncs.get(rid);
     if (!s) return;
     this._syncs.delete(rid);
-    clearTimeout(s.timer);
     // An earlier sync whose reply was lost goes first: samples keep their order.
-    for (const [id, older] of this._syncs) {
-      if (((rid - id) >>> 0) > 0x7fffffff) break;
-      this._syncs.delete(id);
-      clearTimeout(older.timer);
-      for (const sample of older.samples) this._dispatchSample(sample);
-      for (const done of older.waiters) done();
+    if (this._syncs.size > 0) {
+      for (const [id, older] of this._syncs) {
+        if (((rid - id) >>> 0) > 0x7fffffff) break;
+        this._syncs.delete(id);
+        for (let i = 0; i < older.samples.length; i++) this._dispatchSample(older.samples[i]);
+        for (let i = 0; i < older.waiters.length; i++) older.waiters[i]();
+      }
     }
-    for (const sample of s.samples) this._dispatchSample(sample);
-    for (const done of s.waiters) done();
+    for (let i = 0; i < s.samples.length; i++) this._dispatchSample(s.samples[i]);
+    for (let i = 0; i < s.waiters.length; i++) s.waiters[i]();
   }
 
   /** Resolves once the router has handled what was sent so far (like zenoh-ts, whose declarations are acknowledged). */
   _routed() {
-    if (this._closed) return Promise.resolve();
+    if (this._closed) return RESOLVED;
     return new Promise((resolve) => {
       this._waiters.push(resolve);
       if (!this._flushScheduled) {
         this._flushScheduled = true;
-        setImmediate(() => this._flush());
+        setImmediate(this._flushBound);
       }
     });
   }
 
   // ── rx ──
 
-  /** TCP: batches are prefixed with their length (u16 little-endian) and may straddle chunks. */
+  /** TCP: batches are prefixed with u16le length and reassembled in O(1) per segment without quadratic copies. */
   _onStream(chunk) {
-    let buf = chunk;
-    if (this._pending) {
-      buf = Buffer.concat([this._pending, chunk]);
-      this._pending = null;
-    }
+    const end = chunk.length;
+    if (end === 0) return;
+    this._lastRx = Date.now();
     let pos = 0;
-    while (buf.length - pos >= 2) {
-      const len = buf[pos] | (buf[pos + 1] << 8);
-      if (buf.length - pos - 2 < len) break;
-      this._onBatch(buf, pos + 2, pos + 2 + len);
+
+    if (this._rxBytes > 0) {
+      if (this._rxBytes === 1) {
+        const len = this._rxChunks[0][0] | (chunk[0] << 8);
+        const need = 2 + len;
+        if (1 + end < need) {
+          this._rxChunks.push(chunk);
+          this._rxBytes += end;
+          return;
+        }
+        const take = need - 1;
+        const batch = len > 0 ? Buffer.allocUnsafe(len) : EMPTY_BUF;
+        if (len > 0) chunk.copy(batch, 0, 1, take);
+        this._rxChunks.length = 0;
+        this._rxBytes = 0;
+        this._onBatch(batch, 0, len);
+        if (this._closed) return;
+        pos = take;
+      } else {
+        const c0 = this._rxChunks[0];
+        const len = c0.length >= 2 ? c0[0] | (c0[1] << 8) : c0[0] | (this._rxChunks[1][0] << 8);
+        const need = 2 + len;
+        if (this._rxBytes + end < need) {
+          this._rxChunks.push(chunk);
+          this._rxBytes += end;
+          return;
+        }
+        const take = need - this._rxBytes;
+        const full = Buffer.allocUnsafe(need);
+        let off = 0;
+        for (let i = 0; i < this._rxChunks.length; i++) {
+          const c = this._rxChunks[i];
+          c.copy(full, off);
+          off += c.length;
+        }
+        if (take > 0) chunk.copy(full, off, 0, take);
+        this._rxChunks.length = 0;
+        this._rxBytes = 0;
+        this._onBatch(full, 2, need);
+        if (this._closed) return;
+        pos = take;
+      }
+    }
+
+    while (end - pos >= 2) {
+      const len = chunk[pos] | (chunk[pos + 1] << 8);
+      if (end - pos - 2 < len) break;
+      this._onBatch(chunk, pos + 2, pos + 2 + len);
       if (this._closed) return;
       pos += 2 + len;
     }
-    if (pos < buf.length) this._pending = Buffer.from(buf.subarray(pos));
+    if (pos < end) {
+      this._rxChunks.push(pos === 0 ? chunk : chunk.subarray(pos));
+      this._rxBytes = end - pos;
+    }
   }
 
   _onBatch(buf, start, end) {
-    this._lastRx = Date.now();
     const r = new Reader(buf, start, end);
+    const rxMsg = this._rxMsg;
     try {
       while (r.pos < r.end) {
         const h = r.u8();
         const id = h & 0x1f;
         if (id === T.FRAME) {
-          r.z(); // sn: the router's order is the arrival order here (gaps are lost datagrams)
+          r.z();
           if (h & 0x80) skipExtsSafe(r);
-          while (r.pos < r.end && (r.buf[r.pos] & 0x1f) >= 0x19) this._onNetwork(readNetwork(r));
+          while (r.pos < r.end && (r.buf[r.pos] & 0x1f) >= 0x19) this._onNetwork(readNetwork(r, rxMsg));
         } else if (id === T.FRAGMENT) {
           this._onFragment(h, r);
         } else if (id === T.KEEP_ALIVE) {
@@ -589,7 +824,7 @@ export class NativeSession {
           const reason = r.u8();
           if (this._handshake) this._handshake.reject(new Error(`the Zenoh router refused the session (reason ${reason})`));
           return this._lost(`the router closed the session (reason ${reason})`);
-        } else return; // OAM, Join or unknown: the rest of the batch cannot be delimited
+        } else return;
       }
     } catch (err) {
       if (!(err instanceof DecodeError)) throw err;
@@ -608,36 +843,59 @@ export class NativeSession {
         if ((eh & 0x0f) === 0x2) first = true; // First marker (patch ≥ 1)
         const enc = eh & 0x60;
         if (enc === 0x20) r.z();
-        else if (enc === 0x40) r.bytes();
+        else if (enc === 0x40) r.skip(r.z());
       }
     }
     const ch = h & 0x20 ? 1 : 0;
-    const part = Buffer.from(r.rest());
+    const part = r.rest(); // view into immutable chunk/datagram buffer (copied once on final concat)
     let f = this._frag[ch];
     if (first || !f || f.next !== sn) f = this._frag[ch] = { next: sn, parts: [], size: 0 };
     f.parts.push(part);
     f.size += part.length;
-    f.next = (sn + 1) & SN_MASK;
-    if (h & 0x40) return; // more to come
+    f.next = (sn + 1) & this._snMask;
+    if (h & 0x40) return;
     this._frag[ch] = null;
     const whole = f.parts.length === 1 ? f.parts[0] : Buffer.concat(f.parts, f.size);
     const fr = new Reader(whole);
-    while (fr.pos < fr.end) this._onNetwork(readNetwork(fr));
+    const rxMsg = this._rxMsg;
+    while (fr.pos < fr.end) this._onNetwork(readNetwork(fr, rxMsg));
   }
 
   _key(we) {
     if (!we.scope) return we.suffix;
-    const base = this._keyexprs.get(we.scope);
+    const table = we.sender ? this._keyexprs : this._localKeyexprs;
+    const base = table.get(we.scope);
     if (base === undefined) throw new DecodeError(`unknown key expression id ${we.scope}`);
-    return base + we.suffix;
+    return we.suffix ? base + we.suffix : base;
   }
 
   _onNetwork(m) {
     switch (m.type) {
-      case N.PUSH:
-        return this._dispatchSample(new Sample(this._key(m.we), m.body));
-      case N.REQUEST:
-        return this._dispatchQuery(m.rid, this._key(m.we), m, false);
+      case N.PUSH: {
+        const key = this._key(m.we);
+        const subs = this._subs.matching(key);
+        if (subs.length === 0) return;
+        const sample = new Sample(key, m.body);
+        for (let i = 0; i < subs.length; i++) {
+          try {
+            subs[i].handler(sample);
+          } catch (err) {
+            console.error(`[zenoh] subscriber "${subs[i].key}" threw`, err);
+          }
+        }
+        return;
+      }
+      case N.REQUEST: {
+        const key = this._key(m.we);
+        const queryMsg = {
+          parameters: m.parameters,
+          payload: m.payload,
+          encId: m.encId,
+          encSchema: m.encSchema,
+          timeoutMs: m.timeoutMs,
+        };
+        return this._dispatchQuery(m.rid, key, queryMsg, false);
+      }
       case N.RESPONSE: {
         const g = this._gets.get(m.rid);
         if (!g) return;
@@ -656,10 +914,15 @@ export class NativeSession {
       }
       case N.DECLARE:
         return this._onDeclare(m.interestId, m.decl);
-      case N.INTEREST:
-        // The router asking for our declarations: they were all sent as they were made.
-        if (m.mode === INTEREST.CURRENT || m.mode === INTEREST.CURRENT_FUTURE) this._send((w) => writeDeclareFinal(w, m.id));
+      case N.INTEREST: {
+        if (m.mode === INTEREST.CURRENT || m.mode === INTEREST.CURRENT_FUTURE) {
+          const iid = m.id;
+          const mark = this._preWrite();
+          writeDeclareFinal(this._w, iid);
+          this._postWrite(mark, true);
+        }
         return;
+      }
       default:
     }
   }
@@ -685,7 +948,6 @@ export class NativeSession {
         return this._dispatchToken(key, 0);
       }
       case D.U_TOKEN: {
-        // The router's U_TOKEN names the token by id (its wire expression extension is empty).
         const key = this._remoteTokens.get(d.id) ?? (d.we?.suffix || d.we?.scope ? this._key(d.we) : undefined);
         this._remoteTokens.delete(d.id);
         if (key !== undefined) this._dispatchToken(key, 1);
@@ -703,17 +965,21 @@ export class NativeSession {
   // ── dispatch ──
 
   _dispatchSample(sample) {
-    for (const s of this._subs.matching(sample._key)) {
+    const subs = this._subs.matching(sample._key);
+    for (let i = 0; i < subs.length; i++) {
       try {
-        s.handler(sample);
+        subs[i].handler(sample);
       } catch (err) {
-        console.error(`[zenoh] subscriber "${s.key}" threw`, err);
+        console.error(`[zenoh] subscriber "${subs[i].key}" threw`, err);
       }
     }
   }
 
   _dispatchToken(key, kind) {
-    for (const sub of this._liveSubs.values()) if (intersects(sub.key, key)) sub.handler(tokenSample(key, kind));
+    const subs = this._liveSubs.matching(key);
+    if (subs.length === 0) return;
+    const sample = tokenSample(key, kind);
+    for (let i = 0; i < subs.length; i++) subs[i].handler(sample);
   }
 
   /**
@@ -721,14 +987,24 @@ export class NativeSession {
    * the request is final once all of them finalized.
    */
   _dispatchQuery(rid, key, msg, local) {
-    const targets = [...this._queryables.matching(key)];
+    const matched = this._queryables.matching(key);
     const reply = local
-      ? (rkey, body) => {
+      ? (rkey, err, payload, encId, encSchema, ntp64, tsId) => {
           const g = this._gets.get(rid);
           if (!g) return;
-          g.onReply?.(new Reply(body.err ? new ReplyError(body.payload, body.encId, body.encSchema) : new Sample(rkey, localBody(body))));
+          g.onReply?.(
+            new Reply(
+              err ? new ReplyError(payload, encId, encSchema) : new Sample(rkey, localBody(false, payload, encId, encSchema, ntp64, tsId)),
+            ),
+          );
         }
-      : (rkey, body) => this._send((w) => writeResponse(w, rid, rkey, body));
+      : (rkey, err, payload, encId, encSchema, ntp64, tsId) => {
+          if (this._closed) return;
+          const kid = this._resolveOutKey(rkey, true);
+          const mark = this._preWrite();
+          writeResponseFast(this._w, rid, kid, rkey, err, payload, encId, encSchema, ntp64, tsId);
+          this._postWrite(mark, true);
+        };
     const final = local
       ? () => {
           const g = this._gets.get(rid);
@@ -736,26 +1012,31 @@ export class NativeSession {
           g.local = false;
           if (!g.remote) this._finishGet(rid, false);
         }
-      : () => this._send((w) => writeResponseFinal(w, rid));
-    if (!targets.length) return final();
+      : () => {
+          if (this._closed) return;
+          const mark = this._preWrite();
+          writeResponseFinal(this._w, rid);
+          this._postWrite(mark, true);
+        };
+
+    if (matched.length === 0) return final();
+    const targets = matched.length === 1 ? [matched[0]] : matched.slice();
     let left = targets.length;
-    const guard = setTimeout(() => {
-      // A handler that never finalizes must not leave the querier waiting past its timeout.
-      left = 0;
-      final();
-    }, (msg.timeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS) + 1000);
-    guard.unref?.();
+    let guard = null;
     const done = {
-      reply: (rkey, body) => left > 0 && reply(rkey, body),
+      reply: (rkey, err, payload, encId, encSchema, ntp64, tsId) => {
+        if (left > 0) reply(rkey, err, payload, encId, encSchema, ntp64, tsId);
+      },
       finalize: () => {
         if (left <= 0) return;
         if (--left === 0) {
-          clearTimeout(guard);
+          if (guard !== null) clearTimeout(guard);
           final();
         }
       },
     };
-    for (const q of targets) {
+    for (let i = 0; i < targets.length; i++) {
+      const q = targets[i];
       try {
         q.handler(new Query(this, rid, key, msg, done));
       } catch (err) {
@@ -763,39 +1044,82 @@ export class NativeSession {
         done.finalize();
       }
     }
+    // Skip guard timer allocation completely when queryable handlers finalize synchronously.
+    if (left > 0) {
+      guard = setTimeout(() => {
+        if (left <= 0) return;
+        left = 0;
+        final();
+      }, (msg.timeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS) + 1000);
+      guard.unref?.();
+    }
   }
 
   // ── API: pub/sub ──
 
-  put(key, payload, opts = {}) {
-    const [encId, encSchema] = encodingArgs(opts.encoding);
-    const body = { del: false, payload: toBytes(payload), encId, encSchema, ...timestampArgs(opts.timestamp) };
-    return this._publish(String(key), body, opts);
-  }
-
-  delete(key, opts = {}) {
-    return this._publish(String(key), { del: true, ...timestampArgs(opts.timestamp) }, opts);
-  }
-
-  _publish(key, body, opts) {
+  put(key, payload, opts = EMPTY_OPTS) {
     if (this._closed) return Promise.reject(new Error('session closed'));
     const block = opts.congestionControl === 1; // CongestionControl.BLOCK
-    if (!block && this._congested()) return Promise.resolve(); // dropped, as a congested Zenoh link drops
+    if (!block && this._congested()) return RESOLVED;
+
+    const k = typeof key === 'string' ? key : String(key);
+    let encId = 0;
+    let encSchema;
+    if (opts.encoding != null) {
+      const e = resolveEncoding(opts.encoding);
+      encId = e.id;
+      encSchema = e.schema;
+    }
+    let ntp64;
+    let tsId;
+    if (opts.timestamp) {
+      ntp64 = opts.timestamp.getNtp64();
+      tsId = opts.timestamp.getId().toLeBytes();
+    }
     const qos = qosValue(opts.priority ?? 5, block, !!opts.express);
-    // Our own subscribers get the sample when the router has answered the sync sent after it, i.e. after
-    // whatever the router had queued for us meanwhile: the order a session in the router would see (zenoh-ts),
-    // so a reaction to a client's write never overtakes the client's next write (a KV watch drops the older one).
-    if (this._subs.size && this._subs.anyMatching(key)) this._echoes.push(new Sample(key, localBody(body)));
-    this._send((w) => writePush(w, key, { ...body, qos }));
-    return Promise.resolve();
+
+    const echo = this._subs.size > 0 && this._subs.anyMatching(k);
+    const wirePayload = echo ? toBytes(payload) : toWirePayload(payload);
+    if (echo) this._echoes.push(new Sample(k, localBody(false, wirePayload, encId, encSchema, ntp64, tsId)));
+
+    const kid = this._resolveOutKey(k, true);
+    const mark = this._preWrite();
+    writePushFast(this._w, kid, k, false, wirePayload, encId, encSchema, ntp64, tsId, qos);
+    this._postWrite(mark, true);
+    return RESOLVED;
   }
 
-  async declareSubscriber(key, opts = {}) {
+  delete(key, opts = EMPTY_OPTS) {
+    if (this._closed) return Promise.reject(new Error('session closed'));
+    const block = opts.congestionControl === 1;
+    if (!block && this._congested()) return RESOLVED;
+
+    const k = typeof key === 'string' ? key : String(key);
+    let ntp64;
+    let tsId;
+    if (opts.timestamp) {
+      ntp64 = opts.timestamp.getNtp64();
+      tsId = opts.timestamp.getId().toLeBytes();
+    }
+    const qos = qosValue(opts.priority ?? 5, block, !!opts.express);
+
+    if (this._subs.size > 0 && this._subs.anyMatching(k)) {
+      this._echoes.push(new Sample(k, localBody(true, EMPTY_BUF, 0, undefined, ntp64, tsId)));
+    }
+    const kid = this._resolveOutKey(k, true);
+    const mark = this._preWrite();
+    writePushFast(this._w, kid, k, true, EMPTY_BUF, 0, undefined, ntp64, tsId, qos);
+    this._postWrite(mark, true);
+    return RESOLVED;
+  }
+
+  async declareSubscriber(key, opts = EMPTY_OPTS) {
     if (this._closed) throw new Error('session closed');
+    const k = typeof key === 'string' ? key : String(key);
     const handler = typeof opts === 'function' ? opts : opts.handler;
     const id = this._eid++;
-    this._subs.set(id, { key: String(key), handler });
-    this._send((w) => writeDeclare(w, D.SUBSCRIBER, id, String(key)));
+    this._subs.set(id, { key: k, handler });
+    this._send((w) => writeDeclare(w, D.SUBSCRIBER, id, k));
     await this._routed();
     return {
       undeclare: async () => {
@@ -808,12 +1132,14 @@ export class NativeSession {
 
   // ── API: queries ──
 
-  async declareQueryable(key, opts = {}) {
+  async declareQueryable(key, opts = EMPTY_OPTS) {
     if (this._closed) throw new Error('session closed');
+    const k = typeof key === 'string' ? key : String(key);
     const handler = typeof opts === 'function' ? opts : opts.handler;
+    const complete = !!opts.complete;
     const id = this._eid++;
-    this._queryables.set(id, { key: String(key), handler });
-    this._send((w) => writeDeclare(w, D.QUERYABLE, id, String(key), { complete: !!opts.complete }));
+    this._queryables.set(id, { key: k, handler });
+    this._send((w) => writeDeclare(w, D.QUERYABLE, id, k, { complete }));
     await this._routed();
     return {
       undeclare: async () => {
@@ -824,24 +1150,35 @@ export class NativeSession {
     };
   }
 
-  async get(key, opts = {}) {
+  async get(key, opts = EMPTY_OPTS) {
     if (this._closed) throw new Error('session closed');
-    key = String(key);
+    const k = typeof key === 'string' ? key : String(key);
     const [onReply, onDone] = Array.isArray(opts.handler) ? opts.handler : [opts.handler, null];
     const timeoutMs = toMs(opts.timeout, DEFAULT_QUERY_TIMEOUT_MS);
     const rid = this._rid;
     this._rid = (this._rid + 1) >>> 0;
-    const local = this._queryables.anyMatching(key);
+    const local = this._queryables.anyMatching(k);
     const g = { onReply, onDone, local, remote: true, timer: null };
     g.timer = setTimeout(() => this._finishGet(rid, true), timeoutMs);
     this._gets.set(rid, g);
+
     const payload = opts.payload != null ? toBytes(opts.payload) : null;
-    const [encId, encSchema] = payload ? encodingArgs(opts.encoding) : [0, undefined];
+    let encId = 0;
+    let encSchema;
+    if (payload && opts.encoding != null) {
+      const e = resolveEncoding(opts.encoding);
+      encId = e.id;
+      encSchema = e.schema;
+    }
     const parameters = opts.parameters ?? '';
-    this._send((w) => writeRequest(w, rid, key, { target: opts.target ?? 0, timeoutMs, consolidation: opts.consolidation ?? 0, parameters, payload, encId, encSchema }));
+    const kid = this._resolveOutKey(k, true);
+    const mark = this._preWrite();
+    writeRequestFast(this._w, rid, kid, k, opts.target ?? 0, timeoutMs, opts.consolidation ?? 0, parameters, payload, encId, encSchema);
+    this._postWrite(mark, true);
+
     if (local) {
       const msg = { parameters, payload, encId, encSchema, timeoutMs };
-      queueMicrotask(() => this._dispatchQuery(rid, key, msg, true));
+      queueMicrotask(() => this._dispatchQuery(rid, k, msg, true));
     }
   }
 
@@ -850,39 +1187,44 @@ export class NativeSession {
     if (!g) return;
     this._gets.delete(rid);
     clearTimeout(g.timer);
-    if (timedOut) g.onReply?.(new Reply(new ReplyError(te.encode('Timeout'), 1)));
+    if (timedOut) g.onReply?.(new Reply(new ReplyError(TIMEOUT_BYTES, 1)));
     g.onDone?.();
   }
 
   // ── API: liveliness ──
 
   liveliness() {
-    return {
+    return (this._liveliness ??= {
       declareToken: async (key) => {
         if (this._closed) throw new Error('session closed');
-        key = String(key);
+        const k = typeof key === 'string' ? key : String(key);
         const id = this._eid++;
-        this._tokens.set(id, key);
-        this._send((w) => writeDeclare(w, D.TOKEN, id, key));
-        queueMicrotask(() => this._dispatchToken(key, 0));
+        this._tokens.set(id, k);
+        this._send((w) => writeDeclare(w, D.TOKEN, id, k));
+        queueMicrotask(() => this._dispatchToken(k, 0));
         await this._routed();
         return {
           undeclare: async () => {
             if (!this._tokens.delete(id)) return;
             if (!this._closed) this._send((w) => writeUndeclare(w, D.U_TOKEN, id));
-            queueMicrotask(() => this._dispatchToken(key, 1));
+            queueMicrotask(() => this._dispatchToken(k, 1));
             await this._routed();
           },
         };
       },
-      declareSubscriber: async (key, opts = {}) => {
+      declareSubscriber: async (key, opts = EMPTY_OPTS) => {
         if (this._closed) throw new Error('session closed');
-        key = String(key);
+        const k = typeof key === 'string' ? key : String(key);
         const handler = typeof opts === 'function' ? opts : opts.handler;
         const id = this._iid++;
-        this._liveSubs.set(id, { key, handler });
-        this._send((w) => writeInterest(w, id, opts.history ? INTEREST.CURRENT_FUTURE : INTEREST.FUTURE, INTEREST.T, key));
-        if (opts.history) for (const k of this._tokens.values()) if (intersects(key, k)) queueMicrotask(() => handler(tokenSample(k, 0)));
+        this._liveSubs.set(id, { key: k, handler });
+        const mode = opts.history ? INTEREST.CURRENT_FUTURE : INTEREST.FUTURE;
+        this._send((w) => writeInterest(w, id, mode, INTEREST.T, k));
+        if (opts.history) {
+          for (const tk of this._tokens.values()) {
+            if (intersects(k, tk)) queueMicrotask(() => handler(tokenSample(tk, 0)));
+          }
+        }
         await this._routed();
         return {
           undeclare: async () => {
@@ -891,18 +1233,20 @@ export class NativeSession {
           },
         };
       },
-      get: async (key, opts = {}) => {
+      get: async (key, opts = EMPTY_OPTS) => {
         if (this._closed) throw new Error('session closed');
-        key = String(key);
+        const k = typeof key === 'string' ? key : String(key);
         const [onReply, onDone] = Array.isArray(opts.handler) ? opts.handler : [opts.handler, null];
         const id = this._iid++;
         const g = { onReply, onDone, timer: null };
         g.timer = setTimeout(() => this._finishLiveGet(id), toMs(opts.timeout, DEFAULT_QUERY_TIMEOUT_MS));
         this._liveGets.set(id, g);
-        for (const k of this._tokens.values()) if (intersects(key, k)) onReply?.(new Reply(tokenSample(k, 0)));
-        this._send((w) => writeInterest(w, id, INTEREST.CURRENT, INTEREST.T, key));
+        for (const tk of this._tokens.values()) {
+          if (intersects(k, tk)) onReply?.(new Reply(tokenSample(tk, 0)));
+        }
+        this._send((w) => writeInterest(w, id, INTEREST.CURRENT, INTEREST.T, k));
       },
-    };
+    });
   }
 
   _finishLiveGet(id) {
@@ -963,23 +1307,30 @@ export class NativeSession {
 
   _teardown() {
     clearInterval(this._keepAlive);
+    if (this._syncTimer !== null) {
+      clearTimeout(this._syncTimer);
+      this._syncTimer = null;
+    }
     for (const s of this._syncs.values()) {
-      clearTimeout(s.timer);
-      for (const done of s.waiters) done();
+      for (let i = 0; i < s.waiters.length; i++) s.waiters[i]();
     }
     this._syncs.clear();
-    for (const done of this._waiters) done();
+    for (let i = 0; i < this._waiters.length; i++) this._waiters[i]();
     this._waiters = [];
     this._echoes = [];
+    this._rxChunks.length = 0;
+    this._rxBytes = 0;
+    this._txPool.length = 0;
     const sock = this._sock;
     if (!sock) return;
     if (this._streamed) sock.end();
-    else
+    else {
       try {
         sock.close();
       } catch {
         /* closed already */
       }
+    }
   }
 }
 
@@ -990,19 +1341,19 @@ function skipExtsSafe(r) {
     more = (h & 0x80) !== 0;
     const enc = h & 0x60;
     if (enc === 0x20) r.z();
-    else if (enc === 0x40) r.bytes();
+    else if (enc === 0x40) r.skip(r.z());
   }
 }
 
-/** A body this session wrote, as the receiving side would see it. */
-function localBody(b) {
+/** Monomorphic 6-field body matching readDataBody's exact V8 hidden class. */
+function localBody(del, payload, encId, encSchema, ntp64, tsId) {
   return {
-    kind: b.del ? 1 : 0,
-    payload: b.payload ?? Buffer.alloc(0),
-    encId: b.encId ?? 0,
-    encSchema: b.encSchema,
+    kind: del ? 1 : 0,
+    payload: payload ?? EMPTY_BUF,
+    encId: encId ?? 0,
+    encSchema,
     ts: null,
-    timestamp: b.ntp64 != null ? new Timestamp(new ZenohId(padId(b.tsId)), b.ntp64) : undefined,
+    timestamp: ntp64 != null ? new Timestamp(new ZenohId(padId(tsId)), ntp64) : null,
   };
 }
 
@@ -1014,5 +1365,5 @@ function padId(le) {
 }
 
 function tokenSample(key, kind) {
-  return new Sample(key, { kind, payload: Buffer.alloc(0), encId: 0, encSchema: undefined, ts: null, timestamp: undefined });
+  return new Sample(key, { kind, payload: EMPTY_BUF, encId: 0, encSchema: undefined, ts: null, timestamp: null });
 }

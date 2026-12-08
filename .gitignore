@@ -27,6 +27,11 @@ __pycache__/
 /ext/gst/engine/target/
 /ext/gst/engine/.target/
 
+# The dmx engine: dmx-host is built and installed locally (ext/dmx/install.mjs), never tracked.
+/ext/dmx/bin/
+/ext/dmx/engine/.deps/
+/ext/dmx/engine/.build/
+
 # Editor and agent tooling: per-machine, never tracked.
 .claude/
 .codegraph/

@@ -38,33 +38,58 @@ const EXT_MANDATORY = 0x10;
 /** The 32-bit SN resolution (the default) masks frame sequence numbers to 28 bits. */
 export const SN_MASK = 0x0fffffff;
 const DEFAULT_RESOLUTION = 0x0a; // frame SN 32 bit | request id 32 bit << 2
+const EMPTY = Buffer.alloc(0);
 
 export class DecodeError extends Error {}
 const EOF = () => new DecodeError('truncated message');
 
+/** Number of encoded bytes for a non-negative VLE Number. */
+export function zLen(v) {
+  if (v < 0x80) return 1;
+  if (v < 0x4000) return 2;
+  if (v < 0x200000) return 3;
+  if (v < 0x10000000) return 4;
+  let n = 4;
+  v = Math.floor(v / 0x10000000);
+  while (v > 0x7f && n < 8) {
+    v = Math.floor(v / 128);
+    n++;
+  }
+  return n + 1;
+}
+
 // ── Writer ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export class Writer {
-  constructor(size = 1 << 16) {
+  constructor(size = 1 << 16, minGrow = 0) {
     this.buf = Buffer.allocUnsafe(size);
     this.pos = 0;
+    this._minGrow = minGrow;
   }
 
-  ensure(n) {
-    if (this.pos + n <= this.buf.length) return;
-    const b = Buffer.allocUnsafe(Math.max(this.buf.length * 2, this.pos + n));
-    this.buf.copy(b, 0, 0, this.pos);
+  _grow(n) {
+    const b = Buffer.allocUnsafe(Math.max(this.buf.length * 2, this._minGrow, this.pos + n));
+    if (this.pos > 0) this.buf.copy(b, 0, 0, this.pos);
     this.buf = b;
   }
 
+  ensure(n) {
+    if (this.pos + n > this.buf.length) this._grow(n);
+  }
+
   u8(v) {
-    this.ensure(1);
+    if (this.pos >= this.buf.length) this._grow(1);
     this.buf[this.pos++] = v;
   }
 
   /** A VLE from a non-negative Number (up to 2^53). */
   z(v) {
-    this.ensure(10);
+    if (v < 0x80) {
+      if (this.pos >= this.buf.length) this._grow(1);
+      this.buf[this.pos++] = v;
+      return;
+    }
+    if (this.pos + 10 > this.buf.length) this._grow(10);
     const b = this.buf;
     let p = this.pos;
     if (v < 0x80000000) {
@@ -84,37 +109,73 @@ export class Writer {
 
   /** A VLE from a BigInt (u64: the 9th byte carries 8 bits). */
   z64(v) {
-    this.ensure(9);
+    if (this.pos + 9 > this.buf.length) this._grow(9);
+    const b = this.buf;
+    let p = this.pos;
     let i = 0;
     while (v > 0x7fn && i < 8) {
-      this.buf[this.pos++] = Number(v & 0x7fn) | 0x80;
+      b[p++] = Number(v & 0x7fn) | 0x80;
       v >>= 7n;
       i++;
     }
-    this.buf[this.pos++] = Number(v & 0xffn);
+    b[p++] = Number(v & 0xffn);
+    this.pos = p;
   }
 
   raw(bytes) {
     const n = bytes.length;
-    this.ensure(n);
+    if (n === 0) return;
+    if (this.pos + n > this.buf.length) this._grow(n);
     this.buf.set(bytes, this.pos);
     this.pos += n;
   }
 
   bytes(bytes) {
-    this.z(bytes.length);
-    if (bytes.length) this.raw(bytes);
+    const n = bytes.length;
+    if (n === 0) {
+      this.u8(0);
+      return;
+    }
+    this.z(n);
+    if (this.pos + n > this.buf.length) this._grow(n);
+    this.buf.set(bytes, this.pos);
+    this.pos += n;
   }
 
   str(s) {
-    const n = Buffer.byteLength(s);
+    const len = s.length;
+    if (len === 0) {
+      this.u8(0);
+      return;
+    }
+    // Max UTF-8 expansion is 3 bytes per UTF-16 code unit: len <= 42 guarantees <= 126 bytes (1-byte VLE).
+    if (len <= 42) {
+      if (this.pos + 1 + len * 3 > this.buf.length) this._grow(1 + len * 3);
+      const b = this.buf;
+      const start = this.pos;
+      let p = start + 1;
+      for (let i = 0; i < len; i++) {
+        const c = s.charCodeAt(i);
+        if (c >= 0x80) {
+          const n = b.write(s, start + 1, 'utf8');
+          b[start] = n;
+          this.pos = start + 1 + n;
+          return;
+        }
+        b[p++] = c;
+      }
+      b[start] = len;
+      this.pos = p;
+      return;
+    }
+    const n = Buffer.byteLength(s, 'utf8');
     this.z(n);
-    this.ensure(n);
+    if (this.pos + n > this.buf.length) this._grow(n);
     this.pos += this.buf.write(s, this.pos, n, 'utf8');
   }
 
   u16le(v) {
-    this.ensure(2);
+    if (this.pos + 2 > this.buf.length) this._grow(2);
     this.buf[this.pos++] = v & 0xff;
     this.buf[this.pos++] = v >>> 8;
   }
@@ -143,19 +204,60 @@ export class Reader {
     return this.buf[this.pos];
   }
 
-  /** A VLE as a Number (exact below 2^53). */
+  skip(n) {
+    if (n > this.end - this.pos) throw EOF();
+    this.pos += n;
+  }
+
+  /** A VLE as a Number (exact below 2^53), unrolled for 1–4 byte SMI values. */
   z() {
-    let b = this.u8();
-    if (b < 0x80) return b;
+    const buf = this.buf;
+    let p = this.pos;
+    const end = this.end;
+    if (p >= end) throw EOF();
+    let b = buf[p++];
+    if (b < 0x80) {
+      this.pos = p;
+      return b;
+    }
     let v = b & 0x7f;
-    let mul = 128;
-    for (let i = 1; i < 9; i++) {
-      b = this.u8();
-      if (i === 8) return v + b * mul;
+    if (p >= end) throw EOF();
+    b = buf[p++];
+    v |= (b & 0x7f) << 7;
+    if (b < 0x80) {
+      this.pos = p;
+      return v;
+    }
+    if (p >= end) throw EOF();
+    b = buf[p++];
+    v |= (b & 0x7f) << 14;
+    if (b < 0x80) {
+      this.pos = p;
+      return v;
+    }
+    if (p >= end) throw EOF();
+    b = buf[p++];
+    v |= (b & 0x7f) << 21;
+    if (b < 0x80) {
+      this.pos = p;
+      return v;
+    }
+    let mul = 0x10000000;
+    for (let i = 4; i < 9; i++) {
+      if (p >= end) throw EOF();
+      b = buf[p++];
+      if (i === 8) {
+        this.pos = p;
+        return v + b * mul;
+      }
       v += (b & 0x7f) * mul;
-      if (b < 0x80) return v;
+      if (b < 0x80) {
+        this.pos = p;
+        return v;
+      }
       mul *= 128;
     }
+    this.pos = p;
     return v;
   }
 
@@ -186,10 +288,11 @@ export class Reader {
 
   str() {
     const n = this.z();
-    if (n > this.end - this.pos) throw EOF();
-    const s = this.buf.toString('utf8', this.pos, this.pos + n);
-    this.pos += n;
-    return s;
+    if (n === 0) return '';
+    const p = this.pos;
+    if (n > this.end - p) throw EOF();
+    this.pos = p + n;
+    return this.buf.utf8Slice ? this.buf.utf8Slice(p, p + n) : this.buf.toString('utf8', p, p + n);
   }
 
   rest() {
@@ -218,6 +321,7 @@ export function extZbuf(w, id, bytes, more, mandatory = false) {
  * a Number (Z64), a byte view (ZBuf) or null (Unit).
  */
 export function readExts(r, on) {
+  if (!on) return skipExts(r);
   let more = true;
   while (more) {
     const h = r.u8();
@@ -227,11 +331,21 @@ export function readExts(r, on) {
     if (enc === ENC_Z64) value = r.z();
     else if (enc === ENC_ZBUF) value = r.bytes();
     else if (enc !== ENC_UNIT) throw new DecodeError(`extension 0x${h.toString(16)}: reserved encoding`);
-    on?.(h & 0x0f, value);
+    on(h & 0x0f, value);
   }
 }
 
-export const skipExts = (r) => readExts(r, null);
+export function skipExts(r) {
+  let more = true;
+  while (more) {
+    const h = r.u8();
+    more = (h & FLAG_Z) !== 0;
+    const enc = h & EXT_ENC;
+    if (enc === ENC_Z64) r.z();
+    else if (enc === ENC_ZBUF) r.skip(r.z());
+    else if (enc !== ENC_UNIT) throw new DecodeError(`extension 0x${h.toString(16)}: reserved encoding`);
+  }
+}
 
 // ── Core values ───────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -253,23 +367,32 @@ export function writeTimestamp(w, ntp64, idLe) {
 /** Encoding: VLE (id << 1 | S), then the schema as a byte string when S. */
 export function writeEncoding(w, id, schema) {
   if (schema != null && schema !== '') {
-    w.z((id << 1) | 1);
-    const s = Buffer.from(schema, 'utf8');
-    w.bytes(s);
-  } else w.z(id << 1);
+    w.z(((id << 1) | 1) >>> 0);
+    w.str(schema);
+  } else {
+    w.z((id << 1) >>> 0);
+  }
 }
 
 export function readEncoding(r) {
   const v = r.z();
-  const id = Math.floor(v / 2);
-  const schema = v & 1 ? r.bytes().toString('utf8') : undefined;
+  const id = v < 0x100000000 ? v >>> 1 : Math.floor(v / 2);
+  const schema = v & 1 ? r.str() : undefined;
   return { id, schema };
 }
 
-/** Wire expression of an outgoing message: scope 0 and the full key as suffix (the N flag is set by the caller). */
+/** Wire expression of an outgoing message: mapped sender ExprId (`kid > 0`) or scope 0 + full key string. */
 function writeKey(w, key) {
-  w.z(0);
+  w.u8(0);
   w.str(key);
+}
+
+function writeScopedKey(w, kid, key) {
+  if (kid > 0) w.z(kid);
+  else {
+    w.u8(0);
+    w.str(key);
+  }
 }
 
 /** QoS extension value: |0|r|F|E|D|prio| — priority 0–7, D: don't drop (Block), E: express. */
@@ -310,7 +433,7 @@ export function readInitAck(r, h) {
     const b = r.take(2);
     batchSize = b[0] | (b[1] << 8);
   }
-  const cookie = Buffer.from(r.bytes()); // copied: the batch buffer is reused
+  const cookie = Buffer.from(r.bytes());
   let patch = 0;
   if (h & FLAG_Z) readExts(r, (id, v) => id === 0x7 && (patch = v));
   return { version, whatami, zid: Buffer.from(zid), resolution, batchSize, cookie, patch };
@@ -358,19 +481,7 @@ export const hasMore = (h) => (h & F6) !== 0;
 
 // ── Network messages (outgoing) ───────────────────────────────────────────────────────────────────────────────────
 
-/**
- * Push |Z|M|N|PUSH| key [QoS] then the body:
- *   Put |Z|E|T|PUT| [timestamp] [encoding] payload      Del |Z|X|T|DEL| [timestamp]
- */
-export function writePush(w, key, { del = false, payload, encId = 0, encSchema, ntp64, tsId, qos = 5 }) {
-  const hasQos = qos !== 5;
-  w.u8(N.PUSH | F5 | (hasQos ? FLAG_Z : 0));
-  writeKey(w, key);
-  if (hasQos) extZ64(w, 0x1, qos, false);
-  writeDataBody(w, { del, payload, encId, encSchema, ntp64, tsId });
-}
-
-function writeDataBody(w, { del, payload, encId = 0, encSchema, ntp64, tsId }) {
+function writeDataBodyFast(w, del, payload, encId, encSchema, ntp64, tsId) {
   const ts = ntp64 != null;
   if (del) {
     w.u8(Z.DEL | (ts ? F5 : 0));
@@ -381,18 +492,33 @@ function writeDataBody(w, { del, payload, encId = 0, encSchema, ntp64, tsId }) {
   w.u8(Z.PUT | (ts ? F5 : 0) | (enc ? F6 : 0));
   if (ts) writeTimestamp(w, ntp64, tsId);
   if (enc) writeEncoding(w, encId, encSchema);
-  w.bytes(payload);
+  if (typeof payload === 'string') w.str(payload);
+  else w.bytes(payload);
+}
+
+/** Zero-allocation fast Push writer supporting sender-mapped ExprIds (`kid > 0`) and direct string payloads. */
+export function writePushFast(w, kid, key, del, payload, encId, encSchema, ntp64, tsId, qos) {
+  const hasQos = qos !== 5;
+  w.u8(N.PUSH | (kid > 0 ? F6 : F5) | (hasQos ? FLAG_Z : 0));
+  writeScopedKey(w, kid, key);
+  if (hasQos) extZ64(w, 0x1, qos, false);
+  writeDataBodyFast(w, del, payload, encId, encSchema, ntp64, tsId);
 }
 
 /**
- * Request |Z|M|N|REQUEST| request_id key [Target] [Timeout] then
- *   Query |Z|P|C|QUERY| [consolidation] [parameters] [body ext 0x03: encoding + payload]
+ * Push |Z|M|N|PUSH| key [QoS] then the body:
+ *   Put |Z|E|T|PUT| [timestamp] [encoding] payload      Del |Z|X|T|DEL| [timestamp]
  */
-export function writeRequest(w, rid, key, { target = 0, timeoutMs, consolidation = 0, parameters = '', payload, encId = 0, encSchema }) {
+export function writePush(w, key, { del = false, payload, encId = 0, encSchema, ntp64, tsId, qos = 5 }) {
+  writePushFast(w, 0, key, del, payload, encId, encSchema, ntp64, tsId, qos);
+}
+
+/** Zero-allocation Request writer supporting sender-mapped ExprIds (`kid > 0`). */
+export function writeRequestFast(w, rid, kid, key, target, timeoutMs, consolidation, parameters, payload, encId, encSchema) {
   const exts = (target !== 0 ? 1 : 0) + (timeoutMs != null ? 1 : 0);
-  w.u8(N.REQUEST | F5 | (exts ? FLAG_Z : 0));
+  w.u8(N.REQUEST | (kid > 0 ? F6 : F5) | (exts ? FLAG_Z : 0));
   w.z(rid);
-  writeKey(w, key);
+  writeScopedKey(w, kid, key);
   let left = exts;
   if (target !== 0) extZ64(w, 0x4, target, --left > 0, true);
   if (timeoutMs != null) extZ64(w, 0x6, timeoutMs, --left > 0);
@@ -402,29 +528,50 @@ export function writeRequest(w, rid, key, { target = 0, timeoutMs, consolidation
   if (parameters) w.str(parameters);
   if (hasBody) {
     // ValueType extension: ZBuf header 0x03 whose length covers the encoding and the payload (no inner length).
-    const encW = new Writer(16);
-    writeEncoding(encW, encId, encSchema);
+    const hasSchema = encSchema != null && encSchema !== '';
+    const encHeader = ((encId << 1) | (hasSchema ? 1 : 0)) >>> 0;
+    const schemaBytes = hasSchema ? Buffer.byteLength(encSchema, 'utf8') : 0;
+    const encLen = zLen(encHeader) + (hasSchema ? zLen(schemaBytes) + schemaBytes : 0);
     w.u8(0x03 | ENC_ZBUF);
-    w.z(encW.pos + payload.length);
-    w.raw(encW.buf.subarray(0, encW.pos));
+    w.z(encLen + payload.length);
+    w.z(encHeader);
+    if (hasSchema) {
+      w.z(schemaBytes);
+      w.ensure(schemaBytes);
+      w.pos += w.buf.write(encSchema, w.pos, schemaBytes, 'utf8');
+    }
     w.raw(payload);
   }
 }
 
-/** Response |Z|M|N|RESPONSE| request_id key then Reply |Z|X|C|REPLY| + Put/Del, or Err |Z|E|X|ERR| [encoding] payload. */
-export function writeResponse(w, rid, key, { err = false, payload, encId = 0, encSchema, ntp64, tsId }) {
-  w.u8(N.RESPONSE | F5);
+/**
+ * Request |Z|M|N|REQUEST| request_id key [Target] [Timeout] then
+ *   Query |Z|P|C|QUERY| [consolidation] [parameters] [body ext 0x03: encoding + payload]
+ */
+export function writeRequest(w, rid, key, { target = 0, timeoutMs, consolidation = 0, parameters = '', payload, encId = 0, encSchema }) {
+  writeRequestFast(w, rid, 0, key, target, timeoutMs, consolidation, parameters, payload, encId, encSchema);
+}
+
+/** Zero-allocation Response writer supporting sender-mapped ExprIds (`kid > 0`). */
+export function writeResponseFast(w, rid, kid, key, err, payload, encId, encSchema, ntp64, tsId) {
+  w.u8(N.RESPONSE | (kid > 0 ? F6 : F5));
   w.z(rid);
-  writeKey(w, key);
+  writeScopedKey(w, kid, key);
   if (err) {
     const enc = encId !== 0 || (encSchema != null && encSchema !== '');
     w.u8(Z.ERR | (enc ? F6 : 0));
     if (enc) writeEncoding(w, encId, encSchema);
-    w.bytes(payload);
+    if (typeof payload === 'string') w.str(payload);
+    else w.bytes(payload);
     return;
   }
   w.u8(Z.REPLY);
-  writeDataBody(w, { del: false, payload, encId, encSchema, ntp64, tsId });
+  writeDataBodyFast(w, false, payload, encId, encSchema, ntp64, tsId);
+}
+
+/** Response |Z|M|N|RESPONSE| request_id key then Reply |Z|X|C|REPLY| + Put/Del, or Err |Z|E|X|ERR| [encoding] payload. */
+export function writeResponse(w, rid, key, { err = false, payload, encId = 0, encSchema, ntp64, tsId }) {
+  writeResponseFast(w, rid, 0, key, err, payload, encId, encSchema, ntp64, tsId);
 }
 
 export function writeResponseFinal(w, rid) {
@@ -436,6 +583,14 @@ export function writeResponseFinal(w, rid) {
 function declareHeader(w, interestId) {
   w.u8(N.DECLARE | (interestId != null ? F5 : 0));
   if (interestId != null) w.z(interestId);
+}
+
+/** D_KEYEXPR |Z|X|N|D_KEYEXPR| id scope(0) suffix. */
+export function writeKeyExpr(w, id, key) {
+  w.u8(N.DECLARE);
+  w.u8(D.KEYEXPR | F5);
+  w.z(id);
+  writeKey(w, key);
 }
 
 /** D_SUBSCRIBER / D_QUERYABLE / D_TOKEN |Z|M|N|D_x| id key [QueryableInfo for a complete queryable]. */
@@ -473,15 +628,22 @@ export function writeInterest(w, id, mode, options, key) {
 // ── Network messages (incoming) ───────────────────────────────────────────────────────────────────────────────────
 
 /** Wire expression: scope, suffix when N, and whose mapping it is (M: the sender's). */
-function readWireExpr(r, h) {
+function readWireExpr(r, h, out) {
   const scope = r.z();
   const suffix = h & F5 ? r.str() : '';
-  return { scope, suffix, sender: (h & F6) !== 0 };
+  const sender = (h & F6) !== 0;
+  if (out) {
+    out.scope = scope;
+    out.suffix = suffix;
+    out.sender = sender;
+    return out;
+  }
+  return { scope, suffix, sender };
 }
 
 /**
- * A Put/Del body (Push, or inside a Reply): { kind: 0 PUT | 1 DELETE, payload, encId, encSchema, ts } — `ts` is a
- * view over the encoded timestamp, decoded on demand (readTimestamp).
+ * A Put/Del body (Push, or inside a Reply): monomorphic 6-field object
+ * { kind: 0 PUT | 1 DELETE, payload, encId, encSchema, ts, timestamp: null }.
  */
 function readDataBody(r) {
   const h = r.u8();
@@ -494,24 +656,21 @@ function readDataBody(r) {
     if (h & F6) ({ id: encId, schema: encSchema } = readEncoding(r));
     if (h & FLAG_Z) skipExts(r);
     const payload = r.bytes();
-    return { kind: 0, payload, encId, encSchema, ts };
+    return { kind: 0, payload, encId, encSchema, ts, timestamp: null };
   }
   if (id === Z.DEL) {
     if (h & F5) ts = takeTimestamp(r);
     if (h & FLAG_Z) skipExts(r);
-    return { kind: 1, payload: EMPTY, encId: 0, encSchema: undefined, ts };
+    return { kind: 1, payload: EMPTY, encId: 0, encSchema: undefined, ts, timestamp: null };
   }
   throw new DecodeError(`unexpected data body 0x${h.toString(16)}`);
 }
 
-const EMPTY = Buffer.alloc(0);
-
-/** The bytes of a timestamp (VLE time + id), kept as a view. */
+/** The bytes of a timestamp (VLE time + id), kept as a view without intermediate subarray allocation. */
 function takeTimestamp(r) {
   const start = r.pos;
   while (r.u8() & 0x80 && r.pos - start < 9);
-  const n = r.z();
-  r.take(n);
+  r.skip(r.z());
   return r.buf.subarray(start, r.pos);
 }
 
@@ -526,21 +685,27 @@ export function readTimestamp(view) {
 }
 
 /**
- * Decodes the network message at the reader. Returns a plain object with `type` (an N id); unknown or unhandled
- * messages come back with only their type, consumed whole when their layout is known.
+ * Decodes the network message at the reader. When `out` is supplied, populates and returns `out` in-place to avoid
+ * per-message envelope and WireExpr allocations on the receive hot path.
  */
-export function readNetwork(r) {
+export function readNetwork(r, out) {
   const h = r.u8();
   const type = h & MID;
   switch (type) {
     case N.PUSH: {
-      const we = readWireExpr(r, h);
+      const we = readWireExpr(r, h, out?.we);
       if (h & FLAG_Z) skipExts(r);
-      return { type, we, body: readDataBody(r) };
+      const body = readDataBody(r);
+      if (out) {
+        out.type = type;
+        out.body = body;
+        return out;
+      }
+      return { type, we, body };
     }
     case N.REQUEST: {
       const rid = r.z();
-      const we = readWireExpr(r, h);
+      const we = readWireExpr(r, h, out?.we);
       let target = 0;
       let timeoutMs = null;
       if (h & FLAG_Z)
@@ -558,16 +723,28 @@ export function readNetwork(r) {
       if (qh & FLAG_Z)
         readExts(r, (id, v) => {
           if (id === 0x3 && v) {
-            const vr = new Reader(v.buffer ? v : Buffer.from(v), 0, v.length);
+            const vr = new Reader(Buffer.isBuffer(v) ? v : Buffer.from(v), 0, v.length);
             ({ id: encId, schema: encSchema } = readEncoding(vr));
             payload = vr.rest();
           }
         });
+      if (out) {
+        out.type = type;
+        out.rid = rid;
+        out.target = target;
+        out.timeoutMs = timeoutMs;
+        out.consolidation = consolidation;
+        out.parameters = parameters;
+        out.payload = payload;
+        out.encId = encId;
+        out.encSchema = encSchema;
+        return out;
+      }
       return { type, rid, we, target, timeoutMs, consolidation, parameters, payload, encId, encSchema };
     }
     case N.RESPONSE: {
       const rid = r.z();
-      const we = readWireExpr(r, h);
+      const we = readWireExpr(r, h, out?.we);
       if (h & FLAG_Z) skipExts(r);
       const bh = r.peek();
       if ((bh & MID) === Z.ERR) {
@@ -576,23 +753,51 @@ export function readNetwork(r) {
         let encSchema;
         if (bh & F6) ({ id: encId, schema: encSchema } = readEncoding(r));
         if (bh & FLAG_Z) skipExts(r);
-        return { type, rid, we, err: true, body: { kind: 0, payload: r.bytes(), encId, encSchema, ts: null } };
+        const body = { kind: 0, payload: r.bytes(), encId, encSchema, ts: null, timestamp: null };
+        if (out) {
+          out.type = type;
+          out.rid = rid;
+          out.err = true;
+          out.body = body;
+          return out;
+        }
+        return { type, rid, we, err: true, body };
       }
       if ((bh & MID) !== Z.REPLY) throw new DecodeError(`unexpected response body 0x${bh.toString(16)}`);
       r.u8();
       if (bh & F5) r.z(); // consolidation (deprecated)
       if (bh & FLAG_Z) skipExts(r);
-      return { type, rid, we, err: false, body: readDataBody(r) };
+      const body = readDataBody(r);
+      if (out) {
+        out.type = type;
+        out.rid = rid;
+        out.err = false;
+        out.body = body;
+        return out;
+      }
+      return { type, rid, we, err: false, body };
     }
     case N.RESPONSE_FINAL: {
       const rid = r.z();
       if (h & FLAG_Z) skipExts(r);
+      if (out) {
+        out.type = type;
+        out.rid = rid;
+        return out;
+      }
       return { type, rid };
     }
     case N.DECLARE: {
       const interestId = h & F5 ? r.z() : null;
       if (h & FLAG_Z) skipExts(r);
-      return { type, interestId, decl: readDeclaration(r) };
+      const decl = readDeclaration(r);
+      if (out) {
+        out.type = type;
+        out.interestId = interestId;
+        out.decl = decl;
+        return out;
+      }
+      return { type, interestId, decl };
     }
     case N.INTEREST: {
       const id = r.z();
@@ -601,9 +806,17 @@ export function readNetwork(r) {
       let we = null;
       if (mode !== INTEREST.FINAL) {
         options = r.u8();
-        if (options & INTEREST.R) we = readWireExpr(r, (options & INTEREST.N ? F5 : 0) | (options & INTEREST.M ? F6 : 0));
+        if (options & INTEREST.R) we = readWireExpr(r, (options & INTEREST.N ? F5 : 0) | (options & INTEREST.M ? F6 : 0), out?.we);
       }
       if (h & FLAG_Z) skipExts(r);
+      if (out) {
+        out.type = type;
+        out.id = id;
+        out.mode = mode;
+        out.options = options;
+        out.hasWe = we !== null;
+        return out;
+      }
       return { type, id, mode, options, we };
     }
     case N.OAM: {
@@ -612,7 +825,11 @@ export function readNetwork(r) {
       if (h & FLAG_Z) skipExts(r);
       const enc = h & EXT_ENC;
       if (enc === ENC_Z64) r.z();
-      else if (enc === ENC_ZBUF) r.bytes();
+      else if (enc === ENC_ZBUF) r.skip(r.z());
+      if (out) {
+        out.type = type;
+        return out;
+      }
       return { type };
     }
     default:
@@ -626,7 +843,8 @@ function readDeclaration(r) {
   switch (kind) {
     case D.KEYEXPR: {
       const id = r.z();
-      const we = readWireExpr(r, h & F5); // D_KEYEXPR has N but no M flag
+      // D_KEYEXPR has N (F5) and no M flag on the wire; any non-zero scope is always in the sender's mapping.
+      const we = readWireExpr(r, (h & F5) | F6);
       if (h & FLAG_Z) skipExts(r);
       return { kind, id, we };
     }
