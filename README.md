@@ -3,6 +3,7 @@
 A small, stable **Rust core** runs the studio: an embedded **Zenoh** router (the bus, with an in-memory storage for the KV state), the web UI, file storage and the extension process manager. **Everything talks to Zenoh directly**: browsers and Node backends over WebSocket, extensions in other languages and devices over TCP, other tools and hubs as ordinary Zenoh clients. The **UI** stays zero-build: vanilla ES2024, no TypeScript, JSX or bundler, every file runs as written. The shell uses [VanJS](https://vanjs.org) (1 KB gzipped, vendored in `public/vendor/`, MIT); each extension can use VanJS from the shared scope, plain DOM, or anything else.
 
 ```bash
+node public/vendor/fetch.mjs # once after cloning: the Zenoh TypeScript client and its dependencies (pinned)
 cargo hub                    # the hub from this checkout → http://localhost:8080 (and http://studio.local:8080), Zenoh on :7447 (WebSocket :10000, REST :8000)
 cargo dist                   # build it → dist/studio-hub
 cargo test --workspace --manifest-path core/Cargo.toml   # the core's tests
@@ -67,8 +68,9 @@ public/
   index.html          the shell page
   importmap.json      the import map: @studio/*, vanjs-core, the Zenoh client; the hub inserts it into every HTML page it serves
   vendor/van-1.6.1.js VanJS, vendored unmodified (works offline on a LAN)
-  vendor/node_modules the Zenoh TypeScript client (zenoh-ts, `@eclipse-zenoh/zenoh-ts`), vendored unmodified in npm layout
-                      so browsers (import map) and Node resolve it alike
+  vendor/node_modules the Zenoh TypeScript client (zenoh-ts, `@eclipse-zenoh/zenoh-ts`), unmodified in npm layout so
+                      browsers (import map) and Node resolve it alike; not tracked, installed by vendor/fetch.mjs
+                      (pinned versions and integrity hashes, only the packages zenoh-ts reaches at run time)
   shell.js            VanJS system bar (layout tabs, tiling/docking toggle, language, extensions, bus icon), URL routing
   layout-engine.js    recursive split tree, splitters, Blender headers, tab docking, error boundaries
   bus-client.js       the bus: a Zenoh session with the panel API (zenoh-ts over WebSocket in browsers, the native client

@@ -7,6 +7,8 @@
 # macOS builds both Mac targets; Linux builds on x86_64 and arm64 runners (static musl executables, musl-tools);
 # Windows builds on its own runner. Every runner smoke-tests the executable for its own machine (with Node.js
 # installed, since the bundled extensions are JavaScript).
+# The zenoh-ts client and its dependencies are not tracked: every job that needs them installs them first
+# (node public/vendor/fetch.mjs, pinned versions and integrity hashes).
 name: Build
 
 on:
@@ -39,12 +41,15 @@ jobs:
         with:
           workspaces: core
 
-      - name: Test (core and release tool)
-        run: cargo test --manifest-path core/Cargo.toml --workspace --locked
-
       - uses: actions/setup-node@v5
         with:
           node-version: '26.13.1'
+
+      - name: Vendored npm packages
+        run: node public/vendor/fetch.mjs
+
+      - name: Test (core and release tool)
+        run: cargo test --manifest-path core/Cargo.toml --workspace --locked
 
       # The extensions, the SDK and the UI modules against a real hub (dist/studio-hub). Tests that need a
       # Chromium browser (CHROME_BIN), the gst engine binary (GStreamer) or hardware skip themselves here;
@@ -83,6 +88,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '26.13.1' # latest stable LTS (27 is still alpha)
+
+      - name: Vendored npm packages
+        run: node public/vendor/fetch.mjs
 
       - name: Build ${{ matrix.targets }} + smoke test
         shell: bash

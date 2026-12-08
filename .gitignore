@@ -1,6 +1,5 @@
+# public/vendor/node_modules (zenoh-ts and its dependencies) included: installed by `node public/vendor/fetch.mjs`
 node_modules/
-# …except the vendored, unmodified packages (zenoh-ts and its dependencies) used by browsers and Node backends
-!/public/vendor/node_modules/
 dist/
 .DS_Store
 

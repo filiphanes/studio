@@ -1,5 +1,6 @@
 # The project's commands, run from the repo root (the core and its release tool are the cargo workspace in core/):
 #
+#   node public/vendor/fetch.mjs     once after cloning: the vendored npm packages (zenoh-ts), not tracked
 #   cargo hub                        the hub from this checkout → http://localhost:8080 (options after it: cargo hub --port 8090)
 #   cargo dist                       build the hub → dist/studio-hub (what the Node tests start by default)
 #   cargo rel --targets host --smoke  a release build for this machine, then the smoke test (cargo rel --help)

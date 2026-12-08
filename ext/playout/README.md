@@ -239,7 +239,8 @@ rtph264pay → `tee t`, plus Opus → rtpopuspay → `tee ta` — waits for the 
 session closes, and a stale `wr` graph of a previous run is swept at startup. The derive step does not
 adopt or delete `wr` keys. `view.html?channel=<c>` plays the channel with `whep-client.js` (recvonly video
 and audio, DELETE on close, retry with backoff; the client waits for ICE gathering so the offer carries its
-host candidates). A layer target keeps the side it resolved when the session opened: a take swaps sides,
+host candidates). `&audio=1` plays its sound (the page is muted otherwise) and `&latency=low` (or `=<ms>`) sets the
+receivers' jitter buffer target instead of the browser's adaptive one. A layer target keeps the side it resolved when the session opened: a take swaps sides,
 so that preview needs a reconnect to follow the new front; the channel target always follows the mix.
 
 Tests: the pure suites, `ext/playout/test/playout-backend.test.mjs` (fake KV), `ext/playout/test/playout-workflow.test.mjs`

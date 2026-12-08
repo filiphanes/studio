@@ -22,6 +22,21 @@ const REQUEST_TIMEOUT_MS = 10_000;
 /** Retry delays after a failed session or a lost connection, in ms (the last one repeats). */
 const RETRY_DELAYS = [1000, 2000, 4000, 8000, 10000];
 
+/**
+ * Asks a receiver to hold `ms` of jitter buffer (0: play as soon as frames are decodable). Chromium and Safari
+ * have `jitterBufferTarget` (ms); older Chromium only the `playoutDelayHint` (seconds). A browser with neither
+ * keeps its adaptive default.
+ */
+function setJitterBuffer(receiver, ms) {
+  if (!receiver || !Number.isFinite(ms)) return;
+  try {
+    if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = ms;
+    else receiver.playoutDelayHint = ms / 1000;
+  } catch {
+    /* out of range or unsupported: the default buffer stays */
+  }
+}
+
 const abortError = () => {
   const error = new Error('the WHEP request was aborted');
   error.name = 'AbortError';
@@ -57,6 +72,8 @@ export class WhepClient {
    * @param {number[]} [options.retryDelays]
    * @param {number} [options.requestTimeoutMs] POST/DELETE timeout
    * @param {number} [options.gatherTimeoutMs] ICE gathering timeout
+   * @param {number|null} [options.latencyMs] the receivers' jitter buffer target in ms (0 = lowest latency);
+   *   null keeps the browser's adaptive buffer
    * @param {typeof fetch} [options.fetch] the HTTP implementation (tests)
    * @param {(config: object) => RTCPeerConnection} [options.createPeerConnection] the peer connection factory (tests)
    */
@@ -68,6 +85,7 @@ export class WhepClient {
     retryDelays = RETRY_DELAYS,
     requestTimeoutMs = REQUEST_TIMEOUT_MS,
     gatherTimeoutMs = GATHER_TIMEOUT_MS,
+    latencyMs = null,
     fetch: fetchImpl = null,
     createPeerConnection = null,
   } = {}) {
@@ -78,6 +96,7 @@ export class WhepClient {
     this.retryDelays = retryDelays;
     this.requestTimeoutMs = requestTimeoutMs;
     this.gatherTimeoutMs = gatherTimeoutMs;
+    this.latencyMs = latencyMs === null || latencyMs === undefined ? null : Math.max(0, Number(latencyMs));
     this.fetchImpl = fetchImpl ?? ((url, init) => globalThis.fetch(url, init));
     this.createPeerConnection = createPeerConnection ?? ((config) => new globalThis.RTCPeerConnection(config));
     this.pc = null;
@@ -161,6 +180,7 @@ export class WhepClient {
       pc.addTransceiver('audio', { direction: 'recvonly' });
       pc.addEventListener('track', (event) => {
         if (!this.current(gen) || this.pc !== pc) return; // an old connection after a reconnect
+        if (this.latencyMs !== null) setJitterBuffer(event.receiver, this.latencyMs);
         if (!this.stream) {
           this.stream = event.streams[0] ?? new MediaStream();
           if (this.video) this.video.srcObject = this.stream;

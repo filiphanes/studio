@@ -297,6 +297,10 @@ pub fn write_payload(root: &Path, dst: &Path) -> Result<(usize, usize)> {
     // The gst engine's bin/ is built on this machine (install.mjs) and gitignored; a release must never carry the
     // builder's host binary under every target's payload.
     let gst_bin = root.join("ext").join("gst").join("bin");
+    // The vendored npm packages are not tracked: a fresh clone has none, and an app without the Zenoh client is broken.
+    if !root.join("public/vendor/node_modules/@eclipse-zenoh/zenoh-ts/dist/index.js").exists() {
+        bail!("public/vendor/node_modules is missing zenoh-ts: run `node public/vendor/fetch.mjs`");
+    }
     let mut list: Vec<(PathBuf, String)> = Vec::new();
     fn walk(dir: &Path, as_: &str, gst_bin: &Path, list: &mut Vec<(PathBuf, String)>) -> Result<()> {
         for entry in fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {

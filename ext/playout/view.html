@@ -7,7 +7,12 @@
     <!-- OBS / vMix browser source or a hub monitor: view.html?channel=<channel> (the manifest's `view`
          output, once per channel). It plays the channel over WHEP through /playout/whep; `?target=` takes
          any WHEP target instead (`<c>/<n>`, `<c>/<n>/next`, `input/<i>`). The page is the video, nothing
-         else: muted, autoplay, full viewport. A status dot shows the connection; it is not drawn into the
+         else: muted, autoplay, full viewport.
+           ?audio=1        plays the sound too (a browser that refuses unmuted autoplay starts muted and
+                           unmutes on the first click or key; OBS and the hub's displays allow it)
+           ?latency=low    a minimal jitter buffer (lowest delay, a LAN); `?latency=<ms>` sets one in ms;
+                           without it the browser's adaptive buffer
+         A status dot shows the connection; it is not drawn into the
          picture (the dot is under the video and only visible while the stream is not playing). -->
     <style>
       html,
@@ -71,6 +76,19 @@
       const statusText = document.getElementById('status-text');
       const params = new URLSearchParams(location.search);
       const target = (params.get('target') ?? params.get('channel') ?? '').replace(/^\/+|\/+$/g, '');
+      const flag = (name) => params.has(name) && !/^(0|false|no|off)$/i.test(params.get(name) ?? '');
+      const latency = (params.get('latency') ?? '').trim().toLowerCase();
+      const latencyMs = latency === 'low' ? 0 : /^\d+$/.test(latency) ? Number(latency) : null;
+      if (flag('audio')) {
+        video.muted = false;
+        // Without a user gesture the browser may hold the sound back: the first click or key brings it.
+        const unmute = () => {
+          video.muted = false;
+          void video.play().catch(() => {});
+        };
+        document.addEventListener('pointerdown', unmute, { once: true });
+        document.addEventListener('keydown', unmute, { once: true });
+      }
       let state = 'connecting';
       let reason = '';
 
@@ -106,6 +124,7 @@
         const client = new WhepClient({
           target,
           video,
+          latencyMs,
           onState: (next, detail) => show(next, detail),
         });
         video.addEventListener('playing', () => show('live'));
