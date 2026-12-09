@@ -2,14 +2,14 @@
  * Logic end-to-end benchmark through a real hub: a station's KV write → the router and its storage → the Logic
  * backend's watch → the rule run → the backend's KV write → the station's watch. Everything is a Zenoh client over
  * the hub's router, exactly as in production (ext/logic/test/logic\.bench.mjs measures the engine alone): the
- * backend on the Node SDK's native session (TCP, or UDP with ZENOH_UDP_PORT; STUDIO_BUS_LINK=ws for zenoh-ts), the
- * station on zenoh-ts over the WebSocket like a browser (BENCH_LINK=tcp|udp: a native session too).
+ * backend on the Node SDK's native session (TCP, or UDP with ZENOH_UDP_PORT; STUDIO_BUS_LINK=ws for the WebSocket),
+ * the station over the router's WebSocket like a browser (BENCH_LINK=tcp|udp: TCP or UDP instead).
  *
  *   node ext/logic/test/logic.hub.bench.mjs [--json] [--quick] [--saturate]
  *     --saturate      capacity instead of latency: unpaced writes, loop guard lifted (see saturate())
  *     HUB_BIN=…       another hub build (default dist/studio-hub)
  *     STUDIO_BUS_LINK=udp|tcp|ws   the backend's link (default: UDP when ZENOH_UDP_PORT is set, else TCP)
- *     BENCH_LINK=tcp|udp           the station on a native session instead of zenoh-ts
+ *     BENCH_LINK=tcp|udp           the station on TCP or UDP instead of the WebSocket
  *     SCENARIO=…      only the scenarios whose name contains this
  *     PROFILE_DIR=…   write a V8 CPU profile of the Logic backend there (--cpu-prof)
  *
@@ -114,12 +114,12 @@ async function startHub(configPatch = {}) {
 /** A rule record (ext/logic/backend.js): `deps` inputs, the first one copied to `outputs` outputs. */
 const ruleFor = ({ id, deps, outputs, rule, distinct, source }) => {
   const inp = {};
-  for (let d = 0; d < deps; d++) inp[`i${d}`] = source ?? `bench/in${distinct ? `/${rule}` : ''}${deps > 1 ? `/d${d}` : ''}`;
+  for (let d = 0; d < deps; d++) inp[`i${d}`] = source ?? `kv/bench/in${distinct ? `/${rule}` : ''}${deps > 1 ? `/d${d}` : ''}`;
   const expr = deps === 1 ? 'inp.i0' : `inp.i0 + 0 * (${Object.keys(inp).slice(1).map((a) => `inp.${a}`).join(' + ')})`;
   const out = {};
   const lines = [];
   for (let o = 0; o < outputs; o++) {
-    out[`o${o}`] = `bench/out/${rule}/${o}`;
+    out[`o${o}`] = `kv/bench/out/${rule}/${o}`;
     lines.push(`out.o${o} = ${expr};`);
   }
   return { name: id, enabled: true, in: inp, out, code: lines.join('\n') };
@@ -286,7 +286,7 @@ async function saturate(bus, hubPid, rules, outputs = 1, rate = Infinity, viaBus
   });
   await offOut.ready;
   await bus.kv.put('bench/in', 0);
-  for (let r = 0; r < rules; r++) await bus.kv.put(`logic/rule/${ids[r]}`, ruleFor({ id: ids[r], deps: 1, outputs, rule: r, distinct: false, source: viaBus ? 'bus:bench/bus' : undefined }));
+  for (let r = 0; r < rules; r++) await bus.kv.put(`logic/rule/${ids[r]}`, ruleFor({ id: ids[r], deps: 1, outputs, rule: r, distinct: false, source: viaBus ? 'bench/bus' : undefined }));
   if (viaBus) for (let i = 0; i < 5; i++) { bus.publish('bench/bus', 0); await wait(20); }
   const runsOf = async () => {
     const s = await bus.request('logic/status', null, { timeout: 5000 });

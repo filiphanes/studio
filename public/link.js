@@ -1,6 +1,6 @@
 /**
- * The link address grammar: `"<kv key>"` or `"<kv key>#<dotted path>"`, naming a KV value (or a field inside a
- * record) that another parameter follows. Shared by the form kit's link chrome and Logic parameter links.
+ * The link address grammar: `"<wire key>"` or `"<wire key>#<dotted path>"`, naming a KV value (stored under
+ * `kv/`, or a field inside a record) that another parameter follows.
  *
  * The same grammar is mirrored in ext/ograf/state.js: that module runs in browser pages and Node tests alike,
  * so it cannot import this one through the browser import map.

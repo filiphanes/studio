@@ -16,7 +16,6 @@ mod kv;
 mod log;
 mod manifest;
 mod mdns;
-mod migrate;
 mod payload;
 mod persist;
 mod router;
@@ -44,15 +43,16 @@ Usage: studio-hub [options]
   --zenoh-port <n>       Zenoh router TCP port for backends, devices and other hubs (default 7447, 0 random, env ZENOH_PORT)
   --zenoh-host <addr>    Zenoh listen address (default 0.0.0.0, env ZENOH_HOST)
   --zenoh-udp-port <n>   Zenoh router UDP listener for native clients (default 0 = off, env ZENOH_UDP_PORT)
-  --ws-port <n>          Zenoh WebSocket (remote API) for browsers and Node backends (default 10000, 0 random, env ZENOH_WS_PORT)
+  --ws-port <n>          Zenoh WebSocket (native protocol) for browsers (default 10000, 0 random, env ZENOH_WS_PORT)
   --wt-port <n>          WebTransport (UDP) for browsers: native Zenoh, piped to the router (default 10001, 0 off, env ZENOH_WT_PORT)
   --rest-port <n>        Zenoh REST API: curl GET/PUT/DELETE on keys (default 8000, 0 off, env ZENOH_REST_PORT)
   --connect <endpoint>   link to another hub's router, e.g. tcp/10.0.0.5:7447 (repeatable, env ZENOH_CONNECT)
   --zenoh-config <file>  Zenoh router settings (JSON5) merged over the generated config, e.g. transport
                          compression or access control (env ZENOH_CONFIG); the hub keeps its ports, plugins and KV
-  --kv-prefix <p>        key prefix of the KV storage (default kv, env STUDIO_KV_PREFIX); linked hubs with the same
-                         prefix share one key space, a different prefix keeps a hub's state its own
-  --kv-replicate         align the KV with other hubs' storages of the same prefix (env STUDIO_KV_REPLICATE=1)
+  --namespace <ns>      Zenoh session namespace (default none, env STUDIO_NAMESPACE): keys are prefixed with it
+                         on the wire; hubs with the same namespace share one key space (and one KV with
+                         --kv-replicate), a different namespace keeps a hub's traffic its own
+  --kv-replicate        align the KV with other hubs' storages in the same namespace (env STUDIO_KV_REPLICATE=1)
   --no-scouting          no Zenoh multicast scouting (env ZENOH_SCOUTING=0)
   --no-mdns              do not advertise <name>.local (env STUDIO_MDNS=0)
   --version, --help
@@ -228,16 +228,18 @@ fn main() {
         connect,
         zenoh_config,
         scouting: !(args.has("no-scouting") || env("ZENOH_SCOUTING").as_deref() == Some("0")),
-        kv_prefix: args.get("kv-prefix").or_else(|| env("STUDIO_KV_PREFIX")).unwrap_or_else(|| "kv".into()).trim_matches('/').to_string(),
+        namespace: args.get("namespace").or_else(|| env("STUDIO_NAMESPACE")).map(|v| v.trim_matches('/').to_string()).filter(|v| !v.is_empty()),
         kv_replicate: args.has("kv-replicate") || env("STUDIO_KV_REPLICATE").as_deref() == Some("1"),
         files_max_bytes: env_num::<u64>("STUDIO_FILES_MAX_MB", 2048) * 1024 * 1024,
         save_every: Duration::from_millis(env_num("STUDIO_SAVE_MS", 2000)),
         watch_every: Duration::from_millis(env_num("STUDIO_WATCH_MS", 2000)),
         node_bin: env("STUDIO_NODE"),
     };
-    if !keyexpr::is_valid_key(&cfg.kv_prefix, false) {
-        error!("invalid --kv-prefix {:?}: a key expression without wildcards", cfg.kv_prefix);
-        std::process::exit(2);
+    if let Some(ns) = &cfg.namespace {
+        if !keyexpr::is_valid_key(ns, false) {
+            error!("invalid --namespace {ns:?}: a key expression without wildcards");
+            std::process::exit(2);
+        }
     }
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
     let result = rt.block_on(async move {

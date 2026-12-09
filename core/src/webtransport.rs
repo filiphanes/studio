@@ -1,10 +1,10 @@
-//! WebTransport for browsers: the native Zenoh protocol over HTTP/3, next to the remote API's WebSocket.
+//! WebTransport for browsers: the native Zenoh protocol over HTTP/3, next to the router's own WebSocket listener.
 //!
 //! A browser opens a WebTransport session on this UDP port (path /zenoh) and one bidirectional stream per Zenoh
 //! session. The hub pipes that stream byte for byte into the router's own TCP listener. A WebTransport stream is a
 //! reliable, ordered byte stream like TCP, and the browser client (public/zenoh-native) frames its batches the way
 //! zenoh-link-tcp does (a u16le length before each batch), so the router sees an ordinary native client: nothing is
-//! decoded or re-encoded here, and the remote API's JSON/per-message translation is skipped entirely.
+//! decoded or re-encoded here.
 //!
 //! TLS: browsers accept a self-signed certificate through `serverCertificateHashes` when it is ECDSA and valid for
 //! at most 14 days. The hub makes one at startup and replaces it every few days (open sessions keep theirs);

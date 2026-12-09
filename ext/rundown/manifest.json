@@ -223,13 +223,17 @@
         "action": {
           "type": "object",
           "properties": {
-            "address": {
+            "op": {
+              "type": "string",
+              "enum": ["put", "delete", "get"]
+            },
+            "key": {
               "type": "string"
             },
             "value": {}
           },
           "required": [
-            "address"
+            "key"
           ],
           "x-ui": {
             "widget": "cueAction"

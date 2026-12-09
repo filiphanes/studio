@@ -1,4 +1,4 @@
-//! The hub's KV from the engine's side: the Zenoh storage at `<prefix>/**` (STUDIO_KV_PREFIX, default `kv`),
+//! The hub's KV from the engine's side: the Zenoh storage at kv/** (the fixed storage subtree),
 //! reached through the engine's own Zenoh session (`Bus`). `watch` delivers the current values of a key pattern
 //! and then every change, in order, to one consumer. `put_json` writes the engine's own keys, and `write_all`
 //! applies the engine's KV writes and its bus messages. The engine keeps no copy of its own.
@@ -14,33 +14,41 @@ use zenoh::qos::{CongestionControl, Priority};
 use zenoh::query::{ConsolidationMode, QueryTarget};
 use zenoh::sample::{Sample, SampleKind};
 
-/// The engine's Zenoh session and the KV prefix. Cheap to clone.
+/// The KV storage's subtree (the hub's storage_manager storage is on kv/**).
+const KV: &str = "kv";
+
+/// The engine's Zenoh session and the KV subtree. Cheap to clone.
 #[derive(Clone)]
 pub struct Bus {
     pub session: zenoh::Session,
-    pub prefix: String,
 }
 
 impl Bus {
     /// Opens a client session to the hub's router (`tcp/127.0.0.1:<port>`).
-    pub async fn open(url: &str, prefix: &str) -> anyhow::Result<Self> {
-        let config = serde_json::json!({
+    pub async fn open(url: &str) -> anyhow::Result<Self> {
+        let namespace = std::env::var("STUDIO_NAMESPACE").ok().filter(|n| !n.is_empty());
+        let mut config = serde_json::json!({
             "mode": "client",
             "connect": { "endpoints": [url] },
             "scouting": { "multicast": { "enabled": false }, "gossip": { "enabled": false } },
         });
+        // The session namespace: keys are prefixed with it on the wire and stripped on receipt, so the
+        // engine's own keys (gst/…, kv/…) never contain it.
+        if let Some(ns) = &namespace {
+            config["namespace"] = serde_json::json!(ns);
+        }
         let config = zenoh::Config::from_json5(&config.to_string()).map_err(|err| anyhow::anyhow!("zenoh config: {err}"))?;
         let session = zenoh::open(config).await.map_err(|err| anyhow::anyhow!("{err}"))?;
-        Ok(Self { session, prefix: prefix.trim_matches('/').to_string() })
+        Ok(Self { session })
     }
 
     /// The wire key of a KV key or pattern.
     pub fn wire(&self, key: &str) -> String {
-        format!("{}/{key}", self.prefix)
+        format!("{KV}/{key}")
     }
 
     fn key_of<'a>(&self, wire: &'a str) -> Option<&'a str> {
-        wire.strip_prefix(self.prefix.as_str()).and_then(|rest| rest.strip_prefix('/'))
+        wire.strip_prefix(KV).and_then(|rest| rest.strip_prefix('/'))
     }
 
     /// The first reply to a get on `key` (a queryable such as `hub/time`), as JSON.

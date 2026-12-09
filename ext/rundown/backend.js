@@ -6,8 +6,9 @@
  * The model is deliberately dumb: kinds and pickers live in the panels; the engine only knows actions. An action
  * has one **address** and a value, in the grammar every extension shares (address.js):
  *   <key>                 a parameter write (KV), e.g. lyrics/song "…", lyrics/index 0 — awaited in order
- *   $command.<ext>.<id>   run an operator command (a request; the value is its argument; awaited)
- *   $bus.<key>            publish a message
+ *   kv/<key>              a stored parameter write (the KV storage keeps it, its owner applies it)
+ *   command/<ext>/<id>    run an operator command (a query; the value is its argument; awaited)
+ *   <any other key>       publish a message
  * A new parameter of any extension is cue-able the moment it exists — no change here.
  *
  * Parameters (KV; any client writes them)
@@ -50,12 +51,10 @@ import fs from 'node:fs/promises';
 import { renamedUrl } from '../../public/files.js';
 import { mediaKindOfFile } from '../../public/media-channel.js';
 import { parseRundown, serializeRundown } from '../../public/rundown-format.js';
-import { addressKind, makeAddressCheck, normalizeAddress, normalizeList, targetOf } from './address.js';
-import { cueKit, firstChannel, hintsKit, newCueId } from './cues.js';
-import { idFrom, isValidKey, matchKey } from '../../public/keyexpr.js';
+import { addressKind, isValidAddress, normalizeAction, normalizeAddress, normalizeList } from './address.js';
+import { cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as mediaOf, newCueId } from './cues.js';
+import { idFrom, kvKeyOf } from '../../public/keyexpr.js';
 import { isObj } from '../../public/util.js';
-
-const isValidAddress = makeAddressCheck(isValidKey);
 
 /** How long a cue waits for a command action's reply before reporting it failed (and moving on). */
 const COMMAND_TIMEOUT = 4000;
@@ -118,22 +117,26 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
 
   /** Fire one cue's actions in order. A failed action is an event; the next action still fires. */
   const fire = async (list, item) => {
-    for (const action of Array.isArray(item?.actions) ? item.actions : []) {
-      const address = typeof action?.address === 'string' ? action.address.trim() : '';
-      const kind = addressKind(address);
-      if (kind === 'note') continue; // an action still being written in the cue editor
+    for (const raw of Array.isArray(item?.actions) ? item.actions : []) {
+      const action = normalizeAction(raw);
+      const key = typeof action?.key === 'string' ? action.key.trim() : '';
+      if (!key) continue; // an action still being written in the cue editor
+      const op = action.op ?? 'put';
       const value = Object.hasOwn(action, 'value') ? action.value : undefined;
       try {
-        if (!isValidAddress(address)) throw new Error(`invalid address "${address}"`);
-        const target = targetOf(address);
-        if (kind === 'param') await kv.put(target, value === undefined ? null : value);
-        else if (kind === 'command' && target.startsWith(`command/${extension.id}/`)) {
-          // The engine's own commands (a cue that GOes on) queue behind this one: awaiting them would deadlock.
-          bus.request(target, value ?? null, { timeout: COMMAND_TIMEOUT }).catch((err) => report(item, list, address, err));
-        } else if (kind === 'command') await bus.request(target, value ?? null, { timeout: COMMAND_TIMEOUT });
-        else if (bus.publish(target, value) === false) throw new Error(`could not publish "${target}"`);
+        if (!isValidAddress(key)) throw new Error(`invalid address "${key}"`);
+        if (op === 'get') {
+          if (key.startsWith(`command/${extension.id}/`)) {
+            // The engine's own commands (a cue that GOes on) queue behind this one: awaiting them would deadlock.
+            bus.request(key, value ?? null, { timeout: COMMAND_TIMEOUT }).catch((err) => report(item, list, key, err));
+          } else await bus.request(key, value ?? null, { timeout: COMMAND_TIMEOUT });
+        } else if (op === 'delete') {
+          if (kvKeyOf(key) != null) await kv.delete(kvKeyOf(key));
+          else await bus.session.delete(key);
+        } else if (kvKeyOf(key) != null) await kv.put(kvKeyOf(key), value === undefined ? null : value);
+        else if (bus.publish(key, value) === false) throw new Error(`could not publish "${key}"`);
       } catch (err) {
-        report(item, list, address, err);
+        report(item, list, key, err);
       }
     }
   };
@@ -265,7 +268,10 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     const listId = activeList(p.live);
     if (!list || !address || p.live.list !== listId) return { advanced: false };
     const item = list.items[at(list.items, p.live)];
-    const wrote = item?.actions?.some((a) => same(a?.address, address) && (value === undefined || same(a?.value, value)));
+    const wrote = item?.actions?.some((a) => {
+      const n = normalizeAction(a);
+      return same(n?.key, address) && (value === undefined || same(n?.value, value));
+    });
     if (!wrote) return { advanced: false };
     const before = p.live.cue;
     await serialized(goOnce);
@@ -274,7 +280,6 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
 
   // rundown/add: a cue offered by another panel, added with no Rundown panel open. Cue items come from the enabled
   // extensions' manifests (served by the hub, as browsers read them) and their channels (for `{channel}`).
-  const { cueItemsFrom, cueFromDrop } = cueKit(isValidKey);
   const statuses = new Map(); // ext id → status record (enabled, rev)
   const channels = new Map(); // channel/<ext>/<id> → record
   const manifests = new Map(); // ext id → { rev, data: Promise }
@@ -379,7 +384,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     const { address: owned, from, to, folder } = e?.data ?? {};
     const address = normalizeAddress(owned); // a dotted address from before the slash keys
     if (typeof address !== 'string' || typeof from !== 'string' || typeof to !== 'string' || !from || !to) return;
-    const follow = (v, action) => (action?.address === address && typeof v === 'string' && (v === from || (folder && v.startsWith(`${from}/`))) ? to + v.slice(from.length) : null);
+    const follow = (v, action) => (normalizeAction(action)?.key === address && typeof v === 'string' && (v === from || (folder && v.startsWith(`${from}/`))) ? to + v.slice(from.length) : null);
     queued(() => retarget(follow, from, to)).catch((err) => warn(`following the rename of ${from}: ${err.message}`));
   });
   /** Rewrite every cue value `renamed(value, action)` maps (null keeps it) in every list. */
@@ -587,7 +592,6 @@ async function syncFiles({ kv, files, log, warn, withMedia = async (rec) => rec 
 }
 
 /** The record with each cue's `media` (the file it shows, as the cue items declare it), for its file. */
-const { mediaOfCue: mediaOf } = hintsKit(matchKey);
 function withMedia(rec, items) {
   return { ...rec, items: rec.items.map((c) => (c && typeof c === 'object' && mediaOf(c, items) ? { ...c, media: mediaOf(c, items) } : c)) };
 }

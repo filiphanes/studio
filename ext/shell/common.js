@@ -17,23 +17,3 @@ export const STATUS_CLASS = { running: 'ok', starting: 'info', restarting: 'warn
 export const statusInfo = (s) => [STATUS_CLASS[s] ?? '', s in STATUS_CLASS ? t(`status.${s}`) : String(s ?? '?').toUpperCase()];
 export const STATUS_RANK = { running: 0, starting: 1, restarting: 2, crashed: 3, stopped: 4, disabled: 5, 'ui-only': 6 };
 
-export const copyText = async (text) => {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    /* plain-HTTP LAN or denied permission: fall back to a selection copy */
-  }
-  try {
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.style.cssText = 'position:fixed;inset:0;opacity:0;pointer-events:none';
-    document.body.append(area);
-    area.select();
-    const ok = document.execCommand('copy');
-    area.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-};

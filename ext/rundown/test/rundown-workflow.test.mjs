@@ -169,8 +169,8 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   assert.deepEqual(
     errors.map((e) => [e.level, e.address]),
     [
-      ['error', 'bad key'],
-      ['error', '$command.nobody.here'],
+      ['error', 'kv/bad key'],
+      ['error', 'command/nobody/here'],
     ],
   );
 
@@ -269,8 +269,8 @@ test('rundown.add: another panel adds a cue with no Rundown panel open, built fr
   const b = await bus.request('rundown/add', { item: 'bible.verse', at: 0, actions: [{ address: 'bible/ref', value: 'ps 23' }] });
   const list = await bus.kv.fetch('rundown/list/prep');
   assert.deepEqual(list.items.map((c) => c.id), [b.id, 'c-first', a.id]);
-  assert.deepEqual(list.items[2], { id: a.id, title: 'Ján 3,16-18', actions: [{ address: 'bible/ref', value: 'jn 3,16-18' }] });
-  assert.deepEqual(list.items[0].actions, [{ address: 'bible/ref', value: 'ps 23' }]);
+  assert.deepEqual(list.items[2], { id: a.id, title: 'Ján 3,16-18', actions: [{ op: 'put', key: 'kv/bible/ref', value: 'jn 3,16-18' }] });
+  assert.deepEqual(list.items[0].actions, [{ op: 'put', key: 'kv/bible/ref', value: 'ps 23' }]);
   // An item no running extension contributes, and no rundown selected, are errors the shell toasts.
   await assert.rejects(bus.request('rundown/add', { item: 'nobody.here', value: 1 }), /no cue item/);
   await bus.kv.put('rundown/active', '');
@@ -285,7 +285,7 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
       await fsp.mkdir(path.join(home, 'files', 'rundown'), { recursive: true });
       await fsp.writeFile(path.join(home, 'files', 'rundown', 'pre.rundown.json'), serializeRundown({ id: 'pre', name: 'From a file', items: [{ id: 'c-1', actions: [{ address: '$bus.probe/pre' }] }] }));
       await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-      await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ savedAt: new Date().toISOString(), kv: { 'rundown/list/old': { id: 'old', name: 'Old', items: [] } } }));
+      await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, savedAt: new Date().toISOString(), kv: { 'rundown/list/old': { id: 'old', name: 'Old', items: [] } } }));
     },
   });
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
@@ -337,7 +337,7 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
   assert.equal(made.n, 1);
   assert.equal(made.url, `/files/rundown/${made.id}.rundown.json`);
   const file = await onDisk(made.id);
-  assert.deepEqual({ name: file.name, loop: file.loop, transition: file.transition, cue: { ...file.items[0], id: undefined } }, { name: 'Zq Slides', loop: true, transition: 'dip', cue: { id: undefined, actions: [{ address: 'bible/ref', value: 'jn 1' }], continue: 'end', duration: 8 } });
+  assert.deepEqual({ name: file.name, loop: file.loop, transition: file.transition, cue: { ...file.items[0], id: undefined } }, { name: 'Zq Slides', loop: true, transition: 'dip', cue: { id: undefined, actions: [{ op: 'put', key: 'kv/bible/ref', value: 'jn 1' }], continue: 'end', duration: 8 } });
   assert.equal(await bus.kv.fetch('rundown/active'), 'loop', 'a new list is not made the active one');
   // (the hub seeds files/ from the project folder, so a developer's own rundowns may be there too)
   const found = await bus.request('rundown/suggest', { q: 'zq sli' });

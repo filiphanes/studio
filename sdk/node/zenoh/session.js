@@ -1,18 +1,19 @@
 /**
  * The native Zenoh session for Node: public/zenoh-native/session.js (the protocol, shared with browsers) over the
- * router's TCP or UDP listener.
+ * router's TCP, UDP or WebSocket listener.
  */
 import dgram from 'node:dgram';
 import net from 'node:net';
 import { NativeSession as Session, STREAM_BATCH } from '../../../public/zenoh-native/session.js';
+import { openWebSocket } from '../../../public/zenoh-native/websocket.js';
 
 /** Largest UDP datagram the platform takes by default (zenoh-link-udp uses the same limits). */
 const UDP_BATCH = process.platform === 'darwin' ? 9_216 : 65_535 - 8 - 40;
 const SOCKET_BUFFER = 4 * 1024 * 1024;
 
 function parseLocator(locator) {
-  const m = /^(tcp|udp)\/(\[[^\]]+\]|[^:]+):(\d+)$/.exec(String(locator).trim());
-  if (!m) throw new Error(`unsupported locator "${locator}" (tcp/<host>:<port> or udp/<host>:<port>)`);
+  const m = /^(tcp|udp|ws)\/(\[[^\]]+\]|[^:]+):(\d+)$/.exec(String(locator).trim());
+  if (!m) throw new Error(`unsupported locator "${locator}" (tcp/<host>:<port>, udp/<host>:<port> or ws/<host>:<port>)`);
   return { proto: m[1], host: m[2].replace(/^\[|\]$/g, ''), port: Number(m[3]) };
 }
 
@@ -72,15 +73,17 @@ function udpLink(host, port) {
 }
 
 export class NativeSession {
-  /** Connects and opens a session with the router at `locator` (tcp/host:port or udp/host:port). */
-  static open(locator, { leaseMs } = {}) {
+  /** Connects and opens a session with the router at `locator` (tcp/host:port, udp/host:port or ws/host:port). */
+  static open(locator, { leaseMs, namespace } = {}) {
     const { proto, host, port } = parseLocator(locator);
+    if (proto === 'ws') return openWebSocket(`ws://${host.includes(':') ? `[${host}]` : host}:${port}`, { leaseMs, namespace });
     const tcp = proto === 'tcp';
     return Session.connect(tcp ? tcpLink(host, port) : udpLink(host, port), {
       label: `${proto}/${host}:${port}`,
       streamed: tcp,
       batchMax: tcp ? STREAM_BATCH : UDP_BATCH,
       leaseMs,
+      namespace,
     });
   }
 }

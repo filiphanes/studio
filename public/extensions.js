@@ -1,9 +1,10 @@
 /**
  * Extensions in the browser and the one catalog of what they offer: the live `ext/<id>` status merged with
  * the hub-resolved manifest (`/ext/<id>/manifest.json`, fetched once per rev). Panels, outputs and commands
- * are derived, never copied into KV.
+ * are derived, never copied into KV. A backend is online while its service token `svc/<id>/<zid>` is (declared
+ * once it is activated; the token goes with its session); the status record is its history (restarts, lastError, rev).
  *
- *   extensionInfo(id) / extensionList() / extensionTitle(id)
+ *   extensionInfo(id) / extensionList() / extensionTitle(id) / extensionOnline(id)
  *   extensionPanels() / extensionPanel(id) / extensionOutputs() / extensionCommands() / commandTitle(id)
  *   onExtensionsChange(fn) / contributions(point) / extensionsReady
  *
@@ -14,6 +15,7 @@ import { catalogVersion, loadCatalogs, locale, localized, ownText } from '@studi
 import { isObj } from './util.js';
 
 const statuses = new Map(); // id → ext.<id> KV value (dynamic state only)
+const ready = new Map(); // service name → its live tokens (svc/<name>/<zid>); an extension's backend is svc/<id>/*
 const manifests = new Map(); // id → { rev, data }
 const loads = new Map(); // id → { rev, promise }
 const listeners = new Set();
@@ -88,7 +90,10 @@ function loadManifest(id, rev) {
   return job.promise;
 }
 
-/** The merged extension descriptor: KV status (dynamic) over the manifest (static). */
+/** Whether the extension's backend is up: it holds its ready token. */
+export const extensionOnline = (id) => (ready.get(id)?.size ?? 0) > 0;
+
+/** The merged extension descriptor: KV status (dynamic) over the manifest (static), and `online`. */
 export function extensionInfo(id) {
   const status = statuses.get(id);
   if (!status) return null;
@@ -101,6 +106,7 @@ export function extensionInfo(id) {
     description: man.description ?? '',
     version: man.version ?? '0.0.0',
     hasBackend: hasBackend(man.backend),
+    online: extensionOnline(id),
     panels: list(man.panels),
     outputs: list(man.outputs),
     i18n: man.i18n ?? null,
@@ -202,11 +208,11 @@ export function extensionOutputs() {
   return out;
 }
 
-/** The declared commands of every running backend (it serves them as requests on `command/<ext>/<id>`). */
+/** The declared commands of every online backend (it serves them as requests on `command/<ext>/<id>`). */
 export function extensionCommands() {
   const out = [];
   for (const ext of enabledList()) {
-    if (ext.status !== 'running' || !isObj(ext.commands)) continue;
+    if (!ext.online || !isObj(ext.commands)) continue;
     for (const [id, def] of Object.entries(ext.commands)) {
       if (!isObj(def)) continue;
       out.push({
@@ -258,5 +264,20 @@ const extWatch = bus.kv.watch('ext/*', (key, value) => {
   notify(id, { state: !prev || prev.status !== value.status || prev.enabled !== value.enabled });
 });
 
-/** Extensions statuses are known and their manifests are loaded (boot waits for this). */
-export const extensionsReady = extWatch.ready.then(() => Promise.allSettled([...statuses].map(([id, s]) => loadManifest(id, s.rev))));
+const readyWatch = bus.alive('svc/*/*', (key, alive) => {
+  const id = key.split('/')[1];
+  const tokens = ready.get(id) ?? new Set();
+  const was = tokens.size > 0;
+  if (alive) tokens.add(key);
+  else tokens.delete(key);
+  if (tokens.size) ready.set(id, tokens);
+  else ready.delete(id);
+  // Other services (the hub, browser pages) have no status record: nothing derives from them.
+  if (was !== tokens.size > 0 && statuses.has(id)) {
+    invalidatePanels();
+    notify(id, { state: true });
+  }
+});
+
+/** Extensions statuses and online states are known and their manifests are loaded (boot waits for this). */
+export const extensionsReady = Promise.all([extWatch.ready, readyWatch.ready]).then(() => Promise.allSettled([...statuses].map(([id, s]) => loadManifest(id, s.rev))));

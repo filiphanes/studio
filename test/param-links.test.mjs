@@ -75,18 +75,19 @@ test('the bag writes and reads the generated function and lists other functions 
     entries: () => [],
   };
   const links = createParamLinks({ kv }, { targets: () => [] });
-  const target = 'probe/rec#gate.open';
+  const target = 'probe/rec#gate.open'; // the KV key of the field: the bag addresses it as kv/probe/rec
+  const wire = 'kv/probe/rec#gate.open';
   const bag = links.bag(target);
   assert.equal(bag.get(), null);
 
   await bag.set('probe/src#level.db');
-  const rule = store.get(`logic/rule/${linkRuleId(target)}`);
-  assert.deepEqual(rule.link, { target, source: 'probe/src#level.db' });
-  assert.deepEqual(rule.out, { dst: 'probe/rec' });
-  assert.equal(bag.get(), 'probe/src#level.db');
+  const rule = store.get(`logic/rule/${linkRuleId(wire)}`);
+  assert.deepEqual(rule.link, { target: wire, source: 'kv/probe/src#level.db' });
+  assert.deepEqual(rule.out, { dst: 'kv/probe/rec' });
+  assert.equal(bag.get(), 'kv/probe/src#level.db');
   assert.deepEqual(bag.drivers(), [], 'the link is not also listed as a function');
 
-  await kv.put('logic/rule/mine', { name: 'Mine', enabled: true, in: {}, out: { r: 'probe/rec' }, code: 'out.r = {};' });
+  await kv.put('logic/rule/mine', { name: 'Mine', enabled: true, in: {}, out: { r: 'kv/probe/rec' }, code: 'out.r = {};' });
   assert.deepEqual(bag.drivers(), [{ id: 'mine', name: 'Mine', enabled: true }]);
 
   await bag.set(null);

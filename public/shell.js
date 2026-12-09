@@ -255,7 +255,7 @@ function setMode(m) {
 
 // ───────────────────────── commands ─────────────────────────
 // The registry of what an operator can do (public/commands.js). Extensions declare theirs in their manifests
-// (listed while the backend runs), the layout engine defines the pane ones, and the shell defines the rest below. Keys
+// (listed while the backend is online), the layout engine defines the pane ones, and the shell defines the rest below. Keys
 // are bindings of commands, stored as overrides in KV keymap.<command id> (shared by all stations).
 
 // ───────────────────────── events ─────────────────────────
@@ -704,7 +704,7 @@ const BusIcon = () =>
           s?.addresses?.length ? t('bus.lan', { list: s.addresses.map((a) => `${a}:${s.port}`).join(', ') }) : '',
           s ? t('bus.runtime', { runtime: s.runtime, zenoh: s.zenoh?.version ?? '?' }) : '',
           s?.zenoh ? t('bus.zenoh', { url: bus.url ?? '', zid: s.zenoh.zid ?? '' }) : '',
-          s?.zenoh ? t('bus.zenohKv', { prefix: `${s.zenoh.kv}/**` }) : '',
+          s?.zenoh?.namespace ? t('bus.zenohNamespace', { namespace: s.zenoh.namespace }) : '',
           // The shared clock: how far this machine's clock is from the hub's, and how precisely that is known.
           clock.val.source === 'zenoh' && clock.val.rtt != null ? t('bus.clock', { offset: (bus.serverOffset >= 0 ? '+' : '') + bus.serverOffset.toFixed(1), err: (clock.val.rtt / 2).toFixed(1) }) : '',
         ]

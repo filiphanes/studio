@@ -1,10 +1,10 @@
-//! The hub's handle on the KV: the memory storage at <prefix>/** behind the hub's own Zenoh session. Everything
+//! The hub's handle on the KV: the memory storage at kv/** behind the hub's own Zenoh session. Everything
 //! in the studio (browsers, backends, the REST plugin, any Zenoh client) reads, writes and watches the same keys
 //! with plain get/put/delete/subscribe; the hub keeps no copy. Values are JSON (Zenoh encoding application/json).
 //!
 //! A revision is the sample's timestamp (the hub router's HLC, NTP64) as a decimal string: one clock for every
 //! write, so revisions order changes and identify a value for compare-and-set (control.rs: hub/kv/put).
-use crate::config::Config;
+use crate::config::KV_PREFIX;
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -18,7 +18,6 @@ use zenoh::sample::SampleKind;
 #[derive(Clone)]
 pub struct Kv {
     pub session: zenoh::Session,
-    prefix: String,
     /// The newest revision seen per key ((ntp64, deleted)), from every write that passes the hub. A write reaches
     /// the hub's subscriber before the storage has necessarily applied it, so compare-and-set checks this first.
     revs: Arc<Mutex<HashMap<String, (u64, bool)>>>,
@@ -46,8 +45,8 @@ pub fn revision_of(ts: Option<&zenoh::time::Timestamp>) -> String {
 }
 
 impl Kv {
-    pub fn new(session: zenoh::Session, cfg: &Config) -> Self {
-        Kv { session, prefix: cfg.kv_prefix.clone(), revs: Arc::default(), tracker: Arc::default() }
+    pub fn new(session: zenoh::Session) -> Self {
+        Kv { session, revs: Arc::default(), tracker: Arc::default() }
     }
 
     fn note(revs: &Mutex<HashMap<String, (u64, bool)>>, key: &str, t: u64, deleted: bool) {
@@ -63,12 +62,11 @@ impl Kv {
     /// Starts following every write under the prefix (for `revision`).
     pub async fn track(&self) -> Result<()> {
         let revs = self.revs.clone();
-        let prefix = self.prefix.clone();
         let sub = self
             .session
             .declare_subscriber(self.wire("**"))
             .callback(move |s| {
-                let Some(key) = s.key_expr().as_str().strip_prefix(&prefix).and_then(|r| r.strip_prefix('/')) else { return };
+                let Some(key) = s.key_expr().as_str().strip_prefix(KV_PREFIX).and_then(|r| r.strip_prefix('/')) else { return };
                 let Some(ts) = s.timestamp() else { return };
                 Kv::note(&revs, key, ts.get_time().as_u64(), s.kind() == SampleKind::Delete);
             })
@@ -103,12 +101,12 @@ impl Kv {
     }
 
     pub fn wire(&self, key: &str) -> String {
-        format!("{}/{}", self.prefix, key)
+        format!("{KV_PREFIX}/{key}")
     }
 
     /// The KV key of a wire key (None when outside the KV prefix).
     pub fn key_of<'a>(&self, wire: &'a str) -> Option<&'a str> {
-        wire.strip_prefix(&self.prefix).and_then(|r| r.strip_prefix('/'))
+        wire.strip_prefix(KV_PREFIX).and_then(|r| r.strip_prefix('/'))
     }
 
     /// Every current entry matching a KV pattern, read from the storage.
@@ -188,12 +186,11 @@ impl Kv {
     where
         F: Fn(Change) + Send + Sync + 'static,
     {
-        let prefix = self.prefix.clone();
         self.session
             .declare_subscriber(self.wire(pattern))
             .callback(move |s| {
                 let wire = s.key_expr().as_str();
-                let Some(key) = wire.strip_prefix(&prefix).and_then(|r| r.strip_prefix('/')) else { return };
+                let Some(key) = wire.strip_prefix(KV_PREFIX).and_then(|r| r.strip_prefix('/')) else { return };
                 f(Change { key: key.to_string(), value: s.payload().to_bytes().to_vec(), deleted: s.kind() == SampleKind::Delete });
             })
             .await

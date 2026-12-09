@@ -1,6 +1,6 @@
 /**
- * Hub discovery: GET /api/info tells a client where the hub's Zenoh WebSocket (the remote_api plugin) listens,
- * the KV prefix, and the hub's clock (for a shared wall clock). Everything else is on Zenoh.
+ * Hub discovery: GET /api/info tells a client where the router's Zenoh WebSocket (and WebTransport) listens,
+ * the session namespace, and the hub's clock (for a shared wall clock). Everything else is on Zenoh.
  */
 
 /** → { info, offset } (offset: hub clock − local clock, ms), or null when the hub is unreachable. */
@@ -16,7 +16,7 @@ export async function fetchHubInfo(hub, { timeout = 3000 } = {}) {
   }
 }
 
-/** A Zenoh WebSocket locator (ws/host:port) → the URL zenoh-ts and WebSocket accept (ws://host:port). */
+/** A Zenoh WebSocket locator (ws/host:port) → the URL WebSocket accepts (ws://host:port). */
 export function normalizeLocator(url) {
   const m = /^(wss?)\/(.+)$/.exec(url);
   return m ? `${m[1]}://${m[2]}` : url;

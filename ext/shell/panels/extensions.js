@@ -1,10 +1,10 @@
 /**
  * Extensions panel: every extension's state and control (reload, restart, kill, enable), and — the Services
- * view toggle in the header — every service endpoint in the studio with its request/error stats
- * (svc/**: the hub, extension backends, pages that serve something). One place for system health.
+ * view toggle in the header — every service endpoint in the studio by the service that serves it (the
+ * liveliness tokens svc/** joined with the router's admin space). One place for system health.
  */
 import van from 'vanjs-core';
-import { cx, fmtNum, holdable, iconEl } from '@studio/ui-kit';
+import { cx, holdable, iconEl } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t, localized, ownText } from '@studio/i18n';
 import { extensionList, extensionOutputs, onExtensionsChange } from '@studio/extensions';
@@ -33,6 +33,16 @@ export function mount(el, ctx) {
       () => ctx.toast?.(msg, 'ok', 2500),
       (err) => ctx.toast?.(err.message, 'error'),
     );
+  // Enabling is a parameter write: the hub follows config/ext/<id> (the other fields of the record are kept).
+  const setEnabled = (msg, id, enabled) =>
+    ctx.kv
+      .fetch(`config/ext/${id}`)
+      .catch(() => null)
+      .then((cur) => ctx.kv.put(`config/ext/${id}`, { ...(cur && typeof cur === 'object' ? cur : {}), enabled }))
+      .then(
+        () => ctx.toast?.(msg, 'ok', 2500),
+        (err) => ctx.toast?.(err.message, 'error'),
+      );
 
   const actBtn = (label, title, onClick, { danger = false, disabled = false, hold = false } = {}) => {
     const btn = button({ type: 'button', class: cx('sc-btn sc-btn-xs', danger && 'is-danger'), title, 'aria-label': title, disabled }, label);
@@ -65,7 +75,7 @@ export function mount(el, ctx) {
         ...(running ? [{ icon: 'reset', label: t('ext.restart'), onClick: () => act(t('toast.restarted', { name }), 'restart', x.id) }] : []),
         ...(x.id === 'shell'
           ? []
-          : [{ icon: 'dot', label: t(x.enabled ? 'ext.disable' : 'ext.enable'), onClick: () => act(t(x.enabled ? 'toast.disabled' : 'toast.enabled', { name }), 'toggle', { id: x.id, enabled: !x.enabled }) }]),
+          : [{ icon: 'dot', label: t(x.enabled ? 'ext.disable' : 'ext.enable'), onClick: () => setEnabled(t(x.enabled ? 'toast.disabled' : 'toast.enabled', { name }), x.id, !x.enabled) }]),
         ...(running ? ['-', { icon: 'stop', label: t('ext.kill'), title: t('ext.killTitle'), disabled: !x.pid, hold: true, onClick: () => act(t('toast.killed', { name }), 'kill', x.id) }] : []),
       ];
     },
@@ -200,7 +210,7 @@ export function mount(el, ctx) {
               ? null
               : label(
                   { class: 'switch', title: t(x.enabled ? 'ext.disable' : 'ext.enable') },
-                  input({ type: 'checkbox', checked: x.enabled, onchange: (e) => act(t(e.target.checked ? 'toast.enabled' : 'toast.disabled', { name }), 'toggle', { id: x.id, enabled: e.target.checked }) }),
+                  input({ type: 'checkbox', checked: x.enabled, onchange: (e) => setEnabled(t(e.target.checked ? 'toast.enabled' : 'toast.disabled', { name }), x.id, e.target.checked) }),
                   span({ class: 'switch-track' }),
                 ),
           );
@@ -211,52 +221,15 @@ export function mount(el, ctx) {
 
   const svcTable = createTable({
     label: t('ext.services'),
-    rowKey: (e) => `${e.service}|${e.key}`,
-    rowVersion: (e) => `${e.service}|${e.key}|${e.num_requests ?? 0}|${e.num_errors ?? 0}|${e.average_processing_time ?? 0}|${e.last_error ?? ''}`,
+    rowKey: (e) => `${e.service}|${e.id}|${e.key}`,
     empty: t('ext.svcNone'),
     sort: { column: 'service', dir: 1 },
     state: ctx.state,
     store: 'svcCols',
     columns: [
-      {
-        id: 'status',
-        title: t('ext.status'),
-        width: '72px',
-        cell: (e) => div({ class: 'hx-status' }, scLed({ state: e.num_errors ? 'warn' : 'ok' })),
-      },
       { id: 'service', title: t('ext.service'), width: 'minmax(90px, 0.8fr)', mono: true, sortable: true, value: (e) => e.service, cell: (e) => e.service },
-      {
-        id: 'endpoint',
-        title: t('ext.endpoint'),
-        width: 'minmax(140px, 1.4fr)',
-        mono: true,
-        sortable: true,
-        value: (e) => e.key,
-        cell: (e) => e.key,
-        expandable: (e) => !!e.last_error,
-        expand: (e) => e.last_error || null,
-      },
-      { id: 'requests', title: t('ext.requests'), width: '62px', align: 'right', mono: true, sortable: true, value: (e) => e.num_requests ?? 0, cell: (e) => String(e.num_requests ?? 0) },
-      {
-        id: 'errors',
-        title: t('ext.errors'),
-        width: '60px',
-        align: 'right',
-        mono: true,
-        sortable: true,
-        value: (e) => e.num_errors ?? 0,
-        cell: (e) => span({ class: e.num_errors ? 'hx-err' : '' }, String(e.num_errors ?? 0)),
-      },
-      {
-        id: 'avg',
-        title: t('ext.avg'),
-        width: '110px',
-        align: 'right',
-        mono: true,
-        sortable: true,
-        value: (e) => e.average_processing_time ?? 0,
-        cell: (e) => fmtNum((e.average_processing_time ?? 0) / 1e6, 1),
-      },
+      { id: 'endpoint', title: t('ext.endpoint'), width: 'minmax(140px, 1.6fr)', mono: true, sortable: true, value: (e) => e.key, cell: (e) => e.key },
+      { id: 'session', title: t('ext.session'), width: 'minmax(90px, 0.6fr)', mono: true, sortable: true, value: (e) => e.id, cell: (e) => e.id.slice(0, 8) },
     ],
   });
 
@@ -265,19 +238,19 @@ export function mount(el, ctx) {
   van.add(el, extView, svcView);
 
   const summaryText = ctx.header.addText('');
-  // Services: the endpoint stats instead of the extension table (polled only while shown).
+  // Services: every served key by service, instead of the extension table (polled only while shown).
   let svcTimer = 0;
   let svcJson = '';
   const pollServices = async () => {
     try {
       const all = await ctx.bus.services();
       const next = all
-        .flatMap((s) => (s.endpoints ?? []).map((e) => ({ ...e, service: s.name })))
-        .sort((a, b) => a.service.localeCompare(b.service) || a.name.localeCompare(b.name));
+        .flatMap((s) => s.endpoints.map((e) => ({ ...e, service: s.name, id: s.id })))
+        .sort((a, b) => a.service.localeCompare(b.service) || a.key.localeCompare(b.key));
       const json = JSON.stringify(next);
       if (json !== svcJson) {
         svcJson = json;
-        svcTable.setRows(next); // redraw only when the stats actually changed
+        svcTable.setRows(next); // redraw only when the list actually changed
       }
     } catch {
       /* offline: keep the last list */

@@ -1,16 +1,15 @@
-//! The service "studio-hub" (queryables; listed at svc/studio-hub/<zid>): a thin adapter from requests to the
+//! The service "studio-hub" (queryables; named by the liveliness token svc/studio-hub/<zid>): a thin adapter from requests to the
 //! manager's operations, the hub clock, and compare-and-set writes. Replies are JSON; failures are error replies
 //! { message, code } (400 bad payload, 404, 409 revision mismatch, 500).
 //!
 //!   hub/ext/reload     extension id, or no payload to rescan      hub/ext/restart, hub/ext/kill   extension id
-//!   hub/ext/toggle     { id, enabled }
 //!   hub/layout/reset   { id } → the embedded factory record for that built-in layout, written back to KV
 //!   hub/time           → the hub's wall clock in ms (a float with µs precision): clients sample it NTP-style
 //!   hub/kv/put         { key, value, expect? } → { ok, revision }   expect: the revision the key must have now
 //!                      ("0" or 0: the key must not exist); a mismatch is a 409
 //!   hub/kv/delete      { key, expect? } → { ok, deleted }
 //!
-//! A plain write needs none of this: any client puts <kv prefix>/<key> directly. Conditional writes go through the
+//! A plain write needs none of this: any client puts kv/<key> directly. Conditional writes go through the
 //! hub, which serializes them per key: it reads the stored revision, compares, and writes with its own timestamp.
 //! (A plain put by another client between the read and the write is not excluded; records that several clients
 //! edit are written with `expect` by all of them.)
@@ -62,8 +61,7 @@ fn expected(v: Option<&Value>) -> Option<String> {
 }
 
 pub async fn add_control_service(m: Arc<Manager>) -> anyhow::Result<Arc<Service>> {
-    let version = if regex::Regex::new(r"^\d+\.\d+\.\d+").unwrap().is_match(&m.cfg.version) { m.cfg.version.clone() } else { "0.0.0".into() };
-    let svc = Service::new(m.session.clone(), "studio-hub", &version, "Studio Hub: extension control, layout defaults, the hub clock and compare-and-set writes").await?;
+    let svc = Service::new(m.session.clone(), "studio-hub").await?;
 
     let by_id = |op: &'static str| {
         let m = m.clone();
@@ -82,10 +80,10 @@ pub async fn add_control_service(m: Arc<Manager>) -> anyhow::Result<Arc<Service>
             }
         }
     };
-    svc.serve("restart", "hub/ext/restart", by_id("restart")).await?;
-    svc.serve("kill", "hub/ext/kill", by_id("kill")).await?;
+    svc.serve("hub/ext/restart", by_id("restart")).await?;
+    svc.serve("hub/ext/kill", by_id("kill")).await?;
     let mm = m.clone();
-    svc.serve("reload", "hub/ext/reload", move |r| {
+    svc.serve("hub/ext/reload", move |r| {
         let m = mm.clone();
         async move {
             m.reload(&id_of(&r)).await?; // no payload: rescan everything
@@ -94,21 +92,7 @@ pub async fn add_control_service(m: Arc<Manager>) -> anyhow::Result<Arc<Service>
     })
     .await?;
     let mm = m.clone();
-    svc.serve("toggle", "hub/ext/toggle", move |r| {
-        let m = mm.clone();
-        async move {
-            let id = r.data.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-            if id.is_empty() {
-                return Err(Failure::new(400, r#"the payload is { "id", "enabled" }"#));
-            }
-            let enabled = r.data.get("enabled").and_then(Value::as_bool).unwrap_or(true);
-            m.toggle(&id, enabled).await?;
-            ok()
-        }
-    })
-    .await?;
-    let mm = m.clone();
-    svc.serve("layoutReset", "hub/layout/reset", move |r| {
+    svc.serve("hub/layout/reset", move |r| {
         let m = mm.clone();
         async move {
             let id = id_of(&r);
@@ -125,10 +109,10 @@ pub async fn add_control_service(m: Arc<Manager>) -> anyhow::Result<Arc<Service>
         }
     })
     .await?;
-    svc.serve("time", "hub/time", |_r| async { Ok(json!(crate::events::now_ms())) }).await?;
+    svc.serve("hub/time", |_r| async { Ok(json!(crate::events::now_ms())) }).await?;
 
     let mm = m.clone();
-    svc.serve("kvPut", "hub/kv/put", move |r| {
+    svc.serve("hub/kv/put", move |r| {
         let m = mm.clone();
         async move {
             let key = r.data.get("key").and_then(Value::as_str).unwrap_or("").to_string();
@@ -150,7 +134,7 @@ pub async fn add_control_service(m: Arc<Manager>) -> anyhow::Result<Arc<Service>
     })
     .await?;
     let mm = m.clone();
-    svc.serve("kvDelete", "hub/kv/delete", move |r| {
+    svc.serve("hub/kv/delete", move |r| {
         let m = mm.clone();
         async move {
             let key = r.data.get("key").and_then(Value::as_str).unwrap_or("").to_string();

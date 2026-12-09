@@ -1,6 +1,6 @@
 /**
- * Pub/sub fan-out through a real hub: paced loads, then a flood. The clients are BusClients on zenoh-ts over the
- * WebSocket (the browsers' path), or on the Node SDK's native session over TCP or UDP (BENCH_LINK).
+ * Pub/sub fan-out through a real hub: paced loads, then a flood. The clients are BusClients on the native session
+ * over the router's WebSocket listener (the browsers' path without WebTransport), or over TCP or UDP (BENCH_LINK).
  * Subscribers run in worker processes (several clients each), the publisher(s) in others; latency is publish →
  * delivery on the machine clock (performance.timeOrigin + now), sampled every 7th delivery. Results and the NATS-era
  * baseline are in docs/BENCHMARKS.md.
@@ -8,7 +8,7 @@
  *   node test/fanout.bench.mjs              HUB_BIN=… another hub build (default dist/studio-hub)
  *   SCENARIO=200k node test/fanout.bench.mjs   only the scenarios whose name contains this
  *   BENCH_SECONDS=30 …                      a longer publishing window (to profile the hub meanwhile)
- *   BENCH_LINK=tcp|udp …                    native sessions (sdk/node/zenoh) instead of zenoh-ts over WebSocket
+ *   BENCH_LINK=tcp|udp …                    TCP or UDP links (sdk/node/zenoh) instead of the WebSocket
  *
  * The hub runs in a scratch root with only the shell extension (public/ and sdk/ symlinked) and a scratch home, on
  * random ports with scouting and mDNS off: nothing of the user's state or live hub is touched.
@@ -43,7 +43,7 @@ const until = async (fn, ms = 20000) => {
   throw new Error('timeout');
 };
 const quiet = () => {
-  // zenoh-ts logs every session open; keep the report readable.
+  // Keep the report readable.
   const log = console.log;
   console.log = (...a) => (typeof a[0] === 'string' && /^(Connected to|Successfully opened)/.test(a[0]) ? undefined : log(...a));
   console.warn = () => {};
@@ -159,7 +159,7 @@ if (process.argv[2] === 'sub') {
         }
       }),
     );
-  const worker = (...args) => fork(SELF, args, { execArgv: ['--disable-warning=ExperimentalWarning'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+  const worker = (...args) => fork(SELF, args, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
 
   async function scenario(name, { workers, perWorker, publishers, rate, seconds: planned }) {
     let seconds = planned;
@@ -195,7 +195,7 @@ if (process.argv[2] === 'sub') {
     await wait(1000);
   }
 
-  console.log(`clients: ${LINK === 'ws' ? 'zenoh-ts over WebSocket' : `native sessions over ${LINK.toUpperCase()}`}`);
+  console.log(`clients: native sessions over ${LINK === 'ws' ? 'WebSocket' : LINK.toUpperCase()}`);
   try {
     await scenario('3000 pub/s × 20 clients (60k/s)', { workers: 4, perWorker: 5, publishers: 1, rate: 3000, seconds: 6 });
     await scenario('10000 pub/s × 20 clients (200k/s)', { workers: 5, perWorker: 4, publishers: 1, rate: 10000, seconds: 6 });

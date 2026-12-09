@@ -33,11 +33,11 @@ test('logic panel: new rule format, I/O editor, old format, duplicate alias', { 
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-logicpanel-'));
   const layoutId = 'logic-test';
   await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-  await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ kv: {
+  await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, kv: {
     [`layout/${layoutId}`]: { id: layoutId, name: 'Logic test', order: 9, tree: { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'logic/logic' }], activePanel: 't1' } },
-    'logic/rule/good': { name: 'Good', enabled: true, in: { a: 't/a' }, out: { b: 't/b' }, code: 'out.b = inp.a * 2;' },
+    'logic/rule/good': { name: 'Good', enabled: true, in: { a: 'kv/t/a' }, out: { b: 'kv/t/b' }, code: 'out.b = inp.a * 2;' },
     'logic/rule/old': { name: 'Old', enabled: true, code: "return { 't/c': 1 };" },
-    'logic/rule/bad': { name: 'Bad', enabled: true, in: {}, out: { x: 't/x' }, code: 'out.x = ;' },
+    'logic/rule/bad': { name: 'Bad', enabled: true, in: {}, out: { x: 'kv/t/x' }, code: 'out.x = ;' },
   } }));
   const PORT = await freePort();
   const WS_PORT = await freePort();
@@ -83,7 +83,7 @@ test('logic panel: new rule format, I/O editor, old format, duplicate alias', { 
   await open('Good');
   await until(() => page.eval(`document.querySelectorAll('.lg-io-side.in .lg-io-row').length === 1`), { what: 'the I/O editor' });
   const io = () => page.eval(`['in','out'].map((s) => [...document.querySelectorAll('.lg-io-side.' + s + ' .lg-io-row')].map((r) => [...r.querySelectorAll('input')].map((i) => i.value)))`);
-  assert.deepEqual(await io(), [[['a', 't/a', '']], [['b', 't/b']]]);
+  assert.deepEqual(await io(), [[['a', 'kv/t/a', '']], [['b', 'kv/t/b']]]);
 
   const setCode = (code) => page.eval(`(() => { const c = document.querySelector('.lg-code'); c.value = ${JSON.stringify(code)}; c.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await setCode('out.b = inp.a * 3;');
@@ -93,19 +93,19 @@ test('logic panel: new rule format, I/O editor, old format, duplicate alias', { 
   await page.eval(`document.querySelector('.lg-io-side.in .lg-io-title button').click()`);
   const setField = (side, idx, role, value) => page.eval(`(() => { const i = document.querySelectorAll('.lg-io-side.${side} .lg-io-row')[${idx}].querySelector('[data-role="${role}"]'); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await setField('in', 1, 'alias', 'k');
-  await setField('in', 1, 'key', 't/k');
+  await setField('in', 1, 'key', 'kv/t/k');
   await setField('in', 1, 'def', '10');
   await page.eval(`document.activeElement?.blur()`);
   await setCode('out.b = inp.a + inp.k;');
   await until(async () => (await bus.kv.fetch('t/b')) === 13, { what: 't/b = 13 with the default' });
   const rec = await bus.kv.fetch('logic/rule/good');
-  assert.deepEqual(rec.in, { a: 't/a', k: ['t/k', 10] });
+  assert.deepEqual(rec.in, { a: 'kv/t/a', k: ['kv/t/k', 10] });
 
   // A duplicate alias is marked and not saved.
   await setField('in', 1, 'alias', 'a');
   assert.equal(await page.eval(`document.querySelectorAll('.lg-io-side.in input.bad').length`), 2, 'both duplicates are marked');
   await wait(1200);
-  assert.deepEqual((await bus.kv.fetch('logic/rule/good')).in, { a: 't/a', k: ['t/k', 10] }, 'the duplicate was not saved');
+  assert.deepEqual((await bus.kv.fetch('logic/rule/good')).in, { a: 'kv/t/a', k: ['kv/t/k', 10] }, 'the duplicate was not saved');
   const resText = await page.eval(`document.querySelector('.lg-result')?.textContent ?? ''`);
   assert.ok(tr('problem.duplicate').some((x) => resText.includes(x)), resText);
   await setField('in', 1, 'alias', 'k');
@@ -114,11 +114,11 @@ test('logic panel: new rule format, I/O editor, old format, duplicate alias', { 
   // A bad key is marked.
   await setField('out', 0, 'key', 'bad key');
   assert.equal(await page.eval(`document.querySelectorAll('.lg-io-side.out input.bad').length`), 1);
-  await setField('out', 0, 'key', 't/b');
+  await setField('out', 0, 'key', 'kv/t/b');
 
   // Test lists the outputs.
   await page.eval(`[...document.querySelectorAll('.lg-fn.open .lg-act')].find((b) => ${JSON.stringify(tr('test'))}.includes(b.title)).click()`);
-  await until(async () => /t\/b = 13/.test(await page.eval(`document.querySelector('.lg-result')?.textContent ?? ''`)), { what: 'the Test result' });
+  await until(async () => /kv\/t\/b = 13/.test(await page.eval(`document.querySelector('.lg-result')?.textContent ?? ''`)), { what: 'the Test result' });
 
   // The old record: the notice in the editor.
   await open('Old');

@@ -7,6 +7,7 @@
  */
 export const icon = 'circle'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
+import { formatColor, hsvToRgb as hsvTo255, parseColor, rgbToHsv as hsvOf255 } from '@studio/color-picker';
 import { useShow } from '../lib/store.js';
 import { channelsOf, get, list } from '../lib/model.js';
 import { recallPreset } from '../lib/command.js';
@@ -34,35 +35,15 @@ const CSS = `
 // data colour: stage colours for the quick row (red, green, blue, white, amber, lavender, cold, warm, cyan, magenta, yellow, pink)
 const QUICK = ['#ff0000', '#00ff00', '#0000ff', '#ffffff', '#ffb000', '#c13bff', '#dce8ff', '#ffe0b3', '#00ffff', '#ff00ff', '#ffff00', '#ff6fa5']; // data colour
 
-export const hsvToRgb = (h, s, v) => {
-  const i = Math.floor(h / 60) % 6;
-  const f = h / 60 - Math.floor(h / 60);
-  const p = v * (1 - s);
-  const q = v * (1 - f * s);
-  const u = v * (1 - (1 - f) * s);
-  const [r, g, b] = [[v, u, p], [q, v, p], [p, v, u], [p, q, v], [u, p, v], [v, p, q]][i];
-  return { r, g, b };
-};
-export const rgbToHsv = (r, g, b) => {
-  const max = Math.max(r, g, b);
-  const d = max - Math.min(r, g, b);
-  let h = 0;
-  if (d) {
-    if (max === r) h = ((g - b) / d) % 6;
-    else if (max === g) h = (b - r) / d + 2;
-    else h = (r - g) / d + 4;
-    h *= 60;
-    if (h < 0) h += 360;
-  }
-  return { h, s: max ? d / max : 0, v: max };
-};
-const hex2 = (x) => Math.round(Math.min(1, Math.max(0, x)) * 255).toString(16).padStart(2, '0');
-export const rgbToHex = ({ r, g, b }) => `#${hex2(r)}${hex2(g)}${hex2(b)}`;
-export const hexToRgb = (text) => {
-  const m = /^#?([0-9a-f]{6})$/i.exec(String(text ?? '').trim());
-  if (!m) return null;
-  const n = parseInt(m[1], 16);
-  return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 };
+// The colour picker's conversions (0…255) at DMX levels (0…1).
+const toUnit = ({ r, g, b }) => ({ r: r / 255, g: g / 255, b: b / 255 });
+const to255 = ({ r, g, b }) => ({ r: r * 255, g: g * 255, b: b * 255 });
+const hsvToRgb = (hsv) => toUnit(hsvTo255(hsv));
+const rgbToHsv = (rgb) => hsvOf255(to255(rgb));
+const rgbToHex = (rgb) => formatColor(to255(rgb));
+const hexToRgb = (text) => {
+  const c = parseColor(text);
+  return c && toUnit(c);
 };
 /** Which colour a channel type's name stands for: 'r' | 'g' | 'b' | null. */
 export const rgbLetter = (name) => {
@@ -103,7 +84,7 @@ export function mount(el, ctx) {
     return out;
   };
   const apply = () => {
-    const rgb = hsvToRgb(hsv.h, hsv.s, hsv.v);
+    const rgb = hsvToRgb(hsv);
     for (const s of slots()) progSet(ctx, s.fixture, s.sub, s.ct, rgb[s.c]);
   };
   const release = () => {
@@ -170,7 +151,7 @@ export function mount(el, ctx) {
   paintHue();
 
   const show2 = () => {
-    const hex = rgbToHex(hsvToRgb(hsv.h, hsv.s, hsv.v));
+    const hex = rgbToHex(hsvToRgb(hsv));
     paintSv();
     dot.style.left = `${hsv.s * 100}%`;
     dot.style.top = `${(1 - hsv.v) * 100}%`;
@@ -189,7 +170,7 @@ export function mount(el, ctx) {
   };
   function setHex(text, emit) {
     const rgb = hexToRgb(text);
-    if (rgb) setHsv(rgbToHsv(rgb.r, rgb.g, rgb.b), emit);
+    if (rgb) setHsv(rgbToHsv(rgb), emit);
   }
   hexIn.addEventListener('change', () => setHex(hexIn.value, true));
   native.addEventListener('input', () => setHex(native.value, true));
@@ -245,7 +226,7 @@ export function mount(el, ctx) {
     const rgb = { r: null, g: null, b: null };
     for (const x of s) if (rgb[x.c] == null) rgb[x.c] = model.live.programmer.get(`${x.fixture}/${x.sub}/${x.ct}`) ?? null;
     if (rgb.r == null && rgb.g == null && rgb.b == null) return;
-    setHsv(rgbToHsv(rgb.r ?? 0, rgb.g ?? 0, rgb.b ?? 0), false);
+    setHsv(rgbToHsv({ r: rgb.r ?? 0, g: rgb.g ?? 0, b: rgb.b ?? 0 }), false);
   };
 
   const render = () => {

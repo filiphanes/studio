@@ -9,8 +9,8 @@ rules live in one folding panel.
 {
   "name": "Background follows the program volume",
   "enabled": true,
-  "in": { "prog": "media/program/volume", "duck": ["bus:audio/duck", false] },
-  "out": { "bg": "media/background/volume" },
+  "in": { "prog": "kv/media/program/volume", "duck": ["audio/duck", false] },
+  "out": { "bg": "kv/media/background/volume" },
   "code": "out.bg = inp.duck ? inp.prog * 0.2 : inp.prog * 0.7;"
 }
 ```
@@ -19,8 +19,9 @@ The key is `logic/rule/<id>`. The engine is `createLogicEngine` in `backend.js`;
 its Zenoh session (`transport.js`), with no BusClient on the hot path.
 
 - `in` names the inputs: `alias: "<key>"`, or `alias: ["<key>", default]`. `out` names the outputs:
-  `alias: "<key>"`. A key is a KV key, or `bus:<key>` for a bus key. An alias is a JavaScript identifier; a key
-  has no spaces and none of `* ? $ #`.
+  `alias: "<key>"`. A key is a Zenoh key expression: stored state under `kv/` (`kv/media/program/volume`),
+  anything else on the bus (`audio/duck`). An alias is a JavaScript identifier; a key has no spaces and none of
+  `* ? $ #`.
 - `code` is the body of `function (inp, out, state, now)`, compiled once per record revision. It reads
   `inp.<alias>`, assigns `out.<alias>`, and may keep values in `state` between runs (reset when the record
   changes). `now` is hub time in milliseconds. An output left `undefined` writes nothing, and an output whose
@@ -77,7 +78,7 @@ What limits a rule:
 1. **The loop guard.** `config.maxRunsPerSecond` (100) is the only cap that is there on purpose. A legitimate
    stream faster than 100 Hz needs it raised.
 2. **A hot KV key is coalesced.** KV keeps one value per key, so a rule sees the newest value, not every one. Use
-   a bus key (`bus:…`) when every message matters.
+   a bus key (a key outside `kv/`) when every message matters.
 3. **Output writes.** Each output is one put on the backend's Zenoh session; the engine itself costs a few
    microseconds per rule.
 

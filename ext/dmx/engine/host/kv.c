@@ -126,7 +126,9 @@ void hub_clock_sample(int burst)
         double w0 = wall_ms();
         yyjson_doc *d = NULL;
         char err[160];
-        if (bus_request("hub/time", NULL, 2000, &d, err, sizeof err, NULL) != 0) {
+        char hk[160];
+        ns_key(hk, sizeof hk, "hub/time");
+        if (bus_request(hk, NULL, 2000, &d, err, sizeof err, NULL) != 0) {
             LOG("hub/time: %s", err);
             return;
         }
@@ -323,7 +325,9 @@ void kv_restore(const char *key, const char *prev, uint64_t rejected)
     yyjson_doc *res = NULL;
     char err[200];
     int code = 0;
-    if (bus_request(pv ? "hub/kv/put" : "hub/kv/delete", json, 5000, &res, err, sizeof err, &code) == 0) {
+    char hk[160];
+    ns_key(hk, sizeof hk, pv ? "hub/kv/put" : "hub/kv/delete");
+    if (bus_request(hk, json, 5000, &res, err, sizeof err, &code) == 0) {
         const char *rev = jstr(yyjson_doc_get_root(res), "revision", NULL);
         if (rev) {
             uint64_t r = strtoull(rev, NULL, 10);

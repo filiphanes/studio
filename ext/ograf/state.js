@@ -55,7 +55,7 @@ export const linkKey = (rid, key, field) => `ograf/${rid}/${key}/link/${encodeTo
  */
 export function liveChannelOfLink(link) {
   const p = typeof link === 'string' ? parseLink(link) : link;
-  const m = p && /^[^/]+\/([^/]+)\/live$/.exec(p.key);
+  const m = p && /^(?:kv\/)?[^/]+\/([^/]+)\/live$/.exec(p.key);
   return m ? m[1] : null;
 }
 

@@ -1,18 +1,14 @@
 /**
- * A Zenoh client session in plain JavaScript, with zenoh-ts' session API: the native protocol (codec.js), with none
- * of the WebSocket remote API's per-message costs. Many messages go out in one frame and one write; a received
- * batch is decoded in place.
+ * A Zenoh client session in plain JavaScript, with zenoh-ts' session API: the native protocol (codec.js). Many
+ * messages go out in one frame and one write; a received batch is decoded in place.
  *
  * The session is the protocol; a link carries its bytes. Node opens it over the router's TCP or UDP listener
- * (sdk/node/zenoh/session.js), browsers over WebTransport (webtransport.js), which the hub pipes into the same TCP
- * listener. A link is { write(bytes, done?), queued(), close() } and feeds the session with _onStream(chunk) (a
- * byte stream: batches carry a u16le length, as on TCP) or _onDatagram(bytes) (one batch per datagram), and
- * _lost(reason).
+ * (sdk/node/zenoh/session.js); browsers over WebTransport (webtransport.js, which the hub pipes into the same TCP
+ * listener) or the router's own WebSocket listener (websocket.js). A link is { write(bytes, done?), queued(),
+ * close() } and feeds the session with _onStream(chunk) (a byte stream: batches carry a u16le length, as on TCP) or
+ * _onDatagram(bytes) (one batch per message: UDP, WebSocket), and _lost(reason).
  */
-import { Encoding } from '../vendor/node_modules/@eclipse-zenoh/zenoh-ts/dist/encoding.js';
-import { SampleKind } from '../vendor/node_modules/@eclipse-zenoh/zenoh-ts/dist/enums.js';
-import { Timestamp } from '../vendor/node_modules/@eclipse-zenoh/zenoh-ts/dist/timestamp.js';
-import { ZenohId } from '../vendor/node_modules/@eclipse-zenoh/zenoh-ts/dist/zid.js';
+import { Encoding, SampleKind, Timestamp, ZenohId } from './types.js';
 import { alloc, concat, copy, copyOf, defer, EMPTY, setU16le, utf8, utf8Read } from './bytes.js';
 import {
   D,
@@ -275,14 +271,8 @@ function toWirePayload(v) {
   return String(v);
 }
 
-/** typed-duration's units (zenoh-ts' Duration: { type, value }); its package is CommonJS, so not imported here. */
-const MS_PER = { MILLISECONDS: 1, SECONDS: 1000, MINUTES: 60_000, HOURS: 3_600_000, DAYS: 86_400_000 };
-
-function toMs(d, fallback) {
-  if (d == null) return fallback;
-  if (typeof d === 'number') return d;
-  return d.value * (MS_PER[d.type] ?? 1);
-}
+/** A timeout option: milliseconds, or the fallback when absent. */
+const toMs = (d, fallback) => (typeof d === 'number' ? d : fallback);
 
 function randomZid() {
   const id = new Uint8Array(16);
@@ -297,19 +287,26 @@ export class NativeSession {
   /**
    * Opens a session with a router over a link: `openLink(session)` → Promise<link> connects it (see the top).
    *   label     the router's address, for messages
-   *   streamed  a byte stream (TCP, WebTransport) rather than datagrams (UDP)
+   *   streamed  a byte stream (TCP, WebTransport: batches carry a u16le length) rather than one batch per message
+   *             (UDP, WebSocket)
+   *   reliable  the link loses nothing (default: streamed; a WebSocket is reliable but not streamed): the handshake is
+   *             not resent, and repeated keys get numeric aliases
    *   batchMax  the largest batch the link takes (default: zenoh-link-tcp's)
    *   leaseMs   how long the router waits for this client before it drops the session
+   *   namespace the session namespace (Zenoh's "namespace" setting): every key expression goes out
+   *             prefixed with it and comes in stripped, so the code above this layer never sees it
    */
-  static async connect(openLink, { label = 'router', streamed = true, batchMax = STREAM_BATCH, leaseMs = LEASE_MS } = EMPTY_OPTS) {
-    const s = new NativeSession(label, streamed, batchMax, leaseMs);
+  static async connect(openLink, { label = 'router', streamed = true, reliable = streamed, batchMax = STREAM_BATCH, leaseMs = LEASE_MS, namespace = null } = EMPTY_OPTS) {
+    const s = new NativeSession(label, streamed, batchMax, leaseMs, reliable, namespace);
     await s._open(openLink);
     return s;
   }
 
-  constructor(label, streamed, batchMax, leaseMs) {
+  constructor(label, streamed, batchMax, leaseMs, reliable = streamed, namespace = null) {
     this._label = label;
+    this._ns = namespace ? String(namespace) : null;
     this._streamed = streamed;
+    this._reliable = reliable;
     this._link = null;
     this._leaseMs = leaseMs;
     this._zid = randomZid();
@@ -395,14 +392,14 @@ export class NativeSession {
     this._keepAlive.unref?.();
   }
 
-  /** InitSyn → InitAck → OpenSyn → OpenAck (resent on UDP, where a datagram can be lost). */
+  /** InitSyn → InitAck → OpenSyn → OpenAck (resent on an unreliable link, where a datagram can be lost). */
   async _establish() {
     const deadline = Date.now() + HANDSHAKE_MS;
     const exchange = async (write, expect) => {
       while (true) {
         const reply = new Promise((resolve, reject) => (this._handshake = { expect, resolve, reject }));
         this._sendControl(write);
-        const wait = this._streamed ? deadline - Date.now() : Math.min(500, deadline - Date.now());
+        const wait = this._reliable ? deadline - Date.now() : Math.min(500, deadline - Date.now());
         let timer;
         const res = await Promise.race([reply, new Promise((r) => (timer = setTimeout(() => r(null), Math.max(0, wait))))]);
         clearTimeout(timer);
@@ -461,9 +458,22 @@ export class NativeSession {
 
   // ── tx: outgoing keyexpr aliasing & batching ──
 
-  /** On reliable TCP, promotes repeated keys (>= 4 chars) to compact D_KEYEXPR numeric aliases. */
+  /** A key expression as it goes on the wire: prefixed with the session namespace. */
+  _wireKey(key) {
+    return this._ns ? `${this._ns}/${key}` : key;
+  }
+
+  /** A wire key expression as this session sees it: the session namespace stripped (unchanged if absent). */
+  _localKey(key) {
+    if (!this._ns) return key;
+    if (key === this._ns) return '';
+    const head = `${this._ns}/`;
+    return key.startsWith(head) ? key.slice(head.length) : key;
+  }
+
+  /** On a reliable link, promotes repeated keys (>= 4 chars) to compact D_KEYEXPR numeric aliases. */
   _resolveOutKey(key, scheduleFlush = true) {
-    if (!this._streamed || key.length < 4) return 0;
+    if (!this._reliable || key.length < 4) return 0;
     const existing = this._outKeys.get(key);
     if (existing !== undefined) return existing;
     if (this._nextOutKid > MAX_OUT_KEYS) return 0;
@@ -634,9 +644,10 @@ export class NativeSession {
     this._rid = (this._rid + 1) >>> 0;
     this._syncs.set(rid, { samples, waiters, deadline: Date.now() + SYNC_FALLBACK_MS });
     this._ensureSyncTimer();
-    const kid = this._resolveOutKey(SYNC_KEY, false);
+    const wireKey = this._wireKey(SYNC_KEY);
+    const kid = this._resolveOutKey(wireKey, false);
     const mark = this._preWrite();
-    writeRequestFast(this._w, rid, kid, SYNC_KEY, 0, SYNC_FALLBACK_MS, 0, '', null, 0, undefined);
+    writeRequestFast(this._w, rid, kid, wireKey, 0, SYNC_FALLBACK_MS, 0, '', null, 0, undefined);
     this._postWrite(mark, false);
   }
 
@@ -682,7 +693,7 @@ export class NativeSession {
     for (let i = 0; i < s.waiters.length; i++) s.waiters[i]();
   }
 
-  /** Resolves once the router has handled what was sent so far (like zenoh-ts, whose declarations are acknowledged). */
+  /** Resolves once the router has handled what was sent so far (declarations are acknowledged). */
   _routed() {
     if (this._closed) return RESOLVED;
     return new Promise((resolve) => {
@@ -836,7 +847,7 @@ export class NativeSession {
   _onNetwork(m) {
     switch (m.type) {
       case N.PUSH: {
-        const key = this._key(m.we);
+        const key = this._localKey(this._key(m.we));
         const subs = this._subs.matching(key);
         if (subs.length === 0) return;
         const sample = new Sample(key, m.body);
@@ -850,7 +861,7 @@ export class NativeSession {
         return;
       }
       case N.REQUEST: {
-        const key = this._key(m.we);
+        const key = this._localKey(this._key(m.we));
         const queryMsg = {
           parameters: m.parameters,
           payload: m.payload,
@@ -864,7 +875,7 @@ export class NativeSession {
         const g = this._gets.get(m.rid);
         if (!g) return;
         const b = m.body;
-        g.onReply?.(new Reply(m.err ? new ReplyError(b.payload, b.encId, b.encSchema) : new Sample(this._key(m.we), b)));
+        g.onReply?.(new Reply(m.err ? new ReplyError(b.payload, b.encId, b.encSchema) : new Sample(this._localKey(this._key(m.we)), b)));
         return;
       }
       case N.RESPONSE_FINAL: {
@@ -900,7 +911,7 @@ export class NativeSession {
         this._keyexprs.delete(d.id);
         return;
       case D.TOKEN: {
-        const key = this._key(d.we);
+        const key = this._localKey(this._key(d.we));
         this._remoteTokens.set(d.id, key);
         const g = interestId != null ? this._liveGets.get(interestId) : null;
         if (g) return g.onReply?.(new Reply(tokenSample(key, 0)));
@@ -912,7 +923,7 @@ export class NativeSession {
         return this._dispatchToken(key, 0);
       }
       case D.U_TOKEN: {
-        const key = this._remoteTokens.get(d.id) ?? (d.we?.suffix || d.we?.scope ? this._key(d.we) : undefined);
+        const key = this._remoteTokens.get(d.id) ?? (d.we?.suffix || d.we?.scope ? this._localKey(this._key(d.we)) : undefined);
         this._remoteTokens.delete(d.id);
         if (key !== undefined) this._dispatchToken(key, 1);
         return;
@@ -964,9 +975,10 @@ export class NativeSession {
         }
       : (rkey, err, payload, encId, encSchema, ntp64, tsId) => {
           if (this._closed) return;
-          const kid = this._resolveOutKey(rkey, true);
+          const wkey = this._wireKey(rkey);
+          const kid = this._resolveOutKey(wkey, true);
           const mark = this._preWrite();
-          writeResponseFast(this._w, rid, kid, rkey, err, payload, encId, encSchema, ntp64, tsId);
+          writeResponseFast(this._w, rid, kid, wkey, err, payload, encId, encSchema, ntp64, tsId);
           this._postWrite(mark, true);
         };
     const final = local
@@ -1046,9 +1058,10 @@ export class NativeSession {
     const wirePayload = echo ? toBytes(payload) : toWirePayload(payload);
     if (echo) this._echoes.push(new Sample(k, localBody(false, wirePayload, encId, encSchema, ntp64, tsId)));
 
-    const kid = this._resolveOutKey(k, true);
+    const wkey = this._wireKey(k);
+    const kid = this._resolveOutKey(wkey, true);
     const mark = this._preWrite();
-    writePushFast(this._w, kid, k, false, wirePayload, encId, encSchema, ntp64, tsId, qos);
+    writePushFast(this._w, kid, wkey, false, wirePayload, encId, encSchema, ntp64, tsId, qos);
     this._postWrite(mark, true);
     return RESOLVED;
   }
@@ -1070,9 +1083,10 @@ export class NativeSession {
     if (this._subs.size > 0 && this._subs.anyMatching(k)) {
       this._echoes.push(new Sample(k, localBody(true, EMPTY_BUF, 0, undefined, ntp64, tsId)));
     }
-    const kid = this._resolveOutKey(k, true);
+    const wkey = this._wireKey(k);
+    const kid = this._resolveOutKey(wkey, true);
     const mark = this._preWrite();
-    writePushFast(this._w, kid, k, true, EMPTY_BUF, 0, undefined, ntp64, tsId, qos);
+    writePushFast(this._w, kid, wkey, true, EMPTY_BUF, 0, undefined, ntp64, tsId, qos);
     this._postWrite(mark, true);
     return RESOLVED;
   }
@@ -1083,7 +1097,7 @@ export class NativeSession {
     const handler = typeof opts === 'function' ? opts : opts.handler;
     const id = this._eid++;
     this._subs.set(id, { key: k, handler });
-    this._send((w) => writeDeclare(w, D.SUBSCRIBER, id, k));
+    this._send((w) => writeDeclare(w, D.SUBSCRIBER, id, this._wireKey(k)));
     await this._routed();
     return {
       undeclare: async () => {
@@ -1103,7 +1117,7 @@ export class NativeSession {
     const complete = !!opts.complete;
     const id = this._eid++;
     this._queryables.set(id, { key: k, handler });
-    this._send((w) => writeDeclare(w, D.QUERYABLE, id, k, { complete }));
+    this._send((w) => writeDeclare(w, D.QUERYABLE, id, this._wireKey(k), { complete }));
     await this._routed();
     return {
       undeclare: async () => {
@@ -1136,9 +1150,10 @@ export class NativeSession {
     }
     const parameters = opts.parameters ?? '';
     const qos = qosValue(opts.priority ?? 5, opts.congestionControl === 1, !!opts.express);
-    const kid = this._resolveOutKey(k, true);
+    const wkey = this._wireKey(k);
+    const kid = this._resolveOutKey(wkey, true);
     const mark = this._preWrite();
-    writeRequestFast(this._w, rid, kid, k, opts.target ?? 0, timeoutMs, opts.consolidation ?? 0, parameters, payload, encId, encSchema, qos);
+    writeRequestFast(this._w, rid, kid, wkey, opts.target ?? 0, timeoutMs, opts.consolidation ?? 0, parameters, payload, encId, encSchema, qos);
     this._postWrite(mark, true);
 
     if (local) {
@@ -1165,7 +1180,7 @@ export class NativeSession {
         const k = typeof key === 'string' ? key : String(key);
         const id = this._eid++;
         this._tokens.set(id, k);
-        this._send((w) => writeDeclare(w, D.TOKEN, id, k));
+        this._send((w) => writeDeclare(w, D.TOKEN, id, this._wireKey(k)));
         queueMicrotask(() => this._dispatchToken(k, 0));
         await this._routed();
         return {
@@ -1184,7 +1199,7 @@ export class NativeSession {
         const id = this._iid++;
         this._liveSubs.set(id, { key: k, handler });
         const mode = opts.history ? INTEREST.CURRENT_FUTURE : INTEREST.FUTURE;
-        this._send((w) => writeInterest(w, id, mode, INTEREST.T, k));
+        this._send((w) => writeInterest(w, id, mode, INTEREST.T, this._wireKey(k)));
         if (opts.history) {
           for (const tk of this._tokens.values()) {
             if (intersects(k, tk)) queueMicrotask(() => handler(tokenSample(tk, 0)));
@@ -1209,7 +1224,7 @@ export class NativeSession {
         for (const tk of this._tokens.values()) {
           if (intersects(k, tk)) onReply?.(new Reply(tokenSample(tk, 0)));
         }
-        this._send((w) => writeInterest(w, id, INTEREST.CURRENT, INTEREST.T, k));
+        this._send((w) => writeInterest(w, id, INTEREST.CURRENT, INTEREST.T, this._wireKey(k)));
       },
     });
   }

@@ -17,7 +17,8 @@
  * createFunction, openFunction and subscribe.
  */
 import { drives, linkRule, linkRuleId, REVEAL_CHANNEL, RULE_PREFIX } from './link-rule.js';
-import { parseLink } from './link.js';
+import { kvKeyOf, kvWire } from './keyexpr.js';
+import { parseLink, formatLink } from './link.js';
 
 /** "<key>" or "<key>#<path>" → { key, path }, or null when it is not an address Logic accepts. */
 export const parseParamLink = parseLink;
@@ -119,6 +120,12 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
    * defaults for a record nobody has written yet.
    */
   function bag(target, { ensure = null } = {}) {
+    // Addresses are wire keys (kv/<key>): a caller that holds the KV key of a field gets the same bag.
+    const at = (s) => {
+      const p = parseLink(s);
+      return p && kvKeyOf(p.key) == null ? formatLink(kvWire(p.key), p.path) : s;
+    };
+    target = at(target);
     const ready = async () => {
       if (ensure) await ensure();
     };
@@ -131,9 +138,10 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
       get: () => linkOf(target)?.link.source ?? null,
       set: (source) => {
         const key = `${RULE_PREFIX}${linkRuleId(target)}`;
-        const write = source
+        const src = source ? at(source) : null;
+        const write = src
           ? ready().then(() => {
-              const rule = linkRule(target, source, shortName(`${t('link.ruleName')} · ${target}`));
+              const rule = linkRule(target, src, shortName(`${t('link.ruleName')} · ${target}`));
               if (!rule) throw new Error(`"${source}" cannot be linked to "${target}"`);
               return ctx.kv.put(key, rule);
             })

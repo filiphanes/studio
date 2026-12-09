@@ -2,21 +2,20 @@
  * Shared by the Rundown panel and its Inspector editor (inspect/cue.js): the cue selection (the layout's
  * `ctx.selection`, kind `rundown.cue`), styles, and the KV list API.
  *
- * The model is deliberately dumb: a cue is a flat list of actions, each an address plus a value in the grammar
- * every extension shares (address.js): a plain key writes that parameter, `$command.<ext>.<id>` runs a command,
- * `$bus.<key>` publishes. Presentation comes from the cue items extensions contribute in their manifests
+ * The model is deliberately dumb: a cue is a flat list of actions, each a Zenoh operation (`{ op, key, value }`)
+ * in the grammar every extension shares (address.js): a key under `kv/` writes that parameter, `command/…` runs a
+ * command, any other key publishes. Presentation comes from the cue items extensions contribute in their manifests
  * (`"contributes": { "rundown.cue": … }`, or the generic kind icon); the engine knows nothing about either.
  */
 import { contributions, onExtensionsChange } from '@studio/extensions';
 import { ownText } from '@studio/i18n';
-import { isValidKey, matchKey } from '@studio/keyexpr';
+import { matchKey } from '@studio/keyexpr';
 import { formatDuration as formatTime, parseDuration as parseTime } from '@studio/schema-form';
-import { addressKind, normalizeList, targetOf } from './address.js';
-import { addressOfAction, cueKit, firstChannel, hintsKit, newCueId } from './cues.js';
+import { addressKind, isValidAddress, normalizeList, opOf } from './address.js';
+import { addressOfAction, cueFromDrop, cueItemsFrom, firstChannel, hintFor, mediaOfCue, newCueId } from './cues.js';
 
-export { addressKind, addressOfAction, newCueId, targetOf };
-// Cue items (what extensions contribute to the Add menu) and cue building: cues.js, shared with the backend.
-export const { isValidAddress, cueItemsFrom, cueFromDrop } = cueKit(isValidKey);
+// Cue items (what extensions contribute to the Add menu), cue building and naming hints: cues.js, shared with the backend.
+export { addressKind, addressOfAction, cueFromDrop, cueItemsFrom, hintFor, isValidAddress, mediaOfCue, newCueId, opOf };
 
 export const KIND_ICON = { note: 'edit', param: 'media', command: 'actions', bus: 'actions' };
 
@@ -28,13 +27,10 @@ export function cueItemFor(address, items) {
   // An exact address beats a pattern; then the pattern with more literal chunks (`ograf/*/playlist/**` before
   // `ograf/**`); then the first in menu order.
   const literal = (item) => item.match.split('/').filter((x) => x !== '*' && x !== '**').length;
-  return hits.find((item) => item.actions.some((e) => e.address === a)) ?? hits.reduce((best, item) => (!best || literal(item) > literal(best) ? item : best), null);
+  return hits.find((item) => item.actions.some((e) => e.key === a)) ?? hits.reduce((best, item) => (!best || literal(item) > literal(best) ? item : best), null);
 }
 
 // ── cue duration: the cue's own `duration` (seconds), else the length of the media file it plays ──
-
-/** The naming hint that covers an address, and the media URL a cue plays (`duration: "media"`); see cues.js. */
-export const { hintFor, mediaOfCue } = hintsKit(matchKey);
 
 /** The duration the cue sets itself (seconds), or 0. */
 export const ownDuration = (item) => (Number(item?.duration) > 0 ? Number(item.duration) : 0);
@@ -91,7 +87,7 @@ function actionDetail(action, item, title, hint) {
   if (hint?.show === 'percent') return `${name}: ${pct(v)}`;
   const kind = addressKind(a);
   if (kind === 'param') return `${a}${v !== undefined ? ` = ${brief(v)}` : ''}`;
-  return `${targetOf(a)}${v != null ? ` ${brief(v)}` : ''}`;
+  return `${a}${v != null ? ` ${brief(v)}` : ''}`;
 }
 
 /**
@@ -152,8 +148,7 @@ export function nameOf(item, t, items) {
   if (hint?.show === 'value') return text || cue?.title || a;
   if (hint?.show === 'percent') return cue?.title ?? a;
   if (addressKind(a) === 'param' && text) return text;
-  const target = targetOf(a);
-  return cue?.title ?? (addressKind(a) === 'command' ? a.slice('$command.'.length) : target);
+  return cue?.title ?? (addressKind(a) === 'command' ? a.slice('command/'.length) : a);
 }
 
 /**

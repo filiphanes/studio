@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { describeLink, fieldKind, fitsSegmented, formatDuration, linkMenuItems, linkString, matchLink, parseDuration, unitOf } from '../public/schema-form.js';
+import { describeLink, fieldKind, fitsSegmented, formatDuration, formatLink, linkMenuItems, matchLink, parseDuration, unitOf } from '../public/schema-form.js';
 
 test('multiline declarations resolve to a textarea', () => {
   // The bundled OGraf/GDD graphics declare ProCue's `ftype: "textarea"`.
@@ -30,9 +30,9 @@ const targets = [
 ];
 
 test('a link string names a value: "<key>" or "<key>#<path>"', () => {
-  assert.equal(linkString('lyrics/live', 'text'), 'lyrics/live#text');
-  assert.equal(linkString('media/program/volume'), 'media/program/volume');
-  assert.equal(linkString('lyrics/live', ''), 'lyrics/live');
+  assert.equal(formatLink('lyrics/live', 'text'), 'lyrics/live#text');
+  assert.equal(formatLink('media/program/volume'), 'media/program/volume');
+  assert.equal(formatLink('lyrics/live', ''), 'lyrics/live');
 });
 
 test('a link to a declared value is described by it, any other link by itself', () => {

@@ -21,7 +21,7 @@ pub struct Hub {
 }
 
 impl Hub {
-    /// GET /api/info: how to reach the bus (the WebSocket port, the KV prefix), the hub's clock and address.
+    /// GET /api/info: how to reach the bus (the WebSocket port, the session namespace), the hub's clock and address.
     pub fn info(&self) -> Value {
         json!({
             "version": self.cfg.version, "runtime": "rust", "packaged": self.cfg.packaged,
@@ -39,7 +39,7 @@ impl Hub {
                 },
                 "udpPort": if self.cfg.udp_port != 0 { json!(self.cfg.udp_port) } else { Value::Null },
                 "restPort": if self.cfg.rest_port != 0 { json!(self.cfg.rest_port) } else { Value::Null },
-                "kv": self.cfg.kv_prefix,
+                "namespace": self.cfg.namespace,
             },
         })
     }
@@ -98,12 +98,12 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
     let router = crate::router::start(&cfg).await?;
     let session = router.session.clone();
     crate::router::wait_for_storage(&session, &cfg).await?;
-    let kv = Kv::new(session.clone(), &cfg);
+    let kv = Kv::new(session.clone());
     kv.track().await?;
 
     let pers = Persist::new(cfg.data_dir.join("state.json"), cfg.save_every, kv.clone());
     let ext = Manager::new(cfg.clone(), kv.clone(), pers.clone());
-    pers.load(&ext.ext_names()).await;
+    pers.load().await;
     if let Ok(Value::Object(layouts)) = serde_json::from_str::<Value>(crate::control::DEFAULT_LAYOUTS) {
         for (id, layout) in layouts {
             let key = format!("layout/{id}");
@@ -156,14 +156,15 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
         urls.push(format!("http://{}.local:{}", cfg.mdns_name, cfg.port));
     }
     info!(
-        "\x1b[1mStudio Hub v{}\x1b[0m ready (Zenoh 1.10.2 router {} on tcp/{}, ws {}, webtransport {}, rest {}, KV {}/**, mDNS: {})",
+        "\x1b[1mStudio Hub v{}\x1b[0m ready (Zenoh 1.10.2 router {} on tcp/{}, ws {}, webtransport {}, rest {}, KV {}/**, namespace {}, mDNS: {})",
         cfg.version,
         session.zid(),
         cfg.zenoh_port,
         cfg.ws_port,
         hub.wt.as_ref().map_or("off".into(), |wt| wt.port.to_string()),
         if cfg.rest_port != 0 { cfg.rest_port.to_string() } else { "off".into() },
-        cfg.kv_prefix,
+        crate::config::KV_PREFIX,
+        cfg.namespace.as_deref().unwrap_or("none"),
         if hub.mdns { "on" } else { "off" }
     );
     if cfg.packaged {

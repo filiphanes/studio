@@ -69,12 +69,11 @@ test('a KV resync reports only the keys that changed while the client was away',
   // The reader goes away; meanwhile one key changes, one is added and one is deleted.
   seen.length = 0;
   const s = reader.kv._session;
-  const p = reader.kv.prefix;
   reader.kv.detach();
   await writer.kv.put('resync/b', 3);
   await writer.kv.put('resync/c', 4);
   await writer.kv.delete('resync/gone');
-  reader.kv.attach(s, p);
+  reader.kv.attach(s);
 
   await until(() => seen.some((e) => e.key === 'resync/c') && seen.some((e) => e.key === 'resync/gone'), { what: 'resync' });
   await wait(300);

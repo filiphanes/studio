@@ -2,11 +2,11 @@
   "id": "logic",
   "name": "Logic",
   "version": "1.0.0",
-  "description": "Reactive functions over the studio's state: each declares its inputs (KV keys, or bus keys with bus:) and outputs, reads inp.<alias> and writes out.<alias>; it runs whenever an input changes. Bus outputs are also served to gets, and every function can be dry-run as a query. One folding editor lists every function.",
+  "description": "Reactive functions over the studio's state: each declares its inputs (keys: stored state under kv/, anything else on the bus) and outputs, reads inp.<alias> and writes out.<alias>; it runs whenever an input changes. Bus outputs are also served to gets, and every function can be dry-run as a query. One folding editor lists every function.",
   "i18n": {
     "sk": {
       "name": "Logika",
-      "description": "Reaktívne funkcie nad stavom štúdia: každá deklaruje vstupy (KV kľúče alebo zbernicové kľúče s bus:) a výstupy, číta inp.<alias> a zapisuje out.<alias>; spustí sa pri každej zmene vstupu. Výstupy na zbernicu odpovedajú aj na dopyty a každú funkciu možno skúšobne spustiť dopytom. Jeden skladací editor zobrazuje všetky funkcie."
+      "description": "Reaktívne funkcie nad stavom štúdia: každá deklaruje vstupy (kľúče: uložený stav pod kv/, ostatné na zbernici) a výstupy, číta inp.<alias> a zapisuje out.<alias>; spustí sa pri každej zmene vstupu. Výstupy na zbernicu odpovedajú aj na dopyty a každú funkciu možno skúšobne spustiť dopytom. Jeden skladací editor zobrazuje všetky funkcie."
     }
   },
   "author": "Studio",

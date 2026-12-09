@@ -12,7 +12,7 @@
  * Add opens the menu of cue items; `x-ui.expanded` keeps every action's form open).
  *
  * The cue is a flat list of actions, each an address and a value (address.js): a plain key writes that
- * parameter, `$command.<ext>.<id>` runs a command, `$bus.<key>` publishes. Each action is a row of the actions list
+ * parameter, `command/<ext>/<id>` runs a command, any other key publishes. Each action is a row of the actions list
  * (its line names the cue item and value, its form open below); adding one is one click from the list's Add, a
  * menu of cue items the extensions register (Song, Verse, Graphic, Light…, plus Address); an item may insert
  * several actions (a song is lyrics.song + lyrics.index). Each action is edited in place with the form its
@@ -32,6 +32,7 @@
  * never fights a re-render. Every field edit — the cue's own and an action value's — is one path into the cue,
  * merged by one debounced queue. Label + control rows keep the setup dense; narrow panes stack them.
  */
+import { kvKeyOf } from '@studio/keyexpr';
 import { openMenu } from '@studio/ui-kit';
 import { createFilePicker, recordForm, suggestFrom } from '@studio/schema-form';
 import { applyAtPath, deref, isReadOnly, pathKey, pathStarts } from '@studio/schema-registry';
@@ -39,7 +40,8 @@ import { commandSchemaFor, busSchemaFor, onSchemasChange, schemaFor, schemaList,
 import { autocomplete } from '@studio/ui-kit';
 import { commandTitle, extensionCommands } from '@studio/extensions';
 import { knownDuration, probeDuration } from '@studio/media-play';
-import { addressOfAction, cueItemFor, cueSelection, formatDuration, isActionIncomplete, KIND_ICON, kindOfAction, mediaOfCue, ownDuration, parseDuration, rundown, targetOf } from '../common.js';
+import { normalizeAction } from '../address.js';
+import { addressOfAction, cueItemFor, cueSelection, formatDuration, isActionIncomplete, KIND_ICON, kindOfAction, mediaOfCue, opOf, ownDuration, parseDuration, rundown } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
@@ -81,8 +83,8 @@ export function mount(el, ctx) {
   const patchAction = (i, patch) => editAction(i, (action) => ({ ...action, ...patch }));
   /** One address field: the grammar decides what the action does (address.js). */
   const setAddress = (i, value) => {
-    const address = String(value ?? '').trim();
-    editAction(i, ({ subject, key, ...action }) => ({ ...action, address }));
+    const key = String(value ?? '').trim();
+    editAction(i, ({ address, ...action }) => ({ ...action, key, op: opOf(key) }));
   };
   // Fields are edited live: one debounced, path-based merge per cue, like the OGraf Inspector. A path starts at
   // the cue (['title'], ['actions', 2, 'value', 'text']). Each entry remembers its list and cue, so a quick
@@ -117,13 +119,21 @@ export function mount(el, ctx) {
     flush();
   };
   const queueAction = (i, segments, value) => editAction(i, (action) => applyAtPath(action, ['value', ...segments], value));
+  // An address is a wire key. An extension's schema endpoint names the key in its own space: the KV subtree
+  // belongs to the client, not to the owner.
+  const ownKey = (a) => kvKeyOf(a) ?? a;
+  const ownActions = (actions) =>
+    (actions ?? []).map((a) => {
+      const n = normalizeAction(a);
+      return { ...n, address: ownKey(n.key ?? '') };
+    });
   /** The schema for an action's value: the parameter's (KV), the command's input, or the payload's (bus). */
   const schemaOfAction = (action) => {
     const a = addressOfAction(action);
     const kind = kindOfAction(action);
-    if (kind === 'param') return schemaFor(a);
-    if (kind === 'command') return commandSchemaFor(a.slice('$command.'.length));
-    if (kind === 'bus') return busSchemaFor(targetOf(a));
+    if (kind === 'param') return schemaFor(a.slice(3)); // the registry names KV keys under their subtree
+    if (kind === 'command') return commandSchemaFor(a.slice('command/'.length).replace('/', '.'));
+    if (kind === 'bus') return busSchemaFor(a);
     return null;
   };
 
@@ -146,7 +156,7 @@ export function mount(el, ctx) {
   // ── action types: every extension registers its cue items in KV; Address is always last ──
   const actionKinds = () => [
     ...R.cues.list().map((item) => ({ kind: 'declared', icon: item.icon, label: item.title, make: () => item.actions })),
-    { kind: 'address', icon: KIND_ICON.bus, label: t('cue.address'), make: () => [{ address: '', value: null }] },
+    { kind: 'address', icon: KIND_ICON.bus, label: t('cue.address'), make: () => [{ op: 'put', key: '', value: null }] },
   ];
   /** The list's Add: the cue items menu (an item may insert several actions — a song is lyrics.song + lyrics.index). */
   const addMenu = (anchor, insert, kb) => {
@@ -201,7 +211,7 @@ export function mount(el, ctx) {
     const key = schemaCacheKey(action, c?.actions);
     if (!hit?.extId || remoteSchemas.has(key) || remoteLoading.has(key)) return;
     remoteLoading.add(key);
-    R.request(`${hit.extId}/schema`, { address: addressOfAction(action), actions: c?.actions ?? [] })
+    R.request(`${hit.extId}/schema`, { address: ownKey(addressOfAction(action)), actions: ownActions(c?.actions) })
       .then((res) => remoteSchemas.set(key, res?.schema ? { ...res, extId: res.extId ?? hit.extId } : { failed: true }), () => remoteSchemas.set(key, { failed: true }))
       .finally(() => {
         remoteLoading.delete(key);
@@ -218,14 +228,14 @@ export function mount(el, ctx) {
     return [...deps]
       .sort()
       .map((dep) => {
-        const action = (c?.actions ?? []).find((x) => addressOfAction(x) === dep);
+        const action = (c?.actions ?? []).find((x) => ownKey(addressOfAction(x)) === dep);
         return `${dep}=${JSON.stringify(action?.value ?? null)}`;
       })
       .join('|');
   };
 
   // ── autocomplete sources for the Address field ──
-  // The declared commands of running backends, and the parameters this rundown already writes.
+  // The declared commands of online backends, and the parameters this rundown already writes.
   const usedKeys = new Set();
   const collectKeys = (rec) => {
     for (const c of rec?.items ?? []) for (const action of c?.actions ?? []) if (kindOfAction(action) === 'param') usedKeys.add(addressOfAction(action));
@@ -239,12 +249,15 @@ export function mount(el, ctx) {
       seen.add(o.value);
       out.push(o);
     };
-    for (const item of R.cues.list()) for (const action of item.actions) add({ value: action.address, icon: item.icon, label: item.title, title: action.address });
+    for (const item of R.cues.list()) for (const action of item.actions) add({ value: action.key, icon: item.icon, label: item.title, title: action.key });
     for (const e of schemaList()) {
       if (e.kind !== 'kv' || e.pattern.includes('*') || isReadOnly(e.schema) || !e.pattern.startsWith(`${e.extId}/`)) continue;
-      add({ value: e.pattern, icon: KIND_ICON.param, title: e.pattern, hint: t('cue.kindParam') });
+      add({ value: `kv/${e.pattern}`, icon: KIND_ICON.param, title: `kv/${e.pattern}`, hint: t('cue.kindParam') });
     }
-    for (const { id } of extensionCommands().sort((a, b) => a.id.localeCompare(b.id))) add({ value: `$command.${id}`, icon: 'actions', label: commandTitle(id), title: `$command.${id}`, hint: t('cue.kindCommand') });
+    for (const { id } of extensionCommands().sort((a, b) => a.id.localeCompare(b.id))) {
+      const key = `command/${id.replace('.', '/')}`;
+      add({ value: key, icon: 'actions', label: commandTitle(id), title: key, hint: t('cue.kindCommand') });
+    }
     for (const k of usedKeys) add({ value: k, icon: KIND_ICON.param, title: k, hint: t('cue.kindParam') });
     return out;
   };
@@ -262,14 +275,15 @@ export function mount(el, ctx) {
     flush.cancel();
     const actions = (c.actions ?? []).map((x, j) => (j === i ? { ...x, value } : x));
     try {
-      const next = await R.request(`${hit.extId}/schema`, { address: addressOfAction(action), actions });
+      const next = await R.request(`${hit.extId}/schema`, { address: ownKey(addressOfAction(action)), actions: ownActions(actions) });
       if (!next?.actionsPrefix || !Array.isArray(next.actions)) return;
+      const nextActions = next.actions.map(normalizeAction);
       mutateCue((x) => {
         const at = x.actions.findIndex((y) => addressOfAction(y) === addressOfAction(action));
         if (at < 0) return false;
-        const kept = x.actions.filter((y) => !addressOfAction(y).startsWith(next.actionsPrefix));
+        const kept = x.actions.filter((y) => !ownKey(addressOfAction(y)).startsWith(next.actionsPrefix));
         const start = kept.findIndex((y) => addressOfAction(y) === addressOfAction(action)) + 1;
-        kept.splice(start, 0, ...next.actions);
+        kept.splice(start, 0, ...nextActions);
         x.actions = kept;
       });
     } catch {

@@ -4,7 +4,7 @@
  * playlist lengths) only read them. Import-mapped as `@studio/rundown-format`.
  *
  *   { format: "studio.rundown", version: 1, id, name, loop?, transition?, transitionDuration?,
- *     items: [{ id, title?, enabled?, actions: [{ address, value }], continue?: "manual"|"follow"|"end",
+ *     items: [{ id, title?, enabled?, actions: [{ op: "put"|"delete"|"get", key, value }], continue?: "manual"|"follow"|"end",
  *               postWait? (ms), duration? (s), transition?, transitionDuration? (ms), notes?, media? }] }
  *
  * `transition` is one of TRANSITIONS; on a cue it is the way into that cue, on the list the default. `media` is the

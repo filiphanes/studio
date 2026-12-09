@@ -16,7 +16,7 @@
  * `arg` is the context a panel or cue forwards (a channel id, a verse), or null.
  *
  * The declaration is the manifest's and nothing is written to KV: browsers list an extension's declared commands
- * while its status record (`ext/<id>`) says it is running, so a crashed backend leaves nothing stale. `input` is
+ * while its backend holds its service token (`svc/<id>/<zid>`), so a crashed backend leaves nothing stale. `input` is
  * the argument's JSON Schema (checked and coerced before `run`; an invalid argument fails with code 400 and never
  * reaches it), `output` describes the reply, `keys`/`scope` are the default shortcut and where it applies,
  * `safe`/`idempotent` say what running it twice does. Titles and descriptions are locale keys

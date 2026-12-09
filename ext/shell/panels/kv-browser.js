@@ -1,12 +1,12 @@
 /** kv-browser panel of the shell extension (moved from the shell's built-in panels). */
 import van from 'vanjs-core';
-import { openMenu, throttle } from '@studio/ui-kit';
+import { copyText, openMenu, throttle } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t } from '@studio/i18n';
 import { createFilePicker, formatLink, recordForm } from '@studio/schema-form';
 import { applyAtPath, isReadOnly, pathKey } from '@studio/schema-registry';
 import { onSchemasChange, schemaFor, schemaT } from '@studio/schemas';
-import { copyText, useStyle } from '../common.js';
+import { useStyle } from '../common.js';
 
 export const icon = 'kv'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'system';

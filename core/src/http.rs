@@ -97,9 +97,8 @@ pub async fn handle(hub: Arc<Hub>, req: Request<Body>) -> Response<Body> {
 
 // ───────────────────────── static files ─────────────────────────
 
-/// Maps base/rel to a file (index.html for folders). Refuses traversal, hidden segments, `deny` and node_modules
-/// unless allowed.
-pub fn resolve_static(base: &Path, rel: &str, deny: &str, allow_node_modules: bool) -> Option<(PathBuf, std::fs::Metadata)> {
+/// Maps base/rel to a file (index.html for folders). Refuses traversal, hidden segments, `deny` and node_modules.
+pub fn resolve_static(base: &Path, rel: &str, deny: &str) -> Option<(PathBuf, std::fs::Metadata)> {
     if rel.contains('\0') {
         return None;
     }
@@ -113,7 +112,7 @@ pub fn resolve_static(base: &Path, rel: &str, deny: &str, allow_node_modules: bo
             s => segs.push(s),
         }
     }
-    if segs.iter().any(|s| s.starts_with('.') || (*s == "node_modules" && !allow_node_modules)) {
+    if segs.iter().any(|s| s.starts_with('.') || *s == "node_modules") {
         return None;
     }
     let clean = segs.join("/");

@@ -16,6 +16,7 @@ import { schemaFor } from '@studio/schemas';
 import { parseMeterFrame } from '../audio.js';
 import { playoutSelection } from '../selection.js';
 import { isObj } from '@studio/util';
+import { copyText } from '@studio/ui-kit';
 
 /** The layer records the Inspector edits, picture first and sound second (the selecting panel flips the order). */
 const LAYER_RECORDS = ['transform', 'transition', 'gate', 'comp', 'eq'];
@@ -59,13 +60,9 @@ export function mount(container, ctx) {
   // Links and Logic functions of the fields (one watch of the functions, made on first use).
   let links = null;
   const paramLinks = () => (links ??= createParamLinks(ctx, { t, onError: (err) => ctx.toast?.(err.message, 'err') }));
-  const copyText = async (text) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      ctx.toast?.(t('link.copied', { text }), 'info');
-    } catch {
-      ctx.toast?.(text, 'info'); // no clipboard (insecure context): at least show it
-    }
+  const copy = async (text) => {
+    if (await copyText(text)) ctx.toast?.(t('link.copied', { text }), 'info');
+    else ctx.toast?.(text, 'info'); // nothing could be copied: at least show it
   };
 
   const headKind = h('span', { class: 'px-kind' });
@@ -288,7 +285,7 @@ export function mount(container, ctx) {
       // Every field can follow another value or be driven by a Logic function (public/param-links.js).
       // A record nobody has written yet is written as shown (its defaults) before a link writes into it.
       link: (segments) => paramLinks().bag(`${key}#${segments.join('.')}`, { ensure: () => (ctx.kv.get(key) === undefined ? write(key, value) : null) }),
-      copy: (text) => copyText(text),
+      copy,
       onChange: (segments, next) => {
         value = applyAtPath(value, segments, next);
         const entry = pending.get(key) ?? { value, edits: new Map() };

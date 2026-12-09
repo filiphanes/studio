@@ -259,3 +259,30 @@ Against the previous engine on the native client (the section above):
 The engine settles 100 rules in under 0.1 ms, so end to end is the two Zenoh hops and the hub's storage, not the
 rules. Its CPU per trigger is not reported: at this rate it is below what the 12 ms timer itself costs, and run to
 run it varied tenfold.
+
+### Native WebSocket for browsers (2026-12-09)
+
+The remote-api plugin and zenoh-ts are gone: the router listens on `ws/` itself (zenoh-link-ws, one native batch
+per binary message), and browsers without WebTransport run the native client over it (`public/zenoh-native/
+websocket.js`). Fan-out, one run each on the same machine and session; "zenoh-ts" is the previous commit's hub and
+client (patched remote-api with batched writes).
+
+| Scenario | Link | p50 | p99 | Hub CPU |
+| --- | --- | --- | --- | --- |
+| 3000 pub/s × 20 clients (60k/s) | zenoh-ts WS | 1.05 ms | 2.32 ms | 17 % |
+| | native WS | 1.02 ms | 3.38 ms | 8 % |
+| | native TCP | 0.88 ms | 2.90 ms | 7 % |
+| | native UDP | 0.82 ms | 2.48 ms | 8 % |
+| 10000 pub/s × 20 clients (200k/s) | zenoh-ts WS | 1.12 ms | 3.08 ms | 27 % |
+| | native WS | 1.22 ms | 3.65 ms | 13 % |
+| | native TCP | 1.21 ms | 3.63 ms | 13 % |
+| | native UDP | 1.51 ms | 3.35 ms | 16 % |
+| 20000 pub/s × 20 clients (400k/s) | zenoh-ts WS | 0.91 ms | 2.62 ms | 62 % |
+| | native WS | 1.26 ms | 4.53 ms | 44 % |
+| | native TCP | 1.26 ms | 4.62 ms | 45 % |
+| | native UDP | 1.88 ms | 4.13 ms | 49 % |
+
+Every paced delivery arrived on every link. Flood: native WS publishers offered 4.45M msg/s (zenoh-ts: 264k) and
+3.18M/s arrived (zenoh-ts: 2.64M/s) at 232 % hub CPU (zenoh-ts: 322 %). Native WebSocket costs the hub what native
+TCP does, about half of zenoh-ts at the paced loads; latency is the native client's (batches decoded in sequence,
+see the Native Node client section). WebTransport (browsers only, secure contexts) was not benchmarked here.

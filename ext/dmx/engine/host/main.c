@@ -2,7 +2,7 @@
  * the event queue, the tick loop and the Art-Net/sACN output (see host.h).
  *
  * Started by the hub with STUDIO_EXTENSION (JSON: id, version, dir,
- * config), STUDIO_ZENOH_URL, STUDIO_KV_PREFIX, STUDIO_FILES_DIR,
+ * config), STUDIO_ZENOH_URL, STUDIO_NAMESPACE, STUDIO_FILES_DIR,
  * STUDIO_FILES_TOKEN and STUDIO_HTTP_URL. Stops on stdin EOF, a put to
  * ext/dmx/shutdown, SIGTERM or SIGINT. */
 #include "host.h"
@@ -110,6 +110,21 @@ static char *bytes_str(const z_loaned_bytes_t *b, size_t *len)
     return out;
 }
 
+/* ── the session namespace ─────────────────────────────────────────────────────
+   zenoh-pico has no namespace setting: keys are composed with it here and stripped from what arrives. */
+void ns_key(char *out, size_t cap, const char *key)
+{
+    if (H.ns[0]) snprintf(out, cap, "%s/%s", H.ns, key);
+    else snprintf(out, cap, "%s", key);
+}
+
+/* The local part of a wire key: "<ns>/<key>" → "<key>" (unchanged without a namespace). */
+static const char *local_key(const char *key)
+{
+    size_t nl = strlen(H.ns);
+    return (nl && !strncmp(key, H.ns, nl) && key[nl] == '/') ? key + nl + 1 : key;
+}
+
 static ev_t *sample_ev(int type, z_loaned_sample_t *s)
 {
     ev_t *e = calloc(1, sizeof *e);
@@ -118,6 +133,9 @@ static ev_t *sample_ev(int type, z_loaned_sample_t *s)
     size_t pl = strlen(H.prefix);
     if (type == EV_KV && !strncmp(full, H.prefix, pl) && full[pl] == '/') {
         e->key = strdup(full + pl + 1);
+        free(full);
+    } else if (type != EV_KV) {
+        e->key = strdup(local_key(full));
         free(full);
     } else e->key = full;
     e->del = z_sample_kind(s) == Z_SAMPLE_KIND_DELETE;
@@ -136,7 +154,9 @@ static void on_query(z_loaned_query_t *q, void *arg)
     (void)arg;
     ev_t *e = calloc(1, sizeof *e);
     e->type = EV_QUERY;
-    e->key = view_str(z_query_keyexpr(q));
+    char *raw = view_str(z_query_keyexpr(q));
+    e->key = strdup(local_key(raw));
+    free(raw);
     e->payload = bytes_str(z_query_payload(q), &e->len);
     z_query_clone(&e->q, q);
     push(e);
@@ -168,12 +188,14 @@ static int g_have_token;
 
 static int subscribe(const char *key, void (*fn)(z_loaned_sample_t *, void *))
 {
+    char nk[256];
+    ns_key(nk, sizeof nk, key);
     z_view_keyexpr_t ke;
-    if (z_view_keyexpr_from_str(&ke, key) < 0) return -1;
+    if (z_view_keyexpr_from_str(&ke, nk) < 0) return -1;
     z_owned_closure_sample_t cb;
     z_closure_sample(&cb, fn, NULL, NULL);
     if (z_declare_subscriber(z_loan(H.session), &g_subs[g_nsubs], z_loan(ke), z_move(cb), NULL) < 0) {
-        LOG("cannot subscribe to %s", key);
+        LOG("cannot subscribe to %s", nk);
         return -1;
     }
     g_nsubs++;
@@ -182,12 +204,14 @@ static int subscribe(const char *key, void (*fn)(z_loaned_sample_t *, void *))
 
 static int serve(const char *key)
 {
+    char nk[256];
+    ns_key(nk, sizeof nk, key);
     z_view_keyexpr_t ke;
-    if (g_nqables >= MAX_DECL || z_view_keyexpr_from_str(&ke, key) < 0) return -1;
+    if (g_nqables >= MAX_DECL || z_view_keyexpr_from_str(&ke, nk) < 0) return -1;
     z_owned_closure_query_t cb;
     z_closure_query(&cb, on_query, NULL, NULL);
     if (z_declare_queryable(z_loan(H.session), &g_qables[g_nqables], z_loan(ke), z_move(cb), NULL) < 0) {
-        LOG("cannot serve %s", key);
+        LOG("cannot serve %s", nk);
         return -1;
     }
     g_nqables++;
@@ -314,7 +338,9 @@ static const char *env(const char *k, const char *def)
 static int read_env(void)
 {
     const char *ext = getenv("STUDIO_EXTENSION");
-    snprintf(H.prefix, sizeof H.prefix, "%s", env("STUDIO_KV_PREFIX", "kv"));
+    const char *ns = env("STUDIO_NAMESPACE", "");
+    snprintf(H.ns, sizeof H.ns, "%s", ns);
+    snprintf(H.prefix, sizeof H.prefix, "%s%skv", ns[0] ? ns : "", ns[0] ? "/" : "");
     snprintf(H.files_dir, sizeof H.files_dir, "%s", env("STUDIO_FILES_DIR", "files"));
     snprintf(H.http_url, sizeof H.http_url, "%s", env("STUDIO_HTTP_URL", "http://127.0.0.1:8080"));
     snprintf(H.files_token, sizeof H.files_token, "%s", env("STUDIO_FILES_TOKEN", ""));
@@ -390,7 +416,16 @@ int main(void)
     zp_config_insert(z_loan_mut(cfg), Z_CONFIG_CONNECT_KEY, url);
     zp_config_insert(z_loan_mut(cfg), Z_CONFIG_MULTICAST_SCOUTING_KEY, "false");
     if (z_open(&H.session, z_move(cfg), NULL) < 0) { LOG("cannot connect to the hub at %s", url); return 1; }
-    snprintf(H.svc_id, sizeof H.svc_id, "%d", (int)getpid());
+    /* The session's Zenoh id as Zenoh spells it (hex, most significant byte first, no leading zeros): the
+     * router's admin space names this session's queryables by it, so the service token can name them. */
+    {
+        z_id_t zid = z_info_zid(z_loan(H.session));
+        char *p = H.svc_id;
+        for (int i = 15; i >= 0; i--) p += sprintf(p, "%02x", zid.id[i]);
+        size_t lead = strspn(H.svc_id, "0");
+        if (lead == strlen(H.svc_id)) lead--;
+        memmove(H.svc_id, H.svc_id + lead, strlen(H.svc_id + lead) + 1);
+    }
 
     H.tree = tree_create();
     tree_set_compile_policy(H.tree, H.compile_ms >= 0 ? H.compile_ms : 50);
@@ -416,18 +451,18 @@ int main(void)
     }
     serve("dmx/shows");
     serve("dmx/import");
-    char svc[64];
-    snprintf(svc, sizeof svc, "svc/dmx/%s", H.svc_id);
-    serve(svc);
 
     pthread_t th;
     pthread_create(&th, NULL, stdin_watch, NULL);
     pthread_detach(th);
 
-    char tok[64];
-    snprintf(tok, sizeof tok, "ext/dmx/ready/%d", (int)getpid());
+    /* The service token svc/dmx/<session zid>: a name for this session's queryables (listed with the router's
+       admin space) and the ready signal the hub waits for, so it is declared once everything is served. */
+    char tok[64], ntok[128];
+    snprintf(tok, sizeof tok, "svc/dmx/%s", H.svc_id);
+    ns_key(ntok, sizeof ntok, tok);
     z_view_keyexpr_t tke;
-    z_view_keyexpr_from_str(&tke, tok);
+    z_view_keyexpr_from_str(&tke, ntok);
     if (z_liveliness_declare_token(z_loan(H.session), &g_token, z_loan(tke), NULL) == 0) g_have_token = 1;
     LOG("dmx-host %s up (%s, tick %.0f Hz)", H.version, url, H.tick_hz);
 

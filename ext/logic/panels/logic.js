@@ -2,7 +2,7 @@
  * Logic panel: one folding editor for every reactive function.
  *
  * A rule is `{ name, enabled, in, out, code }` (ext/logic/common.js): inputs and outputs are aliases of keys
- * (KV keys, `bus:<key>` for a bus key; an input may have a default), the code reads `inp.<alias>` and writes
+ * (Zenoh keys: `kv/…` for stored state, any other key for the bus; an input may have a default), the code reads `inp.<alias>` and writes
  * `out.<alias>`, and the backend runs it whenever an input changes (once every input without a default has a
  * value). The open function shows its inputs and outputs as two small tables above the code.
  *

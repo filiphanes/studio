@@ -50,7 +50,7 @@ function freeUdpPort() {
 
 async function startHub() {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-native-'));
-  const [port, zenohPort, udpPort] = [await freeTcpPort(), await freeTcpPort(), await freeUdpPort()];
+  const [port, zenohPort, udpPort, wsPort] = [await freeTcpPort(), await freeTcpPort(), await freeUdpPort(), await freeTcpPort()];
   let log = '';
   const hub = spawn(BIN, [], {
     env: {
@@ -58,7 +58,7 @@ async function startHub() {
       PORT: String(port),
       ZENOH_PORT: String(zenohPort),
       ZENOH_UDP_PORT: String(udpPort),
-      ZENOH_WS_PORT: '0',
+      ZENOH_WS_PORT: String(wsPort),
       ZENOH_REST_PORT: '0',
       ZENOH_SCOUTING: '0',
       STUDIO_MDNS: '0',
@@ -75,6 +75,7 @@ async function startHub() {
     http: `http://127.0.0.1:${port}`,
     tcp: `tcp/127.0.0.1:${zenohPort}`,
     udp: `udp/127.0.0.1:${udpPort}`,
+    ws: `ws/127.0.0.1:${wsPort}`,
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
@@ -127,7 +128,7 @@ test('key expressions intersect when they share a key, wildcards on either side'
   }
 });
 
-test('native sessions over TCP and UDP', { timeout: 60_000 }, async (t) => {
+test('native sessions over TCP, UDP and WebSocket', { timeout: 60_000 }, async (t) => {
   if (!fs.existsSync(BIN)) return t.skip(`${BIN} not found; run cargo dist`);
   const hub = await startHub();
   t.after(() => hub.stop());
@@ -135,6 +136,8 @@ test('native sessions over TCP and UDP', { timeout: 60_000 }, async (t) => {
   for (const [a, b] of [
     ['tcp', 'udp'],
     ['udp', 'tcp'],
+    ['ws', 'tcp'],
+    ['udp', 'ws'],
   ]) {
     await t.test(`${a} → ${b}`, async () => {
       const A = await NativeSession.open(hub[a]);

@@ -121,7 +121,6 @@ void rec_publish_object(const char *kind, dmx_id_t id);
 
 /* ── commands.c ─────────────────────────────────────────────────────── */
 void cmd_handle(const char *key, const char *payload, size_t len, z_owned_query_t *q);
-void svc_reply_info(z_owned_query_t *q);
 
 /* ── http.c ─────────────────────────────────────────────────────────── */
 /* PUT body to `${STUDIO_HTTP_URL}<path>` with the files token. Returns the
@@ -130,15 +129,20 @@ int  http_put(const char *path, const char *ctype, const void *body, size_t len,
               char *err, size_t errcap);
 
 /* ── the process ────────────────────────────────────────────────────── */
+/* Compose a key in the session namespace ("<ns>/<key>", or key when there is none). zenoh-pico has no namespace
+   setting, so this client applies it to every key it sends, and strips it from what arrives. */
+void ns_key(char *out, size_t cap, const char *key);
+
 typedef struct {
     z_owned_session_t session;
-    char  prefix[64];          /* STUDIO_KV_PREFIX */
+    char  ns[64];              /* STUDIO_NAMESPACE ("" when none) */
+    char  prefix[64];          /* the KV subtree on the wire: [<ns>/]kv */
     char  ext_dir[1024];       /* the extension folder (manifest.json, demo.show.json) */
     char  files_dir[1024];     /* STUDIO_FILES_DIR */
     char  http_url[256];       /* STUDIO_HTTP_URL */
     char  files_token[256];    /* STUDIO_FILES_TOKEN */
     char  version[32];
-    char  svc_id[24];          /* svc/dmx/<id> */
+    char  svc_id[40];          /* the session's Zenoh id: the service token svc/dmx/<id> */
     tree_ctx_t *tree;
     double tick_hz;
     int    compile_ms;

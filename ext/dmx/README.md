@@ -108,11 +108,11 @@ The Inspector edits a selected show object through the `shell.inspector` contrib
   - `server/gdtf_*`: GDTF import
   - `server/deps`: vendored yyjson, puff, the ETCLabs sACN stack and etcpal
 - `engine/host/` is new, the zenoh-pico adapter:
-  - `main.c`: env, session, the event queue (Zenoh callbacks only enqueue; the main thread does the rest), KV replay and watch, liveliness, the tick loop, Art-Net/sACN output
+  - `main.c`: env, session, the event queue (Zenoh callbacks only enqueue; the main thread does the rest), KV replay and watch, liveliness (the service token `svc/dmx/<zid>`), the tick loop, Art-Net/sACN output
   - `kv.c`: the KV cache, own timestamped writes (HLC on the hub clock), echo recognition by revision, compare-and-set restores, events, requests
   - `schema.c`: the manifest's property and command schemas, read at runtime (validation, SDK-style scalar coercion)
   - `records.c`: KV keys ↔ tree paths (record diffs, list items, cascades), the `live`/`status`/timecode outputs
-  - `commands.c`: `command/dmx/*`, the `dmx/shows` and `dmx/import` queries, show files, `svc/dmx/<pid>`
+  - `commands.c`: `command/dmx/*`, the `dmx/shows` and `dmx/import` queries, show files
   - `http.c`: PUTs to the hub's `/files` API (show files, GDTF artwork)
 - Build: `node ext/dmx/install.mjs` downloads zenoh-pico 1.10.2 (pinned sha256) into `engine/.deps/`, runs `make` in `engine/` (objects in `engine/.build/`) and installs `bin/<os>-<arch>/dmx-host`. `make -C ext/dmx/engine test` runs the GDTF importer test; `node --test ext/dmx/test/host.test.mjs` runs the backend against `dist/studio-hub`.
 - `lib/` holds the browser modules: `store.js` (records → the show model), `mirror.js` (show.wasm), `objects.js` (the one show-object view every object panel configures: tiles or table, add, menu, selection) with its pure view math in `views.js`, `ui.js` (selection, playback, the command line, schema field helpers, the extension's CSS), the command-line parser, the thumbnails and the patch math.

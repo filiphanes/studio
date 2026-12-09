@@ -17,7 +17,7 @@
  *   }
  *
  * In the studio (activate below) the transport is ext/logic/transport.js straight on the backend's Zenoh session:
- * a plain key is a KV key, `bus:<key>` a bus key; rules are the KV records `logic/rule/<id>` with `name` (and a
+ * a key under kv/ is stored state, any other key a bus key; rules are the KV records `logic/rule/<id>` with `name` (and a
  * parameter link's `link`, public/param-links.js) beside the fields above. Commands `run` (evaluate now and write)
  * and `test` (evaluate without writing), queryables `logic/status` and `logic/eval/<id>`, errors as
  * `event/logic/error`.
@@ -424,8 +424,9 @@ export function createLogicEngine(zenoh, config = {}) {
   });
 
   // ── Zenoh Control-Plane Wiring ──────────────────────────────────────
-  const unsubRules = zenoh.sub(`${rulePrefix}*`, (val, key) => {
-    const id = String(key).slice(rulePrefix.length);
+  // The rule records are stored state: their real key is under the KV subtree (kv/logic/rule/<id>).
+  const unsubRules = zenoh.sub(`${RULE_WIRE}*`, (val, key) => {
+    const id = String(key).slice(RULE_WIRE.length);
     if (!id) return;
     try {
       setRule(id, val);
@@ -459,6 +460,8 @@ export function createLogicEngine(zenoh, config = {}) {
 // ── Studio backend (sdk/node/host.js) ─────────────────────────────────
 
 const LEGACY = 'old rule format (input[...] and return): declare the inputs and outputs, read inp.<alias>, write out.<alias>';
+/** The stored key of the rule records: the KV subtree plus their logical prefix. */
+const RULE_WIRE = `kv/${RULE_PREFIX}`;
 
 /** A record from before in/out: no in, no out. A parameter link is regenerated; anything else needs editing. */
 const isLegacy = (rule) => isLegacyRule(rule) && typeof rule.fn !== 'function';
@@ -475,21 +478,21 @@ export async function activate(ctx) {
     ctx.events.error('error', message, { code: 422, address: ruleKey(id), data: { rule: id, kind } });
   };
 
-  const transport = zenohTransport({ kvPrefix: ctx.kvPrefix, now: () => ctx.bus.now(), queryKeys: ['logic/status', 'logic/eval/*'] });
+  const transport = zenohTransport({ now: () => ctx.bus.now(), queryKeys: ['logic/status', 'logic/eval/*'] });
   const offSession = ctx.onSession((session) => (session ? transport.attach(session) : transport.detach()));
 
   const studio = {
     ...transport,
     sub(key, fn) {
-      if (key !== `${RULE_PREFIX}*`) return transport.sub(key, fn);
+      if (key !== `${RULE_WIRE}*`) return transport.sub(key, fn);
       return transport.sub(key, (value, k) => {
-        const id = k.slice(RULE_PREFIX.length);
+        const id = k.slice(RULE_WIRE.length);
         errors.delete(id);
         if (isLegacy(value)) {
           const next = value.link ? linkRule(value.link.target, value.link.source, value.name) : null;
           if (next) {
             next.enabled = value.enabled !== false;
-            ctx.kv.put(k, next).catch((err) => fail(id, err, 'write')); // its delivery brings the new record
+            ctx.kv.put(ruleKey(id), next).catch((err) => fail(id, err, 'write')); // its delivery brings the new record
             return;
           }
           fail(id, LEGACY, 'format');
@@ -535,8 +538,8 @@ export async function activate(ctx) {
     return { ok: true, outputs, ms: performance.now() - t0 };
   };
   const records = new Map(); // id → the rule record (for the output keys of a dry run)
-  const offRecords = transport.sub(`${RULE_PREFIX}*`, (value, k) => {
-    const id = k.slice(RULE_PREFIX.length);
+  const offRecords = transport.sub(`${RULE_WIRE}*`, (value, k) => {
+    const id = k.slice(RULE_WIRE.length);
     if (value === undefined) records.delete(id);
     else records.set(id, value);
   });

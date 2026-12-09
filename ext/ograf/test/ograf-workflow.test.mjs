@@ -33,7 +33,7 @@ async function startHub({ seed } = {}) {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-ograf-'));
   if (seed) {
     await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-    await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ savedAt: new Date().toISOString(), kv: seed }));
+    await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, savedAt: new Date().toISOString(), kv: seed }));
   }
   const lenverse = path.join(home, 'lenverse');
   await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });

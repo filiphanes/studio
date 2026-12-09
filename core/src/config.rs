@@ -23,7 +23,7 @@ pub struct Config {
     /// Zenoh: the router's listen address and TCP port (extension backends, devices, other hubs).
     pub zenoh_host: String,
     pub zenoh_port: u16,
-    /// The remote-api WebSocket port browsers and Node backends connect to (zenoh-ts).
+    /// The router's WebSocket listener (native Zenoh, one batch per message): browsers without WebTransport.
     pub ws_port: u16,
     /// The WebTransport (HTTP/3, UDP) port browsers open native Zenoh sessions on (webtransport.rs); 0 = off.
     pub wt_port: u16,
@@ -38,10 +38,11 @@ pub struct Config {
     pub zenoh_config: Option<PathBuf>,
     /// Multicast scouting: devices and clients on the LAN find the hub without configuration.
     pub scouting: bool,
-    /// The key-expression prefix of the KV storage ("kv": keys live at kv/<key>). Hubs that share a prefix
-    /// share one key space (their storages align); a different prefix keeps a hub's state its own.
-    pub kv_prefix: String,
-    /// Align this hub's storage with other hubs' storages of the same prefix (Zenoh storage replication).
+    /// The Zenoh session namespace (None: keys as written). Every session in the hub process, and every client
+    /// that sets it, prefixes its keys with it on the wire and strips it on receipt: hubs with the same namespace
+    /// share one key space (their KV aligns with --kv-replicate), different namespaces never see each other.
+    pub namespace: Option<String>,
+    /// Align this hub's storage with other hubs' storages in the same namespace (Zenoh storage replication).
     pub kv_replicate: bool,
 
     pub files_max_bytes: u64,
@@ -50,9 +51,5 @@ pub struct Config {
     pub node_bin: Option<String>,
 }
 
-impl Config {
-    /// The wire key of a KV key: <prefix>/<key>.
-    pub fn kv_key(&self, key: &str) -> String {
-        format!("{}/{}", self.kv_prefix, key)
-    }
-}
+/// The KV storage's subtree: stored state lives at kv/<key>, everything else is ephemeral or a queryable.
+pub const KV_PREFIX: &str = "kv";

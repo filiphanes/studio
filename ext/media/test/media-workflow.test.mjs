@@ -21,7 +21,7 @@ async function startHub({ state, home: reuse } = {}) {
   const home = reuse ?? (await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-media-')));
   if (state) {
     await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-    await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ kv: state }));
+    await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, kv: state }));
   }
   const ext = path.join(home, 'ext');
   await fsp.mkdir(ext, { recursive: true });

@@ -41,7 +41,7 @@ const CHROME =
 async function startHub({ seed }, attempt = 0) {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-panels-'));
   await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-  await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ savedAt: new Date().toISOString(), kv: seed }));
+  await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, savedAt: new Date().toISOString(), kv: seed }));
   await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
   await fsp.mkdir(path.join(home, 'lenverse', 'songs', 'test'), { recursive: true });
   await fsp.writeFile(path.join(home, 'lenverse', 'songs', 'test', 'one.txt'), 'Amazing grace\nhow sweet the sound');
@@ -321,16 +321,16 @@ test(
     // Clicking a row selects it: the Inspector renders the structured editor for its flat actions.
     await page1.eval(`document.querySelector('.rd-rows .rd-cue').click()`);
     await until(() => page1.eval(`document.querySelectorAll('.rd-action-b').length`), { what: 'the action block to render' });
-    assert.equal(await page1.eval(`document.querySelector('.rd-action-b').dataset.address`), '$bus.probe/browser');
+    assert.equal(await page1.eval(`document.querySelector('.rd-action-b').dataset.address`), 'probe/browser');
     assert.equal(await page1.eval(`[...document.querySelectorAll('.rd-action-b input')].every((i) => i.type === 'text')`), true, 'an address action edits its address and value as text');
-    assert.equal(await page1.eval(`document.querySelector('.rd-action-b input.sc-input')?.value`), '$bus.probe/browser', 'the raw editor has one Address field');
+    assert.equal(await page1.eval(`document.querySelector('.rd-action-b input.sc-input')?.value`), 'probe/browser', 'the raw editor has one Address field');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-action-b [type=radio]').length`), 0, 'no Bus/KV mode radios: the address decides what the action does');
     await page1.shot('01b-address-cue');
 
     // The second cue is a song: two parameter writes, each edited with the form the lyrics manifest declares.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].click()`);
-    await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'lyrics/song'`), { what: 'the song cue editor' });
-    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-action-b')].map((e) => e.dataset.address)`), ['lyrics/song', 'lyrics/index']);
+    await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'kv/lyrics/song'`), { what: 'the song cue editor' });
+    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-action-b')].map((e) => e.dataset.address)`), ['kv/lyrics/song', 'kv/lyrics/index']);
     assert.equal(await page1.eval(`document.querySelector('.rd-action-b input.sc-input')?.value`), 'songs/test/one.txt', 'the schema form renders the song path');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-action-b')[1].querySelector('input[type=number]')?.value`), '0', 'the verse is a number field');
     assert.deepEqual(
@@ -379,7 +379,7 @@ test(
     // The third cue is a graphic: the graphic action, then one action per data field, each edited with the
     // graphic manifest's field schema (selects, colors, checkboxes).
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[2].click()`);
-    await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'ograf/main/breaking-news/graphic'`), { what: 'the graphic cue editor' });
+    await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'kv/ograf/main/breaking-news/graphic'`), { what: 'the graphic cue editor' });
     await until(() => page1.eval(`document.querySelectorAll('.rd-action-b .sc-input').length >= 4 && document.querySelectorAll('.rd-action-b .sf-color').length >= 1`), {
       timeout: 20_000,
       what: 'the schema form fields for the graphic',
@@ -412,7 +412,7 @@ test(
     // A graphic data field goes through the same debounced merge: edit the label and let the queue write
     // it into that field's action.
     await page1.eval(`(() => { const i = [...document.querySelectorAll('.rd-action-b input')].find((x) => x.value === 'ALERT'); i.focus(); i.value = 'BREAKING'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.[2]?.actions?.find((action) => action.address === 'ograf/main/breaking-news/data/label')?.value === 'BREAKING', {
+    await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.[2]?.actions?.find((action) => action.key === 'kv/ograf/main/breaking-news/data/label')?.value === 'BREAKING', {
       what: 'the graphic data write',
     });
     await page1.eval(`document.activeElement?.blur()`);
@@ -421,12 +421,12 @@ test(
     await page1.eval(`(() => { const s = document.querySelector('.rd-action-b select'); s.value = 'title-card'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await until(async () => {
       const actions = (await bus.kv.fetch('rundown/list/show'))?.items?.[2]?.actions ?? [];
-      return actions.some((a) => a.address === 'ograf/main/breaking-news/graphic' && a.value === 'title-card') && actions.some((a) => a.address === 'ograf/main/breaking-news/data/title');
+      return actions.some((a) => a.key === 'kv/ograf/main/breaking-news/graphic' && a.value === 'title-card') && actions.some((a) => a.key === 'kv/ograf/main/breaking-news/data/title');
     }, { what: 'the new graphic data actions' });
 
     // The fourth cue takes a media file: the channel is in the address, the field is the Media schema's file.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].click()`);
-    await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'media/program/file'`), { what: 'the media cue editor' });
+    await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'kv/media/program/file'`), { what: 'the media cue editor' });
     assert.equal(await page1.eval(`document.querySelector('.rd-action-b .sc-field-label b')?.textContent`), 'File');
 
     // The actions are the form's generic list: its own Add opens the registered cue items in menu order, with the
@@ -435,9 +435,9 @@ test(
     await until(() => page1.eval(`!!document.querySelector('.rd-cue-form .sf-add') && !document.querySelector('.rd-cue-form .sf-rep-row')`), { what: 'the empty cue editor' });
     assert.equal(await page1.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].some((b) => /add/i.test(b.title))`), false, 'no Add in the header');
     const menuOpen = `document.querySelector('.picker:not(.ac)')?.matches(':popover-open') === true`;
-    const addMenuLabels = async () => {
+    const addMenuLabels = async ({ timeout } = {}) => {
       await page1.eval(`document.querySelector('.rd-cue-form .sf-add').click()`);
-      await until(() => page1.eval(menuOpen), { what: 'the Add menu' });
+      await until(() => page1.eval(menuOpen), { what: 'the Add menu', ...(timeout ? { timeout } : {}) });
       const labels = await page1.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].map((e) => e.textContent.trim())`);
       await page1.key('Escape');
       await until(async () => !(await page1.eval(menuOpen)), { what: 'the closed Add menu' });
@@ -457,11 +457,12 @@ test(
     await page1.shot('03b-empty-cue');
 
     // Contributions follow the extension: disabling it takes its item out of the Add menu, enabling brings it back.
-    const menuHas = async (title) => (await addMenuLabels()).includes(title);
-    await bus.request('hub/ext/toggle', { id: 'media', enabled: false });
+    // The form re-renders while the extension comes and goes: a click that lands mid-render is retried.
+    const menuHas = async (title) => (await addMenuLabels({ timeout: 2000 }).catch(() => [])).includes(title);
+    await bus.kv.put('config/ext/media', { enabled: false });
     await until(async () => !(await menuHas('Media')), { what: 'the Media item gone with its extension' });
-    await bus.request('hub/ext/toggle', { id: 'media', enabled: true });
-    await until(async () => await menuHas('Media'), { what: 'the Media item back' });
+    await bus.kv.put('config/ext/media', { enabled: true });
+    await until(async () => await menuHas('Media'), { timeout: 15_000, what: 'the Media item back' });
 
     // The cue menu is the shared ui-kit picker: keyboard open focuses its first item, Esc closes it and
     // returns focus to the trigger, and the whole menu stays inside the viewport.
@@ -615,14 +616,14 @@ test(
     await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.length === 10, { what: 'the dropped cues' });
     const dropped = (await bus.kv.fetch('rundown/list/show')).items;
     assert.equal(dropped[0].title, 'Third song', 'a cue dropped on a row lands there');
-    assert.deepEqual(dropped[0].actions, [{ address: 'lyrics/song', value: 'songs/test/three.txt' }, { address: 'lyrics/index', value: 0 }]);
-    const mediaCue = dropped.find((x) => x.actions?.[0]?.address === 'media/aux/file');
-    assert.deepEqual(mediaCue?.actions, [{ address: 'media/aux/file', value: '/files/ograf/media/Intro.mp4' }]);
+    assert.deepEqual(dropped[0].actions, [{ op: 'put', key: 'kv/lyrics/song', value: 'songs/test/three.txt' }, { op: 'put', key: 'kv/lyrics/index', value: 0 }]);
+    const mediaCue = dropped.find((x) => x.actions?.[0]?.key === 'kv/media/aux/file');
+    assert.deepEqual(mediaCue?.actions, [{ op: 'put', key: 'kv/media/aux/file', value: '/files/ograf/media/Intro.mp4' }]);
     const lower = dropped.find((x) => x.title === 'Lower third');
     assert.deepEqual(lower?.actions, [
-      { address: 'ograf/main/cue/graphic', value: 'lower-third' },
-      { address: 'ograf/main/cue/playing', value: true },
-      { address: 'ograf/main/cue/data/name', value: 'Ada' },
+      { op: 'put', key: 'kv/ograf/main/cue/graphic', value: 'lower-third' },
+      { op: 'put', key: 'kv/ograf/main/cue/playing', value: true },
+      { op: 'put', key: 'kv/ograf/main/cue/data/name', value: 'Ada' },
     ]);
     const rowNames = await page1.eval(`[...document.querySelectorAll('.rd-rows .rd-cue .rd-t')].map((e) => e.textContent)`);
     assert.deepEqual([rowNames[0], ...rowNames.slice(-2)], ['Third song', 'Intro.mp4', 'Lower third'], 'dropped cues are named by their content');

@@ -1,59 +1,59 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isValidKey } from '../../../public/keyexpr.js';
-import { addressKind, makeAddressCheck, normalizeAddress, normalizeList, targetOf } from '../address.js';
+import { addressKind, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from '../address.js';
 
-const isValidAddress = makeAddressCheck(isValidKey);
 
-test('normalizeAddress: a dotted address from before becomes the slash key', () => {
-  assert.equal(normalizeAddress('lyrics.song'), 'lyrics/song');
-  assert.equal(normalizeAddress('lyrics.index'), 'lyrics/index');
-  assert.equal(normalizeAddress('media.media.live'), 'media/media/live');
+test('normalizeAddress: a dotted address from before becomes the wire key under kv/', () => {
+  assert.equal(normalizeAddress('lyrics.song'), 'kv/lyrics/song');
+  assert.equal(normalizeAddress('lyrics.index'), 'kv/lyrics/index');
+  assert.equal(normalizeAddress('media.media.live'), 'kv/media/media/live');
 });
 
 test('normalizeAddress: > becomes the multi-chunk wildcard, * stays one chunk', () => {
-  assert.equal(normalizeAddress('lyrics.>'), 'lyrics/**');
-  assert.equal(normalizeAddress('>'), '**');
-  assert.equal(normalizeAddress('media.*.live'), 'media/*/live');
-  assert.equal(normalizeAddress('bible.*'), 'bible/*');
+  assert.equal(normalizeAddress('lyrics.>'), 'kv/lyrics/**');
+  assert.equal(normalizeAddress('>'), 'kv/**');
+  assert.equal(normalizeAddress('media.*.live'), 'kv/media/*/live');
+  assert.equal(normalizeAddress('bible.*'), 'kv/bible/*');
 });
 
 test('normalizeAddress: the field path after # stays dotted', () => {
-  assert.equal(normalizeAddress('ograf.src.data#playlist.items.0'), 'ograf/src/data#playlist.items.0');
-  assert.equal(normalizeAddress('media.*.live#title.text'), 'media/*/live#title.text');
+  assert.equal(normalizeAddress('ograf.src.data#playlist.items.0'), 'kv/ograf/src/data#playlist.items.0');
+  assert.equal(normalizeAddress('media.*.live#title.text'), 'kv/media/*/live#title.text');
 });
 
-test('normalizeAddress: a $bus. key converts and the prefix stays', () => {
-  assert.equal(normalizeAddress('$bus.event.lyrics.renamed'), '$bus.event/lyrics/renamed');
-  assert.equal(normalizeAddress('$bus.lyrics.>'), '$bus.lyrics/**');
+test('normalizeAddress: a $bus. key loses its sugar', () => {
+  assert.equal(normalizeAddress('$bus.event.lyrics.renamed'), 'event/lyrics/renamed');
+  assert.equal(normalizeAddress('$bus.lyrics.>'), 'lyrics/**');
 });
 
-test('normalizeAddress: a $command. id stays dotted', () => {
-  assert.equal(normalizeAddress('$command.lyrics.clear'), '$command.lyrics.clear');
-  assert.equal(normalizeAddress('$command.rundown.go'), '$command.rundown.go');
+test('normalizeAddress: a $command. id becomes the command key (its id keeps the dots after the first)', () => {
+  assert.equal(normalizeAddress('$command.lyrics.clear'), 'command/lyrics/clear');
+  assert.equal(normalizeAddress('$command.rundown.go'), 'command/rundown/go');
 });
 
-test('normalizeAddress: an address already in the slash form comes back as it is', () => {
-  assert.equal(normalizeAddress('lyrics/song'), 'lyrics/song');
-  assert.equal(normalizeAddress('lyrics/**'), 'lyrics/**');
-  assert.equal(normalizeAddress('$bus.event/lyrics/renamed'), '$bus.event/lyrics/renamed');
+test('normalizeAddress: an address already in the wire form comes back as it is', () => {
+  assert.equal(normalizeAddress('kv/lyrics/song'), 'kv/lyrics/song');
+  assert.equal(normalizeAddress('kv/lyrics/**'), 'kv/lyrics/**');
+  assert.equal(normalizeAddress('command/lyrics/clear'), 'command/lyrics/clear');
 });
 
-test('normalizeAddress: converting twice gives the same address', () => {
-  for (const a of ['lyrics.song', 'lyrics.>', 'media.*.live#title.text', '$bus.event.x.y', '$command.lyrics.clear', 'bible/ref']) {
-    const once = normalizeAddress(a);
-    assert.equal(normalizeAddress(once), once, a);
+test('normalizeAction: a legacy action becomes { op, key, value }; a command is a get', () => {
+  assert.deepEqual(normalizeAction({ address: 'lyrics.song', value: 'a.txt' }), { op: 'put', key: 'kv/lyrics/song', value: 'a.txt' });
+  assert.deepEqual(normalizeAction({ address: '$bus.event.x', value: 1 }), { op: 'put', key: 'event/x', value: 1 });
+  assert.deepEqual(normalizeAction({ address: '$command.lyrics.clear' }), { op: 'get', key: 'command/lyrics/clear' });
+  assert.deepEqual(normalizeAction({ address: 'command/lyrics/clear', value: 2 }), { op: 'get', key: 'command/lyrics/clear', value: 2 });
+});
+
+test('normalizeAction: a current action is unchanged, and converting twice gives the same action', () => {
+  const cur = { op: 'delete', key: 'kv/lyrics/song', value: null };
+  assert.equal(normalizeAction(cur), cur);
+  for (const a of [{ address: 'lyrics.song' }, { address: '$bus.event/x' }, { address: '$command.lyrics.clear' }]) {
+    const once = normalizeAction(a);
+    assert.deepEqual(normalizeAction(once), once);
   }
 });
 
-test('normalizeAddress: anything that is not a string comes back as it is', () => {
-  assert.equal(normalizeAddress(undefined), undefined);
-  assert.equal(normalizeAddress(null), null);
-  assert.equal(normalizeAddress(3), 3);
-  assert.equal(normalizeAddress(''), '');
-});
-
-test('normalizeList: every cue action address is normalized and the input record is not changed', () => {
+test('normalizeList: every cue action is normalized and the input record is not changed', () => {
   const rec = {
     id: 'set',
     name: 'Set',
@@ -65,9 +65,9 @@ test('normalizeList: every cue action address is normalized and the input record
     ],
   };
   const out = normalizeList(rec);
-  assert.deepEqual(out.items[0].actions, [{ address: 'lyrics/song', value: 'a.txt' }, { address: 'lyrics/index', value: 0 }]);
-  assert.deepEqual(out.items[1].actions, [{ address: '$command.lyrics.clear' }, { address: '$bus.event/x', value: 1 }]);
-  assert.deepEqual(out.items[2].actions, [{ address: '' }]);
+  assert.deepEqual(out.items[0].actions, [{ op: 'put', key: 'kv/lyrics/song', value: 'a.txt' }, { op: 'put', key: 'kv/lyrics/index', value: 0 }]);
+  assert.deepEqual(out.items[1].actions, [{ op: 'get', key: 'command/lyrics/clear' }, { op: 'put', key: 'event/x', value: 1 }]);
+  assert.deepEqual(out.items[2].actions, [{ op: 'put', key: '' }]);
   assert.equal(out.id, 'set');
   assert.equal(out.name, 'Set');
   assert.equal(out.loop, true);
@@ -88,35 +88,32 @@ test('normalizeList: cues and actions without a string address are kept as they 
   assert.deepEqual(normalizeList(rec), rec);
 });
 
-test('addressKind: a note, a parameter, a command or a bus address', () => {
+test('addressKind: a note, a stored parameter, a command or a bus address', () => {
   assert.equal(addressKind(''), 'note');
   assert.equal(addressKind('   '), 'note');
   assert.equal(addressKind(undefined), 'note');
-  assert.equal(addressKind('lyrics/song'), 'param');
-  assert.equal(addressKind('$command.lyrics.clear'), 'command');
-  assert.equal(addressKind('$bus.event/x'), 'bus');
+  assert.equal(addressKind('kv/lyrics/song'), 'param');
+  assert.equal(addressKind('command/lyrics/clear'), 'command');
+  assert.equal(addressKind('event/x'), 'bus');
 });
 
-test('targetOf: a parameter is its key, a bus address its key, a command its wire key', () => {
-  assert.equal(targetOf('bible/ref'), 'bible/ref');
-  assert.equal(targetOf('  lyrics/song  '), 'lyrics/song');
-  assert.equal(targetOf('$bus.event/lyrics/renamed'), 'event/lyrics/renamed');
-  assert.equal(targetOf('$command.lyrics.clear'), 'command/lyrics/clear');
-  assert.equal(targetOf('$command.rundown.go'), 'command/rundown/go');
-  assert.equal(targetOf(undefined), '');
+test('opOf: a command is a get, anything else a put', () => {
+  assert.equal(opOf('command/lyrics/clear'), 'get');
+  assert.equal(opOf('kv/lyrics/song'), 'put');
+  assert.equal(opOf('event/x'), 'put');
 });
 
-test('isValidAddress: a parameter, a command <ext>.<id> or a bus key; wildcards, fields and blanks are not addresses', () => {
-  for (const a of ['lyrics/song', 'bible/ref', 'lyrics/index', '$command.lyrics.clear', '$command.rundown.go', '$bus.event/lyrics/renamed']) {
+test('isValidAddress: a complete key; wildcards, fields and blanks are not addresses', () => {
+  for (const a of ['kv/lyrics/song', 'kv/bible/ref', 'kv/lyrics/index', 'command/lyrics/clear', 'command/rundown/go', 'event/lyrics/renamed']) {
     assert.equal(isValidAddress(a), true, a);
   }
-  for (const a of ['', '   ', undefined, '$command.lyrics', '$command.lyrics.a.b', '$command.', '$bus.', '$bus.lyrics/*', '$bus.lyrics/**', 'lyrics/**', 'media/*/live', 'lyrics/song#title', 'lyrics/has space', 'lyrics/x$']) {
+  for (const a of ['', '   ', undefined, '$command.lyrics.clear', '$bus.event/x', 'lyrics/**', 'kv/media/*/live', 'kv/lyrics/song#title', 'kv/lyrics/has space', 'kv/lyrics/x$']) {
     assert.equal(isValidAddress(a), false, String(a));
   }
 });
 
 test('isValidAddress: a normalized legacy address is a valid address', () => {
   for (const a of ['lyrics.song', 'lyrics.index', '$bus.event.lyrics.renamed', '$command.lyrics.clear']) {
-    assert.equal(isValidAddress(normalizeAddress(a)), true, a);
+    assert.equal(isValidAddress(normalizeAction({ address: a }).key), true, a);
   }
 });

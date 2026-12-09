@@ -11,7 +11,6 @@ use crate::config::Config;
 use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 #[derive(Debug, Clone)]
 pub struct LaunchSpec {
@@ -122,13 +121,7 @@ fn script_spec(cfg: &Config, dir: &Path, entry: &str, args: Vec<String>) -> Resu
     if matches!(ext.as_str(), "js" | "mjs" | "cjs") {
         let node = find_node(cfg.node_bin.as_deref())?;
         let host = cfg.root.join("sdk").join("node").join("host.js");
-        // zenoh-ts imports its key-expression WebAssembly as an ES module: unflagged since Node 24, behind a flag
-        // before; the experimental warning it prints is noise in the backend's log.
-        let mut a = vec!["--disable-warning=ExperimentalWarning".to_string()];
-        if node_major(&node) < 24 {
-            a.push("--experimental-wasm-modules".into());
-        }
-        a.push(host.to_string_lossy().into_owned());
+        let mut a = vec![host.to_string_lossy().into_owned()];
         a.extend(args);
         return Ok(LaunchSpec { runtime: "node", path: node, args: a, entry: abs });
     }
@@ -170,15 +163,3 @@ pub fn find_node(configured: Option<&str>) -> Result<PathBuf> {
     which("node").ok_or_else(|| anyhow!("Node.js is needed for JavaScript extensions: install Node 22+ or set STUDIO_NODE"))
 }
 
-fn node_major(node: &Path) -> u32 {
-    static MAJOR: OnceLock<u32> = OnceLock::new();
-    *MAJOR.get_or_init(|| {
-        std::process::Command::new(node)
-            .arg("--version")
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .and_then(|v| v.trim().trim_start_matches('v').split('.').next().and_then(|m| m.parse().ok()))
-            .unwrap_or(24)
-    })
-}

@@ -9,9 +9,9 @@ Studio Hub is a show-control hub for live productions on a local network, such a
 ## The three layers
 
 ```
- browsers (panels, output pages) ──Zenoh/WebSocket :10000──┐                  ┌─ Node backends (sdk/node/host.js, Zenoh/UDP or TCP)
- Zenoh tools, devices, other tools ──Zenoh/TCP :7447───────┤  embedded        ├─ Rust gst-host engine
- other hubs (routers) ──────────────Zenoh/TCP :7447────────┘  Zenoh router    └─ any executable
+ browsers (panels, output pages) ──Zenoh/WebTransport, WebSocket :10000──┐                  ┌─ Node backends (sdk/node/host.js, Zenoh/UDP or TCP)
+ Zenoh tools, devices, other tools ──Zenoh/TCP :7447─────────────────────┤  embedded        ├─ Rust gst-host engine
+ other hubs (routers) ──────────────Zenoh/TCP :7447──────────────────────┘  Zenoh router    └─ any executable
                                                               + KV storage
  browsers ──HTTP :8080── Rust hub: UI files · /api/info · /files · extension HTTP mounts · process supervisor
  curl, REST clients ──HTTP :8000── the Zenoh REST plugin (GET/PUT/DELETE on keys)
@@ -29,7 +29,7 @@ Studio Hub is a show-control hub for live productions on a local network, such a
    - panels in `panels/*.js`, which are plain ES modules;
    - output pages, used as OBS/vMix browser sources;
    - commands, a schema for its KV properties, events, translations in `locales/`, HTTP mounts, and `contributes` entries that plug into other extensions.
-3. **UI** ([public/](../public/)): plain ES2024 with no build step. [importmap.json](../public/importmap.json) maps `@studio/*`, VanJS and the vendored zenoh-ts client. The main pieces:
+3. **UI** ([public/](../public/)): plain ES2024 with no build step. [importmap.json](../public/importmap.json) maps `@studio/*` and VanJS. The main pieces:
    - [layout-engine.js](../public/layout-engine.js): a tiling and docking window manager built on a split tree;
    - [shell.js](../public/shell.js): the system bar and layout URLs;
    - [panel-ctx.js](../public/panel-ctx.js): builds the `ctx` object each panel receives;
@@ -47,7 +47,7 @@ Everything that affects a show is **state in KV**, and every station draws from 
 | **Command** | Zenoh query `command/<ext>/<id>` for relative or compound changes | NEXT, BLANK |
 | **Event** | `event/<origin>/<name>` `{ level, message, address, … }`; the shell shows warnings and errors as toasts | `event/bible/error` |
 | **Stream** | plain key, never persisted | `playout/<c>/meter` |
-| **Service** | queryable endpoint `<ext>/<op>` that panels call; its info on `svc/<name>/<instance>` | `lyrics/search` |
+| **Service** | queryable endpoint `<ext>/<op>` that panels call; its session is named by the liveliness token `svc/<name>/<zid>` | `lyrics/search` |
 
 The manifest schema declares each key. The Node SDK ([sdk/node/](../sdk/node/)) checks every write against it, clamps the value, restores the last good value if the write is invalid, and enforces `readOnly`. Persistence is a single mechanism: chosen KV prefixes are written to `data/state.json`, throttled to one write every 2 s.
 
@@ -100,4 +100,4 @@ The release tool (`core/release`, Rust; `cargo rel`) packs the app into one exec
 - State is the source of truth; commands only change it.
 - High-rate data is never written to disk.
 - The hub assumes a trusted LAN and has no authentication.
-- No migrations: when a key or format changes, it changes everywhere. The one exception is the one-time conversion of a NATS-era `data/state.json`.
+- No migrations: when a key or format changes, it changes everywhere. A `data/state.json` of another format is moved aside and the hub starts empty.

@@ -60,8 +60,6 @@ export function intersects(a, b) {
   return meetChunks(chunks(a), 0, chunks(b), 0);
 }
 
-/** Whether `pattern` matches `key` or any key under it: "media/*\/live" covers "media/main/live/title". */
-
 /**
  * A valid key, or (with `wildcards`) pattern: non-empty chunks without whitespace or reserved characters, "*"
  * and "**" only as whole chunks, never "**\/**".
@@ -80,7 +78,17 @@ export function isValidKey(s, wildcards = false) {
   return true;
 }
 
-/** One chunk of a KV key: letters, digits and - _ = . (no separator, wildcard, whitespace or punctuation). */
+/**
+ * What a wire key names: 'kv' (stored state, the router's storage under kv/), 'command' (an extension's command,
+ * a queryable under command/) or 'bus' (anything else: a publication or another queryable).
+ */
+export const keyKind = (key) => (key.startsWith('kv/') ? 'kv' : key.startsWith('command/') ? 'command' : 'bus');
+
+/** The KV key of a wire key (`kv/lyrics/index` → `lyrics/index`), or null outside the KV subtree. */
+export const kvKeyOf = (key) => (key.startsWith('kv/') ? key.slice(3) : null);
+
+/** The wire key of a KV key (`lyrics/index` → `kv/lyrics/index`). */
+export const kvWire = (key) => `kv/${key}`;
 
 /**
  * A stable id from a display name: lower-case ASCII words joined by dashes, with `-2`, `-3`… when `taken`

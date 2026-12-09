@@ -1,7 +1,7 @@
 /**
  * Node extension host: runs one `backend.js` as a Zenoh client of the hub, imports the module and calls
  * `activate(ctx)` (`deactivate(ctx)` is optional). `ctx` services: bus, kv, params, channels, events, files,
- * commands, config/env, log/warn, createPresenter; session/onSession/kvPrefix for direct Zenoh access. Lifecycle: the liveliness token `ext/<id>/ready/<pid>` once
+ * commands, config/env, log/warn, createPresenter; session/onSession for direct Zenoh access. Lifecycle: the liveliness token `svc/<id>/<zid>` (the service name) once
  * activated, then shutdown on a put to `ext/<id>/shutdown`, SIGTERM or stdin EOF.
  * The full backend contract: README "Writing an extension".
  */
@@ -19,8 +19,7 @@ import { createPresenter } from './presenter.js';
 
 const info = JSON.parse(process.env.STUDIO_EXTENSION || '{}');
 // The link to the hub's router: the native Zenoh client (sdk/node/zenoh) over UDP when the hub listens on UDP,
-// else over TCP; zenoh-ts over the loopback WebSocket only when asked (STUDIO_BUS_LINK=ws) or neither is offered.
-// STUDIO_BUS_LINK=udp|tcp|ws picks one.
+// else over TCP, else the router's WebSocket listener. STUDIO_BUS_LINK=udp|tcp|ws picks one.
 const links = { udp: process.env.STUDIO_ZENOH_UDP_URL, tcp: process.env.STUDIO_ZENOH_URL, ws: process.env.STUDIO_ZENOH_WS_URL };
 const linkKind = process.env.STUDIO_BUS_LINK || ['udp', 'tcp', 'ws'].find((k) => links[k]);
 const link = links[linkKind];
@@ -34,13 +33,14 @@ if (!info.id || !link) {
 }
 
 // The same bus client as the browser, so ctx.bus behaves exactly like a panel's bus; only the session under it
-// differs (the native one has zenoh-ts' API). /api/info gives the clock and the KV prefix. Its serve() endpoints
-// form the service "<extension id>" (svc/<id>/<instance>, listed by the Extensions panel).
+// differs (its link). /api/info gives the clock and the session namespace. Its serve() endpoints
+// form the service "<extension id>": its token svc/<id>/<zid> is declared once activate() is done, and is the
+// backend's ready signal (the hub's status, every client's online state, the Extensions panel's list).
 const bus = new BusClient(link, {
   hub: process.env.STUDIO_HTTP_URL,
   name: `ext:${info.id}`,
-  service: { name: info.id, version: /^\d+\.\d+\.\d+/.test(info.version ?? '') ? info.version : '0.0.0', description: info.name ?? '' },
-  openSession: linkKind === 'ws' ? null : () => NativeSession.open(link),
+  service: { name: info.id, deferred: true },
+  openSession: (namespace) => NativeSession.open(link, { namespace }),
 }).connect();
 await new Promise((resolve) => (bus.status === 'online' ? resolve() : bus.on('status', (s) => s === 'online' && resolve())));
 
@@ -83,7 +83,7 @@ const properties = declared.properties ?? {};
 const params = createParams({ id: info.id, kv: rawKv, events, properties, warn: (...a) => console.warn(...a) });
 
 /**
- * The Zenoh session under ctx.bus (the native one, or zenoh-ts with STUDIO_BUS_LINK=ws), for a backend whose hot path
+ * The Zenoh session under ctx.bus (the native one, over the link STUDIO_BUS_LINK picks), for a backend whose hot path
  * talks to Zenoh directly (ext/logic). onSession(fn) calls fn(session) now and after every reconnect, fn(null) while
  * disconnected; the caller declares its own subscriptions again on each new session.
  */
@@ -105,7 +105,6 @@ const ctx = Object.freeze({
   bus: ctxBus,
   session: () => bus.session,
   onSession,
-  kvPrefix: bus.server?.zenoh?.kv ?? process.env.STUDIO_KV_PREFIX ?? 'kv',
   kv,
   params,
   // Channels ride on the params pipeline: same manifest schema, echo tracking and CAS restores. The
@@ -161,7 +160,7 @@ try {
   cleanup = typeof ret === 'function' ? ret : mod.deactivate ? () => mod.deactivate(ctx) : null;
   await params.start(); // replay the parameters (initial), then apply every write
   await settle(); // everything activate() published goes out before "ready"
-  bus.token(`ext/${info.id}/ready/${process.pid}`);
+  bus.announce();
 } catch (err) {
   console.error(`activation failed: ${err?.stack ?? err}`);
   process.exit(1);

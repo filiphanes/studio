@@ -35,6 +35,7 @@ test('data table: resize, reorder, sort and remember the setup in the layout', {
   await fsp.writeFile(
     path.join(home, 'data', 'state.json'),
     JSON.stringify({
+      format: 2,
       kv: {
         [`layout/${layoutId}`]: {
           id: layoutId,

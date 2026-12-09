@@ -1,10 +1,10 @@
 /** bus-monitor panel of the shell extension (moved from the shell's built-in panels). */
 import van from 'vanjs-core';
-import { throttle } from '@studio/ui-kit';
+import { copyText, throttle } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t } from '@studio/i18n';
 import { isInternal } from '@studio/bus';
-import { copyText, pad, useStyle } from '../common.js';
+import { pad, useStyle } from '../common.js';
 
 export const icon = 'bus'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'system';

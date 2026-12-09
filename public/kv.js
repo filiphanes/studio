@@ -1,5 +1,5 @@
 /**
- * The studio's KV: the hub's Zenoh storage at <prefix>/** (default kv/**), plus watches and the cache they keep
+ * The studio's KV: the hub's Zenoh storage at kv/**, plus watches and the cache they keep
  * (so `get` is synchronous for watched keys).
  *
  *   kv.watch(pattern, (key, value, { operation, revision, updated, initial }) => …) → unwatch()  (unwatch.ready: Promise)
@@ -22,10 +22,10 @@
  * client, shared by every watcher of that pattern. After a reconnect it reads the storage again and reports keys
  * deleted meanwhile.
  */
-import { ConsolidationMode, Duration, SampleKind, Timestamp, ZenohId } from './zenoh.js';
+import { ConsolidationMode, SampleKind, Timestamp, ZenohId } from './zenoh.js';
 import { decode, decodeSample, encodeJSON, JSON_ENCODING } from './payload.js';
 import { qos } from './qos.js';
-import { isValidKey, matchKey } from './keyexpr.js';
+import { isValidKey, kvKeyOf, kvWire, matchKey } from './keyexpr.js';
 import { newerRevision } from './revision.js';
 
 const revisionOf = (ts) => (ts ? ts.getNtp64().toString() : '');
@@ -66,15 +66,13 @@ export class Kv {
     this._request = request;
     this._watches = new Map(); // pattern → watch
     this._session = null;
-    this.prefix = 'kv';
     this._sets = new Map(); // key → { value, dirty, promise }: latest-wins writes in flight
     this._writes = new Set(); // every put and delete in flight (settled() waits for them)
   }
 
   /** Connected: (re)start every watch on this session. */
-  attach(session, prefix = 'kv') {
+  attach(session) {
     this._session = session;
-    this.prefix = prefix;
     for (const w of this._watches.values()) this._startWatch(w);
   }
 
@@ -84,11 +82,11 @@ export class Kv {
   }
 
   wire(key) {
-    return `${this.prefix}/${key}`;
+    return kvWire(key);
   }
 
   keyOf(wire) {
-    return wire.startsWith(this.prefix + '/') ? wire.slice(this.prefix.length + 1) : null;
+    return kvKeyOf(wire);
   }
 
   get(key) {
@@ -213,7 +211,7 @@ export class Kv {
       session
         .get(this.wire(pattern), {
           consolidation: ConsolidationMode.NONE,
-          timeout: Duration.milliseconds.of(timeout),
+          timeout,
           handler: [
             (reply) => {
               const r = reply.result();

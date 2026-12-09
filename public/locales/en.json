@@ -178,7 +178,7 @@
   "layout.audio-engineer": "Audio Engineer",
   "layout.worship": "Worship",
   "bus.zenoh": "Zenoh: {url} (router {zid})",
-  "bus.zenohKv": "KV storage: {prefix}",
+  "bus.zenohNamespace": "Session namespace: {namespace}",
   "common.prevTitle": "Previous",
   "common.nextTitle": "Next",
   "common.blankTitle": "Blank output, keep position",

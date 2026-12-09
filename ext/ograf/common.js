@@ -6,6 +6,7 @@
  */
 import { linkRecords, linkTargets, onSchemasChange } from '@studio/schemas';
 import { parseLink } from '@studio/link';
+import { copyText } from '@studio/ui-kit';
 import { dataKey, linkKey, paramKey, watchRenderers, watchRendererState } from './state.js';
 
 export const RENDERER_PAGE = '/ext/ograf/renderer.html';
@@ -287,28 +288,9 @@ export function draggedGraphic(e) {
   return id ? { graphic: id } : null;
 }
 
-/** Copy text, with a toast. No dialog: a refused clipboard API falls back to a selected textarea. */
+/** Copy text (ui-kit's copyText), with a toast. */
 export async function copy(ctx, text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    ctx.toast?.(ctx.t('copied', { text }), 'info');
-    return;
-  } catch {
-    /* not allowed (insecure context, permission): fall through */
-  }
-  const ta = document.createElement('textarea');
-  ta.value = text;
-  ta.setAttribute('readonly', '');
-  ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
-  document.body.append(ta);
-  ta.select();
-  let ok = false;
-  try {
-    ok = document.execCommand('copy');
-  } catch {
-    ok = false;
-  }
-  ta.remove();
+  const ok = await copyText(text);
   ctx.toast?.(ok ? ctx.t('copied', { text }) : ctx.t('copyFailed', { text }), ok ? 'info' : 'warn');
 }
 

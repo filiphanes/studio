@@ -43,6 +43,7 @@ test('schema table editing: inline scalars, record form popover and writable-onl
   await fsp.writeFile(
     path.join(home, 'data', 'state.json'),
     JSON.stringify({
+      format: 2,
       savedAt: new Date().toISOString(),
       kv: {
         [`layout/${layoutId}`]: { id: layoutId, name: 'Schema edit', order: 9, tree },

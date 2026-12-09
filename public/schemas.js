@@ -74,7 +74,7 @@ export function linkTargets(kv) {
     const translate = schemaT(rec.extId);
     const title = extensionTitle(rec.extId);
     return recordKeys(kv, rec).map(({ key, channel }) => ({
-      liveKey: key,
+      liveKey: `kv/${key}`,
       label: rec.pattern.includes('*') && channel?.name ? `${title} · ${channel.name}` : title,
       fields: rec.fields.map((f) => {
         const label = f.titleKey ? translate(f.titleKey) : null; // a derived key may have no catalog entry

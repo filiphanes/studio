@@ -299,10 +299,6 @@ pub fn write_payload(root: &Path, dst: &Path) -> Result<(usize, usize)> {
     let local_bins: Vec<PathBuf> = fs::read_dir(root.join("ext"))
         .map(|dir| dir.flatten().map(|e| e.path()).filter(|p| p.join("install.mjs").is_file()).map(|p| p.join("bin")).collect())
         .unwrap_or_default();
-    // The vendored npm packages are not tracked: a fresh clone has none, and an app without the Zenoh client is broken.
-    if !root.join("public/vendor/node_modules/@eclipse-zenoh/zenoh-ts/dist/index.js").exists() {
-        bail!("public/vendor/node_modules is missing zenoh-ts: run `node public/vendor/fetch.mjs`");
-    }
     let mut list: Vec<(PathBuf, String)> = Vec::new();
     fn walk(dir: &Path, as_: &str, local_bins: &[PathBuf], list: &mut Vec<(PathBuf, String)>) -> Result<()> {
         for entry in fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
@@ -310,13 +306,12 @@ pub fn write_payload(root: &Path, dst: &Path) -> Result<(usize, usize)> {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
             let kind = entry.file_type()?;
-            let skip = if name == "node_modules" {
-                // only the vendored browser/Node packages ship
-                !path.ends_with(Path::new("public").join("vendor").join("node_modules"))
-            } else {
-                // A build folder (cargo marks its target folders with CACHEDIR.TAG) never ships.
-                local_bins.contains(&path) || name.starts_with('.') || name == "__pycache__" || (kind.is_dir() && path.join("CACHEDIR.TAG").exists())
-            };
+            // node_modules and build folders (cargo marks its target folders with CACHEDIR.TAG) never ship.
+            let skip = name == "node_modules"
+                || local_bins.contains(&path)
+                || name.starts_with('.')
+                || name == "__pycache__"
+                || (kind.is_dir() && path.join("CACHEDIR.TAG").exists());
             if skip {
                 continue;
             }

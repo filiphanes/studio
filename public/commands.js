@@ -4,7 +4,7 @@
  *
  *   Commands   { id, keys:[combo], scope:'global'|'panel' }.
  *              The things a station operator can do: "Hide / show lyrics", "Next verse", "Blackout", "Maximize area".
- *              Extensions declare theirs in their manifests; panel-ctx.js defines them while the backend runs, so
+ *              Extensions declare theirs in their manifests; panel-ctx.js defines them while the backend is online, so
  *              they are listed even when no panel is open; the shell and panels define their own with define(). Titles and descriptions are
  *              locale keys `commands.<id>[.description]` in the extension's catalog, not data in KV.
  *   Handlers   handle(id, fn, { element, extension }) attaches the behaviour (ctx.commands.handle scopes it to

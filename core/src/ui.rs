@@ -1,8 +1,7 @@
 //! UI delivery: what the shell and extension pages need on top of plain files.
 //!
 //!   - Every HTML page gets public/importmap.json (the shell, output pages, renderer pages), so @studio/*,
-//!     vanjs-core and the vendored Zenoh client resolve the same everywhere. Pages with their own map are left alone.
-//!   - The vendored packages in public/vendor/node_modules are served (node_modules is refused everywhere else).
+//!     and vanjs-core resolve the same everywhere. Pages with their own map are left alone.
 //!   - Layout URLs (/worship, /td-desk …) are client-side routes: they get the shell.
 use crate::http::{etag_of, resolve_static, send_text, serve_bytes, serve_file};
 use crate::hub::Hub;
@@ -28,8 +27,7 @@ pub async fn serve_public(hub: &Hub, req: &HeaderMap, head: bool, path: &str) ->
             p = "/index.html".into();
         }
     }
-    let vendored = p.starts_with("/vendor/node_modules/");
-    serve(hub, req, head, &public, &p, "", vendored).await
+    serve(hub, req, head, &public, &p, "").await
 }
 
 /// /ext/<id>/<rest>: the extension's files except its backend source; manifest.json is the resolved one.
@@ -42,11 +40,11 @@ pub async fn serve_extension(hub: &Hub, req: &HeaderMap, head: bool, id_and_rest
         return serve_bytes(req, head, Path::new("manifest.json"), &etag, body.to_vec());
     }
     let Some((dir, deny)) = hub.ext.static_dir(id) else { return send_text(404, &format!("unknown extension {id:?}")) };
-    serve(hub, req, head, &dir, rest, &deny, false).await
+    serve(hub, req, head, &dir, rest, &deny).await
 }
 
-async fn serve(hub: &Hub, req: &HeaderMap, head: bool, base: &Path, rel: &str, deny: &str, allow_node_modules: bool) -> Response<Body> {
-    let Some((file, md)) = resolve_static(base, rel, deny, allow_node_modules) else { return send_text(404, "Not Found") };
+async fn serve(hub: &Hub, req: &HeaderMap, head: bool, base: &Path, rel: &str, deny: &str) -> Response<Body> {
+    let Some((file, md)) = resolve_static(base, rel, deny) else { return send_text(404, "Not Found") };
     if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("html")) {
         if let Some((page, etag)) = with_import_map(hub, &file, &md) {
             return serve_bytes(req, head, &file, &etag, page);

@@ -33,6 +33,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   await fsp.writeFile(
     path.join(home, 'data', 'state.json'),
     JSON.stringify({
+      format: 2,
       kv: {
         'layout/shell-test': {
           id: 'shell-test',
@@ -183,10 +184,10 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   // A served command replies.
   assert.equal(await page.eval(`(async () => (await import('/bus-client.js')).bus.request('command/media/stop', 'program'))()`), null);
   // A disabled extension's commands disappear at once, and come back with it.
-  await bus.request('hub/ext/toggle', { id: 'media', enabled: false });
+  await bus.kv.put('config/ext/media', { enabled: false });
   await until(async () => !(await hasCommand('media.playPause')), { what: 'commands of a disabled extension removed' });
   assert.equal(await catalog(`x.extensionPanel('media/media')`), null, 'the cached panel catalog drops a disabled extension at once');
-  await bus.request('hub/ext/toggle', { id: 'media', enabled: true });
+  await bus.kv.put('config/ext/media', { enabled: true });
   await until(() => hasCommand('media.playPause'), { timeout: 20_000, what: 'commands back once the backend runs' });
   assert.ok(await catalog(`x.extensionPanel('media/media')`), 'the panel catalog includes the extension again');
 

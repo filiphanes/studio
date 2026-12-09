@@ -3,8 +3,6 @@
 [workspace]
 # The release tool (core/release) shares this lock file and target folder.
 members = [".", "release"]
-# Patched third-party crates (see vendor/README.md): path dependencies, not members.
-exclude = ["vendor"]
 
 # The project's version: the hub reports it, and the release tool names the archives and checks v* tags by it.
 [workspace.package]
@@ -19,10 +17,8 @@ publish = false
 
 [dependencies]
 zenoh = { version = "=1.10.2", features = ["unstable", "internal", "plugins", "shared-memory"] }
-zenoh-ext = { version = "=1.10.2", features = ["unstable"] }
 zenoh-config = "=1.10.2"
 zenoh-plugin-trait = "=1.10.2"
-zenoh-plugin-remote-api = { version = "=1.10.2", default-features = false }
 zenoh-plugin-storage-manager = { version = "=1.10.2", default-features = false }
 zenoh-plugin-rest = { version = "=1.10.2", default-features = false }
 tokio = { version = "1", features = ["full"] }
@@ -62,7 +58,3 @@ payload = []
 lto = "thin"
 codegen-units = 4
 strip = true
-
-# zenoh-plugin-remote-api 1.10.2 with a batching WebSocket writer (vendor/README.md).
-[patch.crates-io]
-zenoh-plugin-remote-api = { path = "vendor/zenoh-plugin-remote-api" }

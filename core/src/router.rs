@@ -1,11 +1,12 @@
 //! The bus: a real Zenoh router inside the hub process, with its plugins linked statically.
 //!
-//!   remote_api       the WebSocket every zenoh-ts client uses (browsers, Node backends)
-//!   storage_manager  the KV: one memory storage on <kv prefix>/** (complete, so it answers for every key)
+//!   storage_manager  the KV: one memory storage on kv/** (complete, so it answers for every key)
 //!   rest             curl GET/PUT/DELETE on any key expression (optional)
 //!
-//! Native clients (the Rust engine, zenoh-pico devices, the Zenoh CLI tools) and other hubs connect over TCP. The
-//! hub itself opens an in-process session on the same runtime.
+//! Every client speaks the native protocol: browsers over the router's WebSocket listener (zenoh-link-ws, one batch
+//! per binary message) or WebTransport (webtransport.rs pipes it into TCP); Node backends, the Rust engine,
+//! zenoh-pico devices, the Zenoh CLI tools and other hubs over TCP or UDP. The hub itself opens an in-process
+//! session on the same runtime.
 use crate::config::Config;
 use anyhow::{Context, Result, anyhow};
 use serde_json::json;
@@ -23,11 +24,14 @@ fn listen_host(host: &str) -> String {
     if host.contains(':') { format!("[{host}]") } else { host.to_string() }
 }
 
-/// The router's listen endpoints: TCP for every client, plus UDP for native clients (and hub-to-hub links)
-/// when a UDP port is configured. The remote API (browsers, Node backends) is WebSocket over TCP regardless.
-pub fn listen_endpoints(host: &str, tcp_port: u16, udp_port: u16) -> Vec<String> {
+/// The router's listen endpoints: TCP for every client, WebSocket for browsers (when a port is configured), plus UDP
+/// for native clients (and hub-to-hub links) when a UDP port is configured.
+pub fn listen_endpoints(host: &str, tcp_port: u16, ws_port: u16, udp_port: u16) -> Vec<String> {
     let host = listen_host(host);
     let mut out = vec![format!("tcp/{host}:{tcp_port}")];
+    if ws_port != 0 {
+        out.push(format!("ws/{host}:{ws_port}"));
+    }
     if udp_port != 0 {
         out.push(format!("udp/{host}:{udp_port}"));
     }
@@ -36,13 +40,12 @@ pub fn listen_endpoints(host: &str, tcp_port: u16, udp_port: u16) -> Vec<String>
 
 pub fn zenoh_config(cfg: &Config) -> Result<serde_json::Value> {
     let host = listen_host(&cfg.zenoh_host);
-    let listen = listen_endpoints(&cfg.zenoh_host, cfg.zenoh_port, cfg.udp_port);
+    let listen = listen_endpoints(&cfg.zenoh_host, cfg.zenoh_port, cfg.ws_port, cfg.udp_port);
     let mut plugins = json!({
-        "remote_api": { "websocket_port": format!("{}:{}", host, cfg.ws_port) },
         "storage_manager": {
             "storages": {
                 "kv": {
-                    "key_expr": format!("{}/**", cfg.kv_prefix),
+                    "key_expr": format!("{}/**", crate::config::KV_PREFIX),
                     "volume": { "id": "memory" },
                     "complete": true,
                 }
@@ -83,6 +86,11 @@ pub fn zenoh_config(cfg: &Config) -> Result<serde_json::Value> {
         out["connect"] = json!({ "endpoints": cfg.connect });
     }
     out["plugins"] = plugins;
+    // The namespace is how a hub isolates (or shares) its whole key space with clients and other hubs: it is
+    // applied by every session, so it must not be dropped by the overlay.
+    if let Some(ns) = &cfg.namespace {
+        out["namespace"] = json!(ns);
+    }
     Ok(out)
 }
 
@@ -117,7 +125,6 @@ pub async fn start(cfg: &Config) -> Result<Router> {
     let text = zenoh_config(cfg)?.to_string();
     let config = zenoh::Config::from_json5(&text).map_err(|e| anyhow!("zenoh config: {e}"))?;
     let mut plugins = PluginsManager::static_plugins_only();
-    plugins.declare_static_plugin::<zenoh_plugin_remote_api::RemoteApiPlugin, &str>("remote_api", true);
     plugins.declare_static_plugin::<zenoh_plugin_storage_manager::StoragesPlugin, &str>("storage_manager", true);
     if cfg.rest_port != 0 {
         plugins.declare_static_plugin::<zenoh_plugin_rest::RestPlugin, &str>("rest", true);
@@ -131,7 +138,7 @@ pub async fn start(cfg: &Config) -> Result<Router> {
 /// Waits until the KV storage answers: writes `<prefix>/hub/started` and reads it back. The record stays as the
 /// hub's start marker ({ version, startedAt }).
 pub async fn wait_for_storage(session: &zenoh::Session, cfg: &Config) -> Result<()> {
-    let key = cfg.kv_key("hub/started");
+    let key = format!("{}/hub/started", crate::config::KV_PREFIX);
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
     let value = json!({ "version": cfg.version, "startedAt": started }).to_string();
     for _ in 0..100 {
@@ -155,9 +162,9 @@ mod tests {
 
     #[test]
     fn udp_is_an_optional_extra_listener() {
-        assert_eq!(listen_endpoints("127.0.0.1", 7447, 0), vec!["tcp/127.0.0.1:7447"]);
-        assert_eq!(listen_endpoints("127.0.0.1", 7447, 7448), vec!["tcp/127.0.0.1:7447", "udp/127.0.0.1:7448"]);
-        assert_eq!(listen_endpoints("::", 7447, 7447), vec!["tcp/[::]:7447", "udp/[::]:7447"]);
+        assert_eq!(listen_endpoints("127.0.0.1", 7447, 0, 0), vec!["tcp/127.0.0.1:7447"]);
+        assert_eq!(listen_endpoints("127.0.0.1", 7447, 0, 7448), vec!["tcp/127.0.0.1:7447", "udp/127.0.0.1:7448"]);
+        assert_eq!(listen_endpoints("::", 7447, 10000, 7447), vec!["tcp/[::]:7447", "ws/[::]:10000", "udp/[::]:7447"]);
     }
 
     #[test]

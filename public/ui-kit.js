@@ -336,6 +336,32 @@ export function promptPopover(anchor, { label = '', value = '', okLabel = 'OK', 
   });
 }
 
+/**
+ * Copy text to the clipboard → whether it worked. A refused clipboard API (a plain-HTTP LAN page, a denied
+ * permission) falls back to copying a selected, invisible textarea.
+ */
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    /* fall back to a selection copy */
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.cssText = 'position:fixed;inset:0;opacity:0;pointer-events:none';
+  document.body.append(area);
+  area.select();
+  try {
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    area.remove();
+  }
+}
+
 /** Run at most once per `ms`; a call during the wait schedules one trailing run. */
 export function throttle(fn, ms) {
   let timer = null;

@@ -2,6 +2,7 @@
   "private": true,
   "type": "module",
   "imports": {
-    "#link": "./public/link.js"
+    "#link": "./public/link.js",
+    "#keyexpr": "./public/keyexpr.js"
   }
 }

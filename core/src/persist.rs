@@ -7,8 +7,8 @@
 //! keymap/<command id> is the operator's key override for one command ([combo], [] unbinds it).
 //! channel/<ext>/<id> are the channels operators create: user configuration, so they persist like config.
 //!
-//! state.json from the NATS era (keys with "." separators, no "format") is migrated once on load, its addresses
-//! included (migrate.rs); the original file is kept next to it as state.json.v1.
+//! A state.json of another format (the NATS era's had dotted keys and no "format") is not read: it is moved aside
+//! to state.json.v<format> and the hub starts with an empty state.
 use crate::keyexpr::{covers, is_valid_kv_key};
 use crate::kv::Kv;
 use crate::payload::as_json;
@@ -65,10 +65,8 @@ impl Persist {
         }
     }
 
-    /// Reads state.json (migrating a v1 file once) and restores the core prefixes into the KV.
-    /// `namespaces`: the top-level names an address may start with (core prefixes and extension folders), for
-    /// the migration of addresses inside values.
-    pub async fn load(&self, namespaces: &[String]) {
+    /// Reads state.json and restores the core prefixes into the KV.
+    pub async fn load(&self) {
         let raw = match std::fs::read(&self.file) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
@@ -79,22 +77,14 @@ impl Persist {
             Err(e) => return warn!("could not read {}: {e}", self.file.display()),
         };
         let format = doc.get("format").and_then(Value::as_u64).unwrap_or(1);
-        let mut kv: Map<String, Value> = doc.get("kv").and_then(Value::as_object).cloned().unwrap_or_default();
-        if format < FORMAT {
-            let backup = self.file.with_extension("json.v1");
-            if !backup.exists() {
-                if let Err(e) = std::fs::write(&backup, &raw) {
-                    return warn!("could not back up {} before migrating it: {e}", self.file.display());
-                }
-            }
-            // The saved keys name their namespaces too, so an extension that is not installed now still counts.
-            let mut known: Vec<String> = namespaces.to_vec();
-            known.extend(kv.keys().filter_map(|k| k.split('.').next()).map(String::from));
-            known.sort();
-            known.dedup();
-            kv = crate::migrate::migrate_state(kv, &known);
-            info!("migrated {} to key expressions (the original is {})", self.file.display(), backup.display());
+        if format != FORMAT {
+            let aside = self.file.with_extension(format!("json.v{format}"));
+            return match std::fs::rename(&self.file, &aside) {
+                Ok(()) => warn!("{} is format {format}, not {FORMAT}: moved to {}, starting with an empty state", self.file.display(), aside.display()),
+                Err(e) => warn!("{} is format {format}, not {FORMAT}, and could not be moved aside: {e}", self.file.display()),
+            };
         }
+        let kv: Map<String, Value> = doc.get("kv").and_then(Value::as_object).cloned().unwrap_or_default();
         let mut n = 0;
         let mut restore = Vec::new();
         {
@@ -114,9 +104,6 @@ impl Persist {
             if self.kv.put_raw(&key, bytes).await.is_ok() {
                 n += 1;
             }
-        }
-        if format < FORMAT {
-            self.save(); // write the migrated file at once: the next start reads format 2
         }
         info!("restored {n} persisted KV entries from {}", self.file.file_name().unwrap_or_default().to_string_lossy());
     }

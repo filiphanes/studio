@@ -6,7 +6,7 @@
  *   loadPanelModule(def, { force })   import the panel's ES module (locales first, rev cache-busting)
  *   createExtendContext({ shell, layoutScope })  the ctx factory the layout engine runs panels with; `layoutScope()` names
  *                                     the layout whose selection the panels share (public/selection.js)
- *   wireCommands()                    shortcut persistence + the declared commands of running backends
+ *   wireCommands()                    shortcut persistence + the declared commands of online backends
  *
  * Panels and commands come from the extensions' manifests and status records (public/extensions.js), never from
  * KV records of their own: what a disabled or crashed extension offered simply disappears. There is no built-in
@@ -19,7 +19,7 @@ import * as i18n from '@studio/i18n';
 import * as presenter from '@studio/presenter';
 import * as uiKit from '@studio/ui-kit';
 import van from 'vanjs-core';
-import { commandTitle, contributions, extensionCommands, extensionInfo, extensionPanel, extensionPanels, extensionsReady, onExtensionsChange } from './extensions.js';
+import { commandTitle, contributions, extensionCommands, extensionInfo, extensionOnline, extensionPanel, extensionPanels, extensionsReady, onExtensionsChange } from './extensions.js';
 import { DEFAULT_PALETTE, setPaletteStore } from './color-picker.js';
 import { scopedSelection, selectionFor } from './selection.js';
 import { stationId, stationName } from './station.js';
@@ -147,13 +147,14 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
       const done = value === undefined ? scope.kv.delete(key) : latest ? scope.kv.set(key, value) : scope.kv.put(key, value, { expect });
       return done.catch((err) => toast(typeof message === 'function' ? message(err) : (message ?? err.message), 'error'));
     };
-    // The owning backend's online state: `ext/<id>` says whether the hub has its process running. Panels render
-    // their offline state from this instead of guessing from a failed request or watching the record themselves.
+    // The owning backend's online state: its service token (svc/<id>/<zid>, extensionOnline); `status` is the
+    // hub's record (`ext/<id>`: restarts, lastError). Panels render their offline state from this instead of guessing
+    // from a failed request or watching either themselves.
     const info = def.extension ? extensionInfo(def.extension) : null;
     const hasBackend = !!info?.hasBackend;
     let backendRecord = def.extension ? (bus.kv.get(`ext/${def.extension}`) ?? null) : null;
     const backendListeners = new Set();
-    const backendOnline = () => !hasBackend || (bus.status === 'online' && backendRecord?.enabled !== false && backendRecord?.status === 'running');
+    const backendOnline = () => !hasBackend || (bus.status === 'online' && extensionOnline(def.extension));
     const backendChanged = () => {
       for (const fn of [...backendListeners]) fn(backendOnline(), backendRecord);
     };
@@ -163,6 +164,13 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
         backendChanged();
       });
       scope.on('status', backendChanged);
+      let was = backendOnline();
+      const offOnline = onExtensionsChange((id) => {
+        if (id !== def.extension || backendOnline() === was) return;
+        was = backendOnline();
+        backendChanged();
+      });
+      ctx.addDisposer(offOnline);
     }
     const backend = {
       get online() {
@@ -341,7 +349,7 @@ const COMMAND_TIMEOUT = 4000;
 const backendCommands = new Map(); // command id → { json, release }
 
 /**
- * Define the declared commands of running backends and drop the others. Running one is a request on
+ * Define the declared commands of online backends and drop the others. Running one is a request on
  * `command.<ext>.<id>`, served by the extension backend: the reply confirms it, and a failure (no backend, a
  * timeout, the command's own error) is toasted, so an operator's GO never disappears silently. A panel handler
  * (context adapter) takes precedence when present.

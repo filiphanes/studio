@@ -34,7 +34,7 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
   for (const [name, fill] of [['a', '#d00'], ['b', '#0a0'], ['c', '#00d'], ['d', '#888']]) await fsp.writeFile(path.join(media, 'show', `${name}.svg`), svg(fill));
   const tree = { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'media/media' }], activePanel: 't1' };
   await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-  await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ savedAt: new Date().toISOString(), kv: { 'layout.media-test': { id: 'media-test', name: 'Media test', order: 9, tree } } }));
+  await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, savedAt: new Date().toISOString(), kv: { 'layout/media-test': { id: 'media-test', name: 'Media test', order: 9, tree } } }));
 
   const PORT = await freePort();
   let log = '';
@@ -109,7 +109,7 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
   const rec = await bus.kv.fetch('rundown/list/show');
   assert.equal(rec.name, 'show');
   assert.equal(rec.loop, true, 'a playlist loops');
-  assert.match(rec.items[0].actions[0].address, /^media\/\w+\/file$/, 'a Media cue: GO plays it on the channel too');
+  assert.match(rec.items[0].actions[0].key, /^kv\/media\/\w+\/file$/, 'a Media cue: GO plays it on the channel too');
   assert.equal(await bus.kv.fetch('rundown/active'), 'service', 'making a playlist does not change the show');
   await until(() => page.eval(`${cardNamed('show', 'md-playlist')}?.querySelector('.sc-card-sub').textContent === '4 items · loops'`), { what: 'the playlist card at the top level' });
   await page.eval(`${cardNamed('show', 'md-playlist')}.click()`);

@@ -10,7 +10,7 @@
  * No value is an empty payload (null). The lenient reading means `z_put -k event/x/y -p hello` or
  * `curl -X PUT -d lyrics …/hub/ext/restart` arrives as the string it looks like.
  */
-import { Encoding } from './vendor/node_modules/@eclipse-zenoh/zenoh-ts/dist/index.js';
+import { Encoding } from './zenoh-native/types.js';
 
 const td = new TextDecoder();
 const tdStrict = new TextDecoder('utf-8', { fatal: true });
@@ -45,7 +45,7 @@ function lenient(bytes) {
   }
 }
 
-/** The media type of an encoding (a zenoh-ts Encoding or its string), lower-case, without schema/parameters. */
+/** The media type of an encoding (a Zenoh Encoding or its string), lower-case, without schema/parameters. */
 export function mediaType(encoding) {
   if (!encoding) return '';
   const s = typeof encoding === 'string' ? encoding : encoding.toString();
@@ -85,7 +85,7 @@ function sameBytes(a, b) {
   return true;
 }
 
-/** Decode a zenoh-ts Sample (once per sample, however many subscriptions it reaches). */
+/** Decode a Zenoh Sample (once per sample, however many subscriptions it reaches). */
 export function decodeSample(sample, key = sample.keyexpr().toString()) {
   const bytes = sample.payload().toBytes();
   if (!bytes?.length) return null;

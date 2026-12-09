@@ -6,10 +6,10 @@
 //!   watch.rs     polling the folder for hot reload
 //!
 //! Nothing an extension declares is copied into KV: browsers read the resolved manifest (/ext/<id>/manifest.json)
-//! once per rev and derive panels, outputs and commands from it plus the status record.
+//! once per rev and derive panels, outputs and commands from it plus the status record and the ready tokens.
 //!
 //! Backends are plain Zenoh clients of the hub router, in any language. Their contract: environment variables
-//! (child_env), a liveliness token ext/<id>/ready/<pid> once up, ext/<id>/shutdown (a put) or stdin EOF to stop,
+//! (child_env), the liveliness token svc/<id>/<zid> (its service name) once up, ext/<id>/shutdown (a put) or stdin EOF to stop,
 //! the queryable ext/<id>/http for HTTP mounts. KV written here: ext/<id> (the status record everyone reads) and
 //! config/ext/<id> ({ enabled }).
 use crate::config::Config;
@@ -135,27 +135,23 @@ impl Manager {
         self.exts.lock().unwrap().contains_key(id)
     }
 
-    pub fn ext_names(&self) -> Vec<String> {
-        let Ok(entries) = std::fs::read_dir(&self.cfg.ext_dir) else { return Vec::new() };
-        entries.flatten().filter(|e| e.path().join("manifest.json").exists()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()
-    }
-
     pub async fn init(&self) -> anyhow::Result<()> {
         std::fs::create_dir_all(&self.cfg.ext_dir)?;
-        // Readiness: a backend declares ext/<id>/ready/<pid> once activated; the token goes away with its session.
+        // Readiness: a backend declares its service token svc/<id>/<zid> once activated; it goes with its session.
+        // Other services (the hub's own, browser pages) name no extension and are ignored.
         let me = self.me.clone();
         let ready = self
             .session
             .liveliness()
-            .declare_subscriber("ext/*/ready/*")
+            .declare_subscriber("svc/*/*")
             .history(true)
             .callback(move |s| {
                 if s.kind() != SampleKind::Put {
                     return;
                 }
                 let parts: Vec<&str> = s.key_expr().as_str().split('/').collect();
-                if let (Some(m), [_, id, _, pid]) = (me.upgrade(), parts.as_slice()) {
-                    m.on_ready(id, pid.parse().unwrap_or(0));
+                if let (Some(m), [_, id, _]) = (me.upgrade(), parts.as_slice()) {
+                    m.on_ready(id);
                 }
             })
             .await
@@ -175,7 +171,7 @@ impl Manager {
     }
 
     /// Follows config/ext/* so a write takes effect at once: a client writing the key directly starts or stops
-    /// the extension, as the toggle does. Changes go to one worker, applied in arrival order.
+    /// the extension (enabling is this write, from the Extensions panel or any client). Changes go to one worker, applied in arrival order.
     async fn watch_config(&self) {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         let me = self.me.clone();
@@ -216,6 +212,13 @@ impl Manager {
         let next = enabled_value(&ext.id, &st.manifest, enabled);
         let changed = next != st.enabled;
         st.enabled = next;
+        if changed {
+            // An operator's enable starts afresh, not after the backoff a crash loop built up.
+            if let Some(s) = &st.sup {
+                s.reset_backoff();
+            }
+            info!("extension {id} {}", if next { "enabled" } else { "disabled" });
+        }
         changed.then(|| id.to_string())
     }
 
@@ -472,28 +475,6 @@ impl Manager {
         self.exts.lock().unwrap().get(id).cloned().ok_or_else(|| crate::services::NotFound(format!("unknown extension {id:?}")).into())
     }
 
-    pub async fn toggle(&self, id: &str, enabled: bool) -> anyhow::Result<()> {
-        let ext = self.get(id)?;
-        if id == SHELL && !enabled {
-            anyhow::bail!("the {id} extension holds the Extensions panel and cannot be disabled");
-        }
-        let key = format!("config/ext/{id}");
-        let mut cfg = self.kv.get(&key).await.and_then(|v| v.as_object().cloned()).unwrap_or_default();
-        cfg.insert("enabled".into(), json!(enabled));
-        self.kv.put(&key, &Value::Object(cfg)).await?;
-        let sup = {
-            let mut st = ext.st.lock().unwrap();
-            st.enabled = enabled_value(id, &st.manifest, Some(enabled));
-            st.sup.clone()
-        };
-        if let Some(s) = sup {
-            s.reset_backoff();
-        }
-        info!("extension {id} {}", if enabled { "enabled" } else { "disabled" });
-        self.apply(&ext, false).await;
-        Ok(())
-    }
-
     pub async fn restart(&self, id: &str) -> anyhow::Result<()> {
         let ext = self.get(id)?;
         let (has_backend, enabled) = {
@@ -746,24 +727,24 @@ impl Manager {
             ("STUDIO_EXTENSION".into(), info.to_string()),
             ("STUDIO_ZENOH_URL".into(), format!("tcp/127.0.0.1:{}", c.zenoh_port)),
             ("STUDIO_ZENOH_WS_URL".into(), format!("ws/127.0.0.1:{}", c.ws_port)),
-            ("STUDIO_KV_PREFIX".into(), c.kv_prefix.clone()),
+            ("STUDIO_NAMESPACE".into(), c.namespace.clone().unwrap_or_default()),
             ("STUDIO_FILES_DIR".into(), c.files_dir.to_string_lossy().into_owned()),
             ("STUDIO_FILES_TOKEN".into(), self.files_token(&ext.id)),
             ("STUDIO_HTTP_URL".into(), format!("http://127.0.0.1:{}", c.port)),
             ("STUDIO_HOME".into(), c.home.to_string_lossy().into_owned()),
         ]);
         if c.udp_port != 0 {
-            // A native backend may use the UDP link instead of TCP (the Node SDK cannot: zenoh-ts is WebSocket).
+            // A native backend may use the UDP link instead of TCP (the Node SDK uses it too, when set).
             env.push(("STUDIO_ZENOH_UDP_URL".into(), format!("udp/127.0.0.1:{}", c.udp_port)));
         }
         env
     }
 
-    fn on_ready(&self, id: &str, pid: u32) {
+    fn on_ready(&self, id: &str) {
         let Some(ext) = self.exts.lock().unwrap().get(id).cloned() else { return };
         let recovered = {
             let mut st = ext.st.lock().unwrap();
-            if (st.status != "starting" && st.status != "restarting") || (pid != 0 && st.pid != 0 && pid != st.pid) {
+            if st.status != "starting" && st.status != "restarting" {
                 return;
             }
             let recovered = st.status == "restarting";

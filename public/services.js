@@ -1,21 +1,23 @@
 /**
- * Services on Zenoh queryables (core/src/services.rs is the Rust half): each client is one service, every serve()
- * an endpoint, a queryable on its key expression, with stats. A service answers its own info and live stats at
- * svc/<name>/<instance>, so `get svc/**` (listServices) lists every service in the studio, the hub's included.
+ * Services on Zenoh queryables (core/src/services.rs is the Rust half): every serve() is a plain queryable on its key
+ * expression, and a service is only a name for one session, the liveliness token svc/<name>/<session zid>, held
+ * while the client serves something, or from announce() on for good. A deferred service (`deferred: true`, an
+ * extension backend) declares it only at announce(): the token is then also the backend's ready signal. The router's admin space lists every queryable with the session that declared
+ * it (@/<router>/router/queryable/<key> → { clients: [zid] }), so listServices joins the two; nothing else is
+ * announced or counted.
  *
- *   const services = new Services({ name, version, description })
+ *   const services = new Services({ name })
  *   services.attach(session, zid) / detach()          (on connect / disconnect; zid = the session's Zenoh ID)
  *   const stop = services.serve(key, fn)             fn(data, key) → result; throw to fail (err.code = code)
  *   await stop.ready                                 the queryable is declared at the hub
- *   await listServices(session)                      [{ name, id, version, description, endpoints: [{ name, key,
- *                                                     num_requests, num_errors, average_processing_time, last_error }] }]
+ *   await listServices(session)                      [{ name, id, endpoints: [{ key }] }]
  *   replyError(replyError)                           the Error an error reply carries
  *
  * Replies are JSON (raw bytes as application/octet-stream); a failure is a Zenoh error reply whose payload is
  * { message, code } (code: an HTTP-style status). Every server of a key receives each request (two renderer pages
  * both execute) and the first reply wins.
  */
-import { ConsolidationMode, Duration } from './zenoh.js';
+import { ConsolidationMode } from './zenoh.js';
 import { decode, encodePayload, JSON_ENCODING } from './payload.js';
 import { isValidKey } from './keyexpr.js';
 
@@ -28,34 +30,63 @@ export function replyError(err) {
   return Object.assign(new Error(typeof v === 'string' && v ? v : 'request failed'), { code: 500 });
 }
 
-/** Every service in the studio, with live stats. */
-export async function listServices(session, { timeout = 800 } = {}) {
+const ADMIN_QUERYABLES = '@/*/router/queryable/**';
+/** A Zenoh id as text, without the leading zeros some spellings keep. */
+const zidText = (z) => String(z).toLowerCase().replace(/^0+/, '');
+
+/** Collects every reply of a get (or a liveliness get) until it is done. */
+function collect(get, key, timeout) {
   const out = [];
-  await new Promise((resolve, reject) => {
-    session
-      .get('svc/**', {
+  return new Promise((resolve, reject) => {
+    Promise.resolve(
+      get(key, {
         consolidation: ConsolidationMode.NONE,
-        timeout: Duration.milliseconds.of(timeout),
+        timeout,
         handler: [
           (reply) => {
             const r = reply.result();
-            if (typeof r.keyexpr !== 'function') return;
-            const info = decode(r.payload().toBytes(), r.encoding());
-            if (info && typeof info === 'object' && info.name) out.push(info);
+            if (typeof r.keyexpr === 'function') out.push(r);
           },
-          resolve,
+          () => resolve(out),
         ],
-      })
-      .catch(reject);
+      }),
+    ).catch(reject);
   });
-  return out.sort((a, b) => String(a.name).localeCompare(String(b.name)) || String(a.id).localeCompare(String(b.id)));
+}
+
+/** Every service in the studio: its name, its session and the keys it serves (from the router's admin space). */
+export async function listServices(session, { timeout = 800 } = {}) {
+  const [tokens, queryables] = await Promise.all([
+    collect((k, o) => session.liveliness().get(k, o), 'svc/**', timeout),
+    collect((k, o) => session.get(k, o), ADMIN_QUERYABLES, timeout),
+  ]);
+  const byZid = new Map(); // zid → [service]
+  for (const t of tokens) {
+    const [, name, id] = String(t.keyexpr()).split('/');
+    if (!name || !id) continue;
+    const svc = { name, id, endpoints: [] };
+    const list = byZid.get(zidText(id));
+    if (list) list.push(svc);
+    else byZid.set(zidText(id), [svc]);
+  }
+  for (const r of queryables) {
+    const key = String(r.keyexpr()).split('/').slice(4).join('/'); // @/<router>/router/queryable/<key>
+    if (!key || key.startsWith('@')) continue;
+    const info = decode(r.payload().toBytes(), r.encoding());
+    for (const zid of Array.isArray(info?.clients) ? info.clients : []) {
+      for (const svc of byZid.get(zidText(zid)) ?? []) if (!svc.endpoints.some((e) => e.key === key)) svc.endpoints.push({ key });
+    }
+  }
+  const out = [...byZid.values()].flat();
+  for (const svc of out) svc.endpoints.sort((a, b) => a.key.localeCompare(b.key));
+  return out.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 /**
  * The session's Zenoh ID, the service instance id (the hub's own service is `svc/studio-hub/<session zid>`
- * too). zenoh-ts's info() is async, the native session's is not; a session without one keeps a random id.
+ * too). info() may be sync or async; a session without one keeps a random id.
  */
 export async function sessionZid(session) {
   try {
@@ -70,52 +101,46 @@ export async function sessionZid(session) {
 }
 
 export class Services {
-  constructor({ name, version = '1.0.0', description = '' }) {
-    this.config = { name, version, description };
+  constructor({ name, deferred = false }) {
+    this.name = name;
+    this._deferred = deferred; // no token before announce()
+    this._held = false; // announce() was called: the token stays, served endpoints or not
     this.id = randomId();
-    this._endpoints = new Set(); // { key, fn, name, stats, queryable, ready, resolveReady, gen }
+    this._endpoints = new Set(); // { key, fn, queryable, ready, resolveReady, gen }
     this._session = null;
-    this._info = null; // the svc/<name>/<id> queryable
+    this._token = null; // svc/<name>/<id>, held while something is served
   }
 
-  get infoKey() {
-    return `svc/${this.config.name}/${this.id}`;
+  /** Declares the name now and holds it while the session lives (declared again after a reconnect). */
+  announce() {
+    this._held = true;
+    if (this._session) this._name(this._session);
+  }
+
+  get tokenKey() {
+    return `svc/${this.name}/${this.id}`;
   }
 
   attach(session, zid = randomId()) {
     this._session = session;
     this.id = zid; // the session's Zenoh ID: a new session is a new instance
-    this._info = null;
+    this._token = null;
+    if (this._held) this._name(session);
     for (const ep of this._endpoints) this._declare(ep);
   }
 
   detach() {
     this._session = null;
-    this._info = null;
+    this._token = null;
     for (const ep of this._endpoints) {
       ep.gen++;
       ep.queryable = null;
     }
   }
 
-  info() {
-    return {
-      ...this.config,
-      id: this.id,
-      endpoints: [...this._endpoints].map((ep) => ({
-        name: ep.name,
-        key: ep.key,
-        num_requests: ep.stats.num_requests,
-        num_errors: ep.stats.num_errors,
-        average_processing_time: ep.stats.num_requests ? Math.round(ep.stats.processing_time / ep.stats.num_requests) : 0,
-        last_error: ep.stats.last_error,
-      })),
-    };
-  }
-
   serve(key, fn) {
     if (!isValidKey(key, true)) throw new TypeError(`invalid key "${key}"`);
-    const ep = { key, fn, name: key.replace(/[^\w-]+/g, '_'), gen: 0, queryable: null, stats: { num_requests: 0, num_errors: 0, processing_time: 0, last_error: '' } };
+    const ep = { key, fn, gen: 0, queryable: null };
     ep.ready = new Promise((r) => (ep.resolveReady = r));
     this._endpoints.add(ep);
     if (this._session) this._declare(ep);
@@ -125,23 +150,22 @@ export class Services {
       ep.gen++;
       ep.queryable?.undeclare().catch(() => {});
       ep.queryable = null;
-      if (!this._endpoints.size) {
-        this._info?.then((q) => q?.undeclare()).catch(() => {});
-        this._info = null;
+      if (!this._endpoints.size && !this._held) {
+        this._token?.then((t) => t?.undeclare()).catch(() => {});
+        this._token = null;
       }
     };
     stop.ready = ep.ready;
     return stop;
   }
 
-  _announce(session) {
-    return (this._info ??= session
-      .declareQueryable(this.infoKey, {
-        handler: (query) => this._reply(query, this.infoKey, () => this.info()),
-      })
+  _name(session) {
+    return (this._token ??= session
+      .liveliness()
+      .declareToken(this.tokenKey)
       .catch((err) => {
-        console.error(`[bus] service "${this.config.name}": ${err.message}`);
-        if (this._session === session) this._info = null;
+        console.error(`[bus] service "${this.name}": ${err.message}`);
+        if (this._session === session) this._token = null;
         return null;
       }));
   }
@@ -150,7 +174,7 @@ export class Services {
     const session = this._session;
     const gen = ep.gen;
     try {
-      this._announce(session);
+      if (!this._deferred || this._held) this._name(session);
       const q = await session.declareQueryable(ep.key, { handler: (query) => this._handle(ep, query) });
       if (gen !== ep.gen || this._session !== session) return void q.undeclare().catch(() => {});
       ep.queryable = q;
@@ -160,40 +184,20 @@ export class Services {
     }
   }
 
+  /** Runs the endpoint and answers with its result or its error ({ message, code }), then finalizes the query. */
   _handle(ep, query) {
-    const start = performance.now();
-    const st = ep.stats;
-    st.num_requests++;
     const payload = query.payload();
     const data = payload ? decode(payload.toBytes(), query.encoding()) : null;
     const key = query.keyExpr().toString();
-    this._reply(
-      query,
-      ep.key.includes('*') ? key : ep.key,
-      () => ep.fn(data, key),
-      (err) => {
-        st.processing_time += (performance.now() - start) * 1e6;
-        if (err) {
-          st.num_errors++;
-          st.last_error = err.message ?? String(err);
-        }
-      },
-    );
-  }
-
-  /** Runs `work` and answers the query with its result or its error, then finalizes the query. */
-  _reply(query, replyKey, work, account) {
+    const replyKey = ep.key.includes('*') ? key : ep.key;
     Promise.resolve()
-      .then(work)
+      .then(() => ep.fn(data, key))
       .then(
-        // Accounted when the work settles, so a reply that then fails to go out still counts its processing time.
         async (out) => {
-          account?.();
-          const { data, encoding } = encodePayload(out ?? null);
-          await query.reply(replyKey, data, { encoding });
+          const { data: body, encoding } = encodePayload(out ?? null);
+          await query.reply(replyKey, body, { encoding });
         },
         async (err) => {
-          account?.(err instanceof Error ? err : new Error(String(err)));
           const code = Number.isInteger(err?.code) ? err.code : 500;
           const message = err?.message ?? String(err);
           await query.replyErr(te.encode(JSON.stringify({ message, code })), { encoding: JSON_ENCODING });
@@ -203,4 +207,3 @@ export class Services {
       .finally(() => query.finalize().catch(() => {}));
   }
 }
-

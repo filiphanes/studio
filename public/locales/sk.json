@@ -178,7 +178,7 @@
   "layout.audio-engineer": "Zvukár",
   "layout.worship": "Bohoslužba",
   "bus.zenoh": "Zenoh: {url} (router {zid})",
-  "bus.zenohKv": "KV úložisko: {prefix}",
+  "bus.zenohNamespace": "Menný priestor relácie: {namespace}",
   "common.prevTitle": "Predchádzajúci",
   "common.nextTitle": "Ďalší",
   "common.blankTitle": "Skryť výstup, zachovať pozíciu",

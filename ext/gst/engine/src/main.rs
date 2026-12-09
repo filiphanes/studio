@@ -11,7 +11,7 @@
 //!
 //! It is a Zenoh client of the hub's router (STUDIO_ZENOH_URL). It writes `gst/status` and `gst/devices`, watches
 //! the owners' status records (`ext/<id>`, idling their units), serves the `gst` service's WebRTC queryables and
-//! RTSP work, declares the liveliness token `ext/gst/ready/<pid>` once every initial replay (the owners and the
+//! RTSP work, declares its service token `svc/gst/<session zid>` (its ready signal) once every initial replay (the owners and the
 //! three spec namespaces) is in its queue, and exits cleanly on a put to `ext/gst/shutdown` or stdin EOF with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
 //!
 //! A screen output's window (`screen.rs`) is an AppKit window on macOS, and AppKit runs on the main thread, so
@@ -267,11 +267,10 @@ fn spawn_domain_watch(
 async fn engine_main() -> anyhow::Result<()> {
     let zenoh_url = std::env::var("STUDIO_ZENOH_URL")
         .context("STUDIO_ZENOH_URL is not set (the hub always passes it to a backend)")?;
-    let prefix = std::env::var("STUDIO_KV_PREFIX").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| "kv".into());
     let config = parse_config(&std::env::var("STUDIO_EXTENSION").unwrap_or_default());
-    tracing::info!(zenoh = %zenoh_url, kv = %prefix, rtsp_port = config.rtsp_port, transport_drift = config.transport_drift, "gst-host starting");
+    tracing::info!(zenoh = %zenoh_url, rtsp_port = config.rtsp_port, transport_drift = config.transport_drift, "gst-host starting");
 
-    let bus = kv::Bus::open(&zenoh_url, &prefix)
+    let bus = kv::Bus::open(&zenoh_url)
         .await
         .with_context(|| format!("cannot connect to the hub's Zenoh router at {zenoh_url}"))?;
 
@@ -377,14 +376,14 @@ async fn engine_main() -> anyhow::Result<()> {
     devices::spawn(devices_tx);
     tokio::spawn(devices::publish(bus.clone(), devices_rx));
 
-    // The readiness the hub waits for: the liveliness token ext/gst/ready/<pid>, held until the engine exits.
-    // Its pid must be this process (core/src/ext.rs).
+    // The readiness the hub waits for: the service token svc/gst/<session zid>, held until the engine exits
+    // (core/src/ext.rs; the Extensions panel lists the engine's queryables under it).
     let ready_bus = bus.clone();
     let ready_token = tokio::spawn(async move {
         if ready_rx.await.is_err() {
             return None;
         }
-        let key = format!("ext/{EXT_ID}/ready/{}", std::process::id());
+        let key = format!("svc/{EXT_ID}/{}", ready_bus.session.zid());
         match ready_bus.session.liveliness().declare_token(&key).await {
             Ok(token) => {
                 tracing::info!("ready: the initial replay is in the engine");

@@ -1,5 +1,5 @@
 /* commands.c — command/dmx/<id>, the dmx/shows and dmx/import queries,
- * show files and the svc/dmx/<instance> service info (see host.h).
+ * show files (see host.h).
  *
  * Commands write parameters like any client: go/back/off write
  * dmx/cuelist/<id>/current, blackout writes dmx/blackout, release deletes
@@ -17,27 +17,6 @@
 #include <sys/stat.h>
 
 /* ── replies ────────────────────────────────────────────────────────── */
-typedef struct {
-    const char *key;
-    long num_requests, num_errors;
-    double processing_ns;
-    char last_error[200];
-} stats_t;
-
-static stats_t g_stats[] = {
-    { "command/dmx/go", 0, 0, 0, "" },      { "command/dmx/back", 0, 0, 0, "" },
-    { "command/dmx/off", 0, 0, 0, "" },     { "command/dmx/release", 0, 0, 0, "" },
-    { "command/dmx/blackout", 0, 0, 0, "" }, { "command/dmx/save", 0, 0, 0, "" },
-    { "command/dmx/load", 0, 0, 0, "" },    { "dmx/shows", 0, 0, 0, "" },
-    { "dmx/import", 0, 0, 0, "" },
-};
-#define NSTATS (int)(sizeof g_stats / sizeof g_stats[0])
-
-static stats_t *stats_of(const char *key)
-{
-    for (int i = 0; i < NSTATS; i++) if (!strcmp(g_stats[i].key, key)) return &g_stats[i];
-    return NULL;
-}
 
 static void reply_json(z_owned_query_t *q, const char *json)
 {
@@ -432,8 +411,6 @@ static void q_import(result_t *r, yyjson_val *arg)
 /* ── dispatch ───────────────────────────────────────────────────────── */
 void cmd_handle(const char *key, const char *payload, size_t len, z_owned_query_t *q)
 {
-    if (!strncmp(key, "svc/", 4)) { svc_reply_info(q); return; }
-    int64_t t0 = mono_us();
     result_t r = { 0, "", NULL };
     yyjson_doc *in = len ? yyjson_read(payload, len, 0) : NULL;
     if (len && !in) {
@@ -470,43 +447,8 @@ void cmd_handle(const char *key, const char *payload, size_t len, z_owned_query_
     if (checked) yyjson_doc_free(checked);
 done:
     if (in) yyjson_doc_free(in);
-    stats_t *st = stats_of(key);
-    if (st) {
-        st->num_requests++;
-        st->processing_ns += (double)(mono_us() - t0) * 1000.0;
-        if (r.code) { st->num_errors++; snprintf(st->last_error, sizeof st->last_error, "%s", r.message); }
-    }
     if (r.code) reply_err(q, r.code, r.message);
     else reply_json(q, r.reply ? r.reply : "null");
     free(r.reply);
 }
 
-void svc_reply_info(z_owned_query_t *q)
-{
-    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
-    yyjson_mut_val *o = yyjson_mut_obj(d);
-    yyjson_mut_doc_set_root(d, o);
-    yyjson_mut_obj_add_str(d, o, "name", "dmx");
-    yyjson_mut_obj_add_str(d, o, "version", H.version);
-    yyjson_mut_obj_add_str(d, o, "description", "DMX Lighting (dmx-host)");
-    yyjson_mut_obj_add_str(d, o, "id", H.svc_id);
-    yyjson_mut_val *eps = yyjson_mut_arr(d);
-    for (int i = 0; i < NSTATS; i++) {
-        stats_t *s = &g_stats[i];
-        yyjson_mut_val *e = yyjson_mut_arr_add_obj(d, eps);
-        char name[64];
-        snprintf(name, sizeof name, "%s", s->key);
-        for (char *c = name; *c; c++) if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '-' || *c == '_')) *c = '_';
-        yyjson_mut_obj_add_strcpy(d, e, "name", name);
-        yyjson_mut_obj_add_str(d, e, "key", s->key);
-        yyjson_mut_obj_add_int(d, e, "num_requests", s->num_requests);
-        yyjson_mut_obj_add_int(d, e, "num_errors", s->num_errors);
-        yyjson_mut_obj_add_int(d, e, "average_processing_time", s->num_requests ? (int64_t)llround(s->processing_ns / (double)s->num_requests) : 0);
-        yyjson_mut_obj_add_strcpy(d, e, "last_error", s->last_error);
-    }
-    yyjson_mut_obj_add_val(d, o, "endpoints", eps);
-    char *json = yyjson_mut_write(d, 0, NULL);
-    reply_json(q, json);
-    free(json);
-    yyjson_mut_doc_free(d);
-}

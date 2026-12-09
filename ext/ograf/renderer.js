@@ -19,6 +19,7 @@ import { mediaKindOfFile } from '@studio/media-channel';
 import { MediaFollower } from '@studio/media-follower';
 import { playMedia } from '@studio/media-play';
 import { liveChannelOfLink, watchRendererState } from './state.js';
+import { kvKeyOf } from '@studio/keyexpr';
 import { parseLink } from '@studio/link';
 
 const q = new URLSearchParams(location.search);
@@ -207,7 +208,7 @@ if (thumbId) {
     })
     .catch((err) => console.warn('[ograf] thumbnail failed', err));
 } else {
-  const bus = new BusClient(null, { service: { name: 'ograf-renderer', description: 'OGraf renderer page' } });
+  const bus = new BusClient(null, { service: { name: 'ograf-renderer' } });
   hubClock = () => bus.now();
   const infos = new Map(); // graphicId → Promise<{ mainUrl, stepCount }>
   const info = (graphicId) => {
@@ -326,7 +327,9 @@ if (thumbId) {
   }
   function watchChannel(liveKey) {
     if (!liveKey || liveOffs.has(liveKey)) return;
-    liveOffs.set(liveKey, bus.kv.watch(liveKey, (_k, v) => {
+    // The link names a wire key (kv/...); the KV client speaks keys under its own subtree.
+    const key = kvKeyOf(liveKey) ?? liveKey;
+    liveOffs.set(liveKey, bus.kv.watch(key, (_k, v) => {
       if (v === undefined) mediaLive.delete(liveKey);
       else mediaLive.set(liveKey, v);
       requestSync();

@@ -39,7 +39,7 @@ async function startHub({ seed }, attempt = 0) {
   if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run cargo dist`);
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-ogkey-'));
   await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-  await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ savedAt: new Date().toISOString(), kv: seed }));
+  await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, savedAt: new Date().toISOString(), kv: seed }));
   await fsp.mkdir(path.join(home, 'files', 'ograf', 'graphics'), { recursive: true });
   await fsp.mkdir(path.join(home, 'files', 'ograf', 'paper-shaders'), { recursive: true });
   await fsp.mkdir(path.join(home, 'lenverse', 'songs', 'test'), { recursive: true });

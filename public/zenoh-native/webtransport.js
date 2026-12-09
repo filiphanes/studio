@@ -25,8 +25,8 @@ export const webTransportAvailable = () => typeof globalThis.WebTransport === 'f
  * Opens a Zenoh session over WebTransport at `url` (https://host:port/zenoh), trusting a self-signed certificate
  * by its SHA-256 (`certificateHashes`: hex strings). Same API as zenoh-ts' Session, plus onClose(fn).
  */
-export function openWebTransport(url, { certificateHashes = [], leaseMs = LEASE_MS } = {}) {
-  return NativeSession.connect((session) => webTransportLink(session, url, certificateHashes), { label: url, streamed: true, leaseMs });
+export function openWebTransport(url, { certificateHashes = [], leaseMs = LEASE_MS, namespace = null } = {}) {
+  return NativeSession.connect((session) => webTransportLink(session, url, certificateHashes), { label: url, streamed: true, leaseMs, namespace });
 }
 
 async function webTransportLink(session, url, certificateHashes) {

@@ -43,7 +43,7 @@ the Rust plugins (`gst-plugin-inter`, `-livesync`, `-fallbackswitch`, `gst-plugi
 and a GL context for the mixer (without one it runs on per-pipeline contexts and pays the copy);
 `node ext/gst/install.mjs` builds and installs `gst-host`.
 
-The liveliness token `ext/gst/ready/<pid>` is declared once the initial replay of all three namespaces is in the engine.
+The service token `svc/gst/<session zid>` (its ready signal) is declared once the initial replay of all three namespaces is in the engine.
 
 ## No element reconciler
 
@@ -588,7 +588,7 @@ plays a channel through it. The browser test
 `currentTime` advance, `framesDecoded` grow, `DELETE` answer 200 then 404, and the `gst/consumer/wr` key gone
 after the grace period. No glass-to-glass latency is claimed for the service.
 
-**Service.** `src/webrtc.rs` declares two queryables, `gst/webrtc/offer` and `gst/webrtc/close`, and the service record `svc/gst/<instance>`. Each hub's engine declares the same queryables; a query is answered by the first reply, whichever hub's engine sends it:
+**Service.** `src/webrtc.rs` declares two queryables, `gst/webrtc/offer` and `gst/webrtc/close`, and the service's liveliness token `svc/gst/<zid>` (the session's Zenoh ID). Each hub's engine declares the same queryables; a query is answered by the first reply, whichever hub's engine sends it:
 
 - `gst/webrtc/offer` `{ graph, video: "t", audio?: "ta", sdp }` → `{ session, sdp }`;
 - `gst/webrtc/close` `{ session }` → `{ released }` (idempotent; playout turns an unknown id into 404).
