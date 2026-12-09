@@ -72,6 +72,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
 
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json()).find((x) => x.type === 'page'), { what: 'CDP page' });
   const page = await cdp(target.webSocketDebuggerUrl).init();
+  if (process.env.CPU_THROTTLE) await page.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.CPU_THROTTLE) });
   t.after(() => page.close());
   await page.navigate(`http://127.0.0.1:${PORT}/shell-test`);
   await until(() => page.eval(`!!document.querySelector('.bi-clock')`), { what: 'the clock panel' });
@@ -414,8 +415,19 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
     tree: { type: 'pane', id: 'broken-desk', tabs: [{ id: 'broken-t', panel: 'shell/clock' }], activePanel: 'broken-t' },
   });
   await until(async () => (await bus.kv.fetch('layout/td-desk'))?.name === 'Broken desk', { what: 'the broken built-in layout' });
-  await page.eval(`document.querySelector('.ltab[data-layout="td-desk"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))`);
-  await until(() => page.eval(`document.querySelector('.picker:not(.ac)')?.matches(':popover-open') === true`), { what: 'the built-in layout menu' });
+  const layoutMenuOpen = () => page.eval(`document.querySelector('.picker:not(.ac)')?.matches(':popover-open') === true`);
+  await until(
+    async () => {
+      if (await layoutMenuOpen()) return true;
+      await page.eval(`document.querySelector('.ltab[data-layout="td-desk"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))`);
+      await wait(300);
+      return layoutMenuOpen();
+    },
+    { what: 'the built-in layout menu' },
+  ).catch(async (err) => {
+    console.log('DIAG', await page.eval(`JSON.stringify({ pickers: [...document.querySelectorAll('.picker')].map((p) => [p.className, p.matches(':popover-open'), p.isConnected]), tab: !!document.querySelector('.ltab[data-layout="td-desk"]'), active: document.activeElement?.className, locked: studio.engine.locked })`));
+    throw err;
+  });
   const builtInMenu = await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].map((b) => b.textContent.trim())`);
   assert.equal(builtInMenu.length, 4, 'Rename, Duplicate, Reset and Delete for a built-in layout');
   // Destructive menu items hold (no dialog): press the item and keep it pressed until it fires.

@@ -238,7 +238,7 @@ test('the Playlist graphic: timed, stepped and the same in a window that opens l
   assert.equal((await rdShown(pageB))?.src, 'b.svg', 'a cue that waits for GO holds');
   await bus.request('command/ograf/nextStep', { renderer: 'main', key: 'rd' });
   await until(async () => (await rdShown(pageB))?.src === 'a.svg', { timeout: 3000, what: 'NEXT wrapping to the first cue (the rundown loops)' });
-  assert.deepEqual([...pageA.errors, ...pageB.errors], [], 'no page errors');
+  assert.deepEqual([...pageA.errors(), ...pageB.errors()], [], 'no page errors');
   pageA.close();
   pageB.close();
 });
