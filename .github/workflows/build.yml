@@ -3,6 +3,10 @@
 #   push / pull request   test, build every target, smoke-test each native one; built folders kept as artifacts
 #   tag v*                pack the downloaded folders and publish the archives with their .sha256 files
 #
+# Tests and builds run side by side; a release needs both. The Rust caches are saved by main only (pull requests
+# restore them, so they never push main's out of the 10 GB limit), and also when a job fails, so a red run still
+# leaves the dependencies compiled for the next one.
+#
 # The release tool (core/release) runs `cargo build --release --features payload --target <triple>` per target.
 # macOS builds both Mac targets; Linux builds on x86_64 and arm64 runners (static musl executables, musl-tools);
 # Windows builds on its own runner. Every runner smoke-tests the executable for its own machine (with Node.js
@@ -38,6 +42,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/setup-node@v5
         with:
@@ -46,17 +52,20 @@ jobs:
       - name: Test (core and release tool)
         run: cargo test --manifest-path core/Cargo.toml --workspace --locked
 
-      # The extensions, the SDK and the UI modules against a real hub (dist/studio-hub). Tests that need a
-      # Chromium browser (CHROME_BIN), the gst engine binary (GStreamer) or hardware skip themselves here;
-      # the gst engine's own Rust tests (ext/gst/engine) need GStreamer too and are run by hand.
+      # The extensions, the SDK and the UI modules against a real hub: the debug build, whose dependencies the
+      # step above already compiled (the dev profile optimizes them, core/Cargo.toml), instead of a second, LTO
+      # release build. Tests that need a Chromium browser (CHROME_BIN), the gst engine binary (GStreamer) or
+      # hardware skip themselves here; the gst engine's own Rust tests (ext/gst/engine) need GStreamer too and are
+      # run by hand.
       - name: Test (Node)
+        env:
+          HUB_BIN: core/target/debug/studio-hub
         run: |
-          cargo dist
+          cargo build --manifest-path core/Cargo.toml --workspace --locked
           node --test test ext/*/test
 
   build:
     name: ${{ matrix.targets }}
-    needs: test
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -75,6 +84,8 @@ jobs:
         with:
           workspaces: core
           key: ${{ matrix.artifact }}
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: musl toolchain
         if: matrix.musl
@@ -97,7 +108,7 @@ jobs:
   release:
     name: GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
