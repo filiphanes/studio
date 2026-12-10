@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// The KV subtree: the router's storage at kv/** (core/src/config.rs KV_PREFIX).
+const KV: &str = "kv";
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()).unwrap_or(18080)
 }
@@ -147,8 +150,7 @@ fn run(exe: &Path, home: &PathBuf) -> bool {
     let info = info.unwrap_or(Value::Null);
     let zenoh_port = info["zenoh"]["port"].as_u64().unwrap_or(0) as u16;
     let ws_port = info["zenoh"]["websocketPort"].as_u64().unwrap_or(0) as u16;
-    let kv = info["zenoh"]["kv"].as_str().unwrap_or("").to_string();
-    r.check("hub answers /api/info", zenoh_port > 0 && !kv.is_empty(), format!("v{}", info["version"].as_str().unwrap_or("?")));
+    r.check("hub answers /api/info", zenoh_port > 0, format!("v{}", info["version"].as_str().unwrap_or("?")));
     r.check("runs from the embedded app", info["packaged"] == true, "");
     for p in ["/", "/worship", "/shell.js", "/vendor/van-1.6.1.js"] {
         let status = http_get(port, p).map(|(s, _)| s).unwrap_or(0);
@@ -162,7 +164,7 @@ fn run(exe: &Path, home: &PathBuf) -> bool {
     let node = which("node").is_some() || std::env::var_os("STUDIO_NODE").is_some();
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
     if zenoh_port > 0 {
-        rt.block_on(bus_checks(&mut r, zenoh_port, &kv, node, port));
+        rt.block_on(bus_checks(&mut r, zenoh_port, node, port));
     } else {
         r.check("Zenoh router", false, "no port in /api/info");
     }
@@ -201,7 +203,8 @@ async fn get_value(session: &zenoh::Session, key: &str) -> Option<Value> {
     serde_json::from_slice(&sample.payload().to_bytes()).ok()
 }
 
-async fn bus_checks(r: &mut Report, zenoh_port: u16, kv: &str, node: bool, http_port: u16) {
+async fn bus_checks(r: &mut Report, zenoh_port: u16, node: bool, http_port: u16) {
+    let kv = KV;
     let mut config = zenoh::Config::default();
     let endpoint = format!("[\"tcp/127.0.0.1:{zenoh_port}\"]");
     let configured = config.insert_json5("mode", "\"client\"").and_then(|_| config.insert_json5("connect/endpoints", &endpoint)).and_then(|_| config.insert_json5("scouting/multicast/enabled", "false"));
@@ -221,7 +224,7 @@ async fn bus_checks(r: &mut Report, zenoh_port: u16, kv: &str, node: bool, http_
     if !node {
         println!("  – node not found: skipping the extension backend checks");
     } else {
-        // Extension status records are KV entries (<kv>/ext/<id>): read the storage like any Zenoh client.
+        // Extension status records are KV entries (kv/ext/<id>): read the storage like any Zenoh client.
         let status = |v: Option<Value>| v.and_then(|v| v["status"].as_str().map(String::from)).unwrap_or_else(|| "?".into());
         let (mut rundown, mut ograf) = (String::new(), String::new());
         let started = Instant::now();

@@ -158,6 +158,8 @@ test('data table: resize, reorder, sort and remember the setup in the layout', {
   // A reload restores the order, widths and sort from the layout.
   await page.reload();
   await until(() => page.eval(`document.querySelectorAll('.sc-tbl-th').length > 1`), { what: 'the table after reload' });
+  // The table can render before the layout's saved setup reaches it: wait for the restored order.
+  await until(async () => JSON.stringify(await labels()) === JSON.stringify(order), { what: 'the restored header order' }).catch(() => {});
   assert.deepEqual(await labels(), order, 'the header order is restored');
   const restored = await widthByLabel();
   assert.ok(Math.abs(restored[resizedLabel] - afterResize[resizedLabel]) <= 1, `the width is restored: ${restored[resizedLabel]} vs ${afterResize[resizedLabel]}`);
