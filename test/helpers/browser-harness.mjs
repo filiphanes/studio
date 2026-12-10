@@ -52,7 +52,22 @@ export async function until(fn, { timeout = 15_000, interval = 100, what = 'cond
   throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
 }
 
-const KEY_CODES = { Escape: 27, Enter: 13, Tab: 9, ArrowDown: 40, ArrowUp: 38, Digit1: 49, Digit2: 50, Digit3: 51 };
+/**
+ * What a failing browser step leaves to look at in a CI log: the station's toasts and console errors, its estimate
+ * of the hub clock (writes are stamped with it), the extra values a test names, and the tail of the hub log.
+ */
+export async function diagnose(page, { what = 'failure', log = '', ...extra } = {}) {
+  const station = await page
+    .eval(`(async () => {
+      const { bus } = await import('/bus-client.js');
+      return { toasts: [...document.querySelectorAll('.toast')].map((el) => el.textContent.trim()), busStatus: bus.status, clockSkewMs: Math.round(bus.now() - Date.now()) };
+    })()`)
+    .catch((err) => ({ unavailable: err.message }));
+  console.log(`DIAG ${what}: ${JSON.stringify({ ...extra, station, pageErrors: page.errors?.() ?? [] })}`);
+  if (log) console.log(`DIAG hub log (tail):\n${log.slice(-6000)}`);
+}
+
+const KEY_CODES ={ Escape: 27, Enter: 13, Tab: 9, ArrowDown: 40, ArrowUp: 38, Digit1: 49, Digit2: 50, Digit3: 51 };
 
 export function cdp(wsUrl, { width = 1720, height = 980 } = {}) {
   let seq = 0;

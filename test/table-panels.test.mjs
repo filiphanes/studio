@@ -16,7 +16,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { cdp, freePort, until, wait } from './helpers/browser-harness.mjs';
+import { cdp, diagnose, freePort, until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -150,7 +150,11 @@ test('data table: resize, reorder, sort and remember the setup in the layout', {
   const withSort = await until(async () => {
     const setup = await savedSetup();
     return setup?.sort?.dir === -1 ? setup : null;
-  }, { what: 'the saved sort direction' });
+  }, { what: 'the saved sort direction' }).catch(async (err) => {
+    const headers = await page.eval(`[...document.querySelectorAll('.sc-tbl-th')].map((th) => [th.querySelector('.sc-tbl-label')?.textContent, th.getAttribute('aria-sort')])`).catch(() => null);
+    await diagnose(page, { what: 'the saved sort direction', saved: await savedSetup().catch((e) => e.message), headers, nodeClockOffsetMs: Math.round(bus.serverOffset ?? 0), log });
+    throw err;
+  });
   assert.ok(withSort.sort.column, 'the sort column is saved');
   const sortedLabel = await page.eval(`document.querySelector('.sc-tbl-th[aria-sort="descending"] .sc-tbl-label')?.textContent ?? null`);
   assert.ok(sortedLabel != null, 'the sorted header is marked');

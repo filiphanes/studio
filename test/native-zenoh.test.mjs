@@ -149,7 +149,10 @@ test('native sessions over TCP, UDP and WebSocket', { timeout: 60_000 }, async (
         const got = [];
         await B.declareSubscriber('t/**', { handler: (s) => got.push({ key: String(s.keyexpr()), kind: s.kind(), bytes: s.payload().toBytes() }) });
         await wait(100); // the declaration reaches the router
-        const big = new Uint8Array(300_000).map((_, i) => i % 251);
+        // UDP has no flow control: a burst larger than the receiver's socket buffer is dropped while the router
+        // is not scheduled (Linux: 64 KB datagrams into a ~208 KB default receive buffer). With UDP on either
+        // side the value stays under that, still more than one batch on every link, so it is fragmented.
+        const big = new Uint8Array(a === 'udp' || b === 'udp' ? 120_000 : 300_000).map((_, i) => i % 251);
         A.put('t/a', 'hello');
         A.put('t/big', big);
         A.delete('t/a');

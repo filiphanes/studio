@@ -14,7 +14,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { cdp, freePort, until, wait } from './helpers/browser-harness.mjs';
+import { cdp, diagnose, freePort, until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -211,6 +211,10 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     } catch (err) {
       lastError = err;
     }
+  }
+  if (kind !== 'rtsp') {
+    const cell = await page.eval(`document.querySelector('.pi-tbl .sc-tbl-row .sc-cell:nth-child(2)')?.outerHTML.slice(0, 600) ?? null`).catch(() => null);
+    await diagnose(page, { what: 'the input kind write', record: await valueOf('playout/input/cam').catch((e) => e.message), cell, log });
   }
   assert.equal(kind, 'rtsp', `the input kind write (last kind: ${kind}${lastError ? `, ${lastError.message}` : ''})`);
 
