@@ -51,6 +51,10 @@ pub struct ExtState {
     stderr_tail: VecDeque<String>,
     /// The effective enable state: config/ext/<id>.enabled when the key exists, the manifest default otherwise.
     pub enabled: bool,
+    /// config/ext/<id>.enabled as the watch last delivered it (Some(None): the key is gone or has no flag), or None
+    /// before the watch reported this extension. Newer than a storage read: a put is on its way to the storage when
+    /// the watch already has it, so reading the storage again could undo an enable or disable just made.
+    config_seen: Option<Option<bool>>,
     pub_seq: u64,
 }
 
@@ -209,6 +213,7 @@ impl Manager {
         let enabled = if deleted { None } else { serde_json::from_slice::<Value>(value).ok().and_then(|v| v.get("enabled").and_then(Value::as_bool)) };
         let ext = self.exts.lock().unwrap().get(id).cloned()?;
         let mut st = ext.st.lock().unwrap();
+        st.config_seen = Some(enabled);
         let next = enabled_value(&ext.id, &st.manifest, enabled);
         let changed = next != st.enabled;
         st.enabled = next;
@@ -281,6 +286,7 @@ impl Manager {
                             last_error: None,
                             stderr_tail: VecDeque::new(),
                             enabled,
+                            config_seen: None,
                             pub_seq: 0,
                         }),
                         op: tokio::sync::Mutex::new(()),
@@ -313,7 +319,12 @@ impl Manager {
     }
 
     async fn refresh_enabled(&self, ext: &Ext) -> bool {
-        let cfg = if ext.id == SHELL { None } else { self.config_enabled(&ext.id).await };
+        let seen = ext.st.lock().unwrap().config_seen;
+        let cfg = match seen {
+            _ if ext.id == SHELL => None,
+            Some(cfg) => cfg,
+            None => self.config_enabled(&ext.id).await,
+        };
         let mut st = ext.st.lock().unwrap();
         st.enabled = enabled_value(&ext.id, &st.manifest, cfg);
         st.enabled
