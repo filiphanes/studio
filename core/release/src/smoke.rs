@@ -271,3 +271,81 @@ async fn bus_checks(r: &mut Report, zenoh_port: u16, node: bool, http_port: u16)
     r.check("KV storage: put, read back, default layouts", kv_ok && layout, format!("put={kv_ok} layout/worship={layout}"));
     let _ = session.close().await;
 }
+
+/// The macOS app: its launcher (Contents/MacOS/Studio Hub) starts the bundled hub in its working folder and serves
+/// the app, and SIGTERM to the launcher (as at logout) stops the hub with it. Headless: no browser, no dialogs.
+pub fn smoke_app(app: &Path) -> bool {
+    let home = std::env::temp_dir().join(format!("studio-smoke-app-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).ok();
+    let port = free_port();
+    let launcher = app.join("Contents").join("MacOS").join("Studio Hub");
+    println!("▸ smoke test: {} on port {port} (in {})", app.file_name().unwrap_or_default().to_string_lossy(), home.display());
+    let mut r = Report { ok: true };
+    let mut child = match Command::new(&launcher)
+        .env("PORT", port.to_string())
+        .env("STUDIO_APP_HOME", &home)
+        .env("STUDIO_APP_HEADLESS", "1")
+        .env("ZENOH_PORT", "0")
+        .env("ZENOH_WS_PORT", "0")
+        .env("ZENOH_WT_PORT", "0")
+        .env("ZENOH_REST_PORT", "0")
+        .env("ZENOH_SCOUTING", "0")
+        .env("STUDIO_MDNS", "0")
+        .env("STUDIO_CACHE", home.join("cache"))
+        .stdin(Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            println!("  ✖ start {}: {e}", launcher.display());
+            return false;
+        }
+    };
+    let mut info = None;
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(60) {
+        if let Ok(Some(status)) = child.try_wait() {
+            r.check("the launcher starts the hub", false, format!("exited early: {status}"));
+            break;
+        }
+        if let Some(v) = get_json(port, "/api/info") {
+            info = Some(v);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    if let Some(info) = &info {
+        r.check("the launcher starts the hub", true, format!("{:.1}s", started.elapsed().as_secs_f64()));
+        r.check("the hub runs from the embedded app", info["packaged"] == true, "");
+        r.check("the working folder holds data/ and files/", home.join("data").is_dir() && home.join("files").is_dir(), home.display().to_string());
+        r.check("the log is written", std::fs::metadata(home.join("studio-hub.log")).is_ok(), "");
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+        }
+        let stopping = Instant::now();
+        let mut exited = None;
+        while stopping.elapsed() < Duration::from_secs(20) {
+            if let Ok(Some(status)) = child.try_wait() {
+                exited = Some(status);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        r.check("SIGTERM quits the app", exited.is_some_and(|s| s.success()), format!("{exited:?} after {:.1}s", stopping.elapsed().as_secs_f64()));
+        r.check("the hub stops with it", http_get(port, "/api/info").is_err(), "");
+    } else if r.ok {
+        r.check("the launcher starts the hub", false, "no answer on /api/info in 60 s");
+    }
+    if child.try_wait().ok().flatten().is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    if !r.ok {
+        println!("---- app log ----");
+        print!("{}", std::fs::read_to_string(home.join("studio-hub.log")).unwrap_or_default());
+    }
+    let _ = std::fs::remove_dir_all(&home);
+    r.ok
+}

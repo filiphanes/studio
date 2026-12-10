@@ -6,6 +6,7 @@
  *   kv.watch(pattern, fn, { active })   `active()` false: no delivery (the cache still updates); unwatch.refresh()
  *                                       then delivers what changed while it was inactive (a suspended panel)
  *   kv.put(key, value, { expect }) → { ok, revision }   kv.delete(key, { expect }) → { ok, deleted }   kv.fetch(key) → value
+ *   kv.fetchEntry(key) → { value, revision }   the stored value and its revision, for a compare-and-set
  *   kv.keys(pattern) → [key]   the storage's matching keys, read from the hub
  *   kv.set(key, value) → { ok, revision }   latest-wins put for a parameter that changes fast (a fader drag):
  *                                           one write per key in flight, only the newest waiting value follows
@@ -235,10 +236,15 @@ export class Kv {
   }
 
   async fetch(key) {
+    return (await this.fetchEntry(key))?.value;
+  }
+
+  /** The stored value with its revision, read from the hub: { value, revision }, or undefined. For a compare-and-set. */
+  async fetchEntry(key) {
     let best = null;
     for (const e of await this._read(key)) if (e.key === key && (!best || newerRevision(revisionOf(e.sample.timestamp()), revisionOf(best.timestamp())))) best = e.sample;
     if (!best) return undefined;
-    return decode(best.payload().toBytes(), best.encoding());
+    return { value: decode(best.payload().toBytes(), best.encoding()), revision: revisionOf(best.timestamp()) };
   }
 
   /**

@@ -5,7 +5,7 @@
 //!
 //!   cargo rel                                        all targets → dist/release/
 //!   cargo rel --targets host --smoke                 this machine only, then smoke-test it
-//!   cargo rel --targets macos-arm64,macos-amd64
+//!   cargo rel --targets macos-arm64,macos-amd64     on a Mac also Studio Hub.app in a .dmg per target (--no-dmg: not)
 //!   cargo rel smoke dist/release/studio-hub-1.0.0-macos-arm64/studio-hub
 //!   cargo rel pack release                           archive downloaded build folders (the release job)
 //!   cargo rel formula release                        refresh the Homebrew formula from the archives
@@ -18,6 +18,8 @@
 //! executable (needs musl-tools: `apt install musl-tools`).
 
 mod formula;
+#[cfg(target_os = "macos")]
+mod macos;
 mod smoke;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -70,7 +72,7 @@ pub fn die(msg: impl std::fmt::Display) -> ! {
     std::process::exit(1);
 }
 
-const USAGE: &str = "Usage: release [--targets all|host|<list>] [--version <v>] [--smoke] [--no-archives] [--out <dir>]
+const USAGE: &str = "Usage: release [--targets all|host|<list>] [--version <v>] [--smoke] [--no-archives] [--no-dmg] [--out <dir>]
        release dist
        release smoke <executable>
        release pack <dir>
@@ -212,7 +214,7 @@ fn rel(root: &Path, p: &Path) -> String {
 }
 
 fn build(args: &[String]) {
-    let o = Opts::parse(args, &["smoke", "no-archives"]);
+    let o = Opts::parse(args, &["smoke", "no-archives", "no-dmg"]);
     if let Some(extra) = o.rest.first() {
         die(format!("unknown argument {extra:?}\n{USAGE}"));
     }
@@ -240,6 +242,10 @@ fn build(args: &[String]) {
 
     let out_dir = root.join(o.get("out").unwrap_or("dist/release"));
     let mut host_exe = None;
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut host_app: Option<PathBuf> = None; // the host target's Studio Hub.app (macOS), for the smoke test
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut app_folders: Vec<PathBuf> = Vec::new();
     for t in &targets {
         let name = format!("studio-hub-{version}-{}", t.name);
         let stage = out_dir.join(&name);
@@ -256,6 +262,17 @@ fn build(args: &[String]) {
             let archive = pack(&out_dir, &name, t.os).unwrap_or_else(|e| die(format!("package {}: {e:#}", t.name)));
             println!("  → {}", rel(&root, &archive));
         }
+        // The app and its disk image are made on a Mac only (swiftc, codesign, hdiutil); the release job runs
+        // on Linux, so the build job ships the .dmg ready, beside the staged folder.
+        #[cfg(target_os = "macos")]
+        if t.os == Os::Macos && !o.has("no-dmg") {
+            let (dmg, app) = macos::build(&root, &out_dir, &name, &stage.join(exe), &version, t).unwrap_or_else(|e| die(format!("dmg {}: {e:#}", t.name)));
+            println!("  → {}", rel(&root, &dmg));
+            if t.name == host_target() {
+                host_app = Some(app.clone());
+            }
+            app_folders.push(app.parent().map(Path::to_path_buf).unwrap_or(app));
+        }
         if t.name == host_target() {
             host_exe = Some(stage.join(exe));
         }
@@ -265,6 +282,15 @@ fn build(args: &[String]) {
         if !smoke::smoke(&exe) {
             std::process::exit(1);
         }
+        if let Some(app) = &host_app
+            && !smoke::smoke_app(app)
+        {
+            std::process::exit(1);
+        }
+    }
+    // Only the .dmg ships: the app's build folder goes (pack and the release job take every folder for a build).
+    for folder in app_folders {
+        let _ = fs::remove_dir_all(folder);
     }
 }
 
@@ -439,7 +465,8 @@ fn quickstart(version: &str, t: &Target, exe: &str) -> String {
     let notes = match t.os {
         Os::Macos => "First start on macOS
   The app is ad-hoc signed, not notarized. If macOS refuses to open it after downloading, run once:
-    xattr -d com.apple.quarantine ./studio-hub",
+    xattr -d com.apple.quarantine ./studio-hub
+  Prefer an app? The .dmg of the same release holds Studio Hub.app: it runs in the menu bar and opens the browser.",
         Os::Windows => "First start on Windows
   The app is not code-signed. If SmartScreen warns, choose \"More info\" → \"Run anyway\".
   Allow it through the firewall so other computers (and Zenoh clients) can reach it.",

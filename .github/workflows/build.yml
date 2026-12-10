@@ -1,15 +1,17 @@
 # Single-executable releases of Studio Hub: the Rust core with its Zenoh router and the app embedded.
 #
 #   push / pull request   test, build every target, smoke-test each native one; built folders kept as artifacts
-#   tag v*                pack the downloaded folders and publish the archives with their .sha256 files
+#                         (the macOS job also makes Studio Hub.app in a .dmg per target and smoke-tests its own)
+#   tag v*                pack the downloaded folders and publish the archives and .dmgs with their .sha256 files
 #
 # Tests and builds run side by side; a release needs both. The Rust caches are saved by main only (pull requests
 # restore them, so they never push main's out of the 10 GB limit), and also when a job fails, so a red run still
 # leaves the dependencies compiled for the next one.
 #
 # The release tool (core/release) runs `cargo build --release --features payload --target <triple>` per target.
-# macOS builds both Mac targets; Linux builds on x86_64 and arm64 runners (static musl executables, musl-tools);
-# Windows builds on its own runner. Every runner smoke-tests the executable for its own machine (with Node.js
+# macOS builds both Mac targets, and wraps each in an ad-hoc signed Studio Hub.app (a menu bar launcher compiled
+# with swiftc, core/release/macos) inside a .dmg: made there, since the release job runs on Linux (no hdiutil).
+# Linux builds on x86_64 and arm64 runners (static musl executables, musl-tools); Windows builds on its own runner. Every runner smoke-tests the executable for its own machine (with Node.js
 # installed, since the bundled extensions are JavaScript).
 name: Build
 

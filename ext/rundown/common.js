@@ -223,17 +223,29 @@ export function rundown(ctx) {
       return () => cueSubs.delete(fn);
     },
   };
-  // Read-modify-write one list through a queue, always from the bucket (not the watch cache):
-  // two quick saves — or two stations — must not overwrite each other with an older copy.
+  // Read-modify-write one list through a queue, always from the bucket (not the watch cache), as a
+  // compare-and-set: two quick saves — or two stations — must not overwrite each other with an older copy.
+  // A put is only on its way when it resolves, so the next read can still be the list before it: the
+  // revision check turns that into a retry instead of a lost cue.
   let queue = Promise.resolve();
   const mutate = (id, fn) => {
     queue = queue
       .then(async () => {
         if (typeof id !== 'string' || !id) return;
         const key = `rundown/list/${id}`;
-        const rec = normalizeList(await ctx.kv.fetch(key).catch(() => null)) ?? { id, name: String(id), items: [] };
-        const out = fn(rec);
-        if (out) await ctx.kv.put(key, out);
+        for (let attempt = 1; ; attempt++) {
+          const entry = await ctx.kv.fetchEntry(key).catch(() => null);
+          const rec = normalizeList(entry?.value) ?? { id, name: String(id), items: [] };
+          const out = fn(rec);
+          if (!out) return;
+          try {
+            await ctx.kv.put(key, out, { expect: entry?.revision || 0 });
+            return;
+          } catch (err) {
+            if (err?.code !== 409 || attempt >= 10) throw err;
+            await new Promise((resolve) => setTimeout(resolve, 25 * attempt));
+          }
+        }
       })
       .catch((err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error'));
     return queue;
