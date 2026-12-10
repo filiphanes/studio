@@ -146,6 +146,9 @@ test('data table: resize, reorder, sort and remember the setup in the layout', {
   assert.notDeepEqual(order, initialLabels);
 
   // Click the first sortable header once: the sort direction is saved too.
+  // A click within 250 ms of a column drag is taken as the drag's own and ignored (table.js cycleSort). The order
+  // is saved 250 ms after the drop, so clicking as soon as it is seen can land on that edge: wait it out.
+  await wait(300);
   await page.eval(`document.querySelector('.sc-tbl-sort').click()`);
   const withSort = await until(async () => {
     const setup = await savedSetup();

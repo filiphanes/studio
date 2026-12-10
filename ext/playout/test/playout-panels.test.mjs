@@ -132,6 +132,9 @@ test(
     // The media transport's mini play/pause writes the layer's `paused` key.
     await page.eval(`document.querySelector('.pl-row[data-layer="20"] [data-playpause]').click()`);
     await until(async () => (await bus.kv.fetch('playout/main/layer/20/paused')) === true, { what: 'the transport pause write' });
+    // The button toggles the value the station last received: resume once the pause has reached the page too,
+    // as an operator would (the storage can have it before the page's watch does).
+    await until(() => page.eval(`(async () => (await import('/bus-client.js')).bus.kv.get('playout/main/layer/20/paused') === true)()`), { what: 'the pause on the station' });
     await page.eval(`document.querySelector('.pl-row[data-layer="20"] [data-playpause]').click()`);
     await until(async () => (await bus.kv.fetch('playout/main/layer/20/paused')) === false, { what: 'the transport resume write' });
 
