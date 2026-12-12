@@ -23,14 +23,10 @@ pub struct Config {
     /// Zenoh: the router's listen address and TCP port (extension backends, devices, other hubs).
     pub zenoh_host: String,
     pub zenoh_port: u16,
-    /// The router's WebSocket listener (native Zenoh, one batch per message): browsers without WebTransport.
+    /// The router's WebSocket listener (native Zenoh, one batch per message): browsers.
     pub ws_port: u16,
-    /// The WebTransport (HTTP/3, UDP) port browsers open native Zenoh sessions on (webtransport.rs); 0 = off.
-    pub wt_port: u16,
     /// The REST plugin's port (curl GET/PUT/DELETE on keys); 0 = off.
     pub rest_port: u16,
-    /// The router's UDP listener (native clients, devices, hub-to-hub links); 0 = off.
-    pub udp_port: u16,
     /// Other routers (hubs) to connect to: Zenoh endpoints such as tcp/10.0.0.5:7447.
     pub connect: Vec<String>,
     /// A JSON5 file of Zenoh settings merged over the generated router config (transport, scouting, timeouts,

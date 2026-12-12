@@ -2,11 +2,10 @@
  * A Zenoh client session in plain JavaScript, with zenoh-ts' session API: the native protocol (codec.js). Many
  * messages go out in one frame and one write; a received batch is decoded in place.
  *
- * The session is the protocol; a link carries its bytes. Node opens it over the router's TCP or UDP listener
- * (sdk/node/zenoh/session.js); browsers over WebTransport (webtransport.js, which the hub pipes into the same TCP
- * listener) or the router's own WebSocket listener (websocket.js). A link is { write(bytes, done?), queued(),
- * close() } and feeds the session with _onStream(chunk) (a byte stream: batches carry a u16le length, as on TCP) or
- * _onDatagram(bytes) (one batch per message: UDP, WebSocket), and _lost(reason).
+ * The session is the protocol; a link carries its bytes. Node opens it over the router's TCP listener
+ * (sdk/node/zenoh/session.js); browsers over the router's WebSocket listener (websocket.js). A link is reliable and
+ * ordered, is { write(bytes, done?), queued(), close() }, and feeds the session with _onStream(chunk) (a byte stream:
+ * batches carry a u16le length, as on TCP) or _onDatagram(bytes) (one batch per message: WebSocket), and _lost(reason).
  */
 import { Encoding, SampleKind, Timestamp, ZenohId } from './types.js';
 import { alloc, concat, copy, copyOf, defer, EMPTY, setU16le, utf8, utf8Read } from './bytes.js';
@@ -287,26 +286,22 @@ export class NativeSession {
   /**
    * Opens a session with a router over a link: `openLink(session)` → Promise<link> connects it (see the top).
    *   label     the router's address, for messages
-   *   streamed  a byte stream (TCP, WebTransport: batches carry a u16le length) rather than one batch per message
-   *             (UDP, WebSocket)
-   *   reliable  the link loses nothing (default: streamed; a WebSocket is reliable but not streamed): the handshake is
-   *             not resent, and repeated keys get numeric aliases
+   *   streamed  a byte stream (TCP: batches carry a u16le length) rather than one batch per message (WebSocket)
    *   batchMax  the largest batch the link takes (default: zenoh-link-tcp's)
    *   leaseMs   how long the router waits for this client before it drops the session
    *   namespace the session namespace (Zenoh's "namespace" setting): every key expression goes out
    *             prefixed with it and comes in stripped, so the code above this layer never sees it
    */
-  static async connect(openLink, { label = 'router', streamed = true, reliable = streamed, batchMax = STREAM_BATCH, leaseMs = LEASE_MS, namespace = null } = EMPTY_OPTS) {
-    const s = new NativeSession(label, streamed, batchMax, leaseMs, reliable, namespace);
+  static async connect(openLink, { label = 'router', streamed = true, batchMax = STREAM_BATCH, leaseMs = LEASE_MS, namespace = null } = EMPTY_OPTS) {
+    const s = new NativeSession(label, streamed, batchMax, leaseMs, namespace);
     await s._open(openLink);
     return s;
   }
 
-  constructor(label, streamed, batchMax, leaseMs, reliable = streamed, namespace = null) {
+  constructor(label, streamed, batchMax, leaseMs, namespace = null) {
     this._label = label;
     this._ns = namespace ? String(namespace) : null;
     this._streamed = streamed;
-    this._reliable = reliable;
     this._link = null;
     this._leaseMs = leaseMs;
     this._zid = randomZid();
@@ -394,20 +389,17 @@ export class NativeSession {
     this._keepAlive.unref?.();
   }
 
-  /** InitSyn → InitAck → OpenSyn → OpenAck (resent on an unreliable link, where a datagram can be lost). */
+  /** InitSyn → InitAck → OpenSyn → OpenAck, within HANDSHAKE_MS (the link is reliable: nothing is resent). */
   async _establish() {
     const deadline = Date.now() + HANDSHAKE_MS;
     const exchange = async (write, expect) => {
-      while (true) {
-        const reply = new Promise((resolve, reject) => (this._handshake = { expect, resolve, reject }));
-        this._sendControl(write);
-        const wait = this._reliable ? deadline - Date.now() : Math.min(500, deadline - Date.now());
-        let timer;
-        const res = await Promise.race([reply, new Promise((r) => (timer = setTimeout(() => r(null), Math.max(0, wait))))]);
-        clearTimeout(timer);
-        if (res) return res;
-        if (Date.now() >= deadline) throw new Error(`no answer from the Zenoh router at ${this._label}`);
-      }
+      const reply = new Promise((resolve, reject) => (this._handshake = { expect, resolve, reject }));
+      this._sendControl(write);
+      let timer;
+      const res = await Promise.race([reply, new Promise((r) => (timer = setTimeout(() => r(null), Math.max(0, deadline - Date.now()))))]);
+      clearTimeout(timer);
+      if (!res) throw new Error(`no answer from the Zenoh router at ${this._label}`);
+      return res;
     };
     const ack = await exchange((w) => writeInitSyn(w, { zid: this._zid, batchSize: this._batchMax }), T.INIT);
     this._routerZid = new ZenohId(padId(ack.zid));
@@ -481,9 +473,9 @@ export class NativeSession {
     return key.startsWith(head) ? key.slice(head.length) : key;
   }
 
-  /** On a reliable link, promotes repeated keys (>= 4 chars) to compact D_KEYEXPR numeric aliases. */
+  /** Promotes repeated keys (>= 4 chars) to compact D_KEYEXPR numeric aliases. */
   _resolveOutKey(key, scheduleFlush = true) {
-    if (!this._reliable || key.length < 4) return 0;
+    if (key.length < 4) return 0;
     const existing = this._outKeys.get(key);
     if (existing !== undefined) return existing;
     if (this._nextOutKid > MAX_OUT_KEYS) return 0;
@@ -723,7 +715,7 @@ export class NativeSession {
     this._onBatch(msg, 0, msg.length);
   }
 
-  /** A stream link (TCP, WebTransport): batches are prefixed with u16le length and reassembled in O(1) per segment without quadratic copies. */
+  /** A stream link (TCP): batches are prefixed with u16le length and reassembled in O(1) per segment without quadratic copies. */
   _onStream(chunk) {
     const end = chunk.length;
     if (end === 0) return;

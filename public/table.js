@@ -23,7 +23,7 @@
  * Every row has a context menu (right-click, a long press on touch, the menu key; ui-kit contextMenu): the row's
  * `actions` as menu items, or what `rowMenu(row)` returns (openMenu items; null or [] leaves the browser's menu).
  *
- * Example and column details: README "Data tables (for panels)".
+ * Example and column details: docs/extensions.md "Data tables".
  */
 import { t } from './i18n.js';
 import { fieldKind, recordForm, schemaEditor } from './schema-form.js';

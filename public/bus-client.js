@@ -24,13 +24,12 @@
  * request. KV and services are their own modules, attached while connected. A lost link ends the session, and
  * this client opens a new one and declares everything again.
  *
- * Browsers prefer WebTransport when the hub offers it and the page may use it (a secure context:
- * zenoh-native/webtransport.js), and the router's own WebSocket listener otherwise (zenoh-native/websocket.js),
- * for the rest of the page's life once WebTransport failed. Both carry the native protocol: nothing translates.
+ * Browsers use the router's own WebSocket listener (zenoh-native/websocket.js), Node backends a TCP link
+ * (openSession, sdk/node/zenoh). Both carry the native protocol: nothing translates.
  */
 import { ConsolidationMode, QueryTarget, SampleKind } from './zenoh.js';
 import { openWebSocket } from './zenoh-native/websocket.js';
-import { fetchHubInfo, zenohUrl, normalizeLocator, webTransportOf } from './hub-info.js';
+import { fetchHubInfo, zenohUrl, normalizeLocator } from './hub-info.js';
 import { Kv } from './kv.js';
 import { decode, decodeSample, encodePayload } from './payload.js';
 import { qos } from './qos.js';
@@ -56,17 +55,13 @@ export class BusClient {
   /**
    * @param {string|null} url  a fixed WebSocket URL of the router (ws://host:port or the Zenoh locator
    *   ws/host:port); null (default) discovers it from the hub
-   * @param {{ hub?: string, name?: string, service?: { name, deferred? }, openSession?: Function,
-   *   transport?: 'auto'|'websocket' }} opts
+   * @param {{ hub?: string, name?: string, service?: { name, deferred? }, openSession?: Function }} opts
    *   hub: the hub's HTTP origin (default: this page's) · service: { name, deferred? }, the name of this client's serve() endpoints (svc/<name>/<zid>; deferred: declared at announce()) ·
-   *   openSession: (namespace) => Promise<session>, a session on another link (the Node SDK's TCP/UDP/WebSocket
-   *   links, sdk/node/zenoh): same API, plus onClose(fn) to report a lost link; url is then a label ·
-   *   transport: 'auto' (default) tries the hub's WebTransport first when there is no fixed url; 'websocket' never
+   *   openSession: (namespace) => Promise<session>, a session on another link (the Node SDK's TCP/WebSocket
+   *   links, sdk/node/zenoh): same API, plus onClose(fn) to report a lost link; url is then a label
    */
-  constructor(url = null, { hub, name = 'studio-browser', service = {}, openSession = null, transport = 'auto' } = {}) {
+  constructor(url = null, { hub, name = 'studio-browser', service = {}, openSession = null } = {}) {
     this._openSession = openSession;
-    this._webTransport = transport === 'auto' && !url && !openSession; // cleared for good once it fails
-    this.transport = null; // 'webtransport' | 'websocket' | 'native' (openSession) while connected
     this._fixedUrl = url ? (openSession ? url : normalizeLocator(url)) : null;
     this.hub = hub ?? pageOrigin();
     this.name = name;
@@ -216,35 +211,16 @@ export class BusClient {
     const info = await this._hello();
     if (this._manualClose) return this._setStatus('idle');
     if (!this._fixedUrl && !info) return this._retryLater();
-    let session = null;
-    let url;
     const namespace = info?.zenoh?.namespace ?? null;
-    let transport = this._openSession ? 'native' : 'websocket';
-    const wt = this._webTransport ? webTransportOf(this.hub, info) : null;
-    if (wt) {
-      try {
-        const { openWebTransport } = await import('./zenoh-native/webtransport.js');
-        session = await openWebTransport(wt.url, { ...wt, namespace });
-        url = wt.url;
-        transport = 'webtransport';
-      } catch (err) {
-        this._webTransport = false;
-        console.warn(`[bus] ${err?.message ?? err}; using the WebSocket`);
-        if (this._manualClose) return this._setStatus('idle');
-      }
-    }
-    if (!session) {
-      url = this._fixedUrl ?? zenohUrl(this.hub, info);
-      this.url = url;
-      try {
-        session = await (this._openSession ? this._openSession(namespace) : openWebSocket(url, { namespace }));
-      } catch (err) {
-        console.warn(`[bus] cannot open a Zenoh session at ${url}: ${err?.message ?? err}`);
-        return this._retryLater();
-      }
-    }
+    const url = this._fixedUrl ?? zenohUrl(this.hub, info);
     this.url = url;
-    this.transport = transport;
+    let session;
+    try {
+      session = await (this._openSession ? this._openSession(namespace) : openWebSocket(url, { namespace }));
+    } catch (err) {
+      console.warn(`[bus] cannot open a Zenoh session at ${url}: ${err?.message ?? err}`);
+      return this._retryLater();
+    }
     if (this._manualClose) return void session.close().catch(() => {});
     this.session = session;
     session.onClose((reason) => {

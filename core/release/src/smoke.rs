@@ -288,7 +288,6 @@ pub fn smoke_app(app: &Path) -> bool {
         .env("STUDIO_APP_HEADLESS", "1")
         .env("ZENOH_PORT", "0")
         .env("ZENOH_WS_PORT", "0")
-        .env("ZENOH_WT_PORT", "0")
         .env("ZENOH_REST_PORT", "0")
         .env("ZENOH_SCOUTING", "0")
         .env("STUDIO_MDNS", "0")

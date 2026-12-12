@@ -46,7 +46,6 @@ export async function crashableHub({ extDir, env = {}, home } = {}) {
           PORT: String(port),
           ZENOH_PORT: String(zenohPort), // fixed: a surviving backend reconnects to the same router address
           ZENOH_WS_PORT: String(wsPort),
-          ZENOH_WT_PORT: '0',
           ZENOH_REST_PORT: '0',
           ZENOH_SCOUTING: '0',
           STUDIO_MDNS: '0',

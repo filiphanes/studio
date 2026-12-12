@@ -810,10 +810,6 @@ impl Manager {
             ("STUDIO_HTTP_URL".into(), format!("http://127.0.0.1:{}", c.port)),
             ("STUDIO_HOME".into(), c.home.to_string_lossy().into_owned()),
         ]);
-        if c.udp_port != 0 {
-            // A native backend may use the UDP link instead of TCP (the Node SDK uses it too, when set).
-            env.push(("STUDIO_ZENOH_UDP_URL".into(), format!("udp/127.0.0.1:{}", c.udp_port)));
-        }
         if man.survives_hub() {
             // Keep running on stdin EOF (the hub died; the next one adopts this process) and write the read-only
             // outputs again when a new hub's storage appears (its svc/studio-hub/<zid> token).

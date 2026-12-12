@@ -1,5 +1,5 @@
 /**
- * Hub discovery: GET /api/info tells a client where the router's Zenoh WebSocket (and WebTransport) listens,
+ * Hub discovery: GET /api/info tells a client where the router's Zenoh WebSocket listens,
  * the session namespace, and the hub's clock (for a shared wall clock). Everything else is on Zenoh.
  */
 
@@ -30,16 +30,4 @@ export function zenohUrl(hub, info) {
   const u = new URL(hub);
   const port = info?.zenoh?.websocketPort;
   return port && u.protocol === 'http:' ? `ws://${u.hostname}:${port}` : `${u.protocol === 'https:' ? 'wss' : 'ws'}://${u.host}/zenoh`;
-}
-
-/**
- * The hub's WebTransport endpoint (native Zenoh, piped into the router), when the hub offers one and this page can
- * use it (WebTransport exists only in secure contexts: https:// pages and http://localhost) →
- * { url: https://host:port/zenoh, certificateHashes: [hex] }, else null.
- */
-export function webTransportOf(hub, info) {
-  const wt = info?.zenoh?.webtransport;
-  if (!wt?.port || typeof globalThis.WebTransport !== 'function') return null;
-  const u = new URL(hub);
-  return { url: `https://${u.hostname}:${wt.port}${wt.path ?? '/zenoh'}`, certificateHashes: wt.certificateHash ? [wt.certificateHash] : [] };
 }

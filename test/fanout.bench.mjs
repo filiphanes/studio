@@ -1,6 +1,6 @@
 /**
  * Pub/sub fan-out through a real hub: paced loads, then a flood. The clients are BusClients on the native session
- * over the router's WebSocket listener (the browsers' path without WebTransport), or over TCP or UDP (BENCH_LINK).
+ * over the router's WebSocket listener (the browsers' path), or over TCP (BENCH_LINK).
  * Subscribers run in worker processes (several clients each), the publisher(s) in others; latency is publish →
  * delivery on the machine clock (performance.timeOrigin + now), sampled every 7th delivery. Results and the NATS-era
  * baseline are in docs/BENCHMARKS.md.
@@ -8,7 +8,7 @@
  *   node test/fanout.bench.mjs              HUB_BIN=… another hub build (default dist/studio-hub)
  *   SCENARIO=200k node test/fanout.bench.mjs   only the scenarios whose name contains this
  *   BENCH_SECONDS=30 …                      a longer publishing window (to profile the hub meanwhile)
- *   BENCH_LINK=tcp|udp …                    TCP or UDP links (sdk/node/zenoh) instead of the WebSocket
+ *   BENCH_LINK=tcp …                        TCP links (sdk/node/zenoh) instead of the WebSocket
  *
  * The hub runs in a scratch root with only the shell extension (public/ and sdk/ symlinked) and a scratch home, on
  * random ports with scouting and mDNS off: nothing of the user's state or live hub is touched.
@@ -30,7 +30,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SELF = fileURLToPath(import.meta.url);
 const KEY = 'bench/fan';
 const LINK = process.env.BENCH_LINK || 'ws';
-/** A bus client on the chosen link (BENCH_URL: the router's tcp/udp locator, set by the main process). */
+/** A bus client on the chosen link (BENCH_URL: the router's tcp locator, set by the main process). */
 const busClient = (hub, name) =>
   LINK === 'ws' ? new BusClient(null, { hub, name }) : new BusClient(process.env.BENCH_URL, { hub, name, openSession: () => NativeSession.open(process.env.BENCH_URL) });
 const clock = () => performance.timeOrigin + performance.now();
@@ -131,7 +131,7 @@ if (process.argv[2] === 'sub') {
       });
     });
   const port = await freePort();
-  const zenohPort = await freePort(); // TCP; the UDP listener takes the same number (UDP and TCP ports are separate)
+  const zenohPort = await freePort();
   process.env.BENCH_URL = `${LINK}/127.0.0.1:${zenohPort}`; // inherited by the workers
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fanout-root-'));
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'fanout-home-'));
@@ -139,7 +139,7 @@ if (process.argv[2] === 'sub') {
   await fs.cp(path.join(ROOT, 'ext', 'shell'), path.join(root, 'ext', 'shell'), { recursive: true });
   for (const name of ['public', 'sdk', 'package.json']) await fs.symlink(path.join(ROOT, name), path.join(root, name));
   const hubProc = spawn(BIN, [], {
-    env: { ...process.env, PORT: String(port), ZENOH_PORT: String(zenohPort), ZENOH_UDP_PORT: LINK === 'udp' ? String(zenohPort) : '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: root, STUDIO_HOME: home },
+    env: { ...process.env, PORT: String(port), ZENOH_PORT: String(zenohPort), ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: root, STUDIO_HOME: home },
     stdio: 'ignore',
   });
   const hub = `http://127.0.0.1:${port}`;

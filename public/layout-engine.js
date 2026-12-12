@@ -1033,7 +1033,7 @@ export class LayoutEngine {
   #createContext(host, def, container) {
     const disposers = new Set();
 
-    // Header API: items go into this panel's slot in the pane header (see README "Header API").
+    // Header API: items go into this panel's slot in the pane header (see docs/extensions.md "Header API").
     const H = host.toolbar;
     const safe = (fn) => (...args) => {
       try {

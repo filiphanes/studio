@@ -1,6 +1,6 @@
 # Architecture summary
 
-A one-page overview of Studio Hub. [AGENTS.md](../AGENTS.md) explains the reasoning behind these decisions, and [README.md](../README.md) is the full reference for flags, keys and APIs.
+A one-page overview of Studio Hub. [AGENTS.md](../AGENTS.md) holds the rules and their reasons, [extensions.md](extensions.md) the extension and panel APIs, [README.md](../README.md) the user guide and flags, and [reference/](reference/README.md) every extension's keys.
 
 ## What it is
 
@@ -9,7 +9,7 @@ Studio Hub is a show-control hub for live productions on a local network, such a
 ## The three layers
 
 ```
- browsers (panels, output pages) ──Zenoh/WebTransport, WebSocket :10000──┐                  ┌─ Node backends (sdk/node/host.js, Zenoh/UDP or TCP)
+ browsers (panels, output pages) ──Zenoh/WebSocket :10000────────────────┐                  ┌─ Node backends (sdk/node/host.js, Zenoh/TCP)
  Zenoh tools, devices, other tools ──Zenoh/TCP :7447─────────────────────┤  embedded        ├─ Rust gst-host engine
  other hubs (routers) ──────────────Zenoh/TCP :7447──────────────────────┘  Zenoh router    └─ any executable
                                                               + KV storage

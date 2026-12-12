@@ -4,7 +4,7 @@
  * lyrics/song|index|blank. Outputs: lyrics/current|live. Commands: command/lyrics/next|prev|blank|clear.
  * Events: event/lyrics/error; event/lyrics/renamed { address: 'lyrics/song', from, to, folder } (a cue that loads the
  * song follows it: the Rundown rewrites the value), event/lyrics/deleted { path, folder }.
- * Library layout and parameters: README "Lyrics (LenVerse)".
+ * Library layout and parameters: ext/lyrics/README.md.
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';

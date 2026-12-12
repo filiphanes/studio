@@ -3,7 +3,7 @@
  * hub machine. Chromium uses CDP placement (flags fallback); Safari/Firefox use the direct runner.
  * Live state is `displays/status`; commands are `command/displays/*`.
  * Modules: ./server/{browsers,screens,cdp-runner,flags-runner,direct-runner,manager}.js.
- * Placement, detection and status: README "Displays (multi-screen output windows)".
+ * Placement, detection and status: ext/displays/README.md.
  */
 import { execFileSync } from 'node:child_process';
 import fsp from 'node:fs/promises';

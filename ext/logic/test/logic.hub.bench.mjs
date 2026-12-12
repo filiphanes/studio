@@ -2,14 +2,14 @@
  * Logic end-to-end benchmark through a real hub: a station's KV write → the router and its storage → the Logic
  * backend's watch → the rule run → the backend's KV write → the station's watch. Everything is a Zenoh client over
  * the hub's router, exactly as in production (ext/logic/test/logic\.bench.mjs measures the engine alone): the
- * backend on the Node SDK's native session (TCP, or UDP with ZENOH_UDP_PORT; STUDIO_BUS_LINK=ws for the WebSocket),
- * the station over the router's WebSocket like a browser (BENCH_LINK=tcp|udp: TCP or UDP instead).
+ * backend on the Node SDK's native session (TCP; STUDIO_BUS_LINK=ws for the WebSocket), the station over the
+ * router's WebSocket like a browser (BENCH_LINK=tcp: TCP instead).
  *
  *   node ext/logic/test/logic.hub.bench.mjs [--json] [--quick] [--saturate]
  *     --saturate      capacity instead of latency: unpaced writes, loop guard lifted (see saturate())
  *     HUB_BIN=…       another hub build (default dist/studio-hub)
- *     STUDIO_BUS_LINK=udp|tcp|ws   the backend's link (default: UDP when ZENOH_UDP_PORT is set, else TCP)
- *     BENCH_LINK=tcp|udp           the station on TCP or UDP instead of the WebSocket
+ *     STUDIO_BUS_LINK=tcp|ws       the backend's link (default TCP)
+ *     BENCH_LINK=tcp               the station on TCP instead of the WebSocket
  *     SCENARIO=…      only the scenarios whose name contains this
  *     PROFILE_DIR=…   write a V8 CPU profile of the Logic backend there (--cpu-prof)
  *
@@ -340,9 +340,9 @@ const hub = await startHub(SATURATE ? { maxRunsPerSecond: 1_000_000 } : {});
 const hubUrl = `http://127.0.0.1:${hub.port}`;
 const LINK = process.env.BENCH_LINK;
 let bus;
-if (LINK === 'tcp' || LINK === 'udp') {
+if (LINK === 'tcp') {
   const { zenoh } = await (await fetch(`${hubUrl}/api/info`)).json();
-  const url = `${LINK}/127.0.0.1:${LINK === 'udp' ? zenoh.udpPort : zenoh.port}`;
+  const url = `tcp/127.0.0.1:${zenoh.port}`;
   bus = new BusClient(url, { hub: hubUrl, name: 'bench-station', openSession: () => NativeSession.open(url) });
 } else bus = new BusClient(null, { hub: hubUrl, name: 'bench-station' });
 bus.connect();

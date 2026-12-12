@@ -7,7 +7,7 @@
  * the hub died, the bus reconnects to the next one, which adopts this process; once that hub's storage is up (its
  * service token svc/studio-hub/<zid>), the backend writes its read-only outputs again, since the new KV holds only
  * what was saved to disk.
- * The full backend contract: README "Writing an extension".
+ * The full backend contract: docs/extensions.md "The extension model".
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,15 +26,15 @@ import { createPresenter } from './presenter.js';
 console.warn = (...args) => void process.stderr.write(`${format(...args).replace(/^/gm, '⚠ ')}\n`);
 
 const info = JSON.parse(process.env.STUDIO_EXTENSION || '{}');
-// The link to the hub's router: the native Zenoh client (sdk/node/zenoh) over UDP when the hub listens on UDP,
-// else over TCP, else the router's WebSocket listener. STUDIO_BUS_LINK=udp|tcp|ws picks one.
-const links = { udp: process.env.STUDIO_ZENOH_UDP_URL, tcp: process.env.STUDIO_ZENOH_URL, ws: process.env.STUDIO_ZENOH_WS_URL };
-const linkKind = process.env.STUDIO_BUS_LINK || ['udp', 'tcp', 'ws'].find((k) => links[k]);
+// The link to the hub's router: the native Zenoh client (sdk/node/zenoh) over TCP, else the router's WebSocket
+// listener. STUDIO_BUS_LINK=tcp|ws picks one.
+const links = { tcp: process.env.STUDIO_ZENOH_URL, ws: process.env.STUDIO_ZENOH_WS_URL };
+const linkKind = process.env.STUDIO_BUS_LINK || ['tcp', 'ws'].find((k) => links[k]);
 const link = links[linkKind];
 if (!info.id || !link) {
   console.error(
     info.id
-      ? `sdk/node/host.js: no Zenoh endpoint for STUDIO_BUS_LINK=${linkKind} (STUDIO_ZENOH_UDP_URL, STUDIO_ZENOH_URL or STUDIO_ZENOH_WS_URL)`
+      ? `sdk/node/host.js: no Zenoh endpoint for STUDIO_BUS_LINK=${linkKind} (STUDIO_ZENOH_URL or STUDIO_ZENOH_WS_URL)`
       : 'sdk/node/host.js is started by the hub (STUDIO_EXTENSION and the STUDIO_ZENOH_* endpoints are missing)',
   );
   process.exit(1);

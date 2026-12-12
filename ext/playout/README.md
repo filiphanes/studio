@@ -571,3 +571,78 @@ What remains (none of it blocks the above):
 
 Hardware acceptance runs on a machine with the NDI runtime or a DeckLink card (`PLAYOUT_IO_HARDWARE=1`); RTMP
 needs a local server (see "SRT and RTMP").
+
+## Operator's view
+
+`playout` is a CasparCG-style playout and mixing server; `gst` is its GStreamer engine. They are two extensions, both
+off by default (`config/ext/gst` = `{ "enabled": true }`, then `config/ext/playout` = `{ "enabled": true }`), because
+they need GStreamer 1.24+ on the machine. The engine is a Rust binary, `ext/gst/bin/<target>/gst-host`; playout is a
+Node backend. The full contract is in [ext/playout/README.md](README.md) and [ext/gst/README.md](../gst/README.md);
+this section is the operator's view.
+
+- **Install:** macOS `brew install gstreamer rustup`, then `rustup-init`; Debian/Ubuntu
+  `apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev libgstrtspserver-1.0-dev gstreamer1.0-tools gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav gstreamer1.0-nice mesa-vulkan-drivers`
+  and rustup; Windows the GStreamer MSVC runtime + devel MSI, `PKG_CONFIG_PATH=%GSTREAMER_1_0_ROOT_MSVC_X86_64%lib\pkgconfig`
+  and the MSVC rustup toolchain. Build the engine with `node ext/gst/install.mjs` (Rust 1.92+; it links Strom's
+  `stromdsp-*` DSP elements statically, see [ext/gst/README.md](../gst/README.md)).
+- **Channels and layers:** `channel/playout/<c>` (the seeded `main` is 1920×1080@50, 48 kHz stereo, tally), and
+  `playout/<c>/layer/<n>/*` for layers by z-order. A layer plays a **producer** — a colour, a media file (under
+  `files/`), a browser page, a live input, a media-channel `live` transport, another channel or layer, or a range
+  of layers (`route`, video only) — plus `next` preloaded behind it. Writing `producer` is a take: it cuts or runs
+  the layer's `transition` (style, duration, easing, wipe, swap); the wipes are SMPTE 1–8/21–24 and Strom's 101–116 masks in a `glshader` pass, and the master FX styles (`glitch`, `flash`, `whipLeft`/`whipRight`, `punch`, `pixelate`, `zoomBlur`, `spin`, `roll`, `negative`, `ripple`) run a post-mix `glshader` over the effect's base transition (ST07); `playout.play|cut|stop|pause|clear` are
+  the relative operations, and the switcher's T-bar writes `…/layer/<n>/mix` (0…1). A layer also has `on`/`fade`,
+  `transform` (normalized position/size, crop, rotation), `blend`, `key`, `levels`, `volume` and the audio strip
+  records (`gate`, `comp`, `eq`), and its read-only `live` record.
+- **Routes and clean feeds:** a `route` producer shows `channel:<c2>` whole (background included), one `layer` of
+  it, or a `[min, max]` range of its layers (the CasparCG-way clean feed); a range is video only. A cycle is refused at the write (`event/playout/error`, `code: cycle`). An output with `layers: [min, max]`
+  uses the sub-mix as its video and keeps the channel's audio (a clean feed). The tally resolves routes, so a PiP
+  composition channel's inputs are on program of the channel that routes it.
+- **Stingers:** `playout/<c>/stinger` = `{ file, layout, cutPoint, mix, layer, beneath }` and
+  `playout.stinger` play the clip on reserved layer 2000 and take the program beneath it at the analyzed cut
+  point; a track-matte clip is cropped and played as classic until T34's matte pass.
+- **Audio:** the channel's `master` dB and `masterProcessor` (`ebu-r128`, `atsc-a85`, `streaming`, `speech`) drive a
+  master `volume` → `stromdsp-broadcastprocessor` → `stromdsp-meter` → `level` chain. Each layer side has gate →
+  compressor → EQ → fader; a neutral record (all disabled) changes no sound. Meter frames arrive at 25 Hz on
+  `playout/<c>/meter` (four bytes per layer in layer order, then the master); loudness JSON arrives at 2 Hz on
+  `playout/<c>/loudness` (`momentary`, `shortTerm`, `integrated`, `range`, `truePeak`, `samplePeak`, `rms`,
+  `correlation`, `channels`, `time`; silence is −200). The broadcast processor adds 5.60 ms in `standard` mode at
+  48 kHz, inside the one-frame budget at 50p.
+- **Inputs and outputs:** `playout/input/<i>` is a shared live source (SRT/RTSP/URI/device/NDI/DeckLink, a browser page, a media channel, a text card, or a solid colour). An input
+  runs while a layer references it or its record says `always` (a listener or WHIP input defaults to always). The
+  Inputs panel's **Add input** menu also lists the other extensions' output pages under **From output page**, so
+  an OGraf renderer (or any output page) becomes a page input in one click, and the media channels under **From
+  media channel**, so a clip or still in the Media panel becomes a switcher/multiview source that follows the
+  channel's playhead and holds its last frame (or loops) at the end. An
+  output is `playout/<c>/output/<o>` = `{ kind: srt|rtsp|rtmp|record|ndi|screen|decklink, url, mode, … }`, running
+  while its `on` field is true; its `status` is `starting` → `live` → `retry`/`error`, or `unavailable` when an
+  optional runtime is missing. `layers: [min, max]` makes a clean feed: the sub-mix as video, the channel's full
+  audio. The engine builds SRT, RTSP (serve/push), RTMP, NDI, DeckLink and a native `screen` output: the
+  playout picture in a window or full screen on a chosen monitor of the hub machine, with local audio, no
+  browser in the path. A media file is probed once so a silent clip gets a video-only graph. NDI needs the NDI
+  runtime, DeckLink Blackmagic Desktop Video; neither is bundled, and a missing plugin (or no window server for a
+  screen output) leaves the rest of the channel running (`ext/playout/README.md`).
+- **Previews and multiview:** the `switcher` panel shows two WHEP previews, the channel mix and the bus layer's
+  back side; the Layers panel is a control table (no preview), and a layer's transform is edited in the Inspector. `playout.grid`
+  writes layers 1…n as the cells of `2x2`…`2+8` and adds `overlay.html` on layer 17 (labels, tally, meters, clock;
+  without an engine browser source the panel draws the labels and tally borders over the WHEP instead).
+  The `multiview` panel opens on its **Inputs** view: one live WHEP preview per input, arranged in the selected
+  layout's cells for switching (a click stages the target layer's `next`, a double-click cuts); **Compose** runs
+  `playout.multiview` to build all inputs as one real GStreamer channel (grid layers + `overlay.html`,
+  created/reused as `mv`/`multiview`, layout auto-fitted when needed) and switches to its **Composed** view. That
+  channel is then watchable in the panel, through its `view.html` page, or as a screen/SRT/NDI/… output added in
+  Outputs. The Composed view also runs Build, which fills empty cells from the inputs and asks before building
+  under a channel's program layers. The Inputs table lists state and tally only.
+- **Panels:** `layers`, `switcher`, `multiview`, `audio`, `inputs`, `outputs` and `channels` are the operator
+  views; drops from the Media library and output pages write `next`/`producer`. Channels adds and removes the mix
+  channels; Inputs, Channels, Outputs, Layers and Audio select an item, and the shell's **Inspector** edits it with
+  playout's contributed editor (`inspect/item.js`: a channel's format/order/tally, the input/output record, a
+  layer's transform/key/levels/transition/audio strip, or the master processor); the selection is the layout's and
+  carries its channel. The `view` output page is a WHEP
+  player (`/playout/whep/<channel>`, with `whep-client.js`).
+- **Where the state lives:** KV under `playout/**` and `channel/playout/*`, the derived engine primitives
+  (`gst/producer/*`, `gst/channel/*`, `gst/consumer/*`, all `"persist": false`), and streams/events
+  (`playout/<c>/meter`, `/loudness`, `event/playout/*`); input and output state is
+  `playout/input/<i>/status` and `playout/<c>/output/<o>/status`, derived from the engine's `gst/*/status`. The engine replays the three primitive
+  namespaces after a restart; playout re-derives its keys from the KV state after a crash, and a hub restart
+  restores the persisted playout keys. The engine offers no arbitrary graph runner: a custom source or output is a
+  Producer/Consumer pipeline string, validated and executed by the engine.

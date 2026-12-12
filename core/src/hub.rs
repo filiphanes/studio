@@ -15,8 +15,6 @@ pub struct Hub {
     pub session: zenoh::Session,
     pub ext: Arc<Manager>,
     pub files: FileStore,
-    /// The WebTransport listener for browsers (None when --wt-port 0).
-    pub wt: Option<crate::webtransport::WebTransport>,
     mdns: bool,
 }
 
@@ -31,13 +29,6 @@ impl Hub {
                 "version": "1.10.2",
                 "zid": self.session.zid().to_string(),
                 "port": self.cfg.zenoh_port, "websocketPort": self.cfg.ws_port,
-                // Native Zenoh for browsers over WebTransport: https://<host>:<port><path>, trusting the certificate
-                // by its SHA-256 (serverCertificateHashes). Renewed every few days: read it before each connection.
-                "webtransport": match &self.wt {
-                    Some(wt) => json!({ "port": wt.port, "path": crate::webtransport::PATH, "certificateHash": wt.certificate_hash() }),
-                    None => Value::Null,
-                },
-                "udpPort": if self.cfg.udp_port != 0 { json!(self.cfg.udp_port) } else { Value::Null },
                 "restPort": if self.cfg.rest_port != 0 { json!(self.cfg.rest_port) } else { Value::Null },
                 "namespace": self.cfg.namespace,
             },
@@ -73,26 +64,6 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
         let l = bind(&cfg.zenoh_host, cfg.rest_port, "Zenoh REST", "Set ZENOH_REST_PORT or --rest-port (0 turns it off)")?;
         cfg.rest_port = l.local_addr()?.port();
     }
-    if cfg.udp_port != 0 {
-        let l = std::net::UdpSocket::bind((cfg.zenoh_host.as_str(), cfg.udp_port))
-            .with_context(|| format!("Zenoh UDP port {} is not available (another hub running?). Set ZENOH_UDP_PORT or --zenoh-udp-port (0 turns it off)", cfg.udp_port))?;
-        cfg.udp_port = l.local_addr()?.port();
-    }
-    // WebTransport is optional (browsers fall back to the WebSocket): a busy port turns it off with a warning.
-    let wt_socket = match cfg.wt_port {
-        0 => None,
-        port => match std::net::UdpSocket::bind((cfg.zenoh_host.as_str(), port)) {
-            Ok(s) => {
-                cfg.wt_port = s.local_addr()?.port();
-                Some(s)
-            }
-            Err(e) => {
-                warn!("WebTransport off: UDP port {port} is not available ({e}). Set ZENOH_WT_PORT or --wt-port (0 turns it off)");
-                cfg.wt_port = 0;
-                None
-            }
-        },
-    };
     let cfg = Arc::new(cfg);
 
     let router = crate::router::start(&cfg).await?;
@@ -114,15 +85,8 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
     }
     let _control = crate::control::add_control_service(ext.clone()).await?;
     let files = FileStore { root: cfg.files_dir.clone(), max_bytes: cfg.files_max_bytes, session: session.clone(), ext: ext.clone() };
-    let wt = wt_socket.and_then(|s| match crate::webtransport::start(&cfg, s) {
-        Ok(wt) => Some(wt),
-        Err(e) => {
-            warn!("WebTransport off: {e:#}");
-            None
-        }
-    });
     let mdns_daemon = crate::mdns::start(&cfg);
-    let hub = Arc::new(Hub { cfg: cfg.clone(), session: session.clone(), ext: ext.clone(), files, wt, mdns: mdns_daemon.is_some() });
+    let hub = Arc::new(Hub { cfg: cfg.clone(), session: session.clone(), ext: ext.clone(), files, mdns: mdns_daemon.is_some() });
 
     http.set_nonblocking(true)?;
     let listener = tokio::net::TcpListener::from_std(http)?;
@@ -156,12 +120,11 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
         urls.push(format!("http://{}.local:{}", cfg.mdns_name, cfg.port));
     }
     info!(
-        "\x1b[1mStudio Hub v{}\x1b[0m ready (Zenoh 1.10.2 router {} on tcp/{}, ws {}, webtransport {}, rest {}, KV {}/**, namespace {}, mDNS: {})",
+        "\x1b[1mStudio Hub v{}\x1b[0m ready (Zenoh 1.10.2 router {} on tcp/{}, ws {}, rest {}, KV {}/**, namespace {}, mDNS: {})",
         cfg.version,
         session.zid(),
         cfg.zenoh_port,
         cfg.ws_port,
-        hub.wt.as_ref().map_or("off".into(), |wt| wt.port.to_string()),
         if cfg.rest_port != 0 { cfg.rest_port.to_string() } else { "off".into() },
         crate::config::KV_PREFIX,
         cfg.namespace.as_deref().unwrap_or("none"),

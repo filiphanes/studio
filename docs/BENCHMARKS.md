@@ -9,14 +9,16 @@ first Zenoh port are single runs; later sections are the median of three runs. R
 
 ## Benchmarks
 
+The UDP link and WebTransport were removed on 2026-12-12. Their rows below are kept as a record and cannot be re-run.
+
 - **Fan-out** (`node test/fanout.bench.mjs`): one or two publishers and 20 (or 10) subscriber clients, each a
   `BusClient` over the hub's WebSocket listener (the browsers' path), spread over worker processes. Paced loads
-  first, then a flood (publishers flat out). Latency is publish → delivery on the machine clock. `BENCH_LINK=tcp|udp`
-  puts every client on the Node SDK's native session instead.
+  first, then a flood (publishers flat out). Latency is publish → delivery on the machine clock. `BENCH_LINK=tcp`
+  puts every client on the Node SDK's native TCP session instead.
 - **Logic end to end** (`node ext/logic/test/logic.hub.bench.mjs`): a station's KV write → the Logic backend's
   subscriber → the rule → its KV put → the station's watch, through a real hub (see the file's header for the
   columns). `floor` is one KV hop; `e2e`/`loaded` are ms p50/p95; `cpu` is µs per trigger. The backend's link
-  follows `STUDIO_BUS_LINK` (and `ZENOH_UDP_PORT`); `BENCH_LINK=tcp|udp` puts the station on a native session too.
+  follows `STUDIO_BUS_LINK`; `BENCH_LINK=tcp` puts the station on a native session too.
   Backend and hub CPU come from `ps` (10 ms resolution): over a 2 s load that is about ±65 µs per trigger, so the
   1–16 dep figures move in steps of 64–65 µs.
 - **Logic engine** (`node ext/logic/test/logic.bench.mjs`): the engine alone (`createLogicEngine`) on an

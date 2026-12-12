@@ -25,7 +25,6 @@ mod services;
 mod supervisor;
 mod ui;
 mod watch;
-mod webtransport;
 
 use config::Config;
 use std::path::{Path, PathBuf};
@@ -43,9 +42,7 @@ Usage: studio-hub [options]
   --export-ext <dir>     copy the bundled extensions to <dir> to customise them, then exit
   --zenoh-port <n>       Zenoh router TCP port for backends, devices and other hubs (default 7447, 0 random, env ZENOH_PORT)
   --zenoh-host <addr>    Zenoh listen address (default 0.0.0.0, env ZENOH_HOST)
-  --zenoh-udp-port <n>   Zenoh router UDP listener for native clients (default 0 = off, env ZENOH_UDP_PORT)
   --ws-port <n>          Zenoh WebSocket (native protocol) for browsers (default 10000, 0 random, env ZENOH_WS_PORT)
-  --wt-port <n>          WebTransport (UDP) for browsers: native Zenoh, piped to the router (default 10001, 0 off, env ZENOH_WT_PORT)
   --rest-port <n>        Zenoh REST API: curl GET/PUT/DELETE on keys (default 8000, 0 off, env ZENOH_REST_PORT)
   --connect <endpoint>   link to another hub's router, e.g. tcp/10.0.0.5:7447 (repeatable, env ZENOH_CONNECT)
   --zenoh-config <file>  Zenoh router settings (JSON5) merged over the generated config, e.g. transport
@@ -225,9 +222,7 @@ fn main() {
         zenoh_host: args.get("zenoh-host").or_else(|| env("ZENOH_HOST")).unwrap_or_else(|| "0.0.0.0".into()),
         zenoh_port: port_flag("zenoh-port", "ZENOH_PORT", 7447),
         ws_port: port_flag("ws-port", "ZENOH_WS_PORT", 10000),
-        wt_port: port_flag("wt-port", "ZENOH_WT_PORT", 10001),
         rest_port: port_flag("rest-port", "ZENOH_REST_PORT", 8000),
-        udp_port: port_flag("zenoh-udp-port", "ZENOH_UDP_PORT", 0),
         connect,
         zenoh_config,
         scouting: !(args.has("no-scouting") || env("ZENOH_SCOUTING").as_deref() == Some("0")),

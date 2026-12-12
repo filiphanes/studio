@@ -14,9 +14,8 @@ const CONNECT_MS = 5_000;
 
 /** Opens a Zenoh session at `url` (ws://host:port). Same API as zenoh-ts' Session, plus onClose(fn). */
 export function openWebSocket(url, { leaseMs = LEASE_MS, namespace = null } = {}) {
-  // zenoh-link-ws reads one batch per message (its MTU is 64 KiB), and the link is reliable: no resent handshake,
-  // and repeated keys get numeric aliases as on TCP.
-  return NativeSession.connect((session) => webSocketLink(session, url), { label: url, streamed: false, reliable: true, batchMax: STREAM_BATCH, leaseMs, namespace });
+  // zenoh-link-ws reads one batch per message (its MTU is 64 KiB).
+  return NativeSession.connect((session) => webSocketLink(session, url), { label: url, streamed: false, batchMax: STREAM_BATCH, leaseMs, namespace });
 }
 
 function webSocketLink(session, url) {

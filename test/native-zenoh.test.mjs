@@ -1,5 +1,5 @@
 /**
- * The Node SDK's native Zenoh client (sdk/node/zenoh) against a real hub, over TCP and UDP: pub/sub, a value
+ * The Node SDK's native Zenoh client (sdk/node/zenoh) against a real hub, over TCP and WebSocket: pub/sub, a value
  * larger than a batch (fragments), queries both ways, liveliness, the KV storage and the full bus (BusClient on
  * the native session). Plus the key expression intersection its local dispatch uses.
  *
@@ -7,7 +7,6 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import dgram from 'node:dgram';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -37,28 +36,16 @@ function freeTcpPort() {
   });
 }
 
-function freeUdpPort() {
-  return new Promise((resolve, reject) => {
-    const sock = dgram.createSocket('udp4');
-    sock.on('error', reject);
-    sock.bind(0, '127.0.0.1', () => {
-      const { port } = sock.address();
-      sock.close(() => resolve(port));
-    });
-  });
-}
-
 
 async function startHub() {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-native-'));
-  const [port, zenohPort, udpPort, wsPort] = [await freeTcpPort(), await freeTcpPort(), await freeUdpPort(), await freeTcpPort()];
+  const [port, zenohPort, wsPort] = [await freeTcpPort(), await freeTcpPort(), await freeTcpPort()];
   let log = '';
   const hub = spawn(BIN, [], {
     env: {
       ...process.env,
       PORT: String(port),
       ZENOH_PORT: String(zenohPort),
-      ZENOH_UDP_PORT: String(udpPort),
       ZENOH_WS_PORT: String(wsPort),
       ZENOH_REST_PORT: '0',
       ZENOH_SCOUTING: '0',
@@ -75,7 +62,6 @@ async function startHub() {
   return {
     http: `http://127.0.0.1:${port}`,
     tcp: `tcp/127.0.0.1:${zenohPort}`,
-    udp: `udp/127.0.0.1:${udpPort}`,
     ws: `ws/127.0.0.1:${wsPort}`,
     async stop() {
       if (hub.exitCode == null) {
@@ -147,16 +133,15 @@ test('key expressions intersect when they share a key, wildcards on either side'
   }
 });
 
-test('native sessions over TCP, UDP and WebSocket', { timeout: 60_000 }, async (t) => {
+test('native sessions over TCP and WebSocket', { timeout: 60_000 }, async (t) => {
   if (!fs.existsSync(BIN)) return t.skip(`${BIN} not found; run cargo dist`);
   const hub = await startHub();
   t.after(() => hub.stop());
 
   for (const [a, b] of [
-    ['tcp', 'udp'],
-    ['udp', 'tcp'],
+    ['tcp', 'tcp'],
     ['ws', 'tcp'],
-    ['udp', 'ws'],
+    ['tcp', 'ws'],
   ]) {
     await t.test(`${a} → ${b}`, async () => {
       const A = await NativeSession.open(hub[a]);
@@ -168,10 +153,7 @@ test('native sessions over TCP, UDP and WebSocket', { timeout: 60_000 }, async (
         const got = [];
         await B.declareSubscriber('t/**', { handler: (s) => got.push({ key: String(s.keyexpr()), kind: s.kind(), bytes: s.payload().toBytes() }) });
         await wait(100); // the declaration reaches the router
-        // UDP has no flow control: a burst larger than the receiver's socket buffer is dropped while the router
-        // is not scheduled (Linux: 64 KB datagrams into a ~208 KB default receive buffer). With UDP on either
-        // side the value stays under that, still more than one batch on every link, so it is fragmented.
-        const big = new Uint8Array(a === 'udp' || b === 'udp' ? 120_000 : 300_000).map((_, i) => i % 251);
+        const big = new Uint8Array(300_000).map((_, i) => i % 251);
         A.put('t/a', 'hello');
         A.put('t/big', big);
         A.delete('t/a');
@@ -232,12 +214,12 @@ test('native sessions over TCP, UDP and WebSocket', { timeout: 60_000 }, async (
   }
 });
 
-test('the full bus on native sessions: publish, request, serve, tokens and KV between TCP and UDP clients', { timeout: 60_000 }, async (t) => {
+test('the full bus on native sessions: publish, request, serve, tokens and KV between TCP and WebSocket clients', { timeout: 60_000 }, async (t) => {
   if (!fs.existsSync(BIN)) return t.skip(`${BIN} not found; run cargo dist`);
   const hub = await startHub();
   const client = (link, name) => new BusClient(hub[link], { hub: hub.http, name, service: { name }, openSession: () => NativeSession.open(hub[link]) }).connect();
   const a = client('tcp', 'native-a');
-  const b = client('udp', 'native-b');
+  const b = client('ws', 'native-b');
   t.after(async () => {
     a.close();
     b.close();

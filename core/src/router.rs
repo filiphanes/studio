@@ -4,8 +4,8 @@
 //!   rest             curl GET/PUT/DELETE on any key expression (optional)
 //!
 //! Every client speaks the native protocol: browsers over the router's WebSocket listener (zenoh-link-ws, one batch
-//! per binary message) or WebTransport (webtransport.rs pipes it into TCP); Node backends, the Rust engine,
-//! zenoh-pico devices, the Zenoh CLI tools and other hubs over TCP or UDP. The hub itself opens an in-process
+//! per binary message); Node backends, the Rust engine, zenoh-pico devices, the Zenoh CLI tools and other hubs over
+//! TCP. The hub itself opens an in-process
 //! session on the same runtime.
 use crate::config::Config;
 use anyhow::{Context, Result, anyhow};
@@ -24,23 +24,19 @@ fn listen_host(host: &str) -> String {
     if host.contains(':') { format!("[{host}]") } else { host.to_string() }
 }
 
-/// The router's listen endpoints: TCP for every client, WebSocket for browsers (when a port is configured), plus UDP
-/// for native clients (and hub-to-hub links) when a UDP port is configured.
-pub fn listen_endpoints(host: &str, tcp_port: u16, ws_port: u16, udp_port: u16) -> Vec<String> {
+/// The router's listen endpoints: TCP for every native client, WebSocket for browsers (when a port is configured).
+pub fn listen_endpoints(host: &str, tcp_port: u16, ws_port: u16) -> Vec<String> {
     let host = listen_host(host);
     let mut out = vec![format!("tcp/{host}:{tcp_port}")];
     if ws_port != 0 {
         out.push(format!("ws/{host}:{ws_port}"));
-    }
-    if udp_port != 0 {
-        out.push(format!("udp/{host}:{udp_port}"));
     }
     out
 }
 
 pub fn zenoh_config(cfg: &Config) -> Result<serde_json::Value> {
     let host = listen_host(&cfg.zenoh_host);
-    let listen = listen_endpoints(&cfg.zenoh_host, cfg.zenoh_port, cfg.ws_port, cfg.udp_port);
+    let listen = listen_endpoints(&cfg.zenoh_host, cfg.zenoh_port, cfg.ws_port);
     let mut plugins = json!({
         "storage_manager": {
             "storages": {
@@ -161,10 +157,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn udp_is_an_optional_extra_listener() {
-        assert_eq!(listen_endpoints("127.0.0.1", 7447, 0, 0), vec!["tcp/127.0.0.1:7447"]);
-        assert_eq!(listen_endpoints("127.0.0.1", 7447, 0, 7448), vec!["tcp/127.0.0.1:7447", "udp/127.0.0.1:7448"]);
-        assert_eq!(listen_endpoints("::", 7447, 10000, 7447), vec!["tcp/[::]:7447", "ws/[::]:10000", "udp/[::]:7447"]);
+    fn websocket_is_an_optional_extra_listener() {
+        assert_eq!(listen_endpoints("127.0.0.1", 7447, 0), vec!["tcp/127.0.0.1:7447"]);
+        assert_eq!(listen_endpoints("::", 7447, 10000), vec!["tcp/[::]:7447", "ws/[::]:10000"]);
     }
 
     #[test]

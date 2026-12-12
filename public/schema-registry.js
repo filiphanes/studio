@@ -4,7 +4,7 @@
  * pattern, items, required, properties, additionalProperties and local `$defs`/`$ref`; `x-ui` carries hints.
  * `coerce` is the owner-side check; `validate` only reports. `createValidator` memoizes `validate` for a form
  * that re-checks a whole record after every keystroke.
- * Manifest ownership and the property/command/event vocabulary: README "Writing an extension".
+ * Manifest ownership and the property/command/event vocabulary: docs/extensions.md "The extension model".
  */
 import { isValidKey, matchKey } from './keyexpr.js';
 import { clone, isObj } from './util.js';

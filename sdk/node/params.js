@@ -9,7 +9,7 @@
  * Handlers run one at a time in KV order. A value is checked against the manifest property schema: a
  * coercible write is corrected, an invalid one is reverted with `event/<id>/error`; a read-only property
  * accepts only the owner. Keys without a handler are cached for `get`.
- * The state model and validation rules: README "Bus & KV" and "Writing an extension".
+ * The state model and validation rules: docs/extensions.md "Bus & KV" and "The extension model".
  */
 import { matchKey } from '../../public/keyexpr.js';
 import { createValues } from './values.js';

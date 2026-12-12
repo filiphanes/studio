@@ -8,7 +8,7 @@
  *   extensionPanels() / extensionPanel(id) / extensionOutputs() / extensionCommands() / commandTitle(id)
  *   onExtensionsChange(fn) / contributions(point) / extensionsReady
  *
- * The merged records and each function's fields: README "Writing an extension".
+ * The merged records and each function's fields: docs/extensions.md "The extension model".
  */
 import { bus } from '@studio/bus';
 import { catalogVersion, loadCatalogs, locale, localized, ownText } from '@studio/i18n';
