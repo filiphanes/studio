@@ -185,31 +185,32 @@ test('schema table editing: inline scalars, record form popover and writable-onl
   })()`);
   await until(async () => (await valueOf('playout/input/cam'))?.name === 'Camera A', { what: 'the input name write' });
   await until(() => page.eval(`!!document.querySelector('.pi-tbl .sc-tbl-row .sc-cell:nth-child(2)')`), { what: 'the input kind cell' });
-  // The kind select writes the record. A write lost to a reconnect or a stale revision is retried like an
+  // The kind select writes the record (srt → uri keeps the srt:// uri valid; playout refuses an rtsp input on it).
+  // A write lost to a reconnect or a stale revision is retried like an
   // operator would; the KV value is the assertion either way.
   let kind;
   let lastError = null;
-  for (let attempt = 0; attempt < 3 && kind !== 'rtsp'; attempt++) {
+  for (let attempt = 0; attempt < 3 && kind !== 'uri'; attempt++) {
     await page.eval(`(() => {
       const cell = document.querySelector('.pi-tbl .sc-tbl-row .sc-cell:nth-child(2)');
       if (!cell) return;
       if (!cell.querySelector('.sc-cell-main select')) cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
       const select = cell.querySelector('.sc-cell-main select');
-      if (!select || ![...select.options].some((o) => o.value === 'rtsp')) return;
-      select.value = 'rtsp';
+      if (!select || ![...select.options].some((o) => o.value === 'uri')) return;
+      select.value = 'uri';
       select.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     try {
-      await until(async () => ((kind = (await valueOf('playout/input/cam'))?.kind) === 'rtsp'), { timeout: 8000, what: 'the input kind write' });
+      await until(async () => ((kind = (await valueOf('playout/input/cam'))?.kind) === 'uri'), { timeout: 8000, what: 'the input kind write' });
     } catch (err) {
       lastError = err;
     }
   }
-  if (kind !== 'rtsp') {
+  if (kind !== 'uri') {
     const cell = await page.eval(`document.querySelector('.pi-tbl .sc-tbl-row .sc-cell:nth-child(2)')?.outerHTML.slice(0, 600) ?? null`).catch(() => null);
     await diagnose(page, { what: 'the input kind write', record: await valueOf('playout/input/cam').catch((e) => e.message), cell, log });
   }
-  assert.equal(kind, 'rtsp', `the input kind write (last kind: ${kind}${lastError ? `, ${lastError.message}` : ''})`);
+  assert.equal(kind, 'uri', `the input kind write (last kind: ${kind}${lastError ? `, ${lastError.message}` : ''})`);
 
   // ── Outputs: the name cell edits the output record ──
   await activate('playout/outputs');

@@ -332,9 +332,10 @@ export class BusClient {
   /**
    * Request/reply: a Zenoh get, answered by every queryable on the key; the first reply wins. Rejects on timeout,
    * when offline, at once when nobody serves the key, or with the service's error. `qos` names the traffic class
-   * (qos.js): `control` by default, so a command is not queued behind streams.
+   * (qos.js): `control` by default, so a command is not queued behind streams. `parameters` are the selector's
+   * (`delete`, `expect=<revision>` on a set/<key> request).
    */
-  async request(key, data, { timeout = 5000, qos: qosName = 'control' } = {}) {
+  async request(key, data, { timeout = 5000, qos: qosName = 'control', parameters } = {}) {
     if (!isValidKey(key)) throw new TypeError(`invalid key "${key}"`);
     if (this.status !== 'online' || !this.session) throw new Error('bus offline');
     const session = this.session;
@@ -351,6 +352,7 @@ export class BusClient {
         .get(key, {
           payload: w?.data,
           encoding: w?.encoding,
+          parameters,
           target: QueryTarget.ALL,
           consolidation: ConsolidationMode.NONE,
           timeout,

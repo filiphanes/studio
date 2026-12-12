@@ -336,6 +336,17 @@ async fn engine_main() -> anyhow::Result<()> {
             .await
             .context("a spec watch ended before its replay")?;
     }
+    // The desired state is the engine's to write: other clients ask on set/gst/** (kv::serve_set), and the
+    // spec watches above apply what it writes.
+    tokio::spawn({
+        let bus = bus.clone();
+        async move {
+            if let Err(err) = kv::serve_set(bus).await {
+                tracing::error!(%err, "the set/gst/** queryable stopped; exiting so the hub restarts the engine");
+                std::process::exit(1);
+            }
+        }
+    });
     // The three spec replays and the owner replay are now queued. Announce the barrier after all of them so
     // the ready token never races a half-replayed namespace.
     if input_tx.send(domain::Input::InitialReplayComplete).is_err() {

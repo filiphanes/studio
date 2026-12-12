@@ -5,6 +5,11 @@
 //! wrote (`Bus::written`), which `rewrite_all` puts back into a new hub's storage (the engine survives the hub;
 //! its keys are not persisted, so a restarted hub starts without them).
 //!
+//! Every key under gst/ is written by the engine alone (docs/MESH.md "Rule 1"). Another client (playout) changes
+//! the desired state with a request on `set/gst/<kind>/…` (`serve_set`): the engine writes the value and answers
+//! `{ ok, value, revision }`, and its spec watch applies it as before. A status (`gst/<kind>/<id>/status`,
+//! `gst/status`, `gst/devices`) is refused (403).
+//!
 //! A revision is the write's Zenoh timestamp (the hub's HLC, NTP64) as a u64: it orders the changes of a key.
 
 use std::collections::{BTreeMap, HashMap};
@@ -290,18 +295,79 @@ async fn publish(bus: &Bus, publish: Publish) -> anyhow::Result<()> {
         .map_err(|err| anyhow::anyhow!("{err}"))
 }
 
-/// Writes one of the engine's own keys: a value, or a deletion (`None`).
-async fn write_key(bus: &Bus, key: &str, value: Option<&serde_json::Value>) -> anyhow::Result<()> {
+/// Writes one of the engine's own keys: a value, or a deletion (`None`). Returns the write's revision.
+async fn write_key(bus: &Bus, key: &str, value: Option<&serde_json::Value>) -> anyhow::Result<u64> {
     match value {
-        Some(value) => put_json(bus, key, value).await.map(|_| ()),
+        Some(value) => put_json(bus, key, value).await,
         None => {
             let mut written = bus.written.lock().await;
             let ts = bus.session.new_timestamp();
             bus.session.delete(bus.wire(key)).timestamp(ts).await.map_err(|err| anyhow::anyhow!("{err}"))?;
             written.remove(key);
-            Ok(())
+            Ok(ts.get_time().as_u64())
         }
     }
+}
+
+/// The desired-state roots a set request may change; everything else under gst/ is the engine's output.
+const SET_ROOTS: [&str; 3] = ["producer", "channel", "consumer"];
+
+/// Whether a set request may change `key`: `Ok`, or the refusal's code and message.
+pub fn settable(key: &str) -> Result<(), (u16, String)> {
+    let chunks: Vec<&str> = key.split('/').collect();
+    let valid = chunks.iter().all(|c| !c.is_empty() && !c.contains('*') && !c.chars().any(|ch| ch.is_whitespace() || matches!(ch, '$' | '?' | '#')));
+    if !valid || chunks.len() < 2 || chunks[0] != "gst" {
+        return Err((400, format!("{key:?} is not a gst key")));
+    }
+    if !SET_ROOTS.contains(&chunks[1]) {
+        return Err((403, format!("{key} is read-only")));
+    }
+    if chunks.len() < 3 {
+        return Err((400, format!("{key:?} names no {}", chunks[1])));
+    }
+    if chunks.len() == 4 && chunks[3] == "status" {
+        return Err((403, format!("{key} is read-only")));
+    }
+    Ok(())
+}
+
+/// One set request: the key, the value (`None` deletes) from its payload and parameters, written by the engine.
+async fn set_one(bus: &Bus, query: &zenoh::query::Query) -> Result<serde_json::Value, (u16, String)> {
+    let wire = query.key_expr().as_str();
+    let key = wire.strip_prefix("set/").unwrap_or(wire);
+    settable(key)?;
+    let parameters = query.parameters();
+    if parameters.get("expect").is_some() {
+        return Err((400, format!("{key}: gst keys take no expect")));
+    }
+    let value = if parameters.contains_key("delete") {
+        None
+    } else {
+        match query.payload() {
+            None => Some(serde_json::Value::Null),
+            Some(payload) => Some(serde_json::from_slice(&payload.to_bytes()).map_err(|err| (400, format!("{key}: not JSON ({err})")))?),
+        }
+    };
+    let revision = write_key(bus, key, value.as_ref()).await.map_err(|err| (500, format!("{key}: {err}")))?;
+    Ok(serde_json::json!({ "ok": true, "value": value.unwrap_or(serde_json::Value::Null), "revision": revision.to_string() }))
+}
+
+/// Serves `set/gst/**` for the life of the engine, one request at a time, in arrival order.
+pub async fn serve_set(bus: Bus) -> anyhow::Result<()> {
+    let queryable = bus.session.declare_queryable("set/gst/**").await.map_err(|err| anyhow::anyhow!("cannot declare set/gst/**: {err}"))?;
+    while let Ok(query) = queryable.recv_async().await {
+        let sent = match set_one(&bus, &query).await {
+            Ok(body) => query.reply(query.key_expr().clone(), body.to_string()).encoding(Encoding::APPLICATION_JSON).await,
+            Err((code, message)) => query
+                .reply_err(serde_json::json!({ "message": message, "code": code }).to_string())
+                .encoding(Encoding::APPLICATION_JSON)
+                .await,
+        };
+        if let Err(err) = sent {
+            tracing::warn!(%err, key = %query.key_expr(), "cannot answer a set request");
+        }
+    }
+    Ok(())
 }
 
 /// Applies the engine's own writes in the order they were queued, one at a time, so the storage sees a key's
@@ -351,7 +417,7 @@ pub async fn write_all(
                         }
                     },
                     Write::Delete { key } => match write_key(&bus, key, None).await {
-                        Ok(()) => {
+                        Ok(_) => {
                             retries.remove(key);
                         }
                         Err(err) => {

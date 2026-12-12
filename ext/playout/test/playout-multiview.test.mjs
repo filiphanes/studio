@@ -49,16 +49,20 @@ function fakeKv() {
     deliver(key, structuredClone(value), revision);
     return { ok: true, revision };
   };
+  const remove = async (key) => {
+    store.delete(key);
+    const revision = ++rev;
+    deliver(key, undefined, revision);
+    return { ok: true, revision };
+  };
   return {
     store,
     put,
     set: (key, value) => put(key, value),
-    async delete(key) {
-      store.delete(key);
-      const revision = ++rev;
-      deliver(key, undefined, revision);
-      return { ok: true };
-    },
+    delete: remove,
+    // The owner's direct writes (sdk/node/host.js ownerKv).
+    write: (key, value) => put(key, value),
+    remove,
     get: async (key) => structuredClone(store.get(key)),
     keys: async (pattern) => [...store.keys()].filter((k) => matchKey(pattern, k)),
     watch(pattern, fn) {
@@ -112,12 +116,16 @@ async function startBackend(seed = {}) {
   const { activate } = await import('../backend.js');
   const stop = await activate(ctx);
   await params.start();
+  await channels.ready();
   await settle();
+  // A client's write: a set request to the owner (playout's keys and channels), else a plain put.
+  const request = (key, value) =>
+    key.startsWith('channel/playout/') ? channels.request(key, value) : key.startsWith('playout/') ? params.request(key, value) : kv.put(key, value);
   return {
     kv,
     events,
     async write(key, value) {
-      await kv.put(key, value);
+      await request(key, value);
       await settle();
     },
     async run(command, arg) {
@@ -451,16 +459,16 @@ test('backend grid: concurrent commands run one at a time on the serial queue', 
     assert.deepEqual(b.kv.store.get('playout/main/layer/1/producer'), colour('#0000aa'));
     assert.equal(b.kv.store.has('playout/main/layer/2/producer'), false, 'the second grid cleared cell 2');
   } finally {
-    b.kv.put = put;
+    b.kv.write = put;
     b.stop();
   }
 });
 
 test('backend grid: a failed command rejects and the command queued behind it still runs', async () => {
   const b = await startBackend({ 'channel/playout/main': CHANNEL });
-  const put = b.kv.put;
+  const put = b.kv.write; // the owner's own writes
   let failures = 1;
-  b.kv.put = async (key, value, opts) => {
+  b.kv.write = async (key, value, opts) => {
     if (failures > 0 && key === 'playout/main/layer/2/transform') {
       failures -= 1;
       throw Object.assign(new Error('bucket unavailable'), { code: 'unavailable' });
@@ -478,7 +486,7 @@ test('backend grid: a failed command rejects and the command queued behind it st
     assert.deepEqual(b.kv.store.get('playout/main/layer/1/producer'), colour('#0000ff'));
     assert.equal(b.kv.store.has('playout/main/layer/2/producer'), false, 'the queued grid completed');
   } finally {
-    b.kv.put = put;
+    b.kv.write = put;
     b.stop();
   }
 });

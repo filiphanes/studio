@@ -262,7 +262,7 @@
           "additionalProperties": true
         },
         "thumbnail": {
-          "type": "string",
+          "type": ["string", "null"],
           "titleKey": "schemas.preset.thumbnail"
         },
         "updated": {

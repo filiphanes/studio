@@ -1,5 +1,10 @@
-/* commands.c — command/dmx/<id>, the dmx/shows and dmx/import queries,
- * show files (see host.h).
+/* commands.c — set/dmx/<key>, command/dmx/<id>, the dmx/shows and
+ * dmx/import queries, show files (see host.h).
+ *
+ * A set request (docs/MESH.md "Rule 1") carries the value as its payload
+ * (none: null), `delete` or `expect=<revision>` as selector parameters; the
+ * reply is { ok, value, revision } with the value as applied, or the refusal
+ * { message, code }.
  *
  * Commands write parameters like any client: go/back/off write
  * dmx/cuelist/<id>/current, blackout writes dmx/blackout, release deletes
@@ -408,10 +413,65 @@ static void q_import(result_t *r, yyjson_val *arg)
     yyjson_mut_doc_free(d);
 }
 
+/* ── set requests ───────────────────────────────────────────────────── */
+/* The value of a selector parameter ("delete;expect=123"): NULL when absent,
+   "" for a bare name. */
+static const char *param(const char *params, const char *name, char *buf, size_t cap)
+{
+    size_t nl = strlen(name);
+    for (const char *p = params; p && *p;) {
+        const char *end = p + strcspn(p, ";&");
+        if ((size_t)(end - p) >= nl && !strncmp(p, name, nl) && (p + nl == end || p[nl] == '=')) {
+            const char *v = p + nl == end ? end : p + nl + 1;
+            snprintf(buf, cap, "%.*s", (int)(end - v), v);
+            return buf;
+        }
+        p = *end ? end + 1 : end;
+    }
+    return NULL;
+}
+
+static void set_request(result_t *r, const char *key, const char *params, const char *payload, size_t len)
+{
+    char del[8], expect[32];
+    int deleting = param(params, "delete", del, sizeof del) != NULL;
+    const char *exp = param(params, "expect", expect, sizeof expect);
+    char *out = NULL;
+    uint64_t rev = 0;
+    int code = rec_set(key, deleting ? NULL : (len ? payload : "null"), exp, &out, &rev, r->message, sizeof r->message);
+    if (code) {
+        r->code = code;
+        free(out);
+        return;
+    }
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *o = yyjson_mut_obj(d);
+    yyjson_mut_doc_set_root(d, o);
+    yyjson_mut_obj_add_bool(d, o, "ok", true);
+    yyjson_doc *v = yyjson_read(out ? out : "null", out ? strlen(out) : 4, 0);
+    if (v) yyjson_mut_obj_add_val(d, o, "value", yyjson_val_mut_copy(d, yyjson_doc_get_root(v)));
+    else yyjson_mut_obj_add_null(d, o, "value");
+    char revs[24];
+    snprintf(revs, sizeof revs, "%llu", (unsigned long long)rev);
+    if (rev) yyjson_mut_obj_add_strcpy(d, o, "revision", revs);
+    else yyjson_mut_obj_add_null(d, o, "revision");
+    r->reply = yyjson_mut_write(d, 0, NULL);
+    if (v) yyjson_doc_free(v);
+    yyjson_mut_doc_free(d);
+    free(out);
+}
+
 /* ── dispatch ───────────────────────────────────────────────────────── */
-void cmd_handle(const char *key, const char *payload, size_t len, z_owned_query_t *q)
+void cmd_handle(const char *key, const char *params, const char *payload, size_t len, z_owned_query_t *q)
 {
     result_t r = { 0, "", NULL };
+    if (!strncmp(key, "set/", 4)) {
+        set_request(&r, key + 4, params, payload, len);
+        if (r.code) reply_err(q, r.code, r.message);
+        else reply_json(q, r.reply ? r.reply : "null");
+        free(r.reply);
+        return;
+    }
     yyjson_doc *in = len ? yyjson_read(payload, len, 0) : NULL;
     if (len && !in) {
         fail(&r, 400, "%s: the argument is not JSON", key);

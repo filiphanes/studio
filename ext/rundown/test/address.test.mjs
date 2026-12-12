@@ -38,7 +38,7 @@ test('normalizeAddress: an address already in the wire form comes back as it is'
 });
 
 test('normalizeAction: a legacy action becomes { op, key, value }; a command is a get', () => {
-  assert.deepEqual(normalizeAction({ address: 'lyrics.song', value: 'a.txt' }), { op: 'put', key: 'kv/lyrics/song', value: 'a.txt' });
+  assert.deepEqual(normalizeAction({ address: 'lyrics.song', value: 'a.txt' }), { op: 'set', key: 'kv/lyrics/song', value: 'a.txt' });
   assert.deepEqual(normalizeAction({ address: '$bus.event.x', value: 1 }), { op: 'put', key: 'event/x', value: 1 });
   assert.deepEqual(normalizeAction({ address: '$command.lyrics.clear' }), { op: 'get', key: 'command/lyrics/clear' });
   assert.deepEqual(normalizeAction({ address: 'command/lyrics/clear', value: 2 }), { op: 'get', key: 'command/lyrics/clear', value: 2 });
@@ -65,9 +65,12 @@ test('normalizeList: every cue action is normalized and the input record is not 
     ],
   };
   const out = normalizeList(rec);
-  assert.deepEqual(out.items[0].actions, [{ op: 'put', key: 'kv/lyrics/song', value: 'a.txt' }, { op: 'put', key: 'kv/lyrics/index', value: 0 }]);
+  assert.deepEqual(out.items[0].actions, [{ op: 'set', key: 'kv/lyrics/song', value: 'a.txt' }, { op: 'set', key: 'kv/lyrics/index', value: 0 }]);
   assert.deepEqual(out.items[1].actions, [{ op: 'get', key: 'command/lyrics/clear' }, { op: 'put', key: 'event/x', value: 1 }]);
   assert.deepEqual(out.items[2].actions, [{ op: 'put', key: '' }]);
+  // A file from before one writer per key says `put` for a parameter: it reads as `set`.
+  assert.deepEqual(normalizeAction({ op: 'put', key: 'kv/lyrics/index', value: 1 }), { op: 'set', key: 'kv/lyrics/index', value: 1 });
+  assert.deepEqual(normalizeAction({ op: 'put', key: 'event/x', value: 1 }), { op: 'put', key: 'event/x', value: 1 });
   assert.equal(out.id, 'set');
   assert.equal(out.name, 'Set');
   assert.equal(out.loop, true);
@@ -97,9 +100,9 @@ test('addressKind: a note, a stored parameter, a command or a bus address', () =
   assert.equal(addressKind('event/x'), 'bus');
 });
 
-test('opOf: a command is a get, anything else a put', () => {
+test('opOf: a parameter is a set, a command a get, a bus key a put', () => {
   assert.equal(opOf('command/lyrics/clear'), 'get');
-  assert.equal(opOf('kv/lyrics/song'), 'put');
+  assert.equal(opOf('kv/lyrics/song'), 'set');
   assert.equal(opOf('event/x'), 'put');
 });
 

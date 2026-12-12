@@ -116,14 +116,11 @@ test('media transport keeps its position and restarts at the out point', { timeo
   const resumed = await changed((l) => l?.paused === false && l.startedAt !== paused.startedAt);
   assert.ok(Math.abs(resumed.position - held) < 0.02, `resume kept ${resumed.position}`);
 
-  // Invalid writes are rejected by the parameter schema (the last good value is restored, an event names
-  // the key) and never reach the live record; out-of-range numbers are clamped.
-  const errors = [];
-  const offEvents = bus.subscribe('event/media/error', (e) => errors.push(e));
-  await set('volume', 'loud');
-  await set('position', null);
-  await until(() => errors.some((e) => e.address === 'media/program/volume') && errors.some((e) => e.address === 'media/program/position'), { what: 'error events' });
-  offEvents();
+  // Invalid writes are refused by the owner (the reply is the report, nothing is written) and never reach
+  // the live record; out-of-range numbers are clamped.
+  await assert.rejects(set('volume', 'loud'), (err) => err.code === 400 && /volume/.test(err.message));
+  await assert.rejects(set('position', null), (err) => err.code === 400 && /position/.test(err.message));
+  assert.equal(await bus.kv.fetch('media/program/volume'), undefined, 'nothing was written');
   const unchanged = await live();
   assert.equal(unchanged.volume, 100);
   assert.ok(Math.abs(unchanged.position - held) < 0.02);

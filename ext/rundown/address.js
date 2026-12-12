@@ -3,12 +3,13 @@
  *
  * An address is a Zenoh key expression, verbatim:
  *
- *   kv/<key>              stored state (a parameter write: the KV storage keeps it, its owner applies it)
+ *   kv/<key>              stored state (a parameter: a `set` request to its owner, which applies, stores and answers)
  *   command/<ext>/<id>    an operator command (a query; the value is its argument)
  *   <any other key>       a bus key (a plain put, dropped when congested)
  *
- * An action is the Zenoh operation it performs: `{ op: 'put' | 'delete' | 'get', key, value }` (a missing op is
- * `put`, or `get` for a command key). The quality of service follows from the key: a write under kv/ is stored.
+ * An action is the operation it performs: `{ op: 'set' | 'put' | 'delete' | 'get', key, value }`: `set` for a
+ * parameter, `get` for a command, `put` for a bus key (a missing op follows from the key, opOf). Files written
+ * before one writer per key (docs/MESH.md "Rule 1") say `put` for a parameter: normalizeAction reads it as `set`.
  *
  * The key rules are public/keyexpr.js (`#keyexpr`, the same module in the browser and in Node).
  *
@@ -26,8 +27,11 @@ export function addressKind(address) {
   return kind === 'kv' ? 'param' : kind;
 }
 
-/** The operation an address implies when its action does not name one: a command is a get, anything else a put. */
-export const opOf = (address) => (addressKind(address) === 'command' ? 'get' : 'put');
+/** The operation an address implies when its action does not name one: a parameter is a set, a command a get, a bus key a put. */
+export const opOf = (address) => {
+  const kind = addressKind(address);
+  return kind === 'command' ? 'get' : kind === 'param' ? 'set' : 'put';
+};
 
 /**
  * A legacy address in the wire grammar: `lyrics.song` → `kv/lyrics/song`, `lyrics.>` → `kv/lyrics/**`,
@@ -54,11 +58,14 @@ function slashForm(body) {
 }
 
 /**
- * One action in the current shape. A legacy `{ address, value }` becomes `{ op, key, value }`: a command address
- * is a get, anything else a put. An action that already has a key (or no address) is returned as it is.
+ * One action in the current shape. A legacy `{ address, value }` becomes `{ op, key, value }` (opOf), and a
+ * legacy `put` of a parameter becomes a `set`. Any other action (or one without an address) is returned as it is.
  */
 export function normalizeAction(action) {
-  if (!action || typeof action !== 'object' || typeof action.key === 'string' || typeof action.address !== 'string') return action;
+  if (action && typeof action === 'object' && typeof action.key === 'string') {
+    return action.op === 'put' && addressKind(action.key) === 'param' ? { ...action, op: 'set' } : action;
+  }
+  if (!action || typeof action !== 'object' || typeof action.address !== 'string') return action;
   const { address, ...rest } = action;
   const key = normalizeAddress(address);
   return { ...rest, op: opOf(key), key: typeof key === 'string' ? key : '' };

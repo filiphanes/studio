@@ -81,8 +81,8 @@ status would collide with a channel-level wildcard key; input and output ids fol
 
 **Writes.** Every client write is checked against its schema with the manifest's `$defs` resolved, then for
 what a schema cannot say (the reserved ids, the fields per producer type, a route that would close a cycle); a
-refused write is restored to its last good value with `event/playout/error`
-(`code: invalid | reserved | invalid-id | cycle`, `address`: the key). See `server/interface.js`. Derived GST records
+refused write is the reply to its `set/<key>` request (400, `reason: invalid | reserved | invalid-id | cycle`), and
+nothing is written. See `server/interface.js`. Derived GST records
 are adopted and deleted only when their base spec has `owner: "playout"`; another owner's channel and runtime records
 are left alone, and a desired key owned by someone else is reported with `code: owner` instead of overwritten.
 
@@ -380,8 +380,8 @@ A text input has no sound (a layer still gets silence at `in=<i>=a`). Editing an
 producer, so a text change is a take rather than a live property.
 
 **Invalid options** throw `GraphError` code `invalid`. A client write to an output or input record is checked
-by `writeProblem` (`server/interface.js`), so it is refused and restored with `event/playout/error`, `address`
-the record's key and `code: "invalid"`; a record that is already stored (from an older build, or written by a
+by `writeProblem` (`server/interface.js`), so it is refused with a 400 reply that names the problem and nothing is
+written; a record that is already stored (from an older build, or written by a
 foreign client) still fails only its graph, and its status record carries the message and state `error`.
 
 ### Testing SRT against a local listener

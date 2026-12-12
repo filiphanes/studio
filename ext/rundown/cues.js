@@ -38,7 +38,7 @@ export function firstChannel(channels, ext) {
 const actionOf = (e) => {
   const n =
     typeof e?.key === 'string'
-      ? { op: e.op ?? opOf(e.key), key: e.key.trim(), ...(Object.hasOwn(e, 'value') ? { value: e.value } : {}) }
+      ? normalizeAction({ op: e.op ?? opOf(e.key.trim()), key: e.key.trim(), ...(Object.hasOwn(e, 'value') ? { value: e.value } : {}) })
       : normalizeAction({ address: e?.address, value: e?.value });
   if (!isValidAddress(n?.key)) return null;
   return Object.hasOwn(n, 'value') ? { op: n.op, key: n.key, value: n.value } : { op: n.op, key: n.key };

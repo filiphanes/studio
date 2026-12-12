@@ -1,5 +1,5 @@
 /**
- * dmx-host (the C backend) against a real hub: records compile, refused writes are reported and restored,
+ * dmx-host (the C backend) against a real hub: records compile, set requests are validated and refused,
  * playback commands, programmer keys, delete cascades, show save/load and Art-Net output.
  *
  *   node ext/dmx/install.mjs && node --test ext/dmx/test/host.test.mjs        (HUB_BIN=dist/studio-hub by default)
@@ -231,25 +231,21 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     assert.ok(svc?.endpoints.some((e) => e.key === 'command/dmx/go'), JSON.stringify(svc));
   });
 
-  await t.test('an invalid record is reported and restored', async () => {
-    errors.length = 0;
+  await t.test('a refused request is the answer, and nothing is written', async () => {
     const before = await bus.kv.fetch('dmx/fixture/1');
     // a schema violation
-    await bus.kv.put('dmx/fixture/1', { name: 'X', fixtureType: 1, universe: 1, address: 'one' });
-    await until(() => errors.some((e) => e.address === 'dmx/fixture/1' && e.code === 'invalid'), { what: 'invalid event' });
-    await until(async () => (await bus.kv.fetch('dmx/fixture/1'))?.address === 1, { what: 'restored fixture' });
+    await assert.rejects(bus.kv.put('dmx/fixture/1', { name: 'X', fixtureType: 1, universe: 1, address: 'one' }), (err) => err.code === 400 && /invalid/.test(err.message));
     assert.deepEqual(await bus.kv.fetch('dmx/fixture/1'), before);
     // a show violation: overlapping the spot at 10..12
-    errors.length = 0;
-    await bus.kv.put('dmx/fixture/3', { name: 'Overlap', fixtureType: 2, universe: 1, address: 11 });
-    await until(() => errors.some((e) => e.address === 'dmx/fixture/3' && /overlaps/.test(e.message)), { what: 'overlap event' });
-    await until(async () => (await bus.kv.fetch('dmx/fixture/3')) === undefined, { what: 'overlapping fixture removed' });
+    await assert.rejects(bus.kv.put('dmx/fixture/3', { name: 'Overlap', fixtureType: 2, universe: 1, address: 11 }), (err) => err.code === 400 && /overlaps/.test(err.message));
+    assert.equal(await bus.kv.fetch('dmx/fixture/3'), undefined);
     // an output is read-only
-    errors.length = 0;
-    await bus.kv.put('dmx/status', { compiled: false });
-    await until(() => errors.some((e) => e.address === 'dmx/status' && e.code === 'read-only'), { what: 'read-only event' });
-    await until(async () => (await bus.kv.fetch('dmx/status'))?.compiled === true, { what: 'status restored' });
-    assert.ok(errors.every((e) => e.level === 'error' && typeof e.time === 'number'));
+    await assert.rejects(bus.kv.put('dmx/status', { compiled: false }), (err) => err.code === 403);
+    assert.equal((await bus.kv.fetch('dmx/status'))?.compiled, true);
+    // expect names the revision the request must find
+    await assert.rejects(bus.kv.put('dmx/fixture/1', before, { expect: '1' }), (err) => err.code === 409);
+    const res = await bus.kv.put('dmx/fixture/1', before, { expect: (await bus.kv.fetchEntry('dmx/fixture/1')).revision });
+    assert.deepEqual(res.value, before);
   });
 
   // Art-Net to an interface at 127.0.0.1:<port>: the latest frame of universe 1.

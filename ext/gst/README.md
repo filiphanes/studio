@@ -9,6 +9,12 @@ isolated `gst::Pipeline`s on one shared `SystemClock`, base time and GL display/
 | `gst/channel/<id>` | a **Channel** (`channel.rs`) | one fixed `glvideomixer`/`audiomixer` backbone with hot-plugged layer branches, normalized to `ch=<id>=v` / `=a` | `gst/channel/<id>/status` |
 | `gst/consumer/<id>` | a **Consumer** (`consumer.rs`) | one output chain reading a channel (`ch=<id>=v|a`), or a screen window (`screen.rs`) | `gst/consumer/<id>/status` |
 
+**Writes.** Only the engine writes `gst/**` (docs/MESH.md "Rule 1"). A client (playout, a panel, a script) asks with a
+`set/gst/<key>` request: the engine answers `{ ok, value, revision }` after writing it, 400 for an invalid key or
+JSON (or an `expect`, which the engine does not take), 403 for a status record or a key outside `producer`, `channel`
+and `consumer`. The engine's spec watch then applies the write like any other; a spec that cannot be built is
+reported in its status record, not in the reply.
+
 Below a spec: `/transport` and `/volume` (producers) and the typed runtime records
 `gst/channel/<c>/layer/<n>` and `gst/channel/<c>/master` (channels; see "Layer runtime and tweens"). Everything
 else below a primitive is the engine's own status and is ignored. An owner (`ext/<id>`) that is `disabled` or `stopped` idles its units; a failed unit goes to NULL and is

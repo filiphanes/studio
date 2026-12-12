@@ -10,7 +10,7 @@
  *   bible/translations                    → { translations:[{ id, name, copyright, books:[{ id, name, abb }] }], default }
  *   bible/lookup { q, t } | { t, book, chapter } → { t, book, bookName, chapter, chapters, verse, vcount, verses:[…], suggestions:[…] }
  *   bible/search { q, t, limit? }         → { hits:[{ book, bookName, chapter, verse, ref, text }], ms }
- * Parameters (KV; any client writes them, this backend applies them — a write is a take)
+ * Parameters (KV; any client sets them, this backend applies and writes them — a set is a take)
  *   bible/ref           "Jn 3,16-18"  show that passage ("" clears the output); a write by a panel or a cue also
  *                                     unblanks, NEXT/PREV keep the blank state. Book ids work too ("1Kor 13,4").
  *   bible/translation   "seb"         translation of the passage (re-shows the live passage)
@@ -198,7 +198,7 @@ export async function activate({ bus, log, warn, config, env, params, createPres
     step: (dir) => step(dir),
     clear: () => params.set('bible/ref', ''),
   });
-  if (!translations.has(p.live.t)) p.update({ t: defaultT });
+  if (defaultT && !translations.has(p.live.t)) p.update({ t: defaultT }); // none installed: nothing to default to
 
   /** The translations the next take uses: the parameters once written, else what is live. */
   const tOf = () => getT(params.get('bible/translation') ?? p.live.t)?.id;

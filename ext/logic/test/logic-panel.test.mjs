@@ -18,6 +18,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { standIn } from '../../../test/helpers/owner.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -64,6 +65,7 @@ test('logic panel: new rule format, I/O editor, old format, duplicate alias', { 
   await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { what: `hub HTTP\n${log}` });
   bus.connect();
   await until(() => bus.status === 'online', { what: 'bus' });
+  await standIn(bus, 't').ready;
   await bus.kv.put('t/a', 3);
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json()).find((x) => x.type === 'page'), { what: 'CDP page' });
   const page = await cdp(target.webSocketDebuggerUrl).init();

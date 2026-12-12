@@ -20,7 +20,7 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 | `ograf/*/*/state` | object |  | read-only output | **Loaded instance.** Written by the OGraf backend: the loaded graphic, its instance id and step. |
 | `ograf/*/*/transform` | object or null |  |  | **Transform** Fields: `crop`: object; `h`: number (≥ 1); `opacity`: number (0–1); `rotation`: number; `w`: number (≥ 1); `x`: number; `y`: number |
 | `ograf/*/*/visible` | boolean |  |  | **Visible** |
-| `ograf/presets/*` | object |  |  | **Presets** Fields: `data`: object (required); `graphic`: string (required; read-only); `name`: string (required; at most 80 chars); `thumbnail`: string; `updated`: integer (read-only) |
+| `ograf/presets/*` | object |  |  | **Presets** Fields: `data`: object (required); `graphic`: string (required; read-only); `name`: string (required; at most 80 chars); `thumbnail`: string or null; `updated`: integer (read-only) |
 
 ## Channels
 

@@ -8,7 +8,7 @@
  *  Panels         transport()        ◀ ▶ BLANK ⌫ toolbar buttons (they run the `<id>.*` backend commands)
  *
  * Convention: the backend derives the read-only record KV `<id>.live` from the extension's parameters
- * (KV keys any client writes, e.g. `lyrics/index`; see the backend's ctx.params and ctx.createPresenter);
+ * (KV keys only the backend writes and any client sets, e.g. `lyrics/index`; see the backend's ctx.params and ctx.createPresenter);
  * relative changes (next/prev/blank/clear) are backend commands. Output pages are declared in the
  * manifest's "outputs" and viewed in the shell's Web panel.
  */

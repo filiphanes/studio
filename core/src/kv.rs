@@ -2,13 +2,12 @@
 //! in the studio (browsers, backends, the REST plugin, any Zenoh client) reads, writes and watches the same keys
 //! with plain get/put/delete/subscribe; the hub keeps no copy. Values are JSON (Zenoh encoding application/json).
 //!
-//! A revision is the sample's timestamp (the hub router's HLC, NTP64) as a decimal string: one clock for every
-//! write, so revisions order changes and identify a value for compare-and-set (control.rs: hub/kv/put).
+//! A revision is the sample's timestamp (NTP64, stamped by its writer's hybrid logical clock) as a decimal string.
+//! The hub writes only its own records (`ext/<id>`, built-in layouts) and the startup restore; it never writes on a
+//! client's behalf (docs/MESH.md "Rule 1").
 use crate::config::KV_PREFIX;
 use anyhow::{Result, anyhow};
 use serde_json::Value;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use zenoh::bytes::Encoding;
 use zenoh::qos::{CongestionControl, Priority};
@@ -18,19 +17,14 @@ use zenoh::sample::SampleKind;
 #[derive(Clone)]
 pub struct Kv {
     pub session: zenoh::Session,
-    /// The newest revision seen per key ((ntp64, deleted)), from every write that passes the hub. A write reaches
-    /// the hub's subscriber before the storage has necessarily applied it, so compare-and-set checks this first.
-    revs: Arc<Mutex<HashMap<String, (u64, bool)>>>,
-    tracker: Arc<OnceLock<zenoh::pubsub::Subscriber<()>>>,
 }
 
-/// One stored value: raw bytes, its encoding and its revision.
+/// One stored value: raw bytes and their encoding.
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub key: String,
     pub value: Vec<u8>,
     pub encoding: Encoding,
-    pub revision: String,
 }
 
 /// A change seen by a watch.
@@ -46,58 +40,7 @@ pub fn revision_of(ts: Option<&zenoh::time::Timestamp>) -> String {
 
 impl Kv {
     pub fn new(session: zenoh::Session) -> Self {
-        Kv { session, revs: Arc::default(), tracker: Arc::default() }
-    }
-
-    fn note(revs: &Mutex<HashMap<String, (u64, bool)>>, key: &str, t: u64, deleted: bool) {
-        let mut m = revs.lock().unwrap();
-        match m.get(key) {
-            Some((cur, _)) if *cur > t => {}
-            _ => {
-                m.insert(key.to_string(), (t, deleted));
-            }
-        }
-    }
-
-    /// Starts following every write under the prefix (for `revision`).
-    pub async fn track(&self) -> Result<()> {
-        let revs = self.revs.clone();
-        let sub = self
-            .session
-            .declare_subscriber(self.wire("**"))
-            .callback(move |s| {
-                let Some(key) = s.key_expr().as_str().strip_prefix(KV_PREFIX).and_then(|r| r.strip_prefix('/')) else { return };
-                let Some(ts) = s.timestamp() else { return };
-                Kv::note(&revs, key, ts.get_time().as_u64(), s.kind() == SampleKind::Delete);
-            })
-            .await
-            .map_err(|e| anyhow!("{e}"))?;
-        let _ = self.tracker.set(sub);
-        Ok(())
-    }
-
-    /// A key's revision for compare-and-set against `expect`: when the caller names a newer revision than the hub
-    /// has seen (its own write is still on the way here), waits briefly for that write to arrive.
-    pub async fn revision_for(&self, key: &str, expect: &str) -> String {
-        let want: Option<u64> = expect.parse().ok();
-        let mut current = self.revision(key).await;
-        for _ in 0..50 {
-            let Some(want) = want else { break };
-            if current == expect || current.parse::<u64>().unwrap_or(0) >= want {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-            current = self.revision(key).await;
-        }
-        current
-    }
-
-    /// A key's current revision ("" when it does not exist): the newest write seen, else the storage's.
-    pub async fn revision(&self, key: &str) -> String {
-        if let Some((t, deleted)) = self.revs.lock().unwrap().get(key).copied() {
-            return if deleted { String::new() } else { t.to_string() };
-        }
-        self.entry(key).await.map(|e| e.revision).unwrap_or_default()
+        Kv { session }
     }
 
     pub fn wire(&self, key: &str) -> String {
@@ -128,7 +71,7 @@ impl Kv {
                     continue;
                 }
                 if let Some(key) = self.key_of(s.key_expr().as_str()) {
-                    out.push(Entry { key: key.to_string(), value: s.payload().to_bytes().to_vec(), encoding: s.encoding().clone(), revision: revision_of(s.timestamp()) });
+                    out.push(Entry { key: key.to_string(), value: s.payload().to_bytes().to_vec(), encoding: s.encoding().clone() });
                 }
             }
         }
@@ -152,7 +95,6 @@ impl Kv {
     /// State is never dropped (QoS `state`): it waits for space instead.
     pub async fn put_raw(&self, key: &str, json: Vec<u8>) -> Result<String> {
         let ts = self.session.new_timestamp();
-        Kv::note(&self.revs, key, ts.get_time().as_u64(), false);
         self.session
             .put(self.wire(key), json)
             .encoding(Encoding::APPLICATION_JSON)
@@ -170,7 +112,6 @@ impl Kv {
 
     pub async fn delete(&self, key: &str) -> Result<()> {
         let ts = self.session.new_timestamp();
-        Kv::note(&self.revs, key, ts.get_time().as_u64(), true);
         self.session
             .delete(self.wire(key))
             .timestamp(ts)

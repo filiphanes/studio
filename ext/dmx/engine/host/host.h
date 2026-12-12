@@ -1,17 +1,20 @@
 /* host.h — dmx-host: the studio backend of the DMX extension.
  *
  * One process, one zenoh-pico client session to the hub's router. Zenoh
- * callbacks (KV samples, queries, the shutdown key) only enqueue events;
- * the main thread owns the show and does everything else in order: the KV
- * pipeline (validate, apply, restore), commands and queries, the engine
- * tick and the Art-Net/sACN output.
+ * callbacks (queries, the shutdown key) only enqueue events; the main thread
+ * owns the show and does everything else in order: set requests (validate,
+ * apply, write, reply), commands and queries, the engine tick and the
+ * Art-Net/sACN output. Every dmx/ key is written by this process alone
+ * (docs/MESH.md "Rule 1"): the stored keys are read once at startup, and
+ * every other client changes one with a request on set/dmx/<key>.
  *
  *   main.c      env, session, declarations, the event queue, the loop, outputs
  *   kv.c        the KV cache, own writes (timestamped puts/deletes), the hub
- *               clock, compare-and-set restores, events, requests
+ *               clock, events, requests
  *   schema.c    the manifest's property schemas: matching, validation
  *   records.c   KV keys ↔ tree paths: records, live keys, cascades, live/status outputs
- *   commands.c  command/dmx/<id> and the dmx/shows, dmx/import queries; show files
+ *   commands.c  set/dmx/<key>, command/dmx/<id> and the dmx/shows, dmx/import
+ *               queries; show files
  *   http.c      a tiny blocking HTTP/1.1 client for the hub's /files API
  */
 #ifndef DMX_HOST_H
@@ -45,17 +48,12 @@ void     kv_each(const char *prefix, void (*fn)(entry_t *e, void *arg), void *ar
 int      kv_keys(const char *prefix, char ***out);
 void     kv_free_keys(char **keys, int n);
 
-/* Own writes: timestamped with the hub clock (HLC), so revisions order
-   with every client's writes. The value is stored as this process's (and
-   applied by the caller beforehand). */
+/* Own writes: timestamped by this process's hybrid logical clock on the
+   show clock, so a key's revisions come from one monotonic source. The
+   value is stored as this process's (and applied by the caller beforehand).
+   Both return the write's revision. */
 uint64_t kv_put_own(const char *key, const char *json);
-void     kv_delete_own(const char *key);
-/* Put back `prev` (JSON, or NULL = delete) after a rejected write with
-   revision `rejected`: a compare-and-set through hub/kv/put|delete, so a
-   newer write wins. */
-void     kv_restore(const char *key, const char *prev, uint64_t rejected);
-/* Whether `rev` of `key` is the echo of this process's own write. */
-int      kv_take_echo(const char *key, uint64_t rev);
+uint64_t kv_delete_own(const char *key);
 void     kv_note_rev(uint64_t rev);           /* advance the HLC */
 
 /* event/dmx/<name>: { level, message, code, address, time } */
@@ -93,16 +91,20 @@ yyjson_doc *schema_check(yyjson_val *val, yyjson_val *schema, int top,
                          int *coerced, char *err, size_t errcap);
 
 /* ── records.c ──────────────────────────────────────────────────────── */
-/* The handling of one KV change. `initial`: the startup replay (restore,
-   do not act). `own`: this process wrote it (no validation round trip).
-   Returns 0 applied, -1 rejected (already reported and restored). */
-int  rec_put(const char *key, const char *raw, uint64_t rev, int initial);
-int  rec_delete(const char *key, uint64_t rev, int initial);
+/* One stored key of the startup replay: validated and restored (not acted
+   on). An invalid one is reported and removed. Returns 0, or -1. */
+int  rec_put(const char *key, const char *raw, uint64_t rev);
+/* A set request (json NULL: delete; expect: a revision, "0" = must not
+   exist, or NULL): validated, applied and written. Returns 0 with the value
+   as applied (*out, malloc'd JSON) and its revision, or the refusal's code
+   (400 invalid, 403 read-only, 409 revision mismatch) with the message. */
+int  rec_set(const char *key, const char *json, const char *expect,
+             char **out, uint64_t *rev, char *err, size_t errcap);
 /* Apply an own write (a command's parameter write) locally, then put it. */
 int  rec_write(const char *key, const char *json, char *err, size_t errcap);
 /* The same for a show load: a restore (a cue's `current` snaps, no fade). */
 int  rec_import(const char *key, const char *json, char *err, size_t errcap);
-int  rec_remove(const char *key);
+uint64_t rec_remove(const char *key);   /* the removal's revision, 0 when absent */
 /* Order of the startup replay / a show load: dependencies first. */
 int  rec_rank(const char *key);
 /* Reset the show to empty (cache and engine). */
@@ -121,7 +123,8 @@ void rec_publish_live(dmx_id_t cl, int force);
 void rec_publish_object(const char *kind, dmx_id_t id);
 
 /* ── commands.c ─────────────────────────────────────────────────────── */
-void cmd_handle(const char *key, const char *payload, size_t len, z_owned_query_t *q);
+/* One query: `params` is its selector parameters (a set request's delete, expect). */
+void cmd_handle(const char *key, const char *params, const char *payload, size_t len, z_owned_query_t *q);
 
 /* ── http.c ─────────────────────────────────────────────────────────── */
 /* PUT body to `${STUDIO_HTTP_URL}<path>` with the files token. Returns the

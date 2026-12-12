@@ -1,34 +1,35 @@
 /**
  * Channels (ctx.channels): the named, operator-created units of an extension — media channels, OGraf
  * renderers, playout programs, display windows. Each is one KV record `channel/<ext>/<id>` ({ name?, order?, …its
- * config }), persisted by the hub. Any client adds, edits or removes a channel by writing or deleting that key;
- * the backend brings it up or down. The channel's parameters live under `<ext>/<id>/…` (media/main/file), so
- * every channel of every extension is addressed the same way.
+ * config }), persisted by the hub and owned by the extension (docs/MESH.md "Rule 1"): another client adds, edits or
+ * removes a channel with a request on `set/channel/<ext>/<id>` (`?delete` removes it), which this module serves;
+ * the backend brings it up or down before it answers. The channel's parameters live under `<ext>/<id>/…`
+ * (media/main/file), so every channel of every extension is addressed the same way.
  *
  *   ctx.channels.watch((id, config | undefined, meta) => …) → off   current channels first (meta.initial);
  *                                        off.ready resolves once this listener has seen them
  *   await ctx.channels.ready()           the current channels are known (and delivered to the listeners so far)
  *   ctx.channels.get(id) → config        ctx.channels.list() → [[id, config]]
- *   await ctx.channels.put(id, config)   await ctx.channels.delete(id)
+ *   await ctx.channels.put(id, config)   await ctx.channels.delete(id)   the backend's own changes
  *   await ctx.channels.seed(defaults) → [[id, config]]   write { id: config } entries when the extension has
  *                                        no channel yet and return the channels known afterwards
  *
- * Listeners run one at a time in KV order (an async listener finishes before the next change is handled), so
- * bringing a channel up and taking it down never interleave. The same pipeline as ctx.params checks a record
- * against the manifest's `channel/<id>/*` schema: a coercible one is corrected, an invalid one (or one whose
- * listener throws) is put back with `event/<id>/error` and a CAS restore, or removed when it never had a good
- * value. A deleted channel takes its parameters with it: once the listeners have run, every key under
- * `<ext>/<id>/` is deleted — unless a listener kept the channel by writing its record back (OGraf refuses to
- * remove a renderer that still has sources), and never when the deletion was rejected or restored.
+ * Listeners run one at a time, in order (an async listener finishes before the next change is handled), so
+ * bringing a channel up and taking it down never interleave. A request is checked like a parameter
+ * (sdk/node/params.js): the manifest's `channel/<id>/*` schema coerces it or refuses it (400), `expect` must name
+ * the record's revision (409), and a listener that throws refuses it with its error (OGraf refuses to remove a
+ * renderer that still has sources). Nothing refused is written. A removed channel takes its parameters with it:
+ * once the listeners have run, every key under `<ext>/<id>/` is deleted.
  *
  * Some ids are not channels at all: every literal second chunk of the manifest's `<id>/…` property patterns
  * (and of a per-channel stream key `<id>/<seg>/*`) is reserved (see `reservedChannelIds`) because it names
  * an extension-level collection — `input` in `playout/input/**`, `presets` in `ograf/presets/*`. A channel of
- * that name would have its purge delete the collection, so a write to
- * `channel/<id>/<reserved>` is rejected before any listener runs (the record is removed, `event/<id>/error` with
- * `code: "reserved"`), and the purge never touches `<id>/<reserved>/**`.
+ * that name would have its purge delete the collection, so a request for `channel/<id>/<reserved>` is refused
+ * (400, `reserved`), and the purge never touches `<id>/<reserved>/**`.
  */
-import { createValues } from './values.js';
+import { createValues, expected, failure, refusal } from './values.js';
+import { createQueue, setOptions } from './params.js';
+import { keyOfSet } from '../../public/keyexpr.js';
 import { isId } from '../../public/util.js';
 
 /**
@@ -70,93 +71,146 @@ export function reservedChannelIds(manifest) {
   return out;
 }
 
-export function createChannels({ id, kv, warn = console.warn, properties = {}, events, params }) {
+export function createChannels({ id, kv, warn = console.warn, properties = {}, events, params, serve = null }) {
   const prefix = `channel/${id}/`;
-  // `params` is a createParams instance (or its values core): the helpers then share the manifest schema
-  // entries, own-write echoes and CAS restores. A standalone caller passes `properties`/`events` instead.
-  const state = params?.values ?? params ?? createValues({ id, kv, events, properties, warn });
+  // `params` is a createParams instance: the channels share its manifest schema and its writer, and a purge
+  // deletes the parameters through it (their handlers see the deletion). A standalone caller passes
+  // `properties`/`events` instead.
+  const state = params?.values ?? createValues({ id, kv, events, properties, warn });
   const report = events ?? state.events;
   const reserved = reservedChannelIds({ id, properties }); // ids naming `<id>/<seg>/…` collections, never channels
   const listeners = new Set();
-  let queue = Promise.resolve();
+  const queue = createQueue();
   let started = null;
+  let serving = null;
   const check = (instanceId) => {
-    if (!isId(instanceId)) throw new TypeError('instance id must be 1-64 letters, digits, "-" or "_", starting with a letter or digit');
+    if (!isId(instanceId)) throw failure(400, 'instance id must be 1-64 letters, digits, "-" or "_", starting with a letter or digit');
     return `${prefix}${instanceId}`;
   };
-  const enqueue = (job) => {
-    const done = queue.then(job).catch((err) => warn(`channels: ${err.message}`));
-    queue = done;
-    return done;
-  };
   const channels = () => state.entries(prefix);
-  const call = async (fn, instanceId, value, meta) => {
-    try {
-      await fn(instanceId, value, meta);
-      return true;
-    } catch (err) {
-      warn(`${prefix}${instanceId}: ${err.message}`);
-      report?.error('error', err, { address: `${prefix}${instanceId}` });
-      return false;
-    }
+  const notify = async (instanceId, value, meta) => {
+    for (const fn of [...listeners]) if (listeners.has(fn)) await fn(instanceId, value, meta);
   };
-  /** A deleted channel's parameters go with it, unless a listener put the record back. */
+  /** A removed channel's parameters go with it (never an extension-level collection). */
   const purge = async (instanceId) => {
-    if (reserved.has(instanceId)) return; // `<id>/<reserved>/**` is the extension's own collection, not parameters
-    if ((await kv.get(`${prefix}${instanceId}`)) !== undefined) return;
-    const keys = await kv.keys(`${id}/${instanceId}/**`);
-    await Promise.allSettled(keys.map((key) => kv.delete(key)));
+    if (reserved.has(instanceId)) return;
+    const keys = new Set([...state.entries(`${id}/${instanceId}/`).map(([key]) => key), ...(await kv.keys(`${id}/${instanceId}/**`).catch(() => []))]);
+    const remove = params?.delete ?? ((key) => state.write(key, undefined));
+    await Promise.allSettled([...keys].map((key) => remove(key)));
   };
-  async function apply(key, value, meta) {
+
+  /** The shared checks of a change: the id, `expect` and the schema. Returns the value as it will be written. */
+  const accept = (key, value, expect) => {
     const instanceId = key.slice(prefix.length);
-    const echo = await state.takeEcho(key, meta.revision, value === undefined);
-    if (echo?.silent) return;
-    // A reserved id names an extension-level collection: reject before any listener runs, exactly as an
-    // invalid record — the value is put back (here: the record removed, it never had a good value), with an
-    // event. A deletion of such a record is the desired state and passes silently: no listener, no purge.
-    if (reserved.has(instanceId)) {
-      if (value !== undefined) {
-        report?.error('error', `${key} is a reserved channel id`, { code: 'reserved', address: key, data: { value } });
-        await state.restore(key, state.get(key), meta.revision);
-      }
-      return;
-    }
+    check(instanceId);
+    if (reserved.has(instanceId)) throw Object.assign(failure(400, `${key} is a reserved channel id`), { reason: 'reserved' });
+    if (expect != null && !expected(expect, state.revision(key))) throw failure(409, `revision mismatch on ${key} (expected ${expect})`);
+    return state.check(key, value);
+  };
+
+  /** A set request: validate, apply (the listeners), write, answer. */
+  async function apply(key, value, { expect } = {}) {
+    value = accept(key, value, expect);
+    const instanceId = key.slice(prefix.length);
     const previous = state.get(key);
-    if (value !== undefined) {
-      const checked = await state.check(key, value, meta.revision);
-      if (!checked.ok) return;
-      value = checked.value;
-    }
+    const before = state.revision(key);
+    if (value === undefined && !state.has(key)) return { ok: true, value: null, revision: null };
+    // Held before the listeners run, so they read the record they apply (get/list); a refusal puts the last back.
     state.commit(key, value);
-    const full = { ...meta, key, initial: !!meta.initial, own: !!echo, deleted: value === undefined, previous };
-    const to = [...listeners]; // the listeners as of this change (a later watch() replays the current channels itself)
-    for (const fn of to) {
-      if (!listeners.has(fn)) continue;
-      if (await call(fn, instanceId, value, full)) continue;
-      // A failed listener must not leave the channel at a record the backend could not take: put the previous
-      // record back (or remove one that never had a valid value), silently. A deletion that was rejected is
-      // not purged.
-      if (!meta.initial) await state.restore(key, previous, meta.revision);
-      return;
+    try {
+      await notify(instanceId, value, { key, initial: false, own: false, deleted: value === undefined, previous });
+    } catch (err) {
+      if (value === undefined ? !state.has(key) : state.get(key) === value) state.commit(key, previous, before);
+      throw refusal(err);
     }
-    if (value === undefined && !meta.initial) await purge(instanceId);
+    if (value === undefined ? state.has(key) : state.get(key) !== value) return { ok: true, value: state.get(key) ?? null, revision: state.revision(key) };
+    const revision = await state.write(key, value);
+    if (value === undefined) await purge(instanceId);
+    return { ok: true, value: value ?? null, revision };
   }
-  const ready = () =>
-    (started ??= new Promise((resolve) => {
-      const off = kv.watch(`${prefix}*`, (key, value, meta) => {
-        state.see(key, meta.revision);
-        enqueue(() => apply(key, value, meta));
+
+  /**
+   * The backend's own change: checked and written at once; the listeners then see it in turn (own: true), so a
+   * listener may await it. A listener that throws puts the previous record back. Resolves with the revision.
+   */
+  async function own(instanceId, value, { expect } = {}) {
+    const key = check(instanceId);
+    value = accept(key, value, expect);
+    const previous = state.get(key);
+    if (value === undefined && !state.has(key)) return null;
+    const revision = await state.write(key, value);
+    if (started)
+      queue.run(async () => {
+        if (value === undefined ? state.has(key) : state.get(key) !== value) return; // replaced before its turn
+        try {
+          await notify(instanceId, value, { key, revision, initial: false, own: true, deleted: value === undefined, previous });
+        } catch (err) {
+          warn(`${key}: ${err.message}`);
+          report?.error('error', err, { address: key });
+          await state.write(key, previous).catch(() => {});
+          return;
+        }
+        if (value === undefined) await purge(instanceId);
       });
-      Promise.resolve(off.ready).then(() => queue.then(resolve));
-    }));
+    else if (value === undefined) await purge(instanceId);
+    return revision;
+  }
+
+  const ready = () =>
+    (started ??= (async () => {
+      const stored = [];
+      const off = kv.watch(`${prefix}*`, (key, value, meta) => {
+        if (meta.initial && value !== undefined) stored.push({ key, value, meta });
+      });
+      await off.ready;
+      off();
+      // Records this process wrote before (seed, activate()) are delivered with their own values.
+      const seen = new Set(stored.map((e) => e.key));
+      for (const [key, value] of channels()) if (!seen.has(key)) stored.push({ key, value, meta: { revision: state.revision(key) } });
+      for (const { key, value, meta } of stored) {
+        await queue.run(async () => {
+          const instanceId = key.slice(prefix.length);
+          let checked = state.get(key);
+          if (!state.has(key)) {
+            try {
+              checked = accept(key, value);
+            } catch (err) {
+              report?.error('error', err.message, { code: err.reason ?? 'invalid', address: key, data: { value } });
+              await state.write(key, undefined).catch(() => {});
+              return;
+            }
+            state.commit(key, checked, meta.revision);
+          }
+          try {
+            await notify(instanceId, checked, { key, revision: meta.revision, initial: true, own: false, deleted: false });
+          } catch (err) {
+            warn(`${key}: ${err.message}`);
+            report?.error('error', err, { address: key });
+          }
+        });
+      }
+      if (serve)
+        serving = serve(`set/${prefix}*`, (data, wire, { parameters } = {}) => {
+          const o = setOptions(parameters);
+          return queue.run(() => apply(keyOfSet(wire), o.delete ? undefined : data, o));
+        });
+      await serving?.ready;
+    })());
+
   return {
     ready,
     watch(fn) {
       let replayed;
       if (started) {
-        const snapshot = channels();
-        replayed = enqueue(async () => {
-          for (const [key, value] of snapshot) if (listeners.has(fn)) await call(fn, key.slice(prefix.length), value, { key, initial: true });
+        replayed = queue.run(async () => {
+          for (const [key, value] of channels()) {
+            if (!listeners.has(fn)) return;
+            try {
+              await fn(key.slice(prefix.length), value, { key, initial: true });
+            } catch (err) {
+              warn(`${key}: ${err.message}`);
+            }
+          }
         });
       }
       listeners.add(fn);
@@ -167,30 +221,29 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
     },
     get: (instanceId) => state.get(`${prefix}${instanceId}`),
     list: () => channels().map(([key, value]) => [key.slice(prefix.length), value]),
-    // Owner writes go through the same pipeline as client writes, so their echoes are recognized by revision.
-    put: (instanceId, config) => state.write(check(instanceId), config, false),
-    delete: (instanceId) => state.write(check(instanceId), undefined, false),
+    put: (instanceId, config, opts) => own(instanceId, config, opts),
+    delete: (instanceId, opts) => own(instanceId, undefined, opts),
+    /** A set request for `channel/<id>/<instance>` (undefined deletes), as the queryable runs it. */
+    request: (key, value, opts) => queue.run(() => apply(key, value, opts)),
+    stop() {
+      serving?.();
+      serving = null;
+    },
     /**
      * First run: write the defaults when the extension has no channel yet (never overwrites). Returns the
-     * channels known afterwards, `[[id, config]]`: the existing records, or the defaults it wrote. A caller
-     * during activate() cannot rely on the watch having delivered the new records yet.
+     * channels known afterwards, `[[id, config]]`: the existing records, or the defaults it wrote.
      */
     async seed(defaults) {
       await ready();
-      // Read the storage, not the applied cache: a record another client (or a previous seed) just wrote may
-      // not have reached the watch queue yet.
-      const existing = await kv.keys(`${prefix}*`);
-      if (existing.length) {
-        const known = await Promise.all(existing.map(async (key) => [key.slice(prefix.length), await kv.get(key)]));
-        return known.filter(([, value]) => value !== undefined);
-      }
+      const existing = channels();
+      if (existing.length) return existing.map(([key, value]) => [key.slice(prefix.length), value]);
       const seeded = [];
       for (const [instanceId, config] of Object.entries(defaults ?? {})) {
         try {
-          await state.write(check(instanceId), config, false, false, 0);
-          seeded.push([instanceId, config]);
-        } catch {
-          /* a channel created by another client meanwhile: the watch reports it */
+          await own(instanceId, config, { expect: 0 });
+          seeded.push([instanceId, state.get(`${prefix}${instanceId}`)]);
+        } catch (err) {
+          warn(`${prefix}${instanceId}: ${err.message}`);
         }
       }
       return seeded;

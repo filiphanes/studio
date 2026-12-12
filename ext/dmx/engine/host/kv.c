@@ -1,5 +1,5 @@
-/* kv.c — the KV cache, own writes, the hub clock, restores, events and
- * requests (see host.h). Main thread only, except the hub clock and
+/* kv.c — the KV cache, own writes, the hub clock, events and requests
+ * (see host.h). Main thread only, except the hub clock and
  * hub_token, which the hub watcher thread (main.c) uses too. */
 #include "host.h"
 
@@ -184,28 +184,6 @@ static z_timestamp_t stamp(void)
     return ts;
 }
 
-/* ── own echoes: revisions of this process's writes that come back ──── */
-#define NECHO 256
-static struct { char key[160]; uint64_t rev; } g_echo[NECHO];
-static int g_echo_at;
-
-static void echo_add(const char *key, uint64_t rev)
-{
-    snprintf(g_echo[g_echo_at].key, sizeof g_echo[g_echo_at].key, "%s", key);
-    g_echo[g_echo_at].rev = rev;
-    g_echo_at = (g_echo_at + 1) % NECHO;
-}
-
-int kv_take_echo(const char *key, uint64_t rev)
-{
-    for (int i = 0; i < NECHO; i++)
-        if (g_echo[i].rev == rev && rev && !strcmp(g_echo[i].key, key)) {
-            g_echo[i].rev = 0;
-            return 1;
-        }
-    return 0;
-}
-
 static void wire_key(char *out, size_t cap, const char *key)
 {
     snprintf(out, cap, "%s/%s", H.prefix, key);
@@ -229,22 +207,22 @@ uint64_t kv_put_own(const char *key, const char *json)
     opts.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
     if (z_put(z_loan(H.session), z_loan(ke), z_move(payload), &opts) < 0)
         LOG("put %s failed", key);
-    echo_add(key, ts.time);   /* a router never echoes, but a replayed read may */
     return ts.time;
 }
 
-void kv_delete_own(const char *key)
+uint64_t kv_delete_own(const char *key)
 {
     char wk[512];
     wire_key(wk, sizeof wk, key);
     z_view_keyexpr_t ke;
-    if (z_view_keyexpr_from_str(&ke, wk) < 0) return;
+    if (z_view_keyexpr_from_str(&ke, wk) < 0) return 0;
     z_timestamp_t ts = stamp();
     z_delete_options_t opts;
     z_delete_options_default(&opts);
     opts.timestamp = &ts;
     opts.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
     if (z_delete(z_loan(H.session), z_loan(ke), &opts) < 0) LOG("delete %s failed", key);
+    return ts.time;
 }
 
 /* The hub's service token svc/studio-hub/<zid> (a new zid: a new hub process,
@@ -352,40 +330,6 @@ void bus_publish(const char *key, const char *json)
     z_put_options_default(&opts);
     opts.encoding = z_move(enc);
     z_put(z_loan(H.session), z_loan(ke), z_move(payload), &opts);
-}
-
-void kv_restore(const char *key, const char *prev, uint64_t rejected)
-{
-    char exp[32];
-    snprintf(exp, sizeof exp, "%llu", (unsigned long long)rejected);
-    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
-    yyjson_mut_val *o = yyjson_mut_obj(d);
-    yyjson_mut_doc_set_root(d, o);
-    yyjson_mut_obj_add_strcpy(d, o, "key", key);
-    yyjson_doc *pv = prev ? yyjson_read(prev, strlen(prev), 0) : NULL;
-    if (pv) yyjson_mut_obj_add_val(d, o, "value", yyjson_val_mut_copy(d, yyjson_doc_get_root(pv)));
-    yyjson_mut_obj_add_strcpy(d, o, "expect", exp);
-    char *json = yyjson_mut_write(d, 0, NULL);
-    yyjson_doc *res = NULL;
-    char err[200];
-    int code = 0;
-    char hk[160];
-    ns_key(hk, sizeof hk, pv ? "hub/kv/put" : "hub/kv/delete");
-    if (bus_request(hk, json, 5000, &res, err, sizeof err, &code) == 0) {
-        const char *rev = jstr(yyjson_doc_get_root(res), "revision", NULL);
-        if (rev) {
-            uint64_t r = strtoull(rev, NULL, 10);
-            echo_add(key, r);
-            kv_note_rev(r);
-        }
-    } else if (code != 409) {
-        /* 409: a newer write landed meanwhile — it wins, not an error */
-        LOG("restore %s: %s", key, err);
-    }
-    if (res) yyjson_doc_free(res);
-    if (pv) yyjson_doc_free(pv);
-    free(json);
-    yyjson_mut_doc_free(d);
 }
 
 /* ── events ─────────────────────────────────────────────────────────── */

@@ -18,15 +18,16 @@
 host_t H;
 
 /* ── the event queue: zenoh callbacks → the main thread ─────────────── */
-enum { EV_KV, EV_QUERY, EV_QF, EV_WAKE, EV_HUB };
+enum { EV_QUERY, EV_QF, EV_WAKE, EV_HUB };
 
 /* "survivesHub": the hub sets STUDIO_SURVIVE_HUB=1, and stdin EOF (the hub
    died) does not stop the lights: the session reconnects to the next hub,
-   which adopts this process, and hub_watch writes the outputs again. */
+   which adopts this process, and hub_watch writes every key it holds again. */
 static int g_survive;
 typedef struct ev {
     int       type;
-    char     *key;          /* KV: without the prefix; query: the query's key */
+    char     *key;          /* the query's or sample's key, without the namespace */
+    char     *params;       /* a query's selector parameters */
     char     *payload;
     size_t    len;
     uint64_t  rev;
@@ -87,6 +88,7 @@ static ev_t *pop_until(int64_t deadline_us)
 static void ev_free(ev_t *e)
 {
     free(e->key);
+    free(e->params);
     free(e->payload);
     free(e);
 }
@@ -135,14 +137,8 @@ static ev_t *sample_ev(int type, z_loaned_sample_t *s)
     ev_t *e = calloc(1, sizeof *e);
     e->type = type;
     char *full = view_str(z_sample_keyexpr(s));
-    size_t pl = strlen(H.prefix);
-    if (type == EV_KV && !strncmp(full, H.prefix, pl) && full[pl] == '/') {
-        e->key = strdup(full + pl + 1);
-        free(full);
-    } else if (type != EV_KV) {
-        e->key = strdup(local_key(full));
-        free(full);
-    } else e->key = full;
+    e->key = strdup(local_key(full));
+    free(full);
     e->del = z_sample_kind(s) == Z_SAMPLE_KIND_DELETE;
     e->payload = bytes_str(e->del ? NULL : z_sample_payload(s), &e->len);
     const z_timestamp_t *ts = z_sample_timestamp(s);
@@ -150,7 +146,6 @@ static ev_t *sample_ev(int type, z_loaned_sample_t *s)
     return e;
 }
 
-static void on_kv(z_loaned_sample_t *s, void *arg) { (void)arg; push(sample_ev(EV_KV, s)); }
 static void on_qf(z_loaned_sample_t *s, void *arg) { (void)arg; push(sample_ev(EV_QF, s)); }
 static void on_shutdown(z_loaned_sample_t *s, void *arg) { (void)s; (void)arg; H.stop = 1; wake(); }
 
@@ -162,6 +157,12 @@ static void on_query(z_loaned_query_t *q, void *arg)
     char *raw = view_str(z_query_keyexpr(q));
     e->key = strdup(local_key(raw));
     free(raw);
+    z_view_string_t params;
+    z_query_parameters(q, &params);
+    size_t pn = z_string_len(z_loan(params));
+    e->params = malloc(pn + 1);
+    if (pn) memcpy(e->params, z_string_data(z_loan(params)), pn);
+    e->params[pn] = 0;
     e->payload = bytes_str(z_query_payload(q), &e->len);
     z_query_clone(&e->q, q);
     push(e);
@@ -213,11 +214,11 @@ static void *hub_watch(void *arg)
     return NULL;
 }
 
-/* A new hub's storage holds only what was saved to disk: put back the read-only
-   outputs this process wrote (live cuelists, timecode, status). */
-static void rewrite_output(entry_t *e, void *arg)
+/* A new hub's storage holds only what was saved to disk: put back every key
+   this process holds (it is their only writer, so its values are the truth). */
+static void rewrite_key(entry_t *e, void *arg)
 {
-    if (!e->output) return;
+    if (!e->raw) return;
     e->rev = kv_put_own(e->key, e->raw);
     kv_note_rev(e->rev);
     (*(int *)arg)++;
@@ -318,7 +319,7 @@ static int replay(void)
     qsort(reps, n, sizeof *reps, cmp_rep);
     for (size_t i = 0; i < n; i++) {
         entry_t *e = kv_find(reps[i].key);
-        if (!e || reps[i].rev > e->rev) rec_put(reps[i].key, reps[i].raw, reps[i].rev, 1);
+        if (!e || reps[i].rev > e->rev) rec_put(reps[i].key, reps[i].raw, reps[i].rev);
         free(reps[i].key);
         free(reps[i].raw);
     }
@@ -413,10 +414,6 @@ static int read_env(void)
 static void handle(ev_t *e)
 {
     switch (e->type) {
-    case EV_KV:
-        if (e->del) rec_delete(e->key, e->rev, 0);
-        else rec_put(e->key, e->payload, e->rev, 0);
-        break;
     case EV_QF: {
         /* one MTC quarter-frame byte (a JSON number) */
         char *end;
@@ -429,13 +426,13 @@ static void handle(ev_t *e)
         break;
     }
     case EV_QUERY:
-        cmd_handle(e->key, e->payload, e->len, &e->q);
+        cmd_handle(e->key, e->params ? e->params : "", e->payload, e->len, &e->q);
         z_drop(z_move(e->q));
         break;
     case EV_HUB: {
         int n = 0;
-        kv_each("dmx/", rewrite_output, &n);
-        LOG("a new hub is up: wrote %d read-only output(s) again", n);
+        kv_each("dmx/", rewrite_key, &n);
+        LOG("a new hub is up: wrote %d key(s) again", n);
         break;
     }
     default: break;
@@ -485,11 +482,8 @@ int main(void)
     tree_set_callbacks(H.tree, rec_on_current, rec_on_compiled, NULL);
     hub_clock_sample(5, 2000);
 
-    /* subscribe first, then read: a write between the two is queued and
-       ordered by revision */
-    char sel[128];
-    snprintf(sel, sizeof sel, "%s/dmx/**", H.prefix);
-    if (subscribe(sel, on_kv) < 0) return 1;
+    /* the stored keys, read once: nobody else writes them (set requests come
+       through the set/dmx/ queryable, served below) */
     if (replay() < 0) return 1;
     tree_compile(H.tree);
     H.ready = 1;
@@ -504,6 +498,7 @@ int main(void)
     }
     serve("dmx/shows");
     serve("dmx/import");
+    serve("set/dmx/**");
 
     pthread_t th, hub_th;
     pthread_create(&th, NULL, stdin_watch, NULL);

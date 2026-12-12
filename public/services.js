@@ -8,7 +8,8 @@
  *
  *   const services = new Services({ name })
  *   services.attach(session, zid) / detach()          (on connect / disconnect; zid = the session's Zenoh ID)
- *   const stop = services.serve(key, fn)             fn(data, key) → result; throw to fail (err.code = code)
+ *   const stop = services.serve(key, fn)             fn(data, key, { parameters }) → result; throw to fail (err.code =
+ *                                                    code). data is null without a payload
  *   await stop.ready                                 the queryable is declared at the hub
  *   await listServices(session)                      [{ name, id, endpoints: [{ key }] }]
  *   replyError(replyError)                           the Error an error reply carries
@@ -191,7 +192,7 @@ export class Services {
     const key = query.keyExpr().toString();
     const replyKey = ep.key.includes('*') ? key : ep.key;
     Promise.resolve()
-      .then(() => ep.fn(data, key))
+      .then(() => ep.fn(data, key, { parameters: query.parameters?.() ?? '' }))
       .then(
         async (out) => {
           const { data: body, encoding } = encodePayload(out ?? null);

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { assembleRenderer } from '../state.js';
 import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { standIn } from '../../../test/helpers/owner.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -286,6 +287,7 @@ test('restored links apply, stale renderer keys go, and a link can read any key'
   await until(async () => (await rendererState(bus, 'main'))?.sources?.texty, { timeout: 15_000, what: 'the source loaded' });
 
   // Any key can feed a field: a plain value, or a path into a record. Unlinking stops following the key.
+  await standIn(bus, 'probe').ready;
   await bus.kv.put('probe/size', 7);
   await bus.kv.put('ograf/main/texty/link/size', 'probe/size');
   await until(async () => (await rendererState(bus, 'main')).sources.texty.data.size === 7, { what: 'a plain key feeding a field' });

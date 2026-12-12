@@ -57,9 +57,9 @@ test('a KV resync reports only the keys that changed while the client was away',
   });
   await until(() => reader.status === 'online' && writer.status === 'online', { what: 'bus' });
 
-  await writer.kv.put('resync/a', 1);
-  await writer.kv.put('resync/b', 2);
-  await writer.kv.put('resync/gone', true);
+  await writer.kv.write('resync/a', 1);
+  await writer.kv.write('resync/b', 2);
+  await writer.kv.write('resync/gone', true);
 
   const seen = [];
   const off = reader.kv.watch('resync/**', (key, value, meta) => seen.push({ key, value, initial: meta.initial }));
@@ -70,9 +70,9 @@ test('a KV resync reports only the keys that changed while the client was away',
   seen.length = 0;
   const s = reader.kv._session;
   reader.kv.detach();
-  await writer.kv.put('resync/b', 3);
-  await writer.kv.put('resync/c', 4);
-  await writer.kv.delete('resync/gone');
+  await writer.kv.write('resync/b', 3);
+  await writer.kv.write('resync/c', 4);
+  await writer.kv.remove('resync/gone');
   reader.kv.attach(s);
 
   await until(() => seen.some((e) => e.key === 'resync/c') && seen.some((e) => e.key === 'resync/gone'), { what: 'resync' });

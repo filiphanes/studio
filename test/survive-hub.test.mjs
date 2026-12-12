@@ -1,7 +1,7 @@
 /**
  * A backend that survives the hub ("survivesHub": true, like gst, dmx and displays): when the hub process dies it
- * keeps running, the next hub adopts it instead of starting a second one, and it writes its read-only outputs into
- * the new hub's storage again. A backend without the flag dies with the hub and is started afresh. A clean hub
+ * keeps running, the next hub adopts it instead of starting a second one, and it writes every key it holds (it is
+ * their only writer) into the new hub's storage again. A backend without the flag dies with the hub and is started afresh. A clean hub
  * shutdown still stops every backend.
  *
  *   HUB_BIN=dist/studio-hub node --test test/survive-hub.test.mjs
@@ -57,7 +57,7 @@ test('a surviving backend outlives a hub crash and is adopted by the next hub', 
   assert.ok(alive(keeper), 'the surviving backend is still running');
 
   // The next hub adopts the survivor (same pid), starts the other one afresh, and gets the survivor's
-  // read-only output back although it is not persisted.
+  // keys back, its read-only output too although it is not persisted.
   await hub.start();
   bus = await hub.connect();
   assert.equal(await hub.running(bus, 'keeper'), keeper, 'adopted, not started again');

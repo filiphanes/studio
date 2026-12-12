@@ -84,8 +84,6 @@ const running = (bus, id) => until(async () => (await bus.kv.fetch(`ext/${id}`))
 test('bible: the reference and translations are parameters, next/prev/blank/clear are commands', { timeout: 60_000, skip: !fs.existsSync(path.join(BIBLE, 'static', 'bible')) && 'web-overlays Bible data not found' }, async (t) => {
   const hub = await startHub();
   const bus = connect(hub);
-  const events = [];
-  bus.subscribe('event/bible/**', (e) => events.push(e));
   t.after(async () => {
     bus.close();
     await hub.stop();
@@ -110,14 +108,12 @@ test('bible: the reference and translations are parameters, next/prev/blank/clea
   await bus.kv.put('bible/ref', 'jn 1,1');
   await until(async () => (await live())?.ref === 'John 1:1' && (await live()).blank === false, { what: 'John 1:1 unblanked' });
 
-  // A parallel translation re-shows the live passage; an unknown one is refused and reported.
+  // A parallel translation re-shows the live passage; an unknown one, or an unknown book, is refused (the reply).
   await bus.kv.put('bible/translation2', 'seb');
   await until(async () => (await live())?.verses2?.length === 1 && (await live()).t2 === 'seb', { what: 'the parallel translation' });
-  await bus.kv.put('bible/translation', 'nope');
-  await until(async () => (await bus.kv.fetch('bible/translation')) === 'kjv', { what: 'the translation restored' });
-  await until(() => events.some((e) => e.level === 'error' && /unknown translation/.test(e.message ?? '')), { what: 'an error event' });
-  await bus.kv.put('bible/ref', 'Nosuchbook 1,1');
-  await until(() => events.some((e) => /no book matches/.test(e.message ?? '') && e.address === 'bible/ref'), { what: 'the unresolved reference reported' });
+  await assert.rejects(bus.kv.put('bible/translation', 'nope'), (err) => err.code === 400 && /unknown translation/.test(err.message));
+  assert.equal(await bus.kv.fetch('bible/translation'), 'kjv', 'nothing was written');
+  await assert.rejects(bus.kv.put('bible/ref', 'Nosuchbook 1,1'), (err) => err.code === 400 && /no book matches/.test(err.message));
 
   // CLEAR writes an empty reference.
   await bus.request('command/bible/clear');

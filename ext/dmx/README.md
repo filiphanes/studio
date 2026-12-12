@@ -55,7 +55,7 @@ Enums are lowercase strings:
 - `mode` (effect row): `relative` `absolute` `attracted`
 - `direction`: `forward` `backward` `bounce`
 
-**Writes.** A record write creates or replaces the object. Deleting the key deletes it, along with its live keys (and, for a cuelist, its cues). `dmx-host` validates every write against the manifest schema and against the show (a fixture that overlaps another one's addresses, or a missing fixture type, is refused). It answers a refused write with `event/dmx/error` (`address` = the key) and puts the previous value back with compare-and-set. Structural writes (a changed patch, cue values, an effect's rows) are compiled on a debounce (`config.compileMs`, 50 ms). Live fields (levels, sizes, rates, programmer values, the grand master) reach the running engine at the next tick, with no recompile. The engine advances cuelists by itself (auto-follow, chasers, timecode) and writes `dmx/cuelist/<id>/current` like any other client would.
+**Writes.** Only `dmx-host` writes `dmx/**`; a client asks with a `set/dmx/<key>` request (`kv.put`). A record request creates or replaces the object; `?delete` deletes it, along with its live keys (and, for a cuelist, its cues). `dmx-host` validates every request against the manifest schema and against the show (a fixture that overlaps another one's addresses, or a missing fixture type, is refused) and answers `{ ok, value, revision }`, or a refusal: 400 invalid, 403 for an output (`live`, `status`), 409 for a stale `expect`. Nothing refused is written. Structural writes (a changed patch, cue values, an effect's rows) are compiled on a debounce (`config.compileMs`, 50 ms). Live fields (levels, sizes, rates, programmer values, the grand master) reach the running engine at the next tick, with no recompile. The engine advances cuelists by itself (auto-follow, chasers, timecode) and writes `dmx/cuelist/<id>/current` itself.
 
 **Bus.** `dmx/timecode/qf` (a plain key, not KV) takes one MIDI Time Code quarter-frame byte per publish. The first one arms an `off` clock to `mtc`.
 
@@ -108,10 +108,10 @@ The Inspector edits a selected show object through the `shell.inspector` contrib
   - `server/gdtf_*`: GDTF import
   - `server/deps`: vendored yyjson, puff, the ETCLabs sACN stack and etcpal
 - `engine/host/` is new, the zenoh-pico adapter:
-  - `main.c`: env, session, the event queue (Zenoh callbacks only enqueue; the main thread does the rest), KV replay and watch, liveliness (the service token `svc/dmx/<zid>`), the tick loop, Art-Net/sACN output
-  - `kv.c`: the KV cache, own timestamped writes (HLC on the hub clock), echo recognition by revision, compare-and-set restores, events, requests
+  - `main.c`: env, session, the event queue (Zenoh callbacks only enqueue; the main thread does the rest), the startup KV replay, the `set/dmx/**` queryable, liveliness (the service token `svc/dmx/<zid>`), the tick loop, Art-Net/sACN output
+  - `kv.c`: the KV cache, own timestamped writes (HLC on the hub clock), events, requests
   - `schema.c`: the manifest's property and command schemas, read at runtime (validation, SDK-style scalar coercion)
-  - `records.c`: KV keys ↔ tree paths (record diffs, list items, cascades), the `live`/`status`/timecode outputs
+  - `records.c`: KV keys ↔ tree paths (record diffs, list items, cascades), set requests (`rec_set`: validate, apply, write), the `live`/`status`/timecode outputs
   - `commands.c`: `command/dmx/*`, the `dmx/shows` and `dmx/import` queries, show files
   - `http.c`: PUTs to the hub's `/files` API (show files, GDTF artwork)
 - Build: `node ext/dmx/install.mjs` downloads zenoh-pico 1.10.2 (pinned sha256) into `engine/.deps/`, runs `make` in `engine/` (objects in `engine/.build/`) and installs `bin/<os>-<arch>/dmx-host`. `--target darwin-amd64` (or `darwin-arm64`) cross-compiles the other Mac architecture (`clang -arch`, with build folders of its own under `engine/.build/` and `engine/.deps/`, as for a `MACOSX_DEPLOYMENT_TARGET` build); the release tool builds both that way, so macOS releases carry dmx-host and a show Mac needs no compiler. `make -C ext/dmx/engine test` runs the GDTF importer test; `node --test ext/dmx/test/host.test.mjs` runs the backend against `dist/studio-hub`.

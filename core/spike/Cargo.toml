@@ -1,0 +1,20 @@
+# The phase 0 spike of docs/MESH.md (see src/main.rs). Not a member of the core workspace: it has its own lock file,
+# and `cargo spike` builds it into core/target so it reuses the core's compiled Zenoh.
+[package]
+name = "mesh-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+zenoh = { version = "=1.10.2", features = ["unstable", "internal", "plugins", "shared-memory"] }
+zenoh-plugin-trait = "=1.10.2"
+zenoh-plugin-storage-manager = { version = "=1.10.2", default-features = false }
+tokio = { version = "1", features = ["full"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+anyhow = "1"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[workspace]

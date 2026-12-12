@@ -59,16 +59,20 @@ function fakeKv() {
     deliver(key, structuredClone(value), revision);
     return { ok: true, revision };
   };
+  const remove = async (key) => {
+    store.delete(key);
+    const revision = ++rev;
+    deliver(key, undefined, revision);
+    return { ok: true, revision };
+  };
   return {
     store,
     put,
     set: (key, value) => put(key, value),
-    async delete(key) {
-      store.delete(key);
-      const revision = ++rev;
-      deliver(key, undefined, revision);
-      return { ok: true };
-    },
+    delete: remove,
+    // The owner's direct writes (sdk/node/host.js ownerKv): the same store and deliveries.
+    write: (key, value) => put(key, value),
+    remove,
     get: async (key) => structuredClone(store.get(key)),
     keys: async (pattern) => [...store.keys()].filter((k) => matchKey(pattern, k)),
     watch(pattern, fn) {
@@ -130,7 +134,10 @@ async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: exi
   const { activate } = await import('../backend.js');
   const stop = await activate(ctx);
   await params.start();
+  await channels.ready();
   await settle();
+  const request = (key, value) =>
+    key.startsWith('channel/playout/') ? channels.request(key, value) : key.startsWith('playout/') ? params.request(key, value) : value === undefined ? kv.delete(key) : kv.put(key, value);
   return {
     kv,
     params,
@@ -140,10 +147,12 @@ async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: exi
     published,
     subscriptions,
     filesDir,
+    /** A client's write: a set request to the owner (playout's keys and channels), else a plain put. */
     async write(key, value) {
-      await kv.put(key, value);
+      await request(key, value);
       await settle();
     },
+    request,
     async run(command, arg) {
       const fn = served.get(`command/playout/${command}`);
       assert.ok(fn, `command/playout/${command} is served`);
@@ -350,7 +359,7 @@ test('backend: tally records follow the visible input layers', async () => {
   }
 });
 
-test('backend: a route reads a whole channel or one layer; a cycle or a range is refused and restored', async () => {
+test('backend: a route reads a whole channel or one layer; a cycle or a range is refused', async () => {
   const b = await startBackend({ 'channel/playout/main': CHANNEL, 'channel/playout/pip': { ...CHANNEL, name: 'PiP', order: 1, tally: false } });
   try {
     await b.write('playout/pip/layer/1/producer', color('#ff0000'));
@@ -364,25 +373,18 @@ test('backend: a route reads a whole channel or one layer; a cycle or a range is
     ch = b.kv.store.get('gst/channel/main');
     assert.equal(ch.layers.find((l) => l.layer === 11)?.b?.source, 'prod=ly=pip=2=b', 'a layer route reads the pip layer’s front side');
 
-    b.events.length = 0;
-    await b.write('playout/pip/layer/1/producer', { type: 'route', channel: 'main', layer: 10 });
-    assert.ok(b.events.some((e) => e.code === 'cycle'), `a cycle event (${JSON.stringify(b.events)})`);
-    assert.deepEqual(b.kv.store.get('playout/pip/layer/1/producer'), color('#ff0000'), 'the refused write is restored');
+    const refused = (reason) => (err) => err.code === 400 && (reason ? err.reason === reason : true);
+    await assert.rejects(b.request('playout/pip/layer/1/producer', { type: 'route', channel: 'main', layer: 10 }), refused('cycle'), 'a cycle is refused');
+    assert.deepEqual(b.kv.store.get('playout/pip/layer/1/producer'), color('#ff0000'), 'the refused value is never written');
     assert.equal(b.kv.store.get('gst/channel/pip').layers.find((l) => l.layer === 1)?.b?.source, 'color=#ff0000', 'pip still shows its colour, not main');
 
-    b.events.length = 0;
-    await b.write('playout/main/layer/10/producer', { type: 'route', channel: 'main' });
-    assert.ok(b.events.some((e) => e.code === 'cycle'), 'a direct route to its own channel is refused');
+    await assert.rejects(b.request('playout/main/layer/10/producer', { type: 'route', channel: 'main' }), refused('cycle'), 'a direct route to its own channel is refused');
     assert.deepEqual(b.kv.store.get('playout/main/layer/10/producer'), { type: 'route', channel: 'pip' });
 
-    b.events.length = 0;
-    await b.write('playout/main/layer/20/producer', { type: 'route', channel: 'main' });
-    assert.ok(b.events.some((e) => e.code === 'cycle'), 'a new layer routing its own channel is refused too');
-    assert.equal(b.kv.store.has('playout/main/layer/20/producer'), false, 'the refused new key is restored to absent');
+    await assert.rejects(b.request('playout/main/layer/20/producer', { type: 'route', channel: 'main' }), refused('cycle'), 'a new layer routing its own channel is refused too');
+    assert.equal(b.kv.store.has('playout/main/layer/20/producer'), false);
 
-    b.events.length = 0;
-    await b.write('playout/main/layer/12/producer', { type: 'route', channel: 'pip', layers: [1, 2] });
-    assert.ok(b.events.some((e) => e.code === 'invalid'), 'a route with the removed "layers" range is refused');
+    await assert.rejects(b.request('playout/main/layer/12/producer', { type: 'route', channel: 'pip', layers: [1, 2] }), refused(), 'a route with the removed "layers" range is refused');
     assert.equal(b.kv.store.has('playout/main/layer/12/producer'), false);
   } finally {
     b.stop();
@@ -481,12 +483,10 @@ test('backend: a client take on the program layer wins over the stinger and clea
 test('backend: the stinger layer (2000 and above) is reserved for the command', async () => {
   const b = await startBackend({ 'channel/playout/main': CHANNEL });
   try {
-    await b.write('playout/main/layer/2000/producer', { type: 'color', color: '#ffffff' });
-    await b.write('playout/main/layer/2001/producer', { type: 'color', color: '#ffffff' });
-    assert.equal(b.kv.store.has('playout/main/layer/2000/producer'), false);
-    assert.equal(b.kv.store.has('playout/main/layer/2001/producer'), false);
-    assert.ok(b.events.some((e) => e.address === 'playout/main/layer/2000/producer' && e.code === 'reserved'), JSON.stringify(b.events));
-    assert.ok(b.events.some((e) => e.address === 'playout/main/layer/2001/producer' && e.code === 'reserved'), JSON.stringify(b.events));
+    for (const layer of [2000, 2001]) {
+      await assert.rejects(b.request(`playout/main/layer/${layer}/producer`, { type: 'color', color: '#ffffff' }), (err) => err.code === 400 && err.reason === 'reserved');
+      assert.equal(b.kv.store.has(`playout/main/layer/${layer}/producer`), false);
+    }
   } finally {
     b.stop();
   }
@@ -602,7 +602,7 @@ test('backend: deleting an output record drops its .on and .status and never reb
       { what: 'the running output, its status and its consumer' },
     );
     // A foreign deletion (another tool, a panel that only wrote the record) leaves no record behind.
-    await b.kv.delete('playout/main/output/srt1');
+    await b.request('playout/main/output/srt1', undefined);
     await until(() => !b.kv.store.has('playout/main/output/srt1/on') && !b.kv.store.has('playout/main/output/srt1/status'), {
       what: 'the orphan .on and .status cleaned',
     });
@@ -648,9 +648,9 @@ test('backend: a restart prunes an output .on/.status whose record is gone', asy
 test('backend: a command rejects when a layer write fails; the queue keeps serving the next command', async () => {
   const b = await startBackend({ 'channel/playout/main': CHANNEL });
   try {
-    const put = b.kv.put;
+    const put = b.kv.write;
     let failures = 1;
-    b.kv.put = async (key, value, opts) => {
+    b.kv.write = async (key, value, opts) => {
       if (failures > 0 && key === 'playout/main/layer/2/transform') {
         failures -= 1;
         throw Object.assign(new Error('bucket unavailable'), { code: 'unavailable' });

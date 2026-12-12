@@ -825,42 +825,37 @@ static void rollback(const rkey_t *k, const char *key, yyjson_val *prev, yyjson_
     g_failed = 0;
 }
 
-int rec_put(const char *key, const char *raw, uint64_t rev, int initial)
+int rec_put(const char *key, const char *raw, uint64_t rev)
 {
     kv_note_rev(rev);
     entry_t *e = kv_find(key);
     if (e && rev && rev <= e->rev) return 0;                 /* stale or repeated */
-    if (kv_take_echo(key, rev)) { if (e) e->rev = rev; return 0; }
     prop_t p = schema_prop(key);
     if (!p.schema) return 0;                                 /* not ours to apply */
     rkey_t k = parse_key(key);
     if (p.read_only || k.k == K_CL_LIVE || k.k == K_TC_LIVE || k.k == K_STATUS) {
-        if (initial) {                                       /* our own output from a previous run */
-            entry_t *o = kv_set(key, raw, yyjson_read(raw, strlen(raw), 0), rev);
-            o->output = 1;
-            return 0;
-        }
-        ERR_EVENT("read-only", key, "%s is read-only", key);
-        kv_restore(key, e ? e->raw : NULL, rev);
-        return -1;
+        /* our own output from a previous run */
+        entry_t *o = kv_set(key, raw, yyjson_read(raw, strlen(raw), 0), rev);
+        o->output = 1;
+        return 0;
     }
     char why[320];
     int coerced = 0;
     yyjson_doc *norm = validate(key, &k, &p, raw, &coerced, why, sizeof why);
     if (!norm) {
+        /* stored by an older version, or by hand: reported and removed */
         ERR_EVENT("invalid", key, "%s", why);
-        kv_restore(key, e ? e->raw : NULL, rev);
+        kv_delete_own(key);
         return -1;
     }
     yyjson_val *prev = e && e->doc ? yyjson_doc_get_root(e->doc) : NULL;
     begin();
-    apply(&k, prev, yyjson_doc_get_root(norm), initial);
+    apply(&k, prev, yyjson_doc_get_root(norm), 1);
     if (g_failed) {
         char msg[320];
         snprintf(msg, sizeof msg, "%s: %s", key, g_err);
         rollback(&k, key, prev, yyjson_doc_get_root(norm));
         ERR_EVENT("invalid", key, "%s", msg);
-        if (!initial) kv_restore(key, e ? e->raw : NULL, rev);
         yyjson_doc_free(norm);
         return -1;
     }
@@ -873,28 +868,6 @@ int rec_put(const char *key, const char *raw, uint64_t rev, int initial)
     } else {
         kv_set(key, raw, norm, rev);
     }
-    if (k.k == K_CL_CURRENT) rec_publish_live(k.id, 0);
-    return 0;
-}
-
-int rec_delete(const char *key, uint64_t rev, int initial)
-{
-    (void)initial;
-    kv_note_rev(rev);
-    entry_t *e = kv_find(key);
-    if (!e) return 0;
-    if (rev && rev < e->rev) return 0;
-    rkey_t k = parse_key(key);
-    if (e->output) {
-        /* a client removed one of our outputs: write it again on the next change */
-        kv_forget(key);
-        if (k.k == K_CL_LIVE) { take_t *t = take_of(k.id, 0); if (t) t->last[0] = 0; }
-        return 0;
-    }
-    begin();
-    kv_forget(key);
-    unapply(&k, key);
-    if (g_failed) LOG("delete %s: %s", key, g_err);
     if (k.k == K_CL_CURRENT) rec_publish_live(k.id, 0);
     return 0;
 }
@@ -935,16 +908,45 @@ int rec_import(const char *key, const char *json, char *err, size_t errcap)
     return write_impl(key, json, 1, err, errcap);
 }
 
-int rec_remove(const char *key)
+uint64_t rec_remove(const char *key)
 {
     entry_t *e = kv_find(key);
     if (!e) return 0;
     rkey_t k = parse_key(key);
-    kv_delete_own(key);
+    uint64_t rev = kv_delete_own(key);
     kv_forget(key);
     begin();
     unapply(&k, key);
     if (k.k == K_CL_CURRENT) rec_publish_live(k.id, 0);
+    return rev;
+}
+
+int rec_set(const char *key, const char *json, const char *expect,
+            char **out, uint64_t *rev, char *err, size_t errcap)
+{
+    *out = NULL;
+    *rev = 0;
+    prop_t p = schema_prop(key);
+    rkey_t k = parse_key(key);
+    if (!p.schema) { snprintf(err, errcap, "%s is not a key of dmx", key); return 400; }
+    if (p.read_only || k.k == K_CL_LIVE || k.k == K_TC_LIVE || k.k == K_STATUS) {
+        snprintf(err, errcap, "%s is read-only", key);
+        return 403;
+    }
+    entry_t *e = kv_find(key);
+    if (expect && *expect) {
+        int ok = !strcmp(expect, "0") ? e == NULL : (e && strtoull(expect, NULL, 10) == e->rev);
+        if (!ok) { snprintf(err, errcap, "revision mismatch on %s (expected %s)", key, expect); return 409; }
+    }
+    if (!json) {
+        *rev = rec_remove(key);
+        *out = strdup("null");
+        return 0;
+    }
+    if (write_impl(key, json, 0, err, errcap) < 0) return 400;
+    e = kv_find(key);
+    *out = strdup(e && e->raw ? e->raw : json);
+    *rev = e ? e->rev : 0;
     return 0;
 }
 

@@ -14,7 +14,7 @@ Studio Hub is a show-control hub for live productions on a local network, such a
  other hubs (routers) ──────────────Zenoh/TCP :7447──────────────────────┘  Zenoh router    └─ any executable
                                                               + KV storage
  browsers ──HTTP :8080── Rust hub: UI files · /api/info · /files · extension HTTP mounts · process supervisor
- curl, REST clients ──HTTP :8000── the Zenoh REST plugin (GET/PUT/DELETE on keys)
+ curl, REST clients ──HTTP :8000── the Zenoh REST plugin (GET reads, POST queries such as set/<key>)
 ```
 
 1. **Core** ([core/src/](../core/src/), Rust): small and stable, and the only part that gets built (`cargo dist`). It contains:
@@ -41,7 +41,7 @@ Everything that affects a show is **state in KV**, and every station draws from 
 
 | Concept | Where | Example |
 | --- | --- | --- |
-| **Parameter** | KV key `<ext>/<…>`, written by any client; each write is a "take" | `lyrics/index`, `bible/ref` |
+| **Parameter** | KV key `<ext>/<…>` that only its owner writes; any client asks with a `set/<key>` request, and each applied request is a "take" | `lyrics/index`, `bible/ref` |
 | **Read-only output** | KV key that only the owning backend writes | `lyrics/live`, `media/<ch>/live` |
 | **Channel** | `channel/<ext>/<id>` record, created by an operator | media channels, OGraf renderers, playout channels |
 | **Command** | Zenoh query `command/<ext>/<id>` for relative or compound changes | NEXT, BLANK |
@@ -49,7 +49,7 @@ Everything that affects a show is **state in KV**, and every station draws from 
 | **Stream** | plain key, never persisted | `playout/<c>/meter` |
 | **Service** | queryable endpoint `<ext>/<op>` that panels call; its session is named by the liveliness token `svc/<name>/<zid>` | `lyrics/search` |
 
-The manifest schema declares each key. The Node SDK ([sdk/node/](../sdk/node/)) checks every write against it, clamps the value, restores the last good value if the write is invalid, and enforces `readOnly`. Persistence is a single mechanism: chosen KV prefixes are written to `data/state/` (one CBOR file per extension plus `core.cbor`), with the changes appended within 20 ms (synced to the disk every 2 s), so a hub that crashes under the on-air engines leaves state that matches what they run.
+The manifest schema declares each key. Every key has one writer, its owner (docs/MESH.md "Rule 1"): another client sends a `set/<key>` request, and the owner's SDK ([sdk/node/](../sdk/node/)) checks it against the schema, clamps it, refuses it (400 invalid, 403 `readOnly`, 409 stale `expect`) or applies and writes it, then replies. Nothing refused reaches KV, and the hub writes nothing on a client's behalf. Documents (`layout`, `keymap`, `config`, `timer`, `palette`, `ext`) have no owner and are put directly. Persistence is a single mechanism: chosen KV prefixes are written to `data/state/` (one CBOR file per extension plus `core.cbor`), with the changes appended within 20 ms (synced to the disk every 2 s), so a hub that crashes under the on-air engines leaves state that matches what they run.
 
 ## How extensions connect
 

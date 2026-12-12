@@ -4,7 +4,7 @@
  *
  *   live record   KV `<id>.live`: the read-only output the backend derives from its parameters (output pages,
  *                 panels and OGraf source links read it); restored after a crash or restart
- *   blank         the parameter `<id>.blank` (boolean): any client writes it (BLANK button, a cue, a control
+ *   blank         the parameter `<id>.blank` (boolean): any client sets it (BLANK button, a cue, a control
  *                 surface) and the presenter applies it to the live record; `blank: false` disables it
  *
  *   derive        optional (live) → fields merged into every live record: linkable values a consumer would

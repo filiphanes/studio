@@ -35,6 +35,7 @@ A show-control hub for live productions on a LAN: church services, small studios
 core/src/        the hub (Rust): router.rs (Zenoh router + KV storage), kv.rs, persist.rs (data/state/*.cbor),
                  ext.rs + manifest.rs + runtime.rs + supervisor.rs (extensions), http.rs + files.rs + ui.rs, control.rs
 core/release/    the release tool (cargo rel): payload, per-target builds, smoke test, Homebrew formula
+core/spike/      the Zenoh measurements behind docs/MESH.md (cargo spike); its own crate, not shipped
 sdk/node/        host.js runs a JS backend: ctx.params/channels/commands/files/presenter over the bus client
 public/          the browser (no build; importmap.json maps @studio/*): shell.js, layout-engine.js, panel-ctx.js,
                  bus-client.js + kv.js + services.js, zenoh-native/ (our Zenoh client, shared with Node),
@@ -53,7 +54,7 @@ The studio is stateful. Choose the right channel for each thing:
 
 | It is… | Use | Example |
 | --- | --- | --- |
-| a change of state | a **parameter**: KV key under the owner's id, written by any client; every write is a take | `lyrics/index`, `media/main/file` |
+| a change of state | a **parameter**: KV key under the owner's id that only the owner writes; any client asks with a `set/<key>` request (`kv.put`), and every applied request is a take | `lyrics/index`, `media/main/file` |
 | a value the owner derives | a **read-only property** (`readOnly` in the schema); only the owner writes it | `lyrics/live` |
 | a unit operators create | a **channel** record `channel/<ext>/<id>` | media channels, OGraf renderers |
 | a relative or compound change | a **command**: a query on `command/<ext>/<id>`, declared in the manifest, served by the backend | NEXT, BLACKOUT |
@@ -65,12 +66,13 @@ The studio is stateful. Choose the right channel for each thing:
 Rules:
 
 - **State is the source of truth; commands only change it.** Anything that changes what the audience sees must end in KV, so a station that connects later sees the same state. Panels render from KV, never from a local mirror. Panel-local `ctx.state` is for view preferences only.
-- **The key is the unit of atomic change.** Values that must change together form one record; everything else gets its own key. Never pack an extension's state into one key. `kv.put(…, { expect })` protects a record several clients edit.
-- **The manifest schema is the declaration.** The SDK coerces, clamps and restores writes against it, and forms, the Inspector and the cue editor are built from it. Never hard-code a record shape in a panel when the extension can declare it.
+- **The key is the unit of atomic change.** Values that must change together form one record; everything else gets its own key. Never pack an extension's state into one key. `kv.put(…, { expect })` protects a record several clients edit: the owner refuses a stale revision with 409.
+- **One writer per key.** `<ext>/…` and `channel/<ext>/…` are written only by the owner's session; everyone else sends `set/<key>` and the owner validates, applies, writes and replies `{ ok, value, revision }`, or refuses (400/403/409; 503 when it is offline). A refusal is the reply: nothing is written and nothing needs restoring. Documents (`layout`, `keymap`, `config`, `timer`, `palette`, `ext`) are put directly, last write wins. Never write another node's key with `kv.write`.
+- **The manifest schema is the declaration.** The owner's SDK coerces, clamps and refuses requests against it (its own writes too), and forms, the Inspector and the cue editor are built from it. Never hard-code a record shape in a panel when the extension can declare it.
 - **Nothing declared is copied into KV.** Panels, commands, outputs and contributions come from the manifest; liveness comes from liveliness tokens (`svc/<id>/<zid>`). A crash or a disable leaves nothing stale to clean up. No runtime registries in KV.
 - **One persistence mechanism.** KV under core prefixes and each extension's own id prefix is saved to `data/state/` within 20 ms. Extensions write no state files of their own. Opt momentary keys out with `"persist": false`. Never persist high-rate data: faders use `kv.set` (latest-wins), meters are bus keys.
 - **Revisions are strings.** Compare them with `newerRevision` (`public/revision.js`), never with `<`.
-- **Bus samples and KV changes are not ordered relative to each other.** A backend that must have a KV change seen before its reply awaits `kv.put` first.
+- **Bus samples and KV changes are not ordered relative to each other.** A backend that must have a KV change seen before its reply awaits its own write (`params.set`) first.
 - **Time origins are hub time** (`bus.now()`), never a machine's own clock.
 
 ## Extensions
@@ -79,12 +81,12 @@ Rules:
 - **Panels reach backends over Zenoh**, never through the hub's HTTP port. Extension HTTP mounts exist only for external HTTP standards (the OGraf Server API).
 - **Contribution points** are the general mechanism between extensions. A new kind of thing one extension offers another is a new point, not a core change.
 - **The presenter kit** (`sdk/node/presenter.js`, `public/presenter.js`) is the pattern for anything that puts a live record on screen. Reuse it instead of reimplementing it.
-- **`survivesHub` is for on-air engines only** (gst, dmx, displays). Such a backend re-writes its read-only outputs when a new hub appears.
+- **`survivesHub` is for on-air engines only** (gst, dmx, displays). Such a backend writes everything it owns again when a new hub appears.
 - **Policy belongs in the hub, never only in a panel** (for example which files others may rename or delete).
 
 ## Code rules
 
-- **No build step, no `.ts`, no dependency that needs one** outside the core and the native engines (`ext/gst/engine`, `ext/dmx/engine`). `node --check` is the only "compiler" for JS.
+- **No build step, no `.ts`, no dependency that needs one** outside the core (with its release tool and `core/spike`) and the native engines (`ext/gst/engine`, `ext/dmx/engine`). `node --check` is the only "compiler" for JS.
 - **Vendored code stays unmodified.** Only VanJS is vendored (`public/vendor/`). The Zenoh client in `public/zenoh-native` is ours and speaks the Zenoh 1.10 wire protocol. On a Zenoh update, run `test/native-zenoh.test.mjs` against the new router.
 - **One implementation per concept, per language.** Key expressions exist twice, kept identical: `public/keyexpr.js` and `core/src/keyexpr.rs`. The link grammar is `public/link.js`. Extend these instead of copying them.
 - **Do not add a hub-specific protocol or a translating gateway.** If a client needs something, it is a key, a queryable, a KV key, or (for bootstrapping only) `/api/info`. Keep `public/bus-client.js`'s public API stable.

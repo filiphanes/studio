@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { linkRule } from '../../../public/link-rule.js';
 import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { standIn } from '../../../test/helpers/owner.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -77,6 +78,7 @@ async function hubWithLogic(t) {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` });
   await bus.connect();
+  await standIn(bus, 'probe').ready;
   t.after(async () => {
     bus.close();
     await hub.stop();

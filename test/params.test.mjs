@@ -3,57 +3,48 @@ import test from 'node:test';
 import { coerce } from '../public/schema-registry.js';
 import { matchKey } from '../public/keyexpr.js';
 import { createChannels } from '../sdk/node/channels.js';
-import { createParams } from '../sdk/node/params.js';
+import { createParams, setOptions } from '../sdk/node/params.js';
 import { createPresenter } from '../sdk/node/presenter.js';
 
-/** An in-memory stand-in for the bus KV: ordered asynchronous watch deliveries, revisions, replay, CAS. */
+/**
+ * An in-memory stand-in for the owner's KV (sdk/node/host.js `ownerKv`): direct writes and removes with
+ * revisions, a key listing, and a watch whose initial read the pipelines replay at start.
+ */
 function fakeKv() {
   const store = new Map();
-  const revs = new Map(); // key → revision of its last put or delete (a delete leaves a tombstone)
-  const watchers = new Set();
+  const revs = new Map();
   let rev = 0;
-  const revisionOf = (key) => revs.get(key) ?? 0;
-  const mismatch = (key, expect) => new Error(`revision mismatch on "${key}" (expected ${expect})`);
-  const deliver = (key, value, revision) => {
-    for (const w of watchers) if (matchKey(w.pattern, key)) queueMicrotask(() => w.fn(key, value, { operation: value === undefined ? 'DEL' : 'PUT', revision, initial: false }));
-  };
   return {
     store,
-    async put(key, value, { expect } = {}) {
-      if (expect === 0) {
-        if (store.has(key)) throw new Error('key exists');
-      } else if (expect != null && revisionOf(key) !== expect) throw mismatch(key, expect);
+    revs,
+    /** Seed a stored value, as an earlier run of the owner left it. */
+    seed(key, value) {
       store.set(key, structuredClone(value));
-      const revision = ++rev;
+      revs.set(key, String(++rev));
+    },
+    async write(key, value) {
+      store.set(key, structuredClone(value));
+      const revision = String(++rev);
       revs.set(key, revision);
-      deliver(key, structuredClone(value), revision);
       return { ok: true, revision };
     },
-    async delete(key, { expect } = {}) {
-      if (expect != null && revisionOf(key) !== expect) throw mismatch(key, expect);
-      const had = store.delete(key);
-      const revision = ++rev;
-      revs.set(key, revision);
-      deliver(key, undefined, revision);
-      return { ok: true, deleted: had };
-    },
-    async get(key) {
-      return store.get(key);
+    async remove(key) {
+      store.delete(key);
+      revs.delete(key);
+      return { ok: true, revision: String(++rev) };
     },
     async keys(pattern) {
       return [...store.keys()].filter((k) => matchKey(pattern, k));
     },
     watch(pattern, fn) {
-      const w = { pattern, fn };
-      const initial = [...store].filter(([k]) => matchKey(pattern, k)).map(([k, v]) => [k, v, revisionOf(k)]);
+      const initial = [...store].filter(([k]) => matchKey(pattern, k));
       let resolve;
       const ready = new Promise((r) => (resolve = r));
       queueMicrotask(() => {
-        for (const [k, v, revision] of initial) fn(k, structuredClone(v), { operation: 'PUT', revision, initial: true });
-        watchers.add(w);
+        for (const [k, v] of initial) fn(k, structuredClone(v), { operation: 'PUT', revision: revs.get(k), updated: 1, initial: true });
         resolve();
       });
-      const off = () => watchers.delete(w);
+      const off = () => {};
       off.ready = ready;
       return off;
     },
@@ -61,6 +52,10 @@ function fakeKv() {
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 10));
+const collect = () => {
+  const events = [];
+  return { events, sink: { error: (name, message, fields) => events.push({ name, message, ...fields }) } };
+};
 
 test('coerce: types, rounding and clamping are corrected, blocking violations reported', () => {
   assert.deepEqual(coerce('3', { type: 'integer', minimum: -1 }), { value: 3, errors: [] });
@@ -73,178 +68,183 @@ test('coerce: types, rounding and clamping are corrected, blocking violations re
   assert.deepEqual(coerce(null, { type: ['string', 'null'] }).errors, []);
 });
 
-test('params: replay is initial, writes are applied in order, own writes are marked', async () => {
+test('setOptions: delete and expect from a set request selector', () => {
+  assert.deepEqual(setOptions(''), { delete: false, expect: null });
+  assert.deepEqual(setOptions('delete'), { delete: true, expect: null });
+  assert.deepEqual(setOptions('expect=123;delete'), { delete: true, expect: '123' });
+  assert.deepEqual(setOptions('expect=0'), { delete: false, expect: '0' });
+});
+
+test('params: replay is initial, requests are applied in order, own writes are marked', async () => {
   const kv = fakeKv();
-  await kv.put('demo/level', 0.5);
+  kv.seed('demo/level', 0.5);
   const seen = [];
   const params = createParams({ id: 'demo', kv, properties: {} });
   params.on('demo/level', async (value, meta) => {
-    await settle(); // a slow handler: the next write waits for it
+    await settle(); // a slow handler: the next request waits for it
     seen.push([value, meta.initial, meta.own]);
   });
   await params.start();
   assert.deepEqual(seen, [[0.5, true, false]]);
-  await kv.put('demo/level', 0.7);
-  await kv.put('demo/level', 0.7); // a write is a take: a repeated value is applied again
+  const a = params.request('demo/level', 0.7);
+  const b = params.request('demo/level', 0.7); // a write is a take: a repeated value is applied again
+  const [ra, rb] = await Promise.all([a, b]);
+  assert.equal(ra.value, 0.7);
+  assert.ok(Number(rb.revision) > Number(ra.revision), 'each request is written with its own revision');
   await params.set('demo/level', 0.9);
-  await settle();
-  await settle();
-  await settle();
-  await settle();
+  await params.idle();
   assert.deepEqual(seen.slice(1), [
     [0.7, false, false],
     [0.7, false, false],
     [0.9, false, true],
   ]);
   assert.equal(params.get('demo/level'), 0.9);
+  assert.equal(kv.store.get('demo/level'), 0.9);
 });
 
-test('params: the manifest schema corrects coercible writes and rejects invalid ones', async () => {
+test('params: a request is coerced to the schema, or refused before anything is written', async () => {
   const kv = fakeKv();
-  const events = [];
+  const { events, sink } = collect();
   const params = createParams({
     id: 'demo',
     kv,
-    events: { error: (name, message, fields) => events.push({ name, message, ...fields }) },
+    events: sink,
     properties: { 'demo/*/level': { type: 'number', minimum: 0, maximum: 1 }, 'demo/mode': { enum: ['a', 'b'] } },
     warn: () => {},
   });
   const seen = [];
   params.on('demo/**', (value, meta) => seen.push([meta.key, value]));
   await params.start();
-  await kv.put('demo/ch1/level', 3); // clamped to 1 and written back silently
-  await kv.put('demo/mode', 'a');
-  await kv.put('demo/mode', 'z'); // rejected: 'a' is restored
-  for (let i = 0; i < 6; i++) await settle();
+  assert.deepEqual(await params.request('demo/ch1/level', 3), { ok: true, value: 1, revision: kv.revs.get('demo/ch1/level') });
+  await params.request('demo/mode', 'a');
+  await assert.rejects(params.request('demo/mode', 'z'), (err) => err.code === 400 && /invalid value/.test(err.message));
   assert.deepEqual(seen, [
     ['demo/ch1/level', 1],
     ['demo/mode', 'a'],
   ]);
   assert.equal(kv.store.get('demo/ch1/level'), 1);
   assert.equal(kv.store.get('demo/mode'), 'a');
-  assert.equal(events.length, 1);
-  assert.equal(events[0].address, 'demo/mode');
-  assert.equal(events[0].code, 'invalid');
+  assert.deepEqual(events, [], 'a refusal is the answer, not an event');
 });
 
-test('params: keys without a handler are cached but not applied', async () => {
+test('params: keys outside the id are refused, keys without a handler are written and held', async () => {
   const kv = fakeKv();
   const params = createParams({ id: 'demo', kv, properties: { 'demo/live': { type: 'object' } } });
   params.on('demo/index', () => {});
   await params.start();
-  // No handler and no readOnly: the value is neither validated nor applied, but params.get has it.
-  await kv.put('demo/live', 'not an object');
-  await kv.put('demo/list', { items: [{ id: 'a' }] });
-  await settle();
-  assert.equal(kv.store.get('demo/live'), 'not an object');
-  assert.equal(params.get('demo/live'), 'not an object');
+  await assert.rejects(params.request('other/x', 1), (err) => err.code === 400);
+  await params.request('demo/list', { items: [{ id: 'a' }] });
   assert.deepEqual(params.get('demo/list'), { items: [{ id: 'a' }] });
+  assert.deepEqual(kv.store.get('demo/list'), { items: [{ id: 'a' }] });
+  await params.request('demo/list', undefined);
+  assert.equal(kv.store.has('demo/list'), false);
+  assert.equal(params.get('demo/list'), undefined);
 });
 
-test('params: a throwing handler restores the previous value and emits one error', async () => {
+test('params: a throwing handler refuses the request and keeps the previous value', async () => {
   const kv = fakeKv();
-  await kv.put('demo/level', 0.5);
-  const events = [];
-  const params = createParams({
-    id: 'demo',
-    kv,
-    events: { error: (name, message, fields) => events.push({ name, message, ...fields }) },
-    properties: {},
-    warn: () => {},
-  });
+  kv.seed('demo/level', 0.5);
+  const { events, sink } = collect();
+  const params = createParams({ id: 'demo', kv, events: sink, properties: {}, warn: () => {} });
   params.on('demo/level', (value) => {
-    if (value === 0.7) throw new Error('nope');
+    if (value === 0.7) throw Object.assign(new Error('nope'), { code: 409 });
   });
   await params.start();
-  await kv.put('demo/level', 0.7);
-  await settle();
-  await settle();
+  await assert.rejects(params.request('demo/level', 0.7), (err) => err.code === 409 && /nope/.test(err.message));
+  assert.equal(kv.store.get('demo/level'), 0.5);
+  assert.equal(params.get('demo/level'), 0.5);
+  assert.deepEqual(events, []);
+});
+
+test('params: a throwing handler of an own write puts the previous value back and reports it', async () => {
+  const kv = fakeKv();
+  kv.seed('demo/level', 0.5);
+  const { events, sink } = collect();
+  const params = createParams({ id: 'demo', kv, events: sink, properties: {}, warn: () => {} });
+  params.on('demo/level', (value) => {
+    if (value === 0.7) throw new Error('bad');
+  });
+  await params.start();
+  await params.set('demo/level', 0.7);
+  await params.idle();
   assert.equal(kv.store.get('demo/level'), 0.5);
   assert.equal(params.get('demo/level'), 0.5);
   assert.equal(events.length, 1);
   assert.equal(events[0].address, 'demo/level');
-  assert.match(String(events[0].message?.message ?? events[0].message), /nope/);
 });
 
-test('params: a failed write never restores over a newer write', async () => {
+test('params: an own write superseded before its turn never runs its handlers or overwrites', async () => {
   const kv = fakeKv();
-  await kv.put('demo/level', 0.5);
+  const seen = [];
   const params = createParams({ id: 'demo', kv, properties: {}, warn: () => {} });
   params.on('demo/level', async (value) => {
-    if (value === 0.7) {
-      await new Promise((r) => setTimeout(r, 20));
-      throw new Error('bad');
-    }
+    seen.push(value);
+    await settle();
   });
   await params.start();
-  await kv.put('demo/level', 0.7); // its handler fails while the next write is already in KV
-  await params.set('demo/level', 0.9);
-  await settle();
-  await settle();
+  const slow = params.request('demo/other', 1); // occupies nothing: other key, no handler
+  await params.set('demo/level', 0.7);
+  await params.set('demo/level', 0.9); // replaces 0.7 before its handlers run
+  await slow;
+  await params.idle();
+  assert.deepEqual(seen, [0.9]);
   assert.equal(kv.store.get('demo/level'), 0.9);
-  assert.equal(params.get('demo/level'), 0.9);
 });
 
-test('params: read-only outputs accept the owner and revert clients', async () => {
+test('params: read-only keys refuse requests; the owner writes them', async () => {
   const kv = fakeKv();
-  const events = [];
-  const params = createParams({
-    id: 'demo',
-    kv,
-    events: { error: (name, message, fields) => events.push({ name, message, ...fields }) },
-    properties: { 'demo/live': { type: 'object', readOnly: true } },
-    warn: () => {},
-  });
+  const params = createParams({ id: 'demo', kv, properties: { 'demo/live': { type: 'object', readOnly: true } }, warn: () => {} });
   await params.start();
-  const p = await createPresenter({ bus: { kv: { get: (key) => kv.get(key) } }, params, id: 'demo', blank: false });
+  const p = await createPresenter({ bus: { kv: { get: async (key) => kv.store.get(key) } }, params, id: 'demo', blank: false });
   p.update({ text: 'owner' });
   await settle();
-  await settle();
   assert.equal(kv.store.get('demo/live').text, 'owner');
-  assert.equal(params.get('demo/live').text, 'owner');
-
-  // A client write to the output is put back and reported; the presenter's own update still goes through.
-  await kv.put('demo/live', { text: 'client' });
-  await settle();
-  await settle();
+  await assert.rejects(params.request('demo/live', { text: 'client' }), (err) => err.code === 403);
   assert.equal(kv.store.get('demo/live').text, 'owner');
-  assert.equal(params.get('demo/live').text, 'owner');
-  assert.equal(events.length, 1);
-  assert.equal(events[0].code, 'read-only');
-  assert.equal(events[0].address, 'demo/live');
-  p.update({ text: 'owner again' });
-  await settle();
-  await settle();
-  assert.equal(kv.store.get('demo/live').text, 'owner again');
 });
 
-test('params: a read-only output never uses the coalescing latest path', async () => {
-  const base = fakeKv();
-  let sets = 0;
-  const kv = { ...base, async set(key, value) { sets += 1; return base.put(key, value); } };
-  const events = [];
-  const params = createParams({
-    id: 'demo',
-    kv,
-    events: { error: (name, message, fields) => events.push({ name, message, ...fields }) },
-    properties: {
-      'demo/live': { type: 'object', readOnly: true },
-      'demo/speed': { type: 'number' },
-    },
-    warn: () => {},
-  });
+test('params: expect names the revision a request must find', async () => {
+  const kv = fakeKv();
+  const params = createParams({ id: 'demo', kv, properties: {} });
   await params.start();
-  await params.set('demo/live', { text: 'owner' }, { latest: true });
-  await settle();
-  await settle();
-  assert.equal(sets, 0, 'a read-only owner write is a plain put: its echo revision must be exact');
-  assert.equal(kv.store.get('demo/live').text, 'owner');
-  assert.deepEqual(events, []);
-  await params.set('demo/speed', 0.5, { latest: true });
-  await settle();
-  await settle();
-  assert.equal(sets, 1, 'a writable fast parameter still coalesces');
-  assert.equal(kv.store.get('demo/speed'), 0.5);
+  const first = await params.request('demo/rec', { a: 1 }, { expect: '0' });
+  await assert.rejects(params.request('demo/rec', { a: 2 }, { expect: '0' }), (err) => err.code === 409);
+  await params.request('demo/rec', { a: 2 }, { expect: first.revision });
+  await assert.rejects(params.request('demo/rec', { a: 3 }, { expect: first.revision }), (err) => err.code === 409);
+  assert.deepEqual(kv.store.get('demo/rec'), { a: 2 });
+});
+
+test('params: the set queryable is declared after the replay, and parses its selector', async () => {
+  const kv = fakeKv();
+  kv.seed('demo/x', 1);
+  let served = null;
+  const serve = (key, fn) => {
+    served = { key, fn };
+    const stop = () => (served = null);
+    stop.ready = Promise.resolve();
+    return stop;
+  };
+  const params = createParams({ id: 'demo', kv, properties: {}, serve });
+  assert.equal(served, null);
+  await params.start();
+  assert.equal(served.key, 'set/demo/**');
+  assert.equal((await served.fn(2, 'set/demo/x', { parameters: '' })).value, 2);
+  await served.fn(null, 'set/demo/x', { parameters: 'delete' });
+  assert.equal(kv.store.has('demo/x'), false);
+  params.stop();
+  assert.equal(served, null);
+});
+
+test('params: rewriteAll puts back every held key and removes stored keys it no longer holds', async () => {
+  const kv = fakeKv();
+  kv.seed('demo/a', 1);
+  const params = createParams({ id: 'demo', kv, properties: {} });
+  await params.start();
+  await params.set('demo/b', 2);
+  kv.store.clear(); // a hub that restarted from an older save
+  kv.store.set('demo/gone', 3);
+  assert.equal(await params.rewriteAll(), 2);
+  assert.deepEqual(Object.fromEntries(kv.store), { 'demo/a': 1, 'demo/b': 2 });
 });
 
 test('channels: seed only when none exist, watch replays and follows', async () => {
@@ -255,7 +255,7 @@ test('channels: seed only when none exist, watch replays and follows', async () 
   assert.deepEqual(await inst.seed({ main: { name: 'Main' } }), [['main', { name: 'Main' }]]);
   assert.deepEqual(await inst.seed({ other: { name: 'Other' } }), [['main', { name: 'Main' }]]);
   await inst.put('b', { name: 'B' });
-  await inst.delete('main');
+  await inst.request('channel/demo/main', undefined);
   await settle();
   assert.deepEqual(seen, [
     ['main', 'Main'],
@@ -263,7 +263,7 @@ test('channels: seed only when none exist, watch replays and follows', async () 
     ['main', null],
   ]);
   assert.deepEqual(inst.list(), [['b', { name: 'B' }]]);
-  assert.throws(() => inst.key('no spaces'), TypeError);
+  await assert.rejects(inst.put('no spaces', {}), (err) => err.code === 400);
 });
 
 test('channels: async listeners run one change at a time, in order', async () => {
@@ -276,38 +276,39 @@ test('channels: async listeners run one change at a time, in order', async () =>
     log.push(`end ${id}`);
   });
   await inst.ready();
-  await inst.put('a', { name: 'A' });
-  await inst.delete('a');
-  await new Promise((r) => setTimeout(r, 60));
+  const up = inst.request('channel/demo/a', { name: 'A' });
+  const down = inst.request('channel/demo/a', undefined);
+  await Promise.all([up, down]);
   assert.deepEqual(log, ['start a up', 'end a', 'start a down', 'end a']);
 });
 
-test('channels: a deleted channel takes its parameters with it, unless a listener keeps it', async () => {
+test('channels: a removed channel takes its parameters with it; a listener can refuse the removal', async () => {
   const kv = fakeKv();
-  const inst = createChannels({ id: 'demo', kv });
-  await kv.put('demo/a/file', 'x.mp4');
-  await kv.put('demo/a/volume', 50);
-  await kv.put('demo/keep/file', 'y.mp4');
-  await kv.put('demo/ab/file', 'z.mp4'); // another channel whose id starts the same
-  await inst.put('a', { name: 'A' });
-  await inst.put('keep', { name: 'Keep' });
-  inst.watch(async (id, config, meta) => {
-    if (id === 'keep' && config === undefined && !meta.initial) await inst.put('keep', { name: 'Keep' }); // refuse
+  const params = createParams({ id: 'demo', kv, properties: {} });
+  kv.seed('demo/a/file', 'x.mp4');
+  kv.seed('demo/a/volume', 50);
+  kv.seed('demo/keep/file', 'y.mp4');
+  kv.seed('demo/ab/file', 'z.mp4'); // another channel whose id starts the same
+  kv.seed('channel/demo/a', { name: 'A' });
+  kv.seed('channel/demo/keep', { name: 'Keep' });
+  await params.start();
+  const inst = createChannels({ id: 'demo', kv, params });
+  inst.watch((id, config, meta) => {
+    if (id === 'keep' && config === undefined && !meta.initial) throw Object.assign(new Error('still in use'), { code: 409 });
   });
   await inst.ready();
-  await inst.delete('a');
-  await inst.delete('keep');
-  await settle();
+  await inst.request('channel/demo/a', undefined);
+  await assert.rejects(inst.request('channel/demo/keep', undefined), (err) => err.code === 409);
   assert.equal(kv.store.has('demo/a/file'), false);
   assert.equal(kv.store.has('demo/a/volume'), false);
+  assert.equal(params.get('demo/a/file'), undefined);
   assert.equal(kv.store.get('demo/ab/file'), 'z.mp4');
   assert.equal(kv.store.get('demo/keep/file'), 'y.mp4');
   assert.deepEqual(kv.store.get('channel/demo/keep'), { name: 'Keep' });
 });
 
-test('channels: an invalid record is rejected against the manifest schema and restored', async () => {
+test('channels: an invalid record is refused against the manifest schema', async () => {
   const kv = fakeKv();
-  const events = [];
   const inst = createChannels({
     id: 'demo',
     kv,
@@ -318,69 +319,24 @@ test('channels: an invalid record is rejected against the manifest schema and re
         properties: { name: { type: 'string' }, width: { type: 'integer', minimum: 16, maximum: 7680 } },
       },
     },
-    events: { error: (name, message, fields) => events.push({ name, message, ...fields }) },
     warn: () => {},
   });
   const seen = [];
   inst.watch((instanceId, config) => seen.push([instanceId, config]));
   await inst.ready();
-  await inst.put('main', { name: 'Main', width: 1920 });
-  await settle();
+  await inst.request('channel/demo/main', { name: 'Main', width: 1920 });
+  await assert.rejects(inst.request('channel/demo/main', { name: 'Main', width: 'wide' }), (err) => err.code === 400);
   assert.deepEqual(kv.store.get('channel/demo/main'), { name: 'Main', width: 1920 });
-
-  await kv.put('channel/demo/main', { name: 'Main', width: 'wide' }); // width is not a number: blocking type error
-  for (let i = 0; i < 4; i++) await settle();
-  assert.deepEqual(kv.store.get('channel/demo/main'), { name: 'Main', width: 1920 });
-  assert.deepEqual(seen, [['main', { name: 'Main', width: 1920 }]]); // no invalid record, no restore echo
-  assert.equal(events.length, 1);
-  assert.equal(events[0].address, 'channel/demo/main');
-  assert.equal(events[0].code, 'invalid');
+  assert.deepEqual(seen, [['main', { name: 'Main', width: 1920 }]]);
 });
 
-test('channels: a listener that throws on deletion puts the record back and keeps its parameters', async () => {
+test('channels: an invalid stored record is reported and removed at start', async () => {
   const kv = fakeKv();
-  await kv.put('demo/main/file', 'clip.mp4');
-  await kv.put('demo/main/volume', 50);
-  const events = [];
-  const inst = createChannels({
-    id: 'demo',
-    kv,
-    properties: { 'channel/demo/*': { type: 'object', properties: { name: { type: 'string' } } } },
-    events: { error: (name, message, fields) => events.push({ name, message, ...fields }) },
-    warn: () => {},
-  });
-  inst.watch((_id, config, meta) => {
-    if (!meta.initial && config === undefined) throw new Error('still open');
-  });
+  kv.seed('channel/demo/main', 'not a record');
+  const { events, sink } = collect();
+  const inst = createChannels({ id: 'demo', kv, properties: { 'channel/demo/*': { type: 'object', required: ['name'] } }, events: sink, warn: () => {} });
   await inst.ready();
-  await inst.put('main', { name: 'Main' });
-  await settle();
-
-  await kv.delete('channel/demo/main');
-  for (let i = 0; i < 4; i++) await settle();
-  assert.deepEqual(kv.store.get('channel/demo/main'), { name: 'Main' });
-  assert.equal(kv.store.get('demo/main/file'), 'clip.mp4');
-  assert.equal(kv.store.get('demo/main/volume'), 50);
+  assert.equal(kv.store.has('channel/demo/main'), false);
   assert.equal(events.length, 1);
-  assert.equal(events[0].address, 'channel/demo/main');
-  assert.match(String(events[0].message), /still open/);
-});
-
-test('params: own writes are recognized by revision, not by value', async () => {
-  const kv = fakeKv();
-  const seen = [];
-  const params = createParams({ id: 'demo', kv, properties: {} });
-  params.on('demo/x', (value, meta) => seen.push([value, meta.own]));
-  await params.start();
-  // A client and the backend write the same value back to back: only the backend's revision is "own".
-  const client = kv.put('demo/x', 5);
-  const own = params.set('demo/x', 5);
-  await Promise.all([client, own]);
-  await params.delete('demo/x');
-  for (let i = 0; i < 6; i++) await settle();
-  assert.deepEqual(seen, [
-    [5, false],
-    [5, true],
-    [undefined, true],
-  ]);
+  assert.equal(events[0].code, 'invalid');
 });

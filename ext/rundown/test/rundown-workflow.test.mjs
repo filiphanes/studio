@@ -119,7 +119,9 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   const go = () => bus.request('command/rundown/go'); // the command replies once the cue has fired
 
   // GO → cue-a: the parameter write, the publish and the command all happened, playhead on cue-a.
-  await bus.kv.put('lyrics/index', 5);
+  // (Lyrics refuses a verse with no song loaded: the owner's handler is the answer, nothing is written.)
+  await assert.rejects(bus.kv.put('lyrics/index', 5), (err) => err.code === 400 && /no song/.test(err.message));
+  assert.notEqual(await bus.kv.fetch('lyrics/index'), -1);
   await go();
   const first = await live();
   assert.equal(first?.cue, 'cue-a');
@@ -213,11 +215,8 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   await wait(1200);
   assert.equal(count('probe/c'), probeC, 'the cancelled chain did not fire');
 
-  // Taking an unknown cue fails without moving the playhead (the event names the parameter).
-  await bus.kv.put('rundown/cue', 'nope');
-  await until(() => errors.length >= 3, { what: 'the event for the unknown cue' });
-  assert.match(errors[2].message, /unknown cue/);
-  assert.equal(errors[2].address, 'rundown/cue');
+  // Taking an unknown cue is refused without moving the playhead (the reply is the report).
+  await assert.rejects(bus.kv.put('rundown/cue', 'nope'), (err) => err.code === 400 && /unknown cue/.test(err.message));
   assert.equal((await live()).cue, 'cue-a');
 
   // Reset; the engine registered its commands (GO has Space and g by default) and serves them.
@@ -270,8 +269,8 @@ test('rundown.add: another panel adds a cue with no Rundown panel open, built fr
   const b = await bus.request('rundown/add', { item: 'bible.verse', at: 0, actions: [{ address: 'bible/ref', value: 'ps 23' }] });
   const list = await bus.kv.fetch('rundown/list/prep');
   assert.deepEqual(list.items.map((c) => c.id), [b.id, 'c-first', a.id]);
-  assert.deepEqual(list.items[2], { id: a.id, title: 'Ján 3,16-18', actions: [{ op: 'put', key: 'kv/bible/ref', value: 'jn 3,16-18' }] });
-  assert.deepEqual(list.items[0].actions, [{ op: 'put', key: 'kv/bible/ref', value: 'ps 23' }]);
+  assert.deepEqual(list.items[2], { id: a.id, title: 'Ján 3,16-18', actions: [{ op: 'set', key: 'kv/bible/ref', value: 'jn 3,16-18' }] });
+  assert.deepEqual(list.items[0].actions, [{ op: 'set', key: 'kv/bible/ref', value: 'ps 23' }]);
   // An item no running extension contributes, and no rundown selected, are errors the shell toasts.
   await assert.rejects(bus.request('rundown/add', { item: 'nobody.here', value: 1 }), /no cue item/);
   await bus.kv.put('rundown/active', '');
@@ -337,7 +336,7 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
   assert.equal(made.n, 1);
   assert.equal(made.url, `/files/rundown/${made.id}.rundown.json`);
   const file = await onDisk(made.id);
-  assert.deepEqual({ name: file.name, loop: file.loop, transition: file.transition, cue: { ...file.items[0], id: undefined } }, { name: 'Zq Slides', loop: true, transition: 'dip', cue: { id: undefined, actions: [{ op: 'put', key: 'kv/bible/ref', value: 'jn 1' }], continue: 'end', duration: 8 } });
+  assert.deepEqual({ name: file.name, loop: file.loop, transition: file.transition, cue: { ...file.items[0], id: undefined } }, { name: 'Zq Slides', loop: true, transition: 'dip', cue: { id: undefined, actions: [{ op: 'set', key: 'kv/bible/ref', value: 'jn 1' }], continue: 'end', duration: 8 } });
   assert.equal(await bus.kv.fetch('rundown/active'), 'loop', 'a new list is not made the active one');
   // (the hub seeds files/ from the project folder, so a developer's own rundowns may be there too)
   const found = await bus.request('rundown/suggest', { q: 'zq sli' });

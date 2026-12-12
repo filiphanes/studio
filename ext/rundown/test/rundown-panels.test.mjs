@@ -616,14 +616,14 @@ test(
     await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.length === 10, { what: 'the dropped cues' });
     const dropped = (await bus.kv.fetch('rundown/list/show')).items;
     assert.equal(dropped[0].title, 'Third song', 'a cue dropped on a row lands there');
-    assert.deepEqual(dropped[0].actions, [{ op: 'put', key: 'kv/lyrics/song', value: 'songs/test/three.txt' }, { op: 'put', key: 'kv/lyrics/index', value: 0 }]);
+    assert.deepEqual(dropped[0].actions, [{ op: 'set', key: 'kv/lyrics/song', value: 'songs/test/three.txt' }, { op: 'set', key: 'kv/lyrics/index', value: 0 }]);
     const mediaCue = dropped.find((x) => x.actions?.[0]?.key === 'kv/media/aux/file');
-    assert.deepEqual(mediaCue?.actions, [{ op: 'put', key: 'kv/media/aux/file', value: '/files/ograf/media/Intro.mp4' }]);
+    assert.deepEqual(mediaCue?.actions, [{ op: 'set', key: 'kv/media/aux/file', value: '/files/ograf/media/Intro.mp4' }]);
     const lower = dropped.find((x) => x.title === 'Lower third');
     assert.deepEqual(lower?.actions, [
-      { op: 'put', key: 'kv/ograf/main/cue/graphic', value: 'lower-third' },
-      { op: 'put', key: 'kv/ograf/main/cue/playing', value: true },
-      { op: 'put', key: 'kv/ograf/main/cue/data/name', value: 'Ada' },
+      { op: 'set', key: 'kv/ograf/main/cue/graphic', value: 'lower-third' },
+      { op: 'set', key: 'kv/ograf/main/cue/playing', value: true },
+      { op: 'set', key: 'kv/ograf/main/cue/data/name', value: 'Ada' },
     ]);
     const rowNames = await page1.eval(`[...document.querySelectorAll('.rd-rows .rd-cue .rd-t')].map((e) => e.textContent)`);
     assert.deepEqual([rowNames[0], ...rowNames.slice(-2)], ['Third song', 'Intro.mp4', 'Lower third'], 'dropped cues are named by their content');

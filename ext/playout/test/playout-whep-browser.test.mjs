@@ -251,8 +251,8 @@ test('WHEP: a still media input has a picture at input/<i>', { timeout: 180_000,
   const liveKey = 'media/main/live';
   const inputKey = 'playout/input/playback';
   const graphKey = 'gst/producer/in=playback';
-  await bus.kv.put('channel/media/main', { name: 'Playback', order: 0 });
-  await bus.kv.put(liveKey, {
+  await bus.kv.write('channel/media/main', { name: 'Playback', order: 0 });
+  await bus.kv.write(liveKey, {
     file: '/files/ograf/media/still.png',
     title: 'Still',
     itemKind: 'image',

@@ -11,7 +11,7 @@
  *   <any other key>       publish a message
  * A new parameter of any extension is cue-able the moment it exists — no change here.
  *
- * Parameters (KV; any client writes them)
+ * Parameters (KV; any client sets them, this backend writes them)
  *   rundown/active   "list id"   the rundown GO drives (the Rundown panel's picker)
  *   rundown/cue      "cue id"    fire that cue now — even a disabled one — and move the playhead there (a write is
  *                                a take: writing the same id again fires it again)
@@ -51,7 +51,7 @@ import fs from 'node:fs/promises';
 import { renamedUrl } from '../../public/files.js';
 import { mediaKindOfFile } from '../../public/media-channel.js';
 import { parseRundown, serializeRundown } from '../../public/rundown-format.js';
-import { addressKind, isValidAddress, normalizeAction, normalizeAddress, normalizeList } from './address.js';
+import { addressKind, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from './address.js';
 import { cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as mediaOf, newCueId } from './cues.js';
 import { idFrom, kvKeyOf } from '../../public/keyexpr.js';
 import { isObj } from '../../public/util.js';
@@ -121,7 +121,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
       const action = normalizeAction(raw);
       const key = typeof action?.key === 'string' ? action.key.trim() : '';
       if (!key) continue; // an action still being written in the cue editor
-      const op = action.op ?? 'put';
+      const op = action.op ?? opOf(key);
       const value = Object.hasOwn(action, 'value') ? action.value : undefined;
       try {
         if (!isValidAddress(key)) throw new Error(`invalid address "${key}"`);
@@ -133,7 +133,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
         } else if (op === 'delete') {
           if (kvKeyOf(key) != null) await kv.delete(kvKeyOf(key));
           else await bus.session.delete(key);
-        } else if (kvKeyOf(key) != null) await kv.put(kvKeyOf(key), value === undefined ? null : value);
+        } else if (kvKeyOf(key) != null) await kv.put(kvKeyOf(key), value === undefined ? null : value); // set: answered by the owner
         else if (bus.publish(key, value) === false) throw new Error(`could not publish "${key}"`);
       } catch (err) {
         report(item, list, key, err);

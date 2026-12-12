@@ -5,7 +5,9 @@
 #   cargo rel --targets host --smoke  a release build for this machine, then the smoke test (cargo rel --help)
 #   cargo test --workspace --manifest-path core/Cargo.toml    the core's and the release tool's tests
 #   node --test test ext/*/test      the Node tests (after cargo dist)
+#   cargo spike [scenario…]          the Zenoh measurements behind docs/MESH.md (core/spike)
 [alias]
 hub = "run --release --manifest-path core/Cargo.toml -p studio-hub -- --dev"
 dist = "run --manifest-path core/Cargo.toml -p studio-release --release -- dist"
 rel = "run --manifest-path core/Cargo.toml -p studio-release --release --"
+spike = "run --manifest-path core/spike/Cargo.toml --target-dir core/target --"

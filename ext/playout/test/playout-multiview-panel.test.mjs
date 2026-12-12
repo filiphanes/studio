@@ -231,7 +231,7 @@ test(
     }
 
     // With an engine browser source Build can add overlay.html; the panel grid gives way once that page layer exists.
-    await bus.kv.put('gst/status', { browser: 'cef', elements: { x264enc: true, opusenc: true } });
+    await bus.kv.write('gst/status', { browser: 'cef', elements: { x264enc: true, opusenc: true } });
 
     // The layout editor: pick 1+4 and Build; the grid command writes the transforms and the overlay page.
     await page.eval(`(() => { const s = document.querySelector('[data-mv-layout]'); s.value = '1+4'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);

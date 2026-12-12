@@ -174,13 +174,12 @@ test('playout SRT/RTMP: an SRT output survives a listener restart, bad URIs are 
 
   const output = (over = {}) => ({ name: 'SRT', kind: 'srt', mode: 'caller', latency: 200, video: { bitrate: 1500, keyint: 50 }, audio: { bitrate: 128 }, ...over });
 
-  // 1. An invalid URI is refused at the write: event/playout/error with the record's address, and no record.
-  await bus.kv.put('playout/main/output/bad', output({ url: 'srt://127.0.0.1:9000?latency' }));
-  const rule = await until(() => errors.find((e) => e?.address === 'playout/main/output/bad'), { timeout: 5000, what: 'event/playout/error for the invalid output URI' }).catch(fail);
-  assert.equal(rule.code, 'invalid');
-  assert.match(rule.message, /no value/);
+  // 1. An invalid URI is refused at the write: the owner's reply is a 400 naming the problem, and no record.
+  const refused = await bus.kv.put('playout/main/output/bad', output({ url: 'srt://127.0.0.1:9000?latency' })).then(() => null, (err) => err);
+  assert.equal(refused?.code, 400, 'the invalid output URI is refused');
+  assert.match(refused.message, /no value/);
   assert.equal(await bus.kv.fetch('playout/main/output/bad'), undefined, 'the invalid record was not stored');
-  t.diagnostic(`invalid URI refused: ${rule.message}`);
+  t.diagnostic(`invalid URI refused: ${refused.message}`);
 
   // 2. A caller output and a local listener: live, and the listener's file grows.
   const fileA = path.join(hub.home, 'listener-a.ts');

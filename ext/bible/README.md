@@ -13,7 +13,7 @@ The `bible` extension reads `../web-overlays/static/bible/`: the translation ind
 - **State is the interface.** The backend applies these parameters (KV; any client writes them: the panel, a rundown cue, `curl -X PUT -d '"Jn 3,16"' http://studio.local:8000/kv/bible/ref`), and every write is a take. Every parameter, command and event: [docs/reference/bible.md](../../docs/reference/bible.md) (generated from the manifest). Behaviour the manifest does not describe:
 
   - `bible/ref`: a reference (`"Jn 3,16-18"`, or a book id `"jn 3,16"`). A write by a client unblanks; NEXT/PREV keep the blank state.
-  - `bible/translation`: re-shows the live passage. An unknown id is refused (the previous one is restored).
+  - `bible/translation`: re-shows the live passage. An unknown id is refused (400), and nothing is written.
   - `bible/blank`: `true` hides the output and keeps the passage.
   - `bible/per`: re-pages from the verse on screen.
 

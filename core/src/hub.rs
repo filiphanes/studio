@@ -70,7 +70,6 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
     let session = router.session.clone();
     crate::router::wait_for_storage(&session, &cfg).await?;
     let kv = Kv::new(session.clone());
-    kv.track().await?;
 
     let pers = Persist::new(cfg.data_dir.join("state"), cfg.save_every, kv.clone());
     let ext = Manager::new(cfg.clone(), kv.clone(), pers.clone());

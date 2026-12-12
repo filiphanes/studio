@@ -8,7 +8,7 @@ consumer reads the take through `recorder/events`, or saves it as JSON and proce
 
 | Key | Meaning |
 | --- | --- |
-| `recorder/patterns` | Writable array of key expressions (`lyrics/**`, `media/**`, `channel/**`…). Validated by the backend; an invalid write is restored by the params pipeline and reported as `event/recorder/error`. |
+| `recorder/patterns` | Writable array of key expressions (`lyrics/**`, `media/**`, `channel/**`…). Validated by the backend; an invalid set request is refused (400) and nothing is written. |
 | `recorder/state` | Read-only live status `{ status, startedAt, endedAt, duration, count, epoch, error, playStartedAt, playEndedAt, playDuration }`. `persist: false`, so a hub restart starts idle. |
 | `command/recorder/start` | Start a new take; discards the previous events. Refused while playing. |
 | `command/recorder/stop` | Freeze the take. |

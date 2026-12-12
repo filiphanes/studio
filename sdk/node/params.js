@@ -1,28 +1,87 @@
 /**
- * Parameters (ctx.params): an extension's state as KV keys under its own id. Any client writes a key; the
- * owning backend applies it, and a write is a take (also a repeated value).
+ * Parameters (ctx.params): an extension's state as KV keys under its own id. Only this backend writes them
+ * (docs/MESH.md "Rule 1"); every other client asks with a request on `set/<id>/<key>`, which this module serves.
  *
  *   ctx.params.on(pattern, async (value, meta) => …) → off
- *       meta: { key, revision, initial, own, deleted, previous }
- *   ctx.params.set(key, value, { latest }) → revision     delete(key) · get(key) · start()
+ *       meta: { key, revision, updated, initial, own, deleted, previous }
+ *   ctx.params.set(key, value, { expect }) → revision     delete(key, { expect }) · get(key) · start()
  *
- * Handlers run one at a time in KV order. A value is checked against the manifest property schema: a
- * coercible write is corrected, an invalid one is reverted with `event/<id>/error`; a read-only property
- * accepts only the owner. Keys without a handler are cached for `get`.
- * The state model and validation rules: docs/extensions.md "Bus & KV" and "The extension model".
+ * A set request is validated, applied and written before it is answered:
+ *   1. the key must be one of ours and not read-only (403), and `expect` must name its revision (409);
+ *   2. the value is checked against the manifest property schema: coerced and clamped, or refused (400);
+ *   3. the handlers run (a write is a take, also a repeated value); a throwing one refuses it with its error
+ *      (an HTTP-style code, or a string code as a 400 with `reason`);
+ *   4. the value is written, stamped by this process, and the reply is { ok, value, revision }.
+ * Nothing refused reaches the KV, so nothing has to be put back. Requests run one at a time, in arrival order.
+ *
+ * The backend's own writes (params.set) are checked the same way and stored at once; their handlers then run in
+ * turn with `own: true` (a handler may await params.set without waiting for itself). A throwing handler of an
+ * own write is reported (`event/<id>/error`) and the previous value written back.
+ * start() replays the stored keys (`initial: true`) and then serves the requests. Keys without a handler are
+ * held for `get` and written like any other. The state model: docs/extensions.md "Bus & KV".
  */
-import { matchKey } from '../../public/keyexpr.js';
-import { createValues } from './values.js';
+import { isValidKey, keyOfSet, matchKey } from '../../public/keyexpr.js';
+import { createValues, expected, failure, refusal } from './values.js';
 
-export function createParams({ id, kv, events, properties = {}, warn = console.warn }) {
+/** `delete` and `expect=<revision>` from a set request's selector parameters (`;` or `&` separated). */
+export function setOptions(parameters = '') {
+  const out = { delete: false, expect: null };
+  for (const part of String(parameters).split(/[;&]/)) {
+    const [name, ...rest] = part.split('=');
+    if (name === 'delete') out.delete = true;
+    else if (name === 'expect' && rest.length) out.expect = rest.join('=');
+  }
+  return out;
+}
+
+/**
+ * The job queue both pipelines use: functions run one at a time, in order, each settling its own promise. A
+ * throwing job is reported to its caller only. A job never runs inside run() itself: the caller finishes its
+ * synchronous work first (a listener registered right after queueing its replay is there when the replay runs).
+ */
+export function createQueue() {
+  const jobs = [];
+  let head = 0;
+  let running = null;
+  const pump = () => {
+    if (running) return;
+    running = (async () => {
+      await null;
+      try {
+        while (head < jobs.length) {
+          const job = jobs[head++];
+          try {
+            job.resolve(await job.fn());
+          } catch (err) {
+            job.reject(err);
+          }
+        }
+      } finally {
+        jobs.length = 0;
+        head = 0;
+        running = null;
+      }
+    })();
+  };
+  return {
+    run: (fn) =>
+      new Promise((resolve, reject) => {
+        jobs.push({ fn, resolve, reject });
+        pump();
+      }),
+    /** Resolves once every job queued so far has run. */
+    idle: () => running ?? Promise.resolve(),
+  };
+}
+
+export function createParams({ id, kv, events, properties = {}, warn = console.warn, serve = null, now = () => Date.now() }) {
   const state = createValues({ id, kv, events, properties, warn });
   const handlers = new Set(); // { pattern, fn }
   const handlerCache = new Map(); // key → the handlers matching it (registrations are rare; cleared when they change)
-  const jobs = []; // deliveries in KV order, drained one at a time
-  let head = 0;
-  let running = null;
+  const queue = createQueue();
+  const prefix = `${id}/`;
   let started = null;
-  let off = null;
+  let serving = null;
 
   // The manifest never changes while the backend runs, so a key's handler list is resolved once (matching
   // handlers run in registration order, exactly as the full scan would).
@@ -37,78 +96,96 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
     return hs;
   };
 
-  async function apply(key, value, meta) {
-    const hs = handlersFor(key);
-    let echo = state.takeEcho(key, meta.revision, value === undefined);
-    if (echo && typeof echo.then === 'function') echo = await echo;
-    if (echo?.silent) return;
+  const runHandlers = async (hs, value, meta) => {
+    for (const h of hs) await h.fn(value, meta);
+  };
+
+  /** One set request: validate, apply, write, answer (see the header). */
+  async function applySet(key, value, opts = {}) {
+    if (!isValidKey(key) || !key.startsWith(prefix)) throw failure(400, `${key} is not a key of ${id}`);
+    const it = state.info(key);
+    if (it.readOnly) throw failure(403, `${key} is read-only`);
+    if (opts.expect != null && !expected(opts.expect, state.revision(key))) throw failure(409, `revision mismatch on ${key} (expected ${opts.expect})`);
+    value = state.check(key, value, it);
     const previous = state.get(key);
-    const info = state.info(key);
-    // Read-only properties belong to their owner. The owner's own writes (params.set) and the startup replay
-    // are accepted; a client's write is the owner's last value put back, with an event. A deletion falls
-    // through: a channel being removed takes its output with it.
-    if (value !== undefined && info.readOnly && !echo && !meta.initial) {
-      events?.error('error', `${key} is read-only`, { code: 'read-only', address: key, data: { value } });
-      await state.restore(key, previous, meta.revision);
-      return;
-    }
-    // Every own key is cached (params.get), not only the ones a handler applies: records such as
-    // rundown/list/<id> have no handler but their owners read them back.
-    if (!hs.length) {
-      state.commit(key, value);
-      return;
-    }
-    if (value !== undefined) {
-      const checked = await state.check(key, value, meta.revision, info);
-      if (!checked.ok) return;
-      value = checked.value;
-    }
+    const before = state.revision(key);
+    const updated = now();
+    const meta = { key, revision: null, updated, initial: false, own: false, deleted: value === undefined, previous };
+    // Held before the handlers run, so they read the value they apply (params.get); a refusal puts the last back.
     state.commit(key, value);
-    // `updated` is the KV write time (hub ms): the origin of a tween (GSTREAMER.md §2.3), so an owner does not
-    // have to stamp arrivals and a replayed key keeps the time it was written.
-    const full = { key, revision: meta.revision, updated: meta.updated, initial: !!meta.initial, own: !!echo, deleted: value === undefined, previous };
-    for (const h of hs) {
-      try {
-        await h.fn(value, full);
-      } catch (err) {
-        warn(`${key}: ${err.message}`);
-        events?.error('error', err, { address: key });
-        // A failed handler must not leave the parameter at a value the output could not take: put the last
-        // good value back, silently, so the watch does not apply it again. A newer write already in flight
-        // wins over the restore.
-        if (!meta.initial) await state.restore(key, previous, meta.revision);
-        return;
-      }
+    try {
+      await runHandlers(handlersFor(key), value, meta);
+    } catch (err) {
+      if (value === undefined ? !state.has(key) : state.get(key) === value) state.commit(key, previous, before);
+      throw refusal(err);
+    }
+    // A handler that wrote the key itself (own) answered it: its write stands.
+    if (value === undefined ? state.has(key) : state.get(key) !== value) return { ok: true, value: state.get(key) ?? null, revision: state.revision(key) };
+    const revision = await state.write(key, value, updated); // stamped at its arrival: `updated` is a tween's origin
+    return { ok: true, value: value ?? null, revision };
+  }
+
+  /** The handlers of an own write, in turn. Skipped when a newer write of the key landed before its turn. */
+  async function applyOwn(key, value, previous, revision, updated) {
+    if (value === undefined ? state.has(key) : state.get(key) !== value) return;
+    const meta = { key, revision, updated, initial: false, own: true, deleted: value === undefined, previous };
+    try {
+      await runHandlers(handlersFor(key), value, meta);
+    } catch (err) {
+      warn(`${key}: ${err.message}`);
+      events?.error('error', err, { address: key });
+      // The output could not take the value: the last good one goes back, unless a newer write replaced it.
+      if (value === undefined ? !state.has(key) : state.get(key) === value) await state.write(key, previous).catch((e) => warn(`${key}: ${e.message}`));
     }
   }
 
-  /** Resolves once every delivery queued so far has been applied. */
-  const idle = () => running ?? Promise.resolve();
+  /** The owner's write: checked, stored at once, its handlers queued. Resolves with the revision. */
+  async function own(key, value, { expect } = {}) {
+    if (!key.startsWith(prefix)) throw failure(400, `${key} is not a key of ${id}`);
+    if (expect != null && !expected(expect, state.revision(key))) throw failure(409, `revision mismatch on ${key} (expected ${expect})`);
+    value = state.check(key, value);
+    const previous = state.get(key);
+    const updated = now();
+    const revision = await state.write(key, value, updated);
+    // Before start() the replay delivers it (initial), as it does every stored key.
+    if (started && handlersFor(key).length) queue.run(() => applyOwn(key, value, previous, revision, updated));
+    return revision;
+  }
 
-  /**
-   * Drain the queued deliveries one at a time, in order: one loop for a burst instead of a promise chain link
-   * per write. A handler still finishes before the next delivery, and a failing one is reported and skipped
-   * exactly as before (`apply` restores the last good value itself).
-   */
-  const pump = () => {
-    if (running) return;
-    running = (async () => {
-      try {
-        while (head < jobs.length) {
-          const job = jobs[head++];
-          try {
-            await apply(job.key, job.value, job.meta);
-          } catch (err) {
-            warn(`${job.key}: ${err.message}`);
-          }
+  /** The startup replay: every stored key, in storage order, as initial; a key this process already wrote keeps its value. */
+  async function replay() {
+    const stored = [];
+    const off = kv.watch(`${prefix}**`, (key, value, meta) => {
+      if (meta.initial && value !== undefined) stored.push({ key, value, meta });
+    });
+    await off.ready;
+    off();
+    // Keys this process wrote during activate() that the read did not see yet are replayed too.
+    const seen = new Set(stored.map((e) => e.key));
+    for (const [key, value] of state.entries(prefix)) if (!seen.has(key)) stored.push({ key, value, meta: { revision: state.revision(key), updated: now() } });
+    for (const { key, value: storedValue, meta } of stored) {
+      await queue.run(async () => {
+        const mine = state.has(key);
+        let value = mine ? state.get(key) : storedValue;
+        try {
+          value = state.check(key, value);
+        } catch (err) {
+          // Stored by an older version of the extension, or by hand: reported and removed, never applied.
+          events?.error('error', err.message, { code: 'invalid', address: key, data: { value } });
+          await state.write(key, undefined).catch(() => {});
+          return;
         }
-      } finally {
-        jobs.length = 0;
-        head = 0;
-        running = null;
-      }
-    })().catch(() => {});
-  };
+        if (!mine) state.commit(key, value, meta.revision);
+        const full = { key, revision: meta.revision, updated: meta.updated, initial: true, own: mine, deleted: false, previous: undefined };
+        try {
+          await runHandlers(handlersFor(key), value, full);
+        } catch (err) {
+          warn(`${key}: ${err.message}`);
+          events?.error('error', err, { address: key });
+        }
+      });
+    }
+  }
 
   const api = {
     on(pattern, fn) {
@@ -121,26 +198,32 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
       };
     },
     get: (key) => state.get(key),
-    set: (key, value, opts) => state.write(key, value, false, opts?.latest === true),
-    delete: (key) => state.write(key, undefined, false),
-    /** The host's: write the read-only outputs set here again, into a hub that restarted (sdk/node/host.js). */
-    rewriteOutputs: () => state.rewriteOutputs(),
+    set: (key, value, opts) => own(key, value, opts),
+    delete: (key, opts) => own(key, undefined, opts),
+    /** A set request for `key` (undefined deletes), as the `set/<id>/**` queryable runs it. */
+    request: (key, value, opts) => queue.run(() => applySet(key, value, opts)),
+    /** Resolves once every queued request and own write's handlers have run. */
+    idle: () => queue.idle(),
+    /** The host's: a storage that restarted gets every key this process holds again (sdk/node/host.js). */
+    rewriteAll: () => state.rewriteAll([`${prefix}**`, `channel/${id}/*`]),
     start() {
-      return (started ??= new Promise((resolve) => {
-        off = kv.watch(`${id}/**`, (key, value, meta) => {
-          state.see(key, meta.revision);
-          jobs.push({ key, value, meta });
-          pump();
-        });
-        Promise.resolve(off.ready).then(() => idle().then(resolve));
-      }));
+      return (started ??= (async () => {
+        await replay();
+        await queue.idle();
+        if (serve)
+          serving = serve(`set/${prefix}**`, (data, wire, { parameters } = {}) => {
+            const o = setOptions(parameters);
+            return api.request(keyOfSet(wire), o.delete ? undefined : data, o);
+          });
+        await serving?.ready;
+      })());
     },
     stop() {
-      off?.();
-      off = null;
+      serving?.();
+      serving = null;
     },
   };
-  // The shared validation/echo/restore core, so ctx.channels (same manifest, same KV) reuses it.
+  // The shared schema and value core, so ctx.channels (same manifest, same writer) reuses it.
   Object.defineProperty(api, 'values', { value: state });
   return api;
 }

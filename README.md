@@ -82,9 +82,9 @@ Turn extensions on and off in the **Extensions** panel. Its **Dev** toggle hot-r
 The bus is a Zenoh router, and every key is reachable with standard tools:
 
 ```bash
-curl -X PUT -d 2 http://studio.local:8000/kv/lyrics/index   # take the third verse (state is KV: a write is a take)
+curl -d 2 http://studio.local:8000/set/lyrics/index          # take the third verse (asks the owner: a set is a take)
 curl http://studio.local:8000/kv/lyrics/live                # read a key
-z_put -k kv/lyrics/index -p 2                              # the same with the Zenoh tools
+z_get -s set/lyrics/index -p 2                             # the same with the Zenoh tools
 z_get -s 'command/rundown/go'                              # run a command (commands are queries)
 z_sub -k 'event/**'                                        # everything that happens, in one event shape
 ```

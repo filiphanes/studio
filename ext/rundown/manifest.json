@@ -225,7 +225,7 @@
           "properties": {
             "op": {
               "type": "string",
-              "enum": ["put", "delete", "get"]
+              "enum": ["set", "put", "delete", "get"]
             },
             "key": {
               "type": "string"

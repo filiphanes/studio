@@ -5,19 +5,28 @@
  *   kv.watch(pattern, (key, value, { operation, revision, updated, initial }) => …) → unwatch()  (unwatch.ready: Promise)
  *   kv.watch(pattern, fn, { active })   `active()` false: no delivery (the cache still updates); unwatch.refresh()
  *                                       then delivers what changed while it was inactive (a suspended panel)
- *   kv.put(key, value, { expect }) → { ok, revision }   kv.delete(key, { expect }) → { ok, deleted }   kv.fetch(key) → value
- *   kv.fetchEntry(key) → { value, revision }   the stored value and its revision, for a compare-and-set
- *   kv.keys(pattern) → [key]   the storage's matching keys, read from the hub
- *   kv.set(key, value) → { ok, revision }   latest-wins put for a parameter that changes fast (a fader drag):
+ *   kv.put(key, value, { expect }) → { ok, revision, value }   kv.delete(key, { expect }) → { ok }
+ *   kv.set(key, value) → { ok, revision, value }   latest-wins put for a parameter that changes fast (a fader drag):
  *                                           one write per key in flight, only the newest waiting value follows
+ *   kv.fetch(key) → value   kv.fetchEntry(key) → { value, revision }   kv.keys(pattern) → [key]   read from the hub
  *   kv.get(key) / kv.entry(key) / kv.entries(pattern)   from the watch cache
+ *   kv.write(key, value, { at }) → { ok, revision }   kv.remove(key, { at }) → { ok }   the owner's own writes
+ *                                           (below); `at`: the show-clock ms to stamp instead of now
+ *
+ * One writer per key (docs/MESH.md "Rule 1"; keyexpr.js ownerOf):
+ * - An owned key (`<ext>/…`, `channel/<ext>/…`) is written only by its owner. put, set and delete are a request
+ *   on `set/<key>` (the value as payload, no payload for null; `?delete`; `expect=<revision>`), which the owner
+ *   validates, applies and writes before it answers { ok, value, revision }: the value as applied (coerced,
+ *   clamped). A refusal rejects with its code: 400 invalid, 403 read-only, 409 revision mismatch, 503 no owner
+ *   online, 504 timeout. The owner itself (sdk/node/values.js) writes with `write` and `remove`.
+ * - A document (layout/, keymap/, config/, timer/, palette/, ext/) is put directly; the latest write wins and
+ *   `expect` does not apply.
  *
  * A revision is the write's Zenoh timestamp (NTP64, with a per-client tie-breaker in the sub-millisecond
- * bits) as a decimal string; `updated` is the same timestamp in ms. A put stamps its own write and so knows its
- * revision without a reply: the timestamp comes from a hybrid logical clock on the hub's clock (the bus's estimate
- * of it), never older than this client's last write or the newest revision it has seen, so a write made in response
- * to a value is always newer than that value. Compare-and-set (`expect`; "0" or 0: the key must not exist) and
- * deletes go through the hub's queryables hub/kv/put and hub/kv/delete, which serialize writes per key.
+ * bits) as a decimal string; `updated` is the same timestamp in ms. A direct write stamps itself, so it knows its
+ * revision without a reply: the timestamp comes from this writer's hybrid logical clock on the show clock (the
+ * bus's estimate of the hub's), never older than this client's last write or the newest revision it has seen, so
+ * a write made in response to a value is always newer than that value.
  *
  * A watch is a subscriber on the pattern plus a get from the storage, merged by timestamp: one per pattern per
  * client, shared by every watcher of that pattern. After a reconnect it reads the storage again and reports keys
@@ -26,7 +35,7 @@
 import { ConsolidationMode, SampleKind, Timestamp, ZenohId } from './zenoh.js';
 import { decode, decodeSample, encodeJSON, JSON_ENCODING } from './payload.js';
 import { qos } from './qos.js';
-import { isValidKey, kvKeyOf, kvWire, matchKey } from './keyexpr.js';
+import { isValidKey, kvKeyOf, kvWire, matchKey, ownerOf, setKey } from './keyexpr.js';
 import { newerRevision } from './revision.js';
 
 const revisionOf = (ts) => (ts ? ts.getNtp64().toString() : '');
@@ -127,9 +136,9 @@ export class Kv {
     return promise;
   }
 
-  /** A new write timestamp: the hub's clock plus this client's tie-breaker, but always newer than every timestamp issued or seen. */
-  _stamp() {
-    let t = ntp64Of(this._clock()) + this._tie;
+  /** A new write timestamp: the show clock (or `at`) plus this client's tie-breaker, but always newer than every timestamp issued or seen. */
+  _stamp(at = this._clock()) {
+    let t = ntp64Of(at) + this._tie;
     if (t <= this._hlc) t = this._hlc + 1n;
     this._hlc = t;
     return new Timestamp(this._zid, t);
@@ -147,25 +156,13 @@ export class Kv {
     } catch {}
   }
 
-  /** expect: the revision the key must have now (0 or "0": must not exist). */
+  /**
+   * Change a key: a set/<key> request to its owner, or a direct put of a document. expect (owned keys only): the
+   * revision the key must have now (0 or "0": it must not exist).
+   */
   put(key, value, opts) {
-    return this._track(this._put(key, value, opts));
-  }
-
-  async _put(key, value, { expect } = {}) {
-    if (value === undefined) throw new TypeError(`KV value for "${key}" must not be undefined`);
-    this._checkKey(key);
-    if (expect != null) {
-      await this._whenOnline(); // like a plain put: wait out a reconnect instead of failing "bus offline"
-      const res = await this._request('hub/kv/put', { key, value, expect: String(expect) });
-      if (res?.revision) this._observeRevision(res.revision);
-      return { ok: true, revision: res?.revision };
-    }
-    const session = await this._online();
-    const timestamp = this._stamp();
-    const q = qos('state');
-    await session.put(this.wire(key), encodeJSON(value), { encoding: JSON_ENCODING, timestamp, congestionControl: q.congestionControl, priority: q.priority });
-    return { ok: true, revision: revisionOf(timestamp) };
+    if (value === undefined) return Promise.reject(new TypeError(`KV value for "${key}" must not be undefined`));
+    return this._track(ownerOf(key) == null ? this._write(key, value) : this._set(key, value, opts));
   }
 
   /** Latest-wins write: while a put of this key is in flight, newer values replace each other and only the last is written. */
@@ -193,15 +190,49 @@ export class Kv {
     return st.promise;
   }
 
+  /** Remove a key: a set/<key>?delete request to its owner, or a direct delete of a document. */
   delete(key, opts) {
-    return this._track(this._delete(key, opts));
+    return this._track(ownerOf(key) == null ? this._remove(key) : this._set(key, undefined, opts));
   }
 
-  async _delete(key, { expect } = {}) {
+  /** The owner's own write (and a document's): a put stamped by this writer. Never for another node's key. */
+  write(key, value, { at } = {}) {
+    if (value === undefined) return Promise.reject(new TypeError(`KV value for "${key}" must not be undefined`));
+    return this._track(this._write(key, value, at));
+  }
+
+  /** The owner's own delete (and a document's), stamped like a write. */
+  remove(key, { at } = {}) {
+    return this._track(this._remove(key, at));
+  }
+
+  async _write(key, value, at) {
     this._checkKey(key);
-    await this._whenOnline();
-    const res = await this._request('hub/kv/delete', expect == null ? { key } : { key, expect: String(expect) });
-    return { ok: true, deleted: !!res?.deleted };
+    const session = await this._online();
+    const timestamp = this._stamp(at);
+    const q = qos('state');
+    await session.put(this.wire(key), encodeJSON(value), { encoding: JSON_ENCODING, timestamp, congestionControl: q.congestionControl, priority: q.priority });
+    return { ok: true, revision: revisionOf(timestamp) };
+  }
+
+  async _remove(key, at) {
+    this._checkKey(key);
+    const session = await this._online();
+    const q = qos('state');
+    await session.delete(this.wire(key), { timestamp: this._stamp(at), congestionControl: q.congestionControl, priority: q.priority });
+    return { ok: true };
+  }
+
+  /** The request to an owned key's owner: undefined deletes. Resolves with its reply { ok, value, revision }. */
+  async _set(key, value, { expect } = {}) {
+    this._checkKey(key);
+    await this._whenOnline(); // like a direct write: wait out a reconnect instead of failing "bus offline"
+    const params = [];
+    if (value === undefined) params.push('delete');
+    if (expect != null) params.push(`expect=${expect}`);
+    const res = await this._request(setKey(key), value ?? null, { parameters: params.join(';') });
+    if (res?.revision) this._observeRevision(res.revision);
+    return { ok: true, ...(res && typeof res === 'object' ? res : {}) };
   }
 
   /** Every stored sample matching a pattern: [{ key, sample }]. */

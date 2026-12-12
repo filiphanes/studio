@@ -3,9 +3,12 @@
  * `activate(ctx)` (`deactivate(ctx)` is optional). `ctx` services: bus, kv, params, channels, events, files,
  * commands, config/env, log/warn, createPresenter; session/onSession for direct Zenoh access. Lifecycle: the liveliness token `svc/<id>/<zid>` (the service name) once
  * activated, then shutdown on a put to `ext/<id>/shutdown`, SIGTERM or stdin EOF.
+ * The backend owns the keys under its id and its channels (docs/MESH.md "Rule 1"): ctx.params and ctx.channels
+ * serve `set/<id>/**` and `set/channel/<id>/*` once activate() is done, and its own writes through ctx.kv go
+ * through them too.
  * A backend whose manifest says `"survivesHub": true` (the hub sets STUDIO_SURVIVE_HUB=1) keeps running on stdin EOF:
  * the hub died, the bus reconnects to the next one, which adopts this process; once that hub's storage is up (its
- * service token svc/studio-hub/<zid>), the backend writes its read-only outputs again, since the new KV holds only
+ * service token svc/studio-hub/<zid>), the backend writes every key it holds again, since the new KV holds only
  * what was saved to disk.
  * The full backend contract: docs/extensions.md "The extension model".
  */
@@ -57,11 +60,31 @@ const handled = (promise, what) => {
   promise.catch((err) => console.error(`[bus] ${what} failed: ${err.message}`));
   return promise;
 };
+// The backend's own keys: its parameters and its channel records, written through ctx.params / ctx.channels.
+const ownKey = (key) => key.startsWith(`${info.id}/`);
+const ownChannel = (key) => key.startsWith(`channel/${info.id}/`) ? key.slice(`channel/${info.id}/`.length) : null;
+let params = null;
+let channels = null;
+/** A write of `key` (undefined deletes): this backend's own key through its pipeline, any other as a request. */
+const change = async (key, value, opts) => {
+  const cid = ownChannel(key);
+  if (cid != null) {
+    const revision = value === undefined ? await channels.delete(cid, opts) : await channels.put(cid, value, opts);
+    return { ok: true, revision, value: channels.get(cid) ?? null };
+  }
+  if (ownKey(key)) {
+    const revision = value === undefined ? await params.delete(key, opts) : await params.set(key, value, opts);
+    return { ok: true, revision, value: params.get(key) ?? null };
+  }
+  if (value === undefined) return bus.kv.delete(key, opts);
+  return opts === 'latest' ? bus.kv.set(key, value) : bus.kv.put(key, value, opts);
+};
 const kv = {
-  put: (key, value, opts) => handled(bus.kv.put(key, value, opts), `kv.put ${key}`),
-  set: (key, value) => handled(bus.kv.set(key, value), `kv.set ${key}`),
-  delete: (key, opts) => handled(bus.kv.delete(key, opts), `kv.delete ${key}`),
+  put: (key, value, opts) => handled(change(key, value, opts), `kv.put ${key}`),
+  set: (key, value) => handled(change(key, value, 'latest'), `kv.set ${key}`),
+  delete: (key, opts) => handled(change(key, undefined, opts), `kv.delete ${key}`),
   get: (key) => bus.kv.fetch(key), // backends read the storage directly (async); panels read their watch cache
+  fetchEntry: (key) => bus.kv.fetchEntry(key),
   keys: (pattern) => bus.kv.keys(pattern), // the storage's matching key names, read from the hub
   watch: (pattern, fn) => bus.kv.watch(pattern, fn),
 };
@@ -76,8 +99,13 @@ const ctxBus = {
   kv,
 };
 
-// The SDK helpers read the storage without the logging wrapper: they report failures themselves.
-const rawKv = { put: (k, v, o) => bus.kv.put(k, v, o), set: (k, v) => bus.kv.set(k, v), delete: (k, o) => bus.kv.delete(k, o), get: (k) => bus.kv.fetch(k), keys: (p) => bus.kv.keys(p), watch: (p, fn) => bus.kv.watch(p, fn) };
+// The pipelines write the backend's keys directly (they are the owner) and report failures themselves.
+const ownerKv = {
+  write: (k, v, o) => bus.kv.write(k, v, o),
+  remove: (k, o) => bus.kv.remove(k, o),
+  keys: (p) => bus.kv.keys(p),
+  watch: (p, fn) => bus.kv.watch(p, fn),
+};
 const events = createEvents(ctxBus, info.id);
 // The manifest's declaration (properties, commands, events): parameter writes and command arguments are checked
 // against it. Without one, parameters are applied and commands run unchecked.
@@ -90,18 +118,23 @@ try {
 const properties = declared.properties ?? {};
 
 // Surviving the hub: when another hub's storage appears (a new svc/studio-hub/<zid> token, declared once it is up),
-// write the read-only outputs again. Only the owner writes those, through params, so its last values are the truth,
-// and the new storage holds only what was saved to disk.
+// write every key this backend holds again. It is their only writer, so its values are the truth, and the new
+// storage holds only what was saved to disk.
 const survives = process.env.STUDIO_SURVIVE_HUB === '1';
-const params = createParams({ id: info.id, kv: rawKv, events, properties, warn: (...a) => console.warn(...a) });
+const warn = (...a) => console.warn(...a);
+const serve = (key, fn) => bus.serve(key, fn);
+const now = () => bus.now();
+params = createParams({ id: info.id, kv: ownerKv, events, properties, warn, serve, now });
+// Channels share the params' manifest schema and writer (sdk/node/channels.js). The properties give the channel
+// id guard its reserved ids.
+channels = createChannels({ id: info.id, kv: ownerKv, params, properties, events, warn, serve });
 if (survives) {
   let hub = null;
   bus.alive('svc/studio-hub/*', (key, alive) => {
     if (!alive) return;
     const restarted = hub !== null && key !== hub;
     hub = key;
-    if (restarted)
-      params.rewriteOutputs().then((n) => n && console.log(`a new hub is up: wrote ${n} read-only output(s) again`));
+    if (restarted) params.rewriteAll().then((n) => console.log(`a new hub is up: wrote ${n} key(s) again`));
   });
 }
 
@@ -130,9 +163,7 @@ const ctx = Object.freeze({
   onSession,
   kv,
   params,
-  // Channels ride on the params pipeline: same manifest schema, echo tracking and CAS restores. The
-  // properties give the channel id guard its reserved ids (sdk/node/channels.js).
-  channels: createChannels({ id: info.id, kv: rawKv, params, properties, events, warn: (...a) => console.warn(...a) }),
+  channels,
   events,
   files: backendFiles(info.id, { root: process.env.STUDIO_FILES_DIR || path.resolve('files'), hub: process.env.STUDIO_HTTP_URL, bus: ctxBus }),
   commands: createCommands(info, ctxBus, declared, { settled: () => bus.kv.settled() }),
@@ -162,6 +193,7 @@ async function shutdown(code = 0) {
   }
   ctx.commands.dispose();
   params.stop();
+  channels.stop();
   await settle(); // what cleanup published goes out first
   bus.close();
   clearTimeout(force);
@@ -183,7 +215,8 @@ try {
   if (typeof activate !== 'function') throw new TypeError(`${info.backendPath} must export activate(ctx)`);
   const ret = await activate(ctx);
   cleanup = typeof ret === 'function' ? ret : mod.deactivate ? () => mod.deactivate(ctx) : null;
-  await params.start(); // replay the parameters (initial), then apply every write
+  await params.start(); // replay the parameters (initial), then serve set/<id>/**
+  await channels.ready(); // the channel records, then serve set/channel/<id>/*
   await settle(); // everything activate() published goes out before "ready"
   bus.announce();
 } catch (err) {

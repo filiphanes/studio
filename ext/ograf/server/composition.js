@@ -247,16 +247,14 @@ export function createComposition(ctx, og) {
 
   /** Apply one channel/ograf/<id> change live: a new channel appears, an edit applies, an empty one goes.
    *  The record has already been checked against the manifest's `channel/ograf/*` schema; a throw from here
-   *  makes ctx.channels put the previous record back. A channel still holding sources is put back, so it
-   *  never becomes unreachable. */
+   *  refuses the change (ctx.channels answers the request with it, and keeps the previous record). Removing a
+   *  channel that still holds sources is refused, so a source never becomes unreachable. */
   async function applyInstance(id, cfg) {
     const r = renderers.get(id);
     if (cfg === undefined) {
       if (!r) return;
       if (r.layers.length) {
-        ctx.events.warn('error', `renderer "${id}" still has ${r.layers.length} source(s); clear them before removing the channel`, { code: 'renderer-in-use', address: `channel/ograf/${id}` });
-        await ctx.channels.put(id, r.instance ?? instanceConfig(r)).catch((err) => warn(`channel/ograf/${id}: ${err.message}`));
-        return;
+        throw Object.assign(new Error(`renderer "${id}" still has ${r.layers.length} source(s); clear them before removing the channel`), { code: 409 });
       }
       r.links = {};
       og.linkChanged(id);
@@ -268,7 +266,7 @@ export function createComposition(ctx, og) {
     const def = rendererDef(id, cfg);
     // Ids that would collide with other `ograf/<token>` keys cannot be expressed in the schema: refuse them,
     // so the channel record is rolled back instead of leaving an unreachable renderer.
-    if (!def) throw Object.assign(new Error(`channel/ograf/${id} is not a valid renderer`), { code: 'invalid' });
+    if (!def) throw Object.assign(new Error(`channel/ograf/${id} is not a valid renderer`), { code: 400 });
     if (!r) {
       await addRenderer(def, cfg);
       log(`renderer ${id} added (${def.width}×${def.height})`);

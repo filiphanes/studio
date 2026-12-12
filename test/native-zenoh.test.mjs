@@ -255,15 +255,22 @@ test('the full bus on native sessions: publish, request, serve, tokens and KV be
   tok();
   await until(() => events.includes('presence/native/b:false'), { what: 'token gone' });
 
-  // KV: a watch on one client follows writes and a compare-and-set of the other.
+  // KV: a watch on one client follows the owner's writes (b owns native/**), and the other client changes a key
+  // with a set request that the owner answers.
   const values = [];
   const unwatch = a.kv.watch('native/**', (key, value) => values.push([key, value]));
   await unwatch.ready;
-  const { revision } = await b.kv.put('native/k', 1);
-  await until(() => values.some(([k, v]) => k === 'native/k' && v === 1), { what: 'watched put' });
-  assert.equal((await b.kv.put('native/k', 2, { expect: revision })).ok, true);
-  await until(() => values.some(([k, v]) => k === 'native/k' && v === 2), { what: 'watched CAS' });
-  assert.equal(await a.kv.fetch('native/k'), 2);
+  const owner = b.serve('set/native/**', async (value, key) => {
+    const { revision } = await b.kv.write(key.slice('set/'.length), value * 10);
+    return { ok: true, value: value * 10, revision };
+  });
+  await owner.ready;
+  await b.kv.write('native/k', 1);
+  await until(() => values.some(([k, v]) => k === 'native/k' && v === 1), { what: 'watched write' });
+  assert.equal((await a.kv.put('native/k', 2)).value, 20);
+  await until(() => values.some(([k, v]) => k === 'native/k' && v === 20), { what: 'watched set' });
+  assert.equal(await a.kv.fetch('native/k'), 20);
+  owner();
   unwatch();
 
   // A dropped session reconnects and declares everything again.

@@ -91,6 +91,30 @@ export const kvKeyOf = (key) => (key.startsWith('kv/') ? key.slice(3) : null);
 export const kvWire = (key) => `kv/${key}`;
 
 /**
+ * The KV roots of documents (docs/MESH.md "Rule 1"): records with no owner process (layouts, key overrides,
+ * configuration, timers, the palette, and the hub's own `ext/<id>` records). They are put directly and the latest
+ * write wins; the consumer validates on read.
+ */
+const DOCUMENT_ROOTS = new Set(['layout', 'keymap', 'config', 'timer', 'palette', 'ext']);
+
+/**
+ * The extension that owns a KV key, or null for a document: `<ext>` for `<ext>/…` and for its channels
+ * `channel/<ext>/…`. Only the owner writes the key; every other client changes it with a request on
+ * `set/<key>` (setKey), which the owner validates, applies, writes and answers.
+ */
+export function ownerOf(key) {
+  const c = chunks(key);
+  if (c[0] === 'channel') return c.length > 2 ? c[1] : null;
+  return DOCUMENT_ROOTS.has(c[0]) ? null : c[0];
+}
+
+/** The request key that changes an owned KV key (`lyrics/index` → `set/lyrics/index`). */
+export const setKey = (key) => `set/${key}`;
+
+/** The owned KV key a `set/…` request names, or null (`set/lyrics/index` → `lyrics/index`). */
+export const keyOfSet = (key) => (key.startsWith('set/') ? key.slice(4) : null);
+
+/**
  * A stable id from a display name: lower-case ASCII words joined by dashes, with `-2`, `-3`… when `taken`
  * already uses it. `max` bounds the length, `fallback` is used for an empty slug, and `numericPrefix` keeps a
  * purely numeric result from reading like a layer number (`2024` → `layer-2024`).
