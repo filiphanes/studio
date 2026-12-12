@@ -10,6 +10,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -284,8 +285,7 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
       // A file from before the start, and a list only the persisted KV still has (from before files): both come in.
       await fsp.mkdir(path.join(home, 'files', 'rundown'), { recursive: true });
       await fsp.writeFile(path.join(home, 'files', 'rundown', 'pre.rundown.json'), serializeRundown({ id: 'pre', name: 'From a file', items: [{ id: 'c-1', actions: [{ address: '$bus.probe/pre' }] }] }));
-      await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-      await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, savedAt: new Date().toISOString(), kv: { 'rundown/list/old': { id: 'old', name: 'Old', items: [] } } }));
+      await writeState(home, { 'rundown/list/old': { id: 'old', name: 'Old', items: [] } });
     },
   });
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();

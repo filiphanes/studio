@@ -1,5 +1,9 @@
 //! Supervisor runs one child process: a crash restarts it after an exponential backoff, which resets once a run has
 //! lasted `STABLE_AFTER`. Stop asks gracefully, then terminates, then kills.
+//!
+//! It can also adopt a process it did not start (a backend that outlived the previous hub, `adopt`): it watches
+//! the pid instead of waiting on a child, signals it by pid, and treats its end like a child's (its exit status is
+//! unknown, so an end it did not ask for counts as a crash and restarts the backend as a child of this hub).
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::process::{Child, Command};
@@ -8,6 +12,8 @@ use tokio::sync::{mpsc, watch};
 const STABLE_AFTER: Duration = Duration::from_secs(15);
 const TERM_AFTER: Duration = Duration::from_millis(1500);
 const KILL_AFTER: Duration = Duration::from_secs(3);
+/// How often an adopted process's pid is checked (Windows asks tasklist, so less often).
+const PID_POLL: Duration = if cfg!(windows) { Duration::from_secs(2) } else { Duration::from_millis(500) };
 const BACKOFF: [Duration; 6] = [
     Duration::from_millis(500),
     Duration::from_secs(1),
@@ -125,6 +131,39 @@ impl Supervisor {
         tokio::spawn(async move { me.wait(child, ctl_rx, exit_tx).await });
     }
 
+    /// Takes over a running process this supervisor did not start (it outlived the previous hub): `pid` is then
+    /// watched, stopped and killed like a child, and restarted as a child when it ends unasked.
+    pub fn adopt(self: &Arc<Self>, pid: u32) {
+        let (ctl_tx, ctl_rx) = mpsc::unbounded_channel();
+        let (exit_tx, exit_rx) = watch::channel(false);
+        {
+            let mut st = self.st.lock().unwrap();
+            if st.pid.is_some() || st.timer.is_some() || st.launching {
+                return;
+            }
+            st.stopping = false;
+            st.pid = Some(pid);
+            st.ctl = Some(ctl_tx);
+            st.exited = Some(exit_rx);
+            st.started_at = Some(Instant::now());
+        }
+        let me = self.clone();
+        tokio::spawn(async move { me.watch_pid(pid, ctl_rx, exit_tx).await });
+    }
+
+    async fn watch_pid(self: Arc<Self>, pid: u32, mut ctl: mpsc::UnboundedReceiver<Ctl>, exit_tx: watch::Sender<bool>) {
+        let mut tick = tokio::time::interval(PID_POLL);
+        loop {
+            tokio::select! {
+                _ = tick.tick() => if !pid_alive(pid).await { break },
+                Some(c) = ctl.recv() => signal_pid(pid, matches!(c, Ctl::Kill)).await,
+            }
+        }
+        // Not our child: its exit status is unknown, so an end nobody asked for counts as a crash.
+        let info = ExitInfo { code: -1, signal: String::new(), reason: Reason::Clean, delay: Duration::ZERO, error: String::new() };
+        self.exited(info, exit_tx);
+    }
+
     async fn wait(self: Arc<Self>, mut child: Child, mut ctl: mpsc::UnboundedReceiver<Ctl>, exit_tx: watch::Sender<bool>) {
         let status = loop {
             tokio::select! {
@@ -139,7 +178,12 @@ impl Supervisor {
             Ok(s) => (s.code().unwrap_or(-1), exit_signal(s)),
             Err(_) => (-1, String::new()),
         };
-        let mut info = ExitInfo { code, signal, reason: Reason::Clean, delay: Duration::ZERO, error: status.err().map(|e| e.to_string()).unwrap_or_default() };
+        let info = ExitInfo { code, signal, reason: Reason::Clean, delay: Duration::ZERO, error: status.err().map(|e| e.to_string()).unwrap_or_default() };
+        self.exited(info, exit_tx);
+    }
+
+    /// The process ended: classify the end, schedule a restart after a crash, and tell the owner.
+    fn exited(self: Arc<Self>, mut info: ExitInfo, exit_tx: watch::Sender<bool>) {
         {
             let mut st = self.st.lock().unwrap();
             st.pid = None;
@@ -256,6 +300,57 @@ fn exit_signal(s: &std::process::ExitStatus) -> String {
 #[cfg(not(unix))]
 fn exit_signal(_: &std::process::ExitStatus) -> String {
     String::new()
+}
+
+/// Whether a process with this pid exists (a process of another user counts).
+#[cfg(unix)]
+pub async fn pid_alive(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else { return false };
+    // SAFETY: signal 0 only checks that the process exists and may be signalled.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(not(unix))]
+pub async fn pid_alive(pid: u32) -> bool {
+    let out = tokio::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"]).output().await;
+    out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\"")))
+}
+
+/// SIGTERM, or SIGKILL with `kill`, to a process by pid (an adopted one: not our child).
+#[cfg(unix)]
+async fn signal_pid(pid: u32, kill: bool) {
+    if let Ok(pid) = i32::try_from(pid) {
+        // SAFETY: signalling a pid the hub recorded for a backend it started, checked when it was adopted.
+        unsafe {
+            libc::kill(pid, if kill { libc::SIGKILL } else { libc::SIGTERM });
+        }
+    }
+}
+
+/// Windows has no SIGTERM: the graceful steps come first, then this.
+#[cfg(not(unix))]
+async fn signal_pid(pid: u32, _kill: bool) {
+    let _ = tokio::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).output().await;
+}
+
+/// A running process's command line (None when it cannot be read): what adoption checks before trusting a pid.
+pub async fn command_line(pid: u32) -> Option<String> {
+    if cfg!(target_os = "linux") {
+        let raw = tokio::fs::read(format!("/proc/{pid}/cmdline")).await.ok()?;
+        return Some(String::from_utf8_lossy(&raw).replace('\0', " ").trim().to_string());
+    }
+    let out = if cfg!(windows) {
+        let query = format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine");
+        tokio::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &query]).output().await
+    } else {
+        tokio::process::Command::new("ps").args(["-p", &pid.to_string(), "-o", "command="]).output().await
+    };
+    let out = out.ok().filter(|o| o.status.success())?;
+    let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!line.is_empty()).then_some(line)
 }
 
 /// Children get their own process group, so Ctrl+C in the terminal reaches only the hub, which then stops them

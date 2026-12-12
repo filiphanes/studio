@@ -174,10 +174,20 @@ export function mount(el, ctx) {
     openMenu(anchor, [...declared.map(item), ...(declared.length ? ['-'] : []), item(address)], { fromKeyboard: kb });
   };
   /** An action's folded line: the cue item (or address), its value, ⚠ while incomplete. */
+  /** A boolean reads as its field and on/off ("Playing: on"), never a bare "true". */
+  const boolText = (action, v) => {
+    const hit = schemaOfAction(action);
+    const sc = hit?.schema;
+    const key = sc?.titleKey;
+    const translated = key && hit.extId ? schemaT(hit.extId)(key) : null;
+    const title = translated && translated !== key ? translated : sc?.title;
+    const state = t(v ? 'cue.on' : 'cue.off');
+    return title ? `${title}: ${state}` : state;
+  };
   const actionSummary = (action) => {
     const a = addressOfAction(action);
     const v = action?.value;
-    const text = typeof v === 'string' ? v.split('/').pop() : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
+    const text = typeof v === 'string' ? v.split('/').pop() : typeof v === 'boolean' ? boolText(action, v) : typeof v === 'number' ? String(v) : '';
     const what = cueItemFor(a, R.cues.list())?.title ?? (a || t('cue.actionNew'));
     return [isActionIncomplete(action, R.cues.list()) ? '⚠' : '', what, text].filter(Boolean).join(' · ');
   };

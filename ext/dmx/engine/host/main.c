@@ -18,7 +18,12 @@
 host_t H;
 
 /* ── the event queue: zenoh callbacks → the main thread ─────────────── */
-enum { EV_KV, EV_QUERY, EV_QF, EV_WAKE };
+enum { EV_KV, EV_QUERY, EV_QF, EV_WAKE, EV_HUB };
+
+/* "survivesHub": the hub sets STUDIO_SURVIVE_HUB=1, and stdin EOF (the hub
+   died) does not stop the lights: the session reconnects to the next hub,
+   which adopts this process, and hub_watch writes the outputs again. */
+static int g_survive;
 typedef struct ev {
     int       type;
     char     *key;          /* KV: without the prefix; query: the query's key */
@@ -172,9 +177,50 @@ static void *stdin_watch(void *arg)
         ssize_t n = read(0, buf, sizeof buf);
         if (n == 0 || (n < 0 && errno != EINTR)) break;
     }
+    if (g_survive) {
+        LOG("stdin closed (the hub is gone): staying on air for the next hub");
+        return NULL;
+    }
     H.stop = 1;
     wake();
     return NULL;
+}
+
+/* Off the output thread, so a hub that is down never stalls a DMX frame: every
+   second, which hub is up (a new one gets the outputs again, EV_HUB); every
+   15 s, a hub clock sample. Requests time out in 500 ms, so a stop is quick. */
+static void *hub_watch(void *arg)
+{
+    (void)arg;
+    char seen[160] = "", now[160];
+    int64_t clock_at = mono_us() + 15 * 1000000LL;
+    while (!H.stop) {
+        if (hub_token(now, sizeof now)) {
+            if (seen[0] && strcmp(seen, now)) {
+                hub_clock_sample(3, 500);
+                ev_t *e = calloc(1, sizeof *e);
+                e->type = EV_HUB;
+                push(e);
+            }
+            snprintf(seen, sizeof seen, "%s", now);
+        }
+        if (!H.stop && mono_us() >= clock_at) {
+            hub_clock_sample(1, 500);
+            clock_at = mono_us() + 15 * 1000000LL;
+        }
+        for (int i = 0; i < 10 && !H.stop; i++) usleep(100000);
+    }
+    return NULL;
+}
+
+/* A new hub's storage holds only what was saved to disk: put back the read-only
+   outputs this process wrote (live cuelists, timecode, status). */
+static void rewrite_output(entry_t *e, void *arg)
+{
+    if (!e->output) return;
+    e->rev = kv_put_own(e->key, e->raw);
+    kv_note_rev(e->rev);
+    (*(int *)arg)++;
 }
 
 /* ── declarations ───────────────────────────────────────────────────── */
@@ -386,6 +432,12 @@ static void handle(ev_t *e)
         cmd_handle(e->key, e->payload, e->len, &e->q);
         z_drop(z_move(e->q));
         break;
+    case EV_HUB: {
+        int n = 0;
+        kv_each("dmx/", rewrite_output, &n);
+        LOG("a new hub is up: wrote %d read-only output(s) again", n);
+        break;
+    }
     default: break;
     }
 }
@@ -396,6 +448,7 @@ int main(void)
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
+    g_survive = getenv("STUDIO_SURVIVE_HUB") && !strcmp(getenv("STUDIO_SURVIVE_HUB"), "1");
 #ifndef __APPLE__
     pthread_condattr_t ca;
     pthread_condattr_init(&ca);
@@ -430,7 +483,7 @@ int main(void)
     H.tree = tree_create();
     tree_set_compile_policy(H.tree, H.compile_ms >= 0 ? H.compile_ms : 50);
     tree_set_callbacks(H.tree, rec_on_current, rec_on_compiled, NULL);
-    hub_clock_sample(5);
+    hub_clock_sample(5, 2000);
 
     /* subscribe first, then read: a write between the two is queued and
        ordered by revision */
@@ -452,9 +505,10 @@ int main(void)
     serve("dmx/shows");
     serve("dmx/import");
 
-    pthread_t th;
+    pthread_t th, hub_th;
     pthread_create(&th, NULL, stdin_watch, NULL);
     pthread_detach(th);
+    pthread_create(&hub_th, NULL, hub_watch, NULL);
 
     /* The service token svc/dmx/<session zid>: a name for this session's queryables (listed with the router's
        admin space) and the ready signal the hub waits for, so it is declared once everything is served. */
@@ -467,7 +521,7 @@ int main(void)
     LOG("dmx-host %s up (%s, tick %.0f Hz)", H.version, url, H.tick_hz);
 
     int64_t period = (int64_t)(1e6 / H.tick_hz);
-    int64_t next = mono_us(), last = next, clock_at = next + 15 * 1000000LL;
+    int64_t next = mono_us(), last = next;
     while (!H.stop) {
         ev_t *e = pop_until(next);
         if (e) { handle(e); ev_free(e); continue; }
@@ -480,10 +534,10 @@ int main(void)
         outputs();
         next += period;
         if (next < now) next = now + period;       /* fell behind: do not burst */
-        if (now >= clock_at) { hub_clock_sample(1); clock_at = now + 15 * 1000000LL; }
     }
 
     LOG("stopping");
+    pthread_join(hub_th, NULL); /* its requests use the session dropped below */
     /* answer what is still queued, so no caller waits for a timeout */
     for (ev_t *e; (e = pop_until(0));) {
         if (e->type == EV_QUERY) z_drop(z_move(e->q));

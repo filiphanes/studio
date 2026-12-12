@@ -10,11 +10,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::MIN_MACOS;
+
 pub const APP: &str = "Studio Hub.app";
 const LAUNCHER: &str = "Studio Hub";
 const BUNDLE_ID: &str = "io.github.filiphanes.studio-hub";
-/// The launcher's deployment target (the hub itself builds for Rust's default, which is older).
-const MIN_MACOS: &str = "12.0";
 
 fn run(cmd: &mut Command) -> Result<()> {
     let shown = format!("{cmd:?}");

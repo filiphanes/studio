@@ -17,6 +17,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
 import { cdp, diagnose, freePort, until, wait } from './helpers/browser-harness.mjs';
+import { writeState } from './helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -31,26 +32,19 @@ const CHROME =
 test('data table: resize, reorder, sort and remember the setup in the layout', { timeout: 90_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-table-'));
   const layoutId = 'table-test';
-  await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-  await fsp.writeFile(
-    path.join(home, 'data', 'state.json'),
-    JSON.stringify({
-      format: 2,
-      kv: {
-        [`layout/${layoutId}`]: {
-          id: layoutId,
-          name: 'Table test',
-          order: 9,
-          tree: {
-            type: 'pane',
-            id: 'p1',
-            tabs: [{ id: 't1', panel: 'shell/commands' }],
-            activePanel: 't1',
-          },
-        },
+  await writeState(home, {
+    [`layout/${layoutId}`]: {
+      id: layoutId,
+      name: 'Table test',
+      order: 9,
+      tree: {
+        type: 'pane',
+        id: 'p1',
+        tabs: [{ id: 't1', panel: 'shell/commands' }],
+        activePanel: 't1',
       },
-    }),
-  );
+    },
+  });
   const PORT = await freePort();
   const WS_PORT = await freePort();
   const hubEnv = { ...process.env, PORT: String(PORT), ZENOH_PORT: '0', ZENOH_WS_PORT: String(WS_PORT), ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0' };

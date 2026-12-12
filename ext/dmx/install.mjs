@@ -3,7 +3,9 @@
  * Build the dmx-host backend and install it into ext/dmx/bin/<goos>-<goarch>/dmx-host:
  *
  *   node ext/dmx/install.mjs
+ *   node ext/dmx/install.mjs --target darwin-amd64   another architecture of this OS (macOS only: clang -arch)
  *
+ * The release tool (core/release) runs it with --target for every release target, so releases carry the binary.
  * Downloads the pinned zenoh-pico source release into engine/.deps/ (checked against its sha256), then runs
  * `make` in engine/ (zenoh-pico is built once with cmake as a static library; objects go to engine/.build/,
  * both gitignored), and copies the binary into place as a *.tmp file first and renames it, so the hub's
@@ -26,12 +28,30 @@ const ZENOH_PICO = {
   sha256: 'e862b5faecdc97c1c35de2c38fe4125887dccd582bd975352bf67e1a900fcb19',
 };
 
-const GOOS = { darwin: 'darwin', linux: 'linux' }[process.platform];
-const GOARCH = { x64: 'amd64', arm64: 'arm64' }[process.arch];
-if (!GOOS || !GOARCH) {
-  console.error(`dmx-host is not built for ${process.platform}-${process.arch} (supported: darwin-arm64, darwin-amd64, linux-amd64, linux-arm64)`);
+const HOST_GOOS = { darwin: 'darwin', linux: 'linux' }[process.platform];
+const HOST_GOARCH = { x64: 'amd64', arm64: 'arm64' }[process.arch];
+const targetArg = process.argv.indexOf('--target');
+const target = targetArg > 0 ? process.argv[targetArg + 1] : `${HOST_GOOS}-${HOST_GOARCH}`;
+const [GOOS, GOARCH] = String(target ?? '').split('-');
+const SUPPORTED = ['darwin-arm64', 'darwin-amd64', 'linux-amd64', 'linux-arm64'];
+if (!HOST_GOOS || !SUPPORTED.includes(target)) {
+  console.error(`dmx-host is not built for ${target} on ${process.platform}-${process.arch} (supported: ${SUPPORTED.join(', ')})`);
   process.exit(1);
 }
+// The other architecture of the host OS: clang cross-compiles between the macOS ones (-arch); Linux builds natively.
+const cross = GOOS !== HOST_GOOS || GOARCH !== HOST_GOARCH;
+if (cross && !(GOOS === 'darwin' && HOST_GOOS === 'darwin')) {
+  console.error(`dmx-host for ${target} is built on a ${target} machine (cross-compiling is for the macOS architectures only)`);
+  process.exit(1);
+}
+// A cross build, or one for a set oldest macOS (MACOSX_DEPLOYMENT_TARGET, which the release tool sets and clang and
+// cmake read), gets build folders of its own: make tracks files, not flags, so objects of another build are never reused.
+const minMacos = GOOS === 'darwin' ? process.env.MACOSX_DEPLOYMENT_TARGET : undefined;
+const flavor = [cross && target, minMacos && `macos${minMacos}`].filter(Boolean).join('-');
+const makeVars = [
+  ...(cross ? [`ARCH_FLAGS=-arch ${{ amd64: 'x86_64', arm64: 'arm64' }[GOARCH]}`] : []),
+  ...(flavor ? [`B=.build/${flavor}`, `ZP_BLD=.deps/zenoh-pico-build-${flavor}`, `ZP_PFX=.deps/zenoh-pico-${flavor}`] : []),
+];
 
 const HINTS = {
   darwin: 'xcode-select --install && brew install cmake',
@@ -82,7 +102,7 @@ if (!fs.existsSync(path.join(srcDir, 'CMakeLists.txt'))) {
 
 // ── build ──
 const jobs = String(Math.max(1, (await import('node:os')).availableParallelism?.() ?? 4));
-const build = spawnSync('make', ['-j', jobs], { cwd: engine, stdio: 'inherit' });
+const build = spawnSync('make', ['-j', jobs, ...makeVars], { cwd: engine, stdio: 'inherit' });
 if (build.error) {
   console.error(`cannot run make: ${build.error.message}`);
   process.exit(1);
@@ -90,7 +110,7 @@ if (build.error) {
 if (build.status !== 0) process.exit(build.status ?? 1);
 
 // ── install ──
-const src = path.join(engine, '.build', 'dmx-host');
+const src = path.join(engine, '.build', ...(flavor ? [flavor] : []), 'dmx-host');
 const dir = path.join(here, 'bin', `${GOOS}-${GOARCH}`);
 const dest = path.join(dir, 'dmx-host');
 if (!fs.existsSync(src)) {

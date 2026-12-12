@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { assembleRenderer } from '../state.js';
 import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -32,8 +33,7 @@ async function startHub({ seed } = {}) {
   if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run cargo dist`);
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-ograf-'));
   if (seed) {
-    await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-    await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, savedAt: new Date().toISOString(), kv: seed }));
+    await writeState(home, seed);
   }
   const lenverse = path.join(home, 'lenverse');
   await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });

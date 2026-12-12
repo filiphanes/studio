@@ -44,14 +44,32 @@ export async function playMedia(el) {
  */
 const durations = new Map(); // url → Promise<number>
 const waiting = [];
+// URLs whose probe failed because the file is not there (a same-origin 404/410): a rundown flags the cue.
+const missing = new Set();
+/** Whether the last probe of a URL found no file there (only known after probeDuration settled). */
+export const mediaMissing = (url) => missing.has(String(url ?? '').trim());
+/** After a failed probe: ask the hub whether the file exists (same origin only: no CORS for a HEAD elsewhere). */
+function checkMissing(url) {
+  let same = false;
+  try {
+    same = typeof location !== 'undefined' && new URL(url, location.href).origin === location.origin;
+  } catch {
+    /* not a URL */
+  }
+  if (!same) return Promise.resolve();
+  return fetch(url, { method: 'HEAD', cache: 'no-store' }).then(
+    (res) => (res.status === 404 || res.status === 410 ? missing.add(url) : missing.delete(url)),
+    () => {},
+  );
+}
 let probing = 0;
 export function probeDuration(url) {
   const key = String(url ?? '').trim();
   if (!key) return Promise.resolve(0);
   if (!durations.has(key) && isPlaylistFile(key)) {
     const total = loadPlaylist(key)
-      .then((items) => playlistSeconds(items, { probe: probeDuration }))
-      .catch(() => 0)
+      .then((items) => (missing.delete(key), playlistSeconds(items, { probe: probeDuration })))
+      .catch(() => checkMissing(key).then(() => 0))
       .then((seconds) => (settled.set(key, seconds), seconds));
     durations.set(key, total);
     // A playlist file is edited in place: its sum is read again on the next ask after a few seconds.
@@ -89,8 +107,8 @@ function nextProbe() {
       resolve(seconds);
     };
     const timer = setTimeout(() => finish(0), 10_000);
-    el.onloadedmetadata = () => finish(Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0);
-    el.onerror = () => finish(0);
+    el.onloadedmetadata = () => (missing.delete(url), finish(Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0));
+    el.onerror = () => checkMissing(url).finally(() => finish(0));
     document.body.append(el); // a detached element may never fetch in Chromium
     el.src = url;
   }

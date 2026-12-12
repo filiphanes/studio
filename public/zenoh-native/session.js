@@ -388,6 +388,8 @@ export class NativeSession {
     }
     const minLease = Math.min(this._leaseMs, this._routerLeaseMs ?? this._leaseMs);
     const tick = Math.max(50, Math.floor(minLease / 4));
+    this._tickMs = tick;
+    this._lastTick = Date.now();
     this._keepAlive = setInterval(() => this._onTick(), tick);
     this._keepAlive.unref?.();
   }
@@ -446,6 +448,14 @@ export class NativeSession {
 
   _onTick() {
     const now = Date.now();
+    const late = now - this._lastTick > this._tickMs * 3;
+    this._lastTick = now;
+    // A late tick means this process was not running (the machine slept, the event loop was blocked, the clock jumped):
+    // what the router sent meanwhile may still wait unread in the socket, so give it a fresh lease and ping it now.
+    if (late) {
+      this._lastRx = now;
+      this._lastTx = 0;
+    }
     if (now - this._lastRx > (this._routerLeaseMs ?? this._leaseMs)) return this._lost('the router stopped answering');
     if (now - this._lastTx >= this._leaseMs / 4) {
       if (this._w.pos > 0) this._flush();

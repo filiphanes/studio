@@ -123,6 +123,8 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
     get: (key) => state.get(key),
     set: (key, value, opts) => state.write(key, value, false, opts?.latest === true),
     delete: (key) => state.write(key, undefined, false),
+    /** The host's: write the read-only outputs set here again, into a hub that restarted (sdk/node/host.js). */
+    rewriteOutputs: () => state.rewriteOutputs(),
     start() {
       return (started ??= new Promise((resolve) => {
         off = kv.watch(`${id}/**`, (key, value, meta) => {

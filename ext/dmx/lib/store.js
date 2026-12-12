@@ -103,7 +103,10 @@ function createStore(bus) {
     builtKey = key;
     const ok = mirror.build(manifest);
     const e = mirror.readError();
-    mirrorError = ok ? '' : e && e !== 'ok' ? e : 'compile failed';
+    // A show with nothing patched yet has no engine to run: that is the empty state the panels already
+    // explain ("Add fixtures…"), not a failure to show in red (the message is dmx_show.c's).
+    const empty = !ok && /no patched fixtures/.test(e ?? '');
+    mirrorError = ok || empty ? '' : e && e !== 'ok' ? e : 'compile failed';
     if (ok) applyRuntime();
     queue({ structural: true });
     updateLoop();

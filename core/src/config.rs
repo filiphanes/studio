@@ -46,8 +46,12 @@ pub struct Config {
     pub kv_replicate: bool,
 
     pub files_max_bytes: u64,
+    /// How long a changed key may wait to be written to data/state (short: see persist.rs).
     pub save_every: Duration,
+    /// How often dev mode polls the extensions folder for hot reload (0: never, even in dev mode).
     pub watch_every: Duration,
+    /// --dev / STUDIO_DEV=1: turn dev mode (hot reload) on at start; otherwise the saved config/hub/dev decides.
+    pub dev: bool,
     pub node_bin: Option<String>,
 }
 

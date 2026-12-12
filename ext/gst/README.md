@@ -41,7 +41,7 @@ The extension ships **disabled** (`"enabled": false`): machines without GStreame
 operator enables it in the Extensions panel (`config/ext/gst = { "enabled": true }`). It needs GStreamer 1.24+,
 the Rust plugins (`gst-plugin-inter`, `-livesync`, `-fallbackswitch`, `gst-plugin-stromdsp`) statically linked
 and a GL context for the mixer (without one it runs on per-pipeline contexts and pays the copy);
-`node ext/gst/install.mjs` builds and installs `gst-host`.
+`node ext/gst/install.mjs` builds and installs `gst-host`. The macOS (Apple Silicon) release already carries it, built against Homebrew's GStreamer: a show Mac needs only `brew install gstreamer`, no Rust.
 
 The service token `svc/gst/<session zid>` (its ready signal) is declared once the initial replay of all three namespaces is in the engine.
 

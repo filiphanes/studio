@@ -21,7 +21,11 @@ export function announce(text) {
   }
 }
 
-export function toast(message, kind = 'info', ms = 4500) {
+/**
+ * toast(message, kind, ms, { action }): `action` = { label, onClick } adds one button (an Undo) that runs it and
+ * closes the toast.
+ */
+export function toast(message, kind = 'info', ms = 4500, { action = null } = {}) {
   const close = () => {
     clearTimeout(timer);
     const wasFocused = el.contains(document.activeElement);
@@ -35,6 +39,19 @@ export function toast(message, kind = 'info', ms = 4500) {
   const el = div(
     { class: `toast ${kind}` },
     span({ class: 'toast-msg' }, message),
+    action
+      ? button(
+          {
+            class: 'toast-action',
+            type: 'button',
+            onclick: () => {
+              close();
+              action.onClick();
+            },
+          },
+          action.label,
+        )
+      : null,
     button({ class: 'toast-close', type: 'button', 'aria-label': t('toast.close'), title: t('toast.close'), onclick: close }, iconEl('close', { size: 11 })),
   );
   let timer = null;

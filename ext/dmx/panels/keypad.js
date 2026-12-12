@@ -15,8 +15,8 @@ const CSS = `
 .dmx-kp .sc-tile { min-height:40px; font-size:13px; }
 .dmx-kp .sc-tile.num { font:700 16px var(--mono); }
 .dmx-kp .sc-tile.word { color:var(--text-dim); }
-.dmx-kp .sc-tile.enter { background:var(--accent); color:#fff; }
-.dmx-kp .sc-tile.enter:hover { background:color-mix(in srgb, var(--accent) 80%, #fff); }
+.dmx-kp .sc-tile.enter { background:var(--accent-fill); color:#fff; }
+.dmx-kp .sc-tile.enter:hover { background:var(--accent-fill-hover); }
 .dmx-kp .sc-tile.bo { color:var(--err); }
 .dmx-kp .sc-tile.bo.on { background:var(--err); color:#fff; }
 `;

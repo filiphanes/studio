@@ -10,6 +10,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 // The Bible data of web-overlays, read only (the backend never writes it).
@@ -30,8 +31,7 @@ async function startHub({ seed } = {}) {
   if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run cargo dist`);
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-bible-'));
   if (seed) {
-    await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-    await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, savedAt: new Date().toISOString(), kv: seed }));
+    await writeState(home, seed);
   }
   const PORT = await freePort();
   let log = '';

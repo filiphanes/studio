@@ -19,7 +19,7 @@ import * as i18n from '@studio/i18n';
 import * as presenter from '@studio/presenter';
 import * as uiKit from '@studio/ui-kit';
 import van from 'vanjs-core';
-import { commandTitle, contributions, extensionCommands, extensionInfo, extensionOnline, extensionPanel, extensionPanels, extensionsReady, onExtensionsChange } from './extensions.js';
+import { commandTitle, contributions, extensionCommands, extensionInfo, extensionOnline, extensionPanel, extensionPanels, extensionsReady, onExtensionsChange, panelOrigin, setExtensionEnabled } from './extensions.js';
 import { DEFAULT_PALETTE, setPaletteStore } from './color-picker.js';
 import { scopedSelection, selectionFor } from './selection.js';
 import { stationId, stationName } from './station.js';
@@ -109,6 +109,36 @@ export async function mountWorkspace({
   });
   if (waitFor?.length) await Promise.race([Promise.all(waitFor), new Promise((resolve) => setTimeout(resolve, 3000))]);
   if (bus.status !== 'online') toast(t('bus.notReachable'), 'warn');
+}
+
+/**
+ * What the layout engine shows for a panel the catalog does not offer (its "missing" card and header): the
+ * panel's own name instead of its id, why it is missing, and the action that fixes it. Enabling an extension
+ * is not a layout edit, so it stays available while the layout is locked. `openExtensionManager` is the page's
+ * own (the shell reveals the Extensions panel; the panel page shows it).
+ */
+export function describeMissing({ openExtensionManager = null } = {}) {
+  return (panelId) => {
+    const o = panelOrigin(panelId);
+    if (!o) return null;
+    const ext = o.extensionTitle;
+    const manage = openExtensionManager ? { label: t('engine.openExtensions'), onClick: openExtensionManager } : null;
+    if (!o.installed) return { title: o.title, message: t('engine.missingExt', { panel: o.title, ext: o.extension }), actions: [manage].filter(Boolean) };
+    if (!o.enabled) {
+      const enable = {
+        label: t('engine.enableExt', { ext }),
+        primary: true,
+        onClick: () =>
+          setExtensionEnabled(o.extension, true).then(
+            () => toast(t('engine.enabling', { ext }), 'ok', 2500),
+            (err) => toast(err.message, 'error'),
+          ),
+      };
+      return { title: o.title, message: t('engine.extDisabled', { panel: o.title, ext }), actions: [enable, manage].filter(Boolean) };
+    }
+    if (!o.hasPanel) return { title: o.title, message: t('engine.panelGone', { panel: o.title, ext }), actions: [manage].filter(Boolean) };
+    return { title: o.title, message: t('engine.extLoading', { panel: o.title, ext }), actions: [] };
+  };
 }
 
 // ───────────────────────── panel ctx ─────────────────────────

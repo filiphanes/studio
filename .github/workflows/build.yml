@@ -13,6 +13,10 @@
 # with swiftc, core/release/macos) inside a .dmg: made there, since the release job runs on Linux (no hdiutil).
 # Linux builds on x86_64 and arm64 runners (static musl executables, musl-tools); Windows builds on its own runner. Every runner smoke-tests the executable for its own machine (with Node.js
 # installed, since the bundled extensions are JavaScript).
+#
+# The macOS payloads also carry the native engines, built by each extension's install.mjs: gst-host (Apple Silicon,
+# against Homebrew's GStreamer, which a show machine installs with `brew install gstreamer`) and dmx-host (both
+# architectures; clang cross-compiles the Intel one). Other targets carry none.
 name: Build
 
 on:
@@ -54,8 +58,13 @@ jobs:
       - name: Test (core and release tool)
         run: cargo test --manifest-path core/Cargo.toml --workspace --locked
 
+      # dmx-host (zenoh-pico and the C engine; clang, make and cmake are on the runner), so the DMX tests against a
+      # real hub run here, among them the hub crash test (ext/dmx/test/dmx-survive.test.mjs).
+      - name: Build dmx-host
+        run: node ext/dmx/install.mjs
+
       # The extensions, the SDK and the UI modules against a real hub: the debug build, whose dependencies the
-      # step above already compiled (the dev profile optimizes them, core/Cargo.toml), instead of a second, LTO
+      # Rust test step already compiled (the dev profile optimizes them, core/Cargo.toml), instead of a second, LTO
       # release build. Tests that need a Chromium browser (CHROME_BIN), the gst engine binary (GStreamer) or
       # hardware skip themselves here; the gst engine's own Rust tests (ext/gst/engine) need GStreamer too and are
       # run by hand.
@@ -84,10 +93,17 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: core
+          workspaces: |
+            core
+            ext/gst/engine -> .target
           key: ${{ matrix.artifact }}
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # The native engines' build dependencies (gst: GStreamer with its pkg-config files; dmx: cmake, clang is Xcode's).
+      - name: Homebrew GStreamer
+        if: runner.os == 'macOS'
+        run: brew install gstreamer cmake pkgconf
 
       - name: musl toolchain
         if: matrix.musl

@@ -15,6 +15,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
 import { cdp, diagnose, freePort, until, wait } from './helpers/browser-harness.mjs';
+import { writeState } from './helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -39,25 +40,17 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     { id: 't-layers', panel: 'playout/layers' },
     { id: 't-kv', panel: 'shell/kv-browser' },
   ]);
-  await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-  await fsp.writeFile(
-    path.join(home, 'data', 'state.json'),
-    JSON.stringify({
-      format: 2,
-      savedAt: new Date().toISOString(),
-      kv: {
-        [`layout/${layoutId}`]: { id: layoutId, name: 'Schema edit', order: 9, tree },
-        'config/ext/playout': { enabled: true },
-        'channel/playout/main': channel,
-        'playout/input/cam': { name: 'Camera 1', order: 0, kind: 'srt', uri: 'srt://0.0.0.0:9000', mode: 'listener', audio: { gain: 0, delay: 0 } },
-        'playout/input/cam/status': { state: 'idle' },
-        'playout/main/output/out': { name: 'Stream', kind: 'srt', url: 'srt://0.0.0.0:9100', mode: 'listener' },
-        'playout/main/output/out/on': true,
-        'playout/main/layer/30/label': 'Lower',
-        'rundown/active': 'test-list',
-      },
-    }),
-  );
+  await writeState(home, {
+    [`layout/${layoutId}`]: { id: layoutId, name: 'Schema edit', order: 9, tree },
+    'config/ext/playout': { enabled: true },
+    'channel/playout/main': channel,
+    'playout/input/cam': { name: 'Camera 1', order: 0, kind: 'srt', uri: 'srt://0.0.0.0:9000', mode: 'listener', audio: { gain: 0, delay: 0 } },
+    'playout/input/cam/status': { state: 'idle' },
+    'playout/main/output/out': { name: 'Stream', kind: 'srt', url: 'srt://0.0.0.0:9100', mode: 'listener' },
+    'playout/main/output/out/on': true,
+    'playout/main/layer/30/label': 'Lower',
+    'rundown/active': 'test-list',
+  });
   const PORT = await freePort();
   const WS_PORT = await freePort();
   const hubEnv = { ...process.env, PORT: String(PORT), ZENOH_PORT: '0', ZENOH_WS_PORT: String(WS_PORT), ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0' };

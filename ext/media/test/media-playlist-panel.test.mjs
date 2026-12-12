@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { parseRundown } from '../../../public/rundown-format.js';
 import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -33,8 +34,7 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
   await fsp.mkdir(path.join(media, 'show'), { recursive: true });
   for (const [name, fill] of [['a', '#d00'], ['b', '#0a0'], ['c', '#00d'], ['d', '#888']]) await fsp.writeFile(path.join(media, 'show', `${name}.svg`), svg(fill));
   const tree = { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'media/media' }], activePanel: 't1' };
-  await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-  await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, savedAt: new Date().toISOString(), kv: { 'layout/media-test': { id: 'media-test', name: 'Media test', order: 9, tree } } }));
+  await writeState(home, { 'layout/media-test': { id: 'media-test', name: 'Media test', order: 9, tree } });
 
   const PORT = await freePort();
   let log = '';

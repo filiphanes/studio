@@ -6,6 +6,7 @@
 //!   cargo rel                                        all targets → dist/release/
 //!   cargo rel --targets host --smoke                 this machine only, then smoke-test it
 //!   cargo rel --targets macos-arm64,macos-amd64     on a Mac also Studio Hub.app in a .dmg per target (--no-dmg: not)
+//!   cargo rel --targets host --no-engines            without the native engines (no GStreamer, clang, cmake needed)
 //!   cargo rel smoke dist/release/studio-hub-1.0.0-macos-arm64/studio-hub
 //!   cargo rel pack release                           archive downloaded build folders (the release job)
 //!   cargo rel formula release                        refresh the Homebrew formula from the archives
@@ -16,6 +17,11 @@
 //! Each target is a `cargo build --release --features payload --target <triple>` of core/. Cargo cross-compiles
 //! between the macOS targets on a Mac; Linux and Windows build on their own runners (CI), Linux as a static musl
 //! executable (needs musl-tools: `apt install musl-tools`).
+//!
+//! A macOS target's payload also carries the native engines (an extension with an install.mjs whose manifest names
+//! a backend for the target: gst-host on Apple Silicon, dmx-host on both), each built by its own install.mjs with
+//! `--target` for MIN_MACOS, so a show machine needs no toolchain; gst-host links Homebrew's GStreamer, the one
+//! thing the machine must have (`brew install gstreamer`). Other targets carry none (built on the machine).
 
 mod formula;
 #[cfg(target_os = "macos")]
@@ -42,15 +48,20 @@ pub struct Target {
     pub name: &'static str,
     pub os: Os,
     pub triple: &'static str,
+    /// The platform an extension manifest's `backend.command` names (`<goos>-<goarch>`).
+    pub platform: &'static str,
 }
 
 pub const ALL_TARGETS: &[Target] = &[
-    Target { name: "macos-arm64", os: Os::Macos, triple: "aarch64-apple-darwin" },
-    Target { name: "macos-amd64", os: Os::Macos, triple: "x86_64-apple-darwin" },
-    Target { name: "windows-amd64", os: Os::Windows, triple: "x86_64-pc-windows-msvc" },
-    Target { name: "linux-amd64", os: Os::Linux, triple: "x86_64-unknown-linux-musl" },
-    Target { name: "linux-arm64", os: Os::Linux, triple: "aarch64-unknown-linux-musl" },
+    Target { name: "macos-arm64", os: Os::Macos, triple: "aarch64-apple-darwin", platform: "darwin-arm64" },
+    Target { name: "macos-amd64", os: Os::Macos, triple: "x86_64-apple-darwin", platform: "darwin-amd64" },
+    Target { name: "windows-amd64", os: Os::Windows, triple: "x86_64-pc-windows-msvc", platform: "windows-amd64" },
+    Target { name: "linux-amd64", os: Os::Linux, triple: "x86_64-unknown-linux-musl", platform: "linux-amd64" },
+    Target { name: "linux-arm64", os: Os::Linux, triple: "aarch64-unknown-linux-musl", platform: "linux-arm64" },
 ];
+
+/// The oldest macOS the release supports: the app's deployment target and the native engines'.
+pub const MIN_MACOS: &str = "12.0";
 
 pub fn host_target() -> &'static str {
     match (std::env::consts::OS, std::env::consts::ARCH) {
@@ -72,7 +83,7 @@ pub fn die(msg: impl std::fmt::Display) -> ! {
     std::process::exit(1);
 }
 
-const USAGE: &str = "Usage: release [--targets all|host|<list>] [--version <v>] [--smoke] [--no-archives] [--no-dmg] [--out <dir>]
+const USAGE: &str = "Usage: release [--targets all|host|<list>] [--version <v>] [--smoke] [--no-archives] [--no-dmg] [--no-engines] [--out <dir>]
        release dist
        release smoke <executable>
        release pack <dir>
@@ -214,7 +225,7 @@ fn rel(root: &Path, p: &Path) -> String {
 }
 
 fn build(args: &[String]) {
-    let o = Opts::parse(args, &["smoke", "no-archives", "no-dmg"]);
+    let o = Opts::parse(args, &["smoke", "no-archives", "no-dmg", "no-engines"]);
     if let Some(extra) = o.rest.first() {
         die(format!("unknown argument {extra:?}\n{USAGE}"));
     }
@@ -237,9 +248,6 @@ fn build(args: &[String]) {
         .collect();
 
     let payload = root.join("core").join("payload").join("app.tar.gz");
-    let (n, size) = write_payload(&root, &payload).unwrap_or_else(|e| die(format!("payload: {e:#}")));
-    println!("▸ payload: {n} files, {:.1} MB → {}", size as f64 / 1e6, rel(&root, &payload));
-
     let out_dir = root.join(o.get("out").unwrap_or("dist/release"));
     let mut host_exe = None;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
@@ -253,11 +261,16 @@ fn build(args: &[String]) {
         fs::create_dir_all(&stage).unwrap_or_else(|e| die(e));
         let exe = if t.os == Os::Windows { "studio-hub.exe" } else { "studio-hub" };
         let start = Instant::now();
+        // Each target's payload: the app plus that target's native engines, built first.
+        let engines = if o.has("no-engines") { Vec::new() } else { build_engines(&root, t).unwrap_or_else(|e| die(format!("engines {}: {e:#} (--no-engines leaves them out)", t.name))) };
+        let (n, size) = write_payload(&root, &payload, &engines).unwrap_or_else(|e| die(format!("payload: {e:#}")));
+        let names: Vec<&str> = engines.iter().map(|e| e.id.as_str()).collect();
+        println!("▸ payload for {}: {n} files, {:.1} MB, engines: {}", t.name, size as f64 / 1e6, if names.is_empty() { "none".to_string() } else { names.join(", ") });
         let built = cargo_build(&root, t, &version).unwrap_or_else(|e| die(format!("build {}: {e:#}", t.name)));
         fs::copy(&built, stage.join(exe)).unwrap_or_else(|e| die(format!("copy {}: {e}", built.display())));
         let mb = fs::metadata(stage.join(exe)).map(|m| m.len() as f64 / 1e6).unwrap_or(0.0);
         println!("▸ {}: {} ({mb:.1} MB, {:.1}s)", t.name, rel(&root, &stage.join(exe)), start.elapsed().as_secs_f64());
-        fs::write(stage.join("QUICKSTART.txt"), quickstart(&version, t, exe)).unwrap_or_else(|e| die(e));
+        fs::write(stage.join("QUICKSTART.txt"), quickstart(&version, t, exe, &names)).unwrap_or_else(|e| die(e));
         if !o.has("no-archives") {
             let archive = pack(&out_dir, &name, t.os).unwrap_or_else(|e| die(format!("package {}: {e:#}", t.name)));
             println!("  → {}", rel(&root, &archive));
@@ -318,10 +331,66 @@ fn cargo_build(root: &Path, t: &Target, version: &str) -> Result<PathBuf> {
     Ok(built)
 }
 
-/// What a release needs at run time, as app.tar.gz. Reproducible: sorted, fixed times and owners.
-pub fn write_payload(root: &Path, dst: &Path) -> Result<(usize, usize)> {
-    // A native engine's bin/ (gst, dmx: an extension with an install.mjs) is built on this machine and gitignored; a
-    // release must never carry the builder's host binary under every target's payload.
+/// A native engine built for one target: its extension and its bin/<platform> folder.
+pub struct Engine {
+    pub id: String,
+    pub bin: PathBuf,
+}
+
+/// Extensions with an install.mjs (a native engine) whose manifest names a backend command for the platform.
+fn engines_for(root: &Path, platform: &str) -> Vec<String> {
+    let mut ids: Vec<String> = fs::read_dir(root.join("ext"))
+        .map(|dir| dir.flatten().map(|e| e.path()).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.join("install.mjs").is_file())
+        .filter(|p| {
+            fs::read(p.join("manifest.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                .is_some_and(|m| m.pointer(&format!("/backend/command/{platform}")).is_some_and(|c| c.is_string()))
+        })
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// Builds a macOS target's native engines, each with its install.mjs (`--target`, for MIN_MACOS); other targets
+/// carry none. Needs Node.js, and what each install.mjs checks for (gst: Rust and Homebrew's GStreamer; dmx: clang,
+/// make, cmake).
+fn build_engines(root: &Path, t: &Target) -> Result<Vec<Engine>> {
+    if t.os != Os::Macos {
+        return Ok(Vec::new());
+    }
+    let node = std::env::var("STUDIO_NODE").unwrap_or_else(|_| "node".into());
+    let mut out = Vec::new();
+    for id in engines_for(root, t.platform) {
+        let script = root.join("ext").join(&id).join("install.mjs");
+        println!("▸ {id} for {}", t.platform);
+        let status = Command::new(&node)
+            .arg(&script)
+            .args(["--target", t.platform])
+            .env("MACOSX_DEPLOYMENT_TARGET", MIN_MACOS)
+            .status()
+            .with_context(|| format!("cannot run {node}"))?;
+        if !status.success() {
+            bail!("{} failed ({status})", rel(root, &script));
+        }
+        let bin = root.join("ext").join(&id).join("bin").join(t.platform);
+        if fs::read_dir(&bin).map(|mut d| d.next().is_none()).unwrap_or(true) {
+            bail!("{} left {} empty", rel(root, &script), rel(root, &bin));
+        }
+        out.push(Engine { id, bin });
+    }
+    Ok(out)
+}
+
+/// What a release needs at run time, as app.tar.gz, with the target's native engines. Reproducible: sorted, fixed
+/// times and owners.
+pub fn write_payload(root: &Path, dst: &Path, engines: &[Engine]) -> Result<(usize, usize)> {
+    // A native engine's bin/ (gst, dmx: an extension with an install.mjs) is gitignored and may hold binaries for
+    // other platforms or left from earlier builds: only the folders built for this target (`engines`) go in.
     let local_bins: Vec<PathBuf> = fs::read_dir(root.join("ext"))
         .map(|dir| dir.flatten().map(|e| e.path()).filter(|p| p.join("install.mjs").is_file()).map(|p| p.join("bin")).collect())
         .unwrap_or_default();
@@ -360,6 +429,10 @@ pub fn write_payload(root: &Path, dst: &Path) -> Result<(usize, usize)> {
         ("files/ograf/paper-shaders", "files/ograf/paper-shaders"), // the Paper Shaders graphics collection
     ] {
         walk(&root.join(dir), as_, &local_bins, &mut list)?;
+    }
+    for e in engines {
+        let platform = e.bin.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        walk(&e.bin, &format!("ext/{}/bin/{platform}", e.id), &[], &mut list)?;
     }
     // `"type": "module"` for every JS file of the app, as in a checkout.
     list.push((root.join("package.json"), "package.json".into()));
@@ -460,7 +533,7 @@ fn pack_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn quickstart(version: &str, t: &Target, exe: &str) -> String {
+fn quickstart(version: &str, t: &Target, exe: &str, engines: &[&str]) -> String {
     let run = if t.os == Os::Windows { exe.to_string() } else { format!("./{exe}") };
     let notes = match t.os {
         Os::Macos => "First start on macOS
@@ -471,6 +544,13 @@ fn quickstart(version: &str, t: &Target, exe: &str) -> String {
   The app is not code-signed. If SmartScreen warns, choose \"More info\" → \"Run anyway\".
   Allow it through the firewall so other computers (and Zenoh clients) can reach it.",
         Os::Linux => "Linux\n  A static executable (musl): no glibc version requirements.",
+    };
+    let engines = match (t.os, engines.is_empty()) {
+        (Os::Macos, false) => {
+            let gst = if engines.contains(&"gst") { "\n  The video engine links Homebrew's GStreamer: install it once with  brew install gstreamer" } else { "" };
+            format!("\nNative engines\n  Built in: {} (turn them on in Extensions). No compilers or developer tools are needed.{gst}\n", engines.join(", "))
+        }
+        _ => String::new(),
     };
     let line = |cmd: String, what: &str| format!("  {cmd:<34} {what}\n");
     let mut options = String::new();
@@ -491,7 +571,7 @@ Then open http://localhost:8080 (or http://<this-computer>:8080 from other machi
 Extensions
   JavaScript extensions (the bundled ones) need Node.js 22 or newer: install it from nodejs.org, or put a
   node executable next to studio-hub, or set STUDIO_NODE. Compiled extensions need nothing.
-{export}
+{export}{engines}
 Folders created next to where you start it
   data/   layouts, settings, extension state     files/  uploads and the bundled OGraf graphics (copied on first start)
 
@@ -527,10 +607,42 @@ mod tests {
     #[test]
     fn quickstart_names_the_zenoh_ports_and_no_nats() {
         let t = ALL_TARGETS[0];
-        let q = quickstart("9.9.9", &t, "studio-hub");
+        let q = quickstart("9.9.9", &t, "studio-hub", &["dmx", "gst"]);
         assert!(q.contains("Studio Hub 9.9.9 (macos-arm64)"));
         assert!(q.contains("7447") && q.contains("--connect tcp/host:7447"));
         assert!(!q.to_lowercase().contains("nats"));
+        assert!(q.contains("Built in: dmx, gst") && q.contains("brew install gstreamer"));
+        assert!(!quickstart("9.9.9", &ALL_TARGETS[1], "studio-hub", &["dmx"]).contains("brew install gstreamer"), "no GStreamer note without the video engine");
+    }
+
+    #[test]
+    fn engines_are_the_install_mjs_extensions_with_a_backend_for_the_platform() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
+        assert_eq!(engines_for(root, "darwin-arm64"), ["dmx", "gst"]);
+        assert_eq!(engines_for(root, "darwin-amd64"), ["dmx"]);
+    }
+
+    #[test]
+    fn the_payload_carries_only_the_engines_built_for_the_target() {
+        let dir = std::env::temp_dir().join(format!("studio-payload-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let root = dir.join("root");
+        for d in ["public", "sdk/node", "files/ograf/graphics", "files/ograf/paper-shaders", "ext/eng/bin/darwin-arm64", "ext/eng/bin/darwin-amd64"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+        }
+        fs::write(root.join("package.json"), b"{}").unwrap();
+        fs::write(root.join("ext/eng/install.mjs"), b"").unwrap();
+        fs::write(root.join("ext/eng/bin/darwin-arm64/eng-host"), b"arm").unwrap();
+        fs::write(root.join("ext/eng/bin/darwin-amd64/eng-host"), b"intel").unwrap();
+        let names = |engines: &[Engine]| {
+            let dst = dir.join("app.tar.gz");
+            write_payload(&root, &dst, engines).unwrap();
+            let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(&dst).unwrap()));
+            ar.entries().unwrap().map(|e| e.unwrap().path().unwrap().display().to_string()).filter(|n| n.contains("/bin/")).collect::<Vec<_>>()
+        };
+        assert!(names(&[]).is_empty(), "no engine built: no bin/ at all");
+        assert_eq!(names(&[Engine { id: "eng".into(), bin: root.join("ext/eng/bin/darwin-arm64") }]), ["ext/eng/bin/darwin-arm64/eng-host"]);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

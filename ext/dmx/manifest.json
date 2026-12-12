@@ -11,6 +11,7 @@
   },
   "author": "Studio",
   "enabled": false,
+  "survivesHub": true,
   "backend": {
     "command": {
       "darwin-arm64": "bin/darwin-arm64/dmx-host",

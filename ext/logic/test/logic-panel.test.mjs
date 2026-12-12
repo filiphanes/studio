@@ -18,6 +18,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -32,13 +33,12 @@ const CHROME =
 test('logic panel: new rule format, I/O editor, old format, duplicate alias', { timeout: 120_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-logicpanel-'));
   const layoutId = 'logic-test';
-  await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-  await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, kv: {
+  await writeState(home, {
     [`layout/${layoutId}`]: { id: layoutId, name: 'Logic test', order: 9, tree: { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'logic/logic' }], activePanel: 't1' } },
     'logic/rule/good': { name: 'Good', enabled: true, in: { a: 'kv/t/a' }, out: { b: 'kv/t/b' }, code: 'out.b = inp.a * 2;' },
     'logic/rule/old': { name: 'Old', enabled: true, code: "return { 't/c': 1 };" },
     'logic/rule/bad': { name: 'Bad', enabled: true, in: {}, out: { x: 'kv/t/x' }, code: 'out.x = ;' },
-  } }));
+  });
   const PORT = await freePort();
   const WS_PORT = await freePort();
   const hubEnv = { ...process.env, PORT: String(PORT), ZENOH_PORT: '0', ZENOH_WS_PORT: String(WS_PORT), ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0' };

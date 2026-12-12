@@ -9,7 +9,7 @@ import { cx } from '@studio/ui-kit';
 import { LayoutEngine, emptyPane } from '@studio/layout-engine';
 import * as i18n from '@studio/i18n';
 import * as commands from '@studio/commands';
-import { createExtendContext, extensionsReady, getPanelDef, getPanels, loadPanelModule, loadShellCatalogs, mountWorkspace } from './panel-ctx.js';
+import { createExtendContext, describeMissing, extensionsReady, getPanelDef, getPanels, loadPanelModule, loadShellCatalogs, mountWorkspace } from './panel-ctx.js';
 import { onEvents } from '@studio/events';
 import { idFrom } from '@studio/keyexpr';
 import { commandText, extensionInfo, extensionList, extensionTitle, onExtensionsChange } from './extensions.js';
@@ -82,6 +82,7 @@ const engine = new LayoutEngine(document.getElementById('workspace'), {
   getPanelDef,
   getPanels,
   loadPanelModule,
+  describeMissing: describeMissing({ openExtensionManager: () => openExtensionManager() }),
   // Panels share the selection of the layout they are mounted in (a layout switch remounts every panel).
   extendContext: createExtendContext({ shell: { openExtensionManager, openUrl }, layoutScope: () => `layout:${presetId.val ?? ''}` }),
   onChange: saveLayout,
@@ -218,13 +219,58 @@ function renameLayout(layout, name) {
   bus.kv.put(`layout/${layout.id}`, { ...layoutMap.get(layout.id), name, i18n: null, updated: Date.now() }).catch((err) => toast(err.message, 'error'));
 }
 
-// Deleting a layout is destructive, so the tab's ✕ (and the menu item) holds instead of asking.
+// Deleting a layout removes it for every station: the menu item holds instead of asking, and the toast that
+// follows offers Undo (the record is put back as it was).
 async function deleteLayout(layout) {
-  if (locked.val || layoutMap.size <= 1) return;
-  if (layoutMap.size <= 1 || !layoutMap.has(layout.id)) return;
+  if (locked.val || layoutMap.size <= 1 || !layoutMap.has(layout.id)) return;
   clearTimeout(saveTimer);
   savePending = null;
-  await bus.kv.delete(`layout/${layout.id}`).catch((err) => toast(err.message, 'error'));
+  const record = structuredClone(layoutMap.get(layout.id));
+  const name = layoutName(record);
+  try {
+    await bus.kv.delete(`layout/${layout.id}`);
+  } catch (err) {
+    return toast(err.message, 'error');
+  }
+  toast(t('layouts.deleted', { name }), 'info', 10_000, {
+    action: {
+      label: t('common.undo'),
+      onClick: async () => {
+        const back = { ...record, updated: Date.now() };
+        try {
+          layoutMap.set(back.id, back); // known before the watch echoes it, so the switch below finds it
+          await bus.kv.put(`layout/${back.id}`, back);
+          applyPreset(back.id);
+        } catch (err) {
+          toast(t('layouts.saveFailed', { error: err.message }), 'error');
+        }
+      },
+    },
+  });
+}
+
+/** The hub's embedded built-in layouts ([{ id, name, i18n, order }], hub/layout/builtins), asked for once. */
+let builtInList = null;
+const builtIns = () =>
+  (builtInList ??= bus.request('hub/layout/builtins', null).then(
+    (list) => (Array.isArray(list) ? list : []),
+    (err) => {
+      builtInList = null; // ask again next time
+      throw err;
+    },
+  ));
+
+/** Put back every built-in layout that was deleted (the ones still there keep their arrangement). */
+async function restoreBuiltInLayouts() {
+  if (locked.val) return toast(t('layouts.lockedHint'), 'info');
+  try {
+    const gone = (await builtIns()).filter((l) => l?.id && !layoutMap.has(l.id));
+    if (!gone.length) return toast(t('layouts.noneDeleted'), 'info');
+    for (const l of gone) await bus.request('hub/layout/reset', { id: l.id });
+    toast(t('layouts.restored', { n: gone.length }), 'ok');
+  } catch (err) {
+    toast(t('layouts.resetFailed', { error: err.message }), 'error');
+  }
 }
 
 /** Restore one built-in layout to the hub's embedded factory record, for every station. */
@@ -280,6 +326,7 @@ const stepLayout = (delta) => {
 shellCommand('shell.layoutNext', 'sc.layoutNext', 'Next layout', () => stepLayout(1));
 shellCommand('shell.layoutPrev', 'sc.layoutPrev', 'Previous layout', () => stepLayout(-1));
 shellCommand('shell.mode', 'sc.mode', 'Toggle tiling / docking', () => setMode(mode.val === 'tabs' ? 'tiles' : 'tabs'));
+shellCommand('shell.restoreLayouts', 'sc.restoreLayouts', 'Restore deleted built-in layouts', () => restoreBuiltInLayouts());
 shellCommand('shell.lockLayout', 'sc.lockLayout', 'Lock / unlock layout', () => setLocked(!locked.val));
 shellCommand('shell.language', 'sc.language', 'Switch language', () => i18n.setLocale(langs[(langs.indexOf(locale.val) + 1) % langs.length]));
 shellCommand('shell.fullscreen', 'sc.fullscreen', 'Toggle full screen', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()));
@@ -526,6 +573,7 @@ function openLayoutMenu(anchor, layout, fromKeyboard = false) {
       },
       { icon: 'copy', label: t('layouts.duplicate'), disabled: locked.val, onClick: () => saveAs(layout) },
       ...(layout.builtIn ? [{ icon: 'reset', label: t('layouts.resetBuiltIn'), hold: true, disabled: locked.val, onClick: () => resetBuiltInLayout(layout) }] : []),
+      { icon: 'reset', label: t('layouts.restoreBuiltIns'), disabled: locked.val, onClick: () => restoreBuiltInLayouts() },
       '-',
       { icon: 'trash', label: t('layouts.delete'), hold: true, disabled: locked.val || layouts.val.length <= 1, onClick: () => deleteLayout(layout) },
     ],
@@ -551,7 +599,7 @@ const LayoutTabs = () =>
               'data-layout': l.id,
               title: () => {
                 const hint = active ? t('layouts.renameHint') : t('layouts.switchTo', { name: layoutName(l), n: i + 1 });
-                return `${hint}\n${locked.val ? t('layouts.lockedHint') : t('layouts.dragHint')}`;
+                return `${hint}\n${locked.val ? t('layouts.lockedHint') : `${t('layouts.dragHint')}\n${t('layouts.menuHint')}`}`;
               },
               onclick: (e) => {
                 if (performance.now() - lastDragEnd < 250) return;
@@ -564,7 +612,7 @@ const LayoutTabs = () =>
                 openLayoutMenu(e.currentTarget, l);
               },
               ondblclick: (e) => {
-                if (locked.val || e.target.closest('.ltab-x')) return;
+                if (locked.val) return;
                 // Rename in place: the tab name becomes an input; Enter or blur commits, Escape cancels.
                 uiKit.inlineEdit(e.currentTarget.querySelector('.ltab-name'), { value: layoutName(l), onCommit: (name) => renameLayout(l, name) });
               },
@@ -586,8 +634,7 @@ const LayoutTabs = () =>
                 }
               },
               ondragstart: (e) => {
-                // dragstart targets the <a>, never the ✕: a hold in progress on the ✕ must not turn into a drag.
-                if (locked.val || e.currentTarget.querySelector('.ltab-x.holding')) {
+                if (locked.val) {
                   e.preventDefault();
                   return;
                 }
@@ -624,27 +671,6 @@ const LayoutTabs = () =>
               },
             },
             span({ class: 'ltab-name' }, layoutName(l)),
-            active && layouts.val.length > 1
-              ? ((x) =>
-                  // Hold to delete: the ✕ fills red while pressed (no confirm dialog over the show); a plain
-                  // click says so in a toast instead of doing nothing.
-                  (uiKit.holdable(x, { onConfirm: () => deleteLayout(l), onShort: () => toast(t('layouts.deleteHold'), 'info') }), x))(
-                  span(
-                    {
-                      class: 'ltab-x',
-                      role: 'button',
-                      tabindex: '0',
-                      title: t('layouts.deleteHold'),
-                      // The tab is an <a>: a click on the ✕ must never navigate (the hold does the delete).
-                      onclick: (e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                      },
-                    },
-                    uiKit.iconEl('close', { size: 11 }),
-                  ),
-                )
-              : null,
           );
         }),
       ),

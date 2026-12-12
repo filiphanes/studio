@@ -313,6 +313,7 @@ export const CSS = `
 .rd-follow { white-space:nowrap; }
 .rd-dur { flex:none; margin-left:auto; white-space:nowrap; font:10.5px var(--mono); color:var(--text-dim); }
 .rd-dur.auto { color:var(--text-faint); }
+.rd-dur.missing { color:var(--warn); font-family:var(--sans); font-weight:600; }
 .rd-dur:empty { display:none; }
 .rd-warn { display:grid; place-items:center; color:var(--warn); font-size:12px; }
 .rd-warn .sc-ico { width:11px; height:11px; }
@@ -328,7 +329,7 @@ export const CSS = `
 .rd-act:disabled { opacity:.3; cursor:default; }
 
 /* the promoted transport lives in the pane header: GO is the control this panel exists for */
-.tb-select.rd-picker { flex:0 1 150px; min-width:56px; max-width:150px; }
+.tb-select.rd-picker { flex:0 1 150px; min-width:96px; max-width:150px; }
 .tb-btn.rd-go-hdr { letter-spacing:.12em; }
 .tb-btn.rd-go-hdr:disabled, .tb-btn.rd-go-hdr:disabled:hover { background:var(--panel-2); color:var(--text-faint); }
 

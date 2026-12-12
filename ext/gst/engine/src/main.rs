@@ -14,6 +14,10 @@
 //! RTSP work, declares its service token `svc/gst/<session zid>` (its ready signal) once every initial replay (the owners and the
 //! three spec namespaces) is in its queue, and exits cleanly on a put to `ext/gst/shutdown` or stdin EOF with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
 //!
+//! The manifest says `"survivesHub": true`, so the hub sets STUDIO_SURVIVE_HUB=1: then stdin EOF (the hub died) does
+//! not stop the engine. The programme stays on air, the session reconnects to the next hub, which adopts this
+//! process, and the engine writes its keys again into that hub's storage (`kv::follow_hub`).
+//!
 //! A screen output's window (`screen.rs`) is an AppKit window on macOS, and AppKit runs on the main thread, so
 //! there `main` runs the NSApplication event loop and the engine runs on a thread of its own, which ends the
 //! process when the engine is done. Elsewhere the engine runs on the main thread.
@@ -132,8 +136,10 @@ fn spawn_watch(
 }
 
 /// Waits for the hub's put on `ext/gst/shutdown` or for stdin to hit EOF (the hub is gone); either
-/// way the caller tears down and exits at once.
+/// way the caller tears down and exits at once. With STUDIO_SURVIVE_HUB=1 stdin EOF is only logged: the engine
+/// keeps its pipelines running until a hub asks it to stop.
 async fn wait_for_shutdown(bus: &kv::Bus) -> anyhow::Result<()> {
+    let survives = std::env::var("STUDIO_SURVIVE_HUB").is_ok_and(|v| v == "1");
     let shutdown = bus
         .session
         .declare_subscriber(format!("ext/{EXT_ID}/shutdown"))
@@ -151,6 +157,14 @@ async fn wait_for_shutdown(bus: &kv::Bus) -> anyhow::Result<()> {
         }
         let _ = eof_tx.send(());
     });
+    let hub_gone = async {
+        let _ = eof_rx.await;
+        if survives {
+            tracing::info!("stdin closed (the hub is gone): staying on air for the next hub");
+            std::future::pending::<()>().await;
+        }
+        tracing::info!("stdin closed (the hub is gone)");
+    };
     tokio::select! {
         message = shutdown.recv_async() => {
             match message {
@@ -158,7 +172,7 @@ async fn wait_for_shutdown(bus: &kv::Bus) -> anyhow::Result<()> {
                 Err(_) => tracing::warn!("ext/gst/shutdown subscription closed"),
             }
         }
-        _ = eof_rx => tracing::info!("stdin closed (the hub is gone)"),
+        () = hub_gone => {}
     }
     Ok(())
 }
@@ -371,6 +385,7 @@ async fn engine_main() -> anyhow::Result<()> {
     tokio::spawn(domain::run(input_rx, engine, ready_tx));
 
     tokio::spawn(probe::run(bus.clone(), statics, clock_rx));
+    tokio::spawn(kv::follow_hub(bus.clone()));
 
     let (devices_tx, devices_rx) = mpsc::unbounded_channel();
     devices::spawn(devices_tx);

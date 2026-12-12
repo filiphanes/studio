@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
 import { intersects } from '../public/keyexpr.js';
 import { NativeSession } from '../sdk/node/zenoh/session.js';
+import { NativeSession as Session } from '../public/zenoh-native/session.js';
 import { until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -104,6 +105,24 @@ function collect(session, key, opts = {}) {
     });
   });
 }
+
+test('a late keep-alive tick (sleep, blocked loop) renews the router lease instead of dropping the session', () => {
+  const tick = (session) => Session.prototype._onTick.call(session);
+  const fake = (lastTick) => {
+    const now = Date.now();
+    const s = { _tickMs: 2500, _lastTick: lastTick, _lastRx: now - 60_000, _lastTx: now - 60_000, _leaseMs: 10_000, _routerLeaseMs: 10_000, _w: { pos: 0 }, _streamed: true, sent: 0, lost: null };
+    s._writeRaw = () => s.sent++;
+    s._lost = (reason) => (s.lost = reason);
+    return s;
+  };
+  const woke = fake(Date.now() - 60_000); // the machine slept a minute: the router was silent because nothing ran
+  tick(woke);
+  assert.equal(woke.lost, null);
+  assert.equal(woke.sent, 1, 'pings the router at once');
+  const silent = fake(Date.now() - 2500); // ticking on time but nothing heard for a minute: the router is gone
+  tick(silent);
+  assert.equal(silent.lost, 'the router stopped answering');
+});
 
 test('key expressions intersect when they share a key, wildcards on either side', () => {
   const cases = [

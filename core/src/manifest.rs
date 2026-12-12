@@ -115,6 +115,12 @@ impl Manifest {
         self.field("enabled").as_bool().unwrap_or(true)
     }
 
+    /// `"survivesHub": true`: the backend keeps running when the hub process dies (it is on air: a video engine, a
+    /// lighting output, display windows), and the next hub adopts it instead of starting another (ext.rs).
+    pub fn survives_hub(&self) -> bool {
+        self.field("survivesHub").as_bool().unwrap_or(false)
+    }
+
     pub fn name(&self, id: &str) -> String {
         self.field("name").as_str().filter(|s| !s.is_empty()).unwrap_or(id).to_string()
     }
@@ -203,6 +209,13 @@ impl Manifest {
         if let Some(v) = self.doc.get("enabled") {
             if !v.is_boolean() {
                 issues.push(r#""enabled" ignored: it must be true or false"#.to_string());
+            }
+        }
+        if let Some(v) = self.doc.get("survivesHub") {
+            if !v.is_boolean() {
+                issues.push(r#""survivesHub" ignored: it must be true or false"#.to_string());
+            } else if v == &Value::Bool(true) && !self.has_backend() {
+                issues.push(r#""survivesHub" has no effect without a "backend""#.to_string());
             }
         }
         let mut objects = |field: &str| -> Map<String, Value> {

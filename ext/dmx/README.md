@@ -7,7 +7,7 @@ Lighting control: a DMX show engine (fixtures, groups, presets, cuelists, effect
 
 ## State (KV, all under `dmx/`)
 
-The show is **one record per object**. Live controls are their own small keys next to the record. Records are persisted (`data/state.json`). The programmer is not (`"persist": false`).
+The show is **one record per object**. Live controls are their own small keys next to the record. Records are persisted (`data/state/dmx.cbor`). The programmer is not (`"persist": false`).
 
 | Key | Value | Kind |
 | --- | --- | --- |
@@ -114,5 +114,5 @@ The Inspector edits a selected show object through the `shell.inspector` contrib
   - `records.c`: KV keys ↔ tree paths (record diffs, list items, cascades), the `live`/`status`/timecode outputs
   - `commands.c`: `command/dmx/*`, the `dmx/shows` and `dmx/import` queries, show files
   - `http.c`: PUTs to the hub's `/files` API (show files, GDTF artwork)
-- Build: `node ext/dmx/install.mjs` downloads zenoh-pico 1.10.2 (pinned sha256) into `engine/.deps/`, runs `make` in `engine/` (objects in `engine/.build/`) and installs `bin/<os>-<arch>/dmx-host`. `make -C ext/dmx/engine test` runs the GDTF importer test; `node --test ext/dmx/test/host.test.mjs` runs the backend against `dist/studio-hub`.
+- Build: `node ext/dmx/install.mjs` downloads zenoh-pico 1.10.2 (pinned sha256) into `engine/.deps/`, runs `make` in `engine/` (objects in `engine/.build/`) and installs `bin/<os>-<arch>/dmx-host`. `--target darwin-amd64` (or `darwin-arm64`) cross-compiles the other Mac architecture (`clang -arch`, with build folders of its own under `engine/.build/` and `engine/.deps/`, as for a `MACOSX_DEPLOYMENT_TARGET` build); the release tool builds both that way, so macOS releases carry dmx-host and a show Mac needs no compiler. `make -C ext/dmx/engine test` runs the GDTF importer test; `node --test ext/dmx/test/host.test.mjs` runs the backend against `dist/studio-hub`.
 - `lib/` holds the browser modules: `store.js` (records → the show model), `mirror.js` (show.wasm), `objects.js` (the one show-object view every object panel configures: tiles or table, add, menu, selection) with its pure view math in `views.js`, `ui.js` (selection, playback, the command line, schema field helpers, the extension's CSS), the command-line parser, the thumbnails and the patch math.

@@ -3,6 +3,7 @@
 //!
 //!   cargo run --manifest-path core/Cargo.toml     from a checkout: serves ./public, runs ./ext
 //!   studio-hub --port 8090                        a release executable carries the app and unpacks it once
+mod cbor;
 mod config;
 mod control;
 mod events;
@@ -55,6 +56,8 @@ Usage: studio-hub [options]
   --kv-replicate        align the KV with other hubs' storages in the same namespace (env STUDIO_KV_REPLICATE=1)
   --no-scouting          no Zenoh multicast scouting (env ZENOH_SCOUTING=0)
   --no-mdns              do not advertise <name>.local (env STUDIO_MDNS=0)
+  --dev                  dev mode on at start: saving an extension's files hot-reloads it (env STUDIO_DEV=1;
+                         otherwise the Extensions panel's toggle decides, and a show runs with it off)
   --version, --help
 Relative paths in extension configs (e.g. ../lenverse) resolve against the working folder (env STUDIO_HOME).
 JavaScript extensions need Node.js 22+ (on PATH or STUDIO_NODE).
@@ -160,7 +163,7 @@ fn cache_dir() -> PathBuf {
 
 fn main() {
     log::init_tracing();
-    let args = match Args::parse(&["version", "v", "help", "h", "no-mdns", "no-scouting", "kv-replicate"]) {
+    let args = match Args::parse(&["version", "v", "help", "h", "no-mdns", "no-scouting", "kv-replicate", "dev"]) {
         Ok(a) => a,
         Err(e) => {
             error!("{e}");
@@ -231,8 +234,9 @@ fn main() {
         namespace: args.get("namespace").or_else(|| env("STUDIO_NAMESPACE")).map(|v| v.trim_matches('/').to_string()).filter(|v| !v.is_empty()),
         kv_replicate: args.has("kv-replicate") || env("STUDIO_KV_REPLICATE").as_deref() == Some("1"),
         files_max_bytes: env_num::<u64>("STUDIO_FILES_MAX_MB", 2048) * 1024 * 1024,
-        save_every: Duration::from_millis(env_num("STUDIO_SAVE_MS", 2000)),
+        save_every: Duration::from_millis(env_num("STUDIO_SAVE_MS", 20)),
         watch_every: Duration::from_millis(env_num("STUDIO_WATCH_MS", 2000)),
+        dev: args.has("dev") || env("STUDIO_DEV").as_deref() == Some("1"),
         node_bin: env("STUDIO_NODE"),
     };
     if let Some(ns) = &cfg.namespace {

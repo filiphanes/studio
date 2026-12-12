@@ -7,7 +7,8 @@
  *                 rowMenu?, group?, hidden?, state?, store?, sort? })
  *     → { el, setRows(rows), addRows(rows, { at }), clear(), refresh(), expandAll(), collapseAll(), count }
  *   column: { id, title, width, minWidth, align, mono, multiline, sortable, hideable, value, sortValue,
- *             cell, cellTitle, className, version, expand, expandable, edit }
+ *             cell, cellTitle, className, version, expand, expandable, edit, pinned }
+ *   pinned: the column stays last (not reorderable) and sticks to the right edge when the table scrolls sideways
  *   edit(row) → { value, placeholder?, onCommit }                    plain inline text/JSON
  *             | { schema, root?, value, t?, filePicker?, widgets?, onCommit }  schema control
  *
@@ -462,7 +463,7 @@ export function createTable(options = {}) {
     headRow.replaceChildren(
       ...visibleColumns().map((col) => {
         const title = col.title || (col.pinned ? L.actions : '');
-        const th = h('div', { class: cx('sc-tbl-th', col.align === 'right' && 'right'), role: 'columnheader', title });
+        const th = h('div', { class: cx('sc-tbl-th', col.align === 'right' && 'right', col.pinned && 'sc-pinned'), role: 'columnheader', title });
         const label = h(
           'span',
           { class: 'sc-tbl-label', title, draggable: col.pinned ? 'false' : 'true' },
@@ -636,6 +637,7 @@ export function createTable(options = {}) {
       col.mono && 'mono',
       col.multiline && 'multiline',
       col.className,
+      col.pinned && 'sc-pinned',
       canExpand && 'sc-expandable',
       canEdit && 'sc-edit',
     );

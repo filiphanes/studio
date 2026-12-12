@@ -17,6 +17,11 @@ CFLAGS  ?= -O2 -std=c99 -Wall -Wextra -Wpedantic -fno-math-errno
 # The host uses zenoh-pico's C11 generic macros (z_move/z_loan/z_drop).
 HOST_CFLAGS ?= -O2 -std=gnu11 -Wall -Wextra -fno-math-errno
 LDLIBS  ?= -lm -lpthread
+# Extra flags for every compile, link and the zenoh-pico build: install.mjs --target darwin-amd64 on an Apple
+# Silicon Mac passes `-arch x86_64` (with B, ZP_BLD and ZP_PFX of that target's own, so the builds never mix).
+ARCH_FLAGS ?=
+CFLAGS      += $(ARCH_FLAGS)
+HOST_CFLAGS += $(ARCH_FLAGS)
 
 ZP_VERSION := 1.10.2
 DEPS    := .deps
@@ -78,7 +83,7 @@ $(ZP_LIB):
 	@test -d $(ZP_SRC) || { echo "$(ZP_SRC) is missing: run node ext/dmx/install.mjs (it downloads zenoh-pico $(ZP_VERSION))"; exit 1; }
 	@mkdir -p $(DEPS)
 	@test -f $(DEPS)/CACHEDIR.TAG || printf 'Signature: 8a477f597d28d172789f06886806bc55\n# zenoh-pico download and build (ext/dmx/install.mjs)\n' > $(DEPS)/CACHEDIR.TAG
-	cmake -S $(ZP_SRC) -B $(ZP_BLD) -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=$(CC) \
+	cmake -S $(ZP_SRC) -B $(ZP_BLD) -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=$(CC) -DCMAKE_C_FLAGS="$(ARCH_FLAGS)" \
 	    -DBUILD_SHARED_LIBS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_TOOLS=OFF \
 	    -DBUILD_INTEGRATION=OFF -DZ_FEATURE_MULTI_THREAD=1 -DZ_FEATURE_LIVELINESS=1 \
 	    -DZ_FEATURE_QUERY=1 -DZ_FEATURE_QUERYABLE=1 -DZ_FEATURE_LOCAL_SUBSCRIBER=0 \
@@ -90,7 +95,7 @@ $(ZP_LIB):
 # ── dmx-host ──────────────────────────────────────────────────────────
 $(B)/dmx-host: $(ZP_LIB) $(HOST_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(GDTF_OBJ) $(OUT_OBJ) $(JSON_OBJ)
 	@echo "LD $@"
-	@$(CC) -o $@ $(HOST_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(GDTF_OBJ) $(OUT_OBJ) $(JSON_OBJ) $(ZP_LIB) $(OS_LIBS) $(LDLIBS)
+	@$(CC) $(ARCH_FLAGS) -o $@ $(HOST_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(GDTF_OBJ) $(OUT_OBJ) $(JSON_OBJ) $(ZP_LIB) $(OS_LIBS) $(LDLIBS)
 
 $(B)/host/%.o: host/%.c $(HOST_HDR) $(TREE_HDR) $(ZP_LIB) | $(B)/CACHEDIR.TAG
 	@mkdir -p $(dir $@)
@@ -120,7 +125,7 @@ $(B)/sacn.o: src/sacn.c src/sacn.h | $(B)/CACHEDIR.TAG
 	$(CC) $(CFLAGS) $(I_SERVER) $(SACN_INC) -c -o $@ $<
 $(B)/deps/%.o: $(SACN_DEPS)/%.c | $(B)/CACHEDIR.TAG
 	@mkdir -p $(dir $@)
-	$(CC) -O2 -std=c99 -w $(SACN_INC) -c -o $@ $<
+	$(CC) -O2 -std=c99 -w $(ARCH_FLAGS) $(SACN_INC) -c -o $@ $<
 
 # ── tests ─────────────────────────────────────────────────────────────
 # GDTF fixture-type importer: synthetic in-memory .gdtf zips → dmx_show

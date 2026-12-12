@@ -4,6 +4,7 @@
 //!
 //!   hub/ext/reload     extension id, or no payload to rescan      hub/ext/restart, hub/ext/kill   extension id
 //!   hub/layout/reset   { id } → the embedded factory record for that built-in layout, written back to KV
+//!   hub/layout/builtins → [{ id, name, i18n, order }]: the embedded built-in layouts (a deleted one can be reset)
 //!   hub/time           → the hub's wall clock in ms (a float with µs precision): clients sample it NTP-style
 //!   hub/kv/put         { key, value, expect? } → { ok, revision }   expect: the revision the key must have now
 //!                      ("0" or 0: the key must not exist); a mismatch is a 409
@@ -25,6 +26,17 @@ pub static DEFAULT_LAYOUTS: &str = include_str!("default-layouts.json");
 /// One embedded factory layout record: only ids present in default-layouts.json can be reset.
 pub fn built_in_layout(id: &str) -> Option<Value> {
     serde_json::from_str::<Value>(DEFAULT_LAYOUTS).ok()?.get(id).cloned()
+}
+
+/// The embedded built-in layouts, without their trees: what a client offers to restore, in tab order.
+pub fn built_in_layouts() -> Vec<Value> {
+    let Ok(Value::Object(all)) = serde_json::from_str::<Value>(DEFAULT_LAYOUTS) else { return Vec::new() };
+    let mut out: Vec<Value> = all
+        .iter()
+        .map(|(id, rec)| json!({ "id": id, "name": rec.get("name"), "i18n": rec.get("i18n"), "order": rec.get("order") }))
+        .collect();
+    out.sort_by_key(|v| v.get("order").and_then(Value::as_i64).unwrap_or(99));
+    out
 }
 
 fn ok() -> Reply {
@@ -109,6 +121,7 @@ pub async fn add_control_service(m: Arc<Manager>) -> anyhow::Result<Arc<Service>
         }
     })
     .await?;
+    svc.serve("hub/layout/builtins", |_r| async { Ok(Value::Array(built_in_layouts())) }).await?;
     svc.serve("hub/time", |_r| async { Ok(json!(crate::events::now_ms())) }).await?;
 
     let mm = m.clone();
@@ -162,4 +175,23 @@ pub async fn add_control_service(m: Arc<Manager>) -> anyhow::Result<Arc<Service>
     })
     .await?;
     Ok(svc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn built_in_layouts_lists_every_embedded_layout_in_tab_order_without_trees() {
+        let list = built_in_layouts();
+        let all: Value = serde_json::from_str(DEFAULT_LAYOUTS).unwrap();
+        assert_eq!(list.len(), all.as_object().unwrap().len());
+        let orders: Vec<i64> = list.iter().map(|v| v["order"].as_i64().unwrap_or(99)).collect();
+        assert!(orders.windows(2).all(|w| w[0] <= w[1]), "sorted by order: {orders:?}");
+        for v in &list {
+            let id = v["id"].as_str().unwrap();
+            assert!(v.get("tree").is_none());
+            assert!(built_in_layout(id).is_some(), "{id} can be reset");
+        }
+    }
 }

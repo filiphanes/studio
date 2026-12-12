@@ -1,5 +1,6 @@
 /* kv.c — the KV cache, own writes, the hub clock, restores, events and
- * requests (see host.h). Main thread only. */
+ * requests (see host.h). Main thread only, except the hub clock and
+ * hub_token, which the hub watcher thread (main.c) uses too. */
 #include "host.h"
 
 #include <math.h>
@@ -114,12 +115,20 @@ static double g_offset_ms = 0;     /* hub clock − local wall clock */
 static double g_best_rtt = -1;     /* round trip of the sample g_offset_ms came from */
 static int64_t g_best_at = 0;
 
-double hub_now_ms(void) { return wall_ms() + g_offset_ms; }
+static pthread_mutex_t g_clock_mu = PTHREAD_MUTEX_INITIALIZER;
+
+double hub_now_ms(void)
+{
+    pthread_mutex_lock(&g_clock_mu);
+    double offset = g_offset_ms;
+    pthread_mutex_unlock(&g_clock_mu);
+    return wall_ms() + offset;
+}
 
 /* One NTP-style sample: the offset from the reply's midpoint. A burst keeps
    the lowest round trip; later samples replace an old one (> 60 s) or a
    worse one. */
-void hub_clock_sample(int burst)
+void hub_clock_sample(int burst, int timeout_ms)
 {
     for (int i = 0; i < (burst > 0 ? burst : 1); i++) {
         int64_t t0 = mono_us();
@@ -128,7 +137,7 @@ void hub_clock_sample(int burst)
         char err[160];
         char hk[160];
         ns_key(hk, sizeof hk, "hub/time");
-        if (bus_request(hk, NULL, 2000, &d, err, sizeof err, NULL) != 0) {
+        if (bus_request(hk, NULL, timeout_ms, &d, err, sizeof err, NULL) != 0) {
             LOG("hub/time: %s", err);
             return;
         }
@@ -138,11 +147,13 @@ void hub_clock_sample(int burst)
             double rtt = (double)(t1 - t0) / 1000.0;
             double hub = yyjson_get_num(r);
             double offset = hub - (w0 + rtt / 2.0);
+            pthread_mutex_lock(&g_clock_mu);
             if (g_best_rtt < 0 || rtt <= g_best_rtt || t1 - g_best_at > 60 * 1000000LL) {
                 g_offset_ms = offset;
                 g_best_rtt = rtt;
                 g_best_at = t1;
             }
+            pthread_mutex_unlock(&g_clock_mu);
         }
         yyjson_doc_free(d);
     }
@@ -234,6 +245,39 @@ void kv_delete_own(const char *key)
     opts.timestamp = &ts;
     opts.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
     if (z_delete(z_loan(H.session), z_loan(ke), &opts) < 0) LOG("delete %s failed", key);
+}
+
+/* The hub's service token svc/studio-hub/<zid> (a new zid: a new hub process,
+   declared once its storage is up), copied to out; 0 when no hub answers. */
+int hub_token(char *out, size_t cap)
+{
+    char k[160];
+    ns_key(k, sizeof k, "svc/studio-hub/*");
+    z_view_keyexpr_t ke;
+    if (z_view_keyexpr_from_str(&ke, k) < 0) return 0;
+    z_owned_closure_reply_t closure;
+    z_owned_fifo_handler_reply_t handler;
+    z_fifo_channel_reply_new(&closure, &handler, 4);
+    z_liveliness_get_options_t opts;
+    z_liveliness_get_options_default(&opts);
+    opts.timeout_ms = 500;
+    if (z_liveliness_get(z_loan(H.session), z_loan(ke), z_move(closure), &opts) < 0) {
+        z_drop(z_move(handler));
+        return 0;
+    }
+    int found = 0;
+    z_owned_reply_t reply;
+    while (z_recv(z_loan(handler), &reply) == Z_OK) {
+        if (!found && z_reply_is_ok(z_loan(reply))) {
+            z_view_string_t v;
+            z_keyexpr_as_view_string(z_sample_keyexpr(z_reply_ok(z_loan(reply))), &v);
+            snprintf(out, cap, "%.*s", (int)z_string_len(z_loan(v)), z_string_data(z_loan(v)));
+            found = 1;
+        }
+        z_drop(z_move(reply));
+    }
+    z_drop(z_move(handler));
+    return found;
 }
 
 /* ── requests ───────────────────────────────────────────────────────── */

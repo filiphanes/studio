@@ -27,7 +27,7 @@ export const role = 'sequence';
 import { openMenu } from '@studio/ui-kit';
 import { contextMenu, cueDrop, hasCueDrop, inlineEdit } from '@studio/ui-kit';
 import { idFrom } from '@studio/keyexpr';
-import { knownDuration, probeDuration } from '@studio/media-play';
+import { knownDuration, mediaMissing, probeDuration } from '@studio/media-play';
 import { cueIncomplete, cueSelection, detailOf, formatDuration, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf } from '../common.js';
 
 export function mount(el, ctx) {
@@ -404,10 +404,13 @@ export function mount(el, ctx) {
       const known = url ? knownDuration(url) : undefined;
       if (url && known === undefined) probeDuration(url).then(() => row?.isConnected && showDuration());
       const secs = own || known || 0;
-      durFlag.textContent = formatDuration(secs);
+      // A cue whose file is gone says so before it is fired, not when nothing comes on air.
+      const gone = !!url && known !== undefined && mediaMissing(url);
+      durFlag.textContent = gone ? t('cue.mediaMissing') : formatDuration(secs);
       sub.hidden = !detail && !durFlag.textContent; // the second line holds the detail and the duration
-      durFlag.classList.toggle('auto', !own);
-      durFlag.title = secs ? t(own ? 'cue.durationRow' : 'cue.durationRowAuto', { time: formatDuration(secs) }) : '';
+      durFlag.classList.toggle('auto', !own && !gone);
+      durFlag.classList.toggle('missing', gone);
+      durFlag.title = gone ? t('cue.mediaMissingTitle', { url }) : secs ? t(own ? 'cue.durationRow' : 'cue.durationRowAuto', { time: formatDuration(secs) }) : '';
     }
     function refresh() {
       if (!row) return;

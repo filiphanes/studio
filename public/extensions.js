@@ -166,6 +166,36 @@ export function extensionPanels() {
 /** One panel by its `<extension>/<panel>` id, from the same cached catalog. */
 export const extensionPanel = (id) => (extensionPanels(), panelsById.get(id) ?? null);
 
+/**
+ * Where a panel id the catalog does not offer comes from, so a layout can say why it is missing and what fixes
+ * it: its extension (installed or not, enabled or not), the panel's own title from that extension's catalog
+ * (catalogs load with every manifest, disabled extensions included), and whether the extension still has it.
+ */
+export function panelOrigin(panelId) {
+  const id = String(panelId ?? '');
+  const slash = id.indexOf('/');
+  if (slash <= 0) return null;
+  const extension = id.slice(0, slash);
+  const panel = id.slice(slash + 1);
+  const ext = extensionInfo(extension);
+  if (!ext) return { extension, panel, installed: false, enabled: false, hasPanel: false, title: panel, extensionTitle: extension };
+  return {
+    extension,
+    panel,
+    installed: true,
+    enabled: ext.enabled !== false,
+    hasPanel: ext.panels.some((p) => p?.id === panel),
+    title: ownText(`panels.${panel}`, extension) ?? panel,
+    extensionTitle: extensionTitle(extension),
+  };
+}
+
+/** Turn an extension on or off: a parameter write the hub follows (config/ext/<id>; other fields are kept). */
+export async function setExtensionEnabled(id, enabled) {
+  const cur = await bus.kv.fetch(`config/ext/${id}`).catch(() => null);
+  return bus.kv.put(`config/ext/${id}`, { ...(isObj(cur) ? cur : {}), enabled: !!enabled });
+}
+
 // Channel outputs follow channel/<ext>/* records: watched once something asks for outputs.
 let channelWatch = null;
 const watchChannels = () =>

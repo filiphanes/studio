@@ -13,6 +13,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeState } from './state.mjs';
 
 export const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -147,19 +148,14 @@ export function cdp(wsUrl, { width = 1720, height = 980 } = {}) {
 }
 
 /**
- * Start the hub executable on a scratch home seeded with `seed` as `data/state.json` (format 2), retrying a
+ * Start the hub executable on a scratch home seeded with `seed` as its saved state (`data/state/`), retrying a
  * couple of times (a port can be taken between `freePort` and the listen). `setup(home)` prepares anything else
  * the test needs before the hub starts; `env` overrides environment variables (or is a function of the home
  * folder); `home` reuses an existing folder. `stop({ keep })` is safe to call more than once.
  */
-export async function startHub({ seed = {}, prefix = 'studio-test-', env = {}, setup, format = 2, home: reuse, attempts = 3 } = {}, attempt = 0) {
+export async function startHub({ seed = {}, prefix = 'studio-test-', env = {}, setup, home: reuse, attempts = 3 } = {}, attempt = 0) {
   const home = reuse ?? (await fsp.mkdtemp(path.join(os.tmpdir(), prefix)));
-  if (seed && Object.keys(seed).length) {
-    await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-    const state = { savedAt: new Date().toISOString(), kv: seed };
-    if (format) state.format = format;
-    await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify(state));
-  }
+  if (seed && Object.keys(seed).length) await writeState(home, seed);
   if (setup) await setup(home);
   const port = await freePort();
   let log = '';
@@ -186,7 +182,7 @@ export async function startHub({ seed = {}, prefix = 'studio-test-', env = {}, s
   } catch (err) {
     if (hub?.exitCode == null) hub?.kill('SIGKILL');
     if (!reuse) await fsp.rm(home, { recursive: true, force: true });
-    if (attempt + 1 < attempts) return startHub({ seed, prefix, env, setup, format, home: reuse, attempts }, attempt + 1);
+    if (attempt + 1 < attempts) return startHub({ seed, prefix, env, setup, home: reuse, attempts }, attempt + 1);
     throw new Error(`${err.message}\n${log}`);
   }
   return {

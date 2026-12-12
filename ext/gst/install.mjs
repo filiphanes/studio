@@ -3,7 +3,10 @@
  * Build the gst-host engine and install it into ext/gst/bin/<goos>-<goarch>/gst-host[.exe]:
  *
  *   node ext/gst/install.mjs
+ *   node ext/gst/install.mjs --target darwin-arm64   what the release tool runs (must be this machine's platform)
  *
+ * The release tool (core/release) builds it this way for the macOS release, so a Mac show machine needs only
+ * Homebrew's GStreamer, not Rust or the build here.
  * Runs `cargo build --release` in engine/ (the build output stays in engine/.target/, gitignored),
  * then copies the binary into place as a *.tmp file first and renames it, so the hub's extension
  * watcher never sees a half-copied executable. Needs Rust (rustup) 1.92+ and GStreamer 1.24+ with its
@@ -28,6 +31,12 @@ const GOOS = { darwin: 'darwin', linux: 'linux', win32: 'windows' }[process.plat
 const GOARCH = { x64: 'amd64', arm64: 'arm64' }[process.arch];
 if (!GOOS || !GOARCH) {
   console.error(`gst-host is not built for ${process.platform}-${process.arch} (supported: darwin-arm64, linux-amd64, linux-arm64, windows-amd64)`);
+  process.exit(1);
+}
+// The release tool (core/release) names the platform it packs; gst-host builds only for this machine.
+const targetArg = process.argv.indexOf('--target');
+if (targetArg > 0 && process.argv[targetArg + 1] !== `${GOOS}-${GOARCH}`) {
+  console.error(`gst-host for ${process.argv[targetArg + 1]} is built on a ${process.argv[targetArg + 1]} machine (this one is ${GOOS}-${GOARCH})`);
   process.exit(1);
 }
 

@@ -13,7 +13,7 @@ import van from 'vanjs-core';
 import { bus } from '@studio/bus';
 import * as i18n from '@studio/i18n';
 import { LayoutEngine } from '@studio/layout-engine';
-import { createExtendContext, getPanelDef, getPanels, loadPanelModule, loadShellCatalogs, mountWorkspace } from './panel-ctx.js';
+import { createExtendContext, describeMissing, getPanelDef, getPanels, loadPanelModule, loadShellCatalogs, mountWorkspace } from './panel-ctx.js';
 
 const { t } = i18n;
 await loadShellCatalogs();
@@ -78,6 +78,7 @@ const engine = new LayoutEngine(workspace, {
   getPanelDef,
   getPanels,
   loadPanelModule,
+  describeMissing: describeMissing({ openExtensionManager: () => show({ panel: 'shell/extensions' }) }),
   extendContext: createExtendContext({
     shell: {
       openExtensionManager: () => show({ panel: 'shell/extensions' }),

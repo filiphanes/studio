@@ -22,6 +22,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -40,8 +41,7 @@ const CHROME =
 
 async function startHub({ seed }, attempt = 0) {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-panels-'));
-  await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-  await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, savedAt: new Date().toISOString(), kv: seed }));
+  await writeState(home, seed);
   await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
   await fsp.mkdir(path.join(home, 'lenverse', 'songs', 'test'), { recursive: true });
   await fsp.writeFile(path.join(home, 'lenverse', 'songs', 'test', 'one.txt'), 'Amazing grace\nhow sweet the sound');

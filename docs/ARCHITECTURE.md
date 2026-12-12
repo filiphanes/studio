@@ -20,8 +20,8 @@ Studio Hub is a show-control hub for live productions on a local network, such a
 1. **Core** ([core/src/](../core/src/), Rust): small and stable, and the only part that gets built (`cargo dist`). It contains:
    - an embedded Zenoh router, with a KV storage kept in memory on `kv/**` and an optional REST API;
    - the HTTP server for UI files, `/api/info` and `/files`;
-   - the extension manager, which discovers manifests, hot-reloads changes and supervises backends with backoff;
-   - persistence to `data/state.json`.
+   - the extension manager, which discovers manifests, hot-reloads changes in dev mode and supervises backends with backoff (on-air backends marked `survivesHub` outlive a hub crash and are adopted by the next hub);
+   - persistence to `data/state/` (one CBOR file per extension plus `core.cbor`).
 
    The core does not translate messages. Every client talks Zenoh directly.
 2. **Extensions** ([ext/](../ext/)): one folder each, described by a `manifest.json`. An extension can have:
@@ -49,7 +49,7 @@ Everything that affects a show is **state in KV**, and every station draws from 
 | **Stream** | plain key, never persisted | `playout/<c>/meter` |
 | **Service** | queryable endpoint `<ext>/<op>` that panels call; its session is named by the liveliness token `svc/<name>/<zid>` | `lyrics/search` |
 
-The manifest schema declares each key. The Node SDK ([sdk/node/](../sdk/node/)) checks every write against it, clamps the value, restores the last good value if the write is invalid, and enforces `readOnly`. Persistence is a single mechanism: chosen KV prefixes are written to `data/state.json`, throttled to one write every 2 s.
+The manifest schema declares each key. The Node SDK ([sdk/node/](../sdk/node/)) checks every write against it, clamps the value, restores the last good value if the write is invalid, and enforces `readOnly`. Persistence is a single mechanism: chosen KV prefixes are written to `data/state/` (one CBOR file per extension plus `core.cbor`), with the changes appended within 20 ms (synced to the disk every 2 s), so a hub that crashes under the on-air engines leaves state that matches what they run.
 
 ## How extensions connect
 
@@ -100,4 +100,4 @@ The release tool (`core/release`, Rust; `cargo rel`) packs the app into one exec
 - State is the source of truth; commands only change it.
 - High-rate data is never written to disk.
 - The hub assumes a trusted LAN and has no authentication.
-- No migrations: when a key or format changes, it changes everywhere. A `data/state.json` of another format is moved aside and the hub starts empty.
+- No migrations: when a key or format changes, it changes everywhere. A state file of another format (or a `data/state.json` from before) is moved aside and the hub starts without it.

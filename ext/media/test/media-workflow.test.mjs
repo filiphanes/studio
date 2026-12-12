@@ -10,6 +10,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { readState, writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -20,8 +21,7 @@ async function startHub({ state, home: reuse } = {}) {
   if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run cargo dist`);
   const home = reuse ?? (await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-media-')));
   if (state) {
-    await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-    await fsp.writeFile(path.join(home, 'data', 'state.json'), JSON.stringify({ format: 2, kv: state }));
+    await writeState(home, state);
   }
   const ext = path.join(home, 'ext');
   await fsp.mkdir(ext, { recursive: true });
@@ -198,8 +198,8 @@ test('a restart keeps what is on air: parameters and the live transport record c
   }, { what: 'the clip on air' });
 
   bus.close();
-  await hub.stop({ keep: true }); // a clean shutdown flushes data/state.json
-  const saved = JSON.parse(await fsp.readFile(path.join(hub.home, 'data', 'state.json'), 'utf8')).kv;
+  await hub.stop({ keep: true }); // a clean shutdown flushes data/state/
+  const saved = await readState(hub.home);
   assert.equal(saved['media/program/file'], '/files/ograf/media/clip.mp4');
   assert.deepEqual(saved['media/program/live'], before, 'the read-only live record is saved: outputs resume from it');
 

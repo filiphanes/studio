@@ -27,6 +27,7 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
   const latest = new Map(); // key → highest revision delivered (a newer write must not be overwritten by a restore)
   const writes = new Map(); // key → the pending write chain (a restore must not interleave with a newer write)
   const resolved = new Map(); // key → { schema, readOnly }: matchSchema's answer, resolved once (it never changes)
+  const outputs = new Map(); // read-only key → the last value this process wrote to it (undefined: deleted)
 
   /** The schema and read-only flag for a key, resolved once (an exact key or the most specific pattern, as before). */
   const info = (key) => {
@@ -45,6 +46,7 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
     // overwritten before it is acknowledged, leaving an intermediate revision no mark names; the watch would then
     // read the owner's own write as a client write to a read-only key. So read-only keys never coalesce.
     const latest = coalesce && !info(key).readOnly;
+    if (info(key).readOnly) outputs.set(key, value);
     const mark = { silent, revision: null, deleting: value === undefined };
     const list = echoes.get(key);
     if (list) list.push(mark);
@@ -217,6 +219,12 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
     entries: (prefix = '') => [...last].filter(([key]) => key.startsWith(prefix)),
     commit,
     write,
+    /**
+     * Writes every read-only output this process wrote again, as its own (echo-tracked) writes: a hub that restarted
+     * holds only what was saved, and only the owner may write its outputs. Resolves with the number of keys.
+     */
+    rewriteOutputs: () =>
+      Promise.all([...outputs].map(([key, value]) => write(key, value, true).catch((err) => warn(`${key}: ${err.message}`)))).then((r) => r.length),
     takeEcho,
     check,
     restore,

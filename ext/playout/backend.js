@@ -37,6 +37,8 @@ const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.me
 const execFileAsync = promisify(execFile);
 
 const finite = (v) => (Number.isFinite(v) ? v : undefined);
+/** How long the first derive waits for a running engine's `gst/status`. */
+const ENGINE_STATUS_WAIT_MS = 5000;
 const layerPrefix = (c, n) => `playout/${c}/layer/${n}/`;
 const machineKey = (c, n) => `${c}.${n}`;
 const splitMachineKey = (key) => {
@@ -91,6 +93,9 @@ export async function activate(ctx) {
 
   let derive;
   let stopped = false;
+  // No derive before the parameter replay is in: a sync on a partial snapshot would tell the engine a channel
+  // without its layers (a black frame on air after a restart), then the full one.
+  let replayed = false;
   let timer = null;
   let startTimer = null;
   let mediaEndTimer = null;
@@ -565,7 +570,7 @@ export async function activate(ctx) {
   }
 
   async function syncNow() {
-    if (stopped) return;
+    if (stopped || !replayed) return;
     // An `on` key whose record is gone (a deletion delivered out of order, or replayed after a restart) has no output.
     for (const key of [...snapshot.keys()]) {
       const m = /^(playout\/[^\/]+\/output\/[^\/]+)\/on$/.exec(key);
@@ -861,6 +866,9 @@ export async function activate(ctx) {
 
 
   // ── engine statuses and events ──
+  // What the engine can build (`gst/status`) shapes the records (the master processor, the encoders): while the
+  // engine is up but has not written it yet (a hub that restarted under a running engine), the first derive waits.
+  let onEngineStatus = null;
   const offs = [
     ...['gst/producer/*/status', 'gst/consumer/*/status', 'gst/channel/*/status'].map((pattern) =>
       kv.watch(pattern, (key, value, meta) => {
@@ -882,6 +890,7 @@ export async function activate(ctx) {
     ),
     kv.watch('gst/status', (_key, value, meta) => {
       setSnapshot('gst/status', value, finite(meta?.updated) ?? now());
+      if (value !== undefined) onEngineStatus?.();
       scheduleSync();
     }),
     kv.watch('gst/devices', (_key, value, meta) => {
@@ -1346,6 +1355,22 @@ export async function activate(ctx) {
     }).catch(() => {});
   }, 2000);
   staleTimer.unref?.();
+
+  // The replay (the host's own later params.start() is then a no-op): it restarts the layer machines from the saved
+  // keys; the first derive follows, on the whole snapshot, and adopts what the engine already runs.
+  await params.start();
+  const begin = () => {
+    if (replayed || stopped) return;
+    replayed = true;
+    onEngineStatus = null;
+    enqueue(syncNow);
+  };
+  const engine = await kv.get('ext/gst').catch(() => null);
+  if (snapshot.has('gst/status') || !['starting', 'restarting', 'running'].includes(engine?.status)) begin();
+  else {
+    onEngineStatus = begin;
+    setTimeout(begin, ENGINE_STATUS_WAIT_MS).unref?.();
+  }
 
   const stopChannels = () => {
     offChannels();

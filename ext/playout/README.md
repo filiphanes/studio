@@ -17,7 +17,7 @@ it needs `gst` enabled too for anything to reach the screen.
   record for the Inspector, which edits its whole schema form (name, order, format, background, tally), and a
   double-click edits the writable cell in place (name, format numbers, sample rate, audio channels, tally). The
   channel pickers of the other panels only choose among the records.
-- **Layer** `playout/<c>/layer/<n>/*`: `n` is the z-order, an integer ≥ 1. A layer exists while any of its keys does. Its picture and preloaded side live on two graph sides; the side the picture is on is in `…live.front`, so a backend restart rebuilds the same producers instead of re-plugging the layer.
+- **Layer** `playout/<c>/layer/<n>/*`: `n` is the z-order, an integer ≥ 1. A layer exists while any of its keys does. Its picture and preloaded side live on two graph sides; the side the picture is on is in `…live.front`, so a backend restart rebuilds the same producers instead of re-plugging the layer. A restarted backend derives nothing before its saved keys are replayed (and, while the engine runs, before its `gst/status` is in): its first records are the ones the engine already runs, which it ignores, so a hub crash under a running engine changes nothing on air.
 - **Producer**: what a layer plays, one object with a `type` (`color`, `media`, `page`, `input`, `route`) and an
   optional `transition`, as in CasparCG: a `media` clip has the layer's own playhead (`paused`, `position`,
   `loop`, …). A write to `…layer/<n>/producer` is a take; `…next` is preloaded. A layer that follows a Media

@@ -15,6 +15,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
 import { cdp, freePort, until, wait } from './helpers/browser-harness.mjs';
+import { writeState } from './helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -29,21 +30,14 @@ const CHROME =
 test('shell: binary bytes, the hub clock, events and failing commands on a station', { timeout: 90_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-shell-'));
   const pane = (id, panel) => ({ type: 'pane', id, tabs: [{ id: `t-${id}`, panel }], activePanel: `t-${id}` });
-  await fsp.mkdir(path.join(home, 'data'), { recursive: true });
-  await fsp.writeFile(
-    path.join(home, 'data', 'state.json'),
-    JSON.stringify({
-      format: 2,
-      kv: {
-        'layout/shell-test': {
-          id: 'shell-test',
-          name: 'Shell test',
-          order: 9,
-          tree: { type: 'split', id: 's1', direction: 'horizontal', ratio: 0.5, a: pane('p1', 'shell/clock'), b: pane('p2', 'shell/bus-monitor') },
-        },
-      },
-    }),
-  );
+  await writeState(home, {
+    'layout/shell-test': {
+      id: 'shell-test',
+      name: 'Shell test',
+      order: 9,
+      tree: { type: 'split', id: 's1', direction: 'horizontal', ratio: 0.5, a: pane('p1', 'shell/clock'), b: pane('p2', 'shell/bus-monitor') },
+    },
+  });
   const PORT = await freePort();
   const WS_PORT = await freePort();
   const hubEnv = { ...process.env, PORT: String(PORT), ZENOH_PORT: '0', ZENOH_WS_PORT: String(WS_PORT), ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0' };
@@ -295,14 +289,14 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
     tree: { type: 'pane', id: 'p-extra', tabs: [{ id: 't-extra', panel: 'shell/clock' }], activePanel: 't-extra' },
   });
   await until(() => page.eval(`!!document.querySelector('.ltab[data-layout="shell-extra"]')`), { what: 'the second layout tab' });
-  assert.ok(await page.eval(`document.querySelector('.ltab.active .ltab-x') != null`), 'the active layout tab has a delete button');
+  // Deleting is in the tab's menu (a hold, then Undo), never an ✕ that reads as "close this tab".
+  assert.equal(await page.eval(`document.querySelector('.ltab .ltab-x')`), null, 'layout tabs carry no delete button');
   assert.equal(await page.eval(`(async () => (await import('/commands.js')).has('shell.lockLayout'))()`), true, 'the lock command is registered');
 
   await page.eval(`(async () => (await import('/commands.js')).run('shell.lockLayout'))()`);
   await until(() => page.eval(`document.body.classList.contains('layout-locked')`), { what: 'the locked station class' });
   assert.equal(await page.eval(`studio.engine.locked`), true, 'the engine is locked');
   assert.equal(await page.eval(`getComputedStyle(document.querySelector('.ltab-add')).display`), 'none', 'the layout add button is hidden');
-  assert.equal(await page.eval(`getComputedStyle(document.querySelector('.ltab.active .ltab-x')).display`), 'none', 'the layout delete button is hidden');
   assert.equal(await page.eval(`document.querySelector('.ltab[data-layout="shell-test"]').draggable`), false, 'layout tabs are not draggable');
   assert.equal(await page.eval(`document.querySelector('.lock-btn')?.getAttribute('aria-pressed')`), 'true', 'the lock button reports its pressed state');
   assert.equal(await page.eval(`localStorage.getItem('studio.locked')`), '1', 'the lock is stored for the station');
@@ -379,12 +373,12 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   await page.eval(`document.querySelector('.picker:not(.ac)')?.hidePopover()`);
   await wait(250);
 
-  // Right-clicking a custom layout tab offers Rename, Duplicate and Delete; all edits are off while locked.
+  // Right-clicking a custom layout tab offers Rename, Duplicate, Restore built-ins and Delete; all are off while locked.
   await page.eval(`document.querySelector('.ltab[data-layout="shell-test"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))`);
   await until(() => page.eval(`document.querySelector('.picker:not(.ac)')?.matches(':popover-open') === true`), { what: 'the layout tab context menu' });
   const tabMenu = await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].map((b) => ({ label: b.textContent.trim(), disabled: b.disabled }))`);
-  assert.equal(tabMenu.length, 3, 'Rename, Duplicate and Delete in the layout tab menu');
-  assert.deepEqual(tabMenu.map((m) => m.disabled), [true, true, true], 'layout edits are disabled while locked');
+  assert.equal(tabMenu.length, 4, 'Rename, Duplicate, Restore built-ins and Delete in the layout tab menu');
+  assert.deepEqual(tabMenu.map((m) => m.disabled), [true, true, true, true], 'layout edits are disabled while locked');
   assert.ok(tabMenu.every((m) => m.label), 'every context menu item is labelled');
   await page.eval(`document.querySelector('.picker:not(.ac)')?.hidePopover()`);
   await wait(250);
@@ -394,7 +388,6 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   await until(() => page.eval(`!document.body.classList.contains('layout-locked')`), { what: 'the unlocked station class' });
   assert.equal(await page.eval(`studio.engine.locked`), false, 'the engine is unlocked');
   assert.notEqual(await page.eval(`getComputedStyle(document.querySelector('.ltab-add')).display`), 'none', 'the layout add button is back');
-  assert.notEqual(await page.eval(`getComputedStyle(document.querySelector('.ltab.active .ltab-x')).display`), 'none', 'the layout delete button is back');
   assert.equal(await page.eval(`document.querySelector('.ltab[data-layout="shell-test"]').draggable`), true, 'layout tabs are draggable again');
   assert.equal(await page.eval(`document.querySelector('.lock-btn')?.getAttribute('aria-pressed')`), 'false', 'the lock button is released');
   assert.equal(await page.eval(`localStorage.getItem('studio.locked')`), '0', 'the unlocked state is stored for the station');
@@ -425,7 +418,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
     { what: 'the built-in layout menu' },
   );
   const builtInMenu = await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].map((b) => b.textContent.trim())`);
-  assert.equal(builtInMenu.length, 4, 'Rename, Duplicate, Reset and Delete for a built-in layout');
+  assert.equal(builtInMenu.length, 5, 'Rename, Duplicate, Reset, Restore built-ins and Delete for a built-in layout');
   // Destructive menu items hold (no dialog): press the item and keep it pressed until it fires.
   await page.eval(`(() => {
     const item = document.querySelectorAll('.picker:not(.ac) .picker-item')[2];
@@ -434,6 +427,36 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   await until(async () => (await bus.kv.fetch('layout/td-desk'))?.name === desk.name, { timeout: 5000, what: 'the factory layout restored' });
   assert.deepEqual((await bus.kv.fetch('layout/td-desk')).tree, desk.tree, 'the reset restores the factory tree');
   assert.notEqual(await page.eval(`document.querySelector('.ltab[data-layout="td-desk"] .ltab-name')?.textContent`), 'Broken desk', 'the tab name follows the reset');
+  await page.eval(`document.querySelector('.picker:not(.ac)')?.hidePopover()`);
+  await wait(250);
+
+  // Deleting a layout (a hold on the menu item) is undone from the toast that follows: the record comes back as it was.
+  const extraBefore = await bus.kv.fetch('layout/shell-extra');
+  await until(
+    async () => {
+      if (await layoutMenuOpen()) return true;
+      await page.eval(`document.querySelector('.ltab[data-layout="shell-extra"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))`);
+      await wait(300);
+      return layoutMenuOpen();
+    },
+    { what: 'the custom layout menu' },
+  );
+  await page.eval(`(() => {
+    const items = document.querySelectorAll('.picker:not(.ac) .picker-item');
+    items[items.length - 1].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+  })()`);
+  await until(async () => (await bus.kv.fetch('layout/shell-extra')) === undefined, { timeout: 5000, what: 'the layout deleted' });
+  await until(() => page.eval(`!!document.querySelector('.toast .toast-action')`), { what: 'the Undo toast' });
+  await page.eval(`document.querySelector('.toast .toast-action').click()`);
+  await until(async () => (await bus.kv.fetch('layout/shell-extra'))?.name === extraBefore.name, { timeout: 5000, what: 'the deleted layout back after Undo' });
+  assert.deepEqual((await bus.kv.fetch('layout/shell-extra')).tree, extraBefore.tree, 'Undo puts the same arrangement back');
+
+  // A deleted built-in layout has no tab (and so no menu) left: the restore command brings every missing one back.
+  await bus.kv.delete('layout/graphics');
+  await until(() => page.eval(`!document.querySelector('.ltab[data-layout="graphics"]')`), { what: 'the built-in layout gone' });
+  await page.eval(`(async () => (await import('/commands.js')).run('shell.restoreLayouts'))()`);
+  await until(async () => (await bus.kv.fetch('layout/graphics'))?.builtIn === true, { timeout: 5000, what: 'the built-in layout restored' });
+  await until(() => page.eval(`!!document.querySelector('.ltab[data-layout="graphics"]')`), { what: 'its tab back' });
 
   // Displays: every window is its own channel record, so two stations adding or editing windows never collide.
   await page.navigate(`http://127.0.0.1:${PORT}/panel.html?panel=displays/displays`);

@@ -1,11 +1,14 @@
 //! The hub's KV from the engine's side: the Zenoh storage at kv/** (the fixed storage subtree),
 //! reached through the engine's own Zenoh session (`Bus`). `watch` delivers the current values of a key pattern
 //! and then every change, in order, to one consumer. `put_json` writes the engine's own keys, and `write_all`
-//! applies the engine's KV writes and its bus messages. The engine keeps no copy of its own.
+//! applies the engine's KV writes and its bus messages. The engine keeps one copy: the last value of each key it
+//! wrote (`Bus::written`), which `rewrite_all` puts back into a new hub's storage (the engine survives the hub;
+//! its keys are not persisted, so a restarted hub starts without them).
 //!
 //! A revision is the write's Zenoh timestamp (the hub's HLC, NTP64) as a u64: it orders the changes of a key.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
@@ -21,6 +24,9 @@ const KV: &str = "kv";
 #[derive(Clone)]
 pub struct Bus {
     pub session: zenoh::Session,
+    /// The last value of every key the engine wrote (deleted keys removed), held while writing, so a rewrite
+    /// never puts an older value after a newer one.
+    written: Arc<tokio::sync::Mutex<BTreeMap<String, serde_json::Value>>>,
 }
 
 impl Bus {
@@ -39,7 +45,7 @@ impl Bus {
         }
         let config = zenoh::Config::from_json5(&config.to_string()).map_err(|err| anyhow::anyhow!("zenoh config: {err}"))?;
         let session = zenoh::open(config).await.map_err(|err| anyhow::anyhow!("{err}"))?;
-        Ok(Self { session })
+        Ok(Self { session, written: Arc::default() })
     }
 
     /// The wire key of a KV key or pattern.
@@ -174,6 +180,13 @@ pub async fn watch(bus: Bus, pattern: &str, events: mpsc::UnboundedSender<Event>
 
 /// Writes a JSON value under `key` with a timestamp from the session and returns it as the revision.
 pub async fn put_json(bus: &Bus, key: &str, value: &serde_json::Value) -> anyhow::Result<u64> {
+    let mut written = bus.written.lock().await;
+    let ts = put_raw(bus, key, value).await?;
+    written.insert(key.to_owned(), value.clone());
+    Ok(ts)
+}
+
+async fn put_raw(bus: &Bus, key: &str, value: &serde_json::Value) -> anyhow::Result<u64> {
     let ts = bus.session.new_timestamp();
     bus.session
         .put(bus.wire(key), value.to_string())
@@ -183,6 +196,39 @@ pub async fn put_json(bus: &Bus, key: &str, value: &serde_json::Value) -> anyhow
         .await
         .map_err(|err| anyhow::anyhow!("{err}"))?;
     Ok(ts.get_time().as_u64())
+}
+
+/// Puts the last value of every key the engine wrote again: a new hub's storage starts without them.
+pub async fn rewrite_all(bus: &Bus) -> usize {
+    let written = bus.written.lock().await;
+    let mut n = 0;
+    for (key, value) in written.iter() {
+        match put_raw(bus, key, value).await {
+            Ok(_) => n += 1,
+            Err(err) => tracing::warn!(%err, key = %key, "cannot write an engine key again"),
+        }
+    }
+    n
+}
+
+/// Follows the hub's service token (svc/studio-hub/<zid>; a new zid is a new hub process, declared once its
+/// storage is up) and writes the engine's keys again when another hub appears. Polled: a client sees the token
+/// of the router it reconnected to only by asking.
+pub async fn follow_hub(bus: Bus) {
+    let mut hub: Option<String> = None;
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        tick.tick().await;
+        let Ok(replies) = bus.session.liveliness().get("svc/studio-hub/*").timeout(Duration::from_millis(900)).await else { continue };
+        let Ok(reply) = replies.recv_async().await else { continue };
+        let Ok(token) = reply.result() else { continue };
+        let key = token.key_expr().as_str().to_owned();
+        if hub.as_ref().is_some_and(|seen| *seen != key) {
+            let n = rewrite_all(&bus).await;
+            tracing::info!(hub = %key, keys = n, "a new hub is up: wrote the engine's keys again");
+        }
+        hub = Some(key);
+    }
 }
 
 /// A message the engine publishes on the bus: a JSON payload (`event/gst/error`), or raw bytes with the encoding
@@ -249,8 +295,11 @@ async fn write_key(bus: &Bus, key: &str, value: Option<&serde_json::Value>) -> a
     match value {
         Some(value) => put_json(bus, key, value).await.map(|_| ()),
         None => {
+            let mut written = bus.written.lock().await;
             let ts = bus.session.new_timestamp();
-            bus.session.delete(bus.wire(key)).timestamp(ts).await.map_err(|err| anyhow::anyhow!("{err}"))
+            bus.session.delete(bus.wire(key)).timestamp(ts).await.map_err(|err| anyhow::anyhow!("{err}"))?;
+            written.remove(key);
+            Ok(())
         }
     }
 }

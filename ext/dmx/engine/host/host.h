@@ -72,7 +72,8 @@ void     bus_publish(const char *key, const char *json);
 /* The hub clock (ms since the epoch, a float with µs precision), sampled
    NTP-style from hub/time. */
 double   hub_now_ms(void);
-void     hub_clock_sample(int burst);
+void     hub_clock_sample(int burst, int timeout_ms);
+int      hub_token(char *out, size_t cap);
 int64_t  mono_us(void);
 
 /* ── schema.c ───────────────────────────────────────────────────────── */

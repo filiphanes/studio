@@ -11,7 +11,13 @@
 //! Backends are plain Zenoh clients of the hub router, in any language. Their contract: environment variables
 //! (child_env), the liveliness token svc/<id>/<zid> (its service name) once up, ext/<id>/shutdown (a put) or stdin EOF to stop,
 //! the queryable ext/<id>/http for HTTP mounts. KV written here: ext/<id> (the status record everyone reads) and
-//! config/ext/<id> ({ enabled }).
+//! config/ext/<id> ({ enabled }); read here: config/hub/dev ({ enabled }: dev mode, the hot reload).
+//!
+//! A backend whose manifest says `"survivesHub": true` (it is on air: video, light, display windows) outlives the
+//! hub process: it gets STUDIO_SURVIVE_HUB=1 and keeps running on stdin EOF, its output goes to log files the hub
+//! tails (data/run/<id>.out.log, .err.log) instead of pipes that would die with the hub, and data/run/<id>.json
+//! records its pid. The next hub adopts a backend still running from that record instead of starting another one
+//! (`adopt`). Only a stop the hub asks for (shutdown, disable, restart, reload) ends it.
 use crate::config::Config;
 use crate::events::{self, Event};
 use crate::kv::Kv;
@@ -25,8 +31,10 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 use sha2::Sha256;
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::ChildStdin;
 use zenoh::sample::SampleKind;
@@ -35,6 +43,13 @@ use zenoh::sample::SampleKind;
 pub const SHELL: &str = "shell";
 
 static UI_EXT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(css|html|svg|png|jpe?g|webp|woff2?)$").unwrap());
+
+/// The KV key of dev mode: { "enabled": true } turns hot reload on (the Extensions panel's toggle). Absent: off.
+pub const DEV_KEY: &str = "config/hub/dev";
+/// How long an adopted backend has to reconnect (its service token) before it is replaced by a fresh one.
+const ADOPT_GRACE: Duration = Duration::from_secs(20);
+/// A surviving backend's log file is emptied once the hub has read this much of it.
+const LOG_LIMIT: u64 = 16 * 1024 * 1024;
 
 pub struct ExtState {
     pub dir_name: String,
@@ -49,6 +64,11 @@ pub struct ExtState {
     started_at: u64,
     last_error: Option<String>,
     stderr_tail: VecDeque<String>,
+    /// A surviving backend's log tailers (stdout, stderr), stopped and drained when it exits.
+    tails: Vec<Tail>,
+    /// What the running backend's command line contains (the executable, or the Node host script): recorded in
+    /// its pid file, so the next hub adopts only that process.
+    cmd_match: String,
     /// The effective enable state: config/ext/<id>.enabled when the key exists, the manifest default otherwise.
     pub enabled: bool,
     /// config/ext/<id>.enabled as the watch last delivered it (Some(None): the key is gone or has no flag), or None
@@ -88,6 +108,8 @@ pub struct Manager {
     routes: RwLock<Arc<Vec<Route>>>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     subs: Mutex<Vec<Box<dyn std::any::Any + Send>>>,
+    /// Dev mode (config/hub/dev): the extensions folder is watched and saved files hot-reload. Off for a show.
+    dev: Arc<AtomicBool>,
     me: Weak<Manager>,
 }
 
@@ -113,6 +135,7 @@ impl Manager {
             routes: RwLock::new(Arc::new(Vec::new())),
             tasks: Mutex::new(Vec::new()),
             subs: Mutex::new(Vec::new()),
+            dev: Arc::new(AtomicBool::new(false)),
             me: me.clone(),
         })
     }
@@ -163,8 +186,9 @@ impl Manager {
         self.subs.lock().unwrap().push(Box::new(ready));
         self.scan(false).await;
         self.watch_config().await;
+        self.watch_dev().await;
         let me = self.me.clone();
-        if let Some(t) = crate::watch::spawn(self.cfg.ext_dir.clone(), self.cfg.watch_every, move |changes| {
+        if let Some(t) = crate::watch::spawn(self.cfg.ext_dir.clone(), self.cfg.watch_every, self.dev.clone(), move |changes| {
             if let Some(m) = me.upgrade() {
                 tokio::spawn(async move { m.on_fs_changes(changes).await });
             }
@@ -172,6 +196,46 @@ impl Manager {
             self.tasks.lock().unwrap().push(t);
         }
         Ok(())
+    }
+
+    /// Follows config/hub/dev, the dev-mode switch: on, saved extension files hot-reload; off (the default, and what
+    /// a show runs with), nothing restarts because a file changed. --dev turns it on at start.
+    async fn watch_dev(&self) {
+        let dev = self.dev.clone();
+        let set = move |on: bool| {
+            if dev.swap(on, Ordering::Relaxed) != on {
+                info!("dev mode {}", if on { "on: saved extension files hot-reload" } else { "off: no hot reload" });
+            }
+        };
+        let watched = set.clone();
+        match self
+            .kv
+            .watch(DEV_KEY, move |c| {
+                watched(!c.deleted && serde_json::from_slice::<Value>(&c.value).ok().and_then(|v| v.get("enabled").and_then(Value::as_bool)).unwrap_or(false))
+            })
+            .await
+        {
+            Ok(sub) => self.subs.lock().unwrap().push(Box::new(sub)),
+            Err(e) => warn!("cannot watch {DEV_KEY}: {e} (dev mode stays as read at startup)"),
+        }
+        if self.cfg.dev {
+            if let Err(e) = self.kv.put(DEV_KEY, &json!({ "enabled": true })).await {
+                warn!("could not write {DEV_KEY}: {e}");
+            }
+            set(true);
+        } else {
+            let on = self.kv.get(DEV_KEY).await.and_then(|v| v.get("enabled").and_then(Value::as_bool)).unwrap_or(false);
+            if on {
+                set(true);
+            } else if self.cfg.watch_every.is_zero() {
+                info!("hot reload off (STUDIO_WATCH_MS=0)");
+            } else {
+                info!("show mode: hot reload is off (turn dev mode on in the Extensions panel, or start with --dev)");
+            }
+        }
+        if self.cfg.watch_every.is_zero() && self.dev.load(Ordering::Relaxed) {
+            warn!("dev mode is on, but STUDIO_WATCH_MS=0 turns the extensions folder watch off");
+        }
     }
 
     /// Follows config/ext/* so a write takes effect at once: a client writing the key directly starts or stops
@@ -285,6 +349,8 @@ impl Manager {
                             started_at: 0,
                             last_error: None,
                             stderr_tail: VecDeque::new(),
+                            tails: Vec::new(),
+                            cmd_match: String::new(),
                             enabled,
                             config_seen: None,
                             pub_seq: 0,
@@ -350,7 +416,7 @@ impl Manager {
                     self.stop(ext).await;
                 }
                 let sup = ext.st.lock().unwrap().sup.clone();
-                if sup.as_ref().is_none_or(|s| !s.running() && !s.pending()) {
+                if sup.as_ref().is_none_or(|s| !s.running() && !s.pending()) && !self.adopt(ext).await {
                     self.supervisor(ext).start();
                 }
             } else {
@@ -639,32 +705,32 @@ impl Manager {
         let sup = Supervisor::new(Hooks {
             launch: Box::new(move || {
                 let m = m1.upgrade().ok_or_else(|| anyhow::anyhow!("hub stopping"))?;
-                let (dir, backend) = {
+                let (dir, backend, survives) = {
                     let st = e1.st.lock().unwrap();
-                    (st.dir_path.clone(), st.manifest.field("backend").clone())
+                    (st.dir_path.clone(), st.manifest.field("backend").clone(), st.manifest.survives_hub())
                 };
                 let spec = runtime::resolve_backend(&m.cfg, &dir, &backend)?;
                 let mut cmd = tokio::process::Command::new(&spec.path);
-                cmd.args(&spec.args)
-                    .current_dir(&m.cfg.home)
-                    .env_clear()
-                    .envs(m.child_env(&e1, &spec))
-                    .stdin(std::process::Stdio::piped())
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::piped())
-                    .kill_on_drop(true);
+                cmd.args(&spec.args).current_dir(&m.cfg.home).env_clear().envs(m.child_env(&e1, &spec)).stdin(std::process::Stdio::piped());
+                if survives {
+                    // Files, not pipes: a pipe dies with the hub, and the next hub reads the same files.
+                    let (out, err) = m.open_logs(&e1.id)?;
+                    cmd.stdout(out).stderr(err).kill_on_drop(false);
+                } else {
+                    cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
+                }
+                e1.st.lock().unwrap().cmd_match = if spec.runtime == "node" { spec.args.first().cloned().unwrap_or_default() } else { spec.path.to_string_lossy().into_owned() };
                 crate::supervisor::detach(&mut cmd);
                 Ok(cmd)
             }),
             on_spawn: Box::new(move |child, restart| {
                 let Some(m) = m2.upgrade() else { return };
-                let id = e2.id.clone();
                 if let Some(out) = child.stdout.take() {
-                    let id = id.clone();
+                    let ext = e2.clone();
                     tokio::spawn(async move {
                         let mut lines = BufReader::new(out).lines();
                         while let Ok(Some(l)) = lines.next_line().await {
-                            info!("[{id}] {l}");
+                            log_line(&ext, &l, false);
                         }
                     });
                 }
@@ -673,22 +739,22 @@ impl Manager {
                     tokio::spawn(async move {
                         let mut lines = BufReader::new(err).lines();
                         while let Ok(Some(l)) = lines.next_line().await {
-                            error!("[{}] {l}", ext.id);
-                            let mut st = ext.st.lock().unwrap();
-                            st.stderr_tail.push_back(l);
-                            if st.stderr_tail.len() > 30 {
-                                st.stderr_tail.pop_front();
-                            }
+                            log_line(&ext, &l, true);
                         }
                     });
                 }
-                {
+                let survives = {
                     let mut st = e2.st.lock().unwrap();
                     st.stdin = child.stdin.take();
                     st.status = if restart { "restarting" } else { "starting" }.into();
                     st.stderr_tail.clear();
                     st.started_at = now_ms();
                     st.pid = child.id().unwrap_or(0);
+                    st.manifest.survives_hub()
+                };
+                if survives {
+                    m.write_pid_file(&e2);
+                    m.tail_logs(&e2, false);
                 }
                 m.publish_spawn(&e2);
             }),
@@ -732,7 +798,7 @@ impl Manager {
             "dir": dir, "backendPath": spec.entry, "runtime": spec.runtime, "config": config,
             "i18n": man.field("i18n"), "locales": manifest::locale_langs(&dir),
         });
-        let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !k.starts_with("STUDIO_EXTENSION")).collect();
+        let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !k.starts_with("STUDIO_EXTENSION") && k != "STUDIO_SURVIVE_HUB").collect();
         let c = &self.cfg;
         env.extend([
             ("STUDIO_EXTENSION".into(), info.to_string()),
@@ -748,7 +814,121 @@ impl Manager {
             // A native backend may use the UDP link instead of TCP (the Node SDK uses it too, when set).
             env.push(("STUDIO_ZENOH_UDP_URL".into(), format!("udp/127.0.0.1:{}", c.udp_port)));
         }
+        if man.survives_hub() {
+            // Keep running on stdin EOF (the hub died; the next one adopts this process) and write the read-only
+            // outputs again when a new hub's storage appears (its svc/studio-hub/<zid> token).
+            env.push(("STUDIO_SURVIVE_HUB".into(), "1".into()));
+        }
         env
+    }
+
+    // ───────────────────────── backends that survive the hub ─────────────────────────
+
+    fn run_dir(&self) -> PathBuf {
+        self.cfg.data_dir.join("run")
+    }
+
+    /// data/run/<id>.json: { pid, command, startedAt } of a running surviving backend.
+    fn pid_file(&self, id: &str) -> PathBuf {
+        self.run_dir().join(format!("{id}.json"))
+    }
+
+    fn log_files(&self, id: &str) -> [PathBuf; 2] {
+        [self.run_dir().join(format!("{id}.out.log")), self.run_dir().join(format!("{id}.err.log"))]
+    }
+
+    /// Fresh stdout/stderr files for a surviving backend, opened for appending (so the hub can empty them while
+    /// the backend writes).
+    fn open_logs(&self, id: &str) -> anyhow::Result<(std::fs::File, std::fs::File)> {
+        std::fs::create_dir_all(self.run_dir())?;
+        let open = |p: &Path| -> anyhow::Result<std::fs::File> {
+            std::fs::write(p, b"")?;
+            Ok(std::fs::OpenOptions::new().append(true).open(p)?)
+        };
+        let [out, err] = self.log_files(id);
+        Ok((open(&out)?, open(&err)?))
+    }
+
+    fn write_pid_file(&self, ext: &Arc<Ext>) {
+        let rec = {
+            let st = ext.st.lock().unwrap();
+            json!({ "pid": st.pid, "command": st.cmd_match, "startedAt": st.started_at })
+        };
+        let path = self.pid_file(&ext.id);
+        let tmp = path.with_extension("json.tmp");
+        if let Err(e) = std::fs::write(&tmp, rec.to_string()).and_then(|_| std::fs::rename(&tmp, &path)) {
+            warn!("[{}] could not write {}: {e} (a hub restart will not adopt this backend)", ext.id, path.display());
+        }
+    }
+
+    /// Follows a surviving backend's log files into the hub log: from the start for a backend just started, from
+    /// the end for an adopted one (what it wrote before belongs to the previous hub's log).
+    fn tail_logs(&self, ext: &Arc<Ext>, from_end: bool) {
+        let [out, err] = self.log_files(&ext.id);
+        let tails = vec![Tail::start(ext.clone(), out, false, from_end), Tail::start(ext.clone(), err, true, from_end)];
+        let old = std::mem::replace(&mut ext.st.lock().unwrap().tails, tails);
+        for t in old {
+            t.handle.abort();
+        }
+    }
+
+    /// Takes over a surviving backend that the previous hub left running, instead of starting a second one: its pid
+    /// file names a live process whose command line is still that backend's. It counts as starting until its
+    /// service token is back (it reconnects to this hub's router on its own); a backend that does not come back
+    /// within ADOPT_GRACE is replaced. Returns false when there is nothing to adopt.
+    async fn adopt(&self, ext: &Arc<Ext>) -> bool {
+        if !ext.st.lock().unwrap().manifest.survives_hub() {
+            return false;
+        }
+        let path = self.pid_file(&ext.id);
+        let Some(rec) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return false };
+        let pid = rec.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok()).unwrap_or(0);
+        let command = rec.get("command").and_then(Value::as_str).unwrap_or("").to_string();
+        // A pid one of this hub's own backends has now is a reused pid, not the old backend.
+        let ours = self.exts.lock().unwrap().values().any(|e| !Arc::ptr_eq(e, ext) && e.st.lock().unwrap().pid == pid);
+        let alive = pid != 0 && !command.is_empty() && !ours && crate::supervisor::pid_alive(pid).await;
+        let same = alive && crate::supervisor::command_line(pid).await.is_some_and(|c| c.contains(&command));
+        if !same {
+            let _ = std::fs::remove_file(&path);
+            return false;
+        }
+        let id = ext.id.clone();
+        self.supervisor(ext).adopt(pid);
+        {
+            let mut st = ext.st.lock().unwrap();
+            st.status = "starting".into();
+            st.pid = pid;
+            st.started_at = rec.get("startedAt").and_then(Value::as_u64).unwrap_or_else(now_ms);
+            st.stdin = None;
+            st.stderr_tail.clear();
+            st.cmd_match = command;
+        }
+        self.tail_logs(ext, true);
+        info!("[{id}] adopted the backend the previous hub left running (pid {pid})");
+        self.publish(ext).await;
+        // Already reconnected before this hub watched for it?
+        if let Ok(replies) = self.session.liveliness().get(format!("svc/{id}/*")).timeout(Duration::from_secs(2)).await {
+            if replies.recv_async().await.is_ok_and(|r| r.result().is_ok()) {
+                self.on_ready(&id);
+            }
+        }
+        let me = self.me.clone();
+        let e = ext.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(ADOPT_GRACE).await;
+            let Some(m) = me.upgrade() else { return };
+            let stuck = {
+                let st = e.st.lock().unwrap();
+                st.status == "starting" && st.pid == pid
+            };
+            if stuck {
+                warn!("[{}] the adopted backend (pid {pid}) did not reconnect within {}s; starting a fresh one", e.id, ADOPT_GRACE.as_secs());
+                if let Err(err) = m.restart(&e.id).await {
+                    error!("[{}] {err}", e.id);
+                }
+            }
+        });
+        true
     }
 
     fn on_ready(&self, id: &str) {
@@ -771,6 +951,14 @@ impl Manager {
 
     fn on_exit(&self, ext: &Arc<Ext>, e: ExitInfo) {
         let id = ext.id.clone();
+        // A surviving backend: read the rest of its output (the crash reason is in it), and forget its pid.
+        let tails = std::mem::take(&mut ext.st.lock().unwrap().tails);
+        if !tails.is_empty() {
+            for t in tails {
+                t.stop(ext);
+            }
+            let _ = std::fs::remove_file(self.pid_file(&id));
+        }
         if e.reason == Reason::Failed {
             {
                 let mut st = ext.st.lock().unwrap();
@@ -839,4 +1027,84 @@ fn enabled_value(id: &str, man: &Manifest, cfg: Option<bool>) -> bool {
         return true;
     }
     cfg.unwrap_or_else(|| man.enabled_default())
+}
+
+/// One line of a backend's output into the hub log. stderr lines are errors, except those marked "⚠ " (the Node
+/// host's console.warn), and the last ones are kept as the crash reason.
+fn log_line(ext: &Ext, line: &str, stderr: bool) {
+    if !stderr {
+        return info!("[{}] {line}", ext.id);
+    }
+    match line.strip_prefix("⚠ ") {
+        Some(w) => warn!("[{}] {w}", ext.id),
+        None => error!("[{}] {line}", ext.id),
+    }
+    let mut st = ext.st.lock().unwrap();
+    st.stderr_tail.push_back(line.to_string());
+    if st.stderr_tail.len() > 30 {
+        st.stderr_tail.pop_front();
+    }
+}
+
+/// Follows one log file of a surviving backend: complete lines go to `log_line`, the file is emptied past
+/// LOG_LIMIT, and `stop` reads what is left (a crash's last words) before the backend's exit is reported.
+struct Tail {
+    path: PathBuf,
+    stderr: bool,
+    /// The byte offset after the last complete line read.
+    offset: Arc<AtomicU64>,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl Tail {
+    fn start(ext: Arc<Ext>, path: PathBuf, stderr: bool, from_end: bool) -> Tail {
+        let start = if from_end { std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) } else { 0 };
+        let offset = Arc::new(AtomicU64::new(start));
+        let (p, o) = (path.clone(), offset.clone());
+        let handle = tokio::spawn(async move {
+            loop {
+                let read = Tail::read(&ext, &p, stderr, &o, false);
+                if o.load(Ordering::Relaxed) > LOG_LIMIT {
+                    // The backend appends, so its next line lands at the start of the emptied file.
+                    if std::fs::OpenOptions::new().write(true).open(&p).and_then(|f| f.set_len(0)).is_ok() {
+                        o.store(0, Ordering::Relaxed);
+                    }
+                }
+                if !read {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+        });
+        Tail { path, stderr, offset, handle }
+    }
+
+    /// Logs the complete lines after `offset` (with `all`, a last unterminated one too); false when there was none.
+    fn read(ext: &Ext, path: &Path, stderr: bool, offset: &AtomicU64, all: bool) -> bool {
+        use std::io::{Read, Seek, SeekFrom};
+        let at = offset.load(Ordering::Relaxed);
+        let Ok(mut f) = std::fs::File::open(path) else { return false };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        if len < at {
+            offset.store(0, Ordering::Relaxed); // emptied by someone else: start over
+            return false;
+        }
+        let mut buf = Vec::new();
+        if f.seek(SeekFrom::Start(at)).is_err() || f.take(1 << 20).read_to_end(&mut buf).is_err() || buf.is_empty() {
+            return false;
+        }
+        let end = if all { buf.len() } else { buf.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1) };
+        if end == 0 {
+            return false;
+        }
+        for line in String::from_utf8_lossy(&buf[..end]).lines() {
+            log_line(ext, line, stderr);
+        }
+        offset.store(at + end as u64, Ordering::Relaxed);
+        true
+    }
+
+    fn stop(self, ext: &Ext) {
+        self.handle.abort();
+        while Tail::read(ext, &self.path, self.stderr, &self.offset, true) {}
+    }
 }

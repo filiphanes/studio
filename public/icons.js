@@ -65,7 +65,7 @@ const ICONS = {
   stop: '<rect x="6" y="6" width="12" height="12" fill="currentColor" stroke="none"/>',
   record: '<circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/>',
   refresh: '<path d="M21 4v6h-6"/><path d="M20.5 9A8.5 8.5 0 1 1 18 4.7"/>',
-  reset: '<path d="M4 4v6h6"/><path d="M4.5 9A8.5 8.5 0 1 1 7 4.7"/>',
+  reset: '<path d="M3.5 12A8.5 8.5 0 1 0 6 6L3 9"/><path d="M3 4v5h5"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-4"/>',
   redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h4"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 15H6L5 6M10 11v6M14 11v6"/>',

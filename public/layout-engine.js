@@ -85,10 +85,33 @@ export class LayoutEngine {
           if (!s.isConnected) continue;
           s.classList.remove('compact');
           if (s.scrollWidth > s.clientWidth + 1) s.classList.add('compact');
+          this.#edges(s);
         }
         this.#fitPending.clear();
       });
     this.#fitPending.add(slot);
+  }
+
+  /** Still too wide when compact: the slot scrolls, and a fade on the hidden side says there is more. */
+  #edges(slot) {
+    const max = slot.scrollWidth - slot.clientWidth;
+    slot.classList.toggle('more-left', max > 1 && slot.scrollLeft > 1);
+    slot.classList.toggle('more-right', max > 1 && slot.scrollLeft < max - 1);
+  }
+
+  #toolbarSlot() {
+    const slot = div({ class: 'pane-toolbar-slot', onscroll: () => this.#edges(slot) });
+    // A mouse wheel has no sideways axis: over an overflowing header it scrolls the items across.
+    slot.addEventListener(
+      'wheel',
+      (e) => {
+        if (slot.scrollWidth <= slot.clientWidth + 1 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+        e.preventDefault();
+        slot.scrollLeft += e.deltaY;
+      },
+      { passive: false },
+    );
+    return slot;
   }
 
   constructor(root, opts) {
@@ -149,6 +172,11 @@ export class LayoutEngine {
     const v = !!locked;
     if (this.locked === v) return;
     this.locked = v;
+    for (const host of this.hosts.values()) {
+      if (host.status !== 'missing') continue;
+      this.#unmount(host);
+      this.#mount(host);
+    }
     this.render();
   }
 
@@ -157,7 +185,8 @@ export class LayoutEngine {
     for (const host of this.hosts.values()) {
       const def = this.opts.getPanelDef(host.panelId);
       const stale = def && (def.rev ?? null) !== host.rev;
-      if ((!def && host.status !== 'missing') || (def && host.status === 'missing') || stale) {
+      // A missing card is rebuilt on every catalog change too: its reason and actions follow the extension's state.
+      if (!def || host.status === 'missing' || stale) {
         this.#unmount(host);
         this.#mount(host);
       }
@@ -505,7 +534,7 @@ export class LayoutEngine {
       node.activePanel,
       ...node.tabs.map((t) => {
         const def = this.opts.getPanelDef(t.panel);
-        return `${t.id}:${t.panel}:${def?.title ?? ''}:${def?.icon ?? ''}`;
+        return `${t.id}:${t.panel}:${def?.title ?? (t.panel != null ? this.#missingLabel(t.panel) : '')}:${def?.icon ?? ''}`;
       }),
     ].join('\u0001');
     if (meta.sig !== sig) {
@@ -570,6 +599,11 @@ export class LayoutEngine {
    * job is in the same place whatever extension offers it; a panel without a role falls into its extension's
    * group at the end. The extension stays visible as the item's hint.
    */
+  /** The extension as a menu item's hint, unless the panel already carries its name ("Bible · Bible"). */
+  #extHint(d) {
+    return d.role && d.group && d.group !== d.title ? d.group : null;
+  }
+
   #groups() {
     const groups = new Map(ROLES.map((r) => [t(`role.${r}`), []]));
     for (const def of this.opts.getPanels()) {
@@ -599,9 +633,27 @@ export class LayoutEngine {
       },
       ...[...this.#groups()].flatMap(([g, defs]) => [
         { group: g },
-        ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: d.role ? d.group : null, title: d.description ?? '', active: d.id === tab.panel, disabled: locked, onClick: () => this.setPanel(node.id, tab.id, d.id) })),
+        ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: this.#extHint(d), title: d.description ?? '', active: d.id === tab.panel, disabled: locked, onClick: () => this.setPanel(node.id, tab.id, d.id) })),
       ]),
     ];
+  }
+
+  #openStackMenu(e, node) {
+    openMenu(
+      e.currentTarget,
+      node.tabs.map((tab, i) => {
+        const def = this.opts.getPanelDef(tab.panel);
+        const unknown = !def && tab.panel != null;
+        return {
+          icon: def?.icon ?? (unknown ? 'panel' : 'empty'),
+          label: def?.title ?? (unknown ? t('engine.unavailable', { id: this.#missingLabel(tab.panel) }) : t('engine.emptyTab')),
+          hint: `${i + 1}`,
+          active: tab.id === node.activePanel,
+          onClick: () => this.activateTab(node.id, tab.id),
+        };
+      }),
+      { fromKeyboard: e.detail === 0 },
+    );
   }
 
   #openMenu(e, node, tab, anchor = e.currentTarget) {
@@ -623,6 +675,11 @@ export class LayoutEngine {
     setTimeout(show, 500); // no release follows (touch long-press, synthetic events): open anyway
   }
 
+  /** The header/tab label of a panel the catalog does not offer: its own name when known, else its id. */
+  #missingLabel(panelId) {
+    return this.opts.describeMissing?.(panelId)?.title ?? panelId;
+  }
+
   #panelMenu(node, active) {
     const def = this.opts.getPanelDef(active.panel);
     const unknown = !def && active.panel != null; // null = the empty pane's picker
@@ -636,13 +693,13 @@ export class LayoutEngine {
         onclick: open,
       },
       span({ class: 'pm-ico' }, iconEl(def?.icon ?? (unknown ? 'panel' : 'empty'), { size: 13 })),
-      span({ class: 'pm-title' }, def?.title ?? (unknown ? t('engine.unavailable', { id: active.panel }) : t('engine.emptyTab'))),
+      span({ class: 'pm-title' }, def?.title ?? (unknown ? t('engine.unavailable', { id: this.#missingLabel(active.panel) }) : t('engine.emptyTab'))),
     );
   }
 
   #paneHeader(node, active) {
     const idx = node.tabs.indexOf(active);
-    if (this.mode === 'tabs') return div({ class: 'pane-header' }, div({ class: 'pane-toolbar-slot' }));
+    if (this.mode === 'tabs') return div({ class: 'pane-header' }, this.#toolbarSlot());
     return div(
       { class: 'pane-header' },
       div(
@@ -650,12 +707,19 @@ export class LayoutEngine {
         this.#panelMenu(node, active),
         node.tabs.length > 1
           ? button(
-              { class: 'hdr-btn tab-cycle', title: t('engine.cycle'), onclick: () => this.activateTab(node.id, node.tabs[(idx + 1) % node.tabs.length].id) },
+              {
+                class: 'hdr-btn tab-cycle',
+                title: t('engine.stacked', { n: node.tabs.length }),
+                'aria-haspopup': 'menu',
+                // The panels stacked in this area, by name: tiling shows one at a time, so the list is how the
+                // others are found (the cycle commands, nextTab/prevTab, still step through them by key).
+                onclick: (e) => this.#openStackMenu(e, node),
+              },
               `${idx + 1}/${node.tabs.length}`,
             )
           : null,
       ),
-      div({ class: 'pane-toolbar-slot' }),
+      this.#toolbarSlot(),
     );
   }
 
@@ -664,7 +728,7 @@ export class LayoutEngine {
     const tabs = node.tabs.map((tab, i) => {
       const def = this.opts.getPanelDef(tab.panel);
       const unknown = !def && tab.panel != null; // null = the empty pane's picker
-      const label = def?.title ?? (unknown ? tab.panel : t('engine.emptyTab'));
+      const label = def?.title ?? (unknown ? t('engine.unavailable', { id: this.#missingLabel(tab.panel) }) : t('engine.emptyTab'));
       const tabEl = div(
         {
           class: cx('tab', tab === active && 'active', unknown && 'missing'),
@@ -783,7 +847,7 @@ export class LayoutEngine {
     if (this.locked) return;
     openMenu(
       anchor,
-      [...this.#groups()].flatMap(([g, defs]) => [{ group: g }, ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: d.role ? d.group : null, title: d.description ?? '', onClick: () => onPick(d.id) }))]),
+      [...this.#groups()].flatMap(([g, defs]) => [{ group: g }, ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: this.#extHint(d), title: d.description ?? '', onClick: () => onPick(d.id) }))]),
       { fromKeyboard },
     );
   }
@@ -886,12 +950,19 @@ export class LayoutEngine {
     if (!def) {
       host.status = 'missing';
       host.rev = null;
+      // The page says why (a disabled extension, one not installed…) and offers the fix; replacing the panel is
+      // the last resort, since it edits the layout every station shares.
+      const why = this.opts.describeMissing?.(host.panelId) ?? null;
+      const actions = (why?.actions ?? []).map((a) =>
+        button({ type: 'button', class: cx('sc-btn sc-btn-sm', a.primary && 'sc-btn-primary'), onclick: a.onClick }, a.label),
+      );
       host.el.replaceChildren(
         this.#card(
           'missing',
           t('engine.missingTitle'),
-          t('engine.missingMsg', { id: host.panelId }),
-          button({ class: 'sc-btn sc-btn-sm', onclick: () => this.#replaceWithEmpty(host) }, t('engine.choose')),
+          why?.message ?? t('engine.missingMsg', { id: host.panelId }),
+          ...actions,
+          button({ type: 'button', class: 'sc-btn sc-btn-sm sc-btn-ghost', disabled: this.locked, title: this.locked ? t('engine.lockedHint') : '', onclick: () => this.#replaceWithEmpty(host) }, t('engine.choose')),
         ),
       );
       return;

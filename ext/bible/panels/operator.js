@@ -33,7 +33,7 @@ const CSS = `
 .scr-tally[hidden] { display:none; }
 .scr-chip { flex:none; min-width:22px; text-align:center; font:600 11.5px var(--mono); color:var(--text-dim); background:var(--bg-deep); }
 .scr-chip:hover { color:var(--text); background:var(--panel-2); }
-.scr-chip.is-active { background:var(--accent); color:#fff; }
+.scr-chip.is-active { background:var(--accent-fill); color:#fff; }
 .scr-chip:focus-visible { outline:2px solid var(--accent); }
 .scr-books { display:flex; flex-wrap:wrap; gap:0; padding:6px; }
 .scr-books .scr-chip { font-family:var(--sans); padding:0 7px; }

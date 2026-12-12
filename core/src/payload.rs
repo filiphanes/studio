@@ -66,7 +66,7 @@ pub fn text(data: &[u8], encoding: &Encoding) -> String {
 }
 
 /// A stored value as JSON text: a plain-text value written by another client becomes a string. Runs at trust
-/// boundaries (state.json saves and restores), never per delivery.
+/// boundaries (restores from data/state/), never per delivery.
 pub fn as_json(data: &[u8]) -> Value {
     if data.is_empty() {
         return Value::Null;

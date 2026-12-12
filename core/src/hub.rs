@@ -101,7 +101,7 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
     let kv = Kv::new(session.clone());
     kv.track().await?;
 
-    let pers = Persist::new(cfg.data_dir.join("state.json"), cfg.save_every, kv.clone());
+    let pers = Persist::new(cfg.data_dir.join("state"), cfg.save_every, kv.clone());
     let ext = Manager::new(cfg.clone(), kv.clone(), pers.clone());
     pers.load().await;
     if let Ok(Value::Object(layouts)) = serde_json::from_str::<Value>(crate::control::DEFAULT_LAYOUTS) {

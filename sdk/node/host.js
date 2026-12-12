@@ -3,11 +3,16 @@
  * `activate(ctx)` (`deactivate(ctx)` is optional). `ctx` services: bus, kv, params, channels, events, files,
  * commands, config/env, log/warn, createPresenter; session/onSession for direct Zenoh access. Lifecycle: the liveliness token `svc/<id>/<zid>` (the service name) once
  * activated, then shutdown on a put to `ext/<id>/shutdown`, SIGTERM or stdin EOF.
+ * A backend whose manifest says `"survivesHub": true` (the hub sets STUDIO_SURVIVE_HUB=1) keeps running on stdin EOF:
+ * the hub died, the bus reconnects to the next one, which adopts this process; once that hub's storage is up (its
+ * service token svc/studio-hub/<zid>), the backend writes its read-only outputs again, since the new KV holds only
+ * what was saved to disk.
  * The full backend contract: README "Writing an extension".
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { format } from 'node:util';
 import { BusClient } from '../../public/bus-client.js';
 import { NativeSession } from './zenoh/session.js';
 import { createCommands } from './commands.js';
@@ -16,6 +21,9 @@ import { backendFiles } from './files.js';
 import { createChannels } from './channels.js';
 import { createParams } from './params.js';
 import { createPresenter } from './presenter.js';
+
+// The hub logs stderr as errors (✖) and a stderr line starting with "⚠ " as a warning: console.warn tags each of its lines.
+console.warn = (...args) => void process.stderr.write(`${format(...args).replace(/^/gm, '⚠ ')}\n`);
 
 const info = JSON.parse(process.env.STUDIO_EXTENSION || '{}');
 // The link to the hub's router: the native Zenoh client (sdk/node/zenoh) over UDP when the hub listens on UDP,
@@ -80,7 +88,22 @@ try {
   /* no manifest */
 }
 const properties = declared.properties ?? {};
+
+// Surviving the hub: when another hub's storage appears (a new svc/studio-hub/<zid> token, declared once it is up),
+// write the read-only outputs again. Only the owner writes those, through params, so its last values are the truth,
+// and the new storage holds only what was saved to disk.
+const survives = process.env.STUDIO_SURVIVE_HUB === '1';
 const params = createParams({ id: info.id, kv: rawKv, events, properties, warn: (...a) => console.warn(...a) });
+if (survives) {
+  let hub = null;
+  bus.alive('svc/studio-hub/*', (key, alive) => {
+    if (!alive) return;
+    const restarted = hub !== null && key !== hub;
+    hub = key;
+    if (restarted)
+      params.rewriteOutputs().then((n) => n && console.log(`a new hub is up: wrote ${n} read-only output(s) again`));
+  });
+}
 
 /**
  * The Zenoh session under ctx.bus (the native one, over the link STUDIO_BUS_LINK picks), for a backend whose hot path
@@ -147,8 +170,10 @@ async function shutdown(code = 0) {
 
 process.on('SIGTERM', () => shutdown(0));
 process.on('SIGINT', () => {}); // the hub coordinates shutdown
-process.stdin.on('end', () => shutdown(0)); // the hub closed our stdin, or went away
-process.stdin.on('error', () => shutdown(0));
+// The hub closed our stdin, or went away. A surviving backend stays on air: the hub stops it with ext/<id>/shutdown.
+const hubGone = () => (survives ? console.log('the hub is gone: staying up for the next one') : shutdown(0));
+process.stdin.on('end', hubGone);
+process.stdin.on('error', hubGone);
 process.stdin.resume();
 bus.subscribe(`ext/${info.id}/shutdown`, () => shutdown(0));
 
