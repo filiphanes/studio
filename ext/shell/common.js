@@ -13,7 +13,7 @@ export const fmtDuration = (ms) => {
   return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
 };
 
-export const STATUS_CLASS = { running: 'ok', starting: 'info', restarting: 'warn', crashed: 'err', stopped: '', disabled: '', 'ui-only': 'info', remote: 'ok', offline: 'warn', pending: 'warn' };
+export const STATUS_CLASS = { running: 'ok', starting: 'info', restarting: 'warn', crashed: 'err', stopped: '', disabled: '', 'ui-only': 'info', remote: 'ok', elsewhere: '', offline: 'warn', pending: 'warn' };
 export const statusInfo = (s) => [STATUS_CLASS[s] ?? '', s in STATUS_CLASS ? t(`status.${s}`) : String(s ?? '?').toUpperCase()];
-export const STATUS_RANK = { pending: -1, running: 0, remote: 0, starting: 1, restarting: 2, crashed: 3, offline: 3, stopped: 4, disabled: 5, 'ui-only': 6 };
+export const STATUS_RANK = { pending: -1, running: 0, remote: 0, starting: 1, restarting: 2, crashed: 3, offline: 3, stopped: 4, disabled: 5, 'ui-only': 6, elsewhere: 6 };
 

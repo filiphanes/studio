@@ -16,6 +16,7 @@ mod http;
 mod hub;
 mod keyexpr;
 mod kv;
+mod launch;
 mod log;
 mod manifest;
 mod mdns;

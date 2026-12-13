@@ -2,18 +2,21 @@
  * the event queue, the tick loop and the Art-Net/sACN output (see host.h).
  *
  * Started by the hub with STUDIO_EXTENSION (JSON: id, version, dir,
- * config), STUDIO_ZENOH_URL, STUDIO_NAMESPACE, STUDIO_FILES_DIR,
- * STUDIO_FILES_TOKEN, STUDIO_HTTP_URL and STUDIO_NAME (its agent's name).
+ * config), STUDIO_ZENOH_URL, STUDIO_NAMESPACE and STUDIO_NAME (its agent's
+ * name). Its files (show files, GDTF, artwork) are the agents', over the bus
+ * (files.c).
  * Stops on a put to ext/dmx/@shutdown naming this process ({ pid, agent }),
  * SIGTERM or SIGINT. It outlives its agent (docs/MESH.md "Local launch"): it
  * holds run/<agent>/dmx/<pid>, so the agent's next run adopts it, and
- * hub_watch writes every key it holds again when a new agent is up.
+ * when a new agent is up it writes every key it holds again and deletes the
+ * stored ones it no longer holds (hub_watch lists them, EV_HUB decides).
  *
  * One engine per show: every agent with dmx enabled starts one, and the
  * first holds dmx/@engine/<zid>. One that finds the token taken stays inert
  * (no output, no keys, no queryables) until it is stopped, instead of
  * sending the same universes twice. */
 #include "host.h"
+#include "description.h"
 #include "artnet.h"
 #include "sacn.h"
 
@@ -36,6 +39,7 @@ typedef struct ev {
     uint64_t  rev;
     int       del;
     z_owned_query_t q;
+    int64_t   due;          /* a scheduled command: when it runs (mono_us) */
     struct ev *next;
 } ev_t;
 
@@ -198,13 +202,79 @@ static void on_query(z_loaned_query_t *q, void *arg)
 
 static void on_signal(int sig) { (void)sig; H.stop = 1; }
 
+/* The keys the dmx domain's storages hold ([<ns>/]dmx/(everything)), newline-separated, read off the output
+   thread; NULL when no storage answers. */
+static char *stored_keys(size_t *len)
+{
+    *len = 0;
+    char sel[128];
+    ns_key(sel, sizeof sel, "dmx/**");
+    z_view_keyexpr_t ke;
+    z_view_keyexpr_from_str(&ke, sel);
+    z_get_options_t opts;
+    z_get_options_default(&opts);
+    opts.timeout_ms = 5000;
+    opts.consolidation = z_query_consolidation_none();
+    z_owned_closure_reply_t closure;
+    z_owned_fifo_handler_reply_t handler;
+    z_fifo_channel_reply_new(&closure, &handler, 256);
+    if (z_get(z_loan(H.session), z_loan(ke), "", z_move(closure), &opts) < 0) {
+        z_drop(z_move(handler));
+        return NULL;
+    }
+    size_t cap = 4096;
+    char *out = malloc(cap);
+    out[0] = 0;
+    int answered = 0;
+    z_owned_reply_t reply;
+    while (z_recv(z_loan(handler), &reply) == Z_OK) {
+        if (z_reply_is_ok(z_loan(reply))) {
+            answered = 1;
+            char *full = view_str(z_sample_keyexpr(z_reply_ok(z_loan(reply))));
+            const char *key = local_key(full);
+            size_t kl = strlen(key);
+            if (!strncmp(key, "dmx/", 4)) {
+                while (*len + kl + 2 > cap) out = realloc(out, cap *= 2);
+                memcpy(out + *len, key, kl);
+                *len += kl;
+                out[(*len)++] = '\n';
+                out[*len] = 0;
+            }
+            free(full);
+        }
+        z_drop(z_move(reply));
+    }
+    z_drop(z_move(handler));
+    if (!answered) { free(out); *len = 0; return NULL; }
+    return out;
+}
+
 /* Off the output thread, so a hub that is down never stalls a DMX frame: every
    second, which hub is up (a new one gets the outputs again, EV_HUB); every
    15 s, a hub clock sample. Requests time out in 500 ms, so a stop is quick. */
+/* catalog/<id> says admitted (on_catalog): set from the Zenoh thread, read by hub_watch. */
+static volatile int g_admitted;
+
+static void on_catalog(z_loaned_sample_t *s, void *arg)
+{
+    (void)arg;
+    int admitted = 0;
+    if (z_sample_kind(s) == Z_SAMPLE_KIND_PUT) {
+        size_t len;
+        char *json = bytes_str(z_sample_payload(s), &len);
+        yyjson_doc *d = yyjson_read(json, len, 0);
+        admitted = d && jbool(yyjson_doc_get_root(d), "admitted", 0);
+        if (d) yyjson_doc_free(d);
+        free(json);
+    }
+    g_admitted = admitted;
+}
+
 static void *hub_watch(void *arg)
 {
     (void)arg;
     char seen[160] = "", now[160];
+    int admitted = 0;
     int64_t clock_at = mono_us() + 15 * 1000000LL;
     while (!H.stop) {
         if (hub_token(now, sizeof now)) {
@@ -212,10 +282,21 @@ static void *hub_watch(void *arg)
                 hub_clock_sample(3, 500);
                 ev_t *e = calloc(1, sizeof *e);
                 e->type = EV_HUB;
+                e->payload = stored_keys(&e->len); /* what the storages hold: the main thread drops what it does not */
                 push(e);
             }
             snprintf(seen, sizeof seen, "%s", now);
         }
+        /* Admitted while running (docs/MESH.md "Self-description"): what it wrote before any agent stored the
+           dmx domain was lost, so it writes every key again, the way it does for a new hub. */
+        if (g_admitted && !admitted) {
+            ev_t *e = calloc(1, sizeof *e);
+            e->type = EV_HUB;
+            e->del = 1; /* the reason, for the log */
+            e->payload = stored_keys(&e->len);
+            push(e);
+        }
+        admitted = g_admitted;
         if (!H.stop && mono_us() >= clock_at) {
             hub_clock_sample(1, 500);
             clock_at = mono_us() + 15 * 1000000LL;
@@ -414,15 +495,17 @@ static int read_env(void)
     const char *ext = getenv("STUDIO_EXTENSION");
     const char *ns = env("STUDIO_NAMESPACE", "");
     snprintf(H.ns, sizeof H.ns, "%s", ns);
-    snprintf(H.files_dir, sizeof H.files_dir, "%s", env("STUDIO_FILES_DIR", "files"));
-    snprintf(H.http_url, sizeof H.http_url, "%s", env("STUDIO_HTTP_URL", "http://127.0.0.1:8080"));
-    snprintf(H.files_token, sizeof H.files_token, "%s", env("STUDIO_FILES_TOKEN", ""));
     snprintf(H.version, sizeof H.version, "0.0.0");
     H.tick_hz = 44;
     H.compile_ms = 50;
     H.artnet_on = H.sacn_on = 1;
-    yyjson_doc *d = ext ? yyjson_read(ext, strlen(ext), 0) : NULL;
-    if (!d) { LOG("STUDIO_EXTENSION is missing: dmx-host is started by the studio hub"); return -1; }
+    /* Not started by an agent (a service, docs/MESH.md "Self-description"): no folder, the files it carries. */
+    if (!ext) {
+        H.ext_dir[0] = 0;
+        return 0;
+    }
+    yyjson_doc *d = yyjson_read(ext, strlen(ext), 0);
+    if (!d) { LOG("STUDIO_EXTENSION is not JSON"); return -1; }
     yyjson_val *r = yyjson_doc_get_root(d);
     snprintf(H.ext_dir, sizeof H.ext_dir, "%s", jstr(r, "dir", "."));
     snprintf(H.version, sizeof H.version, "%s", jstr(r, "version", "0.0.0"));
@@ -434,6 +517,25 @@ static int read_env(void)
     H.sacn_on = jbool(c, "sacn", 1);
     yyjson_doc_free(d);
     return 0;
+}
+
+/* ── scheduled commands (startAt): kept by due time, run by the main loop ── */
+static ev_t *g_sched;
+
+/* Keeps a command that runs later; 0 when it runs now. A refusal was answered: the event is done. */
+static int scheduled(ev_t *e)
+{
+    if (e->type != EV_QUERY) return 0;
+    double ahead;
+    int when = cmd_when(e->key, e->params, &e->q, &ahead);
+    if (when == 0) return 0;
+    if (when < 0) { z_drop(z_move(e->q)); ev_free(e); return 1; }
+    e->due = mono_us() + (int64_t)(ahead * 1000);
+    ev_t **at = &g_sched;
+    while (*at && (*at)->due <= e->due) at = &(*at)->next;
+    e->next = *at;
+    *at = e;
+    return 1;
 }
 
 /* ── main ───────────────────────────────────────────────────────────── */
@@ -456,9 +558,22 @@ static void handle(ev_t *e)
         z_drop(z_move(e->q));
         break;
     case EV_HUB: {
-        int n = 0;
+        int n = 0, gone = 0;
         kv_each("dmx/", rewrite_key, &n);
-        LOG("a new hub is up: wrote %d key(s) again", n);
+        /* A stored key this process no longer holds was deleted while no storage saw it (the agent was down): this
+           process is its only writer, so it goes. No answer from the storages: nothing is deleted. */
+        for (char *k = e->payload; k && *k;) {
+            char *nl = strchr(k, '\n');
+            if (nl) *nl = 0;
+            entry_t *held = kv_find(k);
+            if (!held || !held->raw) {
+                kv_delete_own(k);
+                gone++;
+            }
+            if (!nl) break;
+            k = nl + 1;
+        }
+        LOG("%s: wrote %d key(s) again, removed %d it no longer holds", e->del ? "admitted" : "a new hub is up", n, gone);
         break;
     }
     default: break;
@@ -480,9 +595,20 @@ int main(void)
     pthread_cond_init(&g_cv, NULL);
 #endif
     if (read_env() < 0) return 2;
-    char mpath[1100], err[300];
-    snprintf(mpath, sizeof mpath, "%s/manifest.json", H.ext_dir);
-    if (schema_load(mpath, err, sizeof err) < 0) { LOG("%s", err); return 2; }
+    char err[300];
+    {
+        size_t mlen = 0;
+        char *mjson = ext_file("manifest.json", &mlen);
+        int rc = schema_load("manifest.json", mjson, mlen, err, sizeof err);
+        free(mjson);
+        if (rc < 0) { LOG("%s", err); return 2; }
+    }
+    if (!H.ext_dir[0]) {
+        yyjson_doc *info = yyjson_read(DESC_INFO, strlen(DESC_INFO), 0);
+        snprintf(H.version, sizeof H.version, "%s", jstr(info ? yyjson_doc_get_root(info) : NULL, "version", "0.0.0"));
+        if (info) yyjson_doc_free(info);
+        LOG("no STUDIO_EXTENSION: running from the files it carries (%s %s)", DESC_ID, H.version);
+    }
 
     const char *url = env("STUDIO_ZENOH_URL", "tcp/127.0.0.1:7447");
     z_owned_config_t cfg;
@@ -513,6 +639,8 @@ int main(void)
         z_view_keyexpr_t rke;
         if (z_view_keyexpr_from_str(&rke, nrk) == 0 && z_liveliness_declare_token(z_loan(H.session), &g_run, z_loan(rke), NULL) == 0) g_have_run = 1;
     }
+    /* What it is, at once (describe.c): an agent without the folder installed can list it. */
+    describe_serve();
 
     /* One engine per show: another engine's dmx/@engine/<zid> means this one
        stays inert until it is stopped (a put naming it, a signal). */
@@ -523,6 +651,7 @@ int main(void)
             subscribe("ext/dmx/@shutdown", on_shutdown);
             while (!H.stop) { ev_t *e = pop_until(mono_us() + 1000000); if (e) ev_free(e); }
             if (g_have_run) z_liveliness_undeclare_token(z_move(g_run));
+            describe_stop();
             for (int i = 0; i < g_nsubs; i++) z_undeclare_subscriber(z_move(g_subs[i]));
             z_drop(z_move(H.session));
             return 0;
@@ -548,6 +677,11 @@ int main(void)
 
     subscribe("ext/dmx/@shutdown", on_shutdown);
     subscribe("dmx/timecode/@qf", on_qf);
+    {
+        char ck[96];
+        snprintf(ck, sizeof ck, "catalog/%s", DESC_ID);
+        subscribe(ck, on_catalog);
+    }
     static const char *cmds[] = { "go", "back", "off", "release", "blackout", "save", "load" };
     for (size_t i = 0; i < sizeof cmds / sizeof *cmds; i++) {
         char k[64];
@@ -572,15 +706,26 @@ int main(void)
     z_view_keyexpr_t tke;
     z_view_keyexpr_from_str(&tke, ntok);
     if (z_liveliness_declare_token(z_loan(H.session), &g_token, z_loan(tke), NULL) == 0) g_have_token = 1;
+    describe_ready();
     LOG("dmx-host %s up (%s, tick %.0f Hz)", H.version, url, H.tick_hz);
 
     int64_t period = (int64_t)(1e6 / H.tick_hz);
     int64_t next = mono_us(), last = next;
     while (!H.stop) {
-        ev_t *e = pop_until(next);
-        if (e) { handle(e); ev_free(e); continue; }
+        ev_t *e = pop_until(g_sched && g_sched->due < next ? g_sched->due : next);
+        if (e) {
+            if (!scheduled(e)) { handle(e); ev_free(e); }
+            continue;
+        }
         if (H.stop) break;
         int64_t now = mono_us();
+        while (g_sched && g_sched->due <= now) {
+            ev_t *s = g_sched;
+            g_sched = s->next;
+            s->next = NULL;
+            handle(s);
+            ev_free(s);
+        }
         if (now < next) continue;
         tree_frame(H.tree, (uint64_t)(now - last), now);
         last = now;
@@ -593,6 +738,12 @@ int main(void)
     LOG("stopping");
     pthread_join(hub_th, NULL); /* its requests use the session dropped below */
     /* answer what is still queued, so no caller waits for a timeout */
+    while (g_sched) {
+        ev_t *s = g_sched;
+        g_sched = s->next;
+        z_drop(z_move(s->q));
+        ev_free(s);
+    }
     for (ev_t *e; (e = pop_until(0));) {
         if (e->type == EV_QUERY) z_drop(z_move(e->q));
         ev_free(e);
@@ -600,6 +751,7 @@ int main(void)
     if (g_have_token) z_liveliness_undeclare_token(z_move(g_token));
     if (g_have_engine) z_liveliness_undeclare_token(z_move(g_engine));
     if (g_have_run) z_liveliness_undeclare_token(z_move(g_run));
+    describe_stop();
     for (int i = 0; i < g_nqables; i++) z_undeclare_queryable(z_move(g_qables[i]));
     for (int i = 0; i < g_nsubs; i++) z_undeclare_subscriber(z_move(g_subs[i]));
     if (g_art) artnet_destroy(g_art);

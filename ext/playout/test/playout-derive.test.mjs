@@ -80,7 +80,7 @@ test('the desired keys are one producer, one channel and its runtime groups', ()
   const { entries, problems } = desiredKeys(base(), OPTS);
   assert.deepEqual(problems, []);
   const producer = entries.get('gst/producer/ly=main=10=a').value;
-  assert.equal(producer.pipeline, 'uridecodebin3 uri="file:///studio/files/ograf/media/clip.mp4"');
+  assert.equal(producer.pipeline, 'uridecodebin3 uri="studio-file:ograf/media/clip.mp4"');
   assert.equal(producer.has_video, true);
   assert.equal(producer.has_audio, true);
   assert.equal(entries.get('gst/producer/ly=main=10=a/transport').value.file, 'ograf/media/clip.mp4');
@@ -100,7 +100,7 @@ test('a media input follows its channel: a producer, its transport and its fader
   const live = at({ file: '/files/ograf/media/clip.mp4', paused: false, position: 0, startedAt: 0, loop: false, start: 0, end: 0 }, 1200);
   const { entries, problems } = desiredKeys(base({ 'playout/input/playback': input, 'media/main/live': live }), OPTS);
   assert.deepEqual(problems, []);
-  assert.equal(entries.get('gst/producer/in=playback').value.pipeline, 'uridecodebin3 uri="file:///studio/files/ograf/media/clip.mp4"');
+  assert.equal(entries.get('gst/producer/in=playback').value.pipeline, 'uridecodebin3 uri="studio-file:ograf/media/clip.mp4"');
   assert.equal(entries.get('gst/producer/in=playback/transport').value.file, '/files/ograf/media/clip.mp4');
   assert.equal(entries.get('gst/producer/in=playback/volume').value, 1);
   const empty = desiredKeys(base({ 'playout/input/playback': input, 'media/main/live': at({ ...live.value, file: null }, 1200) }), OPTS);

@@ -4,6 +4,8 @@ Lighting control: a DMX show engine (fixtures, groups, presets, cuelists, effect
 
 - **Backend:** `dmx-host`, a C executable (`engine/`) on [zenoh-pico](https://github.com/eclipse-zenoh/zenoh-pico) 1.10.2. It is a native client of the hub's router, like `gst-host`, and the same C core can run on an ESP32 or RPi node. Build it with `node ext/dmx/install.mjs`, which writes `bin/<os>-<arch>/dmx-host` (gitignored). The extension is off until an operator enables it.
 - **One engine per show:** `dmx-host` holds the liveliness token `dmx/@engine/<zid>`. A second one (another agent with dmx enabled) finds it taken, logs it and stays inert, with no output, keys or queryables, until it is stopped. It stops only on a put to `ext/dmx/@shutdown` that names its pid and agent (`STUDIO_NAME`).
+- **Describing itself:** the binary carries this folder (the Makefile generates `.build/description.c` with `sdk/node/describe-bundle.mjs`), and `host/describe.c` answers `dmx/@info`, `dmx/@manifest` and `dmx/@ui/**` and holds `node/dmx/<zid>` once ready. Run as a service, with no agent starting it and no folder installed on any agent, it is listed as pending until an operator admits it (docs/MESH.md "Self-description"), and then writes its keys again. Without `STUDIO_EXTENSION` (set only by an agent) it reads its manifest and demo show from those copies too; `STUDIO_ZENOH_URL` and `STUDIO_NAMESPACE` are read as when an agent starts it.
+- **Files on the agents:** show files, GDTF files and artwork are the agents' `files/dmx/`, reached over the bus (`@files/<agent>`, docs/MESH.md "Files"; `host/files.c`), never this machine's disk. A file is read from the agent with the newest copy, `dmx/@shows` lists every agent's `shows/`, and a write goes to the engine's own agent (`STUDIO_NAME`), or to every agent when it runs as a service with none. So dmx-host runs on any machine of the show, and every agent has a `dmx` file namespace once the node is admitted.
 - **Panels:** plain ES modules in `panels/`. They render live DMX from a **local WASM copy of the engine** (`lib/show.wasm`, built from `engine/src` with `engine/build_wasm.sh`, which needs zig ≥ 0.14). The mirror is fed by the same KV records as the backend, so no 512-channel frames ever cross the network.
 
 ## State (KV, all under `dmx/`)
@@ -69,12 +71,16 @@ Enums are lowercase strings:
 | `dmx.off` | `{ cuelist? }` | release the cuelist (`current` = 0) |
 | `dmx.release` | none | clear the programmer |
 | `dmx.blackout` | `true`/`false`, none toggles | `dmx/blackout` |
-| `dmx.save` | `{ name }` | write the show to `files/dmx/shows/<name>.show.json` |
+| `dmx.save` | `{ name }` | write the show to `files/dmx/shows/<name>.show.json` on the agents |
 | `dmx.load` | `{ name }` | replace the show with that file (`demo` loads the bundled demo show) |
+
+Any command can be scheduled: `startAt=<hub ms>` in the request's parameters runs it at that instant of the hub
+clock, and the reply comes then. The output thread keeps sending frames meanwhile. A time already past runs at once;
+one more than 60 s ahead is refused (400). The argument is checked when the command runs.
 
 Queries (`ctx.bus.request`):
 - `dmx/@import` `{ file }` (`gdtf/<name>.gdtf` or `<name>.gdtf`) imports a GDTF fixture definition uploaded to `files/dmx/gdtf/`. It answers `{ fixtureTypes: [id] }`, writes the new family, channel-type and fixture-type records, and extracts the artwork (thumbnail, gobo images) into `files/dmx/media/` (the records' `image` is `/files/dmx/media/<file>`).
-- `dmx/@shows` lists the saved shows: `{ shows: [{ name, file, size, modified, bundled? }] }` (`file` relative to `files/dmx/`, `modified` in ms; the bundled demo has `bundled: true`).
+- `dmx/@shows` lists the saved shows on every agent, the newest copy of each: `{ shows: [{ name, file, size, modified, bundled? }] }` (`file` relative to `files/dmx/`, `modified` in ms; the bundled demo has `bundled: true`).
 
 A show file is `{ "format": 1, "records": { "<key without dmx/>": value } }`: every persisted, writable key (no outputs, no programmer). `dmx.load` deletes the current show's keys, then writes the file's in dependency order; a cue's `current` is restored without a fade.
 
@@ -114,6 +120,7 @@ The Inspector edits a selected show object through the `shell.inspector` contrib
   - `schema.c`: the manifest's property and command schemas, read at runtime (validation, SDK-style scalar coercion)
   - `records.c`: KV keys ↔ tree paths (record diffs, list items, cascades), set requests (`rec_set`: validate, apply, write), the `live`/`status`/timecode outputs
   - `commands.c`: `dmx/@command/*`, the `dmx/@shows` and `dmx/@import` queries, show files
-  - `http.c`: PUTs to the hub's `/files` API (show files, GDTF artwork)
+  - `files.c`: the agents' files over the bus (`@files/<agent>`): read the newest copy, list, write (show files, GDTF, artwork)
+  - `describe.c`, `description.h`: the self-description from the files the build put in the binary, and `ext_file` (a file of the folder, or the carried copy)
 - Build: `node ext/dmx/install.mjs` downloads zenoh-pico 1.10.2 (pinned sha256) into `engine/.deps/`, runs `make` in `engine/` (objects in `engine/.build/`) and installs `bin/<os>-<arch>/dmx-host`. `--target darwin-amd64` (or `darwin-arm64`) cross-compiles the other Mac architecture (`clang -arch`, with build folders of its own under `engine/.build/` and `engine/.deps/`, as for a `MACOSX_DEPLOYMENT_TARGET` build); the release tool builds both that way, so macOS releases carry dmx-host and a show Mac needs no compiler. `make -C ext/dmx/engine test` runs the GDTF importer test; `node --test ext/dmx/test/host.test.mjs` runs the backend against `dist/studio-agent`.
 - `lib/` holds the browser modules: `store.js` (records → the show model), `mirror.js` (show.wasm), `objects.js` (the one show-object view every object panel configures: tiles or table, add, menu, selection) with its pure view math in `views.js`, `ui.js` (selection, playback, the command line, schema field helpers, the extension's CSS), the command-line parser, the thumbnails and the patch math.

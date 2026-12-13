@@ -7,14 +7,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { CONSUMER_DRAFT, CONSUMER_TEMPLATES, PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
+import { CONSUMER_DRAFT, CONSUMER_TEMPLATES, missingFactories, PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
 import {
   channelSpec,
   chooseEncoder,
   consumerSpec,
   decklinkFramerate,
   ENCODERS,
-  fileUri,
+  studioFile,
   fraction,
   GraphError,
   inputProducer,
@@ -44,11 +44,13 @@ test('fraction writes NTSC rates as N×1000/1001 and integers as N/1', () => {
   assert.throws(() => fraction(0), /positive/);
 });
 
-test('fileUri accepts a path under the files root and a /files URL, and refuses traversal', () => {
-  assert.equal(fileUri('/studio/files', 'ograf/media/clip a.mp4'), 'file:///studio/files/ograf/media/clip%20a.mp4');
-  assert.equal(fileUri('/studio/files', '/files/ograf/media/clip%20a.mp4'), 'file:///studio/files/ograf/media/clip%20a.mp4');
-  throwsCode(() => fileUri('/studio/files', '../secret.mp4'), 'invalid-file');
-  throwsCode(() => fileUri('/studio/files', '/etc/passwd'), 'invalid-file');
+test('studioFile names a path under the files folder or a /files URL for the engine, and refuses traversal', () => {
+  assert.equal(studioFile('ograf/media/clip a.mp4'), 'studio-file:ograf/media/clip%20a.mp4');
+  assert.equal(studioFile('/files/ograf/media/clip%20a.mp4'), 'studio-file:ograf/media/clip%20a.mp4');
+  assert.equal(studioFile('ograf/media/a"b;c.mp4'), 'studio-file:ograf/media/a%22b%3Bc.mp4');
+  throwsCode(() => studioFile('../secret.mp4'), 'invalid-file');
+  throwsCode(() => studioFile('/etc/passwd'), 'invalid-file');
+  throwsCode(() => studioFile('ograf/.hidden.mp4'), 'invalid-file');
 });
 
 test('pageUrl keeps absolute URLs and resolves a relative one against the hub', () => {
@@ -79,11 +81,11 @@ test('a media input takes the channel’s live file, freezes a still and keeps a
   const input = { kind: 'media', channel: 'main' };
   const live = { file: '/files/ograf/media/clip.mp4', itemKind: 'video' };
   const video = inputProducer('playback', input, MAC, [], { ...OPTS, live, hasAudio: true })[0].value;
-  assert.equal(video.pipeline, 'uridecodebin3 uri="file:///studio/files/ograf/media/clip.mp4"');
+  assert.equal(video.pipeline, 'uridecodebin3 uri="studio-file:ograf/media/clip.mp4"');
   assert.equal(video.has_video, true);
   assert.equal(video.has_audio, true);
   const image = inputProducer('playback', input, MAC, [], { ...OPTS, live: { file: 'ograf/media/still.png', itemKind: 'image' } })[0].value;
-  assert.equal(image.pipeline, 'uridecodebin3 uri="file:///studio/files/ograf/media/still.png" ! imagefreeze is-live=true');
+  assert.equal(image.pipeline, 'uridecodebin3 uri="studio-file:ograf/media/still.png" ! imagefreeze is-live=true');
   assert.equal(image.has_audio, false);
   const audio = inputProducer('playback', input, MAC, [], { ...OPTS, live: { file: 'ograf/media/track.mp3', itemKind: 'audio' } })[0].value;
   assert.equal(audio.has_video, false);
@@ -101,6 +103,11 @@ test('rtsp uses one rtspsrc and a decodebin per stream; page uses the engine bro
   const page = inputProducer('page', { kind: 'page', pageUrl: '/ograf/r/main/output.html' }, MAC, [], OPTS)[0].value;
   assert.match(page.pipeline, /^cefsrc url="http:\/\/127\.0\.0\.1:8080\/ograf\/r\/main\/output\.html"/);
   assert.equal(page.has_audio, false);
+  // An engine that advertises its agent (gst/<node>/status#httpUrl) loads a relative page from it, on its own machine.
+  const remote = inputProducer('page', { kind: 'page', pageUrl: '/ograf/r/main/output.html' }, { ...MAC, httpUrl: 'http://127.0.0.1:8100' }, [], OPTS)[0].value;
+  assert.match(remote.pipeline, /^cefsrc url="http:\/\/127\.0\.0\.1:8100\/ograf\/r\/main\/output\.html"/);
+  const layer = layerProducer('main', 1, 'a', { type: 'page', url: '/x.html' }, { ...MAC, httpUrl: 'http://127.0.0.1:8100' }, OPTS)[0].value;
+  assert.match(layer.pipeline, /url="http:\/\/127\.0\.0\.1:8100\/x\.html"/);
   throwsCode(() => inputProducer('page', { kind: 'page', pageUrl: '/x' }, { ...MAC, browser: null }, [], OPTS), 'no-browser');
 });
 
@@ -162,10 +169,23 @@ test('ndi and decklink producers keep their stream modes and refuse a missing ru
   assert.equal(deck.has_audio, true);
 });
 
+test('what a node can run is what its engine reports: the add menus mark a kind whose runtime is missing', () => {
+  const FULL = { elements: { ndisrc: true, ndisrcdemux: true, ndisink: true, decklinkvideosrc: true, decklinkvideosink: true, textrender: true, glimagesink: true } };
+  for (const side of ['input', 'output']) for (const kind of ['ndi', 'decklink', 'text', 'screen', 'srt']) assert.deepEqual(missingFactories(FULL, side, kind), []);
+  const bare = { elements: { textrender: true, ndisrc: false } };
+  assert.deepEqual(missingFactories(bare, 'input', 'ndi'), ['ndisrc', 'ndisrcdemux']);
+  assert.deepEqual(missingFactories(bare, 'input', 'text'), []);
+  assert.deepEqual(missingFactories(bare, 'output', 'screen'), ['glimagesink']);
+  assert.deepEqual(missingFactories(bare, 'output', 'srt'), [], 'a kind with no optional runtime is never marked');
+  // An engine that has not reported (no status, or no elements in it) is not judged.
+  assert.deepEqual(missingFactories(undefined, 'output', 'ndi'), []);
+  assert.deepEqual(missingFactories({ state: 'running' }, 'output', 'ndi'), []);
+});
+
 test('a layer’s media and page producers are the same builders under ly=<c>=<n>=<side>', () => {
   const media = layerProducer('main', 10, 'a', { type: 'media', file: 'ograf/media/clip.mp4' }, MAC, OPTS)[0].value;
   assert.equal(media.id, 'ly=main=10=a');
-  assert.equal(media.pipeline, 'uridecodebin3 uri="file:///studio/files/ograf/media/clip.mp4"');
+  assert.equal(media.pipeline, 'uridecodebin3 uri="studio-file:ograf/media/clip.mp4"');
   const page = layerProducer('main', 11, 'b', { type: 'page', url: 'https://example.com/x' }, MAC, { ...OPTS, channel: CHANNEL })[0].value;
   assert.equal(page.has_audio, false);
   assert.deepEqual(layerProducer('main', 10, 'a', { type: 'input', input: 'cam1' }, MAC, OPTS), []);
@@ -232,7 +252,7 @@ test('a recording output muxes the encoded program into a file under the files f
   const built = consumerSpec('main', 'rec', output('record', { file: 'record-main.ts' }), MAC, { filesDir: '/studio/files' }).value;
   assert.equal(built.kind.type, 'pipeline');
   assert.match(built.kind.pipeline, /vparse\. ! mpegtsmux alignment=7 name=mux aparse\. ! mux\./);
-  assert.match(built.kind.pipeline, /filesink location="\/studio\/files\/record-main\.ts"/);
+  assert.match(built.kind.pipeline, /filesink location="studio-file:record-main\.ts"/);
   assert.equal(outputRecordProblem({ kind: 'record', file: '../outside.ts' }), 'file "../outside.ts" is not a path under the files folder');
 });
 

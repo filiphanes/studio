@@ -37,6 +37,29 @@ export const SRT_QUEUE_MIN_MS = 3000;
 export const srtQueueTime = (latency = SRT_DEFAULT_LATENCY) =>
   Math.max(latency + SRT_QUEUE_MARGIN_MS, SRT_QUEUE_MIN_MS) * MS;
 
+// ── optional runtimes ───────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The factories each kind needs that a machine may lack (an optional plugin or driver), by side. An engine reports
+ * what it has in `gst/<node>/status` field `elements`, so what a node can run is a property of that node, not of
+ * the extension: the server refuses such a record as `unavailable`, and the add menus mark the kinds the node
+ * playout drives cannot run. The server adds the audio factories a record's stream needs on top of these.
+ */
+export const RUNTIME_FACTORIES = Object.freeze({
+  input: Object.freeze({ ndi: ['ndisrc', 'ndisrcdemux'], decklink: ['decklinkvideosrc'], text: ['textrender'] }),
+  output: Object.freeze({ ndi: ['ndisink'], decklink: ['decklinkvideosink'], screen: ['glimagesink'] }),
+});
+
+/**
+ * The factories of `kind` (on `side`, `input` or `output`) the engine status reports missing. Empty while there
+ * is no status or it lists no elements: an engine that has not reported is not judged.
+ */
+export function missingFactories(status, side, kind) {
+  const elements = status?.elements;
+  if (!elements || typeof elements !== 'object') return [];
+  return (RUNTIME_FACTORIES[side]?.[kind] ?? []).filter((factory) => elements[factory] !== true);
+}
+
 // ── drafts ──────────────────────────────────────────────────────────────────────────────────────────
 
 /** What a new custom input starts from: a valid, quiet source the operator replaces. Template input shape. */

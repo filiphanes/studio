@@ -1,8 +1,8 @@
-/** The window manager: follows the plan, picks a runner per window, publishes status and screens. */
+/** The window manager of one machine: follows its plan, picks a runner per window, publishes status and screens. */
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { defaultScreen, exactScreen, itemSignature, normalizePlan, normalizeScreens, screenLabel } from '../plan.js';
-import { STATUS_KEY, sleep } from './util.js';
+import { sleep, statusKey } from './util.js';
 import { findBrowser } from './browsers.js';
 import { nativeScreens } from './screens.js';
 import { DirectRunner } from './direct-runner.js';
@@ -26,8 +26,9 @@ const detectionBrowserOf = (browsers) =>
     : ((browsers.available ?? []).find((b) => b.kind === 'chromium') ?? null);
 
 export class Manager {
-  constructor(ctx, { runDir, browsers }) {
+  constructor(ctx, { runDir, browsers, machine }) {
     this.ctx = ctx;
+    this.statusKey = statusKey(machine);
     this.runDir = runDir;
     this.browsers = browsers;
     this.plan = normalizePlan(null);
@@ -41,7 +42,7 @@ export class Manager {
     this.recoveries = new Map();
     this.autoFallback = new Map(); // id → itemSignature, after an auto CDP attempt failed
     this.stopped = false;
-    this.screens = []; // the hub machine's displays, shown in the panel
+    this.screens = []; // this machine's displays, shown in the panel
     this.screensAt = 0;
     this.screenError = null;
     this.detectionBrowser = detectionBrowserOf(browsers);
@@ -146,7 +147,7 @@ export class Manager {
       items,
       updatedAt: Date.now(),
     };
-    this.ctx.params.set(STATUS_KEY, this.status); // the owner writes its read-only status through params
+    this.ctx.params.set(this.statusKey, this.status); // the owner writes its read-only status through params
   }
 
   hasCdpWindows() {
@@ -154,8 +155,8 @@ export class Manager {
   }
 
   /**
-   * Read the hub machine's displays through the CDP browser (`Emulation.getScreenInfos`) and publish
-   * them in `displays/status`. The operator browser's Window Management API is not used: privacy
+   * Read this machine's displays through the CDP browser (`Emulation.getScreenInfos`) and publish
+   * them in `browser-windows/<machine>/status`. The operator browser's Window Management API is not used: privacy
    * browsers and the panel's own screen can return farbled or zero-size records.
    */
   async detectScreens({ keepOpen = false } = {}) {
@@ -236,7 +237,7 @@ export class Manager {
     if (this.stopped) return;
     if (!item.url) {
       this.setState(item.id, 'error', { error: 'url-missing', item: { name: item.name, url: item.url } });
-      this.log(`${item.id} has no URL; pick an output in the Displays panel`);
+      this.log(`${item.id} has no URL; pick an output in the Browser windows panel`);
       return;
     }
     const url = this.resolveUrl(item.url);
@@ -526,7 +527,7 @@ export class Manager {
     ]).catch(() => {});
     await this.direct.stopAll().catch(() => {});
     await Promise.allSettled([...this.cdpRunners.values()].map((runner) => runner.stopAll()));
-    await this.ctx.kv.delete(STATUS_KEY).catch(() => {});
+    await this.ctx.kv.delete(this.statusKey).catch(() => {});
     await fsp.rm(this.runDir, { recursive: true, force: true }).catch(() => {});
     await fsp.rm(path.join(path.dirname(this.runDir), 'run.json'), { force: true }).catch(() => {});
   }

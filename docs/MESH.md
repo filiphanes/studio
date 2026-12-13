@@ -13,15 +13,12 @@ In the order a show would feel them:
 
 - **Security** (phase 3, skipped): authentication in the native client, users and ACL by role, the REST API off by default, the show lock, credentials at admission. See "Isolation and access".
 - **Output nodes:**
-  - logical file URIs and the files mirror;
-  - dmx instance addresses, fencing, and its file work moved to the station side;
+  - the rest of the files work: placement weighed by disk space;
   - the zenoh-pico profile;
-  - displays on several machines;
-  - Rust and C nodes describing themselves;
   - 1+1 target nodes in playout.
 
   See "Output nodes".
-- **Remote operators:** roles and identity, pending state in panels, scheduled GO and NEXT, longer leases, stream downsampling, the edge agent. See "Remote operators".
+- **Remote operators:** roles and identity, pending state in panels, stations that schedule GO and NEXT, longer leases, stream downsampling, the edge agent. See "Remote operators".
 - **Lifecycle leftovers:** see "Lifecycle".
 - **Not measured:** replication at tens of thousands of keys, Wi-Fi links, and a managed switch that filters multicast. See "Phase 0 results".
 
@@ -41,7 +38,7 @@ The three planes:
 
 | Plane | Who | Rule |
 | --- | --- | --- |
-| **Output** | gst, dmx, displays, output pages | Keeps playing with nothing else alive. |
+| **Output** | gst, dmx, browser windows, output pages | Keeps playing with nothing else alive. |
 | **Control** | controllers and the shared show state | Survives the loss of any one machine. Losing it costs control, never output. |
 | **Operators** | browsers | Connect to any agent, and move to another when theirs dies. |
 
@@ -54,11 +51,12 @@ Every key under a node's address is written only by that node. Anyone else asks 
 ```
 get  set/<key>   payload: the value           (queryable declared by the owner on set/<address>/**)
      ?delete · ?expect=<revision>              remove the key · apply only if the key is still at that revision
+     ?settle=<ms>                              (gst specs) reply once what it builds plays or fails: + { status, settled }
 →    { ok: true, value, revision }            the value as applied (coerced, clamped)
 →    error { message, code }                  400 invalid · 403 read-only · 409 stale expect · 503 no owner online · 504 timeout
 ```
 
-The owner validates, applies, writes and replies, so no invalid value is ever visible, and `readOnly` needs no enforcement. A write while the owner is offline fails at once. Channels follow the same rule: `channel/<ext>/<id>` is owned by `<ext>`. Cue actions use `op: set`.
+The owner validates, applies, writes and replies, so no invalid value is ever visible, and `readOnly` needs no enforcement. A write while the owner is offline fails at once. Building can fail after the write (a gst pipeline with an unknown element, a device that is gone): that is the unit's status record, and a request with `settle` gets it in its reply, matched to its own write by the status's `revision` ([ext/gst/README.md](../ext/gst/README.md) "Writes"). Channels follow the same rule: `channel/<ext>/<id>` is owned by `<ext>`. Cue actions use `op: set`.
 
 **Documents** (`layout/*`, `keymap/*`, `config/*`, `timer/*`, …) have no owner. Clients put them directly, and the consumer validates on read.
 
@@ -149,6 +147,8 @@ The **run token** is the only "already running" signal:
 - **After a crash.** `data/run/running` marks a run in progress, and a clean shutdown removes it. If the marker is still there at start, the agent waits up to 12 s for its enabled extensions' backends before starting new ones. A disabled extension's leftover is stopped whenever its token appears, without a wait. A stop during the wait cuts it short and keeps the marker, so the next start waits again.
 - **A late reconnect.** If an old backend's token appears after the agent has started a new one, the agent stops its new one and keeps the old: that one is what is on air. A second process found later for an already adopted backend is asked to stop by its own pid.
 
+**The launch list.** `config/ext/<id>` says whether an extension is on in the show; the document `config/agent/<name>` says which of the enabled backends this machine runs ([core/src/launch.rs](../core/src/launch.rs)): `{ "launch": ["gst"] }` only those, `{ "skip": ["gst"] }` all but those, no record all of them, so a one-machine show needs none. A change applies at once: a backend left out stops, and its agent's record says `elsewhere`; readers take `elsewhere` like `remote`, as no word on the extension. The agent still stores the extension's domain. The record's `config` sets an extension's configuration on that machine, over its manifest's (`{ "config": { "gst": { "node": "video-b" } } }`: the engine there is node `video-b`); a change restarts the backend. The Extensions panel's **This machine** switch edits the list of the station's agent.
+
 There are no pid files. A backend run as an operating-system service ([ext/gst/service/](../ext/gst/service/)) has no `STUDIO_NAME`, holds no run token, and is no agent's to stop. `test/local-launch.test.mjs`, `ext/playout/test/playout-survive.test.mjs` and `ext/dmx/test/dmx-survive.test.mjs` cover it.
 
 **Status records** are one per agent, `ext/<id>/<agent>`, and name the agent's session (`zid`). A record counts only while that agent's token `svc/studio-agent/<zid>` is up, so a departed agent's last word (a `running` from a machine that is gone) never speaks for the show. Readers merge the live ones: [public/extensions.js](../public/extensions.js) `extensionStatus`, gst's [owner.rs](../ext/gst/engine/src/owner.rs), playout and rundown, the backends through [public/agent-records.js](../public/agent-records.js). The agents that remain delete a departed agent's records after `STUDIO_DEPARTED_MS` (60 s: longer than a restart and its reconnect wait); the delete is stamped just after the record it removes, so an agent that came back and wrote again keeps its new one.
@@ -177,7 +177,11 @@ A node answers:
 - `<id>/@manifest`: the resolved manifest;
 - `<id>/@ui/<path>`.
 
-Once active, it holds `node/<id>/<instance>`. The Node SDK does this ([sdk/node/describe.js](../sdk/node/describe.js)). `hash` is a fingerprint of the folder, computed the same way by [core/src/manifest.rs](../core/src/manifest.rs) `fingerprint`. A new hash is a new version.
+Once active, it holds `node/<id>/<instance>`. `hash` is a fingerprint of the folder, computed the same way by [core/src/manifest.rs](../core/src/manifest.rs) `fingerprint`. A new hash is a new version.
+
+- **Node backends.** The Node SDK reads the folder ([sdk/node/describe.js](../sdk/node/describe.js)).
+- **Engines.** gst-host and dmx-host carry their extension folder in the binary. Their builds run [sdk/node/describe-bundle.mjs](../sdk/node/describe-bundle.mjs), which writes the info, the resolved manifest and the UI files: JSON for gst's `build.rs`, C for dmx's Makefile. They answer `@info`, `@manifest` and `@ui/**` from the start, and hold `node/<id>/<zid>` once ready. A service-run engine therefore needs no folder on any agent: an operator admits it. dmx-host started without `STUDIO_EXTENSION` also reads its manifest and demo show from those copies.
+- **Keys written before admission.** Until a node is admitted no agent stores its domain, so its writes are lost. The admitting agent creates the storage before it writes the admitted record, every agent stores an admitted node's domain when the record arrives, and the node writes its keys again when it sees its own record turn admitted (the Node SDK host, gst `kv::follow_admission`, dmx `hub_watch`).
 
 #### Catalog, cache and admission
 
@@ -197,6 +201,8 @@ A panel runs with the full bus, so an unadmitted node's code never reaches an op
 
 Every agent also serves `@ui/**` for what it installed, so any agent's gateway can load any installed extension.
 
+An HTTP mount (`"http"` in a manifest) is served by every agent that installed the extension. The gateway forwards the request as a query on `ext/<id>/@http`, whatever the extension's status on that agent is, so the query reaches the backend on whichever agent runs it. It answers 503 only when no backend answers. `test/mesh.test.mjs` covers it.
+
 ### Node contract
 
 ```
@@ -214,15 +220,48 @@ streams     put         <address>/<path>/@<stream>         never stored
 events      put         event/<kind>/<name>
 config      document    config/<address>
 clock       query       clock/time
+files       queryable   @files/<agent>                     every agent: its files folder, by range
 ```
 
 Every node validates every `set`, never writes another node's keys, and writes its records again when a new agent appears. A twin that finds its address already held (by an engine token or by leadership) stays inert or stands by.
 
 ### Several instances
 
-Output kinds are multi-instance. A gst engine's keys are `gst/<node>/…` (`STUDIO_GST_NODE`, else the manifest's `config.node`, default `main`). Inside the engine and inside playout they stay node-relative (`gst/producer/<id>`) and are mapped at the edge ([ext/gst/engine/src/kv.rs](../ext/gst/engine/src/kv.rs) `Bus`, [ext/playout/node.js](../ext/playout/node.js)).
+Output kinds are multi-instance. A gst engine's keys are `gst/<node>/…` (`STUDIO_GST_NODE`, else `config.node`: the manifest's, or the machine's in its launch list, `config/agent/<name>` `config.gst.node`; default `main`). Inside the engine and inside playout they stay node-relative (`gst/producer/<id>`) and are mapped at the edge ([ext/gst/engine/src/kv.rs](../ext/gst/engine/src/kv.rs) `Bus`, [ext/playout/node.js](../ext/playout/node.js)).
 
 An engine holds `gst/<node>/@engine/<zid>`, and a second engine with the same name stays inert. Playout targets the node in `config/playout`. dmx has no node names yet, so one dmx engine runs per show (`dmx/@engine/<zid>`).
+
+**What a node can run** is the node's, not the manifest's: every gst node shares one manifest, and the engine reports the factories it has in `gst/<node>/status` field `elements`. Playout refuses a record whose optional runtime (NDI, DeckLink, Pango text, a local window) is missing as `unavailable`, naming what to install, and its add menus mark those kinds as not on the node ([ext/playout/pipelines.js](../ext/playout/pipelines.js) `RUNTIME_FACTORIES`). They can still be added, for a node that gets the plugin later or for another node.
+
+A Node extension whose manifest says `"instances": "agent"` runs one instance on every agent, with no leader election ([sdk/node/host.js](../sdk/node/host.js)). Each instance is named by its agent (`ctx.instance`) and owns only `<id>/<agent>/…`; it has no channel records, since every instance would own the same ones. What the instances share is documents (`config/<id>/…`), which any station writes. Commands reach every instance, and each acts on its own part. [ext/browser-windows](../ext/browser-windows/README.md) works this way: each window is a document `config/browser-windows/<id>` that names its machine, that machine's instance opens it, and each machine reports its displays and windows in `browser-windows/<agent>/status`.
+
+### Files
+
+Every agent serves its files folder on `@files/<agent>` ([core/src/files.rs](../core/src/files.rs) `serve_bus`). A query whose payload is `{ "path": "<ns>/<path>" }` gets `{ size, mtime, sha256, zid }` (`zid` is the agent's session, so an engine tells its own agent's answer from the others'); one that adds `offset` (and `length`, at most 4 MiB) gets those bytes. Only an agent that holds the file answers. With `"list": true` the path is a folder, and the answer is its entries as the HTTP listing gives them (empty when the agent has no such folder). With `op` (`delete`, or `rename` with `name`) plus the `size` and `mtime` of a version, the agent applies that change to its own file of that version and answers `{ done }`; a file of another version is left alone.
+
+- **Time.** An upload's time is the show clock's (the agent asks `clock/time` when it writes the file), so agents order copies the same way whatever their own clocks say. A file copied onto a disk by hand keeps that machine's time.
+- **Hash.** An upload's SHA-256 is kept from the upload. Any other file is hashed when first asked for: before the reply up to 256 MiB, in the background above that (the reply carries the hash once it is known). Hashes are cached by path, size and time, in memory.
+
+**Over HTTP from any agent.** A GET or HEAD of `/files/<ns>/<path>` that an agent cannot serve from its own folder is answered from the agent with the newest copy (`serve_remote`): the same headers that agent would give (ETag, Last-Modified, the type), Range and `If-None-Match`, and `x-studio-file-agent` naming the source. The body is streamed in 4 MiB range queries and nothing is kept, so it works only while that agent is up. This covers a namespace the agent does not have too. A folder's listing holds every agent's entries: an entry only another agent has carries `agent` (the one with the newest copy), so a recording made on a video machine is in every library. An upload stays on the agent it was sent to. A delete or rename of a file is applied there and sent to every agent (`op`), so each copy of that version follows, and one only other agents have is deleted or renamed where it is; the reply's `agents` names them. A folder is deleted or renamed on the agent it was sent to only, since other agents' folders may hold files of their own.
+
+**Writing over the bus.** A client without HTTP writes with a query on `@files/<agent>` whose payload is the file and whose attachment is `{ "op": "put", "path": "<ns>/<path>" }`. The agent writes it as it writes an HTTP PUT (`write_in`: the show clock's time, announced), within the same size limit. Every agent has a namespace for each extension installed on it and for each node admitted to the show, so an engine with no folder on any agent still has its files.
+
+**An engine's own files.** dmx-host keeps its show files, GDTF files and artwork on the agents ([ext/dmx/engine/host/files.c](../ext/dmx/engine/host/files.c)): it reads the newest copy, lists every agent's `dmx/shows/`, and writes to its own agent, or to every agent when it runs as a service with none. Nothing is on its own disk, so it runs on any machine of the show. `test/engine-describe.test.mjs` saves, lists and loads with dmx-host as a service. The GDTF import and the show files stay in the engine: the station's copy of the engine (`ext/dmx/lib/show.wasm`) has no GDTF importer, and a cue can load a show with no panel open. An engine with too little memory for a GDTF file (an ESP32) would need the import elsewhere.
+
+**Pulled folders.** `config/files` = `{ "pull": [{ "folder": "<ns>/<path>", "hosts"?, "avoid"? }] }` names folders the agents keep copied from each other (`FileStore::follow_pulls`), placed like a domain (`hosts`/`avoid` against each agent's `--name`; an agent at a remote site pulls nothing). An agent copies a file another agent has in a newer version, or that it lacks, by ranges, checked against the SHA-256 and given the source's time. It checks when the record changes, when an agent announces a change in the folder, and once a minute. A file changed in the last 10 s waits, so a recording is pulled when it is finished. A pull keeps `STUDIO_FILES_RESERVE_MB` (1024) free on the agent's disk, as the gst engine does for its copies: a file that would take that space is left out, and the agent says so once, in its log and as a warning `event/<ns>/pull` (`code: "no-space"`, `data: { folder, agent, files, bytes, reserve }`), again only when the shortfall changes. Nothing is deleted by a pull: deletes travel as above. Playout records into `shared/recordings/` by default, so `{ "pull": [{ "folder": "shared/recordings" }] }` puts every recording on every agent. So a page or graphic rendered on an output machine, or a tablet connected to another agent, loads media from wherever it is.
+
+A spec names a file as `studio-file:<ns>/<path>`, with the segments percent-encoded, not as a path on some machine. Playout writes its media and recordings this way ([ext/playout/server/templates.js](../ext/playout/server/templates.js) `studioFile`). The gst engine resolves a reference under its own files folder (`STUDIO_FILES_DIR`): to a path for a `location` property, to a `file://` URI for any other ([ext/gst/engine/src/mirror.rs](../ext/gst/engine/src/mirror.rs)). A malformed reference fails the set.
+
+- **Reading.** A Producer reads what it names. Before it is built, it reports `loading` with the files it names, and the engine brings each file up to date:
+  - It asks `@files/*`, and the agent with the newest copy answers.
+  - A local copy of another size or time is replaced: it is copied by ranges into a hidden file, checked against the source's SHA-256 when it reported one, given the source's time, and renamed into place.
+  - With no agent answering, a local copy is used as it is, so an output node keeps playing on its own.
+  - A file no agent has is the unit's error, retried like a failed build.
+- **Writing.** A Consumer writes what it names (a recording); the engine only makes its folder.
+- **The copies are a cache.** The engine lists the copies it made in `.studio-mirror.json` in its files folder and never touches a file it did not copy. A copy follows its source: when an agent announces a change to it, and every 10 minutes, the engine asks the agent the copy came from. A new version is copied again. A copy is removed only when that agent answers that the file is gone and no other agent has that version, so an agent that cannot be reached (a split) removes nothing. Before a copy, the disk keeps `STUDIO_FILES_RESERVE_MB` (1024) free, and the copies stay within `STUDIO_FILES_CACHE_MB` when it is set: the copies used longest ago are evicted, never one a unit names, one in a prefetched folder, or the last copy of its version; when nothing can go, the unit's error says there is not enough disk space.
+- **Prefetch.** `gst/<node>/prefetch` = `{ "folders": ["<ns>/<path>", …] }` names folders the engine keeps copied ahead, so a clip taken straight to program does not wait in `loading` ([ext/gst/engine/src/prefetch.rs](../ext/gst/engine/src/prefetch.rs)). It lists them on every agent (subfolders to 8 levels), copies what is not current, and does so again when a file in them changes on an agent (`event/<ns>/file`) and once a minute. `gst/<node>/prefetch/status` reports `copying`, `current` or `error`, with the counts and the files that failed.
+
+The engine's files folder should be its own agent's, so that agent serves the copies too. `ext/gst/test/gst-mirror.test.mjs` covers the engine with two agents: a file only one of them has, a newer upload, a missing file, the first agent gone, a merged listing, a prefetched folder kept copied through an upload, a copy evicted to make room, and a copy removed after its source was deleted. `test/mesh.test.mjs` covers HTTP from the other agent: whole, by range, revalidated, listed, a namespace it lacks, and the source gone; and pulled folders (settled files only, subfolders, the source's time), deletes and renames reaching the copies of that version, another version left alone, and a pull that does not fit stopping at the reserve and saying so once.
 
 ## Still open: the designs
 
@@ -252,30 +291,24 @@ Limits:
 An output node keeps playing with nothing else alive:
 
 - **Local state.** Its agent hosts its domain, which is its desired state.
-- **Local media.** It mirrors what its state names from a `library` agent, reports each file `ready` or `missing`, and refuses a `set` naming a file that is not ready.
+- **Local media.** It mirrors the files its specs name from the agents and plays its own copies (built, see "Files"). A unit waits in `loading` while its files are copied, and a file no agent has is that unit's error; a `set` is not refused for it.
 - **Its own clock.**
 
 What is missing:
 
-- **Logical files and the mirror.** Playout still builds `file://` URIs under the agent's files folder ([ext/playout/server/templates.js](../ext/playout/server/templates.js)). That is only right when the engine runs on the library's machine.
-  - Target: `files/<ns>/<path>`, resolved by the node's mirror.
-  - Prerequisite: a chunked file service on the bus.
-  - Playout page inputs also resolve against `STUDIO_HTTP_URL`; they should use advertised URLs instead.
-- **gst set replies do not validate the spec.** An unbuildable spec is reported in its status record, not in the reply. The engine's events also carry node-relative addresses.
-- **dmx:**
-  - instance addresses (`dmx/<node>/…`) and fencing;
-  - its file work (show files, GDTF, the command line) moves to the station-side library ([ext/dmx/lib/](../ext/dmx/lib/)) or a small controller, so the engine only compiles records and sends Art-Net and sACN. dmx-host still reads `files/dmx/` from disk and PUTs show files over loopback HTTP with `STUDIO_FILES_TOKEN`;
-  - on a new agent it writes back what it holds, but it does not remove stored keys it no longer holds.
+- **The rest of the files work** (see "Files"):
+  - **Pulls are placed by hand.** `config/files` names agents; nothing weighs their free disk space. A pull that does not fit stops at the reserve and says so, but nothing moves it to an agent with room.
+  - **A file copied onto a disk by hand** has that machine's time, which may not agree with the show clock; an upload is the reliable way to replace media.
+  - **Prefetch is per folder and set by hand.** Nothing derives it from rundowns or playlists, and a file outside the prefetched folders is still copied when a unit first names it.
+  - **Eviction knows only the engine's files.** Recordings and other files on that disk count against the free space but are never removed.
+- **One lighting engine.** A show runs one dmx engine; the first holds `dmx/@engine/<zid>`, and another one stays inert. There are no per-node dmx addresses and no fencing.
 - **The zenoh-pico profile** (an ESP32 dmx node):
   - it answers `@info`, `set` and its services, and keeps its records small;
   - it serves no UI; its manifest names a UI package (`"ui": { "from": "library", "package": "dmx", "contract": 2 }`), and the agents serve that UI.
-- **displays:** instance addresses for windows on several machines.
-- **Rust and C nodes describing themselves.** They should ship a pre-resolved manifest and UI bundle. Until then, gst and dmx are installed folders whose manifests their agent publishes, so a service-run engine needs the folder installed (disabled) on some agent.
 - **1+1 redundancy in playout.** A controller record naming several target nodes, with the same spec sent to both, needs its own design for:
   - inputs shared by channels on different nodes;
   - statuses from two engines;
   - WHEP per node.
-- **Machine-dependent manifests.** A gst node without the DeckLink runtime should not declare DeckLink consumers.
 - **Separate releases.** gst and dmx ship in the agent's payload today; they should ship as their own releases.
 
 ### Remote operators
@@ -303,7 +336,7 @@ A remote laptop should still run its own agent (router and UI, core domains only
 **Latency.**
 
 - **Pending state.** A remote press shows "sent" until the owner's reply confirms it.
-- **Scheduled triggers.** Timing-critical triggers are scheduled on the shared clock instead of fired on press. Playout's take already has `startAt`; rundown GO and presenter NEXT need the same field.
+- **Scheduled triggers.** Timing-critical triggers are scheduled on the shared clock instead of fired on press. Built: playout's take has `startAt`, and every SDK command (rundown GO, presenter NEXT) and dmx-host's (lighting GO) take `startAt=<hub ms>` as a request parameter ([sdk/node/commands.js](../sdk/node/commands.js)). Open: the stations that send it, with the lead a remote link needs.
 - **Longer leases.** Remote sessions take a long lease (as browsers do, 180 s), so a flaky link does not flap presence.
 
 **Bandwidth.**
@@ -317,12 +350,10 @@ A remote laptop should still run its own agent (router and UI, core domains only
 
 ### Lifecycle
 
-- **The launch list is not built.** Every agent launches what `config/ext/<id>` enables, and leadership and the engine tokens sort out the instances. A per-machine list (`config/agent/<name>`) and a `launch` role would say which machines run which output nodes.
 - **Placement is static:**
   - `replicas` and volunteering in rank order are not built;
   - storages are added but never removed at runtime;
   - an agent restores into its storages after linking, rather than before.
-- **HTTP mounts across agents** are untested. An agent forwards `ext/<id>/@http` as a query, which reaches the leader wherever it runs.
 - **After the rename,** the next release publishes `studio-agent-<version>-<target>` archives and rewrites [Formula/studio-agent.rb](../Formula/studio-agent.rb). Until then that formula names archives that do not exist. Homebrew users of `studio-hub` install `studio-agent` anew.
 - **Possibly removable:**
   - the `@studio-sync` barrier;

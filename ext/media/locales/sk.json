@@ -50,6 +50,8 @@
   "noMatches": "Žiadne zhody.",
   "library": "Knižnica médií",
   "takeHint": "Kliknutím ho pošlete na tento kanál",
+  "onAgent": "Na {agent}: prehrá sa odtiaľ",
+  "folderOn": "Priečinok na {agent}",
   "take": "Poslať na tento kanál",
   "addToRundown": "Pridať do scenára",
   "added": "„{title}“ pridané do {rundown}",

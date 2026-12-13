@@ -127,6 +127,8 @@ pub struct Manager {
     recover_until: Mutex<Option<tokio::time::Instant>>,
     /// A shutdown came while that wait was on: backends of the last run may still be out there, unknown to this one.
     recovery_cut: AtomicBool,
+    /// Which backends this machine runs: config/agent/<name> (launch.rs), followed by `watch_config`.
+    launch: RwLock<crate::launch::Launch>,
     me: Weak<Manager>,
 }
 
@@ -158,6 +160,7 @@ impl Manager {
             run_changed: tokio::sync::Notify::new(),
             recover_until: Mutex::new(None),
             recovery_cut: AtomicBool::new(false),
+            launch: RwLock::new(crate::launch::Launch::default()),
             me: me.clone(),
         })
     }
@@ -184,6 +187,12 @@ impl Manager {
         self.exts.lock().unwrap().contains_key(id)
     }
 
+    /// Whether `id` has a file namespace here: an extension installed here, or a node admitted to the show (an
+    /// engine on another machine keeps its files on the agents).
+    pub fn has_files(&self, id: &str) -> bool {
+        self.has_extension(id) || self.catalog.is_admitted(id)
+    }
+
     pub async fn init(&self) -> anyhow::Result<()> {
         std::fs::create_dir_all(&self.cfg.ext_dir)?;
         // Readiness: a backend declares its service token svc/<id>/<zid> once activated; it goes with its session.
@@ -207,6 +216,9 @@ impl Manager {
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         self.subs.lock().unwrap().push(Box::new(ready));
         self.follow_run_tokens().await?;
+        if let Some(rec) = self.kv.get(&self.launch_key()).await {
+            self.set_launch(&rec);
+        }
         // The enable switches are followed before the scan reads them: a write during the scan is either read by
         // the extension's apply or delivered here, never lost between the two (the watch has no initial values).
         self.watch_config().await;
@@ -321,25 +333,27 @@ impl Manager {
     /// Follows config/ext/* so a write takes effect at once: a client writing the key directly starts or stops
     /// the extension (enabling is this write, from the Extensions panel or any client). Changes go to one worker, applied in arrival order.
     async fn watch_config(&self) {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        // (extension id, restart): a changed launch configuration restarts the backend, which reads it at launch.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, bool)>();
         let me = self.me.clone();
         let worker = tokio::spawn(async move {
-            while let Some(id) = rx.recv().await {
+            while let Some((id, restart)) = rx.recv().await {
                 let Some(m) = me.upgrade() else { return };
                 let ext = m.exts.lock().unwrap().get(&id).cloned();
                 if let Some(ext) = ext {
-                    m.apply(&ext, false).await;
+                    m.apply(&ext, restart).await;
                 }
             }
         });
         self.tasks.lock().unwrap().push(worker);
         let me = self.me.clone();
+        let all = tx.clone();
         match self
             .kv
             .watch("config/ext/*", move |c| {
                 let Some(m) = me.upgrade() else { return };
                 if let Some(id) = m.on_config_change(&c.key, &c.value, c.deleted) {
-                    let _ = tx.send(id);
+                    let _ = tx.send((id, false));
                 }
             })
             .await
@@ -347,6 +361,55 @@ impl Manager {
             Ok(sub) => self.subs.lock().unwrap().push(Box::new(sub)),
             Err(e) => warn!("cannot watch config/ext/*: {e} (enable state stays as read at startup)"),
         }
+        // This machine's launch list: a change applies every extension again (starting or stopping what it names).
+        let me = self.me.clone();
+        let key = self.launch_key();
+        match self
+            .kv
+            .watch(&key, move |c| {
+                let Some(m) = me.upgrade() else { return };
+                let rec = if c.deleted { json!({}) } else { serde_json::from_slice(&c.value).unwrap_or(Value::Null) };
+                for change in m.set_launch(&rec) {
+                    let _ = all.send(change);
+                }
+            })
+            .await
+        {
+            Ok(sub) => self.subs.lock().unwrap().push(Box::new(sub)),
+            Err(e) => warn!("cannot watch {key}: {e} (the launch list stays as read at startup)"),
+        }
+    }
+
+    /// `config/agent/<name>`: this machine's launch list (launch.rs).
+    fn launch_key(&self) -> String {
+        format!("config/agent/{}", self.cfg.name)
+    }
+
+    /// Takes a launch list record; returns the extensions to apply again, with whether to restart them (their
+    /// configuration here changed). An invalid record is reported and the last good list stays.
+    fn set_launch(&self, rec: &Value) -> Vec<(String, bool)> {
+        match crate::launch::Launch::parse(rec) {
+            Ok(launch) => {
+                let ids: Vec<String> = self.exts.lock().unwrap().keys().cloned().collect();
+                let mut current = self.launch.write().unwrap();
+                if *current == launch {
+                    return Vec::new();
+                }
+                info!("launch list ({}): {rec}", self.launch_key());
+                let changes = current.changes(&launch, ids);
+                *current = launch;
+                changes
+            }
+            Err(e) => {
+                warn!("{}: {e} (the last good launch list stays)", self.launch_key());
+                Vec::new()
+            }
+        }
+    }
+
+    /// Whether extension `id`'s backend runs on this machine: not at a remote site, and in its launch list.
+    fn runs_here(&self, id: &str) -> bool {
+        !self.cfg.remote() && self.launch.read().unwrap().allows(id)
     }
 
     fn on_config_change(&self, key: &str, value: &[u8], deleted: bool) -> Option<String> {
@@ -506,6 +569,14 @@ impl Manager {
         if self.refresh_enabled(ext).await {
             if man.has_backend() && remote {
                 ext.st.lock().unwrap().status = "remote".into();
+            } else if man.has_backend() && !self.runs_here(&ext.id) {
+                // Not on this machine's launch list: another agent runs it, or none does.
+                let was = ext.st.lock().unwrap().status.clone();
+                self.stand_down(ext, "not on this machine's launch list").await;
+                ext.st.lock().unwrap().status = "elsewhere".into();
+                if was != "elsewhere" {
+                    info!("[{}] not launched here ({} leaves it out)", ext.id, self.launch_key());
+                }
             } else if man.has_backend() {
                 let sup = ext.st.lock().unwrap().sup.clone();
                 if restart && sup.as_ref().is_some_and(|s| s.running()) {
@@ -522,17 +593,25 @@ impl Manager {
                 ext.st.lock().unwrap().status = "ui-only".into();
             }
         } else {
-            // A backend the last run left running is adopted only to be stopped. Nothing waits for one to reconnect:
-            // one that does later is stopped then (`on_run_token`), and the start of this agent is not held back.
-            let idle = ext.st.lock().unwrap().pid == 0;
-            if !remote && man.has_backend() && idle && self.adopt(ext, false).await {
-                info!("[{}] disabled: stopping the backend the last run left running", ext.id);
-            }
-            self.stop(ext).await;
+            self.stand_down(ext, "disabled").await;
             ext.st.lock().unwrap().status = "disabled".into();
         }
         ext.st.lock().unwrap().applied = true;
         self.publish(ext).await;
+    }
+
+    /// Ends this agent's backend of `ext`, if it runs one. A backend the last run left running is adopted only to be
+    /// stopped. Nothing waits for one to reconnect: one that does later is stopped then (`on_run_token`), and the
+    /// start of this agent is not held back.
+    async fn stand_down(&self, ext: &Arc<Ext>, why: &str) {
+        let (idle, backend) = {
+            let st = ext.st.lock().unwrap();
+            (st.pid == 0, st.manifest.has_backend())
+        };
+        if !self.cfg.remote() && backend && idle && self.adopt(ext, false).await {
+            info!("[{}] {why}: stopping the backend the last run left running", ext.id);
+        }
+        self.stop(ext).await;
     }
 
     // ───────────────────────── the status record ext/<id>/<agent> ─────────────────────────
@@ -857,7 +936,7 @@ impl Manager {
                 let Some(m) = m4.upgrade() else { return false };
                 let current = m.exts.lock().unwrap().get(&e4.id).is_some_and(|x| Arc::ptr_eq(x, &e4));
                 let enabled = e4.st.lock().unwrap().enabled;
-                !*m.shutting_down.lock().unwrap() && current && enabled
+                !*m.shutting_down.lock().unwrap() && current && enabled && m.runs_here(&e4.id)
             }),
             graceful: Box::new(move || {
                 if let Some(m) = m5.upgrade() {
@@ -881,10 +960,8 @@ impl Manager {
             let st = ext.st.lock().unwrap();
             (st.manifest.clone(), st.dir_path.clone())
         };
-        let config = match man.field("config") {
-            Value::Null => json!({}),
-            v => v.clone(),
-        };
+        // The manifest's configuration, with this machine's over it (config/agent/<name>, launch.rs).
+        let config = self.launch.read().unwrap().config(&ext.id, man.field("config"));
         let info = json!({
             "id": ext.id, "name": man.name(&ext.id), "version": man.version(),
             "dir": dir, "backendPath": spec.entry, "runtime": spec.runtime, "config": config,
@@ -1033,9 +1110,9 @@ impl Manager {
                 self.stop(&ext).await; // cancels the restart scheduled after a crash: this one takes its place
             }
             self.take_over(&ext, pid).await;
-            if applied && !enabled {
+            if applied && !(enabled && self.runs_here(id)) {
                 self.stop(&ext).await;
-                ext.st.lock().unwrap().status = "disabled".into();
+                ext.st.lock().unwrap().status = if enabled { "elsewhere" } else { "disabled" }.into();
                 self.publish(&ext).await;
             }
         } else if launched_here {

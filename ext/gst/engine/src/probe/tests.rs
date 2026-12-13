@@ -6,6 +6,7 @@ fn statics(gpu: Option<GpuInfo>) -> EngineStatic {
         gstreamer: "1.28.9".into(),
         gpu,
         browser: None,
+        http_url: None,
         elements: BTreeMap::from([("videotestsrc", true), ("glvideomixer", true)]),
         encoders_video: vec!["x264enc"],
         encoders_audio: vec![],

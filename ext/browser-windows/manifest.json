@@ -1,27 +1,28 @@
 {
-  "id": "displays",
-  "name": "Displays",
+  "id": "browser-windows",
+  "name": "Browser windows",
   "version": "1.0.0",
-  "description": "Full-screen browser windows on chosen displays of the hub machine; windows checked Auto open when the hub starts. The backend reads the hub's real displays and places each window exactly in Chromium; Safari and Firefox open normal windows with best-effort placement.",
+  "description": "Full-screen browser windows on chosen displays of the show's machines: each window names its machine, and that machine's agent opens it; windows checked Auto open when it starts. Each machine reads its real displays and places each window exactly in Chromium; Safari and Firefox open normal windows with best-effort placement.",
   "i18n": {
     "sk": {
-      "name": "Obrazovky",
-      "description": "Celobrazovkové okná prehliadača na zvolených displejoch počítača hubu; okná s zaškrtnutým Auto sa otvoria pri štarte hubu. Backend načíta skutočné displeje hubu a v Chromiu umiestni každé okno presne; Safari a Firefox otvoria bežné okná s najlepším možným umiestnením."
+      "name": "Okná prehliadača",
+      "description": "Celoobrazovkové okná prehliadača na zvolených displejoch strojov predstavenia: každé okno určuje svoj stroj a otvorí ho agent toho stroja; okná so zaškrtnutým Auto sa otvoria pri jeho štarte. Každý stroj načíta svoje skutočné displeje a v Chromiu umiestni každé okno presne; Safari a Firefox otvoria bežné okná s najlepším možným umiestnením."
     }
   },
   "author": "Studio",
   "backend": "backend.js",
+  "instances": "agent",
   "config": {
     "startDelayMs": 350
   },
   "properties": {
-    "displays/status": {
+    "browser-windows/*/status": {
       "type": "object",
       "readOnly": true,
       "persist": false,
       "titleKey": "schemas.status"
     },
-    "channel/displays/*": {
+    "config/browser-windows/*": {
       "type": "object",
       "titleKey": "schemas.item",
       "properties": {
@@ -29,6 +30,11 @@
           "type": "string",
           "titleKey": "schemas.item.name",
           "maxLength": 60
+        },
+        "machine": {
+          "type": "string",
+          "titleKey": "schemas.item.machine",
+          "maxLength": 64
         },
         "order": {
           "type": "number",

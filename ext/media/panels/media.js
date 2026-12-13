@@ -758,6 +758,8 @@ export function mount(el, ctx) {
     const p = pathOf(entry);
     if (inMedia(p)) files.remove(p).catch(toastError);
   };
+  // An entry only another agent has (`agent`, the hub's merged listing) plays from there; a rename or delete reaches
+  // it there.
   const manageItems = (anchor, entry) =>
     inMedia(pathOf(entry))
       ? [
@@ -956,7 +958,7 @@ export function mount(el, ctx) {
           },
         },
         div({ class: 'md-thumb', style: 'aspect-ratio:auto;min-height:54px;display:grid;place-items:center' }, span({ class: 'md-icon' }, iconEl('chevronRight', { size: 18 }))),
-        div({ class: 'md-meta sc-card-body' }, div({ class: 'md-name sc-card-title' }, entry.name), div({ class: 'md-sub sc-card-sub' }, t('folder'))),
+        div({ class: 'md-meta sc-card-body' }, div({ class: 'md-name sc-card-title' }, entry.name), div({ class: 'md-sub sc-card-sub' }, entry.agent ? t('folderOn', { agent: entry.agent }) : t('folder'))),
       );
       ctx.ui.contextMenu(folder, () => [
         { icon: 'folder', label: t('open'), onClick: () => enterDir(name) },
@@ -972,7 +974,7 @@ export function mount(el, ctx) {
       class: `md-card${current && !live.val?.blank ? ' live' : current ? ' loaded' : ''}`,
       media: thumb.el,
       title: mediaTitle(entry.name),
-      tip: `${entry.name}\n${t('takeHint')}`,
+      tip: `${entry.name}\n${t('takeHint')}${entry.agent ? `\n${t('onAgent', { agent: entry.agent })}` : ''}`,
       draggable: 'true', // drag into the Rundown to make it a cue on this channel
       ondragstart: (e) => ctx.ui.cueDrag(e, { item: 'media.media', channel: channelId ?? undefined, value: entry.url, title: mediaTitle(entry.name) }),
       role: 'option',

@@ -222,6 +222,14 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   await assert.rejects(bus.kv.put('rundown/cue', 'nope'), (err) => err.code === 400 && /unknown cue/.test(err.message));
   assert.equal((await live()).cue, 'cue-a');
 
+  // A scheduled GO (startAt, the hub clock) fires at that instant, not on arrival, and replies once it has.
+  const at = bus.now() + 500;
+  await bus.request('rundown/@command/go', null, { parameters: `startAt=${at}`, timeout: 5000 });
+  assert.ok(bus.now() >= at - 5, `the scheduled GO replied ${Math.round(at - bus.now())} ms early`);
+  assert.equal((await live())?.cue, 'cue-b');
+  await assert.rejects(bus.request('rundown/@command/go', null, { parameters: `startAt=${bus.now() + 600_000}` }), (err) => err.code === 400);
+  assert.equal((await live())?.cue, 'cue-b', 'a refused schedule moves nothing');
+
   // Reset; the engine registered its commands (GO has Space and g by default) and serves them.
   await bus.request('rundown/@command/reset');
   const resetLive = await live();

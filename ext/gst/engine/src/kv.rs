@@ -1,13 +1,16 @@
 //! The hub's KV from the engine's side: the hub's storage of the gst domain (gst/**, one storage per domain),
 //! reached through the engine's own Zenoh session (`Bus`). `watch` delivers the current values of a key pattern
 //! and then every change, in order, to one consumer. `put_json` writes the engine's own keys, and `write_all`
-//! applies the engine's KV writes and its bus messages. The engine keeps one copy: the last value of each key it
-//! wrote (`Bus::written`), which `rewrite_all` puts back into a new hub's storage (the engine survives the hub;
-//! its keys are not persisted, so a restarted hub starts without them).
+//! applies the engine's KV writes and its bus messages. The engine keeps one copy of what it holds: the last value
+//! of each key it wrote (`Bus::written`) and of each key it found at start and has not written since
+//! (`Bus::replayed`, the specs a previous run left). `rewrite_all` puts them back into a new hub's storage (the
+//! engine survives the hub; its keys are not persisted, so a restarted hub starts without them) and deletes the
+//! stored keys of this node that it holds in neither.
 //!
 //! Every key under gst/ is written by the engine alone (docs/MESH.md "Rule 1"). Another client (playout) changes
 //! the desired state with a request on `set/gst/<kind>/…` (`serve_set`): the engine writes the value and answers
-//! `{ ok, value, revision }`, and its spec watch applies it as before. A status (`gst/<kind>/<id>/status`,
+//! `{ ok, value, revision }`, and its spec watch applies it as before; a spec that does not parse or validate is
+//! refused (400, `domain::check_set`) and nothing is written. A status (`gst/<kind>/<id>/status`,
 //! `gst/status`, `gst/devices`) is refused (403).
 //!
 //! Several engines share a show as instances (docs/MESH.md "Several instances"): each has a node name (`main` unless
@@ -35,6 +38,9 @@ pub struct Bus {
     /// The last value of every key the engine wrote (deleted keys removed), held while writing, so a rewrite
     /// never puts an older value after a newer one.
     written: Arc<tokio::sync::Mutex<BTreeMap<String, serde_json::Value>>>,
+    /// The keys the spec watches found stored at start and the engine has not written or deleted since. Locked
+    /// after `written` when both are.
+    replayed: Arc<tokio::sync::Mutex<BTreeMap<String, serde_json::Value>>>,
 }
 
 impl Bus {
@@ -53,7 +59,7 @@ impl Bus {
         }
         let config = zenoh::Config::from_json5(&config.to_string()).map_err(|err| anyhow::anyhow!("zenoh config: {err}"))?;
         let session = zenoh::open(config).await.map_err(|err| anyhow::anyhow!("{err}"))?;
-        Ok(Self { session, node: node.into(), written: Arc::default() })
+        Ok(Self { session, node: node.into(), written: Arc::default(), replayed: Arc::default() })
     }
 
     /// A node-relative key (`gst/<rest>`) as it is on the wire (`gst/<node>/<rest>`); any other key unchanged.
@@ -161,6 +167,14 @@ pub async fn watch(bus: Bus, pattern: &str, events: mpsc::UnboundedSender<Event>
         }
     }
     stored.sort_by_key(revision_of);
+    if pattern.starts_with("gst/") {
+        let mut replayed = bus.replayed.lock().await;
+        for sample in &stored {
+            if let Ok(value) = serde_json::from_slice(&sample.payload().to_bytes()) {
+                replayed.insert(bus.local(sample.key_expr().as_str()), value);
+            }
+        }
+    }
     let mut last: HashMap<String, u64> = HashMap::new();
     let emit = |sample: Sample, last: &mut HashMap<String, u64>| -> bool {
         let key = bus.local(sample.key_expr().as_str());
@@ -207,6 +221,7 @@ pub async fn put_json(bus: &Bus, key: &str, value: &serde_json::Value) -> anyhow
     let mut written = bus.written.lock().await;
     let ts = put_raw(bus, key, value).await?;
     written.insert(key.to_owned(), value.clone());
+    bus.replayed.lock().await.remove(key);
     Ok(ts)
 }
 
@@ -222,17 +237,50 @@ async fn put_raw(bus: &Bus, key: &str, value: &serde_json::Value) -> anyhow::Res
     Ok(ts.get_time().as_u64())
 }
 
-/// Puts the last value of every key the engine wrote again: a new hub's storage starts without them.
-pub async fn rewrite_all(bus: &Bus) -> usize {
+/// Puts every key the engine holds again (a new hub's storage starts without them) and deletes the stored keys
+/// of this node it holds in neither map: it is their only writer, so what it holds is the truth. Returns how many
+/// it wrote and how many it deleted. When the storage does not answer, nothing is deleted.
+pub async fn rewrite_all(bus: &Bus) -> (usize, usize) {
     let written = bus.written.lock().await;
+    let replayed = bus.replayed.lock().await;
     let mut n = 0;
-    for (key, value) in written.iter() {
+    for (key, value) in replayed.iter().filter(|(key, _)| !written.contains_key(*key)).chain(written.iter()) {
         match put_raw(bus, key, value).await {
             Ok(_) => n += 1,
             Err(err) => tracing::warn!(%err, key = %key, "cannot write an engine key again"),
         }
     }
-    n
+    let mut gone = 0;
+    for key in stored_keys(bus).await {
+        if written.contains_key(&key) || replayed.contains_key(&key) {
+            continue;
+        }
+        let ts = bus.session.new_timestamp();
+        match bus.session.delete(bus.wire(&key)).timestamp(ts).await {
+            Ok(()) => gone += 1,
+            Err(err) => tracing::warn!(%err, key = %key, "cannot delete a key the engine no longer holds"),
+        }
+    }
+    (n, gone)
+}
+
+/// The node-relative keys the storages hold under this node (`gst/<node>/**`); none when no storage answers.
+async fn stored_keys(bus: &Bus) -> Vec<String> {
+    let wire = bus.wire("gst/**");
+    let Ok(replies) = bus.session.get(&wire).consolidation(ConsolidationMode::None).timeout(Duration::from_secs(5)).await else {
+        return Vec::new();
+    };
+    let mut keys = Vec::new();
+    while let Ok(reply) = replies.recv_async().await {
+        if let Ok(sample) = reply.result()
+            && sample.kind() == SampleKind::Put
+        {
+            keys.push(bus.local(sample.key_expr().as_str()));
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    keys
 }
 
 /// Follows the hub's service token (svc/studio-agent/<zid>; a new zid is a new hub process, declared once its
@@ -248,10 +296,34 @@ pub async fn follow_hub(bus: Bus) {
         let Ok(token) = reply.result() else { continue };
         let key = token.key_expr().as_str().to_owned();
         if hub.as_ref().is_some_and(|seen| *seen != key) {
-            let n = rewrite_all(&bus).await;
-            tracing::info!(hub = %key, keys = n, "a new hub is up: wrote the engine's keys again");
+            let (n, gone) = rewrite_all(&bus).await;
+            tracing::info!(hub = %key, keys = n, removed = gone, "a new hub is up: wrote the engine's keys again and removed those it no longer holds");
         }
         hub = Some(key);
+    }
+}
+
+/// Writes the engine's keys again once its catalog record (`catalog/<id>`) turns admitted (docs/MESH.md
+/// "Self-description"): run as a service, it wrote them before any agent stored its domain, and those were lost.
+pub async fn follow_admission(bus: Bus, id: String) {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<bool>();
+    let sub = bus
+        .session
+        .declare_subscriber(format!("catalog/{id}"))
+        .callback(move |s| {
+            let admitted = s.kind() == zenoh::sample::SampleKind::Put
+                && serde_json::from_slice::<serde_json::Value>(&s.payload().to_bytes()).is_ok_and(|v| v.get("admitted") == Some(&serde_json::Value::Bool(true)));
+            let _ = tx.send(admitted);
+        })
+        .await;
+    let Ok(_sub) = sub else { return tracing::warn!("could not follow catalog/{id}") };
+    let mut was = false;
+    while let Some(now) = rx.recv().await {
+        if now && !was {
+            let (n, gone) = rewrite_all(&bus).await;
+            tracing::info!(keys = n, removed = gone, "admitted: wrote the engine's keys again");
+        }
+        was = now;
     }
 }
 
@@ -297,6 +369,24 @@ pub fn send_stream(streams: &Streams, publish: Publish) {
     let _ = streams.try_send(publish);
 }
 
+/// An event (`event/…`, JSON) as it goes on the wire: its `address`, a node-relative key inside the engine, names
+/// this node's key (`gst/<node>/…`), and an event with no address gets the node itself (`gst/<node>`), so a reader
+/// of `event/gst/*` can tell which engine of the show it came from. Any other payload is unchanged.
+pub fn wire_event(node: &str, subject: &str, payload: Vec<u8>) -> Vec<u8> {
+    if !subject.starts_with("event/") {
+        return payload;
+    }
+    let Ok(serde_json::Value::Object(mut event)) = serde_json::from_slice::<serde_json::Value>(&payload) else {
+        return payload;
+    };
+    let address = match event.get("address").and_then(serde_json::Value::as_str) {
+        Some(address) => wire_key(node, address),
+        None => wire_key(node, "gst"),
+    };
+    event.insert("address".into(), serde_json::Value::String(address));
+    serde_json::Value::Object(event).to_string().into_bytes()
+}
+
 async fn publish(bus: &Bus, publish: Publish) -> anyhow::Result<()> {
     // Meters and taps are streams: high rate, each frame worthless on its own, so they sit below state and
     // commands and are dropped when the link cannot take them. JSON bus messages are events: kept, in order.
@@ -305,8 +395,9 @@ async fn publish(bus: &Bus, publish: Publish) -> anyhow::Result<()> {
     } else {
         (Encoding::APPLICATION_JSON, CongestionControl::Block, Priority::Data)
     };
+    let payload = if publish.bytes { publish.payload } else { wire_event(&bus.node, &publish.subject, publish.payload) };
     bus.session
-        .put(bus.wire(&publish.subject), publish.payload)
+        .put(bus.wire(&publish.subject), payload)
         .encoding(encoding)
         .congestion_control(congestion)
         .priority(priority)
@@ -323,9 +414,15 @@ async fn write_key(bus: &Bus, key: &str, value: Option<&serde_json::Value>) -> a
             let ts = bus.session.new_timestamp();
             bus.session.delete(bus.wire(key)).timestamp(ts).await.map_err(|err| anyhow::anyhow!("{err}"))?;
             written.remove(key);
+            bus.replayed.lock().await.remove(key);
             Ok(ts.get_time().as_u64())
         }
     }
+}
+
+/// Deletes one of the engine's own keys.
+pub async fn delete_key(bus: &Bus, key: &str) -> anyhow::Result<u64> {
+    write_key(bus, key, None).await
 }
 
 /// The desired-state roots a set request may change; everything else under gst/ is the engine's output.
@@ -337,6 +434,9 @@ pub fn settable(key: &str) -> Result<(), (u16, String)> {
     let valid = chunks.iter().all(|c| !c.is_empty() && !c.contains('*') && !c.chars().any(|ch| ch.is_whitespace() || matches!(ch, '$' | '?' | '#')));
     if !valid || chunks.len() < 2 || chunks[0] != "gst" {
         return Err((400, format!("{key:?} is not a gst key")));
+    }
+    if key == crate::prefetch::KEY {
+        return Ok(());
     }
     if !SET_ROOTS.contains(&chunks[1]) {
         return Err((403, format!("{key} is read-only")));
@@ -361,9 +461,53 @@ async fn owner_of(bus: &Bus, key: &str, value: Option<&serde_json::Value>) -> Op
     written.get(&spec).and_then(|v| v.get("owner")).and_then(serde_json::Value::as_str).map(str::to_string)
 }
 
+/// The longest a set request waits for its unit's build (`settle=<ms>`).
+const SETTLE_MAX_MS: u64 = 30_000;
+/// The states a unit's build ends in, for a set request that waits for it.
+const SETTLED: [&str; 4] = ["playing", "paused", "idle", "error"];
+
+/// A set request that waits for its unit's build: the statuses of that unit since before the write.
+struct Settle {
+    _subscriber: zenoh::pubsub::Subscriber<()>,
+    statuses: mpsc::UnboundedReceiver<serde_json::Value>,
+    revision: u64,
+    wait: Duration,
+}
+
+/// What a set request is answered with: now, or once its unit's build settles.
+enum SetReply {
+    Now(serde_json::Value),
+    Settle(serde_json::Value, Settle),
+}
+
+/// The first status of the written spec (`revision`) in a settled state, else the last one of it when the wait
+/// ends; with whether it settled.
+async fn settle(mut settle: Settle) -> (Option<serde_json::Value>, bool) {
+    let want = serde_json::json!(settle.revision.to_string());
+    let deadline = tokio::time::sleep(settle.wait);
+    tokio::pin!(deadline);
+    let mut last = None;
+    loop {
+        tokio::select! {
+            status = settle.statuses.recv() => match status {
+                Some(status) if status["revision"] == want => {
+                    if SETTLED.contains(&status["state"].as_str().unwrap_or_default()) {
+                        return (Some(status), true);
+                    }
+                    last = Some(status);
+                }
+                Some(_) => {}
+                None => return (last, false),
+            },
+            _ = &mut deadline => return (last, false),
+        }
+    }
+}
+
 /// One set request: the key, the value (`None` deletes) from its payload and parameters, written by the engine
-/// unless it comes from a controller that does not lead (fencing).
-async fn set_one(bus: &Bus, leaders: &crate::fence::Leaders, query: &zenoh::query::Query) -> Result<serde_json::Value, (u16, String)> {
+/// unless it comes from a controller that does not lead (fencing). With `settle=<ms>`, a spec's reply waits (up to
+/// `SETTLE_MAX_MS`) until its unit is built or has failed, and carries that status.
+async fn set_one(bus: &Bus, leaders: &crate::fence::Leaders, query: &zenoh::query::Query) -> Result<SetReply, (u16, String)> {
     let wire = query.key_expr().as_str();
     let key = &bus.local(wire.strip_prefix("set/").unwrap_or(wire));
     settable(key)?;
@@ -379,11 +523,41 @@ async fn set_one(bus: &Bus, leaders: &crate::fence::Leaders, query: &zenoh::quer
             Some(payload) => Some(serde_json::from_slice(&payload.to_bytes()).map_err(|err| (400, format!("{key}: not JSON ({err})")))?),
         }
     };
+    crate::domain::check_set(key, value.as_ref()).map_err(|message| (400, format!("{key}: {message}")))?;
     let owner = owner_of(bus, key, value.as_ref()).await;
     let leader = owner.as_deref().and_then(|owner| leaders.leader(owner));
     crate::fence::check(owner.as_deref(), leader.as_deref(), parameters.get("lead")).map_err(|(code, message)| (code, format!("{key}: {message}")))?;
+    let wait = match parameters.get("settle") {
+        None => None,
+        Some(ms) => Some(ms.parse::<u64>().map_err(|_| (400, format!("{key}: settle is a number of milliseconds")))?.min(SETTLE_MAX_MS)),
+    };
+    let is_spec = matches!(crate::domain::UnitKey::parse(key), Some((_, None)));
+    // Only a spec that builds something waits: a deletion, a null, or a key below a unit answers at once.
+    let wait = wait.filter(|_| is_spec && value.as_ref().is_some_and(|v| !v.is_null()));
+    // The unit's statuses are followed from before the write, so none of the new spec's can be missed.
+    let statuses = match wait {
+        None => None,
+        Some(_) => {
+            let (tx, rx) = mpsc::unbounded_channel();
+            let subscriber = bus
+                .session
+                .declare_subscriber(bus.wire(&format!("{key}/status")))
+                .callback(move |sample| {
+                    if let Ok(status) = serde_json::from_slice(&sample.payload().to_bytes()) {
+                        let _ = tx.send(status);
+                    }
+                })
+                .await
+                .map_err(|err| (500, format!("{key}: {err}")))?;
+            Some((subscriber, rx))
+        }
+    };
     let revision = write_key(bus, key, value.as_ref()).await.map_err(|err| (500, format!("{key}: {err}")))?;
-    Ok(serde_json::json!({ "ok": true, "value": value.unwrap_or(serde_json::Value::Null), "revision": revision.to_string() }))
+    let body = serde_json::json!({ "ok": true, "value": value.unwrap_or(serde_json::Value::Null), "revision": revision.to_string() });
+    Ok(match (statuses, wait) {
+        (Some((subscriber, statuses)), Some(ms)) => SetReply::Settle(body, Settle { _subscriber: subscriber, statuses, revision, wait: Duration::from_millis(ms) }),
+        _ => SetReply::Now(body),
+    })
 }
 
 /// Serves `set/gst/<node>/**` for the life of the engine, one request at a time, in arrival order.
@@ -391,8 +565,21 @@ pub async fn serve_set(bus: Bus, leaders: crate::fence::Leaders) -> anyhow::Resu
     let key = format!("set/{}", bus.wire("gst/**"));
     let queryable = bus.session.declare_queryable(&key).await.map_err(|err| anyhow::anyhow!("cannot declare {key}: {err}"))?;
     while let Ok(query) = queryable.recv_async().await {
-        let sent = match set_one(&bus, &leaders, &query).await {
-            Ok(body) => query.reply(query.key_expr().clone(), body.to_string()).encoding(Encoding::APPLICATION_JSON).await,
+        let reply = set_one(&bus, &leaders, &query).await;
+        let sent = match reply {
+            Ok(SetReply::Now(body)) => query.reply(query.key_expr().clone(), body.to_string()).encoding(Encoding::APPLICATION_JSON).await,
+            Ok(SetReply::Settle(mut body, wait)) => {
+                // The wait is the request's own: the next set is taken at once.
+                tokio::spawn(async move {
+                    let (status, settled) = settle(wait).await;
+                    body["status"] = status.unwrap_or(serde_json::Value::Null);
+                    body["settled"] = serde_json::json!(settled);
+                    if let Err(err) = query.reply(query.key_expr().clone(), body.to_string()).encoding(Encoding::APPLICATION_JSON).await {
+                        tracing::warn!(%err, key = %query.key_expr(), "cannot answer a set request");
+                    }
+                });
+                continue;
+            }
             Err((code, message)) => query
                 .reply_err(serde_json::json!({ "message": message, "code": code }).to_string())
                 .encoding(Encoding::APPLICATION_JSON)

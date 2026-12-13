@@ -16,10 +16,10 @@ import { idFrom } from '@studio/keyexpr';
 import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
-import { CONSUMER_DRAFT, CONSUMER_TEMPLATES } from '../pipelines.js';
+import { CONSUMER_DRAFT, CONSUMER_TEMPLATES, missingFactories } from '../pipelines.js';
 import { extensionStatus, onExtensionsChange } from '@studio/extensions';
 import { engineNotice, engineRecord } from '../engine-notice.js';
-import { watchNode } from '../node.js';
+import { CONFIG_KEY, nodeOf, watchNode } from '../node.js';
 import { isObj } from '@studio/util';
 
 const OUTPUT_KEY = /^playout\/([^\/]+)\/output\/([^\/]+)(?:\/(on|status))?$/;
@@ -64,6 +64,16 @@ export function mount(container, ctx) {
 
   // ── engine banner: the backend, then the engine's own records (the live agents' `ext/gst/<agent>`, `gst/<node>/status`) ──
   let engineStatus;
+  /**
+   * A kind whose optional runtime the node lacks (its `gst/<node>/status` field `elements`) says so in the add menu.
+   * It can still be added: the record waits as `unavailable` until the plugin is installed or the node changes.
+   */
+  const runtimeMark = (side, kind) => {
+    const missing = missingFactories(engineStatus, side, kind);
+    if (!missing.length) return {};
+    const node = nodeOf(ctx.kv.get(CONFIG_KEY));
+    return { hint: t('runtime.missing', { node }), title: t('runtime.missingTitle', { node, factories: missing.join(', ') }) };
+  };
   const bannerText = h('span', {});
   const banner = ctx.ui.Banner({ class: 'po-banner', level: 'warn', hidden: true }, bannerText);
   function updateBanner() {
@@ -291,8 +301,9 @@ export function mount(container, ctx) {
     if (kind === 'rtmp') return { url: 'rtmp://127.0.0.1/live' };
     // An NDI output publishes under a name; the output's own name is the starting point.
     if (kind === 'ndi') return { ndiName: name };
-    // A recording writes one MPEG-TS file under the files folder; the Inspector edits the path.
-    if (kind === 'record') return { file: `record-${id || 'output'}.ts` };
+    // A recording writes one MPEG-TS file under the files folder, in the shared library (every agent lists and serves
+    // `shared/`, and `config/files` can have them pull it); the Inspector edits the path.
+    if (kind === 'record') return { file: `shared/recordings/${id || 'output'}.ts` };
     // A screen output is a full-screen window on the hub's primary display until the Inspector picks one.
     if (kind === 'screen') return { screenMode: 'fullscreen' };
     // A custom output starts as a valid, quiet video-only chain with the required entry element; the
@@ -339,7 +350,7 @@ export function mount(container, ctx) {
     title: t('outputs.add'),
     items: () => [
       { group: t('outputs.add') },
-      ...OUTPUT_KINDS.map((kind) => ({ icon: 'plus', label: t(`kind.${kind}`), onClick: () => addOutput(kind) })),
+      ...OUTPUT_KINDS.map((kind) => ({ icon: 'plus', label: t(`kind.${kind}`), ...runtimeMark('output', kind), onClick: () => addOutput(kind) })),
     ],
   });
   addButton.setDisabled(!channel);

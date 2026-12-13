@@ -13,6 +13,8 @@
  * agent's storage is up (its service token svc/studio-agent/<zid>) the backend writes every key it holds again, since
  * the new KV holds only what was saved to disk.
  * One instance of an extension leads in a show (lead/<id>/<rank>/<zid>, below); the others stand by until it goes.
+ * An extension whose manifest says `"instances": "agent"` runs one active instance on every agent instead (an output
+ * on each machine, such as browser windows): no election, and each owns only `<id>/<agent>/…` (ctx.instance).
  * The full backend contract: docs/extensions.md "The extension model".
  */
 import fs from 'node:fs';
@@ -64,9 +66,23 @@ const handled = (promise, what) => {
   promise.catch((err) => console.error(`[bus] ${what} failed: ${err.message}`));
   return promise;
 };
-// The backend's own keys: its parameters and its channel records, written through ctx.params / ctx.channels.
-const ownKey = (key) => key.startsWith(`${info.id}/`);
-const ownChannel = (key) => key.startsWith(`channel/${info.id}/`) ? key.slice(`channel/${info.id}/`.length) : null;
+// The manifest's declaration (properties, commands, events): parameter writes and command arguments are checked
+// against it. Without one, parameters are applied and commands run unchecked.
+let declared = {};
+try {
+  declared = JSON.parse(fs.readFileSync(path.join(info.dir, 'manifest.json'), 'utf8'));
+} catch {
+  /* no manifest */
+}
+// One instance per agent (manifest "instances": "agent") or one per show (the default, elected below).
+const perAgent = declared.instances === 'agent';
+/** This instance's name: its agent's, for an extension that runs on every agent; null for one per show. */
+const instance = perAgent ? process.env.STUDIO_NAME || 'local' : null;
+// The backend's own keys: its parameters and its channel records, written through ctx.params / ctx.channels. An
+// instance per agent owns `<id>/<agent>/…` and no channel records.
+const ownPrefix = perAgent ? `${info.id}/${instance}/` : `${info.id}/`;
+const ownKey = (key) => key.startsWith(ownPrefix);
+const ownChannel = (key) => (!perAgent && key.startsWith(`channel/${info.id}/`) ? key.slice(`channel/${info.id}/`.length) : null);
 let params = null;
 let channels = null;
 /** A write of `key` (undefined deletes): this backend's own key through its pipeline, any other as a request. */
@@ -111,14 +127,6 @@ const ownerKv = {
   watch: (p, fn) => bus.kv.watch(p, fn),
 };
 const events = createEvents(ctxBus, info.id);
-// The manifest's declaration (properties, commands, events): parameter writes and command arguments are checked
-// against it. Without one, parameters are applied and commands run unchecked.
-let declared = {};
-try {
-  declared = JSON.parse(fs.readFileSync(path.join(info.dir, 'manifest.json'), 'utf8'));
-} catch {
-  /* no manifest */
-}
 const properties = declared.properties ?? {};
 // What this node is (docs/MESH.md "Self-description"): served at once, so an agent can list it before it is ready.
 const backendEntry = path.relative(info.dir, info.backendPath ?? '').split(path.sep).join('/');
@@ -133,10 +141,10 @@ let activated = false;
 const warn = (...a) => console.warn(...a);
 const serve = (key, fn) => bus.serve(key, fn);
 const now = () => bus.now();
-params = createParams({ id: info.id, kv: ownerKv, events, properties, warn, serve, now });
+params = createParams({ id: info.id, kv: ownerKv, events, properties, warn, serve, now, prefix: ownPrefix, channels: !perAgent });
 // Channels share the params' manifest schema and writer (sdk/node/channels.js). The properties give the channel
-// id guard its reserved ids.
-channels = createChannels({ id: info.id, kv: ownerKv, params, properties, events, warn, serve });
+// id guard its reserved ids. An instance per agent has none: several of them would all own the same records.
+channels = perAgent ? null : createChannels({ id: info.id, kv: ownerKv, params, properties, events, warn, serve });
 {
   let hub = null;
   bus.alive('svc/studio-agent/*', (key, alive) => {
@@ -144,6 +152,15 @@ channels = createChannels({ id: info.id, kv: ownerKv, params, properties, events
     const restarted = hub !== null && key !== hub;
     hub = key;
     if (restarted && activated) params.rewriteAll().then((n) => console.log(`a new agent is up: wrote ${n} key(s) again`));
+  });
+  // Admitted while running (docs/MESH.md "Self-description"): what it wrote before any agent stored its domain was
+  // lost, so it is written again once its catalog record says admitted.
+  let admitted = false;
+  bus.kv.watch(`catalog/${info.id}`, (_key, value, meta) => {
+    const now = value?.admitted === true;
+    const newly = now && !admitted && !meta?.initial;
+    admitted = now;
+    if (newly && activated) params.rewriteAll().then((n) => console.log(`admitted: wrote ${n} key(s) again`));
   });
 }
 
@@ -173,6 +190,8 @@ const ctx = Object.freeze({
   kv,
   params,
   channels,
+  /** The agent this instance runs for (manifest "instances": "agent"), else null. */
+  instance,
   events,
   files: backendFiles(info.id, { root: process.env.STUDIO_FILES_DIR || path.resolve('files'), hub: process.env.STUDIO_HTTP_URL, bus: ctxBus }),
   commands: createCommands(info, ctxBus, declared, { settled: () => bus.kv.settled() }),
@@ -202,7 +221,7 @@ async function shutdown(code = 0) {
   }
   ctx.commands.dispose();
   params.stop();
-  channels.stop();
+  channels?.stop();
   await settle(); // what cleanup published goes out first
   bus.close();
   clearTimeout(force);
@@ -225,36 +244,39 @@ bus.subscribe(`ext/${info.id}/@shutdown`, (target) => {
 // replica of the extension's domain. When the leader's token goes, the next one activates from that replica. A
 // leader that sees a better one (the two sides of a split meeting again) stops, and its agent starts it again as a
 // standby. The leader's set requests carry lead=<zid>, which output nodes check against the token (fencing).
-const rank = /^\d+$/.test(process.env.STUDIO_RANK ?? '') ? Number(process.env.STUDIO_RANK) : 100;
-const zid = bus._services.id;
-const leadKey = `lead/${info.id}/${rank}/${zid}`;
-const leaders = new Set();
-let onLeaders = () => {};
-const offLeaders = bus.alive(`lead/${info.id}/*/*`, (key, alive) => {
-  if (alive) leaders.add(key);
-  else leaders.delete(key);
-  onLeaders();
-});
-bus.token(leadKey);
-await offLeaders.ready;
-await new Promise((resolve) => {
-  onLeaders = () => leaders.has(leadKey) && resolve();
-  onLeaders();
-});
-if (elected(leaders) !== leadKey) {
-  console.log(`standing by: ${elected(leaders)} leads`);
-  await new Promise((resolve) => {
-    onLeaders = () => elected(leaders) === leadKey && resolve();
+// An instance per agent is not elected: every agent's runs, owning its own keys only.
+if (!perAgent) {
+  const rank = /^\d+$/.test(process.env.STUDIO_RANK ?? '') ? Number(process.env.STUDIO_RANK) : 100;
+  const zid = bus._services.id;
+  const leadKey = `lead/${info.id}/${rank}/${zid}`;
+  const leaders = new Set();
+  let onLeaders = () => {};
+  const offLeaders = bus.alive(`lead/${info.id}/*/*`, (key, alive) => {
+    if (alive) leaders.add(key);
+    else leaders.delete(key);
+    onLeaders();
   });
-  console.log('the leader is gone: taking over');
+  bus.token(leadKey);
+  await offLeaders.ready;
+  await new Promise((resolve) => {
+    onLeaders = () => leaders.has(leadKey) && resolve();
+    onLeaders();
+  });
+  if (elected(leaders) !== leadKey) {
+    console.log(`standing by: ${elected(leaders)} leads`);
+    await new Promise((resolve) => {
+      onLeaders = () => elected(leaders) === leadKey && resolve();
+    });
+    console.log('the leader is gone: taking over');
+  }
+  onLeaders = () => {
+    const best = elected(leaders);
+    if (!best || best === leadKey || !leaders.has(leadKey) || shuttingDown) return;
+    console.warn(`${best} leads: stepping down`);
+    shutdown(3); // an exit the agent did not ask for: it starts this backend again, as a standby
+  };
+  bus.kv.lead = zid;
 }
-onLeaders = () => {
-  const best = elected(leaders);
-  if (!best || best === leadKey || !leaders.has(leadKey) || shuttingDown) return;
-  console.warn(`${best} leads: stepping down`);
-  shutdown(3); // an exit the agent did not ask for: it starts this backend again, as a standby
-};
-bus.kv.lead = zid;
 
 try {
   const mod = await import(pathToFileURL(info.backendPath).href);
@@ -262,8 +284,8 @@ try {
   if (typeof activate !== 'function') throw new TypeError(`${info.backendPath} must export activate(ctx)`);
   const ret = await activate(ctx);
   cleanup = typeof ret === 'function' ? ret : mod.deactivate ? () => mod.deactivate(ctx) : null;
-  await params.start(); // replay the parameters (initial), then serve set/<id>/**
-  await channels.ready(); // the channel records, then serve set/channel/<id>/*
+  await params.start(); // replay the parameters (initial), then serve set/<id>/** (set/<id>/<agent>/** per agent)
+  await channels?.ready(); // the channel records, then serve set/channel/<id>/*
   await settle(); // everything activate() published goes out before "ready"
   bus.announce();
   description.up(bus._services.id);

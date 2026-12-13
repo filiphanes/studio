@@ -121,10 +121,10 @@ function readState(snapshot) {
 
 /**
  * The desired primitive keys of a snapshot. `entries`: key → `{ value, text, fast }`. `problems`: one per record
- * a builder refuses, `{ kind, address, statusKey?, updated?, code, runtime?, message }`. `opts`: `filesDir`,
- * `httpUrl`, `platform`, `mixers` and the active inputs / probed media audio.
+ * a builder refuses, `{ kind, address, statusKey?, updated?, code, runtime?, message }`. `opts`: `httpUrl`,
+ * `platform`, `mixers` and the active inputs / probed media audio.
  */
-export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, activeInputs, mediaAudio, now = Date.now } = {}) {
+export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs, mediaAudio, now = Date.now } = {}) {
   const st = readState(snapshot);
   const at = now();
   const status = snapshot.get('gst/status')?.value ?? null;
@@ -223,7 +223,7 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
     const file = isObj(live) ? live.file : undefined;
     const hasAudio = mediaAudio ? (typeof file === 'string' && mediaAudio.get(file) === true) : true;
     const refused = problems.length;
-    const graphs = build(where, () => inputProducer(id, record, status, devices, { httpUrl, filesDir, live, hasAudio }));
+    const graphs = build(where, () => inputProducer(id, record, status, devices, { httpUrl, live, hasAudio }));
     for (const g of graphs) put(g.key, g.value);
     const t = inputTransport(record, live, at);
     if (t) {
@@ -249,7 +249,7 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
         const where = { kind: 'layer', address: `playout/${c}/layer/${layer}` };
         const file = producer.type === 'media' ? producer.file : undefined;
         const hasAudio = mediaAudio ? (typeof file === 'string' && mediaAudio.get(file) === true) : true;
-        for (const g of build(where, () => layerProducer(c, layer, side, producer, status, { filesDir, httpUrl, channel: channel.value, hasAudio }))) put(g.key, g.value);
+        for (const g of build(where, () => layerProducer(c, layer, side, producer, status, { httpUrl, channel: channel.value, hasAudio }))) put(g.key, g.value);
         if (machine) {
           if (machine.transport) put(transportKey(c, layer, side), machine.transport);
         } else {
@@ -270,7 +270,7 @@ export function desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, act
       if (on?.value !== true || !isObj(record?.value)) continue;
       const where = { kind: 'output', address: `playout/${c}/output/${o}`, statusKey: `playout/${c}/output/${o}/status`, updated: record.updated };
       const refused = problems.length;
-      const made = build(where, () => consumerSpec(c, o, record.value, status, { platform, devices, filesDir }));
+      const made = build(where, () => consumerSpec(c, o, record.value, status, { platform, devices }));
       if (made.key) put(made.key, made.value);
       const since = finite(on.updated) ?? 0;
       const engine = snapshot.get(`gst/consumer/${consumerId(c, o)}/status`)?.value;
@@ -397,7 +397,7 @@ function attempt(op, key, run, done) {
  * writes what changed and deletes what it wrote before and no longer wants, and returns the `events` the changed
  * statuses make (`statusEvent`); `forget(keys)` makes the next sync write them again.
  */
-export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, platform } = {}) {
+export function createDerive(kv, { now = () => Date.now(), httpUrl, platform } = {}) {
   const written = new Map();
   let started = false;
   let queue = Promise.resolve();
@@ -419,7 +419,7 @@ export function createDerive(kv, { now = () => Date.now(), filesDir, httpUrl, pl
   }
 
   async function syncNow(snapshot, mixers, activeInputs, mediaAudio) {
-    const { entries, problems } = desiredKeys(snapshot, { filesDir, httpUrl, platform, mixers, activeInputs, mediaAudio, now });
+    const { entries, problems } = desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs, mediaAudio, now });
 
     const changed = [...entries].some(([key, e]) => !e.fast && written.get(key) !== e.text) || [...written.keys()].some((key) => !entries.has(key));
     const stored = !started || changed ? new Set(await kv.keys(GRAPH_STORE)) : null;

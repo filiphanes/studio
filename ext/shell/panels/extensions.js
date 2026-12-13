@@ -8,7 +8,7 @@ import van from 'vanjs-core';
 import { cx, holdable, iconEl } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t, localized, ownText } from '@studio/i18n';
-import { admitNode, extensionList, extensionOutputs, forgetNode, onExtensionsChange, pendingNodes } from '@studio/extensions';
+import { admitNode, extensionList, extensionOutputs, forgetNode, onExtensionsChange, pendingNodes, stationAgent } from '@studio/extensions';
 import { STATUS_RANK, statusInfo, useStyle } from '../common.js';
 
 export const icon = 'extensions'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
@@ -44,6 +44,33 @@ export function mount(el, ctx) {
         () => ctx.toast?.(msg, 'ok', 2500),
         (err) => ctx.toast?.(err.message, 'error'),
       );
+
+  // This machine's launch list (config/agent/<agent>, a document; the agent follows it): whether the station's
+  // agent runs the extension's backend. Off adds it to `skip`, or takes it out of `launch` when the list names
+  // what runs; on does the reverse.
+  const agent = stationAgent();
+  const ownStatus = (x) => x.agents?.[agent]?.status;
+  const runsHere = (x) => !['elsewhere', 'remote'].includes(ownStatus(x));
+  const setHere = (x, here) => {
+    const name = localized(x, 'name');
+    const key = `config/agent/${agent}`;
+    return ctx.kv
+      .fetch(key)
+      .catch(() => null)
+      .then((cur) => {
+        const rec = cur && typeof cur === 'object' && !Array.isArray(cur) ? { ...cur } : {};
+        const without = (list) => (Array.isArray(list) ? list.filter((id) => id !== x.id) : list);
+        rec.skip = without(rec.skip);
+        if (Array.isArray(rec.launch)) rec.launch = here ? [...without(rec.launch), x.id] : without(rec.launch);
+        else if (!here) rec.skip = [...(rec.skip ?? []), x.id];
+        if (Array.isArray(rec.skip) && !rec.skip.length) delete rec.skip;
+        return ctx.kv.put(key, rec);
+      })
+      .then(
+        () => ctx.toast?.(t(here ? 'toast.launchHere' : 'toast.notHere', { name, agent }), 'ok', 2500),
+        (err) => ctx.toast?.(err.message, 'error'),
+      );
+  };
 
   const actBtn = (label, title, onClick, { danger = false, disabled = false, hold = false } = {}) => {
     const btn = button({ type: 'button', class: cx('sc-btn sc-btn-xs', danger && 'is-danger'), title, 'aria-label': title, disabled }, label);
@@ -198,6 +225,23 @@ export function mount(el, ctx) {
             : '';
         },
         version: (x) => outputs.filter((o) => o.extension === x.id).map((o) => `${o.url}|${o.title}`).join(','),
+      },
+      {
+        id: 'here',
+        title: t('ext.hereCol'),
+        width: '92px',
+        align: 'center',
+        sortable: true,
+        sortValue: (x) => (x.agentRun && x.hasBackend ? (runsHere(x) ? 0 : 1) : 2),
+        cell: (x) =>
+          x.agentRun && x.hasBackend && x.id !== 'shell'
+            ? label(
+                { class: 'switch', title: t('ext.hereTitle', { agent }) },
+                input({ type: 'checkbox', checked: runsHere(x), disabled: ownStatus(x) === 'remote', onchange: (e) => setHere(x, e.target.checked) }),
+                span({ class: 'switch-track' }),
+              )
+            : '—',
+        version: (x) => `${ownStatus(x)}|${x.agentRun}|${x.hasBackend}`,
       },
       {
         id: 'actions',

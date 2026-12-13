@@ -50,6 +50,8 @@
   "noMatches": "No matches.",
   "library": "Media library",
   "takeHint": "Click to take it on this channel",
+  "onAgent": "On {agent}: it plays from there",
+  "folderOn": "Folder on {agent}",
   "take": "Take on this channel",
   "addToRundown": "Add to the Rundown",
   "added": "“{title}” added to {rundown}",

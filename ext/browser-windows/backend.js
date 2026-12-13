@@ -1,14 +1,16 @@
 /**
- * Displays backend: launches and supervises one browser window per `channel/displays/<id>` record on the
- * hub machine. Chromium uses CDP placement (flags fallback); Safari/Firefox use the direct runner.
- * Live state is `displays/status`; commands are `displays/@command/*`.
+ * Browser windows backend: one instance runs on every agent (manifest "instances": "agent"), and each launches and
+ * supervises the windows of its own machine: the `config/browser-windows/<id>` documents whose `machine` is its
+ * agent (ctx.instance). Chromium uses CDP placement (flags fallback); Safari/Firefox use the direct runner.
+ * Live state is `browser-windows/<machine>/status`; commands are `browser-windows/@command/*`, which every instance
+ * hears: each acts on its own windows, and a window of another machine is not its business.
  * Modules: ./server/{browsers,screens,cdp-runner,flags-runner,direct-runner,manager}.js.
- * Placement, detection and status: ext/displays/README.md.
+ * Placement, detection and status: ext/browser-windows/README.md.
  */
 import { execFileSync } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { planFromChannels } from './plan.js';
+import { planFromWindows } from './plan.js';
 import { findBrowser } from './server/browsers.js';
 import { osascript, safariRunning } from './server/direct-runner.js';
 import { Manager } from './server/manager.js';
@@ -16,7 +18,9 @@ import { Manager } from './server/manager.js';
 export async function activate(ctx) {
   const home = ctx.env.STUDIO_HOME || process.cwd();
   const dataRoot = ctx.env.STUDIO_DATA_DIR || path.join(home, 'data');
-  const root = path.join(dataRoot, 'displays');
+  const root = path.join(dataRoot, 'browser-windows');
+  const machine = ctx.instance;
+  const WINDOWS = 'config/browser-windows/';
   const runId = `${Date.now().toString(36)}-${process.pid}`;
   const runDir = path.join(root, `run-${runId}`);
 
@@ -25,11 +29,21 @@ export async function activate(ctx) {
   await cleanupStale(root, ctx.log);
   await fsp.mkdir(runDir, { recursive: true });
 
-  await ctx.channels.ready();
-  const currentPlan = () => planFromChannels(ctx.channels.list(), ctx.config?.startDelayMs);
+  // Every window document of the show; this machine follows the ones that name it.
+  const windows = new Map();
+  let onWindows = () => {};
+  const offWindows = ctx.kv.watch(`${WINDOWS}*`, (key, value) => {
+    const id = key.slice(WINDOWS.length);
+    const was = windows.get(id);
+    if (value === undefined) windows.delete(id);
+    else windows.set(id, value);
+    if (was?.machine === machine || value?.machine === machine) onWindows();
+  });
+  await offWindows.ready;
+  const currentPlan = () => planFromWindows([...windows], ctx.config?.startDelayMs, machine);
   const initial = currentPlan();
   const browsers = findBrowser('auto', ctx.env);
-  const manager = new Manager(ctx, { runDir, browsers });
+  const manager = new Manager(ctx, { runDir, browsers, machine });
   manager.plan = initial;
   if (!browsers.browser) {
     ctx.warn(
@@ -42,8 +56,10 @@ export async function activate(ctx) {
   const run = (fn) => manager.enqueue(fn).catch((err) => ctx.log(`command failed: ${err.message}`));
   const refreshPlan = () => manager.applyPlan(currentPlan());
 
-  // The commands are declared in the manifest ("commands"); each one queues its work and replies at once.
+  // The commands are declared in the manifest ("commands"); each one queues its work and replies at once. Every
+  // machine's instance hears each one: a window of another machine is left to that machine.
   const target = (arg) => (typeof arg === 'string' ? arg : arg?.id) || null;
+  const elsewhere = (id) => windows.has(id) && windows.get(id)?.machine !== machine;
   await ctx.commands.registerAll({
     start: () => {
       manager.recoveries.clear();
@@ -65,6 +81,7 @@ export async function activate(ctx) {
     open: (arg) => {
       const id = target(arg);
       if (!id) return void run(() => manager.startAll());
+      if (elsewhere(id)) return;
       run(async () => {
         let item = manager.itemById(id);
         if (!item || !item.url) {
@@ -81,27 +98,28 @@ export async function activate(ctx) {
     },
     close: (arg) => {
       const id = target(arg);
+      if (id && elsewhere(id)) return;
       run(() => (id ? manager.stopItem(id) : manager.stopAll()));
     },
   });
 
-  // Window edits arrive per record; a burst (typing a URL) is applied once it settles, so a window restarts
-  // once per edit, not once per keystroke.
-  const offConfig = ctx.channels.watch((_id, _rec, meta) => {
-    if (meta?.initial) return;
+  // Window edits arrive per document; a burst (typing a URL) is applied once it settles, so a window restarts
+  // once per edit, not once per keystroke. A window moved to another machine closes here; like a new window, it
+  // opens there on a command (or with Auto when that agent starts).
+  onWindows = () => {
     clearTimeout(manager.configTimer);
     manager.configTimer = setTimeout(() => {
       manager.configTimer = null;
       manager.enqueue(() => manager.applyPlan(currentPlan())).catch((err) => ctx.log(`config apply failed: ${err.message}`));
     }, 250);
-  });
+  };
 
   manager.writeStatus();
   manager.writeRunFile();
   manager.applyPlan(initial, { boot: true });
 
   return async () => {
-    offConfig?.();
+    offWindows();
     clearTimeout(manager.configTimer);
     await manager.cleanup();
   };

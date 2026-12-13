@@ -20,6 +20,7 @@ import { alive, crashableHub } from './helpers/crash-hub.mjs';
 
 const BACKEND = `export async function activate(ctx) {
   await ctx.params.set(\`\${ctx.extension.id}/out\`, process.pid); // an output is written through params
+  await ctx.params.set(\`\${ctx.extension.id}/tag\`, ctx.config.tag ?? ''); // its configuration, as launched
   const keep = setInterval(() => {}, 1000);
   return () => clearInterval(keep);
 }
@@ -27,7 +28,13 @@ const BACKEND = `export async function activate(ctx) {
 
 async function extension(dir, id) {
   await fsp.mkdir(path.join(dir, id), { recursive: true });
-  const manifest = { id, name: id, backend: 'backend.js', properties: { [`${id}/out`]: { type: 'integer', readOnly: true, persist: false } } };
+  const manifest = {
+    id,
+    name: id,
+    backend: 'backend.js',
+    config: { tag: 'manifest' },
+    properties: { [`${id}/out`]: { type: 'integer', readOnly: true, persist: false }, [`${id}/tag`]: { type: 'string', readOnly: true, persist: false } },
+  };
   await fsp.writeFile(path.join(dir, id, 'manifest.json'), JSON.stringify(manifest, null, 2));
   await fsp.writeFile(path.join(dir, id, 'backend.js'), BACKEND);
 }
@@ -134,4 +141,49 @@ test('a disabled extension holds no restart back; a stop during the reconnect wa
   before = hub.log().length;
   await hub.start();
   await until(() => /did not stop cleanly/.test(hub.log().slice(before)), { what: `the next start waits\n${hub.log().slice(before)}` });
+});
+
+test("this machine's launch list (config/agent/<name>) says which backends run here", { timeout: 120_000 }, async (t) => {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-launch-'));
+  const extDir = path.join(home, 'ext');
+  await extension(extDir, 'keeper');
+  await extension(extDir, 'other');
+  const hub = await crashableHub({ home, extDir });
+  t.after(() => hub.cleanup());
+  await hub.start();
+  const bus = await hub.connect();
+  t.after(() => bus.close());
+  const keeper = await hub.running(bus, 'keeper');
+  const other = await hub.running(bus, 'other');
+  const list = `config/agent/${bus.server.name}`;
+  const status = async (id) => (await bus.kv.fetch(`ext/${id}/${bus.server.name}`))?.status;
+
+  // skip: every enabled backend but these. The left-out one stops and says `elsewhere`; the other keeps its process.
+  await bus.kv.put(list, { skip: ['other'] });
+  await until(async () => (await status('other')) === 'elsewhere' && !alive(other), { what: `other stopped, elsewhere\n${hub.log()}` });
+  assert.equal(await hub.running(bus, 'keeper'), keeper, 'keeper untouched');
+  assert.match(hub.log(), /\[other\] not launched here/);
+
+  // An invalid record changes nothing.
+  await bus.kv.put(list, { launch: 'keeper' });
+  await until(() => /the last good launch list stays/.test(hub.log()), { what: 'the invalid record reported' });
+  assert.equal(await status('other'), 'elsewhere');
+
+  // launch: only these. other starts, keeper stops.
+  await bus.kv.put(list, { launch: ['other'] });
+  await until(async () => (await status('keeper')) === 'elsewhere' && !alive(keeper), { what: `keeper stopped\n${hub.log()}` });
+  const again = await hub.running(bus, 'other');
+  assert.notEqual(again, other, 'started afresh');
+
+  // This machine's configuration of an extension goes over its manifest's, and a change restarts the backend.
+  assert.equal(await bus.kv.fetch('other/tag'), 'manifest');
+  await bus.kv.put(list, { launch: ['other'], config: { other: { tag: 'video-b' } } });
+  await until(async () => (await bus.kv.fetch('other/tag')) === 'video-b', { what: `other relaunched with this machine's config\n${hub.log()}` });
+  const relaunched = await hub.running(bus, 'other');
+  assert.notEqual(relaunched, again, 'restarted');
+
+  // No record: everything enabled runs here again, with the manifest's configuration.
+  await bus.kv.delete(list);
+  await hub.running(bus, 'keeper');
+  await until(async () => (await bus.kv.fetch('other/tag')) === 'manifest', { what: 'other relaunched with the manifest config' });
 });

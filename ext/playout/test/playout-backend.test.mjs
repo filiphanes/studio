@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -92,7 +93,7 @@ function fakeKv() {
   };
 }
 
-async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: existing } = {}) {
+async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: existing, httpUrl = 'http://127.0.0.1:9' } = {}) {
   const kv = existing ?? fakeKv();
   if (!existing) for (const [k, v] of Object.entries(seed)) await kv.put(k, v);
   const events = [];
@@ -131,7 +132,7 @@ async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: exi
     },
   };
   const commands = createCommands({ id: 'playout', version: '0.1.0' }, bus, manifest);
-  const ctx = { config: manifest.config, env: { STUDIO_FILES_DIR: filesDir, STUDIO_HTTP_URL: 'http://127.0.0.1:8080' }, bus, kv, params, channels, commands, events: ev, log: () => {}, warn: () => {} };
+  const ctx = { config: manifest.config, env: { STUDIO_FILES_DIR: filesDir, STUDIO_HTTP_URL: httpUrl }, bus, kv, params, channels, commands, events: ev, log: () => {}, warn: () => {} };
   const { activate } = await import('../backend.js');
   const stop = await activate(ctx);
   await params.start();
@@ -462,6 +463,32 @@ test('backend: a missing stinger clip is a command error and a failed event, nev
     assert.ok(b.events.some((e) => e.name === 'stinger' && e.level === 'error' && e.data?.state === 'failed'), JSON.stringify(b.events));
   } finally {
     b.stop();
+    await fs.promises.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('backend: a stinger clip only another agent has passes the check through the agent', async () => {
+  const dir = await stingerFiles();
+  // The agent: /files answers for a file it fetches from another agent, and 404s for one nobody has.
+  const heads = [];
+  const agent = http.createServer((req, res) => {
+    heads.push(`${req.method} ${req.url}`);
+    res.writeHead(req.url === '/files/stingers/else%20where.mov' ? 200 : 404).end();
+  });
+  await new Promise((resolve) => agent.listen(0, '127.0.0.1', resolve));
+  const b = await startBackend({ 'channel/playout/main': CHANNEL }, { filesDir: dir, httpUrl: `http://127.0.0.1:${agent.address().port}` });
+  try {
+    await b.write('playout/main/stinger', { file: 'stingers/nowhere.mov', beneath: { type: 'color', color: '#00ff00' } });
+    await assert.rejects(b.run('stinger', { channel: 'main' }), (err) => err.code === 404 && /no such stinger file/.test(err.message));
+    await b.write('playout/main/stinger', { file: 'stingers/else where.mov', beneath: { type: 'color', color: '#00ff00' } });
+    const run = b.run('stinger', { channel: 'main' }).catch((err) => err);
+    // Past the check, the clip goes on the stinger layer (no engine here: it never reports its length).
+    await until(() => b.kv.store.get('playout/main/layer/2000/producer')?.file === 'stingers/else where.mov', { timeout: 5000, what: 'the clip taken' });
+    assert.deepEqual(heads, ['HEAD /files/stingers/nowhere.mov', 'HEAD /files/stingers/else%20where.mov']);
+    assert.equal((await run).code, 504);
+  } finally {
+    b.stop();
+    agent.close();
     await fs.promises.rm(dir, { recursive: true, force: true });
   }
 });

@@ -43,6 +43,8 @@ pub struct Catalog {
     local: Mutex<HashMap<String, String>>,
     /// Admitted nodes whose domain this agent stores already.
     hosted: Mutex<HashSet<String>>,
+    /// Every admitted node this agent has seen, placed here or not: each has a file namespace (files.rs).
+    admitted: Mutex<HashSet<String>>,
     /// `<id>/@ui/**` of each installed extension.
     ui: Mutex<HashMap<String, Box<dyn std::any::Any + Send>>>,
     _subs: Mutex<Vec<Box<dyn std::any::Any + Send>>>,
@@ -76,7 +78,7 @@ pub fn safe_rel(rel: &str) -> Option<String> {
 
 impl Catalog {
     pub fn new(cfg: Arc<Config>, kv: Kv, domains: Domains, pers: Persist) -> Arc<Self> {
-        Arc::new(Catalog { cfg, kv, domains, pers, local: Mutex::default(), hosted: Mutex::default(), ui: Mutex::default(), _subs: Mutex::default() })
+        Arc::new(Catalog { cfg, kv, domains, pers, local: Mutex::default(), hosted: Mutex::default(), admitted: Mutex::default(), ui: Mutex::default(), _subs: Mutex::default() })
     }
 
     fn key(id: &str) -> String {
@@ -150,6 +152,32 @@ impl Catalog {
             .await
             .map_err(|e| anyhow!("{e}"))?;
         self._subs.lock().unwrap().push(Box::new(sub));
+        // A node admitted on another agent: this agent stores its domain too (placement allowing).
+        let me = Arc::downgrade(self);
+        let sub = self
+            .kv
+            .watch("catalog/*", move |c| {
+                if c.deleted {
+                    // Forgotten: its file namespace goes (its files stay on disk).
+                    if let Some(cat) = me.upgrade() {
+                        cat.admitted.lock().unwrap().remove(c.key.trim_start_matches("catalog/"));
+                    }
+                    return;
+                }
+                let Ok(rec) = serde_json::from_slice::<Value>(&c.value) else { return };
+                if rec.get("agent").is_some() || rec.get("admitted") != Some(&Value::Bool(true)) {
+                    return;
+                }
+                let id = c.key.trim_start_matches("catalog/").to_string();
+                if !is_valid_id(&id) {
+                    return;
+                }
+                if let Some(cat) = me.upgrade() {
+                    tokio::spawn(async move { cat.host(&id, &rec).await });
+                }
+            })
+            .await?;
+        self._subs.lock().unwrap().push(Box::new(sub));
         Ok(())
     }
 
@@ -179,8 +207,8 @@ impl Catalog {
             match self.record(id, info).await {
                 Ok(rec) => {
                     info!("node {id}: version {} ({})", rec["version"], rec["hash"]);
-                    let _ = self.kv.put(&Self::key(id), &rec).await;
                     self.host(id, &rec).await;
+                    let _ = self.kv.put(&Self::key(id), &rec).await;
                 }
                 Err(e) => warn!("node {id}: {e}"),
             }
@@ -209,9 +237,10 @@ impl Catalog {
         }
         let info = query_json(&self.kv.session, &format!("{id}/@info")).await.map_err(|e| crate::services::NotFound(format!("node {id} does not answer: {e}")))?;
         let rec = self.record(id, info).await?;
+        // The storage first: a node writes its keys again when it sees its record admitted, and they must land.
+        self.host(id, &rec).await;
         self.kv.put(&Self::key(id), &rec).await?;
         info!("node {id} admitted");
-        self.host(id, &rec).await;
         Ok(rec)
     }
 
@@ -253,8 +282,14 @@ impl Catalog {
         }
     }
 
+    /// Whether `id` is a node admitted to the show (not one installed here: `Manager::has_extension`).
+    pub fn is_admitted(&self, id: &str) -> bool {
+        self.admitted.lock().unwrap().contains(id)
+    }
+
     /// Stores an admitted node's domain and restores its saved keys, once, where placement allows it.
     async fn host(&self, id: &str, rec: &Value) {
+        self.admitted.lock().unwrap().insert(id.to_string());
         if self.hosted.lock().unwrap().contains(id) {
             return;
         }

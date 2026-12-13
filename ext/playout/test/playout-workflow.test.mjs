@@ -393,9 +393,9 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
   await bus.kv.write(liveKey, live({ file: '/files/ograf/media/still.jpg', itemKind: 'image', title: 'Still', end: 0, duration: 0, loop: false, startedAt: bus.now() }));
   const stillSpec = await until(async () => {
     const spec = await bus.kv.fetch(graphKey);
-    return spec?.pipeline?.includes('/files/ograf/media/still.jpg') && spec;
+    return spec?.pipeline?.includes('studio-file:ograf/media/still.jpg') && spec;
   }, { timeout: LIMIT.playing, what: 'the still producer' }).catch(fail);
-  assert.match(stillSpec.pipeline, /uridecodebin3 uri="file:\/\/\/.*\/files\/ograf\/media\/still\.jpg"/);
+  assert.match(stillSpec.pipeline, /uridecodebin3 uri="studio-file:ograf\/media\/still\.jpg"/);
   assert.match(stillSpec.pipeline, /imagefreeze is-live=true/, 'the still is frozen into a live stream');
   const stillPlaying = await until(async () => {
     const s = await bus.kv.fetch(`${graphKey}/status`);
@@ -417,7 +417,7 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
   await bus.kv.write(liveKey, live({ file: '/files/ograf/media/still.png', itemKind: 'image', title: 'PNG still', end: 0, duration: 0, loop: false, startedAt: bus.now() }));
   const pngSpec = await until(async () => {
     const spec = await bus.kv.fetch(graphKey);
-    return spec?.pipeline?.includes('/files/ograf/media/still.png') && spec;
+    return spec?.pipeline?.includes('studio-file:ograf/media/still.png') && spec;
   }, { timeout: LIMIT.playing, what: 'the PNG still producer' }).catch(fail);
   assert.match(pngSpec.pipeline, /imagefreeze is-live=true/, 'the PNG still is frozen into a live stream');
   const pngPlaying = await until(async () => {
@@ -634,13 +634,13 @@ test('playout: an MP3 media input plays audio with a black picture and advances 
   // The probe learns the MP3 has audio; the graph then decodes its audio (not a silence branch).
   const graph = await until(async () => {
     const spec = await bus.kv.fetch(graphKey);
-    return spec?.pipeline?.includes('/files/ograf/media/song.mp3') && spec;
+    return spec?.pipeline?.includes('studio-file:ograf/media/song.mp3') && spec;
   }, { timeout: LIMIT.playing, what: 'the MP3 producer' }).catch(async (err) => {
     t.diagnostic(`graph: ${JSON.stringify(await bus.kv.fetch(graphKey))}`);
     t.diagnostic(`status: ${JSON.stringify(await bus.kv.fetch(`${graphKey}/status`))}`);
     fail(err);
   });
-  assert.match(graph.pipeline, /uridecodebin3 uri="file:\/\/\/.*\/song\.mp3"/, 'the MP3 decoder');
+  assert.match(graph.pipeline, /uridecodebin3 uri="studio-file:ograf\/media\/song\.mp3"/, 'the MP3 decoder');
   assert.equal(graph.has_video, false, 'the harness fills a black picture');
   assert.equal(graph.has_audio, true);
 

@@ -459,18 +459,21 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   await until(async () => (await bus.kv.fetch('layout/graphics'))?.builtIn === true, { timeout: 5000, what: 'the built-in layout restored' });
   await until(() => page.eval(`!!document.querySelector('.ltab[data-layout="graphics"]')`), { what: 'its tab back' });
 
-  // Displays: every window is its own channel record, so two stations adding or editing windows never collide.
-  await page.navigate(`http://127.0.0.1:${PORT}/panel.html?panel=displays/displays`);
-  await until(() => page.eval(`!!document.querySelector('.disp-add')`), { what: 'the Displays panel' });
-  const windowKeys = async () => (await bus.kv.keys('channel/displays/*')).sort();
+  // Browser windows: every window is its own document naming its machine, so two stations adding or editing windows
+  // never collide.
+  await page.navigate(`http://127.0.0.1:${PORT}/panel.html?panel=browser-windows/windows`);
+  await until(() => page.eval(`!!document.querySelector('.disp-add')`), { what: 'the Browser windows panel' });
+  const windowKeys = async () => (await bus.kv.keys('config/browser-windows/*')).sort();
   await page.eval(`document.querySelector('.disp-add').click()`);
-  await until(async () => (await windowKeys()).length === 1, { what: 'one window record' });
-  await bus.kv.put('channel/displays/other', { name: 'Other station', order: 5, url: '/n/lyrics/output.html', mode: 'window', auto: false });
+  await until(async () => (await windowKeys()).length === 1, { what: 'one window document' });
+  const [added] = await windowKeys();
+  assert.equal((await bus.kv.fetch(added)).machine, bus.server.name, "a new window goes to the station's machine");
+  await bus.kv.put('config/browser-windows/other', { name: 'Other station', machine: 'video-b', order: 5, url: '/n/lyrics/output.html', mode: 'window', auto: false });
   await until(() => page.eval(`document.querySelectorAll('.disp-card, .disp-list > *').length >= 2`), { what: 'a window added elsewhere shows up' });
+  await until(() => page.eval(`[...document.querySelectorAll('.disp-machine-select option')].some((o) => o.value === 'video-b')`), { what: "the other window's machine, offline" });
   await page.eval(`document.querySelector('.disp-add').click()`);
-  await until(async () => (await windowKeys()).length === 3, { what: 'a second window record next to the other one' });
-  assert.equal((await bus.kv.fetch('channel/displays/other')).name, 'Other station', 'the other station\'s window is untouched');
-  assert.equal(await bus.kv.fetch('config/displays/plan'), undefined, 'no single plan record');
+  await until(async () => (await windowKeys()).length === 3, { what: 'a second window document next to the other one' });
+  assert.equal((await bus.kv.fetch('config/browser-windows/other')).name, 'Other station', "the other station's window is untouched");
 
   // The panel page with no panel is the same picker; the URL carries no panel until one is chosen.
   await page.navigate(`http://127.0.0.1:${PORT}/panel.html`);

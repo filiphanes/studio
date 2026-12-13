@@ -343,7 +343,7 @@ export async function activate(ctx) {
   }
 
   // ── the derive step ──
-  derive = createDerive(deriveKv, { now, filesDir, httpUrl });
+  derive = createDerive(deriveKv, { now, httpUrl });
 
   function scheduleSync() {
     if (syncPending || stopped) return;
@@ -544,10 +544,15 @@ export async function activate(ctx) {
     return filesUrlPath(file);
   }
 
+  /** The agent's URL of a path under the files folder: it serves a file another agent holds too (docs/MESH.md "Files"). */
+  const agentFileUrl = (rel) => (httpUrl ? new URL(`/files/${rel.split('/').map(encodeURIComponent).join('/')}`, httpUrl).href : '');
+
   /**
    * Probe a media file once per session for audio: `uridecodebin3` never gets an audio pad from a silent clip,
    * and a graph that asks for one does not preroll. `gst-discoverer-1.0` ships with GStreamer. A probe that
-   * cannot run assumes audio (the pre-probe graph), so a machine without the tool keeps the old behaviour.
+   * cannot run assumes audio (the pre-probe graph), so a machine without the tool keeps the old behaviour. A file
+   * that is not in this backend's files folder is probed through its agent's `/files`, which fetches it from the
+   * agent that has it.
    */
   function probeMediaFiles() {
     const root = path.resolve(filesDir);
@@ -562,8 +567,9 @@ export async function activate(ctx) {
         mediaAudio.set(file, false);
         continue;
       }
+      const target = fs.existsSync(abs) ? abs : agentFileUrl(rel) || abs;
       probing.add(file);
-      execFileAsync('gst-discoverer-1.0', [abs], { timeout: 20_000, maxBuffer: 1024 * 1024 })
+      execFileAsync('gst-discoverer-1.0', [target], { timeout: 20_000, maxBuffer: 1024 * 1024 })
         .then(({ stdout, stderr }) => mediaAudio.set(file, /audio\s*#\s*\d+/i.test(`${stdout}\n${stderr}`)))
         .catch((err) => {
           if (err.code === 'ENOENT') {
@@ -632,7 +638,7 @@ export async function activate(ctx) {
     if (code) fields.code = code;
     events?.emit?.('stinger', fields);
   }
-  /** The clip's path under the files folder: 400 for a path outside it, 404 for a missing file. */
+  /** The clip's path under the files folder: 400 for a path outside it, 404 for a file no agent has. */
   async function checkStingerFile(file) {
     const rel = stingerRelative(file);
     let abs;
@@ -641,14 +647,13 @@ export async function activate(ctx) {
     } catch {
       throw new StingerError(400, `file ${JSON.stringify(file)} is outside the files folder`);
     }
-    let stat;
-    try {
-      stat = await fs.promises.stat(abs);
-    } catch {
-      throw new StingerError(404, `no such stinger file: ${file}`);
-    }
-    if (!stat.isFile()) throw new StingerError(404, `no such stinger file: ${file}`);
-    return rel;
+    const stat = await fs.promises.stat(abs).catch(() => null);
+    if (stat?.isFile()) return rel;
+    // Not here: the agent's `/files` answers for a file another agent holds (the engine mirrors it from there).
+    const url = !stat && agentFileUrl(rel);
+    const there = url ? await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(5000) }).catch(() => null) : null;
+    if (there?.ok) return rel;
+    throw new StingerError(404, `no such stinger file: ${file}`);
   }
   /** Drops the active stinger: its timers, its map entry and a `cancelled`/`failed` event. Does not touch the layer. */
   function dropStinger(c, layer = null, state = 'cancelled', opts = {}) {

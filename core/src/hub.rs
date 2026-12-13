@@ -111,7 +111,7 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
     let _clock = if cfg.remote() { None } else { Some(crate::clock::start(session.clone(), cfg.rank).await?) };
     let control = crate::control::add_control_service(ext.clone(), catalog.clone()).await?;
     crate::show::add(&control, kv.clone(), pers.clone(), cfg.clone()).await?;
-    let files = FileStore { root: cfg.files_dir.clone(), max_bytes: cfg.files_max_bytes, session: session.clone(), ext: ext.clone() };
+    let files = FileStore { root: cfg.files_dir.clone(), max_bytes: cfg.files_max_bytes, session: session.clone(), ext: ext.clone(), bus: Default::default(), hashes: Default::default(), agent: Default::default() };
     let mdns_daemon = crate::mdns::start(&cfg);
     let hub = Arc::new(Hub { cfg: cfg.clone(), session: session.clone(), ext: ext.clone(), catalog: catalog.clone(), files, mdns: mdns_daemon.is_some() });
 
@@ -141,6 +141,13 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
     ext.init().await?;
     // Nodes on the mesh, and the admitted ones' storages: after the scan, which tells installed extensions apart.
     catalog.start().await?;
+    // The files folder on the bus, for the output nodes that mirror media from it.
+    hub.files.serve_bus(&cfg.name).await?;
+    // The folders `config/files` has every agent keep copied (docs/MESH.md "Files").
+    tokio::spawn({
+        let (hub, kv, cfg) = (hub.clone(), kv.clone(), cfg.clone());
+        async move { hub.files.follow_pulls(kv, cfg).await }
+    });
     // The hub's name says its storages are up (a backend that outlived the last run writes its keys again when it appears): every
     // domain's, the extensions' included, which ext.init() has just declared.
     control.name("studio-agent").await?;

@@ -173,9 +173,9 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   await until(async () => (await selectInfo())?.options?.length >= 2, { what: 'the Media select options' });
   assert.notEqual((await selectInfo()).value, 'program', 'the new media channel is selected');
 
-  // Displays: the panel reads its own catalog (no raw keys such as "displays.add").
-  await open('displays/displays');
-  await until(() => evaluate(`!!document.querySelector('.disp-add')`), { what: 'the Displays add button' });
+  // Browser windows: the panel reads its own catalog (no raw keys such as "windows.add").
+  await open('browser-windows/windows');
+  await until(() => evaluate(`!!document.querySelector('.disp-add')`), { what: 'the Browser windows add button' });
   assert.equal(await evaluate(`document.querySelector('.disp-add').textContent.trim()`), 'Add window');
   const emptyText = await evaluate(`document.querySelector('.sc-empty')?.textContent ?? ''`);
   assert.ok(emptyText.includes('No windows yet'), `the empty list is localized, got: ${emptyText}`);

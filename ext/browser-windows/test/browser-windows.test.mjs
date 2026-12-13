@@ -1,6 +1,6 @@
 /**
- * Pure tests for the display plan/screen helpers and the browser launch arguments.
- * No browser, no hub: the real placement is verified on the show machine.
+ * Pure tests for the window plan/screen helpers and the browser launch arguments.
+ * No browser, no agent: the real placement is verified on the show machine.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,7 +14,7 @@ import {
   itemSignature,
   normalizePlan,
   normalizeScreen,
-  planFromChannels,
+  planFromWindows,
   windowRecord,
   normalizeScreens,
   screenBounds,
@@ -94,24 +94,27 @@ test('normalizePlan falls back to safe defaults', () => {
   assert.equal(perWindow.items[2].mode, 'fullscreen');
 });
 
-test('windows are channel records: the plan is them in order, a record never carries its id', () => {
-  const plan = planFromChannels(
-    [
-      ['side', { name: 'Side', order: 2, url: '/b', mode: 'window' }],
-      ['stage', { name: 'Stage', order: 1, url: '/a', screen: stage }],
-      ['zz', { name: 'Unordered' }],
-      ['bad', null],
-    ],
-    500,
-  );
+test("windows are documents: a machine's plan is its windows in order, a record never carries its id", () => {
+  const windows = [
+    ['side', { name: 'Side', machine: 'video-a', order: 2, url: '/b', mode: 'window' }],
+    ['stage', { name: 'Stage', machine: 'video-a', order: 1, url: '/a', screen: stage }],
+    ['zz', { name: 'Unordered', machine: 'video-a' }],
+    ['foh', { name: 'Front of house', machine: 'video-b', order: 0, url: '/c' }],
+    ['bad', null],
+  ];
+  const plan = planFromWindows(windows, 500, 'video-a');
   assert.equal(plan.startDelayMs, 500);
   assert.deepEqual(plan.items.map((i) => i.id), ['stage', 'side', 'zz']);
+  assert.deepEqual(planFromWindows(windows, 500, 'video-b').items.map((i) => i.id), ['foh']);
+  assert.deepEqual(planFromWindows(windows, 500).items.map((i) => i.id), ['foh', 'stage', 'side', 'zz'], 'every machine: the panel');
+  assert.equal(plan.items[0].machine, 'video-a');
   assert.equal(plan.items[0].screen.label, 'Stage');
   const rec = windowRecord(plan.items[1], 7);
   assert.equal(rec.id, undefined);
   assert.equal(rec.order, 7);
   assert.equal(rec.mode, 'window');
-  assert.equal(planFromChannels([], undefined).startDelayMs, 350);
+  assert.equal(rec.machine, 'video-a');
+  assert.equal(planFromWindows([], undefined, 'video-a').startDelayMs, 350);
 });
 
 test('placement is CDP for Chromium except kiosk, the OS for other browsers', () => {
@@ -194,7 +197,7 @@ test('CDP runner launches one browser with no debugging port', () => {
 });
 
 test('a window exit reports the runner that owned the window', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-displays-exit-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-windows-exit-'));
   const manager = new Manager(
     { env: {}, log() {}, params: { set() {} } },
     { runDir: path.join(dir, 'run'), browsers: {} },
@@ -218,7 +221,7 @@ test('a window exit reports the runner that owned the window', async () => {
 });
 
 test('browser detection honours STUDIO_BROWSER and reports an error when it is missing', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-displays-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-windows-'));
   const fake = path.join(dir, 'chrome');
   fs.writeFileSync(fake, '#!/bin/sh\n');
   fs.chmodSync(fake, 0o755);

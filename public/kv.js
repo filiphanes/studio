@@ -18,7 +18,7 @@
  * One writer per key (docs/MESH.md "Rule 1"; keyexpr.js ownerOf):
  * - An owned key (`<ext>/…`, `channel/<ext>/…`) is written only by its owner. put, set and delete are a request
  *   on `set/<key>` (the value as payload, no payload for null; `?delete`; `expect=<revision>`; `lead=<zid>` from a
- *   controller's leader), which the owner
+ *   controller's leader; `settle=<ms>` where the owner offers it), which the owner
  *   validates, applies and writes before it answers { ok, value, revision }: the value as applied (coerced,
  *   clamped). A refusal rejects with its code: 400 invalid, 403 read-only, 409 revision mismatch, 503 no owner
  *   online, 504 timeout. The owner itself (sdk/node/values.js) writes with `write` and `remove`.
@@ -174,7 +174,7 @@ export class Kv {
 
   /**
    * Change a key: a set/<key> request to its owner, or a direct put of a document. expect (owned keys only): the
-   * revision the key must have now (0 or "0": it must not exist).
+   * revision the key must have now (0 or "0": it must not exist). settle (owned keys only): see `_set`.
    */
   put(key, value, opts) {
     if (value === undefined) return Promise.reject(new TypeError(`KV value for "${key}" must not be undefined`));
@@ -239,15 +239,20 @@ export class Kv {
     return { ok: true };
   }
 
-  /** The request to an owned key's owner: undefined deletes. Resolves with its reply { ok, value, revision }. */
-  async _set(key, value, { expect } = {}) {
+  /**
+   * The request to an owned key's owner: undefined deletes. Resolves with its reply { ok, value, revision }.
+   * settle (ms; an owner that offers it, such as a gst engine for a spec): the reply waits until what the value
+   * builds has started or failed, and adds { status, settled }.
+   */
+  async _set(key, value, { expect, settle } = {}) {
     this._checkKey(key);
     await this._whenOnline(); // like a direct write: wait out a reconnect instead of failing "bus offline"
     const params = [];
     if (value === undefined) params.push('delete');
     if (expect != null) params.push(`expect=${expect}`);
     if (this.lead) params.push(`lead=${this.lead}`);
-    const res = await this._request(setKey(key), value ?? null, { parameters: params.join(';') });
+    if (settle != null) params.push(`settle=${Math.max(0, Math.trunc(settle))}`);
+    const res = await this._request(setKey(key), value ?? null, { parameters: params.join(';'), ...(settle != null ? { timeout: Math.trunc(settle) + 5000 } : {}) });
     if (res?.revision) this._observeRevision(res.revision);
     return { ok: true, ...(res && typeof res === 'object' ? res : {}) };
   }

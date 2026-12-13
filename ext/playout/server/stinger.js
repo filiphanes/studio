@@ -48,7 +48,7 @@ export class StingerError extends Error {
 /**
  * A file as a path relative to the files root: `ograf/media/clip.mov` or `/files/ograf/media/clip%20a.mov`.
  * A `..`, an absolute path outside `/files/`, an empty segment or a Windows drive is refused. This is the same
- * rule `templates.js`'s `fileUri` applies; the backend repeats it against the real folder.
+ * rule `templates.js`'s `studioFile` applies; the backend repeats it against its own files folder.
  */
 export function stingerRelative(file) {
   const rel = filesRelative(file);

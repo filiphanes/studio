@@ -136,12 +136,12 @@ pub fn etag_of(md: &std::fs::Metadata) -> String {
     format!("W/\"{:x}-{:x}\"", md.len(), mtime)
 }
 
-fn not_modified(req_headers: &HeaderMap, etag: &str) -> bool {
+pub fn not_modified(req_headers: &HeaderMap, etag: &str) -> bool {
     req_headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).is_some_and(|v| v.split(',').any(|t| t.trim() == etag || t.trim() == "*"))
 }
 
 /// A single "bytes=a-b" range within len, or None (whole content). Err(()) when unsatisfiable.
-fn parse_range(h: &HeaderMap, len: u64) -> Result<Option<(u64, u64)>, ()> {
+pub fn parse_range(h: &HeaderMap, len: u64) -> Result<Option<(u64, u64)>, ()> {
     let Some(v) = h.get(header::RANGE).and_then(|v| v.to_str().ok()) else { return Ok(None) };
     let Some(spec) = v.strip_prefix("bytes=") else { return Ok(None) };
     if spec.contains(',') {
@@ -247,12 +247,11 @@ fn problem(status: u16, detail: &str, instance: &str) -> Response<Body> {
 ///   { method, path, query, headers: { content-type, accept }, body }
 ///
 /// and the backend answers { status?, headers?, body?, bodyBase64?, redirect? }. An error reply becomes a problem
-/// response with its code.
+/// response with its code. The query goes whatever this agent's own status is: the backend may run on another
+/// agent (remote, elsewhere, or a second copy while this one restarts), and the query reaches it there. `status`
+/// only words the 503 when nobody answers.
 async fn ext_http(hub: &Hub, req: Request<Body>, id: &str, prefix: &str, status: &str) -> Response<Body> {
     let instance = req.uri().path().to_string();
-    if status != "running" {
-        return problem(503, &format!("extension {id:?} is {status}"), &instance);
-    }
     let method = req.method().clone();
     let headers = req.headers().clone();
     let query: Map<String, Value> = req
@@ -303,7 +302,10 @@ async fn ext_http(hub: &Hub, req: Request<Body>, id: &str, prefix: &str, status:
         if asked.elapsed() >= TIMEOUT {
             return problem(504, &format!("request {key:?} timed out"), &instance);
         }
-        return problem(503, &format!("extension {id:?} is not answering HTTP requests"), &instance);
+        if status == "running" {
+            return problem(503, &format!("extension {id:?} is not answering HTTP requests"), &instance);
+        }
+        return problem(503, &format!("extension {id:?} is {status} here, and no other agent answers"), &instance);
     };
     let out = match reply.result() {
         Ok(s) => payload::json(&s.payload().to_bytes(), s.encoding()),

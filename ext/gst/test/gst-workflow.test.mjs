@@ -334,6 +334,20 @@ test('gst: run as a service, the engine is node video-a of the show and answers 
   await until(async () => (await bus.kv.fetch(`${key}/status`))?.state === 'playing', { timeout: LIMIT.playing, what: `${key} playing` }).catch(fail);
   // A status is the engine's own, whatever the node.
   await assert.rejects(bus.kv.put(`${key}/status`, { state: 'playing' }), /read-only/);
+  // A spec that does not validate is refused in the reply, and the running unit keeps its spec.
+  await assert.rejects(bus.kv.put(key, { owner: 'test', id: 'test=other', pipeline: 'videotestsrc' }), (err) => err.code === 400 && /does not match/.test(err.message));
+  assert.equal((await bus.kv.fetch(key)).id, 'test=bars');
+  // settle: the reply waits for the build. A pipeline that validates but cannot be built is its error.
+  const built = await bus.kv.put('gst/video-a/producer/test=settle', { owner: 'test', id: 'test=settle', pipeline: 'videotestsrc is-live=true', has_video: true, has_audio: false }, { settle: 10_000 });
+  assert.deepEqual([built.settled, built.status?.state, built.status?.revision], [true, 'playing', built.revision], JSON.stringify(built));
+  const broken = await bus.kv.put('gst/video-a/producer/test=settle', { owner: 'test', id: 'test=settle', pipeline: 'videotestsrc is-live=true ! nosuchelement', has_video: true, has_audio: false }, { settle: 10_000 });
+  assert.deepEqual([broken.settled, broken.status?.state, broken.status?.revision], [true, 'error', broken.revision], JSON.stringify(broken));
+  assert.match(broken.status.error.message, /nosuchelement/);
+  // The same spec again builds nothing new, and the reply still names its own write.
+  const same = await bus.kv.put('gst/video-a/producer/test=settle', { owner: 'test', id: 'test=settle', pipeline: 'videotestsrc is-live=true', has_video: true, has_audio: false }, { settle: 10_000 });
+  const again = await bus.kv.put('gst/video-a/producer/test=settle', { owner: 'test', id: 'test=settle', pipeline: 'videotestsrc is-live=true', has_video: true, has_audio: false }, { settle: 10_000 });
+  assert.deepEqual([same.status?.state, again.settled, again.status?.state, again.status?.revision], ['playing', true, 'playing', again.revision]);
+  await bus.kv.delete('gst/video-a/producer/test=settle');
 
   // Fencing: once the owner has a leader (its token lead/<owner>/<rank>/<zid>), only a request carrying that zid
   // changes its specs; another owner's are not affected.

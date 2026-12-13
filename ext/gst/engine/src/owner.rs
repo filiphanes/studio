@@ -1,8 +1,8 @@
 //! The owners' status records (`ext/<id>/<agent>`, each agent's live status of an extension), watched so the
 //! engine knows which owners are idle. An owner whose every live agent says `disabled` or `stopped` takes its units
 //! to NULL, unless an instance of it leads (its token `lead/<id>/<rank>/<zid>`, fence.rs): the agent of a standby
-//! that stops writes `stopped` while the leader runs elsewhere. A `remote` record (an agent at a remote site runs no
-//! instance) says nothing about the owner, and neither does the record of an agent that is gone: a record names its
+//! that stops writes `stopped` while the leader runs elsewhere. A `remote` or `elsewhere` record (an agent at a
+//! remote site, or one whose launch list leaves the owner out, runs no instance) says nothing about the owner, and neither does the record of an agent that is gone: a record names its
 //! agent's session (`zid`), and counts while that agent's token `svc/studio-agent/<zid>` is up (`follow_agents`).
 
 use std::collections::{HashMap, HashSet};
@@ -73,7 +73,7 @@ impl Owners {
         let Some(agents) = self.records.get(owner) else { return false };
         let mut runs = agents
             .values()
-            .filter(|rec| rec.status != "remote" && rec.zid.as_ref().is_some_and(|zid| self.agents.contains(zid)))
+            .filter(|rec| !runs_none(&rec.status) && rec.zid.as_ref().is_some_and(|zid| self.agents.contains(zid)))
             .peekable();
         runs.peek().is_some() && runs.all(|rec| is_idle_status(&rec.status))
     }
@@ -113,6 +113,12 @@ pub async fn follow_agents(
         }
     }
     Ok(Box::new(subscriber))
+}
+
+/// Whether a status says the agent runs no instance of the owner, and so nothing about it: `remote` (an agent at a
+/// remote site) or `elsewhere` (left out of that agent's launch list, config/agent/<name>).
+pub fn runs_none(status: &str) -> bool {
+    matches!(status, "remote" | "elsewhere")
 }
 
 /// Whether an owner status means its units go idle.

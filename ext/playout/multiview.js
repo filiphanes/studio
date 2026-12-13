@@ -21,7 +21,7 @@
  *
  * A layer 17 (`OVERLAY_LAYER`) carries the overlay page above the cells and below the stinger layer 2000, and
  * below the switcher's default key layers (20, 30) and black layer (1000).
- * A hub monitor (`Displays` → the channel's `view` output, i.e. `view.html?channel=<c>`) shows the same channel
+ * A monitor (`Browser windows` → the channel's `view` output, i.e. `view.html?channel=<c>`) shows the same channel
  * with the grid and the overlay composited by the engine; the Multiview panel shows that same WHEP picture.
  */
 

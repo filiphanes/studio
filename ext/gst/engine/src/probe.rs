@@ -179,6 +179,9 @@ pub struct EngineStatic {
     pub gstreamer: String,
     pub gpu: Option<GpuInfo>,
     pub browser: Option<&'static str>,
+    /// The HTTP URL of this engine's agent as reachable from this machine (`STUDIO_HTTP_URL`): what a relative page
+    /// URL resolves against, so a page renders from the agent on the engine's machine wherever the controller runs.
+    pub http_url: Option<String>,
     pub elements: BTreeMap<&'static str, bool>,
     pub encoders_video: Vec<&'static str>,
     pub encoders_audio: Vec<&'static str>,
@@ -215,6 +218,7 @@ impl EngineStatic {
             gstreamer: gst::version_string().to_string(),
             gpu,
             browser,
+            http_url: std::env::var("STUDIO_HTTP_URL").ok().filter(|url| !url.is_empty()),
             elements,
             encoders_video,
             encoders_audio,
@@ -240,6 +244,7 @@ pub fn engine_status(
             "software": gpu.software,
         })),
         "browser": st.browser,
+        "httpUrl": st.http_url,
         "elements": st.elements,
         "encoders": { "video": st.encoders_video, "audio": st.encoders_audio },
         "clock": clock.map(|c| json!({ "offset": c.offset_ms, "rtt": c.rtt_ms })),

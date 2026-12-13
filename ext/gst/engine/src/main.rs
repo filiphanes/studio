@@ -30,6 +30,7 @@
 mod channel;
 mod clock;
 mod consumer;
+mod describe;
 mod devices;
 mod domain;
 mod easing;
@@ -38,6 +39,8 @@ mod engine_context;
 mod gl;
 mod holds;
 mod kv;
+mod mirror;
+mod prefetch;
 mod mixer;
 mod owner;
 mod probe;
@@ -460,7 +463,7 @@ async fn engine_main() -> anyhow::Result<()> {
     };
 
     let (ready_tx, ready_rx) = oneshot::channel();
-    let engine = domain::Engine::new(
+    let mut engine = domain::Engine::new(
         input_tx.clone(),
         writes_tx,
         streams_tx,
@@ -470,6 +473,12 @@ async fn engine_main() -> anyhow::Result<()> {
         webrtc_registry,
         config.transport_drift,
     );
+    let files = mirror::Mirror::root_from_env();
+    tracing::info!(files = %files.display(), "the files folder studio-file: references resolve to");
+    let mirror = std::sync::Arc::new(mirror::Mirror::new(files, Some(bus.clone())));
+    engine.set_mirror(mirror.clone());
+    tokio::spawn(mirror::follow(bus.clone(), mirror.clone()));
+    tokio::spawn(prefetch::run(bus.clone(), mirror, clock_rx.clone()));
     tokio::spawn(domain::run(input_rx, engine, ready_tx));
 
     tokio::spawn(probe::run(bus.clone(), statics, clock_rx));
@@ -478,6 +487,22 @@ async fn engine_main() -> anyhow::Result<()> {
     let (devices_tx, devices_rx) = mpsc::unbounded_channel();
     devices::spawn(devices_tx);
     tokio::spawn(devices::publish(bus.clone(), devices_rx));
+
+    // The extension's description, from the start (describe.rs): an agent without the folder can list this engine.
+    let description = describe::Description::embedded().map(std::sync::Arc::new);
+    if let Some(d) = &description {
+        tokio::spawn(kv::follow_admission(bus.clone(), d.id.clone()));
+    }
+    let _described = match &description {
+        Some(d) => {
+            tracing::info!(id = %d.id, hash = %d.hash(), "describing the extension (its @info, @manifest and @ui)");
+            Some(describe::serve(&bus.session, d.clone()).await?)
+        }
+        None => {
+            tracing::warn!("built without a description: an agent without ext/gst installed cannot admit this engine");
+            None
+        }
+    };
 
     // The readiness the hub waits for: the service token svc/gst/<session zid>, held until the engine exits
     // (core/src/ext.rs; the Extensions panel lists the keys its @endpoints names under it).
@@ -502,10 +527,15 @@ async fn engine_main() -> anyhow::Result<()> {
             .await
             .map_err(|err| tracing::warn!(%err, "cannot declare {list_key}"))
             .ok();
+        // node/gst/<zid>: the node is up (docs/MESH.md "Node contract"); agents then read its description.
+        let node = match &description {
+            Some(d) => ready_bus.session.liveliness().declare_token(format!("node/{}/{}", d.id, ready_bus.session.zid())).await.ok(),
+            None => None,
+        };
         match ready_bus.session.liveliness().declare_token(&key).await {
             Ok(token) => {
                 tracing::info!("ready: the initial replay is in the engine");
-                Some((token, endpoints))
+                Some((token, endpoints, node))
             }
             Err(err) => {
                 tracing::error!(%err, "cannot declare {key}");

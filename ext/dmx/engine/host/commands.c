@@ -11,6 +11,7 @@
  * the programmer keys. A reply is null (no command declares an output);
  * a failure is { message, code } with an HTTP-style code. */
 #include "host.h"
+#include "description.h"
 #include "gdtf_import.h"
 #include "gdtf_media.h"
 #include "media.h"
@@ -181,37 +182,25 @@ static void cmd_save(result_t *r, yyjson_val *arg)
     size_t len = 0;
     char *json = yyjson_mut_write(d, YYJSON_WRITE_PRETTY_TWO_SPACES, &len);
     char path[256], err[300];
-    snprintf(path, sizeof path, "/files/dmx/shows/%s.show.json", name);
-    int st = http_put(path, "application/json", json, len, err, sizeof err);
-    if (st < 200 || st >= 300) fail(r, st > 0 ? st : 502, "cannot save the show \"%s\": %s", name, err);
+    snprintf(path, sizeof path, "dmx/shows/%s.show.json", name);
+    if (files_write(path, json, len, err, sizeof err)) fail(r, 502, "cannot save the show \"%s\": %s", name, err);
     free(json);
     yyjson_mut_doc_free(d);
-}
-
-static char *read_file(const char *path, size_t *len)
-{
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (n < 0 || n > 512L * 1024 * 1024) { fclose(f); return NULL; }
-    char *buf = malloc((size_t)n + 1);
-    if (buf && fread(buf, 1, (size_t)n, f) != (size_t)n) { free(buf); buf = NULL; }
-    fclose(f);
-    if (buf) { buf[n] = 0; if (len) *len = (size_t)n; }
-    return buf;
 }
 
 static void cmd_load(result_t *r, yyjson_val *arg)
 {
     const char *name = jstr(arg, "name", "");
-    char path[2048];
-    if (!strcmp(name, "demo")) snprintf(path, sizeof path, "%s/demo.show.json", H.ext_dir);
-    else snprintf(path, sizeof path, "%s/dmx/shows/%s.show.json", H.files_dir, name);
     size_t len = 0;
-    char *buf = read_file(path, &len);
-    if (!buf) return fail(r, 404, "no show \"%s\"", name);
+    char *buf;
+    char ferr[300] = "";
+    if (!strcmp(name, "demo")) buf = ext_file("demo.show.json", &len);
+    else {
+        char path[600];
+        snprintf(path, sizeof path, "dmx/shows/%s.show.json", name);
+        buf = files_read(path, &len, ferr, sizeof ferr);
+    }
+    if (!buf) return fail(r, 404, "no show \"%s\"%s%s", name, ferr[0] ? ": " : "", ferr);
     yyjson_doc *doc = yyjson_read(buf, len, 0);
     free(buf);
     yyjson_val *root = doc ? yyjson_doc_get_root(doc) : NULL;
@@ -274,40 +263,30 @@ static void q_shows(result_t *r)
     yyjson_mut_doc_set_root(d, o);
     yyjson_mut_val *arr = yyjson_mut_arr(d);
     yyjson_mut_obj_add_val(d, o, "shows", arr);
-    char dir[2048];
-    snprintf(dir, sizeof dir, "%s/dmx/shows", H.files_dir);
-    DIR *dp = opendir(dir);
-    struct dirent *de;
-    while (dp && (de = readdir(dp))) {
-        size_t l = strlen(de->d_name);
-        const char *sfx = ".show.json";
-        if (de->d_name[0] == '.' || l <= strlen(sfx) || strcmp(de->d_name + l - strlen(sfx), sfx)) continue;
-        char p[4096];
-        snprintf(p, sizeof p, "%s/%s", dir, de->d_name);
-        struct stat st;
-        if (stat(p, &st) || !S_ISREG(st.st_mode)) continue;
+    /* every agent's shows/, the newest copy of each */
+    files_entry_t *es = NULL;
+    int ne = files_list("dmx/shows", &es);
+    const char *sfx = ".show.json";
+    for (int i = 0; i < ne; i++) {
+        size_t l = strlen(es[i].name);
+        if (es[i].name[0] == '.' || l <= strlen(sfx) || strcmp(es[i].name + l - strlen(sfx), sfx)) continue;
         yyjson_mut_val *s = yyjson_mut_arr_add_obj(d, arr);
-        yyjson_mut_obj_add_strncpy(d, s, "name", de->d_name, l - strlen(sfx));
+        yyjson_mut_obj_add_strncpy(d, s, "name", es[i].name, l - strlen(sfx));
         char file[600];
-        snprintf(file, sizeof file, "shows/%s", de->d_name);
+        snprintf(file, sizeof file, "shows/%s", es[i].name);
         yyjson_mut_obj_add_strcpy(d, s, "file", file);
-        yyjson_mut_obj_add_int(d, s, "size", (int64_t)st.st_size);
-#ifdef __APPLE__
-        double mod = (double)st.st_mtimespec.tv_sec * 1000.0 + floor(st.st_mtimespec.tv_nsec / 1e6);
-#else
-        double mod = (double)st.st_mtim.tv_sec * 1000.0 + floor(st.st_mtim.tv_nsec / 1e6);
-#endif
-        yyjson_mut_obj_add_real(d, s, "modified", mod);
+        yyjson_mut_obj_add_int(d, s, "size", es[i].size);
+        yyjson_mut_obj_add_real(d, s, "modified", es[i].mtime);
     }
-    if (dp) closedir(dp);
-    char demo[2048];
-    snprintf(demo, sizeof demo, "%s/demo.show.json", H.ext_dir);
-    struct stat st;
-    if (!stat(demo, &st)) {
+    free(es);
+    size_t demo_len = 0;
+    char *demo = ext_file("demo.show.json", &demo_len);
+    if (demo) {
+        free(demo);
         yyjson_mut_val *s = yyjson_mut_arr_add_obj(d, arr);
         yyjson_mut_obj_add_str(d, s, "name", "demo");
         yyjson_mut_obj_add_null(d, s, "file");
-        yyjson_mut_obj_add_int(d, s, "size", (int64_t)st.st_size);
+        yyjson_mut_obj_add_int(d, s, "size", (int64_t)demo_len);
         yyjson_mut_obj_add_null(d, s, "modified");
         yyjson_mut_obj_add_bool(d, s, "bundled", true);
     }
@@ -319,17 +298,10 @@ static void q_shows(result_t *r)
 static int media_upload(void *opaque, const char *name, const char *data, size_t len)
 {
     (void)opaque;
-    const char *ext = strrchr(name, '.');
-    const char *ct = !ext ? "application/octet-stream"
-                   : !strcasecmp(ext, ".png") ? "image/png"
-                   : !strcasecmp(ext, ".svg") ? "image/svg+xml"
-                   : (!strcasecmp(ext, ".jpg") || !strcasecmp(ext, ".jpeg")) ? "image/jpeg"
-                   : !strcasecmp(ext, ".gif") ? "image/gif"
-                   : !strcasecmp(ext, ".webp") ? "image/webp" : "application/octet-stream";
+    /* to files/dmx/media/ on the agents, which serve it by its extension */
     char path[512], err[300];
-    snprintf(path, sizeof path, "/files/dmx/media/%s", name);
-    int st = http_put(path, ct, data, len, err, sizeof err);
-    if (st < 200 || st >= 300) { LOG("media %s: %s", name, err); return -1; }
+    snprintf(path, sizeof path, "dmx/media/%s", name);
+    if (files_write(path, data, len, err, sizeof err)) { LOG("media %s: %s", name, err); return -1; }
     return 0;
 }
 
@@ -348,11 +320,11 @@ static void q_import(result_t *r, yyjson_val *arg)
     if (!strncmp(base, "gdtf/", 5)) base += 5;
     if (strstr(base, "..") || strchr(base, '/') || strchr(base, '\\'))
         return fail(r, 400, "dmx/@import: \"%s\" is not a file in files/dmx/gdtf/", file);
-    char path[2048];
-    snprintf(path, sizeof path, "%s/dmx/gdtf/%s", H.files_dir, base);
+    char path[600], ferr[300];
+    snprintf(path, sizeof path, "dmx/gdtf/%s", base);
     size_t len = 0;
-    char *zip = read_file(path, &len);
-    if (!zip) return fail(r, 404, "dmx/@import: no file gdtf/%s", base);
+    char *zip = files_read(path, &len, ferr, sizeof ferr);
+    if (!zip) return fail(r, 404, "dmx/@import: no file gdtf/%s (%s)", base, ferr);
 
     dmx_show_t *S = tree_show(H.tree);
     static dmx_id_t fam0[CAP_FAMILIES], ct0[CAP_CHTYPES], ft0[CAP_FT];
@@ -471,6 +443,43 @@ static void set_request(result_t *r, const char *key, const char *params, const 
 }
 
 /* ── dispatch ───────────────────────────────────────────────────────── */
+#define MAX_SCHEDULE_MS 60000.0
+
+int cmd_when(const char *key, const char *params, z_owned_query_t *q, double *ahead_ms)
+{
+    *ahead_ms = 0;
+    if (strncmp(key, "dmx/@command/", 13) || !params) return 0;
+    for (const char *p = params; p && *p;) {
+        size_t n = strcspn(p, ";&");
+        if (n > 8 && !strncmp(p, "startAt=", 8)) {
+            char num[48];
+            size_t vn = n - 8 < sizeof num - 1 ? n - 8 : sizeof num - 1;
+            memcpy(num, p + 8, vn);
+            num[vn] = 0;
+            char *end;
+            double at = strtod(num, &end);
+            char msg[160];
+            if (end == num || *end || !isfinite(at)) {
+                snprintf(msg, sizeof msg, "startAt \"%s\" is not a hub time in ms", num);
+                reply_err(q, 400, msg);
+                return -1;
+            }
+            double ahead = at - hub_now_ms();
+            if (ahead > MAX_SCHEDULE_MS) {
+                snprintf(msg, sizeof msg, "%s: startAt is %.0f s ahead (at most %.0f s)", key, ahead / 1000, MAX_SCHEDULE_MS / 1000);
+                reply_err(q, 400, msg);
+                return -1;
+            }
+            if (ahead <= 0) return 0;
+            *ahead_ms = ahead;
+            return 1;
+        }
+        p += n;
+        if (*p) p++;
+    }
+    return 0;
+}
+
 void cmd_handle(const char *key, const char *params, const char *payload, size_t len, z_owned_query_t *q)
 {
     result_t r = { 0, "", NULL };

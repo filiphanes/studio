@@ -139,6 +139,21 @@ fn an_invalid_spec_is_a_permanent_build_error() {
 }
 
 #[test]
+fn a_set_request_refuses_a_spec_that_does_not_validate() {
+    let good = json!({ "id": "in=1", "pipeline": "videotestsrc is-live=true" });
+    assert_eq!(check_set("gst/producer/in=1", Some(&good)), Ok(()));
+    let err = check_set("gst/producer/in=2", Some(&good)).unwrap_err();
+    assert!(err.contains("does not match"), "{err}");
+    let err = check_set("gst/channel/pgm", Some(&json!({ "id": "pgm", "width": 1, "height": 1080 }))).unwrap_err();
+    assert!(err.contains("channel"), "{err}");
+    assert!(check_set("gst/consumer/out", Some(&json!({ "nope": true }))).is_err());
+    // Not a spec, a null or a deletion: the set request's other checks decide.
+    assert_eq!(check_set("gst/producer/in=1/transport", Some(&json!({ "playing": true }))), Ok(()));
+    assert_eq!(check_set("gst/producer/in=1", Some(&Json::Null)), Ok(()));
+    assert_eq!(check_set("gst/producer/in=1", None), Ok(()));
+}
+
+#[test]
 fn a_spec_id_must_match_its_key() {
     let (mut engine, mut writes) = engine();
     let key = UnitKey::Producer("in=mine".into());
@@ -227,6 +242,41 @@ fn an_idle_owner_replacement_tears_down_the_old_unit() {
         !unit.stop.load(Ordering::SeqCst),
         "the idle unit is not stopped"
     );
+}
+
+#[test]
+fn a_status_names_the_spec_revision_it_describes_even_when_nothing_else_changed() {
+    let (mut engine, mut writes) = engine();
+    engine.owners.set_agent("za", true);
+    owner::track(
+        &mut engine.owners,
+        Event::Change(Change {
+            key: "ext/playout/venue-a".into(),
+            revision: 1,
+            value: Some(json!({ "status": "stopped", "zid": "za" })),
+        }),
+    );
+    let spec = json!({ "id": "main", "owner": "playout", "width": 1280, "height": 720 });
+    let status_of = |writes: &[Write]| -> Vec<Json> {
+        writes
+            .iter()
+            .filter_map(|write| match write {
+                Write::Put { key, value } if key == "gst/channel/main/status" => Some(value.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    engine.change(Change { key: "gst/channel/main".into(), revision: 7, value: Some(spec.clone()) });
+    let first = status_of(&drain(&mut writes));
+    assert_eq!(first.len(), 1);
+    assert_eq!((first[0]["state"].as_str(), first[0]["revision"].as_str()), (Some("idle"), Some("7")));
+
+    // The same spec written again builds nothing, but its status now names the new write.
+    engine.change(Change { key: "gst/channel/main".into(), revision: 8, value: Some(spec) });
+    let again = status_of(&drain(&mut writes));
+    assert_eq!(again.len(), 1, "one status for the new revision");
+    assert_eq!((again[0]["state"].as_str(), again[0]["revision"].as_str()), (Some("idle"), Some("8")));
 }
 
 #[test]
@@ -423,4 +473,52 @@ fn shutdown_stops_every_pipeline_inline() {
         "nothing is left to a retire thread"
     );
     assert_eq!(pipeline.current_state(), gst::State::Null);
+}
+
+#[tokio::test]
+async fn a_producer_naming_files_is_built_once_they_are_current() {
+    gst::init().unwrap();
+    let root = std::env::temp_dir().join(format!("gst-domain-files-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("ograf")).unwrap();
+    std::fs::write(root.join("ograf/still.png"), b"not really a png").unwrap();
+    let (mut engine, mut writes, mut inputs) = engine_with_inputs();
+    engine.set_mirror(Arc::new(Mirror::new(root.clone(), None)));
+    let mut ready = None;
+
+    // Present locally (no bus here): loading, then built on the files folder.
+    let key = UnitKey::Producer("ly=a".into());
+    let spec = json!({ "id": "ly=a", "pipeline": r#"filesrc location="studio-file:ograf/still.png" ! fakesink"#, "has_video": false, "has_audio": false });
+    engine.set(key.clone(), spec);
+    let loading = drain(&mut writes);
+    assert!(
+        loading.iter().any(|w| matches!(w, Write::Put { key: k, value } if k == "gst/producer/ly=a/status" && value["state"] == "loading" && value["files"] == json!(["ograf/still.png"]))),
+        "{loading:?}"
+    );
+    assert!(engine.units[&key].fetching && engine.units[&key].live.is_none());
+    let mirrored = tokio::time::timeout(Duration::from_secs(5), inputs.recv()).await.unwrap().unwrap();
+    engine.handle(mirrored, &mut ready).await;
+    let unit = &engine.units[&key];
+    assert!(!unit.fetching && unit.live.is_some(), "built once its file is current");
+    engine.remove(&key);
+
+    // Missing everywhere: an error, retried later (it may be uploaded).
+    let gone = UnitKey::Producer("ly=b".into());
+    engine.set(gone.clone(), json!({ "id": "ly=b", "pipeline": r#"uridecodebin3 uri="studio-file:ograf/none.mp4""# }));
+    loop {
+        let input = tokio::time::timeout(Duration::from_secs(5), inputs.recv()).await.unwrap().unwrap();
+        let done = matches!(input, Input::Mirrored { .. });
+        engine.handle(input, &mut ready).await;
+        if done {
+            break;
+        }
+    }
+    assert_eq!(
+        status_message(&drain(&mut writes), "gst/producer/ly=b/status").as_deref(),
+        Some("file ograf/none.mp4: no agent has it")
+    );
+    assert!(engine.units[&gone].errored);
+
+    // A malformed reference is refused before anything is built (and by a set request).
+    assert!(check_set("gst/producer/ly=c", Some(&json!({ "id": "ly=c", "pipeline": r#"uridecodebin3 uri="studio-file:../x""# }))).is_err());
+    let _ = std::fs::remove_dir_all(root);
 }

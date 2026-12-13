@@ -1,7 +1,8 @@
 /**
  * A cue fired just before the agent crashes stays on stage: dmx-host outlives its agent (local launch), and the next
  * run restores the state it saved, which must already hold that cue (the hub saves a change within milliseconds,
- * not seconds), so the restore does not move the engine back to the cue before.
+ * not seconds), so the restore does not move the engine back to the cue before. A stored dmx key that dmx-host does
+ * not hold (deleted while no storage was up; here written past it) goes when the new agent is up.
  *
  *   node ext/dmx/install.mjs && node --test ext/dmx/test/dmx-survive.test.mjs   (HUB_BIN=dist/studio-agent by default)
  */
@@ -35,7 +36,7 @@ const RIG = {
   'dmx/cue/1/2': cue('full', 1),
 };
 
-test('dmx: a cue fired 200 ms before a hub crash stays on stage', { timeout: 120_000, skip: SKIP }, async (t) => {
+test('dmx: a cue fired 200 ms before a hub crash stays on stage; a stored key it no longer holds goes', { timeout: 120_000, skip: SKIP }, async (t) => {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-dmx-survive-'));
   const extDir = path.join(home, 'ext');
   // A copy without the engine sources (the hub does not follow a symlinked extension folder).
@@ -66,6 +67,10 @@ test('dmx: a cue fired 200 ms before a hub crash stays on stage', { timeout: 120
   await bus.kv.put('dmx/interface/1', { name: 'Local', enabled: true, protocol: 'artnet', host: '127.0.0.1', port: artnet.address().port, net: 0, subnet: 0, artUniverse: 0, universe: 1 });
   await until(async () => (await bus.kv.fetch('dmx/status'))?.compiled === true, { what: `compiled\n${hub.log()}` });
 
+  // A key in the storage that dmx-host does not hold: a raw write, not a request to dmx-host.
+  await bus.kv.write('dmx/cue/1/9', cue('stray', 0.25));
+  await until(async () => (await bus.kv.fetch('dmx/cue/1/9'))?.name === 'stray', { what: 'the raw write stored' });
+
   // Cue 1, long enough ago that any save interval has written it.
   await bus.request('dmx/@command/go', null);
   await until(() => dimmer() === 127 || dimmer() === 128, { what: `cue 1 on stage (${dimmer()})` });
@@ -88,6 +93,7 @@ test('dmx: a cue fired 200 ms before a hub crash stays on stage', { timeout: 120
   bus = await hub.connect();
   assert.equal(await hub.running(bus, 'dmx'), pid, 'adopted, not started again');
   await until(() => /\[dmx\] .*a new hub is up/.test(hub.log()), { timeout: 10_000, what: `dmx-host saw the new hub\n${hub.log().slice(-4000)}` });
+  assert.match(hub.log(), /a new hub is up: wrote \d+ key\(s\) again, removed 1 it no longer holds/);
   await wait(3000);
   const after = frames.filter((f) => f.at >= crashed);
   assert.ok(after.length > 50, `Art-Net kept flowing (${after.length} frames)`);
@@ -95,4 +101,5 @@ test('dmx: a cue fired 200 ms before a hub crash stays on stage', { timeout: 120
   assert.equal(dips.length, 0, `the stage left cue 2 after the crash: ${JSON.stringify(dips.slice(0, 5))}`);
   assert.equal(await bus.kv.fetch('dmx/cuelist/1/current'), 2);
   assert.equal((await bus.kv.fetch('dmx/cuelist/1/live'))?.current, 2);
+  await until(async () => (await bus.kv.fetch('dmx/cue/1/9')) === undefined, { what: 'the stray key deleted' });
 });

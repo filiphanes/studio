@@ -839,7 +839,7 @@ mod tests {
         assert_eq!(owner("keymap/shell.clock"), "core");
         assert_eq!(owner("timer/onair"), "core");
         assert_eq!(owner("config/ext/dmx"), "core");
-        assert_eq!(owner("config/displays/plan"), "displays");
+        assert_eq!(owner("config/browser-windows/stage"), "browser-windows");
         assert_eq!(owner("config/theme"), "core");
         assert_eq!(owner("channel/playout/channel-1"), "playout");
         assert_eq!(owner("dmx/cue/1/1.5"), "dmx");

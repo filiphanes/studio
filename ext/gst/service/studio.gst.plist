@@ -19,6 +19,12 @@
   <dict>
     <key>STUDIO_ZENOH_URL</key>
     <string>tcp/127.0.0.1:7447</string>
+    <key>STUDIO_HTTP_URL</key>
+    <string>http://127.0.0.1:8080</string>
+    <!-- The files folder of the agent on this machine (<its working folder>/files, or its STUDIO_FILES_DIR):
+         studio-file: references resolve there, and the media they name is mirrored into it from the agents. -->
+    <key>STUDIO_FILES_DIR</key>
+    <string>/Users/Shared/Studio/files</string>
     <key>STUDIO_GST_NODE</key>
     <string>video-a</string>
     <key>STUDIO_NAMESPACE</key>

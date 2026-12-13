@@ -1,4 +1,4 @@
-/** Styles of the Displays panel; injected once per page when it mounts. The shell kit (sc-view, sc-scroll, sc-sec,
+/** Styles of the Browser windows panel; injected once per page when it mounts. The shell kit (sc-view, sc-scroll, sc-sec,
  *  sc-banner, sc-empty, sc-card, sc-field) carries the layout; these are the window cards. */
 export const CSS = String.raw`
 .disp-list {

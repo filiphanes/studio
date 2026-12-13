@@ -74,7 +74,7 @@ The manifest schema declares each key. Every key has one writer, its owner (docs
 - **rundown**: cue lists that record and replay state.
 - **recorder**: generic capture of KV and bus traffic.
 - **logic**: reactive JS functions over KV values.
-- **displays**: browser windows on the hub machine's own monitors, controlled over CDP.
+- **browser-windows**: browser windows on the monitors of the show's machines (one instance per agent), controlled over CDP.
 - **playout** and **gst**: live video, described below.
 
 ## Live video: playout and gst

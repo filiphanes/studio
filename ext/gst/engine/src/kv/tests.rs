@@ -24,6 +24,19 @@ fn a_set_request_may_change_only_the_specs_and_their_runtime_records() {
 }
 
 #[test]
+fn an_event_names_its_node() {
+    let event = |payload: serde_json::Value| -> serde_json::Value {
+        serde_json::from_slice(&wire_event("video-a", "event/gst/error", payload.to_string().into_bytes())).unwrap()
+    };
+    assert_eq!(event(serde_json::json!({ "level": "error", "address": "gst/consumer/out" }))["address"], "gst/video-a/consumer/out");
+    assert_eq!(event(serde_json::json!({ "level": "error", "code": "rtsp-port" }))["address"], "gst/video-a");
+    // A stream frame (not an event) and a payload that is not an object go as they are.
+    let meter = br#"{"m":1}"#.to_vec();
+    assert_eq!(wire_event("video-a", "playout/main/@meter", meter.clone()), meter);
+    assert_eq!(wire_event("video-a", "event/gst/error", b"42".to_vec()), b"42".to_vec());
+}
+
+#[test]
 fn node_keys_map_at_the_edge() {
     assert_eq!(wire_key("main", "gst/producer/a"), "gst/main/producer/a");
     assert_eq!(wire_key("main", "gst/**"), "gst/main/**");

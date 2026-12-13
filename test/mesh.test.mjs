@@ -1,13 +1,16 @@
 /**
  * Hubs as agents of one mesh (docs/MESH.md "Rule 3", "Discovery"): two hubs of one show (namespace) replicate their KV, so one
  * keeps the state when the other stops; a hub whose saved state is past the retention window starts without it
- * when another hub is up; and the show file carries the saved key space from one hub to another.
+ * when another hub is up; the show file carries the saved key space from one hub to another; and an HTTP mount
+ * reaches its backend on whichever agent runs it.
  *
  *   HUB_BIN=dist/studio-agent node --test test/mesh.test.mjs
  */
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,6 +45,7 @@ async function startHub(t, { home, env = {} } = {}) {
     home,
     info,
     bus,
+    base,
     log: () => log,
     endpoint: `tcp/127.0.0.1:${info.zenoh.port}`,
     async stop() {
@@ -140,4 +144,181 @@ test("an agent that leaves the show takes its status records with it: the others
   await b.stop();
   await until(async () => (await a.bus.kv.fetch('ext/solo/b').catch(() => null)) === undefined, { what: `B's record removed\n${a.log()}`, timeout: 20_000 });
   assert.match(a.log(), /removed ext\/solo\/b \(agent b has left the show\)/);
+});
+
+test('an HTTP mount reaches its backend on another agent', { timeout: 120_000 }, async (t) => {
+  // Both agents install `web` (an HTTP mount at /web); B's launch list leaves it out, so only A runs its backend.
+  const web = async () => {
+    const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-mesh-'));
+    const dir = path.join(home, 'ext', 'web');
+    await fsp.mkdir(dir, { recursive: true });
+    await fsp.writeFile(path.join(dir, 'manifest.json'), JSON.stringify({ id: 'web', name: 'Web', backend: 'backend.js', http: ['/web'] }));
+    await fsp.writeFile(
+      path.join(dir, 'backend.js'),
+      `export async function activate(ctx) {
+  const stop = ctx.bus.serve('ext/web/@http', async (req) => ({ status: 200, body: { agent: process.env.STUDIO_NAME, method: req.method, path: req.path, query: req.query, body: req.body } }));
+  if (stop?.ready) await stop.ready;
+  return () => stop?.();
+}
+`,
+    );
+    return home;
+  };
+  const a = await startHub(t, { home: await web(), env: { STUDIO_NAMESPACE: 'show-http', STUDIO_NAME: 'a' } });
+  await until(async () => (await a.bus.kv.fetch('ext/web/a').catch(() => null))?.status === 'running', { what: `web running on A\n${a.log()}`, timeout: 30_000 });
+  await a.bus.kv.put('config/agent/b', { skip: ['web'] });
+  const b = await startHub(t, { home: await web(), env: { STUDIO_NAMESPACE: 'show-http', STUDIO_NAME: 'b', ZENOH_CONNECT: a.endpoint } });
+  await until(async () => (await b.bus.kv.fetch('ext/web/b').catch(() => null))?.status === 'elsewhere', { what: `web elsewhere on B\n${b.log()}`, timeout: 30_000 });
+
+  // B's gateway forwards to A's backend: a GET with a query, and a JSON POST.
+  const got = await until(
+    async () => {
+      const res = await fetch(`${b.base}/web/hello?x=1`);
+      return res.ok ? res.json() : null;
+    },
+    { what: `GET through B\n${b.log()}`, timeout: 15_000 },
+  );
+  assert.deepEqual({ agent: got.agent, method: got.method, path: got.path, query: got.query }, { agent: 'a', method: 'GET', path: '/hello', query: { x: '1' } });
+  const posted = await (await fetch(`${b.base}/web/cue`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ go: 2 }) })).json();
+  assert.deepEqual({ agent: posted.agent, body: posted.body }, { agent: 'a', body: { go: 2 } });
+
+  // A stops: nobody serves the mount, and B says what it knows.
+  await a.stop();
+  const res = await until(
+    async () => {
+      const r = await fetch(`${b.base}/web/hello`);
+      return r.status === 503 ? r : null;
+    },
+    { what: 'a 503 once A is gone', timeout: 20_000 },
+  );
+  assert.match((await res.json()).detail, /"web" is elsewhere here, and no other agent answers/);
+});
+
+test("an agent serves and lists another agent's files over HTTP: whole, by range, revalidated, and only while that agent is up", { timeout: 120_000 }, async (t) => {
+  // A has the files (one in `shared`, one in the namespace of an extension only A installs); B has none of them.
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-mesh-'));
+  await fsp.mkdir(path.join(home, 'ext', 'only-a'), { recursive: true });
+  await fsp.writeFile(path.join(home, 'ext', 'only-a', 'manifest.json'), JSON.stringify({ id: 'only-a', name: 'Only A' }));
+  const big = crypto.randomBytes(9 * 1024 * 1024 + 7); // three range queries (4 MiB each)
+  await fsp.mkdir(path.join(home, 'files', 'shared', 'media'), { recursive: true });
+  await fsp.writeFile(path.join(home, 'files', 'shared', 'media', 'clip a.mp4'), big);
+  await fsp.mkdir(path.join(home, 'files', 'only-a'), { recursive: true });
+  await fsp.writeFile(path.join(home, 'files', 'only-a', 'note.txt'), 'from a');
+  const a = await startHub(t, { home, env: { STUDIO_NAMESPACE: 'show-files', STUDIO_NAME: 'a' } });
+  const b = await startHub(t, { env: { STUDIO_NAMESPACE: 'show-files', STUDIO_NAME: 'b', ZENOH_CONNECT: a.endpoint } });
+  const url = `${b.base}/files/shared/media/clip%20a.mp4`;
+
+  // Whole: the bytes, the type, and A's ETag (the same one A gives).
+  const whole = await until(
+    async () => {
+      const r = await fetch(url);
+      return r.ok ? r : null;
+    },
+    { what: `the file through B\n${b.log()}`, timeout: 15_000 },
+  );
+  assert.equal(whole.headers.get('x-studio-file-agent'), 'a');
+  assert.equal(whole.headers.get('content-type'), 'video/mp4');
+  assert.ok(Buffer.from(await whole.arrayBuffer()).equals(big), 'the same bytes');
+  const etag = whole.headers.get('etag');
+  assert.equal(etag, (await fetch(`${a.base}/files/shared/media/clip%20a.mp4`, { method: 'HEAD' })).headers.get('etag'));
+
+  // A range across a query boundary, a suffix, HEAD, revalidation and an unsatisfiable range.
+  const part = await fetch(url, { headers: { range: 'bytes=4194300-4194310' } });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), `bytes 4194300-4194310/${big.length}`);
+  assert.ok(Buffer.from(await part.arrayBuffer()).equals(big.subarray(4194300, 4194311)));
+  const tail = await fetch(url, { headers: { range: 'bytes=-5' } });
+  assert.ok(Buffer.from(await tail.arrayBuffer()).equals(big.subarray(-5)));
+  const head = await fetch(url, { method: 'HEAD' });
+  assert.equal(head.headers.get('content-length'), String(big.length));
+  assert.equal((await fetch(url, { headers: { 'if-none-match': etag } })).status, 304);
+  assert.equal((await fetch(url, { headers: { range: `bytes=${big.length}-` } })).status, 416);
+
+  // A namespace B does not have; a listing holds A's entries, marked with A; a file nobody has is a 404.
+  const note = await fetch(`${b.base}/files/only-a/note.txt`);
+  assert.equal(await note.text(), 'from a');
+  const listed = (await (await fetch(`${b.base}/files/shared/media/`)).json()).entries;
+  assert.deepEqual(listed.map((e) => [e.name, e.type, e.size, e.agent]), [['clip a.mp4', 'file', big.length, 'a']]);
+  assert.equal(listed[0].url, '/files/shared/media/clip%20a.mp4');
+  assert.deepEqual((await (await fetch(`${b.base}/files/only-a/`)).json()).entries.map((e) => [e.name, e.agent]), [['note.txt', 'a']]);
+  assert.equal((await fetch(`${b.base}/files/shared/media/none.mp4`)).status, 404);
+
+  // A gone: B has nothing to serve or list.
+  await a.stop();
+  assert.equal((await fetch(url)).status, 404);
+  assert.deepEqual((await (await fetch(`${b.base}/files/shared/media/`)).json()).entries, []);
+});
+
+test('the library is one: pulled folders are copied once settled, and a delete or rename reaches every copy of that version', { timeout: 120_000 }, async (t) => {
+  const a = await startHub(t, { env: { STUDIO_NAMESPACE: 'show-pull', STUDIO_NAME: 'a' } });
+  const b = await startHub(t, { env: { STUDIO_NAMESPACE: 'show-pull', STUDIO_NAME: 'b', ZENOH_CONNECT: a.endpoint } });
+  const at = (hub, rel) => path.join(hub.home, 'files', rel);
+  const put = async (hub, rel, bytes, ageMs) => {
+    await fsp.mkdir(path.dirname(at(hub, rel)), { recursive: true });
+    await fsp.writeFile(at(hub, rel), bytes);
+    // Whole seconds: utimes takes seconds as a float, and a time a hair under a millisecond reads back one off.
+    const when = new Date(Math.floor((Date.now() - ageMs) / 1000) * 1000);
+    await fsp.utimes(at(hub, rel), when, when);
+  };
+  const done = crypto.randomBytes(5 * 1024 * 1024 + 3); // two range queries
+  await put(a, 'shared/recordings/done.ts', done, 60_000);
+  await put(a, 'shared/recordings/live.ts', Buffer.from('still being written'), 0);
+  await put(a, 'shared/recordings/old/take 1.ts', Buffer.from('a take'), 60_000);
+  await until(async () => (await (await fetch(`${b.base}/files/shared/recordings/`)).json()).entries.length === 3, { what: 'b lists a', timeout: 15_000 });
+
+  // 1. b pulls the folder: the settled files with their time, subfolders included; not the one still growing.
+  await b.bus.kv.put('config/files', { pull: [{ folder: 'shared/recordings', avoid: ['a'] }] });
+  await until(() => fs.existsSync(at(b, 'shared/recordings/old/take 1.ts')), { what: `pulled\n${b.log()}`, timeout: 20_000 });
+  await until(() => fs.existsSync(at(b, 'shared/recordings/done.ts')), { what: 'done.ts pulled', timeout: 10_000 });
+  assert.ok((await fsp.readFile(at(b, 'shared/recordings/done.ts'))).equals(done));
+  const [sa, sb] = await Promise.all([fsp.stat(at(a, 'shared/recordings/done.ts')), fsp.stat(at(b, 'shared/recordings/done.ts'))]);
+  assert.equal(sb.mtimeMs, sa.mtimeMs, 'the copy keeps the source time');
+  assert.ok(!fs.existsSync(at(b, 'shared/recordings/live.ts')), 'a file changed in the last 10 s waits');
+  // Once it has settled, the next pass takes it (a change to the record starts one at once).
+  await wait(10_500);
+  await b.bus.kv.put('config/files', { pull: [{ folder: 'shared/recordings', avoid: ['a'] }], at: 1 });
+  await until(() => fs.existsSync(at(b, 'shared/recordings/live.ts')), { what: 'live.ts pulled once settled', timeout: 15_000 });
+
+  // 2. A delete on b removes a's file of the same version too, and a rename on b renames a's.
+  const del = await (await fetch(`${b.base}/files/shared/recordings/done.ts`, { method: 'DELETE' })).json();
+  assert.deepEqual(del.agents, ['a']);
+  assert.ok(!fs.existsSync(at(a, 'shared/recordings/done.ts')) && !fs.existsSync(at(b, 'shared/recordings/done.ts')));
+  const ren = await (await fetch(`${b.base}/files/shared/recordings/old/take%201.ts`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'take 2.ts' }) })).json();
+  assert.deepEqual(ren.agents, ['a']);
+  assert.ok(fs.existsSync(at(a, 'shared/recordings/old/take 2.ts')) && !fs.existsSync(at(a, 'shared/recordings/old/take 1.ts')));
+
+  // 3. Another version is not the same file: it stays. A file only another agent has is deleted there.
+  await put(a, 'shared/notes/x.txt', Buffer.from('a'), 60_000);
+  await put(b, 'shared/notes/x.txt', Buffer.from('b'), 30_000);
+  assert.deepEqual((await (await fetch(`${b.base}/files/shared/notes/x.txt`, { method: 'DELETE' })).json()).agents, []);
+  assert.equal(await fsp.readFile(at(a, 'shared/notes/x.txt'), 'utf8'), 'a');
+  assert.deepEqual((await (await fetch(`${b.base}/files/shared/notes/x.txt`, { method: 'DELETE' })).json()).agents, ['a'], 'now only a has it');
+  assert.ok(!fs.existsSync(at(a, 'shared/notes/x.txt')));
+  assert.equal((await fetch(`${b.base}/files/shared/notes/x.txt`, { method: 'DELETE' })).status, 404);
+});
+
+test('a pull keeps the reserve free: what does not fit is left out and said once', { timeout: 60_000 }, async (t) => {
+  const a = await startHub(t, { env: { STUDIO_NAMESPACE: 'show-pull-space', STUDIO_NAME: 'a' } });
+  // b keeps more free than any disk has: nothing fits.
+  const b = await startHub(t, { env: { STUDIO_NAMESPACE: 'show-pull-space', STUDIO_NAME: 'b', ZENOH_CONNECT: a.endpoint, STUDIO_FILES_RESERVE_MB: String(1024 ** 3) } });
+  const at = (hub, rel) => path.join(hub.home, 'files', rel);
+  const old = new Date(Date.now() - 60_000);
+  for (const name of ['one.ts', 'two.ts']) {
+    await fsp.mkdir(path.dirname(at(a, `shared/big/${name}`)), { recursive: true });
+    await fsp.writeFile(at(a, `shared/big/${name}`), Buffer.alloc(1000));
+    await fsp.utimes(at(a, `shared/big/${name}`), old, old);
+  }
+  const events = [];
+  b.bus.subscribe('event/shared/pull', (e) => events.push(e));
+  await until(async () => (await (await fetch(`${b.base}/files/shared/big/`)).json()).entries.length === 2, { what: 'b lists a', timeout: 15_000 });
+  await b.bus.kv.put('config/files', { pull: [{ folder: 'shared/big', hosts: ['b'] }] });
+  await until(() => events.length > 0, { what: `the no-space event\n${b.log()}`, timeout: 15_000 });
+  assert.equal(events[0].code, 'no-space');
+  assert.equal(events[0].level, 'warn');
+  assert.deepEqual([events[0].data.folder, events[0].data.agent, events[0].data.files, events[0].data.bytes], ['shared/big', 'b', 2, 2000]);
+  assert.ok(!fs.existsSync(at(b, 'shared/big/one.ts')) && !fs.existsSync(at(b, 'shared/big/two.ts')), 'nothing was copied');
+  // Another pass that finds the same shortfall says nothing new.
+  await b.bus.kv.put('config/files', { pull: [{ folder: 'shared/big', hosts: ['b'] }], at: 1 });
+  await wait(2_000);
+  assert.equal(events.length, 1, 'said once');
 });

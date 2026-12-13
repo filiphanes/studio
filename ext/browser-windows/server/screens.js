@@ -104,7 +104,7 @@ $screens = @([System.Windows.Forms.Screen]::AllScreens | ForEach-Object {
 })
 ConvertTo-Json -InputObject $screens -Compress -Depth 3`;
 
-/** The hub machine's displays from the OS (no Chromium browser required). */
+/** This machine's displays from the OS (no Chromium browser required). */
 export async function nativeScreens(platform = process.platform) {
   try {
     if (platform === 'darwin') {

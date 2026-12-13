@@ -74,12 +74,16 @@ export function createQueue() {
   };
 }
 
-export function createParams({ id, kv, events, properties = {}, warn = console.warn, serve = null, now = () => Date.now() }) {
+/**
+ * `prefix`: the keys this instance owns, `<id>/` by default; an extension run as one instance per agent
+ * (manifest `"instances": "agent"`) owns `<id>/<agent>/` only, and serves and rewrites nothing outside it.
+ * `channels`: whether its channel records (`channel/<id>/*`) are its own too (not for an instance per agent).
+ */
+export function createParams({ id, kv, events, properties = {}, warn = console.warn, serve = null, now = () => Date.now(), prefix = `${id}/`, channels = true }) {
   const state = createValues({ id, kv, events, properties, warn });
   const handlers = new Set(); // { pattern, fn }
   const handlerCache = new Map(); // key → the handlers matching it (registrations are rare; cleared when they change)
   const queue = createQueue();
-  const prefix = `${id}/`;
   let started = null;
   let serving = null;
 
@@ -102,7 +106,7 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
 
   /** One set request: validate, apply, write, answer (see the header). */
   async function applySet(key, value, opts = {}) {
-    if (!isValidKey(key) || !key.startsWith(prefix)) throw failure(400, `${key} is not a key of ${id}`);
+    if (!isValidKey(key) || !key.startsWith(prefix)) throw failure(400, `${key} is not a key of ${prefix.slice(0, -1)}`);
     const it = state.info(key);
     if (it.readOnly) throw failure(403, `${key} is read-only`);
     if (opts.expect != null && !expected(opts.expect, state.revision(key))) throw failure(409, `revision mismatch on ${key} (expected ${opts.expect})`);
@@ -141,7 +145,7 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
 
   /** The owner's write: checked, stored at once, its handlers queued. Resolves with the revision. */
   async function own(key, value, { expect } = {}) {
-    if (!key.startsWith(prefix)) throw failure(400, `${key} is not a key of ${id}`);
+    if (!key.startsWith(prefix)) throw failure(400, `${key} is not a key of ${prefix.slice(0, -1)}`);
     if (expect != null && !expected(expect, state.revision(key))) throw failure(409, `revision mismatch on ${key} (expected ${expect})`);
     value = state.check(key, value);
     const previous = state.get(key);
@@ -205,7 +209,7 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
     /** Resolves once every queued request and own write's handlers have run. */
     idle: () => queue.idle(),
     /** The host's: a storage that restarted gets every key this process holds again (sdk/node/host.js). */
-    rewriteAll: () => state.rewriteAll([`${prefix}**`, `channel/${id}/*`]),
+    rewriteAll: () => state.rewriteAll([`${prefix}**`, ...(channels ? [`channel/${id}/*`] : [])]),
     start() {
       return (started ??= (async () => {
         await replay();

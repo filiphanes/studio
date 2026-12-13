@@ -16,7 +16,7 @@
  */
 import { mediaKindOfFile } from '../../../public/media-channel.js';
 import { filesRelative } from '../../../sdk/node/files.js';
-import { element, props, SRT_DEFAULT_LATENCY, srtQueueTime } from '../pipelines.js';
+import { element, props, RUNTIME_FACTORIES, SRT_DEFAULT_LATENCY, srtQueueTime } from '../pipelines.js';
 import { parseDeviceMode } from '../source-aspect.js';
 import { isObj } from '../../../public/util.js';
 
@@ -34,7 +34,7 @@ export class GraphError extends Error {
   constructor(code, message, runtime) {
     super(message);
     this.name = 'GraphError';
-    this.code = code; // invalid | invalid-id | invalid-file | unsupported | unavailable | no-device | no-browser | no-encoder | no-files-dir | no-http-url | cycle
+    this.code = code; // invalid | invalid-id | invalid-file | unsupported | unavailable | no-device | no-browser | no-encoder | no-http-url | cycle
     this.runtime = runtime;
   }
 }
@@ -91,36 +91,24 @@ function pangoColor(color) {
 // ── URIs ──
 
 /**
- * A media file as a `file://` URI under the files root (`STUDIO_FILES_DIR`, passed in). `file` is a path under
- * that folder (`ograf/media/clip.mp4`) or the hub URL of one (`/files/ograf/media/clip%20a.mp4`, the form a
- * `media/<ch>/live#file` holds). Absolute paths, `..` and empty segments are refused.
+ * A file the engine reads or writes, as its `studio-file:<ns>/<path>` reference (segments percent-encoded). `file` is
+ * a path under the files folder (`ograf/media/clip.mp4`) or the agent URL of one (`/files/ograf/media/clip%20a.mp4`,
+ * the form a `media/<ch>/live#file` holds). The engine resolves it under its own files folder, after mirroring a file
+ * it reads from the agents (docs/MESH.md "Output nodes"), so the spec is right on any machine. Absolute paths, `..`,
+ * empty and hidden segments are refused.
  */
-function fileParts(root, file) {
-  if (typeof root !== 'string' || !root) fail('no-files-dir', 'the files root (STUDIO_FILES_DIR) is not known');
+export function studioFile(file) {
   const rel = filesRelative(file);
-  if (!rel) fail('invalid-file', `file ${JSON.stringify(file)} is not a path under the files folder`);
-  const parts = rel.split(/[\\/]/);
-  const base = root.replace(/\\/g, '/').replace(/\/+$/, '');
-  const drive = /^[a-z]:(\/|$)/i.test(base); // a Windows root, C:/…
-  if (!drive && !base.startsWith('/')) fail('no-files-dir', `the files root ${JSON.stringify(root)} is not an absolute path`);
-  return { base, parts, drive };
+  const parts = rel ? rel.split(/[\\/]/) : [];
+  if (!rel || parts.some((p) => p.startsWith('.'))) fail('invalid-file', `file ${JSON.stringify(file)} is not a path under the files folder`);
+  return `studio-file:${parts.map(encodeURIComponent).join('/')}`;
 }
 
-export function fileUri(root, file) {
-  const { base, parts, drive } = fileParts(root, file);
-  const segments = [...base.split('/'), ...parts];
-  const encoded = segments.map((s, i) => (drive && i === 0 ? s : encodeURIComponent(s))).join('/');
-  // A POSIX root starts with '/' (an empty first segment); a Windows root gets the third slash: file:///C:/…
-  return drive ? `file:///${encoded}` : `file://${encoded}`;
-}
-
-/** The absolute filesystem path of a file under the files root, as `filesink location` wants it (not a URI). */
-function filePath(root, file) {
-  const { base, parts } = fileParts(root, file);
-  return [...base.split('/'), ...parts].join('/');
-}
-
-/** An absolute page URL: `http(s)://…` as given, anything else resolved against the hub's HTTP URL (`STUDIO_HTTP_URL`). */
+/**
+ * An absolute page URL: `http(s)://…` as given, anything else resolved against `httpUrl`: the engine's agent as its
+ * status advertises it (`gst/<node>/status#httpUrl`, an address on the engine's machine, which renders the page),
+ * else this backend's own agent (`STUDIO_HTTP_URL`). Every agent serves the same pages.
+ */
 export function pageUrl(url, httpUrl) {
   const u = String(url ?? '').trim();
   if (!u) fail('invalid', 'a page needs a URL');
@@ -1089,7 +1077,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
   if (input.kind === 'ndi') {
     const where = `input "${opts.id ?? ''}"`;
     const s = ndiSettings(input, { mode: 'input', where });
-    requireFactories(status, ['ndisrc', 'ndisrcdemux'], 'ndi-runtime', where, 'the NDI runtime (NDI Tools or the NDI SDK) and the GStreamer NDI plugin (gst-plugin-ndi)');
+    requireFactories(status, RUNTIME_FACTORIES.input.ndi, 'ndi-runtime', where, 'the NDI runtime (NDI Tools or the NDI SDK) and the GStreamer NDI plugin (gst-plugin-ndi)');
     const src = element('ndisrc', {
       ...(s.name ? { 'ndi-name': s.name } : { 'url-address': s.url }),
       bandwidth: s.bandwidth,
@@ -1101,7 +1089,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
   if (input.kind === 'decklink') {
     const where = `input "${opts.id ?? ''}"`;
     const s = decklinkSettings(input, { where });
-    const factories = s.stream === 'video' ? ['decklinkvideosrc'] : ['decklinkvideosrc', 'decklinkaudiosrc'];
+    const factories = [...RUNTIME_FACTORIES.input.decklink, ...(s.stream === 'video' ? [] : ['decklinkaudiosrc'])];
     requireFactories(status, factories, 'decklink-runtime', where, 'the Blackmagic Desktop Video driver and GStreamer’s DeckLink plugin (gst-plugins-bad)');
     requireDecklinkDevice(devices, s.deviceNumber, where);
     const video = element('decklinkvideosrc', {
@@ -1122,7 +1110,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
     return { pipeline: `${video} ${audio}`, has_video: true, has_audio: true };
   }
   if (input.kind === 'page') {
-    const url = pageUrl(input.pageUrl, opts.httpUrl);
+    const url = pageUrl(input.pageUrl, status?.httpUrl || opts.httpUrl);
     const width = Number.isInteger(input.width) ? input.width : 1920;
     const height = Number.isInteger(input.height) ? input.height : 1080;
     const fps = fraction(input.frameRate ?? 50);
@@ -1140,7 +1128,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
         has_audio: false,
       };
     }
-    const uri = fileUri(opts.filesDir, file);
+    const uri = studioFile(file);
     if (image) {
       return { pipeline: `uridecodebin3 uri="${uri}" ! imagefreeze is-live=true`, has_video: true, has_audio: false };
     }
@@ -1158,7 +1146,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
     // rendered frame as a live stream. The frame is ARGB with a transparent background, so a layer composites
     // the text over the layers below; textrender draws its own dark outline. A change to any field replaces the
     // producer (the engine rebuilds it), so a text edit is a take, not a live property.
-    requireFactories(status, ['textrender'], 'text-runtime', `input "${opts.id ?? ''}"`, 'GStreamer’s Pango text plugin (gst-plugins-base)');
+    requireFactories(status, RUNTIME_FACTORIES.input.text, 'text-runtime', `input "${opts.id ?? ''}"`, 'GStreamer’s Pango text plugin (gst-plugins-base)');
     const width = Number.isInteger(input.width) ? input.width : 1920;
     const height = Number.isInteger(input.height) ? input.height : 1080;
     const fps = fraction(input.frameRate ?? 50);
@@ -1199,13 +1187,13 @@ export function layerProducer(c, n, side, value, status, opts = {}) {
     if (typeof file !== 'string' || !file) return [];
     return [
       {
-        ...producer(id, `uridecodebin3 uri="${fileUri(opts.filesDir, file)}"`, true, opts.hasAudio !== false),
+        ...producer(id, `uridecodebin3 uri="${studioFile(file)}"`, true, opts.hasAudio !== false),
         id,
       },
     ];
   }
   // page
-  const url = pageUrl(value.url, opts.httpUrl);
+  const url = pageUrl(value.url, status?.httpUrl || opts.httpUrl);
   const ch = isObj(opts.channel) ? opts.channel : {};
   const width = value.width ?? ch.width ?? 1920;
   const height = value.height ?? ch.height ?? 1080;
@@ -1298,7 +1286,7 @@ const encoderChain = (status, platform, record, videoEntry = 'in_v', audioEntry 
 
 function ndiPipeline(record, status) {
   const s = ndiSettings(record, { mode: 'output', where: 'ndi output' });
-  requireFactories(status, ['ndisink', ...(s.stream === 'audio_video' ? ['ndisinkcombiner'] : [])], 'ndi-runtime', 'ndi output', 'the NDI runtime (NDI Tools or the NDI SDK) and the GStreamer NDI plugin (gst-plugin-ndi)');
+  requireFactories(status, [...RUNTIME_FACTORIES.output.ndi, ...(s.stream === 'audio_video' ? ['ndisinkcombiner'] : [])], 'ndi-runtime', 'ndi output', 'the NDI runtime (NDI Tools or the NDI SDK) and the GStreamer NDI plugin (gst-plugin-ndi)');
   const sink = element('ndisink', { 'ndi-name': s.name, async: false });
   const video = 'videoconvert n-threads=2 name=in_v';
   const audio = 'audioconvert name=in_a ! audioresample ! audio/x-raw,format=F32LE,layout=interleaved';
@@ -1309,19 +1297,19 @@ function ndiPipeline(record, status) {
 
 /**
  * The file of a recording output: a path under the files root (`ograf/media/clip.mp4` or `/files/…`), the
- * same rule `fileUri` applies to media. Absolute paths, `..` and empty segments are refused before a
+ * same rule `studioFile` applies to media. Absolute paths, `..` and empty segments are refused before a
  * pipeline is written.
  */
 function recordingPath(record, where = '') {
   const file = String(record?.file ?? '').trim();
   if (!file) fail('invalid', `${whereAt(where)}a recording output needs a "file" path under the files folder`);
-  fileUri('/files', file);
+  studioFile(file);
   return file;
 }
 
 function decklinkPipeline(record, status, devices) {
   const s = decklinkSettings(record, { output: true, where: 'decklink output' });
-  const factories = ['decklinkvideosink', ...(s.stream === 'video' ? [] : ['decklinkaudiosink'])];
+  const factories = [...RUNTIME_FACTORIES.output.decklink, ...(s.stream === 'video' ? [] : ['decklinkaudiosink'])];
   requireFactories(status, factories, 'decklink-runtime', 'decklink output', 'the Blackmagic Desktop Video driver and GStreamer’s DeckLink plugin (gst-plugins-bad)');
   requireDecklinkDevice(devices, s.deviceNumber, 'decklink output');
   const propsV = { 'device-number': s.deviceNumber, mode: s.mode, 'video-format': s.videoFormat };
@@ -1364,7 +1352,6 @@ export function consumerSpec(c, o, record, status, opts = {}) {
     return { key: `gst/consumer/${id}`, value: { ...base, kind: { type: 'pipeline', pipeline } } };
   }
   if (record.kind === 'record') {
-    if (!opts.filesDir) fail('no-files-dir', `output "${o}": the files folder (STUDIO_FILES_DIR) is not known`);
     const file = recordingPath(record, `output "${o}"`);
     const platform = opts.platform ?? platformOf(status);
     const chains = encoderChain(status, platform, record);
@@ -1374,7 +1361,7 @@ export function consumerSpec(c, o, record, status, opts = {}) {
         ...base,
         kind: {
           type: 'pipeline',
-          pipeline: `${chains.video} ${chains.audio} vparse. ! mpegtsmux alignment=7 name=mux aparse. ! mux. mux. ! ${element('filesink', { location: filePath(opts.filesDir, file) })}`,
+          pipeline: `${chains.video} ${chains.audio} vparse. ! mpegtsmux alignment=7 name=mux aparse. ! mux. mux. ! ${element('filesink', { location: studioFile(file) })}`,
         },
       },
     };
@@ -1391,7 +1378,7 @@ export function consumerSpec(c, o, record, status, opts = {}) {
     if (status?.display?.available !== true) {
       fail('unavailable', `output "${o}": the engine has no window server; a screen output needs the engine in a desktop session on the hub machine`, 'window-server');
     }
-    requireFactories(status, ['glimagesink', ...(s.sound ? ['autoaudiosink'] : [])], 'screen-runtime', `output "${o}"`, 'the GStreamer OpenGL plugin (gst-plugins-base gl)');
+    requireFactories(status, [...RUNTIME_FACTORIES.output.screen, ...(s.sound ? ['autoaudiosink'] : [])], 'screen-runtime', `output "${o}"`, 'the GStreamer OpenGL plugin (gst-plugins-base gl)');
     const kind = { type: 'screen', mode: s.mode, display: s.display, title: [...String(record.name || o)].slice(0, 80).join('') };
     if (s.mode === 'window') Object.assign(kind, { width: s.width, height: s.height });
     return { key: `gst/consumer/${id}`, value: { ...base, stream: s.sound ? 'audio_video' : 'video', kind } };

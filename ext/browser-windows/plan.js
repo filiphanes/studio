@@ -1,25 +1,27 @@
 /**
- * Display plan and screen helpers, shared by the Displays panel (panels/displays.js) and the
+ * Window plan and screen helpers, shared by the Browser windows panel (panels/windows.js) and the
  * backend. Pure: no DOM, no bus, no Node APIs, so both runtimes can import it.
  *
- * Each window is a channel record `channel/displays/<id>`, so two operators editing different windows never
- * overwrite each other:
+ * Each window is a document `config/browser-windows/<id>`, written by any station (the last write wins), so two
+ * operators editing different windows never overwrite each other:
  *
- *   { name, order, url, screen, mode: 'fullscreen' | 'kiosk' | 'window',
+ *   { name, machine, order, url, screen, mode: 'fullscreen' | 'kiosk' | 'window',
  *     browser: 'auto' | 'chrome' | …, auto }
  *
- * The backend's plan is those windows in order plus `startDelayMs` from the manifest config:
- * planFromChannels(ctx.channels.list(), config.startDelayMs) → { startDelayMs, items: [{ id, …window }] }.
+ * `machine` names the agent whose machine shows the window: the extension runs one instance on every agent
+ * (manifest "instances": "agent"), and each opens only its own windows. Its plan is those windows in order plus
+ * `startDelayMs` from the manifest config:
+ * planFromWindows(entries, config.startDelayMs, ctx.instance) → { startDelayMs, items: [{ id, …window }] }.
  *
  * Browser belongs to each window: other window types will not use it. Placement is automatic:
  * CDP for Chromium windows (flags when placement fails or in kiosk mode), the OS for Safari and
  * Firefox. On boot the backend opens every item with `auto` checked.
  *
- * `screen` is a plain copy of a screen record: by default one reported by the displays backend over
- * CDP (`Emulation.getScreenInfos`), so it is always the hub machine's real display; the panel falls
- * back to a ScreenDetailed record (Window Management API) when the backend is unavailable.
- * Coordinates are DIP, relative to the multi-screen origin, and are exactly what the backend passes
- * to Chrome (window bounds or --window-position).
+ * `screen` is a plain copy of a screen record: by default one its machine's instance reported over CDP
+ * (`Emulation.getScreenInfos`, in `browser-windows/<machine>/status#screens`), so it is that machine's real
+ * display; the panel falls back to a ScreenDetailed record (Window Management API) for the station's own
+ * machine when its instance is not running. Coordinates are DIP, relative to the multi-screen origin, and are
+ * exactly what the backend passes to Chrome (window bounds or --window-position).
  */
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -161,6 +163,7 @@ export function normalizeItem(raw, index = 0) {
   return {
     id,
     name: str(raw.name, 60).trim() || id || `Window ${index + 1}`,
+    machine: str(raw.machine, 64).trim(),
     url: str(raw.url, 2000).trim(),
     screen: isObj(raw.screen) ? normalizeScreen(raw.screen, raw.screen.index ?? index) : null,
     mode: MODES.includes(raw.mode) ? raw.mode : 'fullscreen',
@@ -181,14 +184,17 @@ export function normalizePlan(raw) {
   };
 }
 
-/** Window channel records ([[id, record]]) → the plan the manager follows, ordered by `order`, then name. */
-export function planFromChannels(entries, startDelayMs) {
-  const list = (Array.isArray(entries) ? entries : []).filter(([, rec]) => isObj(rec));
+/**
+ * Window documents ([[id, record]]) → the plan, ordered by `order`, then name. With `machine`, only the windows
+ * that name it: what that machine's instance opens.
+ */
+export function planFromWindows(entries, startDelayMs, machine) {
+  const list = (Array.isArray(entries) ? entries : []).filter(([, rec]) => isObj(rec) && (machine == null || rec.machine === machine));
   list.sort(([a, x], [b, y]) => num(x.order, Infinity) - num(y.order, Infinity) || str(x.name || a).localeCompare(str(y.name || b)));
   return normalizePlan({ startDelayMs, items: list.map(([id, rec]) => ({ ...rec, id })) });
 }
 
-/** A plan item → its channel record (the id is the key). */
+/** A plan item → its document (the id is the key). */
 export function windowRecord(item, order) {
   const { id: _id, ...rec } = normalizeItem(item) ?? {};
   return { ...rec, order: num(order, num(item?.order, 0)) };

@@ -2,11 +2,21 @@
 //! /files/<ns>/… (GET with Range/ETag, HEAD, PUT, DELETE, PATCH {"name"} to rename in place, JSON directory
 //! listings). An extension that declares `files.managed` folders limits renames and deletes by other clients to
 //! them. Every write, delete or rename is announced as the event event/<ns>/file ({ data: { op, path, from? } }).
+//!
+//! The same files are served to the mesh on `@files/<agent>` (`serve_bus`): an output node mirrors the media its
+//! specs name from whichever agent has the newest copy (docs/MESH.md "Files"). A GET or HEAD of a file this agent
+//! does not have is answered from that agent too (`serve_remote`): streamed range by range, nothing kept here. A
+//! directory listing holds every agent's entries (`remote_lists`): one only another agent has carries its `agent`. A
+//! delete or rename of a file is sent to every agent (`forward`, `bus_change`), so the copies of that version follow,
+//! and the folders `config/files` names in `pull` are kept copied from the other agents (`follow_pulls`). A client
+//! without HTTP (an engine) writes with a `put` on `@files/<agent>`: the bytes as the payload, `{ op: "put", path }`
+//! as the attachment, written like an HTTP PUT (`write_in`).
 use crate::events::{self, Event};
 use crate::ext::Manager;
-use crate::http::{send_json, serve_file, set_cors};
+use crate::warn;
+use crate::http::{mime_of, not_modified, parse_range, send_json, serve_file, set_cors};
 use axum::body::Body;
-use axum::http::{HeaderValue, Method, Request, Response};
+use axum::http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, header};
 use futures::StreamExt;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -27,7 +37,94 @@ pub struct FileStore {
     pub max_bytes: u64,
     pub session: zenoh::Session,
     pub ext: Arc<Manager>,
+    /// The `@files/<agent>` queryable, kept while the agent runs.
+    pub bus: std::sync::Mutex<Option<zenoh::query::Queryable<()>>>,
+    /// SHA-256 of the files this agent has served or received, by `<ns>/<path>` (`Hashes`).
+    pub hashes: Hashes,
+    /// This agent's name, once `serve_bus` runs: its own `@files` answer is not another agent's listing.
+    pub agent: std::sync::OnceLock<String>,
 }
+
+/// `<ns>/<path>` → (size, mtime ms, SHA-256 hex; empty while it is being computed). An entry counts only while the
+/// file still has that size and time.
+pub type Hashes = Arc<std::sync::Mutex<std::collections::HashMap<String, (u64, u64, String)>>>;
+
+/// A file up to this size is hashed before its `@files` meta reply; a larger one in the background, and its replies
+/// carry the hash once it is known.
+const HASH_NOW_MAX: u64 = 256 * 1024 * 1024;
+
+fn mtime_ms(md: &std::fs::Metadata) -> u64 {
+    md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn sha256_file(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// The hash of `abs` (`key` = `<ns>/<path>`) at `size` and `mtime`, when known; starts computing it otherwise.
+fn hash_of(hashes: &Hashes, key: &str, abs: &Path, size: u64, mtime: u64) -> Option<String> {
+    {
+        let mut map = hashes.lock().unwrap();
+        match map.get(key) {
+            Some((s, m, sha)) if *s == size && *m == mtime => return (!sha.is_empty()).then(|| sha.clone()),
+            _ => {}
+        }
+        map.insert(key.to_string(), (size, mtime, String::new()));
+    }
+    let store = {
+        let (hashes, key) = (hashes.clone(), key.to_string());
+        move |sha: String| {
+            let mut map = hashes.lock().unwrap();
+            match map.get(&key) {
+                Some((s, m, _)) if *s == size && *m == mtime => {
+                    map.insert(key, (size, mtime, sha));
+                }
+                _ => {}
+            }
+        }
+    };
+    if size <= HASH_NOW_MAX {
+        let sha = sha256_file(abs).ok()?;
+        store(sha.clone());
+        return Some(sha);
+    }
+    let abs = abs.to_path_buf();
+    std::thread::spawn(move || match sha256_file(&abs) {
+        Ok(sha) => store(sha),
+        Err(e) => warn!("could not hash {}: {e}", abs.display()),
+    });
+    None
+}
+
+/// The show clock now (docs/MESH.md "Clock"): `clock/time` of the master, half the round trip added; this machine's
+/// clock when no master answers.
+async fn show_now(session: &zenoh::Session) -> std::time::SystemTime {
+    let asked = std::time::Instant::now();
+    let reply = async {
+        let replies = session.get("clock/time").timeout(std::time::Duration::from_secs(1)).await.ok()?;
+        let sample = replies.recv_async().await.ok()?.into_result().ok()?;
+        serde_json::from_slice::<Value>(&sample.payload().to_bytes()).ok()?["t"].as_f64()
+    }
+    .await;
+    match reply {
+        Some(t) if t > 0.0 => std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64((t + asked.elapsed().as_secs_f64() * 500.0) / 1000.0),
+        _ => std::time::SystemTime::now(),
+    }
+}
+
+/// The largest range one `@files/<agent>` query returns.
+pub const BUS_CHUNK_MAX: u64 = 4 * 1024 * 1024;
 
 struct FileError(u16, String);
 
@@ -57,6 +154,292 @@ pub fn encode_uri_component(s: &str) -> String {
 fn file_url(ns: &str, rel: &str) -> String {
     let segs: Vec<String> = rel.split('/').filter(|s| !s.is_empty()).map(encode_uri_component).collect();
     format!("/files/{ns}/{}", segs.join("/"))
+}
+
+/// A path under a namespace folder: no `..`, no hidden segment. Returns the absolute path and the clean relative one.
+fn resolve_in(root: &Path, ext: &Manager, ns: &str, rel: &str) -> Result<(PathBuf, String), FileError> {
+    if !NS_RE.is_match(ns) || !(ns == "shared" || ext.has_files(ns)) {
+        return Err(ferr(404, format!("unknown file namespace {ns:?}")));
+    }
+    let clean = clean_path(rel)?;
+    let mut abs = root.join(ns);
+    abs.extend(clean.split('/').filter(|s| !s.is_empty()));
+    Ok((abs, clean))
+}
+
+/// A path inside a namespace without `.` or empty segments: `..`, a hidden segment or a NUL is refused.
+fn clean_path(rel: &str) -> Result<String, FileError> {
+    let rel = rel.replace('\\', "/");
+    let mut segs = Vec::new();
+    for seg in rel.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." || seg.starts_with('.') || seg.contains('\0') {
+            return Err(ferr(400, "invalid path"));
+        }
+        segs.push(seg);
+    }
+    Ok(segs.join("/"))
+}
+
+const META_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+const RANGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The agent with the newest copy of `<ns>/<path>` and its `{ size, mtime }`. Only agents that hold the file answer
+/// (`bus_answer` reads its own folder), so this agent, which does not, never answers itself.
+async fn newest_remote(session: &zenoh::Session, path: &str) -> Option<(String, u64, u64)> {
+    let request = json!({ "path": path }).to_string();
+    let replies = session.get("@files/*").payload(request).timeout(META_TIMEOUT).await.ok()?;
+    let mut best: Option<(String, u64, u64)> = None;
+    while let Ok(reply) = replies.recv_async().await {
+        let Ok(sample) = reply.result() else { continue };
+        let Ok(v) = serde_json::from_slice::<Value>(&sample.payload().to_bytes()) else { continue };
+        let (Some(size), Some(mtime)) = (v["size"].as_u64(), v["mtime"].as_u64()) else { continue };
+        let agent = sample.key_expr().as_str().rsplit('/').next().unwrap_or_default().to_string();
+        if best.as_ref().is_none_or(|b| mtime > b.2) {
+            best = Some((agent, size, mtime));
+        }
+    }
+    best
+}
+
+/// `length` bytes of `path` at `offset` from `agent`.
+async fn remote_range(session: &zenoh::Session, agent: &str, path: &str, offset: u64, length: u64) -> Result<Vec<u8>, String> {
+    let request = json!({ "path": path, "offset": offset, "length": length }).to_string();
+    let replies = session.get(format!("@files/{agent}")).payload(request).timeout(RANGE_TIMEOUT).await.map_err(|e| e.to_string())?;
+    let reply = replies.recv_async().await.map_err(|_| format!("{agent} did not answer"))?;
+    match reply.result() {
+        Ok(sample) => Ok(sample.payload().to_bytes().into_owned()),
+        Err(e) => Err(format!("{agent}: {}", String::from_utf8_lossy(&e.payload().to_bytes()))),
+    }
+}
+
+/// How often pulled folders are listed again, and how long a file must stay unchanged before it is pulled.
+const PULL_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+const STABLE: std::time::Duration = std::time::Duration::from_secs(10);
+/// Folders below a pulled one that are pulled too.
+const PULL_DEPTH: usize = 8;
+/// Free space a pull keeps on the files folder's disk, unless `STUDIO_FILES_RESERVE_MB` says otherwise (the gst
+/// engine keeps the same for its copies).
+const RESERVE_MB: u64 = 1024;
+
+fn pull_reserve() -> u64 {
+    std::env::var("STUDIO_FILES_RESERVE_MB").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(RESERVE_MB).saturating_mul(1024 * 1024)
+}
+
+/// The bytes free for an unprivileged writer on the disk holding `path` (None where it cannot be told).
+#[cfg(unix)]
+fn free_space(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    Some(st.f_bavail as u64 * st.f_frsize as u64)
+}
+#[cfg(not(unix))]
+fn free_space(_path: &Path) -> Option<u64> {
+    None
+}
+
+/// What one pass of a pulled folder left out for want of space: files and their bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Short {
+    files: usize,
+    bytes: u64,
+}
+
+/// The folders `config/files` has this agent pull (`pull: [{ folder, hosts?, avoid? }]`, placed like a domain).
+fn pulled_folders(config: Option<&Value>, name: &str) -> Vec<String> {
+    let Some(list) = config.and_then(|c| c.get("pull")).and_then(Value::as_array) else { return Vec::new() };
+    list.iter()
+        .filter(|e| crate::catalog::hosts_here(Some(e), name))
+        .filter_map(|e| e.get("folder").and_then(Value::as_str))
+        .map(|f| f.trim_matches('/').to_string())
+        .filter(|f| clean_path(f).is_ok_and(|c| c == *f && !f.is_empty()))
+        .collect()
+}
+
+/// `@files/<agent>`'s `{ size, mtime, sha256?, zid }` of a file.
+async fn remote_meta(session: &zenoh::Session, agent: &str, path: &str) -> Option<Value> {
+    let request = json!({ "path": path }).to_string();
+    let replies = session.get(format!("@files/{agent}")).payload(request).timeout(META_TIMEOUT).await.ok()?;
+    let sample = replies.recv_async().await.ok()?.into_result().ok()?;
+    serde_json::from_slice(&sample.payload().to_bytes()).ok()
+}
+
+/// The listing of `<ns>/<dir>` on every other agent that answers, by agent.
+async fn remote_lists(session: &zenoh::Session, me: &str, path: &str) -> Vec<(String, Vec<Value>)> {
+    let request = json!({ "path": path, "list": true }).to_string();
+    let Ok(replies) = session.get("@files/*").payload(request).timeout(META_TIMEOUT).await else { return Vec::new() };
+    let mut out = Vec::new();
+    while let Ok(reply) = replies.recv_async().await {
+        let Ok(sample) = reply.result() else { continue };
+        let agent = sample.key_expr().as_str().rsplit('/').next().unwrap_or_default().to_string();
+        if agent == me {
+            continue;
+        }
+        if let Ok(Value::Array(entries)) = serde_json::from_slice::<Value>(&sample.payload().to_bytes()) {
+            out.push((agent, entries));
+        }
+    }
+    out
+}
+
+/// This agent's entries, then those only other agents have, marked with the agent (the one with the newest copy
+/// when several have it), ordered as `list_in` orders them.
+fn merge_lists(local: Vec<Value>, remote: Vec<(String, Vec<Value>)>) -> Vec<Value> {
+    let name = |v: &Value| v.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+    let here: std::collections::HashSet<String> = local.iter().map(name).collect();
+    let mut elsewhere: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
+    for (agent, entries) in remote {
+        for mut e in entries {
+            let n = name(&e);
+            if n.is_empty() || n.starts_with('.') || here.contains(&n) {
+                continue;
+            }
+            let newer = elsewhere.get(&n).is_none_or(|b| e["mtime"].as_u64().unwrap_or(0) > b["mtime"].as_u64().unwrap_or(0));
+            if newer {
+                e["agent"] = json!(agent);
+                elsewhere.insert(n, e);
+            }
+        }
+    }
+    let mut all: Vec<Value> = local.into_iter().chain(elsewhere.into_values()).collect();
+    let is_dir = |v: &Value| v.get("type").and_then(Value::as_str) == Some("dir");
+    all.sort_by(|a, b| is_dir(b).cmp(&is_dir(a)).then_with(|| natural_cmp(&name(a), &name(b))));
+    all
+}
+
+/// A new name for a file or folder in place: no separator, control character or leading dot.
+fn valid_name(name: &str) -> bool {
+    !(name.is_empty() || name == "." || name == ".." || name.starts_with('.') || RENAME_BAD.is_match(name) || name.len() > 255)
+}
+
+/// Writes an upload (HTTP PUT, or a `put` on `@files/<agent>`): into a hidden file beside its place, given the show
+/// clock's time, then renamed into place and announced.
+#[allow(clippy::too_many_arguments)]
+async fn write_in(root: &Path, ext: &Manager, hashes: &Hashes, session: &zenoh::Session, max_bytes: u64, ns: &str, rel: &str, body: Body) -> Result<Value, FileError> {
+    let (abs, clean) = resolve_in(root, ext, ns, rel)?;
+    if clean.is_empty() {
+        return Err(ferr(400, "a file name is required"));
+    }
+    let dir = abs.parent().map(Path::to_path_buf).unwrap_or_else(|| root.to_path_buf());
+    tokio::fs::create_dir_all(&dir).await?;
+    if abs.is_dir() {
+        return Err(ferr(409, "a directory has that name"));
+    }
+    let tmp = dir.join(format!(".upload-{}-{}-{:08x}", std::process::id(), crate::events::now_ms() as u64, rand::random::<u32>()));
+    let result = async {
+        let mut f = tokio::fs::File::create(&tmp).await?;
+        let mut hasher = Sha256::new();
+        let mut n: u64 = 0;
+        let mut stream = body.into_data_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| ferr(400, e.to_string()))?;
+            n += chunk.len() as u64;
+            if n > max_bytes {
+                return Err(ferr(413, format!("file larger than {} bytes", max_bytes)));
+            }
+            hasher.update(&chunk);
+            f.write_all(&chunk).await?;
+        }
+        f.flush().await?;
+        // The upload's time is on the show clock, so the agents order copies the same way whatever their own
+        // clocks say (docs/MESH.md "Files").
+        f.into_std().await.set_modified(show_now(session).await)?;
+        tokio::fs::rename(&tmp, &abs).await?;
+        Ok::<_, FileError>((n, hex::encode(hasher.finalize())))
+    }
+    .await;
+    let (n, sha) = match result {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(e);
+        }
+    };
+    if let Ok(md) = std::fs::metadata(&abs) {
+        hashes.lock().unwrap().insert(format!("{ns}/{clean}"), (n, mtime_ms(&md), sha.clone()));
+    }
+    events::publish(session, ns, "file", Event { data: Some(json!({ "op": "put", "path": clean, "size": n })), ..Default::default() });
+    Ok(json!({ "path": clean, "size": n, "sha256": sha, "url": file_url(ns, &clean) }))
+}
+
+/// A change another agent forwards on `@files/<agent>` (`serve_bus`): `{ op: "delete" | "rename", path, size, mtime,
+/// name? }`. It applies only to the same version of the file (size and time), a copy of the one that agent changed: a
+/// file of another version here is left alone. Returns the reply `{ done }` and the event to announce.
+fn bus_change(root: &Path, ext: &Manager, req: &Value) -> Result<(Value, Option<(String, Value)>), FileError> {
+    let path = req.get("path").and_then(Value::as_str).ok_or_else(|| ferr(400, "expected { op, path, size, mtime }"))?;
+    let (ns, rel) = path.split_once('/').unwrap_or((path, ""));
+    let (abs, clean) = resolve_in(root, ext, ns, rel)?;
+    let (Some(size), Some(mtime)) = (req["size"].as_u64(), req["mtime"].as_u64()) else { return Err(ferr(400, "expected { op, path, size, mtime }")) };
+    if clean.is_empty() {
+        return Err(ferr(400, "a file path is required"));
+    }
+    let not_done = Ok((json!({ "done": false }), None));
+    let Ok(md) = std::fs::metadata(&abs) else { return not_done };
+    if !md.is_file() || md.len() != size || mtime_ms(&md) != mtime {
+        return not_done;
+    }
+    match req["op"].as_str() {
+        Some("delete") => {
+            std::fs::remove_file(&abs)?;
+            Ok((json!({ "done": true }), Some((ns.to_string(), json!({ "op": "delete", "path": clean })))))
+        }
+        Some("rename") => {
+            let name = req["name"].as_str().unwrap_or_default().trim();
+            if !valid_name(name) {
+                return Err(ferr(400, "invalid name"));
+            }
+            let dst = abs.parent().unwrap_or(root).join(name);
+            if std::fs::symlink_metadata(&dst).is_ok() {
+                return not_done;
+            }
+            std::fs::rename(&abs, &dst)?;
+            let dir = clean.rfind('/').map(|i| &clean[..=i]).unwrap_or("");
+            Ok((json!({ "done": true }), Some((ns.to_string(), json!({ "op": "rename", "path": format!("{dir}{name}"), "from": clean })))))
+        }
+        _ => Err(ferr(400, "op is delete or rename")),
+    }
+}
+
+/// One `@files/<agent>` query: `{ "path": "<ns>/<rel>" }` asks for the file's `{ size, mtime, sha256?, zid }` (mtime in
+/// ms since the epoch, on the show clock for an upload; the hash once it is known; `zid`, this agent's session, so a
+/// client tells its own agent's answer from the others'); with `offset` (and `length`, at most
+/// `BUS_CHUNK_MAX`) it asks for those bytes; with `"list": true` it asks for the folder's listing (an array of the
+/// HTTP listing's entries; empty when this agent has no such folder).
+fn bus_answer(root: &Path, ext: &Manager, hashes: &Hashes, zid: &str, req: &Value) -> Result<(Vec<u8>, bool), FileError> {
+    let path = req.get("path").and_then(Value::as_str).ok_or_else(|| ferr(400, "expected { path }"))?;
+    let (ns, rel) = path.split_once('/').unwrap_or((path, ""));
+    if req.get("list") == Some(&Value::Bool(true)) {
+        return Ok((Value::Array(list_in(root, ext, ns, rel)?).to_string().into_bytes(), true));
+    }
+    let (abs, clean) = resolve_in(root, ext, ns, rel)?;
+    if clean.is_empty() {
+        return Err(ferr(400, "a file path is required"));
+    }
+    let md = std::fs::metadata(&abs).map_err(|_| ferr(404, format!("{path} not found")))?;
+    if !md.is_file() {
+        return Err(ferr(404, format!("{path} is not a file")));
+    }
+    let Some(offset) = req.get("offset").and_then(Value::as_u64) else {
+        let mtime = mtime_ms(&md);
+        let mut meta = json!({ "size": md.len(), "mtime": mtime, "zid": zid });
+        if let Some(sha) = hash_of(hashes, &format!("{ns}/{clean}"), &abs, md.len(), mtime) {
+            meta["sha256"] = json!(sha);
+        }
+        return Ok((meta.to_string().into_bytes(), true));
+    };
+    let length = req.get("length").and_then(Value::as_u64).unwrap_or(BUS_CHUNK_MAX).min(BUS_CHUNK_MAX).min(md.len().saturating_sub(offset));
+    use std::io::{Read, Seek};
+    let mut f = std::fs::File::open(&abs)?;
+    f.seek(std::io::SeekFrom::Start(offset))?;
+    let mut buf = vec![0u8; length as usize];
+    f.read_exact(&mut buf)?;
+    Ok((buf, false))
 }
 
 /// Orders names like localeCompare(…, { numeric: true }): case-insensitive, digit runs by value.
@@ -92,30 +475,47 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-impl FileStore {
-    fn is_namespace(&self, ns: &str) -> bool {
-        ns == "shared" || self.ext.has_extension(ns)
+/// A folder's entries on this agent's disk: folders first, then by name (`natural_cmp`); empty when there is no such
+/// folder.
+fn list_in(root: &Path, ext: &Manager, ns: &str, dir: &str) -> Result<Vec<Value>, FileError> {
+    let (abs, rel) = resolve_in(root, ext, ns, dir)?;
+    let entries = match std::fs::read_dir(&abs) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            if abs.is_file() {
+                return Err(ferr(400, "not a directory"));
+            }
+            return Err(e.into());
+        }
+    };
+    let mut out: Vec<(bool, String, Value)> = Vec::new();
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(md) = std::fs::metadata(e.path()) else { continue };
+        if !(md.is_file() || md.is_dir()) {
+            continue;
+        }
+        let p = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+        let mtime = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let url = file_url(ns, &p);
+        let v = if md.is_dir() {
+            json!({ "name": name, "path": p, "type": "dir", "size": 0, "mtime": mtime, "url": format!("{url}/") })
+        } else {
+            json!({ "name": name, "path": p, "type": "file", "size": md.len(), "mtime": mtime, "url": url })
+        };
+        out.push((md.is_dir(), name, v));
     }
+    out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| natural_cmp(&a.1, &b.1)));
+    Ok(out.into_iter().map(|(_, _, v)| v).collect())
+}
 
+impl FileStore {
     fn resolve(&self, ns: &str, rel: &str) -> Result<(PathBuf, String), FileError> {
-        if !NS_RE.is_match(ns) || !self.is_namespace(ns) {
-            return Err(ferr(404, format!("unknown file namespace {ns:?}")));
-        }
-        let mut segs = Vec::new();
-        for seg in rel.replace('\\', "/").split('/') {
-            if seg.is_empty() || seg == "." {
-                continue;
-            }
-            if seg == ".." || seg.starts_with('.') || seg.contains('\0') {
-                return Err(ferr(400, "invalid path"));
-            }
-            segs.push(seg.to_string());
-        }
-        let mut abs = self.root.join(ns);
-        for s in &segs {
-            abs.push(s);
-        }
-        Ok((abs, segs.join("/")))
+        resolve_in(&self.root, &self.ext, ns, rel)
     }
 
     /// A rename or delete is allowed when the extension declares no managed folders, when the path is inside one
@@ -135,81 +535,18 @@ impl FileStore {
     }
 
     fn list(&self, ns: &str, dir: &str) -> Result<Vec<Value>, FileError> {
-        let (abs, rel) = self.resolve(ns, dir)?;
-        let entries = match std::fs::read_dir(&abs) {
-            Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => {
-                if abs.is_file() {
-                    return Err(ferr(400, "not a directory"));
-                }
-                return Err(e.into());
-            }
-        };
-        let mut out: Vec<(bool, String, Value)> = Vec::new();
-        for e in entries.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                continue;
-            }
-            let Ok(md) = std::fs::metadata(e.path()) else { continue };
-            if !(md.is_file() || md.is_dir()) {
-                continue;
-            }
-            let p = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
-            let mtime = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
-            let url = file_url(ns, &p);
-            let v = if md.is_dir() {
-                json!({ "name": name, "path": p, "type": "dir", "size": 0, "mtime": mtime, "url": format!("{url}/") })
-            } else {
-                json!({ "name": name, "path": p, "type": "file", "size": md.len(), "mtime": mtime, "url": url })
-            };
-            out.push((md.is_dir(), name, v));
-        }
-        out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| natural_cmp(&a.1, &b.1)));
-        Ok(out.into_iter().map(|(_, _, v)| v).collect())
+        list_in(&self.root, &self.ext, ns, dir)
+    }
+
+    /// Other agents' listings of `<ns>/<dir>` (none before `serve_bus`, which names this agent).
+    async fn remote_lists(&self, ns: &str, dir: &str) -> Vec<(String, Vec<Value>)> {
+        let Some(me) = self.agent.get() else { return Vec::new() };
+        let path = if dir.is_empty() { ns.to_string() } else { format!("{ns}/{dir}") };
+        remote_lists(&self.session, me, &path).await
     }
 
     async fn write(&self, ns: &str, rel: &str, body: Body) -> Result<Value, FileError> {
-        let (abs, clean) = self.resolve(ns, rel)?;
-        if clean.is_empty() {
-            return Err(ferr(400, "a file name is required"));
-        }
-        let dir = abs.parent().map(Path::to_path_buf).unwrap_or_else(|| self.root.clone());
-        tokio::fs::create_dir_all(&dir).await?;
-        if abs.is_dir() {
-            return Err(ferr(409, "a directory has that name"));
-        }
-        let tmp = dir.join(format!(".upload-{}-{}-{:08x}", std::process::id(), crate::events::now_ms() as u64, rand::random::<u32>()));
-        let result = async {
-            let mut f = tokio::fs::File::create(&tmp).await?;
-            let mut hasher = Sha256::new();
-            let mut n: u64 = 0;
-            let mut stream = body.into_data_stream();
-            while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(|e| ferr(400, e.to_string()))?;
-                n += chunk.len() as u64;
-                if n > self.max_bytes {
-                    return Err(ferr(413, format!("file larger than {} bytes", self.max_bytes)));
-                }
-                hasher.update(&chunk);
-                f.write_all(&chunk).await?;
-            }
-            f.flush().await?;
-            drop(f);
-            tokio::fs::rename(&tmp, &abs).await?;
-            Ok::<_, FileError>((n, hex::encode(hasher.finalize())))
-        }
-        .await;
-        let (n, sha) = match result {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = tokio::fs::remove_file(&tmp).await;
-                return Err(e);
-            }
-        };
-        self.announce(ns, json!({ "op": "put", "path": clean, "size": n }));
-        Ok(json!({ "path": clean, "size": n, "sha256": sha, "url": file_url(ns, &clean) }))
+        write_in(&self.root, &self.ext, &self.hashes, &self.session, self.max_bytes, ns, rel, body).await
     }
 
     async fn remove(&self, ns: &str, rel: &str) -> Result<Value, FileError> {
@@ -217,10 +554,246 @@ impl FileStore {
         if clean.is_empty() {
             return Err(ferr(400, "refusing to delete the whole namespace"));
         }
-        let md = tokio::fs::metadata(&abs).await.map_err(|_| ferr(404, "not found"))?;
-        if md.is_dir() { tokio::fs::remove_dir_all(&abs).await? } else { tokio::fs::remove_file(&abs).await? }
-        self.announce(ns, json!({ "op": "delete", "path": clean }));
-        Ok(json!({ "path": clean, "deleted": true }))
+        let path = format!("{ns}/{clean}");
+        let version = match tokio::fs::metadata(&abs).await {
+            Ok(md) if md.is_dir() => {
+                // A folder goes here only: other agents' folders may hold files of their own.
+                tokio::fs::remove_dir_all(&abs).await?;
+                self.announce(ns, json!({ "op": "delete", "path": clean }));
+                return Ok(json!({ "path": clean, "deleted": true, "agents": [] }));
+            }
+            Ok(md) => {
+                tokio::fs::remove_file(&abs).await?;
+                self.announce(ns, json!({ "op": "delete", "path": clean }));
+                Some((md.len(), mtime_ms(&md)))
+            }
+            Err(_) => None,
+        };
+        // The same version on the other agents goes too (a file only they have: the newest one).
+        let here = version.is_some();
+        let version = match version {
+            Some(v) => Some(v),
+            None => newest_remote(&self.session, &path).await.map(|(_, size, mtime)| (size, mtime)),
+        };
+        let Some((size, mtime)) = version else { return Err(ferr(404, "not found")) };
+        let agents = self.forward(json!({ "op": "delete", "path": path, "size": size, "mtime": mtime })).await;
+        if !here && agents.is_empty() {
+            return Err(ferr(404, "not found"));
+        }
+        Ok(json!({ "path": clean, "deleted": true, "agents": agents }))
+    }
+
+    /// Keeps the folders `config/files` names in `pull` copied from the other agents, for the life of the agent: on
+    /// a change to the record, on an agent's `event/<ns>/file` in one of them, and once a minute (a recording grows
+    /// with no event). Each entry is `{ folder: "<ns>/<path>", hosts?, avoid? }`; `hosts`/`avoid` place it like a
+    /// domain (`catalog::hosts_here`). An agent at a remote site pulls nothing.
+    pub async fn follow_pulls(&self, kv: crate::kv::Kv, cfg: Arc<crate::config::Config>) {
+        if cfg.remote() {
+            return;
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Option<String>>();
+        let config_tx = tx.clone();
+        let _config = kv.watch("config/files", move |_| {
+            let _ = config_tx.send(None);
+        });
+        let _config = _config.await;
+        let events_tx = tx.clone();
+        let _events = self
+            .session
+            .declare_subscriber("event/*/file")
+            .callback(move |sample| {
+                let ns = sample.key_expr().as_str().split('/').nth(1).unwrap_or_default().to_string();
+                if let Ok(e) = serde_json::from_slice::<Value>(&sample.payload().to_bytes())
+                    && let Some(path) = e["data"]["path"].as_str()
+                {
+                    let _ = events_tx.send(Some(format!("{ns}/{}", path.trim_matches('/'))));
+                }
+            })
+            .await;
+        drop(tx);
+        let mut tick = tokio::time::interval(PULL_EVERY);
+        let mut pulling: Vec<String> = Vec::new();
+        // What each folder's last pass left out for want of space: said once, and again when it changes.
+        let mut short: std::collections::HashMap<String, Short> = std::collections::HashMap::new();
+        loop {
+            let mut changed: Option<Vec<String>> = Some(Vec::new()); // None: every folder
+            tokio::select! {
+                m = rx.recv() => match m {
+                    None => return,
+                    Some(None) => changed = None,
+                    Some(Some(rel)) => changed.get_or_insert_with(Vec::new).push(rel),
+                },
+                _ = tick.tick() => changed = None,
+            }
+            // A burst (many uploads, our own pulls' events) settles into one pass.
+            let settle = tokio::time::sleep(std::time::Duration::from_millis(500));
+            tokio::pin!(settle);
+            loop {
+                tokio::select! {
+                    _ = &mut settle => break,
+                    m = rx.recv() => match m {
+                        None => return,
+                        Some(None) => changed = None,
+                        Some(Some(rel)) => if let Some(list) = changed.as_mut() { list.push(rel) },
+                    },
+                }
+            }
+            let config = kv.get("config/files").await;
+            let folders = pulled_folders(config.as_ref(), &cfg.name);
+            if folders != pulling {
+                crate::info!("files: pulling {}", if folders.is_empty() { "nothing".to_string() } else { folders.join(", ") });
+                pulling = folders.clone();
+            }
+            for folder in folders {
+                let wanted = changed.as_ref().is_none_or(|rels| rels.iter().any(|r| r == &folder || r.starts_with(&format!("{folder}/"))));
+                if wanted {
+                    let now = self.pull_folder(&folder).await;
+                    let before = short.get(&folder).copied().unwrap_or_default();
+                    if now != before {
+                        self.report_short(&folder, &cfg.name, now);
+                        short.insert(folder, now);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Says that a pulled folder does not fit (a warning in the log and `event/<ns>/pull`, which the shell shows), or
+    /// that it fits again.
+    fn report_short(&self, folder: &str, agent: &str, short: Short) {
+        let ns = folder.split('/').next().unwrap_or(folder);
+        if short.files == 0 {
+            crate::info!("pull {folder}: everything fits again");
+            return;
+        }
+        let mb = short.bytes.div_ceil(1024 * 1024);
+        let reserve = pull_reserve() / (1024 * 1024);
+        let message = format!("pull {folder}: {} file(s), {mb} MB, do not fit on {agent}, which keeps {reserve} MB free", short.files);
+        warn!("{message}");
+        let data = json!({ "folder": folder, "agent": agent, "files": short.files, "bytes": short.bytes, "reserve": reserve * 1024 * 1024 });
+        events::publish(&self.session, ns, "pull", Event { level: "warn", code: "no-space".into(), message, address: format!("files/{folder}"), data: Some(data) });
+    }
+
+    /// One pass over a pulled folder: every file another agent has in a newer version than this one (or that this one
+    /// lacks) is copied here, unless it changed in the last `STABLE` (still being written) or it would leave less than
+    /// the reserve free on this disk. Nothing is deleted. Returns what did not fit.
+    async fn pull_folder(&self, folder: &str) -> Short {
+        let mut short = Short::default();
+        if self.agent.get().is_none() {
+            return short; // before serve_bus: another agent's listing cannot be told from this one's
+        }
+        let (ns, dir) = folder.split_once('/').unwrap_or((folder, ""));
+        let mut newest: std::collections::BTreeMap<String, (String, u64, u64)> = std::collections::BTreeMap::new();
+        let mut dirs = vec![(dir.to_string(), 0usize)];
+        while let Some((d, depth)) = dirs.pop() {
+            for (agent, entries) in self.remote_lists(ns, &d).await {
+                for e in entries {
+                    let Some(path) = e["path"].as_str() else { continue };
+                    match e["type"].as_str() {
+                        Some("dir") if depth < PULL_DEPTH => dirs.push((path.to_string(), depth + 1)),
+                        Some("file") => {
+                            let (size, mtime) = (e["size"].as_u64().unwrap_or(0), e["mtime"].as_u64().unwrap_or(0));
+                            if newest.get(path).is_none_or(|b| mtime > b.2) {
+                                newest.insert(path.to_string(), (agent.clone(), size, mtime));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        for (rel, (agent, size, mtime)) in newest {
+            let Ok((abs, clean)) = self.resolve(ns, &rel) else {
+                warn!("pull {folder}: this agent has no file namespace {ns:?}");
+                return short;
+            };
+            if std::fs::metadata(&abs).is_ok_and(|md| md.is_dir() || mtime_ms(&md) >= mtime) {
+                continue;
+            }
+            if now.saturating_sub(mtime) < STABLE.as_millis() as u64 {
+                continue; // still being written (a recording): a later pass takes it
+            }
+            // The copy is written beside the file before it replaces it, so it needs its whole size.
+            if free_space(&self.root).is_some_and(|free| size.saturating_add(pull_reserve()) > free) {
+                short.files += 1;
+                short.bytes += size;
+                continue;
+            }
+            match self.pull_file(&agent, ns, &clean, &abs, size, mtime).await {
+                Ok(()) => crate::info!("pulled {ns}/{clean} from {agent} ({size} bytes)"),
+                Err(e) => warn!("pull {ns}/{clean} from {agent}: {e}"),
+            }
+        }
+        short
+    }
+
+    /// Copies one file from `agent` by ranges into a hidden file beside its place, checks it against the SHA-256 the
+    /// agent reports, gives it the source's time and renames it into place.
+    async fn pull_file(&self, agent: &str, ns: &str, clean: &str, abs: &Path, size: u64, mtime: u64) -> Result<(), String> {
+        let path = format!("{ns}/{clean}");
+        let meta = remote_meta(&self.session, agent, &path).await.ok_or("no answer")?;
+        if meta["size"].as_u64() != Some(size) || meta["mtime"].as_u64() != Some(mtime) {
+            return Err("it changed; the next pass takes it".into());
+        }
+        let dir = abs.parent().ok_or("no folder")?;
+        tokio::fs::create_dir_all(dir).await.map_err(|e| e.to_string())?;
+        let name = abs.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+        let tmp = dir.join(format!(".{name}.pull-{}", std::process::id()));
+        let result = async {
+            let mut file = tokio::fs::File::create(&tmp).await.map_err(|e| e.to_string())?;
+            let mut hasher = Sha256::new();
+            let mut offset = 0;
+            while offset < size {
+                let bytes = remote_range(&self.session, agent, &path, offset, BUS_CHUNK_MAX.min(size - offset)).await?;
+                if bytes.is_empty() {
+                    return Err(format!("{agent} sent nothing at {offset}"));
+                }
+                hasher.update(&bytes);
+                file.write_all(&bytes).await.map_err(|e| e.to_string())?;
+                offset += bytes.len() as u64;
+            }
+            file.flush().await.map_err(|e| e.to_string())?;
+            let sha: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            if let Some(want) = meta["sha256"].as_str()
+                && want != sha
+            {
+                return Err("the copy does not match its SHA-256".into());
+            }
+            let file = file.into_std().await;
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(mtime)).map_err(|e| e.to_string())?;
+            drop(file);
+            let now = remote_meta(&self.session, agent, &path).await;
+            if now.as_ref().is_none_or(|m| m["size"].as_u64() != Some(size) || m["mtime"].as_u64() != Some(mtime)) {
+                return Err("it changed while it was copied; the next pass takes it".into());
+            }
+            tokio::fs::rename(&tmp, abs).await.map_err(|e| e.to_string())?;
+            self.hashes.lock().unwrap().insert(path.clone(), (size, mtime, sha));
+            Ok(())
+        }
+        .await;
+        if result.is_err() {
+            let _ = tokio::fs::remove_file(&tmp).await;
+        } else {
+            self.announce(ns, json!({ "op": "put", "path": clean, "size": size }));
+        }
+        result
+    }
+
+    /// Sends a change to every other agent (`bus_change`): the names of those that applied it.
+    async fn forward(&self, req: Value) -> Vec<String> {
+        let me = self.agent.get().cloned().unwrap_or_default();
+        let Ok(replies) = self.session.get("@files/*").payload(req.to_string()).timeout(META_TIMEOUT).await else { return Vec::new() };
+        let mut done = Vec::new();
+        while let Ok(reply) = replies.recv_async().await {
+            let Ok(sample) = reply.result() else { continue };
+            let agent = sample.key_expr().as_str().rsplit('/').next().unwrap_or_default().to_string();
+            let applied = serde_json::from_slice::<Value>(&sample.payload().to_bytes()).is_ok_and(|v| v["done"] == json!(true));
+            if applied && agent != me {
+                done.push(agent);
+            }
+        }
+        done
     }
 
     /// A new name in the same folder: one plain path segment, never replacing an existing entry (a change of
@@ -231,12 +804,21 @@ impl FileStore {
             return Err(ferr(400, "refusing to rename the namespace"));
         }
         let name = name.trim();
-        if name.is_empty() || name == "." || name == ".." || name.starts_with('.') || RENAME_BAD.is_match(name) || name.len() > 255 {
+        if !valid_name(name) {
             return Err(ferr(400, "invalid name"));
         }
-        let src = std::fs::symlink_metadata(&abs).map_err(|_| ferr(404, "not found"))?;
         let dir = clean.rfind('/').map(|i| &clean[..=i]).unwrap_or("");
         let to = format!("{dir}{name}");
+        let path = format!("{ns}/{clean}");
+        let Ok(src) = std::fs::symlink_metadata(&abs) else {
+            // Only on other agents: renamed there.
+            let Some((_, size, mtime)) = newest_remote(&self.session, &path).await else { return Err(ferr(404, "not found")) };
+            let agents = self.forward(json!({ "op": "rename", "path": path, "name": name, "size": size, "mtime": mtime })).await;
+            if agents.is_empty() {
+                return Err(ferr(409, "not renamed: another agent has a file or folder of that name, or a newer version"));
+            }
+            return Ok(json!({ "path": to, "from": clean, "url": file_url(ns, &to), "agents": agents }));
+        };
         let dst = abs.parent().unwrap_or(&self.root).join(name);
         if to == clean {
             return Ok(json!({ "path": clean, "from": clean, "url": file_url(ns, &clean) }));
@@ -248,7 +830,139 @@ impl FileStore {
         }
         tokio::fs::rename(&abs, &dst).await?;
         self.announce(ns, json!({ "op": "rename", "path": to, "from": clean }));
-        Ok(json!({ "path": to, "from": clean, "url": file_url(ns, &to) }))
+        // Copies of the same version on the other agents follow (a folder is renamed here only).
+        let agents = if src.is_file() {
+            self.forward(json!({ "op": "rename", "path": path, "name": name, "size": src.len(), "mtime": mtime_ms(&src) })).await
+        } else {
+            Vec::new()
+        };
+        Ok(json!({ "path": to, "from": clean, "url": file_url(ns, &to), "agents": agents }))
+    }
+
+    /// Answers `@files/<agent>` (`bus_answer`) for the rest of the agent's life.
+    pub async fn serve_bus(&self, agent: &str) -> anyhow::Result<()> {
+        let _ = self.agent.set(agent.to_string());
+        let (root, ext, hashes, key) = (self.root.clone(), self.ext.clone(), self.hashes.clone(), format!("@files/{agent}"));
+        let zid = self.session.zid().to_string();
+        let session = self.session.clone();
+        let own = key.clone();
+        let max = self.max_bytes;
+        let q = self
+            .session
+            .declare_queryable(&key)
+            .callback(move |query| {
+                let (root, ext, hashes, own, zid, session) = (root.clone(), ext.clone(), hashes.clone(), own.clone(), zid.clone(), session.clone());
+                tokio::spawn(async move {
+                    // A write: the bytes are the payload, `{ op: "put", path }` the attachment.
+                    let put = query.attachment().and_then(|a| serde_json::from_slice::<Value>(&a.to_bytes()).ok()).filter(|a| a["op"] == "put");
+                    if let Some(put) = put {
+                        let path = put["path"].as_str().unwrap_or_default().to_string();
+                        let (ns, rel) = path.split_once('/').unwrap_or((path.as_str(), ""));
+                        let bytes = query.payload().map(|p| p.to_bytes().into_owned()).unwrap_or_default();
+                        let answer = if bytes.len() as u64 > max {
+                            Err(ferr(413, format!("file larger than {max} bytes")))
+                        } else {
+                            write_in(&root, &ext, &hashes, &session, max, ns, rel, Body::from(bytes)).await
+                        };
+                        let _ = match answer {
+                            Ok(reply) => query.reply(&own, reply.to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
+                            Err(e) => query.reply_err(json!({ "message": e.1, "code": e.0 }).to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
+                        };
+                        return;
+                    }
+                    let req = query.payload().and_then(|p| serde_json::from_slice::<Value>(&p.to_bytes()).ok()).unwrap_or(Value::Null);
+                    if req.get("op").is_some() {
+                        let answer = tokio::task::spawn_blocking(move || bus_change(&root, &ext, &req)).await.unwrap_or_else(|e| Err(ferr(500, e.to_string())));
+                        let _ = match answer {
+                            Ok((reply, event)) => {
+                                if let Some((ns, data)) = event {
+                                    events::publish(&session, &ns, "file", Event { data: Some(data), ..Default::default() });
+                                }
+                                query.reply(&own, reply.to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await
+                            }
+                            Err(e) => query.reply_err(json!({ "message": e.1, "code": e.0 }).to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
+                        };
+                        return;
+                    }
+                    let answer = tokio::task::spawn_blocking(move || bus_answer(&root, &ext, &hashes, &zid, &req)).await.unwrap_or_else(|e| Err(ferr(500, e.to_string())));
+                    let _ = match answer {
+                        Ok((bytes, true)) => query.reply(&own, bytes).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
+                        Ok((bytes, false)) => query.reply(&own, bytes).encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM).await,
+                        Err(e) => query.reply_err(json!({ "message": e.1, "code": e.0 }).to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
+                    };
+                });
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("cannot serve {key}: {e}"))?;
+        *self.bus.lock().unwrap() = Some(q);
+        Ok(())
+    }
+
+    /// A file only other agents have: its headers from the newest copy's `{ size, mtime }` (the ETag is the one that
+    /// agent gives it), and its bytes, or the requested range, streamed from that agent in `BUS_CHUNK_MAX` pieces.
+    /// None when no agent has it.
+    async fn serve_remote(&self, req: &HeaderMap, head: bool, ns: &str, clean: &str) -> Option<Response<Body>> {
+        let path = format!("{ns}/{clean}");
+        let (agent, len, mtime) = newest_remote(&self.session, &path).await?;
+        let etag = format!("W/\"{len:x}-{mtime:x}\"");
+        let mut r = Response::new(Body::empty());
+        let h = r.headers_mut();
+        set_cors(h);
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_str(&mime_of(Path::new(clean))).unwrap());
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+        h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+        h.insert(header::ETAG, HeaderValue::from_str(&etag).unwrap());
+        h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(FILES_CSP));
+        if let Ok(v) = HeaderValue::from_str(&agent) {
+            h.insert("x-studio-file-agent", v);
+        }
+        let modified = std::time::UNIX_EPOCH + std::time::Duration::from_millis(mtime);
+        h.insert(header::LAST_MODIFIED, HeaderValue::from_str(&httpdate::fmt_http_date(modified)).unwrap());
+        if not_modified(req, &etag) {
+            *r.status_mut() = StatusCode::NOT_MODIFIED;
+            return Some(r);
+        }
+        let range = match parse_range(req, len) {
+            Ok(range) => range,
+            Err(()) => {
+                *r.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
+                r.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{len}")).unwrap());
+                return Some(r);
+            }
+        };
+        let (start, end) = range.unwrap_or((0, len.saturating_sub(1)));
+        let n = if len == 0 { 0 } else { end - start + 1 };
+        if let Some((s, e)) = range {
+            *r.status_mut() = StatusCode::PARTIAL_CONTENT;
+            r.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes {s}-{e}/{len}")).unwrap());
+        }
+        r.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(n));
+        if head || n == 0 {
+            return Some(r);
+        }
+        // One range query at a time; a failed or short one ends the body early (the client sees a cut response).
+        let session = self.session.clone();
+        let stream = futures::stream::unfold(Some(start), move |at| {
+            let (session, agent, path) = (session.clone(), agent.clone(), path.clone());
+            async move {
+                let pos = at?;
+                if pos > end {
+                    return None;
+                }
+                let want = (end + 1 - pos).min(BUS_CHUNK_MAX);
+                match remote_range(&session, &agent, &path, pos, want).await {
+                    Ok(bytes) if !bytes.is_empty() && bytes.len() as u64 <= want => {
+                        let next = pos + bytes.len() as u64;
+                        Some((Ok(axum::body::Bytes::from(bytes)), Some(next)))
+                    }
+                    Ok(bytes) => Some((Err(std::io::Error::other(format!("{agent} sent {} bytes at {pos}", bytes.len()))), None)),
+                    Err(e) => Some((Err(std::io::Error::other(e)), None)),
+                }
+            }
+        });
+        *r.body_mut() = Body::from_stream(stream);
+        Some(r)
     }
 
     fn announce(&self, ns: &str, data: Value) {
@@ -320,9 +1034,37 @@ impl FileStore {
                 return r;
             }
         }
+        let head = method == Method::HEAD;
+        // A file this agent cannot serve (not here, or a namespace it does not have) may be on another agent.
+        let headers = req.headers();
+        let remote = |e: FileError| {
+            let (ns, rel) = (&ns, &rel);
+            async move {
+                if e.0 != 404 || !NS_RE.is_match(ns) {
+                    return fail(e);
+                }
+                if wants_dir {
+                    // A namespace this agent does not have: what the others hold of it.
+                    let Ok(clean) = clean_path(rel) else { return fail(e) };
+                    let remote = self.remote_lists(ns, &clean).await;
+                    if remote.is_empty() {
+                        return fail(e);
+                    }
+                    return send(200, json!({ "namespace": ns, "path": clean, "entries": merge_lists(Vec::new(), remote) }));
+                }
+                let Ok(clean) = clean_path(rel) else { return fail(e) };
+                match self.serve_remote(headers, head, ns, &clean).await {
+                    Some(mut r) => {
+                        r.headers_mut().insert("access-control-expose-headers", HeaderValue::from_static("etag, content-range, content-length"));
+                        r
+                    }
+                    None => fail(e),
+                }
+            }
+        };
         let (abs, clean) = match self.resolve(&ns, &rel) {
             Ok(r) => r,
-            Err(e) => return fail(e),
+            Err(e) => return remote(e).await,
         };
         let md = std::fs::metadata(&abs);
         if wants_dir || md.as_ref().is_ok_and(|m| m.is_dir()) {
@@ -330,12 +1072,15 @@ impl FileStore {
                 return fail(ferr(400, "not a directory"));
             }
             return match self.list(&ns, &clean) {
-                Ok(entries) => send(200, json!({ "namespace": ns, "path": clean, "entries": entries })),
+                Ok(entries) => {
+                    let remote = self.remote_lists(&ns, &clean).await;
+                    send(200, json!({ "namespace": ns, "path": clean, "entries": merge_lists(entries, remote) }))
+                }
                 Err(e) => fail(e),
             };
         }
-        let Ok(md) = md else { return fail(ferr(404, "not found")) };
-        let mut r = serve_file(req.headers(), method == Method::HEAD, &abs, &md, Some(FILES_CSP)).await;
+        let Ok(md) = md else { return remote(ferr(404, "not found")).await };
+        let mut r = serve_file(headers, head, &abs, &md, Some(FILES_CSP)).await;
         set_cors(r.headers_mut());
         r.headers_mut().insert("access-control-expose-headers", HeaderValue::from_static("etag, content-range, content-length"));
         r
@@ -362,6 +1107,54 @@ mod tests {
         let mut v = vec!["b10", "b2", "A1", "a10", "a2"];
         v.sort_by(|a, b| natural_cmp(a, b));
         assert_eq!(v, vec!["A1", "a2", "a10", "b2", "b10"]);
+    }
+
+    #[test]
+    fn listings_merge_what_only_other_agents_have() {
+        let e = |name: &str, kind: &str, mtime: u64| json!({ "name": name, "path": name, "type": kind, "size": 1, "mtime": mtime, "url": "" });
+        let local = vec![e("clips", "dir", 1), e("a.mp4", "file", 5)];
+        let remote = vec![
+            ("video".to_string(), vec![e("a.mp4", "file", 9), e("rec 10.mp4", "file", 3), e("rec 9.mp4", "file", 3), e(".tmp", "file", 1), e("takes", "dir", 2)]),
+            ("spare".to_string(), vec![e("rec 10.mp4", "file", 4)]),
+        ];
+        let merged = merge_lists(local, remote);
+        let names: Vec<(&str, Option<&str>)> = merged.iter().map(|v| (v["name"].as_str().unwrap(), v.get("agent").and_then(Value::as_str))).collect();
+        assert_eq!(
+            names,
+            vec![("clips", None), ("takes", Some("video")), ("a.mp4", None), ("rec 9.mp4", Some("video")), ("rec 10.mp4", Some("spare"))],
+            "folders first, by natural name; the local copy wins; elsewhere the newest; nothing hidden"
+        );
+    }
+
+    #[test]
+    fn pulled_folders_are_placed_like_domains() {
+        let config = json!({ "pull": [
+            { "folder": "shared/recordings/" },
+            { "folder": "ograf/media", "hosts": ["foh"] },
+            { "folder": "shared/big", "avoid": ["tablet-*"] },
+            { "folder": "../x" }, { "folder": "shared/.hidden" }, { "folder": "" }, { "nofolder": 1 },
+        ] });
+        assert_eq!(pulled_folders(Some(&config), "foh"), vec!["shared/recordings", "ograf/media", "shared/big"]);
+        assert_eq!(pulled_folders(Some(&config), "tablet-2"), vec!["shared/recordings"]);
+        assert!(pulled_folders(None, "foh").is_empty());
+        assert!(pulled_folders(Some(&json!({ "pull": "shared" })), "foh").is_empty());
+    }
+
+    #[test]
+    fn hashes_are_cached_by_size_and_time() {
+        let dir = std::env::temp_dir().join(format!("studio-hash-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.bin");
+        std::fs::write(&file, b"abc").unwrap();
+        let hashes = Hashes::default();
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(hash_of(&hashes, "shared/a.bin", &file, 3, 1).as_deref(), Some(abc));
+        // Cached: the file is not read again while size and time match.
+        std::fs::write(&file, b"xyz").unwrap();
+        assert_eq!(hash_of(&hashes, "shared/a.bin", &file, 3, 1).as_deref(), Some(abc));
+        // Another time: hashed again.
+        assert_ne!(hash_of(&hashes, "shared/a.bin", &file, 3, 2).as_deref(), Some(abc));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

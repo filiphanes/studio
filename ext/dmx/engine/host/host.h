@@ -81,7 +81,8 @@ typedef struct {
     int         read_only;
     int         persist;       /* 0: "persist": false */
 } prop_t;
-int  schema_load(const char *manifest_path, char *err, size_t errcap);
+/* The manifest's text (`path` names it in errors). */
+int  schema_load(const char *path, const char *json, size_t len, char *err, size_t errcap);
 prop_t schema_prop(const char *key);
 /* A command's input schema (NULL: none). */
 yyjson_val *schema_command_input(const char *id);
@@ -126,13 +127,24 @@ void rec_publish_object(const char *kind, dmx_id_t id);
 /* ── commands.c ─────────────────────────────────────────────────────── */
 /* One query: `params` is its selector parameters (a set request's delete, expect). */
 void cmd_handle(const char *key, const char *params, const char *payload, size_t len, z_owned_query_t *q);
+/* When a request runs: 0 now, 1 in *ahead_ms (a command with startAt=<hub ms> in its parameters, docs/
+   extensions.md "Commands"), -1 refused (answered here: a bad startAt, or one more than 60 s ahead). */
+int  cmd_when(const char *key, const char *params, z_owned_query_t *q, double *ahead_ms);
 int  host_endpoints(char *buf, size_t cap); /* the served keys as a JSON array (main.c) */
 
-/* ── http.c ─────────────────────────────────────────────────────────── */
-/* PUT body to `${STUDIO_HTTP_URL}<path>` with the files token. Returns the
-   HTTP status (or -1 with err). */
-int  http_put(const char *path, const char *ctype, const void *body, size_t len,
-              char *err, size_t errcap);
+/* ── files.c ────────────────────────────────────────────────────────── */
+/* The show's files over the bus (`@files/<agent>`); paths are `<ns>/<path>`, such as dmx/shows/a.show.json. */
+typedef struct {
+    char     name[256];
+    int64_t  size;
+    double   mtime;            /* ms since the epoch, the newest copy's */
+} files_entry_t;
+/* The newest copy among the agents, NUL-terminated (caller frees); NULL with err. */
+char *files_read(const char *path, size_t *len, char *err, size_t errcap);
+/* The files of a folder across the agents, one entry per name (caller frees *out); 0 when there are none. */
+int   files_list(const char *dir, files_entry_t **out);
+/* Writes to this engine's agent (STUDIO_NAME), or to every agent without one. 0, or -1 with err. */
+int   files_write(const char *path, const void *data, size_t len, char *err, size_t errcap);
 
 /* ── the process ────────────────────────────────────────────────────── */
 /* Compose a key in the session namespace ("<ns>/<key>", or key when there is none). zenoh-pico has no namespace
@@ -143,9 +155,6 @@ typedef struct {
     z_owned_session_t session;
     char  ns[64];              /* STUDIO_NAMESPACE ("" when none) */
     char  ext_dir[1024];       /* the extension folder (manifest.json, demo.show.json) */
-    char  files_dir[1024];     /* STUDIO_FILES_DIR */
-    char  http_url[256];       /* STUDIO_HTTP_URL */
-    char  files_token[256];    /* STUDIO_FILES_TOKEN */
     char  version[32];
     char  svc_id[40];          /* the session's Zenoh id: the service token svc/dmx/<id> */
     tree_ctx_t *tree;

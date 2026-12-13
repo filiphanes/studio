@@ -253,6 +253,8 @@ pub struct Follow {
     pub next_tick: tokio::time::Instant,
     /// A seek waits for the graph: no pipeline yet, a state change under way, or no hub clock sample.
     pub pending: bool,
+    /// Seeks the pipeline refused in a row (`Engine::seek_transport` retries the first few soon).
+    pub refused: u32,
     /// The sinks' pad offset of the last seek, applied again to sinks a change adds.
     pub offset: Option<i64>,
     /// Not looping and at the limit: the graph holds its last frame (PAUSED) and the status says `eos`.
@@ -271,6 +273,7 @@ impl Follow {
             epoch: 0,
             next_tick: tokio::time::Instant::now(),
             pending: true,
+            refused: 0,
             offset: None,
             at_end: false,
             written: None,

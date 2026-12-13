@@ -1,25 +1,26 @@
 /**
- * Displays panel: assign outputs to the hub machine's monitors and manage the windows the
- * `ext/displays` backend launches. The panel is setup/control; the backend is what starts the show
- * with the hub.
+ * Browser windows panel: assign outputs to the monitors of the show's machines and manage the windows the
+ * `ext/browser-windows` backends launch, one instance per agent. The panel is setup/control; each machine's
+ * instance is what starts its windows with its agent.
  *
  * The layout follows the Rundown Cue inspector: one card per window with labelled fields and the
  * open/close/remove controls in the card header. Browser belongs to the window, since not every
  * window type will be a browser; placement is automatic.
- * A window checked Auto opens when the hub starts. There is no screen map — a select with the
- * detected displays is enough.
+ * A window checked Auto opens when its machine's agent starts. There is no screen map — a select with the
+ * detected displays of the window's machine is enough.
  *
- * Displays are detected automatically: the backend reads the hub machine's real displays (CDP
+ * Displays are detected automatically: each machine's instance reads its real displays (CDP
  * `Emulation.getScreenInfos`, or the OS when Safari/Firefox is the output browser) and publishes
- * them in the `screens` field of `displays/status`. The panel asks for a fresh read on mount and when it becomes
- * visible again; the Window Management API is only a fallback when the backend is not running.
+ * them in the `screens` field of `browser-windows/<machine>/status`. The panel asks for a fresh read on mount and
+ * when it becomes visible again; the Window Management API is only a fallback, for the station's own machine
+ * when its instance is not running.
  *
- * Each window is its own record `channel/displays/<id>` (one write per window, so two operators editing
- * different windows never collide); live state is `displays/status`.
+ * Each window is its own document `config/browser-windows/<id>` naming its `machine` (one write per window, so two
+ * operators editing different windows never collide). The machines are the agents whose instance runs.
  */
 import van from 'vanjs-core';
 import { Banner, Empty, Field, IconBtn, Section, contextMenu, healthLevel, iconEl } from '@studio/ui-kit';
-import { extensionOutputs, onExtensionsChange } from '@studio/extensions';
+import { extensionOutputs, onExtensionsChange, stationAgent } from '@studio/extensions';
 import { idFrom } from '@studio/keyexpr';
 import {
   BROWSERS,
@@ -27,7 +28,7 @@ import {
   defaultScreen,
   exactScreen,
   isLocalHost,
-  planFromChannels,
+  planFromWindows,
   windowRecord,
   normalizeScreens,
   screenKey,
@@ -44,50 +45,47 @@ export const role = 'configure';
 const { div, span, button, input, select, option, optgroup, label } = van.tags;
 const { 'sc-led': scLed } = van.tags;
 
-const WINDOW_PREFIX = 'channel/displays/';
-const STATUS_KEY = 'displays/status';
+const WINDOW_PREFIX = 'config/browser-windows/';
+const STATUS_PREFIX = 'browser-windows/';
+const STATUS_SUFFIX = '/status';
 
 const sameScreen = (a, b) => !!a && !!b && screenKey(a) === screenKey(b);
 const usableScreen = (screen) => !!screen && Number(screen.width) > 1 && Number(screen.height) > 1;
 
 export function mount(el, ctx) {
-  ctx.ui.injectCss('displays-panel', CSS);
-  // The extension's own catalog (`displays.*`); ctx.t falls back to the shell catalog.
+  ctx.ui.injectCss('browser-windows-panel', CSS);
+  // The extension's own catalog (`windows.*`); ctx.t falls back to the shell catalog.
   const t = ctx.t;
 
   const errorText = (code) => {
     if (!code) return '';
-    const key = `displays.error.${code}`;
+    const key = `windows.error.${code}`;
     const v = t(key);
     return v === key ? String(code) : v;
   };
 
   /** The status text; the light beside it shows the state's health (`healthLevel`), nothing else. */
   const statusText = (state, error) => {
-    if (state === 'starting') return t('displays.status.starting');
-    if (state === 'running') return t('displays.status.running');
-    if (state === 'error') return `${t('displays.status.error')}${error ? ` — ${errorText(error)}` : ''}`;
-    if (state === 'closed') return t('displays.status.closed');
-    return t('displays.status.idle');
+    if (state === 'starting') return t('windows.status.starting');
+    if (state === 'running') return t('windows.status.running');
+    if (state === 'error') return `${t('windows.status.error')}${error ? ` — ${errorText(error)}` : ''}`;
+    if (state === 'closed') return t('windows.status.closed');
+    return t('windows.status.idle');
   };
 
   const browserLabel = (id, name = '') => {
-    if (id === 'auto') return t('displays.browser.auto');
+    if (id === 'auto') return t('windows.browser.auto');
     if (id === 'safari' || id === 'firefox') return name || id.charAt(0).toUpperCase() + id.slice(1);
     return name || id.charAt(0).toUpperCase() + id.slice(1);
   };
-  const windowRecords = new Map(); // id → channel/displays/<id> record
-  const planOf = () => planFromChannels([...windowRecords], 0);
+  const windowRecords = new Map(); // id → config/browser-windows/<id> document
+  const planOf = () => planFromWindows([...windowRecords], 0);
   const nextId = (name, items) => idFrom(name, (items ?? []).map((i) => i.id), { max: 40, fallback: 'window' });
   let plan = planOf();
   let planJson = '';
-  let status = null;
+  const statuses = new Map(); // machine → browser-windows/<machine>/status
   let backendExt = ctx.backend.status;
-  let screens = [];
   let localScreens = [];
-  let remoteScreens = [];
-  let screensJson = '';
-  let browsersJson = '';
   let screenDetails = null;
   let screenError = '';
   let detecting = false;
@@ -102,17 +100,33 @@ export function mount(el, ctx) {
   const notice = div({ hidden: true }); // one Banner per problem, at the top of the body
   const scroll = div({ class: 'sc-scroll' });
   const list = div({ class: 'disp-list' });
-  van.add(scroll, Section({ title: t('displays.windows') }, list));
+  van.add(scroll, Section({ title: t('windows.windows') }, list));
   van.add(root, notice, scroll);
   van.add(el, root);
 
   // ── data ──────────────────────────────────────────────
 
-  const backendUp = () => ctx.backend.online;
-  /** The browser a window will use, resolved against the list the backend reports. */
+  /** The machines whose instance runs (their agents' records of this extension), in name order. */
+  const machines = () =>
+    Object.entries(backendExt?.agents ?? {})
+      .filter(([, rec]) => rec?.status === 'running')
+      .map(([agent]) => agent)
+      .sort();
+  const machineUp = (machine) => !!machine && backendExt?.agents?.[machine]?.status === 'running';
+  const backendUp = () => machines().length > 0;
+  /** A machine's live state, while its instance runs. */
+  const statusOf = (machine) => (machineUp(machine) ? (statuses.get(machine) ?? null) : null);
+  /** A machine's displays: what its instance reports, else this browser's own for the station's machine. */
+  const screensOf = (machine) => {
+    const reported = normalizeScreens(statusOf(machine)?.screens);
+    return reported.length ? reported : machine && machine === stationAgent() ? localScreens : [];
+  };
+  /** Where a new window goes: the station's machine when its instance runs, else the first that runs. */
+  const defaultMachine = () => (machineUp(stationAgent()) ? stationAgent() : (machines()[0] ?? stationAgent() ?? ''));
+  /** The browser a window will use, resolved against the list its machine reports. */
   const browserInfo = (item) => {
     const id = item.browser || 'auto';
-    const all = status?.browsers ?? [];
+    const all = statusOf(item.machine)?.browsers ?? [];
     const known = id === 'auto' ? all[0] : all.find((b) => b.id === id);
     return {
       id,
@@ -121,7 +135,7 @@ export function mount(el, ctx) {
     };
   };
 
-  const save = (key, value, opts) => ctx.kv.write(key, value, { ...opts, message: (err) => t('displays.saveFailed', { err: err.message }) });
+  const save = (key, value) => ctx.kv.write(key, value, { message: (err) => t('windows.saveFailed', { err: err.message }) });
   /** Show a local change at once; the watch confirms it (or puts back what another station wrote). */
   const showRecords = () => {
     plan = planOf();
@@ -140,21 +154,23 @@ export function mount(el, ctx) {
     pendingSave = save(key, next);
   };
 
-  /** The plan with the effective (repaired) screen of each item, for the next default. */
-  const placedItems = () => plan.items.map((item) => ({ ...item, screen: itemScreens.get(item.id) ?? item.screen }));
+  /** A machine's windows with the effective (repaired) screen of each, for the next default. */
+  const placedItems = (machine) =>
+    plan.items.filter((item) => item.machine === machine).map((item) => ({ ...item, screen: itemScreens.get(item.id) ?? item.screen }));
 
   const addItem = () => {
     const defs = extensionOutputs();
     // The show output is almost always the first OGraf renderer; kiosk is the expected mode.
     const first = defs.find((o) => o.extension === 'ograf') ?? defs[0];
-    const screen = defaultScreen(screens, placedItems());
-    const name = `${t('displays.title')} ${plan.items.length + 1}`;
+    const machine = defaultMachine();
+    const screen = defaultScreen(screensOf(machine), placedItems(machine));
+    const name = `${t('windows.title')} ${plan.items.length + 1}`;
     const id = nextId(name, plan.items);
     const order = Math.max(-1, ...[...windowRecords.values()].map((r) => Number(r.order) || 0)) + 1;
-    const rec = windowRecord({ id, name, url: first?.url ?? '', screen: screen ? { ...screen } : null, mode: 'kiosk', browser: 'auto', auto: true }, order);
+    const rec = windowRecord({ id, name, machine, url: first?.url ?? '', screen: screen ? { ...screen } : null, mode: 'kiosk', browser: 'auto', auto: true }, order);
     windowRecords.set(id, rec);
     showRecords();
-    pendingSave = save(WINDOW_PREFIX + id, rec, { expect: 0 });
+    pendingSave = save(WINDOW_PREFIX + id, rec);
   };
 
   const removeItem = (id) => {
@@ -164,33 +180,16 @@ export function mount(el, ctx) {
   };
 
   const run = (id, arg) => {
-    if (!ctx.commands.run(id, arg)) ctx.toast?.(t('displays.commandUnavailable'), 'warn');
+    if (!ctx.commands.run(id, arg)) ctx.toast?.(t('windows.commandUnavailable'), 'warn');
   };
 
   // ── screen detection ───────────────────────────────────
-
-  const applyScreens = () => {
-    const next = remoteScreens.length ? remoteScreens : localScreens;
-    const json = JSON.stringify(next);
-    if (json === screensJson) return false;
-    screens = next;
-    screensJson = json;
-    return true;
-  };
-
-  const setRemoteScreens = (list) => {
-    const next = normalizeScreens(list);
-    if (next.length) screenError = '';
-    if (JSON.stringify(next) === JSON.stringify(remoteScreens)) return false;
-    remoteScreens = next;
-    return applyScreens();
-  };
 
   const setLocalScreens = (list) => {
     const next = normalizeScreens(list);
     if (JSON.stringify(next) === JSON.stringify(localScreens)) return false;
     localScreens = next;
-    return applyScreens();
+    return true;
   };
 
   const onScreensChange = () => {
@@ -198,14 +197,14 @@ export function mount(el, ctx) {
     if (setLocalScreens([...screenDetails.screens])) render();
   };
 
-  /** The panel-only fallback when the backend is not available. */
+  /** The panel-only fallback for the station's own machine when its instance is not running. */
   const detectLocal = async () => {
     if (!isLocalHost()) {
-      screenError = t('displays.hostMismatch');
+      screenError = t('windows.hostMismatch');
       return;
     }
     if (!supportsScreens()) {
-      screenError = t('displays.unsupported');
+      screenError = t('windows.unsupported');
       return;
     }
     try {
@@ -218,7 +217,7 @@ export function mount(el, ctx) {
       screenError = '';
     } catch (err) {
       const denied = err?.name === 'NotAllowedError' || /denied|permission/i.test(err?.message ?? '');
-      screenError = denied ? t('displays.permissionDenied') : t('displays.unsupported');
+      screenError = denied ? t('windows.permissionDenied') : t('windows.unsupported');
     }
   };
 
@@ -226,7 +225,7 @@ export function mount(el, ctx) {
     if (detecting) return;
     detecting = true;
     try {
-      if (backendUp() && ctx.commands.run('displays.detect')) return;
+      if (machineUp(stationAgent()) && ctx.commands.run('browser-windows.detect')) return;
       await detectLocal();
     } finally {
       detecting = false;
@@ -235,15 +234,17 @@ export function mount(el, ctx) {
     }
   };
 
-  /** Called on start and when the panel becomes visible; no button, no user gesture needed. */
+  /** Called on start and when the panel becomes visible; no button, no user gesture needed. Every machine's
+   *  instance reads its displays again; this browser reads its own only for a station machine without one. */
   const autoDetect = () => {
     if (!alive || detecting) return;
     if (backendUp()) {
       lastDetect = Date.now();
-      if (ctx.commands.run('displays.detect')) return;
+      ctx.commands.run('browser-windows.detect');
     }
-    const state = backendExt?.status;
-    if (backendExt && backendExt.enabled !== false && (state === 'starting' || state == null)) return;
+    if (machineUp(stationAgent())) return;
+    const state = backendExt?.agents?.[stationAgent()]?.status;
+    if (backendExt && backendExt.enabled !== false && state === 'starting') return;
     detectIfGranted();
   };
 
@@ -259,20 +260,24 @@ export function mount(el, ctx) {
 
   // ── rendering ──────────────────────────────────────────
 
-  /** Resolve each item's saved display the way the backend does; heal invalid placeholder records. */
+  /** Resolve each item's saved display on its machine the way the backend does; heal invalid placeholder records. */
   const mapItemScreens = () => {
-    const reserved = plan.items
-      .filter((item) => item.screen && usableScreen(item.screen))
-      .map((item) => ({ screen: exactScreen(item.screen, screens) ?? item.screen }));
-    const chosen = [];
     const next = new Map();
-    for (const item of plan.items) {
-      let screen = item.screen ? exactScreen(item.screen, screens) : null;
-      if (!screen && item.screen && !usableScreen(item.screen) && screens.length) {
-        screen = defaultScreen(screens, [...reserved, ...chosen]);
+    for (const machine of new Set(plan.items.map((item) => item.machine))) {
+      const screens = screensOf(machine);
+      const items = plan.items.filter((item) => item.machine === machine);
+      const reserved = items
+        .filter((item) => item.screen && usableScreen(item.screen))
+        .map((item) => ({ screen: exactScreen(item.screen, screens) ?? item.screen }));
+      const chosen = [];
+      for (const item of items) {
+        let screen = item.screen ? exactScreen(item.screen, screens) : null;
+        if (!screen && item.screen && !usableScreen(item.screen) && screens.length) {
+          screen = defaultScreen(screens, [...reserved, ...chosen]);
+        }
+        next.set(item.id, screen);
+        chosen.push({ ...item, screen });
       }
-      next.set(item.id, screen);
-      chosen.push({ ...item, screen });
     }
     itemScreens = next;
   };
@@ -288,47 +293,46 @@ export function mount(el, ctx) {
     const messages = [];
     const say = (level, ...children) => messages.push(Banner({ level, icon: level === 'info' ? 'info' : 'warning' }, ...children));
     if (backendExt?.enabled === false) {
-      say('info', t('displays.backendDisabled'));
+      say('info', t('windows.backendDisabled'));
     } else if (!backendUp()) {
       say(
         'warn',
-        t('common.backendDown'),
+        t('windows.noMachine'),
         ' ',
-        button({ class: 'sc-btn sc-btn-xs', type: 'button', onclick: () => ctx.shell?.openExtensionManager?.() }, t('displays.openExtensions')),
+        button({ class: 'sc-btn sc-btn-xs', type: 'button', onclick: () => ctx.shell?.openExtensionManager?.() }, t('windows.openExtensions')),
       );
     }
-    if (!screens.length && !backendUp()) {
-      const canFallback = backendExt?.enabled === false;
-      if (canFallback) {
-        if (!isLocalHost()) say('warn', t('displays.hostMismatch'));
-        else if (!supportsScreens()) say('warn', t('displays.unsupported'));
-      }
-    } else if (backendUp() && !screens.length && status?.screenError && !status?.browserError) {
-      say('err', t('displays.detectFailed', { err: status.screenError }));
+    const station = stationAgent();
+    if (!machineUp(station) && !localScreens.length && backendExt?.enabled === false) {
+      if (!isLocalHost()) say('warn', t('windows.hostMismatch'));
+      else if (!supportsScreens()) say('warn', t('windows.unsupported'));
+    }
+    for (const machine of machines()) {
+      const st = statusOf(machine);
+      if (st?.browserError) say('err', t('windows.browserMissing', { machine }));
+      else if (!normalizeScreens(st?.screens).length && st?.screenError) say('err', t('windows.detectFailed', { machine, err: st.screenError }));
     }
     if (screenError) say('err', screenError);
-    if (backendUp() && status?.browserError) say('err', t('displays.browserMissing'));
-    const fallback = plan.items.find((item) => status?.items?.[item.id]?.browser?.fallback);
-    if (fallback) say('warn', t('displays.browserFallback', { name: browserInfo(fallback).name }));
+    const fallback = plan.items.find((item) => statusOf(item.machine)?.items?.[item.id]?.browser?.fallback);
+    if (fallback) say('warn', t('windows.browserFallback', { name: browserInfo(fallback).name, machine: fallback.machine }));
     const direct = plan.items.map(browserInfo).find((b) => b.kind !== 'chromium');
-    if (direct) say('info', t('displays.directBrowser', { name: direct.name }));
+    if (direct) say('info', t('windows.directBrowser', { name: direct.name }));
     notice.replaceChildren(...messages);
     notice.hidden = !messages.length;
   }
 
   function renderHeader() {
-    const active = backendUp() ? plan.items.filter((i) => ['running', 'starting'].includes(status?.items?.[i.id]?.state)).length : 0;
-    const up = backendUp();
-    const noBrowser = up && (!!status?.browserError || !status?.browsers?.length);
-    startBtn.setDisabled(!up || noBrowser || !plan.items.length);
-    stopBtn.setDisabled(!up || !active);
-    reloadBtn.setDisabled(!up);
+    const active = plan.items.filter((i) => ['running', 'starting'].includes(statusOf(i.machine)?.items?.[i.id]?.state)).length;
+    const startable = plan.items.some((i) => machineUp(i.machine) && statusOf(i.machine)?.browsers?.length);
+    startBtn.setDisabled(!startable);
+    stopBtn.setDisabled(!active);
+    reloadBtn.setDisabled(!backendUp());
   }
 
   function renderList() {
     cards.clear();
     if (!plan.items.length) {
-      list.replaceChildren(Empty(t('displays.empty')));
+      list.replaceChildren(Empty(t('windows.empty')));
       return;
     }
     list.replaceChildren(...plan.items.map((item) => renderCard(item)));
@@ -337,13 +341,30 @@ export function mount(el, ctx) {
 
   const screenOptionLabel = (screen) => {
     const n = (screen.index ?? 0) + 1;
-    const name = screen.label || t('displays.screenN', { n });
-    const kind = screen.isInternal ? t('displays.internal') : t('displays.external');
+    const name = screen.label || t('windows.screenN', { n });
+    const kind = screen.isInternal ? t('windows.internal') : t('windows.external');
     return `${name} · ${Math.round(screen.width)}×${Math.round(screen.height)} · ${kind}`;
   };
 
   function renderCard(item) {
+    const screens = screensOf(item.machine);
     const found = itemScreens.get(item.id) ?? null;
+    const status = statusOf(item.machine);
+
+    // The machines whose instance runs, and the window's own when it does not (marked offline).
+    const machineNames = [...new Set([...machines(), ...(item.machine ? [item.machine] : [])])];
+    const machineSel = select(
+      { class: 'sc-input disp-machine-select', title: t('windows.machine') },
+      ...(item.machine ? [] : [option({ value: '' }, t('windows.pickMachine'))]),
+      ...machineNames.map((m) => option({ value: m }, machineUp(m) ? m : `${m} · ${t('windows.offline')}`)),
+    );
+    machineSel.value = item.machine || '';
+    // Another machine has other displays: the window takes that machine's default one.
+    machineSel.addEventListener('change', () => {
+      const machine = machineSel.value;
+      const screen = defaultScreen(screensOf(machine), placedItems(machine));
+      updateItem(item.id, { machine, screen: screen ? { ...screen } : null });
+    });
     const savedKey = item.screen ? screenKey(item.screen) : '';
     const screenOptions = [
       ...screens.map((s) => option({ value: screenKey(s) }, screenOptionLabel(s))),
@@ -351,14 +372,14 @@ export function mount(el, ctx) {
         ? [
             option(
               { value: '__saved' },
-              `${screenLabel(item.screen, t('displays.screenN', { n: (item.screen.index ?? 0) + 1 }))} · ${t('displays.saved')}`,
+              `${screenLabel(item.screen, t('windows.screenN', { n: (item.screen.index ?? 0) + 1 }))} · ${t('windows.saved')}`,
             ),
           ]
         : []),
     ];
     const screenSel = select(
-      { class: 'sc-input disp-screen-select', title: t('displays.screen') },
-      option({ value: '' }, screens.length ? t('displays.noScreen') : t('displays.detectFirst')),
+      { class: 'sc-input disp-screen-select', title: t('windows.screen') },
+      option({ value: '' }, screens.length ? t('windows.noScreen') : t('windows.detectFirst')),
       ...screenOptions,
     );
     screenSel.value = item.screen && found ? screenKey(found) : savedKey ? '__saved' : '';
@@ -376,23 +397,23 @@ export function mount(el, ctx) {
     }
     const known = defs.some((o) => o.url === item.url);
     const urlSel = select(
-      { class: 'sc-input disp-output-select', title: t('displays.output') },
-      option({ value: '' }, t('displays.pickOutput')),
+      { class: 'sc-input disp-output-select', title: t('windows.output') },
+      option({ value: '' }, t('windows.pickOutput')),
       ...[...byExt].map(([ext, list]) =>
         optgroup({ label: list[0].group }, ...list.map((o) => option({ value: o.url }, o.title))),
       ),
-      option({ value: '__custom' }, t('displays.customUrl')),
+      option({ value: '__custom' }, t('windows.customUrl')),
     );
     urlSel.value = known ? item.url : item.url ? '__custom' : '';
     const custom = input({
       class: 'sc-input mono disp-url',
       value: item.url,
-      placeholder: t('displays.urlPlaceholder'),
-      title: t('displays.url'),
+      placeholder: t('windows.urlPlaceholder'),
+      title: t('windows.url'),
       spellcheck: false,
       onchange: (e) => updateItem(item.id, { url: e.target.value.trim() }),
     });
-    const customField = Field({ class: 'disp-url-field', label: t('displays.url'), control: custom });
+    const customField = Field({ class: 'disp-url-field', label: t('windows.url'), control: custom });
     customField.hidden = urlSel.value !== '__custom';
     urlSel.addEventListener('change', () => {
       const v = urlSel.value;
@@ -405,42 +426,42 @@ export function mount(el, ctx) {
     });
 
     const modeSel = select(
-      { class: 'sc-input disp-mode-select', title: t('displays.mode') },
-      ...MODES.map((m) => option({ value: m }, t(`displays.mode.${m}`))),
+      { class: 'sc-input disp-mode-select', title: t('windows.mode') },
+      ...MODES.map((m) => option({ value: m }, t(`windows.mode.${m}`))),
     );
     modeSel.value = item.mode;
     modeSel.addEventListener('change', () => updateItem(item.id, { mode: modeSel.value }));
 
     const browserSel = select(
-      { class: 'sc-input disp-browser-select', title: t('displays.browserTitle') },
+      { class: 'sc-input disp-browser-select', title: t('windows.browserTitle') },
       ...BROWSERS.map((b) => option({ value: b }, browserLabel(b, status?.browsers?.find((x) => x.id === b)?.name))),
     );
     browserSel.value = item.browser || 'auto';
     browserSel.addEventListener('change', () => updateItem(item.id, { browser: browserSel.value }));
 
     const autoBox = label(
-      { class: 'disp-check', title: t('displays.autoTitle') },
+      { class: 'disp-check', title: t('windows.autoTitle') },
       input({ type: 'checkbox', checked: item.auto, onchange: (e) => updateItem(item.id, { auto: e.target.checked }) }),
-      t('displays.auto'),
+      t('windows.auto'),
     );
 
     const name = input({
       class: 'sc-input disp-name',
       value: item.name,
       maxlength: 60,
-      title: t('displays.name'),
+      title: t('windows.name'),
       onchange: (e) => updateItem(item.id, { name: e.target.value.trim() || item.name }),
     });
 
     const led = scLed();
-    const state = span({ class: 'disp-state' }, t('displays.status.idle'));
+    const state = span({ class: 'disp-state' }, t('windows.status.idle'));
     const openWindow = async () => {
       await pendingSave;
-      run('displays.open', item.id);
+      run('browser-windows.open', item.id);
     };
-    const open = IconBtn({ class: 'disp-act', icon: 'play', title: t('displays.openTitle'), onClick: openWindow });
-    const close = IconBtn({ class: 'disp-act', icon: 'stop', title: t('displays.closeTitle'), onClick: () => run('displays.close', item.id) });
-    const remove = IconBtn({ class: 'disp-act del', icon: 'trash', title: t('displays.removeTitle'), hold: true, onClick: () => removeItem(item.id) });
+    const open = IconBtn({ class: 'disp-act', icon: 'play', title: t('windows.openTitle'), onClick: openWindow });
+    const close = IconBtn({ class: 'disp-act', icon: 'stop', title: t('windows.closeTitle'), onClick: () => run('browser-windows.close', item.id) });
+    const remove = IconBtn({ class: 'disp-act del', icon: 'trash', title: t('windows.removeTitle'), hold: true, onClick: () => removeItem(item.id) });
 
     const head = div({ class: 'disp-card-h' }, led, name, span({ class: 'sc-grow' }), open, close, remove);
     // The header's context menu (right-click, a long press, the menu key); the name field keeps the browser's.
@@ -448,11 +469,11 @@ export function mount(el, ctx) {
       e.target.closest?.('input')
         ? []
         : [
-            { icon: 'play', label: t('displays.open'), onClick: openWindow },
-            { icon: 'stop', label: t('displays.close'), onClick: () => run('displays.close', item.id) },
-            { icon: 'edit', label: t('displays.rename'), onClick: () => (name.focus(), name.select()) },
+            { icon: 'play', label: t('windows.open'), onClick: openWindow },
+            { icon: 'stop', label: t('windows.close'), onClick: () => run('browser-windows.close', item.id) },
+            { icon: 'edit', label: t('windows.rename'), onClick: () => (name.focus(), name.select()) },
             '-',
-            { icon: 'trash', label: t('displays.remove'), hold: true, onClick: () => removeItem(item.id) },
+            { icon: 'trash', label: t('windows.remove'), hold: true, onClick: () => removeItem(item.id) },
           ],
     );
     const card = div(
@@ -460,20 +481,21 @@ export function mount(el, ctx) {
       head,
       div(
         { class: 'disp-card-b' },
-        Field({ label: t('displays.output'), control: urlSel }),
+        Field({ label: t('windows.machine'), control: machineSel }),
+        Field({ label: t('windows.output'), control: urlSel }),
         customField,
         Field({
-          label: t('displays.screen'),
+          label: t('windows.screen'),
           control: div(
             { class: 'disp-inline' },
             screenSel,
             item.screen && !found && screens.length
-              ? span({ class: 'disp-warn', title: t('displays.screenMissing') }, iconEl('warning', { size: 12 }))
+              ? span({ class: 'disp-warn', title: t('windows.screenMissing') }, iconEl('warning', { size: 12 }))
               : null,
           ),
         }),
-        Field({ label: t('displays.mode'), control: modeSel }),
-        Field({ label: t('displays.browser'), control: browserSel }),
+        Field({ label: t('windows.mode'), control: modeSel }),
+        Field({ label: t('windows.browser'), control: browserSel }),
         div({ class: 'disp-status-line' }, state, span({ class: 'sc-grow' }), autoBox),
       ),
     );
@@ -482,17 +504,19 @@ export function mount(el, ctx) {
   }
 
   function updateStatus() {
-    const up = backendUp();
-    const noBrowser = up && (!!status?.browserError || !status?.browsers?.length);
     for (const [id, ref] of cards) {
+      ref.item = plan.items.find((i) => i.id === id) ?? ref.item;
+      const machine = ref.item.machine;
+      const up = machineUp(machine);
+      const status = statusOf(machine);
+      const noBrowser = up && (!!status?.browserError || !status?.browsers?.length);
       const st = up ? status?.items?.[id] : null;
-      const text = up ? statusText(st?.state, st?.error) : t('common.backendDown');
-      const placement = st?.placement === 'manual' ? ` · ${t('displays.manualPlacement')}` : '';
+      const text = up ? statusText(st?.state, st?.error) : machine ? t('windows.machineOffline', { machine }) : t('windows.pickMachine');
+      const placement = st?.placement === 'manual' ? ` · ${t('windows.manualPlacement')}` : '';
       ref.led.setAttribute('state', up ? healthLevel(st?.state) : '');
       ref.state.textContent = text + placement;
       ref.state.title = st?.error ? errorText(st.error) : text;
       const running = st?.state === 'running' || st?.state === 'starting';
-      ref.item = plan.items.find((i) => i.id === id) ?? ref.item;
       ref.card.classList.toggle('is-running', st?.state === 'running');
       ref.card.classList.toggle('is-starting', st?.state === 'starting');
       ref.card.classList.toggle('is-error', st?.state === 'error');
@@ -508,25 +532,25 @@ export function mount(el, ctx) {
   const startBtn = ctx.header.addButton({
     icon: 'play',
     variant: 'go',
-    label: t('displays.startAll'),
-    title: t('displays.startTitle'),
+    label: t('windows.startAll'),
+    title: t('windows.startTitle'),
     onClick: async () => {
       await pendingSave;
-      run('displays.start');
+      run('browser-windows.start');
     },
   });
   const stopBtn = ctx.header.addButton({
     icon: 'stop',
-    label: t('displays.stopAll'),
-    title: t('displays.stopTitle'),
+    label: t('windows.stopAll'),
+    title: t('windows.stopTitle'),
     hold: true,
-    onClick: () => run('displays.stop'),
+    onClick: () => run('browser-windows.stop'),
   });
-  ctx.header.addButton({ icon: 'plus', label: t('displays.add'), title: t('displays.addTitle'), onClick: () => addItem() }).el.classList.add('disp-add');
+  ctx.header.addButton({ icon: 'plus', label: t('windows.add'), title: t('windows.addTitle'), onClick: () => addItem() }).el.classList.add('disp-add');
   const reloadBtn = ctx.header.addButton({
     icon: 'refresh',
-    title: t('displays.reloadTitle'),
-    onClick: () => run('displays.reload'),
+    title: t('windows.reloadTitle'),
+    onClick: () => run('browser-windows.reload'),
   });
 
   // ── wiring ─────────────────────────────────────────────
@@ -550,34 +574,36 @@ export function mount(el, ctx) {
     planJson = json;
     render();
   });
-  const offStatus = ctx.kv.watch(STATUS_KEY, (_key, value) => {
-    status = value ?? null;
-    const nextBrowsersJson = JSON.stringify(status?.browsers ?? []);
-    const browsersChanged = nextBrowsersJson !== browsersJson;
-    browsersJson = nextBrowsersJson;
-    if (setRemoteScreens(status?.screens) || browsersChanged) {
+  // Each machine's status: its displays and browsers change the cards' choices (a full render); a window's state
+  // only its card.
+  let shapeJson = '';
+  const shape = () => JSON.stringify(machines().map((m) => [m, statusOf(m)?.screens ?? [], statusOf(m)?.browsers ?? []]));
+  const refresh = () => {
+    const next = shape();
+    if (next !== shapeJson) {
+      shapeJson = next;
       render();
       return;
     }
     updateStatus();
     renderHeader();
     renderNotice();
+  };
+  const offStatus = ctx.kv.watch(`${STATUS_PREFIX}*${STATUS_SUFFIX}`, (key, value) => {
+    const machine = key.slice(STATUS_PREFIX.length, -STATUS_SUFFIX.length);
+    if (value === undefined) statuses.delete(machine);
+    else statuses.set(machine, value);
+    if (normalizeScreens(value?.screens).length) screenError = '';
+    refresh();
   });
   const offExt = onExtensionsChange((_id, change) => {
     if (change.manifest || change.state || change.outputs) renderList(); // the output pages may have changed
   });
-  const offBackend = ctx.backend.onChange((up, record) => {
+  // An instance that starts or stops on a machine adds or removes that machine's choices.
+  const offBackend = ctx.backend.onChange((_up, record) => {
     backendExt = record;
-    if (!up && setRemoteScreens([])) {
-      render();
-    } else {
-      updateStatus();
-      renderHeader();
-      renderNotice();
-    }
-    if (up || backendExt?.enabled === false || ['error', 'stopped'].includes(backendExt?.status)) {
-      scheduleAutoDetect(300);
-    }
+    refresh();
+    if (backendUp() || backendExt?.enabled === false || !machineUp(stationAgent())) scheduleAutoDetect(300);
   });
   const onVisible = () => {
     if (document.visibilityState === 'visible' && Date.now() - lastDetect > 5000) scheduleAutoDetect(0);
@@ -600,7 +626,8 @@ export function mount(el, ctx) {
   });
 
   planJson = JSON.stringify(plan);
+  shapeJson = shape();
   render();
   scheduleAutoDetect();
-  // A backend that is still starting changes `ctx.backend`; its onChange retries detection then.
+  // An instance that is still starting changes `ctx.backend`; its onChange retries detection then.
 }

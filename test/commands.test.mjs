@@ -34,6 +34,31 @@ test('commands: a reply is null unless the manifest declares output', async () =
   await assert.rejects(bus.endpoints.get('demo/@command/checked')('x'), (err) => err.code === 400);
 });
 
+test('commands: a scheduled command runs at its startAt on the shared clock; a bad or far one is refused at once', async () => {
+  const bus = fakeBus();
+  bus.now = () => 1_000_000 + performance.now(); // the hub clock, not this machine's: only bus.now() counts
+  const ran = [];
+  const commands = createCommands({ id: 'demo' }, bus, { commands: { go: {}, checked: { input: { type: 'integer' } } } });
+  await commands.registerAll({ go: () => ran.push(bus.now()), checked: () => ran.push('checked') });
+  const go = bus.endpoints.get('demo/@command/go');
+
+  const at = bus.now() + 150;
+  await go(null, 'demo/@command/go', { parameters: `startAt=${at}` });
+  assert.ok(ran[0] >= at - 2, `ran ${at - ran[0]} ms early`);
+  assert.ok(ran[0] < at + 100, `ran ${ran[0] - at} ms late`);
+
+  const past = Date.now();
+  await go(null, 'demo/@command/go', { parameters: `startAt=${bus.now() - 5000}` });
+  assert.ok(Date.now() - past < 50, 'a time already past runs at once');
+
+  const refused = Date.now();
+  await assert.rejects(go(null, 'demo/@command/go', { parameters: `startAt=${bus.now() + 120_000}` }), (err) => err.code === 400 && /ahead/.test(err.message));
+  await assert.rejects(go(null, 'demo/@command/go', { parameters: 'startAt=soon' }), (err) => err.code === 400);
+  await assert.rejects(bus.endpoints.get('demo/@command/checked')('x', 'demo/@command/checked', { parameters: `startAt=${bus.now() + 30_000}` }), (err) => err.code === 400);
+  assert.ok(Date.now() - refused < 50, 'refusals come at once');
+  assert.equal(ran.length, 2);
+});
+
 test('commands: titleFor appends the effective shortcut to a label', () => {
   const id = 'test.titleFor';
   const keyless = 'test.titleForKeyless';

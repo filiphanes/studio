@@ -1,11 +1,12 @@
-/** Small helpers shared by the displays backend modules. */
+/** Small helpers shared by the browser-windows backend modules. */
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { promisify } from 'node:util';
 
 export const execFileAsync = promisify(execFile);
 
-export const STATUS_KEY = 'displays/status';
+/** One machine's live state: its displays, browsers and windows (written by its own instance). */
+export const statusKey = (machine) => `browser-windows/${machine}/status`;
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

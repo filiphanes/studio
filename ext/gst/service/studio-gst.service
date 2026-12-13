@@ -14,6 +14,11 @@ Type=simple
 ExecStart=/opt/studio/ext/gst/bin/linux-amd64/gst-host
 Environment=STUDIO_ZENOH_URL=tcp/127.0.0.1:7447
 Environment=STUDIO_GST_NODE=%i
+# The agent on this machine, for relative page URLs (its HTTP port).
+Environment=STUDIO_HTTP_URL=http://127.0.0.1:8080
+# The files folder of the agent on this machine (<its working folder>/files, or its --files / STUDIO_FILES_DIR): studio-file: references resolve
+# there, and the media they name is mirrored into it from the agent that has the newest copy.
+Environment=STUDIO_FILES_DIR=/var/lib/studio/files
 # The show's namespace, when the agents run with one (STUDIO_NAMESPACE).
 Environment=STUDIO_NAMESPACE=
 Environment=RUST_LOG=info

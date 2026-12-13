@@ -194,7 +194,7 @@ export class CdpRunner {
     throw new Error(`browser did not start: ${last?.message ?? 'no response'}`);
   }
 
-  /** The hub machine's real displays, straight from the browser process (headful CDP). */
+  /** This machine's real displays, straight from the browser process (headful CDP). */
   async getScreens() {
     await this.launch();
     if (!this.transport) throw new Error('browser not running');

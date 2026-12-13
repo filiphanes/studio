@@ -2,7 +2,8 @@
 # zenoh-pico (host/). `node ext/dmx/install.mjs` fetches zenoh-pico and runs
 # this Makefile; by hand:
 #
-#   make                 .build/dmx-host (needs .deps/zenoh-pico-$(ZP_VERSION)/, see install.mjs)
+#   make                 .build/dmx-host (needs .deps/zenoh-pico-$(ZP_VERSION)/, see install.mjs, and node
+#                        for the description it carries, sdk/node/describe-bundle.mjs)
 #   make test            the GDTF importer test (no zenoh-pico needed)
 #   make clean           objects and binaries (keeps the downloaded zenoh-pico)
 #
@@ -65,10 +66,13 @@ JSON_OBJ   := $(B)/server/deps/yyjson.o
 HOST_SRC   := $(wildcard host/*.c)
 HOST_OBJ   := $(patsubst host/%.c,$(B)/host/%.o,$(HOST_SRC))
 HOST_HDR   := $(wildcard host/*.h)
+# What the engine says it is (host/description.h): generated from the extension folder on every build, written only
+# when it changed (sdk/node/describe-bundle.mjs), so it recompiles only then.
+DESC_OBJ   := $(B)/description.o
 
 TREE_HDR := src/server/tree.h src/server/tree_priv.h src/dmx_show.h src/dmx_show_internal.h src/server/tc_clock.h
 
-.PHONY: all zenoh-pico test clean
+.PHONY: all zenoh-pico test clean FORCE
 all: $(B)/dmx-host
 
 $(B)/CACHEDIR.TAG:
@@ -93,13 +97,18 @@ $(ZP_LIB):
 	cmake --install $(ZP_BLD) --config Release
 
 # ── dmx-host ──────────────────────────────────────────────────────────
-$(B)/dmx-host: $(ZP_LIB) $(HOST_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(GDTF_OBJ) $(OUT_OBJ) $(JSON_OBJ)
+$(B)/dmx-host: $(ZP_LIB) $(HOST_OBJ) $(DESC_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(GDTF_OBJ) $(OUT_OBJ) $(JSON_OBJ)
 	@echo "LD $@"
-	@$(CC) $(ARCH_FLAGS) -o $@ $(HOST_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(GDTF_OBJ) $(OUT_OBJ) $(JSON_OBJ) $(ZP_LIB) $(OS_LIBS) $(LDLIBS)
+	@$(CC) $(ARCH_FLAGS) -o $@ $(HOST_OBJ) $(DESC_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(GDTF_OBJ) $(OUT_OBJ) $(JSON_OBJ) $(ZP_LIB) $(OS_LIBS) $(LDLIBS)
 
 $(B)/host/%.o: host/%.c $(HOST_HDR) $(TREE_HDR) $(ZP_LIB) | $(B)/CACHEDIR.TAG
 	@mkdir -p $(dir $@)
 	$(CC) $(HOST_CFLAGS) -DZENOH_C_STANDARD=11 $(ZP_OS) -Ihost $(I_SERVER) -I$(ZP_PFX)/include -c -o $@ $<
+
+$(B)/description.c: FORCE | $(B)/CACHEDIR.TAG
+	@node ../../../sdk/node/describe-bundle.mjs .. --c $@
+$(B)/description.o: $(B)/description.c host/description.h
+	$(CC) $(HOST_CFLAGS) -Ihost -c -o $@ $<
 
 $(B)/dmx_show.o: src/dmx_show.c src/dmx_show.h src/dmx_show_internal.h src/dag/dmxe.h | $(B)/CACHEDIR.TAG
 	$(CC) $(CFLAGS) $(I_CORE) -c -o $@ $<

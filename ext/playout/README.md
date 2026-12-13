@@ -32,8 +32,9 @@ it needs `gst` enabled too for anything to reach the screen.
   background included), or one layer's picture. Routes are video only; a route that closes a cycle is refused
   with `event/playout/error` (`code: cycle`).
 - **Input** `playout/input/<i>`: a live source opened once and shared by every channel — a network stream, a
-  capture device, NDI/DeckLink, a browser page (`kind: "page"`, `pageUrl`), which is how an OGraf renderer
-  output becomes an input, a **media channel** (`kind: "media"`, `channel`), which follows the Media
+  capture device, NDI/DeckLink, a browser page (`kind: "page"`, `pageUrl`; a relative URL loads from the
+  engine's own agent, `gst/<node>/status#httpUrl`, so the engine machine renders it, else from playout's agent),
+  which is how an OGraf renderer output becomes an input, a **media channel** (`kind: "media"`, `channel`), which follows the Media
   extension's `media/<channel>/live` record (file, playhead, pause, loop) so the multiview and the switcher
   show the same playhead as the Media panel, a **text card** (`kind: "text"`, `text`, `font`, `align`,
   `color`) rendered by GStreamer's `textrender`, a **solid colour** (`kind: "color"`, `color`), a named
@@ -140,7 +141,8 @@ the master processor chain and per-layer strip when the engine reports the `stro
 `stromdsp-broadcastprocessor` → `stromdsp-meter` (the `playout/<c>/@loudness` stream) → `level`, and gate →
 compressor → EQ → fader on every audio side. Layer and master gains are in the runtime records; the meter frame
 keeps four bytes per element, layer order then master. A media file is probed once with
-`gst-discoverer-1.0`; a silent clip gets a video-only graph (an audio branch would never preroll), an
+`gst-discoverer-1.0` (in this backend's files folder, else through its agent's `/files`, which fetches a file
+another agent holds); a silent clip gets a video-only graph (an audio branch would never preroll), an
 audio-bearing one gets both branches. The broadcast processor adds 269 frames in `standard`
 mode at 48 kHz (5.60 ms; 133 in `low`), inside the one-frame budget at 50p (20 ms).
 
@@ -226,7 +228,8 @@ and the clear at `startedAt + durationMs`. A `mix` is a `transition` tween with 
 so the engine plays it on the clip clock; a cut is applied on the next engine frame. `stop`/`clear` on the
 stinger or program layer, or a producer take on either, cancels the pending cut and clears the clip; a new
 command replaces the old. The outcome is `event/playout/stinger` (`played`, `cancelled` or `failed`) and the
-command replies once the clip is on air. A missing record or file is a command error and a `failed` event; the
+command replies once the clip is on air. The clip may be on another agent: the check asks this agent's `/files`
+when it is not in the local folder. A missing record or file is a command error and a `failed` event; the
 program is not touched.
 
 The clip's length is the engine's media duration; without one (a source it cannot probe) the command fails
@@ -459,6 +462,8 @@ until the sender returns. A sender that restarts under the same name is picked u
 `ndisink`/`ndisinkcombiner` (output), the builder refuses the graph with `GraphError` code `unavailable`,
 the record's status becomes `unavailable` with `code: "ndi-runtime"`, and `event/playout/error` carries the
 same code, the missing factory and what to install. No graph is written; the rest of the channel keeps running.
+The Inputs and Outputs add menus mark NDI, DeckLink, Text and Screen as *Not on <node>* when the node playout
+drives reports their factories missing (`pipelines.js` `RUNTIME_FACTORIES`); they can still be added.
 A plugin that is installed but cannot load the NDI SDK at runtime is the element's own error
 (`Failed loading NDI SDK`): the status is `retry` with that message, the channel keeps running, and no graph
 crashes. A record with an invalid field is refused at the write with `event/playout/error` (`code: "invalid"`).
@@ -521,9 +526,13 @@ factories are present and the device monitor sees a card; otherwise it skips wit
 ## Recording and custom pipelines
 
 A `record` output writes the encoded program to an MPEG-TS file: H.264 + AAC → `mpegtsmux alignment=7` →
-`filesink`. Its `file` field is a path under the files root (`record-main.ts`, or `recordings/main.ts` in an
-existing folder); an absolute path, `..` and an empty segment are refused at the write. The default path the
-Outputs panel creates is `record-<output id>.ts`, so two recordings do not share a file.
+`filesink`. Its `file` field is a path under the files root (`shared/recordings/main.ts`). An absolute path,
+`..`, an empty segment and a hidden one are refused at the write. The engine writes the file under its own files
+folder (`studio-file:`, see [ext/gst/README.md](../gst/README.md) "Files"), so a recording is made on the engine's
+machine. Under a namespace (`shared/…`, or an extension's folder) it is in the library: every agent lists it and
+serves it while that machine is up, and agents keep a copy when `config/files` has them pull its folder
+(docs/MESH.md "Files"). A path outside any namespace (`record-main.ts`) is written but never listed or served. The
+default path the Outputs panel creates is `shared/recordings/<output id>.ts`, so two recordings do not share a file.
 
 A `custom` output is the operator's own chain, with the same `in_v` / `in_a` entry elements every Consumer
 uses; the engine links the channel's video and audio into them. `stream` selects which inputs are linked.
@@ -594,7 +603,7 @@ this section is the operator's view.
   `stromdsp-*` DSP elements statically, see [ext/gst/README.md](../gst/README.md)).
 - **Channels and layers:** `channel/playout/<c>` (the seeded `main` is 1920×1080@50, 48 kHz stereo, tally), and
   `playout/<c>/layer/<n>/*` for layers by z-order. A layer plays a **producer** — a colour, a media file (under
-  `files/`), a browser page, a live input, a media-channel `live` transport, another channel or layer, or a range
+  `files/`, named to the engine as `studio-file:<ns>/<path>`, which the engine mirrors from the agents), a browser page, a live input, a media-channel `live` transport, another channel or layer, or a range
   of layers (`route`, video only) — plus `next` preloaded behind it. Writing `producer` is a take: it cuts or runs
   the layer's `transition` (style, duration, easing, wipe, swap); the wipes are SMPTE 1–8/21–24 and Strom's 101–116 masks in a `glshader` pass, and the master FX styles (`glitch`, `flash`, `whipLeft`/`whipRight`, `punch`, `pixelate`, `zoomBlur`, `spin`, `roll`, `negative`, `ripple`) run a post-mix `glshader` over the effect's base transition (ST07); `playout.play|cut|stop|pause|clear` are
   the relative operations, and the switcher's T-bar writes `…/layer/<n>/mix` (0…1). A layer also has `on`/`fade`,

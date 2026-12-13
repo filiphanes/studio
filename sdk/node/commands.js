@@ -15,6 +15,11 @@
  * the reply, or the error at once when no backend serves it, so an operator's GO never disappears silently.
  * `arg` is the context a panel or cue forwards (a channel id, a verse), or null.
  *
+ * A scheduled command (docs/MESH.md "Remote operators"): a request with the selector parameter `startAt=<hub ms>`
+ * runs at that instant of the shared clock (bus.now()), not when it arrives, so a GO sent over a slow link lands
+ * on time. The argument is checked first, so a refusal comes at once; the reply comes once the command has run.
+ * A time already past runs at once, and one more than MAX_SCHEDULE_MS ahead is refused (400).
+ *
  * The declaration is the manifest's and nothing is written to KV: browsers list an extension's declared commands
  * while its backend holds its service token (`svc/<id>/<zid>`), so a crashed backend leaves nothing stale. `input` is
  * the argument's JSON Schema (checked and coerced before `run`; an invalid argument fails with code 400 and never
@@ -28,12 +33,29 @@ import { commandKey } from '../../public/keyexpr.js';
 import { isId } from '../../public/util.js';
 
 
+/** How far ahead a command may be scheduled: further is a wrong clock, not a cue. */
+export const MAX_SCHEDULE_MS = 60_000;
+
+/** `startAt` (hub ms) from a command request's selector parameters (`;` or `&` separated), or null. */
+export function startAtOf(parameters = '') {
+  for (const part of String(parameters).split(/[;&]/)) {
+    const [name, value] = part.split('=');
+    if (name !== 'startAt') continue;
+    const at = Number(value);
+    if (value === undefined || value === '' || !Number.isFinite(at)) throw Object.assign(new Error(`startAt ${JSON.stringify(value ?? '')} is not a hub time in ms`), { code: 400 });
+    return at;
+  }
+  return null;
+}
+
 export function createCommands(info, bus, manifest = {}, { settled } = {}) {
   const declared = manifest.commands ?? manifest; // a manifest, or a bare command map (tests)
   const served = new Map(); // id → stop serving
   const subject = (id) => commandKey(`${info.id}.${id}`);
-  const checked = (def) => async (arg) => {
+  const now = () => (typeof bus.now === 'function' ? bus.now() : Date.now());
+  const checked = (def) => async (arg, _key, { parameters } = {}) => {
     let value = arg ?? null;
+    const startAt = startAtOf(parameters);
     // The input may `$ref` a manifest-wide `$defs` entry; validate against the resolved schema.
     const input =
       def.input && typeof def.input === 'object'
@@ -46,6 +68,11 @@ export function createCommands(info, bus, manifest = {}, { settled } = {}) {
         throw Object.assign(new Error(`${subject(def.id)}: invalid argument (${why})`), { code: 400 });
       }
       value = res.value;
+    }
+    if (startAt != null) {
+      const ahead = startAt - now();
+      if (ahead > MAX_SCHEDULE_MS) throw Object.assign(new Error(`${subject(def.id)}: startAt is ${Math.round(ahead / 1000)} s ahead (at most ${MAX_SCHEDULE_MS / 1000} s)`), { code: 400 });
+      if (ahead > 0) await new Promise((resolve) => setTimeout(resolve, ahead));
     }
     const result = await def.run(value);
     // The caller reads what the command wrote as soon as it has the reply: store those writes first.

@@ -43,7 +43,7 @@ public/          the browser (no build; importmap.json maps @studio/*): shell.js
                  bus-client.js + kv.js + services.js, zenoh-native/ (our Zenoh client, shared with Node),
                  schema-registry.js + schema-form.js, ui-kit.js, table.js, icons.js, i18n.js, locales/
 ext/<id>/        manifest.json, backend.js, panels/<id>.js, inspect/, locales/, test/, README.md
-                 shell lyrics bible ograf media rundown recorder logic chat displays playout gst dmx
+                 shell lyrics bible ograf media rundown recorder logic chat browser-windows playout gst dmx
 ext/gst/engine/  the GStreamer engine (Rust)      ext/dmx/engine/  the lighting engine (C, zenoh-pico)
 files/           file storage root; tracked: files/ograf/graphics, files/ograf/paper-shaders
 data/            runtime state (gitignored); edit only when asked
@@ -84,11 +84,12 @@ Several hubs (agents) with the same `--namespace` are one show ([docs/MESH.md](d
 
 - **Every domain is replicated** (`--no-replicate` turns it off). Each core root and each extension id is its own storage; placement (`config/domain/<id>`) limits where an admitted node's domain is stored. A key written anywhere ends in every replica; a restart restores saved keys with their original timestamps, so a newer value elsewhere wins.
 - **One instance of a Node extension runs per show.** The Node host elects it (`lead/<id>/<rank>/<zid>`, lowest `--rank`, then zid) and keeps the others on standby; never write state from code that runs before `activate`. The leader's set requests carry `lead=<zid>`, and output nodes (gst) refuse requests from anyone else.
-- **Output nodes have addresses.** A gst engine's keys are `gst/<node>/…` (`STUDIO_GST_NODE`, default `main`); code names them node-relative (`gst/producer/<id>`) and maps at its edge (`ext/playout/node.js`, the engine's `kv::Bus`). Two engines never share a node name: the second stays inert.
+- **Output nodes have addresses.** A gst engine's keys are `gst/<node>/…` (`STUDIO_GST_NODE`, else `config.node`, set per machine in `config/agent/<name>`; default `main`); code names them node-relative (`gst/producer/<id>`) and maps at its edge (`ext/playout/node.js`, the engine's `kv::Bus`). Two engines never share a node name: the second stays inert.
 - **Extensions describe themselves.** Stations read `catalog/<id>` and load UI through `/n/<id>/…`; nothing reads an extension folder over HTTP.
 - **A token is the only "already running" signal.** An agent adopts a backend by its run token (`run/<agent>/<id>/<pid>`) and keeps no pid files; a twin found by its token stays inert or stands by, never writes.
 - **A message for one process names it.** A put every instance hears (`ext/<id>/@shutdown`) carries `{ pid, agent }`; never send a bare signal key that several machines act on.
 - **What an agent sees of its own processes is its own record.** Status records are `ext/<id>/<agent>`, one per agent; readers merge them (`extensionStatus` in `public/extensions.js`), and no reader trusts one agent's record to speak for the show. A record names its agent's session (`zid`) and counts only while `svc/studio-agent/<zid>` is up (`public/agent-records.js`, gst's `owner.rs`); the agents that remain delete a departed agent's records.
+- **Where a backend runs is the machine's launch list** (`config/agent/<name>`: `launch`, `skip`, and `config` over the manifest's per extension; core/src/launch.rs), never a check in the extension. `config/ext/<id>` says whether it is on in the show. Left out, it is `elsewhere` in that agent's record, and `elsewhere`, like `remote`, says nothing about the extension to any reader.
 - **A remote site holds operators only** (`--site`): no clock, no backends, no extension domains.
 - **The mesh tests take two hubs** (`test/mesh.test.mjs`, `test/leadership.test.mjs`, `test/clock-election.test.mjs`): run them after touching the router, persistence, the clock, the catalog or the host's lifecycle.
 

@@ -7,7 +7,7 @@
 import { isObj } from '@studio/util';
 
 // The most alive of the agents' records: the engine runs somewhere if any agent runs it.
-const RANK = ['running', 'restarting', 'starting', 'crashed', 'stopped', 'disabled'];
+const RANK = ['running', 'restarting', 'starting', 'crashed', 'stopped', 'disabled', 'elsewhere'];
 const rank = (rec) => {
   const i = RANK.indexOf(rec?.status);
   return i < 0 ? RANK.length : i;

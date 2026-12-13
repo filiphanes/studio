@@ -90,6 +90,8 @@ fn an_owner_is_idle_only_when_every_agent_that_runs_it_says_so() {
     assert!(owners.is_idle("playout"));
     owners.set("playout", "remote-desk", rec("remote", "z3"));
     assert!(owners.is_idle("playout"), "a remote agent runs no instance");
+    owners.set("playout", "lighting", rec("elsewhere", "z3"));
+    assert!(owners.is_idle("playout"), "an agent whose launch list leaves it out runs no instance");
     owners.set("playout", "foh", None);
     owners.set("playout", "backup", None);
     assert!(!owners.is_idle("playout"), "only a remote record: no word on the owner");

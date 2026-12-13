@@ -250,8 +250,12 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
 
   // Art-Net to an interface at 127.0.0.1:<port>: the latest frame of universe 1.
   let frame = null;
+  let frames = 0;
   artnet.on('message', (msg) => {
-    if (msg.toString('latin1', 0, 8) === 'Art-Net\0' && msg.readUInt16LE(8) === 0x5000) frame = msg.subarray(18);
+    if (msg.toString('latin1', 0, 8) === 'Art-Net\0' && msg.readUInt16LE(8) === 0x5000) {
+      frame = msg.subarray(18);
+      frames++;
+    }
   });
   artnet.bind(0, '127.0.0.1');
   await once(artnet, 'listening');
@@ -290,6 +294,18 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
 
     await assert.rejects(bus.request('dmx/@command/go', { cuelist: 9 }), (err) => err.code === 404);
     await assert.rejects(bus.request('dmx/@command/go', { cuelist: 'x' }), (err) => err.code === 400);
+
+    // A scheduled GO (startAt, the hub clock) runs at that instant and replies then; frames keep flowing meanwhile.
+    const at = bus.now() + 600;
+    const sent = frames;
+    await bus.request('dmx/@command/go', null, { parameters: `startAt=${at}`, timeout: 5000 });
+    assert.ok(bus.now() >= at - 30, `the scheduled GO replied ${Math.round(at - bus.now())} ms early`);
+    assert.ok(frames > sent + 5, 'Art-Net kept flowing while the GO waited');
+    await until(() => kv.get('dmx/cuelist/1/current') === 1, { what: 'current 1 after the scheduled go' });
+    await assert.rejects(bus.request('dmx/@command/go', null, { parameters: `startAt=${bus.now() + 600_000}` }), (err) => err.code === 400 && /ahead/.test(err.message));
+    await assert.rejects(bus.request('dmx/@command/go', null, { parameters: 'startAt=soon' }), (err) => err.code === 400);
+    await bus.request('dmx/@command/off', null);
+    await until(() => kv.get('dmx/cuelist/1/current') === 0, { what: 'off again' });
   });
 
   await t.test('grand master and blackout', async () => {

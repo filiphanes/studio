@@ -271,9 +271,13 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
       /**
        * Run a backend command and get its reply (`run` only reports whether a handler took it). Goes straight to
        * the backend that serves `<ext>/@command/<id>`, past any panel handler, so a panel that overrides a key
-       * for one element (a tally's Space) can still fall through to the command itself.
+       * for one element (a tally's Space) can still fall through to the command itself. `startAt` (hub ms, the
+       * shared clock: ctx.bus.now()) schedules it: the backend runs it at that instant and replies then.
        */
-      request: (id, arg, { timeout = COMMAND_TIMEOUT } = {}) => ctx.bus.request(commandKey(id), arg ?? null, { timeout }),
+      request: (id, arg, { timeout = COMMAND_TIMEOUT, startAt } = {}) =>
+        Number.isFinite(startAt)
+          ? ctx.bus.request(commandKey(id), arg ?? null, { timeout: timeout + Math.max(0, startAt - ctx.bus.now()), parameters: `startAt=${Math.round(startAt)}` })
+          : ctx.bus.request(commandKey(id), arg ?? null, { timeout }),
       /** The argument a panel-scoped backend command gets from this panel (its selected channel/source). */
       context: (fn) => commands.context(fn, { element: ctx.container }),
       handle: (id, fn) => {

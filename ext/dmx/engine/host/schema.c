@@ -13,11 +13,11 @@
 static yyjson_doc *g_doc;
 static yyjson_val *g_props, *g_defs, *g_cmds;
 
-int schema_load(const char *path, char *err, size_t errcap)
+int schema_load(const char *path, const char *json, size_t len, char *err, size_t errcap)
 {
     yyjson_read_err re;
-    g_doc = yyjson_read_file(path, 0, NULL, &re);
-    if (!g_doc) { snprintf(err, errcap, "%s: %s", path, re.msg); return -1; }
+    g_doc = json ? yyjson_read_opts((char *)json, len, 0, NULL, &re) : NULL;
+    if (!g_doc) { snprintf(err, errcap, "%s: %s", path, json ? re.msg : "not found"); return -1; }
     yyjson_val *root = yyjson_doc_get_root(g_doc);
     g_props = yyjson_obj_get(root, "properties");
     g_defs = yyjson_obj_get(root, "$defs");

@@ -9,7 +9,7 @@
  * record: it is `remote` while its token is up and `offline` otherwise. A discovered node that is not admitted yet
  * is only listed by pendingNodes(): nothing of it loads.
  *
- *   extensionInfo(id) / extensionStatus(id) / extensionList() / extensionTitle(id) / extensionOnline(id)
+ *   extensionInfo(id) / extensionStatus(id) / extensionList() / extensionTitle(id) / extensionOnline(id) / stationAgent()
  *   extensionPanels() / extensionPanel(id) / extensionOutputs() / extensionCommands() / commandTitle(id)
  *   onExtensionsChange(fn) / contributions(point) / extensionsReady
  *   pendingNodes() → [{ id, info }]   admitNode(id) / forgetNode(id)
@@ -58,23 +58,31 @@ const baseUrl = (id) => `/n/${encodeURIComponent(id)}/`;
 const hasBackend = (backend) => !(backend == null || backend === false || backend === '');
 const list = (v) => (Array.isArray(v) ? v : []);
 
+/** The name of the agent this station is connected to (its `--name`): its records are `ext/<id>/<name>`, its launch
+ * list `config/agent/<name>`. */
+export const stationAgent = () => bus.server?.name ?? null;
+
 /** Whether the extension's backend is up: it holds its ready token. */
 export const extensionOnline = (id) => (ready.get(id)?.size ?? 0) > 0;
 
-// Which agent's record speaks for an extension when this station's own agent has none: the most alive one.
-const STATUS_RANK = { running: 0, restarting: 1, starting: 2, crashed: 3, stopped: 4, disabled: 5, remote: 6 };
+// Which agent's record speaks for an extension when this station's own agent runs no instance of it: the most
+// alive one. `remote` (a remote site) and `elsewhere` (not on that agent's launch list, config/agent/<name>) say
+// nothing about the extension.
+const STATUS_RANK = { running: 0, restarting: 1, starting: 2, crashed: 3, stopped: 4, disabled: 5, remote: 6, elsewhere: 6 };
+const RUNS_NONE = new Set(['remote', 'elsewhere']);
 const rankOf = (rec) => STATUS_RANK[rec?.status] ?? 7;
 
 /**
  * The extension's status record: that of the agent this station is connected to (whose actions the settings panel
- * calls), else the most alive one of the show's agents (running before starting, crashed, stopped). `agents` holds
+ * calls) when that agent runs an instance, else the most alive one of the show's agents (running before starting,
+ * crashed, stopped). `agents` holds
  * every agent's record by agent name. Undefined when no agent writes one (a node that is no extension of any agent).
  */
 export function extensionStatus(id) {
   const live = [...(statuses.get(id) ?? [])].filter(([, rec]) => isLive(rec, agents));
   if (!live.length) return undefined;
   const own = live.find(([agent]) => agent === bus.server?.name)?.[1];
-  const pick = own ?? live.map(([, rec]) => rec).reduce((a, b) => (rankOf(b) < rankOf(a) ? b : a));
+  const pick = own && !RUNS_NONE.has(own.status) ? own : live.map(([, rec]) => rec).reduce((a, b) => (rankOf(b) < rankOf(a) ? b : a));
   return { ...pick, agents: Object.fromEntries(live) };
 }
 

@@ -17,9 +17,9 @@ import { idFrom } from '@studio/keyexpr';
 import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
-import { PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
+import { missingFactories, PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
 import { engineNotice, engineRecord } from '../engine-notice.js';
-import { watchNode } from '../node.js';
+import { CONFIG_KEY, nodeOf, watchNode } from '../node.js';
 import { isObj } from '@studio/util';
 
 const INPUT_KEY = /^playout\/input\/([^\/]+)(?:\/(status|tally))?$/;
@@ -66,6 +66,16 @@ export function mount(container, ctx) {
 
   // ── engine banner: the backend, then the engine's own records (the live agents' `ext/gst/<agent>`, `gst/<node>/status`) ──
   let engineStatus;
+  /**
+   * A kind whose optional runtime the node lacks (its `gst/<node>/status` field `elements`) says so in the add menu.
+   * It can still be added: the record waits as `unavailable` until the plugin is installed or the node changes.
+   */
+  const runtimeMark = (side, kind) => {
+    const missing = missingFactories(engineStatus, side, kind);
+    if (!missing.length) return {};
+    const node = nodeOf(ctx.kv.get(CONFIG_KEY));
+    return { hint: t('runtime.missing', { node }), title: t('runtime.missingTitle', { node, factories: missing.join(', ') }) };
+  };
   const bannerText = h('span', {});
   const banner = ctx.ui.Banner({ class: 'pi-banner', level: 'warn', hidden: true }, bannerText);
   function updateBanner() {
@@ -368,7 +378,7 @@ export function mount(container, ctx) {
     title: t('inputs.add'),
     items: () => [
       { group: t('inputs.add') },
-      ...INPUT_KINDS.map((kind) => ({ icon: kind === 'color' ? 'square' : kind === 'text' ? 'labels' : 'plus', label: t(`kind.${kind}`), onClick: () => addInput(kind) })),
+      ...INPUT_KINDS.map((kind) => ({ icon: kind === 'color' ? 'square' : kind === 'text' ? 'labels' : 'plus', label: t(`kind.${kind}`), ...runtimeMark('input', kind), onClick: () => addInput(kind) })),
       ...mediaItems(),
       ...outputItems(),
     ],

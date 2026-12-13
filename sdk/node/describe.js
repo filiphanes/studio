@@ -13,6 +13,7 @@
  *
  *   const self = describe(dir, manifest, { backendEntry })   self.info(), self.manifest(), self.file(path)
  *   serveDescription(bus, id, self)                          → { up(instance), stop() }
+ *   bundle(dir, manifest)                                    the same, for an engine to embed (describe-bundle.mjs)
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -116,6 +117,38 @@ function uiFile(dir, rel, backendEntry) {
   if (clean === backendEntry) return null;
   const file = path.join(dir, ...parts);
   return file.startsWith(path.resolve(dir) + path.sep) ? file : null;
+}
+
+/**
+ * What a station may load from the folder, for a node that carries its description inside itself (a Rust or C engine,
+ * `describe-bundle.mjs`): every file the fingerprint covers except the backend entry, sorted by path.
+ */
+export function uiFiles(dir, { backendEntry = '' } = {}) {
+  dir = path.resolve(dir);
+  const entry = String(backendEntry).replace(/^\.\//, '');
+  const out = [];
+  const walk = (rel) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(path.join(dir, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.name.startsWith('.') || e.name === 'node_modules' || (!rel && NOT_UI.has(e.name))) continue;
+      const p = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile() && p !== entry) out.push(p);
+    }
+  };
+  walk('');
+  return out.sort();
+}
+
+/** A folder's whole description, as an engine embeds it: `{ info, manifest, files: [[path, bytes]] }`. */
+export function bundle(dir, manifest, { id = manifest.id, backendEntry = '' } = {}) {
+  const self = describe(dir, manifest, { id, backendEntry });
+  return { info: self.info(), manifest: self.manifest(), files: uiFiles(dir, { backendEntry }).map((rel) => [rel, fs.readFileSync(path.join(dir, rel))]) };
 }
 
 export function describe(dir, manifest, { id, backendEntry = '' } = {}) {

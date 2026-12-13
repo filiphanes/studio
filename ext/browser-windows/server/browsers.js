@@ -11,7 +11,7 @@ const isBrave = (browser) =>
 
 /**
  * Brave shows its P3A ("completely private product analytics") infobar on every fresh profile, and
- * has no command-line switch for it. The displays runner deliberately uses a disposable profile per
+ * has no command-line switch for it. The window runner deliberately uses a disposable profile per
  * window, so the bar would cover the output on every start. Acknowledge the notice in the profile's
  * `Local State` before the browser reads it — the same state as pressing OK once.
  */

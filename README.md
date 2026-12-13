@@ -63,7 +63,7 @@ Each extension has its own README for operators and developers. Its parameters, 
 | [recorder](ext/recorder/README.md) | Captures and replays KV changes |
 | [logic](ext/logic/README.md) | Reactive JavaScript rules over KV and bus values |
 | [chat](ext/chat/README.md) | Operator chat |
-| [displays](ext/displays/README.md) | Full-screen browser windows on the hub machine's monitors |
+| [browser-windows](ext/browser-windows/README.md) | Full-screen browser windows on the monitors of the show's machines |
 | [playout](ext/playout/README.md) + [gst](ext/gst/README.md) | Video playout and mixing on GStreamer: layers, transitions, inputs, outputs, audio, multiview. Off by default; needs GStreamer 1.24+ |
 | [dmx](ext/dmx/README.md) | Lighting: fixtures, cues, effects, Art-Net/sACN output |
 
@@ -89,7 +89,7 @@ z_get -s 'rundown/@command/go'                             # run a command (comm
 z_sub -k 'event/**'                                        # everything that happens, in one event shape
 ```
 
-- **Linking hubs:** hubs of one show share a `--namespace`: they find and link each other (multicast and gossip scouting, router autoconnect) and replicate their KV, so the show keeps its state while any one of them runs. `--connect tcp/<other-hub>:7447` links where scouting cannot (a network that filters multicast). A hub without a namespace links only where told to. Placement (`config/domain/<id>` = `{ "hosts": ["lighting", "foh"] }` or `{ "avoid": ["tablet-*"] }`, by `--name`) keeps a large domain off machines that should not hold it.
+- **Linking hubs:** hubs of one show share a `--namespace`: they find and link each other (multicast and gossip scouting, router autoconnect) and replicate their KV, so the show keeps its state while any one of them runs. `--connect tcp/<other-hub>:7447` links where scouting cannot (a network that filters multicast). A hub without a namespace links only where told to. Placement (`config/domain/<id>` = `{ "hosts": ["lighting", "foh"] }` or `{ "avoid": ["tablet-*"] }`, by `--name`) keeps a large domain off machines that should not hold it. Which backends a machine runs is its launch list, `config/agent/<name>`: `{ "launch": ["gst"] }` runs only those, `{ "skip": ["gst"] }` all enabled ones but those, and no record runs every enabled one; `"config": { "gst": { "node": "video-b" } }` sets an extension's configuration on that machine (here the engine's node name, so two video machines are two engines). The Extensions panel's **This machine** switch edits the list of the agent the station is connected to; an extension left out says `elsewhere` there.
 - **Show file:** `hub/show/export` returns the saved key space as one JSON document (layouts, settings, channels and every domain's saved keys; nothing derived), and `hub/show/import` puts one back, into a fresh hub or a spare machine. `data/state/` may be reset between versions; a show file may not.
 - **State domains:** the hub stores its own domains (`layout/`, `config/`, `channel/`…) and one per extension. A device or script that keeps state of its own gets a domain with `--domain <id>` (`STUDIO_DOMAINS`); anything else it puts is a message, not stored.
 - **Devices:** zenoh-pico clients join over TCP. Zenoh clients find the hub by multicast scouting; the UI is advertised over mDNS as `<name>.local`.
@@ -122,6 +122,7 @@ z_sub -k 'event/**'                                        # everything that hap
 | `STUDIO_NODE` | the Node used for extensions |
 | `STUDIO_SAVE_MS`, `STUDIO_WATCH_MS`, `STUDIO_FILES_MAX_MB` | state save delay (20), dev-mode poll interval (2000), upload limit (2048) |
 | `STUDIO_DEPARTED_MS` | how long an agent is gone before the others delete its status records (60000) |
+| `STUDIO_FILES_RESERVE_MB` | free space a pulled folder (`config/files`) leaves on the files disk (1024) |
 
 ## Performance
 
