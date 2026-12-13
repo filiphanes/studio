@@ -4,8 +4,10 @@
  * Started by the hub with STUDIO_EXTENSION (JSON: id, version, dir,
  * config), STUDIO_ZENOH_URL, STUDIO_NAMESPACE, STUDIO_FILES_DIR,
  * STUDIO_FILES_TOKEN, STUDIO_HTTP_URL and STUDIO_NAME (its agent's name).
- * Stops on stdin EOF, a put to ext/dmx/@shutdown naming this process
- * ({ pid, agent }), SIGTERM or SIGINT.
+ * Stops on a put to ext/dmx/@shutdown naming this process ({ pid, agent }),
+ * SIGTERM or SIGINT. It outlives its agent (docs/MESH.md "Local launch"): it
+ * holds run/<agent>/dmx/<pid>, so the agent's next run adopts it, and
+ * hub_watch writes every key it holds again when a new agent is up.
  *
  * One engine per show: every agent with dmx enabled starts one, and the
  * first holds dmx/@engine/<zid>. One that finds the token taken stays inert
@@ -15,7 +17,6 @@
 #include "artnet.h"
 #include "sacn.h"
 
-#include <errno.h>
 #include <signal.h>
 #include <sys/time.h>
 #include <time.h>
@@ -26,10 +27,6 @@ host_t H;
 /* ── the event queue: zenoh callbacks → the main thread ─────────────── */
 enum { EV_QUERY, EV_QF, EV_WAKE, EV_HUB };
 
-/* "survivesHub": the hub sets STUDIO_SURVIVE_HUB=1, and stdin EOF (the hub
-   died) does not stop the lights: the session reconnects to the next hub,
-   which adopts this process, and hub_watch writes every key it holds again. */
-static int g_survive;
 typedef struct ev {
     int       type;
     char     *key;          /* the query's or sample's key, without the namespace */
@@ -201,23 +198,6 @@ static void on_query(z_loaned_query_t *q, void *arg)
 
 static void on_signal(int sig) { (void)sig; H.stop = 1; }
 
-static void *stdin_watch(void *arg)
-{
-    (void)arg;
-    char buf[256];
-    for (;;) {
-        ssize_t n = read(0, buf, sizeof buf);
-        if (n == 0 || (n < 0 && errno != EINTR)) break;
-    }
-    if (g_survive) {
-        LOG("stdin closed (the hub is gone): staying on air for the next hub");
-        return NULL;
-    }
-    H.stop = 1;
-    wake();
-    return NULL;
-}
-
 /* Off the output thread, so a hub that is down never stalls a DMX frame: every
    second, which hub is up (a new one gets the outputs again, EV_HUB); every
    15 s, a hub clock sample. Requests time out in 500 ms, so a stop is quick. */
@@ -261,8 +241,8 @@ static z_owned_subscriber_t g_subs[4];
 static int g_nsubs;
 static z_owned_queryable_t g_qables[MAX_DECL];
 static int g_nqables;
-static z_owned_liveliness_token_t g_token, g_engine;
-static int g_have_token, g_have_engine;
+static z_owned_liveliness_token_t g_token, g_engine, g_run;
+static int g_have_token, g_have_engine, g_have_run;
 
 static int subscribe(const char *key, void (*fn)(z_loaned_sample_t *, void *))
 {
@@ -491,7 +471,6 @@ int main(void)
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
-    g_survive = getenv("STUDIO_SURVIVE_HUB") && !strcmp(getenv("STUDIO_SURVIVE_HUB"), "1");
 #ifndef __APPLE__
     pthread_condattr_t ca;
     pthread_condattr_init(&ca);
@@ -523,17 +502,27 @@ int main(void)
         memmove(H.svc_id, H.svc_id + lead, strlen(H.svc_id + lead) + 1);
     }
 
+    /* The agent that started this process finds it by run/<agent>/dmx/<pid>
+       and adopts it after a restart instead of starting another. Started by
+       hand (no STUDIO_NAME), it belongs to no agent. */
+    const char *agent = getenv("STUDIO_NAME");
+    if (agent && *agent) {
+        char rk[160], nrk[256];
+        snprintf(rk, sizeof rk, "run/%s/dmx/%ld", agent, (long)getpid());
+        ns_key(nrk, sizeof nrk, rk);
+        z_view_keyexpr_t rke;
+        if (z_view_keyexpr_from_str(&rke, nrk) == 0 && z_liveliness_declare_token(z_loan(H.session), &g_run, z_loan(rke), NULL) == 0) g_have_run = 1;
+    }
+
     /* One engine per show: another engine's dmx/@engine/<zid> means this one
-       stays inert until it is stopped (a put naming it, stdin EOF, a signal). */
+       stays inert until it is stopped (a put naming it, a signal). */
     {
         char other[160];
         if (live_token("dmx/@engine/*", other, sizeof other, 2000)) {
             LOG("another dmx engine runs the show (%s): this one stays inert until it is stopped", other);
             subscribe("ext/dmx/@shutdown", on_shutdown);
-            pthread_t th;
-            pthread_create(&th, NULL, stdin_watch, NULL);
-            pthread_detach(th);
             while (!H.stop) { ev_t *e = pop_until(mono_us() + 1000000); if (e) ev_free(e); }
+            if (g_have_run) z_liveliness_undeclare_token(z_move(g_run));
             for (int i = 0; i < g_nsubs; i++) z_undeclare_subscriber(z_move(g_subs[i]));
             z_drop(z_move(H.session));
             return 0;
@@ -569,9 +558,7 @@ int main(void)
     serve("dmx/@import");
     serve("set/dmx/**");
 
-    pthread_t th, hub_th;
-    pthread_create(&th, NULL, stdin_watch, NULL);
-    pthread_detach(th);
+    pthread_t hub_th;
     pthread_create(&hub_th, NULL, hub_watch, NULL);
 
     /* The service token svc/dmx/<session zid>: a name for this session's queryables (which it lists at
@@ -612,6 +599,7 @@ int main(void)
     }
     if (g_have_token) z_liveliness_undeclare_token(z_move(g_token));
     if (g_have_engine) z_liveliness_undeclare_token(z_move(g_engine));
+    if (g_have_run) z_liveliness_undeclare_token(z_move(g_run));
     for (int i = 0; i < g_nqables; i++) z_undeclare_queryable(z_move(g_qables[i]));
     for (int i = 0; i < g_nsubs; i++) z_undeclare_subscriber(z_move(g_subs[i]));
     if (g_art) artnet_destroy(g_art);

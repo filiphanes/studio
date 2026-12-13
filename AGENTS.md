@@ -26,7 +26,7 @@ A show-control hub for live productions on a LAN: church services, small studios
    - Fast ephemeral data never touches disk.
    - A publish a slow link cannot take is dropped, not queued.
    - Nothing depends on the internet at show time.
-   - What is on air outlives the control plane: `"survivesHub": true` backends (gst, dmx, displays) keep running when the hub dies, and the next hub adopts them.
+   - What is on air outlives the control plane: every backend keeps running when its agent dies, and the agent's next run adopts it (local launch).
    - Nothing restarts because a file was saved: hot reload is dev mode, off by default.
 
 ## Repository map
@@ -86,8 +86,9 @@ Several hubs (agents) with the same `--namespace` are one show ([docs/MESH.md](d
 - **One instance of a Node extension runs per show.** The Node host elects it (`lead/<id>/<rank>/<zid>`, lowest `--rank`, then zid) and keeps the others on standby; never write state from code that runs before `activate`. The leader's set requests carry `lead=<zid>`, and output nodes (gst) refuse requests from anyone else.
 - **Output nodes have addresses.** A gst engine's keys are `gst/<node>/…` (`STUDIO_GST_NODE`, default `main`); code names them node-relative (`gst/producer/<id>`) and maps at its edge (`ext/playout/node.js`, the engine's `kv::Bus`). Two engines never share a node name: the second stays inert.
 - **Extensions describe themselves.** Stations read `catalog/<id>` and load UI through `/n/<id>/…`; nothing reads an extension folder over HTTP.
+- **A token is the only "already running" signal.** An agent adopts a backend by its run token (`run/<agent>/<id>/<pid>`) and keeps no pid files; a twin found by its token stays inert or stands by, never writes.
 - **A message for one process names it.** A put every instance hears (`ext/<id>/@shutdown`) carries `{ pid, agent }`; never send a bare signal key that several machines act on.
-- **What an agent sees of its own processes is its own record.** Status records are `ext/<id>/<agent>`, one per agent; readers merge them (`extensionStatus` in `public/extensions.js`), and no reader trusts one agent's record to speak for the show.
+- **What an agent sees of its own processes is its own record.** Status records are `ext/<id>/<agent>`, one per agent; readers merge them (`extensionStatus` in `public/extensions.js`), and no reader trusts one agent's record to speak for the show. A record names its agent's session (`zid`) and counts only while `svc/studio-agent/<zid>` is up (`public/agent-records.js`, gst's `owner.rs`); the agents that remain delete a departed agent's records.
 - **A remote site holds operators only** (`--site`): no clock, no backends, no extension domains.
 - **The mesh tests take two hubs** (`test/mesh.test.mjs`, `test/leadership.test.mjs`, `test/clock-election.test.mjs`): run them after touching the router, persistence, the clock, the catalog or the host's lifecycle.
 
@@ -97,7 +98,7 @@ Several hubs (agents) with the same `--namespace` are one show ([docs/MESH.md](d
 - **Panels reach backends over Zenoh**, never through the hub's HTTP port. Extension HTTP mounts exist only for external HTTP standards (the OGraf Server API).
 - **Contribution points** are the general mechanism between extensions. A new kind of thing one extension offers another is a new point, not a core change.
 - **The presenter kit** (`sdk/node/presenter.js`, `public/presenter.js`) is the pattern for anything that puts a live record on screen. Reuse it instead of reimplementing it.
-- **`survivesHub` is for on-air engines only** (gst, dmx, displays). Such a backend writes everything it owns again when a new hub appears.
+- **A backend outlives its agent.** It holds `run/<agent>/<id>/<pid>` from its start and stops only when a put on `ext/<id>/@shutdown` names it (or on SIGTERM); stdin is not a lifeline. Its activated instance writes everything it owns again when a new agent appears; a standby writes nothing.
 - **Policy belongs in the hub, never only in a panel** (for example which files others may rename or delete).
 
 ## Code rules

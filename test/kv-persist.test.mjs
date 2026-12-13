@@ -41,7 +41,7 @@ async function withHub(home, env, body) {
     bus.close();
     if (hub.exitCode == null) {
       hub.kill('SIGINT');
-      await Promise.race([once(hub, 'exit'), wait(8000)]);
+      await Promise.race([once(hub, 'exit'), wait(10_000)]);
       if (hub.exitCode == null) hub.kill('SIGKILL');
     }
   }

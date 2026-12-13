@@ -104,6 +104,7 @@ async function startBackend(seed = {}) {
       throw Object.assign(new Error(`no responders for "${key}"`), { code: 503 });
     },
     subscribe: () => () => {},
+    alive: () => Object.assign(() => {}, { ready: Promise.resolve() }), // no agents up: no ext/gst/<agent> record counts
     serve(key, fn) {
       served.set(key, fn);
       const stop = () => served.delete(key);

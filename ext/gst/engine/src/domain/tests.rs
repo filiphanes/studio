@@ -204,12 +204,13 @@ fn an_idle_owner_replacement_tears_down_the_old_unit() {
     old.mount = Some("/main/old".into());
     let old_stop = old.stop.clone();
     engine.units.insert(key.clone(), old);
+    engine.owners.set_agent("za", true);
     owner::track(
         &mut engine.owners,
         Event::Change(Change {
             key: "ext/playout/venue-a".into(),
             revision: 1,
-            value: Some(json!({ "status": "stopped" })),
+            value: Some(json!({ "status": "stopped", "zid": "za" })),
         }),
     );
 

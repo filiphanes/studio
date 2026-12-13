@@ -94,7 +94,9 @@ async function startHub(configPatch = {}) {
   try {
     await until(async () => (await fetch(`http://127.0.0.1:${port}/api/info`)).ok, { what: 'hub HTTP' });
   } catch (err) {
-    hub.kill('SIGKILL');
+    hub.kill('SIGINT'); // its backends would outlive a killed agent
+    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    if (hub.exitCode == null) hub.kill('SIGKILL');
     throw new Error(`${err.message}\n${log}`);
   }
   return {
@@ -104,7 +106,7 @@ async function startHub(configPatch = {}) {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(3000)]);
+        await Promise.race([once(hub, 'exit'), wait(10_000)]);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fs.rm(scratch, { recursive: true, force: true });

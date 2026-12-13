@@ -55,6 +55,7 @@ import { addressKind, isValidAddress, normalizeAction, normalizeAddress, normali
 import { cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as mediaOf, newCueId } from './cues.js';
 import { idFrom, isStateKey } from '../../public/keyexpr.js';
 import { isObj } from '../../public/util.js';
+import { followAgents, isLive } from '../../public/agent-records.js';
 
 /** How long a cue waits for a command action's reply before reporting it failed (and moving on). */
 const COMMAND_TIMEOUT = 4000;
@@ -281,16 +282,18 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
   // rundown/@add: a cue offered by another panel, added with no Rundown panel open. Cue items come from the enabled
   // extensions' manifests (the catalog, as stations read them) and their channels (for `{channel}`).
   const statuses = new Map(); // ext/<id>/<agent> → that agent's status record (enabled)
+  const agents = followAgents((pattern, fn) => bus.alive(pattern, fn)); // only the live agents' records count
   const records = new Map(); // ext id → catalog/<id> (admitted)
   const channels = new Map(); // channel/<ext>/<id> → record
   const watched = [
     kv.watch('ext/*/*', (key, value) => (value === undefined ? statuses.delete(key) : statuses.set(key, value))),
     kv.watch('catalog/*', (key, value) => (value?.admitted === true ? records.set(key.slice('catalog/'.length), value) : records.delete(key.slice('catalog/'.length)))),
     kv.watch('channel/**', (key, value) => (value === undefined ? channels.delete(key) : channels.set(key, value))),
+    agents,
   ];
-  // Disabled when the agents that run it all say so (config/ext/<id> is the show's, so they agree).
+  // Disabled when the live agents that run it all say so (config/ext/<id> is the show's, so they agree).
   const disabled = (extension) => {
-    const recs = [...statuses].filter(([key]) => key.startsWith(`ext/${extension}/`)).map(([, rec]) => rec);
+    const recs = [...statuses].filter(([key, rec]) => key.startsWith(`ext/${extension}/`) && isLive(rec, agents.zids)).map(([, rec]) => rec);
     return recs.length > 0 && recs.every((rec) => rec?.enabled === false);
   };
   const cueItems = async () => {

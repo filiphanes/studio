@@ -1,6 +1,6 @@
 /**
- * A cue fired just before the hub crashes stays on stage: dmx-host survives the hub (`survivesHub`), and the next
- * hub restores the state it saved, which must already hold that cue (the hub saves a change within milliseconds,
+ * A cue fired just before the agent crashes stays on stage: dmx-host outlives its agent (local launch), and the next
+ * run restores the state it saved, which must already hold that cue (the hub saves a change within milliseconds,
  * not seconds), so the restore does not move the engine back to the cue before.
  *
  *   node ext/dmx/install.mjs && node --test ext/dmx/test/dmx-survive.test.mjs   (HUB_BIN=dist/studio-agent by default)

@@ -78,7 +78,7 @@ async function startHub() {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(5000)]);
+        await Promise.race([once(hub, 'exit'), wait(10_000)]);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fsp.rm(home, { recursive: true, force: true });

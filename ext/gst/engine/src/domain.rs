@@ -62,6 +62,12 @@ pub enum Input {
         owner: String,
         leading: bool,
     },
+    /// Whether the agent with session `zid` is up (its token `svc/studio-agent/<zid>`, owner.rs): its records of the
+    /// owners count only while it is.
+    Agent {
+        zid: String,
+        alive: bool,
+    },
     Pipeline {
         unit: UnitKey,
         generation: u64,
@@ -98,6 +104,7 @@ impl Input {
             }
             Self::Kv(event) | Self::Owner(event) => format!("{event:?}"),
             Self::Leading { owner, leading } => format!("lead/{owner}: {leading}"),
+            Self::Agent { zid, alive } => format!("svc/studio-agent/{zid}: {alive}"),
             Self::Pipeline { unit, message, .. } => {
                 let kind = match message {
                     PipelineMessage::State(_) => "state",
@@ -592,6 +599,10 @@ impl Engine {
             }
             Input::Leading { owner, leading } => {
                 self.owners.set_leading(&owner, leading);
+                self.owners_changed();
+            }
+            Input::Agent { zid, alive } => {
+                self.owners.set_agent(&zid, alive);
                 self.owners_changed();
             }
             Input::InitialReplayComplete => {

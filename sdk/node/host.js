@@ -2,16 +2,16 @@
  * Node extension host: runs one `backend.js` as a Zenoh client of the hub, imports the module and calls
  * `activate(ctx)` (`deactivate(ctx)` is optional). `ctx` services: bus, kv, params, channels, events, files,
  * commands, config/env, log/warn, createPresenter; session/onSession for direct Zenoh access. Lifecycle: the liveliness token `svc/<id>/<zid>` (the service name) once
- * activated, then shutdown on a put to `ext/<id>/@shutdown` naming this process (`{ pid, agent }`), SIGTERM or stdin EOF.
+ * activated, then shutdown on a put to `ext/<id>/@shutdown` naming this process (`{ pid, agent }`) or SIGTERM.
  * It describes itself from the start (sdk/node/describe.js: `<id>/@info`, `<id>/@manifest`, `<id>/@ui/**`) and holds
  * `node/<id>/<instance>` once activated, so an agent that does not have its folder can admit it and serve its UI.
  * The backend owns the keys under its id and its channels (docs/MESH.md "Rule 1"): ctx.params and ctx.channels
  * serve `set/<id>/**` and `set/channel/<id>/*` once activate() is done, and its own writes through ctx.kv go
  * through them too.
- * A backend whose manifest says `"survivesHub": true` (the hub sets STUDIO_SURVIVE_HUB=1) keeps running on stdin EOF:
- * the hub died, the bus reconnects to the next one, which adopts this process; once that hub's storage is up (its
- * service token svc/studio-agent/<zid>), the backend writes every key it holds again, since the new KV holds only
- * what was saved to disk.
+ * The backend outlives its agent (docs/MESH.md "Local launch"): it holds run/<agent>/<id>/<pid> from the start, so the
+ * agent's next run finds and adopts it instead of starting another; the bus reconnects on its own, and once a new
+ * agent's storage is up (its service token svc/studio-agent/<zid>) the backend writes every key it holds again, since
+ * the new KV holds only what was saved to disk.
  * One instance of an extension leads in a show (lead/<id>/<rank>/<zid>, below); the others stand by until it goes.
  * The full backend contract: docs/extensions.md "The extension model".
  */
@@ -125,10 +125,11 @@ const backendEntry = path.relative(info.dir, info.backendPath ?? '').split(path.
 const self = describe(info.dir, declared, { id: info.id, backendEntry });
 const description = serveDescription(bus, info.id, self);
 
-// Surviving the hub: when another hub's storage appears (a new svc/studio-agent/<zid> token, declared once it is up),
-// write every key this backend holds again. It is their only writer, so its values are the truth, and the new
-// storage holds only what was saved to disk.
-const survives = process.env.STUDIO_SURVIVE_HUB === '1';
+// Outliving the agent: when another agent's storage appears (a new svc/studio-agent/<zid> token, declared once it is
+// up), the activated instance writes every key it holds again. It is their only writer, so its values are the truth,
+// and the new storage may hold only what was saved to disk. A standby holds nothing and writes nothing: a rewrite
+// also removes stored keys the writer does not hold.
+let activated = false;
 const warn = (...a) => console.warn(...a);
 const serve = (key, fn) => bus.serve(key, fn);
 const now = () => bus.now();
@@ -136,13 +137,13 @@ params = createParams({ id: info.id, kv: ownerKv, events, properties, warn, serv
 // Channels share the params' manifest schema and writer (sdk/node/channels.js). The properties give the channel
 // id guard its reserved ids.
 channels = createChannels({ id: info.id, kv: ownerKv, params, properties, events, warn, serve });
-if (survives) {
+{
   let hub = null;
   bus.alive('svc/studio-agent/*', (key, alive) => {
     if (!alive) return;
     const restarted = hub !== null && key !== hub;
     hub = key;
-    if (restarted) params.rewriteAll().then((n) => console.log(`a new hub is up: wrote ${n} key(s) again`));
+    if (restarted && activated) params.rewriteAll().then((n) => console.log(`a new agent is up: wrote ${n} key(s) again`));
   });
 }
 
@@ -209,12 +210,10 @@ async function shutdown(code = 0) {
 }
 
 process.on('SIGTERM', () => shutdown(0));
-process.on('SIGINT', () => {}); // the hub coordinates shutdown
-// The hub closed our stdin, or went away. A surviving backend stays on air: the hub stops it with ext/<id>/@shutdown.
-const hubGone = () => (survives ? console.log('the hub is gone: staying up for the next one') : shutdown(0));
-process.stdin.on('end', hubGone);
-process.stdin.on('error', hubGone);
-process.stdin.resume();
+process.on('SIGINT', () => {}); // the agent coordinates shutdown
+// The agent that started this process finds it by this token (local launch): it adopts it after a restart instead of
+// starting another. A backend started by hand (no STUDIO_NAME) belongs to no agent.
+if (process.env.STUDIO_NAME) bus.token(`run/${process.env.STUDIO_NAME}/${info.id}/${process.pid}`);
 // Every instance of this extension in the show hears the put: it names one by its pid and its agent's name.
 bus.subscribe(`ext/${info.id}/@shutdown`, (target) => {
   if (target?.pid === process.pid && target?.agent === process.env.STUDIO_NAME) shutdown(0);
@@ -268,6 +267,7 @@ try {
   await settle(); // everything activate() published goes out before "ready"
   bus.announce();
   description.up(bus._services.id);
+  activated = true;
 } catch (err) {
   console.error(`activation failed: ${err?.stack ?? err}`);
   process.exit(1);

@@ -50,7 +50,7 @@ async function startHub(t, name, env) {
     async stop() {
       if (proc.exitCode == null) {
         proc.kill('SIGINT');
-        await Promise.race([once(proc, 'exit'), wait(8000)]);
+        await Promise.race([once(proc, 'exit'), wait(10_000)]);
         if (proc.exitCode == null) proc.kill('SIGKILL');
       }
     },

@@ -17,6 +17,7 @@ import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
 import { CONSUMER_DRAFT, CONSUMER_TEMPLATES } from '../pipelines.js';
+import { extensionStatus, onExtensionsChange } from '@studio/extensions';
 import { engineNotice, engineRecord } from '../engine-notice.js';
 import { watchNode } from '../node.js';
 import { isObj } from '@studio/util';
@@ -61,12 +62,12 @@ export function mount(container, ctx) {
   const write = (key, value) => ctx.kv.write(key, value, { message: t('outputs.writeError') });
   const editField = (r, prop) => channel && fieldEdit(ctx, { key: keyOf(r.id), record: r.record, prop, message: t('outputs.writeError') });
 
-  // ── engine banner: the backend, then the engine's own records (`ext/gst/<agent>`, `gst/<node>/status`) ──
+  // ── engine banner: the backend, then the engine's own records (the live agents' `ext/gst/<agent>`, `gst/<node>/status`) ──
   let engineStatus;
   const bannerText = h('span', {});
   const banner = ctx.ui.Banner({ class: 'po-banner', level: 'warn', hidden: true }, bannerText);
   function updateBanner() {
-    const text = engineNotice(t, { online: backendOnline, ext: engineRecord(ctx.kv.entries('ext/gst/*').map((e) => e.value)), status: engineStatus });
+    const text = engineNotice(t, { online: backendOnline, ext: engineRecord(Object.values(extensionStatus('gst')?.agents ?? {})), status: engineStatus });
     bannerText.textContent = text;
     banner.hidden = !text;
   }
@@ -357,7 +358,7 @@ export function mount(container, ctx) {
 
   // Channel records feed the picker; a deletion selects the next channel by order.
   ctx.ui.followChannels(ctx, picker, { ext: 'playout', current: () => channel, onSelect: select, onSettle: render });
-  ctx.kv.watch('ext/gst/*', updateBanner);
+  ctx.addDisposer(onExtensionsChange((id, change) => id === 'gst' && change.status && updateBanner()));
   watchNode(ctx.kv, 'status', (value) => {
     engineStatus = value;
     updateBanner();

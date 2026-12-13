@@ -12,16 +12,16 @@
 //! It is a Zenoh client of the hub's router (STUDIO_ZENOH_URL). It writes `gst/status` and `gst/devices`, watches
 //! the owners' status records (`ext/<id>/<agent>`, idling their units), serves the `gst` service's WebRTC queryables and
 //! RTSP work, declares its service token `svc/gst/<session zid>` (its ready signal) once every initial replay (the owners and the
-//! three spec namespaces) is in its queue, and exits cleanly on a put to `ext/gst/@shutdown` or stdin EOF with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
+//! three spec namespaces) is in its queue, and exits cleanly on a put to `ext/gst/@shutdown` naming it or SIGTERM with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
 //!
-//! The manifest says `"survivesHub": true`, so the hub sets STUDIO_SURVIVE_HUB=1: then stdin EOF (the hub died) does
-//! not stop the engine. The programme stays on air, the session reconnects to the next hub, which adopts this
-//! process, and the engine writes its keys again into that hub's storage (`kv::follow_hub`).
+//! It outlives its agent (docs/MESH.md "Local launch"): started by one, it holds `run/<agent>/gst/<pid>` so the agent's
+//! next run adopts it. The programme stays on air through an agent crash, the session reconnects, and the engine
+//! writes its keys again into the new agent's storage (`kv::follow_hub`).
 //!
 //! The engine is one node of a show (docs/MESH.md "Several instances"): its keys are `gst/<node>/…` on the bus, with
 //! the node from STUDIO_GST_NODE, else `config.node`, else `main`. Inside the engine every key is node-relative
 //! (`gst/producer/<id>`); `kv::Bus` maps them at the edge. Run as an operating-system service, it is started with the
-//! local agent's endpoint, its node name and STUDIO_SURVIVE_HUB=1 (`ext/gst/service/`).
+//! local agent's endpoint and its node name (`ext/gst/service/`), and no agent adopts it.
 //!
 //! A screen output's window (`screen.rs`) is an AppKit window on macOS, and AppKit runs on the main thread, so
 //! there `main` runs the NSApplication event loop and the engine runs on a thread of its own, which ends the
@@ -51,7 +51,6 @@ mod transport;
 mod tween;
 mod webrtc;
 
-use std::io::Read;
 
 use anyhow::Context;
 use gstreamer as gst;
@@ -182,36 +181,27 @@ fn shutdown_is_mine(payload: &[u8], pid: u32, agent: Option<&str>) -> bool {
         && agent.is_some_and(|name| target.get("agent").and_then(serde_json::Value::as_str) == Some(name))
 }
 
-/// Waits for the hub's put on `ext/gst/@shutdown` naming this process, or for stdin to hit EOF (the hub is gone);
-/// either way the caller tears down and exits at once. With STUDIO_SURVIVE_HUB=1 stdin EOF is only logged: the engine
-/// keeps its pipelines running until a hub asks it to stop.
+/// Waits for the agent's put on `ext/gst/@shutdown` naming this process, or SIGTERM (a service manager, or an agent
+/// whose put went unanswered); either way the caller tears down and exits at once. An agent that dies stops nothing:
+/// the engine stays on air for its next run.
 async fn wait_for_shutdown(bus: &kv::Bus) -> anyhow::Result<()> {
-    let survives = std::env::var("STUDIO_SURVIVE_HUB").is_ok_and(|v| v == "1");
     let agent = std::env::var("STUDIO_NAME").ok();
     let shutdown = bus
         .session
         .declare_subscriber(format!("ext/{EXT_ID}/@shutdown"))
         .await
         .map_err(|err| anyhow::anyhow!("cannot subscribe to ext/gst/@shutdown: {err}"))?;
-    let (eof_tx, eof_rx) = oneshot::channel();
-    // A plain thread: reading stdin is blocking and must notice EOF on every OS.
-    let _stdin_thread = std::thread::spawn(move || {
-        let mut buf = [0u8; 1024];
-        loop {
-            match std::io::stdin().read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
+    let terminated = async {
+        #[cfg(unix)]
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut term) => {
+                term.recv().await;
+                tracing::info!("SIGTERM");
             }
+            Err(_) => std::future::pending::<()>().await,
         }
-        let _ = eof_tx.send(());
-    });
-    let hub_gone = async {
-        let _ = eof_rx.await;
-        if survives {
-            tracing::info!("stdin closed (the hub is gone): staying on air for the next hub");
-            std::future::pending::<()>().await;
-        }
-        tracing::info!("stdin closed (the hub is gone)");
+        #[cfg(not(unix))]
+        std::future::pending::<()>().await;
     };
     let asked = async {
         loop {
@@ -230,7 +220,7 @@ async fn wait_for_shutdown(bus: &kv::Bus) -> anyhow::Result<()> {
     };
     tokio::select! {
         () = asked => {}
-        () = hub_gone => {}
+        () = terminated => {}
     }
     Ok(())
 }
@@ -346,6 +336,16 @@ async fn engine_main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot connect to the hub's Zenoh router at {zenoh_url}"))?;
 
+    // The agent that started this process finds it by run/<agent>/gst/<pid> (docs/MESH.md "Local launch") and adopts
+    // it after a restart instead of starting another. A service-run engine (no STUDIO_NAME) belongs to no agent.
+    let _run_token = match std::env::var("STUDIO_NAME") {
+        Ok(agent) if !agent.is_empty() => {
+            let key = format!("run/{agent}/{EXT_ID}/{}", std::process::id());
+            Some(bus.session.liveliness().declare_token(key.clone()).await.map_err(|err| anyhow::anyhow!("cannot declare {key}: {err}"))?)
+        }
+        _ => None,
+    };
+
     // One engine per node name (docs/MESH.md "Several instances"). Every agent of a show reads the same
     // config/ext/gst, so enabling gst starts an engine on each machine that has it: the first to hold the name runs
     // it, and one that finds the name taken stays inert until it is stopped, instead of writing the same keys.
@@ -394,6 +394,8 @@ async fn engine_main() -> anyhow::Result<()> {
     let (input_tx, input_rx) = mpsc::unbounded_channel();
     // The leader tokens first: an owner that leads somewhere is never idle, whatever its `ext/<id>/<agent>` records say.
     let leaders = fence::Leaders::follow(&bus, input_tx.clone()).await?;
+    // The live agents before their records: a record counts only while its agent is up.
+    let _agents = owner::follow_agents(&bus, input_tx.clone()).await?;
     spawn_domain_watch(bus.clone(), "ext/*/*", input_tx.clone(), true)
         .await
         .context("the watch of the owners' status records ended before its replay")?;

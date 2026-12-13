@@ -26,7 +26,7 @@ reported in its status record, not in the reply.
 
 Below a spec: `/transport` and `/volume` (producers) and the typed runtime records
 `gst/channel/<c>/layer/<n>` and `gst/channel/<c>/master` (channels; see "Layer runtime and tweens"). Everything
-else below a primitive is the engine's own status and is ignored. An owner whose agents all say `disabled` or `stopped` (their `ext/<id>/<agent>` records) idles its units; a failed unit goes to NULL and is
+else below a primitive is the engine's own status and is ignored. An owner whose live agents all say `disabled` or `stopped` (their `ext/<id>/<agent>` records; a departed agent's record counts for nothing) idles its units; a failed unit goes to NULL and is
 retried after 2, 5, then 10 s while the others run. A spec that cannot be parsed or validated is reported once and
 not retried: only a new value can fix it.
 
@@ -72,7 +72,6 @@ outputs can open windows) start `gst-host` with:
 | `STUDIO_ZENOH_URL` | the agent on the same machine, `tcp/127.0.0.1:7447` |
 | `STUDIO_GST_NODE` | the node name, e.g. `video-a` |
 | `STUDIO_NAMESPACE` | the show's namespace, when the agents use one |
-| `STUDIO_SURVIVE_HUB` | `1`: stdin is closed under a service manager, and its end must not stop the engine |
 
 Keep the `gst` extension disabled in that machine's agent, so it does not start a second engine. The service's
 engine writes its keys again when an agent's storage comes back (`kv::follow_hub`). Its service manager stops it: a

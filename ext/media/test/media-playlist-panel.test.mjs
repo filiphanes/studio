@@ -54,7 +54,7 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
     bus?.close();
     if (hub.exitCode == null) {
       hub.kill('SIGINT');
-      await Promise.race([once(hub, 'exit'), wait(3000)]);
+      await Promise.race([once(hub, 'exit'), wait(10_000)]);
       if (hub.exitCode == null) hub.kill('SIGKILL');
     }
     await wait(200);

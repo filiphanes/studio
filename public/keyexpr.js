@@ -107,7 +107,7 @@ export function isValidKey(s, wildcards = false) {
  * The roots of the bus's own keys (docs/MESH.md "Rule 2"): requests, events, presence, the clock, discovery and
  * the hub's services. Nothing under them is stored; everything else outside a verbatim chunk is state.
  */
-const BUS_ROOTS = new Set(['set', 'event', 'node', 'lead', 'clock', 'presence', 'svc', 'hub', 'command', 'kv']);
+const BUS_ROOTS = new Set(['set', 'event', 'node', 'lead', 'run', 'clock', 'presence', 'svc', 'hub', 'command', 'kv']);
 
 /**
  * What a key names: 'command' (an extension's command, `<ext>/@command/<id>`), 'bus' (a service, a stream or

@@ -10,15 +10,16 @@
 //! changes, and stations derive panels, outputs and commands from it plus the status record and the ready tokens.
 //!
 //! Backends are plain Zenoh clients of the hub router, in any language. Their contract: environment variables
-//! (child_env), the liveliness token svc/<id>/<zid> (its service name) once up, ext/<id>/@shutdown (a put) or stdin EOF to stop,
-//! the queryable ext/<id>/@http for HTTP mounts. KV written here: ext/<id>/<agent> (this agent's status record, merged by readers) and
+//! (child_env), the liveliness tokens run/<agent>/<id>/<pid> (from the start) and svc/<id>/<zid> (its service name,
+//! once up), ext/<id>/@shutdown (a put naming its pid and agent) to stop, the queryable ext/<id>/@http for HTTP mounts. KV written here: ext/<id>/<agent> (this agent's status record, merged by readers) and
 //! config/ext/<id> ({ enabled }); read here: config/hub/dev ({ enabled }: dev mode, the hot reload).
 //!
-//! A backend whose manifest says `"survivesHub": true` (it is on air: video, light, display windows) outlives the
-//! hub process: it gets STUDIO_SURVIVE_HUB=1 and keeps running on stdin EOF, its output goes to log files the hub
-//! tails (data/run/<id>.out.log, .err.log) instead of pipes that would die with the hub, and data/run/<id>.json
-//! records its pid. The next hub adopts a backend still running from that record instead of starting another one
-//! (`adopt`). Only a stop the hub asks for (shutdown, disable, restart, reload) ends it.
+//! Local launch (docs/MESH.md "Local launch"): every backend is started detached and outlives its agent. Only a stop
+//! the agent asks for (shutdown, disable, restart, reload) ends it. Its output goes to log files the agent tails
+//! (data/run/<id>.out.log, .err.log), not to pipes that would die with the agent. A backend holds the token
+//! run/<agent>/<id>/<pid> while it runs, and that token is the only "already running" signal: an agent starts a
+//! backend only when no token of its own for it appears (`adopt`). After an agent that did not stop cleanly (data/run/
+//! running is still there), it first gives its backends RECONNECT_WAIT to reconnect.
 use crate::config::Config;
 use crate::events::{self, Event};
 use crate::kv::Kv;
@@ -31,13 +32,11 @@ use hmac::{Hmac, Mac};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use sha2::Sha256;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::ChildStdin;
 use zenoh::sample::SampleKind;
 
 /// The shell's own panels, the Extensions panel among them: always enabled, or nothing could enable it again.
@@ -47,9 +46,15 @@ static UI_EXT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(css|htm
 
 /// The KV key of dev mode: { "enabled": true } turns hot reload on (the Extensions panel's toggle). Absent: off.
 pub const DEV_KEY: &str = "config/hub/dev";
-/// How long an adopted backend has to reconnect (its service token) before it is replaced by a fresh one.
+/// How long an adopted backend has to come up (its service token) before it is replaced by a fresh one.
 const ADOPT_GRACE: Duration = Duration::from_secs(20);
-/// A surviving backend's log file is emptied once the hub has read this much of it.
+/// After an agent that did not stop cleanly, how long its backends have to reconnect (their run tokens) before it
+/// starts fresh ones: a client's reconnect backoff tops out at about 10 s.
+const RECONNECT_WAIT: Duration = Duration::from_secs(12);
+
+/// data/run/<this file> exists while the agent runs: found at start, the last run ended without stopping its backends.
+const RUNNING_FILE: &str = "running";
+/// A backend's log file is emptied once the agent has read this much of it.
 const LOG_LIMIT: u64 = 16 * 1024 * 1024;
 
 pub struct ExtState {
@@ -61,17 +66,17 @@ pub struct ExtState {
     pub rev: u64,
     catalog_rev: u64,
     sup: Option<Arc<Supervisor>>,
-    stdin: Option<ChildStdin>,
+    /// The running backend was started by this agent run (false: adopted from its run token).
+    launched_here: bool,
+    /// `apply` has run once: `enabled` is the configured state, not the manifest default.
+    applied: bool,
     pub status: String,
     pid: u32,
     started_at: u64,
     last_error: Option<String>,
     stderr_tail: VecDeque<String>,
-    /// A surviving backend's log tailers (stdout, stderr), stopped and drained when it exits.
+    /// The backend's log tailers (stdout, stderr), stopped and drained when it exits.
     tails: Vec<Tail>,
-    /// What the running backend's command line contains (the executable, or the Node host script): recorded in
-    /// its pid file, so the next hub adopts only that process.
-    cmd_match: String,
     /// The effective enable state: config/ext/<id>.enabled when the key exists, the manifest default otherwise.
     pub enabled: bool,
     /// config/ext/<id>.enabled as the watch last delivered it (Some(None): the key is gone or has no flag), or None
@@ -114,6 +119,14 @@ pub struct Manager {
     subs: Mutex<Vec<Box<dyn std::any::Any + Send>>>,
     /// Dev mode (config/hub/dev): the extensions folder is watched and saved files hot-reload. Off for a show.
     dev: Arc<AtomicBool>,
+    /// This agent's backends by their run tokens (run/<agent>/<id>/<pid>): extension id → pids.
+    running: Mutex<HashMap<String, Vec<u32>>>,
+    run_changed: tokio::sync::Notify,
+    /// Until when a start waits for a backend that outlived the last run to reconnect (None: the last run stopped
+    /// cleanly, nothing can be left).
+    recover_until: Mutex<Option<tokio::time::Instant>>,
+    /// A shutdown came while that wait was on: backends of the last run may still be out there, unknown to this one.
+    recovery_cut: AtomicBool,
     me: Weak<Manager>,
 }
 
@@ -141,6 +154,10 @@ impl Manager {
             tasks: Mutex::new(Vec::new()),
             subs: Mutex::new(Vec::new()),
             dev: Arc::new(AtomicBool::new(false)),
+            running: Mutex::new(HashMap::new()),
+            run_changed: tokio::sync::Notify::new(),
+            recover_until: Mutex::new(None),
+            recovery_cut: AtomicBool::new(false),
             me: me.clone(),
         })
     }
@@ -189,6 +206,7 @@ impl Manager {
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         self.subs.lock().unwrap().push(Box::new(ready));
+        self.follow_run_tokens().await?;
         // The enable switches are followed before the scan reads them: a write during the scan is either read by
         // the extension's apply or delivered here, never lost between the two (the watch has no initial values).
         self.watch_config().await;
@@ -202,7 +220,62 @@ impl Manager {
         }) {
             self.tasks.lock().unwrap().push(t);
         }
+        let me = self.me.clone();
+        let sweeper = tokio::spawn(async move {
+            let mut gone: HashMap<String, tokio::time::Instant> = HashMap::new();
+            let Some(every) = me.upgrade().map(|m| m.cfg.departed_after / 3) else { return };
+            let mut tick = tokio::time::interval(every.max(Duration::from_millis(100)));
+            loop {
+                tick.tick().await;
+                let Some(m) = me.upgrade() else { return };
+                m.sweep_departed(&mut gone).await;
+            }
+        });
+        self.tasks.lock().unwrap().push(sweeper);
         Ok(())
+    }
+
+    /// Deletes the status records of agents that left the show: an `ext/<id>/<agent>` record whose `zid` has had no
+    /// live token `svc/studio-agent/<zid>` for `departed_after` (STUDIO_DEPARTED_MS; readers skip it from the start: public/agent-records.js,
+    /// gst's owner.rs). Every agent sweeps; a delete is idempotent. The delete is stamped one tick after the record it
+    /// removes, so a record the agent wrote again meanwhile (it came back) is newer and stays. `gone`: when each
+    /// departed record (key and revision) was first seen, kept between sweeps.
+    async fn sweep_departed(&self, gone: &mut HashMap<String, tokio::time::Instant>) {
+        let own = self.session.zid().to_string();
+        let Ok(replies) = self.session.liveliness().get("svc/studio-agent/*").timeout(Duration::from_secs(2)).await else { return };
+        let mut live = HashSet::new();
+        while let Ok(reply) = replies.recv_async().await {
+            if let Ok(token) = reply.result()
+                && let Some(zid) = token.key_expr().as_str().strip_prefix("svc/studio-agent/")
+            {
+                live.insert(zid.to_owned());
+            }
+        }
+        if !live.contains(&own) {
+            return; // not declared yet (startup), or the view of the mesh is incomplete: judge nobody
+        }
+        let now = tokio::time::Instant::now();
+        let mut seen = HashSet::new();
+        for e in self.kv.entries("ext/*/*").await {
+            let Some(agent) = e.key.strip_prefix("ext/").and_then(|rest| rest.split_once('/')).map(|(_, agent)| agent.to_owned()) else { continue };
+            let Some(ts) = e.timestamp else { continue };
+            let rec = crate::payload::json(&e.value, &e.encoding);
+            if agent == self.cfg.name || rec.get("zid").and_then(Value::as_str).is_some_and(|zid| live.contains(zid)) {
+                continue;
+            }
+            let id = format!("{}@{}", e.key, crate::kv::revision_of(Some(&ts)));
+            let since = *gone.entry(id.clone()).or_insert(now);
+            seen.insert(id);
+            if now.duration_since(since) < self.cfg.departed_after {
+                continue;
+            }
+            let after = zenoh::time::Timestamp::new(zenoh::time::NTP64(ts.get_time().as_u64() + 1), *self.session.new_timestamp().get_id());
+            match self.kv.delete_at(&e.key, after).await {
+                Ok(()) => info!("removed {} (agent {agent} has left the show)", e.key),
+                Err(err) => warn!("could not remove {}: {err}", e.key),
+            }
+        }
+        gone.retain(|id, _| seen.contains(id));
     }
 
     /// Follows config/hub/dev, the dev-mode switch: on, saved extension files hot-reload; off (the default, and what
@@ -350,14 +423,14 @@ impl Manager {
                             rev: 1,
                             catalog_rev: 0,
                             sup: None,
-                            stdin: None,
+                            launched_here: false,
+                            applied: false,
                             status: "stopped".into(),
                             pid: 0,
                             started_at: 0,
                             last_error: None,
                             stderr_tail: VecDeque::new(),
                             tails: Vec::new(),
-                            cmd_match: String::new(),
                             enabled,
                             config_seen: None,
                             pub_seq: 0,
@@ -439,16 +512,26 @@ impl Manager {
                     self.stop(ext).await;
                 }
                 let sup = ext.st.lock().unwrap().sup.clone();
-                if sup.as_ref().is_none_or(|s| !s.running() && !s.pending()) && !self.adopt(ext).await {
+                if sup.as_ref().is_none_or(|s| !s.running() && !s.pending())
+                    && !self.adopt(ext, true).await
+                    && !*self.shutting_down.lock().unwrap()
+                {
                     self.supervisor(ext).start();
                 }
             } else {
                 ext.st.lock().unwrap().status = "ui-only".into();
             }
         } else {
+            // A backend the last run left running is adopted only to be stopped. Nothing waits for one to reconnect:
+            // one that does later is stopped then (`on_run_token`), and the start of this agent is not held back.
+            let idle = ext.st.lock().unwrap().pid == 0;
+            if !remote && man.has_backend() && idle && self.adopt(ext, false).await {
+                info!("[{}] disabled: stopping the backend the last run left running", ext.id);
+            }
             self.stop(ext).await;
             ext.st.lock().unwrap().status = "disabled".into();
         }
+        ext.st.lock().unwrap().applied = true;
         self.publish(ext).await;
     }
 
@@ -477,7 +560,10 @@ impl Manager {
         let snap = {
             let mut st = ext.st.lock().unwrap();
             st.pub_seq += 1;
-            (st.pub_seq, Self::info_locked(&st))
+            let mut rec = Self::info_locked(&st);
+            // The session that wrote it: the record counts while this agent's svc/studio-agent/<zid> is up.
+            rec["zid"] = json!(self.session.zid().to_string());
+            (st.pub_seq, rec)
         };
         self.rebuild_routes();
         snap
@@ -632,8 +718,20 @@ impl Manager {
         Ok(())
     }
 
-    pub async fn shutdown(&self) {
+    /// The agent is stopping (a signal, possibly during startup): nothing starts or restarts any more, and a start
+    /// still waiting for the last run's backends (`adopt`) gives up, so it holds neither the startup nor the stop
+    /// back. A backend that reconnects later stays unknown to this run: the marker stays and the next start waits.
+    pub fn stopping(&self) {
         *self.shutting_down.lock().unwrap() = true;
+        let pending = self.recover_until.lock().unwrap().take();
+        if pending.is_some_and(|t| tokio::time::Instant::now() < t) {
+            self.recovery_cut.store(true, Ordering::SeqCst);
+        }
+        self.run_changed.notify_waiters();
+    }
+
+    pub async fn shutdown(&self) {
+        self.stopping();
         for t in self.tasks.lock().unwrap().drain(..) {
             t.abort();
         }
@@ -723,57 +821,31 @@ impl Manager {
         let sup = Supervisor::new(Hooks {
             launch: Box::new(move || {
                 let m = m1.upgrade().ok_or_else(|| anyhow::anyhow!("hub stopping"))?;
-                let (dir, backend, survives) = {
+                let (dir, backend) = {
                     let st = e1.st.lock().unwrap();
-                    (st.dir_path.clone(), st.manifest.field("backend").clone(), st.manifest.survives_hub())
+                    (st.dir_path.clone(), st.manifest.field("backend").clone())
                 };
                 let spec = runtime::resolve_backend(&m.cfg, &dir, &backend)?;
                 let mut cmd = tokio::process::Command::new(&spec.path);
-                cmd.args(&spec.args).current_dir(&m.cfg.home).env_clear().envs(m.child_env(&e1, &spec)).stdin(std::process::Stdio::piped());
-                if survives {
-                    // Files, not pipes: a pipe dies with the hub, and the next hub reads the same files.
-                    let (out, err) = m.open_logs(&e1.id)?;
-                    cmd.stdout(out).stderr(err).kill_on_drop(false);
-                } else {
-                    cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
-                }
-                e1.st.lock().unwrap().cmd_match = if spec.runtime == "node" { spec.args.first().cloned().unwrap_or_default() } else { spec.path.to_string_lossy().into_owned() };
+                // Detached: no stdin, and files rather than pipes for its output, since a pipe dies with the agent
+                // and the next agent run tails the same files.
+                let (out, err) = m.open_logs(&e1.id)?;
+                cmd.args(&spec.args).current_dir(&m.cfg.home).env_clear().envs(m.child_env(&e1, &spec));
+                cmd.stdin(std::process::Stdio::null()).stdout(out).stderr(err).kill_on_drop(false);
                 crate::supervisor::detach(&mut cmd);
                 Ok(cmd)
             }),
             on_spawn: Box::new(move |child, restart| {
                 let Some(m) = m2.upgrade() else { return };
-                if let Some(out) = child.stdout.take() {
-                    let ext = e2.clone();
-                    tokio::spawn(async move {
-                        let mut lines = BufReader::new(out).lines();
-                        while let Ok(Some(l)) = lines.next_line().await {
-                            log_line(&ext, &l, false);
-                        }
-                    });
-                }
-                if let Some(err) = child.stderr.take() {
-                    let ext = e2.clone();
-                    tokio::spawn(async move {
-                        let mut lines = BufReader::new(err).lines();
-                        while let Ok(Some(l)) = lines.next_line().await {
-                            log_line(&ext, &l, true);
-                        }
-                    });
-                }
-                let survives = {
+                {
                     let mut st = e2.st.lock().unwrap();
-                    st.stdin = child.stdin.take();
                     st.status = if restart { "restarting" } else { "starting" }.into();
                     st.stderr_tail.clear();
                     st.started_at = now_ms();
                     st.pid = child.id().unwrap_or(0);
-                    st.manifest.survives_hub()
-                };
-                if survives {
-                    m.write_pid_file(&e2);
-                    m.tail_logs(&e2, false);
+                    st.launched_here = true;
                 }
+                m.tail_logs(&e2, false);
                 m.publish_spawn(&e2);
             }),
             on_exit: Box::new(move |e| {
@@ -798,7 +870,6 @@ impl Manager {
                         let _ = s.put(key, target).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await;
                     });
                 }
-                e5.st.lock().unwrap().stdin = None; // closing stdin: EOF tells the backend to stop
             }),
         });
         ext.st.lock().unwrap().sup = Some(sup.clone());
@@ -819,7 +890,7 @@ impl Manager {
             "dir": dir, "backendPath": spec.entry, "runtime": spec.runtime, "config": config,
             "i18n": man.field("i18n"), "locales": manifest::locale_langs(&dir),
         });
-        let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !k.starts_with("STUDIO_EXTENSION") && k != "STUDIO_SURVIVE_HUB").collect();
+        let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !k.starts_with("STUDIO_EXTENSION")).collect();
         let c = &self.cfg;
         env.extend([
             ("STUDIO_EXTENSION".into(), info.to_string()),
@@ -834,31 +905,21 @@ impl Manager {
             ("STUDIO_NAME".into(), c.name.clone()),
             ("STUDIO_RANK".into(), c.rank.to_string()),
         ]);
-        if man.survives_hub() {
-            // Keep running on stdin EOF (the hub died; the next one adopts this process) and write the read-only
-            // outputs again when a new hub's storage appears (its svc/studio-agent/<zid> token).
-            env.push(("STUDIO_SURVIVE_HUB".into(), "1".into()));
-        }
         env
     }
 
-    // ───────────────────────── backends that survive the hub ─────────────────────────
+    // ───────────────────────── local launch: detached backends and their run tokens ─────────────────────────
 
     fn run_dir(&self) -> PathBuf {
         self.cfg.data_dir.join("run")
-    }
-
-    /// data/run/<id>.json: { pid, command, startedAt } of a running surviving backend.
-    fn pid_file(&self, id: &str) -> PathBuf {
-        self.run_dir().join(format!("{id}.json"))
     }
 
     fn log_files(&self, id: &str) -> [PathBuf; 2] {
         [self.run_dir().join(format!("{id}.out.log")), self.run_dir().join(format!("{id}.err.log"))]
     }
 
-    /// Fresh stdout/stderr files for a surviving backend, opened for appending (so the hub can empty them while
-    /// the backend writes).
+    /// Fresh stdout/stderr files for a backend, opened for appending (so the agent can empty them while the backend
+    /// writes).
     fn open_logs(&self, id: &str) -> anyhow::Result<(std::fs::File, std::fs::File)> {
         std::fs::create_dir_all(self.run_dir())?;
         let open = |p: &Path| -> anyhow::Result<std::fs::File> {
@@ -869,20 +930,8 @@ impl Manager {
         Ok((open(&out)?, open(&err)?))
     }
 
-    fn write_pid_file(&self, ext: &Arc<Ext>) {
-        let rec = {
-            let st = ext.st.lock().unwrap();
-            json!({ "pid": st.pid, "command": st.cmd_match, "startedAt": st.started_at })
-        };
-        let path = self.pid_file(&ext.id);
-        let tmp = path.with_extension("json.tmp");
-        if let Err(e) = std::fs::write(&tmp, rec.to_string()).and_then(|_| std::fs::rename(&tmp, &path)) {
-            warn!("[{}] could not write {}: {e} (a hub restart will not adopt this backend)", ext.id, path.display());
-        }
-    }
-
-    /// Follows a surviving backend's log files into the hub log: from the start for a backend just started, from
-    /// the end for an adopted one (what it wrote before belongs to the previous hub's log).
+    /// Follows a backend's log files into the agent log: from the start for a backend just started, from the end for
+    /// an adopted one (what it wrote before belongs to the previous run's log).
     fn tail_logs(&self, ext: &Arc<Ext>, from_end: bool) {
         let [out, err] = self.log_files(&ext.id);
         let tails = vec![Tail::start(ext.clone(), out, false, from_end), Tail::start(ext.clone(), err, true, from_end)];
@@ -892,41 +941,157 @@ impl Manager {
         }
     }
 
-    /// Takes over a surviving backend that the previous hub left running, instead of starting a second one: its pid
-    /// file names a live process whose command line is still that backend's. It counts as starting until its
-    /// service token is back (it reconnects to this hub's router on its own); a backend that does not come back
-    /// within ADOPT_GRACE is replaced. Returns false when there is nothing to adopt.
-    async fn adopt(&self, ext: &Arc<Ext>) -> bool {
-        if !ext.st.lock().unwrap().manifest.survives_hub() {
-            return false;
+    /// Follows this agent's run tokens, run/<agent>/<id>/<pid>, from before the first start: a backend that outlived
+    /// the last run reconnects and declares its token again. The running file says whether the last run stopped
+    /// cleanly; if not, a start first waits up to RECONNECT_WAIT for such a backend (`adopt`).
+    async fn follow_run_tokens(&self) -> anyhow::Result<()> {
+        if self.cfg.remote() {
+            return Ok(());
         }
-        let path = self.pid_file(&ext.id);
-        let Some(rec) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return false };
-        let pid = rec.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok()).unwrap_or(0);
-        let command = rec.get("command").and_then(Value::as_str).unwrap_or("").to_string();
-        // A pid one of this hub's own backends has now is a reused pid, not the old backend.
-        let ours = self.exts.lock().unwrap().values().any(|e| !Arc::ptr_eq(e, ext) && e.st.lock().unwrap().pid == pid);
-        let alive = pid != 0 && !command.is_empty() && !ours && crate::supervisor::pid_alive(pid).await;
-        let same = alive && crate::supervisor::command_line(pid).await.is_some_and(|c| c.contains(&command));
-        if !same {
-            let _ = std::fs::remove_file(&path);
-            return false;
+        let _ = std::fs::create_dir_all(self.run_dir());
+        let marker = self.run_dir().join(RUNNING_FILE);
+        if marker.exists() {
+            info!("the last run did not stop cleanly: waiting up to {}s for its backends to reconnect", RECONNECT_WAIT.as_secs());
+            *self.recover_until.lock().unwrap() = Some(tokio::time::Instant::now() + RECONNECT_WAIT);
         }
+        if let Err(e) = std::fs::write(&marker, std::process::id().to_string()) {
+            warn!("could not write {}: {e} (a crash will not wait for the backends it leaves running)", marker.display());
+        }
+        let me = self.me.clone();
+        let sub = self
+            .session
+            .liveliness()
+            .declare_subscriber(format!("run/{}/*/*", self.cfg.name))
+            .history(true)
+            .callback(move |s| {
+                let Some(m) = me.upgrade() else { return };
+                let key = s.key_expr().as_str().to_string();
+                let [_, _, id, pid] = key.split('/').collect::<Vec<_>>()[..] else { return };
+                let Ok(pid) = pid.parse::<u32>() else { return };
+                let id = id.to_string();
+                {
+                    let mut running = m.running.lock().unwrap();
+                    let pids = running.entry(id.clone()).or_default();
+                    if s.kind() == SampleKind::Put {
+                        if !pids.contains(&pid) {
+                            pids.push(pid);
+                        }
+                    } else {
+                        pids.retain(|p| *p != pid);
+                    }
+                }
+                m.run_changed.notify_waiters();
+                if s.kind() == SampleKind::Put {
+                    tokio::spawn(async move { m.on_run_token(&id, pid).await });
+                }
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("cannot follow run tokens: {e}"))?;
+        self.subs.lock().unwrap().push(Box::new(sub));
+        Ok(())
+    }
+
+    /// The last run stopped every backend: the next one starts without waiting.
+    pub fn clean_exit(&self) {
+        if self.recovery_cut.load(Ordering::SeqCst) {
+            return; // the next start waits for what this one never saw reconnect
+        }
+        let _ = std::fs::remove_file(self.run_dir().join(RUNNING_FILE));
+    }
+
+    /// A pid of this agent's that runs extension `id`, from its run token.
+    fn run_token(&self, id: &str) -> Option<u32> {
+        self.running.lock().unwrap().get(id).and_then(|pids| pids.first().copied())
+    }
+
+    /// A run token of this agent appeared for a process it does not track (a start waiting for one in `adopt` holds the
+    /// extension's op lock, so it has taken it over by the time this runs):
+    /// - nothing runs: a backend of the last run reconnected after the wait; it is adopted (and stopped when the
+    ///   extension is disabled), in place of a restart that may be scheduled;
+    /// - one this run started runs: the late one has been on air, so the agent stops its own (a standby or an inert
+    ///   twin) and adopts it;
+    /// - an adopted one runs: the newcomer is a duplicate and is asked to stop.
+    async fn on_run_token(&self, id: &str, pid: u32) {
+        if self.cfg.remote() {
+            return;
+        }
+        let Some(ext) = self.exts.lock().unwrap().get(id).cloned() else { return };
+        let _op = ext.op.lock().await;
+        let live = self.running.lock().unwrap().get(id).is_some_and(|pids| pids.contains(&pid));
+        if *self.shutting_down.lock().unwrap() || !live {
+            return; // gone again
+        }
+        let (tracked, launched_here, pending, applied, enabled) = {
+            let st = ext.st.lock().unwrap();
+            (st.pid, st.launched_here, st.sup.as_ref().is_some_and(|s| s.pending()), st.applied, st.enabled)
+        };
+        if tracked == pid {
+            return;
+        }
+        if tracked == 0 {
+            if pending {
+                self.stop(&ext).await; // cancels the restart scheduled after a crash: this one takes its place
+            }
+            self.take_over(&ext, pid).await;
+            if applied && !enabled {
+                self.stop(&ext).await;
+                ext.st.lock().unwrap().status = "disabled".into();
+                self.publish(&ext).await;
+            }
+        } else if launched_here {
+            warn!("[{id}] a backend of the last run (pid {pid}) reconnected late: stopping pid {tracked}, started meanwhile, and adopting it");
+            self.stop(&ext).await;
+            self.take_over(&ext, pid).await;
+        } else {
+            warn!("[{id}] a second backend of this agent (pid {pid}) runs next to pid {tracked}: asking it to stop");
+            let target = json!({ "pid": pid, "agent": self.cfg.name }).to_string();
+            let _ = self.session.put(format!("ext/{id}/@shutdown"), target).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await;
+        }
+    }
+
+    /// Adopts the backend this agent already runs for `ext`, instead of starting a second one: its run token
+    /// run/<agent>/<id>/<pid> is up. After a run that did not stop cleanly it waits for one until RECONNECT_WAIT is
+    /// over, if `wait`. Returns false when there is none.
+    async fn adopt(&self, ext: &Arc<Ext>, wait: bool) -> bool {
+        loop {
+            let notified = self.run_changed.notified();
+            // A token outlives its process by a moment (a backend just stopped for a restart): only a live pid counts.
+            while let Some(pid) = self.run_token(&ext.id) {
+                if crate::supervisor::pid_alive(pid).await {
+                    self.take_over(ext, pid).await;
+                    return true;
+                }
+                if let Some(pids) = self.running.lock().unwrap().get_mut(&ext.id) {
+                    pids.retain(|p| *p != pid);
+                }
+            }
+            let until = *self.recover_until.lock().unwrap();
+            match until {
+                Some(t) if wait && tokio::time::Instant::now() < t => {
+                    let _ = tokio::time::timeout_at(t, notified).await;
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// Watches, signals and stops `pid` as this extension's backend. It counts as starting until its service token is
+    /// up; one that does not come up within ADOPT_GRACE is replaced.
+    async fn take_over(&self, ext: &Arc<Ext>, pid: u32) {
         let id = ext.id.clone();
         self.supervisor(ext).adopt(pid);
         {
             let mut st = ext.st.lock().unwrap();
             st.status = "starting".into();
             st.pid = pid;
-            st.started_at = rec.get("startedAt").and_then(Value::as_u64).unwrap_or_else(now_ms);
-            st.stdin = None;
+            st.launched_here = false;
+            st.started_at = now_ms();
             st.stderr_tail.clear();
-            st.cmd_match = command;
         }
         self.tail_logs(ext, true);
-        info!("[{id}] adopted the backend the previous hub left running (pid {pid})");
+        info!("[{id}] adopted the backend already running (pid {pid})");
         self.publish(ext).await;
-        // Already reconnected before this hub watched for it?
+        // Already up before this agent watched for it?
         if let Ok(replies) = self.session.liveliness().get(format!("svc/{id}/*")).timeout(Duration::from_secs(2)).await {
             if replies.recv_async().await.is_ok_and(|r| r.result().is_ok()) {
                 self.on_ready(&id);
@@ -942,13 +1107,12 @@ impl Manager {
                 st.status == "starting" && st.pid == pid
             };
             if stuck {
-                warn!("[{}] the adopted backend (pid {pid}) did not reconnect within {}s; starting a fresh one", e.id, ADOPT_GRACE.as_secs());
+                warn!("[{}] the adopted backend (pid {pid}) did not come up within {}s; starting a fresh one", e.id, ADOPT_GRACE.as_secs());
                 if let Err(err) = m.restart(&e.id).await {
                     error!("[{}] {err}", e.id);
                 }
             }
         });
-        true
     }
 
     fn on_ready(&self, id: &str) {
@@ -971,13 +1135,10 @@ impl Manager {
 
     fn on_exit(&self, ext: &Arc<Ext>, e: ExitInfo) {
         let id = ext.id.clone();
-        // A surviving backend: read the rest of its output (the crash reason is in it), and forget its pid.
+        // Read the rest of its output: the crash reason is in it.
         let tails = std::mem::take(&mut ext.st.lock().unwrap().tails);
-        if !tails.is_empty() {
-            for t in tails {
-                t.stop(ext);
-            }
-            let _ = std::fs::remove_file(self.pid_file(&id));
+        for t in tails {
+            t.stop(ext);
         }
         if e.reason == Reason::Failed {
             {
@@ -994,7 +1155,6 @@ impl Manager {
         let shutting = *self.shutting_down.lock().unwrap();
         let (write, why, how) = {
             let mut st = ext.st.lock().unwrap();
-            st.stdin = None;
             st.pid = 0;
             let mut why = String::new();
             let mut how = String::new();
@@ -1066,7 +1226,7 @@ fn log_line(ext: &Ext, line: &str, stderr: bool) {
     }
 }
 
-/// Follows one log file of a surviving backend: complete lines go to `log_line`, the file is emptied past
+/// Follows one log file of a backend: complete lines go to `log_line`, the file is emptied past
 /// LOG_LIMIT, and `stop` reads what is left (a crash's last words) before the backend's exit is reported.
 struct Tail {
     path: PathBuf,

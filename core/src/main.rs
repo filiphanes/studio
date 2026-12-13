@@ -275,6 +275,7 @@ fn main() {
         files_max_bytes: env_num::<u64>("STUDIO_FILES_MAX_MB", 2048) * 1024 * 1024,
         save_every: Duration::from_millis(env_num("STUDIO_SAVE_MS", 20)),
         watch_every: Duration::from_millis(env_num("STUDIO_WATCH_MS", 2000)),
+        departed_after: Duration::from_millis(env_num("STUDIO_DEPARTED_MS", 60_000)),
         dev: args.has("dev") || env("STUDIO_DEV").as_deref() == Some("1"),
         node_bin: env("STUDIO_NODE"),
     };
@@ -300,8 +301,16 @@ fn main() {
     }
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
     let result = rt.block_on(async move {
-        let stop = async {
+        // The handlers are installed now, not when `stop` is first polled after startup: a signal during startup
+        // would otherwise end the process at once and leave its backends running unseen (they outlive it). One that
+        // comes early shuts down cleanly as soon as startup is over.
+        let (signalled, signal) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(async move {
             shutdown_signal().await;
+            let _ = signalled.send(());
+        });
+        let stop = async {
+            let _ = signal.await;
             // A second signal exits at once; a stuck shutdown exits after 8 s.
             tokio::spawn(async {
                 tokio::select! {

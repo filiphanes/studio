@@ -43,7 +43,9 @@ fn bind(host: &str, port: u16, what: &str, hint: &str) -> Result<std::net::TcpLi
 }
 
 /// Starts the hub and runs until `stop` resolves, then shuts down in order.
-pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -> Result<()> {
+pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + Send + 'static) -> Result<()> {
+    use futures::FutureExt;
+    let stop = stop.boxed().shared();
     for d in [&cfg.data_dir, &cfg.files_dir] {
         std::fs::create_dir_all(d)?;
     }
@@ -77,6 +79,15 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
     let pers = Persist::new(cfg.data_dir.join("state"), cfg.save_every, crate::persist::Replicas { on: cfg.kv_replicate, retention: cfg.retention }, kv.clone());
     let catalog = crate::catalog::Catalog::new(cfg.clone(), kv.clone(), domains.clone(), pers.clone());
     let ext = Manager::new(cfg.clone(), kv.clone(), pers.clone(), domains.clone(), catalog.clone());
+    // A signal during startup (the reconnect wait after a crash can take seconds) cuts it short at once; the stop
+    // itself runs when startup is over.
+    tokio::spawn({
+        let (stop, ext) = (stop.clone(), ext.clone());
+        async move {
+            stop.await;
+            ext.stopping();
+        }
+    });
     pers.load().await;
     // The extra domains (--domain): stored, saved and restored like an extension's, with no extension.
     domains.ensure_all(cfg.domains.iter().cloned()).await;
@@ -130,7 +141,7 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
     ext.init().await?;
     // Nodes on the mesh, and the admitted ones' storages: after the scan, which tells installed extensions apart.
     catalog.start().await?;
-    // The hub's name says its storages are up (a surviving backend writes its keys again when it appears): every
+    // The hub's name says its storages are up (a backend that outlived the last run writes its keys again when it appears): every
     // domain's, the extensions' included, which ext.init() has just declared.
     control.name("studio-agent").await?;
 
@@ -164,7 +175,9 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
     stop.await;
     info!("shutting down…");
     if tokio::time::timeout(std::time::Duration::from_secs(5), ext.shutdown()).await.is_err() {
-        warn!("extensions did not stop within 5 s");
+        warn!("extensions did not stop within 5 s (the next start waits for those still running)");
+    } else {
+        ext.clean_exit();
     }
     pers.flush().await;
     if let Some(d) = mdns_daemon {

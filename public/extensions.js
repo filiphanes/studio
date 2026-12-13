@@ -1,7 +1,8 @@
 /**
  * Extensions in the browser and the one catalog of what they offer: the catalog domain (`catalog/<id>`: each
  * admitted node's resolved manifest and the `hash` of its UI, core/src/catalog.rs) merged with the live
- * `ext/<id>/<agent>` status each agent writes for its instance of the extension (extensionStatus merges them). Panels, outputs and commands are derived, never copied into KV.
+ * `ext/<id>/<agent>` status each agent writes for its instance of the extension (extensionStatus merges those of the
+ * live agents: public/agent-records.js). Panels, outputs and commands are derived, never copied into KV.
  * A node's UI loads through the agents' gateway (`/n/<id>/…`), cache-busted by its hash. A backend is online while
  * its service token `svc/<id>/<zid>` is (declared once it is activated; the token goes with its session); the
  * status record is its history (restarts, lastError). A node that is no extension of any agent has no status
@@ -18,8 +19,10 @@
 import { bus } from '@studio/bus';
 import { catalogVersion, loadCatalogs, locale, localized, ownText } from '@studio/i18n';
 import { isObj } from './util.js';
+import { AGENT_TOKENS, agentZid, isLive } from './agent-records.js';
 
 const statuses = new Map(); // id → Map(agent → ext/<id>/<agent> KV value: that agent's launch status)
+const agents = new Set(); // the live agents' zids (svc/studio-agent/<zid>): only their records count
 const ready = new Map(); // service name → its live tokens (svc/<name>/<zid>); an extension's backend is svc/<id>/*
 const records = new Map(); // id → catalog/<id> (admitted)
 const pending = new Map(); // id → catalog/<id> (not admitted)
@@ -68,11 +71,11 @@ const rankOf = (rec) => STATUS_RANK[rec?.status] ?? 7;
  * every agent's record by agent name. Undefined when no agent writes one (a node that is no extension of any agent).
  */
 export function extensionStatus(id) {
-  const byAgent = statuses.get(id);
-  if (!byAgent?.size) return undefined;
-  const own = byAgent.get(bus.server?.name);
-  const pick = own ?? [...byAgent.values()].reduce((a, b) => (rankOf(b) < rankOf(a) ? b : a));
-  return { ...pick, agents: Object.fromEntries(byAgent) };
+  const live = [...(statuses.get(id) ?? [])].filter(([, rec]) => isLive(rec, agents));
+  if (!live.length) return undefined;
+  const own = live.find(([agent]) => agent === bus.server?.name)?.[1];
+  const pick = own ?? live.map(([, rec]) => rec).reduce((a, b) => (rankOf(b) < rankOf(a) ? b : a));
+  return { ...pick, agents: Object.fromEntries(live) };
 }
 
 /** The merged extension descriptor: the agent's status (dynamic) over the catalog manifest (static), and `online`. */
@@ -302,6 +305,17 @@ const extWatch = bus.kv.watch('ext/*/*', (key, value) => {
 
 const readyWatch = bus.alive('svc/*/*', (key, alive) => {
   const id = key.split('/')[1];
+  // An agent came or went: the records it wrote start or stop counting.
+  if (key.startsWith(AGENT_TOKENS.slice(0, -1)) && alive !== agents.has(agentZid(key))) {
+    const before = new Map([...statuses.keys()].map((ext) => [ext, extensionStatus(ext)]));
+    if (alive) agents.add(agentZid(key));
+    else agents.delete(agentZid(key));
+    invalidatePanels();
+    for (const [ext, prev] of before) {
+      const next = extensionStatus(ext);
+      notify(ext, { state: !prev !== !next || prev?.status !== next?.status || prev?.enabled !== next?.enabled, status: true });
+    }
+  }
   const tokens = ready.get(id) ?? new Set();
   const was = tokens.size > 0;
   if (alive) tokens.add(key);

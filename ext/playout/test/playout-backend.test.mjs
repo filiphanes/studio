@@ -122,6 +122,7 @@ async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: exi
       subscriptions.set(key, fn);
       return () => subscriptions.delete(key);
     },
+    alive: () => Object.assign(() => {}, { ready: Promise.resolve() }), // no agents up: no ext/gst/<agent> record counts
     serve(key, fn) {
       served.set(key, fn);
       const stop = () => served.delete(key);

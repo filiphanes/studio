@@ -20,9 +20,9 @@ use std::sync::LazyLock;
 /// The top-level namespaces the core owns: an extension id is its own top-level namespace (<id>/… keys, its
 /// domain's storage, files/<id>, event/<id>/…), so it may not be a core domain or a reserved namespace
 /// (docs/MESH.md "Rule 2") or one of these.
-const RESERVED: [&str; 24] = [
+const RESERVED: [&str; 25] = [
     "bus", "catalog", "channel", "clock", "command", "config", "domain", "event", "ext", "files", "hub", "keymap", "kv", "layout", "lead", "node", "palette", "panel",
-    "presence", "set", "shared", "studio", "svc", "timer",
+    "presence", "run", "set", "shared", "studio", "svc", "timer",
 ];
 
 static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[a-z0-9][a-z0-9_-]{0,63}$").unwrap());
@@ -118,12 +118,6 @@ impl Manifest {
         self.field("enabled").as_bool().unwrap_or(true)
     }
 
-    /// `"survivesHub": true`: the backend keeps running when the hub process dies (it is on air: a video engine, a
-    /// lighting output, display windows), and the next hub adopts it instead of starting another (ext.rs).
-    pub fn survives_hub(&self) -> bool {
-        self.field("survivesHub").as_bool().unwrap_or(false)
-    }
-
     pub fn name(&self, id: &str) -> String {
         self.field("name").as_str().filter(|s| !s.is_empty()).unwrap_or(id).to_string()
     }
@@ -200,13 +194,6 @@ impl Manifest {
         if let Some(v) = self.doc.get("enabled") {
             if !v.is_boolean() {
                 issues.push(r#""enabled" ignored: it must be true or false"#.to_string());
-            }
-        }
-        if let Some(v) = self.doc.get("survivesHub") {
-            if !v.is_boolean() {
-                issues.push(r#""survivesHub" ignored: it must be true or false"#.to_string());
-            } else if v == &Value::Bool(true) && !self.has_backend() {
-                issues.push(r#""survivesHub" has no effect without a "backend""#.to_string());
             }
         }
         let mut objects = |field: &str| -> Map<String, Value> {

@@ -71,7 +71,7 @@ Turn extensions on and off in the **Extensions** panel. Its **Dev** toggle hot-r
 
 ## Running a show
 
-- **What survives what:** each backend is its own process, restarted with backoff if it crashes. The video engine, the lighting output and the display windows survive even a hub crash: the next hub adopts them, so a crash costs control for a few seconds, not the programme.
+- **What survives what:** each backend is its own process, restarted with backoff if it crashes. Every backend survives even a hub crash (the video engine, the lighting output, the display windows and the controllers): the hub's next run adopts them, so a crash costs control for a few seconds, not the programme.
 - **State is saved within 20 ms** to `data/state/` (one file per extension plus `core.cbor`). Delete one extension's file to reset only that extension, or the whole folder to reset everything. Copy the folder to back up a show. Each entry keeps the time it was written, so a restored key keeps its revision; deletions are kept for the retention window (`--retention`). The file format can change between versions; an incompatible file is moved aside, not converted (state files from before this version, format 3, are moved aside as `*.cbor.v3`).
 - **Files** (uploads, media, graphics) live in `files/` and are served at `/files/…`.
 - **Nothing needs the internet** at show time.
@@ -121,6 +121,7 @@ z_sub -k 'event/**'                                        # everything that hap
 | `STUDIO_HOME` | the working folder; relative paths such as `../lenverse` resolve against it |
 | `STUDIO_NODE` | the Node used for extensions |
 | `STUDIO_SAVE_MS`, `STUDIO_WATCH_MS`, `STUDIO_FILES_MAX_MB` | state save delay (20), dev-mode poll interval (2000), upload limit (2048) |
+| `STUDIO_DEPARTED_MS` | how long an agent is gone before the others delete its status records (60000) |
 
 ## Performance
 

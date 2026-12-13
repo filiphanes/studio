@@ -20,7 +20,7 @@ Studio Hub is a show-control hub for live productions on a local network, such a
 1. **Core** ([core/src/](../core/src/), Rust): small and stable, and the only part that gets built (`cargo dist`). It contains:
    - an embedded Zenoh router, with in-memory KV storages (one per state domain: the core's, and one per extension added when it is discovered) and an optional REST API;
    - the HTTP server for UI files, `/api/info` and `/files`;
-   - the extension manager, which discovers manifests, hot-reloads changes in dev mode and supervises backends with backoff (on-air backends marked `survivesHub` outlive a hub crash and are adopted by the next hub);
+   - the extension manager, which discovers manifests, hot-reloads changes in dev mode and supervises backends with backoff (every backend is started detached and outlives an agent crash; the agent's next run adopts it by its run token `run/<agent>/<id>/<pid>`);
    - the show file (`hub/show/export`, `hub/show/import`): the saved key space as one JSON document;
    - the catalog (`catalog/<id>`): the resolved manifest and UI fingerprint of every installed extension and every admitted node, which stations load panels from through the gateway (`/n/<id>/…`); a node discovered on the mesh waits as pending until an operator admits it;
    - persistence to `data/state/` (one CBOR file per extension plus `core.cbor`; each entry with its write's timestamp, deletions as tombstones for the retention window).

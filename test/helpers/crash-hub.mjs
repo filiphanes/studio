@@ -1,10 +1,13 @@
 /**
- * A hub that a test can crash (SIGKILL) and start again on the same home and ports, for the backends that survive
- * the hub (`survivesHub`): they reconnect to the same router address, and the next hub adopts them.
+ * A hub that a test can crash (SIGKILL) and start again on the same home and ports. Its backends outlive it (local
+ * launch): they reconnect to the same router address, and the next run adopts them by their run tokens.
  *
  *   const hub = await crashableHub({ extDir });   // a temporary home; extDir: the extensions folder (default ext/)
  *   await hub.start(); … await hub.crash(); await hub.start(); … await hub.stop();
  *   t.after(() => hub.cleanup());                   // kills the hubs and any backend left running, removes the home
+ *
+ * The backends' pids come from the agent's status records (`ext/<id>/<agent>`), read before every crash and stop:
+ * nothing else names a backend that a crashed hub leaves behind.
  */
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -31,7 +34,24 @@ export async function crashableHub({ extDir, env = {}, home } = {}) {
   const procs = [];
   let current = null;
   let text = '';
-  const runDir = path.join(home, 'data', 'run');
+  const NAME = 'crash-test-agent';
+  const backends = new Set(); // every backend pid seen, killed at cleanup if still running
+  /** The pids in the running hub's status records. */
+  const collect = async () => {
+    if (current?.exitCode != null || current?.signalCode != null || !current) return;
+    const bus = new BusClient(null, { hub: http, name: 'crash-collect' }).connect();
+    try {
+      await until(() => bus.status === 'online', { timeout: 3000, what: 'bus online' });
+      for (const key of await bus.kv.keys(`ext/*/${NAME}`)) {
+        const pid = (await bus.kv.fetch(key))?.pid;
+        if (pid) backends.add(pid);
+      }
+    } catch {
+      /* a hub that is not answering: the pids seen so far */
+    } finally {
+      bus.close();
+    }
+  };
 
   const hub = {
     home,
@@ -52,6 +72,7 @@ export async function crashableHub({ extDir, env = {}, home } = {}) {
           STUDIO_MDNS: '0',
           STUDIO_ROOT: ROOT,
           STUDIO_HOME: home,
+          STUDIO_NAME: NAME,
           ...(extDir ? { STUDIO_EXT_DIR: extDir } : {}),
           LYRICS_ROOT: path.join(home, 'lenverse'),
           BIBLE_ROOT: path.join(home, 'bible'),
@@ -75,6 +96,7 @@ export async function crashableHub({ extDir, env = {}, home } = {}) {
     },
     /** Kills the hub as a crash would: no shutdown, no last save. */
     async crash() {
+      await collect();
       current.kill('SIGKILL');
       await once(current, 'exit');
       text += '\n--- hub killed ---\n';
@@ -82,23 +104,22 @@ export async function crashableHub({ extDir, env = {}, home } = {}) {
     /** A clean shutdown. */
     async stop() {
       if (current?.exitCode == null && current?.signalCode == null) {
+        await collect();
         current.kill('SIGINT');
-        await Promise.race([once(current, 'exit'), wait(8000)]);
+        await Promise.race([once(current, 'exit'), wait(10_000)]);
       }
     },
     /** An extension's backend pid, once it runs. */
     async running(bus, id, timeout = 30_000) {
       let rec;
       await until(async () => (rec = await bus.kv.fetch(`ext/${id}/${bus.server.name}`))?.status === 'running', { timeout, what: `${id} running\n${text.slice(-6000)}` });
+      backends.add(rec.pid);
       return rec.pid;
     },
     async cleanup() {
+      await hub.stop();
       for (const proc of procs) if (proc.exitCode == null && proc.signalCode == null) proc.kill('SIGKILL');
-      for (const f of await fsp.readdir(runDir).catch(() => [])) {
-        if (!f.endsWith('.json')) continue;
-        const { pid } = JSON.parse(await fsp.readFile(path.join(runDir, f), 'utf8').catch(() => '{}'));
-        if (pid && alive(pid)) process.kill(pid, 'SIGKILL');
-      }
+      for (const pid of backends) if (alive(pid)) process.kill(pid, 'SIGKILL');
       await fsp.rm(home, { recursive: true, force: true });
     },
   };

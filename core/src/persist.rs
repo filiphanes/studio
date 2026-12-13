@@ -17,7 +17,7 @@
 //! watch never waits for a large file to be encoded. The watch drops a key that is not saved before it copies the
 //! value, and a value equal to the stored one costs no allocation.
 //!
-//! `save_every` is short (20 ms) because the hub can crash while on-air engines survive it (`survivesHub`): the
+//! `save_every` is short (20 ms) because the agent can crash while its backends outlive it (local launch): the
 //! next hub restores these files and the backends act on them again, so a take, a cue or a graphic saved seconds
 //! late would be rolled back on air. An append reaches the OS at once, which a crashed process cannot undo; it is
 //! synced to the disk at most every `SYNC_EVERY` (a power cut may lose that much), a compaction at once. Loading replays a file in

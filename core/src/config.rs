@@ -64,6 +64,9 @@ pub struct Config {
     pub save_every: Duration,
     /// How often dev mode polls the extensions folder for hot reload (0: never, even in dev mode).
     pub watch_every: Duration,
+    /// How long an agent is gone before the others delete its status records (STUDIO_DEPARTED_MS, default 60 s):
+    /// longer than a restart and its reconnect wait, so a crash and a quick return never lose them.
+    pub departed_after: Duration,
     /// --dev / STUDIO_DEV=1: turn dev mode (hot reload) on at start; otherwise the saved config/hub/dev decides.
     pub dev: bool,
     pub node_bin: Option<String>,

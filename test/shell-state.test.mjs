@@ -40,7 +40,8 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   });
   const PORT = await freePort();
   const WS_PORT = await freePort();
-  const hubEnv = { ...process.env, PORT: String(PORT), ZENOH_PORT: '0', ZENOH_WS_PORT: String(WS_PORT), ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0' };
+  const ZENOH_PORT = await freePort(); // fixed, so the restarted hub's backends find it again (they outlive a kill)
+  const hubEnv = { ...process.env, PORT: String(PORT), ZENOH_PORT: String(ZENOH_PORT), ZENOH_WS_PORT: String(WS_PORT), ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0' };
   let hub = spawn(BIN, [], { env: hubEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   hub.stdout.on('data', (d) => (log += d));
@@ -54,7 +55,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
     chrome.kill('SIGKILL');
     bus.close();
     hub.kill('SIGINT');
-    await Promise.race([once(hub, 'exit'), wait(3000)]);
+    await Promise.race([once(hub, 'exit'), wait(10_000)]);
     if (hub.exitCode == null) hub.kill('SIGKILL');
     await wait(200);
     await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});
@@ -480,8 +481,12 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
 
   // Going offline and back: both the shell and the panel page share the same boot, so the banner and
   // the offline class follow the bus and clear again when the hub returns.
+  // The backends outlive the kill (local launch); the restarted hub adopts them before the test stops it.
+  const ids = (text) => new Set([...text.matchAll(/\[([\w-]+)\] (?:backend running|adopted the backend already running) \(pid/g)].map((m) => m[1]));
+  const running = ids(log);
   hub.kill('SIGKILL');
-  await Promise.race([once(hub, 'exit'), wait(3000)]);
+  await Promise.race([once(hub, 'exit'), wait(10_000)]);
+  const before = log.length;
   await until(() => page.eval(`document.body.classList.contains('bus-offline')`), { timeout: 20_000, what: 'the offline class' });
   await until(() => page.eval(`!!document.getElementById('workspace')?.dataset.offlineText`), { what: 'the offline banner text' });
   await wait(500);
@@ -490,6 +495,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   hub.stderr.on('data', (d) => (log += d));
   await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: `restarted hub HTTP\n${log}` });
   await until(() => page.eval(`!document.body.classList.contains('bus-offline')`), { timeout: 30_000, what: 'the station back online' });
+  await until(() => [...running].every((id) => ids(log.slice(before)).has(id)), { timeout: 30_000, what: `the backends adopted: ${[...running]}\n${log.slice(before)}` });
 
   assert.deepEqual(page.errors(), []);
 });

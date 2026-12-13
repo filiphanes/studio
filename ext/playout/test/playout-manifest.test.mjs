@@ -354,6 +354,13 @@ async function startBackend(seed = {}, kv = fakeKv()) {
   const bus = {
     now: () => Date.now(),
     publish() {},
+    // One agent, `za`, is up: the ext/gst/<agent> records it wrote count (public/agent-records.js).
+    alive(pattern, fn) {
+      if (pattern === 'svc/studio-agent/*') fn('svc/studio-agent/za', true);
+      const off = () => {};
+      off.ready = Promise.resolve();
+      return off;
+    },
     serve(key, fn) {
       served.set(key, fn);
       const stop = () => served.delete(key);
@@ -373,7 +380,7 @@ async function startBackend(seed = {}, kv = fakeKv()) {
 }
 
 test('backend: seeds main, refuses an invalid volume, a reserved input id and a read-only key', async () => {
-  const b = await startBackend({ 'ext/gst/test': { enabled: false, status: 'disabled', restarts: 0, rev: 1 } });
+  const b = await startBackend({ 'ext/gst/test': { enabled: false, status: 'disabled', restarts: 0, rev: 1, zid: 'za' } });
   assert.equal(b.kv.store.get('channel/playout/main')?.tally, true);
 
   await b.request('playout/main/layer/10/volume', -6);
@@ -406,7 +413,7 @@ test('backend: seeds main, refuses an invalid volume, a reserved input id and a 
 
 test('backend: an NDI record without the runtime is unavailable, emits ndi-runtime, and the channel keeps running', async () => {
   const b = await startBackend({
-    'ext/gst/test': { enabled: true, status: 'running', restarts: 0, rev: 1 },
+    'ext/gst/test': { enabled: true, status: 'running', restarts: 0, rev: 1, zid: 'za' },
     'gst/main/status': { version: '0.1.0', gstreamer: '1.28.9', gpu: { backend: 'metal', adapter: 'Apple M', software: false }, browser: null, elements: {}, encoders: { video: [], audio: [] } },
     'playout/input/cam': { name: 'Camera', order: 0, kind: 'ndi', audio: { gain: 0, delay: 0 }, ndiName: 'HOST (Camera)', always: true },
   });

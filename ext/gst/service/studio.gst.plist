@@ -23,8 +23,6 @@
     <string>video-a</string>
     <key>STUDIO_NAMESPACE</key>
     <string></string>
-    <key>STUDIO_SURVIVE_HUB</key>
-    <string>1</string>
     <key>RUST_LOG</key>
     <string>info</string>
   </dict>

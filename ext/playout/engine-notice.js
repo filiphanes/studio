@@ -1,6 +1,6 @@
 /**
  * The notice the Inputs and Outputs panels show above their tables, read from the engine's own records: the
- * backend offline, the gst extension not running (its agents' `ext/gst/<agent>` records, `missing` when no agent runs
+ * backend offline, the gst extension not running (its live agents' `ext/gst/<agent>` records, `missing` when no agent runs
  * it), or the mixer rendering in software (`gst/status` field `gpu.software`). An empty string when all is well.
  */
 
@@ -13,7 +13,7 @@ const rank = (rec) => {
   return i < 0 ? RANK.length : i;
 };
 
-/** The gst extension's record that speaks for the show, from the agents' `ext/gst/<agent>` records; undefined when none. */
+/** The gst extension's record that speaks for the show, from the live agents' `ext/gst/<agent>` records; undefined when none. */
 export function engineRecord(records) {
   return records.filter(isObj).reduce((best, rec) => (best === undefined || rank(rec) < rank(best) ? rec : best), undefined);
 }

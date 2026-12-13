@@ -69,7 +69,9 @@ async function startHub({ seed } = {}) {
   try {
     await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
   } catch (err) {
-    hub.kill('SIGKILL');
+    hub.kill('SIGINT'); // its backends would outlive a killed agent
+    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    if (hub.exitCode == null) hub.kill('SIGKILL');
     await fsp.rm(home, { recursive: true, force: true });
     throw new Error(`${err.message}\n${log}`);
   }
@@ -80,7 +82,7 @@ async function startHub({ seed } = {}) {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(3000)]);
+        await Promise.race([once(hub, 'exit'), wait(10_000)]);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fsp.rm(home, { recursive: true, force: true });

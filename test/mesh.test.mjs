@@ -1,5 +1,5 @@
 /**
- * Hubs as agents of one mesh (docs/MESH.md phase 6): two hubs of one show (namespace) replicate their KV, so one
+ * Hubs as agents of one mesh (docs/MESH.md "Rule 3", "Discovery"): two hubs of one show (namespace) replicate their KV, so one
  * keeps the state when the other stops; a hub whose saved state is past the retention window starts without it
  * when another hub is up; and the show file carries the saved key space from one hub to another.
  *
@@ -48,7 +48,7 @@ async function startHub(t, { home, env = {} } = {}) {
       bus.close();
       if (proc.exitCode == null) {
         proc.kill('SIGINT');
-        await Promise.race([once(proc, 'exit'), wait(8000)]);
+        await Promise.race([once(proc, 'exit'), wait(10_000)]);
         if (proc.exitCode == null) proc.kill('SIGKILL');
       }
     },
@@ -121,4 +121,23 @@ test('the show file carries the saved key space to another hub', { timeout: 60_0
   assert.equal(res.keys, Object.keys(file.keys).length);
   assert.deepEqual(await until(() => b.bus.kv.fetch('probe/cue/1'), { what: 'imported' }), { go: true });
   assert.deepEqual(await b.bus.kv.fetch('layout/show'), { id: 'show', name: 'Show' });
+});
+
+test("an agent that leaves the show takes its status records with it: the others delete them", { timeout: 120_000 }, async (t) => {
+  // A deletes a departed agent's records after STUDIO_DEPARTED_MS (60 s by default; short here).
+  const a = await startHub(t, { env: { STUDIO_NAMESPACE: 'show-departed', STUDIO_NAME: 'a', STUDIO_DEPARTED_MS: '1500' } });
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-mesh-'));
+  await fsp.mkdir(path.join(home, 'ext', 'solo'), { recursive: true });
+  await fsp.writeFile(path.join(home, 'ext', 'solo', 'manifest.json'), JSON.stringify({ id: 'solo', name: 'Solo' }));
+  const b = await startHub(t, { home, env: { STUDIO_NAMESPACE: 'show-departed', STUDIO_NAME: 'b', ZENOH_CONNECT: a.endpoint } });
+
+  // B's record names B's session, and stays while B is up.
+  await until(async () => (await a.bus.kv.fetch('ext/solo/b').catch(() => null))?.zid === b.info.zenoh.zid, { what: `B's record at A\n${b.log()}`, timeout: 30_000 });
+  await wait(3000);
+  assert.equal((await a.bus.kv.fetch('ext/solo/b'))?.zid, b.info.zenoh.zid, 'a live agent keeps its record');
+
+  // B leaves: A removes what B wrote.
+  await b.stop();
+  await until(async () => (await a.bus.kv.fetch('ext/solo/b').catch(() => null)) === undefined, { what: `B's record removed\n${a.log()}`, timeout: 20_000 });
+  assert.match(a.log(), /removed ext\/solo\/b \(agent b has left the show\)/);
 });

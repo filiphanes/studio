@@ -12,7 +12,7 @@ export const icon = 'sources'; // the panel menu reads this literal (core/src/ma
 export const role = 'configure';
 import { defaultsFor } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
-import { extensionOutputs } from '@studio/extensions';
+import { extensionOutputs, extensionStatus, onExtensionsChange } from '@studio/extensions';
 import { idFrom } from '@studio/keyexpr';
 import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
@@ -64,12 +64,12 @@ export function mount(container, ctx) {
   const write = (key, value) => ctx.kv.write(key, value, { message: t('inputs.writeError') });
   const editField = (r, prop) => fieldEdit(ctx, { key: `playout/input/${r.id}`, record: r.record, prop, message: t('inputs.writeError') });
 
-  // ── engine banner: the backend, then the engine's own records (`ext/gst/<agent>`, `gst/<node>/status`) ──
+  // ── engine banner: the backend, then the engine's own records (the live agents' `ext/gst/<agent>`, `gst/<node>/status`) ──
   let engineStatus;
   const bannerText = h('span', {});
   const banner = ctx.ui.Banner({ class: 'pi-banner', level: 'warn', hidden: true }, bannerText);
   function updateBanner() {
-    const text = engineNotice(t, { online: backendOnline, ext: engineRecord(ctx.kv.entries('ext/gst/*').map((e) => e.value)), status: engineStatus });
+    const text = engineNotice(t, { online: backendOnline, ext: engineRecord(Object.values(extensionStatus('gst')?.agents ?? {})), status: engineStatus });
     bannerText.textContent = text;
     banner.hidden = !text;
   }
@@ -376,7 +376,7 @@ export function mount(container, ctx) {
 
   // Watches: every input record and its read-only records; `ext/gst/<agent>` and the node's status are the notice above the table.
   ctx.kv.watch('playout/input/**', onKey);
-  ctx.kv.watch('ext/gst/*', updateBanner);
+  ctx.addDisposer(onExtensionsChange((id, change) => id === 'gst' && change.status && updateBanner()));
   watchNode(ctx.kv, 'status', (value) => {
     engineStatus = value;
     updateBanner();

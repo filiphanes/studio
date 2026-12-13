@@ -129,7 +129,7 @@ test('the Playlist graphic: timed, stepped and the same in a window that opens l
     bus?.close();
     if (hub.exitCode == null) {
       hub.kill('SIGINT');
-      await Promise.race([once(hub, 'exit'), wait(3000)]);
+      await Promise.race([once(hub, 'exit'), wait(10_000)]);
       if (hub.exitCode == null) hub.kill('SIGKILL');
     }
     await wait(200);

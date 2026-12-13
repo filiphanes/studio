@@ -16,8 +16,6 @@ Environment=STUDIO_ZENOH_URL=tcp/127.0.0.1:7447
 Environment=STUDIO_GST_NODE=%i
 # The show's namespace, when the agents run with one (STUDIO_NAMESPACE).
 Environment=STUDIO_NAMESPACE=
-# stdin is /dev/null under systemd: keep running when it ends.
-Environment=STUDIO_SURVIVE_HUB=1
 Environment=RUST_LOG=info
 Restart=always
 RestartSec=2

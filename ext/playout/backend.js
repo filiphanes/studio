@@ -24,6 +24,7 @@ import { handle } from '../../sdk/node/ext-http.js';
 import { filesUrlPath, resolveWithin } from '../../sdk/node/files.js';
 import { mediaElapsed, mediaKindOfFile, mediaLimit } from '../../public/media-channel.js';
 import { clone, hubNow, isId } from '../../public/util.js';
+import { liveAgents, liveRecords } from '../../public/agent-records.js';
 import { ease } from './easing.js';
 import { createDerive } from './server/derive.js';
 import { parseDeviceMode } from './server/templates.js';
@@ -1375,8 +1376,12 @@ export async function activate(ctx) {
     onEngineStatus = null;
     enqueue(syncNow);
   };
-  // Is an engine on its way? Any agent's ext/gst/<agent> record that says so.
-  const engines = await Promise.all((await kv.keys('ext/gst/*').catch(() => [])).map((key) => kv.get(key).catch(() => null)));
+  // Is an engine on its way? Any live agent's ext/gst/<agent> record that says so.
+  const [records, zids] = await Promise.all([
+    kv.keys('ext/gst/*').catch(() => []).then((keys) => Promise.all(keys.map((key) => kv.get(key).catch(() => null)))),
+    liveAgents((pattern, fn) => bus.alive(pattern, fn)),
+  ]);
+  const engines = liveRecords(records, zids);
   if (snapshot.has('gst/status') || !engines.some((engine) => ['starting', 'restarting', 'running'].includes(engine?.status))) begin();
   else {
     onEngineStatus = begin;

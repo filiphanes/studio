@@ -1,8 +1,9 @@
 /**
- * A take made just before the hub crashes stays on air. The gst engine survives the hub (`survivesHub`) and
- * keeps the picture; playout does not, and the next hub starts it again from the state it saved. That state must
- * already hold the take (the hub saves a change within milliseconds, not seconds): playout then derives the
- * engine's records exactly as they were, and the engine, which ignores a record it already runs, changes nothing.
+ * A take made just before the agent crashes stays on air. The gst engine and playout outlive the agent (local
+ * launch): the next run adopts both, its storage starts from the state the crashed run saved, and each writes every
+ * key it holds again. The saved state must already hold the take (the agent saves a change within milliseconds, not
+ * seconds), every record written must be what was on air, and the engine, which ignores a record it already runs,
+ * changes nothing.
  *
  *   node --test ext/playout/test/playout-survive.test.mjs        (HUB_BIN=dist/studio-agent by default)
  *
@@ -68,7 +69,7 @@ test('playout: a take 200 ms before a hub crash stays on air', { timeout: 180_00
   const engine = await hub.running(bus, 'gst');
   await until(async () => (await bus.kv.fetch('gst/main/status'))?.elements, { timeout: 30_000, what: 'gst/main/status' }).catch(fail);
   await bus.kv.put('config/ext/playout', { enabled: true });
-  await hub.running(bus, 'playout');
+  const controller = await hub.running(bus, 'playout');
   const before = follow(bus);
 
   // Red on air, long enough ago that any save interval has written it.
@@ -88,10 +89,11 @@ test('playout: a take 200 ms before a hub crash stays on air', { timeout: 180_00
   await hub.crash();
   t.diagnostic(`hub killed ${Date.now() - taken} ms after the take; ${onAir.size} gst records on air`);
   assert.ok([...onAir.values()].some((v) => JSON.stringify(v).includes('2020c0') || JSON.stringify(v).includes(String(0xff2020c0))), 'the blue take reached the engine records');
-  assert.ok(alive(engine), 'the engine survives the hub');
+  assert.ok(alive(engine), 'the engine outlives the agent');
+  assert.ok(alive(controller), 'playout outlives the agent');
 
-  // The next hub: the engine is adopted, playout starts again and writes the gst records anew. Every write must
-  // be what was on air before the crash, and the engine must not rebuild what it runs.
+  // The next run adopts both. Every record written again must be what was on air before the crash, and the engine
+  // must not rebuild what it runs.
   await hub.start();
   bus = await hub.connect();
   const writes = [];
@@ -100,14 +102,14 @@ test('playout: a take 200 ms before a hub crash stays on air', { timeout: 180_00
   const statuses = [];
   for (const pattern of ['gst/main/channel/*/status', 'gst/main/producer/*/status']) bus.kv.watch(pattern, (key, value) => statuses.push({ key, value }));
   assert.equal(await hub.running(bus, 'gst'), engine, 'adopted, not started again');
-  await hub.running(bus, 'playout');
+  assert.equal(await hub.running(bus, 'playout'), controller, 'playout adopted, not started again');
   await until(async () => (await bus.kv.fetch(LIVE))?.producer?.color, { timeout: 20_000, what: 'the layer live record' }).catch(fail);
-  await until(() => [...onAir.keys()].every((key) => after.records.has(key)), { timeout: 20_000, what: 'playout wrote the gst records again' }).catch(fail);
+  await until(() => [...onAir.keys()].every((key) => after.records.has(key)), { timeout: 20_000, what: 'the gst records written again' }).catch(fail);
   await wait(3000);
 
-  assert.equal((await bus.kv.fetch(LIVE))?.producer?.color, BLUE.color, 'playout restarted with the take on air');
+  assert.equal((await bus.kv.fetch(LIVE))?.producer?.color, BLUE.color, 'the take is still on air');
   const changed = writes.filter(({ key, value }) => JSON.stringify(value) !== JSON.stringify(onAir.get(key)));
-  assert.deepEqual(changed, [], 'playout wrote records that differ from what was on air before the crash');
+  assert.deepEqual(changed, [], 'records written again differ from what was on air before the crash');
   assert.deepEqual(Object.fromEntries(after.records), Object.fromEntries(onAir));
   assert.ok(statuses.some(({ key }) => key === 'gst/main/channel/main/status'), 'the engine reported the channel again');
   const rebuilt = statuses.filter(({ value }) => value?.state !== 'playing');

@@ -61,7 +61,7 @@ test('data table: resize, reorder, sort and remember the setup in the layout', {
     chrome.kill('SIGKILL');
     bus.close();
     hub.kill('SIGINT');
-    await Promise.race([once(hub, 'exit'), wait(3000)]);
+    await Promise.race([once(hub, 'exit'), wait(10_000)]);
     if (hub.exitCode == null) hub.kill('SIGKILL');
     await wait(200);
     await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});

@@ -1,9 +1,10 @@
 //! Supervisor runs one child process: a crash restarts it after an exponential backoff, which resets once a run has
 //! lasted `STABLE_AFTER`. Stop asks gracefully, then terminates, then kills.
 //!
-//! It can also adopt a process it did not start (a backend that outlived the previous hub, `adopt`): it watches
-//! the pid instead of waiting on a child, signals it by pid, and treats its end like a child's (its exit status is
-//! unknown, so an end it did not ask for counts as a crash and restarts the backend as a child of this hub).
+//! It can also adopt a process it did not start (a backend that outlived the previous agent run, found by its run
+//! token: `adopt`): it watches the pid instead of waiting on a child, signals it by pid, and treats its end like a
+//! child's (its exit status is unknown, so an end it did not ask for counts as a crash and restarts the backend as a
+//! child of this agent).
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::process::{Child, Command};
@@ -49,7 +50,7 @@ pub struct Hooks {
     /// Called before stop() returns; must not wait for the supervisor.
     pub on_exit: Box<dyn Fn(ExitInfo) + Send + Sync>,
     pub should_restart: Box<dyn Fn() -> bool + Send + Sync>,
-    /// The graceful steps (a shutdown message, closing stdin).
+    /// The graceful step (a shutdown message naming the process).
     pub graceful: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -323,7 +324,7 @@ pub async fn pid_alive(pid: u32) -> bool {
 #[cfg(unix)]
 async fn signal_pid(pid: u32, kill: bool) {
     if let Ok(pid) = i32::try_from(pid) {
-        // SAFETY: signalling a pid the hub recorded for a backend it started, checked when it was adopted.
+        // SAFETY: signalling the pid of a backend whose run token named it when it was adopted.
         unsafe {
             libc::kill(pid, if kill { libc::SIGKILL } else { libc::SIGTERM });
         }
@@ -336,25 +337,8 @@ async fn signal_pid(pid: u32, _kill: bool) {
     let _ = tokio::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).output().await;
 }
 
-/// A running process's command line (None when it cannot be read): what adoption checks before trusting a pid.
-pub async fn command_line(pid: u32) -> Option<String> {
-    if cfg!(target_os = "linux") {
-        let raw = tokio::fs::read(format!("/proc/{pid}/cmdline")).await.ok()?;
-        return Some(String::from_utf8_lossy(&raw).replace('\0', " ").trim().to_string());
-    }
-    let out = if cfg!(windows) {
-        let query = format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine");
-        tokio::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &query]).output().await
-    } else {
-        tokio::process::Command::new("ps").args(["-p", &pid.to_string(), "-o", "command="]).output().await
-    };
-    let out = out.ok().filter(|o| o.status.success())?;
-    let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (!line.is_empty()).then_some(line)
-}
-
-/// Children get their own process group, so Ctrl+C in the terminal reaches only the hub, which then stops them
-/// in order.
+/// Children get their own process group: Ctrl+C in the terminal reaches only the agent, which then stops them in
+/// order, and a crashed agent takes none of them with it.
 pub fn detach(cmd: &mut Command) {
     #[cfg(unix)]
     cmd.process_group(0);

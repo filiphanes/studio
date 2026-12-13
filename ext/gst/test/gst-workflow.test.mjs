@@ -68,7 +68,9 @@ async function startHub() {
   try {
     await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: LIMIT.hub, what: 'hub HTTP' });
   } catch (err) {
-    hub.kill('SIGKILL');
+    hub.kill('SIGINT'); // its backends would outlive a killed agent
+    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    if (hub.exitCode == null) hub.kill('SIGKILL');
     await fsp.rm(home, { recursive: true, force: true });
     throw new Error(`${err.message}\n${log}`);
   }
@@ -79,7 +81,7 @@ async function startHub() {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(5000)]);
+        await Promise.race([once(hub, 'exit'), wait(10_000)]);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fsp.rm(home, { recursive: true, force: true });
@@ -301,9 +303,10 @@ test('gst: run as a service, the engine is node video-a of the show and answers 
   const hub = await startHub();
   const info = await (await fetch(`http://127.0.0.1:${hub.port}/api/info`)).json();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'gst-service-test' }).connect();
-  // What ext/gst/service/ starts: no hub parent, stdin closed, the node named in the environment.
-  const env = { ...process.env, STUDIO_ZENOH_URL: `tcp/127.0.0.1:${info.zenoh.port}`, STUDIO_GST_NODE: 'video-a', STUDIO_SURVIVE_HUB: '1' };
+  // What ext/gst/service/ starts: no agent parent (no STUDIO_NAME), the node named in the environment.
+  const env = { ...process.env, STUDIO_ZENOH_URL: `tcp/127.0.0.1:${info.zenoh.port}`, STUDIO_GST_NODE: 'video-a' };
   delete env.STUDIO_EXTENSION;
+  delete env.STUDIO_NAME;
   let log = '';
   const engine = spawn(ENGINE, [], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   engine.stdout.on('data', (d) => (log += String(d)));
@@ -358,17 +361,24 @@ test('gst: run as a service, the engine is node video-a of the show and answers 
   // An owner that leads is never idle: the `stopped` record an agent writes when its standby stops does not idle
   // the leader's units. Without a leader, the record idles them again.
   bus.kv.lead = 'leaderzid';
-  await bus.kv.put('ext/test/standby', { status: 'stopped' });
+  // A record counts while its agent is up (its zid's svc/studio-agent token): the fake agents borrow the hub's.
+  const zid = bus.server.zenoh.zid;
+  await bus.kv.put('ext/test/standby', { status: 'stopped', zid });
   await wait(800);
   assert.equal((await bus.kv.fetch(`${key}/status`))?.state, 'playing', 'the leader runs elsewhere');
   bus.kv.lead = null;
   offToken();
   await until(async () => (await bus.kv.fetch(`${key}/status`))?.state === 'idle', { timeout: LIMIT.playing, what: 'idle once no instance leads' }).catch(fail);
   // Each agent writes its own record (ext/<id>/<agent>): an owner is idle only while every agent says so.
-  await bus.kv.put('ext/test/foh', { status: 'running' });
+  await bus.kv.put('ext/test/foh', { status: 'running', zid });
   await until(async () => (await bus.kv.fetch(`${key}/status`))?.state === 'playing', { timeout: LIMIT.playing, what: 'playing: another agent runs the owner' }).catch(fail);
-  await bus.kv.put('ext/test/foh', { status: 'stopped' });
+  await bus.kv.put('ext/test/foh', { status: 'stopped', zid });
   await until(async () => (await bus.kv.fetch(`${key}/status`))?.state === 'idle', { timeout: LIMIT.playing, what: 'idle: every agent stopped it' }).catch(fail);
+  // The last record of an agent that left the show says nothing: its `running` keeps nothing on air.
+  await bus.kv.put('ext/test/laptop', { status: 'running', zid: '0123456789abcdef' });
+  await wait(800);
+  assert.equal((await bus.kv.fetch(`${key}/status`))?.state, 'idle', 'a departed agent runs nothing');
+  await bus.kv.delete('ext/test/laptop');
   await bus.kv.delete('ext/test/standby');
   await bus.kv.delete('ext/test/foh');
   await until(async () => (await bus.kv.fetch(`${key}/status`))?.state === 'playing', { timeout: LIMIT.playing, what: 'playing again' }).catch(fail);
