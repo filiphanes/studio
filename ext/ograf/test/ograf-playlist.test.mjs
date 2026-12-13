@@ -169,13 +169,13 @@ test('the Playlist graphic: timed, stepped and the same in a window that opens l
   await until(async () => (await shown(pageA)) === 'b.svg', { timeout: 4000, what: 'the timed advance to the second item' });
 
   // NEXT is a server step from where the list has got to; previous (the custom action with v_step) goes back.
-  await bus.request('command/ograf/nextStep', { renderer: 'main', key: 'pl' });
+  await bus.request('ograf/@command/nextStep', { renderer: 'main', key: 'pl' });
   await until(async () => (await shown(pageA)) === 'c.svg', { timeout: 3000, what: 'NEXT to the third item' });
   await until(async () => (await state())?.step === 2, { what: 'the step the graphic reported' });
-  await bus.request('ograf/custom', { renderer: 'main', key: 'pl', actionId: 'prev' });
+  await bus.request('ograf/@custom', { renderer: 'main', key: 'pl', actionId: 'prev' });
   await until(async () => (await shown(pageA)) === 'b.svg', { timeout: 3000, what: 'previous to the second item' });
   await until(async () => (await state())?.step === 1, { what: 'the step after previous' });
-  await bus.request('command/ograf/prevStep', { renderer: 'main', key: 'pl' });
+  await bus.request('ograf/@command/prevStep', { renderer: 'main', key: 'pl' });
   await until(async () => (await shown(pageA)) === 'a.svg', { timeout: 3000, what: 'the previous-step command' });
 
   // A second window opened now lands on the same item, and both wrap from the last item to the first.
@@ -236,7 +236,7 @@ test('the Playlist graphic: timed, stepped and the same in a window that opens l
   assert.match((await rdShown(pageB)).anim, /translateX\(100%\)>none/, 'the cue comes in with its own transition (slide)');
   await wait(2500);
   assert.equal((await rdShown(pageB))?.src, 'b.svg', 'a cue that waits for GO holds');
-  await bus.request('command/ograf/nextStep', { renderer: 'main', key: 'rd' });
+  await bus.request('ograf/@command/nextStep', { renderer: 'main', key: 'rd' });
   await until(async () => (await rdShown(pageB))?.src === 'a.svg', { timeout: 3000, what: 'NEXT wrapping to the first cue (the rundown loops)' });
   assert.deepEqual([...pageA.errors(), ...pageB.errors()], [], 'no page errors');
   pageA.close();

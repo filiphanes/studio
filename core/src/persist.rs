@@ -216,7 +216,9 @@ pub struct Persist {
     st: Arc<Mutex<State>>,
     /// Held for a whole save, so two saves never interleave their writes to one file.
     io: Arc<Mutex<()>>,
-    _watch: Arc<Mutex<Option<zenoh::pubsub::Subscriber<()>>>>,
+    /// The subscribers that follow the KV, by pattern: each persisted core prefix and each registered extension's
+    /// domain (`<id>/**`); None until start().
+    _watch: Arc<Mutex<Option<HashMap<String, zenoh::pubsub::Subscriber<()>>>>>,
 }
 
 impl Persist {
@@ -296,6 +298,11 @@ impl Persist {
 
     /// Puts an extension's saved keys back into the (memory-only) storage before its backend starts.
     pub async fn restore(&self, ext_id: &str) {
+        // An extension discovered after start (a rescan) is followed from now on; the values restored below are
+        // the ones its file holds, so their deliveries arm no save.
+        if let Err(e) = self.follow(&format!("{ext_id}/**")).await {
+            warn!("cannot follow {ext_id}/**: {e}");
+        }
         let prefix = format!("{ext_id}/");
         let candidates: Vec<(String, Bytes)> = {
             let st = self.st.lock().unwrap();
@@ -321,17 +328,38 @@ impl Persist {
         }
     }
 
-    /// Follows the KV after load, the default-layout seeding and the extensions' restore pass. Values are kept as
-    /// delivered: no JSON work happens on a delivery. Its own subscriber rather than `Kv::watch`, which copies every
-    /// value: the payload is read in place, and copied only for a saved key whose value changed.
+    /// The patterns persistence follows: the persisted core prefixes and every registered extension's domain. A
+    /// pattern never spans two domains (a watch on `**` would take in every stream and event).
+    fn patterns(&self) -> Vec<String> {
+        let mut out: Vec<String> = CORE_PERSIST.iter().map(|p| format!("{p}**")).collect();
+        out.extend(self.st.lock().unwrap().exts.keys().map(|id| format!("{id}/**")));
+        out
+    }
+
+    /// Follows the KV after load and the default-layout seeding, before the extensions start (each one's domain is
+    /// followed by `restore`). Values are kept as
+    /// delivered: no JSON work happens on a delivery. Its own subscribers rather than `Kv::watch`, which copies
+    /// every value: the payload is read in place, and copied only for a saved key whose value changed.
     pub async fn start(&self) -> anyhow::Result<()> {
+        self._watch.lock().unwrap().get_or_insert_with(HashMap::new);
+        for pattern in self.patterns() {
+            self.follow(&pattern).await?;
+        }
+        Ok(())
+    }
+
+    /// Subscribes to one pattern (once), when following has started.
+    async fn follow(&self, pattern: &str) -> anyhow::Result<()> {
+        if self._watch.lock().unwrap().as_ref().is_none_or(|subs| subs.contains_key(pattern)) {
+            return Ok(());
+        }
         let me = self.clone();
         let sub = self
             .kv
             .session
-            .declare_subscriber(self.kv.wire("**"))
+            .declare_subscriber(pattern.to_string())
             .callback(move |s| {
-                let Some(key) = me.kv.key_of(s.key_expr().as_str()) else { return };
+                let key = s.key_expr().as_str();
                 if s.kind() == SampleKind::Delete {
                     me.update(key, None);
                 } else {
@@ -340,7 +368,9 @@ impl Persist {
             })
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
-        *self._watch.lock().unwrap() = Some(sub);
+        if let Some(subs) = self._watch.lock().unwrap().as_mut() {
+            subs.entry(pattern.to_string()).or_insert(sub);
+        }
         Ok(())
     }
 
@@ -414,7 +444,10 @@ impl Persist {
     /// the files never depend on how far the watch got.
     pub async fn flush(&self) {
         let exts = self.st.lock().unwrap().exts.clone();
-        let current: BTreeMap<String, Vec<u8>> = self.kv.entries("**").await.into_iter().filter(|e| persisted(&e.key, &exts)).map(|e| (e.key, e.value)).collect();
+        let mut current: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for pattern in self.patterns() {
+            current.extend(self.kv.entries(&pattern).await.into_iter().filter(|e| persisted(&e.key, &exts)).map(|e| (e.key, e.value)));
+        }
         {
             let mut st = self.st.lock().unwrap();
             for shard in st.shards.values_mut() {

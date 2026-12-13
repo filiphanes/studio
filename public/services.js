@@ -3,8 +3,9 @@
  * expression, and a service is only a name for one session, the liveliness token svc/<name>/<session zid>, held
  * while the client serves something, or from announce() on for good. A deferred service (`deferred: true`, an
  * extension backend) declares it only at announce(): the token is then also the backend's ready signal. The router's admin space lists every queryable with the session that declared
- * it (@/<router>/router/queryable/<key> → { clients: [zid] }), so listServices joins the two; nothing else is
- * announced or counted.
+ * it (@/<router>/router/queryable/<key> → { clients: [zid] }), so listServices joins the two. A wildcard never
+ * reaches a verbatim chunk (`lyrics/@search`), and the admin space, itself served under a wildcard, never lists
+ * one; so with the token a service also answers `svc/<name>/<zid>/@endpoints` with the keys it serves.
  *
  *   const services = new Services({ name })
  *   services.attach(session, zid) / detach()          (on connect / disconnect; zid = the session's Zenoh ID)
@@ -31,7 +32,10 @@ export function replyError(err) {
   return Object.assign(new Error(typeof v === 'string' && v ? v : 'request failed'), { code: 500 });
 }
 
-const ADMIN_QUERYABLES = '@/*/router/queryable/**';
+// The admin space is served under …/queryable/**, so it never answers for a key with a verbatim chunk: those
+// come from the services' own lists.
+const ADMIN_QUERYABLES = ['@/*/router/queryable/**'];
+const ENDPOINT_LISTS = 'svc/*/*/@endpoints';
 /** A Zenoh id as text, without the leading zeros some spellings keep. */
 const zidText = (z) => String(z).toLowerCase().replace(/^0+/, '');
 
@@ -57,10 +61,12 @@ function collect(get, key, timeout) {
 
 /** Every service in the studio: its name, its session and the keys it serves (from the router's admin space). */
 export async function listServices(session, { timeout = 800 } = {}) {
-  const [tokens, queryables] = await Promise.all([
+  const [tokens, lists, ...admin] = await Promise.all([
     collect((k, o) => session.liveliness().get(k, o), 'svc/**', timeout),
-    collect((k, o) => session.get(k, o), ADMIN_QUERYABLES, timeout),
+    collect((k, o) => session.get(k, o), ENDPOINT_LISTS, timeout),
+    ...ADMIN_QUERYABLES.map((pattern) => collect((k, o) => session.get(k, o), pattern, timeout)),
   ]);
+  const queryables = admin.flat();
   const byZid = new Map(); // zid → [service]
   for (const t of tokens) {
     const [, name, id] = String(t.keyexpr()).split('/');
@@ -69,6 +75,13 @@ export async function listServices(session, { timeout = 800 } = {}) {
     const list = byZid.get(zidText(id));
     if (list) list.push(svc);
     else byZid.set(zidText(id), [svc]);
+  }
+  const add = (svc, key) => svc && !svc.endpoints.some((e) => e.key === key) && svc.endpoints.push({ key });
+  for (const r of lists) {
+    const [, name, id] = String(r.keyexpr()).split('/');
+    const keys = decode(r.payload().toBytes(), r.encoding());
+    const svc = (byZid.get(zidText(id)) ?? []).find((s) => s.name === name);
+    for (const key of Array.isArray(keys) ? keys : []) if (typeof key === 'string') add(svc, key);
   }
   for (const r of queryables) {
     const key = String(r.keyexpr()).split('/').slice(4).join('/'); // @/<router>/router/queryable/<key>
@@ -161,9 +174,20 @@ export class Services {
   }
 
   _name(session) {
-    return (this._token ??= session
-      .liveliness()
-      .declareToken(this.tokenKey)
+    const listing = () =>
+      session
+        .declareQueryable(`${this.tokenKey}/@endpoints`, {
+          handler: (query) => {
+            const { data, encoding } = encodePayload([...this._endpoints].map((ep) => ep.key));
+            query
+              .reply(`${this.tokenKey}/@endpoints`, data, { encoding })
+              .catch(() => {})
+              .finally(() => query.finalize().catch(() => {}));
+          },
+        })
+        .catch(() => null);
+    return (this._token ??= Promise.all([session.liveliness().declareToken(this.tokenKey), listing()])
+      .then(([token, list]) => ({ undeclare: () => Promise.all([token.undeclare(), list?.undeclare()]) }))
       .catch((err) => {
         console.error(`[bus] service "${this.name}": ${err.message}`);
         if (this._session === session) this._token = null;

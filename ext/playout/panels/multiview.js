@@ -2,7 +2,7 @@
  * Playout Multiview panel: one view for switching.
  *
  * The **Channel** view is the WHEP picture of a multiview channel with hit regions for its cells, and a layout
- * editor that runs `command/playout/grid`; a cell click stages its producer on the target layer, a double-click
+ * editor that runs `playout/@command/grid`; a cell click stages its producer on the target layer, a double-click
  * cuts it. The **Inputs** view is the switching multiview: one live WHEP preview per `playout/input/<i>` (`input/<i>`
  * is a WHEP target of its own), in operator order, with the input's status and a red/green bar for the target
  * layer's program/next. A card click stages the input on the target layer, a double-click cuts it.
@@ -653,7 +653,7 @@ export function mount(el, ctx) {
   }
 
   /**
-   * Compose every input into the dedicated GStreamer multiview channel (`command/playout/multiview`), then show
+   * Compose every input into the dedicated GStreamer multiview channel (`playout/@command/multiview`), then show
    * that channel: its `view` page and any stream output all carry the same one composed picture.
    */
   async function composeInputs() {

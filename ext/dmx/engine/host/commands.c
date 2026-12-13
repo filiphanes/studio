@@ -1,5 +1,5 @@
-/* commands.c — set/dmx/<key>, command/dmx/<id>, the dmx/shows and
- * dmx/import queries, show files (see host.h).
+/* commands.c — set/dmx/<key>, dmx/@command/<id>, the dmx/@shows and
+ * dmx/@import queries, show files (see host.h).
  *
  * A set request (docs/MESH.md "Rule 1") carries the value as its payload
  * (none: null), `delete` or `expect=<revision>` as selector parameters; the
@@ -23,7 +23,8 @@
 
 /* ── replies ────────────────────────────────────────────────────────── */
 
-static void reply_json(z_owned_query_t *q, const char *json)
+/* A reply on `at` (a key of ours, namespaced here) or, when NULL, on the query's own key. */
+static void reply_json_at(z_owned_query_t *q, const char *at, const char *json)
 {
     z_owned_bytes_t payload;
     z_bytes_copy_from_str(&payload, json);
@@ -32,9 +33,17 @@ static void reply_json(z_owned_query_t *q, const char *json)
     z_query_reply_options_t opts;
     z_query_reply_options_default(&opts);
     opts.encoding = z_move(enc);
-    if (z_query_reply(z_loan(*q), z_query_keyexpr(z_loan(*q)), z_move(payload), &opts) < 0)
+    char nk[256];
+    z_view_keyexpr_t ke;
+    if (at) {
+        ns_key(nk, sizeof nk, at);
+        if (z_view_keyexpr_from_str(&ke, nk) < 0) { LOG("reply key %s", nk); z_drop(z_move(payload)); return; }
+    }
+    if (z_query_reply(z_loan(*q), at ? z_loan(ke) : z_query_keyexpr(z_loan(*q)), z_move(payload), &opts) < 0)
         LOG("reply failed");
 }
+
+static void reply_json(z_owned_query_t *q, const char *json) { reply_json_at(q, NULL, json); }
 
 static void reply_err(z_owned_query_t *q, int code, const char *message)
 {
@@ -333,17 +342,17 @@ static int id_in(const dmx_id_t *ids, int n, dmx_id_t id)
 static void q_import(result_t *r, yyjson_val *arg)
 {
     const char *file = jstr(arg, "file", NULL);
-    if (!file || !*file) return fail(r, 400, "dmx/import: { file } is required");
+    if (!file || !*file) return fail(r, 400, "dmx/@import: { file } is required");
     const char *base = file;
     if (!strncmp(base, "/files/dmx/", 11)) base += 11;
     if (!strncmp(base, "gdtf/", 5)) base += 5;
     if (strstr(base, "..") || strchr(base, '/') || strchr(base, '\\'))
-        return fail(r, 400, "dmx/import: \"%s\" is not a file in files/dmx/gdtf/", file);
+        return fail(r, 400, "dmx/@import: \"%s\" is not a file in files/dmx/gdtf/", file);
     char path[2048];
     snprintf(path, sizeof path, "%s/dmx/gdtf/%s", H.files_dir, base);
     size_t len = 0;
     char *zip = read_file(path, &len);
-    if (!zip) return fail(r, 404, "dmx/import: no file gdtf/%s", base);
+    if (!zip) return fail(r, 404, "dmx/@import: no file gdtf/%s", base);
 
     dmx_show_t *S = tree_show(H.tree);
     static dmx_id_t fam0[CAP_FAMILIES], ct0[CAP_CHTYPES], ft0[CAP_FT];
@@ -357,7 +366,7 @@ static void q_import(result_t *r, yyjson_val *arg)
     char err[300];
     if (gdtf_import(S, (const unsigned char *)zip, len, NULL, &res, err, sizeof err) != 0) {
         free(zip);
-        return fail(r, 422, "dmx/import %s: %s", base, err);
+        return fail(r, 422, "dmx/@import %s: %s", base, err);
     }
     for (int w = 0; w < res.n_warnings; w++) LOG("import %s: %s", base, res.warnings[w]);
     tree_mark_structural(H.tree);
@@ -465,6 +474,14 @@ static void set_request(result_t *r, const char *key, const char *params, const 
 void cmd_handle(const char *key, const char *params, const char *payload, size_t len, z_owned_query_t *q)
 {
     result_t r = { 0, "", NULL };
+    if (!strncmp(key, "svc/", 4) && strstr(key, "/@endpoints")) {
+        /* asked with wildcards for every service: the reply names this service's own key */
+        char list[4096], at[96];
+        snprintf(at, sizeof at, "svc/dmx/%s/@endpoints", H.svc_id);
+        if (host_endpoints(list, sizeof list) < 0) reply_err(q, 500, "endpoint list too long");
+        else reply_json_at(q, at, list);
+        return;
+    }
     if (!strncmp(key, "set/", 4)) {
         set_request(&r, key + 4, params, payload, len);
         if (r.code) reply_err(q, r.code, r.message);
@@ -479,8 +496,8 @@ void cmd_handle(const char *key, const char *params, const char *payload, size_t
     }
     yyjson_val *arg = in ? yyjson_doc_get_root(in) : NULL;
     yyjson_doc *checked = NULL;
-    if (!strncmp(key, "command/dmx/", 12)) {
-        const char *id = key + 12;
+    if (!strncmp(key, "dmx/@command/", 13)) {
+        const char *id = key + 13;
         yyjson_val *schema = schema_command_input(id);
         if (schema) {
             yyjson_doc *nul = NULL;
@@ -501,8 +518,8 @@ void cmd_handle(const char *key, const char *params, const char *payload, size_t
         else if (!strcmp(id, "save")) cmd_save(&r, arg);
         else if (!strcmp(id, "load")) cmd_load(&r, arg);
         else fail(&r, 404, "%s: no such command", key);
-    } else if (!strcmp(key, "dmx/shows")) q_shows(&r);
-    else if (!strcmp(key, "dmx/import")) q_import(&r, arg);
+    } else if (!strcmp(key, "dmx/@shows")) q_shows(&r);
+    else if (!strcmp(key, "dmx/@import")) q_import(&r, arg);
     else fail(&r, 404, "%s: not served", key);
     if (checked) yyjson_doc_free(checked);
 done:

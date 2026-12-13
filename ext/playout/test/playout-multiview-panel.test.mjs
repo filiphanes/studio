@@ -1,7 +1,7 @@
 /**
  * Browser test of the playout Multiview panel, over CDP with headless Chromium. A scratch
  * hub serves a seeded multiview channel and a layout with the panel; a real bus client asserts that a click on a
- * cell writes the target layer's `next`, that Build runs `command/playout/grid`, and that overlay.html draws the
+ * cell writes the target layer's `next`, that Build runs `playout/@command/grid`, and that overlay.html draws the
  * labels and the clock. No GStreamer engine is started: the WHEP preview stays black, which is the offline path
  * the panel must survive.
  *
@@ -156,7 +156,7 @@ test(
     await until(() => bus.status === 'online', { what: 'bus' });
     await until(async () => (await bus.kv.fetch('ext/playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
     const commandsReady = await until(
-      () => bus.request('command/playout/clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false),
+      () => bus.request('playout/@command/clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false),
       { timeout: 12_000, interval: 300, what: 'playout commands' },
     ).catch(() => false);
     t.diagnostic(commandsReady ? 'playout commands are served: CUT is exercised' : 'playout commands are not served: the double-click check is skipped');

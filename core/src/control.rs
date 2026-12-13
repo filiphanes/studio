@@ -1,4 +1,5 @@
-//! The service "studio-hub" (queryables; named by the liveliness token svc/studio-hub/<zid>): a thin adapter from requests to the
+//! The service "studio-hub" (queryables; named by the liveliness token svc/studio-hub/<zid> once every storage is up,
+//! hub.rs): a thin adapter from requests to the
 //! manager's operations, and the hub clock. Replies are JSON; failures are error replies { message, code } (400 bad
 //! payload, 404, 500).
 //!
@@ -45,7 +46,7 @@ fn id_of(r: &Request) -> String {
 }
 
 pub async fn add_control_service(m: Arc<Manager>) -> anyhow::Result<Arc<Service>> {
-    let svc = Service::new(m.session.clone(), "studio-hub").await?;
+    let svc = Service::new(m.session.clone());
 
     let by_id = |op: &'static str| {
         let m = m.clone();

@@ -6,7 +6,7 @@
  *
  *   schemaFor('media/program/volume')    → { extId: 'media', kind: 'kv', pattern, schema } | null  (a property)
  *   commandSchemaFor('media.playPause')  → { extId: 'media', kind: 'command', pattern, schema, def } | null (its input)
- *   busSchemaFor('playout/main/meter')   → { extId: 'playout', kind: 'bus', pattern, schema } | null (a stream)
+ *   busSchemaFor('playout/main/@meter')   → { extId: 'playout', kind: 'bus', pattern, schema } | null (a stream)
  *   linkRecords()                        → read-only records whose fields can feed another extension's links
  *   linkTargets(kv)                      → those records resolved to concrete keys (the link menu's suggestions)
  *   schemaT(extId)                       → (key, params) => translated label in the owner's catalog
@@ -74,7 +74,7 @@ export function linkTargets(kv) {
     const translate = schemaT(rec.extId);
     const title = extensionTitle(rec.extId);
     return recordKeys(kv, rec).map(({ key, channel }) => ({
-      liveKey: `kv/${key}`,
+      liveKey: key,
       label: rec.pattern.includes('*') && channel?.name ? `${title} · ${channel.name}` : title,
       fields: rec.fields.map((f) => {
         const label = f.titleKey ? translate(f.titleKey) : null; // a derived key may have no catalog entry

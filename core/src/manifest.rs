@@ -17,10 +17,13 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-/// The top-level namespaces the core owns: an extension id is its own top-level namespace (<id>/… keys,
-/// files/<id>, event/<id>/…), so it may not be one of these.
-const RESERVED: [&str; 17] =
-    ["channel", "command", "config", "event", "ext", "files", "hub", "keymap", "kv", "layout", "panel", "presence", "shared", "studio", "svc", "timer", "bus"];
+/// The top-level namespaces the core owns: an extension id is its own top-level namespace (<id>/… keys, its
+/// domain's storage, files/<id>, event/<id>/…), so it may not be a core domain or a reserved namespace
+/// (docs/MESH.md "Rule 2") or one of these.
+const RESERVED: [&str; 22] = [
+    "bus", "channel", "clock", "command", "config", "event", "ext", "files", "hub", "keymap", "kv", "layout", "lead", "node", "palette", "panel",
+    "presence", "set", "shared", "studio", "svc", "timer",
+];
 
 static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[a-z0-9][a-z0-9_-]{0,63}$").unwrap());
 static HTTP_PREFIX_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/[\w./-]+$").unwrap());

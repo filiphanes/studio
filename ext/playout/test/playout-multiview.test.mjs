@@ -129,8 +129,8 @@ async function startBackend(seed = {}) {
       await settle();
     },
     async run(command, arg) {
-      const fn = served.get(`command/playout/${command}`);
-      assert.ok(fn, `command/playout/${command} is served`);
+      const fn = served.get(`playout/@command/${command}`);
+      assert.ok(fn, `playout/@command/${command} is served`);
       const result = await fn(arg);
       await settle();
       return result;

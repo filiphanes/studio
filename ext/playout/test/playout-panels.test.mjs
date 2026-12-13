@@ -94,7 +94,7 @@ test(
     // The panels, commands and schemas follow the extension's enabled state; the backend's own wiring
     // may still be landing, so the command-driven checks below are skipped when it is not serving yet.
     const commandsReady = await until(
-      () => bus.request('command/playout/clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false),
+      () => bus.request('playout/@command/clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false),
       { timeout: 12_000, interval: 300, what: 'playout commands' },
     ).catch(() => false);
     t.diagnostic(commandsReady ? 'playout commands are served: AUTO, CUT and the T-bar are exercised' : 'playout commands are not served yet: command checks skipped');

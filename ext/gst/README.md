@@ -40,7 +40,7 @@ rewrite the Channel or its consumers. Sources with no audio get live silence, so
 black filler, so every `intersrc` a channel holds has a producer on the other end. Producers and Consumers link
 their named `in_v`/`in_a` entry elements; a Consumer with a `mount` is served by the engine's RTSP server instead
 of running.
-The engine also serves WHEP (`gst/webrtc/offer|close`) on consumers that end in tees `t`/`ta`, and publishes
+The engine also serves WHEP (`gst/@webrtc/offer|close`) on consumers that end in tees `t`/`ta`, and publishes
 `gst/status` (capabilities, GPU, clock), `gst/devices`, the channel meter frames and loudness JSON.
 
 The extension ships **disabled** (`"enabled": false`): machines without GStreamer stay untouched until an
@@ -178,14 +178,14 @@ seek plan, the loop wrap and the held limit (`src/transport.rs`).
 
 ## Meters, status and delivery
 
-- **Meter** (`meter`, the bus key of the packed frame on a Channel spec; playout names it `playout/<c>/meter`): every element the engine lists must be a `level`; the
+- **Meter** (`meter`, the bus key of the packed frame on a Channel spec; playout names it `playout/<c>/@meter`): every element the engine lists must be a `level`; the
   builder sets `post-messages=true` and `interval=40 ms`. The channel's bus watch keeps each element's last
   levels and publishes one frame every 40 ms while any of them has posted in the last 120 ms (then one silent
   frame): `[peakL, peakR, rmsL, rmsR]` per element, in order, each `round(clamp((dB + 60) / 60, 0, 1) × 255)`,
   silence and NaN as 0, mono reading channel 0 for both sides. `Channel::meter_spec` lists one `lv_<layer>` per
   layer, then `master_level`. Meters of a mounted Consumer are not collected (the RTSP server owns that
   pipeline's bus).
-- **Loudness** (`loudness`, the bus key of the loudness JSON on a Channel spec; playout names it `playout/<c>/loudness`, when the element exists): the channel's `stromdsp-meter` (`mmeter`) posts
+- **Loudness** (`loudness`, the bus key of the loudness JSON on a Channel spec; playout names it `playout/<c>/@loudness`, when the element exists): the channel's `stromdsp-meter` (`mmeter`) posts
   its message on the channel's bus and the engine publishes the loudness JSON shape (below).
 - **Status:** a unit's `/status` is the whole story: its state, the error message, and `eos: true` once a
   source has ended (playout takes the auto `next` from that edge). Errors and warnings from a pipeline's bus are
@@ -554,7 +554,7 @@ that key (`momentary`, `shortTerm`, `integrated`, `range`, `truePeak`, `samplePe
 `channels`, `time` on the hub clock; silence stays −200). The element's `interval` property must be set at
 construction (`channel.rs` sets it when it makes `mmeter`); setting it again after the element is created
 deadlocks in the plugin, so `configure_meters` only checks the declaration. Playout names the key
-`playout/<c>/loudness`. The broadcast processor adds 269 frames in `standard` mode at 48 kHz (5.60 ms, 257 at
+`playout/<c>/@loudness`. The broadcast processor adds 269 frames in `standard` mode at 48 kHz (5.60 ms, 257 at
 44.1 kHz, 133 in `low` mode); the channel budget is one frame at the channel rate (20 ms at 50p).
 
 **License:** `MIT OR Apache-2.0`, copyright © 2026 Eyevinn Technology. Both license texts are in
@@ -586,18 +586,18 @@ own) is the only thing that builds and runs it, in that Producer's or Consumer's
 
 ## WebRTC (WHEP)
 
-**Result: PASS (engine + playout + a headless browser).** The engine serves `gst/webrtc/offer` and
-`gst/webrtc/close`; playout's `/playout/whep` mount writes a `gst/consumer/wr=<target>` Consumer, keeps the
+**Result: PASS (engine + playout + a headless browser).** The engine serves `gst/@webrtc/offer` and
+`gst/@webrtc/close`; playout's `/playout/whep` mount writes a `gst/consumer/wr=<target>` Consumer, keeps the
 session table and removes the Consumer 10 s after its last viewer; `ext/playout/view.html?channel=…`
 plays a channel through it. The browser test
 (`ext/playout/test/playout-whep-browser.test.mjs`, scratch hub, Brave headless, 1920×1080p50 channel) saw
 `currentTime` advance, `framesDecoded` grow, `DELETE` answer 200 then 404, and the `gst/consumer/wr` key gone
 after the grace period. No glass-to-glass latency is claimed for the service.
 
-**Service.** `src/webrtc.rs` declares two queryables, `gst/webrtc/offer` and `gst/webrtc/close`, and the service's liveliness token `svc/gst/<zid>` (the session's Zenoh ID). Each hub's engine declares the same queryables; a query is answered by the first reply, whichever hub's engine sends it:
+**Service.** `src/webrtc.rs` declares two queryables, `gst/@webrtc/offer` and `gst/@webrtc/close`, and the service's liveliness token `svc/gst/<zid>` (the session's Zenoh ID). Each hub's engine declares the same queryables; a query is answered by the first reply, whichever hub's engine sends it:
 
-- `gst/webrtc/offer` `{ graph, video: "t", audio?: "ta", sdp }` → `{ session, sdp }`;
-- `gst/webrtc/close` `{ session }` → `{ released }` (idempotent; playout turns an unknown id into 404).
+- `gst/@webrtc/offer` `{ graph, video: "t", audio?: "ta", sdp }` → `{ session, sdp }`;
+- `gst/@webrtc/close` `{ session }` → `{ released }` (idempotent; playout turns an unknown id into 404).
 
 The engine publishes each running Consumer's pipeline and element map to a shared `Registry` after a
 build, and forgets it when the Consumer is torn down, rebuilt, idled or fails. A request finds the

@@ -67,13 +67,13 @@ test('dmx: a cue fired 200 ms before a hub crash stays on stage', { timeout: 120
   await until(async () => (await bus.kv.fetch('dmx/status'))?.compiled === true, { what: `compiled\n${hub.log()}` });
 
   // Cue 1, long enough ago that any save interval has written it.
-  await bus.request('command/dmx/go', null);
+  await bus.request('dmx/@command/go', null);
   await until(() => dimmer() === 127 || dimmer() === 128, { what: `cue 1 on stage (${dimmer()})` });
   await wait(3000);
 
   // Cue 2, and the hub dies 200 ms later.
   const taken = Date.now();
-  await bus.request('command/dmx/go', null);
+  await bus.request('dmx/@command/go', null);
   await until(() => dimmer() === 255, { timeout: 2000, what: `cue 2 on stage (${dimmer()})` });
   await wait(Math.max(0, taken + 200 - Date.now()));
   bus.close();

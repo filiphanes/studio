@@ -1,4 +1,4 @@
-//! The hub's KV from the engine's side: the Zenoh storage at kv/** (the fixed storage subtree),
+//! The hub's KV from the engine's side: the hub's storage of the gst domain (gst/**, one storage per domain),
 //! reached through the engine's own Zenoh session (`Bus`). `watch` delivers the current values of a key pattern
 //! and then every change, in order, to one consumer. `put_json` writes the engine's own keys, and `write_all`
 //! applies the engine's KV writes and its bus messages. The engine keeps one copy: the last value of each key it
@@ -22,10 +22,7 @@ use zenoh::qos::{CongestionControl, Priority};
 use zenoh::query::{ConsolidationMode, QueryTarget};
 use zenoh::sample::{Sample, SampleKind};
 
-/// The KV storage's subtree (the hub's storage_manager storage is on kv/**).
-const KV: &str = "kv";
-
-/// The engine's Zenoh session and the KV subtree. Cheap to clone.
+/// The engine's Zenoh session. Cheap to clone.
 #[derive(Clone)]
 pub struct Bus {
     pub session: zenoh::Session,
@@ -44,22 +41,13 @@ impl Bus {
             "scouting": { "multicast": { "enabled": false }, "gossip": { "enabled": false } },
         });
         // The session namespace: keys are prefixed with it on the wire and stripped on receipt, so the
-        // engine's own keys (gst/…, kv/…) never contain it.
+        // engine's own keys (gst/…) never contain it.
         if let Some(ns) = &namespace {
             config["namespace"] = serde_json::json!(ns);
         }
         let config = zenoh::Config::from_json5(&config.to_string()).map_err(|err| anyhow::anyhow!("zenoh config: {err}"))?;
         let session = zenoh::open(config).await.map_err(|err| anyhow::anyhow!("{err}"))?;
         Ok(Self { session, written: Arc::default() })
-    }
-
-    /// The wire key of a KV key or pattern.
-    pub fn wire(&self, key: &str) -> String {
-        format!("{KV}/{key}")
-    }
-
-    fn key_of<'a>(&self, wire: &'a str) -> Option<&'a str> {
-        wire.strip_prefix(KV).and_then(|rest| rest.strip_prefix('/'))
     }
 
     /// The first reply to a get on `key` (a queryable such as `hub/time`), as JSON.
@@ -115,11 +103,11 @@ fn revision_of(sample: &Sample) -> u64 {
 /// meanwhile follow the stored ones, so nothing falls between; a sample older than what a key already
 /// delivered is dropped. A watch that ends is returned as an error.
 pub async fn watch(bus: Bus, pattern: &str, events: mpsc::UnboundedSender<Event>) -> anyhow::Result<()> {
-    let wire = bus.wire(pattern);
+    let wire = pattern;
     let (live_tx, mut live) = mpsc::unbounded_channel::<Sample>();
     let _subscriber = bus
         .session
-        .declare_subscriber(&wire)
+        .declare_subscriber(wire)
         .callback(move |sample| {
             let _ = live_tx.send(sample);
         })
@@ -127,7 +115,7 @@ pub async fn watch(bus: Bus, pattern: &str, events: mpsc::UnboundedSender<Event>
         .map_err(|err| anyhow::anyhow!("cannot subscribe to {wire}: {err}"))?;
     let replies = bus
         .session
-        .get(&wire)
+        .get(wire)
         .target(QueryTarget::BestMatching)
         .consolidation(ConsolidationMode::None)
         .timeout(Duration::from_secs(10))
@@ -144,7 +132,7 @@ pub async fn watch(bus: Bus, pattern: &str, events: mpsc::UnboundedSender<Event>
     stored.sort_by_key(revision_of);
     let mut last: HashMap<String, u64> = HashMap::new();
     let emit = |sample: Sample, last: &mut HashMap<String, u64>| -> bool {
-        let Some(key) = bus.key_of(sample.key_expr().as_str()).map(str::to_string) else { return true };
+        let key = sample.key_expr().as_str().to_string();
         let revision = revision_of(&sample);
         if last.get(&key).is_some_and(|seen| *seen >= revision) {
             return true;
@@ -194,7 +182,7 @@ pub async fn put_json(bus: &Bus, key: &str, value: &serde_json::Value) -> anyhow
 async fn put_raw(bus: &Bus, key: &str, value: &serde_json::Value) -> anyhow::Result<u64> {
     let ts = bus.session.new_timestamp();
     bus.session
-        .put(bus.wire(key), value.to_string())
+        .put(key, value.to_string())
         .encoding(Encoding::APPLICATION_JSON)
         .congestion_control(CongestionControl::Block)
         .timestamp(ts)
@@ -302,7 +290,7 @@ async fn write_key(bus: &Bus, key: &str, value: Option<&serde_json::Value>) -> a
         None => {
             let mut written = bus.written.lock().await;
             let ts = bus.session.new_timestamp();
-            bus.session.delete(bus.wire(key)).timestamp(ts).await.map_err(|err| anyhow::anyhow!("{err}"))?;
+            bus.session.delete(key).timestamp(ts).await.map_err(|err| anyhow::anyhow!("{err}"))?;
             written.remove(key);
             Ok(ts.get_time().as_u64())
         }

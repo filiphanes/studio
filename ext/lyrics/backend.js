@@ -1,7 +1,7 @@
 /**
  * Lyrics backend over the LenVerse song library and setlists (config paths, LYRICS_ROOT override).
- * Requests: lyrics/search, suggest, lists, setlists, folders, folder, upload, rename, delete. Parameters:
- * lyrics/song|index|blank. Outputs: lyrics/current|live. Commands: command/lyrics/next|prev|blank|clear.
+ * Requests: lyrics/@search, suggest, lists, setlists, folders, folder, upload, rename, delete. Parameters:
+ * lyrics/song|index|blank. Outputs: lyrics/current|live. Commands: lyrics/@command/next|prev|blank|clear.
  * Events: event/lyrics/error; event/lyrics/renamed { address: 'lyrics/song', from, to, folder } (a cue that loads the
  * song follows it: the Rundown rewrites the value), event/lyrics/deleted { path, folder }.
  * Library layout and parameters: ext/lyrics/README.md.
@@ -429,7 +429,7 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
     rename: (d) => rename(d),
     delete: (d) => remove(d),
   };
-  for (const [op, fn] of Object.entries(requests)) bus.serve(`lyrics/${op}`, fn);
+  for (const [op, fn] of Object.entries(requests)) bus.serve(`lyrics/@${op}`, fn);
 
   // Reindex when the library changes.
   const watchers = [];

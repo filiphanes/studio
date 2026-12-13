@@ -759,7 +759,7 @@ export async function activate(ctx) {
     stingerEvent(token, 'played');
   }
   /**
-   * `command/playout/stinger`: check the record's clip, stage its `beneath` on the program layer, play the clip
+   * `playout/@command/stinger`: check the record's clip, stage its `beneath` on the program layer, play the clip
    * on the reserved top layer, then plan the cut and the clear from the clip's live duration and origin. Returns
    * once the clip is on air (the cut and the clear run on timers).
    */
@@ -897,7 +897,7 @@ export async function activate(ctx) {
       setSnapshot('gst/devices', Array.isArray(value) ? value : [], finite(meta?.updated) ?? now());
       scheduleSync();
     }),
-    // The Media extension's channel records: the input picker's catalog (`playout/schema`) and the Inputs
+    // The Media extension's channel records: the input picker's catalog (`playout/@schema`) and the Inputs
     // Inspector read them; a media input itself follows `media/<ch>/live`, which the `*/live` watches below carry.
     kv.watch('channel/media/*', (key, value, meta) => setSnapshot(key, value, finite(meta?.updated) ?? now())),
     // A media input follows a Media channel's live record (a key outside playout): keep it in the snapshot.
@@ -1113,7 +1113,7 @@ export async function activate(ctx) {
    */
   async function runGrid(arg) {
     const bad = gridProblem(arg);
-    if (bad) throw Object.assign(new Error(`command/playout/grid: ${bad.message}`), { code: bad.code });
+    if (bad) throw Object.assign(new Error(`playout/@command/grid: ${bad.message}`), { code: bad.code });
     const c = arg.channel;
     const rects = layoutCells(arg.layout);
     const cells = rects.map((_, i) => arg.cells[i] ?? null);
@@ -1226,7 +1226,7 @@ export async function activate(ctx) {
   };
   const commandStop = ctx.commands?.registerAll ? await ctx.commands.registerAll(commandRuns) : null;
 
-  // ── playout/schema: the pickers' ids and the producer fields per type (x-ui.remote) ──
+  // ── playout/@schema: the pickers' ids and the producer fields per type (x-ui.remote) ──
   const schemaState = () => {
     const inputs = [...snapshot]
       .filter(([key]) => /^playout\/input\/[^\/]+$/.test(key))
@@ -1246,10 +1246,10 @@ export async function activate(ctx) {
       .map(([key, entry]) => [key.split('/')[2], entry.value]);
     return { inputs, channels: [...channels], devices, layers: byLayer, media };
   };
-  const stopSchema = bus.serve('playout/schema', (req) => schemaReply(manifest, req, schemaState()));
+  const stopSchema = bus.serve('playout/@schema', (req) => schemaReply(manifest, req, schemaState()));
   await stopSchema.ready;
 
-  // ── WHEP: the hub's /playout/whep mount → a `playout=wr=<target>` graph → gst/webrtc/offer ──
+  // ── WHEP: the hub's /playout/whep mount → a `playout=wr=<target>` graph → gst/@webrtc/offer ──
   // The primitive status is in the snapshot (the `gst/*/status` watch above); a request waits for it,
   // because the engine builds a graph a moment after the key is written.
   async function waitForGraph(id, timeout = 4000) {
@@ -1311,7 +1311,7 @@ export async function activate(ctx) {
   const stopHttp =
     typeof bus.serve === 'function'
       ? bus.serve(
-          'ext/playout/http',
+          'ext/playout/@http',
           handle(whepRoutes(whep), (err, req) => {
             const status = typeof err?.status === 'number' ? err.status : 500;
             if (status >= 500) warn(`playout: WHEP ${req.method} ${req.path}: ${err.message}`);

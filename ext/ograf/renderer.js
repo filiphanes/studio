@@ -11,7 +11,7 @@
  *
  * The layer list comes from the renderer's KV keys (`channel/ograf/<id>` and `ograf/<id>/<source>/…`, assembled by
  * ./state.js; reconnects and late joiners rebuild from them, and a burst of writes is applied once). Graphic
- * methods arrive as requests on `ograf/renderer/<id>/exec` and are run in order per GraphicInstance, after
+ * methods arrive as requests on `ograf/renderer/<id>/@exec` and are run in order per GraphicInstance, after
  * load() has resolved, as the OGraf spec requires. Removing a source removes the element and calls dispose().
  */
 import { BusClient } from '/bus-client.js';
@@ -19,7 +19,6 @@ import { mediaKindOfFile } from '@studio/media-channel';
 import { MediaFollower } from '@studio/media-follower';
 import { playMedia } from '@studio/media-play';
 import { liveChannelOfLink, watchRendererState } from './state.js';
-import { kvKeyOf } from '@studio/keyexpr';
 import { parseLink } from '@studio/link';
 
 const q = new URLSearchParams(location.search);
@@ -212,7 +211,7 @@ if (thumbId) {
   hubClock = () => bus.now();
   const infos = new Map(); // graphicId → Promise<{ mainUrl, stepCount }>
   const info = (graphicId) => {
-    if (!infos.has(graphicId)) infos.set(graphicId, bus.request('ograf/graphic', { graphicId }, { timeout: 8000 }).catch((err) => (infos.delete(graphicId), Promise.reject(err))));
+    if (!infos.has(graphicId)) infos.set(graphicId, bus.request('ograf/@graphic', { graphicId }, { timeout: 8000 }).catch((err) => (infos.delete(graphicId), Promise.reject(err))));
     return infos.get(graphicId);
   };
   let state = null;
@@ -327,9 +326,7 @@ if (thumbId) {
   }
   function watchChannel(liveKey) {
     if (!liveKey || liveOffs.has(liveKey)) return;
-    // The link names a wire key (kv/...); the KV client speaks keys under its own subtree.
-    const key = kvKeyOf(liveKey) ?? liveKey;
-    liveOffs.set(liveKey, bus.kv.watch(key, (_k, v) => {
+    liveOffs.set(liveKey, bus.kv.watch(liveKey, (_k, v) => {
       if (v === undefined) mediaLive.delete(liveKey);
       else mediaLive.set(liveKey, v);
       requestSync();
@@ -440,9 +437,9 @@ if (thumbId) {
   // Every renderer page — the OBS output and the Preview/Compositor panels — executes and answers the
   // backend's method requests: the first reply wins, every page runs the method (each page is its own queryable),
   // and previews keep working when no output page is connected at all. Presence likewise: any page counts.
-  bus.serve(`ograf/renderer/${rid}/exec`, exec);
+  bus.serve(`ograf/renderer/${rid}/@exec`, exec);
   bus.subscribe('event/ograf/graphics', () => infos.clear());
-  bus.on('status', (st) => st === 'online' && bus.publish(`ograf/renderer/${rid}/hello`)); // presence for the backend
+  bus.on('status', (st) => st === 'online' && bus.publish(`ograf/renderer/${rid}/@hello`)); // presence for the backend
   requestSync();
   bus.connect();
 }

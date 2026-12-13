@@ -1,11 +1,12 @@
-//! The hub's handle on the KV: the memory storage at kv/** behind the hub's own Zenoh session. Everything
-//! in the studio (browsers, backends, the REST plugin, any Zenoh client) reads, writes and watches the same keys
-//! with plain get/put/delete/subscribe; the hub keeps no copy. Values are JSON (Zenoh encoding application/json).
+//! The hub's handle on the KV: the memory storages of each domain (router.rs) behind the hub's own Zenoh session.
+//! The wire key is the KV key (`lyrics/index`): everything in the studio (browsers, backends, the REST plugin, any
+//! Zenoh client) reads, writes and watches the same keys with plain get/put/delete/subscribe; the hub keeps no
+//! copy. Values are JSON (Zenoh encoding application/json). A pattern spans one domain at most: `**` would also
+//! reach the `set/…` and hub queryables.
 //!
 //! A revision is the sample's timestamp (NTP64, stamped by its writer's hybrid logical clock) as a decimal string.
 //! The hub writes only its own records (`ext/<id>`, built-in layouts) and the startup restore; it never writes on a
 //! client's behalf (docs/MESH.md "Rule 1").
-use crate::config::KV_PREFIX;
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 use std::time::Duration;
@@ -43,21 +44,12 @@ impl Kv {
         Kv { session }
     }
 
-    pub fn wire(&self, key: &str) -> String {
-        format!("{KV_PREFIX}/{key}")
-    }
-
-    /// The KV key of a wire key (None when outside the KV prefix).
-    pub fn key_of<'a>(&self, wire: &'a str) -> Option<&'a str> {
-        wire.strip_prefix(KV_PREFIX).and_then(|r| r.strip_prefix('/'))
-    }
-
     /// Every current entry matching a KV pattern, read from the storage.
     pub async fn entries(&self, pattern: &str) -> Vec<Entry> {
         let mut out = Vec::new();
         let Ok(replies) = self
             .session
-            .get(self.wire(pattern))
+            .get(pattern)
             .target(QueryTarget::BestMatching)
             .consolidation(ConsolidationMode::None)
             .timeout(Duration::from_secs(5))
@@ -70,9 +62,7 @@ impl Kv {
                 if s.kind() != SampleKind::Put {
                     continue;
                 }
-                if let Some(key) = self.key_of(s.key_expr().as_str()) {
-                    out.push(Entry { key: key.to_string(), value: s.payload().to_bytes().to_vec(), encoding: s.encoding().clone() });
-                }
+                out.push(Entry { key: s.key_expr().as_str().to_string(), value: s.payload().to_bytes().to_vec(), encoding: s.encoding().clone() });
             }
         }
         out
@@ -96,7 +86,7 @@ impl Kv {
     pub async fn put_raw(&self, key: &str, json: Vec<u8>) -> Result<String> {
         let ts = self.session.new_timestamp();
         self.session
-            .put(self.wire(key), json)
+            .put(key, json)
             .encoding(Encoding::APPLICATION_JSON)
             .timestamp(ts)
             .congestion_control(CongestionControl::Block)
@@ -113,7 +103,7 @@ impl Kv {
     pub async fn delete(&self, key: &str) -> Result<()> {
         let ts = self.session.new_timestamp();
         self.session
-            .delete(self.wire(key))
+            .delete(key)
             .timestamp(ts)
             .congestion_control(CongestionControl::Block)
             .priority(Priority::Data)
@@ -128,11 +118,9 @@ impl Kv {
         F: Fn(Change) + Send + Sync + 'static,
     {
         self.session
-            .declare_subscriber(self.wire(pattern))
+            .declare_subscriber(pattern)
             .callback(move |s| {
-                let wire = s.key_expr().as_str();
-                let Some(key) = wire.strip_prefix(KV_PREFIX).and_then(|r| r.strip_prefix('/')) else { return };
-                f(Change { key: key.to_string(), value: s.payload().to_bytes().to_vec(), deleted: s.kind() == SampleKind::Delete });
+                f(Change { key: s.key_expr().as_str().to_string(), value: s.payload().to_bytes().to_vec(), deleted: s.kind() == SampleKind::Delete });
             })
             .await
             .map_err(|e| anyhow!("{e}"))

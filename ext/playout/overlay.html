@@ -7,7 +7,7 @@
     <!-- The multiview overlay: a transparent browser-source page over a grid channel
          (`overlay.html?channel=<c>`). It draws a labelled box per visible layer from the layer keys the `grid`
          command writes, tally borders from `playout/input/*/tally`, the layer and master meters from
-         `playout/<c>/meter`, and the hub clock. It never touches the picture: a page producer in the channel
+         `playout/<c>/@meter`, and the hub clock. It never touches the picture: a page producer in the channel
          (layer 17) carries it, so the cells, the labels and the meters stay in sync with the same channel. -->
     <style>
       html,
@@ -152,7 +152,7 @@
       const channels = new Map(); // channel id → `channel/playout/<c>` (names for route labels)
       const tallies = new Map(); // input id → `playout/input/<i>/tally`
       const channelLive = new Map(); // channel id → `playout/<c>/live` (for route tally)
-      let frames = []; // the last parsed `playout/<c>/meter` frame (one level per element, master last)
+      let frames = []; // the last parsed `playout/<c>/@meter` frame (one level per element, master last)
       let status = 'connecting';
       let noticeKey = null;
       const meterRefs = new Map(); // layer number → { l, r } fills of the current render
@@ -310,7 +310,7 @@
 
       if (channel) {
         offs.push(
-          bus.subscribe(`playout/${channel}/meter`, (data) => {
+          bus.subscribe(`playout/${channel}/@meter`, (data) => {
             if (!(data instanceof Uint8Array)) return;
             const parsed = parseMeterFrame(data);
             if (!parsed) return;

@@ -202,7 +202,7 @@ export function mount(el, ctx) {
   };
   const labelsToggle = ctx.header.addToggle({ icon: 'labels', title: t('labelsTitle'), value: showLabels.val, onChange: setLabels });
   const transport = ctx.presenter.transport(ctx, 'lyrics'); // ‹ NEXT › BLANK ■, shared with the Bible
-  // Show commands live in the backend (requests on command/lyrics/<id>). This one is a view preference:
+  // Show commands live in the backend (requests on lyrics/@command/<id>). This one is a view preference:
   // define it while the panel is mounted.
   ctx.commands.define({ id: 'lyrics.labels' });
   ctx.commands.handle('lyrics.labels', () => setLabels((labelsToggle.value = !labelsToggle.value)));

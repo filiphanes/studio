@@ -1276,7 +1276,7 @@ export function channelSpec(c, channel, layers, opts = {}) {
       audio_channels: audioChannels,
       background: channel.background ?? '#000000',
       layers: out,
-      ...(opts.meter === false ? {} : { meter: `playout/${c}/meter`, loudness: `playout/${c}/loudness` }),
+      ...(opts.meter === false ? {} : { meter: `playout/${c}/@meter`, loudness: `playout/${c}/@loudness` }),
     },
   };
 }

@@ -1,7 +1,7 @@
 /**
  * Media channels backend. A channel is `channel/media/<ch>`; clients write `media/<ch>/<param>` and this
  * backend applies each take and keeps the read-only `media/<ch>/live` record for OGraf links and renderers.
- * Commands: command/media/playPause|stop|restart. Events: event/media/error.
+ * Commands: media/@command/playPause|stop|restart. Events: event/media/error.
  * Keys and playback semantics: ext/media/README.md.
  */
 import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '../../public/media-channel.js';

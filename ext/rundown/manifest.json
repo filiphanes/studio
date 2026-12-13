@@ -260,17 +260,17 @@
   "contributes": {
     "media.playlists": {
       "rundown": {
-        "list": "rundown/lists",
-        "create": "rundown/create",
-        "append": "rundown/add",
-        "remove": "rundown/delete",
+        "list": "rundown/@lists",
+        "create": "rundown/@create",
+        "append": "rundown/@add",
+        "remove": "rundown/@delete",
         "event": "event/rundown/lists",
         "ready": "ext/rundown/ready/*"
       }
     },
     "shell.cueTarget": {
       "rundown": {
-        "request": "rundown/add"
+        "request": "rundown/@add"
       }
     },
     "shell.inspector": {

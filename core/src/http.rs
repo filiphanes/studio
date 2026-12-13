@@ -242,7 +242,7 @@ fn problem(status: u16, detail: &str, instance: &str) -> Response<Body> {
     r
 }
 
-/// Forwards a request under a declared prefix as a query on ext/<id>/http (JSON; binary bodies as bodyBase64):
+/// Forwards a request under a declared prefix as a query on ext/<id>/@http (JSON; binary bodies as bodyBase64):
 ///
 ///   { method, path, query, headers: { content-type, accept }, body }
 ///
@@ -290,7 +290,7 @@ async fn ext_http(hub: &Hub, req: Request<Body>, id: &str, prefix: &str, status:
     if !body_b64.is_empty() {
         fwd["bodyBase64"] = Value::String(body_b64);
     }
-    let key = format!("ext/{id}/http");
+    let key = format!("ext/{id}/@http");
     const TIMEOUT: Duration = Duration::from_secs(15);
     let asked = std::time::Instant::now();
     let replies = match hub.session.get(&key).payload(fwd.to_string()).encoding(Encoding::APPLICATION_JSON).timeout(TIMEOUT).await {

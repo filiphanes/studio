@@ -33,7 +33,7 @@
     "rundown.import": {
       "setlists": {
         "icon": "list",
-        "request": "lyrics/setlists"
+        "request": "lyrics/@setlists"
       }
     }
   },
@@ -61,7 +61,7 @@
       "titleKey": "schemas.song",
       "descriptionKey": "schemas.song.description",
       "x-ui": {
-        "suggest": "lyrics/suggest"
+        "suggest": "lyrics/@suggest"
       }
     },
     "lyrics/index": {

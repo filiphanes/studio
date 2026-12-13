@@ -33,6 +33,7 @@ import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { NativeSession } from '../../../sdk/node/zenoh/session.js';
 import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { standIn } from '../../../test/helpers/owner.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
@@ -85,7 +86,7 @@ async function startHub(configPatch = {}) {
   const port = await freePort();
   let log = '';
   const hub = spawn(BIN, [], {
-    env: { ...process.env, ...(process.env.PROFILE_DIR ? { NODE_OPTIONS: `--cpu-prof --cpu-prof-dir=${process.env.PROFILE_DIR}` } : {}), PORT: String(port), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: root, STUDIO_HOME: home },
+    env: { ...process.env, ...(process.env.PROFILE_DIR ? { NODE_OPTIONS: `--cpu-prof --cpu-prof-dir=${process.env.PROFILE_DIR}` } : {}), PORT: String(port), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_DOMAINS: 'bench', STUDIO_ROOT: root, STUDIO_HOME: home },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   hub.stdout.on('data', (d) => (log += String(d)));
@@ -114,12 +115,12 @@ async function startHub(configPatch = {}) {
 /** A rule record (ext/logic/backend.js): `deps` inputs, the first one copied to `outputs` outputs. */
 const ruleFor = ({ id, deps, outputs, rule, distinct, source }) => {
   const inp = {};
-  for (let d = 0; d < deps; d++) inp[`i${d}`] = source ?? `kv/bench/in${distinct ? `/${rule}` : ''}${deps > 1 ? `/d${d}` : ''}`;
+  for (let d = 0; d < deps; d++) inp[`i${d}`] = source ?? `bench/in${distinct ? `/${rule}` : ''}${deps > 1 ? `/d${d}` : ''}`;
   const expr = deps === 1 ? 'inp.i0' : `inp.i0 + 0 * (${Object.keys(inp).slice(1).map((a) => `inp.${a}`).join(' + ')})`;
   const out = {};
   const lines = [];
   for (let o = 0; o < outputs; o++) {
-    out[`o${o}`] = `kv/bench/out/${rule}/${o}`;
+    out[`o${o}`] = `bench/out/${rule}/${o}`;
     lines.push(`out.o${o} = ${expr};`);
   }
   return { name: id, enabled: true, in: inp, out, code: lines.join('\n') };
@@ -164,7 +165,7 @@ async function scenario(bus, hubPid, cfg) {
   for (const key of allInputs) await bus.kv.put(key, 0);
   for (let r = 0; r < rules; r++) await bus.kv.put(`logic/rule/${ids[r]}`, ruleFor({ id: ids[r], deps, outputs, rule: r, distinct }));
   await until(async () => {
-    const s = await bus.request('logic/status', null, { timeout: 2000 });
+    const s = await bus.request('logic/@status', null, { timeout: 2000 });
     return ids.every((id) => s.rules[id]?.ready && s.rules[id].compiled !== false && s.rules[id].runs >= 1);
   }, { what: 'rules ready', timeout: 30_000 });
   await wait(100);
@@ -249,7 +250,7 @@ async function scenario(bus, hubPid, cfg) {
   offLoad();
   const loadSeen = outputsSeen - seen0;
 
-  const s = await bus.request('logic/status', null, { timeout: 2000 });
+  const s = await bus.request('logic/@status', null, { timeout: 2000 });
   const tripped = ids.filter((id) => s.rules[id]?.tripped).length;
 
   offOut();
@@ -286,10 +287,10 @@ async function saturate(bus, hubPid, rules, outputs = 1, rate = Infinity, viaBus
   });
   await offOut.ready;
   await bus.kv.put('bench/in', 0);
-  for (let r = 0; r < rules; r++) await bus.kv.put(`logic/rule/${ids[r]}`, ruleFor({ id: ids[r], deps: 1, outputs, rule: r, distinct: false, source: viaBus ? 'bench/bus' : undefined }));
-  if (viaBus) for (let i = 0; i < 5; i++) { bus.publish('bench/bus', 0); await wait(20); }
+  for (let r = 0; r < rules; r++) await bus.kv.put(`logic/rule/${ids[r]}`, ruleFor({ id: ids[r], deps: 1, outputs, rule: r, distinct: false, source: viaBus ? 'bench/@bus' : undefined }));
+  if (viaBus) for (let i = 0; i < 5; i++) { bus.publish('bench/@bus', 0); await wait(20); }
   const runsOf = async () => {
-    const s = await bus.request('logic/status', null, { timeout: 5000 });
+    const s = await bus.request('logic/@status', null, { timeout: 5000 });
     return { runs: ids.reduce((n, id) => n + (s.rules[id]?.runs ?? 0), 0), tripped: ids.filter((id) => s.rules[id]?.tripped).length, ready: ids.every((id) => s.rules[id]?.ready && s.rules[id].compiled !== false) };
   };
   await until(async () => (await runsOf()).ready && (await runsOf()).runs >= rules, { what: 'rules ready', timeout: 30_000 });
@@ -305,7 +306,7 @@ async function saturate(bus, hubPid, rules, outputs = 1, rate = Infinity, viaBus
   while (now() - t0 < LOAD_MS) {
     // Unbounded: keep a window of writes in flight. Otherwise send what the offered rate says is due.
     const due = Number.isFinite(rate) ? Math.floor(((now() - t0) * rate) / 1000) - seq : viaBus ? 2000 : WINDOW - inflight;
-    if (viaBus) for (let i = 0; i < due && i < 2000; i++) bus.publish('bench/bus', ++seq);
+    if (viaBus) for (let i = 0; i < due && i < 2000; i++) bus.publish('bench/@bus', ++seq);
     else for (let i = 0; i < due && inflight < 256; i++) {
       inflight++;
       bus.kv.put('bench/in', ++seq).catch(() => {}).finally(() => inflight--);
@@ -346,6 +347,7 @@ if (LINK === 'tcp') {
   bus = new BusClient(url, { hub: hubUrl, name: 'bench-station', openSession: () => NativeSession.open(url) });
 } else bus = new BusClient(null, { hub: hubUrl, name: 'bench-station' });
 bus.connect();
+await standIn(bus, 'bench').ready; // the owner of the bench's keys (docs/MESH.md "Rule 1")
 const results = [];
 try {
   await until(() => bus.status === 'online', { what: 'bus' });

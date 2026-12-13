@@ -117,7 +117,7 @@ test('a direct input viewer starts the input before the wr graph reads it', asyn
   });
   await whep.open('input/cam1', SDP);
   assert.deepEqual(inputRequests, ['cam1']);
-  assert.deepEqual(order, ['input', 'gst/webrtc/offer'], 'the input is brought up before the offer');
+  assert.deepEqual(order, ['input', 'gst/@webrtc/offer'], 'the input is brought up before the offer');
   assert.deepEqual([...whep.activeInputs()], ['cam1'], 'the input graph is a reference while the viewer is attached');
   // An unknown input is 404 and is never requested.
   await assert.rejects(whep.open('input/nope', SDP), (err) => err.status === 404);
@@ -185,7 +185,7 @@ test('closeAll prevents a graph that was still waiting on the engine and removes
   assert.equal(h.whep.graphs.size, 0);
   assert.deepEqual([...h.whep.sessions.keys()], []);
   assert.deepEqual(h.deletes, ['gst/consumer/wr=main'], 'the late graph key was removed by its own open');
-  assert.equal(h.requests.filter((r) => r.key === 'gst/webrtc/offer').length, 0, 'no offer followed');
+  assert.equal(h.requests.filter((r) => r.key === 'gst/@webrtc/offer').length, 0, 'no offer followed');
 });
 
 test('closeAll removes a graph key written by an open that was still in the KV write', async () => {
@@ -206,12 +206,12 @@ test('closeAll releases a session the engine made for an offer that was in fligh
   const answering = deferred();
   const h = harness({
     engine: async (key, payload) => {
-      if (key === 'gst/webrtc/offer') return answering.promise;
+      if (key === 'gst/@webrtc/offer') return answering.promise;
       return {};
     },
   });
   const opening = h.whep.open('main', SDP);
-  await until(() => h.requests.some((r) => r.key === 'gst/webrtc/offer'));
+  await until(() => h.requests.some((r) => r.key === 'gst/@webrtc/offer'));
   assert.equal(h.whep.graphs.size, 1);
 
   assert.equal(await h.whep.closeAll(), 0);
@@ -219,7 +219,7 @@ test('closeAll releases a session the engine made for an offer that was in fligh
   await assert.rejects(opening, (err) => err.status === 503 && /closing/.test(err.message));
 
   assert.equal(h.whep.sessions.has('late'), false, 'the late session never entered the table');
-  assert.ok(h.requests.some((r) => r.key === 'gst/webrtc/close' && r.payload.session === 'late'), 'and was closed on the engine');
+  assert.ok(h.requests.some((r) => r.key === 'gst/@webrtc/close' && r.payload.session === 'late'), 'and was closed on the engine');
   assert.equal(h.whep.graphs.size, 0);
   assert.deepEqual(h.deletes, ['gst/consumer/wr=main']);
 });

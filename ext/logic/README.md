@@ -9,8 +9,8 @@ rules live in one folding panel.
 {
   "name": "Background follows the program volume",
   "enabled": true,
-  "in": { "prog": "kv/media/program/volume", "duck": ["audio/duck", false] },
-  "out": { "bg": "kv/media/background/volume" },
+  "in": { "prog": "media/program/volume", "duck": ["audio/@duck", false] },
+  "out": { "bg": "media/background/volume" },
   "code": "out.bg = inp.duck ? inp.prog * 0.2 : inp.prog * 0.7;"
 }
 ```
@@ -19,9 +19,10 @@ The key is `logic/rule/<id>`. The engine is `createLogicEngine` in `backend.js`;
 its Zenoh session (`transport.js`), with no BusClient on the hot path.
 
 - `in` names the inputs: `alias: "<key>"`, or `alias: ["<key>", default]`. `out` names the outputs:
-  `alias: "<key>"`. A key is a Zenoh key expression: stored state under `kv/` (`kv/media/program/volume`),
-  anything else on the bus (`audio/duck`). An alias is a JavaScript identifier; a key has no spaces and none of
-  `* ? $ #`.
+  `alias: "<key>"`. A key is a Zenoh key expression: stored state (`media/program/volume`) or, with an `@`
+  chunk, a stream on the bus (`audio/@duck`; `public/keyexpr.js` `keyKind`). An alias is a JavaScript
+  identifier; a key has no spaces and none of `* ? $ #`. A key that still starts with `kv/` (written before state
+  keys lost that prefix, `docs/MESH.md`) is an error that names the key to use.
 - `code` is the body of `function (inp, out, state, now)`, compiled once per record revision. It reads
   `inp.<alias>`, assigns `out.<alias>`, and may keep values in `state` between runs (reset when the record
   changes). `now` is hub time in milliseconds. An output left `undefined` writes nothing, and an output whose
@@ -35,8 +36,8 @@ its Zenoh session (`transport.js`), with no BusClient on the hot path.
 - A KV output is a KV put; a bus output is a publish, and the backend answers a get on that key (a Zenoh
   queryable) with the last value, so a station that starts later or another rule sees it at once. The queryable
   goes away with the last rule that writes the key.
-- **Run** (the row's play button, or `command/logic/run`) evaluates the rule over the current values and writes
-  its outputs, even when disabled. **Test** (`command/logic/test`) does the same without writing.
+- **Run** (the row's play button, or `logic/@command/run`) evaluates the rule over the current values and writes
+  its outputs, even when disabled. **Test** (`logic/@command/test`) does the same without writing.
 - The code is plain JavaScript in the backend's process: there is no sandbox and no time limit, so an endless
   loop freezes the Logic backend until it is restarted. A rule that runs more than `config.maxRunsPerSecond` (100)
   times a second is paused as a possible feedback loop; editing it (or toggling enabled) clears that.
@@ -53,11 +54,11 @@ its Zenoh session (`transport.js`), with no BusClient on the hot path.
 | Key | Meaning |
 | --- | --- |
 | `logic/rule/<id>` | `{ name, enabled, in, out, code }` (and `link` for a parameter link); the panel edits it with revision checks |
-| `command/logic/run` | `{ id }`: evaluate now and write the outputs; returns `{ ok, outputs: [{ alias, key, value }], ms }` |
-| `command/logic/test` | `{ id }`: the same, writing nothing |
-| queryable `logic/eval/<id>` | `{ <alias or key>: value }`: the rule as a callable service, a dry run with those inputs over the current values; returns `{ <out alias>: value }` |
+| `logic/@command/run` | `{ id }`: evaluate now and write the outputs; returns `{ ok, outputs: [{ alias, key, value }], ms }` |
+| `logic/@command/test` | `{ id }`: the same, writing nothing |
+| queryable `logic/@eval/<id>` | `{ <alias or key>: value }`: the rule as a callable service, a dry run with those inputs over the current values; returns `{ <out alias>: value }` |
 | queryable `<bus output key>` | the last value a rule published there |
-| queryable `logic/status` | in memory: `{ now, topics, outputs, rules: { <id>: { enabled, ready, tripped, runs, lastError, compiled?, errorKind? } } }` |
+| queryable `logic/@status` | in memory: `{ now, topics, outputs, rules: { <id>: { enabled, ready, tripped, runs, lastError, compiled?, errorKind? } } }` |
 
 `compiled: false` with `errorKind` (`compile`, `format`) marks a record the engine refused. Errors are also
 published as `event/logic/error`. Nothing about a run is written to KV, so a busy rule cannot flood persistence.
@@ -78,7 +79,7 @@ What limits a rule:
 1. **The loop guard.** `config.maxRunsPerSecond` (100) is the only cap that is there on purpose. A legitimate
    stream faster than 100 Hz needs it raised.
 2. **A hot KV key is coalesced.** KV keeps one value per key, so a rule sees the newest value, not every one. Use
-   a bus key (a key outside `kv/`) when every message matters.
+   a stream (a key with an `@` chunk, `probe/@level`) when every message matters.
 3. **Output writes.** Each output is one put on the backend's Zenoh session; the engine itself costs a few
    microseconds per rule.
 

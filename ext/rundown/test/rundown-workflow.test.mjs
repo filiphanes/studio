@@ -79,7 +79,8 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   await until(async () => (await bus.kv.fetch('ext/rundown').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown engine' });
   // A running backend serves its declared commands (stations list them from the manifest + ext.<id>).
   await until(async () => (await bus.kv.fetch('ext/lyrics').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'the lyrics backend' });
-  bus.subscribe('probe/**', (data, key) => fired.push({ key, data }));
+  // A publish is a stream (an @ chunk); fired keys are recorded without it.
+  bus.subscribe('probe/@fire/**', (data, key) => fired.push({ key: key.replace('/@fire/', '/'), data }));
   bus.subscribe('event/rundown/error', (e) => errors.push(e));
 
   // The cue list, in the address grammar (format 2): one cue per mechanism under test.
@@ -92,22 +93,22 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
         title: 'A',
         actions: [
           { address: 'rundown/probe', value: 'written' }, // a parameter write (KV)
-          { address: '$bus.probe/a', value: 1 }, // a publish
+          { address: '$bus.probe/@fire/a', value: 1 }, // a publish
           { address: '$command.lyrics.clear' }, // a command of another extension (a request, awaited)
           { address: '', value: null }, // an action still being written: skipped
         ],
       },
-      { id: 'cue-b', title: 'B', actions: [{ address: '$bus.probe/b' }], continue: 'follow', postWait: 1000 },
-      { id: 'cue-c', title: 'C', actions: [{ address: '$bus.probe/c', value: { n: 3 } }] },
-      { id: 'cue-d', title: 'D', enabled: false, actions: [{ address: '$bus.probe/d' }] },
-      { id: 'cue-e', title: 'E', actions: [{ address: '$bus.probe/e' }] },
+      { id: 'cue-b', title: 'B', actions: [{ address: '$bus.probe/@fire/b' }], continue: 'follow', postWait: 1000 },
+      { id: 'cue-c', title: 'C', actions: [{ address: '$bus.probe/@fire/c', value: { n: 3 } }] },
+      { id: 'cue-d', title: 'D', enabled: false, actions: [{ address: '$bus.probe/@fire/d' }] },
+      { id: 'cue-e', title: 'E', actions: [{ address: '$bus.probe/@fire/e' }] },
       {
         id: 'cue-x',
         title: 'X',
         actions: [
           { address: 'bad key', value: 1 },
           { address: '$command.nobody.here' },
-          { address: '$bus.probe/x2', value: 2 },
+          { address: '$bus.probe/@fire/x2', value: 2 },
         ],
       },
     ],
@@ -116,7 +117,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
 
   const live = () => bus.kv.fetch('rundown/live');
   const count = (key) => fired.filter((f) => f.key === key).length;
-  const go = () => bus.request('command/rundown/go'); // the command replies once the cue has fired
+  const go = () => bus.request('rundown/@command/go'); // the command replies once the cue has fired
 
   // GO → cue-a: the parameter write, the publish and the command all happened, playhead on cue-a.
   // (Lyrics refuses a verse with no song loaded: the owner's handler is the answer, nothing is written.)
@@ -172,8 +173,8 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   assert.deepEqual(
     errors.map((e) => [e.level, e.address]),
     [
-      ['error', 'kv/bad key'],
-      ['error', 'command/nobody/here'],
+      ['error', 'bad key'],
+      ['error', 'nobody/@command/here'],
     ],
   );
 
@@ -190,10 +191,10 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   // A write is a take: the same id again fires it again.
   await bus.kv.put('rundown/cue', 'cue-d');
   await until(() => count('probe/d') === 2, { what: 'the repeated take' });
-  await bus.request('command/rundown/back');
+  await bus.request('rundown/@command/back');
   assert.equal((await live())?.cue, 'cue-c');
   const firedBefore = fired.length;
-  for (let i = 0; i < 4; i++) await bus.request('command/rundown/back');
+  for (let i = 0; i < 4; i++) await bus.request('rundown/@command/back');
   assert.equal((await live())?.cue, null);
   assert.equal((await live()).index, -1);
   await wait(300);
@@ -204,7 +205,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   await go();
   assert.equal((await live())?.cue, 'cue-b');
   const probeC = count('probe/c');
-  await bus.request('command/rundown/back');
+  await bus.request('rundown/@command/back');
   await until(
     async () => {
       const rec = await live();
@@ -220,7 +221,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   assert.equal((await live()).cue, 'cue-a');
 
   // Reset; the engine registered its commands (GO has Space and g by default) and serves them.
-  await bus.request('command/rundown/reset');
+  await bus.request('rundown/@command/reset');
   const resetLive = await live();
   assert.equal(resetLive?.cue, null);
   assert.equal(resetLive.followAt, 0);
@@ -228,7 +229,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   const manifest = await (await fetch(`http://127.0.0.1:${hub.port}/ext/rundown/manifest.json`)).json();
   assert.deepEqual(manifest.commands.go.keys, ['space', 'g'], 'the declaration is the manifest');
   assert.equal(manifest.commands.jump, undefined, 'firing a cue is the rundown.cue parameter, not a command');
-  assert.deepEqual(await bus.kv.keys('command/**'), [], 'nothing about commands is copied into KV');
+  assert.ok(!(await bus.kv.keys('rundown/**')).some((k) => k.includes('/@')), 'nothing about commands is copied into KV');
   // A GO with no rundown selected fails as a request, so the operator sees it.
   await bus.kv.put('rundown/active', '');
   await assert.rejects(go(), /no rundown is selected/);
@@ -257,24 +258,24 @@ test('rundown.add: another panel adds a cue with no Rundown panel open, built fr
   await until(() => bus.status === 'online', { what: 'bus' });
   await until(async () => (await bus.kv.fetch('ext/rundown').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown engine' });
   const manifest = await (await fetch(`http://127.0.0.1:${hub.port}/ext/rundown/manifest.json`)).json();
-  assert.deepEqual(manifest.contributes['shell.cueTarget'], { rundown: { request: 'rundown/add' } }, 'the shell finds the request in the manifest');
+  assert.deepEqual(manifest.contributes['shell.cueTarget'], { rundown: { request: 'rundown/@add' } }, 'the shell finds the request in the manifest');
 
   await bus.kv.put('rundown/list/prep', { id: 'prep', name: 'Prep', items: [{ id: 'c-first', title: 'First', actions: [] }] });
   await bus.kv.put('rundown/active', 'prep');
   // The Bible's verse item: its value fills the item's empty action.
-  const a = await bus.request('rundown/add', { item: 'bible.verse', value: 'jn 3,16-18', title: 'Ján 3,16-18' });
+  const a = await bus.request('rundown/@add', { item: 'bible.verse', value: 'jn 3,16-18', title: 'Ján 3,16-18' });
   assert.equal(a.rundown, 'Prep');
   assert.equal(a.title, 'Ján 3,16-18');
   // Inserted at a position; the payload's own actions replace the item's.
-  const b = await bus.request('rundown/add', { item: 'bible.verse', at: 0, actions: [{ address: 'bible/ref', value: 'ps 23' }] });
+  const b = await bus.request('rundown/@add', { item: 'bible.verse', at: 0, actions: [{ address: 'bible/ref', value: 'ps 23' }] });
   const list = await bus.kv.fetch('rundown/list/prep');
   assert.deepEqual(list.items.map((c) => c.id), [b.id, 'c-first', a.id]);
-  assert.deepEqual(list.items[2], { id: a.id, title: 'Ján 3,16-18', actions: [{ op: 'set', key: 'kv/bible/ref', value: 'jn 3,16-18' }] });
-  assert.deepEqual(list.items[0].actions, [{ op: 'set', key: 'kv/bible/ref', value: 'ps 23' }]);
+  assert.deepEqual(list.items[2], { id: a.id, title: 'Ján 3,16-18', actions: [{ op: 'set', key: 'bible/ref', value: 'jn 3,16-18' }] });
+  assert.deepEqual(list.items[0].actions, [{ op: 'set', key: 'bible/ref', value: 'ps 23' }]);
   // An item no running extension contributes, and no rundown selected, are errors the shell toasts.
-  await assert.rejects(bus.request('rundown/add', { item: 'nobody.here', value: 1 }), /no cue item/);
+  await assert.rejects(bus.request('rundown/@add', { item: 'nobody.here', value: 1 }), /no cue item/);
   await bus.kv.put('rundown/active', '');
-  await assert.rejects(bus.request('rundown/add', { item: 'bible.verse', value: 'jn 1' }), /no rundown is selected/);
+  await assert.rejects(bus.request('rundown/@add', { item: 'bible.verse', value: 'jn 1' }), /no rundown is selected/);
 });
 
 test('rundown files: lists live in files/rundown, at-end cues keep time, a looping list wraps, playlists are made', { timeout: 60_000 }, async (t) => {
@@ -283,7 +284,7 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
     async prepare(home) {
       // A file from before the start, and a list only the persisted KV still has (from before files): both come in.
       await fsp.mkdir(path.join(home, 'files', 'rundown'), { recursive: true });
-      await fsp.writeFile(path.join(home, 'files', 'rundown', 'pre.rundown.json'), serializeRundown({ id: 'pre', name: 'From a file', items: [{ id: 'c-1', actions: [{ address: '$bus.probe/pre' }] }] }));
+      await fsp.writeFile(path.join(home, 'files', 'rundown', 'pre.rundown.json'), serializeRundown({ id: 'pre', name: 'From a file', items: [{ id: 'c-1', actions: [{ address: '$bus.probe/@fire/pre' }] }] }));
       await writeState(home, { 'rundown/list/old': { id: 'old', name: 'Old', items: [] } });
     },
   });
@@ -295,7 +296,7 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
   });
   await until(() => bus.status === 'online', { what: 'bus' });
   await until(async () => (await bus.kv.fetch('ext/rundown').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown engine' });
-  bus.subscribe('probe/**', (data, key) => fired.push({ key, at: bus.now() }));
+  bus.subscribe('probe/@fire/**', (data, key) => fired.push({ key: key.replace('/@fire/', '/'), at: bus.now() }));
   const dir = path.join(hub.home, 'files', 'rundown');
   const onDisk = async (id) => parseRundown(await fsp.readFile(path.join(dir, `${id}.rundown.json`), 'utf8').catch(() => ''));
 
@@ -305,7 +306,7 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
   // An edit is written to the file; an upload is loaded; a deletion removes the file.
   await bus.kv.put('rundown/list/pre', { id: 'pre', name: 'Renamed', loop: true, items: [] });
   await until(async () => (await onDisk('pre'))?.name === 'Renamed', { what: 'the edit in the file' });
-  const text = serializeRundown({ id: 'up', name: 'Uploaded', items: [{ id: 'c-u', actions: [{ address: '$bus.probe/up' }] }] });
+  const text = serializeRundown({ id: 'up', name: 'Uploaded', items: [{ id: 'c-u', actions: [{ address: '$bus.probe/@fire/up' }] }] });
   assert.ok((await fetch(`http://127.0.0.1:${hub.port}/files/rundown/up.rundown.json`, { method: 'PUT', body: text, headers: { 'content-type': 'application/json' } })).ok);
   await until(async () => (await bus.kv.fetch('rundown/list/up'))?.name === 'Uploaded', { what: 'the upload in KV' });
   await bus.kv.delete('rundown/list/old');
@@ -317,36 +318,36 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
     name: 'Loop',
     loop: true,
     items: [
-      { id: 'c-a', actions: [{ address: '$bus.probe/a' }], continue: 'end', duration: 0.4 },
-      { id: 'c-b', actions: [{ address: '$bus.probe/b' }], continue: 'end', duration: 0.4 },
-      { id: 'c-c', enabled: false, actions: [{ address: '$bus.probe/c' }] },
+      { id: 'c-a', actions: [{ address: '$bus.probe/@fire/a' }], continue: 'end', duration: 0.4 },
+      { id: 'c-b', actions: [{ address: '$bus.probe/@fire/b' }], continue: 'end', duration: 0.4 },
+      { id: 'c-c', enabled: false, actions: [{ address: '$bus.probe/@fire/c' }] },
     ],
   });
   await bus.kv.put('rundown/active', 'loop');
-  await bus.request('command/rundown/go');
+  await bus.request('rundown/@command/go');
   const start = (await bus.kv.fetch('rundown/live')).followAt - 400;
   await until(() => fired.filter((f) => f.key.startsWith('probe/')).length >= 5, { what: 'two rounds of the loop' });
-  await bus.request('command/rundown/reset');
+  await bus.request('rundown/@command/reset');
   const seq = fired.map((f) => f.key).slice(0, 5);
   assert.deepEqual(seq, ['probe/a', 'probe/b', 'probe/a', 'probe/b', 'probe/a'], 'a, b, then round again (the disabled cue is skipped)');
   fired.slice(0, 5).forEach((f, i) => assert.ok(Math.abs(f.at - (start + i * 400)) < 150, `cue ${i + 1} on time (${Math.round(f.at - start)} ms, due ${i * 400})`));
 
   // rundown.create: a playlist of media cues, its file there before the reply; rundown.suggest finds it.
-  const made = await bus.request('rundown/create', { name: 'Zq Slides', loop: true, transition: 'dip', cues: [{ item: 'bible.verse', value: 'jn 1', continue: 'end', duration: 8 }] });
+  const made = await bus.request('rundown/@create', { name: 'Zq Slides', loop: true, transition: 'dip', cues: [{ item: 'bible.verse', value: 'jn 1', continue: 'end', duration: 8 }] });
   assert.equal(made.n, 1);
   assert.equal(made.url, `/files/rundown/${made.id}.rundown.json`);
   const file = await onDisk(made.id);
-  assert.deepEqual({ name: file.name, loop: file.loop, transition: file.transition, cue: { ...file.items[0], id: undefined } }, { name: 'Zq Slides', loop: true, transition: 'dip', cue: { id: undefined, actions: [{ op: 'set', key: 'kv/bible/ref', value: 'jn 1' }], continue: 'end', duration: 8 } });
+  assert.deepEqual({ name: file.name, loop: file.loop, transition: file.transition, cue: { ...file.items[0], id: undefined } }, { name: 'Zq Slides', loop: true, transition: 'dip', cue: { id: undefined, actions: [{ op: 'set', key: 'bible/ref', value: 'jn 1' }], continue: 'end', duration: 8 } });
   assert.equal(await bus.kv.fetch('rundown/active'), 'loop', 'a new list is not made the active one');
   // (the hub seeds files/ from the project folder, so a developer's own rundowns may be there too)
-  const found = await bus.request('rundown/suggest', { q: 'zq sli' });
+  const found = await bus.request('rundown/@suggest', { q: 'zq sli' });
   assert.deepEqual(found.items, [{ value: made.url, label: 'Zq Slides', hint: '1' }]);
 
   // A file names the media each cue shows, from what the cue items declare (the Media cue's file); the KV record
   // does not carry it. rundown.lists offers the lists with their files, `media: true` only the playlists.
   const listsEvents = [];
   bus.subscribe('event/rundown/lists', () => listsEvents.push(1));
-  const pics = await bus.request('rundown/create', { name: 'Zq Pics', loop: true, cues: [{ item: 'media.media', value: '/files/ograf/media/a.jpg', continue: 'end', duration: 5 }] });
+  const pics = await bus.request('rundown/@create', { name: 'Zq Pics', loop: true, cues: [{ item: 'media.media', value: '/files/ograf/media/a.jpg', continue: 'end', duration: 5 }] });
   const picsFile = await until(async () => {
     const f = await onDisk(pics.id);
     return f?.items[0]?.media && f;
@@ -354,17 +355,17 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
   assert.equal(picsFile.items[0].media, '/files/ograf/media/a.jpg');
   assert.equal((await bus.kv.fetch(`rundown/list/${pics.id}`)).items[0].media, undefined, 'not in the KV record');
   assert.equal((await onDisk(made.id)).items[0].media, undefined, 'a cue that shows no file has none');
-  const listed = async (media) => (await bus.request('rundown/lists', { media })).items.filter((l) => l.name.startsWith('Zq ')).map((l) => `${l.name}:${l.cues}:${l.loop}:${l.url}`);
+  const listed = async (media) => (await bus.request('rundown/@lists', { media })).items.filter((l) => l.name.startsWith('Zq ')).map((l) => `${l.name}:${l.cues}:${l.loop}:${l.url}`);
   assert.deepEqual(await listed(true), [`Zq Pics:1:true:/files/rundown/${pics.id}.rundown.json`]);
   assert.deepEqual(await listed(false), [`Zq Pics:1:true:/files/rundown/${pics.id}.rundown.json`, `Zq Slides:1:true:${made.url}`]);
   await until(() => listsEvents.length > 0, { what: 'event/rundown/lists' });
 
   // rundown.delete removes a list and its file; the show's active rundown is refused.
   await bus.kv.put('rundown/active', pics.id);
-  await assert.rejects(bus.request('rundown/delete', { id: pics.id }), /show's rundown/);
+  await assert.rejects(bus.request('rundown/@delete', { id: pics.id }), /show's rundown/);
   await bus.kv.put('rundown/active', 'loop');
-  await assert.rejects(bus.request('rundown/delete', { id: '../x' }), /not a rundown id/);
-  assert.deepEqual(await bus.request('rundown/delete', { id: pics.id }), { id: pics.id });
+  await assert.rejects(bus.request('rundown/@delete', { id: '../x' }), /not a rundown id/);
+  assert.deepEqual(await bus.request('rundown/@delete', { id: pics.id }), { id: pics.id });
   assert.equal(await bus.kv.fetch(`rundown/list/${pics.id}`), undefined);
   await until(() => !fs.existsSync(path.join(dir, `${pics.id}.rundown.json`)), { what: 'its file removed' });
 

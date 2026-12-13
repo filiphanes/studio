@@ -48,7 +48,7 @@ test(
     await until(() => page.eval(`!!document.querySelector('.chat-input')`), { what: 'the chat panel' });
 
     // Another station's message reaches the panel through the shared KV watch.
-    await bus.request('command/chat/send', { text: 'from elsewhere', author: 'Ada', station: 'other' });
+    await bus.request('chat/@command/send', { text: 'from elsewhere', author: 'Ada', station: 'other' });
     await until(() => page.eval(`[...document.querySelectorAll('.chat-text')].some((n) => n.textContent === 'from elsewhere')`), { what: 'the shared message' });
 
     // The composer sends, and the watch echo renders it.

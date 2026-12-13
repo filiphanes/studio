@@ -34,7 +34,7 @@ async function startHub() {
       ZENOH_WS_PORT: '0',
       ZENOH_REST_PORT: '0',
       ZENOH_SCOUTING: '0',
-      STUDIO_MDNS: '0',
+      STUDIO_MDNS: '0', STUDIO_DOMAINS: 'probe',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
     },
@@ -66,13 +66,13 @@ async function startHub() {
 const rule = (patch = {}) => ({
   name: 'House follow',
   enabled: true,
-  in: { fader: 'kv/probe/fader' },
-  out: { house: 'kv/probe/house' },
+  in: { fader: 'probe/fader' },
+  out: { house: 'probe/house' },
   code: 'out.house = inp.fader * 0.7;',
   ...patch,
 });
 
-const status = (bus) => bus.request('logic/status', null, { timeout: 2000 });
+const status = (bus) => bus.request('logic/@status', null, { timeout: 2000 });
 
 async function hubWithLogic(t) {
   const hub = await startHub();
@@ -97,9 +97,9 @@ test('logic: declared inputs drive outputs; test, run, dry-run queries and bus v
   await bus.kv.set('probe/fader', 0.5);
   await until(async () => (await bus.kv.fetch('probe/house')) === 0.35, { what: 'rule output' });
 
-  const tested = await bus.request('command/logic/test', { id: 'house' }, { timeout: 5000 });
+  const tested = await bus.request('logic/@command/test', { id: 'house' }, { timeout: 5000 });
   assert.equal(tested.ok, true);
-  assert.deepEqual(tested.outputs, [{ alias: 'house', key: 'kv/probe/house', value: 0.35 }]);
+  assert.deepEqual(tested.outputs, [{ alias: 'house', key: 'probe/house', value: 0.35 }]);
 
   // A new version of the rule replaces the old one.
   await bus.kv.put('logic/rule/house', rule({ code: 'out.house = inp.fader * 0.5;' }));
@@ -111,43 +111,43 @@ test('logic: declared inputs drive outputs; test, run, dry-run queries and bus v
   await bus.kv.set('probe/fader', 0.2);
   await wait(200);
   assert.equal(await bus.kv.fetch('probe/house'), 0.25);
-  const run = await bus.request('command/logic/run', { id: 'house' }, { timeout: 5000 });
-  assert.deepEqual(run.outputs, [{ alias: 'house', key: 'kv/probe/house', value: 0.1 }]);
+  const run = await bus.request('logic/@command/run', { id: 'house' }, { timeout: 5000 });
+  assert.deepEqual(run.outputs, [{ alias: 'house', key: 'probe/house', value: 0.1 }]);
   await until(async () => (await bus.kv.fetch('probe/house')) === 0.1, { what: 'run writes' });
 
   // A dry run with overrides (by alias or key) writes nothing.
-  assert.deepEqual(await bus.request('logic/eval/house', { fader: 2 }, { timeout: 5000 }), { house: 1 });
-  assert.deepEqual(await bus.request('logic/eval/house', { 'kv/probe/fader': 4 }, { timeout: 5000 }), { house: 2 });
+  assert.deepEqual(await bus.request('logic/@eval/house', { fader: 2 }, { timeout: 5000 }), { house: 1 });
+  assert.deepEqual(await bus.request('logic/@eval/house', { 'probe/fader': 4 }, { timeout: 5000 }), { house: 2 });
   assert.equal(await bus.kv.fetch('probe/house'), 0.1);
 
   // Bus input with a default, bus output: published on change and served to a get.
-  await bus.kv.put('logic/rule/bus', { name: 'Bus double', enabled: true, in: { v: ['probe/in', 0] }, out: { o: 'probe/out' }, code: 'out.o = inp.v * 2;' });
+  await bus.kv.put('logic/rule/bus', { name: 'Bus double', enabled: true, in: { v: ['probe/@in', 0] }, out: { o: 'probe/@out' }, code: 'out.o = inp.v * 2;' });
   await until(async () => (await status(bus)).rules.bus?.runs > 0, { what: 'bus rule ran on its default' });
   const got = new Promise((resolve) => {
-    const off = bus.subscribe('probe/out', (value) => {
+    const off = bus.subscribe('probe/@out', (value) => {
       if (value !== 42) return;
       off();
       resolve(value);
     });
   });
   await until(async () => {
-    bus.publish('probe/in', 21);
+    bus.publish('probe/@in', 21);
     return (await Promise.race([got, wait(100)])) === 42;
   }, { what: 'bus output' });
-  assert.equal(await bus.request('probe/out', null, { timeout: 2000 }), 42);
+  assert.equal(await bus.request('probe/@out', null, { timeout: 2000 }), 42);
 
   // No inputs: the rule runs once when loaded. state survives between runs.
-  await bus.kv.put('logic/rule/static', { name: 'Static', enabled: true, in: {}, out: { s: 'kv/probe/static' }, code: 'out.s = 7;' });
+  await bus.kv.put('logic/rule/static', { name: 'Static', enabled: true, in: {}, out: { s: 'probe/static' }, code: 'out.s = 7;' });
   await until(async () => (await bus.kv.fetch('probe/static')) === 7, { what: 'input-free rule' });
-  await bus.kv.put('logic/rule/count', { name: 'Count', enabled: true, in: { f: 'kv/probe/fader' }, out: { n: 'kv/probe/count' }, code: 'state.n = (state.n ?? 0) + 1; out.n = state.n;' });
+  await bus.kv.put('logic/rule/count', { name: 'Count', enabled: true, in: { f: 'probe/fader' }, out: { n: 'probe/count' }, code: 'state.n = (state.n ?? 0) + 1; out.n = state.n;' });
   await until(async () => (await bus.kv.fetch('probe/count')) === 1, { what: 'first count' });
   await bus.kv.set('probe/fader', 0.9);
   await until(async () => (await bus.kv.fetch('probe/count')) === 2, { what: 'state kept' });
 
   // A syntax error shows in status, Test reports it, and the previous version stops running.
-  await bus.kv.put('logic/rule/count', { name: 'Count', enabled: true, in: { f: 'kv/probe/fader' }, out: { n: 'kv/probe/count' }, code: 'out.n = (' });
+  await bus.kv.put('logic/rule/count', { name: 'Count', enabled: true, in: { f: 'probe/fader' }, out: { n: 'probe/count' }, code: 'out.n = (' });
   await until(async () => (await status(bus)).rules.count?.compiled === false, { what: 'compile error' });
-  await assert.rejects(bus.request('command/logic/test', { id: 'count' }, { timeout: 5000 }), (err) => /Unexpected/.test(err.message));
+  await assert.rejects(bus.request('logic/@command/test', { id: 'count' }, { timeout: 5000 }), (err) => /Unexpected/.test(err.message));
   await bus.kv.set('probe/fader', 0.3);
   await wait(200);
   assert.equal(await bus.kv.fetch('probe/count'), 2, 'the replaced rule did not run');
@@ -155,6 +155,9 @@ test('logic: declared inputs drive outputs; test, run, dry-run queries and bus v
   // A record from before in/out is not run; it is reported.
   await bus.kv.put('logic/rule/legacy', { name: 'Legacy', enabled: true, code: "return { 'probe/legacy': 1 };" });
   await until(async () => (await status(bus)).rules.legacy?.errorKind === 'format', { what: 'old format reported' });
+  // A key from before state keys lost their kv/ prefix is an error that names the key to use.
+  await bus.kv.put('logic/rule/retired', { name: 'Retired', enabled: true, in: { f: 'kv/probe/fader' }, out: {}, code: '' });
+  await until(async () => /name "probe\/fader"/.test((await status(bus)).rules.retired?.lastError ?? ''), { what: 'kv/ key reported' });
   assert.doesNotMatch(hub.logs(), /activation failed/);
 });
 
@@ -163,7 +166,7 @@ test('logic: parameter links read a field and merge into a record field; old lin
 
   await bus.kv.put('probe/rec', { gate: { open: -40, close: -50 }, label: 'Host' });
   await bus.kv.put('probe/src', { level: { db: -12 } });
-  await bus.kv.put('logic/rule/open', linkRule('kv/probe/rec#gate.open', 'kv/probe/src#level.db'));
+  await bus.kv.put('logic/rule/open', linkRule('probe/rec#gate.open', 'probe/src#level.db'));
   await until(async () => (await bus.kv.fetch('probe/rec'))?.gate?.open === -12, { what: 'field write' });
   assert.deepEqual(await bus.kv.fetch('probe/rec'), { gate: { open: -12, close: -50 }, label: 'Host' });
 
@@ -175,27 +178,27 @@ test('logic: parameter links read a field and merge into a record field; old lin
   assert.deepEqual(await bus.kv.fetch('probe/rec'), { gate: { open: -6, close: -50 }, label: 'Guest' });
 
   // A link never creates a missing record.
-  await bus.kv.put('logic/rule/orphan', linkRule('kv/probe/none#x', 'kv/probe/src#level.db'));
+  await bus.kv.put('logic/rule/orphan', linkRule('probe/none#x', 'probe/src#level.db'));
   await until(async () => (await status(bus)).rules.orphan?.enabled === true, { what: 'orphan loaded' });
   await wait(200);
   assert.equal(await bus.kv.fetch('probe/none'), undefined);
 
   // A link saved in the old format ({ code, link }) is rewritten by the backend and then applies.
-  await bus.kv.put('logic/rule/old-link', { name: 'Old link', enabled: true, code: "return { 'kv/probe/copy': input['kv/probe/src#level.db'] };", link: { target: 'kv/probe/copy', source: 'kv/probe/src#level.db' } });
+  await bus.kv.put('logic/rule/old-link', { name: 'Old link', enabled: true, code: "return { 'probe/copy': input['probe/src#level.db'] };", link: { target: 'probe/copy', source: 'probe/src#level.db' } });
   await until(async () => (await bus.kv.fetch('probe/copy')) === -6, { what: 'converted link' });
   const converted = await bus.kv.fetch('logic/rule/old-link');
-  assert.deepEqual(converted.in, { src: 'kv/probe/src' });
-  assert.deepEqual(converted.out, { dst: 'kv/probe/copy' });
+  assert.deepEqual(converted.in, { src: 'probe/src' });
+  assert.deepEqual(converted.out, { dst: 'probe/copy' });
 });
 
 test('logic: one batch isolates a throwing rule, and chained rules settle together', { timeout: 60_000 }, async (t) => {
   const { bus } = await hubWithLogic(t);
   const rules = {
-    a: { in: { v: 'kv/probe/batch' }, out: { o: 'kv/probe/a' }, code: 'out.o = inp.v;' },
-    d: { in: { v: 'kv/probe/batch' }, out: { o: 'kv/probe/d' }, code: 'out.o = missingName;' },
-    e: { in: { v: 'kv/probe/batch' }, out: { o: 'kv/probe/e' }, code: 'out.o = inp.v + 10;' },
+    a: { in: { v: 'probe/batch' }, out: { o: 'probe/a' }, code: 'out.o = inp.v;' },
+    d: { in: { v: 'probe/batch' }, out: { o: 'probe/d' }, code: 'out.o = missingName;' },
+    e: { in: { v: 'probe/batch' }, out: { o: 'probe/e' }, code: 'out.o = inp.v + 10;' },
     // chained: reads e's output
-    f: { in: { v: 'kv/probe/e' }, out: { o: 'kv/probe/f' }, code: 'out.o = inp.v * 2;' },
+    f: { in: { v: 'probe/e' }, out: { o: 'probe/f' }, code: 'out.o = inp.v * 2;' },
   };
   for (const [id, r] of Object.entries(rules)) await bus.kv.put(`logic/rule/${id}`, { name: id, enabled: true, ...r });
   await until(async () => { const s = await status(bus); return Object.keys(rules).every((id) => s.rules[id]?.enabled === true); }, { what: 'rules loaded' });
@@ -206,7 +209,7 @@ test('logic: one batch isolates a throwing rule, and chained rules settle togeth
   assert.equal(await bus.kv.fetch('probe/d'), undefined);
 
   // Fixing the rule makes it run again.
-  await bus.kv.put('logic/rule/d', { name: 'd', enabled: true, in: { v: 'kv/probe/batch' }, out: { o: 'kv/probe/d' }, code: 'out.o = -inp.v;' });
+  await bus.kv.put('logic/rule/d', { name: 'd', enabled: true, in: { v: 'probe/batch' }, out: { o: 'probe/d' }, code: 'out.o = -inp.v;' });
   await bus.kv.set('probe/batch', 2);
   await until(async () => (await bus.kv.fetch('probe/d')) === -2 && (await bus.kv.fetch('probe/f')) === 24, { what: 'the whole batch after the fix' });
 });

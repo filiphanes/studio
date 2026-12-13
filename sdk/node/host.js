@@ -2,7 +2,7 @@
  * Node extension host: runs one `backend.js` as a Zenoh client of the hub, imports the module and calls
  * `activate(ctx)` (`deactivate(ctx)` is optional). `ctx` services: bus, kv, params, channels, events, files,
  * commands, config/env, log/warn, createPresenter; session/onSession for direct Zenoh access. Lifecycle: the liveliness token `svc/<id>/<zid>` (the service name) once
- * activated, then shutdown on a put to `ext/<id>/shutdown`, SIGTERM or stdin EOF.
+ * activated, then shutdown on a put to `ext/<id>/@shutdown`, SIGTERM or stdin EOF.
  * The backend owns the keys under its id and its channels (docs/MESH.md "Rule 1"): ctx.params and ctx.channels
  * serve `set/<id>/**` and `set/channel/<id>/*` once activate() is done, and its own writes through ctx.kv go
  * through them too.
@@ -202,12 +202,12 @@ async function shutdown(code = 0) {
 
 process.on('SIGTERM', () => shutdown(0));
 process.on('SIGINT', () => {}); // the hub coordinates shutdown
-// The hub closed our stdin, or went away. A surviving backend stays on air: the hub stops it with ext/<id>/shutdown.
+// The hub closed our stdin, or went away. A surviving backend stays on air: the hub stops it with ext/<id>/@shutdown.
 const hubGone = () => (survives ? console.log('the hub is gone: staying up for the next one') : shutdown(0));
 process.stdin.on('end', hubGone);
 process.stdin.on('error', hubGone);
 process.stdin.resume();
-bus.subscribe(`ext/${info.id}/shutdown`, () => shutdown(0));
+bus.subscribe(`ext/${info.id}/@shutdown`, () => shutdown(0));
 
 try {
   const mod = await import(pathToFileURL(info.backendPath).href);

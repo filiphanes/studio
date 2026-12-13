@@ -126,9 +126,9 @@ export function mount(el, ctx) {
     });
   // Reads are requests to the backend's Zenoh endpoints.
   const api = {
-    translations: () => ctx.bus.request('bible/translations'),
-    lookup: (params) => ctx.bus.request('bible/lookup', params),
-    search: (params) => ctx.bus.request('bible/search', params),
+    translations: () => ctx.bus.request('bible/@translations'),
+    lookup: (params) => ctx.bus.request('bible/@lookup', params),
+    search: (params) => ctx.bus.request('bible/@search', params),
   };
   const msg = ctx.t; // message lookup (`t` is the selected-translation state below)
 

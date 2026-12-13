@@ -86,8 +86,8 @@ test('the desired keys are one producer, one channel and its runtime groups', ()
   assert.equal(entries.get('gst/producer/ly=main=10=a/transport').value.file, 'ograf/media/clip.mp4');
   const channel = entries.get('gst/channel/main').value;
   assert.deepEqual(channel.layers, [{ layer: 10, front: 'a', a: { source: 'prod=ly=main=10=a', audio: true } }]);
-  assert.equal(channel.meter, 'playout/main/meter');
-  assert.equal(channel.loudness, 'playout/main/loudness');
+  assert.equal(channel.meter, 'playout/main/@meter');
+  assert.equal(channel.loudness, 'playout/main/@loudness');
   const runtime = entries.get('gst/channel/main/layer/10');
   assert.equal(runtime.fast, true, 'the layer runtime is written with set');
   assert.equal(runtime.value.pads.mix.sink_20.identity.values.layer, 10);

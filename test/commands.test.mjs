@@ -28,10 +28,10 @@ test('commands: a reply is null unless the manifest declares output', async () =
     },
   });
   await commands.registerAll({ plain: () => 42, counted: () => 42, checked: (n) => n + 1 });
-  assert.equal(await bus.endpoints.get('command/demo/plain')(null), null);
-  assert.equal(await bus.endpoints.get('command/demo/counted')(null), 42);
-  assert.equal(await bus.endpoints.get('command/demo/checked')(3), null);
-  await assert.rejects(bus.endpoints.get('command/demo/checked')('x'), (err) => err.code === 400);
+  assert.equal(await bus.endpoints.get('demo/@command/plain')(null), null);
+  assert.equal(await bus.endpoints.get('demo/@command/counted')(null), 42);
+  assert.equal(await bus.endpoints.get('demo/@command/checked')(3), null);
+  await assert.rejects(bus.endpoints.get('demo/@command/checked')('x'), (err) => err.code === 400);
 });
 
 test('commands: titleFor appends the effective shortcut to a label', () => {

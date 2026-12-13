@@ -30,7 +30,7 @@ const { t } = i18n;
 
 // "Add to the rundown" with no Rundown panel in this page (ui-kit addCue): the extension that declares
 // `"contributes": { "shell.cueTarget": { "<id>": { "request": "<key>" } } }` builds and appends the cue on its
-// backend (the Rundown: `rundown/add`) and answers { title, rundown }. A failure is a toast, not a lost click.
+// backend (the Rundown: `rundown/@add`) and answers { title, rundown }. A failure is a toast, not a lost click.
 const cueTarget = () => contributions('shell.cueTarget').find((e) => typeof e.request === 'string' && e.request) ?? null;
 uiKit.setCueService({
   available: () => !!cueTarget(),
@@ -268,7 +268,7 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
       define: (meta) => commands.define(panelMeta(meta)),
       /**
        * Run a backend command and get its reply (`run` only reports whether a handler took it). Goes straight to
-       * the backend that serves `command/<ext>/<id>`, past any panel handler, so a panel that overrides a key
+       * the backend that serves `<ext>/@command/<id>`, past any panel handler, so a panel that overrides a key
        * for one element (a tally's Space) can still fall through to the command itself.
        */
       request: (id, arg, { timeout = COMMAND_TIMEOUT } = {}) => ctx.bus.request(commandKey(id), arg ?? null, { timeout }),

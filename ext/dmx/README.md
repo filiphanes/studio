@@ -57,7 +57,7 @@ Enums are lowercase strings:
 
 **Writes.** Only `dmx-host` writes `dmx/**`; a client asks with a `set/dmx/<key>` request (`kv.put`). A record request creates or replaces the object; `?delete` deletes it, along with its live keys (and, for a cuelist, its cues). `dmx-host` validates every request against the manifest schema and against the show (a fixture that overlaps another one's addresses, or a missing fixture type, is refused) and answers `{ ok, value, revision }`, or a refusal: 400 invalid, 403 for an output (`live`, `status`), 409 for a stale `expect`. Nothing refused is written. Structural writes (a changed patch, cue values, an effect's rows) are compiled on a debounce (`config.compileMs`, 50 ms). Live fields (levels, sizes, rates, programmer values, the grand master) reach the running engine at the next tick, with no recompile. The engine advances cuelists by itself (auto-follow, chasers, timecode) and writes `dmx/cuelist/<id>/current` itself.
 
-**Bus.** `dmx/timecode/qf` (a plain key, not KV) takes one MIDI Time Code quarter-frame byte per publish. The first one arms an `off` clock to `mtc`.
+**Bus.** `dmx/timecode/@qf` (a plain key, not KV) takes one MIDI Time Code quarter-frame byte per publish. The first one arms an `off` clock to `mtc`.
 
 ## Commands
 
@@ -72,8 +72,8 @@ Enums are lowercase strings:
 | `dmx.load` | `{ name }` | replace the show with that file (`demo` loads the bundled demo show) |
 
 Queries (`ctx.bus.request`):
-- `dmx/import` `{ file }` (`gdtf/<name>.gdtf` or `<name>.gdtf`) imports a GDTF fixture definition uploaded to `files/dmx/gdtf/`. It answers `{ fixtureTypes: [id] }`, writes the new family, channel-type and fixture-type records, and extracts the artwork (thumbnail, gobo images) into `files/dmx/media/` (the records' `image` is `/files/dmx/media/<file>`).
-- `dmx/shows` lists the saved shows: `{ shows: [{ name, file, size, modified, bundled? }] }` (`file` relative to `files/dmx/`, `modified` in ms; the bundled demo has `bundled: true`).
+- `dmx/@import` `{ file }` (`gdtf/<name>.gdtf` or `<name>.gdtf`) imports a GDTF fixture definition uploaded to `files/dmx/gdtf/`. It answers `{ fixtureTypes: [id] }`, writes the new family, channel-type and fixture-type records, and extracts the artwork (thumbnail, gobo images) into `files/dmx/media/` (the records' `image` is `/files/dmx/media/<file>`).
+- `dmx/@shows` lists the saved shows: `{ shows: [{ name, file, size, modified, bundled? }] }` (`file` relative to `files/dmx/`, `modified` in ms; the bundled demo has `bundled: true`).
 
 A show file is `{ "format": 1, "records": { "<key without dmx/>": value } }`: every persisted, writable key (no outputs, no programmer). `dmx.load` deletes the current show's keys, then writes the file's in dependency order; a cue's `current` is restored without a fade.
 
@@ -112,7 +112,7 @@ The Inspector edits a selected show object through the `shell.inspector` contrib
   - `kv.c`: the KV cache, own timestamped writes (HLC on the hub clock), events, requests
   - `schema.c`: the manifest's property and command schemas, read at runtime (validation, SDK-style scalar coercion)
   - `records.c`: KV keys ↔ tree paths (record diffs, list items, cascades), set requests (`rec_set`: validate, apply, write), the `live`/`status`/timecode outputs
-  - `commands.c`: `command/dmx/*`, the `dmx/shows` and `dmx/import` queries, show files
+  - `commands.c`: `dmx/@command/*`, the `dmx/@shows` and `dmx/@import` queries, show files
   - `http.c`: PUTs to the hub's `/files` API (show files, GDTF artwork)
 - Build: `node ext/dmx/install.mjs` downloads zenoh-pico 1.10.2 (pinned sha256) into `engine/.deps/`, runs `make` in `engine/` (objects in `engine/.build/`) and installs `bin/<os>-<arch>/dmx-host`. `--target darwin-amd64` (or `darwin-arm64`) cross-compiles the other Mac architecture (`clang -arch`, with build folders of its own under `engine/.build/` and `engine/.deps/`, as for a `MACOSX_DEPLOYMENT_TARGET` build); the release tool builds both that way, so macOS releases carry dmx-host and a show Mac needs no compiler. `make -C ext/dmx/engine test` runs the GDTF importer test; `node --test ext/dmx/test/host.test.mjs` runs the backend against `dist/studio-hub`.
 - `lib/` holds the browser modules: `store.js` (records → the show model), `mirror.js` (show.wasm), `objects.js` (the one show-object view every object panel configures: tiles or table, add, menu, selection) with its pure view math in `views.js`, `ui.js` (selection, playback, the command line, schema field helpers, the extension's CSS), the command-line parser, the thumbnails and the patch math.

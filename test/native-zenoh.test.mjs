@@ -16,7 +16,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { intersects } from '../public/keyexpr.js';
+import { intersects, keyKind, matchKey } from '../public/keyexpr.js';
+import { Kv } from '../public/kv.js';
 import { NativeSession } from '../sdk/node/zenoh/session.js';
 import { NativeSession as Session } from '../public/zenoh-native/session.js';
 import { until, wait } from './helpers/browser-harness.mjs';
@@ -49,7 +50,7 @@ async function startHub() {
       ZENOH_WS_PORT: String(wsPort),
       ZENOH_REST_PORT: '0',
       ZENOH_SCOUTING: '0',
-      STUDIO_MDNS: '0',
+      STUDIO_MDNS: '0', STUDIO_DOMAINS: 'native,t',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
       STUDIO_EXT_DIR: path.join(home, 'ext'),
@@ -126,11 +127,95 @@ test('key expressions intersect when they share a key, wildcards on either side'
     ['*', 'a/b', false],
     ['a/*', '*/b', true],
     ['**', 'x/y', true],
+    // A chunk starting with "@" is verbatim: only the same chunk meets it, never "*" or "**".
+    ['a/**', 'a/@s', false],
+    ['**', 'a/b/@m', false],
+    ['a/*', 'a/@s', false],
+    ['a/*/@m', 'a/b/@m', true],
+    ['a/*/@m', 'a/**', false],
+    ['a/*/@m', '**/@m', true],
+    ['a/@s', 'a/@s', true],
+    ['a/@command/*', 'a/@command/next', true],
+    ['a/@command/**', 'a/**', false],
+    ['a/**/c', 'a/@x/c', false],
   ];
   for (const [a, b, want] of cases) {
     assert.equal(intersects(a, b), want, `${a} ∩ ${b}`);
     assert.equal(intersects(b, a), want, `${b} ∩ ${a}`);
   }
+});
+
+test('a pattern matches a verbatim chunk only by naming it', () => {
+  for (const [pattern, key, want] of [
+    ['lyrics/**', 'lyrics/index', true],
+    ['lyrics/**', 'lyrics/@search', false],
+    ['playout/**', 'playout/main/@meter', false],
+    ['playout/*/@meter', 'playout/main/@meter', true],
+    ['**', 'lyrics/@command/next', false],
+    ['lyrics/@command/*', 'lyrics/@command/next', true],
+    ['a/**/c', 'a/@x/c', false],
+    ['a/**/@x/c', 'a/b/@x/c', true],
+  ]) {
+    assert.equal(matchKey(pattern, key), want, `${pattern} ~ ${key}`);
+  }
+});
+
+test('a key is state unless it is a command, has a verbatim chunk or is under a bus root', async () => {
+  for (const [key, kind] of [
+    ['lyrics/index', 'kv'],
+    ['layout/worship', 'kv'],
+    ['probe/x', 'kv'],
+    ['lyrics/@command/next', 'command'],
+    ['lyrics/@search', 'bus'],
+    ['playout/main/@meter', 'bus'],
+    ['set/lyrics/index', 'bus'],
+    ['event/lyrics/renamed', 'bus'],
+    ['svc/studio-hub/1', 'bus'],
+    ['hub/time', 'bus'],
+    ['kv/lyrics/index', 'bus'],
+  ]) {
+    assert.equal(keyKind(key), kind, key);
+  }
+  // The KV client refuses what is not state, and a watch or read that is not one domain's.
+  const kv = new Kv({ whenOnline: async () => {}, request: async () => ({}) });
+  await assert.rejects(kv.write('playout/main/@meter', 1), TypeError);
+  await assert.rejects(kv.write('set/lyrics/index', 1), TypeError);
+  assert.throws(() => kv.watch('**', () => {}), TypeError);
+  assert.throws(() => kv.watch('*/live', () => {}), TypeError);
+  assert.throws(() => kv.watch('event/**', () => {}), TypeError);
+  kv.watch('lyrics/**', () => {})();
+});
+
+test('the router and the local dispatch agree on verbatim chunks', { timeout: 60_000 }, async (t) => {
+  if (!fs.existsSync(BIN)) return t.skip(`${BIN} not found; run cargo dist`);
+  const hub = await startHub();
+  t.after(() => hub.stop());
+  const A = await NativeSession.open(hub.tcp);
+  const B = await NativeSession.open(hub.tcp);
+  t.after(() => Promise.all([A.close(), B.close()]));
+  const patterns = ['v/**', 'v/*/@m', 'v/@s', '**/@m'];
+  const keys = ['v/c', 'v/@s', 'v/b/@m', 'v/b/c'];
+  const remote = new Map(patterns.map((p) => [p, []]));
+  const local = new Map(patterns.map((p) => [p, []]));
+  for (const p of patterns) {
+    await B.declareSubscriber(p, { handler: (s) => remote.get(p).push(String(s.keyexpr())) });
+    await A.declareSubscriber(p, { handler: (s) => local.get(p).push(String(s.keyexpr())) });
+  }
+  await wait(200);
+  for (const k of keys) A.put(k, 'x');
+  const want = new Map(patterns.map((p) => [p, keys.filter((k) => matchKey(p, k))]));
+  await until(() => patterns.every((p) => remote.get(p).length >= want.get(p).length && local.get(p).length >= want.get(p).length), { what: 'deliveries' });
+  await wait(200);
+  for (const p of patterns) {
+    assert.deepEqual(remote.get(p), want.get(p), `the router routes ${p}`);
+    assert.deepEqual(local.get(p), want.get(p), `the local dispatch delivers ${p}`);
+  }
+  // A get on a wildcard never reaches a queryable on a verbatim key.
+  await B.declareQueryable('v/@s', { handler: (q) => q.reply('v/@s', 'service') });
+  await wait(200);
+  const texts = async (key) => (await collect(A, key, { timeout: 1000 })).filter((r) => r.text !== undefined).map((r) => r.text);
+  assert.deepEqual(await texts('v/**'), [], 'v/** does not reach v/@s');
+  assert.deepEqual(await texts('v/@s'), ['service'], 'v/@s reaches it');
 });
 
 test('native sessions over TCP and WebSocket', { timeout: 60_000 }, async (t) => {
@@ -199,9 +284,9 @@ test('native sessions over TCP and WebSocket', { timeout: 60_000 }, async (t) =>
         await tok.undeclare();
         await until(() => seen.includes('alive/b:1'), { what: 'token gone' });
 
-        // The KV storage keeps a put with its timestamp and encoding.
-        A.put(`kv/native/${a}`, JSON.stringify({ v: 1 }), { encoding: 'application/json' });
-        const stored = await until(async () => (await collect(B, `kv/native/${a}`))[0], { what: 'stored value' });
+        // The domain's storage keeps a put with its timestamp and encoding.
+        A.put(`native/${a}`, JSON.stringify({ v: 1 }), { encoding: 'application/json' });
+        const stored = await until(async () => (await collect(B, `native/${a}`))[0], { what: 'stored value' });
         assert.equal(stored.text, '{"v":1}');
         assert.equal(String(stored.sample.encoding()), 'application/json');
         assert.ok(stored.sample.timestamp().getNtp64() > 0n);

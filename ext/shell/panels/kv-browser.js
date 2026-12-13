@@ -6,6 +6,7 @@ import { t } from '@studio/i18n';
 import { createFilePicker, formatLink, recordForm } from '@studio/schema-form';
 import { applyAtPath, isReadOnly, pathKey } from '@studio/schema-registry';
 import { onSchemasChange, schemaFor, schemaT } from '@studio/schemas';
+import { CORE_DOMAINS } from '@studio/keyexpr';
 import { useStyle } from '../common.js';
 
 export const icon = 'kv'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
@@ -308,7 +309,8 @@ export function mount(el, ctx) {
   ctx.header.addButton({ icon: 'expand', title: t('kv.expandAll'), onClick: () => table.expandAll() });
   ctx.header.addButton({ icon: 'collapse', title: t('kv.collapseAll'), onClick: () => table.collapseAll() });
 
-  ctx.kv.watch('**', (key, value, meta) => {
+  // Every state key, domain by domain: the core's, then each extension's as its `ext/<id>` record appears.
+  const onEntry = (key, value, meta) => {
     if (value === undefined) {
       entries.delete(key);
       details.delete(key);
@@ -320,6 +322,14 @@ export function mount(el, ctx) {
       if (!meta.initial) changed++;
     }
     render();
+  };
+  const domains = new Map(); // domain → unwatch
+  const follow = (domain) => {
+    if (!domains.has(domain)) domains.set(domain, ctx.kv.watch(`${domain}/**`, onEntry));
+  };
+  for (const domain of CORE_DOMAINS) follow(domain);
+  ctx.kv.watch('ext/*', (key, value) => {
+    if (value !== undefined) follow(key.slice('ext/'.length));
   });
   const offSchemas = onSchemasChange(() => {
     details.clear();

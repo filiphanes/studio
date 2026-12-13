@@ -123,7 +123,7 @@ test(
 
     await until(() => bus.status === 'online', { what: 'bus' });
     await until(async () => (await bus.kv.fetch('ext/playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
-    await until(() => bus.request('command/playout/clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false), { timeout: 15_000, interval: 250, what: 'playout commands' });
+    await until(() => bus.request('playout/@command/clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false), { timeout: 15_000, interval: 250, what: 'playout commands' });
 
     const page0 = await until(async () => {
       const targets = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json();

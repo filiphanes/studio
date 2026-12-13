@@ -86,7 +86,7 @@ nothing is written. See `server/interface.js`. Derived GST records
 are adopted and deleted only when their base spec has `owner: "playout"`; another owner's channel and runtime records
 are left alone, and a desired key owned by someone else is reported with `code: owner` instead of overwritten.
 
-**`playout/schema`** (request): with `{ address, actions }` (the Rundown's `x-ui.remote`) it returns the
+**`playout/@schema`** (request): with `{ address, actions }` (the Rundown's `x-ui.remote`) it returns the
 producer editor for a layer's `producer`/`next` (only the fields of the type in the cue's value, the input and
 channel pickers filled) or the input record with the devices of `gst/devices`; with no address, the catalog
 `{ inputs, channels: [{ id, name, layers }], devices, producers }`.
@@ -96,7 +96,7 @@ channel pickers filled) or the input record with the devices of `gst/devices`; w
 | File | What |
 | --- | --- |
 | `manifest.json` | the interface: properties, commands, events and streams, output, HTTP mount, cue items |
-| `backend.js` | the wiring: channels, parameter checks, the layer machines, the derive step, tally, the media audio probe, commands and `playout/schema` |
+| `backend.js` | the wiring: channels, parameter checks, the layer machines, the derive step, tally, the media audio probe, commands and `playout/@schema` |
 | `server/interface.js` | pure: key parsing and id rules, producer checks, seeds, schema replies |
 | `server/templates.js` | pure: input, producer, channel and output ProducerSpec/ChannelSpec/ConsumerSpec builders; the encoder table |
 | `server/routes.js` | pure: route source names and the cycle check |
@@ -130,7 +130,7 @@ transition's alpha follows the tween's easing (see `ext/gst/README.md`, "The cha
 Inputs run while a layer references them (or `always`/listener/WHIP, or a WHEP viewer watches `input/<i>`); tally and channel live are computed from
 the layer live records; `play`/`cut`/`stop`/`pause`/`clear`/`stopOutputs` and `multiview` are served. The channel graph has
 the master processor chain and per-layer strip when the engine reports the `stromdsp-*` elements:
-`stromdsp-broadcastprocessor` → `stromdsp-meter` (the `playout/<c>/loudness` stream) → `level`, and gate →
+`stromdsp-broadcastprocessor` → `stromdsp-meter` (the `playout/<c>/@loudness` stream) → `level`, and gate →
 compressor → EQ → fader on every audio side. Layer and master gains are in the runtime records; the meter frame
 keeps four bytes per element, layer order then master. A media file is probed once with
 `gst-discoverer-1.0`; a silent clip gets a video-only graph (an audio branch would never preroll), an
@@ -156,7 +156,7 @@ when the tab is suspended, the backend is offline, the pane is too small or the 
 shell Web panel with the registered `view` output (or any WHEP target). A layer's `transform` is edited
 numerically in the Inspector.
 
-**Switcher AUTO/CUT.** The bus transition swaps: AUTO (`command/playout/play`) and CUT (`command/playout/cut`)
+**Switcher AUTO/CUT.** The bus transition swaps: AUTO (`playout/@command/play`) and CUT (`playout/@command/cut`)
 send the panel's transition explicitly with `swap: true`, and the panel seeds the bus layer with
 `{ style: "mix", duration: 500, easing: "linear", swap: true }` when it has none. CUT still cuts, but the explicit
 `swap` keeps the bus rule even when the staged producer carries an old take's transition. The picture a take
@@ -174,19 +174,19 @@ scale, rotation or crop, so the Multiview options menu has **Reset target layer 
 reference: the backend brings the input up and keeps it running (`WHEP → requestInput`), so cameras stay warm
 for switching even when no layer references them.
 
-**Compose** runs `command/playout/multiview` and switches the panel to the Composed view. The command reuses
+**Compose** runs `playout/@command/multiview` and switches the panel to the Composed view. The command reuses
 the dedicated channel (`mv`/`multiview`, created when missing), chooses a layout that fits every input when the
 selected one is too small, and runs `grid` with all `playout/input/*` records in operator order plus the overlay
 page. That channel is an ordinary GStreamer composition: the panel's one WHEP stream, `view.html?channel=<c>`,
 a stream, NDI, DeckLink or record output all carry the same composed picture. Add those in
 the **Outputs** panel; the Web panel's ★ menu lists the channel's `view` page. The Composed view is the
 composition view:
-`command/playout/grid` writes layers 1…n of a channel as the cells of a layout (`2x2`, `3x3`, `4x4`, `1+4`,
+`playout/@command/grid` writes layers 1…n of a channel as the cells of a layout (`2x2`, `3x3`, `4x4`, `1+4`,
 `1+5`, `2+8`), with each cell's producer, `label` and normalized `transform`; a null cell clears its layer, and
 `overlay: true` adds the transparent `overlay.html?channel=<c>` page on layer 17 (above the cells, below the
 switcher's default keys and black, and below the stinger layer 2000). The overlay page draws a labelled box per
 visible cell, red/green tally borders from `playout/input/*/tally`, the layer and master meters from
-`playout/<c>/meter`, and the hub clock. The page needs an engine browser source (`gst/status` field `browser` is `cef` or
+`playout/<c>/@meter`, and the hub clock. The page needs an engine browser source (`gst/status` field `browser` is `cef` or
 `wpe`); without one, Build/Compose omit the page and the panel draws the same labels and tally borders over the
 WHEP picture itself (the meters and clock stay in `overlay.html` and need a browser source). The channel is shown over WHEP with hit regions from the same layout: a
 click writes the target layer's `next`, a double-click runs `cut`, and Build runs `grid` for the selected layout.
@@ -211,7 +211,7 @@ reference frames are documented in `ext/gst/README.md`; the graph shape is teste
 
 **Stingers.** `playout/<c>/stinger` is a persisted preset: a clip, an optional cut point and mix, the
 program layer (10 by default) and the Producer the program cuts to (`beneath`, or null for the layer's own
-`next`, taken with `play`). `command/playout/stinger` (channel optional, first by order) checks the clip under
+`next`, taken with `play`). `playout/@command/stinger` (channel optional, first by order) checks the clip under
 the files folder, plays it as a `media` producer on the reserved top layer 2000, stages `beneath` as the
 program layer's `next` so its graph preloads, and waits for the clip's live record: the engine reports its
 duration, so the cut is scheduled at `startedAt + cutPoint` (the middle of the clip when the record has none)
@@ -227,7 +227,7 @@ instead of leaving the clip on air. A track-matte clip is a whole picture until
 the mixer has a `sting` transition. A backend restart clears a stinger layer restored by the startup replay after two seconds instead of
 resuming the cut.
 
-**WHEP.** The hub mount `/playout/whep` is served from `ext/playout/http` (the same `sdk/node/ext-http.js`
+**WHEP.** The hub mount `/playout/whep` is served from `ext/playout/@http` (the same `sdk/node/ext-http.js`
 router as the OGraf Server API): `POST /playout/whep/<target>` takes an SDP offer and answers 201 with the
 answer and a `location`; `DELETE /playout/whep/session/<id>` releases it. The targets are the channel
 (`<c>`, its id or its display name case-insensitively — so `view.html?channel=main` finds the channel named
@@ -235,7 +235,7 @@ Main), a layer's picture (`<c>/<n>`, the machine's front side), its back side (`
 input (`input/<i>`). A target ensures `gst/consumer/wr=<target>` — intersrc → videoconvert → H.264
 (x264enc when installed, the platform table's encoder otherwise) → h264parse → constrained-baseline caps →
 rtph264pay → `tee t`, plus Opus → rtpopuspay → `tee ta` — waits for the engine's consumer status, then calls
-`gst/webrtc/offer`. The session table lives in the backend; the graph is removed 10 s after its last
+`gst/@webrtc/offer`. The session table lives in the backend; the graph is removed 10 s after its last
 session closes, and a stale `wr` graph of a previous run is swept at startup. The derive step does not
 adopt or delete `wr` keys. `view.html?channel=<c>` plays the channel with `whep-client.js` (recvonly video
 and audio, DELETE on close, retry with backoff; the client waits for ICE gathering so the offer carries its
@@ -603,8 +603,8 @@ this section is the operator's view.
 - **Audio:** the channel's `master` dB and `masterProcessor` (`ebu-r128`, `atsc-a85`, `streaming`, `speech`) drive a
   master `volume` → `stromdsp-broadcastprocessor` → `stromdsp-meter` → `level` chain. Each layer side has gate →
   compressor → EQ → fader; a neutral record (all disabled) changes no sound. Meter frames arrive at 25 Hz on
-  `playout/<c>/meter` (four bytes per layer in layer order, then the master); loudness JSON arrives at 2 Hz on
-  `playout/<c>/loudness` (`momentary`, `shortTerm`, `integrated`, `range`, `truePeak`, `samplePeak`, `rms`,
+  `playout/<c>/@meter` (four bytes per layer in layer order, then the master); loudness JSON arrives at 2 Hz on
+  `playout/<c>/@loudness` (`momentary`, `shortTerm`, `integrated`, `range`, `truePeak`, `samplePeak`, `rms`,
   `correlation`, `channels`, `time`; silence is −200). The broadcast processor adds 5.60 ms in `standard` mode at
   48 kHz, inside the one-frame budget at 50p.
 - **Inputs and outputs:** `playout/input/<i>` is a shared live source (SRT/RTSP/URI/device/NDI/DeckLink, a browser page, a media channel, a text card, or a solid colour). An input
@@ -641,7 +641,7 @@ this section is the operator's view.
   player (`/playout/whep/<channel>`, with `whep-client.js`).
 - **Where the state lives:** KV under `playout/**` and `channel/playout/*`, the derived engine primitives
   (`gst/producer/*`, `gst/channel/*`, `gst/consumer/*`, all `"persist": false`), and streams/events
-  (`playout/<c>/meter`, `/loudness`, `event/playout/*`); input and output state is
+  (`playout/<c>/@meter`, `/loudness`, `event/playout/*`); input and output state is
   `playout/input/<i>/status` and `playout/<c>/output/<o>/status`, derived from the engine's `gst/*/status`. The engine replays the three primitive
   namespaces after a restart; playout re-derives its keys from the KV state after a crash, and a hub restart
   restores the persisted playout keys. The engine offers no arbitrary graph runner: a custom source or output is a

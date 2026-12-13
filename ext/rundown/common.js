@@ -3,13 +3,13 @@
  * `ctx.selection`, kind `rundown.cue`), styles, and the KV list API.
  *
  * The model is deliberately dumb: a cue is a flat list of actions, each a Zenoh operation (`{ op, key, value }`)
- * in the grammar every extension shares (address.js): a key under `kv/` writes that parameter, `command/…` runs a
- * command, any other key publishes. Presentation comes from the cue items extensions contribute in their manifests
+ * in the grammar every extension shares (address.js): a state key writes that parameter, `<ext>/@command/…` runs a
+ * command, a stream key (an `@` chunk) publishes. Presentation comes from the cue items extensions contribute in their manifests
  * (`"contributes": { "rundown.cue": … }`, or the generic kind icon); the engine knows nothing about either.
  */
 import { contributions, onExtensionsChange } from '@studio/extensions';
 import { ownText } from '@studio/i18n';
-import { matchKey } from '@studio/keyexpr';
+import { commandIdOf, matchKey } from '@studio/keyexpr';
 import { formatDuration as formatTime, parseDuration as parseTime } from '@studio/schema-form';
 import { addressKind, isValidAddress, normalizeList, opOf } from './address.js';
 import { addressOfAction, cueFromDrop, cueItemsFrom, firstChannel, hintFor, mediaOfCue, newCueId } from './cues.js';
@@ -148,7 +148,7 @@ export function nameOf(item, t, items) {
   if (hint?.show === 'value') return text || cue?.title || a;
   if (hint?.show === 'percent') return cue?.title ?? a;
   if (addressKind(a) === 'param' && text) return text;
-  return cue?.title ?? (addressKind(a) === 'command' ? a.slice('command/'.length) : a);
+  return cue?.title ?? (addressKind(a) === 'command' ? commandIdOf(a) : a);
 }
 
 /**

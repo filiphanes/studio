@@ -172,11 +172,11 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   const hasCommand = (id) => page.eval(`(async () => (await import('/commands.js')).has(${JSON.stringify(id)}))()`);
   await until(async () => (await bus.kv.fetch('ext/media').catch(() => null))?.status === 'running', { timeout: 20_000, what: 'the media backend' });
   await until(() => hasCommand('media.playPause'), { what: 'a declared command of a running backend' });
-  assert.deepEqual(await bus.kv.keys('command/**'), [], 'no command records in KV');
+  assert.ok(!(await bus.kv.keys('media/**')).some((k) => k.includes('/@')), 'no command records in KV');
   await page.eval(`(async () => (await import('/commands.js')).run('media.playPause', 'no-such-channel'))()`);
   await until(() => page.eval(`[...document.querySelectorAll('.toast')].some((el) => /no-such-channel/.test(el.textContent))`), { what: 'command failure toast' });
   // A served command replies.
-  assert.equal(await page.eval(`(async () => (await import('/bus-client.js')).bus.request('command/media/stop', 'program'))()`), null);
+  assert.equal(await page.eval(`(async () => (await import('/bus-client.js')).bus.request('media/@command/stop', 'program'))()`), null);
   // A disabled extension's commands disappear at once, and come back with it.
   await bus.kv.put('config/ext/media', { enabled: false });
   await until(async () => !(await hasCommand('media.playPause')), { what: 'commands of a disabled extension removed' });

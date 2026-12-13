@@ -5,9 +5,9 @@
  *   recorder/patterns  array of key expressions (lyrics/**, media/**, channel/** …); applies live, also while recording
  *   recorder/state     read-only live take status (status, startedAt, endedAt, duration, count, epoch, error)
  * Commands (requests)
- *   command/recorder/start | stop | clear | play | stopPlayback | save
+ *   recorder/@command/start | stop | clear | play | stopPlayback | save
  * Read (service endpoint)
- *   recorder/events { since?, limit? } → { epoch, seq, first, reset, events, state }
+ *   recorder/@events { since?, limit? } → { epoch, seq, first, reset, events, state }
  *     event: { seq, at, key, value, op: "put"|"del", revision, initial }
  *     `at` is milliseconds since the take started; `initial` marks the starting value of each matching key.
  *
@@ -15,7 +15,7 @@
  * high-rate, and the table reads it through the service endpoint. `config.maxEvents` bounds the take; when it
  * is reached the recorder stops with `event/recorder/error` (code "overflow") and keeps what it captured.
  */
-import { isValidKey } from '../../public/keyexpr.js';
+import { chunks, isStateKey, isValidKey } from '../../public/keyexpr.js';
 import { newerRevision } from '../../public/revision.js';
 
 const DEFAULT_PATTERNS = ['lyrics/**', 'media/**', 'ograf/**', 'rundown/**'];
@@ -92,6 +92,8 @@ export async function activate({ bus, kv, params, commands, events, config, file
       const pattern = typeof raw === 'string' ? raw.trim() : '';
       if (!pattern) continue;
       if (!isValidKey(pattern, true)) throw new Error(`invalid pattern "${pattern}"`);
+      // A pattern names a domain's state (lyrics/**): a wildcard root or a bus key would reach other queryables.
+      if (chunks(pattern)[0].includes('*') || !isStateKey(pattern)) throw new Error(`invalid pattern "${pattern}": name a domain, such as lyrics/**`);
       seen.add(pattern);
     }
     if (!seen.size) throw new Error('at least one pattern is required');
@@ -409,7 +411,7 @@ export async function activate({ bus, kv, params, commands, events, config, file
     }
   });
 
-  const stopEvents = bus.serve('recorder/events', (req) => {
+  const stopEvents = bus.serve('recorder/@events', (req) => {
     const since = Math.max(0, Math.floor(Number(req?.since) || 0));
     const limit = Math.min(MAX_REQUEST_LIMIT, Math.max(1, Math.floor(Number(req?.limit) || defaultLimit)));
     const len = recorded.length;
@@ -425,7 +427,7 @@ export async function activate({ bus, kv, params, commands, events, config, file
     const reset = since === 0 || since > seq || gap || selectedCount > eventsSlice.length;
     return { epoch, seq, first, reset, events: eventsSlice, state: snapshot() };
   });
-  await stopEvents.ready.catch((err) => warn(`recorder/events: ${err.message}`));
+  await stopEvents.ready.catch((err) => warn(`recorder/@events: ${err.message}`));
 
   await commands.registerAll({
     start,

@@ -289,7 +289,7 @@ export function createComposition(ctx, og) {
   async function exec(r, l, method, params = {}) {
     if (!(await present(r))) return null;
     try {
-      const res = await bus.request(`ograf/renderer/${r.id}/exec`, { instanceId: l.instanceId, method, params }, { timeout: method === 'load' ? 8000 : 4000 });
+      const res = await bus.request(`ograf/renderer/${r.id}/@exec`, { instanceId: l.instanceId, method, params }, { timeout: method === 'load' ? 8000 : 4000 });
       lastSeen.set(r.id, Date.now());
       return res;
     } catch {
@@ -311,7 +311,7 @@ export function createComposition(ctx, og) {
   /** How many renderer pages answer for a renderer (they reply to a ping on the exec key). */
   async function rendererPages(r) {
     try {
-      const res = await bus.request(`ograf/renderer/${r.id}/exec`, { method: 'ping' }, { timeout: 600 });
+      const res = await bus.request(`ograf/renderer/${r.id}/@exec`, { method: 'ping' }, { timeout: 600 });
       return res?.pages ?? 1;
     } catch {
       return 0;

@@ -3,13 +3,17 @@
  *
  * An address is a Zenoh key expression, verbatim:
  *
- *   kv/<key>              stored state (a parameter: a `set` request to its owner, which applies, stores and answers)
- *   command/<ext>/<id>    an operator command (a query; the value is its argument)
- *   <any other key>       a bus key (a plain put, dropped when congested)
+ *   <key>                 state (a parameter: a `set` request to its owner, which applies, stores and answers;
+ *                         a document is written directly)
+ *   <ext>/@command/<id>   an operator command (a query; the value is its argument)
+ *   <key with an @ chunk> a bus key (a stream: a plain put, dropped when congested), as is a key under one of the
+ *                         bus's own roots (event/, …; keyexpr.js keyKind)
  *
  * An action is the operation it performs: `{ op: 'set' | 'put' | 'delete' | 'get', key, value }`: `set` for a
  * parameter, `get` for a command, `put` for a bus key (a missing op follows from the key, opOf). Files written
  * before one writer per key (docs/MESH.md "Rule 1") say `put` for a parameter: normalizeAction reads it as `set`.
+ * Files written before Rule 2 (docs/MESH.md) name state `kv/<key>` and commands `command/<ext>/<id>`: read as
+ * `<key>` and `<ext>/@command/<id>`.
  *
  * The key rules are public/keyexpr.js (`#keyexpr`, the same module in the browser and in Node).
  *
@@ -17,9 +21,9 @@
  * (`lyrics.song`, `$command.lyrics.clear`, `$bus.event.x`): normalizeAddress and normalizeList read them. New
  * writes always use `{ op, key, value }`.
  */
-import { isValidKey, keyKind } from '#keyexpr';
+import { commandKey, isValidKey, keyKind } from '#keyexpr';
 
-/** 'note' (no address yet) | 'param' (kv/) | 'command' | 'bus' (any other key). */
+/** 'note' (no address yet) | 'param' (state) | 'command' | 'bus' (a stream or another bus key). */
 export function addressKind(address) {
   const a = typeof address === 'string' ? address.trim() : '';
   if (!a) return 'note';
@@ -34,19 +38,20 @@ export const opOf = (address) => {
 };
 
 /**
- * A legacy address in the wire grammar: `lyrics.song` → `kv/lyrics/song`, `lyrics.>` → `kv/lyrics/**`,
- * `$command.lyrics.clear` → `command/lyrics/clear`, `$bus.event.x` → `event/x`. A dotted key becomes its slash
- * form (the field path after `#` stays dotted); an address already in the wire form is returned as it is.
+ * A legacy address in the current grammar: `lyrics.song` → `lyrics/song`, `lyrics.>` → `lyrics/**`,
+ * `$command.lyrics.clear` → `lyrics/@command/clear`, `$bus.event.x` → `event/x`, `kv/lyrics/song` →
+ * `lyrics/song`. A dotted key becomes its slash form (the field path after `#` stays dotted); an address already
+ * in the current form is returned as it is.
  */
 export function normalizeAddress(address) {
   if (typeof address !== 'string') return address;
   const a = address.trim();
   if (!a) return a;
-  if (a.startsWith('$command.')) return `command/${a.slice('$command.'.length).replace('.', '/')}`;
+  if (a.startsWith('$command.')) return commandKey(a.slice('$command.'.length));
   if (a.startsWith('$bus.')) return slashForm(a.slice('$bus.'.length));
-  if (keyKind(a) !== 'bus') return a;
-  // A plain address named stored state in the old grammar: it is the key under the KV subtree now.
-  return `kv/${slashForm(a)}`;
+  const cut = a.indexOf('#');
+  // The dotted grammar never had a slash; a key with one is in a wire form already.
+  return (cut < 0 ? a : a.slice(0, cut)).includes('/') ? legacyKey(a) : slashForm(a);
 }
 
 /** Dotted legacy chunks to the slash form, the field path after # kept dotted. */
@@ -58,12 +63,24 @@ function slashForm(body) {
 }
 
 /**
+ * A key in a file's older wire form, in the current one: `command/<ext>/<id>` → `<ext>/@command/<id>`,
+ * `kv/<key>` → `<key>` (rundown files are user content, so they keep loading; docs/MESH.md "Rule 2").
+ */
+function legacyKey(key) {
+  if (key.startsWith('kv/')) return key.slice(3);
+  const c = key.split('/');
+  return c[0] === 'command' && c.length === 3 ? commandKey(`${c[1]}.${c[2]}`) : key;
+}
+
+/**
  * One action in the current shape. A legacy `{ address, value }` becomes `{ op, key, value }` (opOf), and a
  * legacy `put` of a parameter becomes a `set`. Any other action (or one without an address) is returned as it is.
  */
 export function normalizeAction(action) {
   if (action && typeof action === 'object' && typeof action.key === 'string') {
-    return action.op === 'put' && addressKind(action.key) === 'param' ? { ...action, op: 'set' } : action;
+    const key = legacyKey(action.key);
+    const op = action.op === 'put' && addressKind(key) === 'param' ? 'set' : action.op;
+    return key === action.key && op === action.op ? action : { ...action, op, key };
   }
   if (!action || typeof action !== 'object' || typeof action.address !== 'string') return action;
   const { address, ...rest } = action;

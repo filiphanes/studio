@@ -1,6 +1,10 @@
 //! The bus: a real Zenoh router inside the hub process, with its plugins linked statically.
 //!
-//!   storage_manager  the KV: one memory storage on kv/** (complete, so it answers for every key)
+//!   storage_manager  the KV, by domain (docs/MESH.md "Rule 3"): a memory storage on each core domain
+//!                    (`layout/**`, `keymap/**`, `config/**`, `channel/**`, `timer/**`, `palette/**`, `ext/**`), one
+//!                    on `hub/started`, and one on `<id>/**` for each extension, added when it is discovered
+//!                    (Domains::ensure). Each is complete, so it answers for every key it covers. A put outside
+//!                    every domain is not stored, and no wildcard reaches a key with a verbatim `@` chunk.
 //!   rest             curl GET/PUT/DELETE on any key expression (optional)
 //!
 //! Every client speaks the native protocol: browsers over the router's WebSocket listener (zenoh-link-ws, one batch
@@ -12,6 +16,23 @@ use anyhow::{Context, Result, anyhow};
 use serde_json::json;
 use zenoh::internal::plugins::PluginsManager;
 use zenoh::internal::runtime::{Runtime, RuntimeBuilder};
+use zenoh::query::QueryTarget;
+
+/// The core domains: documents (`layout`, `keymap`, `config`, `timer`, `palette`), the channel records of every
+/// extension (`channel/<ext>/<id>`) and the hub's extension records (`ext/<id>`).
+pub const CORE_DOMAINS: [&str; 7] = ["layout", "keymap", "config", "channel", "timer", "palette", "ext"];
+
+/// The hub's start marker, its one stored key outside the core domains.
+pub const HUB_STARTED: &str = "hub/started";
+
+/// One memory storage on `key_expr`, complete; replicated with --kv-replicate.
+fn storage(key_expr: &str, replicate: bool) -> serde_json::Value {
+    let mut s = json!({ "key_expr": key_expr, "volume": { "id": "memory" }, "complete": true });
+    if replicate {
+        s["replication"] = json!({});
+    }
+    s
+}
 
 pub struct Router {
     /// Kept alive for the hub's lifetime: dropping it stops the router.
@@ -37,20 +58,12 @@ pub fn listen_endpoints(host: &str, tcp_port: u16, ws_port: u16) -> Vec<String> 
 pub fn zenoh_config(cfg: &Config) -> Result<serde_json::Value> {
     let host = listen_host(&cfg.zenoh_host);
     let listen = listen_endpoints(&cfg.zenoh_host, cfg.zenoh_port, cfg.ws_port);
-    let mut plugins = json!({
-        "storage_manager": {
-            "storages": {
-                "kv": {
-                    "key_expr": format!("{}/**", crate::config::KV_PREFIX),
-                    "volume": { "id": "memory" },
-                    "complete": true,
-                }
-            }
-        },
-    });
-    if cfg.kv_replicate {
-        plugins["storage_manager"]["storages"]["kv"]["replication"] = json!({});
+    let mut storages = serde_json::Map::new();
+    for domain in CORE_DOMAINS {
+        storages.insert(format!("core-{domain}"), storage(&format!("{domain}/**"), cfg.kv_replicate));
     }
+    storages.insert("hub".into(), storage(HUB_STARTED, cfg.kv_replicate));
+    let mut plugins = json!({ "storage_manager": { "storages": storages } });
     if cfg.rest_port != 0 {
         plugins["rest"] = json!({ "http_port": format!("{}:{}", host, cfg.rest_port) });
     }
@@ -131,16 +144,19 @@ pub async fn start(cfg: &Config) -> Result<Router> {
     Ok(Router { runtime, session })
 }
 
-/// Waits until the KV storage answers: writes `<prefix>/hub/started` and reads it back. The record stays as the
-/// hub's start marker ({ version, startedAt }).
+/// Waits until the storages answer: writes `hub/started` and reads it back, then waits for every core domain's
+/// storage. The record stays as the hub's start marker ({ version, startedAt }).
 pub async fn wait_for_storage(session: &zenoh::Session, cfg: &Config) -> Result<()> {
-    let key = format!("{}/hub/started", crate::config::KV_PREFIX);
+    for domain in CORE_DOMAINS {
+        wait_complete(session, &format!("{domain}/**")).await?;
+    }
+    let key = HUB_STARTED;
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
     let value = json!({ "version": cfg.version, "startedAt": started }).to_string();
     for _ in 0..100 {
-        session.put(&key, value.clone()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await.map_err(|e| anyhow!("{e}"))?;
+        session.put(key, value.clone()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await.map_err(|e| anyhow!("{e}"))?;
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        let replies = session.get(&key).timeout(std::time::Duration::from_millis(500)).await.map_err(|e| anyhow!("{e}"))?;
+        let replies = session.get(key).timeout(std::time::Duration::from_millis(500)).await.map_err(|e| anyhow!("{e}"))?;
         while let Ok(reply) = replies.recv_async().await {
             if let Ok(sample) = reply.result() {
                 if sample.payload().to_bytes().as_ref() == value.as_bytes() {
@@ -150,6 +166,51 @@ pub async fn wait_for_storage(session: &zenoh::Session, cfg: &Config) -> Result<
         }
     }
     Err(anyhow!("the KV storage did not start")).context("zenoh storage_manager")
+}
+
+/// Waits until a complete storage answers for `key_expr` (a querier on it matches one).
+async fn wait_complete(session: &zenoh::Session, key_expr: &str) -> Result<()> {
+    let querier = session.declare_querier(key_expr.to_string()).target(QueryTarget::AllComplete).await.map_err(|e| anyhow!("{e}"))?;
+    for _ in 0..250 {
+        if querier.matching_status().await.map_err(|e| anyhow!("{e}"))?.matching() {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    Err(anyhow!("the storage for {key_expr} did not start"))
+}
+
+/// The extension domains: one storage on `<id>/**` per extension, added to the running router when the
+/// extension is first discovered (before its saved keys are restored) and kept for the hub's life.
+#[derive(Clone)]
+pub struct Domains {
+    runtime: Runtime,
+    session: zenoh::Session,
+    replicate: bool,
+    declared: std::sync::Arc<tokio::sync::Mutex<std::collections::BTreeSet<String>>>,
+}
+
+impl Domains {
+    pub fn new(router: &Router, cfg: &Config) -> Self {
+        Domains { runtime: router.runtime.clone(), session: router.session.clone(), replicate: cfg.kv_replicate, declared: Default::default() }
+    }
+
+    /// Declares the storage of `<id>/**` (once) and waits until it answers.
+    pub async fn ensure(&self, id: &str) -> Result<()> {
+        let mut declared = self.declared.lock().await;
+        if declared.contains(id) {
+            return Ok(());
+        }
+        let key_expr = format!("{id}/**");
+        let config = storage(&key_expr, self.replicate).to_string();
+        self.runtime
+            .config()
+            .insert_json5(&format!("plugins/storage_manager/storages/domain-{id}"), &config)
+            .map_err(|e| anyhow!("the storage for {key_expr}: {e}"))?;
+        wait_complete(&self.session, &key_expr).await?;
+        declared.insert(id.to_string());
+        Ok(())
+    }
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ test('a write is stamped with the show clock and returns that revision', async (
   const { kv, puts } = kvWithClock(clock);
   const { revision } = await kv.write('a', 1);
   assert.equal(puts.length, 1);
-  assert.equal(puts[0].key, 'kv/a');
+  assert.equal(puts[0].key, 'a');
   assert.equal(revision, puts[0].ts.getNtp64().toString());
   assert.ok(puts[0].ts.getMsSinceUnixEpoch() - clock.now < 1); // the tie-breaker stays in the sub-millisecond fraction
 });

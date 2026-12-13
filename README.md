@@ -83,13 +83,14 @@ The bus is a Zenoh router, and every key is reachable with standard tools:
 
 ```bash
 curl -d 2 http://studio.local:8000/set/lyrics/index          # take the third verse (asks the owner: a set is a take)
-curl http://studio.local:8000/kv/lyrics/live                # read a key
+curl http://studio.local:8000/lyrics/live                   # read a key
 z_get -s set/lyrics/index -p 2                             # the same with the Zenoh tools
-z_get -s 'command/rundown/go'                              # run a command (commands are queries)
+z_get -s 'rundown/@command/go'                             # run a command (commands are queries)
 z_sub -k 'event/**'                                        # everything that happens, in one event shape
 ```
 
 - **Linking hubs:** `--connect tcp/<other-hub>:7447` joins two routers into one network. Hubs with the same `--namespace` share one key space (and one KV with `--kv-replicate`). Hubs never link on their own.
+- **State domains:** the hub stores its own domains (`layout/`, `config/`, `channel/`…) and one per extension. A device or script that keeps state of its own gets a domain with `--domain <id>` (`STUDIO_DOMAINS`); anything else it puts is a message, not stored.
 - **Devices:** zenoh-pico clients join over TCP. Zenoh clients find the hub by multicast scouting; the UI is advertised over mDNS as `<name>.local`.
 - **Router tuning:** `--zenoh-config file.json5` merges Zenoh settings (compression, timeouts, access control) over the generated config. The hub's ports, plugins and KV are kept.
 

@@ -10,8 +10,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// The KV subtree: the router's storage at kv/** (core/src/config.rs KV_PREFIX).
-const KV: &str = "kv";
 
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()).unwrap_or(18080)
@@ -204,7 +202,6 @@ async fn get_value(session: &zenoh::Session, key: &str) -> Option<Value> {
 }
 
 async fn bus_checks(r: &mut Report, zenoh_port: u16, node: bool, http_port: u16) {
-    let kv = KV;
     let mut config = zenoh::Config::default();
     let endpoint = format!("[\"tcp/127.0.0.1:{zenoh_port}\"]");
     let configured = config.insert_json5("mode", "\"client\"").and_then(|_| config.insert_json5("connect/endpoints", &endpoint)).and_then(|_| config.insert_json5("scouting/multicast/enabled", "false"));
@@ -224,13 +221,13 @@ async fn bus_checks(r: &mut Report, zenoh_port: u16, node: bool, http_port: u16)
     if !node {
         println!("  – node not found: skipping the extension backend checks");
     } else {
-        // Extension status records are KV entries (kv/ext/<id>): read the storage like any Zenoh client.
+        // Extension status records are KV entries (ext/<id>, the ext domain): read the storage like any Zenoh client.
         let status = |v: Option<Value>| v.and_then(|v| v["status"].as_str().map(String::from)).unwrap_or_else(|| "?".into());
         let (mut rundown, mut ograf) = (String::new(), String::new());
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(20) {
-            rundown = status(get_value(&session, &format!("{kv}/ext/rundown")).await);
-            ograf = status(get_value(&session, &format!("{kv}/ext/ograf")).await);
+            rundown = status(get_value(&session, "ext/rundown").await);
+            ograf = status(get_value(&session, "ext/ograf").await);
             if rundown == "running" && ograf == "running" {
                 break;
             }
@@ -254,12 +251,12 @@ async fn bus_checks(r: &mut Report, zenoh_port: u16, node: bool, http_port: u16)
     let time = get_value(&session, "hub/time").await.and_then(|v| v.as_f64());
     r.check("hub/time queryable answers", time.is_some_and(|t| t > 0.0), "");
 
-    // the KV storage: a timestamped put is stored, and the default layouts are there
+    // the KV storages: a timestamped put in a core domain (config) is stored, and the default layouts are there
     let stored = async {
         let ts = session.new_timestamp();
-        session.put(format!("{kv}/smoke/k"), r#""v""#).timestamp(Some(ts)).await.ok()?;
+        session.put("config/smoke/k", r#""v""#).timestamp(Some(ts)).await.ok()?;
         for _ in 0..20 {
-            if get_value(&session, &format!("{kv}/smoke/k")).await == Some(Value::from("v")) {
+            if get_value(&session, "config/smoke/k").await == Some(Value::from("v")) {
                 return Some(true);
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -267,7 +264,7 @@ async fn bus_checks(r: &mut Report, zenoh_port: u16, node: bool, http_port: u16)
         Some(false)
     };
     let kv_ok = stored.await == Some(true);
-    let layout = get_value(&session, &format!("{kv}/layout/worship")).await.is_some();
+    let layout = get_value(&session, "layout/worship").await.is_some();
     r.check("KV storage: put, read back, default layouts", kv_ok && layout, format!("put={kv_ok} layout/worship={layout}"));
     let _ = session.close().await;
 }

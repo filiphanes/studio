@@ -40,6 +40,8 @@ pub struct Config {
     pub namespace: Option<String>,
     /// Align this hub's storage with other hubs' storages in the same namespace (Zenoh storage replication).
     pub kv_replicate: bool,
+    /// Extra state domains this hub stores (`<id>/**`, --domain): the keys of a client that is no extension.
+    pub domains: Vec<String>,
 
     pub files_max_bytes: u64,
     /// How long a changed key may wait to be written to data/state (short: see persist.rs).
@@ -51,5 +53,3 @@ pub struct Config {
     pub node_bin: Option<String>,
 }
 
-/// The KV storage's subtree: stored state lives at kv/<key>, everything else is ephemeral or a queryable.
-pub const KV_PREFIX: &str = "kv";

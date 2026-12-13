@@ -1,6 +1,6 @@
 /**
  * WHEP on the playout side: the target parser, the `playout=wr=<target>` graph
- * builder, the session table, and the `ext/playout/http` routes behind the hub's `/playout/whep` mount.
+ * builder, the session table, and the `ext/playout/@http` routes behind the hub's `/playout/whep` mount.
  *
  * Targets:
  * - `<c>`: the channel mix, `ch=<c>=v` / `ch=<c>=a`;
@@ -204,7 +204,7 @@ const engineFailure = (err) => {
 /**
  * The session table and graph lifetime. Dependencies (all injectable for tests):
  * - `put(key, value)`, `deleteKey(key)`: KV writes of the `gst/*` keys;
- * - `request(key, payload)`: the bus request (`gst/webrtc/offer|close`);
+ * - `request(key, payload)`: the bus request (`gst/@webrtc/offer|close`);
  * - `waitForGraph(id)`: resolves when the engine reports the graph playing/paused, rejects when it errors;
  * - `status()`: `gst/status`, for the encoder table;
  * - `state()`: `{ channel(id), layer(channel, layer), input(id) }` for the live records;
@@ -366,7 +366,7 @@ export function createWhep({
       disarmRemoval(graph);
       let answer;
       try {
-        answer = await request('gst/webrtc/offer', {
+        answer = await request('gst/@webrtc/offer', {
           graph: graph.id,
           video: graph.plan.video,
           ...(graph.plan.audio ? { audio: graph.plan.audio } : {}),
@@ -380,7 +380,7 @@ export function createWhep({
       if (!current(gen)) {
         // closeAll removed the table while the offer was in flight: the engine session is this open's
         // to release, and it never enters the session table.
-        if (typeof session === 'string' && session) await request('gst/webrtc/close', { session }).catch(() => {});
+        if (typeof session === 'string' && session) await request('gst/@webrtc/close', { session }).catch(() => {});
         throw closing();
       }
       if (typeof session !== 'string' || !session) {
@@ -411,7 +411,7 @@ export function createWhep({
       if (!graph.sessions.size) armRemoval(graph);
     }
     try {
-      await request('gst/webrtc/close', { session });
+      await request('gst/@webrtc/close', { session });
     } catch (err) {
       log(`whep: close ${session}: ${err.message}`);
     }
@@ -429,7 +429,7 @@ export function createWhep({
     for (const id of ids) {
       sessions.delete(id);
       try {
-        await request('gst/webrtc/close', { session: id });
+        await request('gst/@webrtc/close', { session: id });
       } catch {
         /* the engine may already be gone */
       }

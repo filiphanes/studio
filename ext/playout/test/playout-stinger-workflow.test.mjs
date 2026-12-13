@@ -158,7 +158,7 @@ test('stinger workflow: the clip cuts the program on the clip clock', { timeout:
     live.delete('stinger');
     const before = events.length;
     await bus.kv.put('playout/main/stinger', record);
-    const result = await bus.request('command/playout/stinger', { channel: 'main' }).catch(fail);
+    const result = await bus.request('playout/@command/stinger', { channel: 'main' }).catch(fail);
     assert.equal(result.state, 'started');
     const planCut = Number.isInteger(expectedCut) ? expectedCut : result.cutPoint;
     const stinger = await until(() => {
@@ -189,11 +189,11 @@ test('stinger workflow: the clip cuts the program on the clip clock', { timeout:
   const before = live.get('program').producer.color;
   live.delete('stinger');
   await bus.kv.put('playout/main/stinger', { file: 'stingers/classic-long.mov', cutPoint: 800, mix: 0, beneath: { type: 'color', color: '#f0a020' } });
-  const stopped = await bus.request('command/playout/stinger', { channel: 'main' }).catch(fail);
+  const stopped = await bus.request('playout/@command/stinger', { channel: 'main' }).catch(fail);
   assert.equal(stopped.cutPoint, 800);
   await until(() => Number.isFinite(live.get('stinger')?.startedAt), { timeout: LIMIT.take, what: 'the stopped clip starts' }).catch(fail);
   const cancelledFrom = events.length;
-  await bus.request('command/playout/stop', { channel: 'main', layer: 2000 }).catch(fail);
+  await bus.request('playout/@command/stop', { channel: 'main', layer: 2000 }).catch(fail);
   await until(async () => (await layerKeys(2000)) === 0, { timeout: LIMIT.take, what: 'the cancelled clip layer cleared' }).catch(fail);
   assert.equal(live.get('program').producer.color, before, 'the program never took the beneath producer');
   await until(() => events.slice(cancelledFrom).some((e) => e.data?.state === 'cancelled'), { timeout: LIMIT.take, what: 'event/playout/stinger cancelled' }).catch(fail);

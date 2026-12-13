@@ -7,7 +7,7 @@
  * reordered and their setup is saved in the workspace layout. Clicking a row selects the layer for the
  * Inspector (../selection.js), which edits `transform`, `transition` and the audio strip;
  * double-clicking the label edits it in place. Play, stop and clear are the layer commands
- * (`command/playout/*`), clear behind a press-and-hold. A media library item or an output page dropped on a
+ * (`playout/@command/*`), clear behind a press-and-hold. A media library item or an output page dropped on a
  * row becomes the layer's `next` (`ctx.ui.cueDrop`), never a local mirror. The red bar is on air (a visible
  * layer of a `tally` channel), the green next line is the preloaded producer. The program picture lives in
  * the shell's Web panel / an output page; the panel itself is the layer list.

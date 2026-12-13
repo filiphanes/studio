@@ -17,12 +17,12 @@
  *   }
  *
  * In the studio (activate below) the transport is ext/logic/transport.js straight on the backend's Zenoh session:
- * a key under kv/ is stored state, any other key a bus key; rules are the KV records `logic/rule/<id>` with `name` (and a
+ * a key is state or, with an `@` chunk, a bus key (public/keyexpr.js keyKind); rules are the KV records `logic/rule/<id>` with `name` (and a
  * parameter link's `link`, public/param-links.js) beside the fields above. Commands `run` (evaluate now and write)
- * and `test` (evaluate without writing), queryables `logic/status` and `logic/eval/<id>`, errors as
+ * and `test` (evaluate without writing), queryables `logic/@status` and `logic/@eval/<id>`, errors as
  * `event/logic/error`.
  */
-import { isAlias, isLegacyRule, isRuleKey } from './common.js';
+import { isAlias, isLegacyRule, isRetiredKey, isRuleKey } from './common.js';
 import { linkRule, ruleKey, RULE_PREFIX } from '../../public/link-rule.js';
 import { zenohTransport } from './transport.js';
 
@@ -30,6 +30,7 @@ const assertIdent = (name) => {
   if (!isAlias(name)) throw new Error(`invalid alias "${name}"`);
 };
 const assertKey = (key) => {
+  if (isRetiredKey(key)) throw new Error(`"${key}": state keys no longer start with kv/, name "${key.slice(3)}"`);
   if (!isRuleKey(key)) throw new Error(`invalid Zenoh key "${key}"`);
 };
 
@@ -424,7 +425,6 @@ export function createLogicEngine(zenoh, config = {}) {
   });
 
   // ── Zenoh Control-Plane Wiring ──────────────────────────────────────
-  // The rule records are stored state: their real key is under the KV subtree (kv/logic/rule/<id>).
   const unsubRules = zenoh.sub(`${RULE_WIRE}*`, (val, key) => {
     const id = String(key).slice(RULE_WIRE.length);
     if (!id) return;
@@ -435,9 +435,9 @@ export function createLogicEngine(zenoh, config = {}) {
     }
   });
 
-  const unserveStatus = zenoh.serve ? zenoh.serve('logic/status', () => status()) : null;
+  const unserveStatus = zenoh.serve ? zenoh.serve('logic/@status', () => status()) : null;
   const unserveEval = zenoh.serve
-    ? zenoh.serve('logic/eval/*', (arg, key) => evalRule(String(key).slice('logic/eval/'.length), arg ?? {}))
+    ? zenoh.serve('logic/@eval/*', (arg, key) => evalRule(String(key).slice('logic/@eval/'.length), arg ?? {}))
     : null;
 
   const close = () => {
@@ -460,8 +460,8 @@ export function createLogicEngine(zenoh, config = {}) {
 // ── Studio backend (sdk/node/host.js) ─────────────────────────────────
 
 const LEGACY = 'old rule format (input[...] and return): declare the inputs and outputs, read inp.<alias>, write out.<alias>';
-/** The stored key of the rule records: the KV subtree plus their logical prefix. */
-const RULE_WIRE = `kv/${RULE_PREFIX}`;
+/** The stored key of the rule records. */
+const RULE_WIRE = RULE_PREFIX;
 
 /** A record from before in/out: no in, no out. A parameter link is regenerated; anything else needs editing. */
 const isLegacy = (rule) => isLegacyRule(rule) && typeof rule.fn !== 'function';
@@ -478,7 +478,7 @@ export async function activate(ctx) {
     ctx.events.error('error', message, { code: 422, address: ruleKey(id), data: { rule: id, kind } });
   };
 
-  const transport = zenohTransport({ now: () => ctx.bus.now(), queryKeys: ['logic/status', 'logic/eval/*'] });
+  const transport = zenohTransport({ now: () => ctx.bus.now() });
   const offSession = ctx.onSession((session) => (session ? transport.attach(session) : transport.detach()));
 
   const studio = {
@@ -510,7 +510,7 @@ export async function activate(ctx) {
       });
     },
     serve(key, fn) {
-      if (key !== 'logic/status') return transport.serve(key, fn);
+      if (key !== 'logic/@status') return transport.serve(key, fn);
       return transport.serve(key, () => {
         const status = fn();
         for (const [id, e] of errors) status.rules[id] = { ...(status.rules[id] ?? { enabled: false, ready: false, tripped: false, runs: 0 }), compiled: false, lastError: e.message, errorKind: e.kind };

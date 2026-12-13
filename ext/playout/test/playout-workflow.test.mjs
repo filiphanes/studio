@@ -37,7 +37,7 @@ const SKIP = !ENGINE ? `gst has no engine binary for ${process.platform}-${proce
 
 const CHANNEL_GRAPH = 'gst/channel/main';
 const CHANNEL_STATUS = `${CHANNEL_GRAPH}/status`;
-const METER = 'playout/main/meter';
+const METER = 'playout/main/@meter';
 const LIMIT = { hub: 15_000, online: 10_000, engine: 30_000, playing: 20_000, meter: 15_000, disable: 10_000 };
 
 
@@ -168,7 +168,7 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
     fail(err);
   });
   assert.ok(sideStatus.duration > 0, 'the clip duration is known');
-  await bus.request('command/playout/play', { channel: 'main', layer: 10 });
+  await bus.request('playout/@command/play', { channel: 'main', layer: 10 });
   const mixed = await until(async () => {
     const v = await bus.kv.fetch('playout/main/layer/10/live');
     return v?.producer?.type === 'media' && v;
@@ -184,7 +184,7 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
   // 6. The loudness stream: the master processor's meter publishes the shape at 2 Hz, silence as -200.
   const loud = [];
   offs.push(
-    bus.subscribe('playout/main/loudness', (value) => {
+    bus.subscribe('playout/main/@loudness', (value) => {
       if (value && typeof value === 'object') loud.push({ at: Date.now(), value });
     }),
   );

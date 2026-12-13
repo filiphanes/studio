@@ -1,7 +1,9 @@
 //! Services on Zenoh queryables, the Rust half of public/services.js: every endpoint is a plain queryable on its key
 //! expression, and a service is only a name for one session: the liveliness token svc/<name>/<session zid>. The
 //! router's admin space lists every queryable with the session that declared it (@/*/router/queryable/**), so the
-//! token is all a listing needs to name the endpoints. Nothing else is announced, and nothing is counted.
+//! token is all a listing needs to name the endpoints (endpoints under a verbatim `@` chunk are not listed there:
+//! public/services.js `@endpoints`). Nothing else is announced, and nothing is counted. The endpoints serve from
+//! `Service::new`; the name follows with `Service::name`, so a service can answer before it says it is up.
 //!
 //! Replies are JSON; a failure is a Zenoh error reply whose payload is { message, code } (code: an HTTP-style
 //! status). Every queryable serves broadcast-style: all matching endpoints receive a request, the first reply wins.
@@ -60,14 +62,20 @@ type Handler = Arc<dyn Fn(Request) -> Pin<Box<dyn Future<Output = Reply> + Send>
 pub struct Service {
     session: zenoh::Session,
     queryables: Mutex<Vec<zenoh::query::Queryable<()>>>,
-    _token: zenoh::liveliness::LivelinessToken,
+    token: Mutex<Option<zenoh::liveliness::LivelinessToken>>,
 }
 
 impl Service {
+    /// The endpoints of this session, not named yet (`name`).
+    pub fn new(session: zenoh::Session) -> Arc<Service> {
+        Arc::new(Service { session, queryables: Mutex::new(Vec::new()), token: Mutex::new(None) })
+    }
+
     /// Names this session's endpoints `name`: the liveliness token svc/<name>/<session zid>.
-    pub async fn new(session: zenoh::Session, name: &str) -> Result<Arc<Service>> {
-        let token = session.liveliness().declare_token(format!("svc/{name}/{}", session.zid())).await.map_err(|e| anyhow!("{e}"))?;
-        Ok(Arc::new(Service { session, queryables: Mutex::new(Vec::new()), _token: token }))
+    pub async fn name(&self, name: &str) -> Result<()> {
+        let token = self.session.liveliness().declare_token(format!("svc/{name}/{}", self.session.zid())).await.map_err(|e| anyhow!("{e}"))?;
+        *self.token.lock().unwrap() = Some(token);
+        Ok(())
     }
 
     /// Adds an endpoint: `handler` answers every query on `key`.

@@ -228,7 +228,7 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await until(() => kv.get('dmx/cuelist/1/live')?.next === 1, { what: 'cuelist live record' });
     assert.deepEqual({ ...kv.get('dmx/cuelist/1/live'), startedAt: null }, { current: 0, next: 1, previous: 2, fading: false, startedAt: null });
     const svc = (await bus.services()).find((s) => s.name === 'dmx');
-    assert.ok(svc?.endpoints.some((e) => e.key === 'command/dmx/go'), JSON.stringify(svc));
+    assert.ok(svc?.endpoints.some((e) => e.key === 'dmx/@command/go'), JSON.stringify(svc));
   });
 
   await t.test('a refused request is the answer, and nothing is written', async () => {
@@ -266,17 +266,17 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
   });
 
   await t.test('go / back / off write current and drive the output', async () => {
-    assert.equal(await bus.request('command/dmx/go', null), null);
+    assert.equal(await bus.request('dmx/@command/go', null), null);
     await until(() => kv.get('dmx/cuelist/1/current') === 1, { what: 'current 1' });
     await until(() => slot(1) === 128 || slot(1) === 127, { what: `dimmer at half (${slot(1)})` });
     await until(() => kv.get('dmx/cuelist/1/live')?.current === 1 && kv.get('dmx/cuelist/1/live')?.next === 2, { what: 'live after go' });
     assert.equal(typeof kv.get('dmx/cuelist/1/live').startedAt, 'number');
 
-    await bus.request('command/dmx/go', { cuelist: 1 });
+    await bus.request('dmx/@command/go', { cuelist: 1 });
     await until(() => kv.get('dmx/cuelist/1/current') === 2, { what: 'current 2' });
     await until(() => slot(1) === 255 && slot(10) === 255 && slot(11) === 0, { what: `cue 2 output (${slot(1)}, ${slot(10)})` });
 
-    await bus.request('command/dmx/back', null);
+    await bus.request('dmx/@command/back', null);
     await until(() => kv.get('dmx/cuelist/1/current') === 1, { what: 'back to 1' });
     await until(() => slot(1) <= 128 && slot(1) >= 127, { what: 'back output' });
 
@@ -284,12 +284,12 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await bus.kv.put('dmx/cuelist/1/current', 2);
     await until(() => slot(10) === 255, { what: 'current written by a client' });
 
-    await bus.request('command/dmx/off', null);
+    await bus.request('dmx/@command/off', null);
     await until(() => kv.get('dmx/cuelist/1/current') === 0, { what: 'off' });
     await until(() => slot(1) === 0 && slot(10) === 0, { what: 'released output' });
 
-    await assert.rejects(bus.request('command/dmx/go', { cuelist: 9 }), (err) => err.code === 404);
-    await assert.rejects(bus.request('command/dmx/go', { cuelist: 'x' }), (err) => err.code === 400);
+    await assert.rejects(bus.request('dmx/@command/go', { cuelist: 9 }), (err) => err.code === 404);
+    await assert.rejects(bus.request('dmx/@command/go', { cuelist: 'x' }), (err) => err.code === 400);
   });
 
   await t.test('grand master and blackout', async () => {
@@ -297,12 +297,12 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await until(() => slot(1) === 255, { what: 'cue 2' });
     await bus.kv.put('dmx/gm', 0.5);
     await until(() => slot(1) >= 127 && slot(1) <= 128 && slot(10) === 255, { what: 'gm scales intensity only' });
-    await bus.request('command/dmx/blackout', true);
+    await bus.request('dmx/@command/blackout', true);
     await until(() => kv.get('dmx/blackout') === true && slot(1) === 0, { what: 'blackout' });
-    await bus.request('command/dmx/blackout', null);
+    await bus.request('dmx/@command/blackout', null);
     await until(() => kv.get('dmx/blackout') === false && slot(1) >= 127, { what: 'blackout toggled off' });
     await bus.kv.put('dmx/gm', 1);
-    await bus.request('command/dmx/off', { cuelist: 1 });
+    await bus.request('dmx/@command/off', { cuelist: 1 });
     await until(() => slot(1) === 0, { what: 'off again' });
   });
 
@@ -313,7 +313,7 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await until(() => slot(11) === 0, { what: 'deleted programmer key releases' });
     await bus.kv.put('dmx/programmer/1/0/1', 0.2);
     await until(() => slot(1) === 51, { what: `programmer dimmer (${slot(1)})` });
-    await bus.request('command/dmx/release', null);
+    await bus.request('dmx/@command/release', null);
     await until(() => slot(1) === 0 && !kv.has('dmx/programmer/1/0/1'), { what: 'release clears the programmer' });
   });
 
@@ -321,7 +321,7 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await bus.kv.put('dmx/cuelist/2', { name: 'Second', mode: 'normal', tracking: 'none', fadeSec: 0, offFadeSec: 0, tcEnabled: false, tcOffset: 0 });
     await bus.kv.put('dmx/cue/2/1', { name: 'a', fadeSec: 0, delaySec: 0, autoFollowSec: 0, timeSec: 0, values: [] });
     await bus.kv.put('dmx/cuelist/2/level', 0.5);
-    await bus.request('command/dmx/go', { cuelist: 2 });
+    await bus.request('dmx/@command/go', { cuelist: 2 });
     await until(() => kv.get('dmx/cuelist/2/current') === 1 && kv.get('dmx/cuelist/2/live'), { what: 'cuelist 2 live' });
     await bus.kv.delete('dmx/cuelist/2');
     await until(
@@ -338,31 +338,31 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
   });
 
   await t.test('save / load round trip, and the demo show', async () => {
-    assert.equal(await bus.request('command/dmx/save', { name: 'roundtrip' }), null);
+    assert.equal(await bus.request('dmx/@command/save', { name: 'roundtrip' }), null);
     const file = path.join(hub.home, 'files', 'dmx', 'shows', 'roundtrip.show.json');
     const saved = JSON.parse(await fsp.readFile(file, 'utf8'));
     assert.equal(saved.format, 1);
     for (const [key, value] of Object.entries(RIG)) assert.deepEqual(saved.records[key.slice(4)], value, key);
     assert.equal(saved.records.status, undefined);
     assert.equal(saved.records['cuelist/1/live'], undefined);
-    const shows = await bus.request('dmx/shows', null);
+    const shows = await bus.request('dmx/@shows', null);
     assert.ok(shows.shows.some((s) => s.name === 'roundtrip' && s.file === 'shows/roundtrip.show.json'));
     assert.ok(shows.shows.some((s) => s.name === 'demo' && s.bundled));
 
-    await bus.request('command/dmx/load', { name: 'demo' });
+    await bus.request('dmx/@command/load', { name: 'demo' });
     const demo = JSON.parse(await fsp.readFile(path.join(EXT, 'demo.show.json'), 'utf8')).records;
     await until(() => Object.keys(demo).every((k) => kv.has(`dmx/${k}`)) && !kv.has('dmx/fixture-type/2') === !demo['fixture-type/2'], { what: 'demo records' });
     await until(() => kv.get('dmx/status')?.compiled && kv.get('dmx/status').outputs === 0, { what: `demo compiled ${JSON.stringify(kv.get('dmx/status'))}` });
     assert.equal(kv.has('dmx/interface/1') && kv.get('dmx/interface/1').enabled, false);
 
-    await bus.request('command/dmx/load', { name: 'roundtrip' });
+    await bus.request('dmx/@command/load', { name: 'roundtrip' });
     await until(() => Object.keys(saved.records).every((k) => JSON.stringify(kv.get(`dmx/${k}`)) === JSON.stringify(saved.records[k])), { what: 'roundtrip records back' });
     const extra = [...kv.keys()].filter((k) => !(k.slice(4) in saved.records) && !/\/live$|^dmx\/status$/.test(k));
     assert.deepEqual(extra, []);
     await until(() => kv.get('dmx/status')?.compiled && kv.get('dmx/status').outputs === 1, { what: 'roundtrip compiled' });
-    await bus.request('command/dmx/go', null);
+    await bus.request('dmx/@command/go', null);
     await until(() => slot(1) >= 127 && slot(1) <= 128, { what: 'the loaded show plays' });
-    await assert.rejects(bus.request('command/dmx/load', { name: 'missing' }), (err) => err.code === 404);
+    await assert.rejects(bus.request('dmx/@command/load', { name: 'missing' }), (err) => err.code === 404);
   });
 
   await t.test('timecode: a running manual clock publishes dmx/timecode/live', async () => {
@@ -376,11 +376,11 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await until(() => kv.get('dmx/timecode/live')?.source === 'off', { what: 'clock off' });
   });
 
-  await t.test('dmx/import: a GDTF file becomes fixture-type records, its artwork media files', async () => {
+  await t.test('dmx/@import: a GDTF file becomes fixture-type records, its artwork media files', async () => {
     const gdtf = zip({ 'description.xml': GDTF_XML, 'thumb.png': PNG, 'wheels/goboa.png': PNG });
     await fsp.mkdir(path.join(hub.home, 'files', 'dmx', 'gdtf'), { recursive: true });
     await fsp.writeFile(path.join(hub.home, 'files', 'dmx', 'gdtf', 'acme-spot.gdtf'), gdtf);
-    const res = await bus.request('dmx/import', { file: 'gdtf/acme-spot.gdtf' }, { timeout: 10_000 });
+    const res = await bus.request('dmx/@import', { file: 'gdtf/acme-spot.gdtf' }, { timeout: 10_000 });
     assert.equal(res.fixtureTypes.length, 1);
     const ft = await until(() => kv.get(`dmx/fixture-type/${res.fixtureTypes[0]}`), { what: 'fixture-type record' });
     assert.equal(ft.name, 'Acme Test Spot');
@@ -391,8 +391,8 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     assert.equal(img.status, 200);
     assert.deepEqual(Buffer.from(await img.arrayBuffer()), PNG);
     for (const ch of ft.channels) assert.ok(kv.get(`dmx/channel-type/${ch.channelType}`), `channel type ${ch.channelType}`);
-    await assert.rejects(bus.request('dmx/import', { file: '../secret.gdtf' }), (err) => err.code === 400);
-    await assert.rejects(bus.request('dmx/import', { file: 'missing.gdtf' }), (err) => err.code === 404);
+    await assert.rejects(bus.request('dmx/@import', { file: '../secret.gdtf' }), (err) => err.code === 400);
+    await assert.rejects(bus.request('dmx/@import', { file: 'missing.gdtf' }), (err) => err.code === 404);
   });
 
   await t.test('a restarted host restores the show without acting', async () => {

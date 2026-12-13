@@ -7,7 +7,6 @@
  * drag at 60/s therefore costs one pass and one update per source per frame instead of one per delivery.
  */
 import { isMediaTransport, mediaItemKind, mediaVisible } from '../../../public/media-channel.js';
-import { kvKeyOf } from '../../../public/keyexpr.js';
 import { parseLink, resolveLink } from '../../../public/link.js';
 import { liveChannelOfLink } from '../state.js';
 import { sameValue } from './library.js';
@@ -206,8 +205,7 @@ export function createLinks(ctx, og) {
       linkWatches.delete(key);
       linkValues.delete(key);
     }
-    // The link names a wire key (kv/...); the KV client speaks keys under its own subtree.
-    for (const key of linkIndex.keys()) if (!linkWatches.has(key)) linkWatches.set(key, kv.watch(kvKeyOf(key) ?? key, (_k, value) => onLinkedKey(key, value)));
+    for (const key of linkIndex.keys()) if (!linkWatches.has(key)) linkWatches.set(key, kv.watch(key, (_k, value) => onLinkedKey(key, value)));
   }
 
 

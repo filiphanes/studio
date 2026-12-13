@@ -218,7 +218,7 @@ export function mount(container, ctx) {
 
   /**
    * The live level of one layer of a channel (or 'master'), as recordForm's `level`: a subscribe function fed the
-   * louder of the two peaks in dBFS from `playout/<c>/meter` (25 Hz). The frame holds the layers of
+   * louder of the two peaks in dBFS from `playout/<c>/@meter` (25 Hz). The frame holds the layers of
    * `playout/<c>/live/layers` in ascending order, then the master; a frame whose size does not fit that list is
    * skipped. The level is taken after the layer's processing and fader: the engine has no pre-processing meter.
    * Released with the selection.
@@ -229,7 +229,7 @@ export function mount(container, ctx) {
     const offLive = ctx.kv.watch(`playout/${channel}/live`, (_key, v) => {
       layers = Array.isArray(v?.layers) ? v.layers.filter(Number.isInteger).sort((x, y) => x - y) : [];
     });
-    const offMeter = ctx.bus.subscribe(`playout/${channel}/meter`, (frame) => {
+    const offMeter = ctx.bus.subscribe(`playout/${channel}/@meter`, (frame) => {
       if (!listeners.size) return;
       const m = parseMeterFrame(frame);
       if (!m) return;
@@ -481,7 +481,7 @@ export function mount(container, ctx) {
   // The capture devices are the backend's catalog; a form already open when they arrive is rebuilt only if the
   // operator is not typing in it (a rebuild would drop focus).
   ctx.bus
-    .request('playout/schema', {}, { timeout: 2000 })
+    .request('playout/@schema', {}, { timeout: 2000 })
     .then((reply) => {
       if (disposed) return;
       if (Array.isArray(reply?.devices)) devices = reply.devices.filter((d) => isObj(d) && typeof d.id === 'string' && d.id);

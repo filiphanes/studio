@@ -70,7 +70,7 @@ export function byteToDb(byte) {
 }
 
 /**
- * One `playout/<c>/meter` frame: four bytes per element, in layer order with the master last. Returns one
+ * One `playout/<c>/@meter` frame: four bytes per element, in layer order with the master last. Returns one
  * `{ peakL, peakR, rmsL, rmsR }` per element, in dBFS. `frame` may be a Uint8Array, a Buffer, an ArrayBuffer or an
  * array of bytes. `count` is the element count the channel expects (its layers plus the master), or null for any
  * whole number of elements. Returns null when the length does not fit.

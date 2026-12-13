@@ -66,7 +66,7 @@ fn a_level_message_reads_both_sides_and_mono_doubles_channel_zero() {
 fn a_loudness_payload_keeps_silence_and_uses_the_st03_field_names() {
     gst::init().unwrap();
     let spec = LoudnessSpec {
-        subject: "playout/main/loudness".into(),
+        subject: "playout/main/@loudness".into(),
         element: None,
         interval: 500,
     };

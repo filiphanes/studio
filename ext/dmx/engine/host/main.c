@@ -4,7 +4,7 @@
  * Started by the hub with STUDIO_EXTENSION (JSON: id, version, dir,
  * config), STUDIO_ZENOH_URL, STUDIO_NAMESPACE, STUDIO_FILES_DIR,
  * STUDIO_FILES_TOKEN and STUDIO_HTTP_URL. Stops on stdin EOF, a put to
- * ext/dmx/shutdown, SIGTERM or SIGINT. */
+ * ext/dmx/@shutdown, SIGTERM or SIGINT. */
 #include "host.h"
 #include "artnet.h"
 #include "sacn.h"
@@ -249,6 +249,21 @@ static int subscribe(const char *key, void (*fn)(z_loaned_sample_t *, void *))
     return 0;
 }
 
+/* the keys served, for svc/dmx/<zid>/@endpoints (a router lists no queryable on a verbatim chunk) */
+static char g_served[MAX_DECL][96];
+
+int host_endpoints(char *buf, size_t cap)
+{
+    size_t n = 0;
+    n += (size_t)snprintf(buf + n, cap - n, "[");
+    for (int i = 0; i < g_nqables && n < cap; i++) {
+        if (strstr(g_served[i], "/@endpoints")) continue;
+        n += (size_t)snprintf(buf + n, cap - n, "%s\"%s\"", n > 1 ? "," : "", g_served[i]);
+    }
+    if (n < cap) n += (size_t)snprintf(buf + n, cap - n, "]");
+    return n < cap ? 0 : -1;
+}
+
 static int serve(const char *key)
 {
     char nk[256];
@@ -261,11 +276,12 @@ static int serve(const char *key)
         LOG("cannot serve %s", nk);
         return -1;
     }
+    snprintf(g_served[g_nqables], sizeof g_served[0], "%s", key);
     g_nqables++;
     return 0;
 }
 
-/* ── startup replay: get <prefix>/dmx/(everything) ─────────────────────────────── */
+/* ── startup replay: get [<ns>/]dmx/(everything) from the dmx domain's storage ─────── */
 typedef struct { char *key; char *raw; uint64_t rev; int rank; } rep_t;
 
 static int cmp_rep(const void *a, const void *b)
@@ -278,7 +294,7 @@ static int cmp_rep(const void *a, const void *b)
 static int replay(void)
 {
     char sel[128];
-    snprintf(sel, sizeof sel, "%s/dmx/**", H.prefix);
+    ns_key(sel, sizeof sel, "dmx/**");
     z_view_keyexpr_t ke;
     z_view_keyexpr_from_str(&ke, sel);
     z_get_options_t opts;
@@ -300,11 +316,11 @@ static int replay(void)
         if (z_reply_is_ok(z_loan(reply))) {
             const z_loaned_sample_t *s = z_reply_ok(z_loan(reply));
             char *full = view_str(z_sample_keyexpr(s));
-            size_t pl = strlen(H.prefix);
-            if (!strncmp(full, H.prefix, pl) && full[pl] == '/') {
+            const char *key = local_key(full);
+            if (!strncmp(key, "dmx/", 4)) {
                 if (n == cap) reps = realloc(reps, (cap *= 2) * sizeof *reps);
                 size_t len;
-                reps[n].key = strdup(full + pl + 1);
+                reps[n].key = strdup(key);
                 reps[n].raw = bytes_str(z_sample_payload(s), &len);
                 const z_timestamp_t *ts = z_sample_timestamp(s);
                 reps[n].rev = ts ? z_timestamp_ntp64_time(ts) : 0;
@@ -387,7 +403,6 @@ static int read_env(void)
     const char *ext = getenv("STUDIO_EXTENSION");
     const char *ns = env("STUDIO_NAMESPACE", "");
     snprintf(H.ns, sizeof H.ns, "%s", ns);
-    snprintf(H.prefix, sizeof H.prefix, "%s%skv", ns[0] ? ns : "", ns[0] ? "/" : "");
     snprintf(H.files_dir, sizeof H.files_dir, "%s", env("STUDIO_FILES_DIR", "files"));
     snprintf(H.http_url, sizeof H.http_url, "%s", env("STUDIO_HTTP_URL", "http://127.0.0.1:8080"));
     snprintf(H.files_token, sizeof H.files_token, "%s", env("STUDIO_FILES_TOKEN", ""));
@@ -488,16 +503,16 @@ int main(void)
     tree_compile(H.tree);
     H.ready = 1;
 
-    subscribe("ext/dmx/shutdown", on_shutdown);
-    subscribe("dmx/timecode/qf", on_qf);
+    subscribe("ext/dmx/@shutdown", on_shutdown);
+    subscribe("dmx/timecode/@qf", on_qf);
     static const char *cmds[] = { "go", "back", "off", "release", "blackout", "save", "load" };
     for (size_t i = 0; i < sizeof cmds / sizeof *cmds; i++) {
         char k[64];
-        snprintf(k, sizeof k, "command/dmx/%s", cmds[i]);
+        snprintf(k, sizeof k, "dmx/@command/%s", cmds[i]);
         serve(k);
     }
-    serve("dmx/shows");
-    serve("dmx/import");
+    serve("dmx/@shows");
+    serve("dmx/@import");
     serve("set/dmx/**");
 
     pthread_t th, hub_th;
@@ -505,10 +520,13 @@ int main(void)
     pthread_detach(th);
     pthread_create(&hub_th, NULL, hub_watch, NULL);
 
-    /* The service token svc/dmx/<session zid>: a name for this session's queryables (listed with the router's
-       admin space) and the ready signal the hub waits for, so it is declared once everything is served. */
-    char tok[64], ntok[128];
+    /* The service token svc/dmx/<session zid>: a name for this session's queryables (which it lists at
+       svc/dmx/<zid>/@endpoints) and the ready signal the hub waits for, so it is declared once everything is
+       served. */
+    char tok[64], ntok[128], eps[96];
     snprintf(tok, sizeof tok, "svc/dmx/%s", H.svc_id);
+    snprintf(eps, sizeof eps, "%s/@endpoints", tok);
+    serve(eps);
     ns_key(ntok, sizeof ntok, tok);
     z_view_keyexpr_t tke;
     z_view_keyexpr_from_str(&tke, ntok);

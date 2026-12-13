@@ -4,7 +4,7 @@
  * There is no switcher state of its own: program is the bus layer's `producer`, preview its `next`. One row of
  * input buttons serves both buses (red program, green preview): click loads preview, double-click or Shift+click
  * cuts to program. CUT/AUTO
- * are `command/playout/cut|play` with `{ channel, layer: bus }`, the T-bar writes `…layer/<bus>/mix` and the
+ * are `playout/@command/cut|play` with `{ channel, layer: bus }`, the T-bar writes `…layer/<bus>/mix` and the
  * transition controls write `…layer/<bus>/transition` with `swap: true` (the old program goes to preview).
  * The key layers and the black layer above the bus are ordinary layers toggled with `on`; the black layer's
  * colour producer is created on demand. Layout of the panel — bus, keys, black — is `ctx.state`, edited from

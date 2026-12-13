@@ -104,7 +104,7 @@ export async function activate(ctx) {
   }
   restored.clear();
   // The service starts only now: a request that arrives during activation must not see a half-built renderer
-  // list (ograf/graphics answered before the seeded channel existed, and clear/load then failed with 404).
+  // list (ograf/@graphics answered before the seeded channel existed, and clear/load then failed with 404).
   unsubs.push(...og.serve());
   og.markBooted();
   // A graphic written while the backend was down (no loaded state yet) is taken now.
@@ -118,7 +118,7 @@ export async function activate(ctx) {
   // applies one change at a time and refuses one that applyInstance throws on.
   unsubs.push(ctx.channels.watch((id, cfg, meta) => (meta?.initial ? undefined : applyInstance(id, cfg))));
 
-  unsubs.push(ctx.bus.subscribe('ograf/renderer/*/hello', (_d, key) => og.lastSeen.set(key.split('/')[2], Date.now())));
+  unsubs.push(ctx.bus.subscribe('ograf/renderer/*/@hello', (_d, key) => og.lastSeen.set(key.split('/')[2], Date.now())));
 
   log(`OGraf Server API at /ograf/v1 · renderers: ${[...renderers.keys()].join(', ')}`);
   return async () => {

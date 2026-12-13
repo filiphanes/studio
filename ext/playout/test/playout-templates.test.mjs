@@ -185,8 +185,8 @@ test('a channel spec names producer, route and colour sides and carries the mete
   assert.equal(built.key, 'gst/channel/main');
   assert.equal(built.value.owner, 'playout');
   assert.equal(built.value.fps, '50/1');
-  assert.equal(built.value.meter, 'playout/main/meter');
-  assert.equal(built.value.loudness, 'playout/main/loudness');
+  assert.equal(built.value.meter, 'playout/main/@meter');
+  assert.equal(built.value.loudness, 'playout/main/@loudness');
   assert.deepEqual(built.value.layers, [
     { layer: 10, front: 'a', a: { source: 'prod=ly=main=10=a', audio: true } },
     { layer: 11, front: 'a', a: { source: 'prod=in=cam1', audio: true } },

@@ -144,16 +144,16 @@ test('media transport keeps its position and restarts at the out point', { timeo
   // Commands are requests: stop holds the position off air, playPause plays again, restart seeks to the in point.
   await set('in', 2);
   await changed((l) => l.start === 2);
-  await bus.request('command/media/stop', { channel: 'program' });
+  await bus.request('media/@command/stop', { channel: 'program' });
   const stopped = await changed((l) => l.blank === true);
-  await bus.request('command/media/playPause', 'program');
+  await bus.request('media/@command/playPause', 'program');
   await changed((l) => l.blank === false && l.startedAt !== stopped.startedAt);
-  await bus.request('command/media/restart', { channel: 'program' });
+  await bus.request('media/@command/restart', { channel: 'program' });
   await changed((l) => l.blank === false && l.paused === false && Math.abs(l.position - 2) < 0.02);
-  await assert.rejects(bus.request('command/media/stop', { channel: 'nope' }), /unknown media channel/);
+  await assert.rejects(bus.request('media/@command/stop', { channel: 'nope' }), /unknown media channel/);
   // The manifest declares the command's input: a wrongly typed argument is refused before the handler runs.
-  await assert.rejects(bus.request('command/media/stop', 42), (err) => err.code === 400 && /invalid argument/.test(err.message));
-  await assert.rejects(bus.request('command/media/stop', { channel: 7 }), (err) => err.code === 400);
+  await assert.rejects(bus.request('media/@command/stop', 42), (err) => err.code === 400 && /invalid argument/.test(err.message));
+  await assert.rejects(bus.request('media/@command/stop', { channel: 7 }), (err) => err.code === 400);
 });
 
 test('channels are instances: restored from state, added and removed by KV writes', { timeout: 30_000 }, async (t) => {

@@ -3,8 +3,8 @@
  * one (sdk/node/zenoh) under the backend's bus, on whichever link it uses. No BusClient on the
  * hot path: a sample is decoded once and handed to the engine.
  *
- * Keys are Zenoh keys as they go on the wire: stored state under `kv/` (`kv/media/main/live`), anything else a
- * bus key (`dmx/frame`). Values are JSON (public/payload.js), a `Uint8Array` raw bytes.
+ * Keys are Zenoh keys as they go on the wire: state (`media/main/live`, stored by its domain's storage) or a bus
+ * key (a stream, with an `@` chunk: `dmx/@frame`; public/keyexpr.js keyKind). Values are JSON (public/payload.js), a `Uint8Array` raw bytes.
  *
  *   sub(key, fn)   fn(value, key); undefined on a delete. A KV subscription also reads the storage: at once for a
  *                  pattern (the rules), and again after every reconnect, so nothing changed while away is missed
@@ -12,22 +12,21 @@
  *   pub(key)       val => write: a request on set/<key> to the key's owner for a KV key another extension owns (one in
  *                  flight per key, the newest value waiting; docs/MESH.md "Rule 1"), a KV put for a document, or a
  *                  bus publish (dropped when congested)
- *   serve(key, fn) a queryable on a bus key or on one of `queryKeys` (logic/status, logic/eval/*); a KV key
- *                  needs none, the storage answers it
+ *   serve(key, fn) a queryable on a bus key (logic/@status, logic/@eval/*, a rule's bus output); a KV key needs
+ *                  none, the storage answers it
  *   now()          the hub clock
  *
  * attach(session) after every (re)connect declares everything again; detach() when the session is gone.
  */
 import { CongestionControl, ConsolidationMode, QueryTarget, SampleKind } from '../../public/zenoh.js';
 import { decode, encodePayload, JSON_ENCODING } from '../../public/payload.js';
-import { keyKind, kvKeyOf, ownerOf, setKey } from '../../public/keyexpr.js';
+import { isStateKey, ownerOf, setKey } from '../../public/keyexpr.js';
 
 const GET_TIMEOUT_MS = 2000;
 const te = new TextEncoder();
 
-export function zenohTransport({ now = () => Date.now(), queryKeys = [] } = {}) {
-  const raw = new Set(queryKeys);
-  const isKv = (key) => keyKind(key) === 'kv';
+export function zenohTransport({ now = () => Date.now() } = {}) {
+  const isKv = isStateKey;
 
   let session = null;
   let nextId = 1;
@@ -199,8 +198,7 @@ export function zenohTransport({ now = () => Date.now(), queryKeys = [] } = {}) 
     },
 
     pub(key) {
-      const kvKey = isKv(key) ? kvKeyOf(key) : null;
-      if (kvKey != null && ownerOf(kvKey) != null) return setter(kvKey);
+      if (isKv(key) && ownerOf(key) != null) return setter(key);
       const congestionControl = isKv(key) ? CongestionControl.BLOCK : CongestionControl.DROP;
       return (value) => {
         if (!session) return;
@@ -210,7 +208,7 @@ export function zenohTransport({ now = () => Date.now(), queryKeys = [] } = {}) 
     },
 
     serve(key, fn) {
-      if (isKv(key) && !raw.has(key)) return () => {}; // the storage answers a get on a KV key
+      if (isKv(key)) return () => {}; // the storage answers a get on a KV key
       const q = { id: nextId++, key, fn, decl: null };
       serves.set(q.id, q);
       if (session) declareServe(q, session);

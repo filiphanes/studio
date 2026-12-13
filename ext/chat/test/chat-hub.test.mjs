@@ -23,7 +23,7 @@ test('chat hub: messages are read-only records, and the commands send and clear'
   });
   await until(async () => (await bus.kv.fetch('ext/chat'))?.status === 'running', { timeout: 20_000, what: 'chat running' });
 
-  const key = await bus.request('command/chat/send', { text: ' hello ', author: ' Ada ', station: ' desk ' });
+  const key = await bus.request('chat/@command/send', { text: ' hello ', author: ' Ada ', station: ' desk ' });
   assert.match(key, /^chat\/message\//);
   const message = await bus.kv.fetch(key);
   assert.equal(message.text, 'hello');
@@ -35,8 +35,8 @@ test('chat hub: messages are read-only records, and the commands send and clear'
   await assert.rejects(bus.kv.put(key, { text: 'hacked', author: 'x', station: 'y', time: 1 }), (err) => err.code === 403);
   assert.equal((await bus.kv.fetch(key))?.text, 'hello');
 
-  await assert.rejects(() => bus.request('command/chat/send', { text: '   ' }), (err) => err.code === 400);
+  await assert.rejects(() => bus.request('chat/@command/send', { text: '   ' }), (err) => err.code === 400);
 
-  assert.deepEqual(await bus.request('command/chat/clear'), { deleted: 1 });
+  assert.deepEqual(await bus.request('chat/@command/clear'), { deleted: 1 });
   assert.deepEqual(await bus.kv.keys('chat/message/*'), []);
 });

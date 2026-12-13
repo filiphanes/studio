@@ -1,6 +1,6 @@
 /**
  * The interfaces: bus requests `ograf/<op>` for the panels and the Rundown, and the EBU OGraf Server API
- * (HTTP, mounted by the hub at /ograf/v1 and forwarded to ext/ograf/http).
+ * (HTTP, mounted by the hub at /ograf/v1 and forwarded to ext/ograf/@http).
  */
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -261,9 +261,9 @@ export function createApi(ctx, og) {
   /** Answer the requests (`ograf/<op>`) and the Server API mount; returns the stop functions. */
   function serve() {
     return [
-      ...Object.entries(ops).map(([op, fn]) => bus.serve(`ograf/${op}`, (d) => fn(d ?? {}))),
+      ...Object.entries(ops).map(([op, fn]) => bus.serve(`ograf/@${op}`, (d) => fn(d ?? {}))),
       bus.serve(
-        `ext/${ctx.extension.id}/http`,
+        `ext/${ctx.extension.id}/@http`,
         handle(routes, (err, req) => {
           if (!(err instanceof ApiError)) warn(`Server API ${req.method} ${req.path}: ${err.message}`);
         }),

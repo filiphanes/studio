@@ -5,10 +5,10 @@
  *
  * The model is deliberately dumb: kinds and pickers live in the panels; the engine only knows actions. An action
  * has one **address** and a value, in the grammar every extension shares (address.js):
- *   <key>                 a parameter write (KV), e.g. lyrics/song "…", lyrics/index 0 — awaited in order
- *   kv/<key>              a stored parameter write (the KV storage keeps it, its owner applies it)
- *   command/<ext>/<id>    run an operator command (a query; the value is its argument; awaited)
- *   <any other key>       publish a message
+ *   <key>                 a parameter write (KV: a set its owner applies), e.g. lyrics/song "…", lyrics/index 0 —
+ *                         awaited in order
+ *   <ext>/@command/<id>   run an operator command (a query; the value is its argument; awaited)
+ *   <key with an @ chunk> publish a message (a stream; any bus key, keyexpr.js keyKind)
  * A new parameter of any extension is cue-able the moment it exists — no change here.
  *
  * Parameters (KV; any client sets them, this backend writes them)
@@ -29,19 +29,19 @@
  *   with a format header), loaded into KV at start (a list only in KV, from before, is written out) and written back
  *   on every change; a file written by someone else (an upload) is loaded. KV keeps persisting them too (a copy:
  *   at start the file wins, and a list found only in KV is written out).
- * Commands  command/rundown/go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset
- * Requests  rundown/create { name, cues: [cue payload], loop?, transition?, transitionDuration? } → { id, name, url, n }
+ * Commands  rundown/@command/go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset
+ * Requests  rundown/@create { name, cues: [cue payload], loop?, transition?, transitionDuration? } → { id, name, url, n }
  *           — a new rundown of those cues (its file written before the reply, so `url` plays at once); it does not
  *           become the active one. The Media panel makes its playlists this way.
- *           rundown/add { item, value?, title?, actions?, channel?, list?, at? } → { id, list, rundown, title } — append
+ *           rundown/@add { item, value?, title?, actions?, channel?, list?, at? } → { id, list, rundown, title } — append
  *           (or insert at `at`) the cue a contributed cue item builds (ui-kit's cue payload, see cues.js) to the
  *           active rundown (or `list`). The shell sends a panel's "add to the rundown" here when no Rundown panel is
  *           open (`shell.cueTarget` in the manifest). The items are the enabled extensions' manifest contributions.
  *           A payload may carry the cue's own fields too: continue, postWait, duration, transition,
  *           transitionDuration, enabled.
- *           rundown/suggest { q, limit? } → { items: [{ value, label, hint }] } — rundown files by name (the value is the
+ *           rundown/@suggest { q, limit? } → { items: [{ value, label, hint }] } — rundown files by name (the value is the
  *           file's URL), for fields that take a rundown (the OGraf Playlist graphic's file, `x-ui.suggest`)
- *           rundown/continue { address, value? } → { advanced } — a presenter at the end of what a cue gave it (the
+ *           rundown/@continue { address, value? } → { advanced } — a presenter at the end of what a cue gave it (the
  *           last page of a Bible passage, then NEXT) asks the show to go on: GO, but only when the cue on air is
  *           the one that wrote it (an action with that address, and that value when given)
  * Events    event/rundown/error — an action failed (address: the action's address); firing continues, the show is
@@ -53,7 +53,7 @@ import { mediaKindOfFile } from '../../public/media-channel.js';
 import { parseRundown, serializeRundown } from '../../public/rundown-format.js';
 import { addressKind, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from './address.js';
 import { cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as mediaOf, newCueId } from './cues.js';
-import { idFrom, kvKeyOf } from '../../public/keyexpr.js';
+import { idFrom, isStateKey } from '../../public/keyexpr.js';
 import { isObj } from '../../public/util.js';
 
 /** How long a cue waits for a command action's reply before reporting it failed (and moving on). */
@@ -126,14 +126,14 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
       try {
         if (!isValidAddress(key)) throw new Error(`invalid address "${key}"`);
         if (op === 'get') {
-          if (key.startsWith(`command/${extension.id}/`)) {
+          if (key.startsWith(`${extension.id}/@command/`)) {
             // The engine's own commands (a cue that GOes on) queue behind this one: awaiting them would deadlock.
             bus.request(key, value ?? null, { timeout: COMMAND_TIMEOUT }).catch((err) => report(item, list, key, err));
           } else await bus.request(key, value ?? null, { timeout: COMMAND_TIMEOUT });
         } else if (op === 'delete') {
-          if (kvKeyOf(key) != null) await kv.delete(kvKeyOf(key));
+          if (isStateKey(key)) await kv.delete(key);
           else await bus.session.delete(key);
-        } else if (kvKeyOf(key) != null) await kv.put(kvKeyOf(key), value === undefined ? null : value); // set: answered by the owner
+        } else if (isStateKey(key)) await kv.put(key, value === undefined ? null : value); // set (or a put of state): the owner answers
         else if (bus.publish(key, value) === false) throw new Error(`could not publish "${key}"`);
       } catch (err) {
         report(item, list, key, err);
@@ -259,10 +259,10 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
   const run = { go: () => serialized(goOnce), back: () => serialized(backOnce), reset: () => serialized(resetOnce) };
   await commands.registerAll(run); // keys: the manifest's "commands"
 
-  // rundown/continue: the content a cue put on air has run out (a Bible passage's last page, and NEXT). The show
+  // rundown/@continue: the content a cue put on air has run out (a Bible passage's last page, and NEXT). The show
   // goes on only from the cue that wrote it, so a passage the operator took by hand never moves the playhead.
   const same = (a, b) => String(a ?? '').trim() === String(b ?? '').trim();
-  bus.serve('rundown/continue', async ({ address: asked, value } = {}) => {
+  bus.serve('rundown/@continue', async ({ address: asked, value } = {}) => {
     const address = normalizeAddress(asked); // a dotted address from before the slash keys
     const list = readList(p.live.list);
     const listId = activeList(p.live);
@@ -278,7 +278,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     return { advanced: p.live.cue !== before }; // the last cue of the list has nothing to go on to
   });
 
-  // rundown/add: a cue offered by another panel, added with no Rundown panel open. Cue items come from the enabled
+  // rundown/@add: a cue offered by another panel, added with no Rundown panel open. Cue items come from the enabled
   // extensions' manifests (served by the hub, as browsers read them) and their channels (for `{channel}`).
   const statuses = new Map(); // ext id → status record (enabled, rev)
   const channels = new Map(); // channel/<ext>/<id> → record
@@ -332,7 +332,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     edits = next.catch(() => {});
     return next;
   };
-  bus.serve('rundown/create', async ({ name, cues = [], loop, transition, transitionDuration } = {}) => {
+  bus.serve('rundown/@create', async ({ name, cues = [], loop, transition, transitionDuration } = {}) => {
     const items = await cueItems();
     return queued(async () => {
       const title = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Rundown';
@@ -352,7 +352,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
       return { id, name: title, url: files.url(`${id}.rundown.json`), n: list.length };
     });
   });
-  bus.serve('rundown/add', async (payload = {}) => {
+  bus.serve('rundown/@add', async (payload = {}) => {
     const cueItemList = await cueItems();
     const built = cueFromDrop(payload, { items: cueItemList, channelOf: (ext) => firstChannel(channels, ext) });
     if (!built) throw new Error(`nothing to add: "${payload?.item ?? ''}" is no cue item (is its extension running?)`);
@@ -420,8 +420,8 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     if (n) log(`${from} renamed to ${to}: ${n} cue value(s) follow it`);
   };
 
-  // rundown/delete: remove a list (and its file). The show's active rundown is refused: pick another one first.
-  bus.serve('rundown/delete', ({ id } = {}) =>
+  // rundown/@delete: remove a list (and its file). The show's active rundown is refused: pick another one first.
+  bus.serve('rundown/@delete', ({ id } = {}) =>
     queued(async () => {
       if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('not a rundown id');
       if ((params.get('rundown/active') ?? p.live.list) === id) throw new Error(`"${id}" is the show's rundown; pick another one first`);
@@ -430,9 +430,9 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
       return { id };
     }),
   );
-  // rundown/lists: the lists with their file, for a panel that offers them; `media: true` keeps the ones that are
+  // rundown/@lists: the lists with their file, for a panel that offers them; `media: true` keeps the ones that are
   // playlists (every enabled cue shows an image or video, as the cue items declare). Changes: event/rundown/lists.
-  bus.serve('rundown/lists', async ({ media = false } = {}) => {
+  bus.serve('rundown/@lists', async ({ media = false } = {}) => {
     const items = media ? await cueItems() : null;
     const out = [];
     for (const key of await kv.keys(`${LIST}**`).catch(() => [])) {
@@ -454,9 +454,9 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     listsTimer = setTimeout(() => events.emit('lists'), 100);
   });
 
-  // rundown/suggest: rundown files by name, for a field that plays one (the OGraf Playlist graphic).
+  // rundown/@suggest: rundown files by name, for a field that plays one (the OGraf Playlist graphic).
   const fold = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  bus.serve('rundown/suggest', async ({ q = '', limit = 12 } = {}) => {
+  bus.serve('rundown/@suggest', async ({ q = '', limit = 12 } = {}) => {
     const words = fold(q).split(/\s+/).filter(Boolean);
     const items = [];
     for (const key of await kv.keys(`${LIST}**`).catch(() => [])) {

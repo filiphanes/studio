@@ -74,24 +74,24 @@ test('graphics library: rename gives a graphic the operator\'s name, delete hide
   });
   await until(() => bus.status === 'online', { what: 'bus' });
   await until(async () => (await bus.kv.fetch('ext/ograf').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'ograf backend' });
-  const list = () => bus.request('ograf/graphics', {});
+  const list = () => bus.request('ograf/@graphics', {});
   const g = await until(async () => (await list()).find((x) => x.file.endsWith('.ograf.json') && x.name), { what: 'the library' });
   const manifestFile = path.join(hub.home, 'files', 'ograf', g.file);
   const before = await fsp.readFile(manifestFile, 'utf8');
   const nameOf = async () => (await list()).find((x) => x.id === g.id)?.name;
 
-  assert.deepEqual(await bus.request('ograf/graphicRename', { graphicId: g.id, name: '  Zq Lower  ' }), { graphicId: g.id, name: 'Zq Lower' });
+  assert.deepEqual(await bus.request('ograf/@graphicRename', { graphicId: g.id, name: '  Zq Lower  ' }), { graphicId: g.id, name: 'Zq Lower' });
   await until(async () => (await nameOf()) === 'Zq Lower', { what: 'the new name in the list' });
   const listed = await (await fetch(`http://127.0.0.1:${hub.port}/ograf/v1/graphics`)).json();
   assert.equal(listed.graphics.find((x) => x.id === g.id)?.name, 'Zq Lower', 'the Server API lists it by that name');
   const api = await (await fetch(`http://127.0.0.1:${hub.port}/ograf/v1/graphics/${encodeURIComponent(g.id)}`)).json();
   assert.equal(api.graphic.name, JSON.parse(before).name, 'its manifest stays what the file says');
   assert.equal(await fsp.readFile(manifestFile, 'utf8'), before, 'the manifest file is not touched');
-  await bus.request('ograf/graphicRename', { graphicId: g.id, name: '' });
+  await bus.request('ograf/@graphicRename', { graphicId: g.id, name: '' });
   await until(async () => (await nameOf()) === g.name, { what: 'the manifest\'s name back' });
-  await assert.rejects(bus.request('ograf/graphicRename', { graphicId: '../../x', name: 'y' }), 'an unknown graphic');
+  await assert.rejects(bus.request('ograf/@graphicRename', { graphicId: '../../x', name: 'y' }), 'an unknown graphic');
 
-  await bus.request('ograf/graphicDelete', { graphicId: g.id });
+  await bus.request('ograf/@graphicDelete', { graphicId: g.id });
   await until(async () => !(await list()).some((x) => x.id === g.id), { what: 'the graphic hidden' });
   assert.deepEqual(await bus.kv.fetch('config/ograf/hidden'), [g.id]);
   assert.equal(await fsp.readFile(manifestFile, 'utf8'), before, 'its files stay');

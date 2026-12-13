@@ -13,7 +13,7 @@
  *               clock, events, requests
  *   schema.c    the manifest's property schemas: matching, validation
  *   records.c   KV keys ↔ tree paths: records, live keys, cascades, live/status outputs
- *   commands.c  set/dmx/<key>, command/dmx/<id> and the dmx/shows, dmx/import
+ *   commands.c  set/dmx/<key>, dmx/@command/<id> and the dmx/@shows, dmx/@import
  *               queries; show files
  *   http.c      a tiny blocking HTTP/1.1 client for the hub's /files API
  */
@@ -125,6 +125,7 @@ void rec_publish_object(const char *kind, dmx_id_t id);
 /* ── commands.c ─────────────────────────────────────────────────────── */
 /* One query: `params` is its selector parameters (a set request's delete, expect). */
 void cmd_handle(const char *key, const char *params, const char *payload, size_t len, z_owned_query_t *q);
+int  host_endpoints(char *buf, size_t cap); /* the served keys as a JSON array (main.c) */
 
 /* ── http.c ─────────────────────────────────────────────────────────── */
 /* PUT body to `${STUDIO_HTTP_URL}<path>` with the files token. Returns the
@@ -140,7 +141,6 @@ void ns_key(char *out, size_t cap, const char *key);
 typedef struct {
     z_owned_session_t session;
     char  ns[64];              /* STUDIO_NAMESPACE ("" when none) */
-    char  prefix[64];          /* the KV subtree on the wire: [<ns>/]kv */
     char  ext_dir[1024];       /* the extension folder (manifest.json, demo.show.json) */
     char  files_dir[1024];     /* STUDIO_FILES_DIR */
     char  http_url[256];       /* STUDIO_HTTP_URL */

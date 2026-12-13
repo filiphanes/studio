@@ -69,7 +69,7 @@
   "cue.value": "Value",
   "cue.valueHint": "plain text or JSON",
   "cue.address": "Address",
-  "cue.addressPh": "a key: kv/lyrics/index (state), command/<ext>/<id> (command) or any other key (bus)",
+  "cue.addressPh": "a key: lyrics/index (state), <ext>/@command/<id> (command) or a key with an @ chunk (bus stream)",
   "commands.go": "GO — next cue",
   "commands.go.description": "Go to the next cue of the active rundown and move the playhead",
   "commands.back": "Playhead back one cue",

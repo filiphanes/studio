@@ -136,15 +136,15 @@ test(
 
     // ── meter frame: one four-byte element per layer in ascending order, then the master last ──
     const frame = new Uint8Array([255, 255, 255, 255, 128, 128, 128, 128, 200, 200, 200, 200]);
-    bus.publish('playout/main/meter', frame);
+    bus.publish('playout/main/@meter', frame);
     await wait(100);
-    bus.publish('playout/main/meter', frame);
+    bus.publish('playout/main/@meter', frame);
     await until(() => page.eval(`document.querySelector('.ap-row[data-layer="10"] [data-audio-meter]').value > 0.99`), { what: 'the layer meter at 0 dBFS' });
     assert.ok((await page.eval(`document.querySelector('.ap-row[data-layer="20"] [data-audio-meter]').value`)) > 0.45, 'the second layer slice');
     assert.ok((await page.eval(`document.querySelector('.ap-master [data-master-meter]').value`)) > 0.7, 'the master (last four bytes)');
 
     // ── loudness readout: compact, and silence reads -200 ──
-    bus.publish('playout/main/loudness', {
+    bus.publish('playout/main/@loudness', {
       momentary: -23.1,
       shortTerm: -23,
       integrated: -23.2,
@@ -160,7 +160,7 @@ test(
     assert.equal(await page.eval(`document.querySelector('[data-loud="integrated"]').textContent`), '-23.2');
     assert.equal(await page.eval(`document.querySelector('[data-loud="truePeak"]').textContent`), '-1.2');
     assert.match(await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-text')].map((e) => e.textContent).join(' ')`), /MOM -23\.1/);
-    bus.publish('playout/main/loudness', {
+    bus.publish('playout/main/@loudness', {
       momentary: -200,
       shortTerm: -200,
       integrated: -200,

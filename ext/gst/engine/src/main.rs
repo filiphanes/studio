@@ -12,7 +12,7 @@
 //! It is a Zenoh client of the hub's router (STUDIO_ZENOH_URL). It writes `gst/status` and `gst/devices`, watches
 //! the owners' status records (`ext/<id>`, idling their units), serves the `gst` service's WebRTC queryables and
 //! RTSP work, declares its service token `svc/gst/<session zid>` (its ready signal) once every initial replay (the owners and the
-//! three spec namespaces) is in its queue, and exits cleanly on a put to `ext/gst/shutdown` or stdin EOF with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
+//! three spec namespaces) is in its queue, and exits cleanly on a put to `ext/gst/@shutdown` or stdin EOF with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
 //!
 //! The manifest says `"survivesHub": true`, so the hub sets STUDIO_SURVIVE_HUB=1: then stdin EOF (the hub died) does
 //! not stop the engine. The programme stays on air, the session reconnects to the next hub, which adopts this
@@ -135,16 +135,16 @@ fn spawn_watch(
     });
 }
 
-/// Waits for the hub's put on `ext/gst/shutdown` or for stdin to hit EOF (the hub is gone); either
+/// Waits for the hub's put on `ext/gst/@shutdown` or for stdin to hit EOF (the hub is gone); either
 /// way the caller tears down and exits at once. With STUDIO_SURVIVE_HUB=1 stdin EOF is only logged: the engine
 /// keeps its pipelines running until a hub asks it to stop.
 async fn wait_for_shutdown(bus: &kv::Bus) -> anyhow::Result<()> {
     let survives = std::env::var("STUDIO_SURVIVE_HUB").is_ok_and(|v| v == "1");
     let shutdown = bus
         .session
-        .declare_subscriber(format!("ext/{EXT_ID}/shutdown"))
+        .declare_subscriber(format!("ext/{EXT_ID}/@shutdown"))
         .await
-        .map_err(|err| anyhow::anyhow!("cannot subscribe to ext/gst/shutdown: {err}"))?;
+        .map_err(|err| anyhow::anyhow!("cannot subscribe to ext/gst/@shutdown: {err}"))?;
     let (eof_tx, eof_rx) = oneshot::channel();
     // A plain thread: reading stdin is blocking and must notice EOF on every OS.
     let _stdin_thread = std::thread::spawn(move || {
@@ -169,7 +169,7 @@ async fn wait_for_shutdown(bus: &kv::Bus) -> anyhow::Result<()> {
         message = shutdown.recv_async() => {
             match message {
                 Ok(sample) => tracing::info!(key = %sample.key_expr(), "shutdown requested"),
-                Err(_) => tracing::warn!("ext/gst/shutdown subscription closed"),
+                Err(_) => tracing::warn!("ext/gst/@shutdown subscription closed"),
             }
         }
         () = hub_gone => {}
@@ -403,17 +403,32 @@ async fn engine_main() -> anyhow::Result<()> {
     tokio::spawn(devices::publish(bus.clone(), devices_rx));
 
     // The readiness the hub waits for: the service token svc/gst/<session zid>, held until the engine exits
-    // (core/src/ext.rs; the Extensions panel lists the engine's queryables under it).
+    // (core/src/ext.rs; the Extensions panel lists the keys its @endpoints names under it).
     let ready_bus = bus.clone();
     let ready_token = tokio::spawn(async move {
         if ready_rx.await.is_err() {
             return None;
         }
         let key = format!("svc/{EXT_ID}/{}", ready_bus.session.zid());
+        // The keys this engine serves, at svc/gst/<zid>/@endpoints: a router lists no queryable on a verbatim
+        // chunk (gst/@webrtc/offer), so the service names them itself.
+        let list_key = format!("{key}/@endpoints");
+        let list = serde_json::json!([webrtc::OFFER_SUBJECT, webrtc::CLOSE_SUBJECT, "set/gst/**"]).to_string();
+        let reply_key = list_key.clone();
+        let endpoints = ready_bus
+            .session
+            .declare_queryable(&list_key)
+            .callback(move |query| {
+                use zenoh::Wait;
+                let _ = query.reply(&reply_key, list.clone()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).wait();
+            })
+            .await
+            .map_err(|err| tracing::warn!(%err, "cannot declare {list_key}"))
+            .ok();
         match ready_bus.session.liveliness().declare_token(&key).await {
             Ok(token) => {
                 tracing::info!("ready: the initial replay is in the engine");
-                Some(token)
+                Some((token, endpoints))
             }
             Err(err) => {
                 tracing::error!(%err, "cannot declare {key}");

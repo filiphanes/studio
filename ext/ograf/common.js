@@ -88,7 +88,7 @@ export function ograf(ctx) {
   const selection = ografSelection(ctx);
   // Owner operations are requests to the backend's endpoints `ograf/<op>`. A rejection carries the
   // service error code in `.code` (400, 404, …); with no `.code` the backend is down or the bus offline.
-  const api = (op, data = {}, timeout = 10_000) => ctx.bus.request(`ograf/${op}`, data, { timeout });
+  const api = (op, data = {}, timeout = 10_000) => ctx.bus.request(`ograf/@${op}`, data, { timeout });
   const fail = (err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error');
 
   // graphics list (cached per panel, refreshed when the backend rescans)

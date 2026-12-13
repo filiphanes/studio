@@ -1,4 +1,4 @@
-//! WHEP sessions on the engine (the queryables `gst/webrtc/offer` / `gst/webrtc/close`).
+//! WHEP sessions on the engine (the queryables `gst/@webrtc/offer` / `gst/@webrtc/close`).
 //!
 //! A WHEP graph (`playout=wr=<target>`) ends in a video `tee` (`t`) and optionally an audio `tee`
 //! (`ta`). For each viewer this module adds one `webrtcbin` to that graph's running pipeline, attaches a
@@ -68,9 +68,9 @@ impl std::fmt::Display for ServiceFailure {
 impl std::error::Error for ServiceFailure {}
 
 /// The offer request: `{ graph, video, audio?, sdp }`.
-pub const OFFER_SUBJECT: &str = "gst/webrtc/offer";
+pub const OFFER_SUBJECT: &str = "gst/@webrtc/offer";
 /// The close request: `{ session }`.
-pub const CLOSE_SUBJECT: &str = "gst/webrtc/close";
+pub const CLOSE_SUBJECT: &str = "gst/@webrtc/close";
 
 /// ICE gathering before the answer is sent (host candidates only, at most 2 s).
 const ICE_GATHERING_TIMEOUT: Duration = Duration::from_secs(2);
@@ -950,7 +950,7 @@ fn teardown(session: &Session) {
     }
 }
 
-/// The queryables `gst/webrtc/offer` / `gst/webrtc/close` (the engine's service token is main.rs's ready token).
+/// The queryables `gst/@webrtc/offer` / `gst/@webrtc/close` (the engine's service token is main.rs's ready token).
 /// Keep it alive while the endpoints are served.
 pub struct WebRtcService {
     offer: zenoh::query::Queryable<zenoh::handlers::FifoChannelHandler<zenoh::query::Query>>,

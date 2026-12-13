@@ -619,7 +619,7 @@ fn a_backbone_change_needs_a_new_pipeline() {
 fn every_layer_has_an_audio_bus_and_a_meter_even_without_sound() {
     gst::init().unwrap();
     let mut spec = channel_spec(serde_json::json!([color(1, "a", "#ff0000")]));
-    spec.meter = Some("playout/main/meter".into());
+    spec.meter = Some("playout/main/@meter".into());
     let channel = Channel::new(&spec).unwrap();
     assert!(has(channel.pipeline(), "audiomixer"));
     assert!(
@@ -627,7 +627,7 @@ fn every_layer_has_an_audio_bus_and_a_meter_even_without_sound() {
         "the silent fallback"
     );
     let meter = channel.meter_spec().expect("the meter");
-    assert_eq!(meter.subject, "playout/main/meter");
+    assert_eq!(meter.subject, "playout/main/@meter");
     assert_eq!(meter.elements, vec!["lv_1", "master_level"]);
 }
 

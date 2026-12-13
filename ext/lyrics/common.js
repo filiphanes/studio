@@ -80,7 +80,7 @@ export function songSearch(ctx, { request = ctx.bus.request, t = ctx.t, limit = 
       const me = ++seq;
       timer = setTimeout(async () => {
         try {
-          const r = await request('lyrics/search', { q: text, limit });
+          const r = await request('lyrics/@search', { q: text, limit });
           if (me !== seq) return;
           const results = Array.isArray(r?.results) ? r.results : [];
           resolve(
@@ -100,12 +100,12 @@ const put = (ctx, key, value) => ctx.kv.put(key, value).catch((err) => ctx.toast
 export function lyrics(ctx) {
   ctx.ui.injectCss('lyrics-panels', CSS);
   return {
-    search: (q, limit) => ctx.bus.request('lyrics/search', { q, limit }),
-    folders: () => ctx.bus.request('lyrics/folders'),
-    folder: (folder) => ctx.bus.request('lyrics/folder', folder),
-    upload: (song) => ctx.bus.request('lyrics/upload', song), // { folder, name, text } → { path, title, folder, verses }
-    rename: (path, name) => ctx.bus.request('lyrics/rename', { path, name }), // a song's title (its extension stays) or a folder → { path, from }
-    remove: (path) => ctx.bus.request('lyrics/delete', { path }), // a song, or a folder and its songs
+    search: (q, limit) => ctx.bus.request('lyrics/@search', { q, limit }),
+    folders: () => ctx.bus.request('lyrics/@folders'),
+    folder: (folder) => ctx.bus.request('lyrics/@folder', folder),
+    upload: (song) => ctx.bus.request('lyrics/@upload', song), // { folder, name, text } → { path, title, folder, verses }
+    rename: (path, name) => ctx.bus.request('lyrics/@rename', { path, name }), // a song's title (its extension stays) or a folder → { path, from }
+    remove: (path) => ctx.bus.request('lyrics/@delete', { path }), // a song, or a folder and its songs
     // State is the interface: loading a song and taking a verse are parameter writes the backend applies
     // (KV order is kept, so the song is loaded before its first verse is taken).
     load: (path) => put(ctx, 'lyrics/song', path),

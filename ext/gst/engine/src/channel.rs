@@ -120,7 +120,7 @@ pub struct ChannelSpec {
     /// extension to the sketch: playout names it `playout.<c>.meter`.
     #[serde(default)]
     pub meter: Option<String>,
-    /// The bus key of the `stromdsp-meter` loudness JSON (`playout/<c>/loudness`), when the element exists.
+    /// The bus key of the `stromdsp-meter` loudness JSON (`playout/<c>/@loudness`), when the element exists.
     #[serde(default)]
     pub loudness: Option<String>,
 }

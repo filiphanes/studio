@@ -6,7 +6,7 @@
  *  - A link is a generated function, `logic/rule/link-<hash of the target>` (linkRule):
  *      { name, enabled: true, in: { src: '<source key>' }, out: { dst: '<target key>' }, code: 'out.dst = inp.src;',
  *        link: { target, source } }
- *    `target` and `source` are addresses, "<kv key>" or "<kv key>#<dotted path>" (a field inside a record). A source
+ *    `target` and `source` are addresses, "<key>" or "<key>#<dotted path>" (a field inside a record). A source
  *    path is read in the code; a target path merges the field into the record, read as the input `cur` (so the
  *    record must exist: a link never creates one). Unlinking deletes the function.
  *  - A function drives a parameter when one of its outputs is the target's key (a link only drives its own
@@ -17,8 +17,7 @@
  * createFunction, openFunction and subscribe.
  */
 import { drives, linkRule, linkRuleId, REVEAL_CHANNEL, RULE_PREFIX } from './link-rule.js';
-import { kvKeyOf, kvWire } from './keyexpr.js';
-import { parseLink, formatLink } from './link.js';
+import { parseLink } from './link.js';
 
 /** "<key>" or "<key>#<path>" → { key, path }, or null when it is not an address Logic accepts. */
 export const parseParamLink = parseLink;
@@ -120,12 +119,6 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
    * defaults for a record nobody has written yet.
    */
   function bag(target, { ensure = null } = {}) {
-    // Addresses are wire keys (kv/<key>): a caller that holds the KV key of a field gets the same bag.
-    const at = (s) => {
-      const p = parseLink(s);
-      return p && kvKeyOf(p.key) == null ? formatLink(kvWire(p.key), p.path) : s;
-    };
-    target = at(target);
     const ready = async () => {
       if (ensure) await ensure();
     };
@@ -138,7 +131,7 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
       get: () => linkOf(target)?.link.source ?? null,
       set: (source) => {
         const key = `${RULE_PREFIX}${linkRuleId(target)}`;
-        const src = source ? at(source) : null;
+        const src = source || null;
         const write = src
           ? ready().then(() => {
               const rule = linkRule(target, src, shortName(`${t('link.ruleName')} · ${target}`));

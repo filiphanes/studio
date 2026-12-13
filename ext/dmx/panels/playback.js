@@ -90,7 +90,7 @@ export function mount(el, ctx) {
   const refreshShows = async () => {
     if (!ctx.backend.online) return void (shows = []);
     try {
-      const reply = await ctx.bus.request('dmx/shows', null, { timeout: 4000 });
+      const reply = await ctx.bus.request('dmx/@shows', null, { timeout: 4000 });
       const items = Array.isArray(reply) ? reply : (reply?.shows ?? []);
       // The bundled demo has its own item.
       shows = items.filter((s) => !s?.bundled).map((s) => (typeof s === 'string' ? s : s?.name)).filter(Boolean);

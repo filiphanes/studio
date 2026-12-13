@@ -109,7 +109,7 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
   const rec = await bus.kv.fetch('rundown/list/show');
   assert.equal(rec.name, 'show');
   assert.equal(rec.loop, true, 'a playlist loops');
-  assert.match(rec.items[0].actions[0].key, /^kv\/media\/\w+\/file$/, 'a Media cue: GO plays it on the channel too');
+  assert.match(rec.items[0].actions[0].key, /^media\/\w+\/file$/, 'a Media cue: GO plays it on the channel too');
   assert.equal(await bus.kv.fetch('rundown/active'), 'service', 'making a playlist does not change the show');
   await until(() => page.eval(`${cardNamed('show', 'md-playlist')}?.querySelector('.sc-card-sub').textContent === '4 items · loops'`), { what: 'the playlist card at the top level' });
   await page.eval(`${cardNamed('show', 'md-playlist')}.click()`);

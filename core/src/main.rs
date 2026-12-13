@@ -51,6 +51,8 @@ Usage: studio-hub [options]
                          on the wire; hubs with the same namespace share one key space (and one KV with
                          --kv-replicate), a different namespace keeps a hub's traffic its own
   --kv-replicate        align the KV with other hubs' storages in the same namespace (env STUDIO_KV_REPLICATE=1)
+  --domain <id>          also store <id>/** (repeatable, env STUDIO_DOMAINS=a,b): state of a client that is no
+                         extension, such as an external controller; each extension's domain is stored anyway
   --no-scouting          no Zenoh multicast scouting (env ZENOH_SCOUTING=0)
   --no-mdns              do not advertise <name>.local (env STUDIO_MDNS=0)
   --dev                  dev mode on at start: saving an extension's files hot-reloads it (env STUDIO_DEV=1;
@@ -202,6 +204,10 @@ fn main() {
     if connect.is_empty() {
         connect = env("ZENOH_CONNECT").map(|v| split_list(&v)).unwrap_or_default();
     }
+    let mut domains = args.all("domain");
+    if domains.is_empty() {
+        domains = env("STUDIO_DOMAINS").map(|v| split_list(&v)).unwrap_or_default();
+    }
     let zenoh_config = args.get("zenoh-config").or_else(|| env("ZENOH_CONFIG")).map(|p| {
         let p = PathBuf::from(p);
         if p.is_absolute() { p } else { home.join(p) }
@@ -228,6 +234,7 @@ fn main() {
         scouting: !(args.has("no-scouting") || env("ZENOH_SCOUTING").as_deref() == Some("0")),
         namespace: args.get("namespace").or_else(|| env("STUDIO_NAMESPACE")).map(|v| v.trim_matches('/').to_string()).filter(|v| !v.is_empty()),
         kv_replicate: args.has("kv-replicate") || env("STUDIO_KV_REPLICATE").as_deref() == Some("1"),
+        domains,
         files_max_bytes: env_num::<u64>("STUDIO_FILES_MAX_MB", 2048) * 1024 * 1024,
         save_every: Duration::from_millis(env_num("STUDIO_SAVE_MS", 20)),
         watch_every: Duration::from_millis(env_num("STUDIO_WATCH_MS", 2000)),
@@ -237,6 +244,12 @@ fn main() {
     if let Some(ns) = &cfg.namespace {
         if !keyexpr::is_valid_key(ns, false) {
             error!("invalid --namespace {ns:?}: a key expression without wildcards");
+            std::process::exit(2);
+        }
+    }
+    for d in &cfg.domains {
+        if d.contains('/') || d.starts_with('@') || !keyexpr::is_valid_key(d, false) || crate::router::CORE_DOMAINS.contains(&d.as_str()) {
+            error!("invalid --domain {d:?}: one key chunk, not a core domain");
             std::process::exit(2);
         }
     }

@@ -70,10 +70,19 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
     let session = router.session.clone();
     crate::router::wait_for_storage(&session, &cfg).await?;
     let kv = Kv::new(session.clone());
+    let domains = crate::router::Domains::new(&router, &cfg);
 
     let pers = Persist::new(cfg.data_dir.join("state"), cfg.save_every, kv.clone());
-    let ext = Manager::new(cfg.clone(), kv.clone(), pers.clone());
+    let ext = Manager::new(cfg.clone(), kv.clone(), pers.clone(), domains.clone());
     pers.load().await;
+    // The extra domains (--domain): stored, saved and restored like an extension's, with no extension.
+    for d in &cfg.domains {
+        if let Err(e) = domains.ensure(d).await {
+            error!("domain {d}: {e}");
+        }
+        pers.register(d, Vec::new());
+        pers.restore(d).await;
+    }
     if let Ok(Value::Object(layouts)) = serde_json::from_str::<Value>(crate::control::DEFAULT_LAYOUTS) {
         for (id, layout) in layouts {
             let key = format!("layout/{id}");
@@ -82,7 +91,7 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
             }
         }
     }
-    let _control = crate::control::add_control_service(ext.clone()).await?;
+    let control = crate::control::add_control_service(ext.clone()).await?;
     let files = FileStore { root: cfg.files_dir.clone(), max_bytes: cfg.files_max_bytes, session: session.clone(), ext: ext.clone() };
     let mdns_daemon = crate::mdns::start(&cfg);
     let hub = Arc::new(Hub { cfg: cfg.clone(), session: session.clone(), ext: ext.clone(), files, mdns: mdns_daemon.is_some() });
@@ -106,10 +115,14 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
         }
     });
 
-    ext.init().await?;
-    // Persistence follows the KV only after every extension's saved keys are back: its first deliveries are the
-    // values load() already holds, so restoring at boot arms no save.
+    // Persistence follows the KV from before the extensions start, so a write made while they start (an operator
+    // enabling one) is saved. Its first deliveries are the values load() and each extension's restore put back,
+    // which it already holds, so restoring arms no save.
     pers.start().await?;
+    ext.init().await?;
+    // The hub's name says its storages are up (a surviving backend writes its keys again when it appears): every
+    // domain's, the extensions' included, which ext.init() has just declared.
+    control.name("studio-hub").await?;
 
     let mut urls = vec![format!("http://localhost:{}", cfg.port)];
     for a in crate::mdns::lan_addresses() {
@@ -119,13 +132,12 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
         urls.push(format!("http://{}.local:{}", cfg.mdns_name, cfg.port));
     }
     info!(
-        "\x1b[1mStudio Hub v{}\x1b[0m ready (Zenoh 1.10.2 router {} on tcp/{}, ws {}, rest {}, KV {}/**, namespace {}, mDNS: {})",
+        "\x1b[1mStudio Hub v{}\x1b[0m ready (Zenoh 1.10.2 router {} on tcp/{}, ws {}, rest {}, KV by domain, namespace {}, mDNS: {})",
         cfg.version,
         session.zid(),
         cfg.zenoh_port,
         cfg.ws_port,
         if cfg.rest_port != 0 { cfg.rest_port.to_string() } else { "off".into() },
-        crate::config::KV_PREFIX,
         cfg.namespace.as_deref().unwrap_or("none"),
         if hub.mdns { "on" } else { "off" }
     );

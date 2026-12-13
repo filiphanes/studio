@@ -32,7 +32,7 @@ A show-control hub for live productions on a LAN: church services, small studios
 ## Repository map
 
 ```
-core/src/        the hub (Rust): router.rs (Zenoh router + KV storage), kv.rs, persist.rs (data/state/*.cbor),
+core/src/        the hub (Rust): router.rs (Zenoh router + a KV storage per domain), kv.rs, persist.rs (data/state/*.cbor),
                  ext.rs + manifest.rs + runtime.rs + supervisor.rs (extensions), http.rs + files.rs + ui.rs, control.rs
 core/release/    the release tool (cargo rel): payload, per-target builds, smoke test, Homebrew formula
 core/spike/      the Zenoh measurements behind docs/MESH.md (cargo spike); its own crate, not shipped
@@ -57,10 +57,10 @@ The studio is stateful. Choose the right channel for each thing:
 | a change of state | a **parameter**: KV key under the owner's id that only the owner writes; any client asks with a `set/<key>` request (`kv.put`), and every applied request is a take | `lyrics/index`, `media/main/file` |
 | a value the owner derives | a **read-only property** (`readOnly` in the schema); only the owner writes it | `lyrics/live` |
 | a unit operators create | a **channel** record `channel/<ext>/<id>` | media channels, OGraf renderers |
-| a relative or compound change | a **command**: a query on `command/<ext>/<id>`, declared in the manifest, served by the backend | NEXT, BLACKOUT |
+| a relative or compound change | a **command**: a query on `<ext>/@command/<id>`, declared in the manifest, served by the backend | NEXT, BLACKOUT |
 | something that happened | an **event** `event/<origin>/<name>` `{ level, message?, code?, address?, data?, time }` | `event/bible/error` |
-| a high-rate stream nobody needs later | a plain bus key (never KV) | `playout/<c>/meter` |
-| a read or owner operation for a panel | a queryable `<ext>/<op>` | `lyrics/search` |
+| a high-rate stream nobody needs later | a bus key with an `@` chunk (never stored) | `playout/<c>/@meter` |
+| a read or owner operation for a panel | a queryable `<ext>/@<op>` | `lyrics/@search` |
 | something offered to another extension | a `"contributes"` entry in the manifest | `rundown.cue` items |
 
 Rules:
@@ -68,6 +68,7 @@ Rules:
 - **State is the source of truth; commands only change it.** Anything that changes what the audience sees must end in KV, so a station that connects later sees the same state. Panels render from KV, never from a local mirror. Panel-local `ctx.state` is for view preferences only.
 - **The key is the unit of atomic change.** Values that must change together form one record; everything else gets its own key. Never pack an extension's state into one key. `kv.put(…, { expect })` protects a record several clients edit: the owner refuses a stale revision with 409.
 - **One writer per key.** `<ext>/…` and `channel/<ext>/…` are written only by the owner's session; everyone else sends `set/<key>` and the owner validates, applies, writes and replies `{ ok, value, revision }`, or refuses (400/403/409; 503 when it is offline). A refusal is the reply: nothing is written and nothing needs restoring. Documents (`layout`, `keymap`, `config`, `timer`, `palette`, `ext`) are put directly, last write wins. Never write another node's key with `kv.write`.
+- **A key is state unless it says otherwise.** A key with a verbatim `@` chunk (services, commands, streams) or under a bus root (`set/`, `event/`, `svc/`, `hub/`…) is never stored; every other key is stored as it is by its domain's storage (each core root, each extension id). Never watch or get `**`: name a domain (`lyrics/**`).
 - **The manifest schema is the declaration.** The owner's SDK coerces, clamps and refuses requests against it (its own writes too), and forms, the Inspector and the cue editor are built from it. Never hard-code a record shape in a panel when the extension can declare it.
 - **Nothing declared is copied into KV.** Panels, commands, outputs and contributions come from the manifest; liveness comes from liveliness tokens (`svc/<id>/<zid>`). A crash or a disable leaves nothing stale to clean up. No runtime registries in KV.
 - **One persistence mechanism.** KV under core prefixes and each extension's own id prefix is saved to `data/state/` within 20 ms. Extensions write no state files of their own. Opt momentary keys out with `"persist": false`. Never persist high-rate data: faders use `kv.set` (latest-wins), meters are bus keys.

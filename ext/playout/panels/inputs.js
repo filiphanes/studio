@@ -56,7 +56,7 @@ export function mount(container, ctx) {
   const records = new Map(); // input id → { value } (the record; status and tally are separate maps)
   const statuses = new Map(); // input id → `playout/input/<i>/status`
   const tallies = new Map(); // input id → `playout/input/<i>/tally`
-  const devices = []; // `playout/schema` catalog: the default capture device of a new device input
+  const devices = []; // `playout/@schema` catalog: the default capture device of a new device input
   const mediaChannels = new Map(); // media channel id → `channel/media/<id>` (the media input's link)
   let backendOnline = ctx.backend.online;
 
@@ -391,7 +391,7 @@ export function mount(container, ctx) {
   });
   // The capture device picker is the backend's catalog, not a list hard-coded here.
   ctx.bus
-    .request('playout/schema', {}, { timeout: 2000 })
+    .request('playout/@schema', {}, { timeout: 2000 })
     .then((reply) => {
       if (!Array.isArray(reply?.devices)) return;
       devices.splice(0, devices.length, ...reply.devices.filter((d) => isObj(d) && typeof d.id === 'string' && d.id));

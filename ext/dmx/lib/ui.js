@@ -118,7 +118,7 @@ export async function importGdtf(ctx) {
   const file = await pickFile('.gdtf');
   if (!file) return null;
   await ctx.files.upload(file, 'gdtf');
-  return ctx.bus.request('dmx/import', { file: file.name }, { timeout: 30000 });
+  return ctx.bus.request('dmx/@import', { file: file.name }, { timeout: 30000 });
 }
 
 // ───────────────────────── selection ─────────────────────────

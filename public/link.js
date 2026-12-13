@@ -1,6 +1,6 @@
 /**
- * The link address grammar: `"<wire key>"` or `"<wire key>#<dotted path>"`, naming a KV value (stored under
- * `kv/`, or a field inside a record) that another parameter follows.
+ * The link address grammar: `"<key>"` or `"<key>#<dotted path>"`, naming a state value (or a field inside a
+ * record) that another parameter follows.
  *
  * The same grammar is mirrored in ext/ograf/state.js: that module runs in browser pages and Node tests alike,
  * so it cannot import this one through the browser import map.

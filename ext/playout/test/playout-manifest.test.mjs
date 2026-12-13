@@ -2,7 +2,7 @@
  * The playout manifest: every key is declared with the right read-only and
  * persist flags, the schemas stay inside the supported subset (no oneOf/anyOf, local $refs that resolve), every
  * title exists in both catalogs, the reserved ids, and the backend wiring on an in-memory KV (an invalid write is
- * restored with event/playout/error, reserved input ids are refused, the engine mirror, playout/schema).
+ * restored with event/playout/error, reserved input ids are refused, the engine mirror, playout/@schema).
  *
  *   node --test ext/playout/test/playout-manifest.test.mjs
  */
@@ -111,7 +111,7 @@ test('manifest: commands, events and streams', () => {
   assert.deepEqual(manifest.$defs.layerArg.required, ['layer']);
   for (const id of ['cut', 'stop', 'pause', 'clear']) assert.equal(manifest.commands[id].input.$ref, '#/$defs/layerArg', id);
   for (const name of ['error', 'input', 'output', 'stinger']) assert.ok(manifest.events[name] && !manifest.events[name].key, `event/playout/${name}`);
-  assert.equal(manifest.events.meter.key, 'playout/*/meter');
+  assert.equal(manifest.events.meter.key, 'playout/*/@meter');
   // A stinger is a compound take, so its command takes only the channel and its event carries the result.
   assert.deepEqual(Object.keys(manifest.commands.stinger.input.properties), ['channel']);
   assert.equal(manifest.commands.stinger.input.required, undefined);
@@ -259,7 +259,7 @@ test('channels: main is seeded and validates', () => {
   assert.deepEqual(Object.keys(seedChannels(undefined)), ['main']);
 });
 
-test('playout/schema: producer fields per type, the pickers and the catalog', () => {
+test('playout/@schema: producer fields per type, the pickers and the catalog', () => {
   const state = { inputs: [['cam2', { name: 'Cam 2', order: 1, kind: 'srt' }], ['cam1', { name: 'Cam 1', order: 0, kind: 'rtsp' }]], channels: [['main', { name: 'Program', order: 0 }]], devices: [{ id: 'dev0', name: 'FaceTime', class: 'Video/Source', caps: ['video/x-raw,width=1920,height=1080,framerate=30/1', 'video/x-raw,width=1280,height=720,framerate=60/1', 'video/x-raw,width=1080,height=1920,framerate=30/1'] }], layers: new Map([['main', new Map([['10', new Set(['producer'])], ['2', new Set(['on'])]])]]), media: [['main', { name: 'Playback', order: 0 }]] };
   const address = 'playout/main/layer/10/producer';
   const all = schemaReply(manifest, { address, actions: [] }, state);
@@ -397,8 +397,8 @@ test('backend: seeds main, refuses an invalid volume, a reserved input id and a 
   await assert.rejects(b.request('channel/playout/input', { name: 'Nope' }), (err) => err.code === 400);
   assert.equal(b.kv.store.has('channel/playout/input'), false);
 
-  // playout/schema answers from the live state.
-  const cat = await b.served.get('playout/schema')({});
+  // playout/@schema answers from the live state.
+  const cat = await b.served.get('playout/@schema')({});
   assert.deepEqual(cat.inputs.map((i) => i.id), ['cam1']);
   assert.deepEqual(cat.channels, [{ id: 'main', name: 'Program', layers: [10] }]);
   b.stop();

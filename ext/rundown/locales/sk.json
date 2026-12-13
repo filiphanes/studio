@@ -70,7 +70,7 @@
   "cue.value": "Hodnota",
   "cue.valueHint": "text alebo JSON",
   "cue.address": "Adresa",
-  "cue.addressPh": "kľúč: kv/lyrics/index (stav), command/<ext>/<id> (príkaz) alebo iný kľúč (zbernica)",
+  "cue.addressPh": "kľúč: lyrics/index (stav), <ext>/@command/<id> (príkaz) alebo kľúč s časťou @ (prúd na zbernici)",
   "commands.go": "GO — ďalšia položka",
   "commands.go.description": "Prejde na ďalšiu položku aktívneho rundownu a posunie ukazovateľ",
   "commands.back": "Ukazovateľ o položku späť",

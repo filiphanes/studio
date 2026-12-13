@@ -26,7 +26,7 @@ import { filesRelative } from '../../../sdk/node/files.js';
 import { producerProblem } from './interface.js';
 import { isObj } from '../../../public/util.js';
 
-/** The reserved top layer a stinger clip plays on. Clients cannot take it; `command/playout/stinger` does. */
+/** The reserved top layer a stinger clip plays on. Clients cannot take it; `playout/@command/stinger` does. */
 export const STINGER_LAYER = 2000;
 
 /** The program (bus) layer a stinger takes beneath when the record names none. */

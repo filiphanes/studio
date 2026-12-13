@@ -97,9 +97,9 @@ test('bible: the reference and translations are parameters, next/prev/blank/clea
   assert.equal((await live()).verses.length, 2);
 
   // NEXT moves the reference (an own write of bible.ref) and keeps the blank state.
-  await bus.request('command/bible/blank', true);
+  await bus.request('bible/@command/blank', true);
   await until(async () => (await live())?.blank === true, { what: 'blanked' });
-  await bus.request('command/bible/next');
+  await bus.request('bible/@command/next');
   await until(async () => (await live())?.ref === 'John 3:18-19', { what: 'the next range' });
   assert.equal((await live()).blank, true);
   assert.equal(await bus.kv.fetch('bible/ref'), 'jn 3,18-19');
@@ -116,7 +116,7 @@ test('bible: the reference and translations are parameters, next/prev/blank/clea
   await assert.rejects(bus.kv.put('bible/ref', 'Nosuchbook 1,1'), (err) => err.code === 400 && /no book matches/.test(err.message));
 
   // CLEAR writes an empty reference.
-  await bus.request('command/bible/clear');
+  await bus.request('bible/@command/clear');
   await until(async () => (await live())?.ref === '' && (await live()).verses.length === 0, { what: 'output cleared' });
   assert.equal(await bus.kv.fetch('bible/ref'), '');
 });
@@ -291,26 +291,26 @@ test('bible: a passage pages bible.per verses at a time, and NEXT after its last
   };
 
   // The show takes the passage: its first two verses, page 1 of 3.
-  await bus.request('command/rundown/go');
+  await bus.request('rundown/@command/go');
   await until(() => at('John 3:16-17', 1, 3), { what: 'the first page of the reading' });
-  await bus.request('command/bible/next');
+  await bus.request('bible/@command/next');
   await until(() => at('John 3:18-19', 2, 3), { what: 'the second page' });
-  await bus.request('command/bible/prev');
+  await bus.request('bible/@command/prev');
   await until(() => at('John 3:16-17', 1, 3), { what: 'PREV inside the passage' });
-  await bus.request('command/bible/next');
-  await bus.request('command/bible/next');
+  await bus.request('bible/@command/next');
+  await bus.request('bible/@command/next');
   await until(() => at('John 3:20', 3, 3), { what: 'the last page (one verse)' });
   // After the last page NEXT is the Rundown's next cue.
-  await bus.request('command/bible/next');
+  await bus.request('bible/@command/next');
   await until(async () => (await bus.kv.fetch('rundown/live'))?.cue === 'after', { what: 'the show to go on' });
   await until(async () => (await live())?.ref === 'John 1:1', { what: 'the next cue on screen' });
 
   // A passage taken by hand (not the cue on air) pages on past its end, as before; the show stays.
   await bus.kv.put('bible/ref', 'jn 5,1-3');
   await until(() => at('John 5:1-2', 1, 2), { what: 'a hand-taken passage' });
-  await bus.request('command/bible/next');
+  await bus.request('bible/@command/next');
   await until(() => at('John 5:3', 2, 2), { what: 'its last page' });
-  await bus.request('command/bible/next');
+  await bus.request('bible/@command/next');
   await until(async () => (await live())?.ref === 'John 5:4' && (await live()).page === null, { what: 'NEXT past a hand-taken passage' });
   assert.equal((await bus.kv.fetch('rundown/live'))?.cue, 'after', 'the show did not move');
 

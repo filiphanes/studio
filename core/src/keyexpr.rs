@@ -1,6 +1,9 @@
 //! Key expression rules, identical to public/keyexpr.js (browser panels and Node backends use that file, checked
 //! against the same cases): chunks are separated by "/"; in patterns "*" matches exactly one chunk and "**" zero
 //! or more chunks (Zenoh's semantics). `$`, `?` and `#` are never part of a key (Zenoh reserves them).
+//!
+//! A chunk that starts with "@" is verbatim (Zenoh 1.x): only the same chunk matches it, and neither "*" nor "**"
+//! ever does, so `lyrics/**` never matches `lyrics/@search` (docs/MESH.md "Rule 2").
 
 /// A valid key or (with `wildcards`) pattern: non-empty chunks without whitespace or reserved characters, "*" and
 /// "**" only as whole chunks, and never "**/**" (Zenoh's canonical form).
@@ -23,10 +26,18 @@ pub fn is_valid_key(s: &str, wildcards: bool) -> bool {
     true
 }
 
+/// Whether a chunk is verbatim: it starts with "@", and only the same chunk matches it.
+pub fn is_verbatim(chunk: &str) -> bool {
+    chunk.starts_with('@')
+}
+
 /// Matches a valid pattern against a key.
 pub fn match_key(pattern: &str, key: &str) -> bool {
-    if pattern == key || pattern == "**" {
+    if pattern == key {
         return true;
+    }
+    if pattern == "**" {
+        return !key.split('/').any(is_verbatim);
     }
     let p: Vec<&str> = pattern.split('/').collect();
     let k: Vec<&str> = key.split('/').collect();
@@ -37,13 +48,21 @@ fn match_chunks(p: &[&str], k: &[&str]) -> bool {
     match p.first() {
         None => k.is_empty(),
         Some(&"**") => {
+            // "**" spans any run of chunks up to the first verbatim one, never across it.
             let rest = &p[1..];
-            if rest.is_empty() {
-                return true;
+            for i in 0..=k.len() {
+                if match_chunks(rest, &k[i..]) {
+                    return true;
+                }
+                if i < k.len() && is_verbatim(k[i]) {
+                    return false;
+                }
             }
-            (0..=k.len()).any(|i| match_chunks(rest, &k[i..]))
+            false
         }
-        Some(&chunk) => !k.is_empty() && (chunk == "*" || chunk == k[0]) && match_chunks(&p[1..], &k[1..]),
+        Some(&chunk) => {
+            !k.is_empty() && (if chunk == "*" { !is_verbatim(k[0]) } else { chunk == k[0] }) && match_chunks(&p[1..], &k[1..])
+        }
     }
 }
 
@@ -103,6 +122,22 @@ mod tests {
         assert!(!match_key("a/**/c", "a/b/x/d"));
         assert!(match_key("*/b", "a/b"));
         assert!(!match_key("a/b", "a/b/c"));
+    }
+
+    #[test]
+    fn verbatim_chunks() {
+        assert!(!match_key("a/**", "a/@s"));
+        assert!(!match_key("a/**", "a/b/@m"));
+        assert!(!match_key("**", "a/@s"));
+        assert!(!match_key("a/*", "a/@s"));
+        assert!(!match_key("a/**/c", "a/@x/c"));
+        assert!(match_key("a/*/@m", "a/b/@m"));
+        assert!(match_key("a/@s", "a/@s"));
+        assert!(match_key("a/@command/*", "a/@command/next"));
+        assert!(match_key("a/@command/**", "a/@command/x/y"));
+        assert!(!match_key("a/@command/**", "a/@command/@x"));
+        assert!(is_valid_key("a/@s", false));
+        assert!(!is_valid_key("a/@*", true));
     }
 
     #[test]

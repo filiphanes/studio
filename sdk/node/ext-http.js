@@ -1,5 +1,5 @@
 /**
- * The extension HTTP router: one implementation of the `ext/<id>/http` contract every backend serves so
+ * The extension HTTP router: one implementation of the `ext/<id>/@http` contract every backend serves so
  * the hub can forward an extension's declared `http` prefix to it. A backend builds a route table of
  * `[method, pathRegExp, handler]` and returns `handle(routes)` from `activate`; the hub sends
  * `{ method, path, query, headers, body }` and expects `{ status?, headers?, body?, redirect? }`.
@@ -47,7 +47,7 @@ export const problem = (status, title, detail, instance) => ({
   body: { title, status, detail, instance },
 });
 
-/** Build the `ext/<id>/http` handler from a route table. A handler's return value is the response body. */
+/** Build the `ext/<id>/@http` handler from a route table. A handler's return value is the response body. */
 export function handle(routes, onError) {
   return async (req) => {
     const method = req.method === 'HEAD' ? 'GET' : req.method;

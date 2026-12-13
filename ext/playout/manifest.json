@@ -2549,7 +2549,7 @@
       }
     },
     "meter": {
-      "key": "playout/*/meter",
+      "key": "playout/*/@meter",
       "data": {
         "type": "string",
         "contentMediaType": "application/octet-stream",
@@ -2557,7 +2557,7 @@
       }
     },
     "loudness": {
-      "key": "playout/*/loudness",
+      "key": "playout/*/@loudness",
       "data": {
         "type": "object",
         "descriptionKey": "events.loudness.description",

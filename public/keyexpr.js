@@ -4,6 +4,11 @@
  *
  *   chunks are separated by "/"; in patterns "*" matches exactly one chunk and "**" zero or more chunks
  *   (Zenoh's semantics). `$`, `?` and `#` are never part of a key (Zenoh reserves them).
+ *
+ *   A chunk that starts with "@" is verbatim (Zenoh 1.x): only the same chunk matches it, and neither "*" nor
+ *   "**" ever does. `lyrics/**` therefore never matches `lyrics/@search`, while `playout/*\/@meter` matches
+ *   `playout/main/@meter`. This is how a key says it is not state (docs/MESH.md "Rule 2"): a storage, a watch or
+ *   a wildcard subscription on an extension's keys never sees its services, commands or streams.
  */
 const chunkCache = new Map();
 
@@ -17,22 +22,33 @@ export function chunks(s) {
   return t;
 }
 
+/** Whether a chunk is verbatim: it starts with "@", and only the same chunk matches it. */
+export const isVerbatim = (chunk) => chunk.charCodeAt(0) === 64; // '@'
+
+/** Whether a key or pattern has a verbatim chunk (`lyrics/@search`, `playout/main/@meter`). */
+export const hasVerbatim = (s) => s.includes('@') && chunks(s).some(isVerbatim);
+
 function matchChunks(p, pi, k, ki) {
   for (; pi < p.length; pi++, ki++) {
     const c = p[pi];
     if (c === '**') {
-      if (pi === p.length - 1) return true;
-      for (let i = ki; i <= k.length; i++) if (matchChunks(p, pi + 1, k, i)) return true;
+      // "**" spans any run of chunks up to the first verbatim one, never across it.
+      for (let i = ki; i <= k.length; i++) {
+        if (matchChunks(p, pi + 1, k, i)) return true;
+        if (i < k.length && isVerbatim(k[i])) return false;
+      }
       return false;
     }
-    if (ki >= k.length || (c !== '*' && c !== k[ki])) return false;
+    if (ki >= k.length) return false;
+    if (c === '*' ? isVerbatim(k[ki]) : c !== k[ki]) return false;
   }
   return ki === k.length;
 }
 
 /** Whether a valid pattern matches a key. */
 export function matchKey(pattern, key) {
-  if (pattern === key || pattern === '**') return true;
+  if (pattern === key) return true;
+  if (pattern === '**') return !hasVerbatim(key);
   return matchChunks(chunks(pattern), 0, chunks(key), 0);
 }
 
@@ -40,10 +56,17 @@ function meetChunks(a, i, b, j) {
   while (true) {
     const ai = i < a.length ? a[i] : undefined;
     const bj = j < b.length ? b[j] : undefined;
-    if (ai === '**') return meetChunks(a, i + 1, b, j) || (bj !== undefined && meetChunks(a, i, b, j + 1));
-    if (bj === '**') return meetChunks(a, i, b, j + 1) || (ai !== undefined && meetChunks(a, i + 1, b, j));
+    // "**" may take the other side's next chunk unless that chunk is verbatim.
+    if (ai === '**') return meetChunks(a, i + 1, b, j) || (bj !== undefined && !isVerbatim(bj) && meetChunks(a, i, b, j + 1));
+    if (bj === '**') return meetChunks(a, i, b, j + 1) || (ai !== undefined && !isVerbatim(ai) && meetChunks(a, i + 1, b, j));
     if (ai === undefined || bj === undefined) return ai === bj;
-    if (ai !== bj && ai !== '*' && bj !== '*') return false;
+    if (ai !== bj) {
+      if (ai === '*') {
+        if (isVerbatim(bj)) return false;
+      } else if (bj === '*') {
+        if (isVerbatim(ai)) return false;
+      } else return false;
+    }
     i++;
     j++;
   }
@@ -55,7 +78,9 @@ function meetChunks(a, i, b, j) {
  * only: the core leaves routing to the router.
  */
 export function intersects(a, b) {
-  if (a === b || a === '**' || b === '**') return true;
+  if (a === b) return true;
+  if (a === '**') return !hasVerbatim(b);
+  if (b === '**') return !hasVerbatim(a);
   if (!a.includes('*') && !b.includes('*')) return false;
   return meetChunks(chunks(a), 0, chunks(b), 0);
 }
@@ -79,16 +104,20 @@ export function isValidKey(s, wildcards = false) {
 }
 
 /**
- * What a wire key names: 'kv' (stored state, the router's storage under kv/), 'command' (an extension's command,
- * a queryable under command/) or 'bus' (anything else: a publication or another queryable).
+ * The roots of the bus's own keys (docs/MESH.md "Rule 2"): requests, events, presence, the clock, discovery and
+ * the hub's services. Nothing under them is stored; everything else outside a verbatim chunk is state.
  */
-export const keyKind = (key) => (key.startsWith('kv/') ? 'kv' : key.startsWith('command/') ? 'command' : 'bus');
+const BUS_ROOTS = new Set(['set', 'event', 'node', 'lead', 'clock', 'presence', 'svc', 'hub', 'command', 'kv']);
 
-/** The KV key of a wire key (`kv/lyrics/index` → `lyrics/index`), or null outside the KV subtree. */
-export const kvKeyOf = (key) => (key.startsWith('kv/') ? key.slice(3) : null);
+/**
+ * What a key names: 'command' (an extension's command, `<ext>/@command/<id>`), 'bus' (a service, a stream or
+ * any other key with a verbatim chunk, or a key under one of the bus's own roots) or 'kv' (state: stored by its
+ * domain's storage, read with kv.watch and changed with kv.put).
+ */
+export const keyKind = (key) => (isCommandKey(key) ? 'command' : hasVerbatim(key) || BUS_ROOTS.has(chunks(key)[0]) ? 'bus' : 'kv');
 
-/** The wire key of a KV key (`lyrics/index` → `kv/lyrics/index`). */
-export const kvWire = (key) => `kv/${key}`;
+/** Whether a key is state: a key kv.put, kv.watch and the storages accept. */
+export const isStateKey = (key) => keyKind(key) === 'kv';
 
 /**
  * The KV roots of documents (docs/MESH.md "Rule 1"): records with no owner process (layouts, key overrides,
@@ -96,6 +125,12 @@ export const kvWire = (key) => `kv/${key}`;
  * write wins; the consumer validates on read.
  */
 const DOCUMENT_ROOTS = new Set(['layout', 'keymap', 'config', 'timer', 'palette', 'ext']);
+
+/**
+ * The core's state domains, each held by its own storage (core/src/router.rs CORE_DOMAINS); every extension's
+ * id is a domain too. A reader of all state watches each domain (`<domain>/**`), never `**`.
+ */
+export const CORE_DOMAINS = ['layout', 'keymap', 'config', 'channel', 'timer', 'palette', 'ext'];
 
 /**
  * The extension that owns a KV key, or null for a document: `<ext>` for `<ext>/…` and for its channels
@@ -141,10 +176,20 @@ export function idFrom(name, taken = [], { max = 64, fallback = 'id', numericPre
 
 /**
  * The bus key a command is served on: command ids are `<extension>.<command>` (the registry's names, like
- * `lyrics.next`), and the backend answers on `command/<extension>/<command>`.
+ * `lyrics.next`), and the backend answers on `<extension>/@command/<command>` (a verbatim chunk: no watch or
+ * storage on the extension's keys ever reaches it).
  */
 export function commandKey(id) {
   const s = String(id);
   const dot = s.indexOf('.');
-  return dot < 0 ? `command/${s}` : `command/${s.slice(0, dot)}/${s.slice(dot + 1)}`;
+  return dot < 0 ? `${s}/@command` : `${s.slice(0, dot)}/@command/${s.slice(dot + 1)}`;
 }
+
+/** Whether a key is a command's (`lyrics/@command/next`). */
+export const isCommandKey = (key) => {
+  const c = chunks(key);
+  return c.length === 3 && c[1] === '@command';
+};
+
+/** The command id a command key names (`lyrics/@command/next` → `lyrics.next`), or null. */
+export const commandIdOf = (key) => (isCommandKey(key) ? `${chunks(key)[0]}.${chunks(key)[2]}` : null);

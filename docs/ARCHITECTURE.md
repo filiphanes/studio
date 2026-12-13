@@ -18,7 +18,7 @@ Studio Hub is a show-control hub for live productions on a local network, such a
 ```
 
 1. **Core** ([core/src/](../core/src/), Rust): small and stable, and the only part that gets built (`cargo dist`). It contains:
-   - an embedded Zenoh router, with a KV storage kept in memory on `kv/**` and an optional REST API;
+   - an embedded Zenoh router, with in-memory KV storages (one per state domain: the core's, and one per extension added when it is discovered) and an optional REST API;
    - the HTTP server for UI files, `/api/info` and `/files`;
    - the extension manager, which discovers manifests, hot-reloads changes in dev mode and supervises backends with backoff (on-air backends marked `survivesHub` outlive a hub crash and are adopted by the next hub);
    - persistence to `data/state/` (one CBOR file per extension plus `core.cbor`).
@@ -44,12 +44,12 @@ Everything that affects a show is **state in KV**, and every station draws from 
 | **Parameter** | KV key `<ext>/<…>` that only its owner writes; any client asks with a `set/<key>` request, and each applied request is a "take" | `lyrics/index`, `bible/ref` |
 | **Read-only output** | KV key that only the owning backend writes | `lyrics/live`, `media/<ch>/live` |
 | **Channel** | `channel/<ext>/<id>` record, created by an operator | media channels, OGraf renderers, playout channels |
-| **Command** | Zenoh query `command/<ext>/<id>` for relative or compound changes | NEXT, BLANK |
+| **Command** | Zenoh query `<ext>/@command/<id>` for relative or compound changes | NEXT, BLANK |
 | **Event** | `event/<origin>/<name>` `{ level, message, address, … }`; the shell shows warnings and errors as toasts | `event/bible/error` |
-| **Stream** | plain key, never persisted | `playout/<c>/meter` |
-| **Service** | queryable endpoint `<ext>/<op>` that panels call; its session is named by the liveliness token `svc/<name>/<zid>` | `lyrics/search` |
+| **Stream** | a key with a verbatim `@` chunk, never stored | `playout/<c>/@meter` |
+| **Service** | queryable endpoint `<ext>/@<op>` that panels call; its session is named by the liveliness token `svc/<name>/<zid>` | `lyrics/@search` |
 
-The manifest schema declares each key. Every key has one writer, its owner (docs/MESH.md "Rule 1"): another client sends a `set/<key>` request, and the owner's SDK ([sdk/node/](../sdk/node/)) checks it against the schema, clamps it, refuses it (400 invalid, 403 `readOnly`, 409 stale `expect`) or applies and writes it, then replies. Nothing refused reaches KV, and the hub writes nothing on a client's behalf. Documents (`layout`, `keymap`, `config`, `timer`, `palette`, `ext`) have no owner and are put directly. Persistence is a single mechanism: chosen KV prefixes are written to `data/state/` (one CBOR file per extension plus `core.cbor`), with the changes appended within 20 ms (synced to the disk every 2 s), so a hub that crashes under the on-air engines leaves state that matches what they run.
+The manifest schema declares each key. Every key has one writer, its owner (docs/MESH.md "Rule 1"): another client sends a `set/<key>` request, and the owner's SDK ([sdk/node/](../sdk/node/)) checks it against the schema, clamps it, refuses it (400 invalid, 403 `readOnly`, 409 stale `expect`) or applies and writes it, then replies. Nothing refused reaches KV, and the hub writes nothing on a client's behalf. Documents (`layout`, `keymap`, `config`, `timer`, `palette`, `ext`) have no owner and are put directly. A key is state unless it has a verbatim `@` chunk (services, commands, streams: only a key that names the chunk matches it, so no watch or storage of `<ext>/**` sees them; docs/MESH.md "Rule 2") or sits under a bus root (`set/`, `event/`, `svc/`, `hub/`…); state is stored under its own key, by its domain's storage. Persistence is a single mechanism: chosen KV prefixes are written to `data/state/` (one CBOR file per extension plus `core.cbor`), with the changes appended within 20 ms (synced to the disk every 2 s), so a hub that crashes under the on-air engines leaves state that matches what they run.
 
 ## How extensions connect
 

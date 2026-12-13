@@ -110,7 +110,7 @@ test('panels go through the commands API and never use native confirm()', () => 
   for (const id of extensions) {
     for (const f of uiFiles(id)) {
       const src = fs.readFileSync(f, 'utf8');
-      for (const { line } of hits(src, /\.request\(\s*[`'"]command\//g)) problems.push(`${rel(f)}:${line}: request on command/* (use ctx.commands.run, or ctx.commands.request for the reply)`);
+      for (const { line } of hits(src, /\.request\(\s*[`'"][^`'"]*\/@command\//g)) problems.push(`${rel(f)}:${line}: request on <ext>/@command/* (use ctx.commands.run, or ctx.commands.request for the reply)`);
       for (const { line } of hits(src, /(?<![\w.])(?:window\.)?confirm\(/g)) problems.push(`${rel(f)}:${line}: native confirm() (use hold, or a toast)`);
     }
   }

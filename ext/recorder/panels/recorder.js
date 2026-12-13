@@ -1,7 +1,7 @@
 /**
  * Recorder panel: one live take of KV changes.
  *
- * The table is a window on the backend's service endpoint `recorder/events`, polled incrementally by `seq`
+ * The table is a window on the backend's service endpoint `recorder/@events`, polled incrementally by `seq`
  * (the recorder is one owner and the event log never touches KV). The header is the transport: record/stop,
  * play/stop, filter, follow, save and a held clear. The Patterns toggle opens the watched-key list: inline
  * rename, add and remove, written straight to `recorder/patterns`.
@@ -413,7 +413,7 @@ export function mount(el, ctx) {
       let since = lastSeq;
 
       for (let attempt = 0; attempt < 3; attempt++) {
-        res = await ctx.bus.request('recorder/events', { since, limit: LIMIT }, { timeout: 2000 });
+        res = await ctx.bus.request('recorder/@events', { since, limit: LIMIT }, { timeout: 2000 });
         if (!res || disposed) return;
         if (epoch === null) {
           epoch = res.epoch;

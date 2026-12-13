@@ -238,7 +238,7 @@ export function extensionOutputs() {
   return out;
 }
 
-/** The declared commands of every online backend (it serves them as requests on `command/<ext>/<id>`). */
+/** The declared commands of every online backend (it serves them as requests on `<ext>/@command/<id>`). */
 export function extensionCommands() {
   const out = [];
   for (const ext of enabledList()) {

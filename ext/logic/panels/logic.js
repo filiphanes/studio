@@ -2,7 +2,7 @@
  * Logic panel: one folding editor for every reactive function.
  *
  * A rule is `{ name, enabled, in, out, code }` (ext/logic/common.js): inputs and outputs are aliases of keys
- * (Zenoh keys: `kv/…` for stored state, any other key for the bus; an input may have a default), the code reads `inp.<alias>` and writes
+ * (Zenoh keys: state, or a stream with an `@` chunk on the bus; an input may have a default), the code reads `inp.<alias>` and writes
  * `out.<alias>`, and the backend runs it whenever an input changes (once every input without a default has a
  * value). The open function shows its inputs and outputs as two small tables above the code.
  *
@@ -294,7 +294,7 @@ export function mount(el, ctx) {
       }
     }
     try {
-      const res = await ctx.commands.request(test ? 'logic/test' : 'logic/run', { id }, { timeout: 8000 });
+      const res = await ctx.commands.request(test ? 'logic.test' : 'logic.run', { id }, { timeout: 8000 });
       if (id === openId) {
         lastResult = { ...res, kind: test ? 'test' : 'run' };
         renderResult();
@@ -782,7 +782,7 @@ export function mount(el, ctx) {
   const loadStatus = async () => {
     if (disposed || ctx.suspended || !isOnline()) return;
     try {
-      const res = await ctx.bus.request('logic/status', null, { timeout: 1500 });
+      const res = await ctx.bus.request('logic/@status', null, { timeout: 1500 });
       if (disposed) return;
       statuses = res?.rules ?? {};
       renderStatusAll();

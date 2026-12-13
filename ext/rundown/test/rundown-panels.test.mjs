@@ -329,8 +329,8 @@ test(
 
     // The second cue is a song: two parameter writes, each edited with the form the lyrics manifest declares.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].click()`);
-    await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'kv/lyrics/song'`), { what: 'the song cue editor' });
-    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-action-b')].map((e) => e.dataset.address)`), ['kv/lyrics/song', 'kv/lyrics/index']);
+    await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'lyrics/song'`), { what: 'the song cue editor' });
+    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-action-b')].map((e) => e.dataset.address)`), ['lyrics/song', 'lyrics/index']);
     assert.equal(await page1.eval(`document.querySelector('.rd-action-b input.sc-input')?.value`), 'songs/test/one.txt', 'the schema form renders the song path');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-action-b')[1].querySelector('input[type=number]')?.value`), '0', 'the verse is a number field');
     assert.deepEqual(
@@ -341,7 +341,7 @@ test(
     // the backend, so it must not re-rank them by title/path (the query is in the lyric snippet).
     await until(async () => {
       try {
-        const r = await request('lyrics/search', { q: 'grace' }, { timeout: 500 });
+        const r = await request('lyrics/@search', { q: 'grace' }, { timeout: 500 });
         return r?.results?.some((x) => x.path === 'test/one.txt');
       } catch {
         return false;
@@ -379,7 +379,7 @@ test(
     // The third cue is a graphic: the graphic action, then one action per data field, each edited with the
     // graphic manifest's field schema (selects, colors, checkboxes).
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[2].click()`);
-    await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'kv/ograf/main/breaking-news/graphic'`), { what: 'the graphic cue editor' });
+    await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'ograf/main/breaking-news/graphic'`), { what: 'the graphic cue editor' });
     await until(() => page1.eval(`document.querySelectorAll('.rd-action-b .sc-input').length >= 4 && document.querySelectorAll('.rd-action-b .sf-color').length >= 1`), {
       timeout: 20_000,
       what: 'the schema form fields for the graphic',
@@ -412,7 +412,7 @@ test(
     // A graphic data field goes through the same debounced merge: edit the label and let the queue write
     // it into that field's action.
     await page1.eval(`(() => { const i = [...document.querySelectorAll('.rd-action-b input')].find((x) => x.value === 'ALERT'); i.focus(); i.value = 'BREAKING'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.[2]?.actions?.find((action) => action.key === 'kv/ograf/main/breaking-news/data/label')?.value === 'BREAKING', {
+    await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.[2]?.actions?.find((action) => action.key === 'ograf/main/breaking-news/data/label')?.value === 'BREAKING', {
       what: 'the graphic data write',
     });
     await page1.eval(`document.activeElement?.blur()`);
@@ -421,12 +421,12 @@ test(
     await page1.eval(`(() => { const s = document.querySelector('.rd-action-b select'); s.value = 'title-card'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await until(async () => {
       const actions = (await bus.kv.fetch('rundown/list/show'))?.items?.[2]?.actions ?? [];
-      return actions.some((a) => a.key === 'kv/ograf/main/breaking-news/graphic' && a.value === 'title-card') && actions.some((a) => a.key === 'kv/ograf/main/breaking-news/data/title');
+      return actions.some((a) => a.key === 'ograf/main/breaking-news/graphic' && a.value === 'title-card') && actions.some((a) => a.key === 'ograf/main/breaking-news/data/title');
     }, { what: 'the new graphic data actions' });
 
     // The fourth cue takes a media file: the channel is in the address, the field is the Media schema's file.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].click()`);
-    await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'kv/media/program/file'`), { what: 'the media cue editor' });
+    await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'media/program/file'`), { what: 'the media cue editor' });
     assert.equal(await page1.eval(`document.querySelector('.rd-action-b .sc-field-label b')?.textContent`), 'File');
 
     // The actions are the form's generic list: its own Add opens the registered cue items in menu order, with the
@@ -563,7 +563,7 @@ test(
     assert.ok(midSweep.delay >= -midSweep.duration, `the mid-wait sweep keeps its remaining time (${midSweep.delay} ms)`);
 
     // Back cancels the shared schedule: every station's sweep stops with it.
-    await bus.request('command/rundown/back');
+    await bus.request('rundown/@command/back');
     await until(
       async () => {
         const rec = await bus.kv.fetch('rundown/live');
@@ -616,14 +616,14 @@ test(
     await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.length === 10, { what: 'the dropped cues' });
     const dropped = (await bus.kv.fetch('rundown/list/show')).items;
     assert.equal(dropped[0].title, 'Third song', 'a cue dropped on a row lands there');
-    assert.deepEqual(dropped[0].actions, [{ op: 'set', key: 'kv/lyrics/song', value: 'songs/test/three.txt' }, { op: 'set', key: 'kv/lyrics/index', value: 0 }]);
-    const mediaCue = dropped.find((x) => x.actions?.[0]?.key === 'kv/media/aux/file');
-    assert.deepEqual(mediaCue?.actions, [{ op: 'set', key: 'kv/media/aux/file', value: '/files/ograf/media/Intro.mp4' }]);
+    assert.deepEqual(dropped[0].actions, [{ op: 'set', key: 'lyrics/song', value: 'songs/test/three.txt' }, { op: 'set', key: 'lyrics/index', value: 0 }]);
+    const mediaCue = dropped.find((x) => x.actions?.[0]?.key === 'media/aux/file');
+    assert.deepEqual(mediaCue?.actions, [{ op: 'set', key: 'media/aux/file', value: '/files/ograf/media/Intro.mp4' }]);
     const lower = dropped.find((x) => x.title === 'Lower third');
     assert.deepEqual(lower?.actions, [
-      { op: 'set', key: 'kv/ograf/main/cue/graphic', value: 'lower-third' },
-      { op: 'set', key: 'kv/ograf/main/cue/playing', value: true },
-      { op: 'set', key: 'kv/ograf/main/cue/data/name', value: 'Ada' },
+      { op: 'set', key: 'ograf/main/cue/graphic', value: 'lower-third' },
+      { op: 'set', key: 'ograf/main/cue/playing', value: true },
+      { op: 'set', key: 'ograf/main/cue/data/name', value: 'Ada' },
     ]);
     const rowNames = await page1.eval(`[...document.querySelectorAll('.rd-rows .rd-cue .rd-t')].map((e) => e.textContent)`);
     assert.deepEqual([rowNames[0], ...rowNames.slice(-2)], ['Third song', 'Intro.mp4', 'Lower third'], 'dropped cues are named by their content');

@@ -1,6 +1,6 @@
 /**
  * Cue items and cue building, without the browser: shared by the Rundown panel (common.js) and the backend's
- * `rundown/add` request, so a cue added from another panel is the same cue whether or not a Rundown panel is open.
+ * `rundown/@add` request, so a cue added from another panel is the same cue whether or not a Rundown panel is open.
  *
  * Extensions contribute cue items in their manifests (`"contributes": { "rundown.cue": … }`); cueItemsFrom turns
  * the contributions into items, cueFromDrop turns a payload naming one (`{ item, channel?, value?, title?,

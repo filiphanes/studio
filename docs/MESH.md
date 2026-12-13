@@ -1,6 +1,6 @@
 # Design: the show mesh
 
-**Status: proposal.** Nothing here is implemented yet. When a part lands, move its rules into [AGENTS.md](../AGENTS.md) and [README.md](../README.md) and delete that part from this file.
+**Status: in progress.** Phases 0–2 of the migration plan are done (see their results sections); the rest is a proposal. When a part lands, move its rules into [AGENTS.md](../AGENTS.md) and [README.md](../README.md) and delete that part from this file.
 
 ## Summary
 
@@ -580,6 +580,21 @@ One writer per key is in place for every extension, the cue actions and both eng
 - **The hub** writes nothing on a client's behalf: `hub/kv/put`, `hub/kv/delete`, the per-key locks and the revision tracker are gone.
 - **Tests** that act as an owner nobody runs (a `probe/…` key, a fake media channel) write with `kv.write`, or answer `set/<root>/**` with `test/helpers/owner.mjs`. Several workflow tests had passed only by catching an invalid value in the KV before the SDK restored it; they now assert the refusal.
 
+## Phase 2 results
+
+The key space has no `kv/`: a key is stored as it is, and services, commands and streams sit under `@`.
+
+- **Verbatim rules.** [public/keyexpr.js](../public/keyexpr.js) and [core/src/keyexpr.rs](../core/src/keyexpr.rs) follow Zenoh: `*` never matches an `@` chunk and `**` never spans one. `test/native-zenoh.test.mjs` checks the local dispatch against a router.
+- **The new keys.** Commands are `<ext>/@command/<id>`, services `<ext>/@<op>` (`lyrics/@search`, `playout/@schema`, `logic/@status`), streams `playout/<c>/@meter|@loudness`, `dmx/timecode/@qf`, `ograf/renderer/<r>/@hello|@exec`, gst's WHEP endpoints `gst/@webrtc/offer|close`, and an extension's HTTP mount and shutdown `ext/<id>/@http` and `ext/<id>/@shutdown`. The hub's own `hub/…` services keep their keys: `hub/` is a bus root, never a domain.
+- **Classification.** `keyKind` stays, without `kv/`: `command` for `<ext>/@command/<id>`, `bus` for a key with an `@` chunk or under a bus root (`set`, `event`, `node`, `lead`, `clock`, `presence`, `svc`, `hub`, `command`, `kv`), otherwise state. `public/kv.js` refuses a key that is not state, and a watch or read whose first chunk is a wildcard: a get on `**` or `*/…` would also reach the owners' `set/…` queryables.
+- **Storages.** The router starts with one storage per core domain (`core-<d>` on `<d>/**`) and `hub` on `hub/started`. The extension manager adds `domain-<id>` when it first discovers an extension, before restoring its saved keys, through the storage manager's runtime config (`plugins/storage_manager/storages/<name>`), and waits until a querier with `AllComplete` matches it. `--domain <id>` (`STUDIO_DOMAINS`) stores a domain with no extension, for a client such as an external controller; the tests use it for their `probe/…` keys. Persistence follows each domain on its own instead of all of `kv/**`.
+- **The hub's name means its storages are up.** `svc/studio-hub/<zid>` is now declared after the extension manager has created every domain, so a backend that survives the hub cannot write its keys back before its domain's storage exists.
+- **Startup order.** A storage per extension makes the extension scan slower (it waits for each storage), which exposed two gaps a write during startup could fall into. Persistence now follows the KV before the extensions start (it used to start after them, so an extension enabled during the scan was never saved), and the enable switches (`config/ext/*`) are watched before the scan reads them.
+- **The admin space does not list `@` queryables**, not even for a query that names the key exactly (its own reply space is `…/queryable/**`). A service therefore describes itself: it answers `svc/<name>/<zid>/@endpoints` with the keys it serves, and `public/services.js` merges those lists with the admin space. The Node SDK, gst-host and dmx-host serve it.
+- **Readers of all state** (the KV Browser) watch the core domains and each extension's from its `ext/<id>` record, never `**`.
+- **Old content.** Rundown files keep loading: `kv/<key>` reads as `<key>` and `command/<ext>/<id>` as `<ext>/@command/<id>`, and a `set` or `put` on state is sent to its owner. A legacy `$bus.` address under a plain root now names state. A Logic rule that still names a `kv/` key is refused with an error that names the key to use; it is not rewritten.
+- **gst and dmx** read and write their domains' plain keys; dmx's replay reads `[<ns>/]dmx/**`.
+
 ## Migration plan
 
 Each phase leaves the system working and shippable.
@@ -593,7 +608,7 @@ Each phase leaves the system working and shippable.
    - whether Zenoh 1.10's ACL can change at runtime;
    - Zenoh 1.10's `region_name` and `gateway.south` settings, which assign remotes to sub-regions by mode, interface, zid or region name: whether they can express the site boundary in routing itself.
 1. **One writer per key.** Done on 2026-12-12; see "Phase 1 results". Add `set/**` to the SDK and `ctx.kv.write`. Move lyrics first, then every extension, then cue actions, then playout's writes to gst. Delete the write-correction code and compare-and-set. Writers stamp with their own session.
-2. **Key space.** Verbatim `@` rules in [public/keyexpr.js](../public/keyexpr.js) and [core/src/keyexpr.rs](../core/src/keyexpr.rs), tested against the router. Move services, commands and streams under `@`. Then drop `kv/`: the storage moves to the plain key space, still as one storage per core domain plus one per extension.
+2. **Key space.** Done on 2026-12-13; see "Phase 2 results". Verbatim `@` rules in [public/keyexpr.js](../public/keyexpr.js) and [core/src/keyexpr.rs](../core/src/keyexpr.rs), tested against the router. Move services, commands and streams under `@`. Then drop `kv/`: the storage moves to the plain key space, still as one storage per core domain plus one per extension.
 3. **Security baseline.** Authentication in the native client, users and ACL by role, REST off by default, the show lock.
 4. **Persistence for replicas.** Timestamps and tombstones in the state files (format 4), restore with original timestamps, the retention rule.
 5. **Self-description.** The SDK serves `@info`, `@manifest` and `@ui`; agents add the `/n/` gateway; the catalog domain and admission; `public/extensions.js` switches over. Then delete folder-based manifest serving.

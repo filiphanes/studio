@@ -1,6 +1,8 @@
 /**
- * The studio's KV: the hub's Zenoh storage at kv/**, plus watches and the cache they keep
- * (so `get` is synchronous for watched keys).
+ * The studio's KV: the state keys, stored by one Zenoh storage per domain (`<domain>/**`: each core domain and
+ * each extension), plus watches and the cache they keep (so `get` is synchronous for watched keys). A key with a
+ * verbatim `@` chunk or under a bus root (set/, event/, svc/…) is not state (keyexpr.js keyKind) and is refused.
+ * A watch names one domain: `lyrics/**`, never `**`.
  *
  *   kv.watch(pattern, (key, value, { operation, revision, updated, initial }) => …) → unwatch()  (unwatch.ready: Promise)
  *   kv.watch(pattern, fn, { active })   `active()` false: no delivery (the cache still updates); unwatch.refresh()
@@ -35,7 +37,7 @@
 import { ConsolidationMode, SampleKind, Timestamp, ZenohId } from './zenoh.js';
 import { decode, decodeSample, encodeJSON, JSON_ENCODING } from './payload.js';
 import { qos } from './qos.js';
-import { isValidKey, kvKeyOf, kvWire, matchKey, ownerOf, setKey } from './keyexpr.js';
+import { chunks, isStateKey, isValidKey, matchKey, ownerOf, setKey } from './keyexpr.js';
 import { newerRevision } from './revision.js';
 
 const revisionOf = (ts) => (ts ? ts.getNtp64().toString() : '');
@@ -55,6 +57,15 @@ function randomZid() {
   return new ZenohId(id);
 }
 const updatedOf = (ts) => (ts ? ts.getMsSinceUnixEpoch() : Date.now());
+
+/**
+ * A watch or read names a domain: its first chunk is a state root, never a wildcard. A get on `**` or `*\/…` would
+ * reach every queryable it intersects (the owners' `set/…` requests among them), not only the storages.
+ */
+function checkPattern(pattern) {
+  const root = chunks(pattern)[0];
+  if (!isValidKey(pattern, true) || root.includes('*') || !isStateKey(pattern)) throw new TypeError(`invalid watch pattern "${pattern}"`);
+}
 
 export class Kv {
   /**
@@ -91,12 +102,13 @@ export class Kv {
     for (const w of this._watches.values()) this._stopWatch(w);
   }
 
+  /** A state key is its own wire key: each domain's storage holds `<domain>/**` (docs/MESH.md "Rule 2"). */
   wire(key) {
-    return kvWire(key);
+    return key;
   }
 
   keyOf(wire) {
-    return kvKeyOf(wire);
+    return isStateKey(wire) ? wire : null;
   }
 
   get(key) {
@@ -117,7 +129,7 @@ export class Kv {
   }
 
   _checkKey(key) {
-    if (!isValidKey(key)) throw new TypeError(`invalid KV key "${key}"`);
+    if (!isValidKey(key) || !isStateKey(key)) throw new TypeError(`invalid KV key "${key}"`);
   }
 
   /**
@@ -237,6 +249,7 @@ export class Kv {
 
   /** Every stored sample matching a pattern: [{ key, sample }]. */
   async _read(pattern, timeout = 5000) {
+    checkPattern(pattern);
     const session = await this._online();
     const out = [];
     await new Promise((resolve, reject) => {
@@ -287,7 +300,7 @@ export class Kv {
    * suspended panel catches up when its tab is shown again. Nothing else about the watch changes.
    */
   watch(pattern, fn, { active } = {}) {
-    if (!isValidKey(pattern, true)) throw new TypeError(`invalid watch pattern "${pattern}"`);
+    checkPattern(pattern);
     let w = this._watches.get(pattern);
     if (!w) {
       // known: key → revision this watch last reported, so a resync reports only what changed

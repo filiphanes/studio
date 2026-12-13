@@ -3,8 +3,8 @@
  *
  * State is the audio contract: `playout/<c>/master`, `playout/<c>/masterProcessor`, and
  * `playout/<c>/layer/<n>/volume|gate|comp|eq`. Every control writes its key; the faders write latest-wins, so
- * nothing here is a local mirror. Meters come from the bus stream `playout/<c>/meter` (four bytes per element,
- * layer order then master) and the loudness readout from `playout/<c>/loudness` (JSON at 2 Hz). Layers are the
+ * nothing here is a local mirror. Meters come from the bus stream `playout/<c>/@meter` (four bytes per element,
+ * layer order then master) and the loudness readout from `playout/<c>/@loudness` (JSON at 2 Hz). Layers are the
  * union of the keys under `playout/<c>/layer/**` (a layer exists while any of its keys does) and
  * `playout/<c>/live/layers` (what the backend reports as listed), so a strip is usable before its layer is on
  * air and a take never hides it.
@@ -117,7 +117,7 @@ export function mount(container, ctx) {
   const liveLayers = new Set(); // `playout/<c>/live/layers`: the layers the backend lists
   const rows = new Map(); // layer number → the row's live references
   let lastSig = '';
-  let meter = null; // the last parsed `playout/<c>/meter` frame
+  let meter = null; // the last parsed `playout/<c>/@meter` frame
   let loudness = null;
   let offs = []; // watches and subscriptions of the selected channel
 
@@ -439,8 +439,8 @@ export function mount(container, ctx) {
           for (const n of Array.isArray(value?.layers) ? value.layers : []) if (Number.isInteger(n) && n >= 1) liveLayers.add(n);
           render();
         }),
-        ctx.bus.subscribe(`playout/${channel}/meter`, onMeter),
-        ctx.bus.subscribe(`playout/${channel}/loudness`, onLoudness),
+        ctx.bus.subscribe(`playout/${channel}/@meter`, onMeter),
+        ctx.bus.subscribe(`playout/${channel}/@loudness`, onLoudness),
       );
     }
     render();

@@ -1,7 +1,7 @@
 /**
  * The playout interface as pure functions over the manifest and plain values: key
  * classification and the id rules, the full-root schema check of a write, the per-type producer check (a
- * producer is one object with a `type`, never a oneOf), the default channels, the `playout/schema` replies
+ * producer is one object with a `type`, never a oneOf), the default channels, the `playout/@schema` replies
  * for `x-ui.remote`. No bus, no KV, no filesystem: backend.js wires it.
  */
 import { coerce, deref, errorsText, isReadOnly, matchSchema, schemaEntries } from '../../../public/schema-registry.js';
@@ -197,7 +197,7 @@ export function inputSchema(manifest, { devices = [], media = [] } = {}) {
 }
 
 /**
- * The reply of `playout/schema`. With an `address` (the Rundown Cue panel's `x-ui.remote` request,
+ * The reply of `playout/@schema`. With an `address` (the Rundown Cue panel's `x-ui.remote` request,
  * `{ address, actions }`): `{ extId, schema, root, dependsOn }` for a layer's `producer`/`next` (the fields of
  * the type the cue's value names) and for an input record (the devices), else null. Without an address: the
  * catalog `{ extId, inputs, channels: [{ id, name, layers }], devices, producers }` for any client.

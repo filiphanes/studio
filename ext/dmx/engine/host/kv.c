@@ -184,9 +184,10 @@ static z_timestamp_t stamp(void)
     return ts;
 }
 
+/* A KV key on the wire: the key itself, in the session namespace (the dmx domain has a storage of its own). */
 static void wire_key(char *out, size_t cap, const char *key)
 {
-    snprintf(out, cap, "%s/%s", H.prefix, key);
+    ns_key(out, cap, key);
 }
 
 uint64_t kv_put_own(const char *key, const char *json)

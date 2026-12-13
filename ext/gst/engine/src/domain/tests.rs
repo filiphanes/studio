@@ -255,7 +255,7 @@ fn removing_a_spec_keeps_the_transport_and_deletes_the_status() {
 fn meter_and_loudness_streams_clear_when_the_spec_goes_away() {
     let mut unit = Unit::new(Json::Null, None, 0, 0);
     let meter = MeterSpec {
-        subject: "playout/main/meter".into(),
+        subject: "playout/main/@meter".into(),
         elements: vec!["lv_1".into()],
     };
     apply_meter_spec(&mut unit, Some(&meter));
@@ -275,7 +275,7 @@ fn meter_and_loudness_streams_clear_when_the_spec_goes_away() {
     );
 
     let loudness = LoudnessSpec {
-        subject: "playout/main/loudness".into(),
+        subject: "playout/main/@loudness".into(),
         element: Some("mmeter".into()),
         interval: 500,
     };
@@ -303,7 +303,7 @@ fn a_loudness_change_needs_a_rebuild() {
     assert!(!loudness_changed(&old, &same));
 
     let new: crate::channel::ChannelSpec =
-        serde_json::from_value(json!({ "id": "main", "loudness": "playout/main/loudness" }))
+        serde_json::from_value(json!({ "id": "main", "loudness": "playout/main/@loudness" }))
             .unwrap();
     assert!(loudness_changed(&old, &new));
 }

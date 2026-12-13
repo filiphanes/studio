@@ -194,7 +194,7 @@ test('the schemas refuse the values the helpers cannot take', () => {
 
 test('the loudness stream is a bus key; its data takes the loudness shape, with -200 as silence', () => {
   const event = manifest.events.loudness;
-  assert.equal(event.key, 'playout/*/loudness');
+  assert.equal(event.key, 'playout/*/@loudness');
   const sample = {
     momentary: -23.1,
     shortTerm: -23.0,

@@ -5,8 +5,9 @@
  *
  *   { name, enabled, in: { <alias>: "<key>" | ["<key>", <default>] }, out: { <alias>: "<key>" }, code }
  *
- * A key is a Zenoh key expression: stored state lives under `kv/` (`kv/media/main/live`), anything else is a
- * bus key (`dmx/frame`). The code reads inp.<alias>, writes out.<alias> (undefined
+ * A key is a Zenoh key expression: state (`media/main/live`, public/keyexpr.js keyKind) or a bus key (a stream,
+ * with an `@` chunk: `dmx/@frame`). A key that still starts with `kv/` (the grammar before docs/MESH.md "Rule 2")
+ * is refused: the state key is the key itself. The code reads inp.<alias>, writes out.<alias> (undefined
  * writes nothing) and may keep values in `state` between runs; `now` is the hub clock in ms.
  */
 import { isValidKey } from '#keyexpr';
@@ -21,8 +22,11 @@ const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const BANNED = new Set(['__proto__', 'prototype', 'constructor']);
 
 export const isAlias = (s) => typeof s === 'string' && IDENT_RE.test(s) && !BANNED.has(s);
-/** A rule's input or output: one Zenoh key, no wildcards (public/keyexpr.js). */
-export const isRuleKey = (s) => isValidKey(s);
+/** A rule's input or output: one Zenoh key, no wildcards (public/keyexpr.js), not in the retired kv/ subtree. */
+export const isRuleKey = (s) => isValidKey(s) && !isRetiredKey(s);
+
+/** A key in the grammar before keys lost their `kv/` prefix (docs/MESH.md "Rule 2"). */
+export const isRetiredKey = (s) => typeof s === 'string' && s.startsWith('kv/');
 
 /** The input spec's key and default: "key" or ["key", default]. */
 export const inputOf = (spec) => (Array.isArray(spec) ? { key: spec[0], hasDefault: true, def: spec[1] } : { key: spec, hasDefault: false, def: undefined });

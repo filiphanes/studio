@@ -7,9 +7,9 @@
  * Book files and search indexes load lazily and are cached.
  *
  * Requests (Zenoh endpoints of the bible service; `bus.request(key, data)`)
- *   bible/translations                    → { translations:[{ id, name, copyright, books:[{ id, name, abb }] }], default }
- *   bible/lookup { q, t } | { t, book, chapter } → { t, book, bookName, chapter, chapters, verse, vcount, verses:[…], suggestions:[…] }
- *   bible/search { q, t, limit? }         → { hits:[{ book, bookName, chapter, verse, ref, text }], ms }
+ *   bible/@translations                    → { translations:[{ id, name, copyright, books:[{ id, name, abb }] }], default }
+ *   bible/@lookup { q, t } | { t, book, chapter } → { t, book, bookName, chapter, chapters, verse, vcount, verses:[…], suggestions:[…] }
+ *   bible/@search { q, t, limit? }         → { hits:[{ book, bookName, chapter, verse, ref, text }], ms }
  * Parameters (KV; any client sets them, this backend applies and writes them — a set is a take)
  *   bible/ref           "Jn 3,16-18"  show that passage ("" clears the output); a write by a panel or a cue also
  *                                     unblanks, NEXT/PREV keep the blank state. Book ids work too ("1Kor 13,4").
@@ -20,9 +20,9 @@
  * Output (KV, read-only)
  *   bible/live { t, t2, book, chapter, verse, vcount, ref, verses:[{ n, text }], ref2, verses2, page, pages, blank,
  *                updated } — page/pages: where NEXT is inside the passage last taken (null outside it)
- * Commands command/bible/next | prev (the next/previous verse range) | blank (arg true/false, none toggles) | clear
+ * Commands bible/@command/next | prev (the next/previous verse range) | blank (arg true/false, none toggles) | clear
  *   NEXT/PREV page through the passage a take (a cue, the panel) asked for, `bible/per` verses at a time. NEXT on its
- *   last page asks the Rundown to go on (`rundown/continue`): when the cue on air wrote that passage, the show's
+ *   last page asks the Rundown to go on (`rundown/@continue`): when the cue on air wrote that passage, the show's
  *   next cue follows; otherwise NEXT pages on past the passage, as it does without one.
  * Events   event/bible/error (a reference that does not resolve, an unknown translation)
  */
@@ -224,7 +224,7 @@ export async function activate({ bus, log, warn, config, env, params, createPres
   };
   /** Ask the show to go on from the cue that took the passage (the Rundown answers; nobody → false). */
   const showContinues = (value) =>
-    bus.request('rundown/continue', { address: 'bible/ref', value }, { timeout: 2000 }).then(
+    bus.request('rundown/@continue', { address: 'bible/ref', value }, { timeout: 2000 }).then(
       (r) => r?.advanced === true,
       () => false,
     );
@@ -401,7 +401,7 @@ export async function activate({ bus, log, warn, config, env, params, createPres
       return { hits, ms: Math.round(performance.now() - t0) };
     },
   };
-  for (const [op, fn] of Object.entries(requests)) bus.serve(`bible/${op}`, fn);
+  for (const [op, fn] of Object.entries(requests)) bus.serve(`bible/@${op}`, fn);
 
   log(`bible ready (default ${defaultT})`);
 }

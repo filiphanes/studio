@@ -9,8 +9,8 @@
 //! once per rev and derive panels, outputs and commands from it plus the status record and the ready tokens.
 //!
 //! Backends are plain Zenoh clients of the hub router, in any language. Their contract: environment variables
-//! (child_env), the liveliness token svc/<id>/<zid> (its service name) once up, ext/<id>/shutdown (a put) or stdin EOF to stop,
-//! the queryable ext/<id>/http for HTTP mounts. KV written here: ext/<id> (the status record everyone reads) and
+//! (child_env), the liveliness token svc/<id>/<zid> (its service name) once up, ext/<id>/@shutdown (a put) or stdin EOF to stop,
+//! the queryable ext/<id>/@http for HTTP mounts. KV written here: ext/<id> (the status record everyone reads) and
 //! config/ext/<id> ({ enabled }); read here: config/hub/dev ({ enabled }: dev mode, the hot reload).
 //!
 //! A backend whose manifest says `"survivesHub": true` (it is on air: video, light, display windows) outlives the
@@ -99,6 +99,8 @@ pub struct Manager {
     pub kv: Kv,
     pub session: zenoh::Session,
     pers: Persist,
+    /// The extension domains: each extension's storage on `<id>/**`.
+    domains: crate::router::Domains,
     /// Every extension's rev at discovery: the hub's start time, so revs never repeat across hub runs.
     first_rev: u64,
     files_secret: [u8; 32],
@@ -118,7 +120,7 @@ fn now_ms() -> u64 {
 }
 
 impl Manager {
-    pub fn new(cfg: Arc<Config>, kv: Kv, pers: Persist) -> Arc<Self> {
+    pub fn new(cfg: Arc<Config>, kv: Kv, pers: Persist, domains: crate::router::Domains) -> Arc<Self> {
         let mut secret = [0u8; 32];
         rand::fill(&mut secret);
         let session = kv.session.clone();
@@ -127,6 +129,7 @@ impl Manager {
             kv,
             session,
             pers,
+            domains,
             first_rev: now_ms(),
             files_secret: secret,
             exts: Mutex::new(HashMap::new()),
@@ -184,8 +187,10 @@ impl Manager {
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         self.subs.lock().unwrap().push(Box::new(ready));
-        self.scan(false).await;
+        // The enable switches are followed before the scan reads them: a write during the scan is either read by
+        // the extension's apply or delivered here, never lost between the two (the watch has no initial values).
         self.watch_config().await;
+        self.scan(false).await;
         self.watch_dev().await;
         let me = self.me.clone();
         if let Some(t) = crate::watch::spawn(self.cfg.ext_dir.clone(), self.cfg.watch_every, self.dev.clone(), move |changes| {
@@ -404,6 +409,10 @@ impl Manager {
             return;
         }
         let man = ext.st.lock().unwrap().manifest.clone();
+        // Its domain's storage first: its saved keys go back into it, and its backend writes there.
+        if let Err(e) = self.domains.ensure(&ext.id).await {
+            error!("extension {}: {e}", ext.id);
+        }
         self.pers.register(&ext.id, man.ephemeral_patterns(&ext.id));
         self.pers.restore(&ext.id).await;
         for issue in man.declaration_issues(&ext.id) {
@@ -772,7 +781,7 @@ impl Manager {
             graceful: Box::new(move || {
                 if let Some(m) = m5.upgrade() {
                     let s = m.session.clone();
-                    let key = format!("ext/{}/shutdown", e5.id);
+                    let key = format!("ext/{}/@shutdown", e5.id);
                     tokio::spawn(async move {
                         let _ = s.put(key, "null").encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await;
                     });
