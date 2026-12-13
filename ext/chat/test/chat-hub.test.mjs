@@ -32,10 +32,10 @@ test('chat hub: messages are read-only records, and the commands send and clear'
   assert.ok(message.time > 0);
 
   // The record is read-only: its owner refuses a client's request, and nothing changes.
-  await assert.rejects(bus.kv.put(key, { text: 'hacked', author: 'x', station: 'y', time: 1 }), (err) => err.code === 403);
+  await assert.rejects(bus.kv.put(key, { text: 'hacked', author: 'x', station: 'y', time: 1 }), (err) => err.code === 'read-only');
   assert.equal((await bus.kv.fetch(key))?.text, 'hello');
 
-  await assert.rejects(() => bus.request('chat/@command/send', { text: '   ' }), (err) => err.code === 400);
+  await assert.rejects(() => bus.request('chat/@command/send', { text: '   ' }), (err) => err.code === 'invalid');
 
   assert.deepEqual(await bus.request('chat/@command/clear'), { deleted: 1 });
   assert.deepEqual(await bus.kv.keys('chat/message/*'), []);

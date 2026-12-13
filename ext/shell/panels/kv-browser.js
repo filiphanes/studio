@@ -54,9 +54,9 @@ export function mount(el, ctx) {
       ctx.toast?.(t('kv.gone'), 'error');
       return;
     }
-    const write = async (base, revision) => {
+    const write = async (base) => {
       const next = merge(base);
-      const res = await ctx.kv.put(key, next, { expect: revision });
+      const res = await ctx.kv.put(key, next);
       const entry = entries.get(key);
       if (entry) {
         entry.value = next;
@@ -65,21 +65,11 @@ export function mount(el, ctx) {
       return res;
     };
     try {
-      await write(cur.value, cur.revision);
-    } catch {
-      // One merge retry against the freshest cache (the watch usually has the competing write already).
-      const fresh = ctx.kv.entry(key);
-      if (fresh && fresh.revision !== cur.revision) {
-        try {
-          await write(fresh.value, fresh.revision);
-          return;
-        } catch {
-          /* fall through to the conflict hint */
-        }
-      }
-      const latest = ctx.kv.entry(key);
-      details.get(key)?.form.set(latest?.value);
-      ctx.toast?.(t('kv.conflict'), 'error');
+      await write(cur.value);
+    } catch (err) {
+      // Refused: the form shows the value as it is again.
+      details.get(key)?.form.set(ctx.kv.entry(key)?.value);
+      ctx.toast?.(err.message, 'error');
     }
   };
 
@@ -171,7 +161,7 @@ export function mount(el, ctx) {
         }
       }
       try {
-        await ctx.kv.put(row.key, value, { expect: row.revision });
+        await ctx.kv.put(row.key, value);
         ctx.toast?.(t('toast.kvSaved', { key: row.key }), 'ok', 1500);
       } catch (err) {
         ctx.toast?.(err.message, 'error');

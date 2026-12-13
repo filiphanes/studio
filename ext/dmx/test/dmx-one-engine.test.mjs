@@ -1,5 +1,5 @@
 /**
- * One dmx engine per show. A second dmx-host that finds dmx/@engine/<zid> taken stays inert until it is stopped,
+ * One dmx engine per show. A second dmx-host that finds lead/dmx/<rank>/<zid> taken stays inert until it is stopped,
  * so the universes are not sent twice. A put on ext/dmx/@shutdown stops only the process it names ({ pid, agent }):
  * another machine's hub stopping its own engine leaves this one on air.
  *

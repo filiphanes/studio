@@ -414,7 +414,7 @@ async fn a_promise_that_never_fires_times_out_within_the_negotiation_deadline() 
         .await
         .expect_err("a promise that never fires must time out");
 
-    assert_eq!(error.code, 500);
+    assert_eq!(error.code, "timeout");
     assert!(error.message.contains("timed out"), "{error}");
     assert!(
         started.elapsed() < Duration::from_secs(1),

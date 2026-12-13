@@ -81,10 +81,10 @@ pub fn elected<'a>(tokens: impl IntoIterator<Item = &'a String>, owner: &str) ->
 }
 
 /// Whether a request carrying `lead` may change a spec of `owner`, whose leader is `leader`: `Ok`, or the refusal.
-pub fn check(owner: Option<&str>, leader: Option<&str>, lead: Option<&str>) -> Result<(), (u16, String)> {
+pub fn check(owner: Option<&str>, leader: Option<&str>, lead: Option<&str>) -> Result<(), crate::kv::Refusal> {
     match (owner, leader) {
         (Some(owner), Some(leader)) if lead != Some(leader) => Err((
-            409,
+            "not-leader",
             format!("not from the leader of {owner} ({leader}): {}", lead.map_or("no lead given".to_string(), |zid| format!("{zid} does not lead"))),
         )),
         _ => Ok(()),
@@ -108,8 +108,8 @@ mod tests {
     #[test]
     fn only_the_leader_passes_once_there_is_one() {
         assert!(check(Some("playout"), Some("aa"), Some("aa")).is_ok());
-        assert_eq!(check(Some("playout"), Some("aa"), Some("bb")).unwrap_err().0, 409);
-        assert_eq!(check(Some("playout"), Some("aa"), None).unwrap_err().0, 409);
+        assert_eq!(check(Some("playout"), Some("aa"), Some("bb")).unwrap_err().0, "not-leader");
+        assert_eq!(check(Some("playout"), Some("aa"), None).unwrap_err().0, "not-leader");
         // No leader tokens for the owner, or no owner: not fenced.
         assert!(check(Some("test"), None, None).is_ok());
         assert!(check(None, Some("aa"), Some("bb")).is_ok());

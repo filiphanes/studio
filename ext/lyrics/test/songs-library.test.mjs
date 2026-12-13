@@ -10,6 +10,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { readRundown, writeRundown } from '../../rundown/store.js';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
@@ -89,7 +90,7 @@ test('songs library: rename and delete stay inside the songs folder, cues and th
   await until(async () => (await bus.kv.fetch(`ext/lyrics/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'lyrics backend' });
   await until(async () => (await bus.kv.fetch(`ext/rundown/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown backend' });
   await until(async () => (await bus.request('lyrics/@folder', 'Worship')).length === 2, { what: 'the library indexed' });
-  await bus.kv.put('rundown/list/set', {
+  await writeRundown(bus.kv, {
     id: 'set',
     name: 'Set',
     items: [
@@ -107,7 +108,7 @@ test('songs library: rename and delete stay inside the songs folder, cues and th
   assert.deepEqual((await bus.request('lyrics/@folder', 'Worship')).map((s) => s.title).sort(), ['Amazing Grace', 'Two']);
   assert.equal(await bus.kv.fetch('lyrics/song'), 'Worship/Amazing Grace.txt', 'the loaded song parameter follows');
   assert.equal((await bus.kv.fetch('lyrics/current')).path, 'Worship/Amazing Grace.txt');
-  const cues = async () => (await bus.kv.fetch('rundown/list/set')).items.map((c) => `${c.title}=${c.actions[0].value}`);
+  const cues = async () => (await readRundown(bus.kv, 'set')).items.map((c) => `${c.title}=${c.actions[0].value}`);
   await until(async () => (await cues()).join() === 'Amazing Grace=Worship/Amazing Grace.txt,Deep=Worship/Sub/x.txt,Amazing=Worship/Amazing.txt', { what: 'the song cue follows (not another address)' });
 
   // Nothing leaves the songs folder, hides a file or replaces another song.

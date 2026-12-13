@@ -12,6 +12,7 @@
  * request and the reply are JSON, so binary travels as base64 (`bodyBase64`) and this router converts it: a
  * binary request body arrives as a Uint8Array, and a Uint8Array body is sent as bytes.
  */
+import { httpStatus } from '../../public/codes.js';
 const toBase64 = (bytes) => (typeof Buffer !== 'undefined' ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64') : btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')));
 const fromBase64 = (text) => (typeof Buffer !== 'undefined' ? new Uint8Array(Buffer.from(text, 'base64')) : Uint8Array.from(atob(text), (c) => c.charCodeAt(0)));
 
@@ -65,8 +66,8 @@ export function handle(routes, onError) {
         if (typeof req.bodyBase64 === 'string') req = { ...req, body: fromBase64(req.bodyBase64) };
         return reply(await fn(match.slice(1), req));
       } catch (err) {
-        // A handler error carries its HTTP status on `status` (or `code`); anything else is a 500.
-        const status = typeof err?.status === 'number' ? err.status : typeof err?.code === 'number' && err.code >= 400 && err.code <= 599 ? err.code : 500;
+        // A handler error carries its HTTP status on `status`, or a bus code (codes.js); anything else is a 500.
+        const status = typeof err?.status === 'number' ? err.status : httpStatus(err?.code);
         onError?.(err, req);
         return problem(status, err?.title ?? (status === 500 ? 'Internal Server Error' : 'Error'), err?.message ?? 'error', req.path);
       }

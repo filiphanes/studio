@@ -178,7 +178,7 @@ test('playout SRT/RTMP: an SRT output survives a listener restart, bad URIs are 
 
   // 1. An invalid URI is refused at the write: the owner's reply is a 400 naming the problem, and no record.
   const refused = await bus.kv.put('playout/main/output/bad', output({ url: 'srt://127.0.0.1:9000?latency' })).then(() => null, (err) => err);
-  assert.equal(refused?.code, 400, 'the invalid output URI is refused');
+  assert.equal(refused?.code, 'invalid', 'the invalid output URI is refused');
   assert.match(refused.message, /no value/);
   assert.equal(await bus.kv.fetch('playout/main/output/bad'), undefined, 'the invalid record was not stored');
   t.diagnostic(`invalid URI refused: ${refused.message}`);

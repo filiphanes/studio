@@ -36,7 +36,7 @@ export const STINGER_BUS_LAYER = 10;
 export const STINGER_TRANSITION = Object.freeze({ style: 'cut', duration: 0, easing: 'linear' });
 
 
-/** A stinger failure with the HTTP-like code a command or a client write reports. */
+/** A stinger failure with the code (public/codes.js) a command or a client write reports. */
 export class StingerError extends Error {
   constructor(code, message) {
     super(message);
@@ -52,7 +52,7 @@ export class StingerError extends Error {
  */
 export function stingerRelative(file) {
   const rel = filesRelative(file);
-  if (!rel) throw new StingerError(400, `file ${JSON.stringify(file)} is not a path under the files folder`);
+  if (!rel) throw new StingerError('invalid', `file ${JSON.stringify(file)} is not a path under the files folder`);
   return rel;
 }
 
@@ -103,10 +103,10 @@ export function stingerProducer(file, transition = STINGER_TRANSITION) {
  */
 export function planStinger(record, { durationMs, startedAt } = {}) {
   const bad = stingerRecordProblem(record);
-  if (bad) throw new StingerError(400, bad);
+  if (bad) throw new StingerError('invalid', bad);
   const duration = Number.isFinite(durationMs) ? Math.floor(durationMs) : 0;
-  if (duration <= 0) throw new StingerError(422, 'the stinger clip has no readable length');
-  if (!Number.isFinite(startedAt)) throw new StingerError(422, 'the stinger clip has no start time');
+  if (duration <= 0) throw new StingerError('invalid', 'the stinger clip has no readable length');
+  if (!Number.isFinite(startedAt)) throw new StingerError('invalid', 'the stinger clip has no start time');
   const last = Math.max(0, duration - 1);
   const cutPoint = Number.isInteger(record.cutPoint) ? Math.min(record.cutPoint, last) : Math.floor(duration / 2);
   const mix = Math.min(

@@ -134,6 +134,6 @@ test('clear deletes the history', async () => {
 test('an empty message is rejected', async () => {
   const { ctx, store, commands } = harness({ config: { maxMessages: 5 } });
   await activate(ctx);
-  await assert.rejects(() => commands.send({ text: '   ' }), (err) => err.code === 400);
+  await assert.rejects(() => commands.send({ text: '   ' }), (err) => err.code === 'invalid');
   assert.equal(store.size, 0);
 });

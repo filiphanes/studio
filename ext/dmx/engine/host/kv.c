@@ -139,7 +139,7 @@ void hub_clock_sample(int burst, int timeout_ms)
         char err[160];
         char hk[160];
         ns_key(hk, sizeof hk, "clock/time");
-        if (bus_request(hk, NULL, timeout_ms, &d, err, sizeof err, NULL) != 0) {
+        if (bus_request(hk, NULL, timeout_ms, &d, err, sizeof err) != 0) {
             LOG("clock/time: %s", err);
             return;
         }
@@ -272,10 +272,9 @@ int hub_token(char *out, size_t cap) { return live_token("svc/studio-agent/*", o
 
 /* ── requests ───────────────────────────────────────────────────────── */
 int bus_request(const char *key, const char *json, int timeout_ms,
-                yyjson_doc **out, char *err, size_t errcap, int *code)
+                yyjson_doc **out, char *err, size_t errcap)
 {
     if (out) *out = NULL;
-    if (code) *code = 0;
     z_view_keyexpr_t ke;
     if (z_view_keyexpr_from_str(&ke, key) < 0) { snprintf(err, errcap, "bad key %s", key); return -1; }
     z_get_options_t opts;
@@ -295,13 +294,11 @@ int bus_request(const char *key, const char *json, int timeout_ms,
     if (z_get(z_loan(H.session), z_loan(ke), "", z_move(closure), &opts) < 0) {
         z_drop(z_move(handler));
         snprintf(err, errcap, "request %s failed", key);
-        if (code) *code = 503;
         return -1;
     }
     int rc = -1;
     z_owned_reply_t reply;
     snprintf(err, errcap, "request \"%s\" timed out or no responders", key);
-    if (code) *code = 504;
     if (z_recv(z_loan(handler), &reply) == Z_OK) {
         if (z_reply_is_ok(z_loan(reply))) {
             const z_loaned_sample_t *s = z_reply_ok(z_loan(reply));
@@ -312,7 +309,6 @@ int bus_request(const char *key, const char *json, int timeout_ms,
             z_drop(z_move(str));
             rc = 0;
             err[0] = 0;
-            if (code) *code = 0;
         } else {
             const z_loaned_reply_err_t *re = z_reply_err(z_loan(reply));
             z_owned_string_t str;
@@ -320,7 +316,6 @@ int bus_request(const char *key, const char *json, int timeout_ms,
             yyjson_doc *d = yyjson_read(z_string_data(z_loan(str)), z_string_len(z_loan(str)), 0);
             yyjson_val *r = d ? yyjson_doc_get_root(d) : NULL;
             snprintf(err, errcap, "%s", jstr(r, "message", "request failed"));
-            if (code) *code = (int)jint(r, "code", 500);
             if (d) yyjson_doc_free(d);
             z_drop(z_move(str));
         }

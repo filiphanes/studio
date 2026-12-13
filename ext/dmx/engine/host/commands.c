@@ -2,14 +2,15 @@
  * dmx/@import queries, show files (see host.h).
  *
  * A set request (docs/MESH.md "Rule 1") carries the value as its payload
- * (none: null), `delete` or `expect=<revision>` as selector parameters; the
- * reply is { ok, value, revision } with the value as applied, or the refusal
- * { message, code }.
+ * (none: null), `delete`, `merge`, `create` or `lead` as selector
+ * parameters; the reply is { ok, value, revision } with the value as
+ * applied, or the refusal { message, code }.
  *
  * Commands write parameters like any client: go/back/off write
  * dmx/cuelist/<id>/current, blackout writes dmx/blackout, release deletes
  * the programmer keys. A reply is null (no command declares an output);
- * a failure is { message, code } with an HTTP-style code. */
+ * a failure is { message, code } with a code of public/codes.js. A command
+ * takes one parameter, startAt. */
 #include "host.h"
 #include "description.h"
 #include "gdtf_import.h"
@@ -46,13 +47,14 @@ static void reply_json_at(z_owned_query_t *q, const char *at, const char *json)
 
 static void reply_json(z_owned_query_t *q, const char *json) { reply_json_at(q, NULL, json); }
 
-static void reply_err(z_owned_query_t *q, int code, const char *message)
+/* An error reply { message, code }, the code one of public/codes.js. */
+static void reply_err(z_owned_query_t *q, const char *code, const char *message)
 {
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *o = yyjson_mut_obj(d);
     yyjson_mut_doc_set_root(d, o);
     yyjson_mut_obj_add_strcpy(d, o, "message", message);
-    yyjson_mut_obj_add_int(d, o, "code", code);
+    yyjson_mut_obj_add_str(d, o, "code", code);
     char *json = yyjson_mut_write(d, 0, NULL);
     z_owned_bytes_t payload;
     z_bytes_copy_from_str(&payload, json);
@@ -68,12 +70,12 @@ static void reply_err(z_owned_query_t *q, int code, const char *message)
 
 /* A command's outcome: NULL reply JSON = "null". */
 typedef struct {
-    int code;              /* 0 = ok */
+    const char *code;      /* NULL = ok, else one of public/codes.js */
     char message[400];
     char *reply;           /* malloc'd JSON, or NULL for null */
 } result_t;
 
-static void fail(result_t *r, int code, const char *fmt, ...)
+static void fail(result_t *r, const char *code, const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
@@ -103,7 +105,7 @@ static void write_current(result_t *r, dmx_id_t cl, double cue)
     snprintf(key, sizeof key, "dmx/cuelist/%u/current", cl);
     if (cue == floor(cue)) snprintf(json, sizeof json, "%lld", (long long)cue);
     else snprintf(json, sizeof json, "%.6g", cue);
-    if (rec_write(key, json, err, sizeof err) < 0) fail(r, 500, "%s", err);
+    if (rec_write(key, json, err, sizeof err) < 0) fail(r, "failed", "%s", err);
 }
 
 static void cmd_step(result_t *r, yyjson_val *arg, int dir)
@@ -111,11 +113,11 @@ static void cmd_step(result_t *r, yyjson_val *arg, int dir)
     dmx_id_t cl = (dmx_id_t)jint(arg, "cuelist", 0);
     if (!cl) cl = default_cuelist();
     dmx_show_t *S = tree_show(H.tree);
-    if (find_cuelist(S, cl) < 0) return fail(r, 404, "unknown cuelist %u", cl);
+    if (find_cuelist(S, cl) < 0) return fail(r, "not-found", "unknown cuelist %u", cl);
     static float ids[CAP_CUES_PER_CL];
     int n = rec_cue_ids(cl, ids);
     if (dir == 0) return write_current(r, cl, 0);
-    if (!n) return fail(r, 409, "cuelist %u has no cues", cl);
+    if (!n) return fail(r, "invalid", "cuelist %u has no cues", cl);
     float cur = rec_current(cl);
     int idx = -1;
     for (int i = 0; i < n; i++) if (fabsf(ids[i] - cur) < 0.001f) idx = i;
@@ -130,14 +132,14 @@ static void cmd_release(result_t *r)
     for (int i = 0; i < n; i++) rec_remove(keys[i]);
     kv_free_keys(keys, n);
     char err[200];
-    if (tree_delete(H.tree, "/programmer", err, sizeof err) < 0) fail(r, 500, "%s", err);
+    if (tree_delete(H.tree, "/programmer", err, sizeof err) < 0) fail(r, "failed", "%s", err);
 }
 
 static void cmd_blackout(result_t *r, yyjson_val *arg)
 {
     int on = yyjson_is_bool(arg) ? yyjson_get_bool(arg) : !tree_blackout(H.tree);
     char err[400];
-    if (rec_write("dmx/blackout", on ? "true" : "false", err, sizeof err) < 0) fail(r, 500, "%s", err);
+    if (rec_write("dmx/blackout", on ? "true" : "false", err, sizeof err) < 0) fail(r, "failed", "%s", err);
 }
 
 /* ── show files ─────────────────────────────────────────────────────── */
@@ -183,7 +185,7 @@ static void cmd_save(result_t *r, yyjson_val *arg)
     char *json = yyjson_mut_write(d, YYJSON_WRITE_PRETTY_TWO_SPACES, &len);
     char path[256], err[300];
     snprintf(path, sizeof path, "dmx/shows/%s.show.json", name);
-    if (files_write(path, json, len, err, sizeof err)) fail(r, 502, "cannot save the show \"%s\": %s", name, err);
+    if (files_write(path, json, len, err, sizeof err)) fail(r, "failed", "cannot save the show \"%s\": %s", name, err);
     free(json);
     yyjson_mut_doc_free(d);
 }
@@ -200,14 +202,14 @@ static void cmd_load(result_t *r, yyjson_val *arg)
         snprintf(path, sizeof path, "dmx/shows/%s.show.json", name);
         buf = files_read(path, &len, ferr, sizeof ferr);
     }
-    if (!buf) return fail(r, 404, "no show \"%s\"%s%s", name, ferr[0] ? ": " : "", ferr);
+    if (!buf) return fail(r, "not-found", "no show \"%s\"%s%s", name, ferr[0] ? ": " : "", ferr);
     yyjson_doc *doc = yyjson_read(buf, len, 0);
     free(buf);
     yyjson_val *root = doc ? yyjson_doc_get_root(doc) : NULL;
     yyjson_val *recs = yyjson_obj_get(root, "records");
     if (!root || jint(root, "format", 0) != 1 || !yyjson_is_obj(recs)) {
         if (doc) yyjson_doc_free(doc);
-        return fail(r, 422, "\"%s\" is not a show file (format 1)", name);
+        return fail(r, "invalid", "\"%s\" is not a show file (format 1)", name);
     }
     /* the file's keys, in dependency order */
     size_t n = yyjson_obj_size(recs), i, max;
@@ -253,7 +255,7 @@ static void cmd_load(result_t *r, yyjson_val *arg)
     free(fk);
     yyjson_doc_free(doc);
     tree_compile(H.tree);
-    if (failed) fail(r, 422, "show \"%s\" loaded with %d refused record(s), first: %s", name, failed, first);
+    if (failed) fail(r, "invalid", "show \"%s\" loaded with %d refused record(s), first: %s", name, failed, first);
 }
 
 static void q_shows(result_t *r)
@@ -314,17 +316,17 @@ static int id_in(const dmx_id_t *ids, int n, dmx_id_t id)
 static void q_import(result_t *r, yyjson_val *arg)
 {
     const char *file = jstr(arg, "file", NULL);
-    if (!file || !*file) return fail(r, 400, "dmx/@import: { file } is required");
+    if (!file || !*file) return fail(r, "invalid", "dmx/@import: { file } is required");
     const char *base = file;
     if (!strncmp(base, "/files/dmx/", 11)) base += 11;
     if (!strncmp(base, "gdtf/", 5)) base += 5;
     if (strstr(base, "..") || strchr(base, '/') || strchr(base, '\\'))
-        return fail(r, 400, "dmx/@import: \"%s\" is not a file in files/dmx/gdtf/", file);
+        return fail(r, "invalid", "dmx/@import: \"%s\" is not a file in files/dmx/gdtf/", file);
     char path[600], ferr[300];
     snprintf(path, sizeof path, "dmx/gdtf/%s", base);
     size_t len = 0;
     char *zip = files_read(path, &len, ferr, sizeof ferr);
-    if (!zip) return fail(r, 404, "dmx/@import: no file gdtf/%s (%s)", base, ferr);
+    if (!zip) return fail(r, "not-found", "dmx/@import: no file gdtf/%s (%s)", base, ferr);
 
     dmx_show_t *S = tree_show(H.tree);
     static dmx_id_t fam0[CAP_FAMILIES], ct0[CAP_CHTYPES], ft0[CAP_FT];
@@ -338,7 +340,7 @@ static void q_import(result_t *r, yyjson_val *arg)
     char err[300];
     if (gdtf_import(S, (const unsigned char *)zip, len, NULL, &res, err, sizeof err) != 0) {
         free(zip);
-        return fail(r, 422, "dmx/@import %s: %s", base, err);
+        return fail(r, "invalid", "dmx/@import %s: %s", base, err);
     }
     for (int w = 0; w < res.n_warnings; w++) LOG("import %s: %s", base, res.warnings[w]);
     tree_mark_structural(H.tree);
@@ -395,7 +397,7 @@ static void q_import(result_t *r, yyjson_val *arg)
 }
 
 /* ── set requests ───────────────────────────────────────────────────── */
-/* The value of a selector parameter ("delete;expect=123"): NULL when absent,
+/* The value of a selector parameter ("merge;lead=ab12"): NULL when absent,
    "" for a bare name. */
 static const char *param(const char *params, const char *name, char *buf, size_t cap)
 {
@@ -412,14 +414,42 @@ static const char *param(const char *params, const char *name, char *buf, size_t
     return NULL;
 }
 
+/* The first parameter of `params` that `allowed` (NULL-terminated) does not
+   name, copied to buf; NULL when there is none. */
+static const char *unknown_param(const char *params, const char *const *allowed, char *buf, size_t cap)
+{
+    for (const char *p = params; p && *p;) {
+        size_t n = strcspn(p, ";&"), nl = strcspn(p, "=;&");
+        int ok = !nl;
+        for (const char *const *a = allowed; !ok && *a; a++) ok = strlen(*a) == nl && !strncmp(p, *a, nl);
+        if (!ok) {
+            snprintf(buf, cap, "%.*s", (int)nl, p);
+            return buf;
+        }
+        p += n;
+        if (*p) p++;
+    }
+    return NULL;
+}
+
+/* A set request (docs/MESH.md "Rule 1"): `delete`, `merge` (the payload is
+   a merge patch of the current value), `create` (refused when the key holds
+   a value), `lead` (taken, not fenced: one lighting engine has no
+   controllers to fence); any other parameter is refused. */
+static const char *const SET_PARAMS[] = { "delete", "merge", "create", "lead", NULL };
+
 static void set_request(result_t *r, const char *key, const char *params, const char *payload, size_t len)
 {
-    char del[8], expect[32];
-    int deleting = param(params, "delete", del, sizeof del) != NULL;
-    const char *exp = param(params, "expect", expect, sizeof expect);
+    char buf[64];
+    if (unknown_param(params, SET_PARAMS, buf, sizeof buf))
+        return fail(r, "unsupported", "dmx/%s: no parameter \"%s\" (one of delete, merge, create, lead)", key, buf);
+    int deleting = param(params, "delete", buf, sizeof buf) != NULL;
+    int merge = param(params, "merge", buf, sizeof buf) != NULL;
+    int create = param(params, "create", buf, sizeof buf) != NULL;
+    if (deleting && (merge || create)) return fail(r, "invalid", "dmx/%s: delete takes no merge or create", key);
     char *out = NULL;
     uint64_t rev = 0;
-    int code = rec_set(key, deleting ? NULL : (len ? payload : "null"), exp, &out, &rev, r->message, sizeof r->message);
+    const char *code = rec_set(key, deleting ? NULL : (len ? payload : "null"), merge, create, &out, &rev, r->message, sizeof r->message);
     if (code) {
         r->code = code;
         free(out);
@@ -449,6 +479,14 @@ int cmd_when(const char *key, const char *params, z_owned_query_t *q, double *ah
 {
     *ahead_ms = 0;
     if (strncmp(key, "dmx/@command/", 13) || !params) return 0;
+    static const char *const allowed[] = { "startAt", NULL };
+    char bad[64];
+    if (unknown_param(params, allowed, bad, sizeof bad)) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "%s: no parameter \"%s\" (a command takes startAt)", key, bad);
+        reply_err(q, "unsupported", msg);
+        return -1;
+    }
     for (const char *p = params; p && *p;) {
         size_t n = strcspn(p, ";&");
         if (n > 8 && !strncmp(p, "startAt=", 8)) {
@@ -461,13 +499,13 @@ int cmd_when(const char *key, const char *params, z_owned_query_t *q, double *ah
             char msg[160];
             if (end == num || *end || !isfinite(at)) {
                 snprintf(msg, sizeof msg, "startAt \"%s\" is not a hub time in ms", num);
-                reply_err(q, 400, msg);
+                reply_err(q, "invalid", msg);
                 return -1;
             }
             double ahead = at - hub_now_ms();
             if (ahead > MAX_SCHEDULE_MS) {
                 snprintf(msg, sizeof msg, "%s: startAt is %.0f s ahead (at most %.0f s)", key, ahead / 1000, MAX_SCHEDULE_MS / 1000);
-                reply_err(q, 400, msg);
+                reply_err(q, "invalid", msg);
                 return -1;
             }
             if (ahead <= 0) return 0;
@@ -482,12 +520,12 @@ int cmd_when(const char *key, const char *params, z_owned_query_t *q, double *ah
 
 void cmd_handle(const char *key, const char *params, const char *payload, size_t len, z_owned_query_t *q)
 {
-    result_t r = { 0, "", NULL };
+    result_t r = { NULL, "", NULL };
     if (!strncmp(key, "svc/", 4) && strstr(key, "/@endpoints")) {
         /* asked with wildcards for every service: the reply names this service's own key */
         char list[4096], at[96];
         snprintf(at, sizeof at, "svc/dmx/%s/@endpoints", H.svc_id);
-        if (host_endpoints(list, sizeof list) < 0) reply_err(q, 500, "endpoint list too long");
+        if (host_endpoints(list, sizeof list) < 0) reply_err(q, "failed", "endpoint list too long");
         else reply_json_at(q, at, list);
         return;
     }
@@ -500,7 +538,7 @@ void cmd_handle(const char *key, const char *params, const char *payload, size_t
     }
     yyjson_doc *in = len ? yyjson_read(payload, len, 0) : NULL;
     if (len && !in) {
-        fail(&r, 400, "%s: the argument is not JSON", key);
+        fail(&r, "invalid", "%s: the argument is not JSON", key);
         goto done;
     }
     yyjson_val *arg = in ? yyjson_doc_get_root(in) : NULL;
@@ -515,7 +553,7 @@ void cmd_handle(const char *key, const char *params, const char *payload, size_t
             int coerced = 0;
             checked = schema_check(arg, schema, 1, &coerced, why, sizeof why);
             if (nul) yyjson_doc_free(nul);
-            if (!checked) { fail(&r, 400, "%s: invalid argument (%s)", key, why); goto done; }
+            if (!checked) { fail(&r, "invalid", "%s: invalid argument (%s)", key, why); goto done; }
             arg = yyjson_doc_get_root(checked);
         }
         if (yyjson_is_null(arg)) arg = NULL;
@@ -526,10 +564,10 @@ void cmd_handle(const char *key, const char *params, const char *payload, size_t
         else if (!strcmp(id, "blackout")) cmd_blackout(&r, arg);
         else if (!strcmp(id, "save")) cmd_save(&r, arg);
         else if (!strcmp(id, "load")) cmd_load(&r, arg);
-        else fail(&r, 404, "%s: no such command", key);
+        else fail(&r, "not-found", "%s: no such command", key);
     } else if (!strcmp(key, "dmx/@shows")) q_shows(&r);
     else if (!strcmp(key, "dmx/@import")) q_import(&r, arg);
-    else fail(&r, 404, "%s: not served", key);
+    else fail(&r, "not-found", "%s: not served", key);
     if (checked) yyjson_doc_free(checked);
 done:
     if (in) yyjson_doc_free(in);

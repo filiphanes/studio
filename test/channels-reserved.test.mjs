@@ -94,12 +94,12 @@ test('channels: a request for channel/ograf/presets is refused and ograf/presets
   inst.watch((id, config) => seen.push([id, config]));
   await inst.ready();
 
-  await assert.rejects(inst.request('channel/ograf/presets', { name: 'Presets' }), (err) => err.code === 400 && /reserved/.test(err.message));
-  await assert.rejects(inst.request('channel/ograf/presets', undefined), (err) => err.code === 400);
+  await assert.rejects(inst.request('channel/ograf/presets', { name: 'Presets' }), (err) => err.code === 'invalid' && /reserved/.test(err.message));
+  await assert.rejects(inst.request('channel/ograf/presets', undefined), (err) => err.code === 'invalid');
   assert.deepEqual(seen, []); // refused before any listener runs
   assert.equal(kv.store.has('channel/ograf/presets'), false);
   assert.deepEqual(kv.store.get('ograf/presets/lower3'), { name: 'Lower third' }); // the collection survives
-  await assert.rejects(inst.put('presets', { name: 'Presets' }), (err) => err.code === 400); // the owner too
+  await assert.rejects(inst.put('presets', { name: 'Presets' }), (err) => err.code === 'invalid'); // the owner too
 });
 
 test('channels: a reserved record left in the storage is reported and removed, never purged with its collection', async () => {

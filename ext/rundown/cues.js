@@ -9,6 +9,8 @@
 import { isValidKey, matchKey } from '#keyexpr';
 import { isValidAddress, normalizeAction, normalizeAddress, opOf } from './address.js';
 
+export { newCueId } from './store.js';
+
 const CUE_ORDER = 100;
 const SHOWS = new Set(['value', 'file', 'leaf', 'percent']);
 
@@ -17,15 +19,6 @@ export const addressOfAction = (action) => {
   const a = normalizeAction(action);
   return typeof a?.key === 'string' ? a.key.trim() : '';
 };
-
-/** A new cue id, unique in the list. */
-export function newCueId(items = []) {
-  const ids = new Set(items.map((x) => x?.id));
-  let id;
-  do id = `c-${Math.random().toString(36).slice(2, 8)}`;
-  while (ids.has(id));
-  return id;
-}
 
 /** The first channel of an extension (`channel/<ext>/<id>` records, by `order` then id), or null. */
 export function firstChannel(channels, ext) {

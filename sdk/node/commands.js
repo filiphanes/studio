@@ -18,11 +18,12 @@
  * A scheduled command (docs/MESH.md "Remote operators"): a request with the selector parameter `startAt=<hub ms>`
  * runs at that instant of the shared clock (bus.now()), not when it arrives, so a GO sent over a slow link lands
  * on time. The argument is checked first, so a refusal comes at once; the reply comes once the command has run.
- * A time already past runs at once, and one more than MAX_SCHEDULE_MS ahead is refused (400).
+ * A time already past runs at once, and one more than MAX_SCHEDULE_MS ahead is refused (`invalid`). `startAt` is
+ * the only parameter a command takes; any other is refused (`unsupported`).
  *
  * The declaration is the manifest's and nothing is written to KV: browsers list an extension's declared commands
  * while its backend holds its service token (`svc/<id>/<zid>`), so a crashed backend leaves nothing stale. `input` is
- * the argument's JSON Schema (checked and coerced before `run`; an invalid argument fails with code 400 and never
+ * the argument's JSON Schema (checked and coerced before `run`; an invalid argument fails with `invalid` and never
  * reaches it), `output` describes the reply, `keys`/`scope` are the default shortcut and where it applies,
  * `safe`/`idempotent` say what running it twice does. Titles and descriptions are locale keys
  * `commands.<id>[.description]` in the extension's catalog. A command missing from the manifest can still be
@@ -31,21 +32,23 @@
 import { coerce, deref, errorsText } from '../../public/schema-registry.js';
 import { commandKey } from '../../public/keyexpr.js';
 import { isId } from '../../public/util.js';
+import { fail } from '../../public/codes.js';
 
 
 /** How far ahead a command may be scheduled: further is a wrong clock, not a cue. */
 export const MAX_SCHEDULE_MS = 60_000;
 
-/** `startAt` (hub ms) from a command request's selector parameters (`;` or `&` separated), or null. */
+/** `startAt` (hub ms) from a command request's selector parameters (`;` or `&` separated), or null; any other parameter is refused. */
 export function startAtOf(parameters = '') {
+  let at = null;
   for (const part of String(parameters).split(/[;&]/)) {
+    if (!part) continue;
     const [name, value] = part.split('=');
-    if (name !== 'startAt') continue;
-    const at = Number(value);
-    if (value === undefined || value === '' || !Number.isFinite(at)) throw Object.assign(new Error(`startAt ${JSON.stringify(value ?? '')} is not a hub time in ms`), { code: 400 });
-    return at;
+    if (name !== 'startAt') throw fail('unsupported', `a command takes no ${JSON.stringify(name)}`);
+    at = Number(value);
+    if (value === undefined || value === '' || !Number.isFinite(at)) throw fail('invalid', `startAt ${JSON.stringify(value ?? '')} is not a hub time in ms`);
   }
-  return null;
+  return at;
 }
 
 export function createCommands(info, bus, manifest = {}, { settled } = {}) {
@@ -65,13 +68,13 @@ export function createCommands(info, bus, manifest = {}, { settled } = {}) {
       const res = coerce(value, input);
       if (res.errors.length) {
         const why = errorsText(res.errors, 'argument');
-        throw Object.assign(new Error(`${subject(def.id)}: invalid argument (${why})`), { code: 400 });
+        throw fail('invalid', `${subject(def.id)}: invalid argument (${why})`);
       }
       value = res.value;
     }
     if (startAt != null) {
       const ahead = startAt - now();
-      if (ahead > MAX_SCHEDULE_MS) throw Object.assign(new Error(`${subject(def.id)}: startAt is ${Math.round(ahead / 1000)} s ahead (at most ${MAX_SCHEDULE_MS / 1000} s)`), { code: 400 });
+      if (ahead > MAX_SCHEDULE_MS) throw fail('invalid', `${subject(def.id)}: startAt is ${Math.round(ahead / 1000)} s ahead (at most ${MAX_SCHEDULE_MS / 1000} s)`);
       if (ahead > 0) await new Promise((resolve) => setTimeout(resolve, ahead));
     }
     const result = await def.run(value);

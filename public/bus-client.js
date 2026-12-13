@@ -8,7 +8,7 @@
  *                                                         Uint8Array goes as raw bytes (payload.js). The QoS
  *                                                         class (qos.js) picks the Zenoh priority; default event
  *   const res = await bus.request('hub/ext/restart', 'lyrics') rejects on timeout, when nobody serves it, or with
- *                                                         the service's error (message + code)
+ *                                                         the service's error (message + code: codes.js)
  *   bus.serve('my/service', async (data, key) => result)  a queryable of this client's service (services.js)
  *   await bus.services()                                  every service in the studio and the keys it serves
  *   bus.kv.watch / put / delete / fetch / get / entries   the hub's KV storage (kv.js)
@@ -369,7 +369,7 @@ export class BusClient {
    * Request/reply: a Zenoh get, answered by every queryable on the key; the first reply wins. Rejects on timeout,
    * when offline, at once when nobody serves the key, or with the service's error. `qos` names the traffic class
    * (qos.js): `control` by default, so a command is not queued behind streams. `parameters` are the selector's
-   * (`delete`, `expect=<revision>` on a set/<key> request).
+   * (`delete`, `merge`, `create` on a set/<key> request).
    */
   async request(key, data, { timeout = 5000, qos: qosName = 'control', parameters } = {}) {
     if (!isValidKey(key)) throw new TypeError(`invalid key "${key}"`);
@@ -400,10 +400,10 @@ export class BusClient {
               if (typeof r.keyexpr === 'function') return settle(resolve, decode(r.payload().toBytes(), r.encoding()));
               const err = replyError(r);
               // zenoh answers a get that ran out of time with an error reply "Timeout".
-              if (/^timeout$/i.test(err.message)) return settle(reject, failure(`request "${key}" timed out`, 504));
+              if (/^timeout$/i.test(err.message)) return settle(reject, failure(`request "${key}" timed out`, 'timeout'));
               settle(reject, err);
             },
-            () => settle(reject, failure(`no responders for "${key}"`, 503)),
+            () => settle(reject, failure(`no responders for "${key}"`, 'offline')),
           ],
         })
         .catch((err) => settle(reject, err instanceof Error ? err : new Error(String(err))));

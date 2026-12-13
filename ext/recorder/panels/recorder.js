@@ -245,10 +245,7 @@ export function mount(el, ctx) {
   };
 
   // ───────────────────────── patterns ─────────────────────────
-  const savePatterns = (next) => {
-    const entry = ctx.kv.entry('recorder/patterns');
-    return ctx.kv.write('recorder/patterns', next, { expect: entry?.revision, message: t('patterns.conflict') });
-  };
+  const savePatterns = (next) => ctx.kv.write('recorder/patterns', next);
 
   const renamePattern = (from, to) => {
     const pattern = String(to ?? '').trim();

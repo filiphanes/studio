@@ -6,7 +6,6 @@
   "clock.timer": "ON-AIR TIMER",
   "clock.tod": "TIME OF DAY · {fps} fps",
   "kv.collapseAll": "Collapse all",
-  "kv.conflict": "Changed elsewhere; the current value was reloaded",
   "kv.count.one": "{n} key",
   "kv.count.other": "{n} keys",
   "kv.delete": "Delete key",

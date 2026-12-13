@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
+import { readRundown, split } from '../../rundown/store.js';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 // The Bible data of web-overlays, read only (the backend never writes it).
@@ -113,9 +114,9 @@ test('bible: the reference and translations are parameters, next/prev/blank/clea
   // A parallel translation re-shows the live passage; an unknown one, or an unknown book, is refused (the reply).
   await bus.kv.put('bible/translation2', 'seb');
   await until(async () => (await live())?.verses2?.length === 1 && (await live()).t2 === 'seb', { what: 'the parallel translation' });
-  await assert.rejects(bus.kv.put('bible/translation', 'nope'), (err) => err.code === 400 && /unknown translation/.test(err.message));
+  await assert.rejects(bus.kv.put('bible/translation', 'nope'), (err) => err.code === 'invalid' && /unknown translation/.test(err.message));
   assert.equal(await bus.kv.fetch('bible/translation'), 'kjv', 'nothing was written');
-  await assert.rejects(bus.kv.put('bible/ref', 'Nosuchbook 1,1'), (err) => err.code === 400 && /no book matches/.test(err.message));
+  await assert.rejects(bus.kv.put('bible/ref', 'Nosuchbook 1,1'), (err) => err.code === 'invalid' && /no book matches/.test(err.message));
 
   // CLEAR writes an empty reference.
   await bus.request('bible/@command/clear');
@@ -167,7 +168,7 @@ test('panels: the Bible verses write parameters', { timeout: 90_000, skip: (!CHR
   // size is the bible.per parameter.
   const pane = (id, panel) => ({ type: 'pane', id, tabs: [{ id: `t-${id}`, panel }], activePanel: `t-${id}` });
   await bus.kv.put('layout/prep', { id: 'prep', name: 'Prep', order: 9, tree: pane('p1', 'bible/operator') });
-  await bus.kv.put('rundown/list/prep', { id: 'prep', name: 'Prep', items: [] });
+  await bus.kv.put('rundown/list/prep', { name: 'Prep' });
   await bus.kv.put('rundown/active', 'prep');
   await running(bus, 'rundown');
   await page.navigate(`${base}/prep`);
@@ -176,7 +177,7 @@ test('panels: the Bible verses write parameters', { timeout: 90_000, skip: (!CHR
   const shiftEnter = `(() => { const i = document.querySelector('.scr-q'); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true })); })()`;
   await page.eval(`(() => { const i = document.querySelector('.scr-q'); i.value = 'Jn 3,16-18; 1 Kor 13; Nosuchbook 1'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await page.eval(shiftEnter);
-  const values = async () => ((await bus.kv.fetch('rundown/list/prep'))?.items ?? []).map((c) => c.actions?.[0]?.value);
+  const values = async () => ((await readRundown(bus.kv, 'prep'))?.items ?? []).map((c) => c.actions?.[0]?.value);
   await until(async () => (await values()).length === 2, { what: 'two verse cues from the typed references' });
   const [first, second] = await values();
   assert.equal(first, 'jn 3,16-18');
@@ -266,14 +267,14 @@ test('stages: the live record blanks and shows both outputs', { timeout: 90_000,
 test('bible: a passage pages bible.per verses at a time, and NEXT after its last page goes on in the Rundown', { timeout: 60_000, skip: !fs.existsSync(path.join(BIBLE, 'static', 'bible')) && 'web-overlays Bible data not found' }, async (t) => {
   const hub = await startHub({
     seed: {
-      'rundown/list/show': {
+      ...Object.fromEntries(split({
         id: 'show',
         name: 'Show',
         items: [
           { id: 'reading', actions: [{ address: 'bible/ref', value: 'jn 3,16-20' }] },
           { id: 'after', actions: [{ address: 'bible/ref', value: 'jn 1,1' }] },
         ],
-      },
+      })),
       'rundown/active': 'show',
       'bible/translation': 'kjv',
       'bible/per': 2,

@@ -386,10 +386,10 @@ test('unknown targets are 404 and an engine rejection keeps its code', async () 
 
   const rejecting = harness({
     engine: async () => {
-      throw Object.assign(new Error('the offer lists no H264 format'), { code: 415 });
+      throw Object.assign(new Error('the offer lists no H264 format'), { code: 'invalid' });
     },
   });
-  await assert.rejects(rejecting.whep.open('main', SDP), (err) => err.status === 415 && /H264/.test(err.message));
+  await assert.rejects(rejecting.whep.open('main', SDP), (err) => err.status === 400 && /H264/.test(err.message));
   // The graph stays for the grace period (a viewer may retry with a good offer), then goes.
   assert.equal(rejecting.timers.pending(), 1);
   rejecting.timers.run();

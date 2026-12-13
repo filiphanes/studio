@@ -1,0 +1,228 @@
+/**
+ * The node contract (docs/MESH.md "Node contract"), checked the same way against each kind of owner: a Node backend
+ * (sdk/node), gst-host (Rust) and dmx-host (C), with the agent's own services beside them. Each answers a set request
+ * with `{ ok, value, revision }` (a string revision, a new one on every accepted set, the same value again too), takes
+ * `delete`, `merge`, `create` and `lead` and refuses any other parameter (`unsupported`), and refuses with the codes
+ * of public/codes.js as strings. Each holds its leadership token `lead/<address>/<rank>/<zid>`.
+ *
+ *   cargo dist && node ext/gst/install.mjs && node ext/dmx/install.mjs && node --test test/contract.test.mjs
+ */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { BusClient } from '../public/bus-client.js';
+import { CODES } from '../public/codes.js';
+import { BIN, ROOT, freePort, until, wait } from './helpers/browser-harness.mjs';
+
+const NAMESPACE = 'show-contract';
+
+function engineBinary(id) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'ext', id, 'manifest.json'), 'utf8'));
+  const goos = { win32: 'windows' }[process.platform] ?? process.platform;
+  const goarch = { x64: 'amd64' }[process.arch] ?? process.arch;
+  const rel = manifest.backend?.command?.[`${goos}-${goarch}`];
+  return rel ? path.join(ROOT, 'ext', id, rel) : null;
+}
+const missing = (id) => !fs.existsSync(engineBinary(id) ?? '');
+const SKIP = !fs.existsSync(BIN) ? `${BIN} not found; run cargo dist` : missing('gst') || missing('dmx') ? 'an engine is not installed; run node ext/gst/install.mjs and node ext/dmx/install.mjs' : undefined;
+
+/** A Node owner of the smallest kind: a record, a bounded number, a read-only status and one command. */
+async function writeProbe(dir) {
+  await fsp.mkdir(dir, { recursive: true });
+  const manifest = {
+    id: 'probe',
+    name: 'Probe',
+    version: '1.0.0',
+    enabled: true,
+    backend: 'backend.js',
+    properties: {
+      'probe/rec/*': { type: 'object', properties: { name: { type: 'string' }, size: { type: 'object' } } },
+      'probe/level': { type: 'number', minimum: 0, maximum: 1 },
+      'probe/status': { type: 'object', readOnly: true },
+    },
+    commands: { go: { input: { type: 'object' } } },
+  };
+  await fsp.writeFile(path.join(dir, 'manifest.json'), JSON.stringify(manifest));
+  await fsp.writeFile(
+    path.join(dir, 'backend.js'),
+    "export async function activate({ params, commands }) {\n  await params.start();\n  await params.set('probe/status', { up: true });\n  await commands.registerAll({ go: async () => null });\n}\n",
+  );
+}
+
+async function startAgent(t) {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-contract-'));
+  const extDir = path.join(home, 'ext');
+  await writeProbe(path.join(extDir, 'probe'));
+  const port = await freePort();
+  let log = '';
+  const proc = spawn(BIN, [], {
+    env: { ...process.env, PORT: String(port), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_EXT_DIR: extDir, STUDIO_WATCH_MS: '0', STUDIO_NAMESPACE: NAMESPACE, STUDIO_NAME: 'agent' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  proc.stdout.on('data', (d) => (log += d));
+  proc.stderr.on('data', (d) => (log += d));
+  const base = `http://127.0.0.1:${port}`;
+  await until(async () => (await fetch(`${base}/api/info`).catch(() => ({}))).ok, { what: `agent HTTP\n${log}`, timeout: 20_000 });
+  const info = await (await fetch(`${base}/api/info`)).json();
+  const bus = new BusClient(null, { hub: base, name: 'contract-test' }).connect();
+  t.after(async () => {
+    bus.close();
+    if (proc.exitCode == null) {
+      proc.kill('SIGINT');
+      await Promise.race([once(proc, 'exit'), wait(10_000)]);
+      if (proc.exitCode == null) proc.kill('SIGKILL');
+    }
+    await fsp.rm(home, { recursive: true, force: true });
+  });
+  await until(() => bus.status === 'online', { timeout: 10_000, what: 'bus online' });
+  return { base, home, bus, endpoint: `tcp/127.0.0.1:${info.zenoh.port}`, log: () => log };
+}
+
+/** An engine as a service beside the agent, admitted so its domain is stored. */
+async function startEngine(t, agent, id, extra = {}) {
+  const env = { ...process.env, STUDIO_ZENOH_URL: agent.endpoint, STUDIO_NAMESPACE: NAMESPACE, STUDIO_RANK: '7', ...extra };
+  delete env.STUDIO_EXTENSION;
+  delete env.STUDIO_NAME;
+  let log = '';
+  const proc = spawn(engineBinary(id), [], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  proc.stdout.on('data', (d) => (log += String(d)));
+  proc.stderr.on('data', (d) => (log += String(d)));
+  t.after(async () => {
+    if (proc.exitCode == null) {
+      proc.kill('SIGTERM');
+      await Promise.race([once(proc, 'exit'), wait(5000)]);
+      if (proc.exitCode == null) proc.kill('SIGKILL');
+    }
+  });
+  await until(async () => agent.bus.kv.fetch(`catalog/${id}`).catch(() => null), { timeout: 30_000, what: `catalog/${id}\n${log}` });
+  await agent.bus.request('hub/ext/admit', { id }, { timeout: 15_000 });
+  return () => log;
+}
+
+/** A refusal: `{ message, code }` with `code` one of CODES, a string. */
+async function refused(promise, code, what) {
+  const err = await promise.then(
+    () => null,
+    (e) => e,
+  );
+  assert.ok(err, `${what}: refused`);
+  assert.equal(typeof err.code, 'string', `${what}: a string code (${err.code})`);
+  assert.ok(Object.hasOwn(CODES, err.code), `${what}: a code of codes.js (${err.code})`);
+  assert.equal(err.code, code, `${what}: ${err.message}`);
+  assert.equal(typeof err.message, 'string');
+}
+
+/**
+ * The checks every owner passes. `o`: `key` (a record it takes), `value` and `patch` (a merge of it, applied as
+ * `merged`), `readOnly` (a key it writes alone), `bad` ([key, value] it refuses as invalid), `command` (one it serves,
+ * if any, run with `commandArg`).
+ */
+async function conforms(bus, o) {
+  const set = (value, opts) => bus.kv.put(o.key, value, opts);
+  const raw = (value, parameters) => bus.request(`set/${o.key}`, value, { parameters });
+
+  // A key nobody holds yet is created; a second create finds it.
+  await bus.kv.delete(o.key).catch(() => {});
+  const created = await set(o.value, { create: true });
+  assert.equal(created.ok, true);
+  assert.deepEqual(created.value, o.value);
+  assert.match(created.revision, /^\d+$/, 'a revision is a decimal string');
+  await refused(set(o.value, { create: true }), 'exists', `${o.key} created twice`);
+
+  // Every accepted set is a write: the same value again has a new revision.
+  const again = await set(o.value);
+  assert.notEqual(again.revision, created.revision, `${o.key}: the same value again is a new write`);
+  assert.ok(BigInt(again.revision) > BigInt(created.revision), `${o.key}: revisions grow`);
+
+  // merge applies the payload to the current value (RFC 7386); a merge is an object.
+  const merged = await set(o.patch, { merge: true });
+  assert.deepEqual(merged.value, o.merged, `${o.key} merged`);
+  assert.deepEqual(await until(async () => bus.kv.fetch(o.key).catch(() => null), { what: `${o.key} stored` }) && (await bus.kv.fetch(o.key)), o.merged);
+  await refused(set([1, 2], { merge: true }), 'invalid', `${o.key}: a merge that is not an object`);
+
+  // lead is taken; any other parameter is refused, and so is delete with merge or create.
+  assert.equal((await raw(o.merged, 'lead=nobody')).ok, true);
+  await refused(raw(o.merged, 'expect=0'), 'unsupported', `${o.key}?expect`);
+  await refused(raw(o.merged, 'frobnicate'), 'unsupported', `${o.key}?frobnicate`);
+  await refused(raw(null, 'delete;merge'), 'invalid', `${o.key}?delete;merge`);
+
+  await refused(bus.kv.put(o.readOnly, { x: 1 }), 'read-only', o.readOnly);
+  await refused(bus.kv.put(...o.bad), 'invalid', o.bad[0]);
+
+  // delete answers with a null value and a revision.
+  const deleted = await bus.kv.delete(o.key);
+  assert.equal(deleted.ok, true);
+  await until(async () => (await bus.kv.fetch(o.key).catch(() => null)) == null, { what: `${o.key} deleted` });
+
+  if (o.command) {
+    const run = (parameters) => bus.request(o.command, o.commandArg ?? null, parameters ? { parameters } : undefined);
+    await run();
+    await refused(run('startAt=soon'), 'invalid', `${o.command}?startAt=soon`);
+    await refused(run('expect=1'), 'unsupported', `${o.command}?expect`);
+  }
+}
+
+test('every owner keeps the node contract: Node, gst-host, dmx-host and the agent', { timeout: 150_000, skip: SKIP }, async (t) => {
+  const agent = await startAgent(t);
+  const { bus } = agent;
+  const gstLog = await startEngine(t, agent, 'gst', { STUDIO_GST_NODE: 'c', STUDIO_FILES_DIR: path.join(agent.home, 'files') });
+  const dmxLog = await startEngine(t, agent, 'dmx');
+  await until(async () => (await bus.kv.fetch('probe/status').catch(() => null))?.up, { timeout: 30_000, what: `the probe up\n${agent.log()}` });
+  await until(async () => (await bus.kv.fetch('gst/c/status').catch(() => null)) ?? null, { timeout: 30_000, what: `gst/c/status\n${gstLog()}` });
+  await until(async () => (await bus.kv.fetch('dmx/status').catch(() => null)) ?? null, { timeout: 30_000, what: `dmx/status\n${dmxLog()}` });
+
+  await t.test('a Node owner', () =>
+    conforms(bus, {
+      key: 'probe/rec/a',
+      value: { name: 'A', size: { w: 1, h: 2 } },
+      patch: { name: null, size: { h: 3 } },
+      merged: { size: { w: 1, h: 3 } },
+      readOnly: 'probe/status',
+      bad: ['probe/level', 'loud'],
+      command: 'probe/@command/go',
+      commandArg: {},
+    }));
+
+  const bars = { owner: 'test', id: 'bars', pipeline: 'videotestsrc is-live=true', has_video: true, has_audio: false };
+  await t.test('gst-host', () =>
+    conforms(bus, {
+      key: 'gst/c/producer/bars',
+      value: bars,
+      patch: { pipeline: 'videotestsrc is-live=true pattern=ball' },
+      merged: { ...bars, pipeline: 'videotestsrc is-live=true pattern=ball' },
+      readOnly: 'gst/c/status',
+      bad: ['gst/c/producer/other', { ...bars, id: 'mismatch' }],
+    }));
+
+  await t.test('dmx-host', () =>
+    conforms(bus, {
+      key: 'dmx/universe/9',
+      value: { name: 'Nine' },
+      patch: { name: 'Neun' },
+      merged: { name: 'Neun' },
+      readOnly: 'dmx/status',
+      bad: ['dmx/gm', 'full'],
+      command: 'dmx/@command/release',
+    }));
+
+  await t.test('the agent refuses with the same codes', async () => {
+    await refused(bus.request('hub/ext/admit', {}), 'invalid', 'hub/ext/admit without an id');
+    await refused(bus.request('hub/ext/admit', { id: 'nobody' }), 'not-found', 'hub/ext/admit of a node nobody runs');
+    await refused(bus.request('hub/layout/reset', { id: 'no-such-layout' }), 'not-found', 'an unknown built-in layout');
+  });
+
+  await t.test('each holds its leadership token lead/<address>/<rank>/<zid>', async () => {
+    const seen = [];
+    const off = bus.alive('lead/**', (key, alive) => alive && seen.push(key));
+    t.after(() => off?.());
+    await until(() => seen.some((k) => /^lead\/gst\/c\/7\/[0-9a-f]+$/.test(k)) && seen.some((k) => /^lead\/dmx\/7\/[0-9a-f]+$/.test(k)) && seen.some((k) => /^lead\/probe\/\d+\/[0-9a-f]+$/.test(k)), {
+      timeout: 10_000,
+      what: `the lead tokens: ${JSON.stringify(seen)}`,
+    });
+  });
+});

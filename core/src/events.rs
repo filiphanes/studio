@@ -3,7 +3,7 @@
 //!
 //!   { level: "info"|"warn"|"error", message?, code?, address?, data?, time }
 //!
-//! where address names the KV parameter or instance the event concerns and time is the hub clock (ms). Shells
+//! where address names the KV parameter or instance the event concerns and time is the show clock (ms, clock.rs). Shells
 //! toast warn/error events; panels subscribe to the names they care about. public/events.js and sdk/node use the
 //! same shape.
 use serde_json::{Map, Value, json};
@@ -37,7 +37,7 @@ pub fn publish(session: &zenoh::Session, origin: &str, name: &str, ev: Event) {
     if let Some(d) = ev.data {
         m.insert("data".into(), d);
     }
-    m.insert("time".into(), json!(now_ms().round() as i64));
+    m.insert("time".into(), json!(crate::clock::show_ms().round() as i64));
     let session = session.clone();
     let key = format!("event/{origin}/{name}");
     let body = Value::Object(m).to_string();

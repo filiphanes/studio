@@ -165,15 +165,22 @@ fn spawn_watch(
     });
 }
 
-/// The zid of another engine holding this node's name (`gst/<node>/@engine/<zid>`), if any.
-async fn node_holder(bus: &kv::Bus) -> Option<String> {
-    let replies = bus.session.liveliness().get(bus.wire("gst/@engine/*")).timeout(std::time::Duration::from_secs(2)).await.ok()?;
+/// The engines holding this node's name, `(rank, zid)` from their tokens `lead/gst/<node>/<rank>/<zid>`, in
+/// election order: the lowest rank, then the lowest zid.
+async fn node_holders(bus: &kv::Bus) -> Vec<(u64, String)> {
+    let mut holders = Vec::new();
+    let Ok(replies) = bus.session.liveliness().get(format!("lead/{}/*/*", bus.wire("gst"))).timeout(std::time::Duration::from_secs(2)).await else {
+        return holders;
+    };
     while let Ok(reply) = replies.recv_async().await {
-        if let Ok(token) = reply.result() {
-            return token.key_expr().as_str().rsplit('/').next().map(str::to_string);
+        let Ok(token) = reply.result() else { continue };
+        let mut chunks = token.key_expr().as_str().rsplit('/');
+        if let (Some(zid), Some(Ok(rank))) = (chunks.next(), chunks.next().map(str::parse::<u64>)) {
+            holders.push((rank, zid.to_string()));
         }
     }
-    None
+    holders.sort();
+    holders
 }
 
 /// Whether a put on `ext/gst/@shutdown` is meant for this process: `{ pid, agent }` names it by its pid and its
@@ -350,19 +357,32 @@ async fn engine_main() -> anyhow::Result<()> {
     };
 
     // One engine per node name (docs/MESH.md "Several instances"). Every agent of a show reads the same
-    // config/ext/gst, so enabling gst starts an engine on each machine that has it: the first to hold the name runs
-    // it, and one that finds the name taken stays inert until it is stopped, instead of writing the same keys.
-    let engine_token = bus.wire(&format!("gst/@engine/{}", bus.session.zid()));
-    if let Some(other) = node_holder(&bus).await {
-        tracing::error!(node = %config.node, other = %other, "node {} already runs on another engine; this one stays inert (give it another name: STUDIO_GST_NODE or config.node)", config.node);
+    // config/ext/gst, so enabling gst starts an engine on each machine that has it. An engine holds the name with the
+    // token `lead/gst/<node>/<rank>/<zid>` (STUDIO_RANK, its agent's rank): one that finds the name held stays inert
+    // until it is stopped, instead of writing the same keys; of two that start together, the lowest rank, then the
+    // lowest zid, runs.
+    let inert = |other: &str| {
+        tracing::error!(node = %config.node, %other, "node {} already runs on another engine; this one stays inert (give it another name: STUDIO_GST_NODE or config.node)", config.node);
+    };
+    if let Some((_, other)) = node_holders(&bus).await.first() {
+        inert(other);
         return wait_for_shutdown(&bus).await;
     }
-    let _engine_token = bus
+    let rank = std::env::var("STUDIO_RANK").ok().and_then(|r| r.parse::<u64>().ok()).unwrap_or(100);
+    let me = (rank, bus.session.zid().to_string());
+    let engine_token = format!("lead/{}/{}/{}", bus.wire("gst"), me.0, me.1);
+    let engine_token = bus
         .session
         .liveliness()
         .declare_token(&engine_token)
         .await
         .map_err(|err| anyhow::anyhow!("cannot declare {engine_token}: {err}"))?;
+    if let Some((_, other)) = node_holders(&bus).await.into_iter().find(|holder| *holder < me) {
+        drop(engine_token);
+        inert(&other);
+        return wait_for_shutdown(&bus).await;
+    }
+    let _engine_token = engine_token;
 
     // The WHEP service: playout's HTTP mount forwards a viewer's SDP offer here, and the
     // engine publishes each running Consumer's tees so a session can attach to it. Starting before the

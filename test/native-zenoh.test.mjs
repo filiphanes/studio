@@ -330,7 +330,7 @@ test('the full bus on native sessions: publish, request, serve, tokens and KV be
   await stop.ready;
   assert.equal(await a.request('n/add', { x: 2, y: 3 }), 5);
   assert.equal(await a.request('clock/time', null).then((v) => typeof v.t), 'number');
-  await assert.rejects(a.request('n/none', null, { timeout: 1000 }), (err) => err.code === 503);
+  await assert.rejects(a.request('n/none', null, { timeout: 1000 }), (err) => err.code === 'offline');
 
   const events = [];
   const watch = a.alive('presence/native/**', (key, alive) => events.push(`${key}:${alive}`));

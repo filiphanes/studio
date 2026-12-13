@@ -254,7 +254,7 @@ export function createComposition(ctx, og) {
     if (cfg === undefined) {
       if (!r) return;
       if (r.layers.length) {
-        throw Object.assign(new Error(`renderer "${id}" still has ${r.layers.length} source(s); clear them before removing the channel`), { code: 409 });
+        throw Object.assign(new Error(`renderer "${id}" still has ${r.layers.length} source(s); clear them before removing the channel`), { code: 'busy' });
       }
       r.links = {};
       og.linkChanged(id);
@@ -266,7 +266,7 @@ export function createComposition(ctx, og) {
     const def = rendererDef(id, cfg);
     // Ids that would collide with other `ograf/<token>` keys cannot be expressed in the schema: refuse them,
     // so the channel record is rolled back instead of leaving an unreachable renderer.
-    if (!def) throw Object.assign(new Error(`channel/ograf/${id} is not a valid renderer`), { code: 400 });
+    if (!def) throw Object.assign(new Error(`channel/ograf/${id} is not a valid renderer`), { code: 'invalid' });
     if (!r) {
       await addRenderer(def, cfg);
       log(`renderer ${id} added (${def.width}×${def.height})`);

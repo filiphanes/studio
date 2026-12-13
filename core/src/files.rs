@@ -107,22 +107,6 @@ fn hash_of(hashes: &Hashes, key: &str, abs: &Path, size: u64, mtime: u64) -> Opt
     None
 }
 
-/// The show clock now (docs/MESH.md "Clock"): `clock/time` of the master, half the round trip added; this machine's
-/// clock when no master answers.
-async fn show_now(session: &zenoh::Session) -> std::time::SystemTime {
-    let asked = std::time::Instant::now();
-    let reply = async {
-        let replies = session.get("clock/time").timeout(std::time::Duration::from_secs(1)).await.ok()?;
-        let sample = replies.recv_async().await.ok()?.into_result().ok()?;
-        serde_json::from_slice::<Value>(&sample.payload().to_bytes()).ok()?["t"].as_f64()
-    }
-    .await;
-    match reply {
-        Some(t) if t > 0.0 => std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64((t + asked.elapsed().as_secs_f64() * 500.0) / 1000.0),
-        _ => std::time::SystemTime::now(),
-    }
-}
-
 /// The largest range one `@files/<agent>` query returns.
 pub const BUS_CHUNK_MAX: u64 = 4 * 1024 * 1024;
 
@@ -349,7 +333,7 @@ async fn write_in(root: &Path, ext: &Manager, hashes: &Hashes, session: &zenoh::
         f.flush().await?;
         // The upload's time is on the show clock, so the agents order copies the same way whatever their own
         // clocks say (docs/MESH.md "Files").
-        f.into_std().await.set_modified(show_now(session).await)?;
+        f.into_std().await.set_modified(crate::clock::show_time())?;
         tokio::fs::rename(&tmp, &abs).await?;
         Ok::<_, FileError>((n, hex::encode(hasher.finalize())))
     }
@@ -866,7 +850,7 @@ impl FileStore {
                         };
                         let _ = match answer {
                             Ok(reply) => query.reply(&own, reply.to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
-                            Err(e) => query.reply_err(json!({ "message": e.1, "code": e.0 }).to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
+                            Err(e) => query.reply_err(json!({ "message": e.1, "code": crate::services::code_of_status(e.0) }).to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
                         };
                         return;
                     }
@@ -880,7 +864,7 @@ impl FileStore {
                                 }
                                 query.reply(&own, reply.to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await
                             }
-                            Err(e) => query.reply_err(json!({ "message": e.1, "code": e.0 }).to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
+                            Err(e) => query.reply_err(json!({ "message": e.1, "code": crate::services::code_of_status(e.0) }).to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
                         };
                         return;
                     }
@@ -888,7 +872,7 @@ impl FileStore {
                     let _ = match answer {
                         Ok((bytes, true)) => query.reply(&own, bytes).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
                         Ok((bytes, false)) => query.reply(&own, bytes).encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM).await,
-                        Err(e) => query.reply_err(json!({ "message": e.1, "code": e.0 }).to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
+                        Err(e) => query.reply_err(json!({ "message": e.1, "code": crate::services::code_of_status(e.0) }).to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
                     };
                 });
             })

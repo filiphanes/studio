@@ -299,9 +299,8 @@ function fakeKv() {
   const deliver = (key, value, revision) => {
     for (const w of watchers) if (matchKey(w.pattern, key)) queueMicrotask(() => w.fn(key, value, { operation: value === undefined ? 'DEL' : 'PUT', revision, initial: false }));
   };
-  const put = async (key, value, { expect } = {}) => {
-    if (expect === 0 && store.has(key)) throw new Error('key exists');
-    if (expect != null && expect !== 0 && (revs.get(key) ?? 0) !== expect) throw new Error('revision mismatch');
+  const put = async (key, value, { create } = {}) => {
+    if (create && store.has(key)) throw Object.assign(new Error(`${key} exists`), { code: 'exists' });
     store.set(key, structuredClone(value));
     const revision = ++rev;
     revs.set(key, revision);
@@ -384,24 +383,24 @@ test('backend: seeds main, refuses an invalid volume, a reserved input id and a 
   assert.equal(b.kv.store.get('channel/playout/main')?.tally, true);
 
   await b.request('playout/main/layer/10/volume', -6);
-  await assert.rejects(b.request('playout/main/layer/10/volume', 'loud'), (err) => err.code === 400);
+  await assert.rejects(b.request('playout/main/layer/10/volume', 'loud'), (err) => err.code === 'invalid');
   assert.equal(b.kv.store.get('playout/main/layer/10/volume'), -6, 'the refused value is never written');
 
   // A $ref'd schema the SDK does not resolve is still checked (by the backend): a producer without its field.
-  await assert.rejects(b.request('playout/main/layer/10/producer', { type: 'media' }), (err) => err.code === 400 && err.reason === 'invalid');
+  await assert.rejects(b.request('playout/main/layer/10/producer', { type: 'media' }), (err) => err.code === 'invalid');
   assert.equal(b.kv.store.has('playout/main/layer/10/producer'), false);
   await b.request('playout/main/layer/10/producer', { type: 'color', color: '#202020' });
   assert.deepEqual(b.kv.store.get('playout/main/layer/10/producer'), { type: 'color', color: '#202020' });
 
-  await assert.rejects(b.request('playout/input/master', -3), (err) => err.code === 400 && err.reason === 'reserved');
-  await assert.rejects(b.request('playout/input/live', { layers: [], onAir: [], next: [] }), (err) => err.code === 403);
+  await assert.rejects(b.request('playout/input/master', -3), (err) => err.code === 'invalid' && /reserved/.test(err.message));
+  await assert.rejects(b.request('playout/input/live', { layers: [], onAir: [], next: [] }), (err) => err.code === 'read-only');
   await b.request('playout/input/cam1', { name: 'Cam 1', order: 0, kind: 'srt', audio: { gain: 0, delay: 0 }, uri: 'srt://127.0.0.1:9000' });
   await settle();
   assert.equal(b.kv.store.has('playout/input/master'), false);
   assert.equal(b.kv.store.get('playout/input/cam1')?.kind, 'srt');
 
   // The reserved channel ids, through the SDK guard.
-  await assert.rejects(b.request('channel/playout/input', { name: 'Nope' }), (err) => err.code === 400);
+  await assert.rejects(b.request('channel/playout/input', { name: 'Nope' }), (err) => err.code === 'invalid');
   assert.equal(b.kv.store.has('channel/playout/input'), false);
 
   // playout/@schema answers from the live state.
@@ -429,7 +428,7 @@ test('backend: an NDI record without the runtime is unavailable, emits ndi-runti
   // A write with an invalid NDI field is refused at the write, before any graph.
   await assert.rejects(
     b.request('playout/input/cam', { name: 'Camera', order: 0, kind: 'ndi', audio: { gain: 0, delay: 0 }, ndiName: 'HOST (Camera)', bandwidth: 200, always: true }),
-    (err) => err.code === 400,
+    (err) => err.code === 'invalid',
   );
   assert.equal(b.kv.store.get('playout/input/cam')?.bandwidth, undefined, 'the invalid record is never written');
   b.stop();

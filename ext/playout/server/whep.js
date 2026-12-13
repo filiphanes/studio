@@ -23,6 +23,7 @@
  * and KV. `whepRoutes` is the route table for the SDK's `ext-http` router (`sdk/node/ext-http.js`).
  */
 import { LAYER_RE } from './interface.js';
+import { httpStatus } from '../../../public/codes.js';
 import { isId } from '../../../public/util.js';
 import { AUDIO_TYPES, chooseEncoder, encoderElement, ENCODERS, GraphError, hasElement, OWNER } from './templates.js';
 
@@ -197,8 +198,8 @@ export function sdpOf(req) {
 
 const engineFailure = (err) => {
   if (err instanceof WhepError) return err;
-  const code = Number(err?.code);
-  return new WhepError(code >= 400 && code <= 599 ? code : 503, err?.message ?? String(err));
+  // A bus refusal carries a code (public/codes.js); a request nobody answered is the engine being away.
+  return new WhepError(err?.code ? httpStatus(err.code) : 503, err?.message ?? String(err));
 };
 
 /**

@@ -15,7 +15,7 @@ In the order a show would feel them:
 - **Output nodes:**
   - the rest of the files work: placement weighed by disk space;
   - the zenoh-pico profile;
-  - 1+1 target nodes in playout.
+  - 1+1 output nodes in playout: designed, not built.
 
   See "Output nodes".
 - **Remote operators:** roles and identity, pending state in panels, stations that schedule GO and NEXT, longer leases, stream downsampling, the edge agent. See "Remote operators".
@@ -49,20 +49,29 @@ The three planes:
 Every key under a node's address is written only by that node. Anyone else asks the owner:
 
 ```
-get  set/<key>   payload: the value           (queryable declared by the owner on set/<address>/**)
-     ?delete · ?expect=<revision>              remove the key · apply only if the key is still at that revision
-     ?settle=<ms>                              (gst specs) reply once what it builds plays or fails: + { status, settled }
-→    { ok: true, value, revision }            the value as applied (coerced, clamped)
-→    error { message, code }                  400 invalid · 403 read-only · 409 stale expect · 503 no owner online · 504 timeout
+get  set/<key>   payload: the value (JSON; none is null)   queryable declared by the owner on set/<address>/**
+     ?delete                                    remove the key (takes no payload)
+     ?merge                                     the payload is a JSON Merge Patch (RFC 7386) of the current value
+     ?create                                    refused with `exists` when the key holds a value
+     ?lead=<zid>                                the sender is that controller's leader (engines fence on it)
+     ?settle=<ms>                               gst specs only: reply once what it builds plays or fails, + { status, settled }
+→    { ok: true, value, revision }             the value as applied (coerced, clamped, merged), its revision a string
+→    error { message, code }                   a code of the table below
 ```
 
-The owner validates, applies, writes and replies, so no invalid value is ever visible, and `readOnly` needs no enforcement. A write while the owner is offline fails at once. Building can fail after the write (a gst pipeline with an unknown element, a device that is gone): that is the unit's status record, and a request with `settle` gets it in its reply, matched to its own write by the status's `revision` ([ext/gst/README.md](../ext/gst/README.md) "Writes"). Channels follow the same rule: `channel/<ext>/<id>` is owned by `<ext>`. Cue actions use `op: set`.
+The owner validates, applies, writes and replies, so no invalid value is ever visible, and `readOnly` needs no enforcement. A write while the owner is offline fails at once (`offline`).
+
+- **Every accepted set is a write.** The same value again gets a new revision and runs its handlers again: a set is a *take* (a cue fired twice fires twice).
+- **There is no compare-and-set.** A key has one writer, so an edit of part of a record is a `merge` that the owner applies to the value it holds: objects merge, a null field removes, and anything else replaces, an array too. `create` is for a new record whose name two stations might claim at once. Two operators who edit the same field: the last one wins.
+- **Parameters.** An owner refuses any parameter it does not take (`unsupported`), and `delete` with `merge` or `create` (`invalid`). Every owner takes `delete`, `merge`, `create` and `lead`; only gst takes `settle`.
+
+Building can fail after the write (a gst pipeline with an unknown element, a device that is gone): that is the unit's status record, and a request with `settle` gets it in its reply, matched to its own write by the status's `revision` ([ext/gst/README.md](../ext/gst/README.md) "Writes"). Channels follow the same rule: `channel/<ext>/<id>` is owned by `<ext>`. Cue actions use `op: set`.
 
 **Documents** (`layout/*`, `keymap/*`, `config/*`, `timer/*`, …) have no owner. Clients put them directly, and the consumer validates on read.
 
 **Timestamps.** A writer stamps each write with its own session's id and its hybrid logical clock. The clock's physical part is the show clock (`bus.now()`).
 
-Contract details: [docs/extensions.md](extensions.md) "Parameters"; [sdk/node/params.js](../sdk/node/params.js), [public/kv.js](../public/kv.js).
+The whole contract is in "Node contract" below; its implementations are [sdk/node/params.js](../sdk/node/params.js), [public/kv.js](../public/kv.js), gst's [kv.rs](../ext/gst/engine/src/kv.rs) and dmx's [commands.c](../ext/dmx/engine/host/commands.c), and [test/contract.test.mjs](../test/contract.test.mjs) checks them the same way.
 
 ### Rule 2: the key space without `kv/`
 
@@ -165,7 +174,7 @@ Every Node controller runs once per show; the others stand by ([sdk/node/host.js
 - **Standby.** A standby is connected and describes itself, but runs no `activate`, serves no `set` and writes nothing. Its agent keeps a replica of the domain.
 - **Takeover.** When the leader's token goes, the next instance activates from that replica. It takes milliseconds after the leader's agent stops (`test/leadership.test.mjs`).
 - **A healed split.** A leader that sees a better one exits, and its agent restarts it as a standby.
-- **Fencing.** The leader's set requests carry `lead=<zid>`. gst-host refuses (409) a request on an owner's spec from anyone but the owner's elected leader ([ext/gst/engine/src/fence.rs](../ext/gst/engine/src/fence.rs)). An owner without leader tokens (a test, a script) is not fenced.
+- **Fencing.** The leader's set requests carry `lead=<zid>`. gst-host refuses (`not-leader`) a request on an owner's spec from anyone but the owner's elected leader ([ext/gst/engine/src/fence.rs](../ext/gst/engine/src/fence.rs)). An owner without leader tokens (a test, a script) is not fenced.
 
 Promotion is automatic. It is not consensus: it relies on liveliness being accurate within the lease, and on fencing at the engines.
 
@@ -205,10 +214,12 @@ An HTTP mount (`"http"` in a manifest) is served by every agent that installed t
 
 ### Node contract
 
+Everything a node does on the bus. The Node SDK ([sdk/node/](../sdk/node/)), gst-host (Rust) and dmx-host (C) implement it, and [test/contract.test.mjs](../test/contract.test.mjs) checks the three, and the agent's own services, the same way.
+
 ```
 run         liveliness  run/<agent>/<id>/<pid>             when launched by an agent: "this process runs"
 presence    liveliness  node/<address>/<instance>          online = a token exists
-leadership  liveliness  lead/<address>/<rank>/<zid>        controllers
+leadership  liveliness  lead/<address>/<rank>/<zid>        the active instance of a controller or an engine
 info        queryable   <address>/@info
 manifest    queryable   <address>/@manifest
 ui          queryable   <address>/@ui/<path>
@@ -217,19 +228,63 @@ commands    queryable   <address>/@command/<id>
 services    queryable   <address>/@<op>
 state       put         <address>/<path>                   written only by this node
 streams     put         <address>/<path>/@<stream>         never stored
-events      put         event/<kind>/<name>
+events      put         event/<origin>/<name>
 config      document    config/<address>
 clock       query       clock/time
 files       queryable   @files/<agent>                     every agent: its files folder, by range
 ```
 
-Every node validates every `set`, never writes another node's keys, and writes its records again when a new agent appears. A twin that finds its address already held (by an engine token or by leadership) stays inert or stands by.
+Every node validates every `set`, never writes another node's keys, and writes its records again when a new agent appears.
+
+**Tokens.** Liveliness tokens say what runs, so nothing heartbeats: `run/…` and `node/…` above, `svc/<name>/<zid>` (a session that serves endpoints), `clock/<rank>/<zid>` (an agent), `presence/<layout>/<client>/~<name>` (a station), and `lead/<address>/<rank>/<zid>`. Under `lead/` and `clock/` the lowest rank, then the lowest zid, is elected; the rank is the agent's (`--rank`, `STUDIO_RANK` to what it launches). A controller's other instances stand by ("Controller leadership"). An engine that finds its address held stays inert until it is stopped: gst holds `lead/gst/<node>/<rank>/<zid>`, dmx `lead/dmx/<rank>/<zid>`.
+
+**Error codes.** An error reply is `{ message, code }`, and `code` is one of these strings ([public/codes.js](../public/codes.js), the same table in [core/src/services.rs](../core/src/services.rs)). Only the HTTP gateway speaks numbers: it answers a code with its status.
+
+| code | HTTP | when |
+| --- | --- | --- |
+| `invalid` | 400 | the value, argument or request is not accepted |
+| `unsupported` | 400 | a parameter or operation this owner does not take |
+| `read-only` | 403 | the key is written by its owner only |
+| `not-found` | 404 | no such key, command, channel or file |
+| `exists` | 409 | `create` of a key that holds a value, a name that is taken |
+| `busy` | 409 | the owner cannot do it now (it is recording, playing, …) |
+| `not-leader` | 409 | the request is not from the leader of the value's owner (fencing) |
+| `too-large` | 413 | |
+| `failed` | 500 | the owner tried and failed |
+| `offline` | 503 | nobody serves the key: a request fails at once, not after a timeout |
+| `timeout` | 504 | no answer in time |
+
+A handler that throws an `Error` whose `code` is one of these answers with it; any other error is `failed` (a throwing parameter handler: `invalid`). An event or a status may name what went wrong more finely (`no-space`, `no-encoder`): that is the domain's word, not a reply code.
+
+**Requests and services.** A request is a Zenoh get: `bus.request(key, data)` is answered by the queryable on that key, and the first reply wins. Several servers on one key all receive each request (two renderer pages for one renderer both execute). A service is a name for one session's queryables, the token `svc/<name>/<zid>`; `bus.services()` joins those tokens with the router's admin space, which lists every queryable with its session. The admin space does not list a key with a verbatim `@` chunk, so a service also answers `svc/<name>/<zid>/@endpoints` with the keys it serves. No request counts, errors or timings are kept.
+
+**Commands** are named relative changes (NEXT, BLACKOUT, STOP ALL): a request on `<address>/@command/<id>`. The argument is checked against the command's `input` schema first (`invalid`). A command takes one parameter, `startAt=<show ms>`: it runs at that instant of the show clock instead of on arrival and replies once it has run; a time already past runs at once, and one more than 60 s ahead is `invalid`. Any other parameter is `unsupported`.
+
+**The kinds of keys:**
+
+- **Parameters** are keys under the owner's address that only the owner writes (Rule 1): `<ext>/<param>`, `<ext>/<channel>/<param>`. Fast parameters (faders) use `kv.set(key, value)`: latest wins, one request per key in flight.
+- **Read-only properties** are keys the owner derives and clients only read (`readOnly` in the schema; a set request is `read-only`): `lyrics/live`, `media/<channel>/live`.
+- **Channels** are the units operators create (media channels, OGraf renderers, playout channels), as records `channel/<ext>/<id>` owned by `<ext>`.
+- **Documents** have no owner: `layout/<id>`, `keymap/<command id>`, `config/…`, `timer/…`, `palette/…`. Clients put them directly, the latest write wins, and their consumer validates on read.
+- **Events** are what happened: `event/<origin>/<name>` with `{ level: info|warn|error, message?, code?, address?, data?, time }`, where `address` names the key or instance it concerns and `time` is show time in ms, whoever writes it (the agent, the Node SDK, the engines). Stations toast warn and error events.
+- **Streams** are plain publishes nobody needs later: meters, waveforms, telemetry, under a verbatim `@` chunk. Raw bytes travel as `application/octet-stream`.
+
+**KV.** A key is state unless it has a verbatim `@` chunk or sits under one of the bus's own roots (`set/`, `event/`, `svc/`, `hub/`…; `keyKind` in [public/keyexpr.js](../public/keyexpr.js)). It is stored as it is, one storage per domain (Rule 3); a key outside every domain is not stored. A watch names one domain (`lyrics/**`), never `**`: it replays the current entries and then streams changes, and after a reconnect delivers only what changed meanwhile, deletions included. Keys are `/`-separated chunks of letters, digits and `- _ = .`.
+
+- **The key is the unit of atomic change.** Values that must change together are one record; everything else is its own key, so writes stay small and two operators who edit different things never collide.
+- **Lists.** Zenoh has no list type. A list operators edit is a collection, one key per member under a prefix, ordered by a field: channels (`channel/<ext>/<id>`, `order`), dmx cues (`dmx/cue/<list>/<cue>`, a decimal id), rundown cues (`rundown/list/<list>/cues/<cue>`, a fractional `order`, so a move writes one key; [ext/rundown/store.js](../ext/rundown/store.js)). An array inside one record is for a short list that changes as a whole (a launch list, a cue's actions): a merge replaces it.
+- **Order.** Bus messages and KV changes are separate samples and are not ordered with each other: an owner that replies after changing KV, and wants the requester to see the change, awaits its write first.
+- **Persistence.** `layout/*`, `config/*`, `channel/*`, `timer/*`, `keymap/*` and every extension's own keys are saved in `data/state/` and restored before its backend starts (`"persist": false` in a property schema opts a key out; [docs/extensions.md](extensions.md) "The bus").
+
+**Revisions** are the writes' Zenoh timestamps (NTP64) as decimal strings. A writer stamps its writes from its own hybrid logical clock on the show clock, so a write made after seeing a value is newer than it; an owner stamps a request's write at the time the request arrived, so `updated` is the origin of what it started (a tween). Revisions order changes. They are strings: compare them with `newerRevision` ([public/revision.js](../public/revision.js)), never with `<` or arithmetic.
+
+**Wire and payloads.** The wire is the Zenoh protocol everywhere: browsers over the router's WebSocket listener, Node backends over TCP, both through the same native client ([public/zenoh-native](../public/zenoh-native/)). QoS classes ([public/qos.js](../public/qos.js)) map what a key carries to Zenoh's priority and congestion control: `control` (requests an operator waits for), `state` (KV writes, never dropped), `event`, and `stream` (high rate, the newest wins). A publish a congested link cannot take is dropped; a KV put waits until it is sent. Payloads are JSON (`z_get -s set/lyrics/index -p 3`, or `curl -d 3 http://studio.local:8000/set/lyrics/index`); `application/octet-stream` marks raw bytes and `text/*` a string, and a payload without an encoding is read leniently (JSON, else text, else bytes). No value is an empty payload.
 
 ### Several instances
 
 Output kinds are multi-instance. A gst engine's keys are `gst/<node>/…` (`STUDIO_GST_NODE`, else `config.node`: the manifest's, or the machine's in its launch list, `config/agent/<name>` `config.gst.node`; default `main`). Inside the engine and inside playout they stay node-relative (`gst/producer/<id>`) and are mapped at the edge ([ext/gst/engine/src/kv.rs](../ext/gst/engine/src/kv.rs) `Bus`, [ext/playout/node.js](../ext/playout/node.js)).
 
-An engine holds `gst/<node>/@engine/<zid>`, and a second engine with the same name stays inert. Playout targets the node in `config/playout`. dmx has no node names yet, so one dmx engine runs per show (`dmx/@engine/<zid>`).
+An engine holds `lead/gst/<node>/<rank>/<zid>`, and a second engine with the same name stays inert; of two that start together, the lower rank, then the lower zid, runs. Playout targets the node in `config/playout`. dmx has no node names yet, so one dmx engine runs per show (`lead/dmx/<rank>/<zid>`). dmx does not break a tie of two engines started together: zenoh-pico 1.10.2 keeps every token a liveliness get returns under one id, and a later get that returns another key closes its session, so an engine may look only once.
 
 **What a node can run** is the node's, not the manifest's: every gst node shares one manifest, and the engine reports the factories it has in `gst/<node>/status` field `elements`. Playout refuses a record whose optional runtime (NDI, DeckLink, Pango text, a local window) is missing as `unavailable`, naming what to install, and its add menus mark those kinds as not on the node ([ext/playout/pipelines.js](../ext/playout/pipelines.js) `RUNTIME_FACTORIES`). They can still be added, for a node that gets the plugin later or for another node.
 
@@ -301,15 +356,108 @@ What is missing:
   - **A file copied onto a disk by hand** has that machine's time, which may not agree with the show clock; an upload is the reliable way to replace media.
   - **Prefetch is per folder and set by hand.** Nothing derives it from rundowns or playlists, and a file outside the prefetched folders is still copied when a unit first names it.
   - **Eviction knows only the engine's files.** Recordings and other files on that disk count against the free space but are never removed.
-- **One lighting engine.** A show runs one dmx engine; the first holds `dmx/@engine/<zid>`, and another one stays inert. There are no per-node dmx addresses and no fencing.
+- **One lighting engine.** A show runs one dmx engine; the first holds `lead/dmx/<rank>/<zid>`, and another one stays inert. There are no per-node dmx addresses and no fencing.
 - **The zenoh-pico profile** (an ESP32 dmx node):
   - it answers `@info`, `set` and its services, and keeps its records small;
   - it serves no UI; its manifest names a UI package (`"ui": { "from": "library", "package": "dmx", "contract": 2 }`), and the agents serve that UI.
-- **1+1 redundancy in playout.** A controller record naming several target nodes, with the same spec sent to both, needs its own design for:
-  - inputs shared by channels on different nodes;
-  - statuses from two engines;
-  - WHEP per node.
+- **1+1 redundancy in playout.** Designed, not built: see "1+1 output nodes".
 - **Separate releases.** gst and dmx ship in the agent's payload today; they should ship as their own releases.
+
+### 1+1 output nodes
+
+Two gst nodes run the same channels, and either one carries the show alone. Losing a video machine then costs a switch, not the programme. Not covered here: spreading channels over several nodes, one spare for several nodes (N+1), and lighting (see "Open" below).
+
+**The pair.** `config/playout` gets `nodes: ["video-a", "video-b"]`, in order of preference; `node` stays for a single node. The playout leader derives the specs once and writes each one to every node of the pair, with its `lead` as now, so fencing is unchanged. Each node's specs are the same apart from two fields: a consumer's `standby` rank and a recording's path (both below). A node that was away gets its whole set again when its engine token `lead/gst/<node>/<rank>/<zid>` returns, and it is not active until it plays.
+
+**In step.** Media positions and tweens are already placed on the hub clock (ext/gst/README.md "Transport following"), so the two engines show the same frame, give or take the clock offset between the machines and one frame. With chrony that is a few milliseconds; with PTP, under one. A seamless SDI changeover also needs the machines genlocked. A live input is received by each node on its own, so both must use the same latency setting.
+
+**Inputs.** Every node runs every producer. What that asks of a source:
+
+| Input | What the pair needs |
+| --- | --- |
+| media, color, text | nothing: each node mirrors the files from the agents ("Files") |
+| page | nothing: each node renders the page from the same keys |
+| SRT caller, RTMP, RTSP, `uri` | a source that takes two receivers (an SRT listener, an RTSP server, an RTMP relay) |
+| SRT listener | the sender calls both nodes, or a relay calls them |
+| NDI | nothing: NDI sends to several receivers |
+| DeckLink, device | the signal split to both machines (a distribution amplifier) |
+
+The input side is only as redundant as its sources. A single camera cable into one machine is still a single point of failure.
+
+**Outputs: on every node, or on one at a time.** An output record gets `redundancy: "every" | "one"`. Its default depends on the kind:
+
+| Output | Default | Why |
+| --- | --- | --- |
+| DeckLink | every | both feed a changeover switch or a router, which picks |
+| screen | every | each machine drives its own display |
+| record | every | two recordings, each with its own path |
+| RTSP served, SRT listener | every | each node offers its own address; the receiver connects to one, or to both as main and backup |
+| SRT caller or rendezvous, RTMP, RTSP push | one | a destination takes one sender |
+| NDI | one | NDI names a source by its machine, so two senders would be two sources (see "Open") |
+| custom | one | the engine cannot know |
+
+**One at a time: the engines choose.** The controller is not needed to fail over, so the output survives the playout leader's loss too:
+
+- **The pair's tokens.** A consumer spec carries `standby: { group, rank }`. The group is playout's output id, and the rank is the node's place in `nodes`. While the consumer's chain plays up to its encoder, the engine holds `gst/@pair/<group>/<rank>/<zid>`.
+- **Who sends.** The node holding the lowest live rank sends, unless another node already holds `gst/@pair/<group>/active/<zid>`. The sender takes that `active` token, and keeps sending until it fails or leaves.
+- **Hot standby.** A standby node builds and encodes the output. A valve in front of the network sink drops the stream, and the sink does not connect, so a destination never sees two senders.
+- **Taking over.** When the `active` token goes, the next live rank opens its sink and takes `active`. It forces a key unit upstream of its encoder, as WHEP does when a viewer joins (`webrtc.rs` `force_key_unit`), so the receiver locks on without waiting up to one keyframe interval. Its status says `active: true`.
+- **Failing.** A node whose consumer fails withdraws both tokens, so the next node takes over.
+- **No failback.** A node that returns stays standby: switching back would cost the audience a second glitch. A command `playout.failback { output }` moves the output to the preferred node when the operator chooses.
+- **A split between the two nodes.** Each may then send. Two senders are better than none: an SRT listener refuses the second caller, and the split ends when the network heals.
+
+**How long a failover takes.** For outputs on every node, nothing switches in the mesh: the changeover switch or the receiver decides. For an output on one node at a time:
+
+| What failed | Detected | Then |
+| --- | --- | --- |
+| the consumer (its pipeline errors) | at once: the engine withdraws its tokens | the standby opens its sink: an SRT handshake plus the latency, then the forced keyframe |
+| the engine process | at once: its session closes and the tokens go | the same |
+| the machine (power, network) | when the liveliness lease ends ("Open questions") | the same |
+
+**Statuses.** Each engine writes its own statuses, as now. A playout record's status gets `nodes: { "<node>": { state, active?, error? } }`. Its overall state is:
+
+- `playing` when it plays where it should: on the active node for an output on one node, on every node for an output on every node;
+- `degraded` when it still plays but a node of the pair does not;
+- otherwise the worst of the nodes' states.
+
+A node lost or back, and the active node moving, are each `event/playout/redundancy` (`warn`). Inputs report the same way.
+
+**Preview and panels.**
+- **Preview.** WHEP is per node (`gst/<node>/@webrtc/offer`). Preview shows the active node, or the first node for an output on every node.
+- **Checking the backup.** A node switch in the Outputs and Multiview panels previews the other node, so the operator can check the backup before relying on it.
+- **The Outputs panel** shows each node's state and which node is active.
+- **The add menus** mark a kind as missing when any node of the pair lacks its factories ("Several instances"). Such a record is `degraded`, not `unavailable`, while one node can still run it.
+
+**Recordings.** Both nodes recording `shared/recordings/<id>.ts` would make two versions of one path. A pull copies the newer over the older ("Pulled folders"), so one recording would be lost. In a pair, a recording's path therefore names its node: `shared/recordings/<id>.<node>.ts`, or `{node}` anywhere in the record's `file`.
+
+**Build order.**
+1. **Playout:**
+   - the `nodes` list, with specs written to every node;
+   - each node's statuses in the record's status;
+   - the recording path;
+   - the panels' node switch.
+
+   Outputs on every node then work with no engine change.
+2. **gst:**
+   - `standby` validated;
+   - the pair's tokens;
+   - the valve and the sink connecting on activation;
+   - the forced keyframe;
+   - `active` in the status.
+3. **Playout:** `redundancy` in output records, with en and sk strings.
+4. **Tests.** Two engines on one machine under two node names:
+   - `kill -9` the active one, and an SRT listener receives again within the handshake plus a second;
+   - the returning engine stays standby;
+   - the record goes `playing` → `degraded` → `playing`;
+   - two recordings, each with its own path;
+   - with the playout backend stopped, the failover still happens.
+
+**Open.**
+- **NDI.** gst's `ndisink` has no failover source, so receivers would have to follow a renamed sender. NDI's own failover, set on the sender, is the likely path.
+- **Frame-accurate switching** between machines that are not genlocked.
+- **N+1.** One spare for several nodes needs the controller to write a failed node's specs to the spare. That is slower and depends on the leader.
+- **Lighting.** Two dmx engines sending sACN at different priorities are a 1+1 that receivers already understand: they take the highest priority they hear. It needs a second dmx address, against "One lighting engine".
+- **Preview cost.** Previewing both nodes costs two WHEP encodes.
 
 ### Remote operators
 
@@ -364,7 +512,7 @@ A remote laptop should still run its own agent (router and UI, core domains only
 
 | Lost | Effect |
 | --- | --- |
-| A video or lighting machine | Its outputs go dark; a second node fed the same specs covers it (1+1, not built). |
+| A video or lighting machine | Its outputs go dark; a second node fed the same specs covers it ("1+1 output nodes", not built). |
 | The machine running a controller's leader | The standby takes over within the liveliness lease. Output is unaffected. |
 | The only reachable host of a domain | That domain cannot be read or changed until a host returns; its output node keeps playing. Keep at least two hosts for any domain that matters. |
 | The machine a tablet was loaded from | The tablet reconnects to another agent. |

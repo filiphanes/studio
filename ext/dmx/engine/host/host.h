@@ -62,9 +62,9 @@ void     emit_event(const char *level, const char *code, const char *address, co
 
 /* A blocking request (z_get) answered by a studio service: the first
    reply. Returns 0 and the reply JSON doc (caller frees) or -1 with the
-   message (and code) of an error reply / timeout. */
+   message of an error reply / timeout. */
 int      bus_request(const char *key, const char *json, int timeout_ms,
-                     yyjson_doc **out, char *err, size_t errcap, int *code);
+                     yyjson_doc **out, char *err, size_t errcap);
 void     bus_publish(const char *key, const char *json);
 
 /* The hub clock (ms since the epoch, a float with µs precision), sampled
@@ -96,12 +96,13 @@ yyjson_doc *schema_check(yyjson_val *val, yyjson_val *schema, int top,
 /* One stored key of the startup replay: validated and restored (not acted
    on). An invalid one is reported and removed. Returns 0, or -1. */
 int  rec_put(const char *key, const char *raw, uint64_t rev);
-/* A set request (json NULL: delete; expect: a revision, "0" = must not
-   exist, or NULL): validated, applied and written. Returns 0 with the value
+/* A set request (json NULL: delete; merge: json is a merge patch of the
+   current value; create: refused when the key holds a value): validated,
+   applied and written, a new revision every time. Returns NULL with the value
    as applied (*out, malloc'd JSON) and its revision, or the refusal's code
-   (400 invalid, 403 read-only, 409 revision mismatch) with the message. */
-int  rec_set(const char *key, const char *json, const char *expect,
-             char **out, uint64_t *rev, char *err, size_t errcap);
+   (public/codes.js: invalid, read-only, exists) with the message. */
+const char *rec_set(const char *key, const char *json, int merge, int create,
+                    char **out, uint64_t *rev, char *err, size_t errcap);
 /* Apply an own write (a command's parameter write) locally, then put it. */
 int  rec_write(const char *key, const char *json, char *err, size_t errcap);
 /* The same for a show load: a restore (a cue's `current` snaps, no fade). */

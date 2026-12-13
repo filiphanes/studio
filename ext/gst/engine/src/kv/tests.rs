@@ -16,10 +16,10 @@ fn a_set_request_may_change_only_the_specs_and_their_runtime_records() {
         assert_eq!(settable(key), Ok(()), "{key}");
     }
     for key in ["gst/producer/a/status", "gst/channel/main/status", "gst/consumer/out/status", "gst/status", "gst/rtsp/x"] {
-        assert_eq!(settable(key).map_err(|e| e.0), Err(403), "{key}");
+        assert_eq!(settable(key).map_err(|e| e.0), Err("read-only"), "{key}");
     }
     for key in ["gst/producer", "lyrics/index/x", "gst/producer/a b", "gst/producer/*", "gst//a"] {
-        assert_eq!(settable(key).map_err(|e| e.0), Err(400), "{key}");
+        assert_eq!(settable(key).map_err(|e| e.0), Err("invalid"), "{key}");
     }
 }
 
@@ -47,4 +47,14 @@ fn node_keys_map_at_the_edge() {
     assert_eq!(local_key("main", "gst/mainx/status"), "gst/mainx/status");
     assert_eq!(local_key("video-a", "gst/main/status"), "gst/main/status");
     assert_eq!(local_key("main", "ext/gst"), "ext/gst");
+}
+
+#[test]
+fn a_merge_patch_merges_objects_removes_nulls_and_replaces_the_rest() {
+    let mut value = serde_json::json!({ "a": 1, "b": { "c": 2, "d": 3 }, "e": [1, 2] });
+    merge_patch(&mut value, &serde_json::json!({ "a": null, "b": { "c": 5 }, "e": [3], "f": "new" }));
+    assert_eq!(value, serde_json::json!({ "b": { "c": 5, "d": 3 }, "e": [3], "f": "new" }));
+    let mut scalar = serde_json::json!(7);
+    merge_patch(&mut scalar, &serde_json::json!({ "x": 1 }));
+    assert_eq!(scalar, serde_json::json!({ "x": 1 }));
 }

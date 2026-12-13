@@ -169,7 +169,7 @@ test('gst: an engine plays a file only another agent has, from its own mirrored 
     { timeout: 20_000, what: 'the missing file reported' },
   ).catch(fail);
   assert.equal(status.error.message, 'file shared/media/none.png: no agent has it');
-  await assert.rejects(bus.kv.put('gst/out/producer/bad', spec('bad', 'studio-file:shared/../x.png')), (err) => err.code === 400);
+  await assert.rejects(bus.kv.put('gst/out/producer/bad', spec('bad', 'studio-file:shared/../x.png')), (err) => err.code === 'invalid');
 
   // 4. With a gone, the copy on the node still plays.
   await a.stop();
@@ -216,7 +216,7 @@ test('gst: a listing holds what only another agent has, and an engine keeps a pr
   };
   await until(() => bus.status === 'online', { timeout: 10_000, what: 'bus online' });
   await until(async () => (await bus.kv.fetch('gst/out/status')) ?? null, { timeout: 30_000, what: 'gst/out/status' }).catch(fail);
-  await assert.rejects(bus.kv.put('gst/out/prefetch', { folders: ['shared/../x'] }), (err) => err.code === 400);
+  await assert.rejects(bus.kv.put('gst/out/prefetch', { folders: ['shared/../x'] }), (err) => err.code === 'invalid');
   await bus.kv.put('gst/out/prefetch', { folders: ['shared/clips'] });
   const current = (files) =>
     until(

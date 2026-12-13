@@ -51,9 +51,8 @@ function fakeKv() {
   const deliver = (key, value, revision) => {
     for (const w of watchers) if (matchKey(w.pattern, key)) queueMicrotask(() => w.fn(key, value, { operation: value === undefined ? 'DEL' : 'PUT', revision, updated: revision, initial: false }));
   };
-  const put = async (key, value, { expect } = {}) => {
-    if (expect === 0 && store.has(key)) throw new Error('key exists');
-    if (expect != null && expect !== 0 && (revs.get(key) ?? 0) !== expect) throw new Error('revision mismatch');
+  const put = async (key, value, { create } = {}) => {
+    if (create && store.has(key)) throw Object.assign(new Error(`${key} exists`), { code: 'exists' });
     store.set(key, structuredClone(value));
     const revision = ++rev;
     revs.set(key, revision);
@@ -116,7 +115,7 @@ async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: exi
     publish: (key, data) => published.push({ key, data }),
     request: async (key, payload) => {
       const fn = handlers.get(key);
-      if (!fn) throw Object.assign(new Error(`no responders for "${key}"`), { code: 503 });
+      if (!fn) throw Object.assign(new Error(`no responders for "${key}"`), { code: 'offline' });
       return fn(payload);
     },
     subscribe(key, fn) {
@@ -398,7 +397,7 @@ test('backend: a route reads a whole channel or one layer; a cycle or a range is
     ch = b.kv.store.get('gst/main/channel/main');
     assert.equal(ch.layers.find((l) => l.layer === 11)?.b?.source, 'prod=ly=pip=2=b', 'a layer route reads the pip layer’s front side');
 
-    const refused = (reason) => (err) => err.code === 400 && (reason ? err.reason === reason : true);
+    const refused = (word) => (err) => err.code === 'invalid' && (word ? new RegExp(word).test(err.message) : true);
     await assert.rejects(b.request('playout/pip/layer/1/producer', { type: 'route', channel: 'main', layer: 10 }), refused('cycle'), 'a cycle is refused');
     assert.deepEqual(b.kv.store.get('playout/pip/layer/1/producer'), color('#ff0000'), 'the refused value is never written');
     assert.equal(b.kv.store.get('gst/main/channel/pip').layers.find((l) => l.layer === 1)?.b?.source, 'color=#ff0000', 'pip still shows its colour, not main');
@@ -456,7 +455,7 @@ test('backend: a missing stinger clip is a command error and a failed event, nev
   const b = await startBackend({ 'channel/playout/main': CHANNEL }, { filesDir: dir });
   try {
     await b.write('playout/main/stinger', { file: 'stingers/missing.mov', beneath: { type: 'color', color: '#00ff00' } });
-    await assert.rejects(b.run('stinger', { channel: 'main' }), (err) => err.code === 404 && /no such stinger file/.test(err.message));
+    await assert.rejects(b.run('stinger', { channel: 'main' }), (err) => err.code === 'not-found' && /no such stinger file/.test(err.message));
     assert.equal(b.kv.store.has('playout/main/layer/2000/producer'), false, 'nothing was put on the stinger layer');
     assert.equal(b.kv.store.has('playout/main/layer/2000/live'), false);
     assert.equal(b.kv.store.has('playout/main/layer/10/producer'), false, 'the program did not change');
@@ -479,13 +478,13 @@ test('backend: a stinger clip only another agent has passes the check through th
   const b = await startBackend({ 'channel/playout/main': CHANNEL }, { filesDir: dir, httpUrl: `http://127.0.0.1:${agent.address().port}` });
   try {
     await b.write('playout/main/stinger', { file: 'stingers/nowhere.mov', beneath: { type: 'color', color: '#00ff00' } });
-    await assert.rejects(b.run('stinger', { channel: 'main' }), (err) => err.code === 404 && /no such stinger file/.test(err.message));
+    await assert.rejects(b.run('stinger', { channel: 'main' }), (err) => err.code === 'not-found' && /no such stinger file/.test(err.message));
     await b.write('playout/main/stinger', { file: 'stingers/else where.mov', beneath: { type: 'color', color: '#00ff00' } });
     const run = b.run('stinger', { channel: 'main' }).catch((err) => err);
     // Past the check, the clip goes on the stinger layer (no engine here: it never reports its length).
     await until(() => b.kv.store.get('playout/main/layer/2000/producer')?.file === 'stingers/else where.mov', { timeout: 5000, what: 'the clip taken' });
     assert.deepEqual(heads, ['HEAD /files/stingers/nowhere.mov', 'HEAD /files/stingers/else%20where.mov']);
-    assert.equal((await run).code, 504);
+    assert.equal((await run).code, 'timeout');
   } finally {
     b.stop();
     agent.close();
@@ -535,7 +534,7 @@ test('backend: the stinger layer (2000 and above) is reserved for the command', 
   const b = await startBackend({ 'channel/playout/main': CHANNEL });
   try {
     for (const layer of [2000, 2001]) {
-      await assert.rejects(b.request(`playout/main/layer/${layer}/producer`, { type: 'color', color: '#ffffff' }), (err) => err.code === 400 && err.reason === 'reserved');
+      await assert.rejects(b.request(`playout/main/layer/${layer}/producer`, { type: 'color', color: '#ffffff' }), (err) => err.code === 'invalid' && /reserved/.test(err.message));
       assert.equal(b.kv.store.has(`playout/main/layer/${layer}/producer`), false);
     }
   } finally {
@@ -589,11 +588,11 @@ test('backend: a named channel that does not exist is a 404 for every command, n
   try {
     const unknown = { channel: 'nope', layer: 10 };
     for (const command of ['play', 'cut', 'stop', 'pause', 'clear']) {
-      await assert.rejects(b.run(command, unknown), (err) => err.code === 404 && /nope/.test(err.message), `${command} refuses an unknown channel`);
+      await assert.rejects(b.run(command, unknown), (err) => err.code === 'not-found' && /nope/.test(err.message), `${command} refuses an unknown channel`);
     }
-    await assert.rejects(b.run('stopOutputs', { channel: 'nope' }), (err) => err.code === 404);
-    await assert.rejects(b.run('stinger', { channel: 'nope' }), (err) => err.code === 404);
-    await assert.rejects(b.run('grid', { channel: 'nope', layout: '2x2', cells: [] }), (err) => err.code === 404);
+    await assert.rejects(b.run('stopOutputs', { channel: 'nope' }), (err) => err.code === 'not-found');
+    await assert.rejects(b.run('stinger', { channel: 'nope' }), (err) => err.code === 'not-found');
+    await assert.rejects(b.run('grid', { channel: 'nope', layout: '2x2', cells: [] }), (err) => err.code === 'not-found');
     // Nothing on either channel was touched: the unknown name never fell back to `main`.
     assert.equal(b.kv.store.get('playout/main/output/m/on'), true);
     assert.equal(b.kv.store.get('playout/aux/output/x/on'), true);

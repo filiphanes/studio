@@ -19,6 +19,7 @@
  * attach(session) after every (re)connect declares everything again; detach() when the session is gone.
  */
 import { CongestionControl, ConsolidationMode, QueryTarget, SampleKind } from '../../public/zenoh.js';
+import { codeOf } from '../../public/codes.js';
 import { decode, encodePayload, JSON_ENCODING } from '../../public/payload.js';
 import { isStateKey, ownerOf, setKey } from '../../public/keyexpr.js';
 
@@ -95,7 +96,7 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
               await query.reply(key, data, { encoding });
             }
           } catch (err) {
-            await query.replyErr(te.encode(JSON.stringify({ message: String(err?.message ?? err), code: err?.code ?? 500 })), { encoding: JSON_ENCODING });
+            await query.replyErr(te.encode(JSON.stringify({ message: String(err?.message ?? err), code: codeOf(err?.code) })), { encoding: JSON_ENCODING });
           } finally {
             await query.finalize();
           }

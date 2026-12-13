@@ -31,7 +31,7 @@ test('commands: a reply is null unless the manifest declares output', async () =
   assert.equal(await bus.endpoints.get('demo/@command/plain')(null), null);
   assert.equal(await bus.endpoints.get('demo/@command/counted')(null), 42);
   assert.equal(await bus.endpoints.get('demo/@command/checked')(3), null);
-  await assert.rejects(bus.endpoints.get('demo/@command/checked')('x'), (err) => err.code === 400);
+  await assert.rejects(bus.endpoints.get('demo/@command/checked')('x'), (err) => err.code === 'invalid');
 });
 
 test('commands: a scheduled command runs at its startAt on the shared clock; a bad or far one is refused at once', async () => {
@@ -52,9 +52,9 @@ test('commands: a scheduled command runs at its startAt on the shared clock; a b
   assert.ok(Date.now() - past < 50, 'a time already past runs at once');
 
   const refused = Date.now();
-  await assert.rejects(go(null, 'demo/@command/go', { parameters: `startAt=${bus.now() + 120_000}` }), (err) => err.code === 400 && /ahead/.test(err.message));
-  await assert.rejects(go(null, 'demo/@command/go', { parameters: 'startAt=soon' }), (err) => err.code === 400);
-  await assert.rejects(bus.endpoints.get('demo/@command/checked')('x', 'demo/@command/checked', { parameters: `startAt=${bus.now() + 30_000}` }), (err) => err.code === 400);
+  await assert.rejects(go(null, 'demo/@command/go', { parameters: `startAt=${bus.now() + 120_000}` }), (err) => err.code === 'invalid' && /ahead/.test(err.message));
+  await assert.rejects(go(null, 'demo/@command/go', { parameters: 'startAt=soon' }), (err) => err.code === 'invalid');
+  await assert.rejects(bus.endpoints.get('demo/@command/checked')('x', 'demo/@command/checked', { parameters: `startAt=${bus.now() + 30_000}` }), (err) => err.code === 'invalid');
   assert.ok(Date.now() - refused < 50, 'refusals come at once');
   assert.equal(ran.length, 2);
 });

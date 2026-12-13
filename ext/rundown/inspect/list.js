@@ -1,14 +1,14 @@
 /**
  * The Inspector's editor for a rundown's own settings (selection kind `rundown.list`, picked from the Rundown panel's
  * manage menu): its name, Loop, and the default transition a graphic uses between cues when it plays the rundown
- * file. The cues are edited in the Rundown panel and the cue editor, so the form leaves `items` out; it is the
- * manifest's `rundown/list/*` schema, written with a revision check like every record form.
+ * file. It is the manifest's `rundown/list/*` schema, the list's own key: its cues are keys of their own
+ * (`rundown/list/<list>/cues/<cue>`), edited in the Rundown panel and the cue editor. Only the edited fields are written,
+ * as a merge.
  */
 import { recordForm } from '@studio/schema-form';
 import { deref } from '@studio/schema-registry';
 import { schemaFor, schemaT } from '@studio/schemas';
 
-const ELSEWHERE = new Set(['id', 'items']);
 export const LIST_KIND = 'rundown.list';
 
 export function mount(el, ctx) {
@@ -38,20 +38,17 @@ export function mount(el, ctx) {
       if (!edits.size) return;
       const entry = ctx.kv.entry(key);
       if (!entry?.value) return edits.clear();
-      const next = { ...entry.value };
-      for (const [k, v] of edits) {
-        if (v === undefined || v === '') delete next[k];
-        else next[k] = v;
-      }
+      // Only the edited fields: the owner merges them into the list as it is now (an emptied one is removed).
+      const patch = {};
+      for (const [k, v] of edits) patch[k] = v === undefined || v === '' ? null : v;
       edits.clear();
-      ctx.kv.write(key, next, { expect: entry.revision, message: (err) => ctx.t('error', { error: err.message }) });
+      ctx.kv.write(key, patch, { merge: true, message: (err) => ctx.t('error', { error: err.message }) });
     };
     const commit = ctx.ui.debounce(write, 180);
     const form = recordForm(schema, ctx.kv.get(key) ?? {}, {
       root: schema,
       t: schemaT(hit.extId),
       idPrefix: `rd-${ctx.instanceId}-list`,
-      hide: (k, path) => path.length === 1 && ELSEWHERE.has(k),
       onChange: (segments, value) => {
         if (segments.length !== 1) return;
         edits.set(segments[0], value);

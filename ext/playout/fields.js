@@ -21,24 +21,9 @@ export function valueEdit(ctx, { key, value, message }) {
   };
 }
 
-/** Write one key with a revision CAS; retry once against the freshest cache. */
+/** Write one key: the owner applies it, or the error is shown. */
 async function writeValue(ctx, key, value, message) {
-  const apply = (entry) => (entry ? ctx.kv.put(key, value, { expect: entry.revision }) : ctx.kv.put(key, value));
-  const cur = ctx.kv.entry(key);
-  try {
-    await apply(cur);
-  } catch (err) {
-    const fresh = ctx.kv.entry(key);
-    if (fresh?.revision !== cur?.revision) {
-      try {
-        await apply(fresh);
-        return;
-      } catch (retryErr) {
-        return ctx.toast?.(retryErr.message ?? message, 'error');
-      }
-    }
-    ctx.toast?.(err.message ?? message, 'error');
-  }
+  await ctx.kv.put(key, value).catch((err) => ctx.toast?.(err.message ?? message, 'error'));
 }
 
 export function fieldEdit(ctx, { key, record, prop, message }) {
@@ -58,24 +43,7 @@ export function fieldEdit(ctx, { key, record, prop, message }) {
   };
 }
 
-/** Merge one field into the current record with a revision CAS; retry once against the freshest cache. */
+/** Change one field of the record: the owner merges it into the current value (an empty value removes it). */
 async function writeField(ctx, key, prop, value, message) {
-  const apply = (entry) => ctx.kv.put(key, { ...entry.value, [prop]: value }, { expect: entry.revision });
-  const cur = ctx.kv.entry(key);
-  if (!cur?.value) return ctx.toast?.(message, 'error');
-  try {
-    await apply(cur);
-  } catch (err) {
-    const fresh = ctx.kv.entry(key);
-    if (!fresh?.value) return ctx.toast?.(err.message ?? message, 'error');
-    if (fresh.revision !== cur.revision) {
-      try {
-        await apply(fresh);
-        return;
-      } catch (retryErr) {
-        return ctx.toast?.(retryErr.message ?? message, 'error');
-      }
-    }
-    ctx.toast?.(err.message ?? message, 'error');
-  }
+  await ctx.kv.put(key, { [prop]: value === undefined ? null : value }, { merge: true }).catch((err) => ctx.toast?.(err.message ?? message, 'error'));
 }

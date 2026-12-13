@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
+import { readRundown, writeRundown } from '../store.js';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
@@ -86,7 +87,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   bus.subscribe('event/rundown/error', (e) => errors.push(e));
 
   // The cue list, in the address grammar (format 2): one cue per mechanism under test.
-  await bus.kv.put('rundown/list/show', {
+  await writeRundown(bus.kv, {
     id: 'show',
     name: 'Show',
     items: [
@@ -123,7 +124,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
 
   // GO → cue-a: the parameter write, the publish and the command all happened, playhead on cue-a.
   // (Lyrics refuses a verse with no song loaded: the owner's handler is the answer, nothing is written.)
-  await assert.rejects(bus.kv.put('lyrics/index', 5), (err) => err.code === 400 && /no song/.test(err.message));
+  await assert.rejects(bus.kv.put('lyrics/index', 5), (err) => err.code === 'invalid' && /no song/.test(err.message));
   assert.notEqual(await bus.kv.fetch('lyrics/index'), -1);
   await go();
   const first = await live();
@@ -219,7 +220,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   assert.equal(count('probe/c'), probeC, 'the cancelled chain did not fire');
 
   // Taking an unknown cue is refused without moving the playhead (the reply is the report).
-  await assert.rejects(bus.kv.put('rundown/cue', 'nope'), (err) => err.code === 400 && /unknown cue/.test(err.message));
+  await assert.rejects(bus.kv.put('rundown/cue', 'nope'), (err) => err.code === 'invalid' && /unknown cue/.test(err.message));
   assert.equal((await live()).cue, 'cue-a');
 
   // A scheduled GO (startAt, the hub clock) fires at that instant, not on arrival, and replies once it has.
@@ -227,7 +228,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   await bus.request('rundown/@command/go', null, { parameters: `startAt=${at}`, timeout: 5000 });
   assert.ok(bus.now() >= at - 5, `the scheduled GO replied ${Math.round(at - bus.now())} ms early`);
   assert.equal((await live())?.cue, 'cue-b');
-  await assert.rejects(bus.request('rundown/@command/go', null, { parameters: `startAt=${bus.now() + 600_000}` }), (err) => err.code === 400);
+  await assert.rejects(bus.request('rundown/@command/go', null, { parameters: `startAt=${bus.now() + 600_000}` }), (err) => err.code === 'invalid');
   assert.equal((await live())?.cue, 'cue-b', 'a refused schedule moves nothing');
 
   // Reset; the engine registered its commands (GO has Space and g by default) and serves them.
@@ -270,7 +271,7 @@ test('rundown.add: another panel adds a cue with no Rundown panel open, built fr
   const manifest = (await bus.kv.fetch('catalog/rundown')).manifest;
   assert.deepEqual(manifest.contributes['shell.cueTarget'], { rundown: { request: 'rundown/@add' } }, 'the shell finds the request in the manifest');
 
-  await bus.kv.put('rundown/list/prep', { id: 'prep', name: 'Prep', items: [{ id: 'c-first', title: 'First', actions: [] }] });
+  await writeRundown(bus.kv, { id: 'prep', name: 'Prep', items: [{ id: 'c-first', title: 'First', actions: [] }] });
   await bus.kv.put('rundown/active', 'prep');
   // The Bible's verse item: its value fills the item's empty action.
   const a = await bus.request('rundown/@add', { item: 'bible.verse', value: 'jn 3,16-18', title: 'Ján 3,16-18' });
@@ -278,14 +279,23 @@ test('rundown.add: another panel adds a cue with no Rundown panel open, built fr
   assert.equal(a.title, 'Ján 3,16-18');
   // Inserted at a position; the payload's own actions replace the item's.
   const b = await bus.request('rundown/@add', { item: 'bible.verse', at: 0, actions: [{ address: 'bible/ref', value: 'ps 23' }] });
-  const list = await bus.kv.fetch('rundown/list/prep');
+  const list = await readRundown(bus.kv, 'prep');
   assert.deepEqual(list.items.map((c) => c.id), [b.id, 'c-first', a.id]);
-  assert.deepEqual(list.items[2], { id: a.id, title: 'Ján 3,16-18', actions: [{ op: 'set', key: 'bible/ref', value: 'jn 3,16-18' }] });
+  const { order, ...third } = list.items[2];
+  assert.deepEqual(third, { id: a.id, title: 'Ján 3,16-18', actions: [{ op: 'set', key: 'bible/ref', value: 'jn 3,16-18' }] });
+  assert.ok(list.items[0].order < list.items[1].order && list.items[1].order < order, 'each cue is a key of its own, placed by its order');
+  // One key per cue: a cue of a list that does not exist is refused; a deleted list takes its cues along.
+  await assert.rejects(bus.kv.put('rundown/list/nope/cues/c-1', { order: 1, actions: [] }), (err) => err.code === 'not-found');
+  await bus.kv.put(`rundown/list/prep/cues/${a.id}`, { title: 'Renamed' }, { merge: true });
+  assert.equal((await readRundown(bus.kv, 'prep')).items[2].title, 'Renamed', 'a merge changes the fields it names');
+  assert.deepEqual((await readRundown(bus.kv, 'prep')).items[2].actions, third.actions);
   assert.deepEqual(list.items[0].actions, [{ op: 'set', key: 'bible/ref', value: 'ps 23' }]);
   // An item no running extension contributes, and no rundown selected, are errors the shell toasts.
   await assert.rejects(bus.request('rundown/@add', { item: 'nobody.here', value: 1 }), /no cue item/);
   await bus.kv.put('rundown/active', '');
   await assert.rejects(bus.request('rundown/@add', { item: 'bible.verse', value: 'jn 1' }), /no rundown is selected/);
+  await bus.kv.delete('rundown/list/prep');
+  await until(async () => (await bus.kv.keys('rundown/list/prep/cues/*')).length === 0, { what: 'the cues of a deleted list gone' });
 });
 
 test('rundown files: lists live in files/rundown, at-end cues keep time, a looping list wraps, playlists are made', { timeout: 60_000 }, async (t) => {
@@ -295,7 +305,7 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
       // A file from before the start, and a list only the persisted KV still has (from before files): both come in.
       await fsp.mkdir(path.join(home, 'files', 'rundown'), { recursive: true });
       await fsp.writeFile(path.join(home, 'files', 'rundown', 'pre.rundown.json'), serializeRundown({ id: 'pre', name: 'From a file', items: [{ id: 'c-1', actions: [{ address: '$bus.probe/@fire/pre' }] }] }));
-      await writeState(home, { 'rundown/list/old': { id: 'old', name: 'Old', items: [] } });
+      await writeState(home, { 'rundown/list/old': { name: 'Old' } });
     },
   });
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
@@ -314,7 +324,7 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
   await until(async () => (await onDisk('old'))?.name === 'Old', { what: 'a KV-only list written out' });
 
   // An edit is written to the file; an upload is loaded; a deletion removes the file.
-  await bus.kv.put('rundown/list/pre', { id: 'pre', name: 'Renamed', loop: true, items: [] });
+  await bus.kv.put('rundown/list/pre', { name: 'Renamed', loop: true });
   await until(async () => (await onDisk('pre'))?.name === 'Renamed', { what: 'the edit in the file' });
   const text = serializeRundown({ id: 'up', name: 'Uploaded', items: [{ id: 'c-u', actions: [{ address: '$bus.probe/@fire/up' }] }] });
   assert.ok((await fetch(`http://127.0.0.1:${hub.port}/files/rundown/up.rundown.json`, { method: 'PUT', body: text, headers: { 'content-type': 'application/json' } })).ok);
@@ -323,7 +333,7 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
   await until(() => !fs.existsSync(path.join(dir, 'old.rundown.json')), { what: 'the file of a deleted list removed' });
 
   // "At its end" cues follow on their own length, timed from when each was due; a looping list wraps.
-  await bus.kv.put('rundown/list/loop', {
+  await writeRundown(bus.kv, {
     id: 'loop',
     name: 'Loop',
     loop: true,
@@ -363,7 +373,7 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
     return f?.items[0]?.media && f;
   }, { what: 'the media in the file' });
   assert.equal(picsFile.items[0].media, '/files/ograf/media/a.jpg');
-  assert.equal((await bus.kv.fetch(`rundown/list/${pics.id}`)).items[0].media, undefined, 'not in the KV record');
+  assert.equal((await readRundown(bus.kv, pics.id)).items[0].media, undefined, 'not in the KV record');
   assert.equal((await onDisk(made.id)).items[0].media, undefined, 'a cue that shows no file has none');
   const listed = async (media) => (await bus.request('rundown/@lists', { media })).items.filter((l) => l.name.startsWith('Zq ')).map((l) => `${l.name}:${l.cues}:${l.loop}:${l.url}`);
   assert.deepEqual(await listed(true), [`Zq Pics:1:true:/files/rundown/${pics.id}.rundown.json`]);
@@ -382,13 +392,13 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
   // A rename follows into the cues: a file renamed anywhere (here a rundown file a Playlist cue plays), and the
   // renamed rundown is the same list under its new id.
   const patch = (url, name) => fetch(`http://127.0.0.1:${hub.port}${url}`, { method: 'PATCH', body: JSON.stringify({ name }), headers: { 'content-type': 'application/json' } });
-  await bus.kv.put('rundown/list/plays', { id: 'plays', name: 'Plays', items: [{ id: 'c-p', title: `${made.id}.rundown.json`, actions: [{ address: 'ograf/src/data#playlist', value: `http://127.0.0.1:${hub.port}${made.url}?t=1` }] }] });
+  await writeRundown(bus.kv, { id: 'plays', name: 'Plays', items: [{ id: 'c-p', title: `${made.id}.rundown.json`, actions: [{ address: 'ograf/src/data#playlist', value: `http://127.0.0.1:${hub.port}${made.url}?t=1` }] }] });
   await until(async () => !!(await onDisk('plays')), { what: 'the playing list on disk' });
   assert.ok((await patch(made.url, 'zq-renamed.rundown.json')).ok);
   await until(async () => (await bus.kv.fetch('rundown/list/zq-renamed'))?.name === 'Zq Slides', { what: 'the renamed list under its new id' });
   await until(async () => (await bus.kv.fetch(`rundown/list/${made.id}`)) == null, { what: 'the old id gone' });
   const cue = await until(async () => {
-    const c = (await bus.kv.fetch('rundown/list/plays'))?.items[0];
+    const c = (await readRundown(bus.kv, 'plays'))?.items[0];
     return c?.actions[0].value.endsWith('/files/rundown/zq-renamed.rundown.json?t=1') && c;
   }, { what: 'the cue follows the rename' });
   assert.equal(cue.title, 'zq-renamed.rundown.json', 'a cue named after the file takes the new name');

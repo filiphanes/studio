@@ -97,7 +97,7 @@ test('browser windows: each machine runs its own instance and opens only its own
   }
   assert.doesNotMatch(a.log() + b.log(), /standing by/, 'no instance stands by');
   // A machine's status is its instance's alone.
-  await assert.rejects(bus.kv.put('browser-windows/a/status', { running: false }), (err) => err.code === 403 || err.code === 400);
+  await assert.rejects(bus.kv.put('browser-windows/a/status', { running: false }), (err) => err.code === 'read-only');
 
   // One window per machine, without a URL: opening one fails in its own machine's status, and only there.
   await bus.kv.put('config/browser-windows/stage', { name: 'Stage', machine: 'a', order: 0, url: '', mode: 'kiosk', browser: 'auto', auto: false });

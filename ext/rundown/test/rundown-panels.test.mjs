@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
+import { readRundown, split } from '../store.js';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
@@ -107,7 +108,7 @@ test(
     const hub = await startHub({
       seed: {
         'layout/rundown-test': { id: 'rundown-test', name: 'Rundown test', order: 9, tree: tree('rundown/rundown', 'shell/inspector') },
-        'rundown/list/show': {
+        ...Object.fromEntries(split({
           id: 'show',
           name: 'Show',
           items: [
@@ -146,7 +147,7 @@ test(
               ],
             },
           ],
-        },
+        })),
         'rundown/active': 'show',
       },
     });
@@ -233,9 +234,9 @@ test(
     // The Add cue row appends at the end and selects the new cue for the Inspector. A new cue has no title;
     // the list derives its name from the content (an empty cue is "Cue").
     await page1.eval(`document.querySelector('.rd-add').click()`);
-    await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.length === 7, { what: 'the Add cue row to append a cue' });
+    await until(async () => (await readRundown(bus.kv, 'show'))?.items?.length === 7, { what: 'the Add cue row to append a cue' });
     await until(() => page1.eval(`document.querySelectorAll('.rd-rows .rd-cue').length === 7`), { what: 'the new cue row' });
-    assert.equal((await bus.kv.fetch('rundown/list/show')).items[6].title, undefined, 'a new cue has no title');
+    assert.equal((await readRundown(bus.kv, 'show')).items[6].title, undefined, 'a new cue has no title');
     // The new cue is a note until it gets actions, and its name opens for typing; Escape keeps the derived name.
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[6]?.classList.contains('note')`), true, 'an empty cue is a note');
     await until(() => page1.eval(`document.activeElement?.matches('.rd-rows .rd-cue:nth-child(7) .rd-t input')`), { what: 'the new cue name open for typing' });
@@ -287,7 +288,7 @@ test(
       await page1.click(5, 5);
       await until(async () => !(await open()), { what: 'a press outside to close the context menu' });
     }
-    await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.[1]?.continue === 'follow', { what: 'the follow toggle to write' });
+    await until(async () => (await readRundown(bus.kv, 'show'))?.items?.[1]?.continue === 'follow', { what: 'the follow toggle to write' });
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].querySelector('.rd-follow')?.textContent`), '⟶', 'the row shows the auto-continue marker');
     // The Inspector shows "After this cue" as a segmented toggle, and the wait below it for a following cue.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].click()`);
@@ -308,7 +309,7 @@ test(
     assert.equal(await page1.eval(`document.querySelector('.rd-cue-form .sf-fields > .sc-field input[type=checkbox]')?.checked`), true, 'a cue without "enabled" shows its default');
     await page1.shot('01a-follow-on');
     await toggleFollow(false);
-    await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.[1]?.continue === 'manual', { what: 'the follow toggle off' });
+    await until(async () => (await readRundown(bus.kv, 'show'))?.items?.[1]?.continue === 'manual', { what: 'the follow toggle off' });
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[1].querySelector('.rd-follow')?.hidden`), true, 'the marker is hidden again');
     await page1.shot('01-rundown-mounted');
 
@@ -368,7 +369,7 @@ test(
     assert.equal(await page1.eval(`document.querySelector('.picker.ac')?.matches(':popover-open') === true`), true, 'the song dropdown survives the cue echo');
     // An edit is debounced and merged into the cue record by the shared form.
     await page1.eval(`(() => { const i = document.querySelector('.rd-action-b input.sc-input'); i.focus(); i.value = 'songs/test/two.txt'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.[1]?.actions?.[0]?.value === 'songs/test/two.txt', { what: 'the cue value write' });
+    await until(async () => (await readRundown(bus.kv, 'show'))?.items?.[1]?.actions?.[0]?.value === 'songs/test/two.txt', { what: 'the cue value write' });
     await page1.eval(`document.activeElement?.blur()`);
     await page1.shot('02-song-cue');
 
@@ -414,7 +415,7 @@ test(
     // A graphic data field goes through the same debounced merge: edit the label and let the queue write
     // it into that field's action.
     await page1.eval(`(() => { const i = [...document.querySelectorAll('.rd-action-b input')].find((x) => x.value === 'ALERT'); i.focus(); i.value = 'BREAKING'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.[2]?.actions?.find((action) => action.key === 'ograf/main/breaking-news/data/label')?.value === 'BREAKING', {
+    await until(async () => (await readRundown(bus.kv, 'show'))?.items?.[2]?.actions?.find((action) => action.key === 'ograf/main/breaking-news/data/label')?.value === 'BREAKING', {
       what: 'the graphic data write',
     });
     await page1.eval(`document.activeElement?.blur()`);
@@ -422,7 +423,7 @@ test(
     // Picking another graphic replaces the data fields with that graphic's schema defaults.
     await page1.eval(`(() => { const s = document.querySelector('.rd-action-b select'); s.value = 'title-card'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await until(async () => {
-      const actions = (await bus.kv.fetch('rundown/list/show'))?.items?.[2]?.actions ?? [];
+      const actions = (await readRundown(bus.kv, 'show'))?.items?.[2]?.actions ?? [];
       return actions.some((a) => a.key === 'ograf/main/breaking-news/graphic' && a.value === 'title-card') && actions.some((a) => a.key === 'ograf/main/breaking-news/data/title');
     }, { what: 'the new graphic data actions' });
 
@@ -448,7 +449,7 @@ test(
     };
     // An empty title is allowed: the list derives the name from the cue's content.
     await page1.eval(`(() => { const i = document.querySelector('.rd-cue-form > .sf-form > .sf-fields > .sc-field input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.[4]?.title === '', { what: 'the emptied cue title' });
+    await until(async () => (await readRundown(bus.kv, 'show'))?.items?.[4]?.title === '', { what: 'the emptied cue title' });
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[4].querySelector('.rd-t').textContent`), 'Cue', 'an emptied title falls back to the derived name');
     // Other extensions may register more items; these keep their relative order and Address stays last.
     const addOpts = await addMenuLabels();
@@ -485,10 +486,10 @@ test(
     await page1.eval(`document.querySelector('.rd-cue-form .sf-add').click()`);
     await until(() => page1.eval(menuOpen), { what: 'the Add menu' });
     await page1.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'Address').click()`);
-    await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.[4]?.actions?.length === 1, { what: 'the added action written' });
+    await until(async () => (await readRundown(bus.kv, 'show'))?.items?.[4]?.actions?.length === 1, { what: 'the added action written' });
     await until(() => page1.eval(`document.querySelectorAll('.rd-cue-form .sf-rep-row').length === 1`), { what: 'the added action row after the echo' });
     await page1.eval(`document.querySelector('.rd-cue-form .sf-rep-row .sf-del').click()`);
-    await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.[4]?.actions?.length === 0, { what: 'the removed action written' });
+    await until(async () => (await readRundown(bus.kv, 'show'))?.items?.[4]?.actions?.length === 0, { what: 'the removed action written' });
 
     // GO through the UI drives the engine: the playhead lands on the first cue, and the row shows on air.
     await page1.eval(`document.querySelector('.rd-go-hdr').click()`);
@@ -506,11 +507,7 @@ test(
     // A follow cue publishes its schedule on the hub clock: the on-air row carries the countdown sweep, offset
     // for a station that joins mid-wait (negative delay). Back cancels it everywhere; a tap on Reset does
     // nothing while a held press resets the playhead.
-    const listRec = await bus.kv.fetch('rundown/list/show');
-    await bus.kv.put('rundown/list/show', {
-      ...listRec,
-      items: listRec.items.map((x) => (x.id === 'cue-n' ? { ...x, continue: 'follow', postWait: 10000 } : x)),
-    });
+    await bus.kv.put('rundown/list/show/cues/cue-n', { continue: 'follow', postWait: 10000 }, { merge: true });
     await bus.kv.put('rundown/cue', 'cue-n');
     await until(
       async () => {
@@ -545,8 +542,8 @@ test(
       'name, loop and the default transition; the cues stay in the Rundown',
     );
     await page1.eval(`(() => { const c = document.querySelector('.rd-list-form input[type=checkbox]'); c.click(); })()`);
-    await until(async () => (await bus.kv.fetch('rundown/list/show'))?.loop === true, { what: 'Loop written' });
-    assert.equal((await bus.kv.fetch('rundown/list/show')).items.length, 7, 'the settings form leaves the cues alone');
+    await until(async () => (await readRundown(bus.kv, 'show'))?.loop === true, { what: 'Loop written' });
+    assert.equal((await readRundown(bus.kv, 'show')).items.length, 7, 'the settings form leaves the cues alone');
 
     // A station that joins mid-wait mounts the same countdown already part-way through (negative delay).
     await wait(1200);
@@ -615,8 +612,8 @@ test(
         { address: 'ograf/{channel}/cue/data/name', value: 'Ada' },
       ] });
     })()`);
-    await until(async () => (await bus.kv.fetch('rundown/list/show'))?.items?.length === 10, { what: 'the dropped cues' });
-    const dropped = (await bus.kv.fetch('rundown/list/show')).items;
+    await until(async () => (await readRundown(bus.kv, 'show'))?.items?.length === 10, { what: 'the dropped cues' });
+    const dropped = (await readRundown(bus.kv, 'show')).items;
     assert.equal(dropped[0].title, 'Third song', 'a cue dropped on a row lands there');
     assert.deepEqual(dropped[0].actions, [{ op: 'set', key: 'lyrics/song', value: 'songs/test/three.txt' }, { op: 'set', key: 'lyrics/index', value: 0 }]);
     const mediaCue = dropped.find((x) => x.actions?.[0]?.key === 'media/aux/file');
@@ -629,6 +626,22 @@ test(
     ]);
     const rowNames = await page1.eval(`[...document.querySelectorAll('.rd-rows .rd-cue .rd-t')].map((e) => e.textContent)`);
     assert.deepEqual([rowNames[0], ...rowNames.slice(-2)], ['Third song', 'Intro.mp4', 'Lower third'], 'dropped cues are named by their content');
+
+    // A move writes the moved cue's `order` alone (one key per cue): Alt+↓ on the first row puts it second, and
+    // its neighbours' keys stay as they were. Delete removes the cue's key.
+    const keyOf = (id) => `rundown/list/show/cues/${id}`;
+    const [first, second] = dropped;
+    const secondBefore = await bus.kv.fetchEntry(keyOf(second.id));
+    await page1.eval(`(() => { const row = document.querySelector('.rd-rows .rd-cue'); row.focus(); row.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true })); })()`);
+    await until(async () => (await readRundown(bus.kv, 'show'))?.items?.[1]?.id === first.id, { what: 'the moved cue in its new place' });
+    const moved = (await readRundown(bus.kv, 'show')).items;
+    assert.equal(moved[0].id, second.id);
+    assert.ok(moved[1].order > moved[0].order && moved[1].order < moved[2].order, 'its order lies between its new neighbours');
+    assert.deepEqual({ ...moved[1], order: undefined }, { ...first, order: undefined }, 'only its order changed');
+    assert.equal((await bus.kv.fetchEntry(keyOf(second.id))).revision, secondBefore.revision, 'its neighbour was not written');
+    await page1.eval(`(() => { const row = document.querySelectorAll('.rd-rows .rd-cue')[1]; row.focus(); row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })); })()`);
+    await until(async () => (await bus.kv.fetch(keyOf(first.id))) === undefined, { what: 'the removed cue key' });
+    assert.equal((await readRundown(bus.kv, 'show')).items.length, 9);
 
     // Zero console errors: hot panels must not throw.
     assert.deepEqual(page1.errors(), []);

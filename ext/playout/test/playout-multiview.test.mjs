@@ -40,9 +40,8 @@ function fakeKv() {
   const deliver = (key, value, revision) => {
     for (const w of watchers) if (matchKey(w.pattern, key)) queueMicrotask(() => w.fn(key, value, { operation: value === undefined ? 'DEL' : 'PUT', revision, updated: revision, initial: false }));
   };
-  const put = async (key, value, { expect } = {}) => {
-    if (expect === 0 && store.has(key)) throw new Error('key exists');
-    if (expect != null && expect !== 0 && (revs.get(key) ?? 0) !== expect) throw new Error('revision mismatch');
+  const put = async (key, value, { create } = {}) => {
+    if (create && store.has(key)) throw Object.assign(new Error(`${key} exists`), { code: 'exists' });
     store.set(key, structuredClone(value));
     const revision = ++rev;
     revs.set(key, revision);
@@ -101,7 +100,7 @@ async function startBackend(seed = {}) {
     now: () => Date.now(),
     publish: () => {},
     request: async (key) => {
-      throw Object.assign(new Error(`no responders for "${key}"`), { code: 503 });
+      throw Object.assign(new Error(`no responders for "${key}"`), { code: 'offline' });
     },
     subscribe: () => () => {},
     alive: () => Object.assign(() => {}, { ready: Promise.resolve() }), // no agents up: no ext/gst/<agent> record counts
@@ -377,11 +376,11 @@ test('backend multiview: composes every input into a dedicated channel and fits 
 test('backend grid: the argument is checked before anything is written', async () => {
   const b = await startBackend({ 'channel/playout/main': CHANNEL });
   try {
-    await assert.rejects(b.run('grid', { channel: 'nope', layout: '2x2', cells: [] }), (err) => err.code === 404);
-    await assert.rejects(b.run('grid', { channel: 'main', layout: '5x5', cells: [] }), (err) => err.code === 400 && /unknown layout/.test(err.message));
+    await assert.rejects(b.run('grid', { channel: 'nope', layout: '2x2', cells: [] }), (err) => err.code === 'not-found');
+    await assert.rejects(b.run('grid', { channel: 'main', layout: '5x5', cells: [] }), (err) => err.code === 'invalid' && /unknown layout/.test(err.message));
     await assert.rejects(
       b.run('grid', { channel: 'main', layout: '2x2', cells: [input('a'), input('b'), input('c'), input('d'), input('e')] }),
-      (err) => err.code === 400 && /has 4 cells/.test(err.message),
+      (err) => err.code === 'invalid' && /has 4 cells/.test(err.message),
     );
     // A route that reads the grid's own channel is a cycle and the command refuses the whole grid.
     await assert.rejects(

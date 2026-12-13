@@ -57,7 +57,7 @@ pub async fn add_control_service(m: Arc<Manager>, catalog: Arc<crate::catalog::C
             async move {
                 let id = id_of(&r);
                 if id.is_empty() {
-                    return Err(Failure::new(400, "the payload is the extension id"));
+                    return Err(Failure::new("invalid", "the payload is the extension id"));
                 }
                 match op {
                     "restart" => m.restart(&id).await?,
@@ -85,7 +85,7 @@ pub async fn add_control_service(m: Arc<Manager>, catalog: Arc<crate::catalog::C
             async move {
                 let id = id_of(&r);
                 if id.is_empty() {
-                    return Err(Failure::new(400, "the payload is the node id"));
+                    return Err(Failure::new("invalid", "the payload is the node id"));
                 }
                 if op == "admit" {
                     return Ok(c.admit(&id).await?);
@@ -102,13 +102,13 @@ pub async fn add_control_service(m: Arc<Manager>, catalog: Arc<crate::catalog::C
         async move {
             let id = id_of(&r);
             if id.is_empty() {
-                return Err(Failure::new(400, r#"the payload is { "id" }"#));
+                return Err(Failure::new("invalid", r#"the payload is { "id" }"#));
             }
             // The id comes from any client and becomes part of a key: exactly one chunk.
             if !is_key_chunk(&id) || id.contains('.') {
-                return Err(Failure::new(400, "the id must be one key chunk (no slashes, wildcards or spaces)"));
+                return Err(Failure::new("invalid", "the id must be one key chunk (no slashes, wildcards or spaces)"));
             }
-            let Some(layout) = built_in_layout(&id) else { return Err(Failure::new(404, "not a built-in layout")) };
+            let Some(layout) = built_in_layout(&id) else { return Err(Failure::new("not-found", "not a built-in layout")) };
             m.kv.put(&format!("layout/{id}"), &layout).await?;
             Ok(layout)
         }

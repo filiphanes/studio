@@ -62,7 +62,7 @@ export async function activate({ bus, params, commands, events, config, log, war
   await commands.registerAll({
     send: async (arg) => {
       const text = normalizeText(arg?.text, MAX_TEXT);
-      if (!text) throw Object.assign(new Error('message text is required'), { code: 400 });
+      if (!text) throw Object.assign(new Error('message text is required'), { code: 'invalid' });
       const now = bus.now();
       let id;
       do id = messageId(now, ++seq);

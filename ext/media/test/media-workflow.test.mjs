@@ -120,8 +120,8 @@ test('media transport keeps its position and restarts at the out point', { timeo
 
   // Invalid writes are refused by the owner (the reply is the report, nothing is written) and never reach
   // the live record; out-of-range numbers are clamped.
-  await assert.rejects(set('volume', 'loud'), (err) => err.code === 400 && /volume/.test(err.message));
-  await assert.rejects(set('position', null), (err) => err.code === 400 && /position/.test(err.message));
+  await assert.rejects(set('volume', 'loud'), (err) => err.code === 'invalid' && /volume/.test(err.message));
+  await assert.rejects(set('position', null), (err) => err.code === 'invalid' && /position/.test(err.message));
   assert.equal(await bus.kv.fetch('media/program/volume'), undefined, 'nothing was written');
   const unchanged = await live();
   assert.equal(unchanged.volume, 100);
@@ -154,8 +154,8 @@ test('media transport keeps its position and restarts at the out point', { timeo
   await changed((l) => l.blank === false && l.paused === false && Math.abs(l.position - 2) < 0.02);
   await assert.rejects(bus.request('media/@command/stop', { channel: 'nope' }), /unknown media channel/);
   // The manifest declares the command's input: a wrongly typed argument is refused before the handler runs.
-  await assert.rejects(bus.request('media/@command/stop', 42), (err) => err.code === 400 && /invalid argument/.test(err.message));
-  await assert.rejects(bus.request('media/@command/stop', { channel: 7 }), (err) => err.code === 400);
+  await assert.rejects(bus.request('media/@command/stop', 42), (err) => err.code === 'invalid' && /invalid argument/.test(err.message));
+  await assert.rejects(bus.request('media/@command/stop', { channel: 7 }), (err) => err.code === 'invalid');
 });
 
 test('channels are instances: restored from state, added and removed by KV writes', { timeout: 30_000 }, async (t) => {

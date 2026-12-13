@@ -211,7 +211,7 @@ export async function activate({ bus, kv, params, commands, events, config, file
 
   const start = () => {
     if (recording) return snapshot();
-    if (playing || playStopping) throw Object.assign(new Error('stop playback before recording'), { code: 409 });
+    if (playing || playStopping) throw Object.assign(new Error('stop playback before recording'), { code: 'busy' });
     recorded = [];
     seq = 0;
     epoch++;
@@ -299,10 +299,10 @@ export async function activate({ bus, kv, params, commands, events, config, file
   };
 
   const play = () => {
-    if (recording) throw Object.assign(new Error('stop recording before playing'), { code: 409 });
-    if (playStopping) throw Object.assign(new Error('playback is stopping'), { code: 409 });
+    if (recording) throw Object.assign(new Error('stop recording before playing'), { code: 'busy' });
+    if (playStopping) throw Object.assign(new Error('playback is stopping'), { code: 'busy' });
     if (playing) return snapshot();
-    if (!recorded.length) throw Object.assign(new Error('nothing recorded to play'), { code: 409 });
+    if (!recorded.length) throw Object.assign(new Error('nothing recorded to play'), { code: 'busy' });
 
     playStartedAt = bus.now();
     playEndedAt = null;
@@ -319,8 +319,8 @@ export async function activate({ bus, kv, params, commands, events, config, file
   };
 
   const clear = (arg) => {
-    if (recording) throw Object.assign(new Error('stop recording before clearing'), { code: 409 });
-    if (playing || playStopping) throw Object.assign(new Error('stop playback before clearing'), { code: 409 });
+    if (recording) throw Object.assign(new Error('stop recording before clearing'), { code: 'busy' });
+    if (playing || playStopping) throw Object.assign(new Error('stop playback before clearing'), { code: 'busy' });
 
     const query = typeof arg?.query === 'string' ? arg.query.trim().toLowerCase() : '';
     if (!query) {
@@ -372,7 +372,7 @@ export async function activate({ bus, kv, params, commands, events, config, file
   };
 
   const save = async () => {
-    if (!recorded.length) throw Object.assign(new Error('nothing recorded to save'), { code: 409 });
+    if (!recorded.length) throw Object.assign(new Error('nothing recorded to save'), { code: 'busy' });
     const now = bus.now();
     const stamp = new Date(now).toISOString().replace(/[:.]/g, '-');
     const file = `recordings/${stamp}-${epoch}-${++saveSeq}.json`;

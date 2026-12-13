@@ -2,9 +2,9 @@
  * The Inspector's editor of a rundown cue (`"contributes": { "shell.inspector": … }`, kind `rundown.cue`): the cue
  * selected in the Rundown panel of the same layout. Mounted by the shell's Inspector as a view of this extension.
  *
- * The cue's own fields are the form of its declared schema (the manifest's `rundown/list/*` → `$defs.cue`, the same
- * recordForm the KV Browser and the Inspector's record editor build): a new field in the manifest shows up here
- * without code. Only `id` stays out; `enabled` is a checkbox, `continue` a
+ * The cue's own fields are the form of its declared schema (the manifest's `rundown/list/*\/cues/*`, the same recordForm
+ * the KV Browser and the Inspector's record editor build): a new field in the manifest shows up here without code.
+ * Only `order` stays out (the Rundown panel's drag sets it); `enabled` is a checkbox, `continue` a
  * segmented toggle (Wait for GO | Continue, also in the Rundown row's menu) and the wait shows below it while the
  * cue continues automatically (`x-ui.visibleWhen`). Two fields are
  * widgets this editor supplies (`x-ui.widget`): `cueDuration` (empty falls back to the media file's length) and
@@ -24,8 +24,8 @@
  * its contributor marks `duration: "media"`), which the field shows as its placeholder.
  * Incomplete actions (an action its contributor marks `required` with no value yet) carry a ⚠ in both views.
  * A text field whose schema names a search endpoint (`x-ui.suggest`) autocompletes from its owner.
- * Value edits go through the fetch-merge-put queue in common.js; nothing here fires except GO-this-cue, which
- * writes the parameter rundown/cue.
+ * Value edits go through the fetch-modify-merge queue in common.js (only the cue's key, only the fields that changed);
+ * nothing here fires except GO-this-cue, which writes the parameter rundown/cue.
  *
  * The body re-renders only when the cue's *structure* changes (selection, the actions' addresses, the values a
  * dynamic schema depends on); value changes flow through explicit set() calls (the OGraf Inspector pattern) so typing
@@ -50,13 +50,13 @@ export function mount(el, ctx) {
   const selection = cueSelection(ctx);
 
   const activeId = van.state(null);
-  const record = van.state(null); // the active list record (KV rundown/list/<id>)
+  const record = van.state(null); // the active list with its cues (common.js watchRundowns)
   const selId = van.state(selection.get().cueId ?? null);
   const engineDown = van.state(!ctx.backend.online);
   const status = div({ class: 'visually-hidden', role: 'status' });
   let formKey = '';
   let syncFns = [];
-  let offList = null;
+  let lists = [];
   let disposed = false;
   // Schema an extension supplies for a dynamic action (`x-ui.remote`), keyed by the action and the cue
   // snapshot it was resolved against. Several dynamic actions can be open at once.
@@ -66,16 +66,8 @@ export function mount(el, ctx) {
 
   const now = () => record.val?.items?.find((x) => x.id === selId.val) ?? null;
 
-  // ── mutations: every edit is a read-modify-write of the list through the queue (common.js) ──
-  const mutateCue = (fn) => {
-    const id = selId.val;
-    R.mutate(activeId.val, (rec) => {
-      const x = rec.items?.find((y) => y.id === id);
-      if (!x) return null; // the cue vanished elsewhere: decline the write
-      const out = fn(x);
-      return out === false ? null : rec;
-    });
-  };
+  // ── mutations: every edit is a read-modify-write of the cue's key through the queue (common.js) ──
+  const mutateCue = (fn) => R.cue.edit(activeId.val, selId.val, (x) => (fn(x) === false ? null : x));
   // The actions are items of the form's generic list; each row's widget registers how to edit its action, so an
   // edit goes through the form (its value stays in step for a reorder or removal right after) and then the queue.
   let actionEditors = new Map(); // index → (fn: action → action)
@@ -93,17 +85,13 @@ export function mount(el, ctx) {
   const flushNow = () => {
     for (const [key, entry] of [...pendingEdits]) {
       pendingEdits.delete(key);
-      R.mutate(entry.listId, (rec) => {
-        const j = rec.items?.findIndex((x) => x.id === entry.cueId) ?? -1;
-        if (j < 0) return null;
-        let cue = rec.items[j];
+      R.cue.edit(entry.listId, entry.cueId, (cue) => {
         for (const { segments, value } of entry.edits.values()) {
           // An edit inside one action is dropped when that action is gone; the whole list (an add, a move) always applies.
           if (segments[0] === 'actions' && segments.length > 1 && !cue.actions?.[segments[1]]) continue;
           cue = applyAtPath(cue, segments, value);
         }
-        rec.items[j] = cue;
-        return rec;
+        return cue;
       });
     }
   };
@@ -135,20 +123,19 @@ export function mount(el, ctx) {
   };
 
   /**
-   * The cue's declared schema: the items of the list record (`rundown/list/*`), as a self-contained root (its
-   * `$defs` travel along) so recordForm resolves `$ref`s and validates against the cue, not the list.
+   * The cue's declared schema (`rundown/list/*\/cues/*`), as a self-contained root (its `$defs` travel along) so
+   * recordForm resolves `$ref`s.
    */
   const cueRoots = new WeakMap(); // entry root → cue root (stable per manifest, so the form's validator memo holds)
   const cueSchema = () => {
-    const hit = schemaFor(`rundown/list/${activeId.val}`);
+    const hit = schemaFor(`rundown/list/${activeId.val}/cues/${selId.val}`);
     const root = hit?.root; // the entry's root carries the resolved $defs (with their derived catalog keys)
-    const items = root?.properties?.items?.items;
-    if (!items) return null;
-    if (!cueRoots.has(root)) cueRoots.set(root, { ...deref(items, root), $defs: root.$defs });
+    if (!root) return null;
+    if (!cueRoots.has(root)) cueRoots.set(root, { ...deref(hit.schema, root), $defs: root.$defs });
     return { root: cueRoots.get(root), extId: hit.extId };
   };
-  // The id is internal: the cue is the one selected in the Rundown.
-  const ELSEWHERE = new Set(['id']);
+  // The id is internal (the cue is the one selected in the Rundown) and so is its place (the Rundown's drag).
+  const ELSEWHERE = new Set(['id', 'order']);
 
   // ── action types: every extension registers its cue items in KV; Address is always last ──
   const actionKinds = () => [
@@ -523,18 +510,19 @@ export function mount(el, ctx) {
     syncHeaderState();
   });
 
-  const watchList = (id) => {
-    offList?.();
-    offList = null;
-    record.val = null;
-    formKey = '';
-    if (typeof id === 'string' && id) offList = ctx.kv.watch(`rundown/list/${id}`, (_k, v) => ((record.val = v ?? null), onRecord()));
+  const showList = () => {
+    record.val = lists.find((l) => l.id === activeId.val) ?? null;
     onRecord(); // never leave a deleted or not-yet-loaded list showing the previous cue
   };
+  const offLists = R.watch((next) => {
+    lists = next;
+    showList();
+  });
   ctx.kv.watch('rundown/active', (_k, v) => {
     activeId.val = typeof v === 'string' ? v : null;
     pendingFocus = -1;
-    watchList(activeId.val);
+    formKey = '';
+    showList();
   });
   const offSel = selection.on((s) => {
     selId.val = s.cueId ?? null;
@@ -562,6 +550,6 @@ export function mount(el, ctx) {
     offCues();
     offSchemas();
     offSel();
-    offList?.();
+    offLists();
   };
 }

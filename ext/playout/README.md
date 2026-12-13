@@ -390,7 +390,7 @@ A text input has no sound (a layer still gets silence at `in=<i>=a`). Editing an
 producer, so a text change is a take rather than a live property.
 
 **Invalid options** throw `GraphError` code `invalid`. A client write to an output or input record is checked
-by `writeProblem` (`server/interface.js`), so it is refused with a 400 reply that names the problem and nothing is
+by `writeProblem` (`server/interface.js`), so it is refused with an `invalid` reply that names the problem and nothing is
 written; a record that is already stored (from an older build, or written by a
 foreign client) still fails only its graph, and its status record carries the message and state `error`.
 

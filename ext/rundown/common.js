@@ -11,8 +11,9 @@ import { contributions, onExtensionsChange } from '@studio/extensions';
 import { ownText } from '@studio/i18n';
 import { commandIdOf, matchKey } from '@studio/keyexpr';
 import { formatDuration as formatTime, parseDuration as parseTime } from '@studio/schema-form';
-import { addressKind, isValidAddress, normalizeList, opOf } from './address.js';
+import { addressKind, isValidAddress, normalizeAction, normalizeList, opOf } from './address.js';
 import { addressOfAction, cueFromDrop, cueItemsFrom, firstChannel, hintFor, mediaOfCue, newCueId } from './cues.js';
+import { assemble, cueKey, cueOf, cueValue, LIST, listKey, listOf, orderAt, patchOf, renumber, same, split } from './store.js';
 
 // Cue items (what extensions contribute to the Add menu), cue building and naming hints: cues.js, shared with the backend.
 export { addressKind, addressOfAction, cueFromDrop, cueItemsFrom, hintFor, isValidAddress, mediaOfCue, newCueId, opOf };
@@ -184,6 +185,51 @@ export function cueSelection(ctx) {
   };
 }
 
+/**
+ * Every rundown as one record, from its keys (store.js): `fn(lists)` with [{ id, name, …, items: [{ id, order, …cue }] }]
+ * by name, whenever a list changes (one watch of `rundown/list/**`). A change that leaves a list as it was (an edit of this station echoing back,
+ * already made to the record in place) is not reported, so the rows keep their nodes (focus, scroll). Returns off(),
+ * with `ready` once both watches have replayed.
+ */
+export function watchRundowns(ctx, fn) {
+  const fields = new Map(); // list id → its own fields
+  const cues = new Map(); // list id → Map(cue id → value)
+  const built = new Map(); // list id → the record last reported
+  const dirty = new Set();
+  const byName = (a, b) => String(a.name ?? a.id).localeCompare(String(b.name ?? b.id), undefined, { numeric: true });
+  const report = () => {
+    let changed = false;
+    for (const id of dirty) {
+      const next = fields.has(id) ? normalizeList(assemble(id, fields.get(id), cues.get(id) ?? [])) : null; // actions in the current shape
+      const cur = built.get(id);
+      if (next ? cur && same(cur, next) : !cur) continue;
+      if (next) built.set(id, next);
+      else built.delete(id);
+      changed = true;
+    }
+    dirty.clear();
+    if (changed) fn([...built.values()].sort(byName));
+  };
+  const onKey = (key, value) => {
+    const list = listOf(key);
+    const cue = list ? null : cueOf(key);
+    const id = list ?? cue?.list;
+    if (!id) return;
+    if (list) value == null ? fields.delete(id) : fields.set(id, value);
+    else {
+      const map = cues.get(id) ?? cues.set(id, new Map()).get(id);
+      if (value == null) map.delete(cue.cue);
+      else map.set(cue.cue, value);
+    }
+    if (!dirty.size) queueMicrotask(report);
+    dirty.add(id);
+  };
+  const watch = ctx.kv.watch(`${LIST}**`, onKey); // the lists and their cues
+  const off = () => watch();
+  off.ready = watch.ready.then(report);
+  return off;
+}
+
 export function rundown(ctx) {
   ctx.ui.injectCss('rundown-panels', CSS);
   // Reads from other extensions (a dynamic schema, an import) are requests to the endpoints they declare.
@@ -210,7 +256,7 @@ export function rundown(ctx) {
   };
   // Contributors' catalogs load with their manifests (public/extensions.js), which reports it as a change.
   ctx.addDisposer(onExtensionsChange((_id, change) => (change.manifest || change.state) && cuesChanged()));
-  const cues = {
+  const cueItems = {
     list: () => (cueCache ??= cueItemsFrom(contributions('rundown.cue'), { channelOf, titleOf })),
     /** What extensions offer to import as whole lists (`"contributes": { "rundown.import": … }`). */
     imports: () =>
@@ -223,39 +269,75 @@ export function rundown(ctx) {
       return () => cueSubs.delete(fn);
     },
   };
-  // Read-modify-write one list through a queue, always from the bucket (not the watch cache), as a
-  // compare-and-set: two quick saves — or two stations — must not overwrite each other with an older copy.
-  // A put is only on its way when it resolves, so the next read can still be the list before it: the
-  // revision check turns that into a retry instead of a lost cue.
+  // Every edit is a write of the keys it changes (store.js): a cue's fields as a merge, a move its `order` alone.
+  // A read-modify-write of one cue goes through a queue, from the storage (not the watch cache), so two quick edits
+  // from this station never overwrite each other with an older copy.
+  const failed = (err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error');
   let queue = Promise.resolve();
-  const mutate = (id, fn) => {
-    queue = queue
-      .then(async () => {
-        if (typeof id !== 'string' || !id) return;
-        const key = `rundown/list/${id}`;
-        for (let attempt = 1; ; attempt++) {
-          const entry = await ctx.kv.fetchEntry(key).catch(() => null);
-          const rec = normalizeList(entry?.value) ?? { id, name: String(id), items: [] };
-          const out = fn(rec);
-          if (!out) return;
-          try {
-            await ctx.kv.put(key, out, { expect: entry?.revision || 0 });
-            return;
-          } catch (err) {
-            if (err?.code !== 409 || attempt >= 10) throw err;
-            await new Promise((resolve) => setTimeout(resolve, 25 * attempt));
-          }
-        }
-      })
-      .catch((err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error'));
-    return queue;
+  const queued = (fn) => (queue = queue.then(fn).catch(failed));
+  const write = (key, value, opts) => (value === undefined ? ctx.kv.delete(key) : ctx.kv.put(key, value, opts)).catch(failed);
+  const cues = {
+    /** Merge `patch` into one cue (a field set to null is removed). */
+    patch: (list, id, patch) => write(cueKey(list, id), patch, { merge: true }),
+    /** `fn(cue)` → the cue as it should be (or null to leave it): only the fields it changes are written. */
+    edit: (list, id, fn) =>
+      queued(async () => {
+        const key = cueKey(list, id);
+        const before = (await ctx.kv.fetchEntry(key).catch(() => null))?.value;
+        if (!before) return; // the cue was removed elsewhere
+        const cue = structuredClone(before);
+        if (Array.isArray(cue.actions)) cue.actions = cue.actions.map(normalizeAction); // an older action shape is written in the current one
+        const after = fn(cue);
+        const patch = after && patchOf(before, after);
+        if (patch) await ctx.kv.put(key, patch, { merge: true });
+      }),
+    remove: (list, id) => write(cueKey(list, id), undefined),
+    /**
+     * Insert `cue` (with its id) at index `at` of `items` (the list's cues in order, without it; −1 appends). When no
+     * `order` fits between its neighbours any more, the list is numbered again first. The cue goes into `items` at
+     * once, so a second insert before the echo places itself after it.
+     */
+    insert: (list, items, cue, at = -1) => {
+      const i = at < 0 ? items.length : Math.min(at, items.length);
+      const done = place(list, items.slice(), cue, i, { create: true });
+      items.splice(i, 0, cue);
+      return done;
+    },
+    /** Move the cue at index `at` of `items` (the list's cues in their new order): its `order` alone is written. */
+    move: (list, items, at) => place(list, items.filter((_, i) => i !== at), items[at], at, { merge: true }),
+  };
+  async function place(list, others, cue, at, opts) {
+    let order = orderAt(others, at);
+    if (order == null) {
+      const numbered = renumber(others);
+      const moved = others.filter((c, i) => c.order !== numbered[i].order);
+      others.forEach((c, i) => (c.order = numbered[i].order)); // the local copies too
+      await Promise.all(moved.map((c) => write(cueKey(list, c.id), { order: c.order }, { merge: true })));
+      order = orderAt(others, at);
+    }
+    cue.order = order; // the local copy too, so the echo leaves the rows as they are
+    return write(cueKey(list, cue.id), opts.merge ? { order } : { ...cueValue(cue), order }, opts);
+  }
+  const lists = {
+    /** Merge `patch` into a list's own fields (name, loop, transition…). */
+    patch: (list, patch) => write(listKey(list), patch, { merge: true }),
+    /** A new list of `items` (cues with ids): its key, then its cues'. */
+    create: async (id, name, items = []) => {
+      const [[key, value], ...rest] = split({ id, name, items });
+      await ctx.kv.put(key, value, { create: true });
+      await Promise.all(rest.map(([k, v]) => ctx.kv.put(k, v, { create: true })));
+    },
+    /** Delete a list: its owner deletes its cues along. */
+    remove: (list) => write(listKey(list), undefined),
   };
   return {
     request,
-    mutate,
-    cues,
+    cue: cues,
+    list: lists,
+    watch: (fn) => watchRundowns(ctx, fn),
+    cues: cueItems,
     /** The cue a dropped payload names (ui-kit's `cueDrop`), or null when it names no cue item. */
-    cueFrom: (payload) => cueFromDrop(payload, { items: cues.list(), channelOf }),
+    cueFrom: (payload) => cueFromDrop(payload, { items: cueItems.list(), channelOf }),
   };
 }
 

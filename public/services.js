@@ -16,20 +16,21 @@
  *   replyError(replyError)                           the Error an error reply carries
  *
  * Replies are JSON (raw bytes as application/octet-stream); a failure is a Zenoh error reply whose payload is
- * { message, code } (code: an HTTP-style status). Every server of a key receives each request (two renderer pages
+ * { message, code } (code: a string of codes.js; a handler's Error with another code answers `failed`). Every server of a key receives each request (two renderer pages
  * both execute) and the first reply wins.
  */
 import { ConsolidationMode } from './zenoh.js';
 import { decode, encodePayload, JSON_ENCODING } from './payload.js';
 import { isValidKey } from './keyexpr.js';
+import { codeOf } from './codes.js';
 
 const te = new TextEncoder();
 
-/** The Error a Zenoh error reply carries: { message, code } from a studio service, else its text (code 500). */
+/** The Error a Zenoh error reply carries: { message, code } from a studio service, else its text (`failed`). */
 export function replyError(err) {
   const v = decode(err.payload().toBytes(), err.encoding());
-  if (v && typeof v === 'object' && typeof v.message === 'string') return Object.assign(new Error(v.message), { code: Number(v.code) || 500 });
-  return Object.assign(new Error(typeof v === 'string' && v ? v : 'request failed'), { code: 500 });
+  if (v && typeof v === 'object' && typeof v.message === 'string') return Object.assign(new Error(v.message), { code: codeOf(v.code) });
+  return Object.assign(new Error(typeof v === 'string' && v ? v : 'request failed'), { code: 'failed' });
 }
 
 // The admin space is served under …/queryable/**, so it never answers for a key with a verbatim chunk: those
@@ -223,7 +224,7 @@ export class Services {
           await query.reply(replyKey, body, { encoding });
         },
         async (err) => {
-          const code = Number.isInteger(err?.code) ? err.code : 500;
+          const code = codeOf(err?.code);
           const message = err?.message ?? String(err);
           await query.replyErr(te.encode(JSON.stringify({ message, code })), { encoding: JSON_ENCODING });
         },

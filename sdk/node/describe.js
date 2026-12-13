@@ -185,7 +185,7 @@ export function describe(dir, manifest, { id, backendEntry = '' } = {}) {
  * (the node is ready; the token goes with the process).
  */
 export function serveDescription(bus, id, self) {
-  const notFound = (what) => Object.assign(new Error(`${what} not found`), { code: 404 });
+  const notFound = (what) => Object.assign(new Error(`${what} not found`), { code: 'not-found' });
   const stops = [
     bus.serve(`${id}/@info`, () => self.info()),
     bus.serve(`${id}/@manifest`, () => self.manifest()),

@@ -68,11 +68,13 @@ test('coerce: types, rounding and clamping are corrected, blocking violations re
   assert.deepEqual(coerce(null, { type: ['string', 'null'] }).errors, []);
 });
 
-test('setOptions: delete and expect from a set request selector', () => {
-  assert.deepEqual(setOptions(''), { delete: false, expect: null });
-  assert.deepEqual(setOptions('delete'), { delete: true, expect: null });
-  assert.deepEqual(setOptions('expect=123;delete'), { delete: true, expect: '123' });
-  assert.deepEqual(setOptions('expect=0'), { delete: false, expect: '0' });
+test('setOptions: delete, merge and create from a set request selector; any other parameter is unsupported', () => {
+  assert.deepEqual(setOptions(''), { delete: false, merge: false, create: false });
+  assert.deepEqual(setOptions('delete'), { delete: true, merge: false, create: false });
+  assert.deepEqual(setOptions('merge;lead=ab12'), { delete: false, merge: true, create: false });
+  assert.deepEqual(setOptions('create&lead=ab12'), { delete: false, merge: false, create: true });
+  assert.throws(() => setOptions('expect=0'), (err) => err.code === 'unsupported');
+  assert.throws(() => setOptions('delete;merge'), (err) => err.code === 'invalid');
 });
 
 test('params: replay is initial, requests are applied in order, own writes are marked', async () => {
@@ -117,7 +119,7 @@ test('params: a request is coerced to the schema, or refused before anything is 
   await params.start();
   assert.deepEqual(await params.request('demo/ch1/level', 3), { ok: true, value: 1, revision: kv.revs.get('demo/ch1/level') });
   await params.request('demo/mode', 'a');
-  await assert.rejects(params.request('demo/mode', 'z'), (err) => err.code === 400 && /invalid value/.test(err.message));
+  await assert.rejects(params.request('demo/mode', 'z'), (err) => err.code === 'invalid' && /invalid value/.test(err.message));
   assert.deepEqual(seen, [
     ['demo/ch1/level', 1],
     ['demo/mode', 'a'],
@@ -132,7 +134,7 @@ test('params: keys outside the id are refused, keys without a handler are writte
   const params = createParams({ id: 'demo', kv, properties: { 'demo/live': { type: 'object' } } });
   params.on('demo/index', () => {});
   await params.start();
-  await assert.rejects(params.request('other/x', 1), (err) => err.code === 400);
+  await assert.rejects(params.request('other/x', 1), (err) => err.code === 'invalid');
   await params.request('demo/list', { items: [{ id: 'a' }] });
   assert.deepEqual(params.get('demo/list'), { items: [{ id: 'a' }] });
   assert.deepEqual(kv.store.get('demo/list'), { items: [{ id: 'a' }] });
@@ -147,10 +149,10 @@ test('params: a throwing handler refuses the request and keeps the previous valu
   const { events, sink } = collect();
   const params = createParams({ id: 'demo', kv, events: sink, properties: {}, warn: () => {} });
   params.on('demo/level', (value) => {
-    if (value === 0.7) throw Object.assign(new Error('nope'), { code: 409 });
+    if (value === 0.7) throw Object.assign(new Error('nope'), { code: 'busy' });
   });
   await params.start();
-  await assert.rejects(params.request('demo/level', 0.7), (err) => err.code === 409 && /nope/.test(err.message));
+  await assert.rejects(params.request('demo/level', 0.7), (err) => err.code === 'busy' && /nope/.test(err.message));
   assert.equal(kv.store.get('demo/level'), 0.5);
   assert.equal(params.get('demo/level'), 0.5);
   assert.deepEqual(events, []);
@@ -199,19 +201,23 @@ test('params: read-only keys refuse requests; the owner writes them', async () =
   p.update({ text: 'owner' });
   await settle();
   assert.equal(kv.store.get('demo/live').text, 'owner');
-  await assert.rejects(params.request('demo/live', { text: 'client' }), (err) => err.code === 403);
+  await assert.rejects(params.request('demo/live', { text: 'client' }), (err) => err.code === 'read-only');
   assert.equal(kv.store.get('demo/live').text, 'owner');
 });
 
-test('params: expect names the revision a request must find', async () => {
+test('params: create refuses a key that holds a value, merge patches the current value, every set is a write', async () => {
   const kv = fakeKv();
   const params = createParams({ id: 'demo', kv, properties: {} });
   await params.start();
-  const first = await params.request('demo/rec', { a: 1 }, { expect: '0' });
-  await assert.rejects(params.request('demo/rec', { a: 2 }, { expect: '0' }), (err) => err.code === 409);
-  await params.request('demo/rec', { a: 2 }, { expect: first.revision });
-  await assert.rejects(params.request('demo/rec', { a: 3 }, { expect: first.revision }), (err) => err.code === 409);
-  assert.deepEqual(kv.store.get('demo/rec'), { a: 2 });
+  await params.request('demo/rec', { a: 1, b: { c: 1 } }, { create: true });
+  await assert.rejects(params.request('demo/rec', { a: 2 }, { create: true }), (err) => err.code === 'exists');
+  const merged = await params.request('demo/rec', { a: null, b: { d: 2 } }, { merge: true });
+  assert.deepEqual(merged.value, { b: { c: 1, d: 2 } });
+  assert.deepEqual(kv.store.get('demo/rec'), { b: { c: 1, d: 2 } });
+  await assert.rejects(params.request('demo/rec', [1], { merge: true }), (err) => err.code === 'invalid');
+  const once = await params.request('demo/rec', { b: { c: 1, d: 2 } });
+  const twice = await params.request('demo/rec', { b: { c: 1, d: 2 } });
+  assert.notEqual(once.revision, twice.revision, 'the same value again is a new write');
 });
 
 test('params: the set queryable is declared after the replay, and parses its selector', async () => {
@@ -263,7 +269,7 @@ test('channels: seed only when none exist, watch replays and follows', async () 
     ['main', null],
   ]);
   assert.deepEqual(inst.list(), [['b', { name: 'B' }]]);
-  await assert.rejects(inst.put('no spaces', {}), (err) => err.code === 400);
+  await assert.rejects(inst.put('no spaces', {}), (err) => err.code === 'invalid');
 });
 
 test('channels: async listeners run one change at a time, in order', async () => {
@@ -294,11 +300,11 @@ test('channels: a removed channel takes its parameters with it; a listener can r
   await params.start();
   const inst = createChannels({ id: 'demo', kv, params });
   inst.watch((id, config, meta) => {
-    if (id === 'keep' && config === undefined && !meta.initial) throw Object.assign(new Error('still in use'), { code: 409 });
+    if (id === 'keep' && config === undefined && !meta.initial) throw Object.assign(new Error('still in use'), { code: 'busy' });
   });
   await inst.ready();
   await inst.request('channel/demo/a', undefined);
-  await assert.rejects(inst.request('channel/demo/keep', undefined), (err) => err.code === 409);
+  await assert.rejects(inst.request('channel/demo/keep', undefined), (err) => err.code === 'busy');
   assert.equal(kv.store.has('demo/a/file'), false);
   assert.equal(kv.store.has('demo/a/volume'), false);
   assert.equal(params.get('demo/a/file'), undefined);
@@ -325,7 +331,7 @@ test('channels: an invalid record is refused against the manifest schema', async
   inst.watch((instanceId, config) => seen.push([instanceId, config]));
   await inst.ready();
   await inst.request('channel/demo/main', { name: 'Main', width: 1920 });
-  await assert.rejects(inst.request('channel/demo/main', { name: 'Main', width: 'wide' }), (err) => err.code === 400);
+  await assert.rejects(inst.request('channel/demo/main', { name: 'Main', width: 'wide' }), (err) => err.code === 'invalid');
   assert.deepEqual(kv.store.get('channel/demo/main'), { name: 'Main', width: 1920 });
   assert.deepEqual(seen, [['main', { name: 'Main', width: 1920 }]]);
 });

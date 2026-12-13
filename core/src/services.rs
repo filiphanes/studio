@@ -5,8 +5,8 @@
 //! public/services.js `@endpoints`). Nothing else is announced, and nothing is counted. The endpoints serve from
 //! `Service::new`; the name follows with `Service::name`, so a service can answer before it says it is up.
 //!
-//! Replies are JSON; a failure is a Zenoh error reply whose payload is { message, code } (code: an HTTP-style
-//! status). Every queryable serves broadcast-style: all matching endpoints receive a request, the first reply wins.
+//! Replies are JSON; a failure is a Zenoh error reply whose payload is { message, code } (code: one of the words in
+//! public/codes.js; only the HTTP gateway turns it into a status). Every queryable serves broadcast-style: all matching endpoints receive a request, the first reply wins.
 use crate::payload;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
@@ -16,20 +16,54 @@ use std::sync::{Arc, Mutex};
 use zenoh::bytes::Encoding;
 use zenoh::query::Query;
 
-/// A service error: an HTTP-style code and a message.
+/// The error codes of the bus and their HTTP statuses (public/codes.js is the same table).
+pub const CODES: &[(&str, u16)] = &[
+    ("invalid", 400),
+    ("unsupported", 400),
+    ("read-only", 403),
+    ("not-found", 404),
+    ("exists", 409),
+    ("busy", 409),
+    ("not-leader", 409),
+    ("too-large", 413),
+    ("failed", 500),
+    ("offline", 503),
+    ("timeout", 504),
+];
+
+/// The HTTP status of a bus code: 500 for one that is not in CODES.
+pub fn http_status(code: &str) -> u16 {
+    CODES.iter().find(|(c, _)| *c == code).map_or(500, |(_, s)| *s)
+}
+
+/// The bus code of an HTTP status, for an error that was born on the HTTP side (a file operation's).
+pub fn code_of_status(status: u16) -> &'static str {
+    match status {
+        400 | 416 | 422 => "invalid",
+        403 => "read-only",
+        404 => "not-found",
+        409 => "exists",
+        413 => "too-large",
+        503 => "offline",
+        504 => "timeout",
+        _ => "failed",
+    }
+}
+
+/// A service error: one of CODES and a message.
 #[derive(Debug)]
 pub struct Failure {
-    pub code: u16,
+    pub code: &'static str,
     pub message: String,
 }
 
 impl Failure {
-    pub fn new(code: u16, message: impl Into<String>) -> Self {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Failure { code, message: message.into() }
     }
 }
 
-/// An error that answers 404 when it reaches a service reply (an unknown extension, for one).
+/// An error that answers `not-found` when it reaches a service reply (an unknown extension, for one).
 #[derive(Debug)]
 pub struct NotFound(pub String);
 
@@ -43,7 +77,7 @@ impl std::error::Error for NotFound {}
 
 impl From<anyhow::Error> for Failure {
     fn from(e: anyhow::Error) -> Self {
-        let code = if e.downcast_ref::<NotFound>().is_some() { 404 } else { 500 };
+        let code = if e.downcast_ref::<NotFound>().is_some() { "not-found" } else { "failed" };
         Failure::new(code, e.to_string())
     }
 }

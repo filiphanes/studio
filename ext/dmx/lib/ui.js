@@ -217,24 +217,16 @@ export function playback(ctx, show) {
 export const progSet = (ctx, f, s, ct, v) => ctx.kv.write(progKey(f, s, ct), Math.min(1, Math.max(0, v)), { latest: true });
 export const progRelease = (ctx, f, s, ct) => ctx.kv.write(progKey(f, s, ct), undefined);
 
-/** Write a whole record with a revision check against what this client last saw. */
+/** Write a whole record; a record this client has not seen yet is created (refused if it appeared meanwhile). */
 export function putRecord(ctx, key, value) {
-  const entry = ctx.kv.entry(key);
-  return ctx.kv.write(key, value, { expect: entry?.revision ?? '0', message: (err) => ctx.t('write.failed', { key, error: err.message }) });
+  const create = !ctx.kv.entry(key);
+  return ctx.kv.write(key, value, { create, message: (err) => ctx.t('write.failed', { key, error: err.message }) });
 }
 
-/** Merge fields into a record (revision CAS; one retry against the freshest cache). */
-export async function patchRecord(ctx, key, patch) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const cur = ctx.kv.entry(key);
-    if (!cur?.value) return;
-    try {
-      await ctx.bus.kv.put(key, { ...cur.value, ...patch }, { expect: cur.revision });
-      return;
-    } catch (err) {
-      if (attempt || ctx.kv.entry(key)?.revision === cur.revision) return ctx.toast?.(ctx.t('write.failed', { key, error: err.message }), 'error');
-    }
-  }
+/** Merge fields into a record: the engine applies the patch to its current value. */
+export function patchRecord(ctx, key, patch) {
+  if (!ctx.kv.entry(key)?.value) return;
+  return ctx.kv.write(key, patch, { merge: true, message: (err) => ctx.t('write.failed', { key, error: err.message }) });
 }
 
 // ───────────────────────── command line ─────────────────────────

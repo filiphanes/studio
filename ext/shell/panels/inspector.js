@@ -50,7 +50,7 @@ export function mount(el, ctx) {
       let next = entry?.value ?? emptyValue(schema, schema);
       for (const e of edits.values()) next = applyAtPath(next, e.segments, e.value);
       edits.clear();
-      ctx.kv.write(key, next, { expect: entry?.revision, message: (err) => t('inspector.writeError', { error: err.message }) });
+      ctx.kv.write(key, next, { message: (err) => t('inspector.writeError', { error: err.message }) });
     };
     const commit = ctx.ui.debounce(write, 180);
     const form = recordForm(schema, ctx.kv.get(key) ?? emptyValue(schema, schema), {

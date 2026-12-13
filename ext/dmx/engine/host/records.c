@@ -921,33 +921,55 @@ uint64_t rec_remove(const char *key)
     return rev;
 }
 
-int rec_set(const char *key, const char *json, const char *expect,
-            char **out, uint64_t *rev, char *err, size_t errcap)
+const char *rec_set(const char *key, const char *json, int merge, int create,
+                    char **out, uint64_t *rev, char *err, size_t errcap)
 {
     *out = NULL;
     *rev = 0;
     prop_t p = schema_prop(key);
     rkey_t k = parse_key(key);
-    if (!p.schema) { snprintf(err, errcap, "%s is not a key of dmx", key); return 400; }
+    if (!p.schema) { snprintf(err, errcap, "%s is not a key of dmx", key); return "invalid"; }
     if (p.read_only || k.k == K_CL_LIVE || k.k == K_TC_LIVE || k.k == K_STATUS) {
         snprintf(err, errcap, "%s is read-only", key);
-        return 403;
+        return "read-only";
     }
     entry_t *e = kv_find(key);
-    if (expect && *expect) {
-        int ok = !strcmp(expect, "0") ? e == NULL : (e && strtoull(expect, NULL, 10) == e->rev);
-        if (!ok) { snprintf(err, errcap, "revision mismatch on %s (expected %s)", key, expect); return 409; }
-    }
     if (!json) {
         *rev = rec_remove(key);
         *out = strdup("null");
-        return 0;
+        return NULL;
     }
-    if (write_impl(key, json, 0, err, errcap) < 0) return 400;
+    if (create && e && e->doc && !yyjson_is_null(yyjson_doc_get_root(e->doc))) {
+        snprintf(err, errcap, "%s exists", key);
+        return "exists";
+    }
+    char *merged = NULL;
+    if (merge) {
+        yyjson_doc *patch = yyjson_read(json, strlen(json), 0);
+        if (!patch || !yyjson_is_obj(yyjson_doc_get_root(patch))) {
+            if (patch) yyjson_doc_free(patch);
+            snprintf(err, errcap, "%s: a merge is an object", key);
+            return "invalid";
+        }
+        yyjson_mut_doc *md = yyjson_mut_doc_new(NULL);
+        yyjson_mut_val *m = yyjson_merge_patch(md, e && e->doc ? yyjson_doc_get_root(e->doc) : NULL, yyjson_doc_get_root(patch));
+        if (m) {
+            yyjson_mut_doc_set_root(md, m);
+            merged = yyjson_mut_write(md, 0, NULL);
+        }
+        yyjson_mut_doc_free(md);
+        yyjson_doc_free(patch);
+        if (!merged) { snprintf(err, errcap, "%s: the merge failed", key); return "failed"; }
+        json = merged;
+    }
+    int bad = write_impl(key, json, 0, err, errcap) < 0;
     e = kv_find(key);
-    *out = strdup(e && e->raw ? e->raw : json);
-    *rev = e ? e->rev : 0;
-    return 0;
+    if (!bad) {
+        *out = strdup(e && e->raw ? e->raw : json);
+        *rev = e ? e->rev : 0;
+    }
+    free(merged);
+    return bad ? "invalid" : NULL;
 }
 
 /* ── engine callbacks ───────────────────────────────────────────────── */

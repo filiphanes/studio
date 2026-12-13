@@ -14,7 +14,6 @@
   "panels.recorder": "Záznamník",
   "panels.recorder.description": "Zaznamenáva zmeny KV a zobrazuje ich v živej tabuľke udalostí",
   "patterns.add": "Pridať vzor",
-  "patterns.conflict": "Vzory sa zmenili inde; skúste znova",
   "patterns.count.one": "{n} vzor",
   "patterns.count.few": "{n} vzory",
   "patterns.count.other": "{n} vzorov",

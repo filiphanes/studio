@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { codeOf } from '../../public/codes.js';
 import { isReadOnly } from '../../public/schema-registry.js';
 import { handle } from '../../sdk/node/ext-http.js';
 import { filesUrlPath, resolveWithin } from '../../sdk/node/files.js';
@@ -192,7 +193,7 @@ export async function activate(ctx) {
       let bad = writeProblem(schemas, meta.key, value, state);
       const k = parseKey(meta.key);
       if (!bad && k?.kind === 'layer' && Number(k.layer) >= STINGER_LAYER && !meta.own) {
-        bad = { code: 'reserved', message: `layers ${STINGER_LAYER} and above are reserved for stinger playback` };
+        bad = { code: 'invalid', message: `layers ${STINGER_LAYER} and above are reserved for stinger playback` };
       } else if (!bad && k?.kind === 'channel' && k.prop === 'stinger' && !meta.own) {
         const why = stingerRecordProblem(value);
         if (why) bad = { code: 'invalid', message: `${meta.key}: ${why}` };
@@ -645,7 +646,7 @@ export async function activate(ctx) {
     try {
       abs = resolveWithin(filesDir, rel);
     } catch {
-      throw new StingerError(400, `file ${JSON.stringify(file)} is outside the files folder`);
+      throw new StingerError('invalid', `file ${JSON.stringify(file)} is outside the files folder`);
     }
     const stat = await fs.promises.stat(abs).catch(() => null);
     if (stat?.isFile()) return rel;
@@ -653,7 +654,7 @@ export async function activate(ctx) {
     const url = !stat && agentFileUrl(rel);
     const there = url ? await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(5000) }).catch(() => null) : null;
     if (there?.ok) return rel;
-    throw new StingerError(404, `no such stinger file: ${file}`);
+    throw new StingerError('not-found', `no such stinger file: ${file}`);
   }
   /** Drops the active stinger: its timers, its map entry and a `cancelled`/`failed` event. Does not touch the layer. */
   function dropStinger(c, layer = null, state = 'cancelled', opts = {}) {
@@ -694,7 +695,7 @@ export async function activate(ctx) {
   async function waitForStingerLive(c, token) {
     const end = Date.now() + 4500;
     while (Date.now() < end) {
-      if (stingers.get(c) !== token) throw new StingerError(409, 'the stinger was cancelled');
+      if (stingers.get(c) !== token) throw new StingerError('busy', 'the stinger was cancelled');
       const live = snapshotValue(`playout/${c}/layer/${STINGER_LAYER}/live`);
       if (
         isObj(live) &&
@@ -708,7 +709,7 @@ export async function activate(ctx) {
       }
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    throw new StingerError(504, 'the stinger clip did not report its length');
+    throw new StingerError('timeout', 'the stinger clip did not report its length');
   }
   /** A failure of the active stinger: clear the clip, emit `failed` once, and leave the program as it was. */
   async function failStinger(token, err) {
@@ -781,16 +782,16 @@ export async function activate(ctx) {
    */
   async function startStinger(arg) {
     const c = commandChannel(arg);
-    if (!c) throw Object.assign(new Error('no playout channel'), { code: 404 });
+    if (!c) throw Object.assign(new Error('no playout channel'), { code: 'not-found' });
     // The newest invocation wins even when an older one is still checking a file or waiting for its clip.
     const generation = (stingerGenerations.get(c) ?? 0) + 1;
     stingerGenerations.set(c, generation);
     const current = () => stingerGenerations.get(c) === generation;
     // Read the record from KV, not the snapshot: a cue may write the preset and run the command back to back.
     const record = await kv.get(`playout/${c}/stinger`);
-    if (!isObj(record)) throw Object.assign(new Error(`channel ${c} has no stinger preset`), { code: 404 });
+    if (!isObj(record)) throw Object.assign(new Error(`channel ${c} has no stinger preset`), { code: 'not-found' });
     const bad = stingerRecordProblem(record);
-    if (bad) throw Object.assign(new Error(`playout/${c}/stinger: ${bad}`), { code: 400 });
+    if (bad) throw Object.assign(new Error(`playout/${c}/stinger: ${bad}`), { code: 'invalid' });
     let plan;
     try {
       await checkStingerFile(record.file);
@@ -801,7 +802,7 @@ export async function activate(ctx) {
         producer: stingerProducer(record.file),
       };
     } catch (err) {
-      const e = err instanceof StingerError ? err : new StingerError(502, err?.message ?? 'the stinger failed');
+      const e = err instanceof StingerError ? err : new StingerError('failed', err?.message ?? 'the stinger failed');
       stingerEvent({ channel: c, file: record.file, plan: null }, 'failed', { message: e.message, code: 'stinger-failed' });
       throw Object.assign(new Error(e.message), { code: e.code });
     }
@@ -811,7 +812,7 @@ export async function activate(ctx) {
     if (beneath === null) {
       const next = await kv.get(`playout/${c}/layer/${plan.layer}/next`);
       if (!isObj(next)) {
-        const e = new StingerError(422, `layer ${c}/${plan.layer} has no next producer to take`);
+        const e = new StingerError('invalid', `layer ${c}/${plan.layer} has no next producer to take`);
         stingerEvent({ channel: c, file: plan.file, plan }, 'failed', { message: e.message, code: 'stinger-failed' });
         throw Object.assign(new Error(e.message), { code: e.code });
       }
@@ -819,20 +820,20 @@ export async function activate(ctx) {
     const token = { channel: c, plan, beneath, phase: 'starting', timers: [], startedAt: null, cutAt: null, endAt: null, cutDone: false };
     try {
       await serial(async () => {
-        if (!current()) throw new StingerError(409, 'a newer stinger command replaced this one');
+        if (!current()) throw new StingerError('busy', 'a newer stinger command replaced this one');
         dropStinger(c, null, 'cancelled'); // a new command replaces the old one
         stingers.set(c, token);
         // A named beneath is staged as the target's next so its graph preloads while the clip plays.
         if (plan.beneath !== null) await step(c, String(plan.layer), { type: 'set', prop: 'next', value: plan.beneath });
-        if (!current()) throw new StingerError(409, 'the stinger was cancelled');
+        if (!current()) throw new StingerError('busy', 'the stinger was cancelled');
         await clearStingerLayer(c);
-        if (!current()) throw new StingerError(409, 'the stinger was cancelled');
+        if (!current()) throw new StingerError('busy', 'the stinger was cancelled');
         await step(c, stingerLayer(c), { type: 'take', producer: plan.producer });
-        if (!current()) throw new StingerError(409, 'the stinger was cancelled');
+        if (!current()) throw new StingerError('busy', 'the stinger was cancelled');
         await syncNow();
       });
     } catch (err) {
-      if (err instanceof StingerError && err.code === 409) {
+      if (err instanceof StingerError && err.code === 'busy') {
         // A newer command (or a cancel) owns the channel now. Drop our own partial start and its layer, but
         // never a newer stinger's.
         await serial(async () => {
@@ -842,7 +843,7 @@ export async function activate(ctx) {
           await clearStingerLayer(c).catch(() => {});
           await syncNow().catch(() => {});
         }).catch(() => {});
-        throw Object.assign(new Error(err.message), { code: 409 });
+        throw Object.assign(new Error(err.message), { code: 'busy' });
       }
       if (stingers.get(c) === token) {
         await serial(() => failStinger(token, err));
@@ -854,19 +855,19 @@ export async function activate(ctx) {
           stingerEvent(token, 'failed', { message: err?.message ?? String(err), code: 'stinger-failed' });
         }).catch(() => {});
       }
-      throw Object.assign(new Error(err?.message ?? 'the stinger failed'), { code: Number.isInteger(err?.code) ? err.code : 502 });
+      throw Object.assign(new Error(err?.message ?? 'the stinger failed'), { code: codeOf(err?.code ?? 'failed') });
     }
     let live;
     try {
       live = await waitForStingerLive(c, token);
     } catch (err) {
       await serial(() => failStinger(token, err));
-      throw Object.assign(new Error(err.message), { code: Number.isInteger(err?.code) ? err.code : 504 });
+      throw Object.assign(new Error(err.message), { code: err?.code ? codeOf(err.code) : 'timeout' });
     }
     try {
       plan = planStinger(record, { durationMs: Math.round(live.duration * 1000), startedAt: live.startedAt });
     } catch (err) {
-      const e = err instanceof StingerError ? err : new StingerError(502, err?.message ?? 'the stinger failed');
+      const e = err instanceof StingerError ? err : new StingerError('failed', err?.message ?? 'the stinger failed');
       await serial(() => failStinger(token, e));
       throw Object.assign(new Error(e.message), { code: e.code });
     }
@@ -940,18 +941,18 @@ export async function activate(ctx) {
   const namedChannel = (arg) => {
     if (arg?.channel === undefined || arg?.channel === null) return null;
     if (typeof arg.channel === 'string' && channels.has(arg.channel)) return arg.channel;
-    throw Object.assign(new Error(`channel ${JSON.stringify(arg.channel)} does not exist`), { code: 404 });
+    throw Object.assign(new Error(`channel ${JSON.stringify(arg.channel)} does not exist`), { code: 'not-found' });
   };
   const commandChannel = (arg) => namedChannel(arg) ?? firstChannel();
   const commandLayer = (arg) => {
     if (Number.isInteger(arg?.layer) && arg.layer >= 1) return String(arg.layer);
-    throw Object.assign(new Error('a layer is required'), { code: 400 });
+    throw Object.assign(new Error('a layer is required'), { code: 'invalid' });
   };
   async function layerCommand(name, arg) {
     const c = commandChannel(arg);
-    if (!c) throw Object.assign(new Error('no playout channel'), { code: 404 });
+    if (!c) throw Object.assign(new Error('no playout channel'), { code: 'not-found' });
     const n = commandLayer(arg);
-    if (!hasKeys(c, n)) throw Object.assign(new Error(`layer ${c}/${n} does not exist`), { code: 404 });
+    if (!hasKeys(c, n)) throw Object.assign(new Error(`layer ${c}/${n} does not exist`), { code: 'not-found' });
     await step(c, n, { type: 'command', name, arg });
     // A take or a stop/clear on the stinger's clip layer or its program layer wins over the stinger.
     if (name === 'play' || name === 'cut' || name === 'stop' || name === 'clear') cancelStingerFor(c, Number(n), 'cancelled');
@@ -991,15 +992,15 @@ export async function activate(ctx) {
 
   /** Why a `grid` argument cannot be applied (`{ code, message }`), or null: the channel, layout and producer writes. */
   function gridProblem(arg) {
-    if (!isObj(arg)) return { code: 400, message: 'a grid argument is an object' };
-    if (!channels.has(arg.channel)) return { code: 404, message: `channel "${arg.channel}" does not exist` };
+    if (!isObj(arg)) return { code: 'invalid', message: 'a grid argument is an object' };
+    if (!channels.has(arg.channel)) return { code: 'not-found', message: `channel "${arg.channel}" does not exist` };
     if (!isLayout(arg.layout)) {
-      return { code: 400, message: `unknown layout ${JSON.stringify(arg.layout)} (one of ${layoutNames.join(', ')})` };
+      return { code: 'invalid', message: `unknown layout ${JSON.stringify(arg.layout)} (one of ${layoutNames.join(', ')})` };
     }
     const rects = layoutCells(arg.layout);
-    if (!Array.isArray(arg.cells)) return { code: 400, message: 'cells must be an array' };
+    if (!Array.isArray(arg.cells)) return { code: 'invalid', message: 'cells must be an array' };
     if (arg.cells.length > rects.length) {
-      return { code: 400, message: `layout ${arg.layout} has ${rects.length} cells, not ${arg.cells.length}` };
+      return { code: 'invalid', message: `layout ${arg.layout} has ${rects.length} cells, not ${arg.cells.length}` };
     }
     const cells = rects.map((_, i) => arg.cells[i] ?? null);
     const state = gridCycleState(arg.channel, cells);
@@ -1175,7 +1176,7 @@ export async function activate(ctx) {
     const wanted = typeof arg?.channel === 'string' && arg.channel ? arg.channel : 'multiview';
     if (!isId(wanted)) throw Object.assign(new Error(`invalid channel id "${wanted}"`), { code: 'invalid-id' });
     if (arg?.layout !== undefined && !isLayout(arg.layout)) {
-      throw Object.assign(new Error(`unknown layout ${JSON.stringify(arg.layout)} (one of ${layoutNames.join(', ')})`), { code: 400 });
+      throw Object.assign(new Error(`unknown layout ${JSON.stringify(arg.layout)} (one of ${layoutNames.join(', ')})`), { code: 'invalid' });
     }
     const inputs = [...snapshot]
       .filter(([key]) => /^playout\/input\/[^\/]+$/.test(key))
@@ -1207,7 +1208,7 @@ export async function activate(ctx) {
   /** `clear`: every layer of the channel, or only the named one (its clip's stinger is cancelled first). */
   async function clearLayers(arg) {
     const c = commandChannel(arg);
-    if (!c) throw Object.assign(new Error('no playout channel'), { code: 404 });
+    if (!c) throw Object.assign(new Error('no playout channel'), { code: 'not-found' });
     const list = arg?.layer !== undefined ? [commandLayer(arg)] : [...new Set([...snapshot.keys()].filter((k) => k.startsWith(`playout/${c}/layer/`)).map((k) => k.split('/')[3]))];
     cancelStingerFor(c, arg?.layer !== undefined ? Number(list[0]) : null, 'cancelled');
     for (const n of list) if (hasKeys(c, n)) await step(c, n, { type: 'command', name: 'clear' });

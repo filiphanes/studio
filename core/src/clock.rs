@@ -7,14 +7,67 @@
 //! Clients sample it NTP-style (public/bus-client.js, the gst and dmx engines) and start their estimate afresh when
 //! `by` changes. When the master goes, its token goes with it and the next rank takes over within the liveliness
 //! lease; with system clocks synced (chrony, PTP), that is a step of milliseconds.
+//!
+//! Every agent, a remote one too, follows the master the same way (`follow`): what it stamps (event times, the mtime
+//! of a file it writes) is `show_ms`.
 use crate::{info, warn};
 use anyhow::{Result, anyhow};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use zenoh::sample::SampleKind;
 
 pub const DEFAULT_RANK: u32 = 100;
+
+/// The master's clock minus this machine's, in µs, as `follow` last estimated it.
+static OFFSET_US: AtomicI64 = AtomicI64::new(0);
+
+/// The show clock now, in ms since 1970: this machine's clock corrected by the last estimate of the master's.
+pub fn show_ms() -> f64 {
+    crate::events::now_ms() + OFFSET_US.load(Ordering::Relaxed) as f64 / 1000.0
+}
+
+/// `show_ms` as a time.
+pub fn show_time() -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + Duration::from_secs_f64(show_ms().max(0.0) / 1000.0)
+}
+
+/// How often `follow` samples the master.
+const FOLLOW_EVERY: Duration = Duration::from_secs(10);
+
+/// Keep `show_ms` on the master's clock: every FOLLOW_EVERY the best (shortest round trip) of three NTP-style samples
+/// of `clock/time`. With no master answering the last estimate stands.
+pub fn follow(session: zenoh::Session) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let mut best: Option<(f64, f64)> = None;
+            for _ in 0..3 {
+                if let Some(s) = sample(&session).await
+                    && best.is_none_or(|b| s.0 < b.0)
+                {
+                    best = Some(s);
+                }
+            }
+            if let Some((_, offset)) = best {
+                OFFSET_US.store((offset * 1000.0).round() as i64, Ordering::Relaxed);
+            }
+            tokio::time::sleep(FOLLOW_EVERY).await;
+        }
+    })
+}
+
+/// One sample of `clock/time`: (round trip, master minus this clock), both in ms.
+async fn sample(session: &zenoh::Session) -> Option<(f64, f64)> {
+    let asked = crate::events::now_ms();
+    let replies = session.get("clock/time").timeout(Duration::from_secs(1)).await.ok()?;
+    let reply = replies.recv_async().await.ok()?.into_result().ok()?;
+    let back = crate::events::now_ms();
+    let t = serde_json::from_slice::<Value>(&reply.payload().to_bytes()).ok()?["t"].as_f64().filter(|t| *t > 0.0)?;
+    let rtt = back - asked;
+    Some((rtt, t + rtt / 2.0 - back))
+}
 
 /// The master among `(rank, zid)` tokens: the lowest rank, then the lowest zid.
 pub fn master(tokens: &BTreeSet<(u32, String)>) -> Option<&(u32, String)> {

@@ -15,6 +15,7 @@ import { BusClient } from '../../../public/bus-client.js';
 import { parseRundown } from '../../../public/rundown-format.js';
 import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
+import { readRundown } from '../../rundown/store.js';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
@@ -66,7 +67,7 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
   await until(() => bus.status === 'online', { what: 'bus' });
   await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`).catch(() => null))?.status === 'running', { what: 'media backend' });
   await until(async () => (await bus.kv.fetch(`ext/rundown/${bus.server.name}`).catch(() => null))?.status === 'running', { what: 'rundown backend' });
-  await bus.kv.put('rundown/list/service', { id: 'service', name: 'Service', items: [] });
+  await bus.kv.put('rundown/list/service', { name: 'Service' });
   await bus.kv.put('rundown/active', 'service');
 
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json()).find((x) => x.type === 'page'), { what: 'CDP page' });
@@ -106,7 +107,7 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
   await until(() => page.eval(`!!${cardNamed('show', 'md-folder')}`), { what: 'the show folder' });
   await menu(cardNamed('show', 'md-folder'), 'Make a playlist');
   await until(async () => (await onDisk()).join() === 'a.svg:5:end,b.svg:5:end,c.svg:5:end,d.svg:5:end', { what: 'the rundown file' });
-  const rec = await bus.kv.fetch('rundown/list/show');
+  const rec = await readRundown(bus.kv, 'show');
   assert.equal(rec.name, 'show');
   assert.equal(rec.loop, true, 'a playlist loops');
   assert.match(rec.items[0].actions[0].key, /^media\/\w+\/file$/, 'a Media cue: GO plays it on the channel too');
@@ -139,7 +140,7 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
   await until(() => page.eval(`!!${cardNamed('Dusk 2.svg')} && !${cardNamed('d.svg')}`), { what: 'the card follows the rename' });
   // The playlist's cues name the new file (the rundown backend follows every rename).
   await until(async () => (await onDisk()).join() === 'a.svg:5:end,b.svg:5:end,c.svg:5:end,Dusk%202.svg:5:end,Dusk%202.svg:5:end', { what: 'the playlist follows the rename' });
-  assert.match((await bus.kv.fetch('rundown/list/show')).items[3].actions[0].value, /\/files\/ograf\/media\/show\/Dusk%202\.svg$/);
+  assert.match((await readRundown(bus.kv, 'show')).items[3].actions[0].value, /\/files\/ograf\/media\/show\/Dusk%202\.svg$/);
   await menu(cardNamed('c.svg'), 'Rename…');
   await until(() => page.eval(`!!document.querySelector('.sc-prompt:popover-open input')`), { what: 'the rename prompt' });
   await page.eval(`(() => { const i = document.querySelector('.sc-prompt:popover-open input'); i.value = '../../graphics/x'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
@@ -160,7 +161,7 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
   await page.eval(`(() => { const c = ${cardNamed('show', 'md-playlist')}; const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 20 })); })()`);
   await until(() => page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].some((b) => b.textContent.trim() === 'Delete the playlist')`), { what: 'the playlist menu' });
   await page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].find((b) => b.textContent.trim() === 'Delete the playlist').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`);
-  await until(async () => !fs.existsSync(listFile) && (await bus.kv.fetch('rundown/list/show')) === undefined, { what: 'the playlist deleted' });
+  await until(async () => !fs.existsSync(listFile) && (await readRundown(bus.kv, 'show')) === undefined, { what: 'the playlist deleted' });
   await until(() => page.eval(`!${cardNamed('show', 'md-playlist')}`), { what: 'its card gone' });
   assert.deepEqual(page.errors(), [], 'no page errors');
   page.close();

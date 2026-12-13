@@ -10,8 +10,9 @@
 //! Every key under gst/ is written by the engine alone (docs/MESH.md "Rule 1"). Another client (playout) changes
 //! the desired state with a request on `set/gst/<kind>/…` (`serve_set`): the engine writes the value and answers
 //! `{ ok, value, revision }`, and its spec watch applies it as before; a spec that does not parse or validate is
-//! refused (400, `domain::check_set`) and nothing is written. A status (`gst/<kind>/<id>/status`,
-//! `gst/status`, `gst/devices`) is refused (403).
+//! refused (`invalid`, `domain::check_set`) and nothing is written. A status (`gst/<kind>/<id>/status`,
+//! `gst/status`, `gst/devices`) is refused (`read-only`). The parameters are the node contract's (`delete`, `merge`,
+//! `create`, `lead`) and `settle`; any other is refused (`unsupported`).
 //!
 //! Several engines share a show as instances (docs/MESH.md "Several instances"): each has a node name (`main` unless
 //! set) and its keys are `gst/<node>/…` on the wire. Inside the engine every key is the node-relative `gst/…`;
@@ -60,6 +61,15 @@ impl Bus {
         let config = zenoh::Config::from_json5(&config.to_string()).map_err(|err| anyhow::anyhow!("zenoh config: {err}"))?;
         let session = zenoh::open(config).await.map_err(|err| anyhow::anyhow!("{err}"))?;
         Ok(Self { session, node: node.into(), written: Arc::default(), replayed: Arc::default() })
+    }
+
+    /// The value the engine holds for `key`: its last write, else what it found stored at start.
+    pub async fn current(&self, key: &str) -> Option<serde_json::Value> {
+        let written = self.written.lock().await;
+        match written.get(key) {
+            Some(value) => Some(value.clone()),
+            None => self.replayed.lock().await.get(key).cloned(),
+        }
     }
 
     /// A node-relative key (`gst/<rest>`) as it is on the wire (`gst/<node>/<rest>`); any other key unchanged.
@@ -425,27 +435,53 @@ pub async fn delete_key(bus: &Bus, key: &str) -> anyhow::Result<u64> {
     write_key(bus, key, None).await
 }
 
+/// A refused request: its code (public/codes.js) and message.
+pub type Refusal = (&'static str, String);
+
+/// The parameters a set request may carry (docs/MESH.md "Rule 1"); any other is refused (`unsupported`).
+const SET_PARAMETERS: [&str; 5] = ["delete", "merge", "create", "lead", "settle"];
+
+/// `patch` applied to `target` as a JSON Merge Patch (RFC 7386): objects merge, a null field removes, anything
+/// else replaces.
+pub fn merge_patch(target: &mut serde_json::Value, patch: &serde_json::Value) {
+    let serde_json::Value::Object(fields) = patch else {
+        *target = patch.clone();
+        return;
+    };
+    if !target.is_object() {
+        *target = serde_json::Value::Object(serde_json::Map::new());
+    }
+    let object = target.as_object_mut().expect("an object");
+    for (name, value) in fields {
+        if value.is_null() {
+            object.remove(name);
+        } else {
+            merge_patch(object.entry(name.clone()).or_insert(serde_json::Value::Null), value);
+        }
+    }
+}
+
 /// The desired-state roots a set request may change; everything else under gst/ is the engine's output.
 const SET_ROOTS: [&str; 3] = ["producer", "channel", "consumer"];
 
 /// Whether a set request may change `key`: `Ok`, or the refusal's code and message.
-pub fn settable(key: &str) -> Result<(), (u16, String)> {
+pub fn settable(key: &str) -> Result<(), Refusal> {
     let chunks: Vec<&str> = key.split('/').collect();
     let valid = chunks.iter().all(|c| !c.is_empty() && !c.contains('*') && !c.chars().any(|ch| ch.is_whitespace() || matches!(ch, '$' | '?' | '#')));
     if !valid || chunks.len() < 2 || chunks[0] != "gst" {
-        return Err((400, format!("{key:?} is not a gst key")));
+        return Err(("invalid", format!("{key:?} is not a gst key")));
     }
     if key == crate::prefetch::KEY {
         return Ok(());
     }
     if !SET_ROOTS.contains(&chunks[1]) {
-        return Err((403, format!("{key} is read-only")));
+        return Err(("read-only", format!("{key} is read-only")));
     }
     if chunks.len() < 3 {
-        return Err((400, format!("{key:?} names no {}", chunks[1])));
+        return Err(("invalid", format!("{key:?} names no {}", chunks[1])));
     }
     if chunks.len() == 4 && chunks[3] == "status" {
-        return Err((403, format!("{key} is read-only")));
+        return Err(("read-only", format!("{key} is read-only")));
     }
     Ok(())
 }
@@ -505,31 +541,51 @@ async fn settle(mut settle: Settle) -> (Option<serde_json::Value>, bool) {
 }
 
 /// One set request: the key, the value (`None` deletes) from its payload and parameters, written by the engine
-/// unless it comes from a controller that does not lead (fencing). With `settle=<ms>`, a spec's reply waits (up to
-/// `SETTLE_MAX_MS`) until its unit is built or has failed, and carries that status.
-async fn set_one(bus: &Bus, leaders: &crate::fence::Leaders, query: &zenoh::query::Query) -> Result<SetReply, (u16, String)> {
+/// unless it comes from a controller that does not lead (fencing). `merge` applies the payload to the current value
+/// as a merge patch; `create` is refused (`exists`) when the key holds a value. With `settle=<ms>`, a spec's reply
+/// waits (up to `SETTLE_MAX_MS`) until its unit is built or has failed, and carries that status. Every accepted set
+/// is a write with a new revision, the same value again too.
+async fn set_one(bus: &Bus, leaders: &crate::fence::Leaders, query: &zenoh::query::Query) -> Result<SetReply, Refusal> {
     let wire = query.key_expr().as_str();
     let key = &bus.local(wire.strip_prefix("set/").unwrap_or(wire));
-    settable(key)?;
     let parameters = query.parameters();
-    if parameters.get("expect").is_some() {
-        return Err((400, format!("{key}: gst keys take no expect")));
+    if let Some((name, _)) = parameters.iter().find(|(name, _)| !SET_PARAMETERS.contains(name)) {
+        return Err(("unsupported", format!("{key}: no parameter {name:?} (one of {})", SET_PARAMETERS.join(", "))));
     }
-    let value = if parameters.contains_key("delete") {
+    settable(key)?;
+    let (delete, merge, create) = (parameters.contains_key("delete"), parameters.contains_key("merge"), parameters.contains_key("create"));
+    if delete && (merge || create) {
+        return Err(("invalid", format!("{key}: delete takes no merge or create")));
+    }
+    let value = if delete {
         None
     } else {
-        match query.payload() {
-            None => Some(serde_json::Value::Null),
-            Some(payload) => Some(serde_json::from_slice(&payload.to_bytes()).map_err(|err| (400, format!("{key}: not JSON ({err})")))?),
+        let payload = match query.payload() {
+            None => serde_json::Value::Null,
+            Some(payload) => serde_json::from_slice(&payload.to_bytes()).map_err(|err| ("invalid", format!("{key}: not JSON ({err})")))?,
+        };
+        let current = bus.current(key).await;
+        if create && current.as_ref().is_some_and(|v| !v.is_null()) {
+            return Err(("exists", format!("{key} exists")));
+        }
+        if merge {
+            if !payload.is_object() {
+                return Err(("invalid", format!("{key}: a merge is an object")));
+            }
+            let mut merged = current.unwrap_or(serde_json::Value::Null);
+            merge_patch(&mut merged, &payload);
+            Some(merged)
+        } else {
+            Some(payload)
         }
     };
-    crate::domain::check_set(key, value.as_ref()).map_err(|message| (400, format!("{key}: {message}")))?;
+    crate::domain::check_set(key, value.as_ref()).map_err(|message| ("invalid", format!("{key}: {message}")))?;
     let owner = owner_of(bus, key, value.as_ref()).await;
     let leader = owner.as_deref().and_then(|owner| leaders.leader(owner));
     crate::fence::check(owner.as_deref(), leader.as_deref(), parameters.get("lead")).map_err(|(code, message)| (code, format!("{key}: {message}")))?;
     let wait = match parameters.get("settle") {
         None => None,
-        Some(ms) => Some(ms.parse::<u64>().map_err(|_| (400, format!("{key}: settle is a number of milliseconds")))?.min(SETTLE_MAX_MS)),
+        Some(ms) => Some(ms.parse::<u64>().map_err(|_| ("invalid", format!("{key}: settle is a number of milliseconds")))?.min(SETTLE_MAX_MS)),
     };
     let is_spec = matches!(crate::domain::UnitKey::parse(key), Some((_, None)));
     // Only a spec that builds something waits: a deletion, a null, or a key below a unit answers at once.
@@ -548,11 +604,11 @@ async fn set_one(bus: &Bus, leaders: &crate::fence::Leaders, query: &zenoh::quer
                     }
                 })
                 .await
-                .map_err(|err| (500, format!("{key}: {err}")))?;
+                .map_err(|err| ("failed", format!("{key}: {err}")))?;
             Some((subscriber, rx))
         }
     };
-    let revision = write_key(bus, key, value.as_ref()).await.map_err(|err| (500, format!("{key}: {err}")))?;
+    let revision = write_key(bus, key, value.as_ref()).await.map_err(|err| ("failed", format!("{key}: {err}")))?;
     let body = serde_json::json!({ "ok": true, "value": value.unwrap_or(serde_json::Value::Null), "revision": revision.to_string() });
     Ok(match (statuses, wait) {
         (Some((subscriber, statuses)), Some(ms)) => SetReply::Settle(body, Settle { _subscriber: subscriber, statuses, revision, wait: Duration::from_millis(ms) }),

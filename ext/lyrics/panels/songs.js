@@ -31,13 +31,14 @@ export function mount(el, ctx) {
   const online = van.state(ctx.backend.online);
   ctx.backend.onChange((up) => (online.val = up));
 
-  // A rejected request with a `code` is the backend answering with an error (surfaced to the caller); without
-  // one the bus or the backend is down, which the shared offline state above already shows.
+  // A rejected request is the backend answering with an error (surfaced to the caller), unless nobody answered
+  // (`offline`, `timeout`: the bus or the backend is down, which the shared offline state above already shows).
+  const answered = (err) => err?.code && err.code !== 'offline' && err.code !== 'timeout';
   const call = async (fn) => {
     try {
       return await fn();
     } catch (err) {
-      if (err.code) throw err; // the backend answered with an error (an HTTP problem status)
+      if (answered(err)) throw err;
       return null;
     }
   };
@@ -48,7 +49,7 @@ export function mount(el, ctx) {
       set(arr(await fn()));
       error.val = null;
     } catch (err) {
-      if (err.code) error.val = err.message; // the backend answered with an error
+      if (answered(err)) error.val = err.message;
     }
   };
   const loadFolders = () => load(() => L.folders(), (v) => (folders.val = v));
@@ -103,7 +104,7 @@ export function mount(el, ctx) {
       results.val = await L.search(q, 120);
       error.val = null;
     } catch (err) {
-      if (err.code) error.val = err.message;
+      if (answered(err)) error.val = err.message;
       results.val = { results: [], indexed: 0, total: 0 };
     }
   }, 140);

@@ -113,7 +113,7 @@ export function mount(el, ctx) {
       // marks the field — and write once the record is whole.
       if (validate(next, f.schema, f.root).some((e) => e.rule === 'required' || BLOCKING_RULES.has(e.rule))) return;
       edits.clear();
-      ctx.kv.write(key, next, { expect: entry.revision, message: (err) => t('write.failed', { key, error: err.message }) });
+      ctx.kv.write(key, next, { message: (err) => t('write.failed', { key, error: err.message }) });
     };
     const commit = ctx.ui.debounce(write, 180);
     const form = recordForm(f.schema, ctx.kv.get(key) ?? emptyValue(f.schema, f.root), {

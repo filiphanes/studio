@@ -62,7 +62,6 @@
   "runDone": "{name} bežala {ms} ms",
   "runFailed": "Spustenie zlyhalo: {error}",
   "runTitle": "Spustiť teraz a zapísať výstupy",
-  "saveConflict": "Túto funkciu zmenila iná stanica. Načítajte ju alebo prepíšte.",
   "saveError": "Funkciu sa nepodarilo uložiť: {error}",
   "saveFirst": "Pred spustením funkciu uložte",
   "schemas.rule": "Funkcia Logiky",

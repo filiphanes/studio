@@ -335,7 +335,7 @@ test('gst: run as a service, the engine is node video-a of the show and answers 
   // A status is the engine's own, whatever the node.
   await assert.rejects(bus.kv.put(`${key}/status`, { state: 'playing' }), /read-only/);
   // A spec that does not validate is refused in the reply, and the running unit keeps its spec.
-  await assert.rejects(bus.kv.put(key, { owner: 'test', id: 'test=other', pipeline: 'videotestsrc' }), (err) => err.code === 400 && /does not match/.test(err.message));
+  await assert.rejects(bus.kv.put(key, { owner: 'test', id: 'test=other', pipeline: 'videotestsrc' }), (err) => err.code === 'invalid' && /does not match/.test(err.message));
   assert.equal((await bus.kv.fetch(key)).id, 'test=bars');
   // settle: the reply waits for the build. A pipeline that validates but cannot be built is its error.
   const built = await bus.kv.put('gst/video-a/producer/test=settle', { owner: 'test', id: 'test=settle', pipeline: 'videotestsrc is-live=true', has_video: true, has_audio: false }, { settle: 10_000 });
@@ -362,7 +362,7 @@ test('gst: run as a service, the engine is node video-a of the show and answers 
     }
   }, { timeout: LIMIT.online, what: 'a request without the lead refused' });
   assert.match(refused.message, /not from the leader of test/);
-  assert.equal(refused.code, 409);
+  assert.equal(refused.code, 'not-leader');
   bus.kv.lead = 'someoneelse';
   await assert.rejects(bus.kv.put(key, spec('ball')), /someoneelse does not lead/);
   bus.kv.lead = 'leaderzid';

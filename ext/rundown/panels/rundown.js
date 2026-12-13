@@ -18,9 +18,9 @@
  *    The list scrolls itself to keep the next cue in view. When the engine stops answering, the list
  *    stays visible and the transport is disabled.
  *
- *  The panel is a pure editor/renderer: every change goes to KV — the list records, rundown/active,
- *  rundown/cue to fire a cue now — GO/back/reset run the engine's commands, and the engine (backend.js)
- *  owns the playhead.
+ *  The panel is a pure editor/renderer: every change goes to KV — the key of each cue it changes (a move writes
+ *  that cue's `order` alone, store.js), the list's own fields, rundown/active, rundown/cue to fire a cue now —
+ *  GO/back/reset run the engine's commands, and the engine (backend.js) owns the playhead.
  */
 export const icon = 'list'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'sequence';
@@ -37,7 +37,7 @@ export function mount(el, ctx) {
   const R = rundown(ctx);
   const selection = cueSelection(ctx); // the layout's selection: a picked cue opens in the Inspector
 
-  const lists = van.state([]); // [{ id, name, items }] from KV rundown/list/**
+  const lists = van.state([]); // [{ id, name, items }] assembled from KV rundown/list/** (each list and its cues)
   const activeId = van.state(null); // KV rundown/active
   const live = van.state(null); // KV rundown/live — the playhead
   const engineDown = van.state(!ctx.backend.online);
@@ -49,7 +49,6 @@ export function mount(el, ctx) {
 
   const active = () => lists.val.find((l) => l.id === activeId.val) ?? null;
   const items = () => active()?.items ?? [];
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   /** A cue's display name: its title, or one derived from its first action (see common.js). */
   const cueName = (c) => nameOf(c, t, R.cues.list());
 
@@ -61,14 +60,10 @@ export function mount(el, ctx) {
     if (!activeKnown || !listsKnown || !lists.val.length || lists.val.some((l) => l.id === activeId.val)) return;
     ctx.kv.write('rundown/active', lists.val[0].id);
   };
-  const offLists = ctx.kv.watch('rundown/list/**', (key, value) => {
-    const id = key.slice('rundown/list/'.length);
-    const cur = lists.val.find((l) => l.id === id) ?? null;
-    if (cur && value && same(cur, value)) return; // our own save echoing back: keep the row nodes (focus, scroll)
-    const next = new Map(lists.val.map((l) => [l.id, l]));
-    if (value == null) next.delete(id);
-    else next.set(id, value);
-    lists.val = [...next.values()].sort((a, b) => String(a.name ?? a.id).localeCompare(String(b.name ?? b.id), undefined, { numeric: true }));
+  // Our own edits echoing back leave a list as it is: no new value, so the row nodes stay (focus, scroll).
+  const offLists = R.watch((next) => {
+    lists.val = next;
+    syncHeader();
     checkAuto();
   });
   const offActive = ctx.kv.watch('rundown/active', (_k, v) => {
@@ -200,7 +195,6 @@ export function mount(el, ctx) {
     const [c] = arr.splice(from, 1);
     arr.splice(to, 0, c);
     bump.val++; // the local mirror changed in place: derive the playhead again (the KV echo is skipped)
-    const order = arr.map((x) => x.id);
     const all = rows();
     const node = all[from];
     const wasFocused = document.activeElement === node;
@@ -211,16 +205,7 @@ export function mount(el, ctx) {
       if (wasFocused) node?.focus({ preventScroll: true }); // Alt+↑/↓ stays on the cue it is moving
     });
     status.textContent = t('cue.moved', { title: cueName(c), n: to + 1, total: arr.length });
-    R.mutate(activeId.val, (rec) => {
-      const i = rec.items.findIndex((x) => x.id === c.id);
-      if (i < 0) return null;
-      const [x] = rec.items.splice(i, 1);
-      const beforeId = order[order.indexOf(c.id) + 1];
-      const j = beforeId ? rec.items.findIndex((y) => y.id === beforeId) : -1;
-      if (j >= 0) rec.items.splice(j, 0, x);
-      else rec.items.push(x);
-      return rec;
-    });
+    R.cue.move(activeId.val, arr, to); // its new `order` alone
   };
   const removeAt = (i) => {
     const c = items()[i];
@@ -241,23 +226,15 @@ export function mount(el, ctx) {
     next?.focus();
     status.textContent = t('cue.removed', { title: cueName(c), total: arr.length });
     if (selId.val === c.id) selection.set({ cueId: fallback?.id ?? null });
-    R.mutate(activeId.val, (rec) => {
-      const j = rec.items.findIndex((x) => x.id === c.id);
-      if (j >= 0) rec.items.splice(j, 1);
-      return rec;
-    });
+    R.cue.remove(activeId.val, c.id);
   };
-  /** Patch one cue by id: locally (the rows we already have) and through the queue (the bucket copy). */
+  /** Patch one cue by id: locally (the rows we already have) and in its key (a merge of those fields). */
   const patchCueById = (id, patch) => {
     const c = items().find((x) => x.id === id);
-    if (c) Object.assign(c, patch);
+    if (!c) return;
+    Object.assign(c, patch);
     bump.val++; // rows read this in their class bindings: enable/disable restyles at once
-    R.mutate(activeId.val, (rec) => {
-      const x = rec.items.find((y) => y.id === id);
-      if (!x) return null; // the cue vanished elsewhere: decline the write
-      Object.assign(x, patch);
-      return rec;
-    });
+    R.cue.patch(activeId.val, id, patch);
   };
   const duplicate = (i) => {
     const arr = items();
@@ -270,12 +247,8 @@ export function mount(el, ctx) {
       id: newCueId(arr),
       actions: structuredClone(source.actions ?? []),
     };
-    R.mutate(activeId.val, (rec) => {
-      const j = rec.items.findIndex((x) => x.id === source.id);
-      if (j < 0) return null;
-      rec.items.splice(j + 1, 0, c);
-      return rec;
-    });
+    R.cue.insert(activeId.val, arr, c, i + 1);
+    lists.val = [...lists.val]; // the cue is in the local list already: its row now, the echo changes nothing
     selection.set({ cueId: c.id });
     status.textContent = t('cue.added', { title: cueName(c) });
   };
@@ -283,7 +256,8 @@ export function mount(el, ctx) {
     if (!active()) return;
     const c = { id: newCueId(items()), actions: [] }; // no title: the row derives one, the cue editor starts empty
     renameOnMount = c.id; // a note is mostly its name: type it at once (Escape keeps the derived one)
-    R.mutate(activeId.val, (rec) => (rec.items.push(c), rec));
+    R.cue.insert(activeId.val, items(), c);
+    lists.val = [...lists.val];
     selection.set({ cueId: c.id }); // the Inspector opens it when the watch echoes
     status.textContent = t('cue.added', { title: cueName(c) });
   };
@@ -302,10 +276,8 @@ export function mount(el, ctx) {
       return false;
     }
     const c = { id: newCueId(items()), ...built };
-    R.mutate(activeId.val, (rec) => {
-      rec.items.splice(Math.max(0, Math.min(at < 0 ? rec.items.length : at, rec.items.length)), 0, c);
-      return rec;
-    });
+    R.cue.insert(activeId.val, items(), c, at);
+    lists.val = [...lists.val];
     selection.set({ cueId: c.id });
     status.textContent = t('cue.added', { title: cueName(c) });
     return { title: cueName(c), rundown: active()?.name ?? active()?.id };
@@ -599,11 +571,14 @@ export function mount(el, ctx) {
     picker.el.title = active()?.name ? `${t('rundown.select')}: ${active().name}` : t('rundown.select');
     syncTransport();
   }
-  const offHeader = ctx.kv.watch('rundown/list/**', () => syncHeader());
 
   async function createList(name, cues) {
     const id = idFrom(name, lists.val.map((l) => l.id), { max: 64, fallback: 'rundown' });
-    await ctx.kv.write(`rundown/list/${id}`, { id, name, items: cues });
+    try {
+      await R.list.create(id, name, cues);
+    } catch (err) {
+      return ctx.toast?.(t('error', { error: err.message }), 'error');
+    }
     await ctx.kv.write('rundown/active', id);
     return id;
   }
@@ -636,7 +611,7 @@ export function mount(el, ctx) {
       if (activeId.val !== list.id) return; // the active rundown changed while the input was open
       list.name = name; // local: the echo is then identical and skips re-rendering
       syncHeader();
-      R.mutate(activeId.val, (rec) => ((rec.name = name), rec));
+      R.list.patch(list.id, { name });
     };
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
@@ -655,7 +630,8 @@ export function mount(el, ctx) {
     const list = active();
     if (!list) return;
     const loop = list.loop !== true;
-    R.mutate(list.id, (rec) => ((rec.loop = loop), rec));
+    list.loop = loop;
+    R.list.patch(list.id, { loop });
     status.textContent = t(loop ? 'rundown.loopOn' : 'rundown.loopOff', { name: list.name ?? list.id });
   };
   /** The rundown's own settings (name, loop, transition) in the Inspector (inspect/list.js). */
@@ -666,7 +642,7 @@ export function mount(el, ctx) {
   const deleteList = () => {
     const list = active();
     if (!list) return;
-    ctx.kv.write(`rundown/list/${list.id}`, undefined);
+    R.list.remove(list.id); // its owner deletes its cues along
     if (activeId.val === list.id) {
       const next = lists.val.find((l) => l.id !== list.id);
       ctx.kv.write('rundown/active', next ? next.id : '');
@@ -713,7 +689,6 @@ export function mount(el, ctx) {
     offSel();
     offActive();
     offLists();
-    offHeader();
     offCommands();
   };
 }

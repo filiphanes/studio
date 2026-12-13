@@ -35,9 +35,10 @@
 //! descriptions cannot hold the graph lock forever, and every failure path releases the elements and tee
 //! pads the handshake added.
 //!
-//! Errors are studio service errors (a Zenoh error reply `{ message, code }`): 400 for a malformed request or SDP, 404 for an
-//! unknown graph or tee, 415 when the offer lists no H264 (or Opus for the audio tee), 409 when the graph
-//! changes under a handshake, 500 for a GStreamer failure or a handshake step that times out.
+//! Errors are studio service errors (a Zenoh error reply `{ message, code }`): `invalid` for a malformed request or
+//! SDP, or an offer that lists no H264 (or Opus for the audio tee), `not-found` for an unknown graph or tee, `busy`
+//! when the graph changes under a handshake, `failed` for a GStreamer failure and `timeout` for a handshake step that
+//! times out.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -52,10 +53,10 @@ use gstreamer_webrtc as gst_webrtc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-/// A service rejection: the HTTP-like code and the message that go in the standard service error headers.
+/// A service rejection: its code (public/codes.js) and message, the `{ message, code }` of the error reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceFailure {
-    pub code: u16,
+    pub code: &'static str,
     pub message: String,
 }
 
@@ -250,17 +251,17 @@ impl Registry {
         let _guard = lock.lock().await;
 
         let Some((pipeline, elements)) = self.graph(&request.graph) else {
-            return Err(failure(404, format!("no graph {}", request.graph)));
+            return Err(failure("not-found", format!("no graph {}", request.graph)));
         };
         if pipeline.current_state() == gst::State::Null {
             return Err(failure(
-                409,
+                "busy",
                 format!("graph {} is not running", request.graph),
             ));
         }
         let Some(video_tee) = elements.get(&request.video).cloned() else {
             return Err(failure(
-                404,
+                "not-found",
                 format!(
                     "graph {} has no tee {:?} (the video tee)",
                     request.graph, request.video
@@ -271,17 +272,17 @@ impl Registry {
             .factory()
             .is_none_or(|factory| factory.name() != "tee")
         {
-            return Err(failure(400, format!("{:?} is not a tee", request.video)));
+            return Err(failure("invalid", format!("{:?} is not a tee", request.video)));
         }
 
         let sdp = gst_sdp::SDPMessage::parse_buffer(request.sdp.as_bytes())
-            .map_err(|err| failure(400, format!("not an SDP offer: {err}")))?;
+            .map_err(|err| failure("invalid", format!("not an SDP offer: {err}")))?;
         let video_mline = sdp
             .medias()
             .position(|media| media.media() == Some("video"))
-            .ok_or_else(|| failure(415, "the offer has no video m-line"))?;
+            .ok_or_else(|| failure("invalid", "the offer has no video m-line"))?;
         let video_pt = offer_payload_type(&request.sdp, "H264")
-            .ok_or_else(|| failure(415, "the offer lists no H264 format; the graph sends H264"))?;
+            .ok_or_else(|| failure("invalid", "the offer lists no H264 format; the graph sends H264"))?;
         let audio_mline = request.audio.as_ref().and_then(|_| {
             sdp.medias()
                 .position(|media| media.media() == Some("audio"))
@@ -292,7 +293,7 @@ impl Registry {
                 Some(tee) => Some(tee),
                 None => {
                     return Err(failure(
-                        404,
+                        "not-found",
                         format!("graph {} has no audio tee {name:?}", request.graph),
                     ));
                 }
@@ -322,7 +323,7 @@ impl Registry {
             .name(format!("wb-{number}"))
             .property_from_str("bundle-policy", "max-bundle")
             .build()
-            .map_err(|err| failure(500, format!("cannot make webrtcbin: {err}")))?;
+            .map_err(|err| failure("failed", format!("cannot make webrtcbin: {err}")))?;
 
         // A viewer that fails or disconnects is closed from the service task: the signal runs on a
         // GStreamer thread, and tearing down a webrtcbin from inside its own state change is not safe.
@@ -388,11 +389,11 @@ impl Registry {
         });
         pipeline
             .add_many(chains.iter())
-            .map_err(|err| failure(500, format!("cannot add the viewer to the graph: {err}")))?;
+            .map_err(|err| failure("failed", format!("cannot add the viewer to the graph: {err}")))?;
         // The transceivers (and the offer's m-lines) exist once the element is at least in READY.
         webrtc
             .sync_state_with_parent()
-            .map_err(|err| failure(500, format!("cannot start webrtcbin: {err}")))?;
+            .map_err(|err| failure("failed", format!("cannot start webrtcbin: {err}")))?;
 
         let deadline = tokio::time::Instant::now() + self.negotiation_timeout;
         // Local ICE candidates, collected from before the offer is applied (the answer carries them:
@@ -480,14 +481,14 @@ impl Registry {
         // A graph rebuilt during the handshake leaves this webrtcbin on a pipeline that is going away.
         if !self.is_current(&request.graph, &pipeline, &video_tee, audio_tee.as_ref()) {
             return Err(failure(
-                409,
+                "busy",
                 format!("graph {} changed during the handshake", request.graph),
             ));
         }
         // A viewer that disconnected before the answer needs no reply.
         if !self.state().sessions.contains_key(&id) {
             return Err(failure(
-                409,
+                "busy",
                 "the viewer disconnected before the answer".to_string(),
             ));
         }
@@ -637,7 +638,7 @@ fn with_candidates(text: &str, candidates: &[String]) -> String {
     out
 }
 
-fn failure(code: u16, message: impl Into<String>) -> ServiceFailure {
+fn failure(code: &'static str, message: impl Into<String>) -> ServiceFailure {
     ServiceFailure {
         code,
         message: message.into(),
@@ -645,7 +646,7 @@ fn failure(code: u16, message: impl Into<String>) -> ServiceFailure {
 }
 
 fn timed_out(step: &str) -> ServiceFailure {
-    failure(500, format!("{step} timed out"))
+    failure("timeout", format!("{step} timed out"))
 }
 
 /// A leaky per-viewer queue: RTP buffers, not frames, and enough of them for about 250 ms at 720p50.
@@ -657,7 +658,7 @@ fn viewer_queue(number: u64, prefix: &str) -> Result<gst::Element, ServiceFailur
         .property("max-size-bytes", 0u32)
         .property("max-size-time", 0u64)
         .build()
-        .map_err(|err| failure(500, format!("cannot make the viewer queue: {err}")))
+        .map_err(|err| failure("failed", format!("cannot make the viewer queue: {err}")))
 }
 
 /// The payload type of the first `encoding-name` format in an SDP text (the offer's `a=rtpmap:` line).
@@ -708,7 +709,7 @@ fn align_payload_type(
     }
     if current != wanted {
         return Err(failure(
-            415,
+            "invalid",
             format!(
                 "the graph sends payload type {current}, the offer lists {wanted}; only the first \
                  viewer of a graph can pick the payload type"
@@ -749,7 +750,7 @@ async fn attach_viewer(
          packetization-mode=(string)1"
     )
     .parse()
-    .map_err(|err| failure(500, format!("bad video codec preferences: {err}")))?;
+    .map_err(|err| failure("failed", format!("bad video codec preferences: {err}")))?;
     video_transceiver.set_codec_preferences(Some(&video_prefs));
 
     let video_pad = request_sink(webrtc, video_mline)?;
@@ -762,11 +763,11 @@ async fn attach_viewer(
             "application/x-rtp,media=audio,clock-rate=48000,encoding-name=OPUS,payload={pt}"
         )
         .parse()
-        .map_err(|err| failure(500, format!("bad audio codec preferences: {err}")))?;
+        .map_err(|err| failure("failed", format!("bad audio codec preferences: {err}")))?;
         transceiver.set_codec_preferences(Some(&prefs));
         let pad = request_sink(webrtc, mline)?;
         let queue = audio_queue
-            .ok_or_else(|| failure(500, "no audio queue for the audio tee".to_string()))?;
+            .ok_or_else(|| failure("failed", "no audio queue for the audio tee".to_string()))?;
         link_queue(queue, &pad)?;
     }
 
@@ -794,8 +795,8 @@ async fn promise_result<T>(
 ) -> Result<T, ServiceFailure> {
     match tokio::time::timeout_at(deadline, receiver).await {
         Ok(Ok(value)) => Ok(value),
-        Ok(Err(_)) => Err(failure(500, format!("{step} failed"))),
-        Err(_) => Err(failure(500, format!("{step} timed out"))),
+        Ok(Err(_)) => Err(failure("failed", format!("{step} failed"))),
+        Err(_) => Err(failure("timeout", format!("{step} timed out"))),
     }
 }
 
@@ -811,7 +812,7 @@ async fn set_remote_description(
     webrtc.emit_by_name::<()>("set-remote-description", &[description, &promise]);
     match promise_result(rx, deadline, "set-remote-description").await? {
         true => Ok(()),
-        false => Err(failure(500, "set-remote-description failed")),
+        false => Err(failure("failed", "set-remote-description failed")),
     }
 }
 
@@ -821,7 +822,7 @@ async fn set_local_description(
     deadline: tokio::time::Instant,
 ) -> Result<(), ServiceFailure> {
     let parsed = gst_sdp::SDPMessage::parse_buffer(answer.as_bytes())
-        .map_err(|err| failure(500, format!("the answer does not parse: {err}")))?;
+        .map_err(|err| failure("failed", format!("the answer does not parse: {err}")))?;
     let local =
         gst_webrtc::WebRTCSessionDescription::new(gst_webrtc::WebRTCSDPType::Answer, parsed);
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -831,7 +832,7 @@ async fn set_local_description(
     webrtc.emit_by_name::<()>("set-local-description", &[&local, &promise]);
     match promise_result(rx, deadline, "set-local-description").await? {
         true => Ok(()),
-        false => Err(failure(500, "set-local-description failed")),
+        false => Err(failure("failed", "set-local-description failed")),
     }
 }
 
@@ -856,11 +857,11 @@ async fn create_answer(
     match promise_result(rx, deadline, "create-answer").await? {
         Some(text) => {
             if !text.lines().any(|line| line.starts_with("m=")) {
-                return Err(failure(500, "create-answer returned no m-line"));
+                return Err(failure("failed", "create-answer returned no m-line"));
             }
             Ok(text)
         }
-        None => Err(failure(500, "create-answer failed")),
+        None => Err(failure("failed", "create-answer failed")),
     }
 }
 
@@ -868,18 +869,18 @@ fn transceiver(
     webrtc: &gst::Element,
     mline: usize,
 ) -> Result<gst_webrtc::WebRTCRTPTransceiver, ServiceFailure> {
-    let index = i32::try_from(mline).map_err(|_| failure(400, "m-line index too large"))?;
+    let index = i32::try_from(mline).map_err(|_| failure("invalid", "m-line index too large"))?;
     let transceiver = webrtc
         .emit_by_name::<Option<gst_webrtc::WebRTCRTPTransceiver>>("get-transceiver", &[&index])
         .ok_or_else(|| {
             failure(
-                500,
+                "failed",
                 format!("webrtcbin has no transceiver for m-line {mline}"),
             )
         })?;
     if transceiver.mlineindex() != u32::try_from(mline).unwrap_or(u32::MAX) {
         return Err(failure(
-            500,
+            "failed",
             format!(
                 "transceiver {mline} belongs to m-line {}",
                 transceiver.mlineindex()
@@ -893,11 +894,11 @@ fn request_sink(webrtc: &gst::Element, mline: usize) -> Result<gst::Pad, Service
     let name = format!("sink_{mline}");
     let pad = webrtc
         .request_pad_simple(&name)
-        .ok_or_else(|| failure(500, format!("webrtcbin gave no {name} pad")))?;
+        .ok_or_else(|| failure("failed", format!("webrtcbin gave no {name} pad")))?;
     if pad.name().as_str() != name {
         webrtc.release_request_pad(&pad);
         return Err(failure(
-            500,
+            "failed",
             format!("webrtcbin pad {} does not match m-line {mline}", pad.name()),
         ));
     }
@@ -907,16 +908,16 @@ fn request_sink(webrtc: &gst::Element, mline: usize) -> Result<gst::Pad, Service
 fn link_queue(queue: &gst::Element, sink: &gst::Pad) -> Result<(), ServiceFailure> {
     let src = queue
         .static_pad("src")
-        .ok_or_else(|| failure(500, "the viewer queue has no src pad"))?;
+        .ok_or_else(|| failure("failed", "the viewer queue has no src pad"))?;
     src.link(sink)
-        .map_err(|err| failure(500, format!("cannot link the viewer queue: {err}")))?;
+        .map_err(|err| failure("failed", format!("cannot link the viewer queue: {err}")))?;
     Ok(())
 }
 
 fn start_queue(queue: &gst::Element) -> Result<(), ServiceFailure> {
     queue
         .sync_state_with_parent()
-        .map_err(|err| failure(500, format!("cannot start the viewer queue: {err}")))
+        .map_err(|err| failure("failed", format!("cannot start the viewer queue: {err}")))
 }
 
 /// Links a new tee branch into a queue and returns the request pad the session holds (it must be released
@@ -924,13 +925,13 @@ fn start_queue(queue: &gst::Element) -> Result<(), ServiceFailure> {
 fn link_tee(tee: &gst::Element, queue: &gst::Element) -> Result<gst::Pad, ServiceFailure> {
     let sink = queue
         .static_pad("sink")
-        .ok_or_else(|| failure(500, "the viewer queue has no sink pad"))?;
+        .ok_or_else(|| failure("failed", "the viewer queue has no sink pad"))?;
     let src = tee
         .request_pad_simple("src_%u")
-        .ok_or_else(|| failure(500, "the tee gave no request pad"))?;
+        .ok_or_else(|| failure("failed", "the tee gave no request pad"))?;
     if let Err(err) = src.link(&sink) {
         tee.release_request_pad(&src);
-        return Err(failure(500, format!("cannot link the tee: {err}")));
+        return Err(failure("failed", format!("cannot link the tee: {err}")));
     }
     Ok(src)
 }
@@ -1025,7 +1026,7 @@ impl WebRtcService {
                             }
                         },
                         Err(err) => {
-                            let failure = ServiceFailure { code: 400, message: format!("invalid request: {err}") };
+                            let failure = ServiceFailure { code: "invalid", message: format!("invalid request: {err}") };
                             answer(&query, Err(failure)).await;
                         }
                     }
@@ -1043,7 +1044,7 @@ impl WebRtcService {
                         tracing::info!(session = %session, released, "WHEP session closed");
                         Ok(serde_json::json!({ "released": released }).to_string().into_bytes())
                     }
-                    Err(err) => Err(ServiceFailure { code: 400, message: format!("invalid request: {err}") }),
+                    Err(err) => Err(ServiceFailure { code: "invalid", message: format!("invalid request: {err}") }),
                 };
                 answer(&query, result).await;
             }

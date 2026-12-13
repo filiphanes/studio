@@ -64,7 +64,7 @@ pub async fn add(svc: &Arc<Service>, kv: Kv, pers: Persist, cfg: Arc<Config>) ->
     svc.serve("hub/show/import", move |r| {
         let kv = kv.clone();
         async move {
-            let keys = import_keys(&r.data).map_err(|e| Failure::new(400, e))?;
+            let keys = import_keys(&r.data).map_err(|e| Failure::new("invalid", e))?;
             let n = keys.len();
             for (k, v) in keys {
                 kv.put(&k, &v).await?;

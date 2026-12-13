@@ -315,7 +315,7 @@ async fn ext_http(hub: &Hub, req: Request<Body>, id: &str, prefix: &str, status:
             if msg == "Timeout" {
                 return problem(504, &format!("request {key:?} timed out"), &instance);
             }
-            let code = v.get("code").and_then(Value::as_u64).filter(|c| (400..=599).contains(c)).unwrap_or(500) as u16;
+            let code = v.get("code").and_then(Value::as_str).map_or(500, crate::services::http_status);
             return problem(code, &msg, &instance);
         }
     };

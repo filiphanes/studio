@@ -39,7 +39,6 @@ export function mount(el, ctx) {
   let helpOpen = ctx.state.get().help === true;
   let filter = '';
   let draft = null;
-  let rev = 0;
   let dirty = false;
   let saving = false;
   let pendingSave = false;
@@ -57,7 +56,6 @@ export function mount(el, ctx) {
   let resultEl = null;
   let conflictEl = null;
 
-  const entry = () => (openId ? ctx.kv.entry(ruleKey(openId)) : null);
   const currentStatus = (id = openId) => (id ? statuses[id] : null);
   const isOnline = () => ctx.backend.online;
   /** An alias typed twice on one side: the draft (an object) keeps only one, so the rule must not be saved. */
@@ -131,9 +129,8 @@ export function mount(el, ctx) {
     const snapshot = structuredClone(draft);
     savingSnapshot = snapshot;
     try {
-      const res = await ctx.kv.put(ruleKey(saveId), snapshot, { expect: rev });
+      await ctx.kv.put(ruleKey(saveId), snapshot);
       if (openId !== saveId) return true;
-      rev = res.revision;
       lastSaved = snapshot;
       dirty = !same(draft, snapshot); // edits made while the write was in flight
       conflict = false;
@@ -143,11 +140,7 @@ export function mount(el, ctx) {
       setTimeout(() => loadStatus(), 120);
       return true;
     } catch (err) {
-      if (openId === saveId) {
-        conflict = true;
-        renderConflict();
-        ctx.toast?.(t('saveConflict'), 'error');
-      }
+      if (openId === saveId) writeError(err);
       return false;
     } finally {
       saving = false;
@@ -164,7 +157,6 @@ export function mount(el, ctx) {
     if (!value) return;
     clearSaveTimer();
     draft = structuredClone(value);
-    rev = entry()?.revision ?? rev;
     dirty = false;
     conflict = false;
     lastSaved = null;
@@ -199,8 +191,7 @@ export function mount(el, ctx) {
     if (!draft || !openId) return;
     try {
       const snapshot = structuredClone(draft);
-      const res = await ctx.kv.put(ruleKey(openId), snapshot);
-      rev = res.revision;
+      await ctx.kv.put(ruleKey(openId), snapshot);
       lastSaved = snapshot;
       dirty = false;
       conflict = false;
@@ -246,7 +237,7 @@ export function mount(el, ctx) {
     const id = idFrom(title, [...rules.keys()], { fallback: 'function' });
     try {
       const record = emptyRule(title);
-      await ctx.kv.put(ruleKey(id), record, { expect: 0 });
+      await ctx.kv.put(ruleKey(id), record, { create: true });
       // The watch may deliver after setOpen; seed the cache so the new row exists when it renders.
       rules.set(id, record);
       setOpen(id);
@@ -262,7 +253,7 @@ export function mount(el, ctx) {
     const nextId = idFrom(name, [...rules.keys()], { fallback: 'function' });
     try {
       const record = { ...structuredClone(cur), name: name.slice(0, 80), enabled: false };
-      await ctx.kv.put(ruleKey(nextId), record, { expect: 0 });
+      await ctx.kv.put(ruleKey(nextId), record, { create: true });
       rules.set(nextId, record);
       setOpen(nextId);
     } catch (err) {
@@ -319,8 +310,6 @@ export function mount(el, ctx) {
     if (dirty) await saveNow();
     openId = id;
     draft = id ? structuredClone(rules.get(id) ?? null) : null;
-    if (draft) rev = entry()?.revision ?? rev;
-    else rev = 0;
     dirty = false;
     conflict = false;
     lastSaved = null;
@@ -763,12 +752,14 @@ export function mount(el, ctx) {
       rules.set(id, value);
       if (id === openId) {
         if (!draft) adopt(value);
-        else if (saving && savingSnapshot && same(value, savingSnapshot)) rev = entry()?.revision ?? rev;
-        else if (saving && same(value, draft)) rev = entry()?.revision ?? rev;
-        else if (dirty && lastSaved && same(value, lastSaved)) rev = entry()?.revision ?? rev;
-        else if (!dirty && !saving) {
+        else if (saving && savingSnapshot && same(value, savingSnapshot)) {
+          /* our own write's echo */
+        } else if (saving && same(value, draft)) {
+          /* our own write's echo */
+        } else if (dirty && lastSaved && same(value, lastSaved)) {
+          /* our own write's echo */
+        } else if (!dirty && !saving) {
           if (!same(value, draft)) adopt(value);
-          else rev = entry()?.revision ?? rev;
         } else if (!same(value, draft)) {
           conflict = true;
           renderConflict();

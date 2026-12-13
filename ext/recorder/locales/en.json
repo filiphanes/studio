@@ -14,7 +14,6 @@
   "panels.recorder": "Recorder",
   "panels.recorder.description": "Record KV changes and inspect them in a live event table",
   "patterns.add": "Add pattern",
-  "patterns.conflict": "Patterns changed elsewhere; try again",
   "patterns.count.one": "{n} pattern",
   "patterns.count.few": "{n} patterns",
   "patterns.count.other": "{n} patterns",

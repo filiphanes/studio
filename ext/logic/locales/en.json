@@ -62,7 +62,6 @@
   "runDone": "{name} ran in {ms} ms",
   "runFailed": "Run failed: {error}",
   "runTitle": "Run now and write the outputs",
-  "saveConflict": "This function changed at another station. Reload or overwrite it.",
   "saveError": "Could not save the function: {error}",
   "saveFirst": "Save the function before running it",
   "schemas.rule": "Logic function",

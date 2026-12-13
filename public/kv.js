@@ -7,7 +7,7 @@
  *   kv.watch(pattern, (key, value, { operation, revision, updated, initial }) => …) → unwatch()  (unwatch.ready: Promise)
  *   kv.watch(pattern, fn, { active })   `active()` false: no delivery (the cache still updates); unwatch.refresh()
  *                                       then delivers what changed while it was inactive (a suspended panel)
- *   kv.put(key, value, { expect }) → { ok, revision, value }   kv.delete(key, { expect }) → { ok }
+ *   kv.put(key, value, { merge, create, settle }) → { ok, revision, value }   kv.delete(key) → { ok }
  *   kv.set(key, value) → { ok, revision, value }   latest-wins put for a parameter that changes fast (a fader drag):
  *                                           one write per key in flight, only the newest waiting value follows
  *   kv.fetch(key) → value   kv.fetchEntry(key) → { value, revision }   kv.keys(pattern) → [key]   read from the hub
@@ -17,13 +17,14 @@
  *
  * One writer per key (docs/MESH.md "Rule 1"; keyexpr.js ownerOf):
  * - An owned key (`<ext>/…`, `channel/<ext>/…`) is written only by its owner. put, set and delete are a request
- *   on `set/<key>` (the value as payload, no payload for null; `?delete`; `expect=<revision>`; `lead=<zid>` from a
- *   controller's leader; `settle=<ms>` where the owner offers it), which the owner
- *   validates, applies and writes before it answers { ok, value, revision }: the value as applied (coerced,
- *   clamped). A refusal rejects with its code: 400 invalid, 403 read-only, 409 revision mismatch, 503 no owner
- *   online, 504 timeout. The owner itself (sdk/node/values.js) writes with `write` and `remove`.
- * - A document (layout/, keymap/, config/, timer/, palette/, ext/) is put directly; the latest write wins and
- *   `expect` does not apply.
+ *   on `set/<key>` (the value as payload, no payload for null; `?delete`; `?merge`: the payload's fields are merged
+ *   into the current value, RFC 7386; `?create`: refused with `exists` when the key is there; `lead=<zid>` from a
+ *   controller's leader; `settle=<ms>` where the owner offers it; any other parameter is refused, `unsupported`),
+ *   which the owner validates, applies and writes before it answers { ok, value, revision }: the value as applied
+ *   (merged, coerced, clamped). A refusal rejects with its code (codes.js: invalid, read-only, exists, …; offline when
+ *   no owner is online, timeout). The owner itself (sdk/node/values.js) writes with `write` and `remove`.
+ * - A document (layout/, keymap/, config/, timer/, palette/, ext/) is put directly; the latest write wins, and
+ *   `merge` and `create` do not apply.
  *
  * A revision is the write's Zenoh timestamp (NTP64, with a per-client tie-breaker in the sub-millisecond
  * bits) as a decimal string; `updated` is the same timestamp in ms. A direct write stamps itself, so it knows its
@@ -173,8 +174,8 @@ export class Kv {
   }
 
   /**
-   * Change a key: a set/<key> request to its owner, or a direct put of a document. expect (owned keys only): the
-   * revision the key must have now (0 or "0": it must not exist). settle (owned keys only): see `_set`.
+   * Change a key: a set/<key> request to its owner, or a direct put of a document. Owned keys only: `merge` sends
+   * only the fields to change, `create` fails with `exists` when the key is there, `settle`: see `_set`.
    */
   put(key, value, opts) {
     if (value === undefined) return Promise.reject(new TypeError(`KV value for "${key}" must not be undefined`));
@@ -244,12 +245,13 @@ export class Kv {
    * settle (ms; an owner that offers it, such as a gst engine for a spec): the reply waits until what the value
    * builds has started or failed, and adds { status, settled }.
    */
-  async _set(key, value, { expect, settle } = {}) {
+  async _set(key, value, { merge, create, settle } = {}) {
     this._checkKey(key);
     await this._whenOnline(); // like a direct write: wait out a reconnect instead of failing "bus offline"
     const params = [];
     if (value === undefined) params.push('delete');
-    if (expect != null) params.push(`expect=${expect}`);
+    if (merge) params.push('merge');
+    if (create) params.push('create');
     if (this.lead) params.push(`lead=${this.lead}`);
     if (settle != null) params.push(`settle=${Math.max(0, Math.trunc(settle))}`);
     const res = await this._request(setKey(key), value ?? null, { parameters: params.join(';'), ...(settle != null ? { timeout: Math.trunc(settle) + 5000 } : {}) });

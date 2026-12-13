@@ -33,7 +33,7 @@ test('stinger paths: a relative path or a /files/ URL, never traversal or an abs
   assert.equal(stingerRelative('stingers/classic.mov'), 'stingers/classic.mov');
   assert.equal(stingerRelative('/files/stingers/classic%20a.mov'), 'stingers/classic a.mov');
   for (const bad of ['', '/etc/passwd', 'C:/clip.mov', '../clip.mov', 'a/../../clip.mov', 'a//b.mov', 'a/./b.mov']) {
-    throwsCode(() => stingerRelative(bad), 400);
+    throwsCode(() => stingerRelative(bad), 'invalid');
   }
 });
 
@@ -89,8 +89,8 @@ test('plan: an explicit cut point and mix are clamped to the clip', () => {
 });
 
 test('plan: a missing file path or an unknown duration is refused before anything is taken', () => {
-  throwsCode(() => planStinger(record({ file: '../x.mov' }), { durationMs: 1000, startedAt: 0 }), 400);
-  throwsCode(() => planStinger(record(), { durationMs: 0, startedAt: 0 }), 422);
-  throwsCode(() => planStinger(record(), { startedAt: 0 }), 422);
-  throwsCode(() => planStinger(record(), { durationMs: 1000 }), 422);
+  throwsCode(() => planStinger(record({ file: '../x.mov' }), { durationMs: 1000, startedAt: 0 }), 'invalid');
+  throwsCode(() => planStinger(record(), { durationMs: 0, startedAt: 0 }), 'invalid');
+  throwsCode(() => planStinger(record(), { startedAt: 0 }), 'invalid');
+  throwsCode(() => planStinger(record(), { durationMs: 1000 }), 'invalid');
 });

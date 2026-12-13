@@ -16,8 +16,8 @@
  *
  * Listeners run one at a time, in order (an async listener finishes before the next change is handled), so
  * bringing a channel up and taking it down never interleave. A request is checked like a parameter
- * (sdk/node/params.js): the manifest's `channel/<id>/*` schema coerces it or refuses it (400), `expect` must name
- * the record's revision (409), and a listener that throws refuses it with its error (OGraf refuses to remove a
+ * (sdk/node/params.js): `merge` and `create` work as there, the manifest's `channel/<id>/*` schema coerces it or
+ * refuses it (`invalid`), and a listener that throws refuses it with its error (OGraf refuses to remove a
  * renderer that still has sources). Nothing refused is written. A removed channel takes its parameters with it:
  * once the listeners have run, every key under `<ext>/<id>/` is deleted.
  *
@@ -25,10 +25,10 @@
  * (and of a per-channel stream key `<id>/<seg>/*`) is reserved (see `reservedChannelIds`) because it names
  * an extension-level collection — `input` in `playout/input/**`, `presets` in `ograf/presets/*`. A channel of
  * that name would have its purge delete the collection, so a request for `channel/<id>/<reserved>` is refused
- * (400, `reserved`), and the purge never touches `<id>/<reserved>/**`.
+ * (`invalid`), and the purge never touches `<id>/<reserved>/**`.
  */
-import { createValues, expected, failure, refusal } from './values.js';
-import { createQueue, setOptions } from './params.js';
+import { createValues, failure, refusal } from './values.js';
+import { createQueue, requested, setOptions } from './params.js';
 import { keyOfSet } from '../../public/keyexpr.js';
 import { isId } from '../../public/util.js';
 
@@ -84,7 +84,7 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
   let started = null;
   let serving = null;
   const check = (instanceId) => {
-    if (!isId(instanceId)) throw failure(400, 'instance id must be 1-64 letters, digits, "-" or "_", starting with a letter or digit');
+    if (!isId(instanceId)) throw failure('invalid', 'instance id must be 1-64 letters, digits, "-" or "_", starting with a letter or digit');
     return `${prefix}${instanceId}`;
   };
   const channels = () => state.entries(prefix);
@@ -99,18 +99,18 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
     await Promise.allSettled([...keys].map((key) => remove(key)));
   };
 
-  /** The shared checks of a change: the id, `expect` and the schema. Returns the value as it will be written. */
-  const accept = (key, value, expect) => {
+  /** The shared checks of a change: the id, `create`, `merge` and the schema. Returns the value as it will be written. */
+  const accept = (key, value, opts = {}) => {
     const instanceId = key.slice(prefix.length);
     check(instanceId);
-    if (reserved.has(instanceId)) throw Object.assign(failure(400, `${key} is a reserved channel id`), { reason: 'reserved' });
-    if (expect != null && !expected(expect, state.revision(key))) throw failure(409, `revision mismatch on ${key} (expected ${expect})`);
-    return state.check(key, value);
+    if (reserved.has(instanceId)) throw failure('invalid', `${key} is a reserved channel id`);
+    if (opts.create && state.has(key)) throw failure('exists', `${key} exists`);
+    return state.check(key, requested(key, value, state.get(key), opts));
   };
 
   /** A set request: validate, apply (the listeners), write, answer. */
-  async function apply(key, value, { expect } = {}) {
-    value = accept(key, value, expect);
+  async function apply(key, value, opts = {}) {
+    value = accept(key, value, opts);
     const instanceId = key.slice(prefix.length);
     const previous = state.get(key);
     const before = state.revision(key);
@@ -133,9 +133,9 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
    * The backend's own change: checked and written at once; the listeners then see it in turn (own: true), so a
    * listener may await it. A listener that throws puts the previous record back. Resolves with the revision.
    */
-  async function own(instanceId, value, { expect } = {}) {
+  async function own(instanceId, value, { create } = {}) {
     const key = check(instanceId);
-    value = accept(key, value, expect);
+    value = accept(key, value, { create });
     const previous = state.get(key);
     if (value === undefined && !state.has(key)) return null;
     const revision = await state.write(key, value);
@@ -175,7 +175,8 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
             try {
               checked = accept(key, value);
             } catch (err) {
-              report?.error('error', err.message, { code: err.reason ?? 'invalid', address: key, data: { value } });
+              // An event names what went wrong in the domain's word: a reserved id, else an invalid record.
+              report?.error('error', err.message, { code: reserved.has(instanceId) ? 'reserved' : 'invalid', address: key, data: { value } });
               await state.write(key, undefined).catch(() => {});
               return;
             }
@@ -240,7 +241,7 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
       const seeded = [];
       for (const [instanceId, config] of Object.entries(defaults ?? {})) {
         try {
-          await own(instanceId, config, { expect: 0 });
+          await own(instanceId, config, { create: true });
           seeded.push([instanceId, state.get(`${prefix}${instanceId}`)]);
         } catch (err) {
           warn(`${prefix}${instanceId}: ${err.message}`);

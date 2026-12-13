@@ -109,6 +109,7 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
     // The show clock first: backends and stations sample it as soon as they connect.
     // An agent at a remote site takes no part in the clock election (docs/MESH.md "Sites").
     let _clock = if cfg.remote() { None } else { Some(crate::clock::start(session.clone(), cfg.rank).await?) };
+    let _follow = crate::clock::follow(session.clone());
     let control = crate::control::add_control_service(ext.clone(), catalog.clone()).await?;
     crate::show::add(&control, kv.clone(), pers.clone(), cfg.clone()).await?;
     let files = FileStore { root: cfg.files_dir.clone(), max_bytes: cfg.files_max_bytes, session: session.clone(), ext: ext.clone(), bus: Default::default(), hashes: Default::default(), agent: Default::default() };

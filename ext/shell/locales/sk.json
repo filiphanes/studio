@@ -6,7 +6,6 @@
   "clock.timer": "ČAS VYSIELANIA",
   "clock.tod": "ČAS DŇA · {fps} snímok/s",
   "kv.collapseAll": "Zbaliť všetko",
-  "kv.conflict": "Zmenené inde; načítala sa aktuálna hodnota",
   "kv.count.few": "{n} kľúče",
   "kv.count.one": "{n} kľúč",
   "kv.count.other": "{n} kľúčov",

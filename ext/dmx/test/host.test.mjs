@@ -234,18 +234,22 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
   await t.test('a refused request is the answer, and nothing is written', async () => {
     const before = await bus.kv.fetch('dmx/fixture/1');
     // a schema violation
-    await assert.rejects(bus.kv.put('dmx/fixture/1', { name: 'X', fixtureType: 1, universe: 1, address: 'one' }), (err) => err.code === 400 && /invalid/.test(err.message));
+    await assert.rejects(bus.kv.put('dmx/fixture/1', { name: 'X', fixtureType: 1, universe: 1, address: 'one' }), (err) => err.code === 'invalid' && /invalid/.test(err.message));
     assert.deepEqual(await bus.kv.fetch('dmx/fixture/1'), before);
     // a show violation: overlapping the spot at 10..12
-    await assert.rejects(bus.kv.put('dmx/fixture/3', { name: 'Overlap', fixtureType: 2, universe: 1, address: 11 }), (err) => err.code === 400 && /overlaps/.test(err.message));
+    await assert.rejects(bus.kv.put('dmx/fixture/3', { name: 'Overlap', fixtureType: 2, universe: 1, address: 11 }), (err) => err.code === 'invalid' && /overlaps/.test(err.message));
     assert.equal(await bus.kv.fetch('dmx/fixture/3'), undefined);
     // an output is read-only
-    await assert.rejects(bus.kv.put('dmx/status', { compiled: false }), (err) => err.code === 403);
+    await assert.rejects(bus.kv.put('dmx/status', { compiled: false }), (err) => err.code === 'read-only');
     assert.equal((await bus.kv.fetch('dmx/status'))?.compiled, true);
-    // expect names the revision the request must find
-    await assert.rejects(bus.kv.put('dmx/fixture/1', before, { expect: '1' }), (err) => err.code === 409);
-    const res = await bus.kv.put('dmx/fixture/1', before, { expect: (await bus.kv.fetchEntry('dmx/fixture/1')).revision });
+    // create refuses a key that holds a value; merge patches it; any other parameter is unsupported
+    await assert.rejects(bus.kv.put('dmx/fixture/1', before, { create: true }), (err) => err.code === 'exists');
+    await assert.rejects(bus.request('set/dmx/fixture/1', before, { parameters: 'expect=1' }), (err) => err.code === 'unsupported');
+    const merged = await bus.kv.put('dmx/fixture/1', { name: 'Renamed' }, { merge: true });
+    assert.deepEqual(merged.value, { ...before, name: 'Renamed' });
+    const res = await bus.kv.put('dmx/fixture/1', before);
     assert.deepEqual(res.value, before);
+    assert.notEqual((await bus.kv.put('dmx/fixture/1', before)).revision, res.revision, 'the same value again is a new write');
   });
 
   // Art-Net to an interface at 127.0.0.1:<port>: the latest frame of universe 1.
@@ -292,8 +296,8 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await until(() => kv.get('dmx/cuelist/1/current') === 0, { what: 'off' });
     await until(() => slot(1) === 0 && slot(10) === 0, { what: 'released output' });
 
-    await assert.rejects(bus.request('dmx/@command/go', { cuelist: 9 }), (err) => err.code === 404);
-    await assert.rejects(bus.request('dmx/@command/go', { cuelist: 'x' }), (err) => err.code === 400);
+    await assert.rejects(bus.request('dmx/@command/go', { cuelist: 9 }), (err) => err.code === 'not-found');
+    await assert.rejects(bus.request('dmx/@command/go', { cuelist: 'x' }), (err) => err.code === 'invalid');
 
     // A scheduled GO (startAt, the hub clock) runs at that instant and replies then; frames keep flowing meanwhile.
     const at = bus.now() + 600;
@@ -302,8 +306,8 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     assert.ok(bus.now() >= at - 30, `the scheduled GO replied ${Math.round(at - bus.now())} ms early`);
     assert.ok(frames > sent + 5, 'Art-Net kept flowing while the GO waited');
     await until(() => kv.get('dmx/cuelist/1/current') === 1, { what: 'current 1 after the scheduled go' });
-    await assert.rejects(bus.request('dmx/@command/go', null, { parameters: `startAt=${bus.now() + 600_000}` }), (err) => err.code === 400 && /ahead/.test(err.message));
-    await assert.rejects(bus.request('dmx/@command/go', null, { parameters: 'startAt=soon' }), (err) => err.code === 400);
+    await assert.rejects(bus.request('dmx/@command/go', null, { parameters: `startAt=${bus.now() + 600_000}` }), (err) => err.code === 'invalid' && /ahead/.test(err.message));
+    await assert.rejects(bus.request('dmx/@command/go', null, { parameters: 'startAt=soon' }), (err) => err.code === 'invalid');
     await bus.request('dmx/@command/off', null);
     await until(() => kv.get('dmx/cuelist/1/current') === 0, { what: 'off again' });
   });
@@ -378,7 +382,7 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await until(() => kv.get('dmx/status')?.compiled && kv.get('dmx/status').outputs === 1, { what: 'roundtrip compiled' });
     await bus.request('dmx/@command/go', null);
     await until(() => slot(1) >= 127 && slot(1) <= 128, { what: 'the loaded show plays' });
-    await assert.rejects(bus.request('dmx/@command/load', { name: 'missing' }), (err) => err.code === 404);
+    await assert.rejects(bus.request('dmx/@command/load', { name: 'missing' }), (err) => err.code === 'not-found');
   });
 
   await t.test('timecode: a running manual clock publishes dmx/timecode/live', async () => {
@@ -407,8 +411,8 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     assert.equal(img.status, 200);
     assert.deepEqual(Buffer.from(await img.arrayBuffer()), PNG);
     for (const ch of ft.channels) assert.ok(kv.get(`dmx/channel-type/${ch.channelType}`), `channel type ${ch.channelType}`);
-    await assert.rejects(bus.request('dmx/@import', { file: '../secret.gdtf' }), (err) => err.code === 400);
-    await assert.rejects(bus.request('dmx/@import', { file: 'missing.gdtf' }), (err) => err.code === 404);
+    await assert.rejects(bus.request('dmx/@import', { file: '../secret.gdtf' }), (err) => err.code === 'invalid');
+    await assert.rejects(bus.request('dmx/@import', { file: 'missing.gdtf' }), (err) => err.code === 'not-found');
   });
 
   await t.test('a restarted host restores the show without acting', async () => {

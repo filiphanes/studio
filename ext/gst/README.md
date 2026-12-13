@@ -17,12 +17,18 @@ the engine's code and playout's, writes them node-relative: `gst/producer/<id>` 
 machines run two engines under two names: each machine's launch list names its engine
 (`config/agent/video-b` = `{ "launch": ["gst"], "config": { "gst": { "node": "video-b" } } }`, over the manifest's
 `config`; the agent restarts the engine when it changes). See "Running as a service" for an engine outside the agent.
+An engine holds its name with the liveliness token `lead/gst/<node>/<rank>/<zid>` (`STUDIO_RANK`, its agent's rank):
+one that finds the name held stays inert until it is stopped, and of two that start together, the lower rank, then
+the lower zid, runs.
 
 **Writes.** Only the engine writes `gst/**` (docs/MESH.md "Rule 1"). A client (playout, a panel, a script) asks with a
-`set/gst/<key>` request: the engine answers `{ ok, value, revision }` after writing it, 400 for an invalid key or
-JSON, a spec that does not parse or validate (the checks the engine runs before it builds anything: its fields, its
-id against its key, its `studio-file:` references), or an `expect`, which the engine does not take, 403 for a status record or a key outside `producer`, `channel`
-and `consumer`, and 409 for a request from a controller that does not lead (fencing, `fence.rs`: while the spec's
+`set/gst/<key>` request: the engine answers `{ ok, value, revision }` after writing it (a new revision every time, the
+same value again too). It takes `delete`, `merge` (a merge patch of the value it holds), `create` (refused with
+`exists` when the key holds a value), `lead` and `settle`, and refuses any other parameter (`unsupported`). It refuses
+with `invalid` an invalid key or JSON, or a spec that does not parse or validate (the checks the engine runs before it
+builds anything: its fields, its id against its key, its `studio-file:` references), with `read-only` a status record
+or a key outside `producer`, `channel` and `consumer`, and with `not-leader` a request from a controller that does
+not lead (fencing, `fence.rs`: while the spec's
 `owner` has leader tokens `lead/<owner>/<rank>/<zid>`, the request must carry `lead=<zid>` of the elected one, which
 the Node SDK adds for its leader). The engine's spec watch then applies the write like any other; a valid spec whose pipeline cannot
 be built (an unknown element, a device that is gone) is reported in its status record. A request that wants that in
@@ -681,7 +687,7 @@ after the grace period. No glass-to-glass latency is claimed for the service.
 
 The engine publishes each running Consumer's pipeline and element map to a shared `Registry` after a
 build, and forgets it when the Consumer is torn down, rebuilt, idled or fails. A request finds the
-named tees in that map; a graph that has not been replayed yet is a 404 and playout retries after the
+named tees in that map; a graph that has not been replayed yet is `not-found` and playout retries after the
 engine reports its status. Sessions belong to one build: a rebuilt pipeline (or a rebuilt tee)
 closes them, and the viewers reconnect; an unrelated element change in the same graph keeps them. The registry also drops sessions when ICE fails or the peer connection closes; the signal runs
 on a GStreamer thread, so it only sends the session id to the service task, which does the teardown.

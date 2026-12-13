@@ -475,7 +475,7 @@ export async function activate(ctx) {
     const message = String(err?.message ?? err);
     // A rule that does not compile is reported in the status from here; a running rule keeps its own lastError.
     if (kind !== 'run') errors.set(id, { message, kind, at: ctx.bus.now() });
-    ctx.events.error('error', message, { code: 422, address: ruleKey(id), data: { rule: id, kind } });
+    ctx.events.error('error', message, { code: 'invalid', address: ruleKey(id), data: { rule: id, kind } });
   };
 
   const transport = zenohTransport({ now: () => ctx.bus.now() });
@@ -523,8 +523,8 @@ export async function activate(ctx) {
 
   const ruleOf = (arg) => {
     const id = String(arg?.id ?? '').trim();
-    if (!id) throw Object.assign(new Error('id is required'), { code: 400 });
-    if (errors.has(id)) throw Object.assign(new Error(errors.get(id).message), { code: 422 });
+    if (!id) throw Object.assign(new Error('id is required'), { code: 'invalid' });
+    if (errors.has(id)) throw Object.assign(new Error(errors.get(id).message), { code: 'invalid' });
     return id;
   };
   /** A dry run over the current values: { ok, outputs: [{ alias, key, value }], ms }. */

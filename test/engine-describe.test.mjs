@@ -155,5 +155,5 @@ test('dmx-host as a service runs from the files it carries, describes itself, is
   await bus.request('dmx/@command/load', { name: 'by hand' });
   const second = Object.keys(demo).find((k) => k !== first && !k.endsWith('/live'));
   await until(async () => (await bus.kv.fetch(`dmx/${second}`).catch(() => null)) == null, { timeout: 15_000, what: what('the other demo records gone') });
-  await assert.rejects(bus.request('dmx/@command/load', { name: 'nowhere' }), (err) => err.code === 404 && /no agent has/.test(err.message));
+  await assert.rejects(bus.request('dmx/@command/load', { name: 'nowhere' }), (err) => err.code === 'not-found' && /no agent has/.test(err.message));
 });

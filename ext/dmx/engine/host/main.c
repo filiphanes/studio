@@ -12,9 +12,12 @@
  * stored ones it no longer holds (hub_watch lists them, EV_HUB decides).
  *
  * One engine per show: every agent with dmx enabled starts one, and the
- * first holds dmx/@engine/<zid>. One that finds the token taken stays inert
- * (no output, no keys, no queryables) until it is stopped, instead of
- * sending the same universes twice. */
+ * first holds lead/dmx/<rank>/<zid> (STUDIO_RANK, its agent's rank). One
+ * that finds the token taken stays inert (no output, no keys, no
+ * queryables) until it is stopped, instead of sending the same universes
+ * twice. (Unlike gst, it does not look again once it holds its own token:
+ * zenoh-pico 1.10.2 keeps every token a liveliness get returns under id 0,
+ * and a later get that returns another key closes the session.) */
 #include "host.h"
 #include "description.h"
 #include "artnet.h"
@@ -642,11 +645,21 @@ int main(void)
     /* What it is, at once (describe.c): an agent without the folder installed can list it. */
     describe_serve();
 
-    /* One engine per show: another engine's dmx/@engine/<zid> means this one
-       stays inert until it is stopped (a put naming it, a signal). */
+    /* One engine per show: another engine's lead/dmx/<rank>/<zid> means this
+       one stays inert until it is stopped (a put naming it, a signal). */
     {
-        char other[160];
-        if (live_token("dmx/@engine/*", other, sizeof other, 2000)) {
+        const char *rv = getenv("STUDIO_RANK");
+        unsigned long rank = rv && *rv && strspn(rv, "0123456789") == strlen(rv) ? strtoul(rv, NULL, 10) : 100;
+        char other[160], ek[96], nek[160];
+        int inert = live_token("lead/dmx/*/*", other, sizeof other, 2000);
+        if (!inert) {
+            snprintf(ek, sizeof ek, "lead/dmx/%lu/%s", rank, H.svc_id);
+            ns_key(nek, sizeof nek, ek);
+            z_view_keyexpr_t eke;
+            z_view_keyexpr_from_str(&eke, nek);
+            if (z_liveliness_declare_token(z_loan(H.session), &g_engine, z_loan(eke), NULL) == 0) g_have_engine = 1;
+        }
+        if (inert) {
             LOG("another dmx engine runs the show (%s): this one stays inert until it is stopped", other);
             subscribe("ext/dmx/@shutdown", on_shutdown);
             while (!H.stop) { ev_t *e = pop_until(mono_us() + 1000000); if (e) ev_free(e); }
@@ -656,12 +669,6 @@ int main(void)
             z_drop(z_move(H.session));
             return 0;
         }
-        char ek[96], nek[160];
-        snprintf(ek, sizeof ek, "dmx/@engine/%s", H.svc_id);
-        ns_key(nek, sizeof nek, ek);
-        z_view_keyexpr_t eke;
-        z_view_keyexpr_from_str(&eke, nek);
-        if (z_liveliness_declare_token(z_loan(H.session), &g_engine, z_loan(eke), NULL) == 0) g_have_engine = 1;
     }
 
     H.tree = tree_create();

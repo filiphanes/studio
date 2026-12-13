@@ -4,34 +4,49 @@
  *
  *   ctx.params.on(pattern, async (value, meta) => …) → off
  *       meta: { key, revision, updated, initial, own, deleted, previous }
- *   ctx.params.set(key, value, { expect }) → revision     delete(key, { expect }) · get(key) · start()
+ *   ctx.params.set(key, value, { create }) → revision     delete(key) · get(key) · start()
+ *   ctx.params.entries(prefix) → [[key, value]]           the keys held under a prefix, in write order
  *
- * A set request is validated, applied and written before it is answered:
- *   1. the key must be one of ours and not read-only (403), and `expect` must name its revision (409);
- *   2. the value is checked against the manifest property schema: coerced and clamped, or refused (400);
- *   3. the handlers run (a write is a take, also a repeated value); a throwing one refuses it with its error
- *      (an HTTP-style code, or a string code as a 400 with `reason`);
- *   4. the value is written, stamped by this process, and the reply is { ok, value, revision }.
+ * A set request is validated, applied and written before it is answered (codes: public/codes.js):
+ *   1. its parameters are `delete`, `merge`, `create` and `lead` only (`unsupported`); the key must be one of ours
+ *      (`invalid`) and not read-only (`read-only`); with `create` it must not exist (`exists`);
+ *   2. with `merge` the payload (an object) is merged into the current value (RFC 7386);
+ *   3. the value is checked against the manifest property schema: coerced and clamped, or refused (`invalid`);
+ *   4. the handlers run (a write is a take, also a repeated value); a throwing one refuses it with its error
+ *      (its code when it is one of the bus's, else `invalid`);
+ *   5. the value is written, stamped by this process, and the reply is { ok, value, revision }.
  * Nothing refused reaches the KV, so nothing has to be put back. Requests run one at a time, in arrival order.
  *
  * The backend's own writes (params.set) are checked the same way and stored at once; their handlers then run in
  * turn with `own: true` (a handler may await params.set without waiting for itself). A throwing handler of an
  * own write is reported (`event/<id>/error`) and the previous value written back.
  * start() replays the stored keys (`initial: true`) and then serves the requests. Keys without a handler are
- * held for `get` and written like any other. The state model: docs/extensions.md "Bus & KV".
+ * held for `get` and written like any other. The contract: docs/MESH.md "Rule 1".
  */
 import { isValidKey, keyOfSet, matchKey } from '../../public/keyexpr.js';
-import { createValues, expected, failure, refusal } from './values.js';
+import { createValues, failure, mergePatch, refusal } from './values.js';
 
-/** `delete` and `expect=<revision>` from a set request's selector parameters (`;` or `&` separated). */
+/** What a set request may carry here: `lead` is a leader's zid, which only an engine checks (fencing). */
+const SET_PARAMETERS = new Set(['delete', 'merge', 'create', 'lead']);
+
+/** `delete`, `merge` and `create` from a set request's selector parameters (`;` or `&` separated); any other is refused. */
 export function setOptions(parameters = '') {
-  const out = { delete: false, expect: null };
+  const out = { delete: false, merge: false, create: false };
   for (const part of String(parameters).split(/[;&]/)) {
-    const [name, ...rest] = part.split('=');
-    if (name === 'delete') out.delete = true;
-    else if (name === 'expect' && rest.length) out.expect = rest.join('=');
+    if (!part) continue;
+    const name = part.split('=')[0];
+    if (!SET_PARAMETERS.has(name)) throw failure('unsupported', `a set request here takes no ${JSON.stringify(name)}`);
+    if (name !== 'lead') out[name] = true;
   }
+  if (out.delete && (out.merge || out.create)) throw failure('invalid', 'delete takes neither merge nor create');
   return out;
+}
+
+/** The value a set request applies: its payload, or with `merge` the payload merged into `current` (an object). */
+export function requested(key, value, current, opts) {
+  if (!opts?.merge) return value;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw failure('invalid', `${key}: merge takes an object`);
+  return mergePatch(current, value);
 }
 
 /**
@@ -106,11 +121,11 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
 
   /** One set request: validate, apply, write, answer (see the header). */
   async function applySet(key, value, opts = {}) {
-    if (!isValidKey(key) || !key.startsWith(prefix)) throw failure(400, `${key} is not a key of ${prefix.slice(0, -1)}`);
+    if (!isValidKey(key) || !key.startsWith(prefix)) throw failure('invalid', `${key} is not a key of ${prefix.slice(0, -1)}`);
     const it = state.info(key);
-    if (it.readOnly) throw failure(403, `${key} is read-only`);
-    if (opts.expect != null && !expected(opts.expect, state.revision(key))) throw failure(409, `revision mismatch on ${key} (expected ${opts.expect})`);
-    value = state.check(key, value, it);
+    if (it.readOnly) throw failure('read-only', `${key} is read-only`);
+    if (opts.create && state.has(key)) throw failure('exists', `${key} exists`);
+    value = state.check(key, requested(key, value, state.get(key), opts), it);
     const previous = state.get(key);
     const before = state.revision(key);
     const updated = now();
@@ -144,9 +159,9 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
   }
 
   /** The owner's write: checked, stored at once, its handlers queued. Resolves with the revision. */
-  async function own(key, value, { expect } = {}) {
-    if (!key.startsWith(prefix)) throw failure(400, `${key} is not a key of ${prefix.slice(0, -1)}`);
-    if (expect != null && !expected(expect, state.revision(key))) throw failure(409, `revision mismatch on ${key} (expected ${expect})`);
+  async function own(key, value, { create } = {}) {
+    if (!key.startsWith(prefix)) throw failure('invalid', `${key} is not a key of ${prefix.slice(0, -1)}`);
+    if (create && state.has(key)) throw failure('exists', `${key} exists`);
     value = state.check(key, value);
     const previous = state.get(key);
     const updated = now();
@@ -202,6 +217,7 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
       };
     },
     get: (key) => state.get(key),
+    entries: (prefix) => state.entries(prefix),
     set: (key, value, opts) => own(key, value, opts),
     delete: (key, opts) => own(key, undefined, opts),
     /** A set request for `key` (undefined deletes), as the `set/<id>/**` queryable runs it. */
