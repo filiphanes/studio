@@ -17,7 +17,7 @@ import { itemDurations, positionAt, sequenceOf } from '../../../public/sequence.
 import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
   ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => fs.existsSync(p)) ??
@@ -139,10 +139,10 @@ test('the Playlist graphic: timed, stepped and the same in a window that opens l
   await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: `hub HTTP\n${log}` });
   bus = new BusClient(null, { hub: `http://127.0.0.1:${PORT}` }).connect();
   await until(() => bus.status === 'online', { what: 'bus' });
-  await until(async () => (await bus.kv.fetch('ext/ograf').catch(() => null))?.status === 'running', { what: 'ograf backend' });
+  await until(async () => (await bus.kv.fetch(`ext/ograf/${bus.server.name}`).catch(() => null))?.status === 'running', { what: 'ograf backend' });
   assert.match((await fetch(`http://127.0.0.1:${PORT}${listUrl}`)).headers.get('content-type'), /mpegurl/, 'an M3U file is served as a playlist');
 
-  const rendererUrl = `http://127.0.0.1:${PORT}/ext/ograf/renderer.html?renderer=main`;
+  const rendererUrl = `http://127.0.0.1:${PORT}/n/ograf/renderer.html?renderer=main`;
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json()).find((x) => x.type === 'page'), { what: 'CDP page' });
   const pageA = await cdp(target.webSocketDebuggerUrl);
   await pageA.navigate(rendererUrl);

@@ -4,7 +4,7 @@
  * their only writer) into the new hub's storage again. A backend without the flag dies with the hub and is started afresh. A clean hub
  * shutdown still stops every backend.
  *
- *   HUB_BIN=dist/studio-hub node --test test/survive-hub.test.mjs
+ *   HUB_BIN=dist/studio-agent node --test test/survive-hub.test.mjs
  */
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';

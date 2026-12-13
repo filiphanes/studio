@@ -17,7 +17,7 @@ import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harnes
 import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
   ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => fs.existsSync(p)) ??
@@ -64,8 +64,8 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
   await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: `hub HTTP\n${log}` });
   bus = new BusClient(null, { hub: `http://127.0.0.1:${PORT}` }).connect();
   await until(() => bus.status === 'online', { what: 'bus' });
-  await until(async () => (await bus.kv.fetch('ext/media').catch(() => null))?.status === 'running', { what: 'media backend' });
-  await until(async () => (await bus.kv.fetch('ext/rundown').catch(() => null))?.status === 'running', { what: 'rundown backend' });
+  await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`).catch(() => null))?.status === 'running', { what: 'media backend' });
+  await until(async () => (await bus.kv.fetch(`ext/rundown/${bus.server.name}`).catch(() => null))?.status === 'running', { what: 'rundown backend' });
   await bus.kv.put('rundown/list/service', { id: 'service', name: 'Service', items: [] });
   await bus.kv.put('rundown/active', 'service');
 

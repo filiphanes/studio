@@ -925,7 +925,10 @@ export class NativeSession {
         return this._dispatchToken(key, 0);
       }
       case D.U_TOKEN: {
-        const key = this._remoteTokens.get(d.id) ?? (d.we?.suffix || d.we?.scope ? this._localKey(this._key(d.we)) : undefined);
+        // The key the undeclaration names, when it names one: token ids are the declaring sessions' own, so two
+        // sessions that declared alike (two instances of one backend) send the same id for different tokens.
+        const named = d.we?.suffix || d.we?.scope ? this._localKey(this._key(d.we)) : undefined;
+        const key = named ?? this._remoteTokens.get(d.id);
         this._remoteTokens.delete(d.id);
         if (key !== undefined) this._dispatchToken(key, 1);
         return;

@@ -2,7 +2,7 @@
  * dmx-host (the C backend) against a real hub: records compile, set requests are validated and refused,
  * playback commands, programmer keys, delete cascades, show save/load and Art-Net output.
  *
- *   node ext/dmx/install.mjs && node --test ext/dmx/test/host.test.mjs        (HUB_BIN=dist/studio-hub by default)
+ *   node ext/dmx/install.mjs && node --test ext/dmx/test/host.test.mjs        (HUB_BIN=dist/studio-agent by default)
  *
  * The hub runs on spare ports with a temporary home (data, files) and an extensions folder that holds only a copy
  * of ext/dmx (manifest, demo show, the installed binary).
@@ -25,7 +25,7 @@ import { until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const EXT = path.join(ROOT, 'ext', 'dmx');
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const GOOS = { darwin: 'darwin', linux: 'linux' }[process.platform];
 const GOARCH = { x64: 'amd64', arm64: 'arm64' }[process.arch];
 const HOST_BIN = path.join(EXT, 'bin', `${GOOS}-${GOARCH}`, 'dmx-host');
@@ -217,7 +217,7 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
   bus.subscribe('event/dmx/error', (data) => errors.push(data));
 
   await bus.kv.put('config/ext/dmx', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/dmx'))?.status === 'running', { timeout: 20_000, what: `dmx running\n${hub.log()}` });
+  await until(async () => (await bus.kv.fetch(`ext/dmx/${bus.server.name}`))?.status === 'running', { timeout: 20_000, what: `dmx running\n${hub.log()}` });
   await until(() => kv.get('dmx/status'), { what: 'dmx/status' });
 
   await t.test('records compile: dmx/status reports the patch', async () => {
@@ -397,11 +397,11 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
 
   await t.test('a restarted host restores the show without acting', async () => {
     await until(() => kv.get('dmx/status')?.compiled, { what: 'compiled before the restart' });
-    const { pid } = await bus.kv.fetch('ext/dmx');
+    const { pid } = await bus.kv.fetch(`ext/dmx/${bus.server.name}`);
     await bus.request('hub/ext/restart', 'dmx');
     await until(
       async () => {
-        const st = await bus.kv.fetch('ext/dmx');
+        const st = await bus.kv.fetch(`ext/dmx/${bus.server.name}`);
         return st?.status === 'running' && st.pid && st.pid !== pid;
       },
       { timeout: 20_000, what: 'restarted' },

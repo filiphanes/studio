@@ -18,7 +18,8 @@ import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
 import { PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
-import { engineNotice } from '../engine-notice.js';
+import { engineNotice, engineRecord } from '../engine-notice.js';
+import { watchNode } from '../node.js';
 import { isObj } from '@studio/util';
 
 const INPUT_KEY = /^playout\/input\/([^\/]+)(?:\/(status|tally))?$/;
@@ -63,11 +64,12 @@ export function mount(container, ctx) {
   const write = (key, value) => ctx.kv.write(key, value, { message: t('inputs.writeError') });
   const editField = (r, prop) => fieldEdit(ctx, { key: `playout/input/${r.id}`, record: r.record, prop, message: t('inputs.writeError') });
 
-  // ── engine banner: the backend, then the engine's own records (`ext/gst`, `gst/status`) ──
+  // ── engine banner: the backend, then the engine's own records (`ext/gst/<agent>`, `gst/<node>/status`) ──
+  let engineStatus;
   const bannerText = h('span', {});
   const banner = ctx.ui.Banner({ class: 'pi-banner', level: 'warn', hidden: true }, bannerText);
   function updateBanner() {
-    const text = engineNotice(t, { online: backendOnline, ext: ctx.kv.get('ext/gst'), status: ctx.kv.get('gst/status') });
+    const text = engineNotice(t, { online: backendOnline, ext: engineRecord(ctx.kv.entries('ext/gst/*').map((e) => e.value)), status: engineStatus });
     bannerText.textContent = text;
     banner.hidden = !text;
   }
@@ -372,10 +374,13 @@ export function mount(container, ctx) {
     ],
   });
 
-  // Watches: every input record and its read-only records; `ext/gst` and `gst/status` are the notice above the table.
+  // Watches: every input record and its read-only records; `ext/gst/<agent>` and the node's status are the notice above the table.
   ctx.kv.watch('playout/input/**', onKey);
-  ctx.kv.watch('ext/gst', updateBanner);
-  ctx.kv.watch('gst/status', updateBanner);
+  ctx.kv.watch('ext/gst/*', updateBanner);
+  watchNode(ctx.kv, 'status', (value) => {
+    engineStatus = value;
+    updateBanner();
+  });
   // The media channels the Add menu can link an input to (the Media extension's `channel/media/<id>` records).
   ctx.kv.watch('channel/media/*', (key, value) => {
     const m = /^channel\/media\/([^\/]+)$/.exec(key);

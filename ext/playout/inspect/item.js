@@ -15,6 +15,7 @@ import { fieldRow, recordForm, schemaEditor } from '@studio/schema-form';
 import { schemaFor } from '@studio/schemas';
 import { parseMeterFrame } from '../audio.js';
 import { playoutSelection } from '../selection.js';
+import { watchNode } from '../node.js';
 import { isObj } from '@studio/util';
 import { copyText } from '@studio/ui-kit';
 
@@ -82,11 +83,11 @@ export function mount(container, ctx) {
     if (!disposed && selection.get().kind === 'input' && !body.contains(document.activeElement)) renderSelection();
   });
 
-  // The hub machine's monitors as the engine counts them (`gst/status` field `display.screens`, left to right): a screen
+  // The engine machine's monitors as it counts them (`gst/<node>/status` field `display.screens`, left to right): a screen
   // output's display picker. A changed list rebuilds an open screen output form unless the operator is typing.
   let screens = [];
   let screensSig = '[]';
-  const offDisplays = ctx.kv.watch('gst/status', (_key, value) => {
+  const offDisplays = watchNode(ctx.kv, 'status', (value) => {
     const list = isObj(value?.display) && Array.isArray(value.display.screens) ? value.display.screens.filter(isObj) : [];
     const sig = JSON.stringify(list.map((s) => [s.name, s.x, s.y, s.width, s.height, s.primary]));
     if (sig === screensSig) return;

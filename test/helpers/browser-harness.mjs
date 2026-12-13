@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { writeState } from './state.mjs';
 
 export const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-export const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+export const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 export const CHROME =
   process.env.CHROME_BIN ??
   (fs.existsSync('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')

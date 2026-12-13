@@ -3,7 +3,7 @@
  * Inputs panel adds it, the Inspector recolours it and the Switcher lists it as a source with a swatch and takes it
  * as the normal input producer. Removing the record removes the source.
  *
- *   HUB_BIN=dist/studio-hub CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
+ *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
  *     node --test ext/playout/test/playout-colours.test.mjs
  */
 import assert from 'node:assert/strict';

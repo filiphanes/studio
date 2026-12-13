@@ -8,7 +8,7 @@
  *   localized(def, 'title')                   → def.i18n?.[lang]?.title ?? def.title
  *
  * Catalogs are flat JSON files: /locales/<lang>.json for the shell and
- * /ext/<id>/locales/<lang>.json for extensions (the hub derives the language
+ * /n/<id>/locales/<lang>.json for extensions (the hub derives the language
  * list from that folder and reports it in ext.<id>). Lookup order: extension/lang → extension/en →
  * shell/lang → shell/en → the key itself.
  *

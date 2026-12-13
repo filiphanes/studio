@@ -19,7 +19,7 @@ import * as i18n from '@studio/i18n';
 import * as presenter from '@studio/presenter';
 import * as uiKit from '@studio/ui-kit';
 import van from 'vanjs-core';
-import { commandTitle, contributions, extensionCommands, extensionInfo, extensionOnline, extensionPanel, extensionPanels, extensionsReady, onExtensionsChange, panelOrigin, setExtensionEnabled } from './extensions.js';
+import { commandTitle, contributions, extensionCommands, extensionInfo, extensionOnline, extensionStatus, extensionPanel, extensionPanels, extensionsReady, onExtensionsChange, panelOrigin, setExtensionEnabled } from './extensions.js';
 import { DEFAULT_PALETTE, setPaletteStore } from './color-picker.js';
 import { scopedSelection, selectionFor } from './selection.js';
 import { stationId, stationName } from './station.js';
@@ -178,26 +178,27 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
       return done.catch((err) => toast(typeof message === 'function' ? message(err) : (message ?? err.message), 'error'));
     };
     // The owning backend's online state: its service token (svc/<id>/<zid>, extensionOnline); `status` is the
-    // hub's record (`ext/<id>`: restarts, lastError). Panels render their offline state from this instead of guessing
-    // from a failed request or watching either themselves.
+    // agents' record (`ext/<id>/<agent>` merged by extensionStatus: restarts, lastError, `agents`). Panels render
+    // their offline state from this instead of guessing from a failed request or watching either themselves.
     const info = def.extension ? extensionInfo(def.extension) : null;
     const hasBackend = !!info?.hasBackend;
-    let backendRecord = def.extension ? (bus.kv.get(`ext/${def.extension}`) ?? null) : null;
+    let backendRecord = def.extension ? (extensionStatus(def.extension) ?? null) : null;
     const backendListeners = new Set();
+    let suspended = false; // a hidden tab's panel hears of a changed record when it is shown again
     const backendOnline = () => !hasBackend || (bus.status === 'online' && extensionOnline(def.extension));
     const backendChanged = () => {
       for (const fn of [...backendListeners]) fn(backendOnline(), backendRecord);
     };
     if (hasBackend) {
-      scope.kv.watch(`ext/${def.extension}`, (_key, value) => {
-        backendRecord = value ?? null;
-        backendChanged();
-      });
       scope.on('status', backendChanged);
       let was = backendOnline();
-      const offOnline = onExtensionsChange((id) => {
-        if (id !== def.extension || backendOnline() === was) return;
+      const offOnline = onExtensionsChange((id, change) => {
+        if (id !== def.extension) return;
+        const record = change?.status === true;
+        if (record) backendRecord = extensionStatus(def.extension) ?? null;
+        if (!record && backendOnline() === was) return;
         was = backendOnline();
+        if (record && suspended) return;
         backendChanged();
       });
       ctx.addDisposer(offOnline);
@@ -222,8 +223,9 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
     // backend record (whose watch was also skipped) is read again, so the panel shows current state at once.
     ctx.onSuspend?.((on) => {
       scope.setSuspended(on);
+      suspended = on;
       if (on) return;
-      if (def.extension) backendRecord = bus.kv.get(`ext/${def.extension}`) ?? null;
+      if (def.extension) backendRecord = extensionStatus(def.extension) ?? null;
       backendChanged();
     });
     Object.assign(ctx, {

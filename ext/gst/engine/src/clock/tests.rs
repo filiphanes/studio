@@ -50,3 +50,18 @@ fn hub_time_maps_to_running_time_through_the_offset_and_the_base_time() {
         -95_000_000
     );
 }
+
+#[test]
+fn a_reply_carries_the_time_and_the_master() {
+    let v = serde_json::json!({ "t": 1234.5, "by": "abc" });
+    assert_eq!(parse_reply(&v), Some((1234.5, "abc".to_string())));
+    assert_eq!(parse_reply(&serde_json::json!(1234.5)), None, "a bare number is no clock/time reply");
+}
+
+#[test]
+fn clearing_the_window_forgets_the_old_master() {
+    let mut w = ClockWindow::default();
+    w.push(sample_from(0.0, 2.0, 100.0));
+    w.clear();
+    assert_eq!(w.best(), None);
+}

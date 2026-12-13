@@ -3,8 +3,14 @@
  *
  * Started by the hub with STUDIO_EXTENSION (JSON: id, version, dir,
  * config), STUDIO_ZENOH_URL, STUDIO_NAMESPACE, STUDIO_FILES_DIR,
- * STUDIO_FILES_TOKEN and STUDIO_HTTP_URL. Stops on stdin EOF, a put to
- * ext/dmx/@shutdown, SIGTERM or SIGINT. */
+ * STUDIO_FILES_TOKEN, STUDIO_HTTP_URL and STUDIO_NAME (its agent's name).
+ * Stops on stdin EOF, a put to ext/dmx/@shutdown naming this process
+ * ({ pid, agent }), SIGTERM or SIGINT.
+ *
+ * One engine per show: every agent with dmx enabled starts one, and the
+ * first holds dmx/@engine/<zid>. One that finds the token taken stays inert
+ * (no output, no keys, no queryables) until it is stopped, instead of
+ * sending the same universes twice. */
 #include "host.h"
 #include "artnet.h"
 #include "sacn.h"
@@ -147,7 +153,32 @@ static ev_t *sample_ev(int type, z_loaned_sample_t *s)
 }
 
 static void on_qf(z_loaned_sample_t *s, void *arg) { (void)arg; push(sample_ev(EV_QF, s)); }
-static void on_shutdown(z_loaned_sample_t *s, void *arg) { (void)s; (void)arg; H.stop = 1; wake(); }
+/* A put on ext/dmx/@shutdown names the process it stops, { pid, agent }: every
+   engine of the show hears it, and another machine's engine ignores it. */
+static int shutdown_is_mine(const char *json, size_t len)
+{
+    const char *agent = getenv("STUDIO_NAME");
+    yyjson_doc *d = json ? yyjson_read(json, len, 0) : NULL;
+    if (!d) return 0;
+    yyjson_val *r = yyjson_doc_get_root(d);
+    yyjson_val *pid = yyjson_obj_get(r, "pid"), *who = yyjson_obj_get(r, "agent");
+    int mine = yyjson_is_uint(pid) && yyjson_get_uint(pid) == (uint64_t)getpid()
+        && agent && yyjson_is_str(who) && !strcmp(yyjson_get_str(who), agent);
+    yyjson_doc_free(d);
+    return mine;
+}
+
+static void on_shutdown(z_loaned_sample_t *s, void *arg)
+{
+    (void)arg;
+    size_t len;
+    char *json = bytes_str(z_sample_payload(s), &len);
+    int mine = shutdown_is_mine(json, len);
+    free(json);
+    if (!mine) return;
+    H.stop = 1;
+    wake();
+}
 
 static void on_query(z_loaned_query_t *q, void *arg)
 {
@@ -230,8 +261,8 @@ static z_owned_subscriber_t g_subs[4];
 static int g_nsubs;
 static z_owned_queryable_t g_qables[MAX_DECL];
 static int g_nqables;
-static z_owned_liveliness_token_t g_token;
-static int g_have_token;
+static z_owned_liveliness_token_t g_token, g_engine;
+static int g_have_token, g_have_engine;
 
 static int subscribe(const char *key, void (*fn)(z_loaned_sample_t *, void *))
 {
@@ -492,6 +523,29 @@ int main(void)
         memmove(H.svc_id, H.svc_id + lead, strlen(H.svc_id + lead) + 1);
     }
 
+    /* One engine per show: another engine's dmx/@engine/<zid> means this one
+       stays inert until it is stopped (a put naming it, stdin EOF, a signal). */
+    {
+        char other[160];
+        if (live_token("dmx/@engine/*", other, sizeof other, 2000)) {
+            LOG("another dmx engine runs the show (%s): this one stays inert until it is stopped", other);
+            subscribe("ext/dmx/@shutdown", on_shutdown);
+            pthread_t th;
+            pthread_create(&th, NULL, stdin_watch, NULL);
+            pthread_detach(th);
+            while (!H.stop) { ev_t *e = pop_until(mono_us() + 1000000); if (e) ev_free(e); }
+            for (int i = 0; i < g_nsubs; i++) z_undeclare_subscriber(z_move(g_subs[i]));
+            z_drop(z_move(H.session));
+            return 0;
+        }
+        char ek[96], nek[160];
+        snprintf(ek, sizeof ek, "dmx/@engine/%s", H.svc_id);
+        ns_key(nek, sizeof nek, ek);
+        z_view_keyexpr_t eke;
+        z_view_keyexpr_from_str(&eke, nek);
+        if (z_liveliness_declare_token(z_loan(H.session), &g_engine, z_loan(eke), NULL) == 0) g_have_engine = 1;
+    }
+
     H.tree = tree_create();
     tree_set_compile_policy(H.tree, H.compile_ms >= 0 ? H.compile_ms : 50);
     tree_set_callbacks(H.tree, rec_on_current, rec_on_compiled, NULL);
@@ -557,6 +611,7 @@ int main(void)
         ev_free(e);
     }
     if (g_have_token) z_liveliness_undeclare_token(z_move(g_token));
+    if (g_have_engine) z_liveliness_undeclare_token(z_move(g_engine));
     for (int i = 0; i < g_nqables; i++) z_undeclare_queryable(z_move(g_qables[i]));
     for (int i = 0; i < g_nsubs; i++) z_undeclare_subscriber(z_move(g_subs[i]));
     if (g_art) artnet_destroy(g_art);

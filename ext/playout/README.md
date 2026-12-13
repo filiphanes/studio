@@ -5,6 +5,12 @@ A playout and mixing server in the CasparCG mould, native to Studio Hub. Its sta
 (`ext/gst`) runs, and reads back only their `status` key. Switchers are not a separate extension: they are ways of
 operating playout layers. This file is the contract and describes what is built.
 
+**The engine node.** Playout drives one gst node, the one named by the `config/playout` document
+(`{ "node": "video-a" }`, `main` unless set), read when the backend starts. The engine's keys are `gst/<node>/…` on
+the bus; this document and the code name them node-relative (`gst/producer/<id>`, `gst/status`), and `node.js`
+maps them at the backend's edge and in the panels. Targeting several nodes per channel (1+1 redundancy,
+docs/MESH.md "Several instances") is not built yet.
+
 The extension is off by default (`"enabled": false`). Turn it on with `config/ext/playout = { "enabled": true }`;
 it needs `gst` enabled too for anything to reach the screen.
 
@@ -44,8 +50,8 @@ it needs `gst` enabled too for anything to reach the screen.
   the record and its graph's `gst/*/status` (`connecting`/`starting` until the engine reports, `live`,
   `retry`/`error`, `unavailable` with the missing runtime's `code`). A change to a failure or back is the event
   `event/playout/input` (`lost`/`back`) or `event/playout/output` (`retrying`/`failed`/`connected`). An input
-  that is not in use and an output that is off have no status. The panels read the engine itself from `ext/gst`
-  and `gst/status`.
+  that is not in use and an output that is off have no status. The panels read the engine itself from the agents'
+  `ext/gst/<agent>` records (the most alive one) and `gst/status`.
 
 ## Keys
 
@@ -113,7 +119,8 @@ channel pickers filled) or the input record with the devices of `gst/devices`; w
 | `overlay.html` | the transparent multiview overlay page: labels, tally borders, meters and the hub clock |
 | `view.html` | the per-channel output page: a full-viewport muted autoplay video over WHEP |
 | `easing.js`, `audio.js` | the 41 tween easings and the audio contract |
-| `engine-notice.js` | the Inputs/Outputs notice when the engine is not running or renders in software (`ext/gst`, `gst/status`) |
+| `node.js` | the engine node from `config/playout`; maps node-relative `gst/…` keys to `gst/<node>/…` (backend and panels) |
+| `engine-notice.js` | the Inputs/Outputs notice when the engine is not running or renders in software (`ext/gst/<agent>`, `gst/status`) |
 | `selection.js` | the item selection shared by the panels: an input, a channel, an output, a layer or a channel's master |
 | `panels/` | `layers`, `switcher`, `multiview`, `audio`, `inputs`, `outputs`, `channels`, `inspector` |
 | `locales/` | en and sk |

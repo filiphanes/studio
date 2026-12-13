@@ -20,8 +20,8 @@ use std::sync::LazyLock;
 /// The top-level namespaces the core owns: an extension id is its own top-level namespace (<id>/… keys, its
 /// domain's storage, files/<id>, event/<id>/…), so it may not be a core domain or a reserved namespace
 /// (docs/MESH.md "Rule 2") or one of these.
-const RESERVED: [&str; 22] = [
-    "bus", "channel", "clock", "command", "config", "event", "ext", "files", "hub", "keymap", "kv", "layout", "lead", "node", "palette", "panel",
+const RESERVED: [&str; 24] = [
+    "bus", "catalog", "channel", "clock", "command", "config", "domain", "event", "ext", "files", "hub", "keymap", "kv", "layout", "lead", "node", "palette", "panel",
     "presence", "set", "shared", "studio", "svc", "timer",
 ];
 
@@ -161,19 +161,7 @@ impl Manifest {
     /// The extension's own properties whose schema says `"persist": false` (a pattern covers the matching keys
     /// and everything under them). Core-persisted keys (config/<id>/…, channel/<id>/…) cannot opt out.
     pub fn ephemeral_patterns(&self, id: &str) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .field("properties")
-            .as_object()
-            .map(|props| {
-                props
-                    .iter()
-                    .filter(|(pattern, p)| p.get("persist") == Some(&Value::Bool(false)) && pattern.starts_with(&format!("{id}/")) && is_valid_key(pattern, true))
-                    .map(|(k, _)| k.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        out.sort();
-        out
+        ephemeral_of(&self.doc, id)
     }
 
     fn parse_http_prefixes(&self) -> Vec<String> {
@@ -182,7 +170,7 @@ impl Manifest {
             .map(|a| {
                 a.iter()
                     .filter_map(Value::as_str)
-                    .filter(|p| HTTP_PREFIX_RE.is_match(p) && !p.starts_with("/api/") && !p.starts_with("/ext/") && !p.starts_with("/files/"))
+                    .filter(|p| HTTP_PREFIX_RE.is_match(p) && !p.starts_with("/api/") && !p.starts_with("/n/") && !p.starts_with("/files/"))
                     .map(|p| p.trim_end_matches('/').to_string())
                     .collect()
             })
@@ -357,6 +345,67 @@ fn discover_panels(dir_path: &Path) -> Vec<Map<String, Value>> {
         out.push(p);
     }
     out
+}
+
+/// A manifest's own properties whose schema says `"persist": false` (Manifest::ephemeral_patterns).
+pub fn ephemeral_of(doc: &Map<String, Value>, id: &str) -> Vec<String> {
+    let mut out: Vec<String> = get(doc, "properties")
+            .as_object()
+            .map(|props| {
+                props
+                    .iter()
+                    .filter(|(pattern, p)| p.get("persist") == Some(&Value::Bool(false)) && pattern.starts_with(&format!("{id}/")) && is_valid_key(pattern, true))
+                    .map(|(k, _)| k.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort();
+        out
+}
+
+/// Top-level folders that are no part of what a station loads: left out of the fingerprint.
+pub const NOT_UI: [&str; 5] = ["engine", "bin", "test", "third_party", "target"];
+
+/// An extension folder's fingerprint, the `hash` of its catalog entry: SHA-256 over `<path>\0<size>\0<mtime ms>\n` of
+/// every file, sorted by path, leaving out hidden entries, node_modules and the top-level NOT_UI folders; its first
+/// 16 hex digits. sdk/node/describe.js `fingerprint` is the same function, so a node and the agent that installed
+/// its folder announce the same version.
+pub fn fingerprint(dir: &Path) -> String {
+    fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir.join(rel)) else { return };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name == "node_modules" || (rel.is_empty() && NOT_UI.contains(&name.as_str())) {
+                continue;
+            }
+            let p = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                walk(dir, &p, out);
+            } else if ft.is_file() {
+                let Ok(md) = e.metadata() else { continue };
+                let mtime = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
+                out.push(format!("{p}\0{}\0{mtime}\n", md.len()));
+            }
+        }
+    }
+    let mut lines = Vec::new();
+    walk(dir, "", &mut lines);
+    lines.sort();
+    let mut h = <sha2::Sha256 as sha2::Digest>::new();
+    for l in &lines {
+        sha2::Digest::update(&mut h, l.as_bytes());
+    }
+    hex::encode(sha2::Digest::finalize(h))[..16].to_string()
+}
+
+/// The manifest as stations read it: the file as written, plus `panels` and `locales` resolved from the folder.
+pub fn resolved(dir: &Path, man: &Manifest) -> Option<Map<String, Value>> {
+    let raw = std::fs::read(dir.join("manifest.json")).ok()?;
+    let mut doc: Map<String, Value> = serde_json::from_slice(&raw).ok()?;
+    doc.insert("panels".into(), Value::Array(man.panels(dir)));
+    doc.insert("locales".into(), json!(locale_langs(dir)));
+    Some(doc)
 }
 
 /// An extension's catalogs are its locales/*.json files, the file name being the language.

@@ -1,12 +1,14 @@
-//! The service "studio-hub" (queryables; named by the liveliness token svc/studio-hub/<zid> once every storage is up,
+//! The service "studio-agent" (queryables; named by the liveliness token svc/studio-agent/<zid> once every storage is up,
 //! hub.rs): a thin adapter from requests to the
 //! manager's operations, and the hub clock. Replies are JSON; failures are error replies { message, code } (400 bad
 //! payload, 404, 500).
 //!
 //!   hub/ext/reload     extension id, or no payload to rescan      hub/ext/restart, hub/ext/kill   extension id
+//!   hub/ext/admit      node id → its catalog record: a discovered node becomes loadable (catalog.rs)
+//!   hub/ext/forget     node id: its catalog record goes (a pending node refused, an admitted one retired)
 //!   hub/layout/reset   { id } → the embedded factory record for that built-in layout, written back to KV
 //!   hub/layout/builtins → [{ id, name, i18n, order }]: the embedded built-in layouts (a deleted one can be reset)
-//!   hub/time           → the hub's wall clock in ms (a float with µs precision): clients sample it NTP-style
+//!   hub/show/export, hub/show/import   the show file (show.rs)
 //!
 //! The hub writes nothing on a client's behalf: an owned key is changed with a request to its owner
 //! (`set/<key>`, docs/MESH.md "Rule 1") and a document is put directly by the client.
@@ -45,7 +47,7 @@ fn id_of(r: &Request) -> String {
     }
 }
 
-pub async fn add_control_service(m: Arc<Manager>) -> anyhow::Result<Arc<Service>> {
+pub async fn add_control_service(m: Arc<Manager>, catalog: Arc<crate::catalog::Catalog>) -> anyhow::Result<Arc<Service>> {
     let svc = Service::new(m.session.clone());
 
     let by_id = |op: &'static str| {
@@ -76,6 +78,24 @@ pub async fn add_control_service(m: Arc<Manager>) -> anyhow::Result<Arc<Service>
         }
     })
     .await?;
+    for op in ["admit", "forget"] {
+        let c = catalog.clone();
+        svc.serve(&format!("hub/ext/{op}"), move |r: Request| {
+            let c = c.clone();
+            async move {
+                let id = id_of(&r);
+                if id.is_empty() {
+                    return Err(Failure::new(400, "the payload is the node id"));
+                }
+                if op == "admit" {
+                    return Ok(c.admit(&id).await?);
+                }
+                c.forget(&id).await?;
+                ok()
+            }
+        })
+        .await?;
+    }
     let mm = m.clone();
     svc.serve("hub/layout/reset", move |r| {
         let m = mm.clone();
@@ -95,7 +115,6 @@ pub async fn add_control_service(m: Arc<Manager>) -> anyhow::Result<Arc<Service>
     })
     .await?;
     svc.serve("hub/layout/builtins", |_r| async { Ok(Value::Array(built_in_layouts())) }).await?;
-    svc.serve("hub/time", |_r| async { Ok(json!(crate::events::now_ms())) }).await?;
 
     Ok(svc)
 }

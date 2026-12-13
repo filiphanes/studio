@@ -3,7 +3,7 @@
  * listener that was already following must get only what changed meanwhile (a replayed unchanged parameter
  * would be a second take: a cue fired again, a verse taken again).
  *
- *   HUB_BIN=dist/studio-hub node --test test/kv-resync.test.mjs
+ *   HUB_BIN=dist/studio-agent node --test test/kv-resync.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -18,7 +18,7 @@ import { BusClient } from '../public/bus-client.js';
 import { freePort, until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 
 

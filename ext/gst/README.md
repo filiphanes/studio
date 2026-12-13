@@ -9,15 +9,24 @@ isolated `gst::Pipeline`s on one shared `SystemClock`, base time and GL display/
 | `gst/channel/<id>` | a **Channel** (`channel.rs`) | one fixed `glvideomixer`/`audiomixer` backbone with hot-plugged layer branches, normalized to `ch=<id>=v` / `=a` | `gst/channel/<id>/status` |
 | `gst/consumer/<id>` | a **Consumer** (`consumer.rs`) | one output chain reading a channel (`ch=<id>=v|a`), or a screen window (`screen.rs`) | `gst/consumer/<id>/status` |
 
+**Nodes.** Each running engine is one node of the show, with a name: `main` unless `STUDIO_GST_NODE` or the
+manifest's `config.node` names another (one key chunk). Its keys are `gst/<node>/…` on the bus. This document, like
+the engine's code and playout's, writes them node-relative: `gst/producer/<id>` is `gst/main/producer/<id>` on node
+`main`, `gst/status` is `gst/main/status`, `set/gst/<key>` is `set/gst/main/<key>`, and the WHEP queryables are
+`gst/<node>/@webrtc/offer|close`. Playout drives the node named in `config/playout` (`{ "node": "video-a" }`). Two
+machines run two engines under two names; see "Running as a service" for an engine outside the agent.
+
 **Writes.** Only the engine writes `gst/**` (docs/MESH.md "Rule 1"). A client (playout, a panel, a script) asks with a
 `set/gst/<key>` request: the engine answers `{ ok, value, revision }` after writing it, 400 for an invalid key or
 JSON (or an `expect`, which the engine does not take), 403 for a status record or a key outside `producer`, `channel`
-and `consumer`. The engine's spec watch then applies the write like any other; a spec that cannot be built is
+and `consumer`, and 409 for a request from a controller that does not lead (fencing, `fence.rs`: while the spec's
+`owner` has leader tokens `lead/<owner>/<rank>/<zid>`, the request must carry `lead=<zid>` of the elected one, which
+the Node SDK adds for its leader). The engine's spec watch then applies the write like any other; a spec that cannot be built is
 reported in its status record, not in the reply.
 
 Below a spec: `/transport` and `/volume` (producers) and the typed runtime records
 `gst/channel/<c>/layer/<n>` and `gst/channel/<c>/master` (channels; see "Layer runtime and tweens"). Everything
-else below a primitive is the engine's own status and is ignored. An owner (`ext/<id>`) that is `disabled` or `stopped` idles its units; a failed unit goes to NULL and is
+else below a primitive is the engine's own status and is ignored. An owner whose agents all say `disabled` or `stopped` (their `ext/<id>/<agent>` records) idles its units; a failed unit goes to NULL and is
 retried after 2, 5, then 10 s while the others run. A spec that cannot be parsed or validated is reported once and
 not retried: only a new value can fix it.
 
@@ -51,16 +60,35 @@ and a GL context for the mixer (without one it runs on per-pipeline contexts and
 
 The service token `svc/gst/<session zid>` (its ready signal) is declared once the initial replay of all three namespaces is in the engine.
 
+## Running as a service
+
+On a dedicated video machine the engine runs as an operating-system service instead of being started by the
+agent (docs/MESH.md "Local launch"). `service/studio-gst.service` (systemd, one instance per node name:
+`systemctl enable --now studio-gst@video-a`) and `service/studio.gst.plist` (a launchd user agent, so screen
+outputs can open windows) start `gst-host` with:
+
+| variable | value |
+| --- | --- |
+| `STUDIO_ZENOH_URL` | the agent on the same machine, `tcp/127.0.0.1:7447` |
+| `STUDIO_GST_NODE` | the node name, e.g. `video-a` |
+| `STUDIO_NAMESPACE` | the show's namespace, when the agents use one |
+| `STUDIO_SURVIVE_HUB` | `1`: stdin is closed under a service manager, and its end must not stop the engine |
+
+Keep the `gst` extension disabled in that machine's agent, so it does not start a second engine. The service's
+engine writes its keys again when an agent's storage comes back (`kv::follow_hub`). Its service manager stops it: a
+put to `ext/gst/@shutdown` names the pid and agent of the engine it stops (`{ pid, agent }`), and a service has no
+agent.
+
 ## No element reconciler
 
 The element-level reconciler (`graph.rs`, `diff.rs`, `reconcile.rs`, `export.rs`) is gone, and no `gst/graph/*`
 key exists. Nothing diffs an element/link graph any more: a changed Producer or Consumer is replaced (NULL,
 drop, spawn), and a Channel hot-plugs only the layer branches whose source changed.
 
-**Owner idling** survives, keyed by primitive: the `ext/<id>` status records are replayed before the three spec
+**Owner idling** survives, keyed by primitive: the `ext/<id>/<agent>` status records are replayed before the three spec
 watches, so a unit of an already idle owner never starts. `disabled` or `stopped` takes the owner's units to
 NULL (a mount is unmounted) and reports `idle`; `starting`, `restarting` and `crashed` leave them idle;
-`running`, or the record being deleted, builds them again. A spec written while its owner is idle is kept and
+`running` from any agent, or the records being deleted, builds them again (a `remote` record counts for nothing). A spec written while its owner is idle is kept and
 reported `idle`.
 
 **Runtime records** are kept by channel and layer whether or not the elements exist, and applied when a
@@ -447,12 +475,12 @@ against hardware.
 ## Integration test
 
 `node --test ext/gst/test/gst-workflow.test.mjs` (part of `node --test test ext/*/test`) runs the engine under a scratch hub
-(`dist/studio-hub`, a free port, a temporary home): it enables `gst`, writes `gst/producer/test=bars`
+(`dist/studio-agent`, a free port, a temporary home): it enables `gst`, writes `gst/producer/test=bars`
 (live `videotestsrc` SMPTE bars) and `gst/channel/test` (layer 1 reads `prod=test=bars`), waits for
 `playing`, and writes `gst/consumer/out=test=frames` (the channel picture to a JPEG file). A 320×180 layer
 produces JPEGs; then the layer runtime's `look` group (`gst/channel/test/layer/1#pads.mix.sink_2.look`,
 `{ values: { opacity: 0 } }`) hides it, and the file's growth drops. Then `gst-host` gets SIGKILL:
-`ext/gst` must go through `crashed`/`restarting` to `running` with a new pid, the three primitives and the
+`ext/gst/<agent>` must go through `crashed`/`restarting` to `running` with a new pid, the three primitives and the
 layer runtime are replayed from KV (the test writes nothing after the kill), and frames flow again. Each wait
 has its own limit; a run takes about 12 s. The file is skipped when `bin/<goos>-<goarch>/gst-host` is missing;
 `GST_HOST_BIN` overrides the path checked, while the hub always starts the manifest's binary. The engine
@@ -544,7 +572,7 @@ All twelve are in `engine/src/probe.rs`, so `gst/status#elements` reports them:
 `cargo test` registers the plugin in `tests::the_stromdsp_plugin_registers_its_meter` and checks that
 `gst::ElementFactory::find("stromdsp-meter")` finds it; `probe::tests::the_stromdsp_elements_are_all_probed`
 checks the probe list. A scratch hub enabled with `config/ext/gst = {"enabled": true}` reports
-`ext/gst` `running` and `gst/status#elements` true for every one of the twelve (verified on this Mac,
+`ext/gst/<agent>` `running` and `gst/status#elements` true for every one of the twelve (verified on this Mac,
 GStreamer 1.28.9, with `GST_PLUGIN_PATH` unset; `gst-inspect-1.0 stromdsp-meter` outside the engine
 finds nothing, which is the point of the static registration).
 

@@ -23,7 +23,7 @@ import { BusClient } from '../../../public/bus-client.js';
 import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const HUB = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const HUB = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 function engineBinary() {
   if (process.env.GST_HOST_BIN) return path.resolve(process.env.GST_HOST_BIN);
@@ -112,8 +112,8 @@ test('stinger workflow: the clip cuts the program on the clip clock', { timeout:
       if (bus.status === 'online') {
         await bus.kv.put('config/ext/playout', { enabled: false }).catch(() => {});
         await bus.kv.put('config/ext/gst', { enabled: false }).catch(() => {});
-        await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
-        await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
       }
     } finally {
       bus.close();
@@ -145,9 +145,9 @@ test('stinger workflow: the clip cuts the program on the clip clock', { timeout:
 
   // 1. Enable the engine and playout.
   await bus.kv.put('config/ext/gst', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
   await bus.kv.put('config/ext/playout', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
 
   // 2. A program colour on the bus layer.
   await bus.kv.put('playout/main/layer/10/producer', { type: 'color', color: '#c02020' });

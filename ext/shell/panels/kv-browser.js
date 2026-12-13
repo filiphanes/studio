@@ -309,7 +309,7 @@ export function mount(el, ctx) {
   ctx.header.addButton({ icon: 'expand', title: t('kv.expandAll'), onClick: () => table.expandAll() });
   ctx.header.addButton({ icon: 'collapse', title: t('kv.collapseAll'), onClick: () => table.collapseAll() });
 
-  // Every state key, domain by domain: the core's, then each extension's as its `ext/<id>` record appears.
+  // Every state key, domain by domain: the core's, then each extension's as an `ext/<id>/<agent>` record appears.
   const onEntry = (key, value, meta) => {
     if (value === undefined) {
       entries.delete(key);
@@ -328,8 +328,8 @@ export function mount(el, ctx) {
     if (!domains.has(domain)) domains.set(domain, ctx.kv.watch(`${domain}/**`, onEntry));
   };
   for (const domain of CORE_DOMAINS) follow(domain);
-  ctx.kv.watch('ext/*', (key, value) => {
-    if (value !== undefined) follow(key.slice('ext/'.length));
+  ctx.kv.watch('ext/*/*', (key, value) => {
+    if (value !== undefined) follow(key.split('/')[1]);
   });
   const offSchemas = onSchemasChange(() => {
     details.clear();

@@ -70,7 +70,7 @@ jobs:
       # run by hand.
       - name: Test (Node)
         env:
-          HUB_BIN: core/target/debug/studio-hub
+          HUB_BIN: core/target/debug/studio-agent
         run: |
           cargo build --manifest-path core/Cargo.toml --workspace --locked
           node --test test ext/*/test
@@ -119,7 +119,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: studio-hub-${{ matrix.artifact }}
+          name: studio-agent-${{ matrix.artifact }}
           path: dist/release/
           if-no-files-found: error
 
@@ -167,8 +167,8 @@ jobs:
           git fetch origin main
           git checkout main
           core/target/release/release formula --version "${GITHUB_REF_NAME#v}" release
-          if git diff --quiet -- Formula/studio-hub.rb; then exit 0; fi
+          if git diff --quiet -- Formula/studio-agent.rb; then exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Homebrew formula for ${GITHUB_REF_NAME}" -- Formula/studio-hub.rb
+          git commit -m "Homebrew formula for ${GITHUB_REF_NAME}" -- Formula/studio-agent.rb
           git push origin main

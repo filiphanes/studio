@@ -5,7 +5,7 @@
  * delivery on the machine clock (performance.timeOrigin + now), sampled every 7th delivery. Results and the NATS-era
  * baseline are in docs/BENCHMARKS.md.
  *
- *   node test/fanout.bench.mjs              HUB_BIN=… another hub build (default dist/studio-hub)
+ *   node test/fanout.bench.mjs              HUB_BIN=… another hub build (default dist/studio-agent)
  *   SCENARIO=200k node test/fanout.bench.mjs   only the scenarios whose name contains this
  *   BENCH_SECONDS=30 …                      a longer publishing window (to profile the hub meanwhile)
  *   BENCH_LINK=tcp …                        TCP links (sdk/node/zenoh) instead of the WebSocket
@@ -122,7 +122,7 @@ if (process.argv[2] === 'sub') {
 } else {
   // ── main ──
   quiet();
-  const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+  const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
   const freePort = () =>
     new Promise((res) => {
       const s = net.createServer().listen(0, '127.0.0.1', () => {

@@ -10,7 +10,7 @@ import { BIN, CHROME, ROOT, cdp, freePort, startHub, until, wait } from '../../.
 
 test(
   'chat panel: shows the shared history and sends from the composer',
-  { timeout: 90_000, skip: (!CHROME && 'no Chromium-based browser found (set CHROME_BIN)') || (!fs.existsSync(BIN) && 'dist/studio-hub not built (cargo dist)') },
+  { timeout: 90_000, skip: (!CHROME && 'no Chromium-based browser found (set CHROME_BIN)') || (!fs.existsSync(BIN) && 'dist/studio-agent not built (cargo dist)') },
   async (t) => {
     const hub = await startHub({
       setup: async (home) => {
@@ -40,7 +40,7 @@ test(
       await hub.stop();
     });
 
-    await until(async () => (await bus.kv.fetch('ext/chat'))?.status === 'running', { timeout: 20_000, what: 'chat running' });
+    await until(async () => (await bus.kv.fetch(`ext/chat/${bus.server.name}`))?.status === 'running', { timeout: 20_000, what: 'chat running' });
     const target = await until(async () => (await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()).find((x) => x.type === 'page'), { what: 'CDP page target' });
     const page = await cdp(target.webSocketDebuggerUrl).init();
 

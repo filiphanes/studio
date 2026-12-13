@@ -14,6 +14,7 @@ pub struct Hub {
     pub cfg: Arc<Config>,
     pub session: zenoh::Session,
     pub ext: Arc<Manager>,
+    pub catalog: Arc<crate::catalog::Catalog>,
     pub files: FileStore,
     mdns: bool,
 }
@@ -25,6 +26,7 @@ impl Hub {
             "version": self.cfg.version, "runtime": "rust", "packaged": self.cfg.packaged,
             "host": format!("{}.local", self.cfg.mdns_name), "port": self.cfg.port, "mdns": self.mdns,
             "addresses": crate::mdns::lan_addresses(), "time": crate::events::now_ms() as u64,
+            "name": self.cfg.name, "site": self.cfg.site,
             "zenoh": {
                 "version": "1.10.2",
                 "zid": self.session.zid().to_string(),
@@ -72,10 +74,12 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
     let kv = Kv::new(session.clone());
     let domains = crate::router::Domains::new(&router, &cfg);
 
-    let pers = Persist::new(cfg.data_dir.join("state"), cfg.save_every, kv.clone());
-    let ext = Manager::new(cfg.clone(), kv.clone(), pers.clone(), domains.clone());
+    let pers = Persist::new(cfg.data_dir.join("state"), cfg.save_every, crate::persist::Replicas { on: cfg.kv_replicate, retention: cfg.retention }, kv.clone());
+    let catalog = crate::catalog::Catalog::new(cfg.clone(), kv.clone(), domains.clone(), pers.clone());
+    let ext = Manager::new(cfg.clone(), kv.clone(), pers.clone(), domains.clone(), catalog.clone());
     pers.load().await;
     // The extra domains (--domain): stored, saved and restored like an extension's, with no extension.
+    domains.ensure_all(cfg.domains.iter().cloned()).await;
     for d in &cfg.domains {
         if let Err(e) = domains.ensure(d).await {
             error!("domain {d}: {e}");
@@ -91,10 +95,14 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
             }
         }
     }
-    let control = crate::control::add_control_service(ext.clone()).await?;
+    // The show clock first: backends and stations sample it as soon as they connect.
+    // An agent at a remote site takes no part in the clock election (docs/MESH.md "Sites").
+    let _clock = if cfg.remote() { None } else { Some(crate::clock::start(session.clone(), cfg.rank).await?) };
+    let control = crate::control::add_control_service(ext.clone(), catalog.clone()).await?;
+    crate::show::add(&control, kv.clone(), pers.clone(), cfg.clone()).await?;
     let files = FileStore { root: cfg.files_dir.clone(), max_bytes: cfg.files_max_bytes, session: session.clone(), ext: ext.clone() };
     let mdns_daemon = crate::mdns::start(&cfg);
-    let hub = Arc::new(Hub { cfg: cfg.clone(), session: session.clone(), ext: ext.clone(), files, mdns: mdns_daemon.is_some() });
+    let hub = Arc::new(Hub { cfg: cfg.clone(), session: session.clone(), ext: ext.clone(), catalog: catalog.clone(), files, mdns: mdns_daemon.is_some() });
 
     http.set_nonblocking(true)?;
     let listener = tokio::net::TcpListener::from_std(http)?;
@@ -120,9 +128,11 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
     // which it already holds, so restoring arms no save.
     pers.start().await?;
     ext.init().await?;
+    // Nodes on the mesh, and the admitted ones' storages: after the scan, which tells installed extensions apart.
+    catalog.start().await?;
     // The hub's name says its storages are up (a surviving backend writes its keys again when it appears): every
     // domain's, the extensions' included, which ext.init() has just declared.
-    control.name("studio-hub").await?;
+    control.name("studio-agent").await?;
 
     let mut urls = vec![format!("http://localhost:{}", cfg.port)];
     for a in crate::mdns::lan_addresses() {
@@ -141,6 +151,9 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()>) -
         cfg.namespace.as_deref().unwrap_or("none"),
         if hub.mdns { "on" } else { "off" }
     );
+    if cfg.remote() {
+        info!("site {}: remote operators only (no clock, no backends, no extension domains: the venue's are read)", cfg.site);
+    }
     if cfg.packaged {
         info!("  data: {} · files: {} · ext: {}", cfg.data_dir.display(), cfg.files_dir.display(), cfg.ext_dir.display());
     }

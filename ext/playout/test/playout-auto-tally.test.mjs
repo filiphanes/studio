@@ -4,7 +4,7 @@
  * or the proload timeout, and completes the take. A bus client asserts the live records; the page asserts the
  * `on-air` / `is-next` classes.
  *
- *   HUB_BIN=dist/studio-hub CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
+ *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
  *     node --test ext/playout/test/playout-auto-tally.test.mjs
  */
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harnes
 import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
   (fs.existsSync('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
@@ -99,7 +99,7 @@ test(
         'channel/playout/main': channel,
         'playout/input/cam1': input('cam1', 'Camera 1', 0),
         'playout/input/cam2': input('cam2', 'Camera 2', 1),
-        'playout/input/cam3': { name: 'OGraf', order: 2, kind: 'page', pageUrl: '/ext/ograf/renderer.html?renderer=main', width: 1920, height: 1080, frameRate: 50, audio: { gain: 0, delay: 0 } },
+        'playout/input/cam3': { name: 'OGraf', order: 2, kind: 'page', pageUrl: '/n/ograf/renderer.html?renderer=main', width: 1920, height: 1080, frameRate: 50, audio: { gain: 0, delay: 0 } },
         'playout/main/layer/10/label': 'Bus',
         'playout/main/layer/10/producer': cam1,
         'playout/main/layer/10/next': cam2,
@@ -122,7 +122,7 @@ test(
     });
 
     await until(() => bus.status === 'online', { what: 'bus' });
-    await until(async () => (await bus.kv.fetch('ext/playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
+    await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 20_000, what: 'playout running' });
     await until(() => bus.request('playout/@command/clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false), { timeout: 15_000, interval: 250, what: 'playout commands' });
 
     const page0 = await until(async () => {

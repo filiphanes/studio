@@ -12,7 +12,7 @@ import { BusClient } from '../../../public/bus-client.js';
 import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 
 
@@ -73,7 +73,7 @@ test('graphics library: rename gives a graphic the operator\'s name, delete hide
     await hub.stop();
   });
   await until(() => bus.status === 'online', { what: 'bus' });
-  await until(async () => (await bus.kv.fetch('ext/ograf').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'ograf backend' });
+  await until(async () => (await bus.kv.fetch(`ext/ograf/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'ograf backend' });
   const list = () => bus.request('ograf/@graphics', {});
   const g = await until(async () => (await list()).find((x) => x.file.endsWith('.ograf.json') && x.name), { what: 'the library' });
   const manifestFile = path.join(hub.home, 'files', 'ograf', g.file);

@@ -1,7 +1,7 @@
-//! The Homebrew formula (Formula/studio-hub.rb) installs the release executable of each platform. Its version and
+//! The Homebrew formula (Formula/studio-agent.rb) installs the release executable of each platform. Its version and
 //! the sha256 of every archive are refreshed from the built archives:
 //!
-//!   cargo rel formula               dist/release → Formula/studio-hub.rb
+//!   cargo rel formula               dist/release → Formula/studio-agent.rb
 //!   cargo rel formula release       the archives the release job packed
 //!
 //! The release workflow runs it after publishing a release and commits the result, so the checked-in formula
@@ -14,7 +14,7 @@ use std::path::Path;
 
 /// The release archive of one target, as `pack` makes it.
 pub fn archive_name(version: &str, t: &Target) -> String {
-    if t.os == Os::Linux { format!("studio-hub-{version}-{}.tar.gz", t.name) } else { format!("studio-hub-{version}-{}.zip", t.name) }
+    if t.os == Os::Linux { format!("studio-agent-{version}-{}.tar.gz", t.name) } else { format!("studio-agent-{version}-{}.zip", t.name) }
 }
 
 /// Identifies a target's archive in the formula, whatever its version.
@@ -78,7 +78,7 @@ pub fn update_formula(formula: &Path, dir: &Path, version: &str) -> Result<()> {
         updated += 1;
     }
     if updated == 0 {
-        bail!("no studio-hub-{version} archive in {}", dir.display());
+        bail!("no studio-agent-{version} archive in {}", dir.display());
     }
     std::fs::write(formula, lines.join("\n"))?;
     println!("▸ formula: {updated} archives → {}", formula.display());
@@ -94,20 +94,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("studio-formula-test-{}", std::process::id()));
         let archives = dir.join("archives");
         std::fs::create_dir_all(&archives).unwrap();
-        std::fs::write(archives.join("studio-hub-2.0.0-macos-arm64.zip"), b"payload").unwrap();
+        std::fs::write(archives.join("studio-agent-2.0.0-macos-arm64.zip"), b"payload").unwrap();
         let sha = hex::encode(Sha256::digest(b"payload"));
-        let formula = dir.join("studio-hub.rb");
+        let formula = dir.join("studio-agent.rb");
         std::fs::write(
             &formula,
-            r#"class StudioHub < Formula
+            r#"class StudioAgent < Formula
   version "1.0.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/filiphanes/studio/releases/download/v1.0.0/studio-hub-1.0.0-macos-arm64.zip"
+      url "https://github.com/filiphanes/studio/releases/download/v1.0.0/studio-agent-1.0.0-macos-arm64.zip"
     end
     on_intel do
-      url "https://github.com/filiphanes/studio/releases/download/v1.0.0/studio-hub-1.0.0-macos-amd64.zip"
+      url "https://github.com/filiphanes/studio/releases/download/v1.0.0/studio-agent-1.0.0-macos-amd64.zip"
     end
   end
 end
@@ -119,10 +119,10 @@ end
         let got = std::fs::read_to_string(&formula).unwrap();
         for want in [
             r#"version "2.0.0""#.to_string(),
-            r#"url "https://github.com/filiphanes/studio/releases/download/v2.0.0/studio-hub-2.0.0-macos-arm64.zip""#.to_string(),
+            r#"url "https://github.com/filiphanes/studio/releases/download/v2.0.0/studio-agent-2.0.0-macos-arm64.zip""#.to_string(),
             format!(r#"sha256 "{sha}""#),
             // A target with no archive keeps its lines.
-            "studio-hub-1.0.0-macos-amd64.zip".to_string(),
+            "studio-agent-1.0.0-macos-amd64.zip".to_string(),
         ] {
             assert!(got.contains(&want), "formula does not contain {want:?}:\n{got}");
         }

@@ -2,7 +2,7 @@
  * panel.html — one panel as a page. The URL names the panel and carries its state:
  *
  *   /panel.html?panel=lyrics/operator
- *   /panel.html?panel=shell/web&url=/ext/lyrics/output.html&aspect=true
+ *   /panel.html?panel=shell/web&url=/n/lyrics/output.html&aspect=true
  *
  * Every query parameter besides `panel` becomes panel state (parsed as JSON when it parses, else a
  * string), and the URL follows the panel shown — switching panels in the pane's menu rewrites it — so

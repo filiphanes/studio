@@ -7,10 +7,10 @@
 //!   cargo rel --targets host --smoke                 this machine only, then smoke-test it
 //!   cargo rel --targets macos-arm64,macos-amd64     on a Mac also Studio Hub.app in a .dmg per target (--no-dmg: not)
 //!   cargo rel --targets host --no-engines            without the native engines (no GStreamer, clang, cmake needed)
-//!   cargo rel smoke dist/release/studio-hub-1.0.0-macos-arm64/studio-hub
+//!   cargo rel smoke dist/release/studio-agent-1.0.0-macos-arm64/studio-agent
 //!   cargo rel pack release                           archive downloaded build folders (the release job)
 //!   cargo rel formula release                        refresh the Homebrew formula from the archives
-//!   cargo rel dist                                   the hub for this checkout → dist/studio-hub (`cargo dist`)
+//!   cargo rel dist                                   the hub for this checkout → dist/studio-agent (`cargo dist`)
 //!
 //! The version is core/Cargo.toml's `[workspace.package] version`.
 //!
@@ -155,7 +155,7 @@ fn main() {
             let o = Opts::parse(&args[1..], &[]);
             let root = project_root();
             let version = o.get("version").map(String::from).or_else(|| workspace_version(&root)).unwrap_or_else(|| die("no version: set --version or core/Cargo.toml"));
-            let formula = o.get("formula").map(PathBuf::from).unwrap_or_else(|| root.join("Formula").join("studio-hub.rb"));
+            let formula = o.get("formula").map(PathBuf::from).unwrap_or_else(|| root.join("Formula").join("studio-agent.rb"));
             let dir = o.rest.first().map(PathBuf::from).unwrap_or_else(|| root.join("dist").join("release"));
             if let Err(e) = formula::update_formula(&formula, &dir, &version) {
                 die(format!("formula: {e:#}"));
@@ -197,19 +197,19 @@ fn parse_workspace_version(toml: &str) -> Option<String> {
     None
 }
 
-/// The hub for this checkout (no payload: it runs the app from the checkout) → dist/studio-hub, the executable
+/// The hub for this checkout (no payload: it runs the app from the checkout) → dist/studio-agent, the executable
 /// the tests start by default.
 fn dist(root: &Path) -> Result<()> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let status = Command::new(&cargo)
-        .args(["build", "--release", "-p", "studio-hub", "--manifest-path"])
+        .args(["build", "--release", "-p", "studio-agent", "--manifest-path"])
         .arg(root.join("core").join("Cargo.toml"))
         .status()
         .with_context(|| format!("cannot run {cargo}"))?;
     if !status.success() {
         bail!("cargo build failed ({status})");
     }
-    let exe = if cfg!(windows) { "studio-hub.exe" } else { "studio-hub" };
+    let exe = if cfg!(windows) { "studio-agent.exe" } else { "studio-agent" };
     let target_dir = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| root.join("core").join("target"));
     let dst = root.join("dist").join(exe);
     fs::create_dir_all(root.join("dist"))?;
@@ -255,11 +255,11 @@ fn build(args: &[String]) {
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app_folders: Vec<PathBuf> = Vec::new();
     for t in &targets {
-        let name = format!("studio-hub-{version}-{}", t.name);
+        let name = format!("studio-agent-{version}-{}", t.name);
         let stage = out_dir.join(&name);
         let _ = fs::remove_dir_all(&stage);
         fs::create_dir_all(&stage).unwrap_or_else(|e| die(e));
-        let exe = if t.os == Os::Windows { "studio-hub.exe" } else { "studio-hub" };
+        let exe = if t.os == Os::Windows { "studio-agent.exe" } else { "studio-agent" };
         let start = Instant::now();
         // Each target's payload: the app plus that target's native engines, built first.
         let engines = if o.has("no-engines") { Vec::new() } else { build_engines(&root, t).unwrap_or_else(|e| die(format!("engines {}: {e:#} (--no-engines leaves them out)", t.name))) };
@@ -314,7 +314,7 @@ fn cargo_build(root: &Path, t: &Target, version: &str) -> Result<PathBuf> {
     let _ = Command::new("rustup").args(["target", "add", t.triple]).output();
     let manifest = root.join("core").join("Cargo.toml");
     let status = Command::new(&cargo)
-        .args(["build", "--release", "--locked", "-p", "studio-hub", "--features", "payload", "--target", t.triple, "--manifest-path"])
+        .args(["build", "--release", "--locked", "-p", "studio-agent", "--features", "payload", "--target", t.triple, "--manifest-path"])
         .arg(&manifest)
         .env("STUDIO_VERSION", version)
         .status()
@@ -322,7 +322,7 @@ fn cargo_build(root: &Path, t: &Target, version: &str) -> Result<PathBuf> {
     if !status.success() {
         bail!("cargo build failed ({status})");
     }
-    let exe = if t.os == Os::Windows { "studio-hub.exe" } else { "studio-hub" };
+    let exe = if t.os == Os::Windows { "studio-agent.exe" } else { "studio-agent" };
     let target_dir = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| root.join("core").join("target"));
     let built = target_dir.join(t.triple).join("release").join(exe);
     if !built.exists() {
@@ -517,7 +517,7 @@ fn pack_dir(dir: &Path) -> Result<()> {
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
         .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| n.starts_with("studio-hub-"))
+        .filter(|n| n.starts_with("studio-agent-"))
         .collect();
     names.sort();
     for name in names {
@@ -538,7 +538,7 @@ fn quickstart(version: &str, t: &Target, exe: &str, engines: &[&str]) -> String 
     let notes = match t.os {
         Os::Macos => "First start on macOS
   The app is ad-hoc signed, not notarized. If macOS refuses to open it after downloading, run once:
-    xattr -d com.apple.quarantine ./studio-hub
+    xattr -d com.apple.quarantine ./studio-agent
   Prefer an app? The .dmg of the same release holds Studio Hub.app: it runs in the menu bar and opens the browser.",
         Os::Windows => "First start on Windows
   The app is not code-signed. If SmartScreen warns, choose \"More info\" → \"Run anyway\".
@@ -570,7 +570,7 @@ Then open http://localhost:8080 (or http://<this-computer>:8080 from other machi
 
 Extensions
   JavaScript extensions (the bundled ones) need Node.js 22 or newer: install it from nodejs.org, or put a
-  node executable next to studio-hub, or set STUDIO_NODE. Compiled extensions need nothing.
+  node executable next to studio-agent, or set STUDIO_NODE. Compiled extensions need nothing.
 {export}{engines}
 Folders created next to where you start it
   data/   layouts, settings, extension state     files/  uploads and the bundled OGraf graphics (copied on first start)
@@ -607,12 +607,12 @@ mod tests {
     #[test]
     fn quickstart_names_the_zenoh_ports_and_no_nats() {
         let t = ALL_TARGETS[0];
-        let q = quickstart("9.9.9", &t, "studio-hub", &["dmx", "gst"]);
+        let q = quickstart("9.9.9", &t, "studio-agent", &["dmx", "gst"]);
         assert!(q.contains("Studio Hub 9.9.9 (macos-arm64)"));
         assert!(q.contains("7447") && q.contains("--connect tcp/host:7447"));
         assert!(!q.to_lowercase().contains("nats"));
         assert!(q.contains("Built in: dmx, gst") && q.contains("brew install gstreamer"));
-        assert!(!quickstart("9.9.9", &ALL_TARGETS[1], "studio-hub", &["dmx"]).contains("brew install gstreamer"), "no GStreamer note without the video engine");
+        assert!(!quickstart("9.9.9", &ALL_TARGETS[1], "studio-agent", &["dmx"]).contains("brew install gstreamer"), "no GStreamer note without the video engine");
     }
 
     #[test]
@@ -648,19 +648,19 @@ mod tests {
     #[test]
     fn pack_writes_the_archive_and_its_checksum() {
         let dir = std::env::temp_dir().join(format!("studio-release-test-{}", std::process::id()));
-        let stage = dir.join("studio-hub-1.0.0-linux-amd64");
+        let stage = dir.join("studio-agent-1.0.0-linux-amd64");
         fs::create_dir_all(&stage).unwrap();
-        fs::write(stage.join("studio-hub"), b"exe").unwrap();
+        fs::write(stage.join("studio-agent"), b"exe").unwrap();
         fs::write(stage.join("QUICKSTART.txt"), b"hi").unwrap();
         pack_dir(&dir).unwrap();
-        let archive = dir.join("studio-hub-1.0.0-linux-amd64.tar.gz");
-        let sum = fs::read_to_string(dir.join("studio-hub-1.0.0-linux-amd64.tar.gz.sha256")).unwrap();
-        assert_eq!(sum, format!("{}  studio-hub-1.0.0-linux-amd64.tar.gz\n", hex::encode(Sha256::digest(fs::read(&archive).unwrap()))));
+        let archive = dir.join("studio-agent-1.0.0-linux-amd64.tar.gz");
+        let sum = fs::read_to_string(dir.join("studio-agent-1.0.0-linux-amd64.tar.gz.sha256")).unwrap();
+        assert_eq!(sum, format!("{}  studio-agent-1.0.0-linux-amd64.tar.gz\n", hex::encode(Sha256::digest(fs::read(&archive).unwrap()))));
         assert!(!stage.exists(), "the staged folder is removed");
         let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(&archive).unwrap()));
         let mut names: Vec<String> = ar.entries().unwrap().map(|e| e.unwrap().path().unwrap().display().to_string()).collect();
         names.sort();
-        assert_eq!(names, ["studio-hub-1.0.0-linux-amd64/QUICKSTART.txt", "studio-hub-1.0.0-linux-amd64/studio-hub"]);
+        assert_eq!(names, ["studio-agent-1.0.0-linux-amd64/QUICKSTART.txt", "studio-agent-1.0.0-linux-amd64/studio-agent"]);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

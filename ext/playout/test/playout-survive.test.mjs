@@ -4,7 +4,7 @@
  * already hold the take (the hub saves a change within milliseconds, not seconds): playout then derives the
  * engine's records exactly as they were, and the engine, which ignores a record it already runs, changes nothing.
  *
- *   node --test ext/playout/test/playout-survive.test.mjs        (HUB_BIN=dist/studio-hub by default)
+ *   node --test ext/playout/test/playout-survive.test.mjs        (HUB_BIN=dist/studio-agent by default)
  *
  * Skipped when the engine binary for this platform is missing (`node ext/gst/install.mjs` builds it).
  */
@@ -40,8 +40,8 @@ const isStatus = (key) => key.endsWith('/status');
 /** Every gst record (not the engine's status reports) as last seen: what the engine is told to run. */
 function follow(bus, writes) {
   const records = new Map();
-  const off = bus.kv.watch('gst/**', (key, value, meta) => {
-    if (isStatus(key) || key === 'gst/devices') return;
+  const off = bus.kv.watch('gst/main/**', (key, value, meta) => {
+    if (isStatus(key) || key === 'gst/main/devices') return;
     const deleted = meta?.operation === 'DEL';
     writes?.push({ key, value: deleted ? undefined : value });
     if (deleted) records.delete(key);
@@ -66,7 +66,7 @@ test('playout: a take 200 ms before a hub crash stays on air', { timeout: 180_00
   bus = await hub.connect();
   await bus.kv.put('config/ext/gst', { enabled: true });
   const engine = await hub.running(bus, 'gst');
-  await until(async () => (await bus.kv.fetch('gst/status'))?.elements, { timeout: 30_000, what: 'gst/status' }).catch(fail);
+  await until(async () => (await bus.kv.fetch('gst/main/status'))?.elements, { timeout: 30_000, what: 'gst/main/status' }).catch(fail);
   await bus.kv.put('config/ext/playout', { enabled: true });
   await hub.running(bus, 'playout');
   const before = follow(bus);
@@ -98,7 +98,7 @@ test('playout: a take 200 ms before a hub crash stays on air', { timeout: 180_00
   const after = follow(bus, writes);
   // The graphs' statuses: a rebuilt graph reports another state on its way back to playing.
   const statuses = [];
-  for (const pattern of ['gst/channel/*/status', 'gst/producer/*/status']) bus.kv.watch(pattern, (key, value) => statuses.push({ key, value }));
+  for (const pattern of ['gst/main/channel/*/status', 'gst/main/producer/*/status']) bus.kv.watch(pattern, (key, value) => statuses.push({ key, value }));
   assert.equal(await hub.running(bus, 'gst'), engine, 'adopted, not started again');
   await hub.running(bus, 'playout');
   await until(async () => (await bus.kv.fetch(LIVE))?.producer?.color, { timeout: 20_000, what: 'the layer live record' }).catch(fail);
@@ -109,7 +109,7 @@ test('playout: a take 200 ms before a hub crash stays on air', { timeout: 180_00
   const changed = writes.filter(({ key, value }) => JSON.stringify(value) !== JSON.stringify(onAir.get(key)));
   assert.deepEqual(changed, [], 'playout wrote records that differ from what was on air before the crash');
   assert.deepEqual(Object.fromEntries(after.records), Object.fromEntries(onAir));
-  assert.ok(statuses.some(({ key }) => key === 'gst/channel/main/status'), 'the engine reported the channel again');
+  assert.ok(statuses.some(({ key }) => key === 'gst/main/channel/main/status'), 'the engine reported the channel again');
   const rebuilt = statuses.filter(({ value }) => value?.state !== 'playing');
   assert.deepEqual(rebuilt, [], 'the engine rebuilt a graph after the crash');
 });

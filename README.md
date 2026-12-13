@@ -15,11 +15,11 @@ Underneath it is a small Rust core with an embedded [Zenoh](https://zenoh.io) ro
 ```bash
 brew tap filiphanes/studio https://github.com/filiphanes/studio
 brew trust filiphanes/studio
-brew install studio-hub              # also installs Node.js, which the bundled extensions need
-brew services start studio-hub       # optional: run it in the background (data in $(brew --prefix)/var/studio-hub)
+brew install studio-agent              # also installs Node.js, which the bundled extensions need
+brew services start studio-agent       # optional: run it in the background (data in $(brew --prefix)/var/studio-agent)
 ```
 
-**Release executable:** download `studio-hub-<version>-<target>` from the GitHub releases and run it. Everything it writes goes into the folder you start it from. The bundled extensions are JavaScript, so the machine needs **Node.js 22+** on `PATH` (or `node` next to the executable, or `STUDIO_NODE`). On a Mac, `Studio Hub.app` in the `.dmg` is a menu-bar launcher. It is ad-hoc signed, so on first open go to *System Settings → Privacy & Security → Open Anyway*.
+**Release executable:** download `studio-agent-<version>-<target>` from the GitHub releases and run it. Everything it writes goes into the folder you start it from. The bundled extensions are JavaScript, so the machine needs **Node.js 22+** on `PATH` (or `node` next to the executable, or `STUDIO_NODE`). On a Mac, `Studio Hub.app` in the `.dmg` is a menu-bar launcher. It is ad-hoc signed, so on first open go to *System Settings → Privacy & Security → Open Anyway*.
 
 **From a checkout** (Rust 1.92+, Node 22+):
 
@@ -72,7 +72,7 @@ Turn extensions on and off in the **Extensions** panel. Its **Dev** toggle hot-r
 ## Running a show
 
 - **What survives what:** each backend is its own process, restarted with backoff if it crashes. The video engine, the lighting output and the display windows survive even a hub crash: the next hub adopts them, so a crash costs control for a few seconds, not the programme.
-- **State is saved within 20 ms** to `data/state/` (one file per extension plus `core.cbor`). Delete one extension's file to reset only that extension, or the whole folder to reset everything. Copy the folder to back up a show. The file format can change between versions; an incompatible file is moved aside, not converted.
+- **State is saved within 20 ms** to `data/state/` (one file per extension plus `core.cbor`). Delete one extension's file to reset only that extension, or the whole folder to reset everything. Copy the folder to back up a show. Each entry keeps the time it was written, so a restored key keeps its revision; deletions are kept for the retention window (`--retention`). The file format can change between versions; an incompatible file is moved aside, not converted (state files from before this version, format 3, are moved aside as `*.cbor.v3`).
 - **Files** (uploads, media, graphics) live in `files/` and are served at `/files/…`.
 - **Nothing needs the internet** at show time.
 - **Security:** there is no authentication. The hub assumes a trusted network, and any device that can reach its ports can drive the show (`--zenoh-host`, and `--rest-port 0` to turn the REST API off).
@@ -89,7 +89,8 @@ z_get -s 'rundown/@command/go'                             # run a command (comm
 z_sub -k 'event/**'                                        # everything that happens, in one event shape
 ```
 
-- **Linking hubs:** `--connect tcp/<other-hub>:7447` joins two routers into one network. Hubs with the same `--namespace` share one key space (and one KV with `--kv-replicate`). Hubs never link on their own.
+- **Linking hubs:** hubs of one show share a `--namespace`: they find and link each other (multicast and gossip scouting, router autoconnect) and replicate their KV, so the show keeps its state while any one of them runs. `--connect tcp/<other-hub>:7447` links where scouting cannot (a network that filters multicast). A hub without a namespace links only where told to. Placement (`config/domain/<id>` = `{ "hosts": ["lighting", "foh"] }` or `{ "avoid": ["tablet-*"] }`, by `--name`) keeps a large domain off machines that should not hold it.
+- **Show file:** `hub/show/export` returns the saved key space as one JSON document (layouts, settings, channels and every domain's saved keys; nothing derived), and `hub/show/import` puts one back, into a fresh hub or a spare machine. `data/state/` may be reset between versions; a show file may not.
 - **State domains:** the hub stores its own domains (`layout/`, `config/`, `channel/`…) and one per extension. A device or script that keeps state of its own gets a domain with `--domain <id>` (`STUDIO_DOMAINS`); anything else it puts is a message, not stored.
 - **Devices:** zenoh-pico clients join over TCP. Zenoh clients find the hub by multicast scouting; the UI is advertised over mDNS as `<name>.local`.
 - **Router tuning:** `--zenoh-config file.json5` merges Zenoh settings (compression, timeouts, access control) over the generated config. The hub's ports, plugins and KV are kept.
@@ -106,7 +107,12 @@ z_sub -k 'event/**'                                        # everything that hap
 | `--connect` / `ZENOH_CONNECT` | link to another hub's router, e.g. `tcp/10.0.0.5:7447` (repeatable) |
 | `--zenoh-config` / `ZENOH_CONFIG` | JSON5 Zenoh settings merged over the generated config |
 | `--namespace` / `STUDIO_NAMESPACE` | Zenoh session namespace (default none) |
-| `--kv-replicate` / `STUDIO_KV_REPLICATE=1` | align the KV with other hubs in the same namespace |
+| `--name` / `STUDIO_NAME` | this agent's name, for the catalog and placement (default: the host name) |
+| `--rank <n>` / `STUDIO_RANK` | this hub's place in the show's elections (default 100): the lowest rank serves `clock/time` and runs the leader of each controller, the others stand by |
+| `--site <site>` / `STUDIO_SITE` | this hub's site (default `venue`). A hub at another site (an operator at home) serves the UI and reads the venue's state, but runs no backends, stores no extension's domain and takes no part in the clock election |
+| `--no-replicate` / `STUDIO_KV_REPLICATE=0` | do not align the KV with other hubs in the same namespace (on by default) |
+| `--retention <days>` / `STUDIO_RETENTION_DAYS` | how long deletions are remembered (default 7); a hub stopped longer than this starts without its saved state when another hub is up |
+| `--domain <id>` / `STUDIO_DOMAINS=a,b` | also store `<id>/**` (see "State domains") |
 | `--no-scouting` / `ZENOH_SCOUTING=0` | no Zenoh multicast scouting |
 | `--no-mdns` / `STUDIO_MDNS=0`, `STUDIO_MDNS_NAME=booth` | no mDNS, or advertise `booth.local` |
 | `--data`, `--files`, `--ext` (`STUDIO_DATA_DIR`, `STUDIO_FILES_DIR`, `STUDIO_EXT_DIR`) | override `./data`, `./files` and the extensions folder |
@@ -130,7 +136,7 @@ On an Apple M5 Pro, with a real hub and real clients ([docs/BENCHMARKS.md](docs/
 
 ```bash
 cargo hub                                                # run the hub from this checkout (dev mode)
-cargo dist                                               # build dist/studio-hub (the Node tests start it)
+cargo dist                                               # build dist/studio-agent (the Node tests start it)
 cargo test --workspace --manifest-path core/Cargo.toml   # the core's tests
 node --test test ext/*/test                              # the UI and extension tests
 node docs/reference.mjs                                  # regenerate docs/reference/ from the manifests
@@ -139,4 +145,4 @@ cargo rel --targets host --smoke                         # release build for thi
 
 npm is not used: the commands are cargo aliases (`.cargo/config.toml`), and the UI and extensions run without a build step.
 
-**Releases:** `cargo rel` builds one executable per platform (macOS arm64/amd64, Windows amd64, Linux amd64/arm64 static musl), each with the app embedded. macOS releases also carry the native engines (`dmx-host`, and `gst-host` on Apple Silicon, which needs `brew install gstreamer`) and a `.dmg` with `Studio Hub.app`. GitHub Actions tests, builds and smoke-tests every target. A `v<version>` tag matching `core/Cargo.toml` publishes a release and refreshes `Formula/studio-hub.rb`.
+**Releases:** `cargo rel` builds one executable per platform (macOS arm64/amd64, Windows amd64, Linux amd64/arm64 static musl), each with the app embedded. macOS releases also carry the native engines (`dmx-host`, and `gst-host` on Apple Silicon, which needs `brew install gstreamer`) and a `.dmg` with `Studio Hub.app`. GitHub Actions tests, builds and smoke-tests every target. A `v<version>` tag matching `core/Cargo.toml` publishes a release and refreshes `Formula/studio-agent.rb`.

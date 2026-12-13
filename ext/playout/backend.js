@@ -7,6 +7,9 @@
  * with the pure builders) and writes back the read-only records: `…layer/<n>/live`, `playout/<c>/live`,
  * `playout/input/<i>/tally`, `playout/<c>/output/<o>/status` and `playout/engine`.
  *
+ * The engine is one gst node (node.js): its keys are `gst/<node>/…` on the bus, named node-relative (`gst/…`) here,
+ * with the node from `config/playout` (`main` unless set).
+ *
  * Recovery: the engine replays the three primitive namespaces on its own; this backend replays its
  * persisted keys, restarts the layer machines from them and adopts the `gst/*` keys it already owns, so a restart
  * writes only what changed. A primitive status routes to the input/output status record; a layer producer status
@@ -32,6 +35,7 @@ import { diffOutputs, tallyOutputs } from './server/tally.js';
 import { inputHold } from './server/transport.js';
 import { createWhep, WhepError, whepRoutes } from './server/whep.js';
 import { isObj } from '../../public/util.js';
+import { CONFIG_KEY, localKey, nodeKv, nodeOf, wireKey } from './node.js';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
 const execFileAsync = promisify(execFile);
@@ -66,7 +70,11 @@ function visibilityAt(on, fade, at) {
 const visibleOf = (on) => (on === false ? 0 : 1);
 
 export async function activate(ctx) {
-  const { params, bus, kv, config, log, warn } = ctx;
+  const { params, bus, config, log, warn } = ctx;
+  // The engine node this backend drives (node.js): its keys are `gst/<node>/…`; here they are node-relative `gst/…`,
+  // mapped at this edge. Read once: a changed `config/playout` takes effect when the backend restarts.
+  const node = nodeOf(await Promise.resolve(ctx.kv.get(CONFIG_KEY)).catch(() => null));
+  const kv = nodeKv(ctx.kv, node);
   const events = ctx.events;
   const now = () => hubNow(bus);
   const schemas = createSchemas(manifest);
@@ -142,7 +150,9 @@ export async function activate(ctx) {
   }
 
   // The derive step writes `gst/*` raw and playout's own records through params (see server/derive.js).
-  const listKeys = ctx.bus?.kv?.keys ? (pattern) => ctx.bus.kv.keys(pattern) : (pattern) => kv.keys(pattern);
+  const listKeys = ctx.bus?.kv?.keys
+    ? async (pattern) => (await ctx.bus.kv.keys(wireKey(node, pattern))).map((key) => localKey(node, key))
+    : (pattern) => kv.keys(pattern);
   const deriveKv = {
     get: (key) => (key.startsWith('playout/') ? Promise.resolve(snapshotValue(key)) : kv.get(key)),
     keys: listKeys,
@@ -1103,7 +1113,7 @@ export async function activate(ctx) {
     };
   }
 
-  const overlayUrl = (c) => `/ext/playout/overlay.html?channel=${encodeURIComponent(c)}`;
+  const overlayUrl = (c) => `/n/playout/overlay.html?channel=${encodeURIComponent(c)}`;
 
   /**
    * `grid`: writes layers 1…n as the cells of a layout, plus the overlay page on layer 17 when asked.
@@ -1270,7 +1280,7 @@ export async function activate(ctx) {
   whep = createWhep({
     put: (key, value) => kv.put(key, value),
     deleteKey: (key) => kv.delete(key),
-    request: (key, payload) => bus.request(key, payload),
+    request: (key, payload) => bus.request(wireKey(node, key), payload),
     waitForGraph,
     status: () => snapshotValue('gst/status'),
     state: () => ({
@@ -1365,8 +1375,9 @@ export async function activate(ctx) {
     onEngineStatus = null;
     enqueue(syncNow);
   };
-  const engine = await kv.get('ext/gst').catch(() => null);
-  if (snapshot.has('gst/status') || !['starting', 'restarting', 'running'].includes(engine?.status)) begin();
+  // Is an engine on its way? Any agent's ext/gst/<agent> record that says so.
+  const engines = await Promise.all((await kv.keys('ext/gst/*').catch(() => [])).map((key) => kv.get(key).catch(() => null)));
+  if (snapshot.has('gst/status') || !engines.some((engine) => ['starting', 'restarting', 'running'].includes(engine?.status))) begin();
   else {
     onEngineStatus = begin;
     setTimeout(begin, ENGINE_STATUS_WAIT_MS).unref?.();
@@ -1376,7 +1387,7 @@ export async function activate(ctx) {
     offChannels();
     for (const off of offs) off?.();
   };
-  log(`playout channels: ${[...channels.keys()].join(', ') || 'none'}`);
+  log(`playout channels: ${[...channels.keys()].join(', ') || 'none'} (engine node ${node})`);
 
   return () => {
     stopped = true;

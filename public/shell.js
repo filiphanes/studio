@@ -759,7 +759,7 @@ bus.on('status', (s) => {
 bus.on('clock', (c) => (clock.val = c));
 bus.on('hello', (s) => (server.val = s));
 
-// Extensions: KV carries only their live status; the static manifest comes from /ext/<id>/manifest.json.
+// Extensions: the catalog (catalog/<id>) carries their manifests, ext/<id> their live status.
 // Crashes and recoveries are events (toasted above), not status diffs.
 const refreshExtensions = () => {
   extMap.clear();

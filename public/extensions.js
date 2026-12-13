@@ -1,12 +1,17 @@
 /**
- * Extensions in the browser and the one catalog of what they offer: the live `ext/<id>` status merged with
- * the hub-resolved manifest (`/ext/<id>/manifest.json`, fetched once per rev). Panels, outputs and commands
- * are derived, never copied into KV. A backend is online while its service token `svc/<id>/<zid>` is (declared
- * once it is activated; the token goes with its session); the status record is its history (restarts, lastError, rev).
+ * Extensions in the browser and the one catalog of what they offer: the catalog domain (`catalog/<id>`: each
+ * admitted node's resolved manifest and the `hash` of its UI, core/src/catalog.rs) merged with the live
+ * `ext/<id>/<agent>` status each agent writes for its instance of the extension (extensionStatus merges them). Panels, outputs and commands are derived, never copied into KV.
+ * A node's UI loads through the agents' gateway (`/n/<id>/…`), cache-busted by its hash. A backend is online while
+ * its service token `svc/<id>/<zid>` is (declared once it is activated; the token goes with its session); the
+ * status record is its history (restarts, lastError). A node that is no extension of any agent has no status
+ * record: it is `remote` while its token is up and `offline` otherwise. A discovered node that is not admitted yet
+ * is only listed by pendingNodes(): nothing of it loads.
  *
- *   extensionInfo(id) / extensionList() / extensionTitle(id) / extensionOnline(id)
+ *   extensionInfo(id) / extensionStatus(id) / extensionList() / extensionTitle(id) / extensionOnline(id)
  *   extensionPanels() / extensionPanel(id) / extensionOutputs() / extensionCommands() / commandTitle(id)
  *   onExtensionsChange(fn) / contributions(point) / extensionsReady
+ *   pendingNodes() → [{ id, info }]   admitNode(id) / forgetNode(id)
  *
  * The merged records and each function's fields: docs/extensions.md "The extension model".
  */
@@ -14,15 +19,15 @@ import { bus } from '@studio/bus';
 import { catalogVersion, loadCatalogs, locale, localized, ownText } from '@studio/i18n';
 import { isObj } from './util.js';
 
-const statuses = new Map(); // id → ext.<id> KV value (dynamic state only)
+const statuses = new Map(); // id → Map(agent → ext/<id>/<agent> KV value: that agent's launch status)
 const ready = new Map(); // service name → its live tokens (svc/<name>/<zid>); an extension's backend is svc/<id>/*
-const manifests = new Map(); // id → { rev, data }
-const loads = new Map(); // id → { rev, promise }
+const records = new Map(); // id → catalog/<id> (admitted)
+const pending = new Map(); // id → catalog/<id> (not admitted)
 const listeners = new Set();
 
-// The panel catalog is derived from statuses + manifests + the active locale + loaded catalogs; a render
+// The panel catalog is derived from records + statuses + the active locale + loaded catalogs; a render
 // asks for it many times, so it is built once per input revision.
-let catalogRev = 0; // bumped by every status or manifest change
+let catalogRev = 0; // bumped by every status or record change
 let panelsList = null;
 let panelsById = null;
 let panelsCatalogRev = -1;
@@ -46,67 +51,49 @@ const notify = (id, change = {}) => {
 };
 export const onExtensionsChange = (fn) => (listeners.add(fn), () => listeners.delete(fn));
 
-const baseUrl = (id) => `/ext/${encodeURIComponent(id)}/`;
+const baseUrl = (id) => `/n/${encodeURIComponent(id)}/`;
 const hasBackend = (backend) => !(backend == null || backend === false || backend === '');
 const list = (v) => (Array.isArray(v) ? v : []);
-
-function loadManifest(id, rev) {
-  const cached = manifests.get(id);
-  if (cached && cached.rev === rev) return Promise.resolve(cached.data);
-  const pending = loads.get(id);
-  if (pending && pending.rev === rev) return pending.promise;
-  const url = new URL(`/ext/${encodeURIComponent(id)}/manifest.json`, location.href);
-  if (rev != null) url.searchParams.set('v', rev);
-  const job = { rev, promise: null };
-  job.promise = fetch(url, { cache: 'no-cache' })
-    .then((res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
-    })
-    .then(
-      (data) => {
-        if (loads.get(id) === job) {
-          manifests.set(id, { rev, data });
-          loads.delete(id);
-          invalidatePanels();
-          notify(id, { manifest: true });
-          // Titles of everything the extension declares are in its catalogs: load them with the manifest.
-          if (list(data.locales).length) loadCatalogs(id, baseUrl(id), data.locales, { rev }).then(() => notify(id, { manifest: true }));
-        }
-        return data;
-      },
-      (err) => {
-        // Not cached: retried shortly, or by the next status update.
-        console.warn(`[extensions] ${id}: manifest not loaded (${err.message}); retrying`);
-        if (loads.get(id) === job) loads.delete(id);
-        setTimeout(() => {
-          const status = statuses.get(id);
-          if (status && status.rev === rev && manifests.get(id)?.rev !== rev) loadManifest(id, rev);
-        }, 3000);
-        return cached?.data ?? {};
-      },
-    );
-  loads.set(id, job);
-  return job.promise;
-}
 
 /** Whether the extension's backend is up: it holds its ready token. */
 export const extensionOnline = (id) => (ready.get(id)?.size ?? 0) > 0;
 
-/** The merged extension descriptor: KV status (dynamic) over the manifest (static), and `online`. */
+// Which agent's record speaks for an extension when this station's own agent has none: the most alive one.
+const STATUS_RANK = { running: 0, restarting: 1, starting: 2, crashed: 3, stopped: 4, disabled: 5, remote: 6 };
+const rankOf = (rec) => STATUS_RANK[rec?.status] ?? 7;
+
+/**
+ * The extension's status record: that of the agent this station is connected to (whose actions the settings panel
+ * calls), else the most alive one of the show's agents (running before starting, crashed, stopped). `agents` holds
+ * every agent's record by agent name. Undefined when no agent writes one (a node that is no extension of any agent).
+ */
+export function extensionStatus(id) {
+  const byAgent = statuses.get(id);
+  if (!byAgent?.size) return undefined;
+  const own = byAgent.get(bus.server?.name);
+  const pick = own ?? [...byAgent.values()].reduce((a, b) => (rankOf(b) < rankOf(a) ? b : a));
+  return { ...pick, agents: Object.fromEntries(byAgent) };
+}
+
+/** The merged extension descriptor: the agent's status (dynamic) over the catalog manifest (static), and `online`. */
 export function extensionInfo(id) {
-  const status = statuses.get(id);
-  if (!status) return null;
-  const man = manifests.get(id)?.data ?? {};
+  const rec = records.get(id);
+  if (!rec) return null;
+  const man = isObj(rec.manifest) ? rec.manifest : {};
+  const online = extensionOnline(id);
+  const status = extensionStatus(id) ?? { enabled: true, status: online ? 'remote' : 'offline' };
   return {
     ...man,
     ...status,
     id,
     name: man.name ?? id,
     description: man.description ?? '',
-    version: man.version ?? '0.0.0',
-    hasBackend: hasBackend(man.backend),
-    online: extensionOnline(id),
+    version: rec.version ?? man.version ?? '0.0.0',
+    hash: rec.hash ?? null,
+    rev: rec.hash ?? null, // what panels and catalogs are cache-busted by
+    agent: rec.agent ?? null,
+    hasBackend: hasBackend(man.backend) || !statuses.has(id),
+    online,
     panels: list(man.panels),
     outputs: list(man.outputs),
     i18n: man.i18n ?? null,
@@ -116,7 +103,7 @@ export function extensionInfo(id) {
 }
 
 export function extensionList() {
-  return [...statuses.keys()].map(extensionInfo).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+  return [...records.keys()].map(extensionInfo).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 const enabledList = () => extensionList().filter((ext) => ext.enabled !== false);
@@ -201,7 +188,7 @@ let channelWatch = null;
 const watchChannels = () =>
   (channelWatch ??= bus.kv.watch('channel/**', (key) => {
     const ext = key.split('/')[1];
-    if (statuses.has(ext)) notify(ext, { outputs: true });
+    if (records.has(ext)) notify(ext, { outputs: true });
   }));
 
 const resolveUrl = (url, ext) => (/^(https?:)?\/\//.test(url) ? url : `${ext.baseUrl}${String(url ?? '').replace(/^\.?\//, '')}`);
@@ -279,19 +266,38 @@ export function contributions(point) {
   return out;
 }
 
-const extWatch = bus.kv.watch('ext/*', (key, value) => {
-  const id = key.slice('ext/'.length);
-  const prev = statuses.get(id);
-  if (value === undefined) {
-    statuses.delete(id);
-    manifests.delete(id);
-    invalidatePanels();
-    return notify(id, { manifest: true, state: true });
-  }
-  statuses.set(id, value);
+/** Discovered nodes not admitted yet: [{ id, info }] (the Extensions panel offers to admit them). */
+export const pendingNodes = () => [...pending.values()].map((r) => ({ id: r.id, info: isObj(r.info) ? r.info : {} })).sort((a, b) => a.id.localeCompare(b.id));
+/** Admits a discovered node (an agent fetches its manifest into the catalog) or forgets one. */
+export const admitNode = (id) => bus.request('hub/ext/admit', { id }, { timeout: 15_000 });
+export const forgetNode = (id) => bus.request('hub/ext/forget', { id }, { timeout: 10_000 });
+
+const catalogWatch = bus.kv.watch('catalog/*', (key, value) => {
+  const id = key.slice('catalog/'.length);
+  const prev = records.get(id);
+  records.delete(id);
+  pending.delete(id);
+  if (isObj(value) && value.admitted === true) records.set(id, value);
+  else if (isObj(value)) pending.set(id, { ...value, id });
   invalidatePanels();
-  loadManifest(id, value.rev);
-  notify(id, { state: !prev || prev.status !== value.status || prev.enabled !== value.enabled });
+  const rec = records.get(id);
+  // Titles of everything the extension declares are in its catalogs: load them with the manifest.
+  const locales = list(rec?.manifest?.locales);
+  if (rec && locales.length && prev?.hash !== rec.hash) loadCatalogs(id, baseUrl(id), locales, { rev: rec.hash ?? null }).then(() => notify(id, { manifest: true }));
+  notify(id, { manifest: true, state: !prev !== !rec });
+});
+
+const extWatch = bus.kv.watch('ext/*/*', (key, value) => {
+  const [, id, agent] = key.split('/');
+  const prev = extensionStatus(id);
+  const byAgent = statuses.get(id) ?? new Map();
+  if (value === undefined) byAgent.delete(agent);
+  else byAgent.set(agent, value);
+  if (byAgent.size) statuses.set(id, byAgent);
+  else statuses.delete(id);
+  const next = extensionStatus(id);
+  invalidatePanels();
+  notify(id, { state: !prev || !next || prev.status !== next.status || prev.enabled !== next.enabled, status: true });
 });
 
 const readyWatch = bus.alive('svc/*/*', (key, alive) => {
@@ -302,12 +308,14 @@ const readyWatch = bus.alive('svc/*/*', (key, alive) => {
   else tokens.delete(key);
   if (tokens.size) ready.set(id, tokens);
   else ready.delete(id);
-  // Other services (the hub, browser pages) have no status record: nothing derives from them.
-  if (was !== tokens.size > 0 && statuses.has(id)) {
+  // Other services (the hub, browser pages) are in no catalog record: nothing derives from them.
+  if (was !== tokens.size > 0 && records.has(id)) {
     invalidatePanels();
     notify(id, { state: true });
   }
 });
 
-/** Extensions statuses and online states are known and their manifests are loaded (boot waits for this). */
-export const extensionsReady = Promise.all([extWatch.ready, readyWatch.ready]).then(() => Promise.allSettled([...statuses].map(([id, s]) => loadManifest(id, s.rev))));
+/** The catalog, the statuses and the online states are known (boot waits for this). */
+export const extensionsReady = Promise.all([catalogWatch.ready, extWatch.ready, readyWatch.ready]).then(() =>
+  Promise.allSettled([...records.values()].filter((r) => list(r.manifest?.locales).length).map((r) => loadCatalogs(r.id ?? '', baseUrl(r.id ?? ''), r.manifest.locales, { rev: r.hash ?? null }))),
+);

@@ -14,18 +14,20 @@ use zenoh::bytes::Encoding;
 use zenoh::qos::{CongestionControl, Priority};
 use zenoh::query::{ConsolidationMode, QueryTarget};
 use zenoh::sample::SampleKind;
+use zenoh::time::Timestamp;
 
 #[derive(Clone)]
 pub struct Kv {
     pub session: zenoh::Session,
 }
 
-/// One stored value: raw bytes and their encoding.
+/// One stored value: raw bytes, their encoding and the write's timestamp.
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub key: String,
     pub value: Vec<u8>,
     pub encoding: Encoding,
+    pub timestamp: Option<Timestamp>,
 }
 
 /// A change seen by a watch.
@@ -62,7 +64,7 @@ impl Kv {
                 if s.kind() != SampleKind::Put {
                     continue;
                 }
-                out.push(Entry { key: s.key_expr().as_str().to_string(), value: s.payload().to_bytes().to_vec(), encoding: s.encoding().clone() });
+                out.push(Entry { key: s.key_expr().as_str().to_string(), value: s.payload().to_bytes().to_vec(), encoding: s.encoding().clone(), timestamp: s.timestamp().copied() });
             }
         }
         out
@@ -84,7 +86,12 @@ impl Kv {
     /// Writes a JSON value; returns its revision. The hub timestamps its own writes, so the revision is known.
     /// State is never dropped (QoS `state`): it waits for space instead.
     pub async fn put_raw(&self, key: &str, json: Vec<u8>) -> Result<String> {
-        let ts = self.session.new_timestamp();
+        self.put_at(key, json, self.session.new_timestamp()).await
+    }
+
+    /// Writes a JSON value with a given timestamp: the restore puts a saved value back as it was written, so a
+    /// newer value elsewhere (another replica) wins over it.
+    pub async fn put_at(&self, key: &str, json: Vec<u8>, ts: Timestamp) -> Result<String> {
         self.session
             .put(key, json)
             .encoding(Encoding::APPLICATION_JSON)
@@ -101,7 +108,11 @@ impl Kv {
     }
 
     pub async fn delete(&self, key: &str) -> Result<()> {
-        let ts = self.session.new_timestamp();
+        self.delete_at(key, self.session.new_timestamp()).await
+    }
+
+    /// Deletes a key with a given timestamp: a restored tombstone, so an older value elsewhere does not come back.
+    pub async fn delete_at(&self, key: &str, ts: Timestamp) -> Result<()> {
         self.session
             .delete(key)
             .timestamp(ts)

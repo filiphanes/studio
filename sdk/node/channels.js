@@ -42,7 +42,7 @@ import { isId } from '../../public/util.js';
  *   whose third is a wildcard: the stream is per-`<seg>`, so a channel named `<seg>` would share the
  *   namespace. An extension-wide stream with two chunks (`playout/stats`) does not reserve a channel id.
  *
- * Exported for panels, which hold the same resolved manifest (`/ext/<id>/manifest.json`) and must not offer
+ * Exported for panels, which hold the same resolved manifest (`catalog/<id>`) and must not offer
  * a reserved name.
  */
 export function reservedChannelIds(manifest) {

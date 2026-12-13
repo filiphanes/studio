@@ -89,8 +89,8 @@ pub async fn handle(hub: Arc<Hub>, req: Request<Body>) -> Response<Body> {
     if method != Method::GET && method != Method::HEAD {
         return send_text(405, "Method Not Allowed");
     }
-    if let Some(rest) = path.strip_prefix("/ext/") {
-        return crate::ui::serve_extension(&hub, req.headers(), method == Method::HEAD, rest).await;
+    if let Some(rest) = path.strip_prefix("/n/") {
+        return crate::ui::serve_node(&hub, req.headers(), method == Method::HEAD, rest).await;
     }
     crate::ui::serve_public(&hub, req.headers(), method == Method::HEAD, &path).await
 }

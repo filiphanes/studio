@@ -3271,7 +3271,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
-name = "studio-hub"
+name = "studio-agent"
 version = "1.0.0"
 dependencies = [
  "anyhow",
@@ -3299,11 +3299,13 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "xxhash-rust",
  "zenoh",
  "zenoh-config",
  "zenoh-plugin-rest",
  "zenoh-plugin-storage-manager",
  "zenoh-plugin-trait",
+ "zenoh_backend_traits",
 ]
 
 [[package]]

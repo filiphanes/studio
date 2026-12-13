@@ -969,9 +969,10 @@ pub async fn start(bus: crate::kv::Bus, registry: Arc<Registry>) -> anyhow::Resu
                 .map_err(|err| anyhow!("cannot declare the {key} queryable: {err}"))
         }
     };
-    let offer = declare(OFFER_SUBJECT.into()).await?;
-    let close = declare(CLOSE_SUBJECT.into()).await?;
-    tracing::info!(offer = OFFER_SUBJECT, close = CLOSE_SUBJECT, "WebRTC service ready");
+    let (offer_key, close_key) = (bus.wire(OFFER_SUBJECT), bus.wire(CLOSE_SUBJECT));
+    let offer = declare(offer_key.clone()).await?;
+    let close = declare(close_key.clone()).await?;
+    tracing::info!(offer = %offer_key, close = %close_key, "WebRTC service ready");
     Ok(WebRtcService { offer, close, registry })
 }
 

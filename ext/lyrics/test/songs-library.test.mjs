@@ -12,7 +12,7 @@ import { BusClient } from '../../../public/bus-client.js';
 import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 
 
@@ -84,8 +84,8 @@ test('songs library: rename and delete stay inside the songs folder, cues and th
   const songs = path.join(hub.home, 'lenverse', 'songs');
   const exists = (rel) => fs.existsSync(path.join(songs, rel));
   await until(() => bus.status === 'online', { what: 'bus' });
-  await until(async () => (await bus.kv.fetch('ext/lyrics').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'lyrics backend' });
-  await until(async () => (await bus.kv.fetch('ext/rundown').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown backend' });
+  await until(async () => (await bus.kv.fetch(`ext/lyrics/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'lyrics backend' });
+  await until(async () => (await bus.kv.fetch(`ext/rundown/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown backend' });
   await until(async () => (await bus.request('lyrics/@folder', 'Worship')).length === 2, { what: 'the library indexed' });
   await bus.kv.put('rundown/list/set', {
     id: 'set',

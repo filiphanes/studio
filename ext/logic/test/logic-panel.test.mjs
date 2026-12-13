@@ -3,7 +3,7 @@
  * logic/@status, the inputs/outputs editor writing the rule record (autosave → the engine), an input default, the
  * duplicate-alias and bad-key marks, Test results and the old-format notice.
  *
- *   HUB_BIN=dist/studio-hub CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
+ *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
  *     node --test ext/logic/test/logic-panel.test.mjs
  */
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ import { standIn } from '../../../test/helpers/owner.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
   ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => fs.existsSync(p)) ??

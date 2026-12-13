@@ -207,7 +207,7 @@ fn an_idle_owner_replacement_tears_down_the_old_unit() {
     owner::track(
         &mut engine.owners,
         Event::Change(Change {
-            key: "ext/playout".into(),
+            key: "ext/playout/venue-a".into(),
             revision: 1,
             value: Some(json!({ "status": "stopped" })),
         }),

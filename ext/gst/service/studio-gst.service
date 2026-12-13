@@ -1,0 +1,27 @@
+# systemd unit: the gst engine as one node of a show, outside any agent (docs/MESH.md "Local launch").
+# Copy to /etc/systemd/system/studio-gst@.service and start one instance per node name:
+#   systemctl enable --now studio-gst@video-a
+# The instance name (%i) is the node: its keys are gst/<node>/… The agent on this machine (studio-agent) keeps
+# the gst extension disabled, so it does not start a second engine.
+[Unit]
+Description=Studio gst engine (node %i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# The binary from ext/gst/bin/<platform>/ (node ext/gst/install.mjs builds it).
+ExecStart=/opt/studio/ext/gst/bin/linux-amd64/gst-host
+Environment=STUDIO_ZENOH_URL=tcp/127.0.0.1:7447
+Environment=STUDIO_GST_NODE=%i
+# The show's namespace, when the agents run with one (STUDIO_NAMESPACE).
+Environment=STUDIO_NAMESPACE=
+# stdin is /dev/null under systemd: keep running when it ends.
+Environment=STUDIO_SURVIVE_HUB=1
+Environment=RUST_LOG=info
+Restart=always
+RestartSec=2
+# A screen output needs the user's graphical session: run the unit as that user (systemctl --user) instead.
+
+[Install]
+WantedBy=multi-user.target

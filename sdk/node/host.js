@@ -2,21 +2,24 @@
  * Node extension host: runs one `backend.js` as a Zenoh client of the hub, imports the module and calls
  * `activate(ctx)` (`deactivate(ctx)` is optional). `ctx` services: bus, kv, params, channels, events, files,
  * commands, config/env, log/warn, createPresenter; session/onSession for direct Zenoh access. Lifecycle: the liveliness token `svc/<id>/<zid>` (the service name) once
- * activated, then shutdown on a put to `ext/<id>/@shutdown`, SIGTERM or stdin EOF.
+ * activated, then shutdown on a put to `ext/<id>/@shutdown` naming this process (`{ pid, agent }`), SIGTERM or stdin EOF.
+ * It describes itself from the start (sdk/node/describe.js: `<id>/@info`, `<id>/@manifest`, `<id>/@ui/**`) and holds
+ * `node/<id>/<instance>` once activated, so an agent that does not have its folder can admit it and serve its UI.
  * The backend owns the keys under its id and its channels (docs/MESH.md "Rule 1"): ctx.params and ctx.channels
  * serve `set/<id>/**` and `set/channel/<id>/*` once activate() is done, and its own writes through ctx.kv go
  * through them too.
  * A backend whose manifest says `"survivesHub": true` (the hub sets STUDIO_SURVIVE_HUB=1) keeps running on stdin EOF:
  * the hub died, the bus reconnects to the next one, which adopts this process; once that hub's storage is up (its
- * service token svc/studio-hub/<zid>), the backend writes every key it holds again, since the new KV holds only
+ * service token svc/studio-agent/<zid>), the backend writes every key it holds again, since the new KV holds only
  * what was saved to disk.
+ * One instance of an extension leads in a show (lead/<id>/<rank>/<zid>, below); the others stand by until it goes.
  * The full backend contract: docs/extensions.md "The extension model".
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { format } from 'node:util';
-import { BusClient } from '../../public/bus-client.js';
+import { BusClient, elected } from '../../public/bus-client.js';
 import { NativeSession } from './zenoh/session.js';
 import { createCommands } from './commands.js';
 import { createEvents } from '../../public/events.js';
@@ -24,6 +27,7 @@ import { backendFiles } from './files.js';
 import { createChannels } from './channels.js';
 import { createParams } from './params.js';
 import { createPresenter } from './presenter.js';
+import { describe, serveDescription } from './describe.js';
 
 // The hub logs stderr as errors (✖) and a stderr line starting with "⚠ " as a warning: console.warn tags each of its lines.
 console.warn = (...args) => void process.stderr.write(`${format(...args).replace(/^/gm, '⚠ ')}\n`);
@@ -116,8 +120,12 @@ try {
   /* no manifest */
 }
 const properties = declared.properties ?? {};
+// What this node is (docs/MESH.md "Self-description"): served at once, so an agent can list it before it is ready.
+const backendEntry = path.relative(info.dir, info.backendPath ?? '').split(path.sep).join('/');
+const self = describe(info.dir, declared, { id: info.id, backendEntry });
+const description = serveDescription(bus, info.id, self);
 
-// Surviving the hub: when another hub's storage appears (a new svc/studio-hub/<zid> token, declared once it is up),
+// Surviving the hub: when another hub's storage appears (a new svc/studio-agent/<zid> token, declared once it is up),
 // write every key this backend holds again. It is their only writer, so its values are the truth, and the new
 // storage holds only what was saved to disk.
 const survives = process.env.STUDIO_SURVIVE_HUB === '1';
@@ -130,7 +138,7 @@ params = createParams({ id: info.id, kv: ownerKv, events, properties, warn, serv
 channels = createChannels({ id: info.id, kv: ownerKv, params, properties, events, warn, serve });
 if (survives) {
   let hub = null;
-  bus.alive('svc/studio-hub/*', (key, alive) => {
+  bus.alive('svc/studio-agent/*', (key, alive) => {
     if (!alive) return;
     const restarted = hub !== null && key !== hub;
     hub = key;
@@ -180,7 +188,7 @@ let shuttingDown = false;
  * Waits until what this process sent has been handled by the router: a round trip on the same link (puts are
  * one-way messages, and the hub answers this request only after everything sent before it).
  */
-const settle = () => bus.request('hub/time', null, { timeout: 2000 }).catch(() => {});
+const settle = () => bus.request('clock/time', null, { timeout: 2000 }).catch(() => {});
 
 async function shutdown(code = 0) {
   if (shuttingDown) return;
@@ -207,7 +215,47 @@ const hubGone = () => (survives ? console.log('the hub is gone: staying up for t
 process.stdin.on('end', hubGone);
 process.stdin.on('error', hubGone);
 process.stdin.resume();
-bus.subscribe(`ext/${info.id}/@shutdown`, () => shutdown(0));
+// Every instance of this extension in the show hears the put: it names one by its pid and its agent's name.
+bus.subscribe(`ext/${info.id}/@shutdown`, (target) => {
+  if (target?.pid === process.pid && target?.agent === process.env.STUDIO_NAME) shutdown(0);
+});
+
+// Leadership (docs/MESH.md "Controller leadership"): every instance of this extension in the show holds
+// lead/<id>/<rank>/<zid> (STUDIO_RANK, its agent's rank). The lowest rank, then the lowest zid, leads and is the only
+// one activated; the others stand by, connected and described but writing nothing, while their agents keep a
+// replica of the extension's domain. When the leader's token goes, the next one activates from that replica. A
+// leader that sees a better one (the two sides of a split meeting again) stops, and its agent starts it again as a
+// standby. The leader's set requests carry lead=<zid>, which output nodes check against the token (fencing).
+const rank = /^\d+$/.test(process.env.STUDIO_RANK ?? '') ? Number(process.env.STUDIO_RANK) : 100;
+const zid = bus._services.id;
+const leadKey = `lead/${info.id}/${rank}/${zid}`;
+const leaders = new Set();
+let onLeaders = () => {};
+const offLeaders = bus.alive(`lead/${info.id}/*/*`, (key, alive) => {
+  if (alive) leaders.add(key);
+  else leaders.delete(key);
+  onLeaders();
+});
+bus.token(leadKey);
+await offLeaders.ready;
+await new Promise((resolve) => {
+  onLeaders = () => leaders.has(leadKey) && resolve();
+  onLeaders();
+});
+if (elected(leaders) !== leadKey) {
+  console.log(`standing by: ${elected(leaders)} leads`);
+  await new Promise((resolve) => {
+    onLeaders = () => elected(leaders) === leadKey && resolve();
+  });
+  console.log('the leader is gone: taking over');
+}
+onLeaders = () => {
+  const best = elected(leaders);
+  if (!best || best === leadKey || !leaders.has(leadKey) || shuttingDown) return;
+  console.warn(`${best} leads: stepping down`);
+  shutdown(3); // an exit the agent did not ask for: it starts this backend again, as a standby
+};
+bus.kv.lead = zid;
 
 try {
   const mod = await import(pathToFileURL(info.backendPath).href);
@@ -219,6 +267,7 @@ try {
   await channels.ready(); // the channel records, then serve set/channel/<id>/*
   await settle(); // everything activate() published goes out before "ready"
   bus.announce();
+  description.up(bus._services.id);
 } catch (err) {
   console.error(`activation failed: ${err?.stack ?? err}`);
   process.exit(1);

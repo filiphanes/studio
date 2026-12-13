@@ -15,7 +15,7 @@ import { writeState } from '../../../test/helpers/state.mjs';
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 // The Bible data of web-overlays, read only (the backend never writes it).
 const BIBLE = path.resolve(process.env.BIBLE_ROOT ?? path.join(ROOT, '..', 'web-overlays'));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
   (fs.existsSync('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
@@ -79,7 +79,7 @@ async function startHub({ seed } = {}) {
 /** A minimal CDP session over the built-in WebSocket client: evaluate(), navigate(), console errors. */
 
 const connect = (hub) => new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-const running = (bus, id) => until(async () => (await bus.kv.fetch(`ext/${id}`))?.status === 'running', { timeout: 20_000, what: `${id} running` });
+const running = (bus, id) => until(async () => (await bus.kv.fetch(`ext/${id}/${bus.server.name}`))?.status === 'running', { timeout: 20_000, what: `${id} running` });
 
 test('bible: the reference and translations are parameters, next/prev/blank/clear are commands', { timeout: 60_000, skip: !fs.existsSync(path.join(BIBLE, 'static', 'bible')) && 'web-overlays Bible data not found' }, async (t) => {
   const hub = await startHub();
@@ -243,14 +243,14 @@ test('stages: the live record blanks and shows both outputs', { timeout: 90_000,
   const base = `http://127.0.0.1:${hub.port}`;
 
   // The stage renders `visible` from the live record: blanking clears it, unblanking brings it back.
-  await page.navigate(`${base}/ext/lyrics/output.html`);
+  await page.navigate(`${base}/n/lyrics/output.html`);
   await until(() => page.eval(`document.querySelector('.lyr-stage-text')?.textContent === 'Amazing grace'`), { what: 'the lyrics text' });
   await bus.kv.put('lyrics/blank', true);
   await until(() => page.eval(`!document.querySelector('.lyr-stage-text')?.textContent`), { what: 'the blanked lyrics' });
   await bus.kv.put('lyrics/blank', false);
   await until(() => page.eval(`document.querySelector('.lyr-stage-text')?.textContent === 'Amazing grace'`), { what: 'the lyrics back on air' });
 
-  await page.navigate(`${base}/ext/bible/output.html`);
+  await page.navigate(`${base}/n/bible/output.html`);
   await until(() => page.eval(`document.querySelector('.scr-ref')?.textContent.includes('John 3:16')`), { what: 'the Bible reference' });
   await bus.kv.put('bible/blank', true);
   await until(() => page.eval(`!document.querySelector('.scr-ref')`), { what: 'the blanked Bible output' });

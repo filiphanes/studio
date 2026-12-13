@@ -5,7 +5,7 @@
  * labels and the clock. No GStreamer engine is started: the WHEP preview stays black, which is the offline path
  * the panel must survive.
  *
- *   HUB_BIN=dist/studio-hub CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
+ *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
  *     node --test ext/playout/test/playout-multiview-panel.test.mjs
  */
 import assert from 'node:assert/strict';
@@ -23,7 +23,7 @@ import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harnes
 import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
   (fs.existsSync('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
@@ -154,7 +154,7 @@ test(
     });
 
     await until(() => bus.status === 'online', { what: 'bus' });
-    await until(async () => (await bus.kv.fetch('ext/playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
+    await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 20_000, what: 'playout running' });
     const commandsReady = await until(
       () => bus.request('playout/@command/clear', { channel: 'main', layer: 999999 }, { timeout: 800 }).then(() => true).catch(() => false),
       { timeout: 12_000, interval: 300, what: 'playout commands' },
@@ -231,13 +231,13 @@ test(
     }
 
     // With an engine browser source Build can add overlay.html; the panel grid gives way once that page layer exists.
-    await bus.kv.write('gst/status', { browser: 'cef', elements: { x264enc: true, opusenc: true } });
+    await bus.kv.write('gst/main/status', { browser: 'cef', elements: { x264enc: true, opusenc: true } });
 
     // The layout editor: pick 1+4 and Build; the grid command writes the transforms and the overlay page.
     await page.eval(`(() => { const s = document.querySelector('[data-mv-layout]'); s.value = '1+4'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await page.eval(`document.querySelector('[data-mv-build]').click()`);
     await until(async () => (await bus.kv.fetch('playout/mv/layer/17/producer'))?.type === 'page', { timeout: 8000, what: 'the overlay page layer' });
-    assert.equal(await bus.kv.fetch('playout/mv/layer/17/producer').then((p) => p.url), '/ext/playout/overlay.html?channel=mv');
+    assert.equal(await bus.kv.fetch('playout/mv/layer/17/producer').then((p) => p.url), '/n/playout/overlay.html?channel=mv');
     await until(() => page.eval(`!document.querySelector('.mv-hit').classList.contains('labels')`), { what: 'the panel overlay grid to give way to the engine overlay' });
     const main = await bus.kv.fetch('playout/mv/layer/1/transform');
     assert.ok(Math.abs(main.width - 2 / 3) < 1e-9, 'the main cell takes 2/3 of the frame');
@@ -250,7 +250,7 @@ test(
     await page.shot('02-multiview-built');
 
     // overlay.html draws the three cell labels over a transparent page and a hub clock.
-    await page.navigate(`http://127.0.0.1:${hub.port}/ext/playout/overlay.html?channel=mv`);
+    await page.navigate(`http://127.0.0.1:${hub.port}/n/playout/overlay.html?channel=mv`);
     await until(() => page.eval(`document.querySelectorAll('#cells .box').length === 3`), { timeout: 10_000, what: 'the three overlay boxes' });
     assert.deepEqual(await page.eval(`[...document.querySelectorAll('#cells .label')].map((e) => e.textContent)`), ['Camera 1', 'Camera 2', 'Camera 3']);
     if (commandsReady) {
@@ -327,7 +327,7 @@ test(
     for (let i = 1; i <= 3; i += 1) {
       await until(async () => (await bus.kv.fetch(`playout/mv/layer/${i}/producer`))?.input === `cam${i}`, { what: `the composed input cell ${i}` });
     }
-    assert.equal((await bus.kv.fetch('playout/mv/layer/17/producer'))?.url, '/ext/playout/overlay.html?channel=mv');
+    assert.equal((await bus.kv.fetch('playout/mv/layer/17/producer'))?.url, '/n/playout/overlay.html?channel=mv');
     await until(() => page.eval(`document.querySelector('[data-mv-mode]').value === 'channel'`), { what: 'the composed view' });
     await until(() => page.eval(`document.querySelector('[data-mv-channel]').value === 'mv'`), { what: 'the composed channel selected' });
     await until(() => page.eval(`document.querySelector('.mv-stage').dataset.target === 'mv'`), { what: 'the composed WHEP target' });

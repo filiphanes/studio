@@ -37,6 +37,7 @@ export async function crashableHub({ extDir, env = {}, home } = {}) {
     home,
     http,
     port,
+    zenohPort,
     log: () => text,
     /** Starts a hub and waits for its HTTP server. */
     async start() {
@@ -88,7 +89,7 @@ export async function crashableHub({ extDir, env = {}, home } = {}) {
     /** An extension's backend pid, once it runs. */
     async running(bus, id, timeout = 30_000) {
       let rec;
-      await until(async () => (rec = await bus.kv.fetch(`ext/${id}`))?.status === 'running', { timeout, what: `${id} running\n${text.slice(-6000)}` });
+      await until(async () => (rec = await bus.kv.fetch(`ext/${id}/${bus.server.name}`))?.status === 'running', { timeout, what: `${id} running\n${text.slice(-6000)}` });
       return rec.pid;
     },
     async cleanup() {

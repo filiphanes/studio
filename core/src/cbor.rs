@@ -1,12 +1,15 @@
 //! The state files' CBOR (RFC 8949) subset, as an RFC 8742 CBOR sequence: a header item, then entries.
 //!
 //!   header  [ "studio-state", <format> ]          array(2) of a text string and an unsigned integer
-//!   entry   [ <key>, <value bytes> | null ]       array(2) of a text string and a byte string, or null (deleted)
+//!   entry   [ <key>, <value bytes> | null, <timestamp bytes> ]
+//!                                                 array(3): a text string, a byte string or null (deleted: a
+//!                                                 tombstone), and the write's Zenoh timestamp (persist.rs)
 //!
 //! The value is the stored payload exactly as the KV holds it (JSON text), so neither saving nor loading parses a
 //! value. Only what the files use is implemented: anything else reads as the end of the file.
 
 const ARRAY_2: u8 = 0x82;
+const ARRAY_3: u8 = 0x83;
 const NULL: u8 = 0xf6;
 const UINT: u8 = 0;
 const BYTES: u8 = 2;
@@ -48,10 +51,10 @@ pub fn header_len(format: u64) -> u64 {
     1 + head_len(MAGIC.len() as u64) + MAGIC.len() as u64 + head_len(format)
 }
 
-/// The encoded size of `entry` for a key and a value (None: deleted), without encoding it.
-pub fn entry_len(key_len: usize, value_len: Option<usize>) -> u64 {
-    let (k, v) = (key_len as u64, value_len.map(|v| v as u64));
-    1 + head_len(k) + k + v.map_or(1, |v| head_len(v) + v)
+/// The encoded size of `entry` for a key, a value (None: deleted) and a timestamp, without encoding it.
+pub fn entry_len(key_len: usize, value_len: Option<usize>, ts_len: usize) -> u64 {
+    let (k, v, t) = (key_len as u64, value_len.map(|v| v as u64), ts_len as u64);
+    1 + head_len(k) + k + v.map_or(1, |v| head_len(v) + v) + head_len(t) + t
 }
 
 pub fn header(buf: &mut Vec<u8>, format: u64) {
@@ -61,9 +64,9 @@ pub fn header(buf: &mut Vec<u8>, format: u64) {
     head(buf, UINT, format);
 }
 
-/// One entry: a value, or None for a deleted key.
-pub fn entry(buf: &mut Vec<u8>, key: &str, value: Option<&[u8]>) {
-    buf.push(ARRAY_2);
+/// One entry: a value, or None for a deleted key, and the write's timestamp.
+pub fn entry(buf: &mut Vec<u8>, key: &str, value: Option<&[u8]>, ts: &[u8]) {
+    buf.push(ARRAY_3);
     head(buf, TEXT, key.len() as u64);
     buf.extend_from_slice(key.as_bytes());
     match value {
@@ -73,6 +76,8 @@ pub fn entry(buf: &mut Vec<u8>, key: &str, value: Option<&[u8]>) {
         }
         None => buf.push(NULL),
     }
+    head(buf, BYTES, ts.len() as u64);
+    buf.extend_from_slice(ts);
 }
 
 /// Reads one file. `pos` is where the last complete item ends: a crash during an append leaves a torn item after
@@ -138,9 +143,9 @@ impl<'a> Reader<'a> {
     }
 
     /// The next entry, or None at the end or at an item that is torn or not an entry (`pos` stays before it).
-    pub fn entry(&mut self) -> Option<(&'a str, Option<&'a [u8]>)> {
+    pub fn entry(&mut self) -> Option<(&'a str, Option<&'a [u8]>, &'a [u8])> {
         let mut at = self.pos;
-        if self.byte(&mut at)? != ARRAY_2 {
+        if self.byte(&mut at)? != ARRAY_3 {
             return None;
         }
         let key = self.text(&mut at)?;
@@ -151,8 +156,10 @@ impl<'a> Reader<'a> {
             let len = self.head(&mut at, BYTES)?;
             Some(self.take(&mut at, len)?)
         };
+        let len = self.head(&mut at, BYTES)?;
+        let ts = self.take(&mut at, len)?;
         self.pos = at;
-        Some((key, value))
+        Some((key, value, ts))
     }
 }
 
@@ -160,19 +167,21 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
+    const TS: &[u8] = &[0, 0, 0, 1, 0, 0, 0, 0, 7];
+
     #[test]
     fn round_trip() {
         let big = vec![b'x'; 70_000];
         let mut buf = Vec::new();
-        header(&mut buf, 3);
-        entry(&mut buf, "layout/a", Some(b"{\"id\":\"a\"}"));
-        entry(&mut buf, "dmx/gm", None);
-        entry(&mut buf, "dmx/cue/1/1.5", Some(&big));
+        header(&mut buf, 4);
+        entry(&mut buf, "layout/a", Some(b"{\"id\":\"a\"}"), TS);
+        entry(&mut buf, "dmx/gm", None, TS);
+        entry(&mut buf, "dmx/cue/1/1.5", Some(&big), TS);
         let mut r = Reader::new(&buf);
-        assert_eq!(r.header(), Some(3));
-        assert_eq!(r.entry(), Some(("layout/a", Some(&b"{\"id\":\"a\"}"[..]))));
-        assert_eq!(r.entry(), Some(("dmx/gm", None)));
-        assert_eq!(r.entry(), Some(("dmx/cue/1/1.5", Some(&big[..]))));
+        assert_eq!(r.header(), Some(4));
+        assert_eq!(r.entry(), Some(("layout/a", Some(&b"{\"id\":\"a\"}"[..]), TS)));
+        assert_eq!(r.entry(), Some(("dmx/gm", None, TS)));
+        assert_eq!(r.entry(), Some(("dmx/cue/1/1.5", Some(&big[..]), TS)));
         assert_eq!(r.entry(), None);
         assert!(r.at_end());
     }
@@ -180,32 +189,32 @@ mod tests {
     #[test]
     fn sizes_match_the_encoding() {
         let mut buf = Vec::new();
-        header(&mut buf, 3);
-        assert_eq!(buf.len() as u64, header_len(3));
+        header(&mut buf, 4);
+        assert_eq!(buf.len() as u64, header_len(4));
         for (k, v) in [(1, Some(0)), (23, Some(24)), (24, Some(255)), (300, Some(70_000)), (5, None)] {
             let (key, value) = ("k".repeat(k), v.map(|n| vec![b'x'; n]));
             let mut buf = Vec::new();
-            entry(&mut buf, &key, value.as_deref());
-            assert_eq!(buf.len() as u64, entry_len(k, v), "key {k}, value {v:?}");
+            entry(&mut buf, &key, value.as_deref(), TS);
+            assert_eq!(buf.len() as u64, entry_len(k, v, TS.len()), "key {k}, value {v:?}");
         }
     }
 
     #[test]
     fn known_bytes() {
-        // [ "a", h'31' ] and [ "b", null ], as any CBOR tool writes them
+        // [ "a", h'31', h'07' ] and [ "b", null, h'07' ], as any CBOR tool writes them
         let mut buf = Vec::new();
-        entry(&mut buf, "a", Some(b"1"));
-        entry(&mut buf, "b", None);
-        assert_eq!(buf, [0x82, 0x61, b'a', 0x41, b'1', 0x82, 0x61, b'b', 0xf6]);
+        entry(&mut buf, "a", Some(b"1"), &[7]);
+        entry(&mut buf, "b", None, &[7]);
+        assert_eq!(buf, [0x83, 0x61, b'a', 0x41, b'1', 0x41, 7, 0x83, 0x61, b'b', 0xf6, 0x41, 7]);
     }
 
     #[test]
     fn torn_tail_stops_before_it() {
         let mut buf = Vec::new();
-        header(&mut buf, 3);
-        entry(&mut buf, "a/b", Some(b"true"));
+        header(&mut buf, 4);
+        entry(&mut buf, "a/b", Some(b"true"), TS);
         let good = buf.len();
-        entry(&mut buf, "a/c", Some(b"\"a longer value\""));
+        entry(&mut buf, "a/c", Some(b"\"a longer value\""), TS);
         buf.truncate(buf.len() - 3);
         let mut r = Reader::new(&buf);
         r.header();

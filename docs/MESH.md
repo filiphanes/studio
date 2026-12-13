@@ -1,12 +1,22 @@
 # Design: the show mesh
 
-**Status: in progress.** Phases 0–2 of the migration plan are done (see their results sections); the rest is a proposal. When a part lands, move its rules into [AGENTS.md](../AGENTS.md) and [README.md](../README.md) and delete that part from this file.
+**Status: in progress.** Phases 0–2, 4–7 and 9 of the migration plan are done; phases 8, 10 and 11 are done in part, and phase 3 (security) was skipped (see the results sections). The settled rules are in [AGENTS.md](../AGENTS.md) "The show mesh" and in [README.md](../README.md); this file keeps the design and what is still open.
+
+## Still open
+
+Collected from the results sections below, in the order a show would feel them:
+
+- **Security (phase 3):** authentication in the native client, users and ACL by role, REST off by default, the show lock, credentials at admission. zenoh-pico 1.10.2 has no user/password authentication, so pico nodes need another way in (see "Isolation and access").
+- **Lifecycle:** `survivesHub`, pid files and adoption stay: they work on one machine, and local launch (start a node when no presence token for it appears) would still need the pid to stop a backend. The status records are per agent now (`ext/<id>/<agent>`, see "After phase 11"); an agent that leaves the show for good leaves its last record behind.
+- **Output nodes (phase 8):** the files mirror and logical file URIs; dmx addresses and fencing, its file work moved to the station side and its zenoh-pico profile; displays on several machines; Rust and C nodes describing themselves; per-channel target nodes in playout (1+1).
+- **Remote operators (phase 10):** roles, pending state in panels, scheduled GO and NEXT, longer leases, stream downsampling, the edge agent.
+- **After the rename:** the next release publishes `studio-agent-<version>-<target>` archives and rewrites [Formula/studio-agent.rb](../Formula/studio-agent.rb); until then that formula names archives that do not exist. Operators change their launch scripts, and Homebrew users install `studio-agent` anew (`brew install studio-hub` users get no upgrade).
 
 ## Summary
 
 Today one hub process carries the show's router, KV storage, persistence, clock, UI, file store and process supervisor. If it goes down, the on-air engines keep playing (`survivesHub`), but nobody can control them until it comes back.
 
-This proposal removes the central hub. Every show machine runs the same **agent** (today's `studio-hub` binary, with roles), and the agents form one Zenoh router mesh. Engines such as GStreamer and DMX become standalone **nodes** that can run on dedicated machines. Every participant describes itself over Zenoh.
+This proposal removes the central hub. Every show machine runs the same **agent** (the `studio-agent` binary, formerly `studio-hub`, with roles), and the agents form one Zenoh router mesh. Engines such as GStreamer and DMX become standalone **nodes** that can run on dedicated machines. Every participant describes itself over Zenoh.
 
 Show state is split into **replication domains**, one per node plus a small core. Each domain is replicated only to the agents that need it. Three rules make this safe without any consensus protocol:
 
@@ -50,7 +60,7 @@ Non-goals:
 
 | Term | Meaning |
 | --- | --- |
-| **Agent** | The program on every show machine: a Zenoh router in the mesh, storages for the domains it hosts, the UI, a local launcher. Today's `studio-hub`, renamed `studio-agent` at the end. |
+| **Agent** | The program on every show machine: a Zenoh router in the mesh, storages for the domains it hosts, the UI, a local launcher. `studio-agent` (named `studio-hub` until the rename after phase 11). |
 | **Node** | A participant that owns part of the key space and announces itself. A Node controller (lyrics, playout), a Rust engine (gst), a C engine (dmx, possibly on an ESP32). |
 | **Address** | Where a node's keys live: `<kind>` for a single-instance node (`lyrics`), `<kind>/<name>` for one of several (`gst/video-a`, `dmx/truss`). |
 | **Owner** | The one node that writes a key. Every key under an address is owned by that node. |
@@ -191,7 +201,7 @@ Only mutable show records belong in KV. Immutable bulk (GDTF files, fixture libr
 
 ## Persistence with replicas
 
-Today's restore re-puts saved values with fresh timestamps ([core/src/kv.rs:154](../core/src/kv.rs#L154)); the state files store no timestamp. That is harmless with one hub. With replicas, a machine restarting with week-old files would stamp them as newest and overwrite every other replica. So:
+Before phase 4, restore re-put saved values with fresh timestamps and the state files stored none. That is harmless with one hub. With replicas, a machine restarting with week-old files would stamp them as newest and overwrite every other replica. So (done in phase 4, see "Phase 4 results"):
 
 - **State files keep each entry's timestamp,** and restore puts it with the original timestamp (state file format 4). A returning replica's old values then lose to newer ones, as they should.
 - **Deletions are saved as tombstones** with their timestamp for a retention window. (The log already writes `null` entries for deletions; they gain a timestamp and survive compaction until the window ends.) Without them, a key deleted while a machine was off would come back when it returns, once every replica that saw the deletion has restarted.
@@ -254,7 +264,7 @@ Zenoh's own mechanisms carry the security model:
 Two limits:
 
 - Zenoh's ACL is configuration loaded at start, so it cannot name individual nodes as they are admitted. (In 1.10.2 the interceptor rebuild, `TablesLock::update_config`, is called only from Zenoh's own tests; a change needs a router restart.) The rules above are by role, which is static. Ownership of each address within the `node` role is enforced by the owners themselves, through the `set` request.
-- The native JavaScript client ([public/zenoh-native/](../public/zenoh-native/)) must implement Zenoh's user and password authentication handshake. zenoh-pico already supports it.
+- The native JavaScript client ([public/zenoh-native/](../public/zenoh-native/)) must implement Zenoh's user and password authentication handshake. zenoh-pico 1.10.2 does not implement it, so pico nodes need another way in, still to be designed.
 
 ## The agent
 
@@ -270,7 +280,7 @@ Every show machine runs the same agent. Roles are on by default except where not
 | `library` | Accepts file uploads and serves files to mirrors. Off by default; at least one agent in a show has it. |
 | `edge` | The public endpoint for remote operators: TLS, the UI from the catalog cache, no domains (see "Remote operators"). Off by default; never on a venue machine. |
 
-A one-machine show is one agent with every role, which is what `studio-hub` does today.
+A one-machine show is one agent with every role, which is what `studio-agent` does out of the box.
 
 ### Local launch
 
@@ -588,12 +598,112 @@ The key space has no `kv/`: a key is stored as it is, and services, commands and
 - **The new keys.** Commands are `<ext>/@command/<id>`, services `<ext>/@<op>` (`lyrics/@search`, `playout/@schema`, `logic/@status`), streams `playout/<c>/@meter|@loudness`, `dmx/timecode/@qf`, `ograf/renderer/<r>/@hello|@exec`, gst's WHEP endpoints `gst/@webrtc/offer|close`, and an extension's HTTP mount and shutdown `ext/<id>/@http` and `ext/<id>/@shutdown`. The hub's own `hub/…` services keep their keys: `hub/` is a bus root, never a domain.
 - **Classification.** `keyKind` stays, without `kv/`: `command` for `<ext>/@command/<id>`, `bus` for a key with an `@` chunk or under a bus root (`set`, `event`, `node`, `lead`, `clock`, `presence`, `svc`, `hub`, `command`, `kv`), otherwise state. `public/kv.js` refuses a key that is not state, and a watch or read whose first chunk is a wildcard: a get on `**` or `*/…` would also reach the owners' `set/…` queryables.
 - **Storages.** The router starts with one storage per core domain (`core-<d>` on `<d>/**`) and `hub` on `hub/started`. The extension manager adds `domain-<id>` when it first discovers an extension, before restoring its saved keys, through the storage manager's runtime config (`plugins/storage_manager/storages/<name>`), and waits until a querier with `AllComplete` matches it. `--domain <id>` (`STUDIO_DOMAINS`) stores a domain with no extension, for a client such as an external controller; the tests use it for their `probe/…` keys. Persistence follows each domain on its own instead of all of `kv/**`.
-- **The hub's name means its storages are up.** `svc/studio-hub/<zid>` is now declared after the extension manager has created every domain, so a backend that survives the hub cannot write its keys back before its domain's storage exists.
+- **The hub's name means its storages are up.** `svc/studio-hub/<zid>` (`svc/studio-agent/<zid>` since the rename) is now declared after the extension manager has created every domain, so a backend that survives the hub cannot write its keys back before its domain's storage exists.
 - **Startup order.** A storage per extension makes the extension scan slower (it waits for each storage), which exposed two gaps a write during startup could fall into. Persistence now follows the KV before the extensions start (it used to start after them, so an extension enabled during the scan was never saved), and the enable switches (`config/ext/*`) are watched before the scan reads them.
 - **The admin space does not list `@` queryables**, not even for a query that names the key exactly (its own reply space is `…/queryable/**`). A service therefore describes itself: it answers `svc/<name>/<zid>/@endpoints` with the keys it serves, and `public/services.js` merges those lists with the admin space. The Node SDK, gst-host and dmx-host serve it.
-- **Readers of all state** (the KV Browser) watch the core domains and each extension's from its `ext/<id>` record, never `**`.
+- **Readers of all state** (the KV Browser) watch the core domains and each extension's from its `ext/<id>` records (`ext/<id>/<agent>` since "After phase 11"), never `**`.
 - **Old content.** Rundown files keep loading: `kv/<key>` reads as `<key>` and `command/<ext>/<id>` as `<ext>/@command/<id>`, and a `set` or `put` on state is sent to its owner. A legacy `$bus.` address under a plain root now names state. A Logic rule that still names a `kv/` key is refused with an error that names the key to use; it is not rewritten.
 - **gst and dmx** read and write their domains' plain keys; dmx's replay reads `[<ns>/]dmx/**`.
+
+## Phase 4 results
+
+Saved state keeps its timestamps; phase 3 (security baseline) was skipped for now and stays open.
+
+- **Format 4.** A state file entry is `[key, value | null, timestamp]`: the NTP64 time (8 bytes, big-endian) and the writer's id (its significant little-endian bytes). An entry without a valid timestamp is dropped and its file rewritten. Format 3 files are moved aside (`*.cbor.v3`) like any other format; there is no conversion.
+- **Restore with the original timestamp** (`Kv::put_at`), at startup for the core domains and when an extension's domain is added. A restored key keeps its revision across a restart (`test/kv-persist.test.mjs`). An older write never replaces a newer saved one, the same rule as the storage's.
+- **Tombstones.** A deletion stays in the file with its timestamp until the first rewrite after the retention window, `--retention <days>` (`STUDIO_RETENTION_DAYS`, default 7). With `--kv-replicate` a tombstone is restored as a deletion at its timestamp, and the storages remember each key's latest change, deletions included, for the same window (`garbage_collection.lifespan`; Zenoh's default is one day). Without replicas the files are the only copy and tombstones only take up their bytes until the window ends.
+- **The retention rule.** The hub marks its saved state as current in `data/state/alive` (ms since 1970) hourly and at shutdown. With `--kv-replicate`, a hub whose `alive` is older than the window moves its files aside (`*.cbor.stale`) and starts empty, taking the current state from the other replicas. Without replicas nothing is set aside. A missing `alive` (a copied-in backup) counts as current: the operator chose those files.
+- **Not done here.** The agents' "restore before linking" belongs to phase 6; today's hub restores into its storages after they are up, while already linked (`--connect`), and lets last-writer-wins sort it out.
+
+## Phase 5 results
+
+Stations read the catalog domain instead of the extensions folder.
+
+- **The Node SDK describes itself** ([sdk/node/describe.js](../sdk/node/describe.js)): `<id>/@info` (`{ contract: 1, id, version, hash, kind, caps, urls }`), `<id>/@manifest` (resolved: the `panels/` scan with its `icon` and `role` literals, the `locales/` list) and `<id>/@ui/<path>`, served from the start, and `node/<id>/<instance>` once activated. The `hash` is a fingerprint of the folder (paths, sizes, modification times), not of its bytes: cheap enough to compute at every scan, and computed identically by [core/src/manifest.rs](../core/src/manifest.rs) `fingerprint` (`test/catalog.test.mjs` checks the two agree).
+- **The catalog** ([core/src/catalog.rs](../core/src/catalog.rs)) is the core domain `catalog/<id>`, saved like the other core domains. An agent writes the record of each extension in its folder (signed with its `--name`, `STUDIO_NAME`, default the host name) whenever the fingerprint changes, and removes the ones it signed for folders that are gone. A node in no agent's folder is pending (`admitted: false`, its `info`) until `hub/ext/admit`; then its manifest is recorded, its domain gets a storage and its state is saved. A new hash from an admitted node is fetched and recorded; the show lock that should hold it back belongs to phase 3, which was skipped.
+- **The gateway** `/n/<id>/<path>` replaces `/ext/<id>/…`: an installed extension from its folder, an admitted node from `data/catalog/<id>/<hash>/`, fetched from `<id>/@ui/<path>` on first use, so its UI keeps loading while it is offline. `/ext/<id>/manifest.json` is gone; `public/extensions.js` and the Rundown's cue items read `catalog/*`. The cache-busting `rev` of the status record is gone too: panels and catalogs are busted by the hash.
+- **The Extensions panel** lists pending nodes with Admit and Forget, and nodes from the mesh as `remote` (token up) or `offline`.
+- **Not done here.** Admission issues no credentials (phase 3). The manifest is still resolved by the hub for the folders it installed, panel-only extensions and disabled ones included, since no node serves those; Rust and C nodes (gst, dmx) do not describe themselves yet: they are installed folders, and describing them belongs with making them independent output nodes (phase 8). `ext/<id>` status records stay until local launch replaces them (phase 11).
+
+## Phase 6 results
+
+Hubs act as agents of one mesh; the rename to `studio-agent` waited for phase 11 (done; see "After phase 11").
+
+- **Discovery.** A hub with a `--namespace` (the show) autoconnects to the routers it finds, by multicast and by gossip with `multihop`; `--connect` stays the seed. A hub without a namespace links only where told to, as before, so two unrelated hubs on one network never merge. The namespace check is the only isolation until authentication (phase 3).
+- **Replication is on by default** (`--no-replicate`, `STUDIO_KV_REPLICATE=0`, turns it off). `test/mesh.test.mjs`: a second hub of the same show aligns (the core domains at once, a domain added at runtime with the next digest, within Zenoh's 10 s interval, then a few seconds of interval, sub-interval and value queries) and keeps every key when the first stops.
+- **The retention rule now needs a peer.** With replication the default, a single machine stopped for longer than the window would have lost its only copy. A hub past the window waits up to 4 s for another hub's `svc/studio-hub/*` token (now `svc/studio-agent/*`), sets its state aside only if one answers, and otherwise restores it with a warning.
+- **Placement** ([core/src/catalog.rs](../core/src/catalog.rs) `hosts_here`): `config/domain/<id>` = `{ hosts, avoid }`, matched against `--name` (`STUDIO_NAME`, default the host name). It applies to admitted nodes; an installed extension's domain is always stored by its own agent. A storage is added when placement allows it and is not removed at runtime (a change takes effect at the next start). `replicas` and volunteering in rank order are not implemented: without `hosts`, every agent stores the domain.
+- **Every agent serves the UI.** Besides its gateway, an agent serves `<id>/@ui/**` for each extension it installed, so another agent's gateway loads a panel-only or disabled extension from wherever it is installed.
+- **The show file** ([core/src/show.rs](../core/src/show.rs)): `hub/show/export` → `{ "studio-show": 1, exported, namespace, keys }` with the core documents, channels and every registered domain's saved keys (not `ext/`, `catalog/` or `"persist": false` keys), read from whichever storage answers; `hub/show/import` puts them back.
+- **Keys aligned into a replica are saved at the next clean shutdown**, not at once: persistence follows puts, and alignment writes into the storage directly. A replica that crashes before then has them in its peers.
+
+## Phase 7 results
+
+- **The election** ([core/src/clock.rs](../core/src/clock.rs)): every hub holds `clock/<rank>/<zid>` (`--rank`, `STUDIO_RANK`, default 100; named `--clock-rank` until phase 9 gave it a second use) and follows the others' tokens; the lowest rank, then the lowest zid, declares the `clock/time` queryable, and a hub that loses the election undeclares it. `hub/time` is gone.
+- **The reply names its master:** `{ t, by }`. The bus client also follows the tokens and samples a new master at once; the gst and dmx engines notice the new `by` at their next sample (within 15 s) and start their estimate afresh, so samples of two machines' clocks are never mixed.
+- **The SDK's settle round trip** (what a backend sent is handled before it announces itself) uses `clock/time`: any round trip through its router does.
+- `test/clock-election.test.mjs`: two hubs of one show, ranks 50 and 100; the first serves, and the second takes over when it stops.
+- **Startup with replication.** Replication being on by default (phase 6) made the hub start in about 7 s instead of 0.3 s: an empty replicated storage waits Zenoh's scouting delay (500 ms) before its initial alignment and only then answers, and the extension domains were declared one after the other. They are declared concurrently now ([core/src/router.rs](../core/src/router.rs) `Domains::ensure_all`).
+
+## Phase 8 results
+
+The gst engine is an addressed node that can run on its own machine; the rest of the output-node work is still to do.
+
+- **Addresses.** An engine's keys are `gst/<node>/…` (`STUDIO_GST_NODE`, else the manifest's `config.node`, default `main`), its set queryable is `set/gst/<node>/**` and its WHEP queryables are `gst/<node>/@webrtc/offer|close`. Inside the engine and inside playout the keys stay node-relative (`gst/producer/<id>`): [ext/gst/engine/src/kv.rs](../ext/gst/engine/src/kv.rs) `Bus::wire`/`local` and [ext/playout/node.js](../ext/playout/node.js) map them at the edge, so derive, transport, WHEP and the engine's domain code did not change.
+- **Playout targets one node**, the one in `config/playout` (`{ node }`), read when its backend starts; the panels follow the document. A controller record naming several nodes per channel (1+1 redundancy) is not built: inputs shared by channels on different nodes, statuses from two engines and WHEP per node need a design of their own.
+- **Operating-system services** ([ext/gst/service/](../ext/gst/service/)): a systemd template unit (one instance per node name) and a launchd user agent start `gst-host` against the local agent with its node name. `ext/gst/test/gst-workflow.test.mjs` runs the engine that way, with no hub parent, as node `video-a`.
+- **Not done here:**
+  - **Logical files and the mirror.** Playout still builds `file://` URIs under the agent's files folder, which is only right when the engine runs on the same machine as the library. The mirror (fetch from a `library` agent, report `ready`/`missing`, refuse a `set` naming a missing file) needs a chunked file service on the bus first.
+  - **Fencing** belongs with the leader tokens it checks: phase 9.
+  - **dmx**: instance addresses (`dmx/<node>/…`), moving show-file and GDTF work to the station side, and the zenoh-pico profile. **displays**: instance addresses for windows on several machines.
+  - **Self-description of the Rust and C nodes** (`@info`, `@manifest`): gst and dmx are still installed folders whose manifests their agent publishes, so a service-run engine needs the folder installed (disabled) on some agent for its panels and schemas.
+  - The engine's events (`event/gst/error`) carry node-relative addresses.
+
+## Phase 9 results
+
+Every Node controller runs once per show, with standbys; output nodes fence off a controller that no longer leads.
+
+- **Leadership is in the SDK** ([sdk/node/host.js](../sdk/node/host.js)), for every Node backend rather than playout and rundown alone: two agents with the same extension would otherwise run two writers of its keys. Each instance holds `lead/<id>/<rank>/<zid>`; the lowest rank, then the lowest zid, activates. A standby is connected and describes itself, but runs no `activate`, serves no `set/<id>/**` and writes nothing; its agent keeps a replica of the domain. When the leader's token goes, the next instance activates from that replica (`test/leadership.test.mjs`: the takeover is within milliseconds of the leader's agent stopping). A leader that sees a better leader (a healed split) exits, and its agent starts it again as a standby. Promotion is automatic; the operator-confirmed mode in "Open questions" is not built.
+- **One rank per agent**: `--rank` (`STUDIO_RANK`) orders both the clock election and the controllers; agents pass it to their backends. It replaces phase 7's `--clock-rank`.
+- **Fencing** ([ext/gst/engine/src/fence.rs](../ext/gst/engine/src/fence.rs)): the leader's set requests carry `lead=<zid>` ([public/kv.js](../public/kv.js) `kv.lead`). `gst-host` follows `lead/*/*/*`, and while the spec's `owner` has leader tokens it refuses (409) a request whose `lead` is not the elected zid. A spec's sub-keys (`/transport`, runtime records) and deletions take the owner of the spec they belong to. An owner without tokens (a test, a script) is not fenced. dmx-host does not fence yet.
+- **A shutdown names its process.** `ext/<id>/@shutdown` reaches every instance of an extension in the show, so stopping one hub's standby used to stop the other hub's leader too. The put is now `{ pid, agent }`, and the Node host and `gst-host` stop only when both are theirs (`STUDIO_NAME`, which agents now pass to backends).
+- **A bug in the native Zenoh client** ([public/zenoh-native/session.js](../public/zenoh-native/session.js)): a token's undeclaration was looked up by id before its key. Token ids are the declaring sessions' own, so two instances of one backend declare the same id, and a standby saw its own token go instead of the leader's. The key in the undeclaration now wins.
+- **Not done here:**
+  - **A replica was not ready when its agent said so** (fixed after phase 11, see "After phase 11"). `Domains::ensure` waited until a complete storage matches the domain, and in a mesh that can be another agent's. An empty replicated storage subscribes only after its initial alignment (Zenoh's storage manager, `initial_alignment` before `start_storage_queryable_subscriber`). A standby that takes over within about a second of its agent's start writes only to the departing leader's storage, and those writes are lost. Waiting for the local storage needs a signal the storage manager does not offer per storage; its aligner queryable's key carries a hash of the storage's configuration.
+  - An agent marks an extension `running` as soon as any instance's `svc/<id>/*` token appears, so a standby's agent shows the remote leader's state; the `ext/<id>` records go in phase 11.
+  - HTTP mounts (`ext/<id>/@http`) are served by the leader only. An agent forwards a request as a query, which reaches the leader wherever it runs; that path is not tested across agents yet.
+
+## Phase 10 results
+
+Remote operators get the site boundary; their roles wait for authentication.
+
+- **Sites** (`--site`, `STUDIO_SITE`, default `venue`; [core/src/config.rs](../core/src/config.rs) `remote`): an agent at any other site serves the UI and reads the venue's state, but takes no part in the clock election, launches no backends (their status is `remote`), and stores and saves no extension's or admitted node's domain, so no replication of those crosses the internet link. It still stores the core domains (documents, catalog), as "Getting in" intends. `/api/info` names the agent's `name` and `site`. `test/leadership.test.mjs`: a home agent with rank 1 next to a venue agent with rank 100 wins neither election.
+- **Not done here:**
+  - **Roles and identity** need authentication (phase 3, skipped): per-person logins, ACL by role, the audit name in each `set`.
+  - **Pending state** in panels ("sent" until the owner replies) and **scheduled triggers** for rundown GO and presenter NEXT (playout's `startAt` exists).
+  - **Longer leases** for remote sessions, and downsampling of streams on the venue's uplink.
+  - **The edge agent.** A VPN works with the site boundary as it is.
+
+## Phase 11 results
+
+Part of the cleanup; the rest waits for what it depends on (see "Still open").
+
+- **The settled rules moved** into [AGENTS.md](../AGENTS.md) "The show mesh", and this file opens with what is still open.
+- **One gst engine per node name.** Every agent of a show reads the same `config/ext/gst`, so enabling gst started an engine on every machine that has it, all named `main`: two writers of `gst/main/…`. An engine now holds `gst/<node>/@engine/<zid>` and stays inert, with an error in its log, when another engine already holds its name (`ext/gst/test/gst-workflow.test.mjs`). dmx-host has the same guard now (see "After phase 11").
+- **Not done:** the removal of `survivesHub`, pid adoption and the `ext/<id>` records (split per agent after phase 11 instead), and the rename (done after phase 11). Each one needs its replacement first (local launch, presence records) or a release decision; see "Still open".
+
+## After phase 11
+
+- **An agent waits for its own replica.** A replicated storage declares its aligner queryable, `@zid/<router zid>/<hash>/aligner`, when its initial alignment is done and right before it subscribes. The hash is the storage manager's xxh3 of the storage's key expression and replica settings, which [core/src/router.rs](../core/src/router.rs) `aligner_key` computes the same way. `wait_ready` waits for that queryable after any complete storage answers, for the core domains and for each extension domain, and goes on with a warning after 15 s. A backend therefore starts only once its agent's replica takes writes, and a standby that takes over right after its agent started keeps what it writes (`test/leadership.test.mjs` stops the leader at once). On a single agent this costs nothing: its storage was the one that answered.
+- **A leading owner is never idle in gst** ([ext/gst/engine/src/owner.rs](../ext/gst/engine/src/owner.rs)): the engine idles an owner's units on a `disabled` or `stopped` record only while no `lead/<owner>/*/*` token exists. Disabling an extension stops every instance, so its tokens go and its units idle as before; the `stopped` an agent writes when its standby stops no longer idles the leader's output.
+- **One dmx engine per show** ([ext/dmx/engine/host/main.c](../ext/dmx/engine/host/main.c)): dmx-host holds `dmx/@engine/<zid>`, and one that finds it taken stays inert (no output, no keys, no queryables) until it is stopped, so a second agent with dmx enabled does not send the same universes twice. Its `ext/dmx/@shutdown` now names the process, `{ pid, agent }`, as gst's and the Node SDK's do: before, any agent stopping its own dmx-host stopped every dmx-host of the show (`ext/dmx/test/dmx-one-engine.test.mjs`). dmx has no node names yet, so a show runs one dmx engine.
+- **One status record per agent:** an agent writes `ext/<id>/<agent>` ([core/src/ext.rs](../core/src/ext.rs) `status_key`) instead of `ext/<id>`, which every agent overwrote with what it alone saw. Readers merge them:
+  - stations ([public/extensions.js](../public/extensions.js) `extensionStatus`) show the record of the agent they are connected to, whose actions the Extensions panel calls, else the most alive one (running, restarting, starting, crashed, stopped, disabled, remote), with every agent's in `agents`; the Extensions panel lists them in the status cell's tooltip;
+  - gst ([ext/gst/engine/src/owner.rs](../ext/gst/engine/src/owner.rs)) idles an owner's units only while every agent that runs it says `disabled` or `stopped` and none of its instances leads; a `remote` record counts for nothing;
+  - playout's backend waits for the engine while any agent's `ext/gst/<agent>` says it is on its way, and its panels show the most alive record;
+  - rundown skips an extension's cues only when every agent says it is disabled.
+  A record of an agent that is gone stays until that agent writes again; a crashed agent's `running` usually holds, since its surviving backends still run.
+- **The rename to `studio-agent`.** The binary, its Cargo package, the service token (`svc/studio-agent/<zid>`, the name agents, engines and backends follow), the release archives (`studio-agent-<version>-<target>`), the macOS bundle's executable and identifier (`io.github.filiphanes.studio-agent`; the app is still `Studio Hub.app`), the log files (`studio-agent.log`), the cache folder, the Homebrew formula ([Formula/studio-agent.rb](../Formula/studio-agent.rb)) and the CI artifacts. The product keeps its name, Studio Hub, and the bus keeps its `hub/` root, `HUB_BIN` and `cargo hub`: those name the role, not the program. No alias is kept for the old name.
 
 ## Migration plan
 
@@ -610,14 +720,14 @@ Each phase leaves the system working and shippable.
 1. **One writer per key.** Done on 2026-12-12; see "Phase 1 results". Add `set/**` to the SDK and `ctx.kv.write`. Move lyrics first, then every extension, then cue actions, then playout's writes to gst. Delete the write-correction code and compare-and-set. Writers stamp with their own session.
 2. **Key space.** Done on 2026-12-13; see "Phase 2 results". Verbatim `@` rules in [public/keyexpr.js](../public/keyexpr.js) and [core/src/keyexpr.rs](../core/src/keyexpr.rs), tested against the router. Move services, commands and streams under `@`. Then drop `kv/`: the storage moves to the plain key space, still as one storage per core domain plus one per extension.
 3. **Security baseline.** Authentication in the native client, users and ACL by role, REST off by default, the show lock.
-4. **Persistence for replicas.** Timestamps and tombstones in the state files (format 4), restore with original timestamps, the retention rule.
-5. **Self-description.** The SDK serves `@info`, `@manifest` and `@ui`; agents add the `/n/` gateway; the catalog domain and admission; `public/extensions.js` switches over. Then delete folder-based manifest serving.
-6. **Agents and domains.** Mesh discovery (multicast, gossip, seeds) with router autoconnect, replication on by default, placement from `config/domain/*`, every agent serves the UI, show file export and import.
-7. **Clock election.**
-8. **Output nodes.** gst first: address in its keys, logical files with a mirror, fencing, operating-system service packaging. Then dmx, including moving its file work out and the zenoh-pico profile. Then displays.
-9. **Controller leadership.** playout first, then rundown.
-10. **Remote operators.** Sites in placement and leader election; pending state and scheduled triggers in the panels; roles for remote people. Remote operators over a VPN work from phase 3 on; the edge agent comes last, and only if a VPN is not acceptable.
-11. **Cleanup.** Remove `survivesHub` and pid adoption, rename to `studio-agent`, move the settled rules into [AGENTS.md](../AGENTS.md), shrink this document to what is still open.
+4. **Persistence for replicas.** Done on 2026-12-13; see "Phase 4 results". Timestamps and tombstones in the state files (format 4), restore with original timestamps, the retention rule.
+5. **Self-description.** Done on 2026-12-13; see "Phase 5 results". The SDK serves `@info`, `@manifest` and `@ui`; agents add the `/n/` gateway; the catalog domain and admission; `public/extensions.js` switches over. Then delete folder-based manifest serving.
+6. **Agents and domains.** Done on 2026-12-13; see "Phase 6 results". Mesh discovery (multicast, gossip, seeds) with router autoconnect, replication on by default, placement from `config/domain/*`, every agent serves the UI, show file export and import.
+7. **Clock election.** Done on 2026-12-13; see "Phase 7 results".
+8. **Output nodes.** Started on 2026-12-13: gst addresses and service units; see "Phase 8 results". gst first: address in its keys, logical files with a mirror, fencing, operating-system service packaging. Then dmx, including moving its file work out and the zenoh-pico profile. Then displays.
+9. **Controller leadership.** Done on 2026-12-13, for every Node controller at once; see "Phase 9 results".
+10. **Remote operators.** Started on 2026-12-13: sites; see "Phase 10 results". Sites in placement and leader election; pending state and scheduled triggers in the panels; roles for remote people. Remote operators over a VPN work from phase 3 on; the edge agent comes last, and only if a VPN is not acceptable.
+11. **Cleanup.** Started on 2026-12-13; see "Phase 11 results" and "After phase 11" (the rename is done). Remove `survivesHub` and pid adoption, rename to `studio-agent`, move the settled rules into [AGENTS.md](../AGENTS.md), shrink this document to what is still open.
 
 ## Open questions
 

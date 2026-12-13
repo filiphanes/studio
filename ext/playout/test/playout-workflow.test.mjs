@@ -22,7 +22,7 @@ import { BusClient } from '../../../public/bus-client.js';
 import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const HUB = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const HUB = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 function engineBinary() {
   if (process.env.GST_HOST_BIN) return path.resolve(process.env.GST_HOST_BIN);
@@ -35,7 +35,7 @@ function engineBinary() {
 const ENGINE = engineBinary();
 const SKIP = !ENGINE ? `gst has no engine binary for ${process.platform}-${process.arch}` : !fs.existsSync(ENGINE) ? `gst engine binary not found at ${ENGINE}` : undefined;
 
-const CHANNEL_GRAPH = 'gst/channel/main';
+const CHANNEL_GRAPH = 'gst/main/channel/main';
 const CHANNEL_STATUS = `${CHANNEL_GRAPH}/status`;
 const METER = 'playout/main/@meter';
 const LIMIT = { hub: 15_000, online: 10_000, engine: 30_000, playing: 20_000, meter: 15_000, disable: 10_000 };
@@ -84,8 +84,8 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
       if (bus.status === 'online') {
         await bus.kv.put('config/ext/playout', { enabled: false }).catch(() => {});
         await bus.kv.put('config/ext/gst', { enabled: false }).catch(() => {});
-        await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
-        await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
       }
     } finally {
       bus.close();
@@ -106,17 +106,17 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
 
   // 1. Enable the engine and playout.
   await bus.kv.put('config/ext/gst', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
   const engine = await until(async () => {
-    const s = await bus.kv.fetch('gst/status');
+    const s = await bus.kv.fetch('gst/main/status');
     return s?.elements && s;
-  }, { timeout: LIMIT.engine, what: 'gst/status' }).catch(fail);
+  }, { timeout: LIMIT.engine, what: 'gst/main/status' }).catch(fail);
   for (const factory of ['gate', 'compressor', 'equalizer', 'limiter', 'ducker', 'deesser', 'delay', 'stereo', 'cleanup', 'declipper', 'meter', 'broadcastprocessor']) {
-    assert.equal(engine.elements[`stromdsp-${factory}`], true, `gst/status field elements.stromdsp-${factory}`);
+    assert.equal(engine.elements[`stromdsp-${factory}`], true, `gst/main/status field elements.stromdsp-${factory}`);
   }
   assert.equal(engine.elements.glvideomixer, true);
   await bus.kv.put('config/ext/playout', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
 
   // 2. A colour on layer 10: the take is a cut onto an empty layer and completes at once.
   const t0 = Date.now();
@@ -155,14 +155,14 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
   await bus.kv.put('playout/main/layer/10/transition', { style: 'mix', duration: 500, easing: 'linear' });
   await bus.kv.put('playout/main/layer/10/next', { type: 'media', file: 'ograf/media/color-waves.mp4' });
   const sideStatus = await until(async () => {
-    const s = await bus.kv.fetch('gst/producer/ly=main=10=a/status');
+    const s = await bus.kv.fetch('gst/main/producer/ly=main=10=a/status');
     return (s?.state === 'paused' || s?.state === 'playing') && s.duration > 0 && s;
   }, { timeout: LIMIT.playing, what: 'the preloaded media graph with a known duration' }).catch(async (err) => {
-    const keys = await bus.kv.keys('gst/producer/ly=main=10/*');
+    const keys = await bus.kv.keys('gst/main/producer/ly=main=10/*');
     t.diagnostic(`media graph keys: ${keys.join(', ')}`);
-    t.diagnostic(`side a: ${JSON.stringify(await bus.kv.fetch('gst/producer/ly=main=10=a/status'))}`);
-    t.diagnostic(`side b: ${JSON.stringify(await bus.kv.fetch('gst/producer/ly=main=10=b/status'))}`);
-    const spec = await bus.kv.fetch('gst/producer/ly=main=10=a');
+    t.diagnostic(`side a: ${JSON.stringify(await bus.kv.fetch('gst/main/producer/ly=main=10=a/status'))}`);
+    t.diagnostic(`side b: ${JSON.stringify(await bus.kv.fetch('gst/main/producer/ly=main=10=b/status'))}`);
+    const spec = await bus.kv.fetch('gst/main/producer/ly=main=10=a');
     t.diagnostic(`side a spec: ${JSON.stringify(spec)}`);
     t.diagnostic(hub.logs().split('\n').filter((l) => /ly=main=10|uridecodebin|decodebin|error/i.test(l)).slice(-25).join('\n'));
     fail(err);
@@ -175,7 +175,7 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
   }, { timeout: 5000, what: 'the media take completed' }).catch(fail);
   assert.equal(mixed.transition, null, 'the transition ran out');
   const mediaStatus = await until(async () => {
-    const s = await bus.kv.fetch('gst/producer/ly=main=10=a/status');
+    const s = await bus.kv.fetch('gst/main/producer/ly=main=10=a/status');
     return s?.state === 'playing' && s;
   }, { timeout: 5000, what: 'the media graph still playing' }).catch(fail);
   assert.equal(mediaStatus.state, 'playing');
@@ -263,9 +263,9 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
     }, { timeout: 5000, what: `${id} on program of main` }).catch(fail);
     assert.deepEqual(tally, { program: ['main'], preview: [] }, 'the tally: false composition feeds no tally of its own');
   }
-  const routeSpec = await bus.kv.fetch('gst/channel/main');
+  const routeSpec = await bus.kv.fetch('gst/main/channel/main');
   assert.equal(routeSpec.layers.find((l) => l.layer === 10)?.b?.source, 'ch=pip', 'main layer 10 reads the composition’s output');
-  assert.ok(await bus.kv.fetch('gst/channel/pip'), 'the composition channel graph exists');
+  assert.ok(await bus.kv.fetch('gst/main/channel/pip'), 'the composition channel graph exists');
   t.diagnostic('route: a PiP composition of two inputs is on program of main');
 });
 
@@ -279,8 +279,8 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
       if (bus.status === 'online') {
         await bus.kv.put('config/ext/playout', { enabled: false }).catch(() => {});
         await bus.kv.put('config/ext/gst', { enabled: false }).catch(() => {});
-        await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
-        await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
       }
     } finally {
       bus.close();
@@ -300,18 +300,18 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
   await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'graphics', 'ebu-ograf', 'headline', 'thumbnails', '1280x720.png'), path.join(hub.home, 'files', 'ograf', 'media', 'still.png'));
 
   await bus.kv.put('config/ext/gst', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
-  await until(async () => (await bus.kv.fetch('gst/status'))?.elements, { timeout: LIMIT.engine, what: 'gst/status' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch('gst/main/status'))?.elements, { timeout: LIMIT.engine, what: 'gst/main/status' }).catch(fail);
   await bus.kv.put('config/ext/playout', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
   // The Media extension owns `media/*/live`; disable it so this test can write the live record the playout input
   // follows (the shape is the Media presenter's, the same one the Media panel produces).
   await bus.kv.put('config/ext/media', { enabled: false });
-  await until(async () => (await bus.kv.fetch('ext/media'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch(fail);
 
   const liveKey = 'media/main/live';
   const inputKey = 'playout/input/playback';
-  const graphKey = 'gst/producer/in=playback';
+  const graphKey = 'gst/main/producer/in=playback';
   const live = (over = {}) => ({
     file: '/files/ograf/media/color-waves.mp4',
     title: 'Clip',
@@ -441,8 +441,8 @@ test('playout: a colour input is a live 16:9 source with silence and a layer can
       if (bus.status === 'online') {
         await bus.kv.put('config/ext/playout', { enabled: false }).catch(() => {});
         await bus.kv.put('config/ext/gst', { enabled: false }).catch(() => {});
-        await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
-        await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
       }
     } finally {
       bus.close();
@@ -456,13 +456,13 @@ test('playout: a colour input is a live 16:9 source with silence and a layer can
 
   await until(() => bus.status === 'online', { timeout: LIMIT.online, what: 'bus online' });
   await bus.kv.put('config/ext/gst', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
-  await until(async () => (await bus.kv.fetch('gst/status'))?.elements, { timeout: LIMIT.engine, what: 'gst/status' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch('gst/main/status'))?.elements, { timeout: LIMIT.engine, what: 'gst/main/status' }).catch(fail);
   await bus.kv.put('config/ext/playout', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
 
   const inputKey = 'playout/input/slate';
-  const graphKey = 'gst/producer/in=slate';
+  const graphKey = 'gst/main/producer/in=slate';
   await bus.kv.put(inputKey, { name: 'Slate', order: 0, kind: 'color', color: '#00ff00', always: true, audio: { gain: 0, delay: 0 } });
 
   const playing = await until(async () => {
@@ -506,9 +506,9 @@ test('playout: a PNG chosen in Media reaches a media input and stays live', { ti
         await bus.kv.put('config/ext/playout', { enabled: false }).catch(() => {});
         await bus.kv.put('config/ext/gst', { enabled: false }).catch(() => {});
         await bus.kv.put('config/ext/media', { enabled: false }).catch(() => {});
-        await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
-        await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
-        await until(async () => (await bus.kv.fetch('ext/media'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch((err) => t.diagnostic(err.message));
       }
     } finally {
       bus.close();
@@ -525,12 +525,12 @@ test('playout: a PNG chosen in Media reaches a media input and stays live', { ti
   await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'graphics', 'ebu-ograf', 'headline', 'thumbnails', '1280x720.png'), path.join(hub.home, 'files', 'ograf', 'media', 'still.png'));
 
   await bus.kv.put('config/ext/gst', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
-  await until(async () => (await bus.kv.fetch('gst/status'))?.elements, { timeout: LIMIT.engine, what: 'gst/status' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch('gst/main/status'))?.elements, { timeout: LIMIT.engine, what: 'gst/main/status' }).catch(fail);
   await bus.kv.put('config/ext/playout', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
   await bus.kv.put('config/ext/media', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/media'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/media running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/media running' }).catch(fail);
 
   // The Media extension seeds the `program` channel; a take is a `file` write and the backend derives the live record.
   await bus.kv.put('media/program/file', '/files/ograf/media/still.png');
@@ -542,7 +542,7 @@ test('playout: a PNG chosen in Media reaches a media input and stays live', { ti
   assert.equal(live.blank, false);
 
   await bus.kv.put('playout/input/playback', { name: 'Playback', order: 0, kind: 'media', channel: 'program', always: true, audio: { gain: 0, delay: 0 } });
-  const graphKey = 'gst/producer/in=playback';
+  const graphKey = 'gst/main/producer/in=playback';
   const status = await until(async () => {
     const s = await bus.kv.fetch('playout/input/playback/status');
     return s?.state === 'live' && s;
@@ -565,7 +565,7 @@ test('playout: a PNG chosen in Media reaches a media input and stays live', { ti
   }, { timeout: 5000, what: 'the PNG input on layer 10' }).catch(fail);
   assert.deepEqual(layerLive.inputs, ['playback']);
   const chStatus = await until(async () => {
-    const s = await bus.kv.fetch('gst/channel/main/status');
+    const s = await bus.kv.fetch('gst/main/channel/main/status');
     return s?.state === 'playing' && s;
   }, { timeout: LIMIT.playing, what: 'the channel graph playing with the PNG layer' }).catch(fail);
   t.diagnostic(`channel status: ${JSON.stringify(chStatus)}`);
@@ -583,9 +583,9 @@ test('playout: an MP3 media input plays audio with a black picture and advances 
         await bus.kv.put('config/ext/playout', { enabled: false }).catch(() => {});
         await bus.kv.put('config/ext/gst', { enabled: false }).catch(() => {});
         await bus.kv.put('config/ext/media', { enabled: false }).catch(() => {});
-        await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
-        await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
-        await until(async () => (await bus.kv.fetch('ext/media'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch((err) => t.diagnostic(err.message));
       }
     } finally {
       bus.close();
@@ -602,17 +602,17 @@ test('playout: an MP3 media input plays audio with a black picture and advances 
   await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'media', 'Reversing the Irreversible 1.mp3'), path.join(hub.home, 'files', 'ograf', 'media', 'song.mp3'));
 
   await bus.kv.put('config/ext/gst', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
-  await until(async () => (await bus.kv.fetch('gst/status'))?.elements, { timeout: LIMIT.engine, what: 'gst/status' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch('gst/main/status'))?.elements, { timeout: LIMIT.engine, what: 'gst/main/status' }).catch(fail);
   await bus.kv.put('config/ext/playout', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
   // Disable Media so this test writes the live record the media input follows (the same shape the Media panel writes).
   await bus.kv.put('config/ext/media', { enabled: false });
-  await until(async () => (await bus.kv.fetch('ext/media'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch(fail);
 
   const liveKey = 'media/main/live';
   const inputKey = 'playout/input/music';
-  const graphKey = 'gst/producer/in=music';
+  const graphKey = 'gst/main/producer/in=music';
   await bus.kv.write('channel/media/main', { name: 'Music', order: 0 });
   await bus.kv.write(liveKey, {
     file: '/files/ograf/media/song.mp3',
@@ -684,8 +684,8 @@ test('playout: changing a media file replaces the input producer without a chann
       if (bus.status === 'online') {
         await bus.kv.put('config/ext/playout', { enabled: false }).catch(() => {});
         await bus.kv.put('config/ext/gst', { enabled: false }).catch(() => {});
-        await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
-        await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/playout disabled' }).catch((err) => t.diagnostic(err.message));
+        await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/gst disabled' }).catch((err) => t.diagnostic(err.message));
       }
     } finally {
       bus.close();
@@ -710,20 +710,20 @@ test('playout: changing a media file replaces the input producer without a chann
   await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'media', 'color-waves.mp4'), path.join(hub.home, 'files', 'ograf', 'media', 'clip-a.mp4'));
   await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'media', 'color-waves.mp4'), path.join(hub.home, 'files', 'ograf', 'media', 'clip-b.mp4'));
   await bus.kv.put('config/ext/gst', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/gst'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
-  await until(async () => (await bus.kv.fetch('gst/status'))?.elements, { timeout: LIMIT.engine, what: 'gst/status' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch('gst/main/status'))?.elements, { timeout: LIMIT.engine, what: 'gst/main/status' }).catch(fail);
   await bus.kv.put('config/ext/playout', { enabled: true });
-  await until(async () => (await bus.kv.fetch('ext/playout'))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
   await bus.kv.put('config/ext/media', { enabled: false });
-  await until(async () => (await bus.kv.fetch('ext/media'))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch(fail);
+  await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch(fail);
 
   const live = (file) => ({ file, title: file, itemKind: 'video', blank: false, paused: false, position: 0, startedAt: bus.now(), start: 0, end: 0, loop: false, duration: 30 });
   await bus.kv.write('media/main/live', live('/files/ograf/media/clip-a.mp4'));
   await bus.kv.put('playout/input/playback', { name: 'Playback', order: 0, kind: 'media', channel: 'main', always: true, audio: { gain: 0, delay: 0 } });
   await bus.kv.put('playout/main/layer/10/producer', { type: 'input', input: 'playback' });
 
-  const inputKey = 'gst/producer/in=playback';
-  const channelKey = 'gst/channel/main';
+  const inputKey = 'gst/main/producer/in=playback';
+  const channelKey = 'gst/main/channel/main';
   await until(async () => {
     const spec = await bus.kv.fetch(inputKey);
     return spec?.pipeline?.includes('/clip-a.mp4') && spec;

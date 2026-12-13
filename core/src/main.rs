@@ -1,8 +1,10 @@
-//! studio-hub runs the Studio Hub core: an embedded Zenoh router (pub/sub, queryables, liveliness, the KV
+//! studio-agent runs the Studio Hub core: an embedded Zenoh router (pub/sub, queryables, liveliness, the KV
 //! storage), the web UI, file storage and the extension process manager.
 //!
 //!   cargo run --manifest-path core/Cargo.toml     from a checkout: serves ./public, runs ./ext
-//!   studio-hub --port 8090                        a release executable carries the app and unpacks it once
+//!   studio-agent --port 8090                        a release executable carries the app and unpacks it once
+mod catalog;
+mod clock;
 mod cbor;
 mod config;
 mod control;
@@ -22,6 +24,7 @@ mod persist;
 mod router;
 mod runtime;
 mod services;
+mod show;
 mod supervisor;
 mod ui;
 mod watch;
@@ -34,7 +37,7 @@ use std::time::Duration;
 const VERSION: Option<&str> = option_env!("STUDIO_VERSION");
 
 const USAGE: &str = "Studio Hub {v}: broadcast and show-control hub
-Usage: studio-hub [options]
+Usage: studio-agent [options]
   --port <n>             HTTP port (default 8080, env PORT)
   --data <dir>           layouts, settings and extension state (default ./data, env STUDIO_DATA_DIR)
   --files <dir>          uploaded and bundled files (default ./files, env STUDIO_FILES_DIR)
@@ -48,9 +51,16 @@ Usage: studio-hub [options]
   --zenoh-config <file>  Zenoh router settings (JSON5) merged over the generated config, e.g. transport
                          compression or access control (env ZENOH_CONFIG); the hub keeps its ports, plugins and KV
   --namespace <ns>      Zenoh session namespace (default none, env STUDIO_NAMESPACE): keys are prefixed with it
-                         on the wire; hubs with the same namespace share one key space (and one KV with
-                         --kv-replicate), a different namespace keeps a hub's traffic its own
-  --kv-replicate        align the KV with other hubs' storages in the same namespace (env STUDIO_KV_REPLICATE=1)
+                         on the wire; hubs with the same namespace share one key space and one KV, and find
+                         each other (router autoconnect, gossip), a different namespace keeps a hub's traffic its own
+  --name <name>         this agent's name (env STUDIO_NAME; default: the host name)
+  --site <site>         this agent's site (env STUDIO_SITE; default venue): an agent at another site serves
+                         remote operators only, with no clock, no backends and no extension domains
+  --rank <n>            this agent's place in the show's elections (default 100, env STUDIO_RANK): the lowest
+                         rank serves clock/time and runs the leader of each controller; the others stand by
+  --no-replicate        do not align the KV with other hubs' storages (env STUDIO_KV_REPLICATE=0); on by default
+  --retention <days>    how long deletions are remembered (default 7, env STUDIO_RETENTION_DAYS); with
+                         replication, saved state older than this is set aside at start when another hub is up
   --domain <id>          also store <id>/** (repeatable, env STUDIO_DOMAINS=a,b): state of a client that is no
                          extension, such as an external controller; each extension's domain is stored anyway
   --no-scouting          no Zenoh multicast scouting (env ZENOH_SCOUTING=0)
@@ -68,6 +78,22 @@ fn env(name: &str) -> Option<String> {
 
 fn env_num<T: std::str::FromStr>(name: &str, def: T) -> T {
     env(name).and_then(|v| v.parse().ok()).unwrap_or(def)
+}
+
+/// The machine's host name as one key chunk (lower case; anything else becomes `-`), "studio" when there is none.
+fn host_name() -> String {
+    #[cfg(unix)]
+    let raw = {
+        let mut buf = [0u8; 256];
+        // SAFETY: the buffer is valid for its length; gethostname NUL-terminates within it or truncates.
+        let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
+        if ok { String::from_utf8_lossy(&buf[..buf.iter().position(|&b| b == 0).unwrap_or(buf.len())]).into_owned() } else { String::new() }
+    };
+    #[cfg(not(unix))]
+    let raw = std::env::var("COMPUTERNAME").unwrap_or_default();
+    let name: String = raw.split('.').next().unwrap_or("").to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
+    let name = name.trim_matches('-').to_string();
+    if name.is_empty() { "studio".into() } else { name }
 }
 
 fn split_list(v: &str) -> Vec<String> {
@@ -121,7 +147,7 @@ fn find_root() -> anyhow::Result<(PathBuf, bool)> {
         return Ok((std::path::absolute(r)?, false));
     }
     if home::ARCHIVE.is_some() {
-        let base = env("STUDIO_CACHE").map(PathBuf::from).unwrap_or_else(|| cache_dir().join("studio-hub"));
+        let base = env("STUDIO_CACHE").map(PathBuf::from).unwrap_or_else(|| cache_dir().join("studio-agent"));
         return Ok((home::unpack(&base, &resolve_version())?, true));
     }
     let mut starts = Vec::new();
@@ -162,7 +188,7 @@ fn cache_dir() -> PathBuf {
 
 fn main() {
     log::init_tracing();
-    let args = match Args::parse(&["version", "v", "help", "h", "no-mdns", "no-scouting", "kv-replicate", "dev"]) {
+    let args = match Args::parse(&["version", "v", "help", "h", "no-mdns", "no-scouting", "no-replicate", "dev"]) {
         Ok(a) => a,
         Err(e) => {
             error!("{e}");
@@ -182,7 +208,7 @@ fn main() {
     };
     let version = resolve_version();
     if args.has("version") || args.has("v") {
-        println!("studio-hub {version}");
+        println!("studio-agent {version}");
         return;
     }
     if let Some(export) = args.get("export-ext") {
@@ -208,6 +234,10 @@ fn main() {
     if domains.is_empty() {
         domains = env("STUDIO_DOMAINS").map(|v| split_list(&v)).unwrap_or_default();
     }
+    let retention_days: f64 = args.get("retention").or_else(|| env("STUDIO_RETENTION_DAYS")).map_or(Some(7.0), |v| v.parse().ok().filter(|d: &f64| d.is_finite() && *d > 0.0)).unwrap_or_else(|| {
+        error!("invalid --retention: a number of days above 0");
+        std::process::exit(2);
+    });
     let zenoh_config = args.get("zenoh-config").or_else(|| env("ZENOH_CONFIG")).map(|p| {
         let p = PathBuf::from(p);
         if p.is_absolute() { p } else { home.join(p) }
@@ -233,8 +263,15 @@ fn main() {
         zenoh_config,
         scouting: !(args.has("no-scouting") || env("ZENOH_SCOUTING").as_deref() == Some("0")),
         namespace: args.get("namespace").or_else(|| env("STUDIO_NAMESPACE")).map(|v| v.trim_matches('/').to_string()).filter(|v| !v.is_empty()),
-        kv_replicate: args.has("kv-replicate") || env("STUDIO_KV_REPLICATE").as_deref() == Some("1"),
+        rank: args.get("rank").or_else(|| env("STUDIO_RANK")).map_or(Some(crate::clock::DEFAULT_RANK), |v| v.parse().ok()).unwrap_or_else(|| {
+            error!("invalid --rank: a whole number");
+            std::process::exit(2);
+        }),
+        name: args.get("name").or_else(|| env("STUDIO_NAME")).unwrap_or_else(host_name),
+        site: args.get("site").or_else(|| env("STUDIO_SITE")).unwrap_or_else(|| crate::config::VENUE.to_string()),
+        kv_replicate: !(args.has("no-replicate") || env("STUDIO_KV_REPLICATE").as_deref() == Some("0")),
         domains,
+        retention: Duration::from_secs_f64(retention_days * 86_400.0),
         files_max_bytes: env_num::<u64>("STUDIO_FILES_MAX_MB", 2048) * 1024 * 1024,
         save_every: Duration::from_millis(env_num("STUDIO_SAVE_MS", 20)),
         watch_every: Duration::from_millis(env_num("STUDIO_WATCH_MS", 2000)),
@@ -246,6 +283,14 @@ fn main() {
             error!("invalid --namespace {ns:?}: a key expression without wildcards");
             std::process::exit(2);
         }
+    }
+    if !keyexpr::is_key_chunk(&cfg.name) || cfg.name.contains('.') || cfg.name.starts_with('@') {
+        error!("invalid --name {:?}: one key chunk", cfg.name);
+        std::process::exit(2);
+    }
+    if !keyexpr::is_key_chunk(&cfg.site) || cfg.site.starts_with('@') {
+        error!("invalid --site {:?}: one key chunk", cfg.site);
+        std::process::exit(2);
     }
     for d in &cfg.domains {
         if d.contains('/') || d.starts_with('@') || !keyexpr::is_valid_key(d, false) || crate::router::CORE_DOMAINS.contains(&d.as_str()) {

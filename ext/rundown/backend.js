@@ -279,33 +279,28 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
   });
 
   // rundown/@add: a cue offered by another panel, added with no Rundown panel open. Cue items come from the enabled
-  // extensions' manifests (served by the hub, as browsers read them) and their channels (for `{channel}`).
-  const statuses = new Map(); // ext id → status record (enabled, rev)
+  // extensions' manifests (the catalog, as stations read them) and their channels (for `{channel}`).
+  const statuses = new Map(); // ext/<id>/<agent> → that agent's status record (enabled)
+  const records = new Map(); // ext id → catalog/<id> (admitted)
   const channels = new Map(); // channel/<ext>/<id> → record
-  const manifests = new Map(); // ext id → { rev, data: Promise }
   const watched = [
-    kv.watch('ext/**', (key, value) => (value === undefined ? statuses.delete(key.slice('ext/'.length)) : statuses.set(key.slice('ext/'.length), value))),
+    kv.watch('ext/*/*', (key, value) => (value === undefined ? statuses.delete(key) : statuses.set(key, value))),
+    kv.watch('catalog/*', (key, value) => (value?.admitted === true ? records.set(key.slice('catalog/'.length), value) : records.delete(key.slice('catalog/'.length)))),
     kv.watch('channel/**', (key, value) => (value === undefined ? channels.delete(key) : channels.set(key, value))),
   ];
-  const hub = process.env.STUDIO_HTTP_URL;
-  const manifestOf = (id, rev) => {
-    const cached = manifests.get(id);
-    if (cached && cached.rev === rev) return cached.data;
-    const url = new URL(`/ext/${encodeURIComponent(id)}/manifest.json`, hub);
-    if (rev != null) url.searchParams.set('v', rev);
-    const data = fetch(url).then((res) => (res.ok ? res.json() : null)).catch(() => null);
-    manifests.set(id, { rev, data });
-    return data;
+  // Disabled when the agents that run it all say so (config/ext/<id> is the show's, so they agree).
+  const disabled = (extension) => {
+    const recs = [...statuses].filter(([key]) => key.startsWith(`ext/${extension}/`)).map(([, rec]) => rec);
+    return recs.length > 0 && recs.every((rec) => rec?.enabled === false);
   };
   const cueItems = async () => {
     await Promise.all(watched.map((w) => w.ready));
-    const enabled = [...statuses].filter(([, st]) => st?.enabled !== false);
-    const loaded = await Promise.all(enabled.map(([id, st]) => manifestOf(id, st?.rev)));
     const entries = [];
-    enabled.forEach(([extension], i) => {
-      const point = loaded[i]?.contributes?.['rundown.cue'];
+    for (const [extension, rec] of records) {
+      if (disabled(extension)) continue;
+      const point = rec.manifest?.contributes?.['rundown.cue'];
       if (isObj(point)) for (const [id, entry] of Object.entries(point)) if (isObj(entry)) entries.push({ ...entry, extension, id });
-    });
+    }
     return cueItemsFrom(entries, { channelOf: (ext) => firstChannel(channels, ext) });
   };
   mediaItems = cueItems;

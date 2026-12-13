@@ -6,7 +6,7 @@ import test from 'node:test';
 import { BusClient } from '../../../public/bus-client.js';
 import { BIN, ROOT, startHub, until } from '../../../test/helpers/browser-harness.mjs';
 
-test('chat hub: messages are read-only records, and the commands send and clear', { timeout: 60_000, skip: !fs.existsSync(BIN) && 'dist/studio-hub not built (cargo dist)' }, async (t) => {
+test('chat hub: messages are read-only records, and the commands send and clear', { timeout: 60_000, skip: !fs.existsSync(BIN) && 'dist/studio-agent not built (cargo dist)' }, async (t) => {
   // Only this extension runs: the test is about the chat backend's real params and command path, not the rest
   // of the studio.
   const hub = await startHub({
@@ -21,7 +21,7 @@ test('chat hub: messages are read-only records, and the commands send and clear'
     bus.close();
     await hub.stop();
   });
-  await until(async () => (await bus.kv.fetch('ext/chat'))?.status === 'running', { timeout: 20_000, what: 'chat running' });
+  await until(async () => (await bus.kv.fetch(`ext/chat/${bus.server.name}`))?.status === 'running', { timeout: 20_000, what: 'chat running' });
 
   const key = await bus.request('chat/@command/send', { text: ' hello ', author: ' Ada ', station: ' desk ' });
   assert.match(key, /^chat\/message\//);

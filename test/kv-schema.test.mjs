@@ -2,7 +2,7 @@
  * Browser test of the schema-driven KV Browser: an extension's `properties` entry turns a record into a form
  * in the expanded row, edits go through revision-checked KV writes, and external writes update the form.
  *
- *   HUB_BIN=dist/studio-hub CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
+ *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
  *     node --test test/kv-schema.test.mjs
  */
 import assert from 'node:assert/strict';

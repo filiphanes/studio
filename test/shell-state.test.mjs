@@ -18,7 +18,7 @@ import { cdp, freePort, until, wait } from './helpers/browser-harness.mjs';
 import { writeState } from './helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
   ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => fs.existsSync(p)) ??
@@ -170,7 +170,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   // a request, and a failure (here the command's own error) is toasted on the station.
   const catalog = (expr) => page.eval(`(async () => { const x = await import('/extensions.js'); return ${expr}; })()`);
   const hasCommand = (id) => page.eval(`(async () => (await import('/commands.js')).has(${JSON.stringify(id)}))()`);
-  await until(async () => (await bus.kv.fetch('ext/media').catch(() => null))?.status === 'running', { timeout: 20_000, what: 'the media backend' });
+  await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 20_000, what: 'the media backend' });
   await until(() => hasCommand('media.playPause'), { what: 'a declared command of a running backend' });
   assert.ok(!(await bus.kv.keys('media/**')).some((k) => k.includes('/@')), 'no command records in KV');
   await page.eval(`(async () => (await import('/commands.js')).run('media.playPause', 'no-such-channel'))()`);
@@ -186,9 +186,9 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   assert.ok(await catalog(`x.extensionPanel('media/media')`), 'the panel catalog includes the extension again');
 
   // A crash is one error toast (the hub's event), and the restart is reported once the backend runs again.
-  await until(async () => (await bus.kv.fetch('ext/media').catch(() => null))?.status === 'running', { timeout: 20_000, what: 'media running before the crash' });
+  await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 20_000, what: 'media running before the crash' });
   await bus.request('hub/ext/kill', 'media');
-  await until(async () => (await bus.kv.fetch('ext/media').catch(() => null))?.status === 'running' && (await bus.kv.fetch('ext/media')).restarts > 0, { timeout: 20_000, what: 'media restarted' });
+  await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`).catch(() => null))?.status === 'running' && (await bus.kv.fetch(`ext/media/${bus.server.name}`)).restarts > 0, { timeout: 20_000, what: 'media restarted' });
   await until(() => page.eval(`[...document.querySelectorAll('.toast')].some((el) => /obnovil|recovered/.test(el.textContent))`), { what: 'the recovered toast' });
   assert.equal(await page.eval(`[...document.querySelectorAll('.toast')].filter((el) => /crashed|spadol/.test(el.textContent)).length`), 1, 'one toast per crash');
 
@@ -196,7 +196,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   assert.ok(await catalog(`x.extensionPanels().some((p) => p.id === 'shell/inspector' && p.icon === 'sliders' && p.role === 'inspect' && p.title !== 'inspector')`), 'a discovered panel, titled from its catalog, with its role');
   assert.equal(await catalog(`x.extensionPanel('shell/inspector') === x.extensionPanels().find((p) => p.id === 'shell/inspector')`), true, 'a panel lookup finds the cached catalog entry');
   assert.equal(await catalog(`x.extensionPanels() === x.extensionPanels()`), true, 'the derived panel catalog is cached between calls');
-  const rendererUrl = (id) => `/ext/ograf/renderer.html?renderer=${id}`;
+  const rendererUrl = (id) => `/n/ograf/renderer.html?renderer=${id}`;
   await until(() => catalog(`x.extensionOutputs().some((o) => o.url === ${JSON.stringify(rendererUrl('main'))} && o.title === 'Program')`), { what: 'the renderer output of channel.ograf.main' });
   await bus.kv.put('channel/ograf/side', { name: 'Side screen', width: 1920, height: 1080, frameRate: 50 });
   await until(() => catalog(`x.extensionOutputs().some((o) => o.url === ${JSON.stringify(rendererUrl('side'))} && o.title === 'Side screen')`), { what: 'an output for an added channel' });
@@ -464,7 +464,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   const windowKeys = async () => (await bus.kv.keys('channel/displays/*')).sort();
   await page.eval(`document.querySelector('.disp-add').click()`);
   await until(async () => (await windowKeys()).length === 1, { what: 'one window record' });
-  await bus.kv.put('channel/displays/other', { name: 'Other station', order: 5, url: '/ext/lyrics/output.html', mode: 'window', auto: false });
+  await bus.kv.put('channel/displays/other', { name: 'Other station', order: 5, url: '/n/lyrics/output.html', mode: 'window', auto: false });
   await until(() => page.eval(`document.querySelectorAll('.disp-card, .disp-list > *').length >= 2`), { what: 'a window added elsewhere shows up' });
   await page.eval(`document.querySelector('.disp-add').click()`);
   await until(async () => (await windowKeys()).length === 3, { what: 'a second window record next to the other one' });

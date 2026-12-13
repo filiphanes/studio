@@ -19,17 +19,20 @@ use zenoh::internal::runtime::{Runtime, RuntimeBuilder};
 use zenoh::query::QueryTarget;
 
 /// The core domains: documents (`layout`, `keymap`, `config`, `timer`, `palette`), the channel records of every
-/// extension (`channel/<ext>/<id>`) and the hub's extension records (`ext/<id>`).
-pub const CORE_DOMAINS: [&str; 7] = ["layout", "keymap", "config", "channel", "timer", "palette", "ext"];
+/// extension (`channel/<ext>/<id>`), the hub's extension records (`ext/<id>`) and the catalog (`catalog/<id>`, catalog.rs).
+pub const CORE_DOMAINS: [&str; 8] = ["layout", "keymap", "config", "channel", "timer", "palette", "ext", "catalog"];
 
 /// The hub's start marker, its one stored key outside the core domains.
 pub const HUB_STARTED: &str = "hub/started";
 
-/// One memory storage on `key_expr`, complete; replicated with --kv-replicate.
-fn storage(key_expr: &str, replicate: bool) -> serde_json::Value {
+/// One memory storage on `key_expr`, complete; replicated unless --no-replicate.
+/// A storage on `key_expr`. With replication, the storage remembers each key's latest change, deletions included,
+/// for the retention window, so an older change arriving from a replica that was away does not win over it.
+fn storage(key_expr: &str, replicate: bool, retention: std::time::Duration) -> serde_json::Value {
     let mut s = json!({ "key_expr": key_expr, "volume": { "id": "memory" }, "complete": true });
     if replicate {
         s["replication"] = json!({});
+        s["garbage_collection"] = json!({ "period": 3600, "lifespan": retention.as_secs().max(1) });
     }
     s
 }
@@ -60,13 +63,16 @@ pub fn zenoh_config(cfg: &Config) -> Result<serde_json::Value> {
     let listen = listen_endpoints(&cfg.zenoh_host, cfg.zenoh_port, cfg.ws_port);
     let mut storages = serde_json::Map::new();
     for domain in CORE_DOMAINS {
-        storages.insert(format!("core-{domain}"), storage(&format!("{domain}/**"), cfg.kv_replicate));
+        storages.insert(format!("core-{domain}"), storage(&format!("{domain}/**"), cfg.kv_replicate, cfg.retention));
     }
-    storages.insert("hub".into(), storage(HUB_STARTED, cfg.kv_replicate));
+    storages.insert("hub".into(), storage(HUB_STARTED, cfg.kv_replicate, cfg.retention));
     let mut plugins = json!({ "storage_manager": { "storages": storages } });
     if cfg.rest_port != 0 {
         plugins["rest"] = json!({ "http_port": format!("{}:{}", host, cfg.rest_port) });
     }
+    // Hubs of one show (a namespace) find and link each other (docs/MESH.md "Discovery"); without a namespace a
+    // hub links only where told to (--connect), so two unrelated hubs on one network never merge.
+    let autoconnect: Vec<&str> = if cfg.namespace.is_some() { vec!["router"] } else { vec![] };
     let mut out = json!({
         "mode": "router",
         "listen": { "endpoints": listen },
@@ -74,10 +80,10 @@ pub fn zenoh_config(cfg: &Config) -> Result<serde_json::Value> {
         "scouting": {
             "multicast": {
                 "enabled": cfg.scouting,
-                // Routers never join each other on their own: linking hubs is a deliberate choice (--connect).
-                "autoconnect": { "router": [], "peer": ["router", "peer"] },
+                "autoconnect": { "router": autoconnect, "peer": ["router", "peer"] },
             },
-            "gossip": { "enabled": true },
+            // Gossip spreads what each router knows over the links it has, so one link finds the rest of the mesh.
+            "gossip": { "enabled": true, "multihop": cfg.namespace.is_some(), "autoconnect": { "router": autoconnect, "peer": ["router", "peer"] } },
         },
         // Every sample that passes the hub gets the hub's HLC timestamp: KV revisions, last-writer-wins in the
         // storage and the order of changes all come from one clock.
@@ -147,9 +153,7 @@ pub async fn start(cfg: &Config) -> Result<Router> {
 /// Waits until the storages answer: writes `hub/started` and reads it back, then waits for every core domain's
 /// storage. The record stays as the hub's start marker ({ version, startedAt }).
 pub async fn wait_for_storage(session: &zenoh::Session, cfg: &Config) -> Result<()> {
-    for domain in CORE_DOMAINS {
-        wait_complete(session, &format!("{domain}/**")).await?;
-    }
+    futures::future::try_join_all(CORE_DOMAINS.iter().map(|domain| async move { wait_ready(session, &format!("{domain}/**"), cfg.kv_replicate).await })).await?;
     let key = HUB_STARTED;
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
     let value = json!({ "version": cfg.version, "startedAt": started }).to_string();
@@ -166,6 +170,46 @@ pub async fn wait_for_storage(session: &zenoh::Session, cfg: &Config) -> Result<
         }
     }
     Err(anyhow!("the KV storage did not start")).context("zenoh storage_manager")
+}
+
+/// The key of the aligner queryable that a replicated storage of `key_expr` on router `zid` declares once its
+/// initial alignment is done, right before its own subscriber and queryable start (zenoh-plugin-storage-manager
+/// 1.10.2: replication/core.rs `aligner_key_expr_formatter`, replication/configuration.rs `Configuration::new`).
+/// `storage` leaves the replica settings at their defaults and strips no prefix.
+fn aligner_key(zid: &str, key_expr: &str) -> String {
+    let c = zenoh_backend_traits::config::ReplicaConfig::default();
+    let mut hasher = xxhash_rust::xxh3::Xxh3::default();
+    hasher.update(key_expr.as_bytes());
+    hasher.update(&c.interval.as_millis().to_le_bytes());
+    hasher.update(&c.sub_intervals.to_le_bytes());
+    hasher.update(&c.hot.to_le_bytes());
+    hasher.update(&c.warm.to_le_bytes());
+    hasher.update(&c.propagation_delay.as_millis().to_le_bytes());
+    format!("@zid/{zid}/{}/aligner", hasher.digest())
+}
+
+/// How long a replica may take to align before the hub goes on without it (with a warning).
+const ALIGN_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Waits until this router's own storage of `key_expr` answers. A complete storage elsewhere in the mesh answers
+/// for it before it is up: an empty replica subscribes only after its initial alignment, and a write meanwhile
+/// would reach the other replicas only. So with replication the hub also waits for the replica's aligner.
+async fn wait_ready(session: &zenoh::Session, key_expr: &str, replicated: bool) -> Result<()> {
+    wait_complete(session, key_expr).await?;
+    if !replicated {
+        return Ok(());
+    }
+    let aligner = aligner_key(&session.zid().to_string(), key_expr);
+    let querier = session.declare_querier(aligner).await.map_err(|e| anyhow!("{e}"))?;
+    let end = tokio::time::Instant::now() + ALIGN_WAIT;
+    while tokio::time::Instant::now() < end {
+        if querier.matching_status().await.map_err(|e| anyhow!("{e}"))?.matching() {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    tracing::warn!("the replica of {key_expr} did not report its alignment within {}s; going on", ALIGN_WAIT.as_secs());
+    Ok(())
 }
 
 /// Waits until a complete storage answers for `key_expr` (a querier on it matches one).
@@ -187,29 +231,38 @@ pub struct Domains {
     runtime: Runtime,
     session: zenoh::Session,
     replicate: bool,
-    declared: std::sync::Arc<tokio::sync::Mutex<std::collections::BTreeSet<String>>>,
+    retention: std::time::Duration,
+    /// One cell per domain: the first caller declares the storage, concurrent ones wait for that.
+    declared: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::OnceCell<std::result::Result<(), String>>>>>>,
 }
 
 impl Domains {
     pub fn new(router: &Router, cfg: &Config) -> Self {
-        Domains { runtime: router.runtime.clone(), session: router.session.clone(), replicate: cfg.kv_replicate, declared: Default::default() }
+        Domains { runtime: router.runtime.clone(), session: router.session.clone(), replicate: cfg.kv_replicate, retention: cfg.retention, declared: Default::default() }
     }
 
-    /// Declares the storage of `<id>/**` (once) and waits until it answers.
+    /// Declares the storage of `<id>/**` (once) and waits until it answers. Domains start concurrently: an empty
+    /// replicated storage first waits Zenoh's scouting delay (500 ms) for a replica to align with, so declaring
+    /// a dozen one after the other would hold the start up for seconds.
     pub async fn ensure(&self, id: &str) -> Result<()> {
-        let mut declared = self.declared.lock().await;
-        if declared.contains(id) {
-            return Ok(());
-        }
-        let key_expr = format!("{id}/**");
-        let config = storage(&key_expr, self.replicate).to_string();
-        self.runtime
-            .config()
-            .insert_json5(&format!("plugins/storage_manager/storages/domain-{id}"), &config)
-            .map_err(|e| anyhow!("the storage for {key_expr}: {e}"))?;
-        wait_complete(&self.session, &key_expr).await?;
-        declared.insert(id.to_string());
-        Ok(())
+        let cell = self.declared.lock().unwrap().entry(id.to_string()).or_default().clone();
+        let done = cell
+            .get_or_init(|| async {
+                let key_expr = format!("{id}/**");
+                let config = storage(&key_expr, self.replicate, self.retention).to_string();
+                self.runtime
+                    .config()
+                    .insert_json5(&format!("plugins/storage_manager/storages/domain-{id}"), &config)
+                    .map_err(|e| format!("the storage for {key_expr}: {e}"))?;
+                wait_ready(&self.session, &key_expr, self.replicate).await.map_err(|e| e.to_string())
+            })
+            .await;
+        done.clone().map_err(|e| anyhow!(e))
+    }
+
+    /// Declares several domains at once (see `ensure`); each failure is logged by the caller's later `ensure`.
+    pub async fn ensure_all(&self, ids: impl IntoIterator<Item = String>) {
+        futures::future::join_all(ids.into_iter().map(|id| async move { self.ensure(&id).await })).await;
     }
 }
 

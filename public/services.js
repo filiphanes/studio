@@ -99,7 +99,7 @@ export async function listServices(session, { timeout = 800 } = {}) {
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 /**
- * The session's Zenoh ID, the service instance id (the hub's own service is `svc/studio-hub/<session zid>`
+ * The session's Zenoh ID, the service instance id (the hub's own service is `svc/studio-agent/<session zid>`
  * too). info() may be sync or async; a session without one keeps a random id.
  */
 export async function sessionZid(session) {

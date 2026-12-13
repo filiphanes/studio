@@ -209,7 +209,7 @@ test('producers: the fields per type, null and the schema subset', () => {
   for (const p of bad) assert.ok(writeProblem(schemas, 'playout/main/layer/10/producer', p), JSON.stringify(p));
   assert.ok(producerProblem({ type: 'page' }));
   // A page input is an output page opened in the engine browser; it needs a URL.
-  const pageInput = { name: 'Gfx', order: 0, kind: 'page', audio: { gain: 0, delay: 0 }, pageUrl: '/ext/ograf/renderer.html?renderer=main', width: 1280, height: 720, frameRate: 25 };
+  const pageInput = { name: 'Gfx', order: 0, kind: 'page', audio: { gain: 0, delay: 0 }, pageUrl: '/n/ograf/renderer.html?renderer=main', width: 1280, height: 720, frameRate: 25 };
   assert.equal(writeProblem(schemas, 'playout/input/gfx', pageInput), null);
   assert.equal(writeProblem(schemas, 'playout/input/gfx', { ...pageInput, pageUrl: '' })?.code, 'invalid');
 });
@@ -373,7 +373,7 @@ async function startBackend(seed = {}, kv = fakeKv()) {
 }
 
 test('backend: seeds main, refuses an invalid volume, a reserved input id and a read-only key', async () => {
-  const b = await startBackend({ 'ext/gst': { enabled: false, status: 'disabled', restarts: 0, rev: 1 } });
+  const b = await startBackend({ 'ext/gst/test': { enabled: false, status: 'disabled', restarts: 0, rev: 1 } });
   assert.equal(b.kv.store.get('channel/playout/main')?.tally, true);
 
   await b.request('playout/main/layer/10/volume', -6);
@@ -406,8 +406,8 @@ test('backend: seeds main, refuses an invalid volume, a reserved input id and a 
 
 test('backend: an NDI record without the runtime is unavailable, emits ndi-runtime, and the channel keeps running', async () => {
   const b = await startBackend({
-    'ext/gst': { enabled: true, status: 'running', restarts: 0, rev: 1 },
-    'gst/status': { version: '0.1.0', gstreamer: '1.28.9', gpu: { backend: 'metal', adapter: 'Apple M', software: false }, browser: null, elements: {}, encoders: { video: [], audio: [] } },
+    'ext/gst/test': { enabled: true, status: 'running', restarts: 0, rev: 1 },
+    'gst/main/status': { version: '0.1.0', gstreamer: '1.28.9', gpu: { backend: 'metal', adapter: 'Apple M', software: false }, browser: null, elements: {}, encoders: { video: [], audio: [] } },
     'playout/input/cam': { name: 'Camera', order: 0, kind: 'ndi', audio: { gain: 0, delay: 0 }, ndiName: 'HOST (Camera)', always: true },
   });
   await settle();
@@ -417,8 +417,8 @@ test('backend: an NDI record without the runtime is unavailable, emits ndi-runti
   const event = b.events.find((e) => e.code === 'ndi-runtime');
   assert.ok(event, 'event/playout/error carries the runtime code');
   assert.equal(event.address, 'playout/input/cam');
-  assert.ok(b.kv.store.has('gst/channel/main'), 'the channel still has its graph');
-  assert.equal(b.kv.store.has('gst/producer/in=cam'), false, 'the NDI graph is not written');
+  assert.ok(b.kv.store.has('gst/main/channel/main'), 'the channel still has its graph');
+  assert.equal(b.kv.store.has('gst/main/producer/in=cam'), false, 'the NDI graph is not written');
   // A write with an invalid NDI field is refused at the write, before any graph.
   await assert.rejects(
     b.request('playout/input/cam', { name: 'Camera', order: 0, kind: 'ndi', audio: { gain: 0, delay: 0 }, ndiName: 'HOST (Camera)', bandwidth: 200, always: true }),

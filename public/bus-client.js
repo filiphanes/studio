@@ -14,7 +14,8 @@
  *   bus.kv.watch / put / delete / fetch / get / entries   the hub's KV storage (kv.js)
  *   bus.token('presence/main/c1/~Ann') → undeclare()      a liveliness token: alive while this client is connected
  *   bus.alive('presence/**', (key, alive, { initial }) => …) → off()   tokens appearing and vanishing (off.ready)
- *   bus.now()                  the hub's clock (ms), sampled with the hub/time queryable at the lowest round trip
+ *   bus.now()                  the show clock (ms), sampled from clock/time (the elected hub, docs/MESH.md "Clock") at the
+ *                              lowest round trip; sampled afresh when another hub becomes the clock
  *   bus.on('status', s => …)   'connecting' | 'online' | 'reconnecting' | 'idle';  'hello', 'clock' too
  *   bus.scope({ onError })     → tracked API whose dispose() releases everything
  *
@@ -50,6 +51,23 @@ const monoNow = () => performance.timeOrigin + performance.now();
 const CLOCK = { burst: 4, burstGap: 250, every: 15_000, window: 8 };
 
 const failure = (message, code) => Object.assign(new Error(message), { code });
+
+/**
+ * The winner among election token keys that end in `<rank>/<zid>` (`clock/<rank>/<zid>`, the show clock;
+ * `lead/<id>/<rank>/<zid>`, a controller's leader): the lowest rank, then the lowest zid (the hubs' own rule,
+ * core/src/clock.rs). null without tokens.
+ */
+export function elected(keys) {
+  let best = null;
+  for (const key of keys) {
+    const parts = String(key).split('/');
+    const [rank, zid] = parts.slice(-2);
+    const r = parts.length >= 3 ? Number(rank) : NaN;
+    if (!Number.isInteger(r) || !zid) continue;
+    if (!best || r < best.r || (r === best.r && zid < best.zid)) best = { r, zid, key };
+  }
+  return best?.key ?? null;
+}
 
 export class BusClient {
   /**
@@ -126,12 +144,16 @@ export class BusClient {
     this._emit('clock', this.clock);
   }
 
-  /** One NTP-style sample: hub time at the midpoint of the round trip. */
+  /** One NTP-style sample: the master's time at the midpoint of the round trip (clock/time → { t, by }). */
   async _sampleClock(session) {
     const t0 = performance.now();
-    const hub = await this.request('hub/time', null, { timeout: 2000 });
+    const reply = await this.request('clock/time', null, { timeout: 2000 });
     const t1 = performance.now();
+    const hub = reply?.t;
     if (typeof hub !== 'number' || this.session !== session) return;
+    // Another master: its clock may differ by the sync error between machines, so the old samples go.
+    if (this._clockBy && reply.by !== this._clockBy) this._clockSamples = [];
+    this._clockBy = reply.by;
     const rtt = t1 - t0;
     this._clockSamples.push({ offset: hub + rtt / 2 - (performance.timeOrigin + t1), rtt });
     if (this._clockSamples.length > CLOCK.window) this._clockSamples.shift();
@@ -140,6 +162,20 @@ export class BusClient {
   }
 
   _followClock(session) {
+    // The election (clock/<rank>/<zid> tokens): when the master changes, sample the new one at once.
+    this._clockWatch ??= (() => {
+      const tokens = new Set();
+      let master = null;
+      return this.alive('clock/*/*', (key, alive) => {
+        if (alive) tokens.add(key);
+        else tokens.delete(key);
+        const next = elected(tokens);
+        if (next === master) return;
+        const moved = master !== null;
+        master = next;
+        if (moved && next && this.session) this._followClock(this.session);
+      });
+    })();
     clearTimeout(this._clockTimer);
     this._clockSamples = [];
     this._clockFailures = 0;
@@ -201,7 +237,7 @@ export class BusClient {
     const hello = await fetchHubInfo(this.hub);
     if (hello) {
       this.server = hello.info;
-      // A first estimate from /api/info until the hub/time samples are in.
+      // A first estimate from /api/info until the clock/time samples are in.
       if (!this._clockSamples.length) this._setClock(Date.now() + hello.offset - monoNow(), null, 'http');
     } else if (!this._fixedUrl) console.warn(`[bus] hub ${this.hub} not reachable`);
     return hello?.info ?? null;

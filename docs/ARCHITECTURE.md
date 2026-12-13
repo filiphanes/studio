@@ -21,7 +21,9 @@ Studio Hub is a show-control hub for live productions on a local network, such a
    - an embedded Zenoh router, with in-memory KV storages (one per state domain: the core's, and one per extension added when it is discovered) and an optional REST API;
    - the HTTP server for UI files, `/api/info` and `/files`;
    - the extension manager, which discovers manifests, hot-reloads changes in dev mode and supervises backends with backoff (on-air backends marked `survivesHub` outlive a hub crash and are adopted by the next hub);
-   - persistence to `data/state/` (one CBOR file per extension plus `core.cbor`).
+   - the show file (`hub/show/export`, `hub/show/import`): the saved key space as one JSON document;
+   - the catalog (`catalog/<id>`): the resolved manifest and UI fingerprint of every installed extension and every admitted node, which stations load panels from through the gateway (`/n/<id>/…`); a node discovered on the mesh waits as pending until an operator admits it;
+   - persistence to `data/state/` (one CBOR file per extension plus `core.cbor`; each entry with its write's timestamp, deletions as tombstones for the retention window).
 
    The core does not translate messages. Every client talks Zenoh directly.
 2. **Extensions** ([ext/](../ext/)): one folder each, described by a `manifest.json`. An extension can have:
@@ -49,7 +51,7 @@ Everything that affects a show is **state in KV**, and every station draws from 
 | **Stream** | a key with a verbatim `@` chunk, never stored | `playout/<c>/@meter` |
 | **Service** | queryable endpoint `<ext>/@<op>` that panels call; its session is named by the liveliness token `svc/<name>/<zid>` | `lyrics/@search` |
 
-The manifest schema declares each key. Every key has one writer, its owner (docs/MESH.md "Rule 1"): another client sends a `set/<key>` request, and the owner's SDK ([sdk/node/](../sdk/node/)) checks it against the schema, clamps it, refuses it (400 invalid, 403 `readOnly`, 409 stale `expect`) or applies and writes it, then replies. Nothing refused reaches KV, and the hub writes nothing on a client's behalf. Documents (`layout`, `keymap`, `config`, `timer`, `palette`, `ext`) have no owner and are put directly. A key is state unless it has a verbatim `@` chunk (services, commands, streams: only a key that names the chunk matches it, so no watch or storage of `<ext>/**` sees them; docs/MESH.md "Rule 2") or sits under a bus root (`set/`, `event/`, `svc/`, `hub/`…); state is stored under its own key, by its domain's storage. Persistence is a single mechanism: chosen KV prefixes are written to `data/state/` (one CBOR file per extension plus `core.cbor`), with the changes appended within 20 ms (synced to the disk every 2 s), so a hub that crashes under the on-air engines leaves state that matches what they run.
+The manifest schema declares each key. Every key has one writer, its owner (docs/MESH.md "Rule 1"): another client sends a `set/<key>` request, and the owner's SDK ([sdk/node/](../sdk/node/)) checks it against the schema, clamps it, refuses it (400 invalid, 403 `readOnly`, 409 stale `expect`) or applies and writes it, then replies. Nothing refused reaches KV, and the hub writes nothing on a client's behalf. Documents (`layout`, `keymap`, `config`, `timer`, `palette`, `ext`, `catalog`) have no owner and are put directly. A key is state unless it has a verbatim `@` chunk (services, commands, streams: only a key that names the chunk matches it, so no watch or storage of `<ext>/**` sees them; docs/MESH.md "Rule 2") or sits under a bus root (`set/`, `event/`, `svc/`, `hub/`…); state is stored under its own key, by its domain's storage. Persistence is a single mechanism: chosen KV prefixes are written to `data/state/` (one CBOR file per extension plus `core.cbor`), with the changes appended within 20 ms (synced to the disk every 2 s), so a hub that crashes under the on-air engines leaves state that matches what they run.
 
 ## How extensions connect
 
@@ -61,13 +63,14 @@ The manifest schema declares each key. Every key has one writer, its owner (docs
 - **Selection** is per layout and is never stored in KV.
 - **Cue addresses:** the Rundown replays any parameter, `$command.…` or `$bus.…`. Any new parameter can be used in a cue as soon as it exists.
 - **Links:** an OGraf source field links to any KV key (`"media/main/live#file"`), so whoever owns a value never needs to know about OGraf.
+- **One leader per show:** when several hubs of a show have the same extension, one instance runs it (the lowest `--rank`) and the others stand by with a replica of its keys, taking over when it goes. Output nodes such as gst accept changes only from the current leader.
 
 ## Extensions
 
 - **shell**: Inspector, Channels, Clock, Bus Monitor, KV Browser, Extensions, Web, Commands.
 - **lyrics**, **bible**: presenters. They share a presenter kit in `sdk/node/presenter.js` and [public/presenter.js](../public/presenter.js).
 - **ograf**: an EBU OGraf server with layered renderer pages and the bundled graphics in [files/ograf/](../files/ograf/).
-- **media**: timed media channels, synced across machines through the hub clock (`hub/time`).
+- **media**: timed media channels, synced across machines through the show clock (`clock/time`, served by the elected hub).
 - **rundown**: cue lists that record and replay state.
 - **recorder**: generic capture of KV and bus traffic.
 - **logic**: reactive JS functions over KV values.
@@ -76,15 +79,16 @@ The manifest schema declares each key. Every key has one writer, its owner (docs
 
 ## Live video: playout and gst
 
-- **playout** (Node) holds the operator state: inputs, layers, takes, transitions, tally and audio. From that state it derives three kinds of record:
-  - `gst/producer/*`: source pipelines;
-  - `gst/channel/*`: a `glvideomixer` stage whose layer branches can be added and removed while it runs;
-  - `gst/consumer/*`: output pipelines or screen windows.
+- **playout** (Node) holds the operator state: inputs, layers, takes, transitions, tally and audio. From that state it derives three kinds of record for one engine node (`<node>` is `main` unless `config/playout` names another):
+  - `gst/<node>/producer/*`: source pipelines;
+  - `gst/<node>/channel/*`: a `glvideomixer` stage whose layer branches can be added and removed while it runs;
+  - `gst/<node>/consumer/*`: output pipelines or screen windows.
 - **gst** is a Rust engine ([ext/gst/engine/](../ext/gst/engine/)). It turns each record into its own GStreamer pipeline. It also:
   - reports status in `<key>/status`;
   - publishes meters and loudness;
   - serves RTSP mounts and WHEP previews;
-  - links in the `stromdsp-*` audio elements statically.
+  - links in the `stromdsp-*` audio elements statically;
+  - can run on another machine, as an operating-system service under its own node name ([ext/gst/service/](../ext/gst/service/)).
 
   A take changes a runtime record. Playout never controls GStreamer directly.
 

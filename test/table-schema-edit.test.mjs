@@ -18,7 +18,7 @@ import { cdp, diagnose, freePort, until, wait } from './helpers/browser-harness.
 import { writeState } from './helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
   ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => fs.existsSync(p)) ??
@@ -92,6 +92,9 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     studio.engine.activateTab(tree.id, tab.id);
   })()`);
   const valueOf = async (key) => bus.kv.fetch(key);
+
+  // The owners answer set requests once they run: the edits below go to rundown and playout.
+  for (const id of ['rundown', 'playout']) await until(async () => (await bus.kv.fetch(`ext/${id}/${bus.server.name}`))?.status === 'running', { timeout: 20_000, what: `${id} running` });
 
   // ── KV Browser: a scalar schema field edits inline through the schema control ──
   await activate('shell/kv-browser');

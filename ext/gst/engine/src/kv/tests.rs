@@ -22,3 +22,16 @@ fn a_set_request_may_change_only_the_specs_and_their_runtime_records() {
         assert_eq!(settable(key).map_err(|e| e.0), Err(400), "{key}");
     }
 }
+
+#[test]
+fn node_keys_map_at_the_edge() {
+    assert_eq!(wire_key("main", "gst/producer/a"), "gst/main/producer/a");
+    assert_eq!(wire_key("main", "gst/**"), "gst/main/**");
+    assert_eq!(wire_key("main", "gst/@webrtc/offer"), "gst/main/@webrtc/offer");
+    assert_eq!(wire_key("main", "ext/*"), "ext/*");
+    assert_eq!(wire_key("main", "playout/main/@meter"), "playout/main/@meter");
+    assert_eq!(local_key("main", "gst/main/producer/a/status"), "gst/producer/a/status");
+    assert_eq!(local_key("main", "gst/mainx/status"), "gst/mainx/status");
+    assert_eq!(local_key("video-a", "gst/main/status"), "gst/main/status");
+    assert_eq!(local_key("main", "ext/gst"), "ext/gst");
+}

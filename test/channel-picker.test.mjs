@@ -16,7 +16,7 @@ import { BusClient } from '../public/bus-client.js';
 import { freePort, until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
   ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => fs.existsSync(p)) ??
@@ -55,7 +55,7 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { what: `hub HTTP\n${log}` });
   bus.connect();
   await until(() => bus.status === 'online', { what: 'bus' });
-  for (const ext of ['ograf', 'media']) await until(async () => (await bus.kv.fetch(`ext/${ext}`))?.status === 'running', { what: `${ext} backend` });
+  for (const ext of ['ograf', 'media']) await until(async () => (await bus.kv.fetch(`ext/${ext}/${bus.server.name}`))?.status === 'running', { what: `${ext} backend` });
 
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json()).find((x) => x.type === 'page'), { what: 'CDP page' });
   const ws = new WebSocket(target.webSocketDebuggerUrl);

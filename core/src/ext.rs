@@ -5,12 +5,13 @@
 //!   runtime.rs   how a backend is started (Node/exec)    control.rs     the hub/* queryables
 //!   watch.rs     polling the folder for hot reload
 //!
-//! Nothing an extension declares is copied into KV: browsers read the resolved manifest (/ext/<id>/manifest.json)
-//! once per rev and derive panels, outputs and commands from it plus the status record and the ready tokens.
+//! What an extension declares reaches stations through the catalog (catalog.rs): this manager writes each installed
+//! extension's record (`catalog/<id>`: the resolved manifest and the folder's fingerprint) whenever its folder
+//! changes, and stations derive panels, outputs and commands from it plus the status record and the ready tokens.
 //!
 //! Backends are plain Zenoh clients of the hub router, in any language. Their contract: environment variables
 //! (child_env), the liveliness token svc/<id>/<zid> (its service name) once up, ext/<id>/@shutdown (a put) or stdin EOF to stop,
-//! the queryable ext/<id>/@http for HTTP mounts. KV written here: ext/<id> (the status record everyone reads) and
+//! the queryable ext/<id>/@http for HTTP mounts. KV written here: ext/<id>/<agent> (this agent's status record, merged by readers) and
 //! config/ext/<id> ({ enabled }); read here: config/hub/dev ({ enabled }: dev mode, the hot reload).
 //!
 //! A backend whose manifest says `"survivesHub": true` (it is on air: video, light, display windows) outlives the
@@ -55,8 +56,10 @@ pub struct ExtState {
     pub dir_name: String,
     pub dir_path: PathBuf,
     pub manifest: Manifest,
+    /// Bumped by every rescan and hot reload of the folder; `catalog_rev` is the rev the catalog record was
+    /// last written for.
     pub rev: u64,
-    manifest_json: Option<(u64, Arc<Vec<u8>>)>,
+    catalog_rev: u64,
     sup: Option<Arc<Supervisor>>,
     stdin: Option<ChildStdin>,
     pub status: String,
@@ -83,7 +86,7 @@ pub struct Ext {
     pub st: Mutex<ExtState>,
     /// Orders the enable/start/stop steps of one extension.
     op: tokio::sync::Mutex<()>,
-    /// Serializes writes of ext/<id>; holds the last snapshot number written.
+    /// Serializes writes of ext/<id>/<agent>; holds the last snapshot number written.
     pub_done: tokio::sync::Mutex<u64>,
 }
 
@@ -101,8 +104,7 @@ pub struct Manager {
     pers: Persist,
     /// The extension domains: each extension's storage on `<id>/**`.
     domains: crate::router::Domains,
-    /// Every extension's rev at discovery: the hub's start time, so revs never repeat across hub runs.
-    first_rev: u64,
+    catalog: Arc<crate::catalog::Catalog>,
     files_secret: [u8; 32],
     exts: Mutex<HashMap<String, Arc<Ext>>>,
     shutting_down: Mutex<bool>,
@@ -120,7 +122,7 @@ fn now_ms() -> u64 {
 }
 
 impl Manager {
-    pub fn new(cfg: Arc<Config>, kv: Kv, pers: Persist, domains: crate::router::Domains) -> Arc<Self> {
+    pub fn new(cfg: Arc<Config>, kv: Kv, pers: Persist, domains: crate::router::Domains, catalog: Arc<crate::catalog::Catalog>) -> Arc<Self> {
         let mut secret = [0u8; 32];
         rand::fill(&mut secret);
         let session = kv.session.clone();
@@ -130,7 +132,7 @@ impl Manager {
             session,
             pers,
             domains,
-            first_rev: now_ms(),
+            catalog,
             files_secret: secret,
             exts: Mutex::new(HashMap::new()),
             shutting_down: Mutex::new(false),
@@ -345,8 +347,8 @@ impl Manager {
                             dir_name: rec.dir_name,
                             dir_path: rec.dir_path,
                             manifest: rec.manifest,
-                            rev: self.first_rev,
-                            manifest_json: None,
+                            rev: 1,
+                            catalog_rev: 0,
                             sup: None,
                             stdin: None,
                             status: "stopped".into(),
@@ -376,10 +378,16 @@ impl Manager {
             self.rebuild_routes();
             // Under pub_done, so a status write already in flight lands before the deletion, never after it.
             let _g = ext.pub_done.lock().await;
-            let _ = self.kv.delete(&format!("ext/{}", ext.id)).await;
+            let _ = self.kv.delete(&self.status_key(&ext.id)).await;
+            self.catalog.remove_local(&ext.id).await;
             info!("extension removed: {}", ext.id);
         }
         all.sort_by(|a, b| a.id.cmp(&b.id));
+        // Every domain's storage at once, before the extensions start one after the other (Domains::ensure). An
+        // agent at a remote site stores none: it reads the venue's.
+        if !self.cfg.remote() {
+            self.domains.ensure_all(all.iter().map(|e| e.id.clone())).await;
+        }
         for ext in all {
             self.apply(&ext, restart).await;
         }
@@ -409,17 +417,23 @@ impl Manager {
             return;
         }
         let man = ext.st.lock().unwrap().manifest.clone();
-        // Its domain's storage first: its saved keys go back into it, and its backend writes there.
-        if let Err(e) = self.domains.ensure(&ext.id).await {
-            error!("extension {}: {e}", ext.id);
+        // Its domain's storage first: its saved keys go back into it, and its backend writes there. An agent at a
+        // remote site (docs/MESH.md "Sites") holds operators only: no storage, no saved state and no backend here.
+        let remote = self.cfg.remote();
+        if !remote {
+            if let Err(e) = self.domains.ensure(&ext.id).await {
+                error!("extension {}: {e}", ext.id);
+            }
+            self.pers.register(&ext.id, man.ephemeral_patterns(&ext.id));
+            self.pers.restore(&ext.id).await;
         }
-        self.pers.register(&ext.id, man.ephemeral_patterns(&ext.id));
-        self.pers.restore(&ext.id).await;
         for issue in man.declaration_issues(&ext.id) {
             warn!("extension {}: {issue}", ext.id);
         }
         if self.refresh_enabled(ext).await {
-            if man.has_backend() {
+            if man.has_backend() && remote {
+                ext.st.lock().unwrap().status = "remote".into();
+            } else if man.has_backend() {
                 let sup = ext.st.lock().unwrap().sup.clone();
                 if restart && sup.as_ref().is_some_and(|s| s.running()) {
                     self.stop(ext).await;
@@ -438,15 +452,14 @@ impl Manager {
         self.publish(ext).await;
     }
 
-    // ───────────────────────── the status record ext/<id> ─────────────────────────
+    // ───────────────────────── the status record ext/<id>/<agent> ─────────────────────────
 
-    /// The ext/<id> record: the backend's dynamic state (the static manifest is served over HTTP).
+    /// The ext/<id>/<agent> record: the backend's dynamic state (the static manifest is served over HTTP).
     fn info_locked(st: &ExtState) -> Value {
         let mut rec = Map::new();
         rec.insert("enabled".into(), json!(st.enabled));
         rec.insert("status".into(), json!(st.status));
         rec.insert("restarts".into(), json!(st.sup.as_ref().map(|s| s.restarts()).unwrap_or(0)));
-        rec.insert("rev".into(), json!(st.rev));
         if st.pid != 0 {
             rec.insert("pid".into(), json!(st.pid));
         }
@@ -470,9 +483,29 @@ impl Manager {
         snap
     }
 
+    /// `ext/<id>/<agent>`: this agent's status of an extension. Every agent of a show runs its own instance (or
+    /// none, at a remote site), so each writes a record of its own; readers merge them (public/extensions.js).
+    fn status_key(&self, id: &str) -> String {
+        format!("ext/{id}/{}", self.cfg.name)
+    }
+
     pub async fn publish(&self, ext: &Arc<Ext>) {
         let (seq, rec) = self.snapshot(ext);
+        self.write_catalog(ext).await;
         self.write_status(ext, seq, rec).await;
+    }
+
+    /// The catalog record, when the folder changed since it was last written (a rescan or a hot reload bumps rev).
+    async fn write_catalog(&self, ext: &Arc<Ext>) {
+        let (rev, dir, man) = {
+            let st = ext.st.lock().unwrap();
+            if st.catalog_rev == st.rev {
+                return;
+            }
+            (st.rev, st.dir_path.clone(), st.manifest.clone())
+        };
+        self.catalog.publish_local(&ext.id, &dir, &man).await;
+        ext.st.lock().unwrap().catalog_rev = rev;
     }
 
     /// Writes one snapshot. Writes of the same extension are serialized and an older record is dropped; a removed
@@ -486,8 +519,9 @@ impl Manager {
         if !current {
             return;
         }
-        if let Err(e) = self.kv.put(&format!("ext/{}", ext.id), &rec).await {
-            warn!("could not write ext/{}: {e}", ext.id);
+        let key = self.status_key(&ext.id);
+        if let Err(e) = self.kv.put(&key, &rec).await {
+            warn!("could not write {key}: {e}");
             return;
         }
         *done = seq;
@@ -528,31 +562,6 @@ impl Manager {
         let ext = self.exts.lock().unwrap().get(id).cloned()?;
         let st = ext.st.lock().unwrap();
         Some((st.dir_path.clone(), st.manifest.backend_entry.clone()))
-    }
-
-    /// /ext/<id>/manifest.json: the file as written, plus "panels" and "locales" resolved from the folder. Cached
-    /// per rev.
-    pub fn manifest_json(&self, id: &str) -> Option<Arc<Vec<u8>>> {
-        let ext = self.exts.lock().unwrap().get(id).cloned()?;
-        let (dir, rev, man) = {
-            let st = ext.st.lock().unwrap();
-            if let Some((r, body)) = &st.manifest_json {
-                if *r == st.rev {
-                    return Some(body.clone());
-                }
-            }
-            (st.dir_path.clone(), st.rev, st.manifest.clone())
-        };
-        let raw = std::fs::read(dir.join("manifest.json")).ok()?;
-        let mut doc: Map<String, Value> = serde_json::from_slice(&raw).ok()?;
-        doc.insert("panels".into(), Value::Array(man.panels(&dir)));
-        doc.insert("locales".into(), json!(manifest::locale_langs(&dir)));
-        let body = Arc::new(serde_json::to_vec(&doc).ok()?);
-        let mut st = ext.st.lock().unwrap();
-        if st.rev == rev {
-            st.manifest_json = Some((rev, body.clone()));
-        }
-        Some(body)
     }
 
     // ───────────────────────── operations (control.rs and hot reload) ─────────────────────────
@@ -782,8 +791,11 @@ impl Manager {
                 if let Some(m) = m5.upgrade() {
                     let s = m.session.clone();
                     let key = format!("ext/{}/@shutdown", e5.id);
+                    // Every instance of the extension in the show hears the put: it names this one (its pid and this
+                    // agent's name, which it got as STUDIO_NAME).
+                    let target = json!({ "pid": e5.st.lock().unwrap().pid, "agent": m.cfg.name }).to_string();
                     tokio::spawn(async move {
-                        let _ = s.put(key, "null").encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await;
+                        let _ = s.put(key, target).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await;
                     });
                 }
                 e5.st.lock().unwrap().stdin = None; // closing stdin: EOF tells the backend to stop
@@ -818,10 +830,13 @@ impl Manager {
             ("STUDIO_FILES_TOKEN".into(), self.files_token(&ext.id)),
             ("STUDIO_HTTP_URL".into(), format!("http://127.0.0.1:{}", c.port)),
             ("STUDIO_HOME".into(), c.home.to_string_lossy().into_owned()),
+            // The agent's name (a shutdown put names it) and rank (the backend's place in its leader election).
+            ("STUDIO_NAME".into(), c.name.clone()),
+            ("STUDIO_RANK".into(), c.rank.to_string()),
         ]);
         if man.survives_hub() {
             // Keep running on stdin EOF (the hub died; the next one adopts this process) and write the read-only
-            // outputs again when a new hub's storage appears (its svc/studio-hub/<zid> token).
+            // outputs again when a new hub's storage appears (its svc/studio-agent/<zid> token).
             env.push(("STUDIO_SURVIVE_HUB".into(), "1".into()));
         }
         env

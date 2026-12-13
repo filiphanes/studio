@@ -45,7 +45,7 @@ export async function startStation(t, { seed, prefix, layout, width = 1720, heig
     if (ready) {
       await ready(bus, hub);
     } else {
-      await until(async () => (await bus.kv.fetch('ext/playout').catch(() => null))?.enabled === true, { timeout: 20_000, what: 'playout enabled' });
+      await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 20_000, what: 'playout running' });
     }
     profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
     const debugPort = await freePort();

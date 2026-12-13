@@ -57,6 +57,11 @@ use crate::webrtc;
 pub enum Input {
     Kv(Event),
     Owner(Event),
+    /// Whether an instance of an owner leads (its leader tokens, fence.rs): a leading owner is never idle.
+    Leading {
+        owner: String,
+        leading: bool,
+    },
     Pipeline {
         unit: UnitKey,
         generation: u64,
@@ -92,6 +97,7 @@ impl Input {
                 change.key.clone()
             }
             Self::Kv(event) | Self::Owner(event) => format!("{event:?}"),
+            Self::Leading { owner, leading } => format!("lead/{owner}: {leading}"),
             Self::Pipeline { unit, message, .. } => {
                 let kind = match message {
                     PipelineMessage::State(_) => "state",
@@ -580,7 +586,14 @@ impl Engine {
                     "one initial replay handed to the engine"
                 );
             }
-            Input::Owner(event) => self.owner_record(event).await,
+            Input::Owner(event) => {
+                owner::track(&mut self.owners, event);
+                self.owners_changed();
+            }
+            Input::Leading { owner, leading } => {
+                self.owners.set_leading(&owner, leading);
+                self.owners_changed();
+            }
             Input::InitialReplayComplete => {
                 tracing::info!(units = self.units.len(), "initial replay complete");
                 if let Some(ready) = ready.take() {
@@ -1562,8 +1575,8 @@ impl Engine {
 
     // ---- owners -----------------------------------------------------------------------------------------
 
-    async fn owner_record(&mut self, event: Event) {
-        owner::track(&mut self.owners, event);
+    /// Idles the units of owners that went idle and starts those of owners that came back.
+    fn owners_changed(&mut self) {
         let keys: Vec<UnitKey> = self.units.keys().cloned().collect();
         for key in keys {
             let Some(unit) = self.units.get(&key) else {

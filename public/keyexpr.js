@@ -130,7 +130,7 @@ const DOCUMENT_ROOTS = new Set(['layout', 'keymap', 'config', 'timer', 'palette'
  * The core's state domains, each held by its own storage (core/src/router.rs CORE_DOMAINS); every extension's
  * id is a domain too. A reader of all state watches each domain (`<domain>/**`), never `**`.
  */
-export const CORE_DOMAINS = ['layout', 'keymap', 'config', 'channel', 'timer', 'palette', 'ext'];
+export const CORE_DOMAINS = ['layout', 'keymap', 'config', 'channel', 'timer', 'palette', 'ext', 'catalog'];
 
 /**
  * The extension that owns a KV key, or null for a document: `<ext>` for `<ext>/…` and for its channels

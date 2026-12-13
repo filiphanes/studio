@@ -18,7 +18,7 @@ import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs
 import { standIn } from '../../../test/helpers/owner.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 
 
@@ -83,7 +83,7 @@ async function hubWithLogic(t) {
     bus.close();
     await hub.stop();
   });
-  await until(async () => (await bus.kv.fetch('ext/logic'))?.status === 'running', { what: `logic backend\n${hub.logs()}` });
+  await until(async () => (await bus.kv.fetch(`ext/logic/${bus.server.name}`))?.status === 'running', { what: `logic backend\n${hub.logs()}` });
   return { hub, bus };
 }
 

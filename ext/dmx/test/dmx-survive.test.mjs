@@ -3,7 +3,7 @@
  * hub restores the state it saved, which must already hold that cue (the hub saves a change within milliseconds,
  * not seconds), so the restore does not move the engine back to the cue before.
  *
- *   node ext/dmx/install.mjs && node --test ext/dmx/test/dmx-survive.test.mjs   (HUB_BIN=dist/studio-hub by default)
+ *   node ext/dmx/install.mjs && node --test ext/dmx/test/dmx-survive.test.mjs   (HUB_BIN=dist/studio-agent by default)
  */
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';

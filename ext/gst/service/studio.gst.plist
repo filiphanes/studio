@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  launchd agent: the gst engine as one node of a show, outside any agent (docs/MESH.md "Local launch").
+  Edit the paths and STUDIO_GST_NODE, copy to ~/Library/LaunchAgents/studio.gst.plist and load it:
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/studio.gst.plist
+  A user agent (not a system daemon) runs in the login session, so screen outputs can open their windows.
+  The agent on this machine (studio-agent) keeps the gst extension disabled, so it does not start a second engine.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>studio.gst</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Applications/Studio/ext/gst/bin/darwin-arm64/gst-host</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>STUDIO_ZENOH_URL</key>
+    <string>tcp/127.0.0.1:7447</string>
+    <key>STUDIO_GST_NODE</key>
+    <string>video-a</string>
+    <key>STUDIO_NAMESPACE</key>
+    <string></string>
+    <key>STUDIO_SURVIVE_HUB</key>
+    <string>1</string>
+    <key>RUST_LOG</key>
+    <string>info</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardErrorPath</key>
+  <string>/tmp/studio-gst.log</string>
+</dict>
+</plist>

@@ -2,28 +2,51 @@ use super::*;
 
 #[test]
 fn config_defaults() {
-    assert_eq!(parse_config(""), EngineConfig::default());
-    assert_eq!(parse_config("not json"), EngineConfig::default());
-    assert_eq!(parse_config(r#"{"id":"gst"}"#), EngineConfig::default());
+    assert_eq!(parse_config("", None), EngineConfig::default());
+    assert_eq!(parse_config("not json", None), EngineConfig::default());
+    assert_eq!(parse_config(r#"{"id":"gst"}"#, None), EngineConfig::default());
 }
 
 #[test]
 fn config_reads_rtsp_port() {
     let json = r#"{"id":"gst","config":{"rtspPort":9554,"more":"ignored"}}"#;
     assert_eq!(
-        parse_config(json),
+        parse_config(json, None),
         EngineConfig {
             rtsp_port: 9554,
             transport_drift: false,
+            node: "main".into(),
         }
     );
     // The drift check is opt-in.
     let json = r#"{"config":{"rtspPort":8554,"transportDrift":true}}"#;
-    let config = parse_config(json);
+    let config = parse_config(json, None);
     assert!(config.transport_drift);
     // Odd values fall back per field instead of failing the whole record.
     let json = r#"{"config":{"rtspPort":"8554","transportDrift":"yes"}}"#;
-    assert_eq!(parse_config(json), EngineConfig::default());
+    assert_eq!(parse_config(json, None), EngineConfig::default());
+}
+
+#[test]
+fn config_names_the_node() {
+    let json = r#"{"config":{"node":"video-a"}}"#;
+    assert_eq!(parse_config(json, None).node, "video-a");
+    // The environment wins: a service names its node without editing the manifest.
+    assert_eq!(parse_config(json, Some("video-b")).node, "video-b");
+    assert_eq!(parse_config("", Some("")).node, "main");
+    for bad in ["a/b", "*", "@x", "a b", ""] {
+        assert_eq!(parse_config(&format!(r#"{{"config":{{"node":"{bad}"}}}}"#), None).node, "main", "{bad}");
+    }
+}
+
+#[test]
+fn a_shutdown_names_its_process() {
+    let put = br#"{"pid":42,"agent":"stage-left"}"#;
+    assert!(shutdown_is_mine(put, 42, Some("stage-left")));
+    assert!(!shutdown_is_mine(put, 43, Some("stage-left")), "another pid");
+    assert!(!shutdown_is_mine(put, 42, Some("stage-right")), "another machine");
+    assert!(!shutdown_is_mine(put, 42, None), "an engine no agent started (a service)");
+    assert!(!shutdown_is_mine(b"null", 42, Some("stage-left")));
 }
 
 #[test]

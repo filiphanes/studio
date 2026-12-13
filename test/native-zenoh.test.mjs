@@ -3,7 +3,7 @@
  * larger than a batch (fragments), queries both ways, liveliness, the KV storage and the full bus (BusClient on
  * the native session). Plus the key expression intersection its local dispatch uses.
  *
- *   HUB_BIN=dist/studio-hub node --test test/native-zenoh.test.mjs
+ *   HUB_BIN=dist/studio-agent node --test test/native-zenoh.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -23,7 +23,7 @@ import { NativeSession as Session } from '../public/zenoh-native/session.js';
 import { until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const td = new TextDecoder();
 
 function freeTcpPort() {
@@ -170,8 +170,8 @@ test('a key is state unless it is a command, has a verbatim chunk or is under a 
     ['playout/main/@meter', 'bus'],
     ['set/lyrics/index', 'bus'],
     ['event/lyrics/renamed', 'bus'],
-    ['svc/studio-hub/1', 'bus'],
-    ['hub/time', 'bus'],
+    ['svc/studio-agent/1', 'bus'],
+    ['clock/time', 'bus'],
     ['kv/lyrics/index', 'bus'],
   ]) {
     assert.equal(keyKind(key), kind, key);
@@ -329,7 +329,7 @@ test('the full bus on native sessions: publish, request, serve, tokens and KV be
   const stop = b.serve('n/add', ({ x, y }) => x + y);
   await stop.ready;
   assert.equal(await a.request('n/add', { x: 2, y: 3 }), 5);
-  assert.equal(await a.request('hub/time', null).then((v) => typeof v), 'number');
+  assert.equal(await a.request('clock/time', null).then((v) => typeof v.t), 'number');
   await assert.rejects(a.request('n/none', null, { timeout: 1000 }), (err) => err.code === 503);
 
   const events = [];

@@ -9,7 +9,7 @@ import { parseLink } from '@studio/link';
 import { copyText } from '@studio/ui-kit';
 import { dataKey, linkKey, paramKey, watchRenderers, watchRendererState } from './state.js';
 
-export const RENDERER_PAGE = '/ext/ograf/renderer.html';
+export const RENDERER_PAGE = '/n/ograf/renderer.html';
 
 /** Sources of a renderer state, sorted bottom → top by their layer number (state.js assembleRenderer). */
 export const sourcesOf = (state) => state?.layers ?? [];

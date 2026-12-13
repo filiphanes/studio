@@ -62,7 +62,7 @@ test('normalizePlan accepts a plan and drops malformed items', () => {
   const plan = normalizePlan({
     startDelayMs: 900,
     items: [
-      { id: 'stage', name: 'Stage', url: '/ext/ograf/renderer.html?renderer=stage', screen: stage, mode: 'fullscreen', browser: 'edge', auto: true },
+      { id: 'stage', name: 'Stage', url: '/n/ograf/renderer.html?renderer=stage', screen: stage, mode: 'fullscreen', browser: 'edge', auto: true },
       { id: 'stage', name: 'duplicate id is kept; the backend handles keying' },
       { name: 'no id' },
       null,

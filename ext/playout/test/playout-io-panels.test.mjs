@@ -4,7 +4,7 @@
  * valid `playout/input/<i>` record, editing it writes the field, and the output toggle writes the `on` key (on by a
  * press, off by a press-and-hold). Zero console errors is part of the acceptance.
  *
- *   HUB_BIN=dist/studio-hub CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
+ *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
  *     node --test ext/playout/test/playout-io-panels.test.mjs
  */
 import assert from 'node:assert/strict';
@@ -126,7 +126,7 @@ test(
       return null;
     }, { timeout: 10_000, what: 'the page input record' });
     assert.equal(pageInput.rec.kind, 'page');
-    assert.match(pageInput.rec.pageUrl, /\/ext\/ograf\/renderer\.html\?renderer=main$/);
+    assert.match(pageInput.rec.pageUrl, /\/n\/ograf\/renderer\.html\?renderer=main$/);
     assert.equal(pageInput.rec.width, 1920, 'the renderer channel size becomes the browser viewport');
     assert.equal(pageInput.rec.height, 1080);
     assert.equal(pageInput.rec.frameRate, 50);

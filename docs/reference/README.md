@@ -5,7 +5,7 @@ The interface of each extension (its parameters, channels, commands and events),
 
 | Extension | Description |
 | --- | --- |
-| [Bible](bible.md) | Bible verse presenter built on web-overlays' static/bible data: 8 local translations, reference parsing ("Jn 3,16-18"), full-text search via the prebuilt binary inverted index, parallel translation, and an OBS output page at /ext/bible/output.html. |
+| [Bible](bible.md) | Bible verse presenter built on web-overlays' static/bible data: 8 local translations, reference parsing ("Jn 3,16-18"), full-text search via the prebuilt binary inverted index, parallel translation, and an OBS output page at /n/bible/output.html. |
 | [Chat](chat.md) | Operator chat shared by every station on the hub: one persistent message history, a live panel and a held clear. |
 | [Displays](displays.md) | Full-screen browser windows on chosen displays of the hub machine; windows checked Auto open when the hub starts. The backend reads the hub's real displays and places each window exactly in Chromium; Safari and Firefox open normal windows with best-effort placement. |
 | [DMX Lighting](dmx.md) | Lighting control: fixtures, groups, presets, cuelists and effects compiled into a DMX engine that sends Art-Net and sACN. The C backend dmx-host (zenoh-pico) is built with node ext/dmx/install.mjs and stays off until an operator enables it. |

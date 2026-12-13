@@ -10,13 +10,18 @@
 //! (`devices.rs`) and `gst/status` (`probe.rs`) complete the engine.
 //!
 //! It is a Zenoh client of the hub's router (STUDIO_ZENOH_URL). It writes `gst/status` and `gst/devices`, watches
-//! the owners' status records (`ext/<id>`, idling their units), serves the `gst` service's WebRTC queryables and
+//! the owners' status records (`ext/<id>/<agent>`, idling their units), serves the `gst` service's WebRTC queryables and
 //! RTSP work, declares its service token `svc/gst/<session zid>` (its ready signal) once every initial replay (the owners and the
 //! three spec namespaces) is in its queue, and exits cleanly on a put to `ext/gst/@shutdown` or stdin EOF with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
 //!
 //! The manifest says `"survivesHub": true`, so the hub sets STUDIO_SURVIVE_HUB=1: then stdin EOF (the hub died) does
 //! not stop the engine. The programme stays on air, the session reconnects to the next hub, which adopts this
 //! process, and the engine writes its keys again into that hub's storage (`kv::follow_hub`).
+//!
+//! The engine is one node of a show (docs/MESH.md "Several instances"): its keys are `gst/<node>/…` on the bus, with
+//! the node from STUDIO_GST_NODE, else `config.node`, else `main`. Inside the engine every key is node-relative
+//! (`gst/producer/<id>`); `kv::Bus` maps them at the edge. Run as an operating-system service, it is started with the
+//! local agent's endpoint, its node name and STUDIO_SURVIVE_HUB=1 (`ext/gst/service/`).
 //!
 //! A screen output's window (`screen.rs`) is an AppKit window on macOS, and AppKit runs on the main thread, so
 //! there `main` runs the NSApplication event loop and the engine runs on a thread of its own, which ends the
@@ -28,6 +33,7 @@ mod consumer;
 mod devices;
 mod domain;
 mod easing;
+mod fence;
 mod engine_context;
 mod gl;
 mod holds;
@@ -71,21 +77,43 @@ struct EngineConfig {
     /// Re-seek a producer whose pipeline drifts from its transport record (off by default: a show does not want
     /// a playback jump from a late position query).
     transport_drift: bool,
+    /// This instance's node name: its keys are `gst/<node>/…` (docs/MESH.md "Several instances").
+    node: String,
 }
+
+/// The node name when neither `STUDIO_GST_NODE` nor `config.node` names one.
+const DEFAULT_NODE: &str = "main";
 
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
             rtsp_port: 8554,
             transport_drift: false,
+            node: DEFAULT_NODE.to_string(),
         }
     }
 }
 
-/// Parses `config.rtspPort`, `config.gpu` and `config.transportDrift` out of the `STUDIO_EXTENSION` JSON.
-fn parse_config(extension_json: &str) -> EngineConfig {
+/// Whether `name` can be a node name: one key chunk, not a verbatim (`@`) or wildcard one.
+fn valid_node(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('@') && !name.chars().any(|c| matches!(c, '/' | '*' | '$' | '?' | '#') || c.is_whitespace())
+}
+
+/// Parses `config.rtspPort`, `config.transportDrift` and `config.node` out of the `STUDIO_EXTENSION` JSON; the
+/// environment's `STUDIO_GST_NODE` (`env_node`) names the node before `config.node` does. An invalid name is
+/// ignored with a warning.
+fn parse_config(extension_json: &str, env_node: Option<&str>) -> EngineConfig {
     let mut config = EngineConfig::default();
-    let Ok(info) = serde_json::from_str::<ExtensionInfo>(extension_json) else {
+    let info = serde_json::from_str::<ExtensionInfo>(extension_json).ok();
+    let named = env_node.filter(|n| !n.is_empty()).or_else(|| info.as_ref().and_then(|i| i.config.get("node")).and_then(serde_json::Value::as_str));
+    if let Some(name) = named {
+        if valid_node(name) {
+            config.node = name.to_string();
+        } else {
+            tracing::warn!(node = name, "not a valid node name (one key chunk); using {DEFAULT_NODE}");
+        }
+    }
+    let Some(info) = info else {
         return config;
     };
     if let Some(port) = info
@@ -135,11 +163,31 @@ fn spawn_watch(
     });
 }
 
-/// Waits for the hub's put on `ext/gst/@shutdown` or for stdin to hit EOF (the hub is gone); either
-/// way the caller tears down and exits at once. With STUDIO_SURVIVE_HUB=1 stdin EOF is only logged: the engine
+/// The zid of another engine holding this node's name (`gst/<node>/@engine/<zid>`), if any.
+async fn node_holder(bus: &kv::Bus) -> Option<String> {
+    let replies = bus.session.liveliness().get(bus.wire("gst/@engine/*")).timeout(std::time::Duration::from_secs(2)).await.ok()?;
+    while let Ok(reply) = replies.recv_async().await {
+        if let Ok(token) = reply.result() {
+            return token.key_expr().as_str().rsplit('/').next().map(str::to_string);
+        }
+    }
+    None
+}
+
+/// Whether a put on `ext/gst/@shutdown` is meant for this process: `{ pid, agent }` names it by its pid and its
+/// agent's name (STUDIO_NAME). Every engine of the show hears the put; another machine's engine ignores it.
+fn shutdown_is_mine(payload: &[u8], pid: u32, agent: Option<&str>) -> bool {
+    let Ok(target) = serde_json::from_slice::<serde_json::Value>(payload) else { return false };
+    target.get("pid").and_then(serde_json::Value::as_u64) == Some(u64::from(pid))
+        && agent.is_some_and(|name| target.get("agent").and_then(serde_json::Value::as_str) == Some(name))
+}
+
+/// Waits for the hub's put on `ext/gst/@shutdown` naming this process, or for stdin to hit EOF (the hub is gone);
+/// either way the caller tears down and exits at once. With STUDIO_SURVIVE_HUB=1 stdin EOF is only logged: the engine
 /// keeps its pipelines running until a hub asks it to stop.
 async fn wait_for_shutdown(bus: &kv::Bus) -> anyhow::Result<()> {
     let survives = std::env::var("STUDIO_SURVIVE_HUB").is_ok_and(|v| v == "1");
+    let agent = std::env::var("STUDIO_NAME").ok();
     let shutdown = bus
         .session
         .declare_subscriber(format!("ext/{EXT_ID}/@shutdown"))
@@ -165,13 +213,23 @@ async fn wait_for_shutdown(bus: &kv::Bus) -> anyhow::Result<()> {
         }
         tracing::info!("stdin closed (the hub is gone)");
     };
-    tokio::select! {
-        message = shutdown.recv_async() => {
-            match message {
-                Ok(sample) => tracing::info!(key = %sample.key_expr(), "shutdown requested"),
-                Err(_) => tracing::warn!("ext/gst/@shutdown subscription closed"),
+    let asked = async {
+        loop {
+            match shutdown.recv_async().await {
+                Ok(sample) if shutdown_is_mine(&sample.payload().to_bytes(), std::process::id(), agent.as_deref()) => {
+                    tracing::info!(key = %sample.key_expr(), "shutdown requested");
+                    return;
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    tracing::warn!("ext/gst/@shutdown subscription closed");
+                    return;
+                }
             }
         }
+    };
+    tokio::select! {
+        () = asked => {}
         () = hub_gone => {}
     }
     Ok(())
@@ -281,12 +339,27 @@ fn spawn_domain_watch(
 async fn engine_main() -> anyhow::Result<()> {
     let zenoh_url = std::env::var("STUDIO_ZENOH_URL")
         .context("STUDIO_ZENOH_URL is not set (the hub always passes it to a backend)")?;
-    let config = parse_config(&std::env::var("STUDIO_EXTENSION").unwrap_or_default());
-    tracing::info!(zenoh = %zenoh_url, rtsp_port = config.rtsp_port, transport_drift = config.transport_drift, "gst-host starting");
+    let config = parse_config(&std::env::var("STUDIO_EXTENSION").unwrap_or_default(), std::env::var("STUDIO_GST_NODE").ok().as_deref());
+    tracing::info!(zenoh = %zenoh_url, node = %config.node, rtsp_port = config.rtsp_port, transport_drift = config.transport_drift, "gst-host starting");
 
-    let bus = kv::Bus::open(&zenoh_url)
+    let bus = kv::Bus::open(&zenoh_url, &config.node)
         .await
         .with_context(|| format!("cannot connect to the hub's Zenoh router at {zenoh_url}"))?;
+
+    // One engine per node name (docs/MESH.md "Several instances"). Every agent of a show reads the same
+    // config/ext/gst, so enabling gst starts an engine on each machine that has it: the first to hold the name runs
+    // it, and one that finds the name taken stays inert until it is stopped, instead of writing the same keys.
+    let engine_token = bus.wire(&format!("gst/@engine/{}", bus.session.zid()));
+    if let Some(other) = node_holder(&bus).await {
+        tracing::error!(node = %config.node, other = %other, "node {} already runs on another engine; this one stays inert (give it another name: STUDIO_GST_NODE or config.node)", config.node);
+        return wait_for_shutdown(&bus).await;
+    }
+    let _engine_token = bus
+        .session
+        .liveliness()
+        .declare_token(&engine_token)
+        .await
+        .map_err(|err| anyhow::anyhow!("cannot declare {engine_token}: {err}"))?;
 
     // The WHEP service: playout's HTTP mount forwards a viewer's SDP offer here, and the
     // engine publishes each running Consumer's tees so a session can attach to it. Starting before the
@@ -319,7 +392,9 @@ async fn engine_main() -> anyhow::Result<()> {
     // owners' status records, the bus messages of its pipelines, its retry timers, the transport ticks and the
     // shutdown. Owners come first: no unit of an idle owner starts before the engine knows it is idle.
     let (input_tx, input_rx) = mpsc::unbounded_channel();
-    spawn_domain_watch(bus.clone(), "ext/*", input_tx.clone(), true)
+    // The leader tokens first: an owner that leads somewhere is never idle, whatever its `ext/<id>/<agent>` records say.
+    let leaders = fence::Leaders::follow(&bus, input_tx.clone()).await?;
+    spawn_domain_watch(bus.clone(), "ext/*/*", input_tx.clone(), true)
         .await
         .context("the watch of the owners' status records ended before its replay")?;
     let mut replays = Vec::new();
@@ -337,11 +412,11 @@ async fn engine_main() -> anyhow::Result<()> {
             .context("a spec watch ended before its replay")?;
     }
     // The desired state is the engine's to write: other clients ask on set/gst/** (kv::serve_set), and the
-    // spec watches above apply what it writes.
+    // spec watches above apply what it writes. A controller's request counts only from its leader (fence.rs).
     tokio::spawn({
         let bus = bus.clone();
         async move {
-            if let Err(err) = kv::serve_set(bus).await {
+            if let Err(err) = kv::serve_set(bus, leaders).await {
                 tracing::error!(%err, "the set/gst/** queryable stopped; exiting so the hub restarts the engine");
                 std::process::exit(1);
             }
@@ -413,7 +488,7 @@ async fn engine_main() -> anyhow::Result<()> {
         // The keys this engine serves, at svc/gst/<zid>/@endpoints: a router lists no queryable on a verbatim
         // chunk (gst/@webrtc/offer), so the service names them itself.
         let list_key = format!("{key}/@endpoints");
-        let list = serde_json::json!([webrtc::OFFER_SUBJECT, webrtc::CLOSE_SUBJECT, "set/gst/**"]).to_string();
+        let list = serde_json::json!([ready_bus.wire(webrtc::OFFER_SUBJECT), ready_bus.wire(webrtc::CLOSE_SUBJECT), format!("set/{}", ready_bus.wire("gst/**"))]).to_string();
         let reply_key = list_key.clone();
         let endpoints = ready_bus
             .session

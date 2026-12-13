@@ -2,13 +2,14 @@
  * The hub's saved state (`data/state/<owner>.cbor`, see core/src/persist.rs and core/src/cbor.rs) for tests:
  * `writeState` seeds a home before the hub starts, `readState` reads what it saved after it stopped.
  *
- * A file is a CBOR sequence: `["studio-state", 3]`, then `[key, value bytes | null]` entries replayed in order.
- * Values are JSON text.
+ * A file is a CBOR sequence: `["studio-state", 4]`, then `[key, value bytes | null, timestamp bytes]` entries
+ * replayed in order (null: a tombstone). Values are JSON text. A timestamp is the NTP64 time (8 bytes, big-endian:
+ * seconds since 1970 << 32 plus the fraction), then the writer's id (1–16 little-endian bytes, not zero).
  */
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
-const FORMAT = 3;
+const FORMAT = 4;
 const MAGIC = 'studio-state';
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
@@ -39,8 +40,17 @@ function text(out, s) {
   out.push(b);
 }
 
-/** Seeds `<home>/data/state/` with `kv` (key → JSON value). */
+/** A timestamp's bytes: `ms` since 1970 by writer 1. */
+export function stateTimestamp(ms = Date.now()) {
+  const b = Buffer.alloc(9);
+  b.writeBigUInt64BE((BigInt(Math.floor(ms)) << 32n) / 1000n);
+  b[8] = 1;
+  return b;
+}
+
+/** Seeds `<home>/data/state/` with `kv` (key → JSON value), written now. */
 export async function writeState(home, kv) {
+  const ts = stateTimestamp();
   const files = new Map();
   for (const [key, value] of Object.entries(kv)) {
     const owner = stateOwner(key);
@@ -51,11 +61,13 @@ export async function writeState(home, kv) {
       files.set(owner, out);
     }
     const out = files.get(owner);
-    out.push(Buffer.from([0x82]));
+    out.push(Buffer.from([0x83]));
     text(out, key);
     const bytes = Buffer.from(JSON.stringify(value), 'utf8');
     head(out, 2, bytes.length);
     out.push(bytes);
+    head(out, 2, ts.length);
+    out.push(ts);
   }
   const dir = path.join(home, 'data', 'state');
   await fsp.mkdir(dir, { recursive: true });
@@ -86,12 +98,13 @@ export async function readState(home) {
     };
     if (buf[pos++] !== 0x82 || str(3).toString() !== MAGIC || len(0) !== FORMAT) throw new Error(`${name}: not a format ${FORMAT} state file`);
     while (pos < buf.length) {
-      if (buf[pos++] !== 0x82) throw new Error(`${name}: unexpected CBOR item at ${pos - 1}`);
+      if (buf[pos++] !== 0x83) throw new Error(`${name}: unexpected CBOR item at ${pos - 1}`);
       const key = str(3).toString();
       if (buf[pos] === 0xf6) {
         pos++;
         delete kv[key];
       } else kv[key] = JSON.parse(str(2).toString());
+      str(2);
     }
   }
   return kv;

@@ -9,7 +9,7 @@ members = [".", "release"]
 version = "1.0.0"
 
 [package]
-name = "studio-hub"
+name = "studio-agent"
 version.workspace = true
 edition = "2024"
 rust-version = "1.92"
@@ -21,6 +21,9 @@ zenoh-config = "=1.10.2"
 zenoh-plugin-trait = "=1.10.2"
 zenoh-plugin-storage-manager = { version = "=1.10.2", default-features = false }
 zenoh-plugin-rest = { version = "=1.10.2", default-features = false }
+# The replica settings and hash the storage manager names its aligner with (router.rs `aligner_key`).
+zenoh_backend_traits = "=1.10.2"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

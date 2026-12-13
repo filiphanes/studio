@@ -7,7 +7,7 @@
  *
  *   node ext/logic/test/logic.hub.bench.mjs [--json] [--quick] [--saturate]
  *     --saturate      capacity instead of latency: unpaced writes, loop guard lifted (see saturate())
- *     HUB_BIN=…       another hub build (default dist/studio-hub)
+ *     HUB_BIN=…       another hub build (default dist/studio-agent)
  *     STUDIO_BUS_LINK=tcp|ws       the backend's link (default TCP)
  *     BENCH_LINK=tcp               the station on TCP instead of the WebSocket
  *     SCENARIO=…      only the scenarios whose name contains this
@@ -36,7 +36,7 @@ import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs
 import { standIn } from '../../../test/helpers/owner.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const args = new Set(process.argv.slice(2));
 const JSON_OUT = args.has('--json');
 const QUICK = args.has('--quick');
@@ -352,7 +352,7 @@ const results = [];
 try {
   await until(() => bus.status === 'online', { what: 'bus' });
   const ext = await until(async () => {
-    const rec = await bus.kv.fetch('ext/logic');
+    const rec = await bus.kv.fetch(`ext/logic/${bus.server.name}`);
     return rec?.status === 'running' && rec;
   }, { what: 'logic backend' });
   bus.backendPid = ext.pid;

@@ -3,7 +3,7 @@
  * engine, same protocol). A real hub in a scratch home serves a seeded layout that mounts both panels;
  * a real bus client asserts what the DOM shows and what the GO button did to KV.
  *
- *   HUB_BIN=dist/studio-hub CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
+ *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
  *     node --test ext/rundown/test/rundown-panels.test.mjs
  *
  * SHOTS=<dir> also saves PNG screenshots of every state the test drives through (plus a best-effort
@@ -25,7 +25,7 @@ import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harnes
 import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const SHOTS = process.env.SHOTS ? path.resolve(process.env.SHOTS) : null;
 const CHROME =
   process.env.CHROME_BIN ??
@@ -171,8 +171,8 @@ test(
     });
 
     await until(() => bus.status === 'online', { what: 'bus' });
-    await until(async () => (await bus.kv.fetch('ext/rundown').catch(() => null))?.status === 'running', { what: 'rundown engine' });
-    await until(async () => (await bus.kv.fetch('ext/lyrics').catch(() => null))?.status === 'running', { what: 'lyrics backend' });
+    await until(async () => (await bus.kv.fetch(`ext/rundown/${bus.server.name}`).catch(() => null))?.status === 'running', { what: 'rundown engine' });
+    await until(async () => (await bus.kv.fetch(`ext/lyrics/${bus.server.name}`).catch(() => null))?.status === 'running', { what: 'lyrics backend' });
     const lyricsErrors = [];
     bus.subscribe('event/lyrics/error', (e) => lyricsErrors.push(e));
 

@@ -1,6 +1,6 @@
 /* kv.c — the KV cache, own writes, the hub clock, events and requests
  * (see host.h). Main thread only, except the hub clock and
- * hub_token, which the hub watcher thread (main.c) uses too. */
+ * hub_token and live_token, which the hub watcher thread (main.c) uses too. */
 #include "host.h"
 
 #include <math.h>
@@ -114,6 +114,7 @@ static double wall_ms(void)
 static double g_offset_ms = 0;     /* hub clock − local wall clock */
 static double g_best_rtt = -1;     /* round trip of the sample g_offset_ms came from */
 static int64_t g_best_at = 0;
+static char g_master[64];          /* the zid of the hub that answered clock/time */
 
 static pthread_mutex_t g_clock_mu = PTHREAD_MUTEX_INITIALIZER;
 
@@ -125,9 +126,10 @@ double hub_now_ms(void)
     return wall_ms() + offset;
 }
 
-/* One NTP-style sample: the offset from the reply's midpoint. A burst keeps
-   the lowest round trip; later samples replace an old one (> 60 s) or a
-   worse one. */
+/* One NTP-style sample of clock/time ({ t, by }: the elected hub's clock and
+   zid): the offset from the reply's midpoint. A burst keeps the lowest round
+   trip; later samples replace an old one (> 60 s) or a worse one, and a reply
+   from another master replaces the estimate at once. */
 void hub_clock_sample(int burst, int timeout_ms)
 {
     for (int i = 0; i < (burst > 0 ? burst : 1); i++) {
@@ -136,19 +138,24 @@ void hub_clock_sample(int burst, int timeout_ms)
         yyjson_doc *d = NULL;
         char err[160];
         char hk[160];
-        ns_key(hk, sizeof hk, "hub/time");
+        ns_key(hk, sizeof hk, "clock/time");
         if (bus_request(hk, NULL, timeout_ms, &d, err, sizeof err, NULL) != 0) {
-            LOG("hub/time: %s", err);
+            LOG("clock/time: %s", err);
             return;
         }
         int64_t t1 = mono_us();
         yyjson_val *r = yyjson_doc_get_root(d);
-        if (yyjson_is_num(r)) {
+        yyjson_val *t = yyjson_obj_get(r, "t");
+        const char *by = yyjson_get_str(yyjson_obj_get(r, "by"));
+        if (yyjson_is_num(t) && by) {
             double rtt = (double)(t1 - t0) / 1000.0;
-            double hub = yyjson_get_num(r);
+            double hub = yyjson_get_num(t);
             double offset = hub - (w0 + rtt / 2.0);
             pthread_mutex_lock(&g_clock_mu);
-            if (g_best_rtt < 0 || rtt <= g_best_rtt || t1 - g_best_at > 60 * 1000000LL) {
+            int moved = g_master[0] && strcmp(g_master, by) != 0;
+            if (moved) LOG("the show clock moved to %s: sampling afresh", by);
+            snprintf(g_master, sizeof g_master, "%s", by);
+            if (moved || g_best_rtt < 0 || rtt <= g_best_rtt || t1 - g_best_at > 60 * 1000000LL) {
                 g_offset_ms = offset;
                 g_best_rtt = rtt;
                 g_best_at = t1;
@@ -226,12 +233,12 @@ uint64_t kv_delete_own(const char *key)
     return ts.time;
 }
 
-/* The hub's service token svc/studio-hub/<zid> (a new zid: a new hub process,
-   declared once its storage is up), copied to out; 0 when no hub answers. */
-int hub_token(char *out, size_t cap)
+/* The first liveliness token matching key (without the namespace), copied to
+   out; 0 when none answers within timeout_ms. */
+int live_token(const char *key, char *out, size_t cap, int timeout_ms)
 {
     char k[160];
-    ns_key(k, sizeof k, "svc/studio-hub/*");
+    ns_key(k, sizeof k, key);
     z_view_keyexpr_t ke;
     if (z_view_keyexpr_from_str(&ke, k) < 0) return 0;
     z_owned_closure_reply_t closure;
@@ -239,7 +246,7 @@ int hub_token(char *out, size_t cap)
     z_fifo_channel_reply_new(&closure, &handler, 4);
     z_liveliness_get_options_t opts;
     z_liveliness_get_options_default(&opts);
-    opts.timeout_ms = 500;
+    opts.timeout_ms = (uint64_t)timeout_ms;
     if (z_liveliness_get(z_loan(H.session), z_loan(ke), z_move(closure), &opts) < 0) {
         z_drop(z_move(handler));
         return 0;
@@ -258,6 +265,10 @@ int hub_token(char *out, size_t cap)
     z_drop(z_move(handler));
     return found;
 }
+
+/* The hub's service token svc/studio-agent/<zid> (a new zid: a new hub process,
+   declared once its storage is up), copied to out; 0 when no hub answers. */
+int hub_token(char *out, size_t cap) { return live_token("svc/studio-agent/*", out, cap, 500); }
 
 /* ── requests ───────────────────────────────────────────────────────── */
 int bus_request(const char *key, const char *json, int timeout_ms,

@@ -68,10 +68,11 @@ int      bus_request(const char *key, const char *json, int timeout_ms,
 void     bus_publish(const char *key, const char *json);
 
 /* The hub clock (ms since the epoch, a float with µs precision), sampled
-   NTP-style from hub/time. */
+   NTP-style from clock/time (the elected hub, docs/MESH.md "Clock"). */
 double   hub_now_ms(void);
 void     hub_clock_sample(int burst, int timeout_ms);
 int      hub_token(char *out, size_t cap);
+int      live_token(const char *key, char *out, size_t cap, int timeout_ms);
 int64_t  mono_us(void);
 
 /* ── schema.c ───────────────────────────────────────────────────────── */

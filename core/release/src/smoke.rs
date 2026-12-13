@@ -221,13 +221,14 @@ async fn bus_checks(r: &mut Report, zenoh_port: u16, node: bool, http_port: u16)
     if !node {
         println!("  – node not found: skipping the extension backend checks");
     } else {
-        // Extension status records are KV entries (ext/<id>, the ext domain): read the storage like any Zenoh client.
+        // Extension status records are KV entries (ext/<id>/<agent>, the ext domain; the smoke runs one agent): read the
+        // storage like any Zenoh client.
         let status = |v: Option<Value>| v.and_then(|v| v["status"].as_str().map(String::from)).unwrap_or_else(|| "?".into());
         let (mut rundown, mut ograf) = (String::new(), String::new());
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(20) {
-            rundown = status(get_value(&session, "ext/rundown").await);
-            ograf = status(get_value(&session, "ext/ograf").await);
+            rundown = status(get_value(&session, "ext/rundown/*").await);
+            ograf = status(get_value(&session, "ext/ograf/*").await);
             if rundown == "running" && ograf == "running" {
                 break;
             }
@@ -248,8 +249,8 @@ async fn bus_checks(r: &mut Report, zenoh_port: u16, node: bool, http_port: u16)
     r.check("Zenoh pub/sub", pubsub.await == Some(true), "");
 
     // a hub queryable
-    let time = get_value(&session, "hub/time").await.and_then(|v| v.as_f64());
-    r.check("hub/time queryable answers", time.is_some_and(|t| t > 0.0), "");
+    let time = get_value(&session, "clock/time").await.and_then(|v| v.get("t").and_then(|t| t.as_f64()));
+    r.check("clock/time queryable answers", time.is_some_and(|t| t > 0.0), "");
 
     // the KV storages: a timestamped put in a core domain (config) is stored, and the default layouts are there
     let stored = async {
@@ -315,7 +316,7 @@ pub fn smoke_app(app: &Path) -> bool {
         r.check("the launcher starts the hub", true, format!("{:.1}s", started.elapsed().as_secs_f64()));
         r.check("the hub runs from the embedded app", info["packaged"] == true, "");
         r.check("the working folder holds data/ and files/", home.join("data").is_dir() && home.join("files").is_dir(), home.display().to_string());
-        r.check("the log is written", std::fs::metadata(home.join("studio-hub.log")).is_ok(), "");
+        r.check("the log is written", std::fs::metadata(home.join("studio-agent.log")).is_ok(), "");
         #[cfg(unix)]
         unsafe {
             libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
@@ -340,7 +341,7 @@ pub fn smoke_app(app: &Path) -> bool {
     }
     if !r.ok {
         println!("---- app log ----");
-        print!("{}", std::fs::read_to_string(home.join("studio-hub.log")).unwrap_or_default());
+        print!("{}", std::fs::read_to_string(home.join("studio-agent.log")).unwrap_or_default());
     }
     let _ = std::fs::remove_dir_all(&home);
     r.ok

@@ -214,18 +214,18 @@ test('multiview: cell labels prefer the input and channel names, then the produc
   assert.equal(producerLabel(input('cam2'), names), 'cam2');
   assert.equal(producerLabel({ type: 'route', channel: 'pip' }, names), 'PiP');
   assert.equal(producerLabel({ type: 'route', channel: 'other' }, names), 'other');
-  assert.equal(producerLabel({ type: 'page', url: '/ext/playout/overlay.html?channel=main' }, names), 'page');
+  assert.equal(producerLabel({ type: 'page', url: '/n/playout/overlay.html?channel=main' }, names), 'page');
   assert.equal(producerLabel(null, names), '');
-  assert.equal(isOverlayPage({ type: 'page', url: '/ext/playout/overlay.html?channel=main' }), true);
+  assert.equal(isOverlayPage({ type: 'page', url: '/n/playout/overlay.html?channel=main' }), true);
   assert.equal(isOverlayPage({ type: 'page', url: 'https://x/overlay.html' }), true);
-  assert.equal(isOverlayPage({ type: 'page', url: '/ext/playout/view.html?channel=main' }), false);
+  assert.equal(isOverlayPage({ type: 'page', url: '/n/playout/view.html?channel=main' }), false);
 });
 
 test('backend grid: cells become layers 1…n with labels, transforms and the overlay page', async () => {
   const b = await startBackend({
     'channel/playout/main': CHANNEL,
     'channel/playout/pip': { ...CHANNEL, name: 'PiP', order: 1, tally: false },
-    'gst/status': { browser: 'wpe' },
+    'gst/main/status': { browser: 'wpe' },
     'playout/input/cam1': { name: 'Camera 1', order: 0, kind: 'rtsp', uri: 'rtsp://example/one', audio: { gain: 0, delay: 0 } },
     'playout/main/layer/1/transform': { x: 0.1, y: 0.1, width: 0.2, height: 0.2, rotation: 45, crop: { left: 0.1, top: 0, right: 0, bottom: 0 }, opacity: 0.5 },
     'playout/main/layer/2/producer': { type: 'color', color: '#ff0000' },
@@ -236,7 +236,7 @@ test('backend grid: cells become layers 1…n with labels, transforms and the ov
     await b.run('grid', {
       channel: 'main',
       layout: '2x2',
-      cells: [input('cam1'), null, { type: 'route', channel: 'pip' }, { type: 'page', url: '/ext/playout/view.html?channel=other' }],
+      cells: [input('cam1'), null, { type: 'route', channel: 'pip' }, { type: 'page', url: '/n/playout/view.html?channel=other' }],
       overlay: true,
     });
     // Cell 1: the producer is a take, the label the input's name and the transform the layout rect with the
@@ -265,17 +265,17 @@ test('backend grid: cells become layers 1…n with labels, transforms and the ov
     assert.deepEqual(b.kv.store.get('playout/main/layer/4/transform'), { x: 0.5, y: 0.5, width: 0.5, height: 0.5, opacity: 1 });
     // The overlay page is layer 17: full frame, visible, above the cells and below the stinger layer.
     const layer = String(OVERLAY_LAYER);
-    assert.deepEqual(b.kv.store.get(`playout/main/layer/${layer}/producer`), { type: 'page', url: '/ext/playout/overlay.html?channel=main' });
+    assert.deepEqual(b.kv.store.get(`playout/main/layer/${layer}/producer`), { type: 'page', url: '/n/playout/overlay.html?channel=main' });
     assert.equal(b.kv.store.get(`playout/main/layer/${layer}/on`), true);
     assert.deepEqual(b.kv.store.get(`playout/main/layer/${layer}/transform`), { x: 0, y: 0, width: 1, height: 1, opacity: 1 });
     // The graph builder resolves the page's relative URL against STUDIO_HTTP_URL (the engine's browser source
-    // must fetch the hub's /ext/playout/overlay.html, not the files root).
-    const pageGraph = [...b.kv.store].find(([key]) => key.startsWith(`gst/producer/ly=main=${layer}=`))?.[1];
+    // must fetch the hub's /n/playout/overlay.html, not the files root).
+    const pageGraph = [...b.kv.store].find(([key]) => key.startsWith(`gst/main/producer/ly=main=${layer}=`))?.[1];
     assert.ok(pageGraph, 'the overlay page producer graph exists (the engine reports a browser)');
-    assert.match(pageGraph.pipeline, /(?:location|url)="http:\/\/127\.0\.0\.1:8080\/ext\/playout\/overlay\.html\?channel=main"/);
+    assert.match(pageGraph.pipeline, /(?:location|url)="http:\/\/127\.0\.0\.1:8080\/n\/playout\/overlay\.html\?channel=main"/);
     // The layer live records followed the takes, and the channel graph lists the cells.
     assert.equal(b.kv.store.get('playout/main/layer/1/live')?.producer?.input, 'cam1');
-    assert.ok(b.kv.store.has('gst/channel/main'));
+    assert.ok(b.kv.store.has('gst/main/channel/main'));
 
     // Without overlay the grid clears its own overlay page again; nothing else on layer 17 is touched.
     await b.run('grid', { channel: 'main', layout: '2x2', cells: [input('cam1')], overlay: false });
@@ -327,7 +327,7 @@ test('backend grid: a known source aspect is contained in its cell instead of st
 test('backend grid: the capture mode wins over a stale source-aspect hint', async () => {
   const b = await startBackend({
     'channel/playout/main': CHANNEL,
-    'gst/devices': [{ id: 'cam0', name: 'FaceTime', class: 'Video/Source', element: 'avfvideosrc', props: {}, caps: ['video/x-raw,width=1920,height=1080,framerate=30/1'] }],
+    'gst/main/devices': [{ id: 'cam0', name: 'FaceTime', class: 'Video/Source', element: 'avfvideosrc', props: {}, caps: ['video/x-raw,width=1920,height=1080,framerate=30/1'] }],
     'playout/input/cam': { name: 'Cam', order: 0, kind: 'device', device: 'cam0', deviceMode: '1920x1080@30', aspect: 9 / 16, audio: { gain: 0, delay: 0 } },
   });
   try {
@@ -361,7 +361,7 @@ test('backend multiview: composes every input into a dedicated channel and fits 
       assert.deepEqual(b.kv.store.get(`playout/multiview/layer/${i}/producer`), input(`cam${i}`));
       assert.equal(b.kv.store.get(`playout/multiview/layer/${i}/label`), `Camera ${i}`);
     }
-    assert.deepEqual(b.kv.store.get('playout/multiview/layer/17/producer'), { type: 'page', url: '/ext/playout/overlay.html?channel=multiview' });
+    assert.deepEqual(b.kv.store.get('playout/multiview/layer/17/producer'), { type: 'page', url: '/n/playout/overlay.html?channel=multiview' });
 
     // A caller can choose a channel and layout; the existing dedicated channel is reused, not replaced.
     const again = await b.run('multiview', { channel: 'multiview', layout: '2x2', overlay: false });
@@ -433,7 +433,7 @@ test('backend grid: routes on the cells the grid replaces do not count against t
     assert.deepEqual(b.kv.store.get('playout/main/layer/1/producer'), colour('#ff0000'));
     assert.deepEqual(b.kv.store.get('playout/main/layer/2/producer'), { type: 'route', channel: 'main', layer: 1 });
     // Each completed take flips the layer's front side, so the route may sit on either side; it must read layer 1.
-    const layer2 = b.kv.store.get('gst/channel/main').layers.find((l) => l.layer === 2);
+    const layer2 = b.kv.store.get('gst/main/channel/main').layers.find((l) => l.layer === 2);
     assert.equal(layer2?.[layer2.front]?.source.startsWith('prod=ly=main=1='), true);
   } finally {
     b.stop();

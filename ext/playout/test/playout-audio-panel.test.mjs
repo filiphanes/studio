@@ -3,7 +3,7 @@
  * A scratch hub serves a seeded channel; a real bus client asserts that the panel writes the audio keys the
  * manifest declares and that the meter and loudness streams reach the readouts.
  *
- *   HUB_BIN=dist/studio-hub node --test ext/playout/test/playout-audio-panel.test.mjs
+ *   HUB_BIN=dist/studio-agent node --test ext/playout/test/playout-audio-panel.test.mjs
  *
  * The panel is independent of the backend's state machines: the test seeds the audio keys, then checks the
  * writes (master fader, processor enable/preset, layer volume, gate/comp/EQ fields) and publishes a meter frame
@@ -72,7 +72,7 @@ test(
         'playout/main/layer/20/volume': 0,
       },
       ready: async (bus) => {
-        await until(async () => (await bus.kv.fetch('ext/playout').catch(() => null))?.status === 'running', { timeout: 30_000, what: 'playout running' });
+        await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 30_000, what: 'playout running' });
       },
     });
 

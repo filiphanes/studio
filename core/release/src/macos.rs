@@ -1,4 +1,4 @@
-//! The macOS app and disk image: `Studio Hub.app` wraps a target's studio-hub executable with a menu bar launcher
+//! The macOS app and disk image: `Studio Hub.app` wraps a target's studio-agent executable with a menu bar launcher
 //! (core/release/macos/Launcher.swift, compiled here with swiftc), the icon and an Info.plist, ad-hoc signed; the
 //! .dmg holds the app, a link to /Applications and a short read-me. Needs a Mac (swiftc from Xcode or the Command
 //! Line Tools, codesign, hdiutil).
@@ -14,7 +14,7 @@ use crate::MIN_MACOS;
 
 pub const APP: &str = "Studio Hub.app";
 const LAUNCHER: &str = "Studio Hub";
-const BUNDLE_ID: &str = "io.github.filiphanes.studio-hub";
+const BUNDLE_ID: &str = "io.github.filiphanes.studio-agent";
 
 fn run(cmd: &mut Command) -> Result<()> {
     let shown = format!("{cmd:?}");
@@ -72,8 +72,8 @@ Extensions: the bundled extensions need Node.js 22 or newer (nodejs.org, or Home
 Your data: layouts, settings and uploads are in ~/Library/Application Support/Studio Hub (menu bar → Show Working
 Folder); the log is in ~/Library/Logs/Studio Hub.
 
-From a terminal, with every option (studio-hub --help):
-  \"/Applications/Studio Hub.app/Contents/MacOS/studio-hub\" --port 8090
+From a terminal, with every option (studio-agent --help):
+  \"/Applications/Studio Hub.app/Contents/MacOS/studio-agent\" --port 8090
 ";
 
 /// Builds `<out_dir>/<name>.dmg` (and its .sha256) from the target's executable; returns the dmg path. The app is
@@ -90,7 +90,7 @@ pub fn build(root: &Path, out_dir: &Path, name: &str, exe: &Path, version: &str,
     fs::write(app.join("Contents").join("Info.plist"), info_plist(version))?;
     fs::write(app.join("Contents").join("PkgInfo"), "APPL????")?;
     fs::copy(src.join("AppIcon.icns"), resources.join("AppIcon.icns")).context("AppIcon.icns")?;
-    fs::copy(exe, macos.join("studio-hub")).with_context(|| format!("copy {}", exe.display()))?;
+    fs::copy(exe, macos.join("studio-agent")).with_context(|| format!("copy {}", exe.display()))?;
     run(Command::new("xcrun")
         .args(["--sdk", "macosx", "swiftc", "-swift-version", "5", "-O", "-target"])
         .arg(format!("{}-apple-macos{MIN_MACOS}", arch(t)))
@@ -100,7 +100,7 @@ pub fn build(root: &Path, out_dir: &Path, name: &str, exe: &Path, version: &str,
     .context("compile the launcher (needs Xcode or the Command Line Tools)")?;
 
     // Ad-hoc signatures: the inner executable first, then the bundle (which seals Info.plist and the resources).
-    run(Command::new("codesign").args(["--force", "--sign", "-"]).arg(macos.join("studio-hub")))?;
+    run(Command::new("codesign").args(["--force", "--sign", "-"]).arg(macos.join("studio-agent")))?;
     run(Command::new("codesign").args(["--force", "--sign", "-"]).arg(&app))?;
     run(Command::new("codesign").args(["--verify", "--strict", "--deep"]).arg(&app)).context("the signed app does not verify")?;
 

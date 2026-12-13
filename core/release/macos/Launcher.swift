@@ -1,4 +1,4 @@
-// Studio Hub.app's launcher: a menu bar item that runs the bundled hub (Contents/MacOS/studio-hub) in the working
+// Studio Hub.app's launcher: a menu bar item that runs the bundled hub (Contents/MacOS/studio-agent) in the working
 // folder ~/Library/Application Support/Studio Hub, opens the app in the browser once the hub answers, and stops the
 // hub (SIGTERM: it stops its extensions first) when the app quits. Opening the app again opens the browser again.
 //
@@ -21,7 +21,7 @@ let headless = environment["STUDIO_APP_HEADLESS"] == "1"
 let customHome = environment["STUDIO_APP_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
 let home = customHome ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Studio Hub", isDirectory: true)
 let logDir = customHome ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Studio Hub", isDirectory: true)
-let logFile = logDir.appendingPathComponent("studio-hub.log")
+let logFile = logDir.appendingPathComponent("studio-agent.log")
 
 /// Whether a hub answers on the port.
 func probe(_ done: @escaping (Bool) -> Void) {
@@ -138,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try? fm.createDirectory(at: home, withIntermediateDirectories: true)
         try? fm.createDirectory(at: logDir, withIntermediateDirectories: true)
         // The previous run's log is kept beside this one's.
-        let previous = logDir.appendingPathComponent("studio-hub.previous.log")
+        let previous = logDir.appendingPathComponent("studio-agent.previous.log")
         try? fm.removeItem(at: previous)
         try? fm.moveItem(at: logFile, to: previous)
         fm.createFile(atPath: logFile.path, contents: nil)
@@ -150,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let node { env["STUDIO_NODE"] = node }
 
         let p = Process()
-        p.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/studio-hub")
+        p.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/studio-agent")
         p.arguments = ["--port", String(port), "--data", home.appendingPathComponent("data").path, "--files", home.appendingPathComponent("files").path]
         p.currentDirectoryURL = home
         p.environment = env

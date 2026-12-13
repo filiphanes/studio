@@ -3,7 +3,7 @@
  * Chromium browser. A scratch hub serves a seeded layout; a real bus client asserts that the operator
  * controls write the keys the manifest declares.
  *
- *   HUB_BIN=dist/studio-hub CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
+ *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
  *     node --test ext/playout/test/playout-panels.test.mjs
  *
  * The backend (it checks and stores writes, no layer state machine yet), so this test drives the
@@ -154,12 +154,12 @@ test(
     await page.eval(`(() => {
       const row = document.querySelector('.pl-row[data-layer="20"]');
       const dt = new DataTransfer();
-      dt.setData('application/x-studio-cue', JSON.stringify({ item: 'shell.output', value: '/ext/ograf/renderer.html?renderer=main', title: 'Renderer' }));
+      dt.setData('application/x-studio-cue', JSON.stringify({ item: 'shell.output', value: '/n/ograf/renderer.html?renderer=main', title: 'Renderer' }));
       row.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
     })()`);
     await until(async () => {
       const v = await bus.kv.fetch('playout/main/layer/20/next');
-      return v?.type === 'page' && v.url === '/ext/ograf/renderer.html?renderer=main';
+      return v?.type === 'page' && v.url === '/n/ograf/renderer.html?renderer=main';
     }, { what: 'the output-page drop write' });
     assert.equal(await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].some((b) => b.title === 'Add layer')`), true, 'the add-layer menu is in the header');
 

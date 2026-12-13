@@ -13,7 +13,7 @@ import { cdp, freePort, until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIBLE = path.resolve(process.env.BIBLE_ROOT ?? path.join(ROOT, '..', 'web-overlays'));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
   (fs.existsSync('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
@@ -75,7 +75,7 @@ async function startHub() {
 /** A minimal CDP session over the built-in WebSocket client. */
 
 const connect = (hub) => new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
-const running = (bus, id) => until(async () => (await bus.kv.fetch(`ext/${id}`))?.status === 'running', { timeout: 20_000, what: `${id} running` });
+const running = (bus, id) => until(async () => (await bus.kv.fetch(`ext/${id}/${bus.server.name}`))?.status === 'running', { timeout: 20_000, what: `${id} running` });
 
 test(
   'tally: browsing away keeps the live song / passage clickable in the sub-header',

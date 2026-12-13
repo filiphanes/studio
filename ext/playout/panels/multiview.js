@@ -20,6 +20,7 @@ export const role = 'monitor';
 import { cellCount, FULL_FRAME, isLayout, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel } from '../multiview.js';
 import { createPreview, frameRect } from '../preview.js';
 import { sourceAspect as aspectOf } from '../source-aspect.js';
+import { watchNode } from '../node.js';
 import { isObj, clone } from '@studio/util';
 
 const CSS = `
@@ -765,13 +766,13 @@ export function mount(el, ctx) {
     scheduleInputs();
   });
 
-  ctx.kv.watch('gst/devices', (_key, value) => {
+  watchNode(ctx.kv, 'devices', (value) => {
     devices = Array.isArray(value) ? value : [];
   });
 
   // The GStreamer overlay page (overlay.html) needs an engine browser source. Without one, the panel draws
   // the labels and tally borders itself over the channel WHEP.
-  ctx.kv.watch('gst/status', (_key, value) => {
+  watchNode(ctx.kv, 'status', (value) => {
     const next = isObj(value) && typeof value.browser === 'string' && value.browser.length > 0;
     overlayToggle.setTitle(next ? t('multiview.overlay') : t('multiview.overlay.panel'));
     if (next === engineBrowser) return;

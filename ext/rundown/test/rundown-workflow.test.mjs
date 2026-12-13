@@ -13,7 +13,7 @@ import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs
 import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 
 
@@ -76,9 +76,9 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   });
 
   await until(() => bus.status === 'online', { what: 'bus' });
-  await until(async () => (await bus.kv.fetch('ext/rundown').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown engine' });
+  await until(async () => (await bus.kv.fetch(`ext/rundown/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown engine' });
   // A running backend serves its declared commands (stations list them from the manifest + ext.<id>).
-  await until(async () => (await bus.kv.fetch('ext/lyrics').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'the lyrics backend' });
+  await until(async () => (await bus.kv.fetch(`ext/lyrics/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'the lyrics backend' });
   // A publish is a stream (an @ chunk); fired keys are recorded without it.
   bus.subscribe('probe/@fire/**', (data, key) => fired.push({ key: key.replace('/@fire/', '/'), data }));
   bus.subscribe('event/rundown/error', (e) => errors.push(e));
@@ -226,7 +226,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   assert.equal(resetLive?.cue, null);
   assert.equal(resetLive.followAt, 0);
   assert.equal(resetLive.followDuration, 0);
-  const manifest = await (await fetch(`http://127.0.0.1:${hub.port}/ext/rundown/manifest.json`)).json();
+  const manifest = (await bus.kv.fetch('catalog/rundown')).manifest;
   assert.deepEqual(manifest.commands.go.keys, ['space', 'g'], 'the declaration is the manifest');
   assert.equal(manifest.commands.jump, undefined, 'firing a cue is the rundown.cue parameter, not a command');
   assert.ok(!(await bus.kv.keys('rundown/**')).some((k) => k.includes('/@')), 'nothing about commands is copied into KV');
@@ -243,8 +243,8 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   assert.ok(panels.rundown.icon, 'the icon is read from the module');
   assert.equal(panels.rundown.role, 'sequence', 'the role is read from the module');
   assert.deepEqual(manifest.locales, ['en', 'sk']);
-  // rev starts at the hub's start time, so it never repeats across hub runs (open stations cache modules by ?rev=).
-  assert.ok((await bus.kv.fetch('ext/rundown')).rev > Date.parse('2024-01-01'), 'rev is unique per hub run');
+  // Stations cache modules by the catalog hash, a fingerprint of the folder: the same files give the same hash.
+  assert.match((await bus.kv.fetch('catalog/rundown')).hash, /^[0-9a-f]{16}$/, 'the catalog carries the fingerprint');
   assert.deepEqual(await bus.kv.keys('panel/**'), [], 'nothing about panels is copied into KV');
 });
 
@@ -256,8 +256,8 @@ test('rundown.add: another panel adds a cue with no Rundown panel open, built fr
     await hub.stop();
   });
   await until(() => bus.status === 'online', { what: 'bus' });
-  await until(async () => (await bus.kv.fetch('ext/rundown').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown engine' });
-  const manifest = await (await fetch(`http://127.0.0.1:${hub.port}/ext/rundown/manifest.json`)).json();
+  await until(async () => (await bus.kv.fetch(`ext/rundown/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown engine' });
+  const manifest = (await bus.kv.fetch('catalog/rundown')).manifest;
   assert.deepEqual(manifest.contributes['shell.cueTarget'], { rundown: { request: 'rundown/@add' } }, 'the shell finds the request in the manifest');
 
   await bus.kv.put('rundown/list/prep', { id: 'prep', name: 'Prep', items: [{ id: 'c-first', title: 'First', actions: [] }] });
@@ -295,7 +295,7 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
     await hub.stop();
   });
   await until(() => bus.status === 'online', { what: 'bus' });
-  await until(async () => (await bus.kv.fetch('ext/rundown').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown engine' });
+  await until(async () => (await bus.kv.fetch(`ext/rundown/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown engine' });
   bus.subscribe('probe/@fire/**', (data, key) => fired.push({ key: key.replace('/@fire/', '/'), at: bus.now() }));
   const dir = path.join(hub.home, 'files', 'rundown');
   const onDisk = async (id) => parseRundown(await fsp.readFile(path.join(dir, `${id}.rundown.json`), 'utf8').catch(() => ''));

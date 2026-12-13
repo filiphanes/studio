@@ -15,7 +15,7 @@ import { standIn } from '../../../test/helpers/owner.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 
 
@@ -173,7 +173,7 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   assert.equal(beach.thumbnailUrl, '/files/ograf/paper-shaders/mesh-gradient/thumbnails/presets/beach.webp');
 
   // Renderer outputs are declared once, per channel: stations repeat the output for every channel/ograf/<id>.
-  const manifest = await (await fetch(`http://127.0.0.1:${hub.port}/ext/ograf/manifest.json`)).json();
+  const manifest = (await bus.kv.fetch('catalog/ograf')).manifest;
   assert.deepEqual(manifest.outputs.find((o) => o.id === 'renderer'), { id: 'renderer', channel: true, url: 'renderer.html?renderer={channel}' });
   assert.deepEqual(await bus.kv.keys('output/**'), [], 'no output records in KV');
   // Renderers are instances: writing or deleting channel/ograf/<id> adds or removes a channel.

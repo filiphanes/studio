@@ -30,17 +30,31 @@ pub async fn serve_public(hub: &Hub, req: &HeaderMap, head: bool, path: &str) ->
     serve(hub, req, head, &public, &p, "").await
 }
 
-/// /ext/<id>/<rest>: the extension's files except its backend source; manifest.json is the resolved one.
-pub async fn serve_extension(hub: &Hub, req: &HeaderMap, head: bool, id_and_rest: &str) -> Response<Body> {
+/// The gateway, /n/<id>/<rest> (docs/MESH.md "The HTTP gateway"): a node's UI files. An extension installed here is
+/// served from its folder (not its backend source); an admitted node from elsewhere from the catalog cache, which
+/// fetches a file from the node (`<id>/@ui/<rest>`) the first time (catalog.rs). Nothing of a pending node.
+pub async fn serve_node(hub: &Hub, req: &HeaderMap, head: bool, id_and_rest: &str) -> Response<Body> {
     let decoded = decode_path(id_and_rest);
     let (id, rest) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));
-    if rest == "manifest.json" {
-        let Some(body) = hub.ext.manifest_json(id) else { return send_text(404, &format!("unknown extension {id:?}")) };
-        let etag = format!("W/\"{}\"", hex::encode(Sha256::digest(body.as_slice())));
-        return serve_bytes(req, head, Path::new("manifest.json"), &etag, body.to_vec());
+    if let Some((dir, deny)) = hub.ext.static_dir(id) {
+        return serve(hub, req, head, &dir, rest, &deny).await;
     }
-    let Some((dir, deny)) = hub.ext.static_dir(id) else { return send_text(404, &format!("unknown extension {id:?}")) };
-    serve(hub, req, head, &dir, rest, &deny).await
+    let rest = if rest.is_empty() || rest.ends_with('/') { format!("{rest}index.html") } else { rest.to_string() };
+    match hub.catalog.ui_file(id, &rest).await {
+        Ok(Some((file, bytes))) => {
+            if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("html")) {
+                if let Ok(md) = std::fs::metadata(&file) {
+                    if let Some((page, etag)) = with_import_map(hub, &file, &md) {
+                        return serve_bytes(req, head, &file, &etag, page);
+                    }
+                }
+            }
+            let etag = format!("\"{}\"", hex::encode(&Sha256::digest(&bytes)[..12]));
+            serve_bytes(req, head, &file, &etag, bytes)
+        }
+        Ok(None) => send_text(404, "Not Found"),
+        Err(e) => send_text(502, &format!("node {id}: {e}")),
+    }
 }
 
 async fn serve(hub: &Hub, req: &HeaderMap, head: bool, base: &Path, rel: &str, deny: &str) -> Response<Body> {

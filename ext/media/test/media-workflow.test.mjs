@@ -13,7 +13,7 @@ import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs
 import { readState, writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 
 
@@ -82,7 +82,7 @@ test('media transport keeps its position and restarts at the out point', { timeo
 
   await until(() => bus.status === 'online', { what: 'bus' });
   await until(
-    async () => (await bus.kv.fetch('ext/media').catch(() => null))?.status === 'running',
+    async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`).catch(() => null))?.status === 'running',
     { timeout: 15_000, what: 'media backend' },
   );
 
@@ -164,7 +164,7 @@ test('channels are instances: restored from state, added and removed by KV write
     await hub.stop();
   });
   await until(() => bus.status === 'online', { what: 'bus' });
-  await until(async () => (await bus.kv.fetch('ext/media').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'media backend' });
+  await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'media backend' });
 
   assert.deepEqual(await bus.kv.fetch('channel/media/stage-video'), { name: 'Stage Video', kind: 'video', order: 1 });
   assert.equal((await bus.kv.fetch('channel/media/program'))?.name, 'Program');
@@ -187,7 +187,7 @@ test('a restart keeps what is on air: parameters and the live transport record c
     await hub.stop();
   });
   await until(() => bus.status === 'online', { what: 'bus' });
-  await until(async () => (await bus.kv.fetch('ext/media').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'media backend' });
+  await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'media backend' });
   await bus.kv.put('media/program/file', '/files/ograf/media/clip.mp4');
   const before = await until(async () => {
     const live = await bus.kv.fetch('media/program/live').catch(() => null);
@@ -203,7 +203,7 @@ test('a restart keeps what is on air: parameters and the live transport record c
   hub = await startHub({ home: hub.home });
   bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
   await until(() => bus.status === 'online', { what: 'bus after the restart' });
-  await until(async () => (await bus.kv.fetch('ext/media').catch(() => null))?.status === 'running', { timeout: 15_000, what: 'media backend after the restart' });
+  await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'media backend after the restart' });
   assert.equal(await bus.kv.fetch('media/program/file'), '/files/ograf/media/clip.mp4');
   assert.deepEqual(await bus.kv.fetch('media/program/live'), before, 'the playback origin survives, so renderers stay in step');
 });

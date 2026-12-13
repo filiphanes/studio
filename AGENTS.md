@@ -33,10 +33,12 @@ A show-control hub for live productions on a LAN: church services, small studios
 
 ```
 core/src/        the hub (Rust): router.rs (Zenoh router + a KV storage per domain), kv.rs, persist.rs (data/state/*.cbor),
-                 ext.rs + manifest.rs + runtime.rs + supervisor.rs (extensions), http.rs + files.rs + ui.rs, control.rs
+                 ext.rs + manifest.rs + runtime.rs + supervisor.rs (extensions), catalog.rs (catalog/<id>, admission),
+                 http.rs + files.rs + ui.rs (the /n/ gateway), control.rs
 core/release/    the release tool (cargo rel): payload, per-target builds, smoke test, Homebrew formula
 core/spike/      the Zenoh measurements behind docs/MESH.md (cargo spike); its own crate, not shipped
-sdk/node/        host.js runs a JS backend: ctx.params/channels/commands/files/presenter over the bus client
+sdk/node/        host.js runs a JS backend: ctx.params/channels/commands/files/presenter over the bus client;
+                 describe.js serves its self-description (<id>/@info, @manifest, @ui/**, node/<id>/<instance>)
 public/          the browser (no build; importmap.json maps @studio/*): shell.js, layout-engine.js, panel-ctx.js,
                  bus-client.js + kv.js + services.js, zenoh-native/ (our Zenoh client, shared with Node),
                  schema-registry.js + schema-form.js, ui-kit.js, table.js, icons.js, i18n.js, locales/
@@ -71,14 +73,27 @@ Rules:
 - **A key is state unless it says otherwise.** A key with a verbatim `@` chunk (services, commands, streams) or under a bus root (`set/`, `event/`, `svc/`, `hub/`…) is never stored; every other key is stored as it is by its domain's storage (each core root, each extension id). Never watch or get `**`: name a domain (`lyrics/**`).
 - **The manifest schema is the declaration.** The owner's SDK coerces, clamps and refuses requests against it (its own writes too), and forms, the Inspector and the cue editor are built from it. Never hard-code a record shape in a panel when the extension can declare it.
 - **Nothing declared is copied into KV.** Panels, commands, outputs and contributions come from the manifest; liveness comes from liveliness tokens (`svc/<id>/<zid>`). A crash or a disable leaves nothing stale to clean up. No runtime registries in KV.
-- **One persistence mechanism.** KV under core prefixes and each extension's own id prefix is saved to `data/state/` within 20 ms. Extensions write no state files of their own. Opt momentary keys out with `"persist": false`. Never persist high-rate data: faders use `kv.set` (latest-wins), meters are bus keys.
+- **One persistence mechanism.** KV under core prefixes and each extension's own id prefix is saved to `data/state/` within 20 ms, each entry with its write's timestamp (restored with it), deletions as tombstones until `--retention` ends. Extensions write no state files of their own. Opt momentary keys out with `"persist": false`. Never persist high-rate data: faders use `kv.set` (latest-wins), meters are bus keys.
 - **Revisions are strings.** Compare them with `newerRevision` (`public/revision.js`), never with `<`.
 - **Bus samples and KV changes are not ordered relative to each other.** A backend that must have a KV change seen before its reply awaits its own write (`params.set`) first.
-- **Time origins are hub time** (`bus.now()`), never a machine's own clock.
+- **Time origins are show time** (`bus.now()`, the elected clock's `clock/time`), never a machine's own clock.
+
+## The show mesh
+
+Several hubs (agents) with the same `--namespace` are one show ([docs/MESH.md](docs/MESH.md) has the design and what is still open). Rules that hold now:
+
+- **Every domain is replicated** (`--no-replicate` turns it off). Each core root and each extension id is its own storage; placement (`config/domain/<id>`) limits where an admitted node's domain is stored. A key written anywhere ends in every replica; a restart restores saved keys with their original timestamps, so a newer value elsewhere wins.
+- **One instance of a Node extension runs per show.** The Node host elects it (`lead/<id>/<rank>/<zid>`, lowest `--rank`, then zid) and keeps the others on standby; never write state from code that runs before `activate`. The leader's set requests carry `lead=<zid>`, and output nodes (gst) refuse requests from anyone else.
+- **Output nodes have addresses.** A gst engine's keys are `gst/<node>/…` (`STUDIO_GST_NODE`, default `main`); code names them node-relative (`gst/producer/<id>`) and maps at its edge (`ext/playout/node.js`, the engine's `kv::Bus`). Two engines never share a node name: the second stays inert.
+- **Extensions describe themselves.** Stations read `catalog/<id>` and load UI through `/n/<id>/…`; nothing reads an extension folder over HTTP.
+- **A message for one process names it.** A put every instance hears (`ext/<id>/@shutdown`) carries `{ pid, agent }`; never send a bare signal key that several machines act on.
+- **What an agent sees of its own processes is its own record.** Status records are `ext/<id>/<agent>`, one per agent; readers merge them (`extensionStatus` in `public/extensions.js`), and no reader trusts one agent's record to speak for the show.
+- **A remote site holds operators only** (`--site`): no clock, no backends, no extension domains.
+- **The mesh tests take two hubs** (`test/mesh.test.mjs`, `test/leadership.test.mjs`, `test/clock-election.test.mjs`): run them after touching the router, persistence, the clock, the catalog or the host's lifecycle.
 
 ## Extensions
 
-- **Use only the public contract:** env, keys, KV and the SDK `ctx`. Manifests are read only by `manifest.rs`; browsers read the resolved manifest over HTTP.
+- **Use only the public contract:** env, keys, KV and the SDK `ctx`. Manifests are read only by `manifest.rs` (an agent's installed folders) and `sdk/node/describe.js` (a node describing itself on `<id>/@info|@manifest|@ui`); stations read the resolved manifest from the catalog (`catalog/<id>`) and load UI files through the gateway (`/n/<id>/…`).
 - **Panels reach backends over Zenoh**, never through the hub's HTTP port. Extension HTTP mounts exist only for external HTTP standards (the OGraf Server API).
 - **Contribution points** are the general mechanism between extensions. A new kind of thing one extension offers another is a new point, not a core change.
 - **The presenter kit** (`sdk/node/presenter.js`, `public/presenter.js`) is the pattern for anything that puts a live record on screen. Reuse it instead of reimplementing it.
@@ -121,7 +136,7 @@ Rules:
 
 ```bash
 cargo hub                                                # the hub from this checkout (dev mode) → http://localhost:8080
-cargo dist                                               # dist/studio-hub, which the Node tests start
+cargo dist                                               # dist/studio-agent, which the Node tests start
 cargo test --workspace --manifest-path core/Cargo.toml   # core and release tool
 node --test test ext/*/test                              # UI and extension tests (after cargo dist; HUB_BIN overrides)
 node docs/reference.mjs                                  # regenerate docs/reference (--check verifies)

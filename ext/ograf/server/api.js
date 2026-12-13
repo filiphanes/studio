@@ -188,7 +188,7 @@ export function createApi(ctx, og) {
             customActions: RENDERER_ACTIONS,
             renderCharacteristics: { resolution: { width: r.width, height: r.height }, frameRate: r.frameRate, accessToPublicInternet: true },
             renderTargetSchema: RENDER_TARGET_SCHEMA,
-            status: pages ? { status: 'OK', message: `${pages} renderer page${pages === 1 ? '' : 's'} connected` } : { status: 'WARNING', message: `No renderer page open (open /ext/ograf/renderer.html?renderer=${r.id})` },
+            status: pages ? { status: 'OK', message: `${pages} renderer page${pages === 1 ? '' : 's'} connected` } : { status: 'WARNING', message: `No renderer page open (open /n/ograf/renderer.html?renderer=${r.id})` },
             renderTargets: r.layers.map((l) => targetInfo(l)),
           },
         };

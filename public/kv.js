@@ -17,7 +17,8 @@
  *
  * One writer per key (docs/MESH.md "Rule 1"; keyexpr.js ownerOf):
  * - An owned key (`<ext>/…`, `channel/<ext>/…`) is written only by its owner. put, set and delete are a request
- *   on `set/<key>` (the value as payload, no payload for null; `?delete`; `expect=<revision>`), which the owner
+ *   on `set/<key>` (the value as payload, no payload for null; `?delete`; `expect=<revision>`; `lead=<zid>` from a
+ *   controller's leader), which the owner
  *   validates, applies and writes before it answers { ok, value, revision }: the value as applied (coerced,
  *   clamped). A refusal rejects with its code: 400 invalid, 403 read-only, 409 revision mismatch, 503 no owner
  *   online, 504 timeout. The owner itself (sdk/node/values.js) writes with `write` and `remove`.
@@ -86,6 +87,9 @@ export class Kv {
     this._whenOnline = whenOnline;
     this._request = request;
     this._watches = new Map(); // pattern → watch
+    // The zid of the leader token this client holds (docs/MESH.md "Controller leadership"): its set requests carry
+    // `lead=<zid>`, which an output node checks against the current leader of the value's owner (fencing).
+    this.lead = null;
     this._session = null;
     this._sets = new Map(); // key → { value, dirty, promise }: latest-wins writes in flight
     this._writes = new Set(); // every put and delete in flight (settled() waits for them)
@@ -242,6 +246,7 @@ export class Kv {
     const params = [];
     if (value === undefined) params.push('delete');
     if (expect != null) params.push(`expect=${expect}`);
+    if (this.lead) params.push(`lead=${this.lead}`);
     const res = await this._request(setKey(key), value ?? null, { parameters: params.join(';') });
     if (res?.revision) this._observeRevision(res.revision);
     return { ok: true, ...(res && typeof res === 'object' ? res : {}) };

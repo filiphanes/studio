@@ -5,7 +5,7 @@
  * serves the pages; headless Chromium (Brave counts: same engine, same protocol) measures the computed
  * styles and opens the Web panel's ★ menu to show the new output listed.
  *
- *   HUB_BIN=dist/studio-hub CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
+ *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
  *     node --test ext/ograf/test/ograf-transparent.test.mjs
  */
 import assert from 'node:assert/strict';
@@ -23,7 +23,7 @@ import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harnes
 import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-hub'));
+const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
   (fs.existsSync('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
@@ -126,7 +126,7 @@ test(
     });
 
     await until(() => bus.status === 'online', { what: 'bus' });
-    await until(async () => (await bus.kv.fetch('ext/ograf').catch(() => null))?.status === 'running', { what: 'ograf backend' });
+    await until(async () => (await bus.kv.fetch(`ext/ograf/${bus.server.name}`).catch(() => null))?.status === 'running', { what: 'ograf backend' });
     await until(async () => !!(await bus.kv.fetch('channel/ograf/main').catch(() => null)), { what: 'the seeded renderer channel' });
 
     // Attach CDP to the browser's page target.
@@ -159,7 +159,7 @@ test(
     await page1.eval(`localStorage.setItem('studio.lang', 'en')`);
 
     // ── 1. the transparent output: ?bg=transparent ─────────────────────────────────────────────
-    await page1.navigate(`http://127.0.0.1:${hub.port}/ext/ograf/renderer.html?renderer=main&bg=transparent`);
+    await page1.navigate(`http://127.0.0.1:${hub.port}/n/ograf/renderer.html?renderer=main&bg=transparent`);
     await until(() => page1.eval(`document.readyState === 'complete' && document.documentElement.classList.contains('transparent')`), {
       what: 'the transparent renderer page',
     });
@@ -184,7 +184,7 @@ test(
     t.diagnostic(`with the flag: html backgroundColor = rgba(0, 0, 0, 0)`);
 
     // ── 2. the default stays black, preview mode is unchanged ──────────────────────────────────
-    await page1.navigate(`http://127.0.0.1:${hub.port}/ext/ograf/renderer.html?renderer=main`);
+    await page1.navigate(`http://127.0.0.1:${hub.port}/n/ograf/renderer.html?renderer=main`);
     await until(() => page1.eval(`document.readyState === 'complete'`), { what: 'the default renderer page' });
     assert.equal(await page1.eval(`document.documentElement.classList.contains('transparent')`), false, 'no class without the flag');
     assert.equal(
@@ -196,7 +196,7 @@ test(
     await wait(500);
     assert.deepEqual(page1.errors(), [], 'zero console errors on the default page');
 
-    await page1.navigate(`http://127.0.0.1:${hub.port}/ext/ograf/renderer.html?renderer=main&preview=1`);
+    await page1.navigate(`http://127.0.0.1:${hub.port}/n/ograf/renderer.html?renderer=main&preview=1`);
     await until(() => page1.eval(`document.readyState === 'complete'`), { what: 'the preview page' });
     assert.equal(await page1.eval(`document.documentElement.classList.contains('transparent')`), false, 'preview mode gets no transparent class');
     const preview = await page1.eval(`({
@@ -207,7 +207,7 @@ test(
     assert.equal(preview.html, 'rgb(0, 0, 0)', 'preview mode is untouched by the new rule');
 
     // ── 3. the resolved manifest and the locales carry the new output ──────────────────────────
-    const man = await (await fetch(`http://127.0.0.1:${hub.port}/ext/ograf/manifest.json`)).json();
+    const man = (await bus.kv.fetch('catalog/ograf')).manifest;
     assert.deepEqual(
       man.outputs.find((o) => o.id === 'key'),
       { id: 'key', channel: true, url: 'renderer.html?renderer={channel}&bg=transparent' },
@@ -217,7 +217,7 @@ test(
       ['en', 'Renderer (transparent)'],
       ['sk', 'Renderer (priehľadný)'],
     ]) {
-      const cat = await (await fetch(`http://127.0.0.1:${hub.port}/ext/ograf/locales/${lang}.json`)).json();
+      const cat = await (await fetch(`http://127.0.0.1:${hub.port}/n/ograf/locales/${lang}.json`)).json();
       assert.equal(cat['outputs.key'], title, `outputs.key in ${lang}`);
     }
 

@@ -2,7 +2,7 @@
  * The gst-launch fragments the UI pre-fills and the server composes.
  *
  * This module is pure and imports nothing, so both sides use it: the panels import it over HTTP as
- * `/ext/playout/pipelines.js` (there is no build step and no import map entry to keep), and
+ * `/n/playout/pipelines.js` (there is no build step and no import map entry to keep), and
  * `server/templates.js` imports it in Node and re-exports the public names. The record builders (which turn a
  * playout record into a `ProducerSpec` / `ChannelSpec` / `ConsumerSpec`) stay server-side; only the pipeline
  * strings and the drafts the operator edits live here.
