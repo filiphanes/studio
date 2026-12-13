@@ -164,7 +164,7 @@ There are no pid files. A backend run as an operating-system service ([ext/gst/s
 
 ### Clock
 
-Every agent holds `clock/<rank>/<zid>` (`--rank`). The lowest rank, then the lowest zid, serves `clock/time` (`{ t, by }`). Clients sample the master NTP-style, and they start a fresh estimate when `by` changes ([core/src/clock.rs](../core/src/clock.rs)). System clocks should be synced at the operating-system level (chrony, or PTP for video), so a failover is a step of milliseconds.
+Every agent holds `clock/<rank>/<zid>` (`--rank`). The lowest rank, then the lowest zid, serves `clock/time` (`{ t, by }`, `t` in its show time, so a new master carries on from the last one's clock). Clients sample the master NTP-style, and they start a fresh estimate when `by` changes ([core/src/clock.rs](../core/src/clock.rs)). System clocks should be synced at the operating-system level (chrony, or PTP for video), so a failover is a step of milliseconds.
 
 ### Controller leadership
 

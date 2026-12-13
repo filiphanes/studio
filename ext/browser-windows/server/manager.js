@@ -527,7 +527,7 @@ export class Manager {
     ]).catch(() => {});
     await this.direct.stopAll().catch(() => {});
     await Promise.allSettled([...this.cdpRunners.values()].map((runner) => runner.stopAll()));
-    await this.ctx.kv.delete(this.statusKey).catch(() => {});
+    await this.ctx.params.delete(this.statusKey).catch(() => {});
     await fsp.rm(this.runDir, { recursive: true, force: true }).catch(() => {});
     await fsp.rm(path.join(path.dirname(this.runDir), 'run.json'), { force: true }).catch(() => {});
   }

@@ -59,7 +59,7 @@ function toSections(model) {
   return out;
 }
 
-export async function activate({ bus, log, warn, config, env, params, events, createPresenter }) {
+export async function activate({ bus, kv, log, warn, config, env, params, events, createPresenter }) {
   // Relative paths resolve against the hub's home (the project root, or the working directory of a single executable).
   const projectRoot = path.resolve(env.STUDIO_HOME);
   const root = path.resolve(projectRoot, env.LYRICS_ROOT || config.lenverseRoot || '../lenverse');
@@ -209,7 +209,7 @@ export async function activate({ bus, log, warn, config, env, params, events, cr
   };
 
   // ── program state: parameters in, the live record out ──
-  let current = (await bus.kv.get('lyrics/current').catch(() => null)) ?? null;
+  let current = (await kv.get('lyrics/current').catch(() => null)) ?? null; // before the replay: read the storage
 
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const mirror = (live) => {

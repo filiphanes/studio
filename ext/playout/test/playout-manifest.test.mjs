@@ -367,7 +367,8 @@ async function startBackend(seed = {}, kv = fakeKv()) {
       return stop;
     },
   };
-  const ctx = { config: manifest.config, bus, kv, params, channels, events: ev, log: () => {}, warn: () => {} };
+  const commands = { registerAll: async () => {} }; // the commands are not under test here
+  const ctx = { config: manifest.config, bus, kv, params, channels, commands, events: ev, log: () => {}, warn: () => {} };
   const { activate } = await import('../backend.js');
   const stop = await activate(ctx);
   await params.start();

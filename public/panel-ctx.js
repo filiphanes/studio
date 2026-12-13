@@ -162,7 +162,7 @@ function installPalette() {
   });
   setPaletteStore({
     get: () => colors ?? [...DEFAULT_PALETTE],
-    set: (list) => bus.kv.put('palette/colors', list).catch((err) => toast(err.message, 'err')),
+    set: (list) => bus.kv.put('palette/colors', list).catch((err) => toast(err.message, 'error')),
     subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
   });
 }
@@ -171,12 +171,16 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
   installPalette();
   const extend = (ctx, def) => {
     const scope = bus.scope({ onError: (err) => ctx.reportError(err) });
-    // A panel write is best-effort UI: toast a failure instead of leaving an unhandled rejection. `latest`
+    // A panel write is best-effort UI: a failure is toasted instead of left as an unhandled rejection, and the
+    // promise resolves with the owner's reply, or null when it failed (`.then((ok) => ok && …)`). `latest`
     // coalesces a fast control (a fader); `merge` sends only the fields to change (an owned key); an undefined
     // value deletes the key.
     const write = (key, value, { latest = false, merge, create, message } = {}) => {
       const done = value === undefined ? scope.kv.delete(key) : latest ? scope.kv.set(key, value) : scope.kv.put(key, value, { merge, create });
-      return done.catch((err) => toast(typeof message === 'function' ? message(err) : (message ?? err.message), 'error'));
+      return done.then(
+        (reply) => reply ?? true,
+        (err) => (toast(typeof message === 'function' ? message(err) : (message ?? err.message), 'error'), null),
+      );
     };
     // The owning backend's online state: its service token (svc/<id>/<zid>, extensionOnline); `status` is the
     // agents' record (`ext/<id>/<agent>` merged by extensionStatus: restarts, lastError, `agents`). Panels render

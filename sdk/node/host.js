@@ -6,8 +6,8 @@
  * It describes itself from the start (sdk/node/describe.js: `<id>/@info`, `<id>/@manifest`, `<id>/@ui/**`) and holds
  * `node/<id>/<instance>` once activated, so an agent that does not have its folder can admit it and serve its UI.
  * The backend owns the keys under its id and its channels (docs/MESH.md "Rule 1"): ctx.params and ctx.channels
- * serve `set/<id>/**` and `set/channel/<id>/*` once activate() is done, and its own writes through ctx.kv go
- * through them too.
+ * serve `set/<id>/**` and `set/channel/<id>/*` once activate() is done, and are how it writes them; ctx.kv writes
+ * are requests to other owners (a write of its own key there is refused).
  * The backend outlives its agent (docs/MESH.md "Local launch"): it holds run/<agent>/<id>/<pid> from the start, so the
  * agent's next run finds and adopts it instead of starting another; the bus reconnects on its own, and once a new
  * agent's storage is up (its service token svc/studio-agent/<zid>) the backend writes every key it holds again, since
@@ -30,6 +30,7 @@ import { createChannels } from './channels.js';
 import { createParams } from './params.js';
 import { createPresenter } from './presenter.js';
 import { describe, serveDescription } from './describe.js';
+import { failure } from './values.js';
 
 // The hub logs stderr as errors (✖) and a stderr line starting with "⚠ " as a warning: console.warn tags each of its lines.
 console.warn = (...args) => void process.stderr.write(`${format(...args).replace(/^/gm, '⚠ ')}\n`);
@@ -85,27 +86,23 @@ const ownKey = (key) => key.startsWith(ownPrefix);
 const ownChannel = (key) => (!perAgent && key.startsWith(`channel/${info.id}/`) ? key.slice(`channel/${info.id}/`.length) : null);
 let params = null;
 let channels = null;
-/** A write of `key` (undefined deletes): this backend's own key through its pipeline, any other as a request. */
-const change = async (key, value, opts) => {
-  const cid = ownChannel(key);
-  if (cid != null) {
-    const revision = value === undefined ? await channels.delete(cid, opts) : await channels.put(cid, value, opts);
-    return { ok: true, revision, value: channels.get(cid) ?? null };
-  }
-  if (ownKey(key)) {
-    const revision = value === undefined ? await params.delete(key, opts) : await params.set(key, value, opts);
-    return { ok: true, revision, value: params.get(key) ?? null };
-  }
-  if (value === undefined) return bus.kv.delete(key, opts);
-  return opts === 'latest' ? bus.kv.set(key, value) : bus.kv.put(key, value, opts);
+/**
+ * ctx.kv writes are requests to the key's owner (docs/MESH.md "Rule 1"). This backend owns its own keys and writes
+ * them itself, with ctx.params (its channel records with ctx.channels): through ctx.kv they are refused.
+ */
+const request = (key, write) => {
+  const door = ownKey(key) ? 'params' : ownChannel(key) != null ? 'channels' : null;
+  const done = door ? Promise.reject(failure('invalid', `${key} is ${info.id}'s own key: write it with ctx.${door}`)) : write();
+  return handled(done, `kv ${key}`);
 };
 const kv = {
-  put: (key, value, opts) => handled(change(key, value, opts), `kv.put ${key}`),
-  set: (key, value) => handled(change(key, value, 'latest'), `kv.set ${key}`),
-  delete: (key, opts) => handled(change(key, undefined, opts), `kv.delete ${key}`),
-  get: (key) => bus.kv.fetch(key), // backends read the storage directly (async); panels read their watch cache
-  fetchEntry: (key) => bus.kv.fetchEntry(key),
-  keys: (pattern) => bus.kv.keys(pattern), // the storage's matching key names, read from the hub
+  put: (key, value, opts) => request(key, () => bus.kv.put(key, value, opts)),
+  /** A fast control (a fader): the latest value wins, one request per key in flight. */
+  set: (key, value) => request(key, () => bus.kv.set(key, value)),
+  delete: (key, opts) => request(key, () => bus.kv.delete(key, opts)),
+  // Reads are the storage's, of any key (the backend's own keys too: ctx.params.get reads what it holds in memory).
+  get: (key) => bus.kv.fetch(key),
+  keys: (pattern) => bus.kv.keys(pattern),
   watch: (pattern, fn) => bus.kv.watch(pattern, fn),
 };
 const ctxBus = {
@@ -114,9 +111,7 @@ const ctxBus = {
   subscribe: (key, fn) => bus.subscribe(key, fn),
   serve: (key, fn) => bus.serve(key, fn),
   request: (key, data, opts) => bus.request(key, data, opts),
-  token: (key) => bus.token(key),
   alive: (pattern, fn) => bus.alive(pattern, fn),
-  kv,
 };
 
 // The pipelines write the backend's keys directly (they are the owner) and report failures themselves.
@@ -180,6 +175,7 @@ const onSession = (fn) => {
   });
 };
 
+const commands = createCommands(info, ctxBus, declared, { settled: () => bus.kv.settled() });
 const ctx = Object.freeze({
   extension: info,
   config: info.config ?? {},
@@ -188,17 +184,18 @@ const ctx = Object.freeze({
   session: () => bus.session,
   onSession,
   kv,
-  params,
-  channels,
+  // The owner's view of its keys (the host keeps start/stop, the request pipeline and the rewrites).
+  params: Object.freeze({ on: params.on, get: params.get, entries: params.entries, set: params.set, delete: params.delete, start: params.start }),
+  channels: channels && Object.freeze({ seed: channels.seed, watch: channels.watch, ready: channels.ready, put: channels.put }),
   /** The agent this instance runs for (manifest "instances": "agent"), else null. */
   instance,
   events,
   files: backendFiles(info.id, { root: process.env.STUDIO_FILES_DIR || path.resolve('files'), hub: process.env.STUDIO_HTTP_URL, bus: ctxBus }),
-  commands: createCommands(info, ctxBus, declared, { settled: () => bus.kv.settled() }),
+  commands: Object.freeze({ registerAll: commands.registerAll }),
   log: (...a) => console.log(...a),
   warn: (...a) => console.warn(...a),
   /** Shared live-output logic for presentation extensions (see sdk/node/presenter.js). */
-  createPresenter: (opts) => createPresenter({ bus: ctxBus, params, commands: ctx.commands, events, warn: (...a) => console.warn(...a), ...opts }),
+  createPresenter: (opts) => createPresenter({ bus: ctxBus, kv, params, commands, events, warn: (...a) => console.warn(...a), ...opts }),
 });
 
 let cleanup = null;
@@ -219,7 +216,7 @@ async function shutdown(code = 0) {
   } catch (err) {
     console.error('deactivate failed:', err);
   }
-  ctx.commands.dispose();
+  commands.dispose();
   params.stop();
   channels?.stop();
   await settle(); // what cleanup published goes out first

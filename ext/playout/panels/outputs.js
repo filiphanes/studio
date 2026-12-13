@@ -323,7 +323,7 @@ export function mount(container, ctx) {
     const hit = schemaFor(key);
     const base = hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : { video: { bitrate: 6000, keyint: 50 }, audio: { bitrate: 128 } };
     const picked = channel;
-    write(key, { ...base, name, kind, ...kindDefaults(kind, name, id) }).then(() => selectOutput(picked, id));
+    write(key, { ...base, name, kind, ...kindDefaults(kind, name, id) }).then((ok) => ok && selectOutput(picked, id));
   }
 
   /**

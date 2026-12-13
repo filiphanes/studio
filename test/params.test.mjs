@@ -197,7 +197,7 @@ test('params: read-only keys refuse requests; the owner writes them', async () =
   const kv = fakeKv();
   const params = createParams({ id: 'demo', kv, properties: { 'demo/live': { type: 'object', readOnly: true } }, warn: () => {} });
   await params.start();
-  const p = await createPresenter({ bus: { kv: { get: async (key) => kv.store.get(key) } }, params, id: 'demo', blank: false });
+  const p = await createPresenter({ bus: { now: () => 0 }, kv: { get: async (key) => kv.store.get(key) }, params, id: 'demo', blank: false });
   p.update({ text: 'owner' });
   await settle();
   assert.equal(kv.store.get('demo/live').text, 'owner');

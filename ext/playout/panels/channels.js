@@ -246,7 +246,7 @@ export function mount(container, ctx) {
     const base = hit
       ? (defaultsFor(hit.schema, hit.root) ?? {})
       : { order: 0, width: 1920, height: 1080, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: false };
-    write(key, { ...base, name, order: nextOrder(), ...preset }).then(() => selectChannel(id));
+    write(key, { ...base, name, order: nextOrder(), ...preset }).then((ok) => ok && selectChannel(id));
   }
 
   function removeChannel(id) {

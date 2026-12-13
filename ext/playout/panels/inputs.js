@@ -299,7 +299,7 @@ export function mount(container, ctx) {
       });
       if (wide) record.deviceMode = wide;
     }
-    write(key, record).then(() => selectInput(id));
+    write(key, record).then((ok) => ok && selectInput(id));
   }
 
   const outputLabel = (o) => (o.detail ? `${o.title} · ${o.detail}` : o.title);
@@ -314,7 +314,7 @@ export function mount(container, ctx) {
     const hit = schemaFor(key);
     const base = hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : { audio: { gain: 0, delay: 0 } };
     const record = { ...base, name, order: nextOrder(), kind: 'media', channel };
-    write(key, record).then(() => selectInput(id));
+    write(key, record).then((ok) => ok && selectInput(id));
   }
 
   /** The media channels the Add menu offers: the input follows the selected channel's live record. */
@@ -346,7 +346,7 @@ export function mount(container, ctx) {
       if (Number.isInteger(channel.height)) record.height = channel.height;
       if (Number.isFinite(channel.frameRate)) record.frameRate = channel.frameRate;
     }
-    write(key, record).then(() => selectInput(id));
+    write(key, record).then((ok) => ok && selectInput(id));
   }
 
   /** The output pages of the other enabled extensions, grouped by extension (playout's own view pages would loop). */

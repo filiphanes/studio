@@ -117,7 +117,9 @@ pub async fn start(session: zenoh::Session, rank: u32) -> Result<Clock> {
                 match session
                     .declare_queryable("clock/time")
                     .callback(move |q| {
-                        let body = json!({ "t": crate::events::now_ms(), "by": by }).to_string();
+                        // Show time, not this machine's: an agent that becomes master keeps the clock where the
+                        // last master left it (its offset stays the estimate of that master's).
+                        let body = json!({ "t": show_ms(), "by": by }).to_string();
                         tokio::spawn(async move {
                             let _ = q.reply("clock/time", body).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await;
                         });

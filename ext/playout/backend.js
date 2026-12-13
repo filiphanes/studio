@@ -37,7 +37,7 @@ import { diffOutputs, tallyOutputs } from './server/tally.js';
 import { inputHold } from './server/transport.js';
 import { createWhep, WhepError, whepRoutes } from './server/whep.js';
 import { isObj } from '../../public/util.js';
-import { CONFIG_KEY, localKey, nodeKv, nodeOf, wireKey } from './node.js';
+import { CONFIG_KEY, nodeKv, nodeOf, wireKey } from './node.js';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
 const execFileAsync = promisify(execFile);
@@ -133,7 +133,7 @@ export async function activate(ctx) {
 
   /** A write of this owner: playout keys go through params (read-only records are the owner's), the rest raw. */
   function writeOwn(key, value, { latest = false } = {}) {
-    if (key.startsWith('playout/')) return latest ? params.set(key, value, { latest: true }) : params.set(key, value);
+    if (key.startsWith('playout/')) return params.set(key, value);
     return latest ? kv.set(key, value) : kv.put(key, value);
   }
   function deleteOwn(key) {
@@ -152,12 +152,9 @@ export async function activate(ctx) {
   }
 
   // The derive step writes `gst/*` raw and playout's own records through params (see server/derive.js).
-  const listKeys = ctx.bus?.kv?.keys
-    ? async (pattern) => (await ctx.bus.kv.keys(wireKey(node, pattern))).map((key) => localKey(node, key))
-    : (pattern) => kv.keys(pattern);
   const deriveKv = {
     get: (key) => (key.startsWith('playout/') ? Promise.resolve(snapshotValue(key)) : kv.get(key)),
-    keys: listKeys,
+    keys: (pattern) => kv.keys(pattern),
     put: (key, value) => writeOwn(key, value),
     set: (key, value) => writeOwn(key, value, { latest: true }),
     delete: (key) => deleteOwn(key),
@@ -1241,7 +1238,7 @@ export async function activate(ctx) {
     clear: (arg) => serial(() => clearLayers(arg)),
     stopOutputs: (arg) => serial(() => stopAllOutputs(arg)),
   };
-  const commandStop = ctx.commands?.registerAll ? await ctx.commands.registerAll(commandRuns) : null;
+  await ctx.commands.registerAll(commandRuns); // the host stops serving them on shutdown
 
   // ── playout/@schema: the pickers' ids and the producer fields per type (x-ui.remote) ──
   const schemaState = () => {
@@ -1323,7 +1320,7 @@ export async function activate(ctx) {
     log: (message) => log(message),
   });
   // A previous backend run's `wr` graphs have no viewers: their sessions died with it.
-  await whep.sweep(await listKeys('gst/consumer/**')).catch((err) => warn(`playout: WHEP sweep: ${err.message}`));
+  await whep.sweep(await kv.keys('gst/consumer/**')).catch((err) => warn(`playout: WHEP sweep: ${err.message}`));
 
   const stopHttp =
     typeof bus.serve === 'function'
@@ -1408,7 +1405,6 @@ export async function activate(ctx) {
     for (const token of stingers.values()) clearStingerTimers(token);
     stingers.clear();
     stopChannels();
-    commandStop?.();
     stopSchema?.();
     stopHttp?.();
     // Viewers are told, and the `wr` graphs are removed at once instead of after their grace period.

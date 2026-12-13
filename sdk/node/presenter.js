@@ -15,25 +15,25 @@
  *
  *   const p = await ctx.createPresenter({ id: 'lyrics', idle: { index: -1, text: '' }, derive, onUpdate: (live) => … });
  *   p.update({ index: 3, text: '…' })   change the live record (the backend's derivation)
- *   p.setBlank(true) · p.toggleBlank()  write the blank parameter (commands use these)
- *   p.take()                            an explicit take unblanks; NEXT/PREV use setBlank indirectly and keep it
+ *   p.take()                            an explicit take unblanks; NEXT/PREV keep the blank state
  *   p.clear()                           back to idle (and unblank)
  *   p.live                              the current record
  *
  * State is the interface: what other clients change are parameters (ctx.params), never commands; the presenter
  * only keeps the output record consistent with them.
  */
-export async function createPresenter({ bus, params, commands, warn = console.warn, id, idle = {}, onUpdate, derive, blank: hasBlank = true, step, clear }) {
+export async function createPresenter({ bus, kv, params, commands, warn = console.warn, id, idle = {}, onUpdate, derive, blank: hasBlank = true, step, clear }) {
   const kvKey = `${id}/live`;
   const blankKey = `${id}/blank`;
-  const restored = await Promise.resolve(bus.kv.get(kvKey)).catch(() => null);
+  const restored = await Promise.resolve(kv.get(kvKey)).catch(() => null); // the stored record, before the replay
   const withDerived = (rec) => (derive ? { ...rec, ...derive(rec) } : rec);
   const saved = (restored && 'value' in restored && 'revision' in restored ? restored.value : restored) ?? null;
   let live = withDerived({ ...idle, blank: false, ...(saved ?? {}) });
   const offs = [];
+  const setBlank = (value) => (hasBlank ? params.set(blankKey, !!value) : p.update({ blank: !!value }));
   // The saved record may lack derived fields `derive` adds now (it changed since the save): complete it once.
   if (saved && derive && JSON.stringify(withDerived(saved)) !== JSON.stringify(saved)) {
-    Promise.resolve(params.set(kvKey, live, { latest: true })).catch?.((err) => warn(`${kvKey}: ${err.message}`));
+    params.set(kvKey, live).catch((err) => warn(`${kvKey}: ${err.message}`));
   }
 
   const p = {
@@ -41,22 +41,15 @@ export async function createPresenter({ bus, params, commands, warn = console.wa
       return live;
     },
     update(patch) {
-      live = withDerived({ ...live, ...patch, updated: Date.now() });
-      // The live record is a read-only property: only the owner writes it, through params (which marks the
-      // write as its own so the SDK accepts it). Latest-wins, so a volume drag does not write every step.
-      Promise.resolve(params.set(kvKey, live, { latest: true })).catch?.((err) => warn(`${kvKey}: ${err.message}`));
+      live = withDerived({ ...live, ...patch, updated: Math.round(bus.now()) }); // show time (ms), like every stamp on the bus
+      // The live record is a read-only property: only the owner writes it, through params (its own write, one put
+      // straight to the storage, in order).
+      params.set(kvKey, live).catch((err) => warn(`${kvKey}: ${err.message}`));
       onUpdate?.(live);
-    },
-    setBlank(value) {
-      if (!hasBlank) return p.update({ blank: !!value });
-      return params.set(blankKey, !!value);
-    },
-    toggleBlank() {
-      return p.setBlank(!live.blank);
     },
     /** An explicit take shows its item; a NEXT/PREV step is an own write and keeps the blank state. */
     take() {
-      return live.blank ? p.setBlank(false) : undefined;
+      return live.blank ? setBlank(false) : undefined;
     },
     clear() {
       p.update({ ...idle, blank: false });
@@ -81,7 +74,7 @@ export async function createPresenter({ bus, params, commands, warn = console.wa
     await commands.registerAll({
       next: () => step(1),
       prev: () => step(-1),
-      blank: (value) => (typeof value === 'boolean' ? p.setBlank(value) : p.toggleBlank()),
+      blank: (value) => setBlank(typeof value === 'boolean' ? value : !live.blank),
       clear: () => (typeof clear === 'function' ? clear() : p.clear()),
     });
   }

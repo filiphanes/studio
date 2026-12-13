@@ -101,17 +101,17 @@ export async function activate({ bus, kv, params, commands, events, config, file
   };
 
   // Seed the defaults once; afterwards the KV record is the config.
-  const stored = await kv.get('recorder/patterns').catch(() => undefined);
+  const stored = await kv.get('recorder/patterns').catch(() => undefined); // activate runs before the replay: read the storage
   if (stored === undefined) {
     patterns = DEFAULT_PATTERNS;
-    await kv.put('recorder/patterns', patterns).catch((err) => warn(`recorder/patterns: ${err.message}`));
+    await params.set('recorder/patterns', patterns).catch((err) => warn(`recorder/patterns: ${err.message}`));
   } else {
     try {
       patterns = normalize(stored);
     } catch (err) {
       patterns = DEFAULT_PATTERNS;
       warn(`recorder/patterns: ${err.message}; restoring the defaults`);
-      await kv.put('recorder/patterns', patterns).catch((e) => warn(`recorder/patterns: ${e.message}`));
+      await params.set('recorder/patterns', patterns).catch((e) => warn(`recorder/patterns: ${e.message}`));
     }
   }
 

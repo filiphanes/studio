@@ -111,6 +111,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
         actions: [
           { address: 'bad key', value: 1 },
           { address: '$command.nobody.here' },
+          { op: 'delete', key: 'probe/@fire/gone' }, // a delete sample on a stream key: no error
           { address: '$bus.probe/@fire/x2', value: 2 },
         ],
       },

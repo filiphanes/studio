@@ -91,7 +91,7 @@ export async function activate(ctx) {
     if (t.length < 4 || t[1] === 'presets' || rendererIds.has(t[1])) continue;
     restored.delete(key);
     staleKeys++;
-    await kv.delete(key).catch((err) => warn(`${key}: ${err.message}`));
+    await ctx.params.delete(key).catch((err) => warn(`${key}: ${err.message}`));
   }
   if (staleKeys) log(`removed ${staleKeys} key${staleKeys === 1 ? '' : 's'} of renderers that no longer exist`);
   const pendingLoads = [];

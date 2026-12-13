@@ -492,7 +492,7 @@ export async function activate(ctx) {
           const next = value.link ? linkRule(value.link.target, value.link.source, value.name) : null;
           if (next) {
             next.enabled = value.enabled !== false;
-            ctx.kv.put(ruleKey(id), next).catch((err) => fail(id, err, 'write')); // its delivery brings the new record
+            ctx.params.set(ruleKey(id), next).catch((err) => fail(id, err, 'write')); // its delivery brings the new record
             return;
           }
           fail(id, LEGACY, 'format');

@@ -64,11 +64,11 @@ import { followAgents, isLive } from '../../public/agent-records.js';
 /** How long a cue waits for a command action's reply before reporting it failed (and moving on). */
 const COMMAND_TIMEOUT = 4000;
 
-export async function activate({ bus, kv, log, warn, commands, params, events, extension, createPresenter, files }) {
+export async function activate({ bus, session, kv, log, warn, commands, params, events, extension, createPresenter, files }) {
   // A file names the media each cue shows (`media`, see the format): it comes from the cue items' declarations, which
   // are read below; until then lists are written without it, and refreshed once they are known.
   let mediaItems = null;
-  const store = await syncFiles({ kv, files, log, warn, withMedia: async (rec) => (mediaItems ? withMedia(rec, await mediaItems()) : rec) });
+  const store = await syncFiles({ kv, params, files, log, warn, withMedia: async (rec) => (mediaItems ? withMedia(rec, await mediaItems()) : rec) });
   let chain = null; // pending auto-continue timer (one at a time)
   let p; // the presenter (created below; no chain code runs before it exists)
 
@@ -125,7 +125,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     const order = orderAt(items, at);
     if (order != null) return order;
     const numbered = renumber(items);
-    for (const cue of numbered) if (cue.order !== items.find((x) => x.id === cue.id)?.order) await kv.put(cueKey(listId, cue.id), cueValue(cue));
+    for (const cue of numbered) if (cue.order !== items.find((x) => x.id === cue.id)?.order) await params.set(cueKey(listId, cue.id), cueValue(cue));
     return orderAt(numbered, at);
   };
   const activeList = (live) => {
@@ -134,6 +134,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
     return id;
   };
 
+  const OWN = `${extension.id}/`; // a cue action on one of these keys is this extension's own write
   /** Fire one cue's actions in order. A failed action is an event; the next action still fires. */
   const fire = async (list, item) => {
     for (const raw of Array.isArray(item?.actions) ? item.actions : []) {
@@ -150,9 +151,13 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
             bus.request(key, value ?? null, { timeout: COMMAND_TIMEOUT }).catch((err) => report(item, list, key, err));
           } else await bus.request(key, value ?? null, { timeout: COMMAND_TIMEOUT });
         } else if (op === 'delete') {
-          if (isStateKey(key)) await kv.delete(key);
-          else await bus.session.delete(key);
-        } else if (isStateKey(key)) await kv.put(key, value === undefined ? null : value); // set (or a put of state): the owner answers
+          if (!isStateKey(key)) await session().delete(key); // a delete sample on a stream key
+          else if (key.startsWith(OWN)) await params.delete(key); // a rundown key: this extension's own write
+          else await kv.delete(key); // another owner's key: a request it answers
+        } else if (isStateKey(key)) {
+          const next = value === undefined ? null : value; // set (or a put of state)
+          await (key.startsWith(OWN) ? params.set(key, next) : kv.put(key, next));
+        }
         else if (bus.publish(key, value) === false) throw new Error(`could not publish "${key}"`);
       } catch (err) {
         report(item, list, key, err);
@@ -387,7 +392,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
       if (!rec) throw Object.assign(new Error(`no rundown "${listId}" (create one in the Rundown panel)`), { code: 'not-found' });
       const cue = { id: newCueId(rec.items), ...built, ...extrasOf(payload) };
       const at = Number.isInteger(payload.at) && payload.at >= 0 ? Math.min(payload.at, rec.items.length) : rec.items.length;
-      await kv.put(cueKey(listId, cue.id), { ...cueValue(cue), order: await placeAt(listId, rec.items, at) });
+      await params.set(cueKey(listId, cue.id), { ...cueValue(cue), order: await placeAt(listId, rec.items, at) });
       return { id: cue.id, list: listId, rundown: rec.name ?? listId, title: built.title ?? '' };
     };
     return queued(add);
@@ -435,10 +440,10 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
         const was = changed;
         const next = { ...cue, actions: Array.isArray(cue.actions) ? cue.actions.map((a) => (a && 'value' in a ? { ...a, value: walk(a.value, a) } : a)) : cue.actions };
         if (changed === was) continue;
-        await kv.put(cueKey(listId, cue.id), cueValue(newTitle(next.title) != null ? { ...next, title: newTitle(next.title) } : next));
+        await params.set(cueKey(listId, cue.id), cueValue(newTitle(next.title) != null ? { ...next, title: newTitle(next.title) } : next));
       }
       // A playlist made of a folder is named after it.
-      if (changed > before && newTitle(rec.name) != null) await kv.put(listKey(listId), { ...params.get(listKey(listId)), name: newTitle(rec.name) });
+      if (changed > before && newTitle(rec.name) != null) await params.set(listKey(listId), { ...params.get(listKey(listId)), name: newTitle(rec.name) });
       n += changed - before;
     }
     if (n) log(`${from} renamed to ${to}: ${n} cue value(s) follow it`);
@@ -450,7 +455,7 @@ export async function activate({ bus, kv, log, warn, commands, params, events, e
       if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('not a rundown id');
       if ((params.get('rundown/active') ?? p.live.list) === id) throw Object.assign(new Error(`"${id}" is the show's rundown; pick another one first`), { code: 'busy' });
       if (!params.get(listKey(id))) throw Object.assign(new Error(`no rundown "${id}"`), { code: 'not-found' });
-      await kv.delete(listKey(id)); // its cues go with it (the handler below)
+      await params.delete(listKey(id)); // its cues go with it (the handler below)
       return { id };
     }),
   );
@@ -506,7 +511,7 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
  * list only in KV is written out once); afterwards a KV change is written to its file (debounced per list) and a file
  * changed by someone else is loaded. Our own writes come back as file events and KV echoes: equal content is skipped.
  */
-async function syncFiles({ kv, files, log, warn, withMedia = async (rec) => rec }) {
+async function syncFiles({ kv, params, files, log, warn, withMedia = async (rec) => rec }) {
   // What KV holds, from a watch of the lists and their cues: list id → record, list id → Map(cue id → value).
   const lists = new Map();
   const cues = new Map();
@@ -536,14 +541,14 @@ async function syncFiles({ kv, files, log, warn, withMedia = async (rec) => rec 
   const store = async (rec) => {
     const entries = split(rec);
     const [[key, list]] = entries;
-    if (!same(lists.get(rec.id), list)) await kv.put(key, list); // the list first: its cues are refused without it
+    if (!same(lists.get(rec.id), list)) await params.set(key, list); // the list first: its cues are refused without it
     const kept = new Set();
     for (const [key, value] of entries.slice(1)) {
       const { cue } = cueOf(key);
       kept.add(cue);
-      if (!same(cuesOf(rec.id).get(cue), value)) await kv.put(key, value);
+      if (!same(cuesOf(rec.id).get(cue), value)) await params.set(key, value);
     }
-    for (const cue of [...cuesOf(rec.id).keys()]) if (!kept.has(cue)) await kv.delete(cueKey(rec.id, cue));
+    for (const cue of [...cuesOf(rec.id).keys()]) if (!kept.has(cue)) await params.delete(cueKey(rec.id, cue));
     return assemble(rec.id, list, entries.slice(1).map(([key, value]) => [cueOf(key).cue, value]));
   };
 
@@ -609,14 +614,14 @@ async function syncFiles({ kv, files, log, warn, withMedia = async (rec) => rec 
       const oldId = old.endsWith(SUFFIX) && !old.includes('/') ? old.slice(0, -SUFFIX.length) : '';
       if (oldId && oldId !== id && written.has(oldId)) {
         written.delete(oldId);
-        if ((await kv.get('rundown/active').catch(() => null)) === oldId) await kv.put('rundown/active', id);
-        kv.delete(listKey(oldId));
+        if (params.get('rundown/active') === oldId) await params.set('rundown/active', id);
+        params.delete(listKey(oldId)).catch((err) => warn(`${listKey(oldId)}: ${err.message}`));
       }
     }
     if (op === 'delete' || op === 'remove') {
       if (written.has(id)) {
         written.delete(id);
-        kv.delete(listKey(id));
+        params.delete(listKey(id)).catch((err) => warn(`${listKey(id)}: ${err.message}`));
       }
       return;
     }

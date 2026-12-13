@@ -122,15 +122,15 @@ export function createPresets(ctx, og) {
       updated: Date.now(),
     };
     const key = existing?.key ?? uniqueKey(name, new Set(userPresets.keys()));
-    let put;
+    let revision;
     try {
       // A new preset is created, so two stations cannot claim the same key.
-      put = await kv.put(`${PRESET_PREFIX}${key}`, record, { create: !existing });
+      revision = await ctx.params.set(`${PRESET_PREFIX}${key}`, record, { create: !existing });
     } catch (err) {
       if (err.code === 'exists') throw new ApiError(409, 'another station saved a preset under this name; try again', 'Conflict');
       throw err;
     }
-    const rec = { ...record, key, revision: put.revision };
+    const rec = { ...record, key, revision };
     userPresets.set(key, rec);
     ctx.events.emit('presets');
     return { key, preset: presetInfo(rec, rec.graphic, false) };
@@ -141,7 +141,7 @@ export function createPresets(ctx, og) {
     if (!key) throw badRequest('"presetKey" is required');
     const existing = userPresets.get(key);
     if (!existing) throw notFound(`Preset "${key}"`);
-    await kv.delete(`${PRESET_PREFIX}${key}`);
+    await ctx.params.delete(`${PRESET_PREFIX}${key}`);
     userPresets.delete(key);
     ctx.events.emit('presets');
     return { key, deleted: true, name: existing.name };

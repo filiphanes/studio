@@ -60,7 +60,7 @@ export function mount(container, ctx) {
   let disposed = false;
   // Links and Logic functions of the fields (one watch of the functions, made on first use).
   let links = null;
-  const paramLinks = () => (links ??= createParamLinks(ctx, { t, onError: (err) => ctx.toast?.(err.message, 'err') }));
+  const paramLinks = () => (links ??= createParamLinks(ctx, { t, onError: (err) => ctx.toast?.(err.message, 'error') }));
   const copy = async (text) => {
     if (await copyText(text)) ctx.toast?.(t('link.copied', { text }), 'info');
     else ctx.toast?.(text, 'info'); // nothing could be copied: at least show it
