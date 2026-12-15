@@ -8,7 +8,7 @@
 #include <time.h>
 
 /* ── cache ──────────────────────────────────────────────────────────── */
-#define NBUCKETS 4096
+#define NBUCKETS 512        /* a few keys per bucket for a large show */
 static entry_t *g_buckets[NBUCKETS];
 
 static uint32_t hash(const char *s)
@@ -25,7 +25,7 @@ entry_t *kv_find(const char *key)
     return NULL;
 }
 
-entry_t *kv_set(const char *key, const char *raw, yyjson_doc *doc, uint64_t rev)
+entry_t *kv_set(const char *key, yyjson_doc *doc, uint64_t rev)
 {
     entry_t *e = kv_find(key);
     if (!e) {
@@ -35,9 +35,7 @@ entry_t *kv_set(const char *key, const char *raw, yyjson_doc *doc, uint64_t rev)
         e->next = g_buckets[b];
         g_buckets[b] = e;
     }
-    free(e->raw);
     if (e->doc && e->doc != doc) yyjson_doc_free(e->doc);
-    e->raw = strdup(raw ? raw : "null");
     e->doc = doc;
     e->rev = rev;
     return e;
@@ -51,11 +49,16 @@ void kv_forget(const char *key)
         entry_t *e = *pp;
         *pp = e->next;
         free(e->key);
-        free(e->raw);
         if (e->doc) yyjson_doc_free(e->doc);
         free(e);
         return;
     }
+}
+
+char *kv_json(const entry_t *e)
+{
+    char *json = e && e->doc ? yyjson_write(e->doc, 0, NULL) : NULL;
+    return json ? json : strdup("null");
 }
 
 static int cmp_str(const void *a, const void *b)
@@ -116,13 +119,16 @@ static double g_best_rtt = -1;     /* round trip of the sample g_offset_ms came 
 static int64_t g_best_at = 0;
 static char g_master[64];          /* the zid of the hub that answered clock/time */
 
-static pthread_mutex_t g_clock_mu = PTHREAD_MUTEX_INITIALIZER;
+/* the hub watcher thread samples the clock, the main thread reads it */
+static z_owned_mutex_t g_clock_mu;
+
+void kv_init(void) { z_mutex_init(&g_clock_mu); }
 
 double hub_now_ms(void)
 {
-    pthread_mutex_lock(&g_clock_mu);
+    z_mutex_lock(z_loan_mut(g_clock_mu));
     double offset = g_offset_ms;
-    pthread_mutex_unlock(&g_clock_mu);
+    z_mutex_unlock(z_loan_mut(g_clock_mu));
     return wall_ms() + offset;
 }
 
@@ -151,7 +157,7 @@ void hub_clock_sample(int burst, int timeout_ms)
             double rtt = (double)(t1 - t0) / 1000.0;
             double hub = yyjson_get_num(t);
             double offset = hub - (w0 + rtt / 2.0);
-            pthread_mutex_lock(&g_clock_mu);
+            z_mutex_lock(z_loan_mut(g_clock_mu));
             int moved = g_master[0] && strcmp(g_master, by) != 0;
             if (moved) LOG("the show clock moved to %s: sampling afresh", by);
             snprintf(g_master, sizeof g_master, "%s", by);
@@ -160,7 +166,7 @@ void hub_clock_sample(int burst, int timeout_ms)
                 g_best_rtt = rtt;
                 g_best_at = t1;
             }
-            pthread_mutex_unlock(&g_clock_mu);
+            z_mutex_unlock(z_loan_mut(g_clock_mu));
         }
         yyjson_doc_free(d);
     }

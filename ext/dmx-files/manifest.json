@@ -1,0 +1,45 @@
+{
+  "id": "dmx-files",
+  "name": "DMX show files",
+  "version": "0.1.0",
+  "description": "Show files and GDTF import for DMX Lighting: saves the show to files/dmx/shows/, loads a saved show or the bundled demo, and imports GDTF fixture definitions as fixture-type records. It writes through the DMX engine's set requests, so it needs DMX Lighting enabled.",
+  "i18n": {
+    "sk": {
+      "name": "DMX súbory show",
+      "description": "Súbory show a import GDTF pre DMX svetlá: uloží show do files/dmx/shows/, načíta uloženú show alebo pribalené demo a importuje definície svietidiel GDTF ako záznamy typov svietidiel. Zapisuje cez požiadavky DMX enginu, takže potrebuje povolené DMX svetlá."
+    }
+  },
+  "author": "Studio",
+  "enabled": false,
+  "backend": "backend.js",
+  "commands": {
+    "save": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9 _.-]{1,64}$"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    "load": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9 _.-]{1,64}$"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    }
+  }
+}

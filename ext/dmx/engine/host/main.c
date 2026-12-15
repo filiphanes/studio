@@ -3,8 +3,8 @@
  *
  * Started by the hub with STUDIO_EXTENSION (JSON: id, version, dir,
  * config), STUDIO_ZENOH_URL, STUDIO_NAMESPACE and STUDIO_NAME (its agent's
- * name). Its files (show files, GDTF, artwork) are the agents', over the bus
- * (files.c).
+ * name); as a service (an ESP32 node) with none of them but the URL. It
+ * reads no file but its manifest when an agent gives it a folder.
  * Stops on a put to ext/dmx/@shutdown naming this process ({ pid, agent }),
  * SIGTERM or SIGINT. It outlives its agent (docs/MESH.md "Local launch"): it
  * holds run/<agent>/dmx/<pid>, so the agent's next run adopts it, and
@@ -23,10 +23,13 @@
 #include "artnet.h"
 #include "sacn.h"
 
+#if defined(__unix__) || defined(__APPLE__)
 #include <signal.h>
-#include <sys/time.h>
-#include <time.h>
 #include <unistd.h>
+#define HOST_PID() ((long)getpid())
+#else
+#define HOST_PID() 0L               /* no processes: a device is stopped by its own means */
+#endif
 
 host_t H;
 
@@ -46,52 +49,44 @@ typedef struct ev {
     struct ev *next;
 } ev_t;
 
-static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t  g_cv;
+/* zenoh-pico's lock and condition variable: its platform layer is the
+   host's (on macOS its timed wait is relative, as the clock is monotonic). */
+static z_owned_mutex_t   g_mu;
+static z_owned_condvar_t g_cv;
 static ev_t *g_head, *g_tail;
 
 static void push(ev_t *e)
 {
-    pthread_mutex_lock(&g_mu);
+    z_mutex_lock(z_loan_mut(g_mu));
     if (g_tail) g_tail->next = e; else g_head = e;
     g_tail = e;
-    pthread_cond_signal(&g_cv);
-    pthread_mutex_unlock(&g_mu);
+    z_condvar_signal(z_loan_mut(g_cv));
+    z_mutex_unlock(z_loan_mut(g_mu));
 }
 
 static void wake(void)
 {
-    pthread_mutex_lock(&g_mu);
-    pthread_cond_signal(&g_cv);
-    pthread_mutex_unlock(&g_mu);
+    z_mutex_lock(z_loan_mut(g_mu));
+    z_condvar_signal(z_loan_mut(g_cv));
+    z_mutex_unlock(z_loan_mut(g_mu));
 }
 
 static ev_t *pop_until(int64_t deadline_us)
 {
-    pthread_mutex_lock(&g_mu);
+    z_mutex_lock(z_loan_mut(g_mu));
     while (!g_head && !H.stop) {
         int64_t now = mono_us();
         if (now >= deadline_us) break;
-        struct timespec ts;
-#ifdef __APPLE__
-        int64_t wait = deadline_us - now;
-        ts.tv_sec = wait / 1000000;
-        ts.tv_nsec = (long)(wait % 1000000) * 1000;
-        pthread_cond_timedwait_relative_np(&g_cv, &g_mu, &ts);
-#else
-        clock_gettime(CLOCK_MONOTONIC, &ts);
-        int64_t at = (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000 + (deadline_us - now);
-        ts.tv_sec = at / 1000000;
-        ts.tv_nsec = (long)(at % 1000000) * 1000;
-        pthread_cond_timedwait(&g_cv, &g_mu, &ts);
-#endif
+        z_clock_t at = z_clock_now();
+        z_clock_advance_us(&at, (unsigned long)(deadline_us - now));
+        z_condvar_wait_until(z_loan_mut(g_cv), z_loan_mut(g_mu), &at);
     }
     ev_t *e = g_head;
     if (e) {
         g_head = e->next;
         if (!g_head) g_tail = NULL;
     }
-    pthread_mutex_unlock(&g_mu);
+    z_mutex_unlock(z_loan_mut(g_mu));
     return e;
 }
 
@@ -166,7 +161,7 @@ static int shutdown_is_mine(const char *json, size_t len)
     if (!d) return 0;
     yyjson_val *r = yyjson_doc_get_root(d);
     yyjson_val *pid = yyjson_obj_get(r, "pid"), *who = yyjson_obj_get(r, "agent");
-    int mine = yyjson_is_uint(pid) && yyjson_get_uint(pid) == (uint64_t)getpid()
+    int mine = yyjson_is_uint(pid) && yyjson_get_uint(pid) == (uint64_t)HOST_PID()
         && agent && yyjson_is_str(who) && !strcmp(yyjson_get_str(who), agent);
     yyjson_doc_free(d);
     return mine;
@@ -203,7 +198,9 @@ static void on_query(z_loaned_query_t *q, void *arg)
     push(e);
 }
 
+#if defined(__unix__) || defined(__APPLE__)
 static void on_signal(int sig) { (void)sig; H.stop = 1; }
+#endif
 
 /* The keys the dmx domain's storages hold ([<ns>/]dmx/(everything)), newline-separated, read off the output
    thread; NULL when no storage answers. */
@@ -304,7 +301,7 @@ static void *hub_watch(void *arg)
             hub_clock_sample(1, 500);
             clock_at = mono_us() + 15 * 1000000LL;
         }
-        for (int i = 0; i < 10 && !H.stop; i++) usleep(100000);
+        for (int i = 0; i < 10 && !H.stop; i++) z_sleep_ms(100);
     }
     return NULL;
 }
@@ -313,8 +310,10 @@ static void *hub_watch(void *arg)
    this process holds (it is their only writer, so its values are the truth). */
 static void rewrite_key(entry_t *e, void *arg)
 {
-    if (!e->raw) return;
-    e->rev = kv_put_own(e->key, e->raw);
+    if (!e->doc) return;
+    char *json = kv_json(e);
+    e->rev = kv_put_own(e->key, json);
+    free(json);
     kv_note_rev(e->rev);
     (*(int *)arg)++;
 }
@@ -444,45 +443,47 @@ static artnet_node_t *g_art;
 static int g_sacn_up;           /* 1 up, -1 failed */
 static uint8_t g_seq[CAP_IFACES];
 
+/* One frame per enabled interface, built and sent one at a time (one 512-byte
+   buffer, whatever the number of interfaces). */
 static void outputs(void)
 {
     dmx_show_engine_t *se = tree_engine(H.tree);
     dmx_show_t *S = tree_show(H.tree);
-    static uint8_t frames[CAP_IFACES][512];
-    static sacn_route_t routes[CAP_IFACES];
-    const uint8_t *fp[CAP_IFACES];
-    int nr = 0;
+    uint8_t frame[512];
     for (int i = 0; se && i < S->n_ifaces; i++) {
         iface_t *f = &S->interfaces[i];
         if (!f->enabled) continue;
         int art = H.artnet_on && (!strcmp(f->protocol, "artnet") || !strcmp(f->protocol, "both"));
         int sacn = H.sacn_on && (!strcmp(f->protocol, "sacn") || !strcmp(f->protocol, "both"));
         if (!art && !sacn) continue;
-        if (dmx_show_wire_u8(se, f->universe, frames[i]) != 0) memset(frames[i], 0, 512);
+        if (dmx_show_wire_u8(se, f->universe, frame) != 0) memset(frame, 0, sizeof frame);
         if (art) {
             if (!g_art) g_art = artnet_create();
             if (g_art) {
                 uint8_t pkt[ARTNET_DMX_LEN];
                 g_seq[i] = (uint8_t)(g_seq[i] % 255 + 1);
-                size_t n = artnet_build_dmx(pkt, g_seq[i], f->net, f->subnet, f->art_uni, frames[i]);
+                size_t n = artnet_build_dmx(pkt, g_seq[i], f->net, f->subnet, f->art_uni, frame);
                 uint32_t dst = artnet_parse_ip(f->host, artnet_parse_ip(ARTNET_BCAST_IP, 0));
                 artnet_send(g_art, dst, f->dst_port ? f->dst_port : ARTNET_PORT, pkt, n);
             }
         }
         if (sacn) {
-            sacn_route_t *r = &routes[nr];
-            memset(r, 0, sizeof *r);
-            r->e131_uni = sacn_uni_from_artnet(f->net, f->subnet, f->art_uni);
-            r->unicast = f->host[0] && strcmp(f->host, ARTNET_BCAST_IP) && strcmp(f->host, "255.255.255.255");
-            if (r->unicast) snprintf(r->host, sizeof r->host, "%s", f->host);
-            fp[nr++] = frames[i];
+            if (!g_sacn_up) {
+                z_id_t zid = z_info_zid(z_loan(H.session));   /* the source's CID: this session's id */
+                g_sacn_up = sacn_output_init(zid.id) == 0 ? 1 : -1;
+                if (g_sacn_up < 0) LOG("sACN output unavailable");
+            }
+            if (g_sacn_up > 0) {
+                sacn_route_t r;
+                memset(&r, 0, sizeof r);
+                r.e131_uni = sacn_uni_from_artnet(f->net, f->subnet, f->art_uni);
+                r.unicast = f->host[0] && strcmp(f->host, ARTNET_BCAST_IP) && strcmp(f->host, "255.255.255.255");
+                if (r.unicast) snprintf(r.host, sizeof r.host, "%s", f->host);
+                sacn_output_frame(&r, frame);
+            }
         }
     }
-    if (nr && !g_sacn_up) {
-        g_sacn_up = sacn_output_init() == 0 ? 1 : -1;
-        if (g_sacn_up < 0) LOG("sACN output unavailable");
-    }
-    if (g_sacn_up > 0) sacn_output_tick(routes, nr, fp);
+    if (g_sacn_up > 0) sacn_output_end();
     if (g_art) artnet_drain_polls(g_art);
 }
 
@@ -569,7 +570,7 @@ static void handle(ev_t *e)
             char *nl = strchr(k, '\n');
             if (nl) *nl = 0;
             entry_t *held = kv_find(k);
-            if (!held || !held->raw) {
+            if (!held) {
                 kv_delete_own(k);
                 gone++;
             }
@@ -586,23 +587,22 @@ static void handle(ev_t *e)
 int main(void)
 {
     setvbuf(stderr, NULL, _IOLBF, 0);
+#if defined(__unix__) || defined(__APPLE__)
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
-#ifndef __APPLE__
-    pthread_condattr_t ca;
-    pthread_condattr_init(&ca);
-    pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
-    pthread_cond_init(&g_cv, &ca);
-#else
-    pthread_cond_init(&g_cv, NULL);
 #endif
+    z_mutex_init(&g_mu);
+    z_condvar_init(&g_cv);
+    kv_init();
     if (read_env() < 0) return 2;
     char err[300];
     {
+        /* the folder's manifest when an agent gave one, else the one this build carries */
         size_t mlen = 0;
-        char *mjson = ext_file("manifest.json", &mlen);
-        int rc = schema_load("manifest.json", mjson, mlen, err, sizeof err);
+        char *mjson = H.ext_dir[0] ? ext_file("manifest.json", &mlen) : NULL;
+        int rc = mjson ? schema_load("manifest.json", mjson, mlen, err, sizeof err)
+                       : schema_load("the built-in manifest", DESC_MANIFEST, strlen(DESC_MANIFEST), err, sizeof err);
         free(mjson);
         if (rc < 0) { LOG("%s", err); return 2; }
     }
@@ -637,7 +637,7 @@ int main(void)
     const char *agent = getenv("STUDIO_NAME");
     if (agent && *agent) {
         char rk[160], nrk[256];
-        snprintf(rk, sizeof rk, "run/%s/dmx/%ld", agent, (long)getpid());
+        snprintf(rk, sizeof rk, "run/%s/dmx/%ld", agent, HOST_PID());
         ns_key(nrk, sizeof nrk, rk);
         z_view_keyexpr_t rke;
         if (z_view_keyexpr_from_str(&rke, nrk) == 0 && z_liveliness_declare_token(z_loan(H.session), &g_run, z_loan(rke), NULL) == 0) g_have_run = 1;
@@ -689,18 +689,16 @@ int main(void)
         snprintf(ck, sizeof ck, "catalog/%s", DESC_ID);
         subscribe(ck, on_catalog);
     }
-    static const char *cmds[] = { "go", "back", "off", "release", "blackout", "save", "load" };
+    static const char *cmds[] = { "go", "back", "off", "release", "blackout" };
     for (size_t i = 0; i < sizeof cmds / sizeof *cmds; i++) {
         char k[64];
         snprintf(k, sizeof k, "dmx/@command/%s", cmds[i]);
         serve(k);
     }
-    serve("dmx/@shows");
-    serve("dmx/@import");
     serve("set/dmx/**");
 
-    pthread_t hub_th;
-    pthread_create(&hub_th, NULL, hub_watch, NULL);
+    z_owned_task_t hub_th;
+    z_task_init(&hub_th, NULL, hub_watch, NULL);
 
     /* The service token svc/dmx/<session zid>: a name for this session's queryables (which it lists at
        svc/dmx/<zid>/@endpoints) and the ready signal the hub waits for, so it is declared once everything is
@@ -743,7 +741,7 @@ int main(void)
     }
 
     LOG("stopping");
-    pthread_join(hub_th, NULL); /* its requests use the session dropped below */
+    z_task_join(z_move(hub_th)); /* its requests use the session dropped below */
     /* answer what is still queued, so no caller waits for a timeout */
     while (g_sched) {
         ev_t *s = g_sched;
@@ -765,5 +763,7 @@ int main(void)
     if (g_sacn_up > 0) sacn_output_deinit();
     z_drop(z_move(H.session));
     tree_destroy(H.tree);
+    z_condvar_drop(z_move(g_cv));
+    z_mutex_drop(z_move(g_mu));
     return 0;
 }

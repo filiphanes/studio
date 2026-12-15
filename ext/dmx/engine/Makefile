@@ -4,7 +4,7 @@
 #
 #   make                 .build/dmx-host (needs .deps/zenoh-pico-$(ZP_VERSION)/, see install.mjs, and node
 #                        for the description it carries, sdk/node/describe-bundle.mjs)
-#   make test            the GDTF importer test (no zenoh-pico needed)
+#   make test            the core test, src/test_core.c, under AddressSanitizer (no zenoh-pico needed)
 #   make clean           objects and binaries (keeps the downloaded zenoh-pico)
 #
 # Objects and binaries go to .build/, zenoh-pico's build and install prefix
@@ -34,34 +34,23 @@ ZP_LIB  := $(ZP_PFX)/lib/libzenohpico.a
 
 UNAME := $(shell uname)
 ifeq ($(UNAME),Darwin)
-  ETCPAL_OS := macos
   ZP_OS     := -DZENOH_MACOS
-  OS_LIBS   := -framework CoreFoundation -framework SystemConfiguration
 else
-  ETCPAL_OS := linux
   ZP_OS     := -DZENOH_LINUX
-  OS_LIBS   :=
+  # -std=c99 makes glibc and musl hide everything beyond ISO C (posix_memalign, strcasecmp, clock_gettime,
+  # CLOCK_MONOTONIC, sem_timedwait…), which macOS declares anyway. _DEFAULT_SOURCE asks for what gnu99 would see,
+  # with the language still C99.
+  OS_CFLAGS := -D_DEFAULT_SOURCE
 endif
+CFLAGS += $(OS_CFLAGS)
 
 I_CORE   := -Isrc -Isrc/dag -Isrc/common
 I_SERVER := -Isrc/server -Isrc/server/deps $(I_CORE)
 
-# ── vendored sACN stack (src/server/deps — see VENDOR_SACN.md) ─────────
-SACN_DEPS := src/server/deps
-SACN_INC  := -I$(SACN_DEPS)/sacn/include -I$(SACN_DEPS)/sacn/src \
-             -I$(SACN_DEPS)/etcpal/src -I$(SACN_DEPS)/etcpal/include \
-             -I$(SACN_DEPS)/etcpal/include/os/$(ETCPAL_OS)
-SACN_SRC  := $(shell find $(SACN_DEPS)/sacn/src -name '*.c' | sort) \
-             $(shell find $(SACN_DEPS)/etcpal/src/etcpal -name '*.c' | sort) \
-             $(shell find $(SACN_DEPS)/etcpal/src/os/$(ETCPAL_OS) -name '*.c' | sort)
-SACN_OBJ  := $(patsubst $(SACN_DEPS)/%.c,$(B)/deps/%.o,$(SACN_SRC))
-
 CORE_OBJ   := $(B)/dmx_show.o $(B)/dag/dmxe.o
 TREE_OBJ   := $(B)/server/tree_enums.o $(B)/server/tree_addr.o \
               $(B)/server/tree_leaf.o $(B)/server/tree_proto.o $(B)/server/tc_clock.o
-GDTF_OBJ   := $(B)/server/gdtf_import.o $(B)/server/gdtf_media.o $(B)/server/media.o \
-              $(B)/server/zipread.o $(B)/server/xmlread.o $(B)/server/deps/puff.o
-OUT_OBJ    := $(B)/artnet.o $(B)/sacn.o $(SACN_OBJ)
+OUT_OBJ    := $(B)/artnet.o $(B)/sacn.o
 JSON_OBJ   := $(B)/server/deps/yyjson.o
 HOST_SRC   := $(wildcard host/*.c)
 HOST_OBJ   := $(patsubst host/%.c,$(B)/host/%.o,$(HOST_SRC))
@@ -97,9 +86,9 @@ $(ZP_LIB):
 	cmake --install $(ZP_BLD) --config Release
 
 # ── dmx-host ──────────────────────────────────────────────────────────
-$(B)/dmx-host: $(ZP_LIB) $(HOST_OBJ) $(DESC_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(GDTF_OBJ) $(OUT_OBJ) $(JSON_OBJ)
+$(B)/dmx-host: $(ZP_LIB) $(HOST_OBJ) $(DESC_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(OUT_OBJ) $(JSON_OBJ)
 	@echo "LD $@"
-	@$(CC) $(ARCH_FLAGS) -o $@ $(HOST_OBJ) $(DESC_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(GDTF_OBJ) $(OUT_OBJ) $(JSON_OBJ) $(ZP_LIB) $(OS_LIBS) $(LDLIBS)
+	@$(CC) $(ARCH_FLAGS) -o $@ $(HOST_OBJ) $(DESC_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(OUT_OBJ) $(JSON_OBJ) $(ZP_LIB) $(LDLIBS)
 
 $(B)/host/%.o: host/%.c $(HOST_HDR) $(TREE_HDR) $(ZP_LIB) | $(B)/CACHEDIR.TAG
 	@mkdir -p $(dir $@)
@@ -120,10 +109,6 @@ $(B)/server/%.o: src/server/%.c $(TREE_HDR) | $(B)/CACHEDIR.TAG
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(I_SERVER) -c -o $@ $<
 
-# third-party code: warnings relaxed
-$(B)/server/deps/puff.o: src/server/deps/puff.c src/server/deps/puff.h | $(B)/CACHEDIR.TAG
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -w -c -o $@ $<
 $(B)/server/deps/yyjson.o: src/server/deps/yyjson.c src/server/deps/yyjson.h | $(B)/CACHEDIR.TAG
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -131,18 +116,15 @@ $(B)/server/deps/yyjson.o: src/server/deps/yyjson.c src/server/deps/yyjson.h | $
 $(B)/artnet.o: src/artnet.c src/artnet.h | $(B)/CACHEDIR.TAG
 	$(CC) $(CFLAGS) $(I_SERVER) -c -o $@ $<
 $(B)/sacn.o: src/sacn.c src/sacn.h | $(B)/CACHEDIR.TAG
-	$(CC) $(CFLAGS) $(I_SERVER) $(SACN_INC) -c -o $@ $<
-$(B)/deps/%.o: $(SACN_DEPS)/%.c | $(B)/CACHEDIR.TAG
-	@mkdir -p $(dir $@)
-	$(CC) -O2 -std=c99 -w $(ARCH_FLAGS) $(SACN_INC) -c -o $@ $<
+	$(CC) $(CFLAGS) $(I_SERVER) -c -o $@ $<
 
 # ── tests ─────────────────────────────────────────────────────────────
-# GDTF fixture-type importer: synthetic in-memory .gdtf zips → dmx_show
-# fixture types; exit code = failure count.
-$(B)/test_gdtf: src/server/test_gdtf.c $(GDTF_OBJ) $(CORE_OBJ)
-	$(CC) $(CFLAGS) $(I_SERVER) -o $@ src/server/test_gdtf.c $(GDTF_OBJ) $(CORE_OBJ) -lm
-test: $(B)/test_gdtf
-	cd $(B) && ./test_gdtf
+# The core and the sACN encoder, built from source with AddressSanitizer (and UBSan); exit code = failure count.
+SAN := -fsanitize=address,undefined -fno-omit-frame-pointer -g
+$(B)/test_core: src/test_core.c src/dmx_show.c src/dag/dmxe.c src/sacn.c src/sacn.h $(TREE_HDR) | $(B)/CACHEDIR.TAG
+	$(CC) $(filter-out -O2,$(CFLAGS)) -O1 $(SAN) $(I_CORE) -o $@ src/test_core.c src/dmx_show.c src/dag/dmxe.c src/sacn.c -lm
+test: $(B)/test_core
+	$(B)/test_core
 
 clean:
 	rm -rf $(B)

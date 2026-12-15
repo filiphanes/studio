@@ -115,8 +115,9 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
             { snprintf(err, errcap, "bad gobo slot"); return -1; }
         if (L->slot == ft->n_gobos) {
             /* create-on-first-write, same as channels */
-            if (ft->n_gobos >= CAP_FT_GOBO) { snprintf(err, errcap, "fixture_type gobos cap"); return -1; }
-            memset(&ft->gobos[ft->n_gobos], 0, sizeof(ft_gobo_t));
+            int rc;
+            SHOW_ROOM(rc, ft->gobos, ft->cap_gobos, ft->n_gobos, CAP_FT_GOBO);
+            if (rc) { snprintf(err, errcap, rc == -1 ? "fixture_type gobos cap" : "out of memory"); return -1; }
             snprintf(ft->gobos[ft->n_gobos].name, sizeof ft->gobos[ft->n_gobos].name,
                      "Gobo %d", ft->n_gobos + 1);
             ft->n_gobos++;
@@ -137,8 +138,9 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
         if (L->slot < 0 || L->slot > ft->n_chans)
             { snprintf(err, errcap, "bad channel slot"); return -1; }
         if (L->slot == ft->n_chans) {
-            if (ft->n_chans >= CAP_FT_CH) { snprintf(err, errcap, "fixture_type channels cap"); return -1; }
-            memset(&ft->chans[ft->n_chans], 0, sizeof(ft_chan_t));
+            int rc;
+            SHOW_ROOM(rc, ft->chans, ft->cap_chans, ft->n_chans, CAP_FT_CH);
+            if (rc) { snprintf(err, errcap, rc == -1 ? "fixture_type channels cap" : "out of memory"); return -1; }
             ft->chans[ft->n_chans].dmx_channel = 1;
             ft->n_chans++;
             struct_dirty(ctx);
@@ -217,8 +219,9 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
         if (L->slot < 0 || L->slot > g->n_lines)
             { snprintf(err, errcap, "bad line index"); return -1; }
         if (L->slot == g->n_lines) {
-            if (g->n_lines >= CAP_GROUP_LINES) { snprintf(err, errcap, "group lines cap"); return -1; }
-            memset(&g->lines[g->n_lines], 0, sizeof(group_line_t));
+            int rc;
+            SHOW_ROOM(rc, g->lines, g->cap_lines, g->n_lines, CAP_GROUP_LINES);
+            if (rc) { snprintf(err, errcap, rc == -1 ? "group lines cap" : "out of memory"); return -1; }
             g->lines[g->n_lines].plus = 1;
             g->lines[g->n_lines].target = DMX_SEL_FIXTURE;
             g->n_lines++;
@@ -424,8 +427,9 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
         if (L->slot < 0 || L->slot > e->n_rows)
             { snprintf(err, errcap, "bad row index"); return -1; }
         if (L->slot == e->n_rows) {
-            if (e->n_rows >= CAP_EFF_ROWS) { snprintf(err, errcap, "effect rows cap"); return -1; }
-            memset(&e->rows[e->n_rows], 0, sizeof(eff_row_t));
+            int rc;
+            SHOW_ROOM(rc, e->rows, e->cap_rows, e->n_rows, CAP_EFF_ROWS);
+            if (rc) { snprintf(err, errcap, rc == -1 ? "effect rows cap" : "out of memory"); return -1; }
             e->rows[e->n_rows].curve_id = DMXE_CURVE_SINE;
             e->rows[e->n_rows].rate_hz = 1.0f;
             e->rows[e->n_rows].width = 0.5f;   /* square_pwm duty default */

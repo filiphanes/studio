@@ -59,9 +59,12 @@ jobs:
         run: cargo test --manifest-path core/Cargo.toml --workspace --locked
 
       # dmx-host (zenoh-pico and the C engine; clang, make and cmake are on the runner), so the DMX tests against a
-      # real hub run here, among them the hub crash test (ext/dmx/test/dmx-survive.test.mjs).
+      # real hub run here, among them the hub crash test (ext/dmx/test/dmx-survive.test.mjs); then the engine core and
+      # its sACN sender under AddressSanitizer (ext/dmx/engine/src/test_core.c).
       - name: Build dmx-host
-        run: node ext/dmx/install.mjs
+        run: |
+          node ext/dmx/install.mjs
+          make -C ext/dmx/engine test
 
       # The extensions, the SDK and the UI modules against a real hub: the debug build, whose dependencies the
       # Rust test step already compiled (the dev profile optimizes them, core/Cargo.toml), instead of a second, LTO

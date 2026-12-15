@@ -4,8 +4,8 @@ Lighting control: a DMX show engine (fixtures, groups, presets, cuelists, effect
 
 - **Backend:** `dmx-host`, a C executable (`engine/`) on [zenoh-pico](https://github.com/eclipse-zenoh/zenoh-pico) 1.10.2. It is a native client of the hub's router, like `gst-host`, and the same C core can run on an ESP32 or RPi node. Build it with `node ext/dmx/install.mjs`, which writes `bin/<os>-<arch>/dmx-host` (gitignored). The extension is off until an operator enables it.
 - **One engine per show:** `dmx-host` holds the liveliness token `lead/dmx/<rank>/<zid>` (`STUDIO_RANK`, its agent's rank). A second one (another agent with dmx enabled) finds it taken, logs it and stays inert, with no output, keys or queryables, until it is stopped. It stops only on a put to `ext/dmx/@shutdown` that names its pid and agent (`STUDIO_NAME`).
-- **Describing itself:** the binary carries this folder (the Makefile generates `.build/description.c` with `sdk/node/describe-bundle.mjs`), and `host/describe.c` answers `dmx/@info`, `dmx/@manifest` and `dmx/@ui/**` and holds `node/dmx/<zid>` once ready. Run as a service, with no agent starting it and no folder installed on any agent, it is listed as pending until an operator admits it (docs/MESH.md "Self-description"), and then writes its keys again. Without `STUDIO_EXTENSION` (set only by an agent) it reads its manifest and demo show from those copies too; `STUDIO_ZENOH_URL` and `STUDIO_NAMESPACE` are read as when an agent starts it.
-- **Files on the agents:** show files, GDTF files and artwork are the agents' `files/dmx/`, reached over the bus (`@files/<agent>`, docs/MESH.md "Files"; `host/files.c`), never this machine's disk. A file is read from the agent with the newest copy, `dmx/@shows` lists every agent's `shows/`, and a write goes to the engine's own agent (`STUDIO_NAME`), or to every agent when it runs as a service with none. So dmx-host runs on any machine of the show, and every agent has a `dmx` file namespace once the node is admitted.
+- **Describing itself:** the binary carries this extension's info and resolved manifest, not its UI (the Makefile generates `.build/description.c` with `sdk/node/describe-bundle.mjs --c`), and `host/describe.c` answers `dmx/@info` and `dmx/@manifest` and holds `node/dmx/<zid>` once ready. Run as a service, with no agent starting it and no folder installed on any agent, it is listed as pending until an operator admits it (docs/MESH.md "Self-description"), and then writes its keys again. The panels come from an agent that has this folder installed; a show whose agents have none has the engine and no DMX panels. Without `STUDIO_EXTENSION` (set only by an agent) it reads its manifest from the copy it carries; `STUDIO_ZENOH_URL` and `STUDIO_NAMESPACE` are read as when an agent starts it.
+- **Engine only:** dmx-host reads no files. Show files and GDTF import are the DMX show files extension's ([ext/dmx-files](../dmx-files/README.md), a Node backend), which writes through the same set requests as any client. The files stay in `files/dmx/` (`shows/`, `gdtf/`, `media/`). What is left is small enough for a microcontroller: the show's lists grow as they are used (an empty show is about 9 KB; the `CAP_*` limits stay), sACN is a sender of its own (`src/sacn.c`), and threads, locks and sleeps go through zenoh-pico's platform layer.
 - **Panels:** plain ES modules in `panels/`. They render live DMX from a **local WASM copy of the engine** (`lib/show.wasm`, built from `engine/src` with `engine/build_wasm.sh`, which needs zig ≥ 0.14). The mirror is fed by the same KV records as the backend, so no 512-channel frames ever cross the network.
 
 ## State (KV, all under `dmx/`)
@@ -44,7 +44,7 @@ The show is **one record per object**. Live controls are their own small keys ne
 
 A **value** (preset, cue) is `{ fixtureId, subId, channelType, value }`. A cue value of `-1` releases that attribute. A record field that names another object declares it with `"x-ui": { "ref": "<kind>" }` (for example `fixtureType` → `fixture-type`). The dmx inspector and sheets render it as a select of those records, labelled by name.
 
-The bundled demo show (`demo.show.json`, loaded with `dmx.load` `{ "name": "demo" }`) ships its two Art-Net interfaces **disabled**, so loading it on a show network never drives real fixtures.
+The bundled demo show (`demo.show.json`, loaded with `dmx-files.load` `{ "name": "demo" }`, or written by the Playback panel itself when dmx-files is off) ships its two Art-Net interfaces **disabled**, so loading it on a show network never drives real fixtures.
 
 Enums are lowercase strings:
 - `blend`: `htp` `ltp` `min` `mult`
@@ -71,18 +71,13 @@ Enums are lowercase strings:
 | `dmx.off` | `{ cuelist? }` | release the cuelist (`current` = 0) |
 | `dmx.release` | none | clear the programmer |
 | `dmx.blackout` | `true`/`false`, none toggles | `dmx/blackout` |
-| `dmx.save` | `{ name }` | write the show to `files/dmx/shows/<name>.show.json` on the agents |
-| `dmx.load` | `{ name }` | replace the show with that file (`demo` loads the bundled demo show) |
 
 Any command can be scheduled: `startAt=<hub ms>` in the request's parameters runs it at that instant of the hub
 clock, and the reply comes then. The output thread keeps sending frames meanwhile. A time already past runs at once;
 one more than 60 s ahead is refused (`invalid`), and any other parameter too (`unsupported`). The argument is checked when the command runs.
 
-Queries (`ctx.bus.request`):
-- `dmx/@import` `{ file }` (`gdtf/<name>.gdtf` or `<name>.gdtf`) imports a GDTF fixture definition uploaded to `files/dmx/gdtf/`. It answers `{ fixtureTypes: [id] }`, writes the new family, channel-type and fixture-type records, and extracts the artwork (thumbnail, gobo images) into `files/dmx/media/` (the records' `image` is `/files/dmx/media/<file>`).
-- `dmx/@shows` lists the saved shows on every agent, the newest copy of each: `{ shows: [{ name, file, size, modified, bundled? }] }` (`file` relative to `files/dmx/`, `modified` in ms; the bundled demo has `bundled: true`).
-
-A show file is `{ "format": 1, "records": { "<key without dmx/>": value } }`: every persisted, writable key (no outputs, no programmer). `dmx.load` deletes the current show's keys, then writes the file's in dependency order; a cue's `current` is restored without a fade.
+Saving and loading shows (`dmx-files.save`, `dmx-files.load`), the list of saved shows and GDTF import are
+[ext/dmx-files](../dmx-files/README.md)'.
 
 ## Panels
 
@@ -110,17 +105,16 @@ The Inspector edits a selected show object through the `shell.inspector` contrib
 - `engine/src/` is the C core (from dmx-engine `c/`, unchanged where possible):
   - `dmx_show.*`: the show model
   - `dag/dmxe.*`: the compiled engine
-  - `artnet.*`, `sacn.*`: transmitters (`artnet.c` sends the ArtDmx OpCode `0x5000`; upstream wrote `0x0000`)
+  - `artnet.*`, `sacn.*`: transmitters (`artnet.c` sends the ArtDmx OpCode `0x5000`; upstream wrote `0x0000`; `sacn.c` is an E1.31 sender of its own: change-driven sends with an 800 ms keep-alive, termination, universe discovery)
   - `server/tree_*`: the path-addressed apply layer, formerly `osc_leaf`/`osc_addr`/`osc_enums`/`osc_proto` minus the OSC wire
-  - `server/gdtf_*`: GDTF import
-  - `server/deps`: vendored yyjson, puff, the ETCLabs sACN stack and etcpal
+  - `server/deps`: vendored yyjson
+  - `test_core.c`: the core and the sACN encoder, without a network (`make test`, under AddressSanitizer)
 - `engine/host/` is new, the zenoh-pico adapter:
-  - `main.c`: env, session, the event queue (Zenoh callbacks only enqueue; the main thread does the rest), the startup KV replay, the `set/dmx/**` queryable, liveliness (the service token `svc/dmx/<zid>`), the tick loop, Art-Net/sACN output
+  - `main.c`: env, session, the event queue (Zenoh callbacks only enqueue; the main thread does the rest; zenoh-pico's mutex, condvar and task), the startup KV replay, the `set/dmx/**` queryable, liveliness (the service token `svc/dmx/<zid>`), the tick loop, Art-Net/sACN output
   - `kv.c`: the KV cache, own timestamped writes (HLC on the hub clock), events, requests
   - `schema.c`: the manifest's property and command schemas, read at runtime (validation, SDK-style scalar coercion)
   - `records.c`: KV keys ↔ tree paths (record diffs, list items, cascades), set requests (`rec_set`: validate, apply, write), the `live`/`status`/timecode outputs
-  - `commands.c`: `dmx/@command/*`, the `dmx/@shows` and `dmx/@import` queries, show files
-  - `files.c`: the agents' files over the bus (`@files/<agent>`): read the newest copy, list, write (show files, GDTF, artwork)
-  - `describe.c`, `description.h`: the self-description from the files the build put in the binary, and `ext_file` (a file of the folder, or the carried copy)
-- Build: `node ext/dmx/install.mjs` downloads zenoh-pico 1.10.2 (pinned sha256) into `engine/.deps/`, runs `make` in `engine/` (objects in `engine/.build/`) and installs `bin/<os>-<arch>/dmx-host`. `--target darwin-amd64` (or `darwin-arm64`) cross-compiles the other Mac architecture (`clang -arch`, with build folders of its own under `engine/.build/` and `engine/.deps/`, as for a `MACOSX_DEPLOYMENT_TARGET` build); the release tool builds both that way, so macOS releases carry dmx-host and a show Mac needs no compiler. `make -C ext/dmx/engine test` runs the GDTF importer test; `node --test ext/dmx/test/host.test.mjs` runs the backend against `dist/studio-agent`.
+  - `commands.c`: `dmx/@command/*`
+  - `describe.c`, `description.h`: the self-description the build put in the binary (info and manifest), and `ext_file` (a file of the extension folder, when there is one)
+- Build: `node ext/dmx/install.mjs` downloads zenoh-pico 1.10.2 (pinned sha256) into `engine/.deps/`, runs `make` in `engine/` (objects in `engine/.build/`) and installs `bin/<os>-<arch>/dmx-host`. `--target darwin-amd64` (or `darwin-arm64`) cross-compiles the other Mac architecture (`clang -arch`, with build folders of its own under `engine/.build/` and `engine/.deps/`, as for a `MACOSX_DEPLOYMENT_TARGET` build); the release tool builds both that way, so macOS releases carry dmx-host and a show Mac needs no compiler. `make -C ext/dmx/engine test` runs the core test under AddressSanitizer; `node --test ext/dmx/test/host.test.mjs` runs the backend against `dist/studio-agent`.
 - `lib/` holds the browser modules: `store.js` (records → the show model), `mirror.js` (show.wasm), `objects.js` (the one show-object view every object panel configures: tiles or table, add, menu, selection) with its pure view math in `views.js`, `ui.js` (selection, playback, the command line, schema field helpers, the extension's CSS), the command-line parser, the thumbnails and the patch math.

@@ -8,19 +8,23 @@
  * (docs/MESH.md "Rule 1"): the stored keys are read once at startup, and
  * every other client changes one with a request on set/dmx/<key>.
  *
+ * It is the engine only: it touches no file. Show files and GDTF import are
+ * the dmx-files extension's (a Node backend on the agents), which reads and
+ * writes the dmx/ records like any client. Threads, locks and clocks come
+ * from zenoh-pico's platform layer, so the same code builds wherever
+ * zenoh-pico does (Unix, ESP-IDF, FreeRTOS).
+ *
  *   main.c      env, session, declarations, the event queue, the loop, outputs
  *   kv.c        the KV cache, own writes (timestamped puts/deletes), the hub
  *               clock, events, requests
  *   schema.c    the manifest's property schemas: matching, validation
  *   records.c   KV keys ↔ tree paths: records, live keys, cascades, live/status outputs
- *   commands.c  set/dmx/<key>, dmx/@command/<id> and the dmx/@shows, dmx/@import
- *               queries; show files
- *   http.c      a tiny blocking HTTP/1.1 client for the hub's /files API
+ *   commands.c  set/dmx/<key> and dmx/@command/<id>
+ *   describe.c  <id>/@info and <id>/@manifest (no UI: the agents serve it)
  */
 #ifndef DMX_HOST_H
 #define DMX_HOST_H
 
-#include <pthread.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <zenoh-pico.h>
@@ -31,15 +35,17 @@
 /* ── the KV cache: every dmx/ key this process knows ───────────────── */
 typedef struct entry {
     char       *key;       /* KV key without the prefix ("dmx/fixture/5") */
-    char       *raw;       /* the JSON as stored (show files save this)    */
-    yyjson_doc *doc;       /* the validated, normalized value              */
+    yyjson_doc *doc;       /* the validated, normalized value (NULL: not JSON) */
     uint64_t    rev;       /* revision (NTP64) of the value                */
     int         output;    /* a read-only output this process writes       */
     struct entry *next;
 } entry_t;
 
 entry_t *kv_find(const char *key);
-entry_t *kv_set(const char *key, const char *raw, yyjson_doc *doc, uint64_t rev); /* takes doc */
+void     kv_init(void);                       /* before any other kv_ call */
+entry_t *kv_set(const char *key, yyjson_doc *doc, uint64_t rev); /* takes doc */
+/* An entry's value as JSON text (malloc'd), "null" without one. */
+char    *kv_json(const entry_t *e);
 void     kv_forget(const char *key);
 /* Visit every entry whose key starts with `prefix` (safe against kv_forget
    of the visited entry). */
@@ -105,13 +111,9 @@ const char *rec_set(const char *key, const char *json, int merge, int create,
                     char **out, uint64_t *rev, char *err, size_t errcap);
 /* Apply an own write (a command's parameter write) locally, then put it. */
 int  rec_write(const char *key, const char *json, char *err, size_t errcap);
-/* The same for a show load: a restore (a cue's `current` snaps, no fade). */
-int  rec_import(const char *key, const char *json, char *err, size_t errcap);
 uint64_t rec_remove(const char *key);   /* the removal's revision, 0 when absent */
-/* Order of the startup replay / a show load: dependencies first. */
+/* Order of the startup replay: dependencies first. */
 int  rec_rank(const char *key);
-/* Reset the show to empty (cache and engine). */
-void rec_reset(void);
 /* Per-frame outputs: cuelist live records whose fade ended, the timecode
    live record, the status record. */
 void rec_frame(void);
@@ -121,9 +123,6 @@ void rec_on_compiled(void *opaque, int fresh);
 int  rec_cue_ids(dmx_id_t cl, float *out);
 float rec_current(dmx_id_t cl);
 void rec_publish_live(dmx_id_t cl, int force);
-/* Records for objects the GDTF import created (families, channel types,
-   fixture types not known before) — written to KV as own writes. */
-void rec_publish_object(const char *kind, dmx_id_t id);
 
 /* ── commands.c ─────────────────────────────────────────────────────── */
 /* One query: `params` is its selector parameters (a set request's delete, expect). */
@@ -133,20 +132,6 @@ void cmd_handle(const char *key, const char *params, const char *payload, size_t
 int  cmd_when(const char *key, const char *params, z_owned_query_t *q, double *ahead_ms);
 int  host_endpoints(char *buf, size_t cap); /* the served keys as a JSON array (main.c) */
 
-/* ── files.c ────────────────────────────────────────────────────────── */
-/* The show's files over the bus (`@files/<agent>`); paths are `<ns>/<path>`, such as dmx/shows/a.show.json. */
-typedef struct {
-    char     name[256];
-    int64_t  size;
-    double   mtime;            /* ms since the epoch, the newest copy's */
-} files_entry_t;
-/* The newest copy among the agents, NUL-terminated (caller frees); NULL with err. */
-char *files_read(const char *path, size_t *len, char *err, size_t errcap);
-/* The files of a folder across the agents, one entry per name (caller frees *out); 0 when there are none. */
-int   files_list(const char *dir, files_entry_t **out);
-/* Writes to this engine's agent (STUDIO_NAME), or to every agent without one. 0, or -1 with err. */
-int   files_write(const char *path, const void *data, size_t len, char *err, size_t errcap);
-
 /* ── the process ────────────────────────────────────────────────────── */
 /* Compose a key in the session namespace ("<ns>/<key>", or key when there is none). zenoh-pico has no namespace
    setting, so this client applies it to every key it sends, and strips it from what arrives. */
@@ -155,7 +140,7 @@ void ns_key(char *out, size_t cap, const char *key);
 typedef struct {
     z_owned_session_t session;
     char  ns[64];              /* STUDIO_NAMESPACE ("" when none) */
-    char  ext_dir[1024];       /* the extension folder (manifest.json, demo.show.json) */
+    char  ext_dir[1024];       /* the extension folder (its manifest.json), "" for a service run */
     char  version[32];
     char  svc_id[40];          /* the session's Zenoh id: the service token svc/dmx/<id> */
     tree_ctx_t *tree;

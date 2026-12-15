@@ -1,0 +1,6 @@
+{
+  "commands.save": "Uložiť show",
+  "commands.save.description": "Zapíše show do files/dmx/shows/",
+  "commands.load": "Načítať show",
+  "commands.load.description": "Nahradí show uloženou"
+}

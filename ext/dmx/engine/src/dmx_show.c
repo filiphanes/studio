@@ -43,10 +43,68 @@ static dmx_id_t fail(dmx_show_t *s, const char *msg)
 static int fail_i(dmx_show_t *s, const char *msg)
 { set_err(s, msg); return -1; }
 
+/* ── growing lists (dmx_show_internal.h "caps") ─────────────────────── */
+int show_grow(void **arr, int *cap, int n, int max, size_t size)
+{
+    if (n < *cap) return 0;
+    if (n >= max) return -1;
+    int ncap = *cap ? *cap * 2 : 4;
+    if (ncap > max) ncap = max;
+    char *p = (char *)realloc(*arr, (size_t)ncap * size);
+    if (!p) return -2;
+    memset(p + (size_t)*cap * size, 0, (size_t)(ncap - *cap) * size);
+    *arr = p;
+    *cap = ncap;
+    return 0;
+}
+
+/* Room for item n of a list, or return failfn(s, "<what>: cap reached" /
+   "<what>: out of memory"): `fail` in a function returning an id, `fail_i`
+   in one returning an int. */
+#define ROOM(failfn, s, what, arr, cap, n, max) do {                          \
+        int rc_;                                                               \
+        SHOW_ROOM(rc_, arr, cap, n, max);                                      \
+        if (rc_ == -1) return failfn(s, what ": cap reached");                \
+        if (rc_ < 0) return failfn(s, what ": out of memory");                \
+    } while (0)
+
+/* Remove item i of a list of n: the rest moves down and the freed last slot
+   is zeroed (it never shares an item's own lists with its neighbour). */
+static void drop_at(void *arr, int *n, int i, size_t size)
+{
+    char *a = (char *)arr;
+    memmove(a + (size_t)i * size, a + (size_t)(i + 1) * size, (size_t)(*n - i - 1) * size);
+    (*n)--;
+    memset(a + (size_t)*n * size, 0, size);
+}
+
+static void ft_free(ft_t *f)            { free(f->chans); free(f->gobos); }
+static void group_free(group_t *g)      { free(g->lines); }
+static void preset_free(preset_t *p)    { free(p->vals); }
+static void cue_free(cue_t *c)          { free(c->entries); }
+static void effect_free(effect_t *e)    { free(e->rows); }
+static void cuelist_free(cuelist_t *cl)
+{
+    for (int i = 0; i < cl->n_cues; i++) cue_free(&cl->cues[i]);
+    free(cl->cues);
+}
+
 /* ── lifecycle ─────────────────────────────────────────────────────── */
 dmx_show_t *dmx_show_create(void)
 { return (dmx_show_t *)calloc(1, sizeof(dmx_show_t)); }
-void dmx_show_destroy(dmx_show_t *s) { free(s); }
+
+void dmx_show_destroy(dmx_show_t *s)
+{
+    if (!s) return;
+    for (int i = 0; i < s->n_ftypes; i++) ft_free(&s->ftypes[i]);
+    for (int i = 0; i < s->n_groups; i++) group_free(&s->groups[i]);
+    for (int i = 0; i < s->n_presets; i++) preset_free(&s->presets[i]);
+    for (int i = 0; i < s->n_cuelists; i++) cuelist_free(&s->cuelists[i]);
+    for (int i = 0; i < s->n_effects; i++) effect_free(&s->effects[i]);
+    free(s->chtypes); free(s->ftypes); free(s->fixtures); free(s->groups);
+    free(s->presets); free(s->cuelists); free(s->effects); free(s->prog);
+    free(s);
+}
 const char *dmx_show_error(const dmx_show_t *s)
 { return (s && s->error[0]) ? s->error : NULL; }
 
@@ -187,8 +245,8 @@ dmx_id_t dmx_show_add_channel_type(dmx_show_t *s, dmx_id_t id,
     if (!s) return DMX_ID_NONE;
     if (id == DMX_ID_NONE) return fail(s, "ctype: id 0 invalid");
     if (find_fam(s, family_id) < 0) return fail(s, "ctype: unknown family");
-    if (s->n_chtypes >= CAP_CHTYPES) return fail(s, "ctype: cap reached");
     if (find_chtype(s, id) >= 0) return fail(s, "ctype: duplicate id");
+    ROOM(fail, s, "ctype", s->chtypes, s->cap_chtypes, s->n_chtypes, CAP_CHTYPES);
     chtype_t *c = &s->chtypes[s->n_chtypes++];
     c->id = id; c->family = family_id; c->blend = blend;
     c->react_gm = react_gm ? 1 : 0; c->default_value = default_value;
@@ -201,10 +259,10 @@ dmx_id_t dmx_show_add_fixture_type(dmx_show_t *s, dmx_id_t id, const char *name)
 {
     if (!s) return DMX_ID_NONE;
     if (id == DMX_ID_NONE) return fail(s, "ftype: id 0 invalid");
-    if (s->n_ftypes >= CAP_FT) return fail(s, "ftype: cap reached");
     if (find_ft(s, id) >= 0) return fail(s, "ftype: duplicate id");
+    ROOM(fail, s, "ftype", s->ftypes, s->cap_ftypes, s->n_ftypes, CAP_FT);
     ft_t *ft = &s->ftypes[s->n_ftypes++];
-    ft->id = id; ft->n_chans = 0;
+    ft->id = id;
     snprintf(ft->name, sizeof(ft->name), "%s", name ? name : "");
     return id;
 }
@@ -217,9 +275,9 @@ int dmx_show_ft_add_channel(dmx_show_t *s, dmx_id_t ft_id, dmx_id_t channel_type
     int fi = find_ft(s, ft_id);
     if (fi < 0) return fail_i(s, "ft_add_channel: unknown fixture type");
     ft_t *ft = &s->ftypes[fi];
-    if (ft->n_chans >= CAP_FT_CH) return fail_i(s, "ft_add_channel: cap reached");
     if (find_chtype(s, channel_type_id) < 0) return fail_i(s, "ft_add_channel: unknown ctype");
     if (dmx_channel < 1 || dmx_channel > 512) return fail_i(s, "ft_add_channel: bad dmx channel");
+    ROOM(fail_i, s, "ft_add_channel", ft->chans, ft->cap_chans, ft->n_chans, CAP_FT_CH);
     ft_chan_t *c = &ft->chans[ft->n_chans++];
     c->channel_type = channel_type_id; c->sub_id = sub_id;
     c->dmx_channel = dmx_channel; c->res = res;
@@ -235,10 +293,10 @@ dmx_id_t dmx_show_add_fixture(dmx_show_t *s, dmx_id_t id, const char *name,
     if (!s) return DMX_ID_NONE;
     if (id == DMX_ID_NONE) return fail(s, "fixture: id 0 invalid");
     if (find_ft(s, ft_id) < 0) return fail(s, "fixture: unknown fixture type");
-    if (s->n_fixtures >= CAP_FIXTURES) return fail(s, "fixture: cap reached");
     if (find_fix(s, id) >= 0) return fail(s, "fixture: duplicate id");
     if (universe < 1 || universe > DMX_MAX_UNIVERSES || address < 1 || address > 512)
         return fail(s, "fixture: bad patch (universe 1..DMX_MAX_UNIVERSES, address 1..512)");
+    ROOM(fail, s, "fixture", s->fixtures, s->cap_fixtures, s->n_fixtures, CAP_FIXTURES);
     fixture_t *f = &s->fixtures[s->n_fixtures++];
     f->id = id; f->ft_id = ft_id; f->universe = universe; f->address = address;
     snprintf(f->name, sizeof(f->name), "%s", name ? name : "");
@@ -250,10 +308,10 @@ dmx_id_t dmx_show_add_group(dmx_show_t *s, dmx_id_t id, const char *name)
 {
     if (!s) return DMX_ID_NONE;
     if (id == DMX_ID_NONE) return fail(s, "group: id 0 invalid");
-    if (s->n_groups >= CAP_GROUPS) return fail(s, "group: cap reached");
     if (find_group(s, id) >= 0) return fail(s, "group: duplicate id");
+    ROOM(fail, s, "group", s->groups, s->cap_groups, s->n_groups, CAP_GROUPS);
     group_t *g = &s->groups[s->n_groups++];
-    g->id = id; g->n_lines = 0;
+    g->id = id;
     snprintf(g->name, sizeof(g->name), "%s", name ? name : "");
     return id;
 }
@@ -266,7 +324,7 @@ int dmx_show_group_add_line(dmx_show_t *s, dmx_id_t group_id,
     int gi = find_group(s, group_id);
     if (gi < 0) return fail_i(s, "group_add_line: unknown group");
     group_t *g = &s->groups[gi];
-    if (g->n_lines >= CAP_GROUP_LINES) return fail_i(s, "group_add_line: cap reached");
+    ROOM(fail_i, s, "group_add_line", g->lines, g->cap_lines, g->n_lines, CAP_GROUP_LINES);
     group_line_t *l = &g->lines[g->n_lines++];
     l->plus = plus ? 1 : 0; l->target = target;
     l->from = from; l->thru = thru ? 1 : 0; l->to = to;
@@ -279,10 +337,10 @@ dmx_id_t dmx_show_add_preset(dmx_show_t *s, dmx_id_t id, const char *name,
 {
     if (!s) return DMX_ID_NONE;
     if (id == DMX_ID_NONE) return fail(s, "preset: id 0 invalid");
-    if (s->n_presets >= CAP_PRESETS) return fail(s, "preset: cap reached");
     if (find_preset(s, id) >= 0) return fail(s, "preset: duplicate id");
+    ROOM(fail, s, "preset", s->presets, s->cap_presets, s->n_presets, CAP_PRESETS);
     preset_t *p = &s->presets[s->n_presets++];
-    p->id = id; p->scope = scope; p->n_vals = 0;
+    p->id = id; p->scope = scope;
     snprintf(p->name, sizeof(p->name), "%s", name ? name : "");
     return id;
 }
@@ -305,7 +363,7 @@ int dmx_show_preset_add_value(dmx_show_t *s, dmx_id_t preset_id,
             return 0;
         }
     }
-    if (p->n_vals >= CAP_PRESET_VALS) return fail_i(s, "preset_add_value: cap");
+    ROOM(fail_i, s, "preset_add_value", p->vals, p->cap_vals, p->n_vals, CAP_PRESET_VALS);
     preset_val_t *v = &p->vals[p->n_vals++];
     v->fixture_id = fixture_id; v->sub_id = sub_id;
     v->channel_type = channel_type_id; v->value = value;
@@ -319,11 +377,11 @@ dmx_id_t dmx_show_add_cuelist(dmx_show_t *s, dmx_id_t id, const char *name,
 {
     if (!s) return DMX_ID_NONE;
     if (id == DMX_ID_NONE) return fail(s, "cuelist: id 0 invalid");
-    if (s->n_cuelists >= CAP_CUELISTS) return fail(s, "cuelist: cap reached");
     if (find_cuelist(s, id) >= 0) return fail(s, "cuelist: duplicate id");
+    ROOM(fail, s, "cuelist", s->cuelists, s->cap_cuelists, s->n_cuelists, CAP_CUELISTS);
     cuelist_t *cl = &s->cuelists[s->n_cuelists++];
     cl->id = id; cl->mode = mode; cl->tracking = tracking;
-    cl->fade_sec = fade_sec; cl->off_fade_sec = off_fade_sec; cl->n_cues = 0;
+    cl->fade_sec = fade_sec; cl->off_fade_sec = off_fade_sec;
     snprintf(cl->name, sizeof(cl->name), "%s", name ? name : "");
     return id;
 }
@@ -337,10 +395,10 @@ dmx_id_t dmx_show_cuelist_add_cue(dmx_show_t *s, dmx_id_t cl_id,
     int ci = find_cuelist(s, cl_id);
     if (ci < 0) return fail(s, "cuelist_add_cue: unknown cuelist");
     cuelist_t *cl = &s->cuelists[ci];
-    if (cl->n_cues >= CAP_CUES_PER_CL) return fail(s, "cuelist_add_cue: cap");
+    ROOM(fail, s, "cuelist_add_cue", cl->cues, cl->cap_cues, cl->n_cues, CAP_CUES_PER_CL);
     cue_t *c = &cl->cues[cl->n_cues++];
     c->cue_id = cue_id; c->fade_sec = fade_sec; c->delay_sec = delay_sec;
-    c->auto_follow_sec = auto_follow_sec; c->n_entries = 0;
+    c->auto_follow_sec = auto_follow_sec;
     snprintf(c->name, sizeof(c->name), "%s", name ? name : "");
     for (int i = cl->n_cues - 1; i > 0; i--) {
         if (cl->cues[i].cue_id < cl->cues[i - 1].cue_id) {
@@ -374,7 +432,7 @@ int dmx_show_cue_set(dmx_show_t *s, dmx_id_t cl_id, float cue_id,
             return 0;
         }
     }
-    if (c->n_entries >= CAP_CUE_ENTRIES) return fail_i(s, "cue_set: cap");
+    ROOM(fail_i, s, "cue_set", c->entries, c->cap_entries, c->n_entries, CAP_CUE_ENTRIES);
     cue_entry_t *e = &c->entries[c->n_entries++];
     e->fixture_id = fixture_id; e->sub_id = sub_id;
     e->channel_type = channel_type_id; e->value = value;
@@ -387,10 +445,10 @@ dmx_id_t dmx_show_add_effect(dmx_show_t *s, dmx_id_t id, const char *name,
 {
     if (!s) return DMX_ID_NONE;
     if (id == DMX_ID_NONE) return fail(s, "effect: id 0 invalid");
-    if (s->n_effects >= CAP_EFFECTS) return fail(s, "effect: cap reached");
     if (find_effect(s, id) >= 0) return fail(s, "effect: duplicate id");
+    ROOM(fail, s, "effect", s->effects, s->cap_effects, s->n_effects, CAP_EFFECTS);
     effect_t *e = &s->effects[s->n_effects++];
-    e->id = id; e->speed_hz = speed_hz; e->size = size; e->n_rows = 0;
+    e->id = id; e->speed_hz = speed_hz; e->size = size;
     snprintf(e->name, sizeof(e->name), "%s", name ? name : "");
     return id;
 }
@@ -405,7 +463,7 @@ int dmx_show_effect_add_row(dmx_show_t *s, dmx_id_t eff_id,
     if (ei < 0) return fail_i(s, "effect_add_row: unknown effect");
     if (find_group(s, group_id) < 0) return fail_i(s, "effect_add_row: unknown group");
     effect_t *e = &s->effects[ei];
-    if (e->n_rows >= CAP_EFF_ROWS) return fail_i(s, "effect_add_row: cap");
+    ROOM(fail_i, s, "effect_add_row", e->rows, e->cap_rows, e->n_rows, CAP_EFF_ROWS);
     eff_row_t *r = &e->rows[e->n_rows++];
     r->channel_type = desc->channel_type_id; r->curve_id = desc->curve_id;
     r->curve_origin = desc->curve_origin; r->rate_hz = desc->rate_hz;
@@ -428,7 +486,7 @@ int dmx_show_programmer_set(dmx_show_t *s, dmx_id_t fixture_id, int sub_id,
         if (pi < 0) return fail_i(s, "prog_set: unknown preset");
         preset_t *p = &s->presets[pi];
         for (int i = 0; i < p->n_vals; i++) {
-            if (s->n_prog >= CAP_PROG) return fail_i(s, "prog: cap");
+            ROOM(fail_i, s, "prog", s->prog, s->cap_prog, s->n_prog, CAP_PROG);
             prog_entry_t *pe = &s->prog[s->n_prog++];
             pe->fixture_id = (p->vals[i].fixture_id ? p->vals[i].fixture_id : fixture_id);
             pe->sub_id = p->vals[i].sub_id;
@@ -437,7 +495,6 @@ int dmx_show_programmer_set(dmx_show_t *s, dmx_id_t fixture_id, int sub_id,
         }
         return 0;
     }
-    if (s->n_prog >= CAP_PROG) return fail_i(s, "prog: cap");
     /* Replace an existing entry for this channel instead of appending a
        duplicate: the engine applies prog entries in order (last wins),
        but readback (leaf pushes, runtime JSON) would otherwise return
@@ -451,6 +508,7 @@ int dmx_show_programmer_set(dmx_show_t *s, dmx_id_t fixture_id, int sub_id,
             return 0;
         }
     }
+    ROOM(fail_i, s, "prog", s->prog, s->cap_prog, s->n_prog, CAP_PROG);
     prog_entry_t *pe = &s->prog[s->n_prog++];
     pe->fixture_id = fixture_id; pe->sub_id = sub_id;
     pe->channel_type = channel_type_id; pe->value = value;
@@ -569,6 +627,11 @@ struct dmx_show_engine_s {
     dmx_id_t follow_ids[DMXE_MAX_CLISTS];
     float    follow_cues[DMXE_MAX_CLISTS];
     int      n_follow;
+    /* compile scratch, sized to the show (never on the stack: a small
+       target's task stack is a few KB), freed with the engine */
+    uint8_t *scratch_set;         /* [n_fixtures] fixture-in-group flags */
+    int     *scratch_sel;         /* [n_sel] a group's attrs */
+    int      n_sel;
     char error[CAP_ERR];
 };
 
@@ -604,7 +667,8 @@ static int resolve_group_attrs(dmx_show_t *s, dmx_show_engine_t *se,
     int gi = find_group(s, group_id);
     if (gi < 0) return 0;
     group_t *g = &s->groups[gi];
-    uint8_t in_set[CAP_FIXTURES] = {0};
+    uint8_t *in_set = se->scratch_set;
+    memset(in_set, 0, (size_t)(s->n_fixtures ? s->n_fixtures : 1));
     for (int li = 0; li < g->n_lines; li++) {
         group_line_t *l = &g->lines[li];
         if (l->target == DMX_SEL_FIXTURE) {
@@ -675,11 +739,13 @@ int dmx_show_group_fixture_ids(const dmx_show_t *s, dmx_id_t group_id,
     if (!s || !out_ids || cap <= 0) return 0;
     int gi = find_group(s, group_id);
     if (gi < 0) return 0;
-    uint8_t in_set[CAP_FIXTURES] = {0};
+    uint8_t *in_set = (uint8_t *)calloc((size_t)(s->n_fixtures ? s->n_fixtures : 1), 1);
+    if (!in_set) return 0;
     resolve_group_fixtures((dmx_show_t *)s, (group_t *)&s->groups[gi], in_set);
     int n = 0;
     for (int fi = 0; fi < s->n_fixtures && n < cap; fi++)
         if (in_set[fi]) out_ids[n++] = s->fixtures[fi].id;
+    free(in_set);
     return n;
 }
 
@@ -727,12 +793,19 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
     if (!se) { set_err(s, "compile: oom"); return NULL; }
     se->src = s_in;
 
-    /* ── pass 1: attribute table ─────────────────────────────────── */
-    int max_attrs = CAP_FIXTURES * CAP_FT_CH + 16;
-    se->attrs = (attr_t *)calloc((size_t)max_attrs, sizeof(attr_t));
-    se->default_vals = (float *)calloc((size_t)max_attrs, sizeof(float));
-    if (!se->attrs || !se->default_vals) {
-        free(se->attrs); free(se->default_vals); free(se);
+    /* ── pass 1: attribute table (exactly the patched channels) ──── */
+    int max_attrs = 0;
+    for (int fi = 0; fi < s->n_fixtures; fi++) {
+        int ft_i = find_ft(s, s->fixtures[fi].ft_id);
+        if (ft_i >= 0) max_attrs += s->ftypes[ft_i].n_chans;
+    }
+    se->attrs = (attr_t *)calloc((size_t)(max_attrs ? max_attrs : 1), sizeof(attr_t));
+    se->default_vals = (float *)calloc((size_t)(max_attrs ? max_attrs : 1), sizeof(float));
+    se->scratch_set = (uint8_t *)calloc((size_t)(s->n_fixtures ? s->n_fixtures : 1), 1);
+    se->n_sel = max_attrs < CAP_EFF_SEL ? (max_attrs ? max_attrs : 1) : CAP_EFF_SEL;
+    se->scratch_sel = (int *)malloc((size_t)se->n_sel * sizeof(int));
+    if (!se->attrs || !se->default_vals || !se->scratch_set || !se->scratch_sel) {
+        dmx_show_engine_destroy(se);
         set_err(s, "compile: oom"); return NULL;
     }
     for (int fi = 0; fi < s->n_fixtures; fi++) {
@@ -760,13 +833,14 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
         }
     }
     if (se->n_attrs == 0) {
-        free(se->attrs); free(se->default_vals); free(se);
+        dmx_show_engine_destroy(se);
         set_err(s, "compile: no patched fixtures"); return NULL;
     }
     int N = se->n_attrs;
 
     /* ── pass 2: universes ──────────────────────────────────────── */
-    int uni_tbl[CAP_FIXTURES + 4]; int n_uni = 0;
+    /* an attr spills at most one universe past its fixture's: 2 × the patch range */
+    int uni_tbl[2 * DMX_MAX_UNIVERSES + 2]; int n_uni = 0;
     for (int i = 0; i < N; i++) {
         int u = se->attrs[i].universe, ok = 0;
         for (int k = 0; k < n_uni; k++) if (uni_tbl[k] == u) { ok = 1; break; }
@@ -818,13 +892,13 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
         free(et);
     }
     {
-        int sel[CAP_EFF_SEL];
+        int *sel = se->scratch_sel;
         for (int ei = 0; ei < s->n_effects; ei++)
             for (int ri = 0; ri < s->effects[ei].n_rows; ri++) {
                 int k = resolve_group_attrs(s, se,
                                             s->effects[ei].rows[ri].group_id,
                                             s->effects[ei].rows[ri].channel_type,
-                                            sel, CAP_EFF_SEL);
+                                            sel, se->n_sel);
                 if (k > 0)
                     est += SHOW_PAD(9) + SHOW_PAD(1)
                          + 4u * SHOW_PAD((uint32_t)k);
@@ -836,8 +910,7 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
     se->arena_estimate = est;
     dmxe_engine_t *e = dmxe_engine_create(est, 8192);
     if (!e) {
-        free(se->attrs); free(se->default_vals);
-        free(se->universes); free(se->uni_wire_off); free(se);
+        dmx_show_engine_destroy(se);
         set_err(s, "compile: engine create failed"); return NULL;
     }
     se->eng = e;
@@ -885,7 +958,7 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
         if (!any) continue;
         dmxe_buf_t mb = dmxe_buf_alloc(e, 1);
         if (mb == DMXE_INVALID_BUF)
-            COMPILE_FAIL("compile: arena exhausted (group master)");
+            { free(gset); COMPILE_FAIL("compile: arena exhausted (group master)"); }
         dmxe_buf_fill(e, mb, 1.0f, 1);
         int mi = se->n_masters++;
         se->masters[mi].group_id = g->id;
@@ -991,9 +1064,9 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
         el->eff_size = eff->size;
         for (int ri = 0; ri < eff->n_rows; ri++) {
             eff_row_t *r = &eff->rows[ri];
-            int sel[CAP_EFF_SEL];
+            int *sel = se->scratch_sel;
             int k = resolve_group_attrs(s, se, r->group_id, r->channel_type,
-                                        sel, CAP_EFF_SEL);
+                                        sel, se->n_sel);
             if (k <= 0) continue;
             if (se->n_rows >= CAP_EFF_ROWS)
                 COMPILE_FAIL("compile: effect row cap exceeded");
@@ -1096,6 +1169,8 @@ void dmx_show_engine_destroy(dmx_show_engine_t *se)
     free(se->uni_wire_off);
     free(se->masters);
     free(se->attr_masks);
+    free(se->scratch_set);
+    free(se->scratch_sel);
     free(se);
 }
 const char *dmx_show_engine_error(const dmx_show_engine_t *se)
@@ -1722,64 +1797,61 @@ int dmx_show_delete_family(dmx_show_t *s, dmx_id_t id)
 {
     if (!s) return -1;
     int i = find_fam(s, id); if (i < 0) return fail_i(s, "delete_family: unknown id");
-    for (int k = i; k < s->n_families - 1; k++) s->families[k] = s->families[k + 1];
-    s->n_families--;
+    drop_at(s->families, &s->n_families, i, sizeof *s->families);
     return 0;
 }
 int dmx_show_delete_channel_type(dmx_show_t *s, dmx_id_t id)
 {
     if (!s) return -1;
     int i = find_chtype(s, id); if (i < 0) return fail_i(s, "delete_channel_type: unknown id");
-    for (int k = i; k < s->n_chtypes - 1; k++) s->chtypes[k] = s->chtypes[k + 1];
-    s->n_chtypes--;
+    drop_at(s->chtypes, &s->n_chtypes, i, sizeof *s->chtypes);
     return 0;
 }
 int dmx_show_delete_fixture_type(dmx_show_t *s, dmx_id_t id)
 {
     if (!s) return -1;
     int i = find_ft(s, id); if (i < 0) return fail_i(s, "delete_fixture_type: unknown id");
-    for (int k = i; k < s->n_ftypes - 1; k++) s->ftypes[k] = s->ftypes[k + 1];
-    s->n_ftypes--;
+    ft_free(&s->ftypes[i]);
+    drop_at(s->ftypes, &s->n_ftypes, i, sizeof *s->ftypes);
     return 0;
 }
 int dmx_show_delete_fixture(dmx_show_t *s, dmx_id_t id)
 {
     if (!s) return -1;
     int i = find_fix(s, id); if (i < 0) return fail_i(s, "delete_fixture: unknown id");
-    for (int k = i; k < s->n_fixtures - 1; k++) s->fixtures[k] = s->fixtures[k + 1];
-    s->n_fixtures--;
+    drop_at(s->fixtures, &s->n_fixtures, i, sizeof *s->fixtures);
     return 0;
 }
 int dmx_show_delete_group(dmx_show_t *s, dmx_id_t id)
 {
     if (!s) return -1;
     int i = find_group(s, id); if (i < 0) return fail_i(s, "delete_group: unknown id");
-    for (int k = i; k < s->n_groups - 1; k++) s->groups[k] = s->groups[k + 1];
-    s->n_groups--;
+    group_free(&s->groups[i]);
+    drop_at(s->groups, &s->n_groups, i, sizeof *s->groups);
     return 0;
 }
 int dmx_show_delete_preset(dmx_show_t *s, dmx_id_t id)
 {
     if (!s) return -1;
     int i = find_preset(s, id); if (i < 0) return fail_i(s, "delete_preset: unknown id");
-    for (int k = i; k < s->n_presets - 1; k++) s->presets[k] = s->presets[k + 1];
-    s->n_presets--;
+    preset_free(&s->presets[i]);
+    drop_at(s->presets, &s->n_presets, i, sizeof *s->presets);
     return 0;
 }
 int dmx_show_delete_cuelist(dmx_show_t *s, dmx_id_t id)
 {
     if (!s) return -1;
     int i = find_cuelist(s, id); if (i < 0) return fail_i(s, "delete_cuelist: unknown id");
-    for (int k = i; k < s->n_cuelists - 1; k++) s->cuelists[k] = s->cuelists[k + 1];
-    s->n_cuelists--;
+    cuelist_free(&s->cuelists[i]);
+    drop_at(s->cuelists, &s->n_cuelists, i, sizeof *s->cuelists);
     return 0;
 }
 int dmx_show_delete_effect(dmx_show_t *s, dmx_id_t id)
 {
     if (!s) return -1;
     int i = find_effect(s, id); if (i < 0) return fail_i(s, "delete_effect: unknown id");
-    for (int k = i; k < s->n_effects - 1; k++) s->effects[k] = s->effects[k + 1];
-    s->n_effects--;
+    effect_free(&s->effects[i]);
+    drop_at(s->effects, &s->n_effects, i, sizeof *s->effects);
     return 0;
 }
 
@@ -1790,8 +1862,7 @@ int dmx_show_ft_del_channel(dmx_show_t *s, dmx_id_t ft_id, int slot)
     int fi = find_ft(s, ft_id); if (fi < 0) return fail_i(s, "ft_del_channel: unknown ft");
     ft_t *ft = &s->ftypes[fi];
     if (slot < 0 || slot >= ft->n_chans) return fail_i(s, "ft_del_channel: bad slot");
-    for (int k = slot; k < ft->n_chans - 1; k++) ft->chans[k] = ft->chans[k + 1];
-    ft->n_chans--;
+    drop_at(ft->chans, &ft->n_chans, slot, sizeof *ft->chans);
     return 0;
 }
 int dmx_show_ft_del_gobo(dmx_show_t *s, dmx_id_t ft_id, int slot)
@@ -1800,8 +1871,7 @@ int dmx_show_ft_del_gobo(dmx_show_t *s, dmx_id_t ft_id, int slot)
     int fi = find_ft(s, ft_id); if (fi < 0) return fail_i(s, "ft_del_gobo: unknown ft");
     ft_t *ft = &s->ftypes[fi];
     if (slot < 0 || slot >= ft->n_gobos) return fail_i(s, "ft_del_gobo: bad slot");
-    for (int k = slot; k < ft->n_gobos - 1; k++) ft->gobos[k] = ft->gobos[k + 1];
-    ft->n_gobos--;
+    drop_at(ft->gobos, &ft->n_gobos, slot, sizeof *ft->gobos);
     return 0;
 }
 int dmx_show_ft_set_image(dmx_show_t *s, dmx_id_t ft_id, const char *url)
@@ -1817,9 +1887,8 @@ int dmx_show_ft_add_gobo(dmx_show_t *s, dmx_id_t ft_id,
     if (!s) return -1;
     int fi = find_ft(s, ft_id); if (fi < 0) return fail_i(s, "ft_add_gobo: unknown ft");
     ft_t *ft = &s->ftypes[fi];
-    if (ft->n_gobos >= CAP_FT_GOBO) return fail_i(s, "ft_add_gobo: cap");
+    ROOM(fail_i, s, "ft_add_gobo", ft->gobos, ft->cap_gobos, ft->n_gobos, CAP_FT_GOBO);
     ft_gobo_t *g = &ft->gobos[ft->n_gobos];
-    memset(g, 0, sizeof *g);
     snprintf(g->name, sizeof g->name, "%s", name ? name : "");
     snprintf(g->image, sizeof g->image, "%s", image ? image : "");
     return ft->n_gobos++;
@@ -1830,8 +1899,7 @@ int dmx_show_group_del_line(dmx_show_t *s, dmx_id_t group_id, int line)
     int gi = find_group(s, group_id); if (gi < 0) return fail_i(s, "group_del_line: unknown group");
     group_t *g = &s->groups[gi];
     if (line < 0 || line >= g->n_lines) return fail_i(s, "group_del_line: bad line");
-    for (int k = line; k < g->n_lines - 1; k++) g->lines[k] = g->lines[k + 1];
-    g->n_lines--;
+    drop_at(g->lines, &g->n_lines, line, sizeof *g->lines);
     return 0;
 }
 int dmx_show_effect_del_row(dmx_show_t *s, dmx_id_t eff_id, int row)
@@ -1840,8 +1908,7 @@ int dmx_show_effect_del_row(dmx_show_t *s, dmx_id_t eff_id, int row)
     int ei = find_effect(s, eff_id); if (ei < 0) return fail_i(s, "effect_del_row: unknown effect");
     effect_t *e = &s->effects[ei];
     if (row < 0 || row >= e->n_rows) return fail_i(s, "effect_del_row: bad row");
-    for (int k = row; k < e->n_rows - 1; k++) e->rows[k] = e->rows[k + 1];
-    e->n_rows--;
+    drop_at(e->rows, &e->n_rows, row, sizeof *e->rows);
     return 0;
 }
 int dmx_show_cue_delete(dmx_show_t *s, dmx_id_t cl_id, float cue_id)
@@ -1850,8 +1917,8 @@ int dmx_show_cue_delete(dmx_show_t *s, dmx_id_t cl_id, float cue_id)
     int ci = find_cuelist(s, cl_id); if (ci < 0) return fail_i(s, "cue_delete: unknown cuelist");
     cuelist_t *cl = &s->cuelists[ci];
     int qi = find_cue(cl, cue_id); if (qi < 0) return fail_i(s, "cue_delete: unknown cue");
-    for (int k = qi; k < cl->n_cues - 1; k++) cl->cues[k] = cl->cues[k + 1];
-    cl->n_cues--;
+    cue_free(&cl->cues[qi]);
+    drop_at(cl->cues, &cl->n_cues, qi, sizeof *cl->cues);
     return 0;
 }
 static int cue_entry_idx(cue_t *c, dmx_id_t fix, int sub, dmx_id_t ct)
@@ -1871,8 +1938,7 @@ int dmx_show_cue_del_entry(dmx_show_t *s, dmx_id_t cl_id, float cue_id,
     cue_t *c = &s->cuelists[ci].cues[qi];
     int ei = cue_entry_idx(c, fixture_id, sub_id, channel_type_id);
     if (ei < 0) return fail_i(s, "cue_del_entry: no such entry");
-    for (int k = ei; k < c->n_entries - 1; k++) c->entries[k] = c->entries[k + 1];
-    c->n_entries--;
+    drop_at(c->entries, &c->n_entries, ei, sizeof *c->entries);
     return 0;
 }
 int dmx_show_preset_del_value(dmx_show_t *s, dmx_id_t preset_id,
@@ -1884,8 +1950,7 @@ int dmx_show_preset_del_value(dmx_show_t *s, dmx_id_t preset_id,
     for (int i = 0; i < p->n_vals; i++) {
         if (p->vals[i].fixture_id == fixture_id && p->vals[i].sub_id == sub_id &&
             p->vals[i].channel_type == channel_type_id) {
-            for (int k = i; k < p->n_vals - 1; k++) p->vals[k] = p->vals[k + 1];
-            p->n_vals--;
+            drop_at(p->vals, &p->n_vals, i, sizeof *p->vals);
             return 0;
         }
     }

@@ -9,15 +9,20 @@
  */
 
 #include "dmx_show.h"
+#include <stddef.h>
 #include <stdint.h>
 
-/* ── caps ──────────────────────────────────────────────────────────── */
+/* ── caps ──────────────────────────────────────────────────────────────
+   The most of each a show may hold. Storage is not reserved up front: every
+   list below that has a capacity field (cap_*) grows as it fills (doubling,
+   never past its cap), so a show takes memory in proportion to what it has —
+   the same code runs a small ESP32 node and a large desktop show. */
 #define CAP_FAMILIES       32
 #define CAP_CHTYPES       256
 #define CAP_FT            128
 #define CAP_FT_CH         128   /* per fixture type: 18×RGBWAUV bar = 108 */
 #define CAP_FT_GOBO        32   /* per fixture type: gobo/wheel slots (media refs) */
-#define MEDIA_NAME_CAP     96   /* media URL/name leaf capacity (see server/media.h) */
+#define MEDIA_NAME_CAP     96   /* media URL/name leaf capacity (an artwork URL under /files/dmx/media/) */
 #define CAP_FIXTURES      DMX_SHOW_MAX_FIXTURES
 #define CAP_GROUPS         256
 #define CAP_GROUP_LINES    64
@@ -67,8 +72,9 @@ typedef struct {
 } ft_chan_t;
 
 /* A gobo/wheel slot of a fixture type: display metadata only (name + a
- * media URL — uploaded artwork or extracted from a .gdtf package, see
- * server/media.{h,c} + server/gdtf_media.c). The engine never reads it;
+ * media URL — uploaded artwork or extracted from a .gdtf package by
+ * ext/dmx-files). The engine never reads it (a longer URL is cut here; the
+ * stored record keeps it whole);
  * like universe names it rides the manifest, not the compiled graph. */
 typedef struct {
     char name[64];
@@ -79,10 +85,10 @@ typedef struct {
     dmx_id_t id;
     char name[64];
     char image[MEDIA_NAME_CAP];     /* fixture-type thumbnail/photo URL */
-    ft_chan_t chans[CAP_FT_CH];
-    int n_chans;
-    ft_gobo_t gobos[CAP_FT_GOBO];
-    int n_gobos;
+    ft_chan_t *chans;
+    int n_chans, cap_chans;
+    ft_gobo_t *gobos;
+    int n_gobos, cap_gobos;
 } ft_t;
 
 typedef struct {
@@ -104,8 +110,8 @@ typedef struct {
 typedef struct {
     dmx_id_t id;
     char name[64];
-    group_line_t lines[CAP_GROUP_LINES];
-    int n_lines;
+    group_line_t *lines;
+    int n_lines, cap_lines;
 } group_t;
 
 typedef struct {
@@ -119,8 +125,8 @@ typedef struct {
     dmx_id_t id;
     char name[64];
     dmx_preset_scope_t scope;
-    preset_val_t vals[CAP_PRESET_VALS];
-    int n_vals;
+    preset_val_t *vals;
+    int n_vals, cap_vals;
 } preset_t;
 
 typedef struct {
@@ -138,8 +144,8 @@ typedef struct {
     float auto_follow_sec;
     float tc_time_sec;      /* absolute timecode fire time (s); 0 = derive
                                from the previous cue's timings (todo/04) */
-    cue_entry_t entries[CAP_CUE_ENTRIES];
-    int n_entries;
+    cue_entry_t *entries;
+    int n_entries, cap_entries;
 } cue_t;
 
 typedef struct {
@@ -153,8 +159,8 @@ typedef struct {
        never reads these; the server's scheduler does, each tick. */
     int   tc_enabled;       /* fire cues from the timecode clock          */
     float tc_offset_sec;    /* shift every cue time by this many seconds  */
-    cue_t cues[CAP_CUES_PER_CL];
-    int n_cues;
+    cue_t *cues;
+    int n_cues, cap_cues;
 } cuelist_t;
 
 typedef struct {
@@ -180,8 +186,8 @@ typedef struct {
     char name[64];
     float speed_hz;
     float size;
-    eff_row_t rows[CAP_EFF_ROWS];
-    int n_rows;
+    eff_row_t *rows;
+    int n_rows, cap_rows;
 } effect_t;
 
 /* A named global rate source (todo/06 speed masters). Effect rows bind
@@ -224,20 +230,34 @@ typedef struct {
 } iface_t;
 
 struct dmx_show_s {
+    /* the small fixed lists */
     fam_t      families[CAP_FAMILIES];   int n_families;
-    chtype_t   chtypes[CAP_CHTYPES];    int n_chtypes;
-    ft_t       ftypes[CAP_FT];          int n_ftypes;
-    fixture_t  fixtures[CAP_FIXTURES];  int n_fixtures;
-    group_t    groups[CAP_GROUPS];      int n_groups;
-    preset_t   presets[CAP_PRESETS];    int n_presets;
-    cuelist_t  cuelists[CAP_CUELISTS];  int n_cuelists;
-    effect_t   effects[CAP_EFFECTS];    int n_effects;
     speedmaster_t speedmasters[CAP_SPEEDMASTERS]; int n_speedmasters;
-    prog_entry_t prog[CAP_PROG];        int n_prog;
     iface_t    interfaces[CAP_IFACES];  int n_ifaces;
+    /* the lists that grow as used (see "caps") */
+    chtype_t     *chtypes;   int n_chtypes,  cap_chtypes;
+    ft_t         *ftypes;    int n_ftypes,   cap_ftypes;
+    fixture_t    *fixtures;  int n_fixtures, cap_fixtures;
+    group_t      *groups;    int n_groups,   cap_groups;
+    preset_t     *presets;   int n_presets,  cap_presets;
+    cuelist_t    *cuelists;  int n_cuelists, cap_cuelists;
+    effect_t     *effects;   int n_effects,  cap_effects;
+    prog_entry_t *prog;      int n_prog,     cap_prog;
     char uni_name[CAP_UNI][48];   /* universe names (universe <= 64), else default */
     char error[CAP_ERR];
 };
+
+/* ── growing lists ───────────────────────────────────────────────────
+   Room for one more item at index n of a list (arr, cap): grown when full,
+   doubling from a few items, never past `max`; new slots are zeroed, and a
+   removal zeroes the slot it frees, so an item past n is always blank.
+   rc: 0, -1 at the cap, -2 out of memory. */
+int show_grow(void **arr, int *cap, int n, int max, size_t size);
+#define SHOW_ROOM(rc, arr, cap, n, max) do {                                   \
+        void *room_ = (arr);                                                   \
+        (rc) = show_grow(&room_, &(cap), (n), (max), sizeof *(arr));           \
+        (arr) = room_;                                                         \
+    } while (0)
 
 /* ── dense-index lookups (shared with the protocol layer) ──────────── */
 int find_fam    (const dmx_show_t *s, dmx_id_t id);

@@ -1,6 +1,7 @@
 /**
  * dmx-host (the C backend) against a real hub: records compile, set requests are validated and refused,
- * playback commands, programmer keys, delete cascades, show save/load and Art-Net output.
+ * playback commands, programmer keys, delete cascades, Art-Net output and a restart.
+ * Show files and GDTF import are ext/dmx-files' (its own tests).
  *
  *   node ext/dmx/install.mjs && node --test ext/dmx/test/host.test.mjs        (HUB_BIN=dist/studio-agent by default)
  *
@@ -18,7 +19,6 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import zlib from 'node:zlib';
 import { BusClient } from '../../../public/bus-client.js';
 import { NativeSession } from '../../../sdk/node/zenoh/session.js';
 import { until, wait } from '../../../test/helpers/browser-harness.mjs';
@@ -86,73 +86,6 @@ async function startHub() {
   };
 }
 
-/** A stored (uncompressed) ZIP of { name: Buffer|string }. */
-function zip(files) {
-  const locals = [];
-  const central = [];
-  let offset = 0;
-  for (const [name, data] of Object.entries(files)) {
-    const body = Buffer.from(data);
-    const fname = Buffer.from(name);
-    const crc = zlib.crc32(body);
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(body.length, 18);
-    local.writeUInt32LE(body.length, 22);
-    local.writeUInt16LE(fname.length, 26);
-    const cen = Buffer.alloc(46);
-    cen.writeUInt32LE(0x02014b50, 0);
-    cen.writeUInt16LE(20, 4);
-    cen.writeUInt16LE(20, 6);
-    cen.writeUInt32LE(crc, 16);
-    cen.writeUInt32LE(body.length, 20);
-    cen.writeUInt32LE(body.length, 24);
-    cen.writeUInt16LE(fname.length, 28);
-    cen.writeUInt32LE(offset, 42);
-    locals.push(local, fname, body);
-    central.push(cen, fname);
-    offset += 30 + fname.length + body.length;
-  }
-  const cd = Buffer.concat(central);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(Object.keys(files).length, 8);
-  end.writeUInt16LE(Object.keys(files).length, 10);
-  end.writeUInt32LE(cd.length, 12);
-  end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, cd, end]);
-}
-
-const GDTF_XML = `<?xml version="1.0" encoding="UTF-8"?>
-<GDTF DataVersion="1.2">
- <FixtureType Name="Test Spot" Manufacturer="Acme" Thumbnail="thumb" FixtureTypeID="308EA87D-7164-42DE-8106-A6D273F57A52">
-  <AttributeDefinitions>
-   <FeatureGroups>
-    <FeatureGroup Name="Dim" Pretty="Dimmer"><Feature Name="Dimmer"/></FeatureGroup>
-    <FeatureGroup Name="Gbo" Pretty="Gobo"><Feature Name="Gobo1"/></FeatureGroup>
-   </FeatureGroups>
-   <Attributes>
-    <Attribute Name="Dimmer" Feature="Dim.Dimmer"/>
-    <Attribute Name="Gobo1" Feature="Gbo.Gobo1"/>
-   </Attributes>
-  </AttributeDefinitions>
-  <Wheels><Wheel Name="Gobo Wheel"><Slot Name="Open"/><Slot Name="Gobo A" MediaFileName="goboa"/></Wheel></Wheels>
-  <DMXModes>
-   <DMXMode Name="Standard">
-    <DMXChannels>
-     <DMXChannel Offset="1" Default="0/1"><LogicalChannel Attribute="Dimmer"><ChannelFunction DMXFrom="0/1" Name="Dim" Default="0/1"/></LogicalChannel></DMXChannel>
-     <DMXChannel Offset="2" Default="0/1"><LogicalChannel Attribute="Gobo1"><ChannelFunction DMXFrom="0/1" Name="Gobo 1" Default="0/1"><ChannelSet Name="Open" DMXFrom="0/1"/><ChannelSet Name="Gobo A" DMXFrom="10/1"/></ChannelFunction></LogicalChannel></DMXChannel>
-    </DMXChannels>
-   </DMXMode>
-  </DMXModes>
- </FixtureType>
-</GDTF>
-`;
-const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000000500010d0a2db40000000049454e44ae426082', 'hex');
-
-// A minimal rig: one dimmer (1 slot) and one RGB fixture (3 slots) on universe 1.
 const RIG = {
   'dmx/family/1': { name: 'Dimmers', blend: 'htp', reactGm: true },
   'dmx/family/2': { name: 'Color', blend: 'ltp', reactGm: false },
@@ -357,32 +290,9 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await until(() => kv.get('dmx/status')?.compiled, { what: 'recompiled' });
   });
 
-  await t.test('save / load round trip, and the demo show', async () => {
-    assert.equal(await bus.request('dmx/@command/save', { name: 'roundtrip' }), null);
-    const file = path.join(hub.home, 'files', 'dmx', 'shows', 'roundtrip.show.json');
-    const saved = JSON.parse(await fsp.readFile(file, 'utf8'));
-    assert.equal(saved.format, 1);
-    for (const [key, value] of Object.entries(RIG)) assert.deepEqual(saved.records[key.slice(4)], value, key);
-    assert.equal(saved.records.status, undefined);
-    assert.equal(saved.records['cuelist/1/live'], undefined);
-    const shows = await bus.request('dmx/@shows', null);
-    assert.ok(shows.shows.some((s) => s.name === 'roundtrip' && s.file === 'shows/roundtrip.show.json'));
-    assert.ok(shows.shows.some((s) => s.name === 'demo' && s.bundled));
-
-    await bus.request('dmx/@command/load', { name: 'demo' });
-    const demo = JSON.parse(await fsp.readFile(path.join(EXT, 'demo.show.json'), 'utf8')).records;
-    await until(() => Object.keys(demo).every((k) => kv.has(`dmx/${k}`)) && !kv.has('dmx/fixture-type/2') === !demo['fixture-type/2'], { what: 'demo records' });
-    await until(() => kv.get('dmx/status')?.compiled && kv.get('dmx/status').outputs === 0, { what: `demo compiled ${JSON.stringify(kv.get('dmx/status'))}` });
-    assert.equal(kv.has('dmx/interface/1') && kv.get('dmx/interface/1').enabled, false);
-
-    await bus.request('dmx/@command/load', { name: 'roundtrip' });
-    await until(() => Object.keys(saved.records).every((k) => JSON.stringify(kv.get(`dmx/${k}`)) === JSON.stringify(saved.records[k])), { what: 'roundtrip records back' });
-    const extra = [...kv.keys()].filter((k) => !(k.slice(4) in saved.records) && !/\/live$|^dmx\/status$/.test(k));
-    assert.deepEqual(extra, []);
-    await until(() => kv.get('dmx/status')?.compiled && kv.get('dmx/status').outputs === 1, { what: 'roundtrip compiled' });
+  await t.test('a go before the restart', async () => {
     await bus.request('dmx/@command/go', null);
-    await until(() => slot(1) >= 127 && slot(1) <= 128, { what: 'the loaded show plays' });
-    await assert.rejects(bus.request('dmx/@command/load', { name: 'missing' }), (err) => err.code === 'not-found');
+    await until(() => kv.get('dmx/cuelist/1/current') === 1 && slot(1) >= 127 && slot(1) <= 128, { what: `cue 1 plays (${slot(1)})` });
   });
 
   await t.test('timecode: a running manual clock publishes dmx/timecode/live', async () => {
@@ -394,25 +304,6 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await until(() => kv.get('dmx/timecode/live')?.running === false, { what: 'stopped clock' });
     await bus.kv.put('dmx/timecode/source', 'off');
     await until(() => kv.get('dmx/timecode/live')?.source === 'off', { what: 'clock off' });
-  });
-
-  await t.test('dmx/@import: a GDTF file becomes fixture-type records, its artwork media files', async () => {
-    const gdtf = zip({ 'description.xml': GDTF_XML, 'thumb.png': PNG, 'wheels/goboa.png': PNG });
-    await fsp.mkdir(path.join(hub.home, 'files', 'dmx', 'gdtf'), { recursive: true });
-    await fsp.writeFile(path.join(hub.home, 'files', 'dmx', 'gdtf', 'acme-spot.gdtf'), gdtf);
-    const res = await bus.request('dmx/@import', { file: 'gdtf/acme-spot.gdtf' }, { timeout: 10_000 });
-    assert.equal(res.fixtureTypes.length, 1);
-    const ft = await until(() => kv.get(`dmx/fixture-type/${res.fixtureTypes[0]}`), { what: 'fixture-type record' });
-    assert.equal(ft.name, 'Acme Test Spot');
-    assert.equal(ft.channels.length, 2);
-    assert.match(ft.image, /^\/files\/dmx\/media\/.+\.png$/);
-    assert.ok(ft.gobos.some((g) => g.name === 'Gobo A' && /^\/files\/dmx\/media\/.+\.png$/.test(g.image)), JSON.stringify(ft.gobos));
-    const img = await fetch(`${hub.http}${ft.image}`);
-    assert.equal(img.status, 200);
-    assert.deepEqual(Buffer.from(await img.arrayBuffer()), PNG);
-    for (const ch of ft.channels) assert.ok(kv.get(`dmx/channel-type/${ch.channelType}`), `channel type ${ch.channelType}`);
-    await assert.rejects(bus.request('dmx/@import', { file: '../secret.gdtf' }), (err) => err.code === 'invalid');
-    await assert.rejects(bus.request('dmx/@import', { file: 'missing.gdtf' }), (err) => err.code === 'not-found');
   });
 
   await t.test('a restarted host restores the show without acting', async () => {

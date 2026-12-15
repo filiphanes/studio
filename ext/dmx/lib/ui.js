@@ -113,12 +113,12 @@ export async function uploadImage(ctx) {
   return ctx.files.url(`media/${file.name}`);
 }
 
-/** Upload a GDTF file into files/dmx/gdtf/ and ask the backend to import it: resolves { fixtureTypes } or null. */
+/** Upload a GDTF file into files/dmx/gdtf/ and ask dmx-files to import it: resolves { fixtureTypes } or null. */
 export async function importGdtf(ctx) {
   const file = await pickFile('.gdtf');
   if (!file) return null;
   await ctx.files.upload(file, 'gdtf');
-  return ctx.bus.request('dmx/@import', { file: file.name }, { timeout: 30000 });
+  return ctx.bus.request('dmx-files/@import', { file: file.name }, { timeout: 30000 });
 }
 
 // ───────────────────────── selection ─────────────────────────

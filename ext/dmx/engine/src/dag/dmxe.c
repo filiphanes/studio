@@ -13,6 +13,13 @@
  * from a control thread while the tick loop runs.
  */
 
+/* posix_memalign (the arena) is POSIX.1-2001, not C99: under -std=c99
+   glibc and musl declare it only when asked. Before any include. */
+#if !defined(_POSIX_C_SOURCE) || _POSIX_C_SOURCE < 200112L
+#undef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200112L
+#endif
+
 #include "dmxe.h"
 
 /* Cross-language parity: TS (and wasm) have no FMA — every mul and add

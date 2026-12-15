@@ -578,7 +578,7 @@ void rec_publish_live(dmx_id_t cl, int force)
         snprintf(t->last, sizeof t->last, "%s", json);
         const char *key = P("dmx/cuelist/%u/live", cl);
         uint64_t rev = kv_put_own(key, json);
-        entry_t *e = kv_set(key, json, yyjson_read(json, strlen(json), 0), rev);
+        entry_t *e = kv_set(key, yyjson_read(json, strlen(json), 0), rev);
         e->output = 1;
     }
     free(json);
@@ -835,7 +835,7 @@ int rec_put(const char *key, const char *raw, uint64_t rev)
     rkey_t k = parse_key(key);
     if (p.read_only || k.k == K_CL_LIVE || k.k == K_TC_LIVE || k.k == K_STATUS) {
         /* our own output from a previous run */
-        entry_t *o = kv_set(key, raw, yyjson_read(raw, strlen(raw), 0), rev);
+        entry_t *o = kv_set(key, yyjson_read(raw, strlen(raw), 0), rev);
         o->output = 1;
         return 0;
     }
@@ -863,16 +863,18 @@ int rec_put(const char *key, const char *raw, uint64_t rev)
         /* a corrected scalar: written back (the SDK's coerce) */
         char *fixed = yyjson_write(norm, 0, NULL);
         uint64_t r2 = kv_put_own(key, fixed);
-        kv_set(key, fixed, norm, r2);
+        kv_set(key, norm, r2);
         free(fixed);
     } else {
-        kv_set(key, raw, norm, rev);
+        kv_set(key, norm, rev);
     }
     if (k.k == K_CL_CURRENT) rec_publish_live(k.id, 0);
     return 0;
 }
 
-static int write_impl(const char *key, const char *json, int initial, char *err, size_t errcap)
+/* Validate, apply and write; `*written` (when asked) is the text put, the
+   value as applied (malloc'd). */
+static int write_impl(const char *key, const char *json, char **written, char *err, size_t errcap)
 {
     prop_t p = schema_prop(key);
     rkey_t k = parse_key(key);
@@ -883,29 +885,25 @@ static int write_impl(const char *key, const char *json, int initial, char *err,
     entry_t *e = kv_find(key);
     yyjson_val *prev = e && e->doc ? yyjson_doc_get_root(e->doc) : NULL;
     begin();
-    apply(&k, prev, yyjson_doc_get_root(norm), initial);
+    apply(&k, prev, yyjson_doc_get_root(norm), 0);
     if (g_failed) {
         snprintf(err, errcap, "%s: %s", key, g_err);
         rollback(&k, key, prev, NULL);
         yyjson_doc_free(norm);
         return -1;
     }
-    char *out = yyjson_write(norm, 0, NULL);
-    uint64_t rev = kv_put_own(key, coerced ? out : json);
-    kv_set(key, coerced ? out : json, norm, rev);
-    free(out);
+    char *text = coerced ? yyjson_write(norm, 0, NULL) : strdup(json);
+    uint64_t rev = kv_put_own(key, text);
+    kv_set(key, norm, rev);
+    if (written) *written = text;
+    else free(text);
     if (k.k == K_CL_CURRENT) rec_publish_live(k.id, 0);
     return 0;
 }
 
 int rec_write(const char *key, const char *json, char *err, size_t errcap)
 {
-    return write_impl(key, json, 0, err, errcap);
-}
-
-int rec_import(const char *key, const char *json, char *err, size_t errcap)
-{
-    return write_impl(key, json, 1, err, errcap);
+    return write_impl(key, json, NULL, err, errcap);
 }
 
 uint64_t rec_remove(const char *key)
@@ -962,12 +960,9 @@ const char *rec_set(const char *key, const char *json, int merge, int create,
         if (!merged) { snprintf(err, errcap, "%s: the merge failed", key); return "failed"; }
         json = merged;
     }
-    int bad = write_impl(key, json, 0, err, errcap) < 0;
+    int bad = write_impl(key, json, out, err, errcap) < 0;
     e = kv_find(key);
-    if (!bad) {
-        *out = strdup(e && e->raw ? e->raw : json);
-        *rev = e ? e->rev : 0;
-    }
+    if (!bad) *rev = e ? e->rev : 0;
     free(merged);
     return bad ? "invalid" : NULL;
 }
@@ -983,7 +978,7 @@ void rec_on_current(void *opaque, dmx_id_t cl, float cue)
     snprintf(k2, sizeof k2, "%s", key);
     snprintf(json, sizeof json, "%s", cue_str(cue));
     uint64_t rev = kv_put_own(k2, json);
-    kv_set(k2, json, yyjson_read(json, strlen(json), 0), rev);
+    kv_set(k2, yyjson_read(json, strlen(json), 0), rev);
     note_take(cl, cue);
     rec_publish_live(cl, 0);
 }
@@ -1012,90 +1007,6 @@ void rec_on_compiled(void *opaque, int fresh)
     kv_each("dmx/", reapply_live, NULL);
 }
 
-/* ── objects the GDTF import created → records ──────────────────────── */
-void rec_publish_object(const char *kind, dmx_id_t id)
-{
-    dmx_show_t *Sh = SHOW();
-    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
-    yyjson_mut_val *o = yyjson_mut_obj(d);
-    yyjson_mut_doc_set_root(d, o);
-    char key[96];
-    if (!strcmp(kind, "family")) {
-        int i = find_fam(Sh, id);
-        if (i < 0) goto out;
-        yyjson_mut_obj_add_strcpy(d, o, "name", Sh->families[i].name);
-        yyjson_mut_obj_add_str(d, o, "blend", blend_str(Sh->families[i].default_blend));
-        yyjson_mut_obj_add_bool(d, o, "reactGm", Sh->families[i].react_gm);
-        snprintf(key, sizeof key, "dmx/family/%u", id);
-    } else if (!strcmp(kind, "channel-type")) {
-        int i = find_chtype(Sh, id);
-        if (i < 0) goto out;
-        chtype_t *c = &Sh->chtypes[i];
-        yyjson_mut_obj_add_strcpy(d, o, "name", c->name);
-        yyjson_mut_obj_add_uint(d, o, "family", c->family);
-        yyjson_mut_obj_add_str(d, o, "blend", blend_str(c->blend));
-        yyjson_mut_obj_add_bool(d, o, "reactGm", c->react_gm);
-        yyjson_mut_obj_add_real(d, o, "defaultValue", c->default_value);
-        snprintf(key, sizeof key, "dmx/channel-type/%u", id);
-    } else if (!strcmp(kind, "fixture-type")) {
-        int i = find_ft(Sh, id);
-        if (i < 0) goto out;
-        ft_t *ft = &Sh->ftypes[i];
-        yyjson_mut_obj_add_strcpy(d, o, "name", ft->name);
-        yyjson_mut_obj_add_strcpy(d, o, "image", ft->image);
-        yyjson_mut_val *gobos = yyjson_mut_arr(d);
-        for (int g = 0; g < ft->n_gobos; g++) {
-            yyjson_mut_val *go = yyjson_mut_arr_add_obj(d, gobos);
-            yyjson_mut_obj_add_strcpy(d, go, "name", ft->gobos[g].name);
-            yyjson_mut_obj_add_strcpy(d, go, "image", ft->gobos[g].image);
-        }
-        yyjson_mut_obj_add_val(d, o, "gobos", gobos);
-        yyjson_mut_val *chans = yyjson_mut_arr(d);
-        for (int c = 0; c < ft->n_chans; c++) {
-            ft_chan_t *ch = &ft->chans[c];
-            yyjson_mut_val *co = yyjson_mut_arr_add_obj(d, chans);
-            yyjson_mut_obj_add_uint(d, co, "channelType", ch->channel_type);
-            yyjson_mut_obj_add_int(d, co, "subId", ch->sub_id);
-            yyjson_mut_obj_add_int(d, co, "dmxChannel", ch->dmx_channel);
-            yyjson_mut_obj_add_str(d, co, "res", res_str(ch->res));
-            yyjson_mut_obj_add_bool(d, co, "invert", ch->invert);
-            yyjson_mut_obj_add_real(d, co, "defaultValue", ch->default_value);
-        }
-        yyjson_mut_obj_add_val(d, o, "channels", chans);
-        snprintf(key, sizeof key, "dmx/fixture-type/%u", id);
-    } else goto out;
-    {
-        char *json = yyjson_mut_write(d, 0, NULL);
-        prop_t p = schema_prop(key);
-        yyjson_doc *in = yyjson_read(json, strlen(json), 0);
-        char e[200];
-        yyjson_doc *norm = p.schema ? schema_check(yyjson_doc_get_root(in), p.schema, 1, NULL, e, sizeof e) : NULL;
-        yyjson_doc_free(in);
-        if (!norm) LOG("import: %s: %s", key, e);
-        else {
-            uint64_t rev = kv_put_own(key, json);
-            kv_set(key, json, norm, rev);
-        }
-        free(json);
-    }
-out:
-    yyjson_mut_doc_free(d);
-}
-
-/* ── reset (a show load) ────────────────────────────────────────────── */
-static void forget_input(entry_t *e, void *arg)
-{
-    (void)arg;
-    if (!e->output) kv_forget(e->key);
-}
-
-void rec_reset(void)
-{
-    tree_reset(H.tree);
-    kv_each("dmx/", forget_input, NULL);
-    memset(g_takes, 0, sizeof g_takes);
-}
-
 /* ── per-frame outputs ──────────────────────────────────────────────── */
 static char g_status_last[512];
 static int64_t g_tc_frame = -1;
@@ -1105,7 +1016,7 @@ static char g_tc_source[8];
 static void put_output(const char *key, const char *json)
 {
     uint64_t rev = kv_put_own(key, json);
-    entry_t *e = kv_set(key, json, yyjson_read(json, strlen(json), 0), rev);
+    entry_t *e = kv_set(key, yyjson_read(json, strlen(json), 0), rev);
     e->output = 1;
 }
 

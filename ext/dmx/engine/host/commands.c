@@ -1,5 +1,5 @@
-/* commands.c — set/dmx/<key>, dmx/@command/<id>, the dmx/@shows and
- * dmx/@import queries, show files (see host.h).
+/* commands.c — set/dmx/<key> and dmx/@command/<id> (see host.h). Show
+ * files and GDTF import are the dmx-files extension's, not the engine's.
  *
  * A set request (docs/MESH.md "Rule 1") carries the value as its payload
  * (none: null), `delete`, `merge`, `create` or `lead` as selector
@@ -12,16 +12,9 @@
  * a failure is { message, code } with a code of public/codes.js. A command
  * takes one parameter, startAt. */
 #include "host.h"
-#include "description.h"
-#include "gdtf_import.h"
-#include "gdtf_media.h"
-#include "media.h"
 
-#include <dirent.h>
-#include <errno.h>
 #include <math.h>
 #include <stdarg.h>
-#include <sys/stat.h>
 
 /* ── replies ────────────────────────────────────────────────────────── */
 
@@ -140,260 +133,6 @@ static void cmd_blackout(result_t *r, yyjson_val *arg)
     int on = yyjson_is_bool(arg) ? yyjson_get_bool(arg) : !tree_blackout(H.tree);
     char err[400];
     if (rec_write("dmx/blackout", on ? "true" : "false", err, sizeof err) < 0) fail(r, "failed", "%s", err);
-}
-
-/* ── show files ─────────────────────────────────────────────────────── */
-static void save_one(entry_t *e, void *arg)
-{
-    yyjson_mut_doc *d = ((void **)arg)[0];
-    yyjson_mut_val *recs = ((void **)arg)[1];
-    if (e->output || !e->raw) return;
-    prop_t p = schema_prop(e->key);
-    if (!p.schema || p.read_only || !p.persist) return;
-    yyjson_doc *v = yyjson_read(e->raw, strlen(e->raw), 0);
-    if (!v) return;
-    yyjson_mut_obj_add(recs, yyjson_mut_strcpy(d, e->key + 4), yyjson_val_mut_copy(d, yyjson_doc_get_root(v)));
-    yyjson_doc_free(v);
-}
-
-static int cmp_key(const void *a, const void *b)
-{
-    int ra = rec_rank(*(const char *const *)a), rb = rec_rank(*(const char *const *)b);
-    return ra != rb ? ra - rb : strcmp(*(const char *const *)a, *(const char *const *)b);
-}
-
-static void cmd_save(result_t *r, yyjson_val *arg)
-{
-    const char *name = jstr(arg, "name", "");
-    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
-    yyjson_mut_val *o = yyjson_mut_obj(d);
-    yyjson_mut_doc_set_root(d, o);
-    yyjson_mut_obj_add_int(d, o, "format", 1);
-    yyjson_mut_val *recs = yyjson_mut_obj(d);
-    yyjson_mut_obj_add_val(d, o, "records", recs);
-    /* in dependency order, so the file reads like the show */
-    char **keys;
-    int n = kv_keys("dmx/", &keys);
-    qsort(keys, (size_t)n, sizeof *keys, cmp_key);
-    void *arg2[2] = { d, recs };
-    for (int i = 0; i < n; i++) {
-        entry_t *e = kv_find(keys[i]);
-        if (e) save_one(e, arg2);
-    }
-    kv_free_keys(keys, n);
-    size_t len = 0;
-    char *json = yyjson_mut_write(d, YYJSON_WRITE_PRETTY_TWO_SPACES, &len);
-    char path[256], err[300];
-    snprintf(path, sizeof path, "dmx/shows/%s.show.json", name);
-    if (files_write(path, json, len, err, sizeof err)) fail(r, "failed", "cannot save the show \"%s\": %s", name, err);
-    free(json);
-    yyjson_mut_doc_free(d);
-}
-
-static void cmd_load(result_t *r, yyjson_val *arg)
-{
-    const char *name = jstr(arg, "name", "");
-    size_t len = 0;
-    char *buf;
-    char ferr[300] = "";
-    if (!strcmp(name, "demo")) buf = ext_file("demo.show.json", &len);
-    else {
-        char path[600];
-        snprintf(path, sizeof path, "dmx/shows/%s.show.json", name);
-        buf = files_read(path, &len, ferr, sizeof ferr);
-    }
-    if (!buf) return fail(r, "not-found", "no show \"%s\"%s%s", name, ferr[0] ? ": " : "", ferr);
-    yyjson_doc *doc = yyjson_read(buf, len, 0);
-    free(buf);
-    yyjson_val *root = doc ? yyjson_doc_get_root(doc) : NULL;
-    yyjson_val *recs = yyjson_obj_get(root, "records");
-    if (!root || jint(root, "format", 0) != 1 || !yyjson_is_obj(recs)) {
-        if (doc) yyjson_doc_free(doc);
-        return fail(r, "invalid", "\"%s\" is not a show file (format 1)", name);
-    }
-    /* the file's keys, in dependency order */
-    size_t n = yyjson_obj_size(recs), i, max;
-    char **fk = calloc(n + 1, sizeof *fk);
-    yyjson_val *k, *v;
-    size_t nf = 0;
-    yyjson_obj_foreach(recs, i, max, k, v) {
-        char key[256];
-        snprintf(key, sizeof key, "dmx/%s", yyjson_get_str(k));
-        prop_t p = schema_prop(key);
-        if (!p.schema || p.read_only) { LOG("load %s: skipped %s", name, key); continue; }
-        fk[nf++] = strdup(key);
-    }
-    qsort(fk, nf, sizeof *fk, cmp_key);
-
-    /* everything of the current show the file does not have goes */
-    char **old;
-    int no = kv_keys("dmx/", &old);
-    for (int j = 0; j < no; j++) {
-        if (!strcmp(old[j], "dmx/status") || !strcmp(old[j], "dmx/timecode/live")) continue;
-        int keep = 0;
-        for (size_t f = 0; f < nf && !keep; f++) keep = !strcmp(fk[f], old[j]);
-        if (!keep) kv_delete_own(old[j]);
-    }
-    kv_free_keys(old, no);
-    rec_reset();
-
-    int failed = 0;
-    char first[400] = "";
-    for (size_t f = 0; f < nf; f++) {
-        yyjson_val *val = yyjson_obj_get(recs, fk[f] + 4);
-        char *json = yyjson_val_write(val, 0, NULL);
-        char err[400];
-        if (json && rec_import(fk[f], json, err, sizeof err) < 0) {
-            if (!failed++) snprintf(first, sizeof first, "%s", err);
-            ERR_EVENT("invalid", fk[f], "load %s: %s", name, err);
-            /* the key stays out of the show: remove a stale copy */
-            kv_delete_own(fk[f]);
-        }
-        free(json);
-        free(fk[f]);
-    }
-    free(fk);
-    yyjson_doc_free(doc);
-    tree_compile(H.tree);
-    if (failed) fail(r, "invalid", "show \"%s\" loaded with %d refused record(s), first: %s", name, failed, first);
-}
-
-static void q_shows(result_t *r)
-{
-    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
-    yyjson_mut_val *o = yyjson_mut_obj(d);
-    yyjson_mut_doc_set_root(d, o);
-    yyjson_mut_val *arr = yyjson_mut_arr(d);
-    yyjson_mut_obj_add_val(d, o, "shows", arr);
-    /* every agent's shows/, the newest copy of each */
-    files_entry_t *es = NULL;
-    int ne = files_list("dmx/shows", &es);
-    const char *sfx = ".show.json";
-    for (int i = 0; i < ne; i++) {
-        size_t l = strlen(es[i].name);
-        if (es[i].name[0] == '.' || l <= strlen(sfx) || strcmp(es[i].name + l - strlen(sfx), sfx)) continue;
-        yyjson_mut_val *s = yyjson_mut_arr_add_obj(d, arr);
-        yyjson_mut_obj_add_strncpy(d, s, "name", es[i].name, l - strlen(sfx));
-        char file[600];
-        snprintf(file, sizeof file, "shows/%s", es[i].name);
-        yyjson_mut_obj_add_strcpy(d, s, "file", file);
-        yyjson_mut_obj_add_int(d, s, "size", es[i].size);
-        yyjson_mut_obj_add_real(d, s, "modified", es[i].mtime);
-    }
-    free(es);
-    size_t demo_len = 0;
-    char *demo = ext_file("demo.show.json", &demo_len);
-    if (demo) {
-        free(demo);
-        yyjson_mut_val *s = yyjson_mut_arr_add_obj(d, arr);
-        yyjson_mut_obj_add_str(d, s, "name", "demo");
-        yyjson_mut_obj_add_null(d, s, "file");
-        yyjson_mut_obj_add_int(d, s, "size", (int64_t)demo_len);
-        yyjson_mut_obj_add_null(d, s, "modified");
-        yyjson_mut_obj_add_bool(d, s, "bundled", true);
-    }
-    r->reply = yyjson_mut_write(d, 0, NULL);
-    yyjson_mut_doc_free(d);
-}
-
-/* ── GDTF import ────────────────────────────────────────────────────── */
-static int media_upload(void *opaque, const char *name, const char *data, size_t len)
-{
-    (void)opaque;
-    /* to files/dmx/media/ on the agents, which serve it by its extension */
-    char path[512], err[300];
-    snprintf(path, sizeof path, "dmx/media/%s", name);
-    if (files_write(path, data, len, err, sizeof err)) { LOG("media %s: %s", name, err); return -1; }
-    return 0;
-}
-
-static int id_in(const dmx_id_t *ids, int n, dmx_id_t id)
-{
-    for (int i = 0; i < n; i++) if (ids[i] == id) return 1;
-    return 0;
-}
-
-static void q_import(result_t *r, yyjson_val *arg)
-{
-    const char *file = jstr(arg, "file", NULL);
-    if (!file || !*file) return fail(r, "invalid", "dmx/@import: { file } is required");
-    const char *base = file;
-    if (!strncmp(base, "/files/dmx/", 11)) base += 11;
-    if (!strncmp(base, "gdtf/", 5)) base += 5;
-    if (strstr(base, "..") || strchr(base, '/') || strchr(base, '\\'))
-        return fail(r, "invalid", "dmx/@import: \"%s\" is not a file in files/dmx/gdtf/", file);
-    char path[600], ferr[300];
-    snprintf(path, sizeof path, "dmx/gdtf/%s", base);
-    size_t len = 0;
-    char *zip = files_read(path, &len, ferr, sizeof ferr);
-    if (!zip) return fail(r, "not-found", "dmx/@import: no file gdtf/%s (%s)", base, ferr);
-
-    dmx_show_t *S = tree_show(H.tree);
-    static dmx_id_t fam0[CAP_FAMILIES], ct0[CAP_CHTYPES], ft0[CAP_FT];
-    int nfam = S->n_families, nct = S->n_chtypes, nft = S->n_ftypes;
-    for (int i = 0; i < nfam; i++) fam0[i] = S->families[i].id;
-    for (int i = 0; i < nct; i++) ct0[i] = S->chtypes[i].id;
-    for (int i = 0; i < nft; i++) ft0[i] = S->ftypes[i].id;
-
-    static gdtf_import_result_t res;
-    memset(&res, 0, sizeof res);
-    char err[300];
-    if (gdtf_import(S, (const unsigned char *)zip, len, NULL, &res, err, sizeof err) != 0) {
-        free(zip);
-        return fail(r, "invalid", "dmx/@import %s: %s", base, err);
-    }
-    for (int w = 0; w < res.n_warnings; w++) LOG("import %s: %s", base, res.warnings[w]);
-    tree_mark_structural(H.tree);
-
-    /* artwork → files/dmx/media/, attached to the new fixture types */
-    char prefix[96] = "", raw[200];
-    snprintf(raw, sizeof raw, "%s-%s", res.manufacturer, res.fixture);
-    media_sanitize_prefix(raw, prefix, sizeof prefix);
-    static gdtf_media_result_t med;
-    memset(&med, 0, sizeof med);
-    media_set_writer(media_upload, NULL, "/files/dmx/media/");
-    char merr[GDTF_ERR_CAP];
-    int mok = gdtf_extract_media((const unsigned char *)zip, len, prefix[0] ? prefix : "gdtf", &med, merr, sizeof merr) == 0;
-    media_set_writer(NULL, NULL, NULL);
-    free(zip);
-    if (!mok) LOG("import %s: no artwork (%s)", base, merr);
-    for (int t = 0; t < res.n_types && mok; t++) {
-        dmx_id_t ft = res.types[t].ft_id;
-        if (med.thumbnail[0]) tree_ft_set_image(H.tree, ft, med.thumbnail, err, sizeof err);
-        int fi = find_ft(S, ft);
-        if (fi < 0) continue;
-        for (int w = 0; w < med.n_wheels; w++)
-            for (int s = 0; s < med.wheels[w].n_slots; s++) {
-                gdtf_slot_t *sl = &med.wheels[w].slots[s];
-                if (!sl->url[0]) continue;
-                ft_t *f = &S->ftypes[fi];
-                int found = 0;
-                for (int g = 0; g < f->n_gobos && !found; g++)
-                    if (!strcmp(f->gobos[g].name, sl->name)) {
-                        snprintf(f->gobos[g].image, sizeof f->gobos[g].image, "%s", sl->url);
-                        found = 1;
-                    }
-                if (!found) tree_ft_add_gobo(H.tree, ft, sl->name, sl->url, err, sizeof err);
-            }
-    }
-
-    /* records for what the import created */
-    for (int i = 0; i < S->n_families; i++)
-        if (!id_in(fam0, nfam, S->families[i].id)) rec_publish_object("family", S->families[i].id);
-    for (int i = 0; i < S->n_chtypes; i++)
-        if (!id_in(ct0, nct, S->chtypes[i].id)) rec_publish_object("channel-type", S->chtypes[i].id);
-    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
-    yyjson_mut_val *o = yyjson_mut_obj(d);
-    yyjson_mut_doc_set_root(d, o);
-    yyjson_mut_val *arr = yyjson_mut_arr(d);
-    yyjson_mut_obj_add_val(d, o, "fixtureTypes", arr);
-    for (int i = 0; i < S->n_ftypes; i++)
-        if (!id_in(ft0, nft, S->ftypes[i].id)) {
-            rec_publish_object("fixture-type", S->ftypes[i].id);
-            yyjson_mut_arr_add_uint(d, arr, S->ftypes[i].id);
-        }
-    r->reply = yyjson_mut_write(d, 0, NULL);
-    yyjson_mut_doc_free(d);
 }
 
 /* ── set requests ───────────────────────────────────────────────────── */
@@ -562,12 +301,8 @@ void cmd_handle(const char *key, const char *params, const char *payload, size_t
         else if (!strcmp(id, "off")) cmd_step(&r, arg, 0);
         else if (!strcmp(id, "release")) cmd_release(&r);
         else if (!strcmp(id, "blackout")) cmd_blackout(&r, arg);
-        else if (!strcmp(id, "save")) cmd_save(&r, arg);
-        else if (!strcmp(id, "load")) cmd_load(&r, arg);
         else fail(&r, "not-found", "%s: no such command", key);
-    } else if (!strcmp(key, "dmx/@shows")) q_shows(&r);
-    else if (!strcmp(key, "dmx/@import")) q_import(&r, arg);
-    else fail(&r, "not-found", "%s: not served", key);
+    } else fail(&r, "not-found", "%s: not served", key);
     if (checked) yyjson_doc_free(checked);
 done:
     if (in) yyjson_doc_free(in);

@@ -1,0 +1,6 @@
+{
+  "commands.save": "Save show",
+  "commands.save.description": "Write the show to files/dmx/shows/",
+  "commands.load": "Load show",
+  "commands.load.description": "Replace the show with a saved one"
+}

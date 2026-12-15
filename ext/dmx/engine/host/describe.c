@@ -1,5 +1,6 @@
-/* describe.c — the engine describing itself (docs/MESH.md "Self-description"): <id>/@info, <id>/@manifest and
- * <id>/@ui/<path> from the data the build put in the binary (description.h), and the token node/<id>/<zid>.
+/* describe.c — the engine describing itself (docs/MESH.md "Self-description"): <id>/@info and <id>/@manifest from
+ * the data the build put in the binary (description.h), and the token node/<id>/<zid>. It serves no UI: the panels
+ * are the extension folder's, served by the agents that have it, so the binary stays small (an ESP32's flash).
  *
  * The answers are constant, so they are given in the Zenoh callback, not through the main thread's queue: an
  * agent can list this engine while it replays its keys, and even while it stays inert. */
@@ -9,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static z_owned_queryable_t g_q[3];
+static z_owned_queryable_t g_q[2];
 static int g_nq;
 static z_owned_liveliness_token_t g_node;
 static int g_have_node;
@@ -55,18 +56,12 @@ static void on_query(z_loaned_query_t *q, void *arg)
     const char *rest = local + il + 1;
     if (!strcmp(rest, "@info")) { reply(q, DESC_INFO, strlen(DESC_INFO), z_encoding_application_json()); return; }
     if (!strcmp(rest, "@manifest")) { reply(q, DESC_MANIFEST, strlen(DESC_MANIFEST), z_encoding_application_json()); return; }
-    if (!strncmp(rest, "@ui/", 4)) {
-        for (const desc_file_t *f = DESC_FILES; f->path; f++)
-            if (!strcmp(f->path, rest + 4)) { reply(q, f->data, f->len, z_encoding_application_octet_stream()); return; }
-        reply_missing(q, rest + 4);
-        return;
-    }
     reply_missing(q, local);
 }
 
 int describe_serve(void)
 {
-    static const char *const what[] = { "@info", "@manifest", "@ui/**" };
+    static const char *const what[] = { "@info", "@manifest" };
     for (size_t i = 0; i < sizeof what / sizeof *what; i++) {
         char k[96], nk[160];
         snprintf(k, sizeof k, "%s/%s", DESC_ID, what[i]);
@@ -100,15 +95,6 @@ char *ext_file(const char *rel, size_t *len)
             }
         }
         fclose(f);
-        return buf;
-    }
-    for (const desc_file_t *f = DESC_FILES; f->path; f++) {
-        if (strcmp(f->path, rel)) continue;
-        char *buf = malloc(f->len + 1);
-        if (!buf) return NULL;
-        memcpy(buf, f->data, f->len);
-        buf[f->len] = 0;
-        if (len) *len = f->len;
         return buf;
     }
     return NULL;

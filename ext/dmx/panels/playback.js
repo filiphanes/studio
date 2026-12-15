@@ -8,8 +8,9 @@
  * writes `dmx/blackout` and stays instant (a panic control). The body shows the live cue (red bar) and the next
  * one (green bar); clicking a row takes that cue.
  *
- * The header menu holds the show files: save the show (the backend's dmx.save), load a saved one (dmx.load, hold) and
- * load the bundled demo show (hold; without the backend its records are written here, so the mirror previews it).
+ * The header menu holds the show files, which the DMX show files extension serves (dmx-files: save, load and its
+ * @shows list): save the show, load a saved one (hold) and load the bundled demo show (hold; without dmx-files its
+ * records are written here, so the mirror previews it).
  */
 export const icon = 'play'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
@@ -87,28 +88,34 @@ export function mount(el, ctx) {
 
   // ── show files ──
   let shows = [];
+  let filesUp = false; // dmx-files answered the last @shows
   const refreshShows = async () => {
-    if (!ctx.backend.online) return void (shows = []);
     try {
-      const reply = await ctx.bus.request('dmx/@shows', null, { timeout: 4000 });
+      const reply = await ctx.bus.request('dmx-files/@shows', null, { timeout: 4000 });
       const items = Array.isArray(reply) ? reply : (reply?.shows ?? []);
       // The bundled demo has its own item.
       shows = items.filter((s) => !s?.bundled).map((s) => (typeof s === 'string' ? s : s?.name)).filter(Boolean);
+      filesUp = true;
     } catch {
       shows = [];
+      filesUp = false;
     }
   };
+  const runFiles = (cmd, arg) =>
+    ctx.commands.request(`dmx-files.${cmd}`, arg, { timeout: 60000 }).then(
+      () => true,
+      (err) => (ctx.toast(err.message, 'error'), false),
+    );
   async function saveShow() {
     const name = await ctx.ui.promptPopover(showMenu.el, { label: t('show.saveName'), value: shows[0] ?? 'show', okLabel: t('show.save'), cancelLabel: t('common.cancel') });
     if (!name?.trim()) return;
     if (!/^[A-Za-z0-9 _.-]{1,64}$/.test(name.trim())) return ctx.toast(t('show.badName'), 'warn');
-    ctx.commands.run('dmx.save', { name: name.trim() });
-    setTimeout(refreshShows, 1000);
+    if (await runFiles('save', { name: name.trim() })) refreshShows();
   }
   async function loadDemo() {
-    // With the backend up its dmx.load is the one implementation (it clears the old show's live keys too); without
-    // it the records are written here, so the mirror can preview the demo offline.
-    if (ctx.backend.online) return void ctx.commands.run('dmx.load', { name: 'demo' });
+    // With dmx-files up its load is the one implementation; without it the records are written here, so the
+    // mirror can preview the demo offline.
+    if (filesUp) return void runFiles('load', { name: 'demo' });
     try {
       const res = await fetch(DEMO_URL);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -124,10 +131,10 @@ export function mount(el, ctx) {
     }
   }
   function showItems() {
-    const down = !ctx.backend.online;
+    const down = !ctx.backend.online || !filesUp;
     return [
       { icon: 'download', label: t('show.saveShow'), disabled: down, onClick: saveShow },
-      ...(shows.length ? shows.map((name) => ({ icon: 'folder', label: t('show.loadShow', { name }), hold: true, disabled: down, onClick: () => ctx.commands.run('dmx.load', { name }) })) : [{ icon: 'folder', label: t('show.noShows'), disabled: true }]),
+      ...(shows.length ? shows.map((name) => ({ icon: 'folder', label: t('show.loadShow', { name }), hold: true, disabled: down, onClick: () => runFiles('load', { name }) })) : [{ icon: 'folder', label: t('show.noShows'), disabled: true }]),
       '-',
       { icon: 'reset', label: t('show.loadDemo'), hold: true, onClick: loadDemo },
     ];
