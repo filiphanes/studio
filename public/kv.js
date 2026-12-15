@@ -10,7 +10,8 @@
  *   kv.put(key, value, { merge, create, settle }) → { ok, revision, value }   kv.delete(key) → { ok }
  *   kv.set(key, value) → { ok, revision, value }   latest-wins put for a parameter that changes fast (a fader drag):
  *                                           one write per key in flight, only the newest waiting value follows
- *   kv.fetch(key) → value   kv.fetchEntry(key) → { value, revision }   kv.keys(pattern) → [key]   read from the hub
+ *   kv.fetch(key) → value   kv.fetchEntry(key) → { value, revision }   kv.keys(pattern) → [key]
+ *   kv.fetchAll(pattern) → Map key → value   read from the hub (fetchAll: one query for every match)
  *   kv.get(key) / kv.entry(key) / kv.entries(pattern)   from the watch cache
  *   kv.write(key, value, { at }) → { ok, revision }   kv.remove(key, { at }) → { ok }   the owner's own writes
  *                                           (below); `at`: the show-clock ms to stamp instead of now
@@ -293,6 +294,21 @@ export class Kv {
 
   async fetch(key) {
     return (await this.fetchEntry(key))?.value;
+  }
+
+  /**
+   * Every stored value matching a pattern, read from the hub in one query: Map key → value, the newest per key.
+   * The same query `keys` runs, so a reader of many keys pays one round-trip instead of one per key.
+   */
+  async fetchAll(pattern = '**') {
+    const best = new Map();
+    for (const { key, sample } of await this._read(pattern)) {
+      const cur = best.get(key);
+      if (!cur || newerRevision(revisionOf(sample.timestamp()), revisionOf(cur.timestamp()))) best.set(key, sample);
+    }
+    const out = new Map();
+    for (const [key, s] of best) out.set(key, decode(s.payload().toBytes(), s.encoding()));
+    return out;
   }
 
   /** The stored value with its revision, read from the hub: { value, revision }, or undefined. For a compare-and-set. */

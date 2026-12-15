@@ -28,7 +28,7 @@
 //! when an operator edits them.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -39,7 +39,7 @@ use gstreamer as gst;
 use serde::Deserialize;
 
 use crate::engine_context;
-use crate::streams::{LoudnessSpec, METER_PERIOD, MeterSpec};
+use crate::streams::{FrameStats, LoudnessSpec, METER_PERIOD, MeterSpec};
 
 /// How long a detached branch may take to go idle before the channel gives up on blocking it.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -349,6 +349,8 @@ pub struct Channel {
     branches: HashMap<(u32, Side), Branch>,
     buses: HashMap<u32, LayerBus>,
     loudness: Option<LoudnessSpec>,
+    /// The programme frame gauge, fed by a pad probe on the picture that leaves the channel.
+    stats: Arc<Mutex<FrameStats>>,
 }
 
 impl Channel {
@@ -431,6 +433,21 @@ impl Channel {
         gst::Element::link_many([&mix, &vfx, &down, &vcaps, &qout, &vout])?;
         elements.insert("vfx".into(), vfx.clone());
 
+        // The programme frame gauge: every picture that leaves the channel (after the master FX pass, the
+        // CPU boundary and the leaky queue) is one sample of the interval the bus watch publishes on
+        // `gst/channel/<id>/@stats`. The probe only records an instant; the averaging is FrameStats'.
+        let stats = Arc::new(Mutex::new(FrameStats::new(Instant::now())));
+        if let Some(pad) = vout.static_pad("sink") {
+            let recorded = stats.clone();
+            pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                recorded
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .record(Instant::now());
+                gst::PadProbeReturn::Ok
+            });
+        }
+
         // The channel audio mixer and its master chain.
         let amix = gst::ElementFactory::make("audiomixer")
             .name("amix")
@@ -495,6 +512,7 @@ impl Channel {
             branches: HashMap::new(),
             buses: HashMap::new(),
             loudness,
+            stats,
         };
         channel.apply_layers(&spec.layers, true)?;
         Ok(channel)
@@ -604,6 +622,11 @@ impl Channel {
 
     pub fn loudness_spec(&self) -> Option<&LoudnessSpec> {
         self.loudness.as_ref()
+    }
+
+    /// The programme frame gauge, shared with the bus watch that publishes it.
+    pub fn stats(&self) -> Arc<Mutex<FrameStats>> {
+        self.stats.clone()
     }
 
     /// The level elements must post their levels (new layer buses included).

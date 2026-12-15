@@ -47,7 +47,7 @@ use crate::owner::{self, Owners};
 use crate::producer::Producer;
 use crate::rtsp::{self, MountSpec};
 use crate::spec_error::SpecError;
-use crate::streams::{Loudness, LoudnessSpec, METER_PERIOD, Meter, MeterSpec, level_db};
+use crate::streams::{FrameStats, Loudness, LoudnessSpec, METER_PERIOD, Meter, MeterSpec, STATS_PERIOD, level_db};
 use crate::transport::{self, Follow};
 use crate::tween::Timeline;
 use crate::webrtc;
@@ -394,6 +394,8 @@ struct Unit {
     stop: Arc<AtomicBool>,
     meters: Arc<Mutex<Vec<Meter>>>,
     loudness: Arc<Mutex<Vec<Loudness>>>,
+    /// The programme frame gauge of a channel, published by its bus watch.
+    stats: Option<Arc<Mutex<FrameStats>>>,
     /// The RTSP path a mounted consumer serves.
     mount: Option<String>,
     failures: u32,
@@ -418,6 +420,7 @@ impl Unit {
             stop: Arc::new(AtomicBool::new(false)),
             meters: Arc::default(),
             loudness: Arc::default(),
+            stats: None,
             mount: None,
             failures,
             errored: false,
@@ -1109,6 +1112,8 @@ impl Engine {
             UnitKey::Channel(id) => {
                 let parsed = parse_channel(id, spec)?;
                 let channel = Channel::new(&parsed)?;
+                // Before the bus watch, which shares the gauge with the probe on the channel's output.
+                unit.stats = Some(channel.stats());
                 let pipeline = channel.pipeline().clone();
                 self.watch(key, &pipeline, generation, unit);
                 let elements: Vec<(String, gst::Element)> = channel
@@ -1202,6 +1207,7 @@ impl Engine {
             self.inputs.clone(),
             unit.meters.clone(),
             unit.loudness.clone(),
+            unit.stats.clone(),
             self.streams.clone(),
             self.clock.clone(),
         );
@@ -1910,6 +1916,7 @@ fn watch_bus(
     inputs: mpsc::UnboundedSender<Input>,
     meters: Arc<Mutex<Vec<Meter>>>,
     loudness: Arc<Mutex<Vec<Loudness>>>,
+    stats: Option<Arc<Mutex<FrameStats>>>,
     streams: Streams,
     clock: watch::Receiver<Option<ClockSample>>,
 ) {
@@ -1933,6 +1940,7 @@ fn watch_bus(
         };
         let pipeline_object = pipeline.upcast_ref::<gst::Object>();
         let mut next_frame = Instant::now() + METER_PERIOD;
+        let mut next_stats = Instant::now() + STATS_PERIOD;
         while !stop.load(Ordering::SeqCst) {
             let mut wait = Duration::from_millis(100);
             let mut meters = lock();
@@ -1952,6 +1960,23 @@ fn watch_bus(
                 wait = wait.min(next_frame.saturating_duration_since(now));
             }
             drop(meters);
+            // The programme frame gauge: one JSON record a second on `gst/channel/<id>/@stats`, a bus key
+            // (`@stats` is never stored) so a station can watch the channel's health without a KV write.
+            if let Some(gauge) = &stats {
+                let now = Instant::now();
+                if now >= next_stats {
+                    let snapshot = gauge
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .snapshot(now);
+                    send_stream(
+                        &streams,
+                        Publish::json(format!("{}/@stats", unit.spec_key()), &snapshot),
+                    );
+                    next_stats = now + STATS_PERIOD;
+                }
+                wait = wait.min(next_stats.saturating_duration_since(Instant::now()));
+            }
             let timeout = gst::ClockTime::from_nseconds(wait.as_nanos() as u64);
             let Some(msg) = bus.timed_pop_filtered(timeout, &types) else {
                 continue;

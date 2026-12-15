@@ -103,6 +103,8 @@ const kv = {
   // Reads are the storage's, of any key (the backend's own keys too: ctx.params.get reads what it holds in memory).
   get: (key) => bus.kv.fetch(key),
   keys: (pattern) => bus.kv.keys(pattern),
+  /** Every value under a pattern in one read: Map key → value. */
+  getAll: (pattern) => bus.kv.fetchAll(pattern),
   watch: (pattern, fn) => bus.kv.watch(pattern, fn),
 };
 const ctxBus = {

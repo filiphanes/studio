@@ -63,6 +63,7 @@ Each extension has its own README for operators and developers. Its parameters, 
 | [recorder](ext/recorder/README.md) | Captures and replays KV changes |
 | [logic](ext/logic/README.md) | Reactive JavaScript rules over KV and bus values |
 | [chat](ext/chat/README.md) | Operator chat |
+| [mcp](ext/mcp/README.md) | A Model Context Protocol endpoint on `/mcp`: agents discover the show's extensions, commands and keys, then read, write and request them |
 | [browser-windows](ext/browser-windows/README.md) | Full-screen browser windows on the monitors of the show's machines |
 | [playout](ext/playout/README.md) + [gst](ext/gst/README.md) | Video playout and mixing on GStreamer: layers, transitions, inputs, outputs, audio, multiview. Off by default; needs GStreamer 1.24+ |
 | [dmx](ext/dmx/README.md) | Lighting: fixtures, cues, effects, Art-Net/sACN output |

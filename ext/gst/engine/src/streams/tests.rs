@@ -104,6 +104,52 @@ fn a_loudness_payload_keeps_silence_and_uses_the_st03_field_names() {
     assert_eq!(payload["integrated"], -200.0);
 }
 
+/// Records `count` frames `interval` apart, starting at `at`.
+fn record(stats: &mut FrameStats, at: Instant, count: usize, interval: Duration) -> Instant {
+    let mut now = at;
+    for _ in 0..count {
+        stats.record(now);
+        now += interval;
+    }
+    now
+}
+
+#[test]
+fn a_frame_gauge_has_no_interval_before_two_frames() {
+    let start = Instant::now();
+    let mut stats = FrameStats::new(start);
+    stats.record(start);
+    let snapshot = stats.snapshot(start + Duration::from_secs(1));
+    assert_eq!(snapshot["frames"], 1);
+    assert_eq!(snapshot["window"], 0);
+    assert_eq!(snapshot["intervalMs"], 0.0);
+    assert_eq!(snapshot["worstMs"], serde_json::Value::Null);
+}
+
+#[test]
+fn a_frame_gauge_keeps_the_worst_window_average_not_the_worst_gap() {
+    let start = Instant::now();
+    let mut stats = FrameStats::new(start);
+    // One late frame: a single 400 ms gap among 40 ms ones. The raw gap is huge, but one late frame in a
+    // 60-frame window averages to a few ms over the bar.
+    let after = record(&mut stats, start, 2, Duration::from_millis(40));
+    stats.record(after + Duration::from_millis(400));
+    let after = record(&mut stats, after + Duration::from_millis(440), 59, Duration::from_millis(40));
+    let snapshot = stats.snapshot(after);
+    assert_eq!(snapshot["window"], STALL_WINDOW);
+    let worst = snapshot["worstMs"].as_f64().unwrap();
+    assert!(worst > 40.0 && worst < 48.0, "one late frame in a window: {worst}");
+    // A real stall: every frame 120 ms late for a whole window raises the worst average to 120.
+    let after = record(&mut stats, after, STALL_WINDOW + 1, Duration::from_millis(120));
+    let snapshot = stats.snapshot(after);
+    assert_eq!(snapshot["worstMs"], 120.0);
+    // The current window recovers; the worst stays.
+    let after = record(&mut stats, after, STALL_WINDOW + 1, Duration::from_millis(40));
+    let snapshot = stats.snapshot(after);
+    assert_eq!(snapshot["intervalMs"], 40.0);
+    assert_eq!(snapshot["worstMs"], 120.0);
+}
+
 #[test]
 fn a_meter_frames_its_elements_in_order_and_falls_silent_once() {
     let mut meter = Meter::new(&MeterSpec {

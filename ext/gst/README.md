@@ -97,6 +97,14 @@ The engine also serves WHEP (`gst/@webrtc/offer|close`) on consumers that end in
 which a controller resolves relative page URLs against; set it for a service-run engine), `gst/devices`, the
 channel meter frames and loudness JSON.
 
+**The frame gauge.** A running Channel publishes `gst/channel/<id>/@stats` once a second on the bus (an `@`
+key, never stored): `{ frames, fps, intervalMs, worstMs, window, since }`. The probe sits on the picture that
+leaves the channel, after the master FX pass, so `intervalMs` is the average interval between programme frames
+over the last `window` (60) frames, and `worstMs` is the worst such average since the channel started (null
+until a window is full). The average, not a single raw gap, is the measurement: a scheduler wake-up is a few
+milliseconds late or early with nothing wrong, while a real stall owes its time to every later frame in the
+window. A station watches this key to tell a healthy channel from a stalling one without reading logs.
+
 The extension ships **disabled** (`"enabled": false`): machines without GStreamer stay untouched until an
 operator enables it in the Extensions panel (`config/ext/gst = { "enabled": true }`). It needs GStreamer 1.24+,
 the Rust plugins (`gst-plugin-inter`, `-livesync`, `-fallbackswitch`, `gst-plugin-stromdsp`) statically linked

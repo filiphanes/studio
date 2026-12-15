@@ -1,0 +1,21 @@
+{
+  "id": "mcp",
+  "name": "MCP",
+  "version": "1.0.0",
+  "description": "Model Context Protocol server for agents: discover the show's extensions, commands and keys, then read, write and request them over the hub's /mcp endpoint.",
+  "i18n": {
+    "sk": {
+      "name": "MCP",
+      "description": "Server Model Context Protocol pre agentov: objaví rozšírenia, príkazy a kľúče show a potom ich cez koncový bod /mcp číta, zapisuje a žiada."
+    }
+  },
+  "author": "Studio",
+  "backend": "backend.js",
+  "http": [
+    "/mcp"
+  ],
+  "config": {
+    "watchMs": 1000,
+    "limit": 100
+  }
+}

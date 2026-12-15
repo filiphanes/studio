@@ -65,6 +65,7 @@ for (const replicate of [false, true]) {
       const entry = await bus.kv.fetchEntry('keep/a');
       assert.deepEqual(entry, { value: { n: 1 }, revision: written }, 'the value with the revision it was written at');
       assert.deepEqual(await bus.kv.keys('keep/**'), ['keep/a']);
+      assert.deepEqual([...(await bus.kv.fetchAll('keep/**'))], [['keep/a', { n: 1 }]], 'one read brings every value, once per key');
     });
   });
 }

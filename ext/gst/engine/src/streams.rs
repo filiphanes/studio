@@ -7,6 +7,7 @@
 //! Frames go through the bounded stream queue and are dropped when it is full, never queued for a slow
 //! connection.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use gstreamer as gst;
@@ -87,6 +88,92 @@ impl Loudness {
         }
         out.insert("time".to_string(), serde_json::json!(now_ms));
         Some(serde_json::Value::Object(out))
+    }
+}
+
+/// How often a channel publishes its frame gauge (`gst/channel/<id>/@stats`).
+pub const STATS_PERIOD: Duration = Duration::from_secs(1);
+
+/// How many frame intervals the gauge averages over: two seconds at 30 fps. A single raw gap between two
+/// frames is mostly the operating system's scheduler waking the compositor late or early; an average over
+/// this many frames drops that noise but keeps a real stall, which owes its time to every later frame in the
+/// window.
+pub const STALL_WINDOW: usize = 60;
+
+/// The arrival intervals of a channel's programme frames, kept as the worst average over
+/// [`STALL_WINDOW`] consecutive frames. Fed by a pad probe on the channel's video output, read by its bus
+/// watch once a second (published on `gst/channel/<id>/@stats`).
+pub struct FrameStats {
+    started: Instant,
+    /// The arrival of the last frame, for the interval to the next one.
+    last: Option<Instant>,
+    /// The intervals of the current window, oldest first.
+    window: VecDeque<Duration>,
+    sum: Duration,
+    frames: u64,
+    /// The worst [`STALL_WINDOW`]-frame average seen, once a whole window has been.
+    worst: Option<f64>,
+}
+
+impl Default for FrameStats {
+    fn default() -> Self {
+        Self::new(Instant::now())
+    }
+}
+
+impl FrameStats {
+    pub fn new(started: Instant) -> Self {
+        Self {
+            started,
+            last: None,
+            window: VecDeque::with_capacity(STALL_WINDOW),
+            sum: Duration::ZERO,
+            frames: 0,
+            worst: None,
+        }
+    }
+
+    /// One programme frame arrived.
+    pub fn record(&mut self, now: Instant) {
+        self.frames += 1;
+        let Some(last) = self.last.replace(now) else {
+            return;
+        };
+        let interval = now.saturating_duration_since(last);
+        self.sum += interval;
+        self.window.push_back(interval);
+        if self.window.len() > STALL_WINDOW
+            && let Some(old) = self.window.pop_front()
+        {
+            self.sum -= old;
+        }
+        if self.window.len() == STALL_WINDOW {
+            let average = self.average_ms();
+            self.worst = Some(self.worst.map_or(average, |worst| worst.max(average)));
+        }
+    }
+
+    /// The average interval of the current window in ms (the last frames when it is not full yet).
+    fn average_ms(&self) -> f64 {
+        if self.window.is_empty() {
+            return 0.0;
+        }
+        self.sum.as_secs_f64() * 1000.0 / self.window.len() as f64
+    }
+
+    /// The gauge as the `@stats` payload: the frames seen and their rate since the channel started, the
+    /// average interval of the last window, and the worst such average (null until a window is full).
+    pub fn snapshot(&self, now: Instant) -> serde_json::Value {
+        let elapsed = now.saturating_duration_since(self.started).as_secs_f64();
+        let round = |value: f64| (value * 10.0).round() / 10.0;
+        serde_json::json!({
+            "frames": self.frames,
+            "fps": if elapsed > 0.0 { round(self.frames as f64 / elapsed) } else { 0.0 },
+            "intervalMs": round(self.average_ms()),
+            "worstMs": self.worst.map(round),
+            "window": self.window.len(),
+            "since": (elapsed * 1000.0).round() as u64,
+        })
     }
 }
 
