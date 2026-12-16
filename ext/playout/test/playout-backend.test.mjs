@@ -172,11 +172,11 @@ const CHANNEL = { name: 'Program', order: 0, width: 1920, height: 1080, frameRat
 const color = (value) => ({ type: 'color', color: value });
 const media = (file) => ({ type: 'media', file });
 
-test('node keys: config/playout names one key chunk; gst keys map to gst/<node>/ and back', async () => {
+test('node keys: config/playout/node names one key chunk; gst keys map to gst/<node>/ and back', async () => {
   const { nodeOf, wireKey, localKey } = await import('../node.js');
   assert.equal(nodeOf(undefined), 'main');
-  assert.equal(nodeOf({ node: 'video-a' }), 'video-a');
-  for (const bad of ['', 'a/b', '*', '@x', 'a b', 7]) assert.equal(nodeOf({ node: bad }), 'main', String(bad));
+  assert.equal(nodeOf('video-a'), 'video-a');
+  for (const bad of ['', 'a/b', '*', '@x', 'a b', 7, { node: 'video-a' }]) assert.equal(nodeOf(bad), 'main', String(bad));
   assert.equal(wireKey('video-a', 'gst/producer/in=cam1'), 'gst/video-a/producer/in=cam1');
   assert.equal(wireKey('video-a', 'gst/@webrtc/offer'), 'gst/video-a/@webrtc/offer');
   assert.equal(wireKey('video-a', 'playout/main/live'), 'playout/main/live');
@@ -184,8 +184,8 @@ test('node keys: config/playout names one key chunk; gst keys map to gst/<node>/
   assert.equal(localKey('video-a', 'gst/video-b/status'), 'gst/video-b/status');
 });
 
-test('backend: the engine node comes from config/playout, and its keys are gst/<node>/…', async () => {
-  const b = await startBackend({ 'channel/playout/main': CHANNEL, 'config/playout': { node: 'video-a' } });
+test('backend: the engine node comes from config/playout/node, and its keys are gst/<node>/…', async () => {
+  const b = await startBackend({ 'channel/playout/main': CHANNEL, 'config/playout/node': 'video-a' });
   try {
     await b.write('playout/main/layer/10/producer', color('#102030'));
     assert.ok(b.kv.store.has('gst/video-a/channel/main'), 'the channel graph is on node video-a');

@@ -186,6 +186,8 @@
   "contributes.rundown.cue.output": "Playout: zapnúť výstup",
   "events.meter.description": "Jeden rámec na kanál pri 25 Hz: bajty špičky a RMS každej vrstvy po poradí, potom hlavného výstupu",
   "events.loudness.description": "Hlasitosť hlavného výstupu ako JSON, dvakrát za sekundu: hodnoty EBU R128 v LUFS a LU, špičky v dB, ticho ako −200.",
+  "schemas.node": "Uzol enginu",
+  "schemas.node.description": "Uzol enginu gst, ktorý playout riadi (jeho kľúče sú gst/<node>/…). Zmena platí po reštarte backendu playout.",
   "schemas.name": "Názov",
   "schemas.order": "Poradie",
   "schemas.kind": "Druh",

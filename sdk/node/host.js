@@ -1,6 +1,6 @@
 /**
  * Node extension host: runs one `backend.js` as a Zenoh client of the hub, imports the module and calls
- * `activate(ctx)` (`deactivate(ctx)` is optional). `ctx` services: bus, kv, params, channels, events, files,
+ * `activate(ctx)`, which may return a cleanup function. `ctx` services: bus, kv, params, channels, events, files,
  * commands, config/env, log/warn, createPresenter; session/onSession for direct Zenoh access. Lifecycle: the liveliness token `svc/<id>/<zid>` (the service name) once
  * activated, then shutdown on a put to `ext/<id>/@shutdown` naming this process (`{ pid, agent }`) or SIGTERM.
  * It describes itself from the start (sdk/node/describe.js: `<id>/@info`, `<id>/@manifest`, `<id>/@ui/**`) and holds
@@ -216,7 +216,7 @@ async function shutdown(code = 0) {
   try {
     await cleanup?.();
   } catch (err) {
-    console.error('deactivate failed:', err);
+    console.error('cleanup failed:', err);
   }
   commands.dispose();
   params.stop();
@@ -279,10 +279,9 @@ if (!perAgent) {
 
 try {
   const mod = await import(pathToFileURL(info.backendPath).href);
-  const activate = mod.activate ?? mod.default;
-  if (typeof activate !== 'function') throw new TypeError(`${info.backendPath} must export activate(ctx)`);
-  const ret = await activate(ctx);
-  cleanup = typeof ret === 'function' ? ret : mod.deactivate ? () => mod.deactivate(ctx) : null;
+  if (typeof mod.activate !== 'function') throw new TypeError(`${info.backendPath} must export activate(ctx)`);
+  const ret = await mod.activate(ctx);
+  cleanup = typeof ret === 'function' ? ret : null;
   await params.start(); // replay the parameters (initial), then serve set/<id>/** (set/<id>/<agent>/** per agent)
   await channels?.ready(); // the channel records, then serve set/channel/<id>/*
   await settle(); // everything activate() published goes out before "ready"

@@ -1,0 +1,92 @@
+{
+  "i18n": {
+    "sk": {
+      "name": "Grafika"
+    }
+  },
+  "name": "Graphics",
+  "order": 3,
+  "tree": {
+    "type": "split",
+    "id": "s1had5v",
+    "direction": "horizontal",
+    "ratio": 0.26,
+    "a": {
+      "type": "split",
+      "id": "s174ce4",
+      "direction": "vertical",
+      "ratio": 0.58,
+      "a": {
+        "type": "pane",
+        "id": "p14iq4p",
+        "tabs": [
+          {
+            "id": "t13gb3h",
+            "panel": "ograf/graphics"
+          }
+        ],
+        "activePanel": "t13gb3h"
+      },
+      "b": {
+        "type": "pane",
+        "id": "p16dn76",
+        "tabs": [
+          {
+            "id": "t1526b8",
+            "panel": "ograf/sources"
+          }
+        ],
+        "activePanel": "t1526b8"
+      }
+    },
+    "b": {
+      "type": "split",
+      "id": "s1gdwdz",
+      "direction": "horizontal",
+      "ratio": 0.7,
+      "a": {
+        "type": "split",
+        "id": "s1dhm0i",
+        "direction": "vertical",
+        "ratio": 0.66,
+        "a": {
+          "type": "pane",
+          "id": "p19llud",
+          "tabs": [
+            {
+              "id": "t18ofck",
+              "panel": "ograf/compositor"
+            }
+          ],
+          "activePanel": "t18ofck"
+        },
+        "b": {
+          "type": "pane",
+          "id": "p1cm7z0",
+          "tabs": [
+            {
+              "id": "t1anfyc",
+              "panel": "lyrics/operator"
+            },
+            {
+              "id": "t1bq2jw",
+              "panel": "bible/operator"
+            }
+          ],
+          "activePanel": "t1anfyc"
+        }
+      },
+      "b": {
+        "type": "pane",
+        "id": "p1fuivp",
+        "tabs": [
+          {
+            "id": "t1efgt3",
+            "panel": "shell/inspector"
+          }
+        ],
+        "activePanel": "t1efgt3"
+      }
+    }
+  }
+}

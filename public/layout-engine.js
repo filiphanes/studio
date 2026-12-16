@@ -36,8 +36,8 @@ const clampRatio = (r) => (Number.isFinite(r) ? Math.min(0.95, Math.max(0.05, r)
 /**
  * An empty pane: one tab with no panel, which the engine renders as the panel picker.
  */
-/** Panel roles, in the picker's order (`export const role` in a panel module; titles `role.<id>`). */
-const ROLES = ['operate', 'browse', 'sequence', 'monitor', 'inspect', 'configure', 'system'];
+/** Roles the picker names on a panel (`export const role` in a panel module; titles `role.<id>`). */
+const ROLES = new Set(['operate', 'browse', 'sequence', 'monitor', 'inspect', 'configure', 'system']);
 
 export function emptyPane(panel = null) {
   const tab = { id: uid('t'), panel };
@@ -594,24 +594,22 @@ export class LayoutEngine {
     bar.addEventListener('pointercancel', up);
   }
 
-  /**
-   * The panel catalog grouped by what the operator does with a panel (its role), in a fixed order, so the same
-   * job is in the same place whatever extension offers it; a panel without a role falls into its extension's
-   * group at the end. The extension stays visible as the item's hint.
-   */
-  /** The extension as a menu item's hint, unless the panel already carries its name ("Bible · Bible"). */
-  #extHint(d) {
-    return d.role && d.group && d.group !== d.title ? d.group : null;
+  /** The panel's role as its hint in the picker, when it is one the shell names (`role.<id>`). */
+  #roleTitle(d) {
+    return d.role && ROLES.has(d.role) ? t(`role.${d.role}`) : null;
   }
 
+  /**
+   * The panel catalog grouped by extension, so the panels one extension offers sit together under its name
+   * (in the catalog's order: by extension, then panel title).
+   */
   #groups() {
-    const groups = new Map(ROLES.map((r) => [t(`role.${r}`), []]));
+    const groups = new Map();
     for (const def of this.opts.getPanels()) {
-      const g = def.role && ROLES.includes(def.role) ? t(`role.${def.role}`) : (def.group ?? t('group.panels'));
+      const g = def.group ?? def.extension ?? t('group.panels');
       if (!groups.has(g)) groups.set(g, []);
       groups.get(g).push(def);
     }
-    for (const [g, defs] of groups) if (!defs.length) groups.delete(g);
     return groups;
   }
 
@@ -633,7 +631,7 @@ export class LayoutEngine {
       },
       ...[...this.#groups()].flatMap(([g, defs]) => [
         { group: g },
-        ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: this.#extHint(d), title: d.description ?? '', active: d.id === tab.panel, disabled: locked, onClick: () => this.setPanel(node.id, tab.id, d.id) })),
+        ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: this.#roleTitle(d), title: d.description ?? '', active: d.id === tab.panel, disabled: locked, onClick: () => this.setPanel(node.id, tab.id, d.id) })),
       ]),
     ];
   }
@@ -658,7 +656,7 @@ export class LayoutEngine {
 
   #openMenu(e, node, tab, anchor = e.currentTarget) {
     const fromKeyboard = e.type === 'keydown';
-    const menu = () => openMenu(anchor, this.#menuItems(node, tab), { fromKeyboard });
+    const menu = () => openMenu(anchor, this.#menuItems(node, tab), { fromKeyboard, search: { placeholder: t('engine.searchPanels') } });
     // A context menu opens on the press, and the release that follows light-dismisses a popover shown
     // during it (the menu would flash): show it once the button is released.
     if (e.type !== 'contextmenu' || e.button !== 2) return menu();
@@ -847,8 +845,8 @@ export class LayoutEngine {
     if (this.locked) return;
     openMenu(
       anchor,
-      [...this.#groups()].flatMap(([g, defs]) => [{ group: g }, ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: this.#extHint(d), title: d.description ?? '', onClick: () => onPick(d.id) }))]),
-      { fromKeyboard },
+      [...this.#groups()].flatMap(([g, defs]) => [{ group: g }, ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: this.#roleTitle(d), title: d.description ?? '', onClick: () => onPick(d.id) }))]),
+      { fromKeyboard, search: { placeholder: t('engine.searchPanels') } },
     );
   }
 
@@ -1008,7 +1006,7 @@ export class LayoutEngine {
             { class: 'pane-picker-item', 'data-panel': d.id, title: d.description ?? '', onclick: () => this.#replaceWith(host.tabId, d.id) },
             span({ class: 'pane-picker-ico' }, iconEl(d.icon ?? 'panel', { size: 18 })),
             span({ class: 'pane-picker-name' }, d.title),
-            span({ class: 'pane-picker-group' }, d.role ? `${group} · ${d.group}` : group),
+            span({ class: 'pane-picker-group' }, [this.#roleTitle(d), group].filter(Boolean).join(' · ')),
           ),
         ),
       ),

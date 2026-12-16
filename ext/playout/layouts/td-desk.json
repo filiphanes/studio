@@ -1,0 +1,109 @@
+{
+  "i18n": {
+    "sk": {
+      "name": "Réžia"
+    }
+  },
+  "name": "Director",
+  "order": 1,
+  "tree": {
+    "type": "split",
+    "id": "dr-root",
+    "direction": "horizontal",
+    "ratio": 0.24,
+    "a": {
+      "type": "split",
+      "id": "dr-left",
+      "direction": "vertical",
+      "ratio": 0.6,
+      "a": {
+        "type": "pane",
+        "id": "dr-rundown",
+        "tabs": [
+          {
+            "id": "dr-rundown-t0",
+            "panel": "rundown/rundown"
+          }
+        ],
+        "activePanel": "dr-rundown-t0"
+      },
+      "b": {
+        "type": "pane",
+        "id": "dr-media",
+        "tabs": [
+          {
+            "id": "dr-media-t0",
+            "panel": "media/media"
+          },
+          {
+            "id": "dr-media-t1",
+            "panel": "ograf/sources"
+          }
+        ],
+        "activePanel": "dr-media-t0"
+      }
+    },
+    "b": {
+      "type": "split",
+      "id": "dr-right",
+      "direction": "horizontal",
+      "ratio": 0.72,
+      "a": {
+        "type": "split",
+        "id": "dr-centre",
+        "direction": "vertical",
+        "ratio": 0.62,
+        "a": {
+          "type": "pane",
+          "id": "dr-mv",
+          "tabs": [
+            {
+              "id": "dr-mv-t0",
+              "panel": "playout/multiview"
+            }
+          ],
+          "activePanel": "dr-mv-t0"
+        },
+        "b": {
+          "type": "pane",
+          "id": "dr-sw",
+          "tabs": [
+            {
+              "id": "dr-sw-t0",
+              "panel": "playout/switcher"
+            }
+          ],
+          "activePanel": "dr-sw-t0"
+        }
+      },
+      "b": {
+        "type": "split",
+        "id": "dr-side",
+        "direction": "vertical",
+        "ratio": 0.3,
+        "a": {
+          "type": "pane",
+          "id": "dr-clock",
+          "tabs": [
+            {
+              "id": "dr-clock-t0",
+              "panel": "shell/clock"
+            }
+          ],
+          "activePanel": "dr-clock-t0"
+        },
+        "b": {
+          "type": "pane",
+          "id": "dr-insp",
+          "tabs": [
+            {
+              "id": "dr-insp-t0",
+              "panel": "shell/inspector"
+            }
+          ],
+          "activePanel": "dr-insp-t0"
+        }
+      }
+    }
+  }
+}

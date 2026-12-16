@@ -5,7 +5,7 @@
 //! reach the `set/…` and hub queryables.
 //!
 //! A revision is the sample's timestamp (NTP64, stamped by its writer's hybrid logical clock) as a decimal string.
-//! The hub writes only its own records (`ext/<id>`, built-in layouts) and the startup restore; it never writes on a
+//! The hub writes only its own records (`ext/<id>`, `catalog/<id>`) and the startup restore; it never writes on a
 //! client's behalf (docs/MESH.md "Rule 1").
 use anyhow::{Result, anyhow};
 use serde_json::Value;

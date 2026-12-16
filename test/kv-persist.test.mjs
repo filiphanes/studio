@@ -47,6 +47,36 @@ async function withHub(home, env, body) {
   }
 }
 
+test('the core domains are saved in core.cbor, the colour palette included', { timeout: 60_000 }, async (t) => {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-persist-'));
+  t.after(() => fsp.rm(home, { recursive: true, force: true }));
+  const env = { STUDIO_KV_REPLICATE: '0' };
+  const docs = { 'palette/colors': ['#ff0000', '#00ff00'], 'config/agent/video-a': { launch: ['gst'] }, 'config/domain/keep': { hosts: ['a'] }, 'config/hub/dev': { enabled: false } };
+  await withHub(home, env, async (bus) => {
+    for (const [key, value] of Object.entries(docs)) await bus.kv.put(key, value);
+  });
+  const files = (await fsp.readdir(path.join(home, 'data', 'state'))).filter((n) => n.endsWith('.cbor'));
+  for (const name of ['palette', 'agent', 'domain', 'hub', 'catalog']) assert.ok(!files.includes(`${name}.cbor`), `no ${name}.cbor: ${files}`);
+  const state = await readState(home);
+  for (const [key, value] of Object.entries(docs)) assert.deepEqual(state[key], value, key);
+  await withHub(home, env, async (bus) => {
+    assert.deepEqual(await bus.kv.fetch('palette/colors'), docs['palette/colors'], 'the palette survives a restart');
+    assert.deepEqual(await bus.kv.fetch('config/agent/video-a'), docs['config/agent/video-a']);
+  });
+});
+
+test('a core key saved in a file of its own before is moved into core.cbor, and that file goes', { timeout: 60_000 }, async (t) => {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-persist-'));
+  t.after(() => fsp.rm(home, { recursive: true, force: true }));
+  await writeState(home, { 'config/agent/video-a': { launch: ['gst'] } }, { file: 'agent' });
+  await withHub(home, { STUDIO_KV_REPLICATE: '0' }, async (bus) => {
+    assert.deepEqual(await bus.kv.fetch('config/agent/video-a'), { launch: ['gst'] });
+  });
+  const files = (await fsp.readdir(path.join(home, 'data', 'state'))).filter((n) => n.endsWith('.cbor'));
+  assert.ok(!files.includes('agent.cbor'), `agent.cbor removed: ${files}`);
+  assert.deepEqual((await readState(home))['config/agent/video-a'], { launch: ['gst'] });
+});
+
 for (const replicate of [false, true]) {
   test(`a restored key keeps its revision and a deleted one stays deleted${replicate ? ' (replicas)' : ''}`, { timeout: 60_000 }, async (t) => {
     const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-persist-'));

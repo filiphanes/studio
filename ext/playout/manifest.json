@@ -104,6 +104,13 @@
     }
   ],
   "properties": {
+    "config/playout/node": {
+      "type": "string",
+      "pattern": "^[^/*$?#@\\s][^/*$?#\\s]*$",
+      "default": "main",
+      "titleKey": "schemas.node",
+      "descriptionKey": "schemas.node.description"
+    },
     "channel/playout/*": {
       "type": "object",
       "titleKey": "schemas.channel",

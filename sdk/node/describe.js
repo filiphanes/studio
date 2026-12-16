@@ -4,7 +4,7 @@
  *
  *   <id>/@info        { contract, id, version, hash, kind, caps, urls }
  *   <id>/@manifest    the resolved manifest: manifest.json plus `panels` (the panels/ scan, with the `export const
- *                     icon` and `role` literals) and `locales` (the locales/ files)
+ *                     icon` and `role` literals), `locales` (the locales/ files) and `layouts` (the layouts/*.json ids)
  *   <id>/@ui/<path>   a file of the extension folder, as bytes (not hidden files, node_modules or the backend)
  *   node/<id>/<zid>   the liveliness token: the node is up
  *
@@ -64,7 +64,10 @@ function discoverPanels(dir) {
   return out;
 }
 
-/** The resolved manifest (mirrors `panels` and `locale_langs` in core/src/manifest.rs). */
+/** The names of `<sub>/*.json` files that `valid` accepts, without the extension, sorted. */
+const jsonNames = (dir, sub, valid) => [...new Set(files(path.join(dir, sub)).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5)).filter(valid))].sort();
+
+/** The resolved manifest (mirrors `panels`, `locale_langs` and `layout_ids` in core/src/manifest.rs). */
 export function resolveManifest(dir, manifest) {
   const order = [];
   const byId = new Map();
@@ -76,8 +79,9 @@ export function resolveManifest(dir, manifest) {
   for (const p of discoverPanels(dir)) add(p);
   for (const p of Array.isArray(manifest.panels) ? manifest.panels : []) if (p && typeof p === 'object' && ID_RE.test(String(p.id ?? ''))) add(p);
   const panels = order.map((id) => byId.get(id)).filter((p) => typeof p.module === 'string' && p.module);
-  const locales = [...new Set(files(path.join(dir, 'locales')).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5)).filter((l) => LOCALE_RE.test(l)))].sort();
-  return { ...manifest, panels, locales };
+  const locales = jsonNames(dir, 'locales', (l) => LOCALE_RE.test(l));
+  const layouts = jsonNames(dir, 'layouts', (id) => ID_RE.test(id));
+  return { ...manifest, panels, locales, layouts };
 }
 
 /**

@@ -1,0 +1,133 @@
+{
+  "i18n": {
+    "sk": {
+      "name": "Svetlá"
+    }
+  },
+  "name": "Lighting",
+  "order": 6,
+  "tree": {
+    "type": "split",
+    "id": "lx-root",
+    "direction": "horizontal",
+    "ratio": 0.3,
+    "a": {
+      "type": "split",
+      "id": "lx-left",
+      "direction": "vertical",
+      "ratio": 0.4,
+      "a": {
+        "type": "pane",
+        "id": "lx-pb",
+        "tabs": [
+          {
+            "id": "lx-pb-t0",
+            "panel": "dmx/playback"
+          }
+        ],
+        "activePanel": "lx-pb-t0"
+      },
+      "b": {
+        "type": "pane",
+        "id": "lx-prog",
+        "tabs": [
+          {
+            "id": "lx-prog-t0",
+            "panel": "dmx/programmer"
+          },
+          {
+            "id": "lx-prog-t1",
+            "panel": "dmx/keypad"
+          },
+          {
+            "id": "lx-prog-t2",
+            "panel": "dmx/color"
+          }
+        ],
+        "activePanel": "lx-prog-t0"
+      }
+    },
+    "b": {
+      "type": "split",
+      "id": "lx-main",
+      "direction": "horizontal",
+      "ratio": 0.6,
+      "a": {
+        "type": "split",
+        "id": "lx-mid",
+        "direction": "vertical",
+        "ratio": 0.55,
+        "a": {
+          "type": "pane",
+          "id": "lx-cues",
+          "tabs": [
+            {
+              "id": "lx-cues-t0",
+              "panel": "dmx/cues"
+            },
+            {
+              "id": "lx-cues-t1",
+              "panel": "dmx/types"
+            },
+            {
+              "id": "lx-cues-t2",
+              "panel": "dmx/outputs"
+            }
+          ],
+          "activePanel": "lx-cues-t0"
+        },
+        "b": {
+          "type": "pane",
+          "id": "lx-dmx",
+          "tabs": [
+            {
+              "id": "lx-dmx-t0",
+              "panel": "dmx/monitor"
+            }
+          ],
+          "activePanel": "lx-dmx-t0"
+        }
+      },
+      "b": {
+        "type": "split",
+        "id": "lx-right",
+        "direction": "vertical",
+        "ratio": 0.6,
+        "a": {
+          "type": "pane",
+          "id": "lx-pool",
+          "tabs": [
+            {
+              "id": "lx-pool-t0",
+              "panel": "dmx/fixtures"
+            },
+            {
+              "id": "lx-pool-t1",
+              "panel": "dmx/groups"
+            },
+            {
+              "id": "lx-pool-t2",
+              "panel": "dmx/presets"
+            },
+            {
+              "id": "lx-pool-t3",
+              "panel": "dmx/effects"
+            }
+          ],
+          "activePanel": "lx-pool-t0"
+        },
+        "b": {
+          "type": "pane",
+          "id": "lx-insp",
+          "tabs": [
+            {
+              "id": "lx-insp-t0",
+              "panel": "shell/inspector"
+            }
+          ],
+          "activePanel": "lx-insp-t0"
+        }
+      }
+    }
+  }
+}

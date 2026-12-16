@@ -186,6 +186,8 @@
   "contributes.rundown.cue.output": "Playout: output on",
   "events.meter.description": "One frame per channel at 25 Hz: peak and RMS bytes of each layer in order, then the master",
   "events.loudness.description": "The master's loudness as JSON, twice a second: EBU R128 values in LUFS and LU, peaks in dB, silence as −200.",
+  "schemas.node": "Engine node",
+  "schemas.node.description": "The gst engine node playout drives (its keys are gst/<node>/…). A change takes effect when the playout backend restarts.",
   "schemas.name": "Name",
   "schemas.order": "Order",
   "schemas.kind": "Kind",

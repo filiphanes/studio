@@ -369,9 +369,3 @@ pub fn url_pairs(q: &str) -> Vec<(String, String)> {
     let dec = |s: &str| percent_encoding::percent_decode_str(&s.replace('+', " ")).decode_utf8_lossy().into_owned();
     q.split('&').filter(|p| !p.is_empty()).map(|p| p.split_once('=').map(|(k, v)| (dec(k), dec(v))).unwrap_or_else(|| (dec(p), String::new()))).collect()
 }
-
-#[allow(dead_code)]
-fn _assert_send(hub: Arc<Hub>, req: Request<Body>) {
-    fn is_send<T: Send>(_: T) {}
-    is_send(handle(hub, req));
-}

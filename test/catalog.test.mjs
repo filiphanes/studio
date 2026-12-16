@@ -24,11 +24,14 @@ const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-
 async function writeExtension(dir, id, { backend = false } = {}) {
   await fsp.mkdir(path.join(dir, 'panels'), { recursive: true });
   await fsp.mkdir(path.join(dir, 'locales'), { recursive: true });
+  await fsp.mkdir(path.join(dir, 'layouts'), { recursive: true });
   const manifest = { id, name: `Node ${id}`, version: '1.2.3', properties: { [`${id}/value`]: { type: 'number' } } };
   if (backend) manifest.backend = 'backend.js';
   await fsp.writeFile(path.join(dir, 'manifest.json'), JSON.stringify(manifest));
   await fsp.writeFile(path.join(dir, 'panels', 'hello.js'), "export const icon = 'bolt';\nexport const role = 'monitor';\nexport function mount() {}\n");
   await fsp.writeFile(path.join(dir, 'locales', 'en.json'), JSON.stringify({ 'panels.hello': 'Hello' }));
+  await fsp.writeFile(path.join(dir, 'layouts', 'stage.json'), JSON.stringify({ name: 'Stage', tree: { type: 'pane', id: 'p', tabs: [] } }));
+  await fsp.writeFile(path.join(dir, 'layouts', 'bad.id.json'), '{}');
   if (backend) await fsp.writeFile(path.join(dir, 'backend.js'), 'export function activate() {}\n');
 }
 
@@ -72,6 +75,8 @@ test('the catalog: installed extensions, pending and admitted nodes, the gateway
   assert.equal(local.hash, fingerprint(path.join(extDir, 'local1')), 'the hub and the SDK fingerprint a folder alike');
   assert.deepEqual(local.manifest.panels, [{ id: 'hello', module: 'panels/hello.js', icon: 'bolt', role: 'monitor' }]);
   assert.deepEqual(local.manifest.locales, ['en']);
+  assert.deepEqual(local.manifest.layouts, ['stage'], 'factory layouts: layouts/*.json with a valid id');
+  assert.equal((await (await fetch(`${base}/n/local1/layouts/stage.json`)).json()).name, 'Stage');
   assert.equal((await fetch(`${base}/n/local1/panels/hello.js`)).status, 200);
   assert.equal((await fetch(`${base}/ext/local1/panels/hello.js`)).status, 404, 'the folder route is gone');
 
@@ -97,6 +102,7 @@ test('the catalog: installed extensions, pending and admitted nodes, the gateway
   assert.equal(rec.admitted, true);
   assert.equal(rec.version, '1.2.3');
   assert.deepEqual(rec.manifest.panels, [{ id: 'hello', module: 'panels/hello.js', icon: 'bolt', role: 'monitor' }]);
+  assert.deepEqual(rec.manifest.layouts, ['stage'], 'the SDK lists factory layouts as the hub does');
   assert.equal((await bus.kv.fetch('catalog/remote1')).hash, pending.info.hash);
   await bus.kv.put('remote1/value', 7);
   assert.equal(await until(async () => bus.kv.fetch('remote1/value').catch(() => undefined), { what: 'remote1/value stored' }), 7);

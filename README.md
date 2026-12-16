@@ -38,8 +38,8 @@ Then open **http://localhost:8080** (or `http://<hub-name>.local:8080` from anot
 
 ## Using the UI
 
-- **Layouts by role:** Director (`/td-desk`), Worship, Graphics, Audio and Engineering. Every layout has its own URL, so a tab or bookmark opens it directly. Drag tabs to reorder them for every station. Right-click a tab to rename, duplicate, delete (hold) or reset it to the factory layout.
-- **Panels:** each pane picks a panel. The picker groups panels by job (Operate, Browse, Sequence, Monitor, Inspect, Configure, System). Two modes share one layout: tiling (a panel selector in each pane header) and tabbed docking. The padlock in the system bar locks the layout for this station.
+- **Layouts by role:** Director (`/td-desk`), Worship, Graphics, Audio and Engineering. Every layout has its own URL, so a tab or bookmark opens it directly. Drag tabs to reorder them for every station. Right-click a tab to rename, duplicate, delete (hold) or reset it to the factory layout. Each extension brings its own factory layouts (Lighting comes with dmx), added the first time the show has that extension.
+- **Panels:** each pane picks a panel. The picker groups panels by extension, with the panel's role (Operate, Browse, Sequence, Monitor, Inspect, Configure, System) as its hint, and has a search field ready to type as it opens. Two modes share one layout: tiling (a panel selector in each pane header) and tabbed docking. The padlock in the system bar locks the layout for this station.
 - **Selection and Inspector:** clicking a source, layer, cue or channel selects it for the whole layout, and the **Inspector** edits it. Selection is per station; it is never shared.
 - **Colours mean one thing everywhere:** red is on air, green is next, blue is selection. Destructive controls fire only after a press-and-hold. BLANK is instant on purpose, because it is the panic control.
 - **Commands and shortcuts:** everything an operator can do is a command. Ctrl/Cmd+K opens the palette, and the **Commands** panel reassigns keys (stored per command in `keymap/<id>`, shared by every station).

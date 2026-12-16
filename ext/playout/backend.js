@@ -8,7 +8,7 @@
  * `playout/input/<i>/tally`, `playout/<c>/output/<o>/status` and `playout/engine`.
  *
  * The engine is one gst node (node.js): its keys are `gst/<node>/…` on the bus, named node-relative (`gst/…`) here,
- * with the node from `config/playout` (`main` unless set).
+ * with the node from `config/playout/node` (`main` unless set).
  *
  * Recovery: the engine replays the three primitive namespaces on its own; this backend replays its
  * persisted keys, restarts the layer machines from them and adopts the `gst/*` keys it already owns, so a restart
@@ -74,7 +74,7 @@ const visibleOf = (on) => (on === false ? 0 : 1);
 export async function activate(ctx) {
   const { params, bus, config, log, warn } = ctx;
   // The engine node this backend drives (node.js): its keys are `gst/<node>/…`; here they are node-relative `gst/…`,
-  // mapped at this edge. Read once: a changed `config/playout` takes effect when the backend restarts.
+  // mapped at this edge. Read once: a changed `config/playout/node` takes effect when the backend restarts.
   const node = nodeOf(await Promise.resolve(ctx.kv.get(CONFIG_KEY)).catch(() => null));
   const kv = nodeKv(ctx.kv, node);
   const events = ctx.events;

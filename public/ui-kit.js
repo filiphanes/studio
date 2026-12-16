@@ -114,8 +114,11 @@ export function closeMenu() {
  * rather than after the anchor (an anchor inside a list, whose children and keys must not see the menu).
  * `manual` drops the browser's light dismiss for a press outside, Esc or the window losing focus of its own: a menu
  * opened mid-press (a right-click opens on the press, a long press before the lift) would otherwise close on release.
+ * `search` adds a filter field at the top, focused as the menu opens: typing narrows the items by label, hint, title
+ * and group, ↑/↓ step into the matches and Enter runs the first one. `{ placeholder, label, empty }` overrides its
+ * strings; the action row stays visible (search narrows the list, never the menu's own controls).
  */
-export function openMenu(anchor, items, { fromKeyboard = false, at = null, detached = false, manual = false } = {}) {
+export function openMenu(anchor, items, { fromKeyboard = false, at = null, detached = false, manual = false, search = false } = {}) {
   // Clicking the trigger of an open menu: light dismiss already closed it on pointerdown, so don't reopen.
   // A manual menu has no toggling trigger: a second right-click on the same item opens it again.
   if (!manual && pickerDismissed(anchor)) return;
@@ -125,37 +128,47 @@ export function openMenu(anchor, items, { fromKeyboard = false, at = null, detac
     fn?.();
   };
   const list = items.length ? items : [{ label: '—', disabled: true }];
-  const group = h(
-    'div',
-    { focusgroup: 'menu nomemory', 'aria-label': anchor.getAttribute('aria-label') || anchor.textContent.trim() },
-    list.map((it) =>
-      it === '-'
-        ? h('hr', { class: 'picker-sep' })
-        : it.row
-          ? h(
-              'div',
-              { class: 'picker-row', role: 'group' },
-              it.row.map((b) =>
-                h('button', { type: 'button', class: cx('picker-act', b.active && 'active', b.danger && 'danger'), title: b.title ?? '', 'aria-label': b.title ?? '', disabled: !!b.disabled, onclick: run(b.onClick) }, iconEl(b.icon, { size: 14 })),
-              ),
-            )
-          : it.group
-            ? h('div', { class: 'picker-group', 'aria-hidden': 'true' }, it.group)
-            : (() => {
-                // `hold` marks a destructive item: press and hold (or hold Enter/Space), never a dialog.
-                const btn = h(
-                  'button',
-                  { type: 'button', class: cx('picker-item', it.active && 'active'), title: it.title ?? '', disabled: !!it.disabled, ...(it.hold ? {} : { onclick: run(it.onClick) }) },
-                  h('span', { class: 'picker-ico', 'aria-hidden': 'true' }, iconEl(it.icon, { size: 14 })),
-                  it.label,
-                  it.hint ? h('span', { class: 'ac-hint' }, it.hint) : null,
-                );
-                if (it.hold) holdable(btn, { onConfirm: run(it.onClick) });
-                return btn;
-              })(),
-    ),
-  );
-  const menu = h('div', { class: 'picker', popover: manual ? 'manual' : 'auto' }, group);
+  const searchOpts = search ? (typeof search === 'object' ? search : {}) : null;
+  const searchField = searchOpts
+    ? h('input', {
+        class: 'picker-search',
+        type: 'search',
+        placeholder: searchOpts.placeholder ?? t('menu.search'),
+        'aria-label': searchOpts.label ?? searchOpts.placeholder ?? t('menu.search'),
+        autocomplete: 'off',
+        spellcheck: 'false',
+      })
+    : null;
+  let heading = ''; // the group an item sits under, so typing an extension's name finds its panels
+  const entries = list.map((it) => {
+    if (it === '-') return h('hr', { class: 'picker-sep' });
+    if (it.row)
+      return h(
+        'div',
+        { class: 'picker-row', role: 'group' },
+        it.row.map((b) =>
+          h('button', { type: 'button', class: cx('picker-act', b.active && 'active', b.danger && 'danger'), title: b.title ?? '', 'aria-label': b.title ?? '', disabled: !!b.disabled, onclick: run(b.onClick) }, iconEl(b.icon, { size: 14 })),
+        ),
+      );
+    if (it.group) {
+      heading = it.group;
+      return h('div', { class: 'picker-group', 'aria-hidden': 'true' }, it.group);
+    }
+    // `hold` marks a destructive item: press and hold (or hold Enter/Space), never a dialog.
+    const btn = h(
+      'button',
+      { type: 'button', class: cx('picker-item', it.active && 'active'), title: it.title ?? '', disabled: !!it.disabled, ...(it.hold ? {} : { onclick: run(it.onClick) }) },
+      h('span', { class: 'picker-ico', 'aria-hidden': 'true' }, iconEl(it.icon, { size: 14 })),
+      it.label,
+      it.hint ? h('span', { class: 'ac-hint' }, it.hint) : null,
+    );
+    if (it.hold) holdable(btn, { onConfirm: run(it.onClick) });
+    if (searchField) btn.dataset.search = [heading, it.label, it.hint, it.title].filter(Boolean).join(' ').toLowerCase();
+    return btn;
+  });
+  const group = h('div', { focusgroup: 'menu nomemory', 'aria-label': anchor.getAttribute('aria-label') || anchor.textContent.trim() }, entries);
+  const empty = searchField ? h('div', { class: 'picker-empty', hidden: true }, searchOpts.empty ?? t('menu.noMatch')) : null;
+  const menu = h('div', { class: 'picker', popover: manual ? 'manual' : 'auto' }, searchField, group, empty);
   const hide = () => menu.hidePopover();
   menu.addEventListener('contextmenu', (e) => e.preventDefault()); // a right-click on the menu is not the page's
   const onOutside = (e) => {
@@ -171,6 +184,49 @@ export function openMenu(anchor, items, { fromKeyboard = false, at = null, detac
     e.stopPropagation();
   };
   const items_ = () => [...group.querySelectorAll('button:not(:disabled)')];
+  // Searchable menu: the field takes focus as the menu opens and narrows the items as the operator types;
+  // Enter runs the first visible one. A heading without a match disappears; the action row always stays.
+  if (searchField) {
+    const matches = () => [...group.querySelectorAll('.picker-item:not(:disabled)')].filter((b) => !b.classList.contains('is-filtered'));
+    const filter = () => {
+      const q = searchField.value.trim().toLowerCase();
+      let any = false;
+      for (const b of group.querySelectorAll('.picker-item')) {
+        const hit = !q || (b.dataset.search ?? '').includes(q);
+        b.classList.toggle('is-filtered', !hit);
+        if (hit) any = true;
+      }
+      for (const g of group.querySelectorAll('.picker-group')) {
+        let el = g.nextElementSibling;
+        let hit = false;
+        while (el && !el.classList.contains('picker-group')) {
+          if (el.classList.contains('picker-item') && !el.classList.contains('is-filtered')) {
+            hit = true;
+            break;
+          }
+          el = el.nextElementSibling;
+        }
+        g.classList.toggle('is-filtered', !hit);
+      }
+      for (const sep of group.querySelectorAll('.picker-sep')) sep.classList.toggle('is-filtered', !!q);
+      empty.hidden = any;
+    };
+    searchField.addEventListener('input', filter);
+    searchField.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        matches()[0]?.click();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const all = matches();
+        (e.key === 'ArrowDown' ? all[0] : all.at(-1))?.focus({ preventScroll: true });
+      } else if (e.key === 'Escape') {
+        e.preventDefault(); // a type=search field would clear itself instead of closing the menu
+        hide();
+      }
+    });
+    filter();
+  }
   if (!hasFocusgroup) {
     group.setAttribute('role', 'menu');
     group.querySelectorAll('button:not([role])').forEach((b) => b.setAttribute('role', 'menuitem'));
@@ -215,7 +271,8 @@ export function openMenu(anchor, items, { fromKeyboard = false, at = null, detac
     document.addEventListener('keydown', onKey, true);
     window.addEventListener('blur', hide);
   }
-  if (fromKeyboard) (group.querySelector('.picker-item.active:not(:disabled)') ?? items_()[0])?.focus();
+  if (searchField) searchField.focus({ preventScroll: true });
+  else if (fromKeyboard) (group.querySelector('.picker-item.active:not(:disabled)') ?? items_()[0])?.focus();
   return hide;
 }
 

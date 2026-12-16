@@ -1,8 +1,8 @@
 //! The bus: a real Zenoh router inside the hub process, with its plugins linked statically.
 //!
 //!   storage_manager  the KV, by domain (docs/MESH.md "Rule 3"): a memory storage on each core domain
-//!                    (`layout/**`, `keymap/**`, `config/**`, `channel/**`, `timer/**`, `palette/**`, `ext/**`), one
-//!                    on `hub/started`, and one on `<id>/**` for each extension, added when it is discovered
+//!                    (`layout/**`, `keymap/**`, `config/**`, `channel/**`, `timer/**`, `palette/**`, `ext/**`,
+//!                    `catalog/**`) and one on `<id>/**` for each extension, added when it is discovered
 //!                    (Domains::ensure). Each is complete, so it answers for every key it covers. A put outside
 //!                    every domain is not stored, and no wildcard reaches a key with a verbatim `@` chunk.
 //!   rest             curl GET/PUT/DELETE on any key expression (optional)
@@ -21,9 +21,6 @@ use zenoh::query::QueryTarget;
 /// The core domains: documents (`layout`, `keymap`, `config`, `timer`, `palette`), the channel records of every
 /// extension (`channel/<ext>/<id>`), the hub's extension records (`ext/<id>`) and the catalog (`catalog/<id>`, catalog.rs).
 pub const CORE_DOMAINS: [&str; 8] = ["layout", "keymap", "config", "channel", "timer", "palette", "ext", "catalog"];
-
-/// The hub's start marker, its one stored key outside the core domains.
-pub const HUB_STARTED: &str = "hub/started";
 
 /// One memory storage on `key_expr`, complete; replicated unless --no-replicate.
 /// A storage on `key_expr`. With replication, the storage remembers each key's latest change, deletions included,
@@ -51,11 +48,7 @@ fn listen_host(host: &str) -> String {
 /// The router's listen endpoints: TCP for every native client, WebSocket for browsers (when a port is configured).
 pub fn listen_endpoints(host: &str, tcp_port: u16, ws_port: u16) -> Vec<String> {
     let host = listen_host(host);
-    let mut out = vec![format!("tcp/{host}:{tcp_port}")];
-    if ws_port != 0 {
-        out.push(format!("ws/{host}:{ws_port}"));
-    }
-    out
+    vec![format!("tcp/{host}:{tcp_port}"), format!("ws/{host}:{ws_port}")]
 }
 
 pub fn zenoh_config(cfg: &Config) -> Result<serde_json::Value> {
@@ -65,7 +58,6 @@ pub fn zenoh_config(cfg: &Config) -> Result<serde_json::Value> {
     for domain in CORE_DOMAINS {
         storages.insert(format!("core-{domain}"), storage(&format!("{domain}/**"), cfg.kv_replicate, cfg.retention));
     }
-    storages.insert("hub".into(), storage(HUB_STARTED, cfg.kv_replicate, cfg.retention));
     let mut plugins = json!({ "storage_manager": { "storages": storages } });
     if cfg.rest_port != 0 {
         plugins["rest"] = json!({ "http_port": format!("{}:{}", host, cfg.rest_port) });
@@ -150,26 +142,12 @@ pub async fn start(cfg: &Config) -> Result<Router> {
     Ok(Router { runtime, session })
 }
 
-/// Waits until the storages answer: writes `hub/started` and reads it back, then waits for every core domain's
-/// storage. The record stays as the hub's start marker ({ version, startedAt }).
+/// Waits until every core domain's storage answers on this router.
 pub async fn wait_for_storage(session: &zenoh::Session, cfg: &Config) -> Result<()> {
-    futures::future::try_join_all(CORE_DOMAINS.iter().map(|domain| async move { wait_ready(session, &format!("{domain}/**"), cfg.kv_replicate).await })).await?;
-    let key = HUB_STARTED;
-    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-    let value = json!({ "version": cfg.version, "startedAt": started }).to_string();
-    for _ in 0..100 {
-        session.put(key, value.clone()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await.map_err(|e| anyhow!("{e}"))?;
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        let replies = session.get(key).timeout(std::time::Duration::from_millis(500)).await.map_err(|e| anyhow!("{e}"))?;
-        while let Ok(reply) = replies.recv_async().await {
-            if let Ok(sample) = reply.result() {
-                if sample.payload().to_bytes().as_ref() == value.as_bytes() {
-                    return Ok(());
-                }
-            }
-        }
-    }
-    Err(anyhow!("the KV storage did not start")).context("zenoh storage_manager")
+    futures::future::try_join_all(CORE_DOMAINS.iter().map(|domain| async move { wait_ready(session, &format!("{domain}/**"), cfg.kv_replicate).await }))
+        .await
+        .context("zenoh storage_manager")?;
+    Ok(())
 }
 
 /// The key of the aligner queryable that a replicated storage of `key_expr` on router `zid` declares once its
@@ -271,8 +249,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn websocket_is_an_optional_extra_listener() {
-        assert_eq!(listen_endpoints("127.0.0.1", 7447, 0), vec!["tcp/127.0.0.1:7447"]);
+    fn tcp_and_websocket_listeners() {
         assert_eq!(listen_endpoints("::", 7447, 10000), vec!["tcp/[::]:7447", "ws/[::]:10000"]);
     }
 

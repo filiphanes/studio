@@ -117,13 +117,13 @@ export async function mountWorkspace({
  * is not a layout edit, so it stays available while the layout is locked. `openExtensionManager` is the page's
  * own (the shell reveals the Extensions panel; the panel page shows it).
  */
-export function describeMissing({ openExtensionManager = null } = {}) {
+export function describeMissing({ openExtensionManager }) {
   return (panelId) => {
     const o = panelOrigin(panelId);
     if (!o) return null;
     const ext = o.extensionTitle;
-    const manage = openExtensionManager ? { label: t('engine.openExtensions'), onClick: openExtensionManager } : null;
-    if (!o.installed) return { title: o.title, message: t('engine.missingExt', { panel: o.title, ext: o.extension }), actions: [manage].filter(Boolean) };
+    const manage = { label: t('engine.openExtensions'), onClick: openExtensionManager };
+    if (!o.installed) return { title: o.title, message: t('engine.missingExt', { panel: o.title, ext: o.extension }), actions: [manage] };
     if (!o.enabled) {
       const enable = {
         label: t('engine.enableExt', { ext }),
@@ -134,9 +134,9 @@ export function describeMissing({ openExtensionManager = null } = {}) {
             (err) => toast(err.message, 'error'),
           ),
       };
-      return { title: o.title, message: t('engine.extDisabled', { panel: o.title, ext }), actions: [enable, manage].filter(Boolean) };
+      return { title: o.title, message: t('engine.extDisabled', { panel: o.title, ext }), actions: [enable, manage] };
     }
-    if (!o.hasPanel) return { title: o.title, message: t('engine.panelGone', { panel: o.title, ext }), actions: [manage].filter(Boolean) };
+    if (!o.hasPanel) return { title: o.title, message: t('engine.panelGone', { panel: o.title, ext }), actions: [manage] };
     return { title: o.title, message: t('engine.extLoading', { panel: o.title, ext }), actions: [] };
   };
 }
@@ -167,7 +167,7 @@ function installPalette() {
   });
 }
 
-export function createExtendContext({ shell, layoutScope = () => 'page' }) {
+export function createExtendContext({ shell, layoutScope }) {
   installPalette();
   const extend = (ctx, def) => {
     const scope = bus.scope({ onError: (err) => ctx.reportError(err) });
@@ -178,16 +178,16 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
     const write = (key, value, { latest = false, merge, create, message } = {}) => {
       const done = value === undefined ? scope.kv.delete(key) : latest ? scope.kv.set(key, value) : scope.kv.put(key, value, { merge, create });
       return done.then(
-        (reply) => reply ?? true,
+        (reply) => reply,
         (err) => (toast(typeof message === 'function' ? message(err) : (message ?? err.message), 'error'), null),
       );
     };
     // The owning backend's online state: its service token (svc/<id>/<zid>, extensionOnline); `status` is the
     // agents' record (`ext/<id>/<agent>` merged by extensionStatus: restarts, lastError, `agents`). Panels render
     // their offline state from this instead of guessing from a failed request or watching either themselves.
-    const info = def.extension ? extensionInfo(def.extension) : null;
+    const info = extensionInfo(def.extension);
     const hasBackend = !!info?.hasBackend;
-    let backendRecord = def.extension ? (extensionStatus(def.extension) ?? null) : null;
+    let backendRecord = extensionStatus(def.extension) ?? null;
     const backendListeners = new Set();
     let suspended = false; // a hidden tab's panel hears of a changed record when it is shown again
     const backendOnline = () => !hasBackend || (bus.status === 'online' && extensionOnline(def.extension));
@@ -226,11 +226,11 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
     // A hidden tab's panel (mounted, not shown) is suspended: its bus subscriptions and KV watches
     // deliver nothing while it is away. On resume the watches replay what changed in the cache, and the
     // backend record (whose watch was also skipped) is read again, so the panel shows current state at once.
-    ctx.onSuspend?.((on) => {
+    ctx.onSuspend((on) => {
       scope.setSuspended(on);
       suspended = on;
       if (on) return;
-      if (def.extension) backendRecord = extensionStatus(def.extension) ?? null;
+      backendRecord = extensionStatus(def.extension) ?? null;
       backendChanged();
     });
     Object.assign(ctx, {
@@ -239,10 +239,10 @@ export function createExtendContext({ shell, layoutScope = () => 'page' }) {
       backend,
       ui: uiKit,
       van,
-      t: (key, params) => t(key, params, def.extension ?? 'shell'),
+      t: (key, params) => t(key, params, def.extension),
       presenter,
-      // File storage of the panel's extension (/files/<id>/…; built-in shell panels use "shared").
-      files: createFiles(def.extension ?? 'shared', { bus: scope }),
+      // File storage of the panel's extension (/files/<id>/…).
+      files: createFiles(def.extension, { bus: scope }),
       // The browser profile's identity, shared by its tabs (public/station.js): per-station state that follows the operator.
       station: {
         get id() {

@@ -79,7 +79,8 @@ pub fn covers(pattern: &str, key: &str) -> bool {
 }
 
 /// One chunk of a KV key: letters, digits and - _ = . (no separator, wildcard, whitespace or punctuation).
-/// Boundary check for an id a client supplies (hub/layout/reset's id), so "<prefix>/"+s names exactly one key.
+/// Boundary check for an id that becomes one chunk of a key (an extension folder, an agent name), so "<prefix>/"+s
+/// names exactly one key.
 pub fn is_key_chunk(s: &str) -> bool {
     !s.is_empty() && s.len() <= 255 && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'=' | b'.'))
 }

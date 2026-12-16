@@ -213,7 +213,6 @@ test('every owner keeps the node contract: Node, gst-host, dmx-host and the agen
   await t.test('the agent refuses with the same codes', async () => {
     await refused(bus.request('hub/ext/admit', {}), 'invalid', 'hub/ext/admit without an id');
     await refused(bus.request('hub/ext/admit', { id: 'nobody' }), 'not-found', 'hub/ext/admit of a node nobody runs');
-    await refused(bus.request('hub/layout/reset', { id: 'no-such-layout' }), 'not-found', 'an unknown built-in layout');
   });
 
   await t.test('each holds its leadership token lead/<address>/<rank>/<zid>', async () => {

@@ -25,7 +25,7 @@ use crate::persist::Persist;
 use crate::router::Domains;
 use crate::{info, warn};
 use anyhow::{Result, anyhow, bail};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -335,12 +335,6 @@ impl Catalog {
             }
         }
         Ok(Some((file, bytes)))
-    }
-
-    /// The manifest map of a record (stations' view), for tests and lookups.
-    #[allow(dead_code)]
-    pub fn manifest_of(rec: &Value) -> Map<String, Value> {
-        rec.get("manifest").and_then(Value::as_object).cloned().unwrap_or_default()
     }
 }
 

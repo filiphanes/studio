@@ -1,0 +1,103 @@
+{
+  "i18n": {
+    "sk": {
+      "name": "Technika"
+    }
+  },
+  "name": "Engineering",
+  "order": 5,
+  "tree": {
+    "type": "split",
+    "id": "en-root",
+    "direction": "horizontal",
+    "ratio": 0.5,
+    "a": {
+      "type": "split",
+      "id": "en-left",
+      "direction": "vertical",
+      "ratio": 0.55,
+      "a": {
+        "type": "pane",
+        "id": "en-io",
+        "tabs": [
+          {
+            "id": "en-io-tch",
+            "panel": "shell/channels"
+          },
+          {
+            "id": "en-io-t0",
+            "panel": "playout/channels"
+          },
+          {
+            "id": "en-io-t1",
+            "panel": "playout/inputs"
+          },
+          {
+            "id": "en-io-t2",
+            "panel": "playout/outputs"
+          },
+          {
+            "id": "en-io-t3",
+            "panel": "browser-windows/windows"
+          }
+        ],
+        "activePanel": "en-io-tch"
+      },
+      "b": {
+        "type": "pane",
+        "id": "en-ext",
+        "tabs": [
+          {
+            "id": "en-ext-t0",
+            "panel": "shell/extensions"
+          },
+          {
+            "id": "en-ext-t2",
+            "panel": "logic/logic"
+          }
+        ],
+        "activePanel": "en-ext-t0"
+      }
+    },
+    "b": {
+      "type": "split",
+      "id": "en-right",
+      "direction": "vertical",
+      "ratio": 0.5,
+      "a": {
+        "type": "pane",
+        "id": "en-insp",
+        "tabs": [
+          {
+            "id": "en-insp-t0",
+            "panel": "shell/inspector"
+          },
+          {
+            "id": "en-insp-t1",
+            "panel": "recorder/recorder"
+          }
+        ],
+        "activePanel": "en-insp-t0"
+      },
+      "b": {
+        "type": "pane",
+        "id": "en-bus",
+        "tabs": [
+          {
+            "id": "en-bus-t0",
+            "panel": "shell/bus-monitor"
+          },
+          {
+            "id": "en-bus-t1",
+            "panel": "shell/kv-browser"
+          },
+          {
+            "id": "en-bus-t2",
+            "panel": "shell/commands"
+          }
+        ],
+        "activePanel": "en-bus-t0"
+      }
+    }
+  }
+}

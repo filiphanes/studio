@@ -237,6 +237,18 @@
       "titleKey": "schemas.source.state",
       "descriptionKey": "schemas.source.state.description"
     },
+    "ograf/hidden": {
+      "type": "array",
+      "items": { "type": "string" },
+      "titleKey": "schemas.hidden",
+      "descriptionKey": "schemas.hidden.description"
+    },
+    "ograf/names": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "maxLength": 80 },
+      "titleKey": "schemas.names",
+      "descriptionKey": "schemas.names.description"
+    },
     "ograf/presets/*": {
       "type": "object",
       "titleKey": "schemas.presets",

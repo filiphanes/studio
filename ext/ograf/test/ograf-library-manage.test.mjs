@@ -95,7 +95,7 @@ test('graphics library: rename gives a graphic the operator\'s name, delete hide
 
   await bus.request('ograf/@graphicDelete', { graphicId: g.id });
   await until(async () => !(await list()).some((x) => x.id === g.id), { what: 'the graphic hidden' });
-  assert.deepEqual(await bus.kv.fetch('config/ograf/hidden'), [g.id]);
+  assert.deepEqual(await bus.kv.fetch('ograf/hidden'), [g.id]);
   assert.equal(await fsp.readFile(manifestFile, 'utf8'), before, 'its files stay');
 
   // The graphics folder is not managed (OGraf's manifest opens only media/ to other clients): a browser's delete or
@@ -104,7 +104,7 @@ test('graphics library: rename gives a graphic the operator\'s name, delete hide
   assert.equal((await fetch(fileUrl, { method: 'DELETE' })).status, 403);
   assert.equal((await fetch(fileUrl, { method: 'PATCH', body: JSON.stringify({ name: 'x.ograf.json' }), headers: { 'content-type': 'application/json' } })).status, 403);
   assert.ok(fs.existsSync(manifestFile), 'refused: the file is still there');
-  await bus.kv.put('config/ograf/hidden', []);
+  await bus.kv.put('ograf/hidden', []); // a set request: the backend applies it
   await until(async () => (await list()).some((x) => x.id === g.id), { what: 'the graphic shown again' });
   const forced = await fetch(`http://127.0.0.1:${hub.port}/ograf/v1/graphics/${encodeURIComponent(g.id)}?force=true`, { method: 'DELETE' });
   assert.equal(forced.status, 200, await forced.text());

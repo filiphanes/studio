@@ -25,7 +25,7 @@ const RENDERER_ACTIONS = [
 ];
 
 export function createApi(ctx, og) {
-  const { bus, kv, files, warn } = ctx;
+  const { bus, files, warn } = ctx;
   const { absUrl, activeSourceAt, applyPreset, clear, clientInfo, custom, deletePreset, getGraphic, getRenderer, goToTime, graphics, hidden, layerNo, nameOf, names, listInfo, load, move, play, presetsList, rename, rendererPages, renderers, savePreset, scan, stop, update, visibleGraphics } = og;
 
   // ───────────────────────── requests (panels, Rundown): ograf/<op> ─────────────────────────
@@ -92,13 +92,13 @@ export function createApi(ctx, og) {
       const next = Object.fromEntries(names);
       if (!name || name === g.manifest.name) delete next[id];
       else next[id] = name;
-      await kv.put('config/ograf/names', next);
+      await ctx.params.set('ograf/names', next);
       return { graphicId: id, name: name || g.manifest.name || id };
     },
     graphicDelete: async (d) => {
       const g = getGraphic(d?.graphicId);
       hidden.add(g.manifest.id);
-      await kv.put('config/ograf/hidden', [...hidden]);
+      await ctx.params.set('ograf/hidden', [...hidden]);
       return { graphicId: g.manifest.id };
     },
     presetApply: (d) => applyPreset(d),
@@ -130,7 +130,7 @@ export function createApi(ctx, og) {
       async ([id], req) => {
         const g = getGraphic(id);
         hidden.add(g.manifest.id); // hidden right away; on-air instances keep working
-        await kv.put('config/ograf/hidden', [...hidden]);
+        await ctx.params.set('ograf/hidden', [...hidden]);
         if (req.query.force === 'true' || req.query.force === '1') {
           // Delete through the hub's /files API (like every write): the rules live in one place and
           // watchers get event/ograf/file. Already gone is fine (force).
@@ -138,7 +138,7 @@ export function createApi(ctx, og) {
             if (err?.status !== 404) throw err;
           });
           hidden.delete(g.manifest.id);
-          await kv.put('config/ograf/hidden', [...hidden]);
+          await ctx.params.set('ograf/hidden', [...hidden]);
           await scan();
         }
         return {};

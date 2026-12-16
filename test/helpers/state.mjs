@@ -12,13 +12,14 @@ import path from 'node:path';
 const FORMAT = 4;
 const MAGIC = 'studio-state';
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+/** The names no extension may take (core/src/manifest.rs `RESERVED`). */
+const RESERVED = new Set(['agent', 'bus', 'catalog', 'channel', 'clock', 'command', 'config', 'core', 'domain', 'event', 'ext', 'files', 'hub', 'keymap', 'kv', 'layout', 'lead', 'node', 'palette', 'panel', 'presence', 'run', 'set', 'shared', 'studio', 'svc', 'timer']);
 
-/** The file a key is saved in (mirrors `owner` in core/src/persist.rs). */
+/** The file a key is saved in (mirrors `owner` in core/src/persist.rs): an extension's, else core's. */
 export function stateOwner(key) {
   const [first, id, rest] = key.split('/');
-  if ((first === 'config' || first === 'channel') && rest !== undefined && ID_RE.test(id) && !(first === 'config' && id === 'ext')) return id;
-  if (first === 'config' || first === 'channel' || first === 'layout' || first === 'timer' || first === 'keymap') return 'core';
-  return ID_RE.test(first) ? first : 'core';
+  const ext = first === 'config' || first === 'channel' ? (rest === undefined ? 'core' : id) : first;
+  return ID_RE.test(ext) && !RESERVED.has(ext.toLowerCase()) ? ext : 'core';
 }
 
 function head(out, major, n) {
@@ -48,12 +49,13 @@ export function stateTimestamp(ms = Date.now()) {
   return b;
 }
 
-/** Seeds `<home>/data/state/` with `kv` (key → JSON value), written now. */
-export async function writeState(home, kv) {
+/** Seeds `<home>/data/state/` with `kv` (key → JSON value), written now; `file` puts every key in that one file
+ * (`<file>.cbor`) instead of its owner's, as an older hub may have. */
+export async function writeState(home, kv, { file } = {}) {
   const ts = stateTimestamp();
   const files = new Map();
   for (const [key, value] of Object.entries(kv)) {
-    const owner = stateOwner(key);
+    const owner = file ?? stateOwner(key);
     if (!files.has(owner)) {
       const out = [Buffer.from([0x82])];
       text(out, MAGIC);

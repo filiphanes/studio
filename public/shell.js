@@ -249,44 +249,105 @@ async function deleteLayout(layout) {
   });
 }
 
-/** The hub's embedded built-in layouts ([{ id, name, i18n, order }], hub/layout/builtins), asked for once. */
-let builtInList = null;
-const builtIns = () =>
-  (builtInList ??= bus.request('hub/layout/builtins', null).then(
-    (list) => (Array.isArray(list) ? list : []),
-    (err) => {
-      builtInList = null; // ask again next time
-      throw err;
-    },
-  ));
+// ───────────────────────── factory layouts ─────────────────────────
+// Each extension ships its own factory layouts as ext/<id>/layouts/<layout id>.json: the catalog lists the ids
+// (`manifest.layouts`) and the files load through the gateway. The shell puts each one into `layout/<id>` once per
+// show; `config/shell/layouts` ({ seeded: [ids] }) remembers which, so a layout an operator deleted stays deleted
+// (Restore brings it back) while an extension installed later adds its own.
+const SEEDED_KEY = 'config/shell/layouts';
 
-/** Put back every built-in layout that was deleted (the ones still there keep their arrangement). */
+/** The factory layouts of the installed extensions, enabled or not ([{ id, ext, url }]); of two with one id, the
+ * first extension's (by id). A layout of a disabled extension shows its panels as missing until it is enabled. */
+function builtIns() {
+  const out = new Map();
+  for (const ext of extensionList().sort((a, b) => a.id.localeCompare(b.id))) {
+    for (const id of ext.layouts) {
+      if (typeof id !== 'string' || out.has(id)) continue;
+      out.set(id, { id, ext: ext.id, url: `${ext.baseUrl}layouts/${encodeURIComponent(id)}.json${ext.rev ? `?v=${encodeURIComponent(ext.rev)}` : ''}` });
+    }
+  }
+  return [...out.values()];
+}
+
+/** One factory layout record, read from its extension's file. */
+async function factoryLayout({ id, ext, url }) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${ext}/layouts/${id}.json: HTTP ${res.status}`);
+  const rec = await res.json();
+  if (!rec || typeof rec !== 'object' || !rec.tree) throw new Error(t('layouts.resetNoReply'));
+  return { ...rec, id, builtIn: true };
+}
+
+/** Put factory layouts into KV for every station; how many were put. */
+async function putFactoryLayouts(list) {
+  let n = 0;
+  for (const b of list) {
+    const rec = await factoryLayout(b);
+    layoutMap.set(b.id, rec); // known before the watch echoes it
+    storedJson.set(b.id, JSON.stringify(rec.tree));
+    await bus.kv.put(`layout/${b.id}`, rec);
+    n++;
+  }
+  if (n) layouts.val = sortLayouts();
+  return n;
+}
+
+let seeding = null;
+let seedAgain = false;
+/** Seed the factory layouts this show has never had (a layout already in KV is kept as it is). */
+function seedLayouts() {
+  if (seeding) return ((seedAgain = true), seeding);
+  seeding = (async () => {
+    do {
+      seedAgain = false;
+      try {
+        const seeded = new Set((await bus.kv.fetch(SEEDED_KEY).catch(() => null))?.seeded ?? []);
+        const fresh = [];
+        for (const b of builtIns()) {
+          if (seeded.has(b.id)) continue;
+          try {
+            if (!layoutMap.has(b.id)) await putFactoryLayouts([b]);
+            fresh.push(b.id);
+          } catch (err) {
+            console.warn(`[shell] factory layout ${b.ext}/${b.id}:`, err); // tried again at the next change
+          }
+        }
+        if (fresh.length) await bus.kv.put(SEEDED_KEY, { seeded: [...seeded, ...fresh].sort() });
+      } catch (err) {
+        console.warn('[shell] factory layouts:', err);
+      }
+    } while (seedAgain);
+    seeding = null;
+  })();
+  return seeding;
+}
+
+/** Put back every factory layout that was deleted (the ones still there keep their arrangement). */
 async function restoreBuiltInLayouts() {
   if (locked.val) return toast(t('layouts.lockedHint'), 'info');
   try {
-    const gone = (await builtIns()).filter((l) => l?.id && !layoutMap.has(l.id));
+    const gone = builtIns().filter((b) => !layoutMap.has(b.id));
     if (!gone.length) return toast(t('layouts.noneDeleted'), 'info');
-    for (const l of gone) await bus.request('hub/layout/reset', { id: l.id });
-    toast(t('layouts.restored', { n: gone.length }), 'ok');
+    toast(t('layouts.restored', { n: await putFactoryLayouts(gone) }), 'ok');
   } catch (err) {
     toast(t('layouts.resetFailed', { error: err.message }), 'error');
   }
 }
 
-/** Restore one built-in layout to the hub's embedded factory record, for every station. */
+/** The factory layout a layout record came from, while its extension is installed. */
+const factoryOf = (layout) => (layout?.builtIn ? builtIns().find((b) => b.id === layout.id) : undefined);
+
+/** Restore one layout to its extension's factory file, for every station. */
 async function resetBuiltInLayout(layout) {
-  if (locked.val || !layout.builtIn) return;
+  const factory = factoryOf(layout);
+  if (locked.val || !factory) return;
   flushSave();
   clearTimeout(saveTimer);
   savePending = null;
   try {
-    const rec = await bus.request('hub/layout/reset', { id: layout.id });
-    if (!rec || typeof rec !== 'object' || !rec.tree) throw new Error(t('layouts.resetNoReply'));
-    layoutMap.set(layout.id, rec);
-    storedJson.set(layout.id, JSON.stringify(rec.tree));
-    layouts.val = sortLayouts();
+    await putFactoryLayouts([factory]);
     if (presetId.val === layout.id) applyPreset(layout.id, { push: false });
-    toast(t('layouts.resetDone', { name: layoutName(rec) }), 'ok');
+    toast(t('layouts.resetDone', { name: layoutName(layoutMap.get(layout.id)) }), 'ok');
   } catch (err) {
     toast(t('layouts.resetFailed', { error: err.message }), 'error');
   }
@@ -572,7 +633,7 @@ function openLayoutMenu(anchor, layout, fromKeyboard = false) {
         },
       },
       { icon: 'copy', label: t('layouts.duplicate'), disabled: locked.val, onClick: () => saveAs(layout) },
-      ...(layout.builtIn ? [{ icon: 'reset', label: t('layouts.resetBuiltIn'), hold: true, disabled: locked.val, onClick: () => resetBuiltInLayout(layout) }] : []),
+      ...(factoryOf(layout) ? [{ icon: 'reset', label: t('layouts.resetBuiltIn'), hold: true, disabled: locked.val, onClick: () => resetBuiltInLayout(layout) }] : []),
       { icon: 'reset', label: t('layouts.restoreBuiltIns'), disabled: locked.val, onClick: () => restoreBuiltInLayouts() },
       '-',
       { icon: 'trash', label: t('layouts.delete'), hold: true, disabled: locked.val || layouts.val.length <= 1, onClick: () => deleteLayout(layout) },
@@ -799,12 +860,15 @@ setMode(mode.val);
 await mountWorkspace({
   engine,
   workspace: workspaceEl,
-  waitFor: [extensionsReady, layoutWatch.ready],
+  // A new show has no layout until the factory ones are in: seed them before the first one is shown.
+  waitFor: [Promise.all([extensionsReady, layoutWatch.ready]).then(seedLayouts)],
   registryEnabled: () => booted,
   onCatalogChange: syncOpenCommands,
   onLocaleChange: () => (document.title = t('app.title')),
 });
 booted = true;
+// An extension installed later brings its factory layouts.
+onExtensionsChange((_id, change) => change.manifest && seedLayouts());
 {
   const fromUrl = layoutFromUrl();
   if (fromUrl && !layoutMap.has(fromUrl)) toast(t('layouts.unknown', { id: fromUrl }), 'warn');

@@ -4,17 +4,17 @@
  * `[method, pathRegExp, handler]` and returns `handle(routes)` from `activate`; the hub sends
  * `{ method, path, query, headers, body }` and expects `{ status?, headers?, body?, redirect? }`.
  *
- * Pure (no bus, no DOM) so a Node backend and a browser panel can both import it. Errors thrown from a
- * handler become RFC7807 problem responses carrying the HTTP status in the body and headers, matching
- * what the hub's `/api` and the OGraf Server API already return.
+ * Pure (no bus), for Node backends. Errors thrown from a handler become RFC7807 problem responses carrying
+ * the HTTP status in the body and headers, matching what the hub's `/api` and the OGraf Server API already
+ * return.
  *
  * A handler may return `{ status, headers, redirect }` directly; any other return value is the body. The
  * request and the reply are JSON, so binary travels as base64 (`bodyBase64`) and this router converts it: a
  * binary request body arrives as a Uint8Array, and a Uint8Array body is sent as bytes.
  */
 import { httpStatus } from '../../public/codes.js';
-const toBase64 = (bytes) => (typeof Buffer !== 'undefined' ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64') : btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')));
-const fromBase64 = (text) => (typeof Buffer !== 'undefined' ? new Uint8Array(Buffer.from(text, 'base64')) : Uint8Array.from(atob(text), (c) => c.charCodeAt(0)));
+const toBase64 = (bytes) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+const fromBase64 = (text) => new Uint8Array(Buffer.from(text, 'base64'));
 
 /** A handler's result → the reply record. A handler may return a full record (`status` number, `headers`). */
 function reply(out) {

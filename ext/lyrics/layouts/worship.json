@@ -1,0 +1,100 @@
+{
+  "i18n": {
+    "sk": {
+      "name": "Bohoslužba"
+    }
+  },
+  "name": "Worship",
+  "order": 2,
+  "tree": {
+    "type": "split",
+    "id": "s12epz2",
+    "direction": "horizontal",
+    "ratio": 0.3,
+    "a": {
+      "type": "split",
+      "id": "sra81d",
+      "direction": "vertical",
+      "ratio": 0.5,
+      "a": {
+        "type": "pane",
+        "id": "pozc7f",
+        "tabs": [
+          {
+            "id": "tn7p75",
+            "panel": "rundown/rundown"
+          }
+        ],
+        "activePanel": "tn7p75"
+      },
+      "b": {
+        "type": "pane",
+        "id": "pqn8ss",
+        "tabs": [
+          {
+            "id": "tpmkb7",
+            "panel": "lyrics/songs"
+          },
+          {
+            "id": "tinsp1",
+            "panel": "shell/inspector"
+          }
+        ],
+        "activePanel": "tpmkb7"
+      }
+    },
+    "b": {
+      "type": "split",
+      "id": "s11h4xd",
+      "direction": "horizontal",
+      "ratio": 0.6,
+      "a": {
+        "type": "pane",
+        "id": "pu4ygn",
+        "tabs": [
+          {
+            "id": "tskoj5",
+            "panel": "lyrics/operator"
+          },
+          {
+            "id": "tt61o9",
+            "panel": "bible/operator"
+          }
+        ],
+        "activePanel": "tskoj5"
+      },
+      "b": {
+        "type": "split",
+        "id": "s10r3sf",
+        "direction": "vertical",
+        "ratio": 0.45,
+        "a": {
+          "type": "pane",
+          "id": "pwbfn6",
+          "tabs": [
+            {
+              "id": "tvybrd",
+              "panel": "shell/web",
+              "state": {
+                "url": "/ext/lyrics/output.html",
+                "aspect": true
+              }
+            }
+          ],
+          "activePanel": "tvybrd"
+        },
+        "b": {
+          "type": "pane",
+          "id": "pzfor9",
+          "tabs": [
+            {
+              "id": "txbhgp",
+              "panel": "shell/clock"
+            }
+          ],
+          "activePanel": "txbhgp"
+        }
+      }
+    }
+  }
+}

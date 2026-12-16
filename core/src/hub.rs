@@ -98,14 +98,6 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
         pers.register(d, Vec::new());
         pers.restore(d).await;
     }
-    if let Ok(Value::Object(layouts)) = serde_json::from_str::<Value>(crate::control::DEFAULT_LAYOUTS) {
-        for (id, layout) in layouts {
-            let key = format!("layout/{id}");
-            if kv.entry(&key).await.is_none() {
-                let _ = kv.put(&key, &layout).await;
-            }
-        }
-    }
     // The show clock first: backends and stations sample it as soon as they connect.
     // An agent at a remote site takes no part in the clock election (docs/MESH.md "Sites").
     let _clock = if cfg.remote() { None } else { Some(crate::clock::start(session.clone(), cfg.rank).await?) };

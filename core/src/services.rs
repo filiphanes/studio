@@ -39,13 +39,11 @@ pub fn http_status(code: &str) -> u16 {
 /// The bus code of an HTTP status, for an error that was born on the HTTP side (a file operation's).
 pub fn code_of_status(status: u16) -> &'static str {
     match status {
-        400 | 416 | 422 => "invalid",
+        400 => "invalid",
         403 => "read-only",
         404 => "not-found",
         409 => "exists",
         413 => "too-large",
-        503 => "offline",
-        504 => "timeout",
         _ => "failed",
     }
 }
@@ -75,9 +73,33 @@ impl std::fmt::Display for NotFound {
 
 impl std::error::Error for NotFound {}
 
+/// An error that sends no reply: the request is about something another session answers for (a backend another
+/// agent runs). Every agent receives a request and the first reply wins, so an error from an agent with nothing to
+/// do could beat the one that acts; with no reply here, the caller gets that agent's answer, or "no responders"
+/// when no agent has one.
+#[derive(Debug)]
+pub struct NotHere(pub String);
+
+impl std::fmt::Display for NotHere {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotHere {}
+
+/// The code of a `NotHere` failure: never sent (not in CODES).
+const NOT_HERE: &str = "not-here";
+
 impl From<anyhow::Error> for Failure {
     fn from(e: anyhow::Error) -> Self {
-        let code = if e.downcast_ref::<NotFound>().is_some() { "not-found" } else { "failed" };
+        let code = if e.downcast_ref::<NotFound>().is_some() {
+            "not-found"
+        } else if e.downcast_ref::<NotHere>().is_some() {
+            NOT_HERE
+        } else {
+            "failed"
+        };
         Failure::new(code, e.to_string())
     }
 }
@@ -149,6 +171,7 @@ async fn handle(query: Query, handler: Handler, own: String) {
     let reply_key = if req.key.contains('*') && !own.contains('*') { own } else { req.key.clone() };
     let _ = match handler(req).await {
         Ok(v) => query.reply(reply_key, v.to_string()).encoding(Encoding::APPLICATION_JSON).await,
+        Err(f) if f.code == NOT_HERE => return, // dropped unanswered: the query's final reply says so
         Err(f) => query.reply_err(json!({ "message": f.message, "code": f.code }).to_string()).encoding(Encoding::APPLICATION_JSON).await,
     };
 }

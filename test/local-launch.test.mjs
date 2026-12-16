@@ -174,6 +174,13 @@ test("this machine's launch list (config/agent/<name>) says which backends run h
   await until(async () => (await status('keeper')) === 'elsewhere' && !alive(keeper), { what: `keeper stopped\n${hub.log()}` });
   const again = await hub.running(bus, 'other');
   assert.notEqual(again, other, 'started afresh');
+  // A restart or kill of a backend this machine does not run gets no answer from it (the agent that runs it
+  // answers): with no other agent, no responders. Nothing starts here.
+  for (const op of ['restart', 'kill']) {
+    await assert.rejects(bus.request(`hub/ext/${op}`, 'keeper'), (err) => err.code === 'offline', `${op} of a backend run elsewhere`);
+  }
+  await wait(500);
+  assert.equal(await status('keeper'), 'elsewhere', 'the restart started nothing');
 
   // This machine's configuration of an extension goes over its manifest's, and a change restarts the backend.
   assert.equal(await bus.kv.fetch('other/tag'), 'manifest');

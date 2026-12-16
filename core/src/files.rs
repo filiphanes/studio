@@ -8,9 +8,7 @@
 //! does not have is answered from that agent too (`serve_remote`): streamed range by range, nothing kept here. A
 //! directory listing holds every agent's entries (`remote_lists`): one only another agent has carries its `agent`. A
 //! delete or rename of a file is sent to every agent (`forward`, `bus_change`), so the copies of that version follow,
-//! and the folders `config/files` names in `pull` are kept copied from the other agents (`follow_pulls`). A client
-//! without HTTP (an engine) writes with a `put` on `@files/<agent>`: the bytes as the payload, `{ op: "put", path }`
-//! as the attachment, written like an HTTP PUT (`write_in`).
+//! and the folders `config/files` names in `pull` are kept copied from the other agents (`follow_pulls`).
 use crate::events::{self, Event};
 use crate::ext::Manager;
 use crate::warn;
@@ -302,8 +300,8 @@ fn valid_name(name: &str) -> bool {
     !(name.is_empty() || name == "." || name == ".." || name.starts_with('.') || RENAME_BAD.is_match(name) || name.len() > 255)
 }
 
-/// Writes an upload (HTTP PUT, or a `put` on `@files/<agent>`): into a hidden file beside its place, given the show
-/// clock's time, then renamed into place and announced.
+/// Writes an upload (HTTP PUT): into a hidden file beside its place, given the show clock's time, then renamed into
+/// place and announced.
 #[allow(clippy::too_many_arguments)]
 async fn write_in(root: &Path, ext: &Manager, hashes: &Hashes, session: &zenoh::Session, max_bytes: u64, ns: &str, rel: &str, body: Body) -> Result<Value, FileError> {
     let (abs, clean) = resolve_in(root, ext, ns, rel)?;
@@ -663,9 +661,6 @@ impl FileStore {
     /// the reserve free on this disk. Nothing is deleted. Returns what did not fit.
     async fn pull_folder(&self, folder: &str) -> Short {
         let mut short = Short::default();
-        if self.agent.get().is_none() {
-            return short; // before serve_bus: another agent's listing cannot be told from this one's
-        }
         let (ns, dir) = folder.split_once('/').unwrap_or((folder, ""));
         let mut newest: std::collections::BTreeMap<String, (String, u64, u64)> = std::collections::BTreeMap::new();
         let mut dirs = vec![(dir.to_string(), 0usize)];
@@ -830,30 +825,12 @@ impl FileStore {
         let zid = self.session.zid().to_string();
         let session = self.session.clone();
         let own = key.clone();
-        let max = self.max_bytes;
         let q = self
             .session
             .declare_queryable(&key)
             .callback(move |query| {
                 let (root, ext, hashes, own, zid, session) = (root.clone(), ext.clone(), hashes.clone(), own.clone(), zid.clone(), session.clone());
                 tokio::spawn(async move {
-                    // A write: the bytes are the payload, `{ op: "put", path }` the attachment.
-                    let put = query.attachment().and_then(|a| serde_json::from_slice::<Value>(&a.to_bytes()).ok()).filter(|a| a["op"] == "put");
-                    if let Some(put) = put {
-                        let path = put["path"].as_str().unwrap_or_default().to_string();
-                        let (ns, rel) = path.split_once('/').unwrap_or((path.as_str(), ""));
-                        let bytes = query.payload().map(|p| p.to_bytes().into_owned()).unwrap_or_default();
-                        let answer = if bytes.len() as u64 > max {
-                            Err(ferr(413, format!("file larger than {max} bytes")))
-                        } else {
-                            write_in(&root, &ext, &hashes, &session, max, ns, rel, Body::from(bytes)).await
-                        };
-                        let _ = match answer {
-                            Ok(reply) => query.reply(&own, reply.to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
-                            Err(e) => query.reply_err(json!({ "message": e.1, "code": crate::services::code_of_status(e.0) }).to_string()).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
-                        };
-                        return;
-                    }
                     let req = query.payload().and_then(|p| serde_json::from_slice::<Value>(&p.to_bytes()).ok()).unwrap_or(Value::Null);
                     if req.get("op").is_some() {
                         let answer = tokio::task::spawn_blocking(move || bus_change(&root, &ext, &req)).await.unwrap_or_else(|e| Err(ferr(500, e.to_string())));

@@ -13,7 +13,7 @@ isolated `gst::Pipeline`s on one shared `SystemClock`, base time and GL display/
 manifest's `config.node` names another (one key chunk). Its keys are `gst/<node>/…` on the bus. This document, like
 the engine's code and playout's, writes them node-relative: `gst/producer/<id>` is `gst/main/producer/<id>` on node
 `main`, `gst/status` is `gst/main/status`, `set/gst/<key>` is `set/gst/main/<key>`, and the WHEP queryables are
-`gst/<node>/@webrtc/offer|close`. Playout drives the node named in `config/playout` (`{ "node": "video-a" }`). Two
+`gst/<node>/@webrtc/offer|close`. Playout drives the node named in `config/playout/node` (`"video-a"`). Two
 machines run two engines under two names: each machine's launch list names its engine
 (`config/agent/video-b` = `{ "launch": ["gst"], "config": { "gst": { "node": "video-b" } } }`, over the manifest's
 `config`; the agent restarts the engine when it changes). See "Running as a service" for an engine outside the agent.

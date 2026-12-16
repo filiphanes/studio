@@ -109,6 +109,7 @@ export function extensionInfo(id) {
     outputs: list(man.outputs),
     i18n: man.i18n ?? null,
     locales: list(man.locales),
+    layouts: list(man.layouts),
     baseUrl: baseUrl(id),
   };
 }
@@ -141,7 +142,7 @@ export function extensionPanels() {
         extension: ext.id,
         group: extensionTitle(ext.id),
         // What the operator does with it (operate, browse, inspect, monitor, sequence, configure, system): the
-        // picker groups by it, across extensions (`export const role` in the module, read by the hub).
+        // panel's hint in the picker, which groups panels by extension (`export const role` in the module, read by the hub).
         role: typeof p.role === 'string' ? p.role : null,
         icon: p.icon ?? null,
         title: ownText(`panels.${p.id}`, ext.id) ?? p.id,

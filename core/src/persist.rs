@@ -7,8 +7,9 @@
 //! keymap/<command id> is the operator's key override for one command ([combo], [] unbinds it).
 //! channel/<ext>/<id> are the channels operators create: user configuration, so they persist like config.
 //!
-//! Files: `<ext>.cbor` holds `<ext>/…`, `config/<ext>/…` and `channel/<ext>/…`; `core.cbor` holds `layout/…`,
-//! `keymap/…`, `timer/…` and `config/ext/…` (see `owner`). Each is a CBOR sequence (see cbor.rs): a snapshot of
+//! Files: `<ext>.cbor` holds `<ext>/…`, `config/<ext>/…` and `channel/<ext>/…`; `core.cbor` holds every other key
+//! of a core domain: `layout/…`, `keymap/…`, `timer/…`, `palette/…`, `catalog/…` and the core's `config/…`
+//! (`config/ext/…`, `config/agent/…`, `config/domain/…`, `config/hub/…`, `config/files`; see `owner`). Each is a CBOR sequence (see cbor.rs): a snapshot of
 //! the owner's entries, then a log of changes appended at most once per `save_every` (the latest value of each
 //! key that changed, so a fader moved a hundred times costs one entry). A file whose log outgrows its live data
 //! is rewritten (compacted) atomically, and so is one whose stale log is over a quarter of its live data on a clean
@@ -34,12 +35,12 @@
 //! other replicas instead of reviving what they deleted and forgot; but only when another hub answers within a few
 //! seconds of the start, since otherwise the files are the only copy. Without replication they are always restored.
 //!
-//! A file of another format is moved aside (<owner>.cbor.v<format>, or .bad when it is not a state file), and so
-//! is a data/state.json from before (state.json.v<format>): the hub starts without that state.
+//! A file of another format is moved aside (<owner>.cbor.v<format>, or .bad when it is not a state file): the hub
+//! starts without that state.
 use crate::cbor;
 use crate::keyexpr::{covers, is_valid_kv_key};
 use crate::kv::Kv;
-use crate::manifest::is_valid_id;
+use crate::manifest::{is_reserved, is_valid_id};
 use crate::payload::as_json;
 use crate::{info, warn};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -50,7 +51,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use zenoh::sample::SampleKind;
 use zenoh::time::{NTP64, Timestamp, TimestampId};
 
-pub const CORE_PERSIST: [&str; 6] = ["layout/", "config/", "channel/", "timer/", "keymap/", "catalog/"];
+/// The core domains that are saved: every one but `ext/` (each agent's live status records, written again at start).
+pub const CORE_PERSIST: [&str; 7] = ["layout/", "config/", "channel/", "timer/", "keymap/", "palette/", "catalog/"];
 pub const FORMAT: u64 = 4;
 const CORE_FILE: &str = "core";
 /// A log may grow to twice the live data plus this before its file is compacted.
@@ -104,19 +106,20 @@ pub fn persisted(key: &str, exts: &HashMap<String, Vec<String>>) -> bool {
     }
 }
 
-/// The file a key is saved in: its extension's (`<ext>/…`, `config/<ext>/…`, `channel/<ext>/…`), else core's
-/// (`layout/`, `keymap/`, `timer/`, and `config/ext/<id>`, which turns an extension on or off).
+/// The file a key is saved in: its extension's (`<ext>/…`, `config/<ext>/…`, `channel/<ext>/…`), else core's. A
+/// reserved name is never an extension's (manifest.rs `is_reserved`), so `config/agent/…`, `config/ext/…` and every
+/// other core domain stay in core's file.
 pub fn owner(key: &str) -> &str {
     let mut parts = key.split('/');
-    match parts.next().unwrap_or("") {
-        first @ ("config" | "channel") => match (parts.next(), parts.next()) {
-            (Some(id), Some(_)) if is_valid_id(id) && !(first == "config" && id == "ext") => id,
+    let first = parts.next().unwrap_or("");
+    let ext = match first {
+        "config" | "channel" => match (parts.next(), parts.next()) {
+            (Some(id), Some(_)) => id,
             _ => CORE_FILE,
         },
-        "layout" | "timer" | "keymap" => CORE_FILE,
-        id if is_valid_id(id) => id,
-        _ => CORE_FILE,
-    }
+        id => id,
+    };
+    if is_valid_id(ext) && !is_reserved(ext) { ext } else { CORE_FILE }
 }
 
 /// A stored value as JSON text for the KV: kept as it is when it parses, else as_json's reading of it.
@@ -327,7 +330,6 @@ impl Persist {
 
     /// Reads data/state/ and restores the core prefixes into the KV.
     pub async fn load(&self) {
-        self.set_aside_legacy();
         let mut files: Vec<PathBuf> = match std::fs::read_dir(&self.dir) {
             Ok(rd) => rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "cbor")).collect(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -434,19 +436,6 @@ impl Persist {
         let ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
         if let Err(e) = write_atomic(&self.dir.join(ALIVE_FILE), ms.to_string().as_bytes()) {
             warn!("could not write {}: {e}", self.dir.join(ALIVE_FILE).display());
-        }
-    }
-
-    /// A data/state.json (the format before per-owner files) is not read: it is moved aside.
-    fn set_aside_legacy(&self) {
-        let Some(data) = self.dir.parent() else { return };
-        let old = data.join("state.json");
-        let Ok(raw) = std::fs::read(&old) else { return };
-        let format = serde_json::from_slice::<serde_json::Value>(&raw).ok().and_then(|d| d.get("format").and_then(serde_json::Value::as_u64)).unwrap_or(1);
-        let aside = old.with_extension(format!("json.v{format}"));
-        match std::fs::rename(&old, &aside) {
-            Ok(()) => warn!("{} is format {format}, not {FORMAT}: moved to {}, starting without it", old.display(), aside.display()),
-            Err(e) => warn!("{} is format {format}, not {FORMAT}, and could not be moved aside: {e}", old.display()),
         }
     }
 
@@ -823,6 +812,8 @@ mod tests {
         exts.insert("media".to_string(), vec!["media/*/live".to_string()]);
         exts.insert("lyrics".to_string(), vec![]);
         assert!(persisted("layout/worship", &exts));
+        assert!(persisted("palette/colors", &exts), "the operators' colour palette");
+        assert!(!persisted("ext/media/agent-a", &exts), "an agent's status record");
         assert!(persisted("config/ext/media", &exts));
         assert!(persisted("media/main/file", &exts));
         assert!(!persisted("media/main/live", &exts));
@@ -844,6 +835,12 @@ mod tests {
         assert_eq!(owner("channel/playout/channel-1"), "playout");
         assert_eq!(owner("dmx/cue/1/1.5"), "dmx");
         assert_eq!(owner("config/.x/y"), "core");
+        // The core's own names are never an extension's file.
+        assert_eq!(owner("config/agent/video-a"), "core");
+        assert_eq!(owner("config/domain/media"), "core");
+        assert_eq!(owner("config/hub/dev"), "core");
+        assert_eq!(owner("catalog/lyrics"), "core");
+        assert_eq!(owner("palette/colors"), "core");
     }
 
     #[test]

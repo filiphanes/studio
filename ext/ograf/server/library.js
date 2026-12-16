@@ -1,8 +1,8 @@
 /**
  * The graphics library: every *.ograf.json under the graphics roots (files/ograf/graphics and
  * files/ograf/paper-shaders), rescanned when files change, plus the manifest helpers the operations need
- * (defaults, action durations, adopting a returned state). `hidden` is the Server API's DELETE state (KV
- * config/ograf/hidden; the Graphics panel's Delete); `names` the operator's names for graphics (KV config/ograf/names,
+ * (defaults, action durations, adopting a returned state). `hidden` is the Server API's DELETE state (the parameter
+ * ograf/hidden; the Graphics panel's Delete); `names` the operator's names for graphics (the parameter ograf/names,
  * the panel's Rename). The manifest stays what its file says; `nameOf(g)` is the name to show everywhere.
  */
 import fs from 'node:fs';
@@ -36,7 +36,7 @@ export function createLibrary(ctx, og) {
   /** id → { manifest, presets, baseUrl, file, abs, mtime, birthtime } */
   const graphics = new Map();
   const hidden = new Set(); // graphics deleted through the Server API: hidden and unloadable
-  const names = new Map(); // id → the name the operator gave it (config/ograf/names)
+  const names = new Map(); // id → the name the operator gave it (ograf/names)
   /** The name a graphic shows: the operator's, else its manifest's, else its id. */
   const nameOf = (g) => names.get(g.manifest.id) || g.manifest.name || g.manifest.id;
 
@@ -222,7 +222,7 @@ export function createLibrary(ctx, og) {
   }
 
 
-  // `hidden` follows config/ograf/hidden; the library is rescanned when graphics change: uploads and API writes
+  // `hidden` and `names` follow their parameters (ograf/hidden, ograf/names); the library is rescanned when graphics change: uploads and API writes
   // (file events), or files copied in by hand (fs watch).
   const offs = [];
   let rescanTimer = null;
@@ -232,13 +232,13 @@ export function createLibrary(ctx, og) {
   };
   async function startLibrary() {
     offs.push(
-      kv.watch('config/ograf/hidden', (_k, v) => {
+      kv.watch('ograf/hidden', (_k, v) => {
         hidden.clear();
         for (const id of Array.isArray(v) ? v : []) hidden.add(id);
         ctx.events.emit('graphics');
         ctx.events.emit('presets'); // a hidden graphic's factory presets leave the list
       }),
-      kv.watch('config/ograf/names', (_k, v) => {
+      kv.watch('ograf/names', (_k, v) => {
         names.clear();
         for (const [id, name] of Object.entries(v && typeof v === 'object' && !Array.isArray(v) ? v : {})) if (typeof name === 'string' && name.trim()) names.set(id, name.trim());
         ctx.events.emit('graphics');

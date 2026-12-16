@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct LaunchSpec {
-    pub runtime: &'static str,
     pub path: PathBuf,
     pub args: Vec<String>,
     /// The script or executable inside the extension (never served over HTTP).
@@ -90,7 +89,7 @@ pub fn resolve_backend(cfg: &Config, dir: &Path, backend: &Value) -> Result<Laun
             .ok_or_else(|| anyhow!("no backend command for {}-{}", goos(), goarch()))?,
         _ => bail!(r#""backend.command" must be a string or a map of platforms"#),
     };
-    let mut spec = LaunchSpec { runtime: "exec", path: PathBuf::new(), args, entry: PathBuf::new() };
+    let mut spec = LaunchSpec { path: PathBuf::new(), args, entry: PathBuf::new() };
     if command.contains('/') || command.contains('\\') {
         let mut abs = inside(dir, &command)?;
         if cfg!(windows) && abs.extension().is_none() && abs.with_extension("exe").exists() {
@@ -123,9 +122,9 @@ fn script_spec(cfg: &Config, dir: &Path, entry: &str, args: Vec<String>) -> Resu
         let host = cfg.root.join("sdk").join("node").join("host.js");
         let mut a = vec![host.to_string_lossy().into_owned()];
         a.extend(args);
-        return Ok(LaunchSpec { runtime: "node", path: node, args: a, entry: abs });
+        return Ok(LaunchSpec { path: node, args: a, entry: abs });
     }
-    Ok(LaunchSpec { runtime: "exec", path: abs.clone(), args, entry: abs })
+    Ok(LaunchSpec { path: abs.clone(), args, entry: abs })
 }
 
 fn which(name: &str) -> Option<PathBuf> {
@@ -153,10 +152,9 @@ pub fn find_node(configured: Option<&str>) -> Result<PathBuf> {
     let name = if cfg!(windows) { "node.exe" } else { "node" };
     if let Ok(exe) = std::env::current_exe() {
         if let Some(d) = exe.parent() {
-            for p in [d.join(name), d.join("node").join("bin").join(name), d.join("node").join(name)] {
-                if p.is_file() {
-                    return Ok(p);
-                }
+            let p = d.join(name); // a node shipped beside the executable
+            if p.is_file() {
+                return Ok(p);
             }
         }
     }

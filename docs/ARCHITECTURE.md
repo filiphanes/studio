@@ -30,7 +30,7 @@ Studio Hub is a show-control hub for live productions on a local network, such a
    - a backend: a supervised process, either Node or any executable;
    - panels in `panels/*.js`, which are plain ES modules;
    - output pages, used as OBS/vMix browser sources;
-   - commands, a schema for its KV properties, events, translations in `locales/`, HTTP mounts, and `contributes` entries that plug into other extensions.
+   - commands, a schema for its KV properties, events, translations in `locales/`, factory layouts in `layouts/` (the shell seeds them into `layout/<id>` once per show), HTTP mounts, and `contributes` entries that plug into other extensions.
 3. **UI** ([public/](../public/)): plain ES2024 with no build step. [importmap.json](../public/importmap.json) maps `@studio/*` and VanJS. The main pieces:
    - [layout-engine.js](../public/layout-engine.js): a tiling and docking window manager built on a split tree;
    - [shell.js](../public/shell.js): the system bar and layout URLs;
@@ -79,7 +79,7 @@ The manifest schema declares each key. Every key has one writer, its owner (docs
 
 ## Live video: playout and gst
 
-- **playout** (Node) holds the operator state: inputs, layers, takes, transitions, tally and audio. From that state it derives three kinds of record for one engine node (`<node>` is `main` unless `config/playout` names another):
+- **playout** (Node) holds the operator state: inputs, layers, takes, transitions, tally and audio. From that state it derives three kinds of record for one engine node (`<node>` is `main` unless `config/playout/node` names another):
   - `gst/<node>/producer/*`: source pipelines;
   - `gst/<node>/channel/*`: a `glvideomixer` stage whose layer branches can be added and removed while it runs;
   - `gst/<node>/consumer/*`: output pipelines or screen windows.
@@ -104,4 +104,4 @@ The release tool (`core/release`, Rust; `cargo rel`) packs the app into one exec
 - State is the source of truth; commands only change it.
 - High-rate data is never written to disk.
 - The hub assumes a trusted LAN and has no authentication.
-- No migrations: when a key or format changes, it changes everywhere. A state file of another format (or a `data/state.json` from before) is moved aside and the hub starts without it.
+- No migrations: when a key or format changes, it changes everywhere. A state file of another format is moved aside and the hub starts without it.

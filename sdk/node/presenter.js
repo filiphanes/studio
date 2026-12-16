@@ -25,16 +25,11 @@
 export async function createPresenter({ bus, kv, params, commands, warn = console.warn, id, idle = {}, onUpdate, derive, blank: hasBlank = true, step, clear }) {
   const kvKey = `${id}/live`;
   const blankKey = `${id}/blank`;
-  const restored = await Promise.resolve(kv.get(kvKey)).catch(() => null); // the stored record, before the replay
+  const saved = await Promise.resolve(kv.get(kvKey)).catch(() => null); // the stored record, before the replay
   const withDerived = (rec) => (derive ? { ...rec, ...derive(rec) } : rec);
-  const saved = (restored && 'value' in restored && 'revision' in restored ? restored.value : restored) ?? null;
   let live = withDerived({ ...idle, blank: false, ...(saved ?? {}) });
   const offs = [];
   const setBlank = (value) => (hasBlank ? params.set(blankKey, !!value) : p.update({ blank: !!value }));
-  // The saved record may lack derived fields `derive` adds now (it changed since the save): complete it once.
-  if (saved && derive && JSON.stringify(withDerived(saved)) !== JSON.stringify(saved)) {
-    params.set(kvKey, live).catch((err) => warn(`${kvKey}: ${err.message}`));
-  }
 
   const p = {
     get live() {

@@ -286,11 +286,11 @@ fn main() {
             std::process::exit(2);
         }
     }
-    if !keyexpr::is_key_chunk(&cfg.name) || cfg.name.contains('.') || cfg.name.starts_with('@') {
+    if !keyexpr::is_key_chunk(&cfg.name) || cfg.name.contains('.') {
         error!("invalid --name {:?}: one key chunk", cfg.name);
         std::process::exit(2);
     }
-    if !keyexpr::is_key_chunk(&cfg.site) || cfg.site.starts_with('@') {
+    if !keyexpr::is_key_chunk(&cfg.site) {
         error!("invalid --site {:?}: one key chunk", cfg.site);
         std::process::exit(2);
     }

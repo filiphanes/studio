@@ -23,6 +23,7 @@ const sk = read('locales/sk.json');
 
 /** Every key: pattern → [readOnly, persist]. */
 const KEYS = {
+  'config/playout/node': [false, true],
   'channel/playout/*': [false, true],
   'playout/*/layer/*/producer': [false, true],
   'playout/*/layer/*/next': [false, true],
@@ -120,7 +121,7 @@ test('manifest: commands, events and streams', () => {
   assert.deepEqual(manifest.events.stinger.data.required, ['channel', 'state', 'file']);
   assert.deepEqual(manifest.properties['playout/*/stinger'].required, ['file']);
   const kinds = schemaEntries([manifest]).reduce((acc, e) => ({ ...acc, [e.kind]: (acc[e.kind] ?? 0) + 1 }), {});
-  assert.deepEqual(kinds, { kv: 31, command: 9, event: 4, bus: 2 });
+  assert.deepEqual(kinds, { kv: 32, command: 9, event: 4, bus: 2 });
 });
 
 test('schemas: no oneOf/anyOf anywhere; a union is one object with a type enum', () => {

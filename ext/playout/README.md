@@ -5,8 +5,8 @@ A playout and mixing server in the CasparCG mould, native to Studio Hub. Its sta
 (`ext/gst`) runs, and reads back only their `status` key. Switchers are not a separate extension: they are ways of
 operating playout layers. This file is the contract and describes what is built.
 
-**The engine node.** Playout drives one gst node, the one named by the `config/playout` document
-(`{ "node": "video-a" }`, `main` unless set), read when the backend starts. The engine's keys are `gst/<node>/…` on
+**The engine node.** Playout drives one gst node, the one named by the `config/playout/node` document
+(`"video-a"`, `main` unless set), read when the backend starts. The engine's keys are `gst/<node>/…` on
 the bus; this document and the code name them node-relative (`gst/producer/<id>`, `gst/status`), and `node.js`
 maps them at the backend's edge and in the panels. Targeting several nodes per channel (1+1 redundancy,
 docs/MESH.md "Several instances") is not built yet.
@@ -120,7 +120,7 @@ channel pickers filled) or the input record with the devices of `gst/devices`; w
 | `overlay.html` | the transparent multiview overlay page: labels, tally borders, meters and the hub clock |
 | `view.html` | the per-channel output page: a full-viewport muted autoplay video over WHEP |
 | `easing.js`, `audio.js` | the 41 tween easings and the audio contract |
-| `node.js` | the engine node from `config/playout`; maps node-relative `gst/…` keys to `gst/<node>/…` (backend and panels) |
+| `node.js` | the engine node from `config/playout/node`; maps node-relative `gst/…` keys to `gst/<node>/…` (backend and panels) |
 | `engine-notice.js` | the Inputs/Outputs notice when the engine is not running or renders in software (`ext/gst/<agent>`, `gst/status`) |
 | `selection.js` | the item selection shared by the panels: an input, a channel, an output, a layer or a channel's master |
 | `panels/` | `layers`, `switcher`, `multiview`, `audio`, `inputs`, `outputs`, `channels`, `inspector` |

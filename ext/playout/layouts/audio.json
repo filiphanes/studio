@@ -1,0 +1,71 @@
+{
+  "i18n": {
+    "sk": {
+      "name": "Zvuk"
+    }
+  },
+  "name": "Audio",
+  "order": 4,
+  "tree": {
+    "type": "split",
+    "id": "au-root",
+    "direction": "horizontal",
+    "ratio": 0.7,
+    "a": {
+      "type": "split",
+      "id": "au-left",
+      "direction": "vertical",
+      "ratio": 0.42,
+      "a": {
+        "type": "pane",
+        "id": "au-mv",
+        "tabs": [
+          {
+            "id": "au-mv-t0",
+            "panel": "playout/multiview"
+          }
+        ],
+        "activePanel": "au-mv-t0"
+      },
+      "b": {
+        "type": "pane",
+        "id": "au-mix",
+        "tabs": [
+          {
+            "id": "au-mix-t0",
+            "panel": "playout/audio"
+          }
+        ],
+        "activePanel": "au-mix-t0"
+      }
+    },
+    "b": {
+      "type": "split",
+      "id": "au-right",
+      "direction": "vertical",
+      "ratio": 0.62,
+      "a": {
+        "type": "pane",
+        "id": "au-insp",
+        "tabs": [
+          {
+            "id": "au-insp-t0",
+            "panel": "shell/inspector"
+          }
+        ],
+        "activePanel": "au-insp-t0"
+      },
+      "b": {
+        "type": "pane",
+        "id": "au-clock",
+        "tabs": [
+          {
+            "id": "au-clock-t0",
+            "panel": "shell/clock"
+          }
+        ],
+        "activePanel": "au-clock-t0"
+      }
+    }
+  }
+}

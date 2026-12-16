@@ -398,10 +398,15 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   await page.eval(`studio.engine.splitPane(${JSON.stringify(afterClose.id)}, 'horizontal')`);
   assert.equal(await page.eval(`studio.engine.getTree().type`), 'split', 'splitPane works after unlock');
 
-  // Built-in layouts can be restored from the hub's embedded factory record. The context menu item uses the
-  // hub.layout.reset service; the reply is the factory record and KV is left with that record for every station.
+  // Factory layouts are files of their extensions (ext/playout/layouts/td-desk.json), which the shell seeded once
+  // into KV and remembers in config/shell/layouts. The context menu's reset reads the file again and puts it back
+  // for every station.
   const desk = await bus.kv.fetch('layout/td-desk');
   assert.equal(desk?.builtIn, true, 'td-desk is a built-in layout');
+  const factoryDesk = JSON.parse(await fsp.readFile(path.join(ROOT, 'ext', 'playout', 'layouts', 'td-desk.json'), 'utf8'));
+  assert.deepEqual(desk.tree, factoryDesk.tree, 'seeded from the extension\'s file');
+  const { seeded } = await bus.kv.fetch('config/shell/layouts');
+  for (const id of ['td-desk', 'worship', 'graphics', 'audio', 'engineering', 'lighting']) assert.ok(seeded.includes(id), `${id} seeded`);
   await bus.kv.put('layout/td-desk', {
     ...desk,
     name: 'Broken desk',

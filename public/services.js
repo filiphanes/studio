@@ -101,19 +101,9 @@ const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b)
 
 /**
  * The session's Zenoh ID, the service instance id (the hub's own service is `svc/studio-agent/<session zid>`
- * too). info() may be sync or async; a session without one keeps a random id.
+ * too). Every session is the native one (zenoh-native/session.js), whose info() is synchronous.
  */
-export async function sessionZid(session) {
-  try {
-    const info = session?.info?.();
-    const resolved = info && typeof info.then === 'function' ? await info : info;
-    const zid = resolved?.zid?.();
-    if (zid != null) return String(zid);
-  } catch {
-    /* no id */
-  }
-  return randomId();
-}
+export const sessionZid = (session) => String(session.info().zid());
 
 export class Services {
   constructor({ name, deferred = false }) {

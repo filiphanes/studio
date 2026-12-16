@@ -413,10 +413,7 @@ impl Manager {
     }
 
     fn on_config_change(&self, key: &str, value: &[u8], deleted: bool) -> Option<String> {
-        let id = key.strip_prefix("config/ext/")?;
-        if id.is_empty() || id.contains('/') {
-            return None;
-        }
+        let id = key.strip_prefix("config/ext/")?; // the watch is on config/ext/*: one non-empty chunk
         let enabled = if deleted { None } else { serde_json::from_slice::<Value>(value).ok().and_then(|v| v.get("enabled").and_then(Value::as_bool)) };
         let ext = self.exts.lock().unwrap().get(id).cloned()?;
         let mut st = ext.st.lock().unwrap();
@@ -747,6 +744,10 @@ impl Manager {
         if !enabled {
             anyhow::bail!("{id:?} is disabled");
         }
+        // Another agent runs it, or none does here (a remote site, the launch list): that agent answers.
+        if !self.runs_here(id) {
+            return Err(crate::services::NotHere(format!("{id:?} does not run on this machine")).into());
+        }
         let _op = ext.op.lock().await;
         if let Some(s) = ext.st.lock().unwrap().sup.clone() {
             s.reset_backoff();
@@ -759,6 +760,9 @@ impl Manager {
     /// SIGKILLs the backend to simulate a hard driver crash.
     pub fn kill(&self, id: &str) -> anyhow::Result<()> {
         let ext = self.get(id)?;
+        if !self.runs_here(id) {
+            return Err(crate::services::NotHere(format!("{id:?} does not run on this machine")).into());
+        }
         let sup = ext.st.lock().unwrap().sup.clone();
         match sup {
             Some(s) if s.running() => {
@@ -964,10 +968,10 @@ impl Manager {
         let config = self.launch.read().unwrap().config(&ext.id, man.field("config"));
         let info = json!({
             "id": ext.id, "name": man.name(&ext.id), "version": man.version(),
-            "dir": dir, "backendPath": spec.entry, "runtime": spec.runtime, "config": config,
-            "i18n": man.field("i18n"), "locales": manifest::locale_langs(&dir),
+            "dir": dir, "backendPath": spec.entry, "config": config,
         });
-        let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !k.starts_with("STUDIO_EXTENSION")).collect();
+        // The hub's own environment, with these over it (a later pair wins in Command::envs).
+        let mut env: Vec<(String, String)> = std::env::vars().collect();
         let c = &self.cfg;
         env.extend([
             ("STUDIO_EXTENSION".into(), info.to_string()),
@@ -1089,9 +1093,6 @@ impl Manager {
     ///   twin) and adopts it;
     /// - an adopted one runs: the newcomer is a duplicate and is asked to stop.
     async fn on_run_token(&self, id: &str, pid: u32) {
-        if self.cfg.remote() {
-            return;
-        }
         let Some(ext) = self.exts.lock().unwrap().get(id).cloned() else { return };
         let _op = ext.op.lock().await;
         let live = self.running.lock().unwrap().get(id).is_some_and(|pids| pids.contains(&pid));

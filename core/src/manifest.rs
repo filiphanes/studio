@@ -8,6 +8,10 @@
 //!   contributes { "<ext>.<point>": { "<id>": { … } } }                         what it offers another extension
 //!   backend, http, config, i18n, enabled (absent = on), files { managed }
 //!
+//! The resolved manifest (`resolved`, what the catalog carries) adds what the folder holds: `panels` (the panels/
+//! scan), `locales` (the locales/*.json languages) and `layouts` (the layouts/*.json ids: the extension's factory
+//! layouts, which the shell puts in `layout/<id>`).
+//!
 //! Keys and patterns are key expressions ("lyrics/index", "media/*/live"). Persistence is not opt-in: every KV
 //! key under the extension's own id prefix is saved unless its property schema says `"persist": false`.
 use crate::keyexpr::{is_key_chunk, is_valid_key};
@@ -18,11 +22,12 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 /// The top-level namespaces the core owns: an extension id is its own top-level namespace (<id>/… keys, its
-/// domain's storage, files/<id>, event/<id>/…), so it may not be a core domain or a reserved namespace
-/// (docs/MESH.md "Rule 2") or one of these.
-const RESERVED: [&str; 25] = [
-    "bus", "catalog", "channel", "clock", "command", "config", "domain", "event", "ext", "files", "hub", "keymap", "kv", "layout", "lead", "node", "palette", "panel",
-    "presence", "run", "set", "shared", "studio", "svc", "timer",
+/// domain's storage, files/<id>, event/<id>/…, config/<id>/…, data/state/<id>.cbor), so it may not be a core domain
+/// or a reserved namespace (docs/MESH.md "Rule 2") or one of these: `agent` names the launch lists
+/// (`config/agent/<name>`), `core` the core's state file.
+const RESERVED: [&str; 27] = [
+    "agent", "bus", "catalog", "channel", "clock", "command", "config", "core", "domain", "event", "ext", "files", "hub", "keymap", "kv", "layout", "lead", "node",
+    "palette", "panel", "presence", "run", "set", "shared", "studio", "svc", "timer",
 ];
 
 static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[a-z0-9][a-z0-9_-]{0,63}$").unwrap());
@@ -36,6 +41,11 @@ const COMMAND_MEMBERS: [&str; 8] = ["input", "output", "keys", "scope", "safe", 
 
 pub fn is_valid_id(id: &str) -> bool {
     ID_RE.is_match(id)
+}
+
+/// A name the core keeps for itself, which no extension may take.
+pub fn is_reserved(id: &str) -> bool {
+    RESERVED.contains(&id.to_ascii_lowercase().as_str())
 }
 
 #[derive(Clone, Debug, Default)]
@@ -78,7 +88,7 @@ pub fn read_manifest(dir_path: &Path, dir_name: &str) -> anyhow::Result<Read> {
     if !is_valid_id(&id) {
         anyhow::bail!("invalid extension id {id:?} (use letters, digits, - and _)");
     }
-    if RESERVED.contains(&id.to_ascii_lowercase().as_str()) {
+    if is_reserved(&id) {
         anyhow::bail!("extension id {id:?} is reserved for the core (it is a top-level key namespace)");
     }
     let mut m = Manifest { doc, ..Default::default() };
@@ -392,19 +402,30 @@ pub fn resolved(dir: &Path, man: &Manifest) -> Option<Map<String, Value>> {
     let mut doc: Map<String, Value> = serde_json::from_slice(&raw).ok()?;
     doc.insert("panels".into(), Value::Array(man.panels(dir)));
     doc.insert("locales".into(), json!(locale_langs(dir)));
+    doc.insert("layouts".into(), json!(layout_ids(dir)));
     Some(doc)
 }
 
-/// An extension's catalogs are its locales/*.json files, the file name being the language.
-pub fn locale_langs(dir_path: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(dir_path.join("locales")) else { return Vec::new() };
+/// The names of `<sub>/*.json` files that `valid` accepts, without the extension, sorted.
+fn json_names(dir_path: &Path, sub: &str, valid: impl Fn(&str) -> bool) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir_path.join(sub)) else { return Vec::new() };
     let set: BTreeSet<String> = entries
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().map(|t| !t.is_dir()).unwrap_or(false))
         .filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".json").map(String::from))
-        .filter(|l| LOCALE_RE.is_match(l))
+        .filter(|n| valid(n))
         .collect();
     set.into_iter().collect()
+}
+
+/// An extension's catalogs are its locales/*.json files, the file name being the language.
+pub fn locale_langs(dir_path: &Path) -> Vec<String> {
+    json_names(dir_path, "locales", |l| LOCALE_RE.is_match(l))
+}
+
+/// An extension's factory layouts are its layouts/*.json files, the file name being the layout id.
+pub fn layout_ids(dir_path: &Path) -> Vec<String> {
+    json_names(dir_path, "layouts", is_valid_id)
 }
 
 #[cfg(test)]
@@ -443,6 +464,18 @@ mod tests {
         assert!(!text.contains(r#"event "lists""#));
         assert!(text.contains(r#"contribution point "nodot" ignored"#));
         assert!(!text.contains("rundown.cue"));
+    }
+
+    #[test]
+    fn layouts_are_the_json_files_of_layouts() {
+        let dir = std::env::temp_dir().join(format!("studio-layouts-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("layouts/nested.json")).unwrap();
+        for f in ["stage.json", "a-b_c.json", "bad.id.json", "notes.txt", ".hidden.json"] {
+            std::fs::write(dir.join("layouts").join(f), "{}").unwrap();
+        }
+        assert_eq!(layout_ids(&dir), vec!["a-b_c".to_string(), "stage".to_string()]);
+        assert!(layout_ids(&dir.join("none")).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

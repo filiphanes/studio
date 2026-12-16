@@ -266,7 +266,7 @@ export class BusClient {
     for (const s of this._subs) this._attach(s);
     for (const t of this._tokens) this._declareToken(t);
     for (const w of this._alive) this._startAlive(w);
-    this._services.attach(session, await sessionZid(session));
+    this._services.attach(session, sessionZid(session));
     this.kv.attach(session); // (re)sync every watch
     this._retry = 0;
     this._setStatus('online');
@@ -626,4 +626,3 @@ export class BusClient {
 
 /** The shell-wide singleton. */
 export const bus = new BusClient();
-export default bus;
