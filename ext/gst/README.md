@@ -92,6 +92,32 @@ rewrite the Channel or its consumers. Sources with no audio get live silence, so
 black filler, so every `intersrc` a channel holds has a producer on the other end. Producers and Consumers link
 their named `in_v`/`in_a` entry elements; a Consumer with a `mount` is served by the engine's RTSP server instead
 of running.
+
+**Delay.** A camera shown in the room it films must not lag, so its picture never waits for the clock on the way:
+
+- **A live capture source paces itself** (a camera, DeckLink, NDI), so its Producer passes each picture on as it
+  arrives. Every other Producer waits for the clock: a file has nothing else to pace it, and the latency of a
+  network source (`rtspsrc`, `fallbacksrc`) is there to even out the network. The engine reads which it is from
+  the sources of the pipeline (`captures_live`, `producer.rs`): one source that is not a live capture source
+  is enough to wait.
+- **A Channel's mixer paces its picture**, so the output passes each one on at once. Sound always waits for the clock.
+- **Outputs keep lip-sync by timestamps.** A sink that follows the clock holds each picture until the sound beside
+  it, or a card's own buffer, is due. A Consumer's video queue holds a second for that; a sink that does not wait
+  leaves it empty.
+
+How long a camera's frame is held, medians of 25 cuts over several runs (Apple silicon, camera out of phase with
+the mixer; without the camera, its capture card and the display, and with about 4 ms of the test's own):
+
+| | 1080p60 | 1080p30 |
+|---|---|---|
+| through a Channel | 6 to 14 ms (95 when every link waited) | 8 to 28 ms (75) |
+| straight from the Producer (`source` on the Consumer) | 4 ms (65) | 5 ms (66) |
+
+**A network source in the same Channel holds the camera too.** The mixer lines its layers up by time, so it waits
+for the latest one, also when that layer is covered: beside a `fallbacksrc` a camera took 66 ms at 1080p60, beside a
+clip 13 ms, and beside an animated web page no more than alone. Give the screens in the room a Channel, or a Consumer `source`, without network inputs.
+`ext/gst/test/gst-latency.test.mjs` measures the delay in both formats and fails when it passes its budget.
+
 The engine also serves WHEP (`gst/@webrtc/offer|close`) on consumers that end in tees `t`/`ta`, and publishes
 `gst/status` (capabilities, GPU, clock, and `httpUrl`: its agent's address on this machine, `STUDIO_HTTP_URL`,
 which a controller resolves relative page URLs against; set it for a service-run engine), `gst/devices`, the
@@ -109,7 +135,7 @@ The extension ships **disabled** (`"enabled": false`): machines without GStreame
 operator enables it in the Extensions panel (`config/ext/gst = { "enabled": true }`). It needs GStreamer 1.24+,
 the Rust plugins (`gst-plugin-inter`, `-livesync`, `-fallbackswitch`, `gst-plugin-stromdsp`) statically linked
 and a GL context for the mixer (without one it runs on per-pipeline contexts and pays the copy);
-`node ext/gst/install.mjs` builds and installs `gst-host`. The macOS (Apple Silicon) release already carries it, built against Homebrew's GStreamer: a show Mac needs only `brew install gstreamer`, no Rust.
+`make -C ext/gst/engine` builds and installs `gst-host`. The macOS (Apple Silicon) release already carries it, built against Homebrew's GStreamer: a show Mac needs only `brew install gstreamer`, no Rust.
 
 The service token `svc/gst/<session zid>` (its ready signal) is declared once the initial replay of all three namespaces is in the engine.
 
@@ -316,10 +342,9 @@ window the sink draws into (`src/screen.rs`), so the picture lands on the chosen
   close button only hides it; the Consumer keeps playing.
 - **Elsewhere.** On Linux and Windows the sink opens its own window (`gst/status#display.placement` is
   `sink`): `display` and `mode` are not applied yet.
-- **Clock.** Without audio the sink is not clock-synced: it shows each frame as the channel mixes it. With audio
-  both sinks are synced for lip-sync and the video queue holds a second instead of the two leaky frames every
-  other consumer uses: a synced `glimagesink` behind the two-frame queue, beside `autoaudiosink` (about 200 ms
-  of latency), showed 4.5 fps of a 50 fps source; with the 1 s queue, 50 fps (measured with `gst-launch-1.0`).
+- **Clock.** Without audio the sink is not clock-synced: it shows each frame as the channel mixes it, and its
+  queue holds two frames, so a slow display drops pictures instead of falling behind. With audio both sinks are
+  synced for lip-sync ("Delay", above).
 - **Status.** `gst/status#display` is `{ available, placement, screens: [{ index, name, x, y, width, height,
   scale, primary }] }`, the monitors in points, top-left origin, ordered left to right then top to bottom, read
   again every 5 s (a monitor plugged in shows up). Without a window server `available` is false, a screen
@@ -328,6 +353,56 @@ window the sink draws into (`src/screen.rs`), so the picture lands on the chosen
 - **Tests.** `screen.rs` and `consumer.rs` test the spec, the ordering and the chain; `ext/gst/test/
   gst-workflow.test.mjs` opens a 640×360 window and then a full-screen one under a scratch hub and checks the
   windows on screen with `ext/gst/test/helpers/windows.swift` (macOS; it skips without a window server).
+
+## Web pages
+
+A web page (an OGraf renderer, the Multiview's overlay, any URL) is a live source with alpha and sound:
+
+```
+pagesrc url="http://127.0.0.1:8080/n/ograf/renderer.html?renderer=main&bg=transparent" width=1920 height=1080 framerate=50/1
+```
+
+`pagesrc` is the engine's own element (`engine/src/page.rs`). It draws nothing itself: each page runs in a process of
+its own, **`gst-page`** (`engine/page/`), which is Chromium (CEF) without a window. The two talk over pipes; the
+header of `engine/page/src/main.rs` has the protocol.
+
+- **A browser that crashes takes no output with it.** The last picture stays on air, and the engine starts the page
+  again after a second; so it does with a page that has not answered for 5 s. An engine that dies leaves no browser
+  behind, because the end of the pipe ends the page.
+- **The show's clock draws the page:** the browser is asked for each frame, so an animation moves by exactly one step
+  per frame. A page that does not change costs almost nothing.
+- **Only a page that loaded is on air.** An unreachable address or a 5xx answer (a hub that is starting) is tried again
+  every second, and shows nothing, or the last good picture. A 404 page is a page. An empty picture is held back for up
+  to a second after a load, so a graphic does not blink off while its page starts again.
+- **Nobody is there to click:** dialogs (`alert`) are dismissed, pop-ups do not open, and sound plays without a
+  gesture. Each page has an empty profile of its own, deleted when it ends, so logins do not last.
+
+**Install** once per engine machine, then restart the engine (turn the extension off and on):
+
+```bash
+make -C ext/gst/engine/page     # builds and installs; `make -C … test` runs its lint and unit tests
+```
+
+| OS | Needs, besides rustup |
+| --- | --- |
+| macOS | `xcode-select --install`, `brew install cmake ninja` |
+| Linux (Debian/Ubuntu) | `apt install build-essential cmake ninja-build libnss3 libatk-bridge2.0-0 libcups2 libgbm1 libxkbcommon0 libasound2t64 libxdamage1 libxrandr2 libxcomposite1 libxfixes3 libpango-1.0-0 libcairo2` |
+| Windows | Visual Studio C++ build tools, `winget install Kitware.CMake Ninja-build.Ninja ezwinports.make`; run it in Git Bash |
+
+It downloads Chromium (about 150 MB) and installs 350 to 470 MB into `bin/page/<goos>-<goarch>/`, which is why it is
+a step of its own and not in the releases. Without it `gst/status#browser` is `null` and page inputs answer
+`no-browser`; everything else works.
+
+**Limits:**
+
+- **No H.264, HEVC or AAC in pages**: the public CEF builds leave them out for their licences. WebM (VP8, VP9, AV1, Opus) plays.
+  Play an MP4 as a media layer, not inside a page.
+- **Chromium's sandbox is off**, as in OBS: a page has the rights of the engine's user. Show pages you trust.
+- Each page is a browser of its own, with several processes. Put graphics that share a screen on one page (an OGraf
+  renderer has layers) instead of one page each.
+
+`ext/gst/test/gst-page.test.mjs` drives `gst-page` over its pipes, which needs no GStreamer, and then a page in a Channel
+whose browser is killed on air.
 
 ## RTSP mounts
 
@@ -562,21 +637,20 @@ needed system-wide.
 | OS | Install |
 | --- | --- |
 | macOS | `brew install gstreamer rustup` and `rustup-init` (Apple Silicon) |
-| Linux (Debian/Ubuntu) | `apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev libgstrtspserver-1.0-dev gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav gstreamer1.0-nice gstreamer1.0-wpe mesa-vulkan-drivers`, plus rustup |
-| Windows | GStreamer MSVC runtime + devel MSI; `PKG_CONFIG_PATH=%GSTREAMER_1_0_ROOT_MSVC_X86_64%lib\pkgconfig`; rustup (MSVC toolchain) |
+| Linux (Debian/Ubuntu) | `apt install build-essential libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev libgstrtspserver-1.0-dev gstreamer1.0-tools gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav gstreamer1.0-nice mesa-vulkan-drivers`, plus rustup |
+| Windows | GStreamer MSVC runtime + devel MSI; `PKG_CONFIG_PATH=%GSTREAMER_1_0_ROOT_MSVC_X86_64%lib\pkgconfig`; rustup (MSVC toolchain); `winget install ezwinports.make`, and run `make` in Git Bash |
 
 The engine needs **Rust 1.92 or newer** (`rust-version` in `engine/Cargo.toml`: gst-plugin-stromdsp
-and gstreamer-rs 0.25 need it). `rustup update stable` when `rustc --version` is older; `install.mjs`
-checks it and stops with the required version rather than letting cargo fail.
+and gstreamer-rs 0.25 need it). cargo names the version it needs when `rustc` is older: `rustup update stable`.
 
-On macOS the Homebrew rustup is keg-only; `install.mjs` puts `/opt/homebrew/opt/rustup/bin` and
-`~/.cargo/bin` in front of `PATH` itself, so no shell setup is needed.
+On macOS the Homebrew rustup is keg-only; the Makefile looks for cargo in `/opt/homebrew/opt/rustup/bin` and
+`~/.cargo/bin` too, so no shell setup is needed.
 
 ## Build and install
 
 ```bash
-node ext/gst/install.mjs
-node ext/gst/install.mjs --preflight   # check GStreamer 1.24+, headers, runtime elements and Rust, build nothing
+make -C ext/gst/engine         # checks, builds and installs
+make -C ext/gst/engine check   # only checks: GStreamer 1.24+ with its development files, and the common elements
 ```
 
 This runs `cargo build --release` in `engine/` (build output in `engine/.target/`, gitignored) and
@@ -584,17 +658,14 @@ installs the binary to `ext/gst/bin/<goos>-<goarch>/gst-host[.exe]`, where `<goo
 `linux` or `windows` and `<goarch>` is `arm64` or `amd64` — the path the manifest's per-platform
 `backend.command` names. The copy lands as a `*.tmp` file first and is renamed into place, so the
 hub's extension watcher never restarts the backend on a half-copied executable (a finished binary
-does restart it, which is what you want after a rebuild).
+does restart it, which is what you want after a rebuild). A build that changed nothing leaves the installed
+binary, and so the running engine, alone.
 
 Then enable the extension in the Extensions panel. The engine needs `STUDIO_ZENOH_URL` etc., which
 the hub passes to every backend; running `gst-host` standalone without them fails fast.
 
-Checks: `cargo fmt --check && cargo clippy -- -D warnings && cargo test` in `engine/`
-(rustup on `PATH`), `node --check ext/gst/install.mjs`, and `cargo dist && node --test test ext/*/test` at the repo root.
-
-`install.mjs` reads the engine's `rust-version` (`1.92`) and checks `rustc --version` before it starts
-cargo, so an old toolchain fails with “gst-host needs Rust 1.92 or newer” instead of a cargo error or a
-linker failure halfway through the build.
+Checks: `make -C ext/gst/engine test` (clippy and the Rust tests), and `cargo dist && node --test test ext/*/test` at
+the repo root.
 
 ## Optional NDI and DeckLink runtimes
 
@@ -660,7 +731,7 @@ release build (`cargo clean && cargo build --release`, all dependencies) took **
 against **31.0 s** for the same tree without it (+1.4 s). The release binary is **16,753,744 B** with the
 plugin against **15,335,808 B** without it, a delta of **+1,417,936 B (+1.35 MiB, +9.2 %)**; the binary
 that was actually installed before this change was 15,335,168 B, so the shipped delta is +1,418,576 B.
-All sizes are the same stripped release profile (`install.mjs`'s `cargo build --release`). The first
+All sizes are the same stripped release profile (`cargo build --release`). The first
 build after the dependency is added also fetches and compiles the `strom-dsp` crate and its DSP/FFT
 dependencies (`ebur128`, `realfft`, `rustfft`, `fearless_simd`); that is included in the 32.4 s.
 

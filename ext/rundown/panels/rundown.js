@@ -8,13 +8,14 @@
  *    fires that cue now (jump), the row's play button fires, and its context menu (right-click, a long press on
  *    touch, or the menu key) offers fire, rename, enable, duplicate, continue automatically and remove; drag or Alt+↑/↓ reorders
  *    (including below the last row), Delete removes. A cue dropped from another panel (the song
- *    library, the media library, the OGraf Browser) is inserted where it lands. A cue with no title
+ *    library, the media library, the Graphics panel) is inserted where it lands. A cue with no title
  *    is named by its content.
  *    The last row is Add cue: it appends an empty cue — a note until it gets actions — selects it for the
  *    Inspector and opens its name for typing.
  *    The detail line names the content (song path, verse, graphic, level); the duration (10h11m12s) is
  *    the cue's own or, dimmed, its media file's length; ⚠ marks an incomplete action and ⟶ the
  *    auto-continue wait. Red bar = playhead, green = next, blue = selection.
+ *    A planned cue shows the time it fires by itself; the header counts down to the next one and holds them.
  *    The list scrolls itself to keep the next cue in view. When the engine stops answering, the list
  *    stays visible and the transport is disabled.
  *
@@ -30,7 +31,7 @@ import { extensionTitle } from '@studio/extensions';
 import { ownText, t as translate } from '@studio/i18n';
 import { idFrom } from '@studio/keyexpr';
 import { knownDuration, mediaMissing, probeDuration } from '@studio/media-play';
-import { cueIncomplete, cueSelection, detailOf, formatDuration, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf } from '../common.js';
+import { cueIncomplete, cueSelection, detailOf, formatCountdown, formatDuration, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
@@ -42,6 +43,8 @@ export function mount(el, ctx) {
   const lists = van.state([]); // [{ id, name, items }] assembled from KV rundown/list/** (each list and its cues)
   const activeId = van.state(null); // KV rundown/active
   const live = van.state(null); // KV rundown/live — the playhead
+  const planned = van.state(null); // KV rundown/planned — the next planned cue and when it fires
+  const hold = van.state(false); // KV rundown/hold — planned cues wait
   const engineDown = van.state(!ctx.backend.online);
   const selId = van.state(null);
   const bump = van.state(0); // local cue patches suppress the KV echo; row bindings restyle on this instead
@@ -88,6 +91,15 @@ export function mount(el, ctx) {
     live.val = v ?? null;
     syncTransport(); // the next cue changed: GO's target and enabled state follow
     requestAnimationFrame(scrollToPlayhead); // keep the next cue in view without hunting for the red bar
+  });
+
+  ctx.kv.watch('rundown/planned', (_k, v) => {
+    planned.val = v ?? null;
+    syncPlanned();
+  });
+  ctx.kv.watch('rundown/hold', (_k, v) => {
+    hold.val = v === true;
+    syncPlanned();
   });
 
   // A crash mid-show disables GO but leaves the cue list visible; a restart re-enables it without a reload.
@@ -284,7 +296,7 @@ export function mount(el, ctx) {
   };
 
   /**
-   * A cue dropped from another panel (the song library, the media library, the OGraf Browser): the payload
+   * A cue dropped from another panel (the song library, the media library, the Graphics panel): the payload
    * names the cue item it fills (common.js cueFromDrop) and the cue lands where it was dropped (at = -1
    * appends). Dropped over nothing in particular — the empty list, the Add row — it appends.
    */
@@ -349,7 +361,7 @@ export function mount(el, ctx) {
     const problem = problemsOf(c) || (cueIncomplete(c, R.cues.list()) ? t('cue.incompleteCue') : '');
     const followTitle = () => (continues(c) ? followOf(c).title : '');
     const tooltip = () =>
-      [cueName(c), tech, followTitle(), problem, !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
+      [cueName(c), tech, c.plannedTime ? t('cue.plannedAt', { time: c.plannedTime }) : '', followTitle(), problem, !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
     const classes = () => {
       const p = playhead(); // one shared derivation; also re-evaluates on local cue patches (bump)
       return cx(
@@ -359,6 +371,7 @@ export function mount(el, ctx) {
         selId.val === c.id && 'sel',
         p.liveId === c.id && 'onair',
         p.nextId === c.id && 'up',
+        planned.val?.cue === c.id && 'timed',
       );
     };
     const rename = () =>
@@ -397,6 +410,7 @@ export function mount(el, ctx) {
       status.textContent = t(follow ? 'cue.followSet' : 'cue.followUnset', { title: cueName(c) });
     }
     const followFlag = span({ class: 'rd-follow', role: 'img' });
+    const planFlag = span({ class: () => cx('rd-plan', hold.val && 'held') });
     const durFlag = span({ class: 'rd-dur' });
     // Second line: what the cue puts on air, then its length (the same notation as every duration field).
     const sub = div({ class: 'rd-sub' }, detail ? span({ class: 'rd-s' }, detail) : null, durFlag);
@@ -423,7 +437,10 @@ export function mount(el, ctx) {
       followFlag.title = follow?.title ?? '';
       followFlag.setAttribute('aria-label', follow?.title ?? '');
       followFlag.textContent = follow ? `⟶${follow.wait ? ` ${follow.wait}` : ''}` : '';
-      const flags = [problem, follow?.title ?? ''].filter(Boolean).join('. ');
+      planFlag.hidden = !c.plannedTime;
+      planFlag.textContent = c.plannedTime ?? '';
+      planFlag.title = c.plannedTime ? t('cue.plannedAt', { time: c.plannedTime }) : '';
+      const flags = [problem, planFlag.title, follow?.title ?? ''].filter(Boolean).join('. ');
       if (flags) row.dataset.flags = flags;
       else delete row.dataset.flags;
       row.title = tooltip();
@@ -490,6 +507,7 @@ export function mount(el, ctx) {
       div(
         { class: 'rd-flags' },
         problem ? span({ class: 'rd-warn', role: 'img', 'aria-label': problem, title: problem }, ctx.ui.iconEl('warning', { size: 11 })) : null,
+        planFlag,
         followFlag,
       ),
       div(
@@ -577,17 +595,34 @@ export function mount(el, ctx) {
     },
   });
   const checkBtn = ctx.header.addButton({ icon: 'check', title: t('check.run'), disabled: true, onClick: (e) => checkShow(e.detail === 0) });
+  // The time left to the next planned cue; a press holds them all (the operator runs the show by hand) or lets them go.
+  const planBtn = ctx.header.addButton({ icon: 'clock', title: '', onClick: () => ctx.commands.run('rundown.hold') });
+  planBtn.el.classList.add('rd-plan-hdr');
+  function syncPlanned() {
+    planBtn.el.hidden = !items().some((c) => c.plannedTime && c.enabled !== false);
+    if (planBtn.el.hidden) return;
+    const p = planned.val;
+    const cue = p && items().find((c) => c.id === p.cue);
+    planBtn.setActive(hold.val);
+    planBtn.setIcon(hold.val ? 'pause' : 'clock');
+    planBtn.setDisabled(engineDown.val);
+    planBtn.setLabel(hold.val ? t('planned.held') : cue ? formatCountdown(p.at - ctx.bus.now()) : '');
+    planBtn.setTitle(hold.val ? t('planned.heldTitle') : cue ? t('planned.next', { title: cueName(cue), time: cue.plannedTime }) : t('planned.none'));
+  }
+  const planTick = setInterval(() => planned.val && !hold.val && syncPlanned(), 1000);
+  ctx.addDisposer(() => clearInterval(planTick));
   // No cue count: the list itself shows how long the rundown is.
   // The promoted transport: only GO carries a label; back and reset are icons, and the next cue's title
   // is GO's tooltip (the header has no room for a second line). Back comes first, like PREV/NEXT.
   ctx.header.addSpacer();
-  const backBtn = ctx.header.addButton({ icon: 'chevronLeft', title: t('rundown.backTitle'), disabled: true, onClick: () => ctx.commands.run('rundown.back') });
+  const backBtn = ctx.header.addButton({ icon: 'chevronLeft', title: t('rundown.backTitle'), pin: true, disabled: true, onClick: () => ctx.commands.run('rundown.back') });
   const goBtn = ctx.header.addButton({ label: 'GO', title: t('rundown.atEnd'), variant: 'go', disabled: true, onClick: () => ctx.commands.run('rundown.go') });
   goBtn.el.classList.add('rd-go-hdr');
   const resetBtn = ctx.header.addButton({ icon: 'arrowUp', title: t('rundown.resetTitle'), disabled: true, hold: true, onClick: () => ctx.commands.run('rundown.reset') });
   function syncTransport() {
     const down = engineDown.val;
     const i = nextIdx();
+    syncPlanned();
     checkBtn.setDisabled(down || checking || !active());
     goBtn.setDisabled(down || i < 0);
     // The shortcut follows a keymap override; the dynamic target ("Next: …") stays in front of it.

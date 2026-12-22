@@ -98,10 +98,10 @@ export function outputPage({ kvKey, createStage, defaultMode = 'full', fontVar =
 export function transport(ctx, id) {
   const { t } = ctx;
   const run = (command) => ctx.commands.run(`${id}.${command}`);
-  const prev = ctx.header.addButton({ icon: 'chevronLeft', title: t('common.prevTitle'), onClick: () => run('prev') });
+  const prev = ctx.header.addButton({ icon: 'chevronLeft', title: t('common.prevTitle'), pin: true, onClick: () => run('prev') });
   const next = ctx.header.addButton({ icon: 'chevronRight', label: t('common.next'), title: t('common.nextTitle'), variant: 'go', onClick: () => run('next') });
   const blank = ctx.header.addButton({ icon: 'eye', label: t('common.blank'), title: t('common.blankTitle'), variant: 'danger', onClick: () => run('blank') });
-  const clear = ctx.header.addButton({ icon: 'stop', title: t('common.clear'), hold: true, onClick: () => run('clear') });
+  const clear = ctx.header.addButton({ icon: 'stop', title: t('common.clear'), hold: true, pin: true, onClick: () => run('clear') });
   const syncTitles = () => {
     prev.setTitle(ctx.commands.titleFor(t('common.prevTitle'), `${id}.prev`));
     next.setTitle(ctx.commands.titleFor(t('common.nextTitle'), `${id}.next`));

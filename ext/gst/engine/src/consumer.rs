@@ -327,10 +327,8 @@ pub fn screen_chain(audio: bool) -> String {
 /// A screen consumer: the generated chain, its window, and the sink's clock mode.
 ///
 /// Without audio the sink is **not clock-synced**: it shows each frame as the channel mixes it, the lowest
-/// latency a local monitor can have. With audio both sinks are synced for lip-sync, and the video queue holds a
-/// second of frames instead of two: the audio sink adds about 200 ms of pipeline latency, and a synced sink
-/// behind the two-frame leaky queue every other consumer uses showed one frame in ten (5 fps from a 50 fps
-/// channel; measured with `glimagesink` and `autoaudiosink` on macOS).
+/// latency a local monitor can have, and its queue holds two frames, so a slow display drops pictures instead of
+/// falling behind. With audio both sinks are synced for lip-sync.
 fn build_screen(
     spec: &ConsumerSpec,
     window_spec: &WindowSpec,
@@ -344,12 +342,11 @@ fn build_screen(
     let (pipeline, elements) = build_pipeline(spec, &screen_chain(spec.audio()))?;
     let sink = &elements["in_v"];
     sink.set_property("sync", spec.audio());
-    if spec.audio() {
+    if !spec.audio() {
         let queue = pipeline
             .by_name("v_queue")
             .ok_or_else(|| anyhow!("consumer {:?}: no video queue", spec.id))?;
-        queue.set_property("max-size-buffers", 0u32);
-        queue.set_property("max-size-time", gst::ClockTime::SECOND.nseconds());
+        queue.set_property("max-size-buffers", 2u32);
     }
     if let Some(handle) = window.handle() {
         let overlay = sink
@@ -380,6 +377,12 @@ fn draw_into(sink: &gst::Element, handle: usize) {
 }
 
 /// Adds one `intersrc ! queue ! <entry>` branch to `pipeline`.
+///
+/// The video queue holds a second. Pictures come as soon as they are mixed, and a sink that follows the clock keeps
+/// each one until the slowest branch is due: the sound's (an audio device adds up to 200 ms) or a card's own
+/// buffer. A queue shorter than that wait drops most of them: with two frames, a 1080p60 output beside sound showed
+/// 15 to 20 frames a second, and 5 with a 200 ms audio device. A sink that does not wait leaves the queue empty, so
+/// the length costs no delay; an encoder that cannot keep up falls a second behind, then loses pictures.
 fn link_input(
     pipeline: &gst::Pipeline,
     id: &str,
@@ -398,9 +401,9 @@ fn link_input(
         .build()
         .map_err(|_| anyhow!("consumer {id:?}: the queue element is missing"))?;
     if kind == "v" {
-        queue.set_property("max-size-buffers", 2u32);
+        queue.set_property("max-size-buffers", 0u32);
         queue.set_property("max-size-bytes", 0u32);
-        queue.set_property("max-size-time", 0u64);
+        queue.set_property("max-size-time", gst::ClockTime::SECOND.nseconds());
         queue.set_property_from_str("leaky", "downstream");
     } else {
         queue.set_property("max-size-buffers", 4u32);

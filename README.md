@@ -38,11 +38,14 @@ Then open **http://localhost:8080** (or `http://<hub-name>.local:8080` from anot
 
 ## Using the UI
 
-- **Layouts by role:** Director (`/td-desk`), Worship, Graphics, Audio and Engineering. Every layout has its own URL, so a tab or bookmark opens it directly. Drag tabs to reorder them for every station. Right-click a tab to rename, duplicate, delete (hold) or reset it to the factory layout. Each extension brings its own factory layouts (Lighting comes with dmx), added the first time the show has that extension.
-- **Panels:** each pane picks a panel. The picker groups panels by extension, with the panel's role (Operate, Browse, Sequence, Monitor, Inspect, Configure, System) as its hint, and has a search field ready to type as it opens. Two modes share one layout: tiling (a panel selector in each pane header) and tabbed docking. The padlock in the system bar locks the layout for this station.
+- **Layouts by role:** Director (`/td-desk`), Worship, Graphics, Playout Audio, Audio (the mixing desk) and Engineering. Every layout has its own URL, so a tab or bookmark opens it directly. Drag tabs to reorder them for every station. Right-click a tab to rename, duplicate, delete (hold) or reset it to the factory layout. Each extension brings its own factory layouts (Lighting comes with dmx), added the first time the show has that extension.
+- **Panels:** each pane picks a panel. The picker groups panels by extension, with the panel's role (Operate, Browse, Sequence, Monitor, Inspect, Configure, System) as its hint, and has a search field ready to type as it opens. Two modes share one layout: tiling (a panel selector in each pane header) and tabbed docking. The padlock in the system bar locks the layout for this station. Closing a pane or tab removes it for every station; **Undo** in the message puts it back.
+- **Touch:** on a phone or tablet every control is at least 44 px. A computer with a mouse keeps the dense sizes, also with a touch screen.
 - **Selection and Inspector:** clicking a source, layer, cue or channel selects it for the whole layout, and the **Inspector** edits it. Selection is per station; it is never shared.
 - **Colours mean one thing everywhere:** red is on air, green is next, blue is selection. Destructive controls fire only after a press-and-hold. BLANK is instant on purpose, because it is the panic control.
+- **Current panel:** the blue frame is around the panel you used last. It gets the keys that several panels share (Space, arrows, `H` to blank). A held key runs its command once.
 - **Commands and shortcuts:** everything an operator can do is a command. Ctrl/Cmd+K opens the palette, and the **Commands** panel reassigns keys (stored per command in `keymap/<id>`, shared by every station).
+- **Problems:** the ⚠ in the system bar counts what is wrong now: the hub or a backend that is down, and the warnings and errors reported since the page opened. Hover over it for the list, or press it to keep the list open. **Clear messages** removes the reported ones; a backend stays on the list until it runs again.
 - **Who is here:** the name chips in the system bar list everyone connected to the current layout. Click your own to set your name.
 - **Any panel as a page:** `/panel.html?panel=lyrics/operator` (extra query parameters become panel state) for kiosk screens, spare monitors and phones. With `&kiosk=true` it has no header, menus or command keys, so there is no way from it to another panel. That guides people; it is no access control.
 - **Outputs** for OBS/vMix browser sources, or for the hub's own monitors through **Displays**, are listed in the Web panel's ★ menu.
@@ -55,11 +58,11 @@ Each extension has its own README for operators and developers. Its parameters, 
 | Extension | What it does |
 | --- | --- |
 | shell | Inspector, Channels, Clock and on-air timer, Bus Monitor, KV Browser, Extensions, Web, Commands |
-| [lyrics](ext/lyrics/README.md) | Songs from the show's library (`files/lyrics`): Verses and Songs panels, output pages, setlist import |
+| [lyrics](ext/lyrics/README.md) | Songs from the show's library (`files/lyrics`): Verses and Songs panels, output pages, a stage screen for the musicians, setlist import |
 | [bible](ext/bible/README.md) | Bible verses from the show's translations (`files/bible`), with full-text search and paging |
 | [ograf](ext/ograf/README.md) | An EBU OGraf graphics server with 100 bundled graphics, layered renderers, a compositor and the OGraf Server API |
 | [media](ext/media/README.md) | Media channels: image/video/audio transport synced across windows on the hub clock, a library and playlists |
-| [rundown](ext/rundown/README.md) | The cue list: each cue replays parameter writes and commands of any extension; ✓ checks the whole show before GO |
+| [rundown](ext/rundown/README.md) | The cue list: each cue replays parameter writes and commands of any extension; ✓ checks the whole show before GO. A cue can go by itself at a planned time |
 | [recorder](ext/recorder/README.md) | Records every song, verse and scripture shown; captures and replays KV changes |
 | [logic](ext/logic/README.md) | Rules built without code: values that follow others (ranges, tables, formulas), and commands when conditions become true |
 | [chat](ext/chat/README.md) | Operator chat |

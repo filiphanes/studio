@@ -196,7 +196,7 @@
   "common.remove": "Remove",
   "common.blank": "BLANK",
   "common.clear": "Clear output",
-  "common.backendDown": "The backend is not responding. Check the Extension Manager.",
+  "common.backendDown": "The backend is not responding. Check the Extensions panel.",
   "layout.td-desk": "TD Desk",
   "layout.audio-engineer": "Audio Engineer",
   "layout.worship": "Worship",
@@ -284,6 +284,7 @@
   "engine.openExtensions": "Open Extensions",
   "engine.lockedHint": "The layout is locked on this station",
   "layouts.menuHint": "Right-click for rename, duplicate and delete",
+  "layouts.paneClosed": "{name} closed for every station",
   "layouts.deleted": "Layout “{name}” deleted for every station",
   "layouts.restoreBuiltIns": "Restore deleted built-in layouts",
   "layouts.noneDeleted": "No built-in layout is missing",
@@ -292,5 +293,15 @@
   "sc.restoreLayouts": "Restore deleted built-in layouts",
   "common.undo": "Undo",
   "ext.devShort": "Dev",
-  "ext.devTitle": "Dev mode: saving an extension’s files hot-reloads it (panels remount, the backend restarts). Keep it off during a show."
+  "ext.devTitle": "Dev mode: saving an extension’s files hot-reloads it (panels remount, the backend restarts). Keep it off during a show.",
+  "problems.none": "No problems",
+  "problems.count.one": "{n} problem",
+  "problems.count.other": "{n} problems",
+  "problems.clear": "Clear messages",
+  "problems.hub": "Hub",
+  "problems.crashed": "crashed",
+  "problems.restarting": "is restarting",
+  "problems.stopped": "is stopped",
+  "problems.offline": "is not connected",
+  "sc.problems": "Show the problems"
 }

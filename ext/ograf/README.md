@@ -79,7 +79,7 @@ delivery.
 - Each renderer is offered as two outputs: the black program page (`renderer.html?renderer={channel}`) and the
   transparent one (`…&bg=transparent`, the `key` output). `bg=transparent` adds the class `transparent` to
   `<html>` before the first paint (an inline head script — `renderer.js` is a deferred module), so the page keeps
-  alpha to the canvas for browser sources that composite it (`wpesrc draw-background=false`, `cefsrc`). The
+  alpha to the canvas for browser sources that composite it (OBS, vMix, the engine's `pagesrc`). The
   default stays black and preview mode is unchanged.
 - A custom action or `playAction` may return schema-shaped state in `ReturnPayload.result`; the backend adopts
   the schema-declared fields into the source's `data` (or an explicit `result.v_data` patch), so KV stays the
@@ -134,7 +134,7 @@ The `ograf` extension is an [EBU OGraf](https://ograf.ebu.io) graphics server. I
   - Alt+drag a handle to crop;
   - drag the top handle to rotate (Shift: 15° steps);
   - arrow keys nudge (Shift: 10 px);
-  - right-click: fit, center, reset rotation or crop, bring forward or send backward (exchange the whole slot with the nearest one above/below, so they never merge);
+  - right-click, a long press or the menu key: fit, center, reset rotation or crop, bring forward or send backward (exchange the whole slot with the nearest one above/below, so they never merge);
   - the header toggles snapping and the safe-area guides (90% title-safe, 95% action-safe).
 - **OGraf Preview:** the selected renderer at full resolution, scaled to the panel, with a checkerboard or black backdrop. Its sound starts **muted** (the output page is unaffected); the header's mute toggle unmutes only this preview, and the choice is saved per panel.
 - **OGraf Server API** (the standard REST API for OGraf Controllers) is at `http://<hub>:8080/ograf/v1`. It supports:

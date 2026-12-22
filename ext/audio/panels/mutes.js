@@ -41,7 +41,7 @@ export function mount(container, ctx) {
       const db = ctx.kv.get(`audio/${kind}/${n}/fader`);
       name.textContent = ctx.kv.get(`audio/${kind}/${n}/name`) || '';
       level.textContent = kind === 'mgrp' ? '' : formatDb(db);
-      state.textContent = muted === undefined ? '—' : muted ? t('strip.muted') : t('strip.on');
+      state.textContent = muted === undefined ? '—' : muted ? t('strip.muted') : t('mutes.open');
       el.style.setProperty('--wm-c', kind === 'dca' ? stripColour(ctx, kind, n) : 'var(--border-strong)');
       el.classList.toggle('on', muted === true);
       el.setAttribute('aria-pressed', String(muted === true));

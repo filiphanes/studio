@@ -4,7 +4,7 @@
  * not seconds), so the restore does not move the engine back to the cue before. A stored dmx key that dmx-host does
  * not hold (deleted while no storage was up; here written past it) goes when the new agent is up.
  *
- *   node ext/dmx/install.mjs && node --test ext/dmx/test/dmx-survive.test.mjs   (HUB_BIN=dist/studio-agent by default)
+ *   make -C ext/dmx/engine && node --test ext/dmx/test/dmx-survive.test.mjs   (HUB_BIN=dist/studio-agent by default)
  */
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
@@ -22,7 +22,7 @@ const EXT = fileURLToPath(new URL('..', import.meta.url));
 const GOOS = { darwin: 'darwin', linux: 'linux' }[process.platform];
 const GOARCH = { x64: 'amd64', arm64: 'arm64' }[process.arch];
 const HOST_BIN = path.join(EXT, 'bin', `${GOOS}-${GOARCH}`, 'dmx-host');
-const SKIP = !fs.existsSync(BIN) ? `${BIN} not found; run cargo dist` : !fs.existsSync(HOST_BIN) ? `${HOST_BIN} not found; run node ext/dmx/install.mjs` : undefined;
+const SKIP = !fs.existsSync(BIN) ? `${BIN} not found; run cargo dist` : !fs.existsSync(HOST_BIN) ? `${HOST_BIN} not found; run make -C ext/dmx/engine` : undefined;
 
 // One dimmer at slot 1; cue 1 puts it at half, cue 2 at full, both without a fade.
 const cue = (name, value) => ({ name, fadeSec: 0, delaySec: 0, autoFollowSec: 0, timeSec: 0, values: [{ fixtureId: 1, subId: 0, channelType: 1, value }] });

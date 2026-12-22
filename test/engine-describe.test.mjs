@@ -6,10 +6,10 @@
  * no storage held its domain), and gst-host's panels and locales load through the gateway. dmx-host carries no UI:
  * its panels come from an agent that has ext/dmx installed.
  *
- *   cargo dist && node ext/gst/install.mjs && node ext/dmx/install.mjs && node --test test/engine-describe.test.mjs
+ *   cargo dist && make -C ext/gst/engine && make -C ext/dmx/engine && node --test test/engine-describe.test.mjs
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -17,7 +17,6 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { BusClient } from '../public/bus-client.js';
-import { fingerprint } from '../sdk/node/describe.js';
 import { BIN, ROOT, freePort, until, wait } from './helpers/browser-harness.mjs';
 
 const NAMESPACE = 'show-describe';
@@ -29,7 +28,7 @@ function engineBinary(id) {
   const rel = manifest.backend?.command?.[`${goos}-${goarch}`];
   return rel ? path.join(ROOT, 'ext', id, rel) : null;
 }
-const skip = (id) => (!fs.existsSync(BIN) ? `${BIN} not found; run cargo dist` : !fs.existsSync(engineBinary(id) ?? '') ? `${id} engine not found; run node ext/${id}/install.mjs` : undefined);
+const skip = (id) => (!fs.existsSync(BIN) ? `${BIN} not found; run cargo dist` : !fs.existsSync(engineBinary(id) ?? '') ? `${id} engine not found; run make -C ext/${id}/engine` : undefined);
 
 /** An agent with no extensions installed: what it knows of an engine is what the engine says. */
 async function startAgent(t) {
@@ -104,12 +103,13 @@ async function admit(agent, engine, id, uiFile) {
   const pending = await until(async () => bus.kv.fetch(`catalog/${id}`).catch(() => null), { timeout: 30_000, what: what(`pending catalog/${id}`) });
   assert.equal(pending.admitted, false);
   assert.equal(pending.info.id, id);
-  assert.equal(pending.info.hash, fingerprint(dir), `the hash an agent with the folder would compute (the folder changed since the build? node ext/${id}/install.mjs)`);
+  assert.match(pending.info.hash, /^[0-9a-f]{16}$/); // of what the build carries: the folder may have changed since
   assert.equal((await fetch(`${base}/n/${id}/${probe}`)).status, 404, 'nothing of a pending node is served');
 
   const rec = await bus.request('hub/ext/admit', { id }, { timeout: 15_000 });
   const manifest = JSON.parse(await fsp.readFile(path.join(dir, 'manifest.json'), 'utf8'));
   assert.equal(rec.admitted, true);
+  assert.equal(rec.hash, pending.info.hash);
   assert.equal(rec.version, manifest.version);
   assert.deepEqual(Object.keys(rec.manifest.properties).sort(), Object.keys(manifest.properties).sort());
   const res = await fetch(`${base}/n/${id}/${probe}`);
@@ -118,9 +118,30 @@ async function admit(agent, engine, id, uiFile) {
     return what;
   }
   assert.equal(res.status, 200, what(`/n/${id}/${uiFile}`));
-  assert.ok(Buffer.from(await res.arrayBuffer()).equals(await fsp.readFile(path.join(dir, uiFile))), `${uiFile} as in the folder`);
+  assert.equal(typeof (await res.json()), 'object', `${uiFile} from the engine`);
   return what;
 }
+
+test("a C engine's description is its manifest's: an edit of the UI needs no build", async (t) => {
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-bundle-'));
+  t.after(() => fsp.rm(tmp, { recursive: true, force: true }));
+  const dir = path.join(tmp, 'dmx');
+  for (const part of ['manifest.json', 'panels', 'locales', 'lib', 'layouts', 'README.md']) if (fs.existsSync(path.join(ROOT, 'ext/dmx', part))) await fsp.cp(path.join(ROOT, 'ext/dmx', part), path.join(dir, part), { recursive: true });
+  const out = path.join(tmp, 'description.c');
+  const render = () => (execFileSync(process.execPath, [path.join(ROOT, 'sdk/node/describe-bundle.mjs'), dir, '--c', out]), fs.readFileSync(out, 'utf8'));
+  const before = render();
+  await fsp.appendFile(path.join(dir, 'panels/color.js'), '// edited\n');
+  await fsp.writeFile(path.join(dir, 'panels/another.js'), "export const icon = 'grid';\nexport const role = 'operate';\n");
+  await fsp.rm(path.join(dir, 'panels/cues.js'));
+  await fsp.writeFile(path.join(dir, 'locales/de.json'), '{}');
+  await fsp.mkdir(path.join(dir, 'layouts'), { recursive: true });
+  await fsp.writeFile(path.join(dir, 'layouts/another.json'), '{}');
+  assert.equal(render(), before);
+  const file = path.join(dir, 'manifest.json');
+  const manifest = JSON.parse(await fsp.readFile(file, 'utf8'));
+  await fsp.writeFile(file, JSON.stringify({ ...manifest, properties: { ...manifest.properties, 'dmx/another': { type: 'number' } } }));
+  assert.notEqual(render(), before, 'a declaration the engine validates against does');
+});
 
 test('gst-host as a service describes itself, is admitted, and its keys are stored after', { timeout: 90_000, skip: skip('gst') }, async (t) => {
   const agent = await startAgent(t);

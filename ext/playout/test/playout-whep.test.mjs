@@ -255,7 +255,7 @@ test('a layer target follows the front side, and next the back side', () => {
     }),
   };
   const current = resolveTarget(parseTarget('main/10'), state);
-  assert.deepEqual(current, { video: 'ly=main=10=b=v', audio: null }, 'the page is the front side, and has no audio');
+  assert.deepEqual(current, { video: 'ly=main=10=b=v', audio: 'ly=main=10=b=a' }, 'the page is the front side');
   const next = resolveTarget(parseTarget('main/10/next'), state);
   assert.deepEqual(next, { video: 'ly=main=10=a=v', audio: 'ly=main=10=a=a' });
   const colour = resolveTarget(parseTarget('main/11'), {

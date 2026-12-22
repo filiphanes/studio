@@ -202,7 +202,7 @@ export function mount(container, ctx) {
       {
         id: 'on',
         title: t('schemas.layer.on'),
-        width: '54px',
+        width: '76px',
         value: (r) => r.on,
         cell: (r) => onCell(r),
         version: (r) => String(r.on),
@@ -225,7 +225,7 @@ export function mount(container, ctx) {
       {
         id: 'volume',
         title: t('schemas.layer.volume'),
-        width: '112px',
+        width: 'max(112px, 3 * var(--target))',
         value: (r) => r.volume,
         cell: (r) => volumeCell(r),
         version: () => 'volume',
@@ -409,7 +409,7 @@ export function mount(container, ctx) {
       const paused = props?.has('paused') ? props.get('paused') === true : props?.get('live')?.paused === true;
       write(layerKey(n, 'paused'), !paused);
     });
-    seek.addEventListener('pointerdown', () => (dragging = true));
+    seek.addEventListener('pointerdown', (e) => e.button === 0 && (dragging = true));
     seek.addEventListener('pointerup', settle);
     seek.addEventListener('pointercancel', settle);
     seek.addEventListener('blur', settle);
@@ -445,7 +445,7 @@ export function mount(container, ctx) {
         volumeDragging.delete(n);
         syncVolumes();
       }, 350);
-    slider.addEventListener('pointerdown', () => volumeDragging.add(n));
+    slider.addEventListener('pointerdown', (e) => e.button === 0 && volumeDragging.add(n));
     slider.addEventListener('pointerup', settle);
     slider.addEventListener('pointercancel', settle);
     slider.addEventListener('blur', settle);

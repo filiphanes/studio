@@ -147,14 +147,17 @@ const el = (tag, attrs = {}, ...children) => {
   return n;
 };
 
-/** Pointer drag on a surface: fn(fx, fy) with the pointer's position inside it (0…1), on press and while dragging. */
-function dragSurface(surface, fn) {
+/**
+ * Drag on a surface with the main button: fn(fx, fy) with the pointer's position inside it (0…1), on press and while
+ * dragging. A Ctrl-click is a Mac's right-click.
+ */
+export function dragSurface(surface, fn) {
   const at = (e) => {
     const r = surface.getBoundingClientRect();
     fn(clamp((e.clientX - r.left) / (r.width || 1)), clamp((e.clientY - r.top) / (r.height || 1)));
   };
   surface.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || e.ctrlKey) return;
     e.preventDefault();
     surface.setPointerCapture?.(e.pointerId);
     surface.focus?.();

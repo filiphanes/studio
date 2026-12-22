@@ -432,7 +432,7 @@ const STATUS = {
   version: '0.1.0',
   gstreamer: '1.28.9',
   gpu: { backend: 'metal', adapter: 'Apple M', software: false },
-  browser: 'wpe',
+  browser: 'cef',
   elements: {},
   encoders: { video: ['vtenc_h264_hw'], audio: ['avenc_aac'] },
 };

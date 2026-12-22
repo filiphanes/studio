@@ -40,4 +40,4 @@ cuelist's `current`), skipping values already stored. A cue that the file makes 
   reader and a ZIP reader over `node:zlib`.
 
 Tests: `node --test ext/dmx-files/test/` (`files.test.mjs` runs both extensions on `dist/studio-agent`; build
-dmx-host first with `node ext/dmx/install.mjs`).
+dmx-host first with `make -C ext/dmx/engine`).

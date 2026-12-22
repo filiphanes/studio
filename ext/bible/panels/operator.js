@@ -5,7 +5,7 @@
  *   Shift+click extends the selection into a range; Alt+click selects without going live.
  *   Shift+Enter (or +) puts what is typed into the Rundown instead: "Jn 3,16-18; Rim 8,28" is one cue per passage.
  * WORDS: full-text search in the translation.
- * Keys (panel focused, outside inputs): → ↓ Space next · ← ↑ previous · B blank · Esc clear.
+ * Keys (panel focused, outside inputs): → ↓ Space next · ← ↑ previous · H blank · Esc clear.
  */
 export const icon = 'bible'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
@@ -15,8 +15,8 @@ const CSS = `
 .scr-tsel { width:82px; min-width:52px; flex:0 1 82px; }
 .scr-q { flex:0 1 220px; }
 .scr-per { width:58px; min-width:46px; flex:0 1 58px; }
-.scr-seg { display:flex; flex:none; height:24px; border:1px solid var(--border); border-radius:0; overflow:hidden; }
-.scr-seg button { padding:0 5px; height:22px; line-height:22px; font:700 10.5px var(--sans); letter-spacing:.1em; color:var(--text-faint); cursor:pointer; }
+.scr-seg { display:flex; flex:none; height:max(24px, var(--target)); border:1px solid var(--border); border-radius:0; overflow:hidden; }
+.scr-seg button { display:inline-flex; align-items:center; padding:0 5px; height:100%; font:700 10.5px var(--sans); letter-spacing:.1em; color:var(--text-faint); cursor:pointer; }
 .scr-seg button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .scr-status { display:flex; align-items:center; gap:1px; padding:3px 6px; border-bottom:1px solid var(--border); min-width:0; }
 .scr-h { font-weight:700; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:none; max-width:50%; }

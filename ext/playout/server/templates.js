@@ -850,9 +850,8 @@ function fileTag(file) {
  *   selects the sender, `bandwidth` its receive mode, `stream` drops one branch.
  * - `decklink`: decklinkvideosrc (always, also for audio-only, drained to a fakesink) and decklinkaudiosrc on the
  *   same device; `stream` drops one branch. See `decklinkSettings`.
- * - `page`: a browser page (`pageUrl`, `width`, `height`, `frameRate`) through the engine's `wpesrc`/`cefsrc`,
- *   e.g. an OGraf renderer output. The page has no sound, so the input publishes silence at `in=<i>=a` (a layer
- *   that uses an input always looks for its audio branch).
+ * - `page`: a browser page (`pageUrl`, `width`, `height`, `frameRate`) through the engine's `pagesrc`, e.g. an
+ *   OGraf renderer output, with its alpha and its sound (silence while it plays none).
  * - `media`: a media channel's file (`channel`), through `uridecodebin3`; the channel's `live` record also becomes
  *   the input graph's transport (`opts.live`, `opts.hasAudio`), so the engine holds the last frame at EOS or loops.
  *   A still image has no transport: `imagefreeze` makes its one frame a live stream, and a blank still is black.
@@ -1004,8 +1003,8 @@ export function outputRecordProblem(record) {
 /** What a layer side can carry (a Producer's own pipeline, an input, a channel route or a colour). */
 export const OWN_GRAPH_TYPES = Object.freeze(['media', 'page']);
 export const OUTPUT_KINDS = Object.freeze(['srt', 'rtmp', 'rtsp', 'record', 'ndi', 'decklink', 'screen', 'custom']);
-/** The producer types whose layer side carries audio into the channel (a page has none). */
-export const AUDIO_TYPES = Object.freeze(['media', 'input']);
+/** The producer types whose layer side carries audio into the channel. */
+export const AUDIO_TYPES = Object.freeze(['media', 'input', 'page']);
 
 /** The producer key and the `gst/producer/<id>` record. */
 const producer = (id, pipeline, hasVideo, hasAudio) => ({
@@ -1013,12 +1012,10 @@ const producer = (id, pipeline, hasVideo, hasAudio) => ({
   value: { owner: OWNER, id, pipeline, has_video: hasVideo, has_audio: hasAudio },
 });
 
-/** A browser page as a producer pipeline (the engine's wpe or cef source). */
-function pagePipeline(status, url, { width = 1920, height = 1080, fps = '50/1' } = {}) {
-  const caps = `video/x-raw,format=BGRA,width=${width},height=${height},framerate=${fps}`;
-  if (status?.browser === 'wpe') return `wpesrc location="${url}" draw-background=false ! ${caps} ! queue name=pageout`;
-  if (status?.browser === 'cef') return `cefsrc url="${url}" ! ${caps} ! cefdemux name=d d.video ! queue`;
-  fail('no-browser', 'the engine has no browser source (gst/status field browser is neither wpe nor cef)');
+/** A browser page as a producer pipeline: the engine's `pagesrc`, with the page's alpha and sound. */
+function pagePipeline(status, url, { width, height, fps }) {
+  if (!status?.browser) fail('no-browser', 'the engine has no browser source: run make -C ext/gst/engine/page on its machine and restart the engine');
+  return element('pagesrc', { url, width, height, framerate: fps });
 }
 
 /** The pipeline of an input record, with the streams it carries. */
@@ -1114,7 +1111,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
     const width = Number.isInteger(input.width) ? input.width : 1920;
     const height = Number.isInteger(input.height) ? input.height : 1080;
     const fps = fraction(input.frameRate ?? 50);
-    return { pipeline: pagePipeline(status, url, { width, height, fps }), has_video: true, has_audio: false };
+    return { pipeline: pagePipeline(status, url, { width, height, fps }), has_video: true, has_audio: true };
   }
   if (input.kind === 'media') {
     const file = isObj(opts.live) ? opts.live.file : null;
@@ -1198,7 +1195,7 @@ export function layerProducer(c, n, side, value, status, opts = {}) {
   const width = value.width ?? ch.width ?? 1920;
   const height = value.height ?? ch.height ?? 1080;
   const fps = fraction(value.frameRate ?? ch.frameRate ?? 50);
-  return [{ ...producer(id, pagePipeline(status, url, { width, height, fps }), true, false), id }];
+  return [{ ...producer(id, pagePipeline(status, url, { width, height, fps }), true, true), id }];
 }
 
 /** A layer side's source as the ChannelSpec names it: `{ source, audio }`, or null. */
@@ -1214,10 +1211,7 @@ export function sideSource(c, n, side, value, opts = {}) {
     return name ? { source: name, audio: false } : null;
   }
   if (OWN_GRAPH_TYPES.includes(value.type)) {
-    return {
-      source: `prod=ly=${c}=${n}=${side}`,
-      audio: value.type !== 'page' && opts.hasAudio !== false,
-    };
+    return { source: `prod=ly=${c}=${n}=${side}`, audio: opts.hasAudio !== false };
   }
   return null;
 }

@@ -6,7 +6,7 @@
  *
  *   node --test ext/playout/test/playout-srt-workflow.test.mjs
  *
- * Skipped when the engine binary for this platform is missing (`node ext/gst/install.mjs` builds it) or when
+ * Skipped when the engine binary for this platform is missing (`make -C ext/gst/engine` builds it) or when
  * `gst-launch-1.0` (with the SRT plugin) is not installed. The local listeners are `srtsrc` in listener mode
  * writing to a file; nothing leaves the machine.
  */

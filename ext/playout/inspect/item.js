@@ -149,7 +149,7 @@ export function mount(container, ctx) {
       name = String(rec?.name ?? sel.id ?? '');
       const state = isObj(status) && typeof status.state === 'string' ? status.state : null;
       const tallyNow = tallyOf(tally);
-      sub = [isObj(rec) && rec.kind ? t(`kind.${rec.kind}`) : null, state ? stateLabel(t, state) : null, tallyNow.text].filter(Boolean).join(' · ');
+      sub = [isObj(rec) && rec.kind ? t(`kind.${rec.kind}`) : null, state === 'live' ? t('inputs.ready') : state ? stateLabel(t, state) : null, tallyNow.text].filter(Boolean).join(' · ');
       if (state === 'error' || state === 'lost') headSub.classList.add('error');
       else if (tallyNow.level) headSub.classList.add(tallyNow.level);
     } else if (sel.kind === 'output') {

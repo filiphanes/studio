@@ -1,9 +1,11 @@
 # dmx-host — the DMX extension's backend: the dmx-engine C core (src/) on
-# zenoh-pico (host/). `node ext/dmx/install.mjs` fetches zenoh-pico and runs
-# this Makefile; by hand:
+# zenoh-pico (host/). From the repository's root: `make -C ext/dmx/engine`; the
+# release tool (core/release) runs it with TARGET for each macOS release.
 #
-#   make                 .build/dmx-host (needs .deps/zenoh-pico-$(ZP_VERSION)/, see install.mjs, and node
-#                        for the description it carries, sdk/node/describe-bundle.mjs)
+#   make                 builds dmx-host and installs it into ../bin/<os>-<arch>/. The first build downloads the
+#                        pinned zenoh-pico source and builds it. Needs a C compiler (clang), make and node (for the
+#                        description it carries, sdk/node/describe-bundle.mjs); the first build also cmake, curl and tar
+#   make TARGET=darwin-amd64   the other architecture of a Mac (clang -arch)
 #   make test            the core test, src/test_core.c, under AddressSanitizer (no zenoh-pico needed)
 #   make clean           objects and binaries (keeps the downloaded zenoh-pico)
 #
@@ -18,22 +20,50 @@ CFLAGS  ?= -O2 -std=c99 -Wall -Wextra -Wpedantic -fno-math-errno
 # The host uses zenoh-pico's C11 generic macros (z_move/z_loan/z_drop).
 HOST_CFLAGS ?= -O2 -std=gnu11 -Wall -Wextra -fno-math-errno
 LDLIBS  ?= -lm -lpthread
-# Extra flags for every compile, link and the zenoh-pico build: install.mjs --target darwin-amd64 on an Apple
-# Silicon Mac passes `-arch x86_64` (with B, ZP_BLD and ZP_PFX of that target's own, so the builds never mix).
-ARCH_FLAGS ?=
+
+# ── target ────────────────────────────────────────────────────────────
+# <os>-<arch> as in the manifest's backend.command. Clang cross-compiles between the macOS architectures; everything
+# else builds on its own machine.
+UNAME  := $(shell uname)
+OS     := $(patsubst Darwin,darwin,$(patsubst Linux,linux,$(UNAME)))
+HOST   := $(OS)-$(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(shell uname -m)))
+TARGET ?= $(HOST)
+ifneq ($(TARGET),$(HOST))
+  ifeq ($(and $(filter darwin,$(OS)),$(filter darwin-arm64 darwin-amd64,$(TARGET))),)
+    $(error dmx-host for "$(TARGET)" cannot be built on $(HOST): only a Mac builds for another architecture, darwin-arm64 or darwin-amd64)
+  endif
+  ARCH_FLAGS := -arch $(patsubst amd64,x86_64,$(patsubst darwin-%,%,$(TARGET)))
+  FLAVOR := -$(TARGET)
+endif
+# A cross build, or one for a set oldest macOS (MACOSX_DEPLOYMENT_TARGET, which the release tool sets and clang and
+# cmake read), gets build folders of its own: make tracks files, not flags, so objects of another build are never reused.
+ifeq ($(OS),darwin)
+  ifneq ($(MACOSX_DEPLOYMENT_TARGET),)
+    FLAVOR := $(FLAVOR)-macos$(MACOSX_DEPLOYMENT_TARGET)
+  endif
+  HINT := xcode-select --install && brew install cmake node
+else
+  HINT := sudo apt install clang make cmake curl tar nodejs
+endif
+# $(call need,<tools>): fails naming the first one missing.
+need = for t in $(1); do command -v $$t >/dev/null || { echo "✖ $$t is missing: $(HINT)" >&2; exit 1; }; done
+
 CFLAGS      += $(ARCH_FLAGS)
 HOST_CFLAGS += $(ARCH_FLAGS)
 
+# zenoh-pico must speak the hub router's protocol: the router is Zenoh 1.10.2.
 ZP_VERSION := 1.10.2
+ZP_SHA256  := e862b5faecdc97c1c35de2c38fe4125887dccd582bd975352bf67e1a900fcb19
+ZP_URL     := https://github.com/eclipse-zenoh/zenoh-pico/archive/refs/tags/$(ZP_VERSION).tar.gz
 DEPS    := .deps
-B       := .build
+B       := .build$(patsubst -%,/%,$(FLAVOR))
 ZP_SRC  := $(DEPS)/zenoh-pico-$(ZP_VERSION)
-ZP_BLD  := $(DEPS)/zenoh-pico-build
-ZP_PFX  := $(DEPS)/zenoh-pico
+ZP_TGZ  := $(ZP_SRC).tar.gz
+ZP_BLD  := $(DEPS)/zenoh-pico-build$(FLAVOR)
+ZP_PFX  := $(DEPS)/zenoh-pico$(FLAVOR)
 ZP_LIB  := $(ZP_PFX)/lib/libzenohpico.a
 
-UNAME := $(shell uname)
-ifeq ($(UNAME),Darwin)
+ifeq ($(OS),darwin)
   ZP_OS     := -DZENOH_MACOS
 else
   ZP_OS     := -DZENOH_LINUX
@@ -55,16 +85,23 @@ JSON_OBJ   := $(B)/server/deps/yyjson.o
 HOST_SRC   := $(wildcard host/*.c)
 HOST_OBJ   := $(patsubst host/%.c,$(B)/host/%.o,$(HOST_SRC))
 HOST_HDR   := $(wildcard host/*.h)
-# What the engine says it is (host/description.h): generated from the extension folder on every build, written only
-# when it changed (sdk/node/describe-bundle.mjs), so it recompiles only then.
+# What the engine says it is (host/description.h): generated from manifest.json on every build, written only when it
+# changed (sdk/node/describe-bundle.mjs), so it recompiles only then. The UI is no part of it.
 DESC_OBJ   := $(B)/description.o
 
 TREE_HDR := src/server/tree.h src/server/tree_priv.h src/dmx_show.h src/dmx_show_internal.h src/server/tc_clock.h
 
-.PHONY: all zenoh-pico test clean FORCE
-all: $(B)/dmx-host
+BIN := ../bin/$(TARGET)/dmx-host
+
+.PHONY: install zenoh-pico test clean FORCE
+# Copied as *.tmp and renamed, so the hub's extension watcher never sees a half-copied executable; the same program is
+# left alone, so the hub does not restart it.
+install: $(B)/dmx-host
+	@if cmp -s $< $(BIN); then echo "bin/$(TARGET)/dmx-host is up to date"; else \
+	  mkdir -p $(dir $(BIN)) && cp $< $(BIN).tmp && chmod 755 $(BIN).tmp && mv $(BIN).tmp $(BIN) && echo "installed bin/$(TARGET)/dmx-host"; fi
 
 $(B)/CACHEDIR.TAG:
+	@$(call need,$(firstword $(CC)) node)
 	@mkdir -p $(B)
 	@printf 'Signature: 8a477f597d28d172789f06886806bc55\n# dmx-host build output (ext/dmx/engine/Makefile)\n' > $@
 
@@ -72,10 +109,8 @@ $(B)/CACHEDIR.TAG:
 # FRAG_MAX_SIZE lifts the 4 KiB default cap on a fragmented message (show
 # records, storage replies); the batch size matches the router's.
 zenoh-pico: $(ZP_LIB)
-$(ZP_LIB):
-	@test -d $(ZP_SRC) || { echo "$(ZP_SRC) is missing: run node ext/dmx/install.mjs (it downloads zenoh-pico $(ZP_VERSION))"; exit 1; }
-	@mkdir -p $(DEPS)
-	@test -f $(DEPS)/CACHEDIR.TAG || printf 'Signature: 8a477f597d28d172789f06886806bc55\n# zenoh-pico download and build (ext/dmx/install.mjs)\n' > $(DEPS)/CACHEDIR.TAG
+$(ZP_LIB): | $(ZP_SRC)/CMakeLists.txt
+	@$(call need,cmake)
 	cmake -S $(ZP_SRC) -B $(ZP_BLD) -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=$(CC) -DCMAKE_C_FLAGS="$(ARCH_FLAGS)" \
 	    -DBUILD_SHARED_LIBS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_TOOLS=OFF \
 	    -DBUILD_INTEGRATION=OFF -DZ_FEATURE_MULTI_THREAD=1 -DZ_FEATURE_LIVELINESS=1 \
@@ -84,6 +119,20 @@ $(ZP_LIB):
 	    -DCMAKE_INSTALL_PREFIX=$(abspath $(ZP_PFX)) -DCMAKE_INSTALL_LIBDIR=lib
 	cmake --build $(ZP_BLD) --config Release --parallel
 	cmake --install $(ZP_BLD) --config Release
+
+# The pinned source release, checked against its sha256 before it is unpacked.
+$(ZP_SRC)/CMakeLists.txt:
+	@$(call need,curl tar)
+	@mkdir -p $(DEPS)
+	@printf 'Signature: 8a477f597d28d172789f06886806bc55\n# zenoh-pico download and build (ext/dmx/engine/Makefile)\n' > $(DEPS)/CACHEDIR.TAG
+	@pinned() { test "$$({ sha256sum "$$1" || shasum -a 256 "$$1"; } 2>/dev/null | cut -d ' ' -f 1)" = $(ZP_SHA256); }; \
+	if ! pinned $(ZP_TGZ); then \
+	  echo "downloading zenoh-pico $(ZP_VERSION)"; \
+	  curl -fsSL -o $(ZP_TGZ).tmp $(ZP_URL) || exit 1; \
+	  pinned $(ZP_TGZ).tmp || { echo "✖ $(ZP_URL): not the pinned sha256" >&2; exit 1; }; \
+	  mv $(ZP_TGZ).tmp $(ZP_TGZ); \
+	fi
+	@tar -xzf $(ZP_TGZ) -C $(DEPS)
 
 # ── dmx-host ──────────────────────────────────────────────────────────
 $(B)/dmx-host: $(ZP_LIB) $(HOST_OBJ) $(DESC_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(OUT_OBJ) $(JSON_OBJ)

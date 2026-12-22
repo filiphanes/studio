@@ -25,7 +25,7 @@
 import { LAYER_RE } from './interface.js';
 import { httpStatus } from '../../../public/codes.js';
 import { isId } from '../../../public/util.js';
-import { AUDIO_TYPES, chooseEncoder, encoderElement, ENCODERS, GraphError, hasElement, OWNER } from './templates.js';
+import { chooseEncoder, encoderElement, ENCODERS, GraphError, hasElement, OWNER } from './templates.js';
 
 /** The hub mount the manifest declares. */
 export const WHEP_PREFIX = '/playout/whep';
@@ -100,10 +100,7 @@ export function producerSources(channel, layer, side, producer) {
     return { video: `in=${producer.input}=v`, audio: `in=${producer.input}=a` };
   }
   if (producer.type === 'media' || producer.type === 'page') {
-    return {
-      video: `ly=${channel}=${layer}=${side}=v`,
-      audio: AUDIO_TYPES.includes(producer.type) ? `ly=${channel}=${layer}=${side}=a` : null,
-    };
+    return { video: `ly=${channel}=${layer}=${side}=v`, audio: `ly=${channel}=${layer}=${side}=a` };
   }
   return null; // colour (inside the channel graph), route (the channel graph reads its source), null
 }

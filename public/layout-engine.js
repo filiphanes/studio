@@ -25,7 +25,7 @@
  */
 import van from 'vanjs-core';
 import { t } from '@studio/i18n';
-import { closeMenu, cx, holdable, iconEl, openMenu, pickerMenuOpen } from '@studio/ui-kit';
+import { closeMenu, contextMenu, cx, holdable, iconEl, keepMenu, openMenu, pickerMenuOpen } from '@studio/ui-kit';
 import { markUsed } from '@studio/commands';
 import * as commands from '@studio/commands';
 
@@ -70,13 +70,40 @@ function normalizeTree(node, seen = new Set()) {
   return { type: 'pane', id: fresh(node.id, 'p'), tabs, activePanel: active.id };
 }
 
+/**
+ * Put a closed pane or tab back into `tree`, which may have changed since: beside the neighbour it had while that is
+ * still there, else at the edge of the layout. `closed` is what closePane/closeTab handed to `onClosed`.
+ */
+export function reopen(tree, closed) {
+  const nodes = [];
+  const walk = (n, parent) => (nodes.push([n, parent]), n.type === 'split' && (walk(n.a, n), walk(n.b, n)));
+  walk(tree, null);
+  if (closed.tab) {
+    const pane = nodes.find(([n]) => n.type === 'pane' && n.id === closed.pane.id)?.[0];
+    if (pane) {
+      pane.tabs.splice(Math.min(closed.index, pane.tabs.length), 0, closed.tab);
+      pane.activePanel = closed.tab.id;
+      return tree;
+    }
+  }
+  if (tree.type === 'pane' && tree.tabs.every((t) => !t.panel)) return closed.pane; // it was the only one
+  const { split = { id: uid('s'), direction: 'horizontal', ratio: 0.5 }, first = false } = closed;
+  const [beside, parent] = nodes.find(([n]) => n.id === closed.beside) ?? nodes[0];
+  const next = { type: 'split', ...split, a: first ? closed.pane : beside, b: first ? beside : closed.pane };
+  if (!parent) return next;
+  parent[parent.a === beside ? 'a' : 'b'] = next;
+  return tree;
+}
+
 export class LayoutEngine {
   /**
    * @param {HTMLElement} root
-   * @param {{ getPanelDef(id), getPanels(), loadPanelModule(def, {force}), extendContext?(ctx, def), onChange?(tree) }} opts
+   * @param {{ getPanelDef(id), getPanels(), loadPanelModule(def, {force}), extendContext?(ctx, def), onChange?(tree),
+   *   onClosed?({ pane, tab?, … }) }} opts  onClosed: a pane or tab with a panel was closed here; reopen() puts it back
    */
   // Header fitting: when a pane header's items overflow, icon buttons drop their text label (tooltip keeps it).
   #fitPending = new Set();
+  #splitterDrag = null; // { nodeId, ratio, end } while a splitter is dragged
   #fitObserver = new ResizeObserver((entries) => entries.forEach((e) => this.#fitSoon(e.target)));
   #fitSoon(slot) {
     if (!this.#fitPending.size)
@@ -84,7 +111,9 @@ export class LayoutEngine {
         for (const s of this.#fitPending) {
           if (!s.isConnected) continue;
           s.classList.remove('compact');
+          this.#unpin(s);
           if (s.scrollWidth > s.clientWidth + 1) s.classList.add('compact');
+          if (s.scrollWidth > s.clientWidth + 1) this.#pin(s);
           this.#edges(s);
         }
         this.#fitPending.clear();
@@ -92,8 +121,69 @@ export class LayoutEngine {
     this.#fitPending.add(slot);
   }
 
-  /** Still too wide when compact: the slot scrolls, and a fade on the hidden side says there is more. */
+  /**
+   * Still too wide when compact: the slot scrolls, but the transport never leaves it. The buttons marked `pin` keep
+   * their place in the order and stick to the edge they would leave by (position: sticky), the rest scrolls under them.
+   */
+  #pins = new WeakMap(); // slot → its pinned buttons, while its header scrolls
+  #pin(slot) {
+    const bar = slot.firstElementChild;
+    if (!bar) return;
+    const widthOf = (el) => el.getBoundingClientRect().width + 1; // with the 1px gap after it
+    const sum = (els) => els.reduce((n, el) => n + widthOf(el), 0);
+    const items = [...bar.children].filter((el) => el.offsetWidth);
+    let pins = items.filter((el) => el.classList.contains('pin'));
+    // A very narrow pane keeps the step and the panic button only, so something is left to scroll.
+    if (sum(pins) > slot.clientWidth - 64) pins = pins.filter((el) => el.matches('.tb-go, .tb-danger'));
+    const width = sum(pins);
+    if (!pins.length || width > slot.clientWidth) return;
+    // Sticky items stay inside their container: it takes the full width of what it holds.
+    bar.style.minWidth = `${slot.scrollWidth}px`;
+    let before = 0;
+    for (const el of pins) {
+      const w = widthOf(el);
+      el.classList.add('pinned');
+      el.style.left = `${before}px`;
+      el.style.right = `${width - before - w}px`;
+      before += w;
+    }
+    // An item reached with Tab scrolls clear of the pinned ones.
+    const first = items.indexOf(pins[0]);
+    items.forEach((el, i) => !pins.includes(el) && (el.style.scrollMargin = i < first ? `0 ${width}px 0 0` : `0 0 0 ${width}px`));
+    this.#pins.set(slot, pins);
+  }
+
+  #unpin(slot) {
+    if (!this.#pins.delete(slot)) return;
+    const bar = slot.firstElementChild;
+    if (!bar) return;
+    bar.style.minWidth = '';
+    for (const el of bar.children) {
+      el.classList.remove('pinned');
+      el.style.left = el.style.right = el.style.scrollMargin = '';
+    }
+  }
+
+  /** A fade on the hidden side says there is more. It never covers a pinned button: it starts beside the ones at the
+   *  edge and ends before the next one. */
   #edges(slot) {
+    const box = slot.getBoundingClientRect();
+    const rects = (this.#pins.get(slot) ?? []).map((el) => el.getBoundingClientRect());
+    const side = (name, gaps) => {
+      let solid = 0; // from the edge to the end of the pinned buttons standing at it
+      let fade = 28;
+      for (const [near, far] of gaps) {
+        if (near - solid > 2) {
+          fade = Math.min(fade, near - solid);
+          break;
+        }
+        solid = far;
+      }
+      slot.style.setProperty(`--pin-${name}`, `${solid}px`);
+      slot.style.setProperty(`--pin-fade-${name}`, `${fade}px`);
+    };
+    side('left', rects.map((r) => [r.left - box.left, r.right - box.left]));
+    side('right', rects.map((r) => [box.right - r.right, box.right - r.left]).reverse());
     const max = slot.scrollWidth - slot.clientWidth;
     slot.classList.toggle('more-left', max > 1 && slot.scrollLeft > 1);
     slot.classList.toggle('more-right', max > 1 && slot.scrollLeft < max - 1);
@@ -151,6 +241,11 @@ export class LayoutEngine {
 
   setTree(tree) {
     this.tree = normalizeTree(structuredClone(tree));
+    // A splitter in the operator's hand stays there, on top of what the other station changed.
+    const drag = this.#splitterDrag;
+    const held = drag && this.#find(drag.nodeId)?.node;
+    if (held?.type === 'split') held.ratio = drag.ratio;
+    else drag?.end();
     if (this.solo && !this.#find(this.solo)) this.solo = null;
     this.render();
   }
@@ -172,6 +267,7 @@ export class LayoutEngine {
     const v = !!locked;
     if (this.locked === v) return;
     this.locked = v;
+    closeMenu(); // its items are those of the other state
     for (const host of this.hosts.values()) {
       if (host.status !== 'missing') continue;
       this.#unmount(host);
@@ -196,6 +292,7 @@ export class LayoutEngine {
 
   /** Remount every panel (used after a language switch). Panel state lives in the tree/KV, so nothing is lost. */
   remountAll() {
+    closeMenu();
     for (const meta of this.dom.values()) meta.sig = null; // the pane chrome carries translated strings
     for (const host of this.hosts.values()) {
       this.#unmount(host);
@@ -223,9 +320,26 @@ export class LayoutEngine {
 
   closePane(paneId) {
     if (this.locked) return;
+    const closed = this.#closedPane(paneId);
     this.#removePane(paneId);
     if (this.solo === paneId) this.solo = null;
     this.#commit();
+    this.#announceClosed(closed);
+  }
+
+  /** What reopen() needs to put a pane back where it stands now. */
+  #closedPane(paneId) {
+    const f = this.#find(paneId);
+    if (!f) return null;
+    const { node, parent } = f;
+    const pane = structuredClone(node);
+    if (!parent) return { pane };
+    const first = parent.a.id === paneId;
+    return { pane, first, beside: (first ? parent.b : parent.a).id, split: { id: parent.id, direction: parent.direction, ratio: parent.ratio } };
+  }
+
+  #announceClosed(closed) {
+    if (closed && (closed.tab ? [closed.tab] : closed.pane.tabs).some((t) => t.panel)) this.opts.onClosed?.(closed);
   }
 
   setPanel(paneId, tabId, panelId) {
@@ -252,10 +366,13 @@ export class LayoutEngine {
     const pane = this.#find(paneId)?.node;
     const i = pane?.tabs.findIndex((t) => t.id === tabId) ?? -1;
     if (i < 0) return;
+    const closed = this.#closedPane(paneId);
+    if (pane.tabs.length > 1) Object.assign(closed, { tab: structuredClone(pane.tabs[i]), index: i, pane: { ...closed.pane, tabs: [structuredClone(pane.tabs[i])], activePanel: tabId } });
     pane.tabs.splice(i, 1);
     if (pane.activePanel === tabId) pane.activePanel = pane.tabs[Math.min(i, pane.tabs.length - 1)]?.id;
     this.#afterTabRemoved(pane, tabId); // the last tab takes its pane with it
     this.#commit();
+    this.#announceClosed(closed);
   }
 
   /** Activate the next (delta 1) or previous (-1) tab of a pane, wrapping around. */
@@ -392,7 +509,7 @@ export class LayoutEngine {
   // comparisons and zero DOM writes.
 
   render() {
-    closeMenu();
+    const menuKept = keepMenu();
     const focused = document.activeElement;
     const keepFocus = focused && focused !== document.body && this.root.contains(focused) ? focused : null;
     const alive = new Set();
@@ -410,6 +527,7 @@ export class LayoutEngine {
     this.#pruneDom();
     this.root.className = cx('workspace', this.mode === 'tabs' ? 'mode-tabs' : 'mode-tiles', this.solo && 'has-solo', this.locked && 'locked');
     this.#markFocusedUsed();
+    menuKept();
     if (keepFocus?.isConnected) keepFocus.focus({ preventScroll: true }); // moving nodes drops focus
   }
 
@@ -574,21 +692,29 @@ export class LayoutEngine {
     let frame = 0;
     const move = (ev) => {
       const pos = horizontal ? ev.clientX - rect.left : ev.clientY - rect.top;
-      node.ratio = Math.min(1 - min, Math.max(min, pos / total));
+      const ratio = Math.min(1 - min, Math.max(min, pos / total));
+      drag.ratio = ratio;
+      const now = this.#find(nodeId)?.node; // another station's edit replaces the tree during the drag
+      if (now) now.ratio = ratio;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        a.style.flex = `${node.ratio} 1 0px`;
-        b.style.flex = `${1 - node.ratio} 1 0px`;
+        a.style.flex = `${ratio} 1 0px`;
+        b.style.flex = `${1 - ratio} 1 0px`;
       });
     };
-    const up = () => {
+    const end = () => {
       bar.removeEventListener('pointermove', move);
       bar.removeEventListener('pointerup', up);
       bar.removeEventListener('pointercancel', up);
       bar.classList.remove('dragging');
       document.body.classList.remove('resizing', 'resizing-h', 'resizing-v');
+      this.#splitterDrag = null;
+    };
+    const up = () => {
+      end();
       this.#saveSoon();
     };
+    const drag = (this.#splitterDrag = { nodeId, ratio: node.ratio, end });
     bar.addEventListener('pointermove', move);
     bar.addEventListener('pointerup', up);
     bar.addEventListener('pointercancel', up);
@@ -654,23 +780,8 @@ export class LayoutEngine {
     );
   }
 
-  #openMenu(e, node, tab, anchor = e.currentTarget) {
-    const fromKeyboard = e.type === 'keydown';
-    const menu = () => openMenu(anchor, this.#menuItems(node, tab), { fromKeyboard, search: { placeholder: t('engine.searchPanels') } });
-    // A context menu opens on the press, and the release that follows light-dismisses a popover shown
-    // during it (the menu would flash): show it once the button is released.
-    if (e.type !== 'contextmenu' || e.button !== 2) return menu();
-    let done = false;
-    const show = () => {
-      if (done) return;
-      done = true;
-      removeEventListener('pointerup', show, true);
-      removeEventListener('mouseup', show, true);
-      setTimeout(menu);
-    };
-    addEventListener('pointerup', show, true);
-    addEventListener('mouseup', show, true);
-    setTimeout(show, 500); // no release follows (touch long-press, synthetic events): open anyway
+  #openMenu(e, node, tab) {
+    openMenu(e.currentTarget, this.#menuItems(node, tab), { fromKeyboard: e.type === 'keydown', search: { placeholder: t('engine.searchPanels') } });
   }
 
   /** The header/tab label of a panel the catalog does not offer: its own name when known, else its id. */
@@ -741,10 +852,6 @@ export class LayoutEngine {
             if (e.button === 0) this.#openMenu(e, node, tab);
           },
           onauxclick: (e) => e.button === 1 && this.closeTab(node.id, tab.id),
-          oncontextmenu: (e) => {
-            e.preventDefault();
-            this.#openMenu(e, node, tab);
-          },
           onkeydown: (e) => {
             if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
             e.preventDefault();
@@ -793,6 +900,7 @@ export class LayoutEngine {
           iconEl('close', { size: 11 }),
         ),
       );
+      contextMenu(tabEl, () => this.#menuItems(node, tab), { search: { placeholder: t('engine.searchPanels') } });
       return tabEl;
     });
     return div(
@@ -1042,13 +1150,14 @@ export class LayoutEngine {
     };
     const add = (el) => (H.append(el), el);
     const header = {
-      addButton: ({ icon, label, title, onClick, variant, active = false, disabled = false, hold = false } = {}) => {
+      // `pin`: stays in view when the header is too narrow (the transport); the promoted and panic buttons always do.
+      addButton: ({ icon, label, title, onClick, variant, active = false, disabled = false, hold = false, pin = variant === 'go' || variant === 'danger' } = {}) => {
         const ico = span({ class: 'tb-ico' }, icon ? iconEl(icon, { size: 12 }) : '');
         const lbl = span({ class: 'tb-label' }, label ?? '');
         const handle = {};
         const b = add(
           button(
-            { class: cx('tb-btn', variant && `tb-${variant}`, active && 'active'), title: title ?? label ?? '', disabled, ...(hold ? {} : { onclick: (e) => safe(onClick)(e, handle) }) },
+            { class: cx('tb-btn', variant && `tb-${variant}`, pin && 'pin', active && 'active'), title: title ?? label ?? '', disabled, ...(hold ? {} : { onclick: (e) => safe(onClick)(e, handle) }) },
             ico,
             lbl,
           ),
@@ -1104,7 +1213,21 @@ export class LayoutEngine {
         };
       },
       addSelect: ({ options = [], value, title = '', onChange } = {}) => {
-        const el = add(select({ class: 'tb-select', title, onchange: () => safe(onChange)(el.value) }));
+        // A dropdown used with the pointer (`data-pointer`, public/commands.js) gives the focus back to its panel after
+        // a choice: a stray letter must not choose another channel. From the keyboard it keeps it, for the arrows.
+        const el = add(
+          select({
+            class: 'tb-select',
+            title,
+            onchange: () => {
+              if ('pointer' in el.dataset) {
+                el.blur();
+                markUsed(container);
+              }
+              safe(onChange)(el.value);
+            },
+          }),
+        );
         const setOptions = (opts) => el.replaceChildren(...opts.map((o) => option({ value: o.value }, o.label ?? o.value)));
         setOptions(options);
         if (value != null) el.value = value;

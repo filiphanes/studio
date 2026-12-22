@@ -1,0 +1,23 @@
+# gst-page: one web page as a stream of pictures, for the engine's `pagesrc` (src/main.rs has the protocol). A program
+# of its own, so a browser crash is a source that restarts and not a dark show. Built and installed by the Makefile.
+[package]
+name = "gst-page"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+
+[dependencies]
+# The Chromium Embedded Framework (what OBS's browser source runs on) for macOS, Linux and Windows. Its build script
+# downloads the CEF build that the version names into CEF_PATH (.cargo/config.toml). No sandbox: see the README.
+cef = { version = "=158.1.1", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# CEF needs an NSApplication of its own kind.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSEvent", "NSRunningApplication"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading"] }

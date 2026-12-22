@@ -1,0 +1,2 @@
+# A Windows checkout would give them CRLF, which breaks the recipes (this one and page/).
+Makefile text eol=lf

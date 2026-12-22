@@ -21,6 +21,8 @@
  *              that handles them. When two commands share a combo, the more specific binding wins: the focused
  *              panel's, then the last-used panel's while focus is on shell chrome, then a global fallback.
  *
+ *              One press is one run: a held key repeats only while typing.
+ *
  * Combos are lowercase, modifiers first: "h", "shift+arrowright", "ctrl+space", "alt+1".
  */
 const commands = new Map(); // id → { meta, handlers: Set<{ fn, element }> }
@@ -143,13 +145,22 @@ export function titleFor(label, id) {
   return key ? `${label} (${format(key)})` : label;
 }
 
-const typingTarget = (el) => el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
+/** A dropdown opened with the pointer and closed again: it keeps the focus, but the keys are the shortcuts' (BLANK). */
+const restingSelect = (el) => {
+  if (el.tagName !== 'SELECT' || !el.dataset || !('pointer' in el.dataset)) return false;
+  try {
+    return !el.matches(':open');
+  } catch {
+    return false; // a browser without :open: it may be open, so its keys stay its own
+  }
+};
+const typingTarget = (el) => el && ((/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !restingSelect(el)) || el.isContentEditable);
 
 const panelOf = (el) => el?.closest?.('.panel-root') ?? null;
 
-/** The element-less handler of the panel's extension: the backend command's fallback. */
+/** The backend command's handler, for a key pressed in a panel of that extension: no other panel's key reaches it. */
 const backendFallback = (hs, panel, extension) =>
-  (panel && extension ? hs.find((h) => !h.element && h.extension === extension) : null) ?? null;
+  (extension && panel?.dataset.extension === extension ? hs.find((h) => !h.element && h.extension === extension) : null) ?? null;
 
 /** Which handler should run: the focused panel's, else the most recently used panel's, else an element-less fallback. */
 function pickHandler(a, scope) {
@@ -159,12 +170,11 @@ function pickHandler(a, scope) {
   if (inFocus) return inFocus;
   if (scope === 'global') return hs.filter((h) => !h.element || h.element.isConnected).sort((x, y) => (lastUsed.get(y.element) ?? 0) - (lastUsed.get(x.element) ?? 0))[0] ?? null;
   // Panel scope: focus often sits on shell chrome after a mouse click — a pane-header button, the system
-  // bar, the page body (a plain div never takes focus). The panel the operator last used keeps its keys,
-  // but a *different* focused panel always wins: its own bindings come first and stray presses must not
-  // reach another panel.
+  // bar, the page body (a plain div never takes focus). The panel the operator last used keeps its keys (it is the
+  // one with the frame), and no other panel gets them. A handler of an element inside a panel needs the focus.
   const focusedPanel = panelOf(focused);
   if (!focusedPanel) {
-    const last = hs.filter((h) => h.element?.isConnected).sort((x, y) => (lastUsed.get(y.element) ?? 0) - (lastUsed.get(x.element) ?? 0))[0] ?? null;
+    const last = lastPanel?.isConnected && hs.find((h) => h.element === lastPanel);
     if (last) return last;
   }
   // No element handler: the panel's own backend command is the fallback (and only its own extension's).
@@ -223,11 +233,13 @@ export function install() {
   window.addEventListener(
     'pointerdown',
     (e) => {
+      if (e.target?.tagName === 'SELECT') e.target.dataset.pointer = '';
       markUsed(panelOf(e.target));
       for (const element of customElements.keys()) if (element.contains(e.target)) lastUsed.set(element, performance.now());
     },
     true,
   );
+  window.addEventListener('focusout', (e) => e.target?.tagName === 'SELECT' && delete e.target.dataset.pointer, true);
   // Tabbing into a panel makes it the current one too (keyboard-only operation).
   window.addEventListener('focusin', (e) => markUsed(panelOf(e.target)), true);
   window.addEventListener(
@@ -236,8 +248,15 @@ export function install() {
       if (state.capturing || e.defaultPrevented || e.isComposing) return;
       const t = e.target;
       // While typing, only chorded shortcuts (Ctrl/Alt/Meta) apply; never while a menu is open (a context menu
-      // leaves the focus on its item, and its Esc and arrows are the menu's).
-      if ((typingTarget(t) && !e.ctrlKey && !e.altKey && !e.metaKey) || t?.closest?.('.picker') || document.querySelector?.('.picker:popover-open')) return;
+      // leaves the focus on its item, and its Esc and arrows are the menu's). One that only follows the pointer
+      // (the list of problems) takes no keys.
+      if ((typingTarget(t) && !e.ctrlKey && !e.altKey && !e.metaKey) || t?.closest?.('.picker') || document.querySelector?.('.picker:popover-open:not(.on-hover)')) return;
+      // A key held on a button or a row presses it once, not at the keyboard's repeat rate.
+      if (e.repeat && e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       const combo = comboFromEvent(e);
       if (!combo) return;
       let best = null;
@@ -255,6 +274,7 @@ export function install() {
       if (!best) return;
       e.preventDefault();
       e.stopPropagation();
+      if (e.repeat) return; // held: GO, NEXT and BLANK run once per press (the key still does not scroll or click)
       // A backend fallback gets the panel's context (its selected channel/source) as the argument.
       const panel = panelOf(e.target) ?? lastPanel;
       const arg = !best.h.element && panel && best.h.extension === panel.dataset.extension ? contexts.get(panel)?.() : undefined;

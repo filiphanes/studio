@@ -222,7 +222,6 @@
           ],
           "titleKey": "schemas.status.browser",
           "enum": [
-            "wpe",
             "cef",
             null
           ]

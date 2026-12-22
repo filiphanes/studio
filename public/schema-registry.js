@@ -244,7 +244,8 @@ export function applyAtPath(value, path, next) {
     return copy;
   }
   const copy = isObj(value) ? { ...value } : {};
-  copy[head] = applyAtPath(copy[head], rest, next);
+  if (next === undefined && !rest.length) delete copy[head]; // an emptied field is no field
+  else copy[head] = applyAtPath(copy[head], rest, next);
   return copy;
 }
 

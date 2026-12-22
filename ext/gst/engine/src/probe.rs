@@ -15,7 +15,7 @@ use crate::kv;
 
 pub const STATUS_KEY: &str = "gst/status";
 
-/// The factories the playout graphs use, the browser sources, the WebRTC
+/// The factories the playout graphs use, the WebRTC
 /// and RTSP paths and the channel mixer (`glvideomixer`). Each is reported in `elements`.
 const ELEMENTS: &[&str] = &[
     "videotestsrc",
@@ -39,9 +39,6 @@ const ELEMENTS: &[&str] = &[
     "glvideomixer",
     "glshader",
     "glupload",
-    "wpesrc",
-    "cefsrc",
-    "cefdemux",
     "webrtcbin",
     "rtph264pay",
     "mp4mux",
@@ -205,19 +202,11 @@ impl EngineStatic {
         };
         let encoders_video = installed(VIDEO_ENCODERS);
         let encoders_audio = installed(AUDIO_ENCODERS);
-        let has = |name: &str| elements.get(name) == Some(&true);
-        let browser = if has("wpesrc") {
-            Some("wpe")
-        } else if has("cefsrc") {
-            Some("cef")
-        } else {
-            None
-        };
         Self {
             version: env!("CARGO_PKG_VERSION"),
             gstreamer: gst::version_string().to_string(),
             gpu,
-            browser,
+            browser: crate::page::program().map(|_| "cef"),
             http_url: std::env::var("STUDIO_HTTP_URL").ok().filter(|url| !url.is_empty()),
             elements,
             encoders_video,

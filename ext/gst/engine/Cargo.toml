@@ -1,5 +1,5 @@
 # gst-host: the GStreamer engine of the `gst` extension. The binary is built by
-# ../install.mjs and installed to ../bin/<goos>-<goarch>/gst-host[.exe].
+# the Makefile and installed to ../bin/<goos>-<goarch>/gst-host[.exe].
 [package]
 name = "gst-host"
 version = "0.1.0"
@@ -61,7 +61,7 @@ dispatch2 = "0.3"
 unused_dependencies = "allow"
 
 # Dev/test builds of the GStreamer bindings and their C dependencies are what balloon the target
-# folder (tens of GB of debug info and incremental artifacts); keep them small. install.mjs builds
+# folder (tens of GB of debug info and incremental artifacts); keep them small. The Makefile builds
 # --release, which is unaffected.
 [profile.dev]
 debug = 0

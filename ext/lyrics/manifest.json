@@ -51,6 +51,10 @@
     {
       "id": "key",
       "url": "output.html?mode=lower&bg=transparent"
+    },
+    {
+      "id": "stage",
+      "url": "stage-screen.html"
     }
   ],
   "properties": {

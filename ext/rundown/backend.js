@@ -19,13 +19,18 @@
  *   rundown/active   "list id"   the rundown GO drives (the Rundown panel's picker)
  *   rundown/cue      "cue id"    fire that cue now — even a disabled one — and move the playhead there (a write is
  *                                a take: writing the same id again fires it again)
+ *   rundown/hold     boolean     planned cues wait: none fires at its time until this is off again
  * Output (KV, read-only)
  *   rundown/live     { list, cue, index, followAt, followDuration } — the playhead; restored after a restart,
  *                    chains are not resumed. followAt is the hub time (ms) when a pending auto-continue fires
  *                    (0 when none), followDuration its wait (ms), so every station can show the countdown.
+ *   rundown/planned  { list, cue, at } — the active rundown's next planned cue and when it fires (show ms), null when
+ *                    none is ahead. A planned cue (`plannedTime`, planned.js) fires by itself at its time and takes the
+ *                    playhead there, past the cues before it. One the playhead has passed does not fire again; one
+ *                    whose time went by on hold or while the engine was down does not fire late.
  * Records (KV; any client sets them, a merge for an edit of some fields, store.js)
- *   rundown/list/<list>             { name, loop?, transition?, transitionDuration? }
- *   rundown/list/<list>/cues/<cue>  { order, title?, actions: [{ op, key, value }], continue: manual|follow|end,
+ *   rundown/list/<list>             { name, loop?, date?, transition?, transitionDuration? }
+ *   rundown/list/<list>/cues/<cue>  { order, title?, plannedTime?, actions: [{ op, key, value }], continue: manual|follow|end,
  *                                   postWait, duration?, transition?, transitionDuration?, enabled }
  *   A list's cues are its cue keys by `order`, so a move writes one cue's `order` and two operators who edit
  *   different cues never write the same key. A cue of a list that does not exist is refused (`not-found`); a list
@@ -37,7 +42,8 @@
  *   file written by someone else while this runs (an upload) is loaded. At start only a file KV has no list for is
  *   loaded; one that differs from KV's list is kept as <id>.rundown.json.bak and written again (syncFiles).
  *   rundown/deleted/<list> remembers a deleted list, so no older file of it brings it back.
- * Commands  rundown/@command/go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset
+ * Commands  rundown/@command/go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset |
+ *           hold (planned cues: true, false, or the other way round)
  * Requests  rundown/@create { name, cues: [cue payload], loop?, transition?, transitionDuration? } → { id, name, url, n }
  *           — a new rundown of those cues (its file written before the reply, so `url` plays at once); it does not
  *           become the active one. The Media panel makes its playlists this way.
@@ -45,7 +51,7 @@
  *           (or insert at `at`) the cue a contributed cue item builds (ui-kit's cue payload, see cues.js) to the
  *           active rundown (or `list`). The shell sends a panel's "add to the rundown" here when no Rundown panel is
  *           open (`shell.cueTarget` in the manifest). The items are the enabled extensions' manifest contributions.
- *           A payload may carry the cue's own fields too: continue, postWait, duration, transition,
+ *           A payload may carry the cue's own fields too: plannedTime, continue, postWait, duration, transition,
  *           transitionDuration, enabled.
  *           rundown/@suggest { q, limit? } → { items: [{ value, label, hint }] } — rundown files by name (the value is the
  *           file's URL), for fields that take a rundown (the OGraf Playlist graphic's file, `x-ui.suggest`)
@@ -66,6 +72,7 @@ import { parseRundown, serializeRundown } from '../../public/rundown-format.js';
 import { actionOwner, addressKind, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from './address.js';
 import { checkCues } from './check.js';
 import { cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as mediaOf } from './cues.js';
+import { isPlannedTime, nextPlanned } from './planned.js';
 import { assemble, CUES, cueKey, cueOf, cuePrefix, cueValue, LIST, deletedKey, DELETED, listKey, listOf, newCueId, orderAt, renumber, same, split } from './store.js';
 import { idFrom, isStateKey, ownerOf } from '../../public/keyexpr.js';
 import { isObj } from '../../public/util.js';
@@ -75,6 +82,10 @@ import { followAgents, isLive } from '../../public/agent-records.js';
 const COMMAND_TIMEOUT = 4000;
 /** How long the GO command's own reply waits for the cue's actions: a caller reads what they wrote, but never waits out a silent extension. */
 const REPLY_WAIT = 1000;
+/** How late a planned cue may still fire (ms): later than that, the machine slept or the clock jumped. */
+const PLANNED_LATE = 5000;
+/** How often a planned cue that is far off is looked at again (ms): the show clock may have moved. */
+const PLANNED_RECHECK = 60_000;
 /** How long an extension's own show check may take (a machine asks its system for its displays). */
 const CHECK_TIMEOUT = 10_000;
 
@@ -294,6 +305,48 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     take(list, next, due);
   }
 
+  // ── planned cues ──
+  let plan = null; // the planned cue the timer is set for: { list, cue, at }
+  let planTimer = null;
+  const NEVER = { at: -Infinity, ids: new Set() };
+  let lastDue = NEVER; // the last planned instant and its cues: several may share it
+  /** Point the timer at the next planned cue: after every change of the playhead, the list, its cues or the hold. */
+  const replan = () => {
+    clearTimeout(planTimer);
+    planTimer = plan = null;
+    if (!p) return;
+    const now = bus.now();
+    if (params.get('rundown/hold') === true) lastDue = NEVER;
+    const list = params.get('rundown/hold') === true ? null : readList(params.get('rundown/active') ?? p.live.list);
+    if (list) {
+      const cur = p.live.list === list.id ? at(list.items, p.live) : -1;
+      const { at: moment, ids } = lastDue;
+      // The other cues of the moment that has just fired, then what is still to come.
+      const together = now - moment < PLANNED_LATE ? nextPlanned(list, { cur, from: moment, done: (cue) => cue.at !== moment || ids.has(cue.id) }) : null;
+      const next = together ?? nextPlanned(list, { cur, from: now, done: (cue) => cue.at === moment });
+      if (next) plan = { list: list.id, cue: next.id, at: next.at };
+    }
+    if (!same(params.get('rundown/planned') ?? null, plan)) params.set('rundown/planned', plan).catch((err) => warn(`rundown/planned: ${err.message}`));
+    if (plan) planTimer = setTimeout(plannedDue, Math.min(PLANNED_RECHECK, Math.max(0, plan.at - LEAD - bus.now())), plan);
+  };
+  const plannedDue = (due) => {
+    if (bus.now() < due.at - LEAD) return replan();
+    serialized(() => {
+      if (!same(plan, due)) return; // edited, held or passed while it waited its turn
+      const list = readList(due.list);
+      const index = list?.items.findIndex((x) => x?.id === due.cue) ?? -1;
+      if (index < 0) return replan();
+      const cue = list.items[index];
+      if (due.at > lastDue.at) lastDue = { at: due.at, ids: new Set() };
+      lastDue.ids.add(due.cue);
+      if (bus.now() - due.at > PLANNED_LATE) {
+        events.warn('error', `${cue.title || cue.id}: its planned time ${cue.plannedTime} went by`, { code: 'planned-missed', data: { list: due.list, cue: due.cue } });
+        return replan();
+      }
+      take(list, index, due.at); // moves the playhead, and so plans the next one
+    }).catch((err) => warn(`planned cue: ${err.message}`));
+  };
+
   const goOnce = () =>
     cancelThen(async () => {
       const listId = activeList(p.live);
@@ -333,7 +386,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   }
 
   // The playhead is the only output; there is nothing to blank.
-  p = await createPresenter({ id: 'rundown', idle: { cue: null, index: -1, followAt: 0, followDuration: 0 }, blank: false });
+  p = await createPresenter({ id: 'rundown', idle: { cue: null, index: -1, followAt: 0, followDuration: 0 }, blank: false, onUpdate: () => replan() });
   clearFollow(); // chains are not resumed after a restart: a restored schedule is stale history
 
   // rundown/cue: a write fires that cue. The value replayed at start is history, not a request.
@@ -347,6 +400,14 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
       throw new Error(`unknown cue "${id}"`);
     },
   });
+
+  let replayed = null; // the startup replay brings every cue: one look at the end of it
+  const replanOn = (_value, { initial }) => {
+    if (!initial) return replan();
+    clearTimeout(replayed);
+    replayed = setTimeout(replan, 50);
+  };
+  for (const pattern of ['rundown/active', 'rundown/hold', `${LIST}*`, CUES]) params.on(pattern, replanOn);
 
   // A list deleted takes its cues along; a client's cue for a list that does not exist is refused.
   // The deletion is remembered (a list made again under that id forgets it), so an older file of the list, on this
@@ -371,7 +432,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     await Promise.race([fired?.done, new Promise((resolve) => (timer = setTimeout(resolve, REPLY_WAIT)))]);
     clearTimeout(timer);
   };
-  const run = { go, back: () => serialized(backOnce), reset: () => serialized(resetOnce) };
+  const run = { go, back: () => serialized(backOnce), reset: () => serialized(resetOnce), hold: (value) => params.set('rundown/hold', typeof value === 'boolean' ? value : params.get('rundown/hold') !== true) };
   await commands.registerAll(run); // keys: the manifest's "commands"
 
   // rundown/@continue: the content a cue put on air has run out (a Bible passage's last page, and NEXT). The show
@@ -430,6 +491,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     for (const k of ['postWait', 'transitionDuration']) if (Number.isFinite(Number(payload?.[k])) && payload[k] !== '' && payload[k] != null) out[k] = Math.max(0, Math.round(Number(payload[k])));
     if (Number(payload?.duration) > 0) out.duration = Math.round(Number(payload.duration) * 1000) / 1000;
     if (typeof payload?.transition === 'string' && TRANSITIONS.has(payload.transition) && payload.transition) out.transition = payload.transition;
+    if (isPlannedTime(payload?.plannedTime)) out.plannedTime = payload.plannedTime;
     if (payload?.enabled === false) out.enabled = false;
     return out;
   };

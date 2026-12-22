@@ -79,7 +79,7 @@ export function mount(el, ctx) {
         sync();
       },
       fields: ['name', 'image', 'channels', 'gobos'],
-      cells: { image: { width: '72px', sortable: false, value: (r) => r.image ?? '', cell: imageCell, edit: () => null } },
+      cells: { image: { width: 'max(72px, var(--target) + 52px)', sortable: false, value: (r) => r.image ?? '', cell: imageCell, edit: () => null } },
       watch: ['fixture'],
       rowVersion: (r) => fixtures().filter((f) => f.fixtureType === r.id).length,
       columns: () => [

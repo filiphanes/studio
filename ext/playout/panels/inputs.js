@@ -43,8 +43,10 @@ const CSS = `
 
 const listOf = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
 
-/** A status state in the panel's language; an unknown state falls back to its token, not a locale key. */
+/** An input's state in the panel's language ("Ready", not "Live": on air is the tally's word); an unknown state falls
+ *  back to its token, not a locale key. */
 function stateLabel(t, state) {
+  if (state === 'live') return t('inputs.ready');
   const key = `state.${state}`;
   const text = t(key);
   return text === key ? String(state) : text;

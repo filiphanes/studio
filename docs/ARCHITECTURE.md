@@ -33,7 +33,7 @@ Studio Hub is a show-control hub for live productions on a local network, such a
    - commands, a schema for its KV properties, events, translations in `locales/`, factory layouts in `layouts/` (the shell seeds them into `layout/<id>` once per show), HTTP mounts, and `contributes` entries that plug into other extensions.
 3. **UI** ([public/](../public/)): plain ES2024 with no build step. [importmap.json](../public/importmap.json) maps `@studio/*` and VanJS. The main pieces:
    - [layout-engine.js](../public/layout-engine.js): a tiling and docking window manager built on a split tree;
-   - [shell.js](../public/shell.js): the system bar and layout URLs;
+   - [shell.js](../public/shell.js): the system bar (its problem counter is [problems.js](../public/problems.js)) and layout URLs;
    - [panel-ctx.js](../public/panel-ctx.js): builds the `ctx` object each panel receives;
    - [bus-client.js](../public/bus-client.js): the bus client, shared with the Node SDK.
 
@@ -47,7 +47,7 @@ Everything that affects a show is **state in KV**, and every station draws from 
 | **Read-only output** | KV key that only the owning backend writes | `lyrics/live`, `media/<ch>/live` |
 | **Channel** | `channel/<ext>/<id>` record, created by an operator | media channels, OGraf renderers, playout channels |
 | **Command** | Zenoh query `<ext>/@command/<id>` for relative or compound changes | NEXT, BLANK |
-| **Event** | `event/<origin>/<name>` `{ level, message, address, … }`; the shell shows warnings and errors as toasts | `event/bible/error` |
+| **Event** | `event/<origin>/<name>` `{ level, message, address, … }`; the shell shows warnings and errors as toasts and in the list of problems | `event/bible/error` |
 | **Stream** | a key with a verbatim `@` chunk, never stored | `playout/<c>/@meter` |
 | **Service** | queryable endpoint `<ext>/@<op>` that panels call; its session is named by the liveliness token `svc/<name>/<zid>` | `lyrics/@search` |
 

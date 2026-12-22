@@ -6,7 +6,7 @@
  *
  * The picture is a PNG of over 4 MiB (an ancillary chunk of noise pads it), so it takes more than one range query.
  *
- *   node ext/gst/install.mjs && cargo dist && node --test ext/gst/test/gst-mirror.test.mjs
+ *   make -C ext/gst/engine && cargo dist && node --test ext/gst/test/gst-mirror.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -30,7 +30,7 @@ function engineBinary() {
   return rel ? path.join(ROOT, 'ext', 'gst', rel) : null;
 }
 const ENGINE = engineBinary();
-const SKIP = !fs.existsSync(BIN) ? `${BIN} not found; run cargo dist` : !ENGINE || !fs.existsSync(ENGINE) ? 'gst engine binary not found; run node ext/gst/install.mjs' : undefined;
+const SKIP = !fs.existsSync(BIN) ? `${BIN} not found; run cargo dist` : !ENGINE || !fs.existsSync(ENGINE) ? 'gst engine binary not found; run make -C ext/gst/engine' : undefined;
 const NAMESPACE = 'show-mirror';
 const FILE = 'shared/media/still big.png';
 const REF = 'studio-file:shared/media/still%20big.png';

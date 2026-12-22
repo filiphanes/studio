@@ -19,14 +19,17 @@ nats/
 /core/payload/app.tar.gz
 __pycache__/
 
-# The gst engine: built and installed locally (ext/gst/install.mjs), never tracked.
+# The gst engine: built and installed locally (ext/gst/engine/Makefile), never tracked.
 /ext/gst/bin/
 /ext/gst/runtime/
 /core/target/
 /ext/gst/engine/target/
 /ext/gst/engine/.target/
+# Its page program: the build and the downloaded CEF (ext/gst/engine/page/Makefile).
+/ext/gst/engine/page/.target/
+/ext/gst/engine/page/.cef/
 
-# The dmx engine: dmx-host is built and installed locally (ext/dmx/install.mjs), never tracked.
+# The dmx engine: dmx-host is built and installed locally (make -C ext/dmx/engine), never tracked.
 /ext/dmx/bin/
 /ext/dmx/engine/.deps/
 /ext/dmx/engine/.build/

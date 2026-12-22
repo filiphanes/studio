@@ -24,7 +24,7 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 
 | Command | Argument | Default keys | Description |
 | --- | --- | --- | --- |
-| `bible.blank` (`command/bible/blank`) | boolean or null | `b` (panel scope) | **Hide / show Bible (blank)** |
+| `bible.blank` (`command/bible/blank`) | boolean or null | `h` (panel scope) | **Hide / show Bible (blank)** |
 | `bible.clear` (`command/bible/clear`) | none | `escape` (panel scope) | **Clear output** (idempotent) |
 | `bible.next` (`command/bible/next`) | none | `arrowright`, `arrowdown`, `pagedown`, `space` (panel scope) | **Next verse(s)** |
 | `bible.prev` (`command/bible/prev`) | none | `arrowleft`, `arrowup`, `pageup` (panel scope) | **Previous verse(s)** |

@@ -101,11 +101,11 @@ test('rtsp uses one rtspsrc and a decodebin per stream; page uses the engine bro
   assert.match(rtsp.pipeline, /^rtspsrc location="rtsp:\/\/10\.0\.0\.2\/live" latency=200 protocols="?tcp"? name="?src"?/);
   assert.match(rtsp.pipeline, /src\. ! decodebin name=dv src\. ! decodebin name=da/);
   const page = inputProducer('page', { kind: 'page', pageUrl: '/ograf/r/main/output.html' }, MAC, [], OPTS)[0].value;
-  assert.match(page.pipeline, /^cefsrc url="http:\/\/127\.0\.0\.1:8080\/ograf\/r\/main\/output\.html"/);
-  assert.equal(page.has_audio, false);
+  assert.equal(page.pipeline, 'pagesrc url="http://127.0.0.1:8080/ograf/r/main/output.html" width=1920 height=1080 framerate="50/1"');
+  assert.equal(page.has_audio, true);
   // An engine that advertises its agent (gst/<node>/status#httpUrl) loads a relative page from it, on its own machine.
   const remote = inputProducer('page', { kind: 'page', pageUrl: '/ograf/r/main/output.html' }, { ...MAC, httpUrl: 'http://127.0.0.1:8100' }, [], OPTS)[0].value;
-  assert.match(remote.pipeline, /^cefsrc url="http:\/\/127\.0\.0\.1:8100\/ograf\/r\/main\/output\.html"/);
+  assert.match(remote.pipeline, /^pagesrc url="http:\/\/127\.0\.0\.1:8100\/ograf\/r\/main\/output\.html"/);
   const layer = layerProducer('main', 1, 'a', { type: 'page', url: '/x.html' }, { ...MAC, httpUrl: 'http://127.0.0.1:8100' }, OPTS)[0].value;
   assert.match(layer.pipeline, /url="http:\/\/127\.0\.0\.1:8100\/x\.html"/);
   throwsCode(() => inputProducer('page', { kind: 'page', pageUrl: '/x' }, { ...MAC, browser: null }, [], OPTS), 'no-browser');
@@ -187,7 +187,7 @@ test('a layer’s media and page producers are the same builders under ly=<c>=<n
   assert.equal(media.id, 'ly=main=10=a');
   assert.equal(media.pipeline, 'uridecodebin3 uri="studio-file:ograf/media/clip.mp4"');
   const page = layerProducer('main', 11, 'b', { type: 'page', url: 'https://example.com/x' }, MAC, { ...OPTS, channel: CHANNEL })[0].value;
-  assert.equal(page.has_audio, false);
+  assert.equal(page.has_audio, true);
   assert.deepEqual(layerProducer('main', 10, 'a', { type: 'input', input: 'cam1' }, MAC, OPTS), []);
   assert.deepEqual(layerProducer('main', 10, 'a', { type: 'route', channel: 'aux' }, MAC, OPTS), []);
 });

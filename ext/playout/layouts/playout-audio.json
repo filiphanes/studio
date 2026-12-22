@@ -1,10 +1,10 @@
 {
   "i18n": {
     "sk": {
-      "name": "Zvuk"
+      "name": "Zvuk playoutu"
     }
   },
-  "name": "Audio",
+  "name": "Playout Audio",
   "order": 4,
   "tree": {
     "type": "split",

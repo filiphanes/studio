@@ -38,7 +38,7 @@ const has = (cmd) => {
 const SKIP = !fs.existsSync(BIN)
   ? `${BIN} not found; run cargo dist`
   : !ENGINE || !fs.existsSync(ENGINE)
-    ? 'gst engine binary not found; run node ext/gst/install.mjs'
+    ? 'gst engine binary not found; run make -C ext/gst/engine'
     : !has('ffprobe')
       ? 'ffprobe not found (ffmpeg is the external check)'
       : undefined;

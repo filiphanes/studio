@@ -157,6 +157,7 @@ test('applyAtPath copies only the containers along the path', () => {
   assert.equal(value.channels[1].name, 'two'); // untouched
   assert.equal(next.other, value.other); // untouched branches keep identity
   assert.deepEqual(applyAtPath('legacy string', ['path'], 'song'), { path: 'song' });
+  assert.deepEqual(applyAtPath({ time: '10:00', title: 'a' }, ['time'], undefined), { title: 'a' }, 'an emptied field is no field');
   assert.equal(applyAtPath({ a: 1 }, [], 7), 7);
 });
 

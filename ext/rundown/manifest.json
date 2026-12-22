@@ -25,6 +25,12 @@
       "titleKey": "schemas.cue",
       "descriptionKey": "schemas.cue.description"
     },
+    "rundown/hold": {
+      "type": "boolean",
+      "default": false,
+      "titleKey": "schemas.hold",
+      "descriptionKey": "schemas.hold.description"
+    },
     "rundown/live": {
       "type": "object",
       "readOnly": true,
@@ -53,6 +59,26 @@
         }
       }
     },
+    "rundown/planned": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "readOnly": true,
+      "titleKey": "schemas.planned",
+      "descriptionKey": "schemas.planned.description",
+      "properties": {
+        "list": {
+          "type": "string"
+        },
+        "cue": {
+          "type": "string"
+        },
+        "at": {
+          "type": "number"
+        }
+      }
+    },
     "rundown/deleted/*": {
       "type": "number",
       "readOnly": true,
@@ -76,6 +102,14 @@
             "order": 2
           }
         },
+        "date": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "x-ui": {
+            "order": 3
+          }
+        },
         "transition": {
           "type": "string",
           "enum": [
@@ -87,7 +121,7 @@
           ],
           "default": "fade",
           "x-ui": {
-            "order": 3
+            "order": 4
           }
         },
         "transitionDuration": {
@@ -96,7 +130,7 @@
           "default": 800,
           "x-ui": {
             "widget": "duration",
-            "order": 4,
+            "order": 5,
             "visibleWhen": {
               "transition": [
                 "fade",
@@ -132,6 +166,14 @@
             "order": 2
           }
         },
+        "plannedTime": {
+          "type": "string",
+          "format": "time",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d(:[0-5]\\d)?$",
+          "x-ui": {
+            "order": 3
+          }
+        },
         "continue": {
           "type": "string",
           "enum": [
@@ -141,7 +183,7 @@
           ],
           "default": "manual",
           "x-ui": {
-            "order": 4
+            "order": 5
           }
         },
         "duration": {
@@ -149,7 +191,7 @@
           "minimum": 0,
           "x-ui": {
             "widget": "cueDuration",
-            "order": 3
+            "order": 4
           }
         },
         "postWait": {
@@ -160,7 +202,7 @@
             "visibleWhen": {
               "continue": "follow"
             },
-            "order": 5
+            "order": 6
           }
         },
         "actions": {
@@ -169,7 +211,7 @@
             "$ref": "#/$defs/action"
           },
           "x-ui": {
-            "order": 8,
+            "order": 9,
             "block": true,
             "expanded": true
           }
@@ -186,7 +228,7 @@
           ],
           "default": "",
           "x-ui": {
-            "order": 6,
+            "order": 7,
             "labels": {
               "": "schemas.list.cues.transition.list"
             }
@@ -197,7 +239,7 @@
           "minimum": 0,
           "x-ui": {
             "widget": "duration",
-            "order": 7,
+            "order": 8,
             "visibleWhen": {
               "transition": [
                 "fade",
@@ -248,6 +290,14 @@
     "back": {},
     "reset": {
       "idempotent": true
+    },
+    "hold": {
+      "input": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      }
     }
   },
   "events": {

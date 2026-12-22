@@ -4,7 +4,7 @@
  * The **Channel** view is the WHEP picture of a multiview channel with hit regions for its cells, and a layout
  * editor that runs `playout/@command/grid`; a cell click stages its producer on the target layer, a double-click
  * cuts it. The **Inputs** view is the switching multiview: one live WHEP preview per `playout/input/<i>` (`input/<i>`
- * is a WHEP target of its own), in operator order, with the input's status and a red/green bar for the target
+ * is a WHEP target of its own), in operator order, with the input's status and a red/green frame for the target
  * layer's program/next. A card click stages the input on the target layer, a double-click cuts it.
  *
  * The target is `{ channel, layer }`: `playout/<channel>/layer/<layer>/next` is the staged side and
@@ -46,13 +46,15 @@ const CSS = `
 .mv-grid { position:absolute; background:var(--bg-deep); }
 .mv-in { position:absolute; box-sizing:border-box; overflow:hidden; min-width:0; min-height:0; background:var(--bg-deep);
   outline:none; cursor:pointer; container-type:size; box-shadow:inset 0 0 0 1px var(--border); }
-.mv-in::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:3; background:transparent; pointer-events:none; }
-.mv-in.pgm::before { background:var(--tally); }
-.mv-in.pvw::before { background:var(--ok); }
+/* The tally is a frame inside the cell: a bar on one side reads as its neighbour's. */
+.mv-in::before { content:''; position:absolute; inset:0; z-index:3; border:3px solid transparent; pointer-events:none; }
+.mv-in.pvw::before { border-color:var(--ok); }
+.mv-in.pgm::before { border-color:var(--tally); }
+.mv-in.pgm.pvw::before { border-bottom-color:var(--ok); } /* on both, like the Switcher's button */
 .mv-in:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; z-index:4; }
 .mv-in .plv { position:absolute; inset:0; }
 .mv-in-bar { position:absolute; left:0; right:0; bottom:0; z-index:2; display:flex; align-items:center; gap:6px;
-  min-width:0; padding:3px 6px; background:var(--bg-deep); border-top:1px solid var(--border); }
+  min-width:0; padding:3px 8px 5px; background:var(--bg-deep); border-top:1px solid var(--border); }
 .mv-in-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:700 11px/1.2 var(--sans); color:var(--text); }
 .mv-in-kind { flex:none; font:600 9px/1 var(--sans); letter-spacing:.08em; text-transform:uppercase; color:var(--text-faint); }
 .mv-in-state { flex:none; margin-left:auto; font:10px/1.2 var(--mono); color:var(--text-dim); white-space:nowrap; }
@@ -74,8 +76,10 @@ const CSS = `
 const integer = (v, fallback) => (Number.isInteger(v) && v >= 1 ? v : fallback);
 const INPUT_KEY = /^playout\/input\/([^\/]+)(?:\/(status|tally))?$/;
 
-/** A status state in the panel's language; an unknown state falls back to its token, not a locale key. */
+/** An input's state in the panel's language ("Ready", not "Live": it says the source delivers, the frame says what is
+ *  on air); an unknown state falls back to its token, not a locale key. */
 function stateLabel(t, state) {
+  if (state === 'live') return t('inputs.ready');
   const key = `state.${state}`;
   const text = t(key);
   return text === key ? String(state ?? 'idle') : text;
@@ -107,7 +111,7 @@ export function mount(el, ctx) {
   let cardsSig = '';
   let channelsReady = false;
   let devices = []; // the engine's capture devices, used for source-aspect fitting
-  let engineBrowser = false; // the engine can composite overlay.html itself (cefsrc/wpesrc)
+  let engineBrowser = false; // the engine can composite overlay.html itself (its browser source is installed)
   let layersOff = null;
   let targetOff = null;
 
@@ -430,7 +434,7 @@ export function mount(el, ctx) {
       return button;
     });
     hit.replaceChildren(...nodes);
-    // overlay.html needs an engine browser source (cefsrc/wpesrc) and its own page layer. Without both, draw
+    // overlay.html needs the engine's browser source and its own page layer. Without both, draw
     // the same labels and tally borders here over the WHEP picture, so the multiview stays usable.
     const overlayPage = layers.get(OVERLAY_LAYER);
     const engineOverlay = engineBrowser && isOverlayPage(overlayPage?.get('producer')) && overlayPage.get('on') !== false;

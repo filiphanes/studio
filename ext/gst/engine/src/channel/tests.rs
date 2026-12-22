@@ -41,6 +41,16 @@ fn passthrough(element: &gst::Element) -> bool {
 }
 
 #[test]
+fn the_mixed_picture_leaves_without_the_clock_and_the_sound_with_it() {
+    gst::init().unwrap();
+    let channel = Channel::new(&channel_spec(serde_json::json!([]))).unwrap();
+    for (name, sync) in [("vout", false), ("aout", true)] {
+        let sink = channel.pipeline().by_name(name).unwrap();
+        assert_eq!(sink.property::<bool>("sync"), sync, "{name}");
+    }
+}
+
+#[test]
 fn a_channel_hot_plugs_and_releases_colour_branches() {
     gst::init().unwrap();
     let spec = channel_spec(serde_json::json!([

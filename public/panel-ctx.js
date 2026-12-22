@@ -97,6 +97,7 @@ export async function mountWorkspace({
   van.derive(() => (workspace.dataset.offlineText = t('bus.offlineBanner')));
   bus.on('status', (s) => document.body.classList.toggle('bus-offline', s !== 'online'));
   wireCommands({ keys });
+  uiKit.endPressOnContextMenu();
   bus.connect();
   let registryTimer = null;
   onPanelsChange(() => {

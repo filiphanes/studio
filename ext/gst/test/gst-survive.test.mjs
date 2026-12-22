@@ -4,7 +4,7 @@
  * restarted by its agent replays them from the storage and never writes them, yet after the agent crashes they
  * must be back.
  *
- *   node ext/gst/install.mjs && node --test ext/gst/test/gst-survive.test.mjs   (HUB_BIN=dist/studio-agent by default)
+ *   make -C ext/gst/engine && node --test ext/gst/test/gst-survive.test.mjs   (HUB_BIN=dist/studio-agent by default)
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -22,7 +22,7 @@ function engineBinary() {
   return rel ? path.join(ROOT, 'ext', 'gst', rel) : null;
 }
 const ENGINE = engineBinary();
-const SKIP = !fs.existsSync(BIN) ? `${BIN} not found; run cargo dist` : !ENGINE || !fs.existsSync(ENGINE) ? 'gst engine binary not found; run node ext/gst/install.mjs' : undefined;
+const SKIP = !fs.existsSync(BIN) ? `${BIN} not found; run cargo dist` : !ENGINE || !fs.existsSync(ENGINE) ? 'gst engine binary not found; run make -C ext/gst/engine' : undefined;
 
 const KEY = 'gst/main/producer/test=bars';
 const SPEC = { owner: 'test', id: 'test=bars', pipeline: 'videotestsrc is-live=true', has_video: true, has_audio: false };

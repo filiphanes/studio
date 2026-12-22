@@ -3,6 +3,15 @@ import test from 'node:test';
 import { createCommands } from '../sdk/node/commands.js';
 import * as browser from '../public/commands.js';
 
+/** The window listeners of the command keys: they are installed once per page. */
+const listeners = new Map();
+function install() {
+  const { window } = globalThis;
+  globalThis.window = { addEventListener: (type, fn) => listeners.set(type, fn) };
+  browser.install();
+  globalThis.window = window;
+}
+
 /** A bus that records the endpoints commands serve, so a test can invoke one with an argument. */
 function fakeBus() {
   const endpoints = new Map();
@@ -103,15 +112,13 @@ test('commands: pointerdown marks the clicked panel and custom handler elements;
       return null;
     }
   }
-  const listeners = new Map();
-  const previous = { Element: globalThis.Element, document: globalThis.document, window: globalThis.window };
+  const previous = { Element: globalThis.Element, document: globalThis.document };
   globalThis.Element = Element;
   globalThis.document = { activeElement: null };
-  globalThis.window = { addEventListener: (type, fn) => listeners.set(type, fn) };
   const calls = [];
   const releases = [];
   try {
-    browser.install();
+    install();
     const panelA = new Element('panel-root');
     const panelB = new Element('panel-root');
     const tally = new Element('scr-tally', panelB);
@@ -148,6 +155,50 @@ test('commands: pointerdown marks the clicked panel and custom handler elements;
     for (const release of releases) release();
     browser.undefine('test.pointer');
     browser.undefine('test.typing');
+    Object.assign(globalThis, previous);
+  }
+});
+
+test('commands: a panel-scoped key goes to the panel used last, or to nobody; a held key runs once', () => {
+  class Element {
+    tagName = 'DIV';
+    isConnected = true;
+    constructor(extension) {
+      this.dataset = { extension };
+      this.classList = { contains: (name) => name === 'panel-root', add() {}, remove() {} };
+    }
+    contains = (node) => node === this;
+    closest = (selector) => (selector === '.panel-root' ? this : null);
+  }
+  const body = { tagName: 'BODY', closest: () => null }; // where the focus is after a click on something that takes none
+  const previous = { Element: globalThis.Element, document: globalThis.document };
+  globalThis.Element = Element;
+  globalThis.document = { activeElement: body };
+  const calls = [];
+  const press = (key, code, extra = {}) => {
+    let taken = false;
+    listeners.get('keydown')({ key, code, target: body, preventDefault: () => (taken = true), stopPropagation() {}, ...extra });
+    return taken;
+  };
+  const defs = [
+    { id: 'one.blank', extension: 'one', scope: 'panel', keys: ['h'] },
+    { id: 'two.blank', extension: 'two', scope: 'global', keys: ['h'] },
+    { id: 'one.clear', extension: 'one', scope: 'panel', keys: ['escape'] },
+  ];
+  const releases = defs.map((def) => (browser.define(def), browser.handle(def.id, () => calls.push(def.id), { extension: def.extension })));
+  install();
+  const runs = (fn) => (calls.splice(0), fn(), calls.splice(0));
+  try {
+    browser.markUsed(new Element('one'));
+    assert.deepEqual(runs(() => press('h', 'KeyH')), ['one.blank'], 'its own binding before a global one');
+    assert.deepEqual(runs(() => press('Escape', 'Escape')), ['one.clear']);
+    browser.markUsed(new Element('three'));
+    assert.deepEqual(runs(() => press('h', 'KeyH')), ['two.blank'], 'another panel is in use: only the global one');
+    assert.deepEqual(runs(() => assert.equal(press('Escape', 'Escape'), false)), [], 'nobody’s key, left to the page');
+    assert.deepEqual(runs(() => { press('h', 'KeyH'); for (let i = 0; i < 9; i++) assert.equal(press('h', 'KeyH', { repeat: true }), true); }), ['two.blank'], 'held');
+  } finally {
+    for (const release of releases) release();
+    for (const def of defs) browser.undefine(def.id);
     Object.assign(globalThis, previous);
   }
 });

@@ -296,7 +296,7 @@ test(
     // The cue's own fields are its declared schema's form (only the id stays out), labels from the derived catalog keys.
     assert.deepEqual(
       await page1.eval(`[...document.querySelectorAll('.rd-cue-form .sf-fields > .sc-field:not([hidden]) > .sc-field-label b')].map((b) => b.textContent)`),
-      ['Title', 'Enabled', 'Duration', 'After this cue', 'Wait', 'Transition in'], // its length shows only for a transition that has one
+      ['Title', 'Enabled', 'Planned time', 'Duration', 'After this cue', 'Wait', 'Transition in'], // its length shows only for a transition that has one
       'the generated cue fields',
     );
     assert.deepEqual(
@@ -536,7 +536,7 @@ test(
     await until(() => page1.eval(`!!document.querySelector('.rd-list-form input[type=checkbox]')`), { what: 'the list settings in the Inspector' });
     assert.deepEqual(
       await page1.eval(`[...document.querySelectorAll('.rd-list-form .sf-fields > .sc-field:not([hidden]) > .sc-field-label b')].map((b) => b.textContent)`),
-      ['Name', 'Loop', 'Transition', 'Transition length'],
+      ['Name', 'Loop', 'Date', 'Transition', 'Transition length'],
       'name, loop and the default transition; the cues stay in the Rundown',
     );
     await page1.eval(`(() => { const c = document.querySelector('.rd-list-form input[type=checkbox]'); c.click(); })()`);

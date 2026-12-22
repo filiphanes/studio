@@ -5,7 +5,7 @@
  * Icons:     icon(name) / iconEl(value) — the one monochrome line set for every panel and action
  * Components: Btn(), IconBtn(), Field(), Card(), Grid(), Select()
  * Prompts:   promptPopover(anchor) — one field in a popover, never a modal
- * Popovers:  openMenu() / closeMenu(), contextMenu(), placePicker(), pickerDismissed(), autocomplete()
+ * Popovers:  openMenu() / closeMenu() / keepMenu(), contextMenu(), endPressOnContextMenu(), placePicker(), pickerDismissed(), autocomplete()
  * Drag&drop: cueDrag() / hasCueDrop() / cueDrop() — offer content (a song, a media file, a graphic)
  *            to the Rundown, which turns the dropped cue-item payload into a cue; addCue() / onCueAdd()
  *            do the same with a click (a "+" on the item)
@@ -103,6 +103,46 @@ export function placePicker(anchor, picker, { align = 'start', gap = 4, margin =
 /** Close the open menu, if any. */
 export function closeMenu() {
   activePicker?.menu.hidePopover();
+}
+
+/**
+ * Call before changing the page under an open menu, and the function it returns after: the menu stays, unless the
+ * item it belongs to was on screen and went with the change. (Another station's edit must not close a menu in use.)
+ */
+export function keepMenu() {
+  const open = activePicker;
+  const shown = () => open.anchor.isConnected && open.anchor.getClientRects().length > 0;
+  const was = open && shown();
+  return () => {
+    if (!open || activePicker !== open) return;
+    if (!open.menu.matches(':popover-open')) open.closed(); // taken out of the page with its anchor: no `toggle` comes
+    else if (was && !shown()) open.menu.hidePopover();
+  };
+}
+
+/**
+ * A menu opened during a press ends that press: the browser's own menu keeps the release (macOS), so a drag would
+ * go on with no button held. Whatever was pressed gets the `pointercancel` every drag here already ends on. Mouse
+ * only: a finger resting on a fader makes a `contextmenu` too, and still holds it. Once per page.
+ */
+export function endPressOnContextMenu() {
+  let press = null; // { target, pointerId, captor }
+  const released = () => (press = null);
+  window.addEventListener('pointerdown', (e) => e.isTrusted && (press = e.pointerType === 'mouse' ? { target: e.target, pointerId: e.pointerId, captor: null } : null), true);
+  window.addEventListener('gotpointercapture', (e) => press?.pointerId === e.pointerId && (press.captor = e.target), true);
+  window.addEventListener('pointerup', released, true);
+  window.addEventListener('pointercancel', released, true);
+  window.addEventListener(
+    'contextmenu',
+    () => {
+      if (!press) return;
+      const { target, pointerId, captor } = press;
+      press = null;
+      target.dispatchEvent(new PointerEvent('pointercancel', { pointerId, pointerType: 'mouse', isPrimary: true, bubbles: true, composed: true }));
+      if (captor?.hasPointerCapture(pointerId)) captor.releasePointerCapture(pointerId);
+    },
+    true,
+  );
 }
 
 /**
@@ -248,9 +288,11 @@ export function openMenu(anchor, items, { fromKeyboard = false, at = null, detac
     if (b && !b.disabled && document.activeElement !== b) b.focus({ focusVisible: false, preventScroll: true });
   });
   // `toggle` fires a task later: the closing work waits for it, the opening work runs right after showPopover.
-  menu.addEventListener('toggle', (e) => {
-    anchor.setAttribute('aria-expanded', String(e.newState === 'open'));
-    if (e.newState === 'open') return;
+  let done = false;
+  const closed = () => {
+    if (done) return;
+    done = true;
+    anchor.setAttribute('aria-expanded', 'false');
     if (activePicker?.menu === menu) activePicker = null;
     document.removeEventListener('pointerdown', onOutside, true);
     document.removeEventListener('keydown', onKey, true);
@@ -258,11 +300,12 @@ export function openMenu(anchor, items, { fromKeyboard = false, at = null, detac
     markPickerDismissed(anchor);
     if (menu.contains(document.activeElement) || document.activeElement === document.body) anchor.focus({ focusVisible: fromKeyboard, preventScroll: true });
     setTimeout(() => menu.remove(), 200); // after the close transition
-  });
+  };
+  menu.addEventListener('toggle', (e) => (e.newState === 'open' ? anchor.setAttribute('aria-expanded', 'true') : closed()));
   anchor.setAttribute('aria-haspopup', 'menu');
   if (detached) document.body.append(menu);
   else anchor.after(menu); // right after its trigger: no implicit aria-details
-  activePicker = { menu };
+  activePicker = { menu, anchor, closed };
   menu.showPopover({ source: anchor }); // `source` = implicit anchor for CSS anchor positioning
   if (at) placePicker({ getBoundingClientRect: () => ({ left: at.x, right: at.x, top: at.y, bottom: at.y }) }, menu, { gap: 2 });
   else placePicker(anchor, menu);
@@ -280,17 +323,18 @@ export function openMenu(anchor, items, { fromKeyboard = false, at = null, detac
  * The context menu of an item (a cue, a song, a file): right-click opens it at the pointer, a long press opens it
  * on touch and pen (where the browser fires no `contextmenu` of its own), and the keyboard's menu key or
  * Shift+F10 opens it under the focused item. `items(e)` builds the entries when it opens (the same entries as
- * openMenu); an empty list leaves the browser's own menu. Returns a disposer.
+ * openMenu); an empty list leaves the browser's own menu. `search` as for openMenu. Returns a disposer.
  */
-export function contextMenu(el, items, { delay = 500 } = {}) {
+export function contextMenu(el, items, { delay = 500, search = false } = {}) {
   let timer = null;
   let start = null;
   let pressedAt = -Infinity; // a long press and the browser's own contextmenu for it must open one menu
   let swallowClick = false;
+  let selected = ''; // the text selected before the press
   const open = (e, { at = null, fromKeyboard = false } = {}) => {
     const list = items(e) ?? [];
     if (!list.length) return false;
-    openMenu(el, list, { at, fromKeyboard, detached: true, manual: true });
+    openMenu(el, list, { at, fromKeyboard, detached: true, manual: true, search });
     return true;
   };
   const cancel = () => {
@@ -301,9 +345,15 @@ export function contextMenu(el, items, { delay = 500 } = {}) {
     if (performance.now() - pressedAt < 800) return e.preventDefault(); // the long press already opened it
     // A keyboard-made contextmenu has no pointer position worth using: anchor it to the item instead.
     const keyboard = e.button !== 2 && !e.clientX && !e.clientY;
-    if (open(e, keyboard ? { fromKeyboard: true } : { at: { x: e.clientX, y: e.clientY } })) e.preventDefault();
+    if (!open(e, keyboard ? { fromKeyboard: true } : { at: { x: e.clientX, y: e.clientY } })) return;
+    e.preventDefault();
+    // Safari selects the word under a right-click before it asks for the menu. What the operator selected stays.
+    const selection = getSelection();
+    if (!keyboard && !selection.isCollapsed && String(selection) !== selected) selection.removeAllRanges();
   };
   const onDown = (e) => {
+    swallowClick = false; // a long press whose finger slid off made no click: this press is a new one
+    selected = String(getSelection());
     if (e.pointerType === 'mouse' || !e.isPrimary) return;
     start = { x: e.clientX, y: e.clientY };
     cancel();
@@ -697,7 +747,7 @@ export function Select({ options = [], value, class: cls = '', ...rest } = {}) {
 
 /**
  * One drag payload for "this content is a cue item": a panel that offers content for the Rundown (the
- * song library, the media library, the OGraf Browser) drags the contributed cue item it fills
+ * song library, the media library, the Graphics panel) drags the contributed cue item it fills
  * (`"<ext>.<id>"` of a manifest `"contributes": { "rundown.cue": … }` entry) plus its values:
  *   { item, channel?, value?, title?, actions? }
  * `value` fills the item's first action; `actions` replaces them verbatim (`{channel}` filled with
@@ -1399,7 +1449,7 @@ const TOGGLE_CSS = sheet(`
 :host([variant=red]) { --on: var(--tally, #dc2626); }
 :host([variant=green]) { --on: var(--ok, #10b981); }
 button { all:unset; box-sizing:border-box; flex:1; display:inline-flex; align-items:center; justify-content:center; gap:6px;
-  min-width:56px; height:var(--h, 24px); padding:0 9px; border-radius:0; cursor:pointer; white-space:nowrap;
+  min-width:56px; height:var(--h, 24px); min-height:var(--target, 0px); padding:0 9px; border-radius:0; cursor:pointer; white-space:nowrap;
   font:700 11px/1 var(--sans, system-ui); letter-spacing:.08em; text-transform:uppercase; color:var(--text-dim, #a0a0a0);
   background: var(--header-2, #303030); transition: background .08s, color .08s; }
 button:hover { color:var(--text, #f2f2f2); background: var(--border, #343434); }

@@ -429,6 +429,10 @@ impl Channel {
         leaky_queue(&qout);
         let vout = element("intersink", "vout")?;
         set(&vout, "producer-name", format!("ch={}=v", spec.id))?;
+        // The mixer already paces the pictures (its background is live and it runs `force-live`), so the output link
+        // passes each one on at once. Waiting for the clock here would add the latency of the whole channel, its
+        // sound included, and the sink's 20 ms deadline to every screen. The sound link keeps the wait.
+        set(&vout, "sync", false)?;
         pipeline.add_many([&vfx, &down, &vcaps, &qout, &vout])?;
         gst::Element::link_many([&mix, &vfx, &down, &vcaps, &qout, &vout])?;
         elements.insert("vfx".into(), vfx.clone());
@@ -931,7 +935,7 @@ impl Channel {
         set(
             &src,
             "samplesperbuffer",
-            (self.spec.sample_rate / 25).max(1) as i32,
+            (self.spec.sample_rate / crate::producer::SILENCE_RATE).max(1) as i32,
         )?;
         let caps = element("capsfilter", &format!("silcaps_{layer}"))?;
         set(&caps, "caps", audio_caps(&self.spec)?)?;

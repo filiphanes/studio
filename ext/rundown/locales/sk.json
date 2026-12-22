@@ -134,5 +134,20 @@
   "schemas.list.cues.actions": "Akcie",
   "schemas.action.address": "Adresa",
   "schemas.action.value": "Hodnota",
-  "contributes.shell.inspector.cue": "Narážka"
+  "contributes.shell.inspector.cue": "Narážka",
+  "cue.plannedAt": "Spustí sa sama o {time}",
+  "planned.next": "{title} sa spustí sama o {time}. Stlačením podržíte plánované narážky",
+  "planned.none": "Pred ukazovateľom nie je žiadna plánovaná narážka. Stlačením podržíte plánované narážky",
+  "planned.held": "PODRŽANÉ",
+  "planned.heldTitle": "Plánované narážky sú podržané: narážky spúšťa iba GO. Stlačením ich pustíte v ich časoch",
+  "commands.hold": "Podržať / pustiť plánované narážky",
+  "commands.hold.description": "Kým sú podržané, žiadna narážka sa nespustí sama v plánovanom čase",
+  "schemas.hold": "Podržať plánované narážky",
+  "schemas.hold.description": "Kým sú podržané, žiadna narážka sa nespustí sama; čas, ktorý medzitým prejde, sa nedobieha",
+  "schemas.planned": "Ďalšia plánovaná narážka",
+  "schemas.planned.description": "Ďalšia plánovaná narážka aktívneho scenára a kedy sa spustí",
+  "schemas.list.date": "Dátum",
+  "schemas.list.date.description": "Deň, ku ktorému patria plánované časy narážok; prázdne znamená každý deň",
+  "schemas.list.cues.plannedTime": "Plánovaný čas",
+  "schemas.list.cues.plannedTime.description": "Čas, kedy sa narážka spustí sama, napr. 9:55 alebo 18:30:15; ukazovateľ na ňu preskočí. Prázdne čaká na GO"
 }

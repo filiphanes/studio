@@ -6,7 +6,7 @@
  *
  *   node --test ext/playout/test/playout-workflow.test.mjs
  *
- * Skipped when the engine binary for this platform is missing (`node ext/gst/install.mjs` builds it).
+ * Skipped when the engine binary for this platform is missing (`make -C ext/gst/engine` builds it).
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';

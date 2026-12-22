@@ -57,9 +57,9 @@ export function mount(el, ctx) {
   });
   const readout = ctx.header.addText('', { mono: true, title: t('playback.position') });
   ctx.header.addSpacer();
-  const backBtn = ctx.header.addButton({ icon: 'chevronLeft', title: t('playback.back'), onClick: () => target() != null && pb.back(target()) });
+  const backBtn = ctx.header.addButton({ icon: 'chevronLeft', title: t('playback.back'), pin: true, onClick: () => target() != null && pb.back(target()) });
   const goBtn = ctx.header.addButton({ label: 'GO', title: t('playback.go'), variant: 'go', onClick: () => target() != null && pb.go(target()) });
-  const offBtn = ctx.header.addButton({ icon: 'stop', title: t('playback.off'), onClick: () => target() != null && pb.off(target()) });
+  const offBtn = ctx.header.addButton({ icon: 'stop', title: t('playback.off'), pin: true, onClick: () => target() != null && pb.off(target()) });
   const boBtn = ctx.header.addButton({ label: t('playback.blackout'), title: t('playback.blackoutTitle'), variant: 'danger', onClick: () => pb.blackout(!model.live.blackout) });
   const showMenu = ctx.header.addMenu({ icon: 'folder', title: t('show.menu'), items: () => showItems() });
   // Space / ← reach the backend's dmx.go / dmx.back with this panel's cuelist.

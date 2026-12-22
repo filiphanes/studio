@@ -6,12 +6,11 @@
  *   handles         resize; corners keep the aspect ratio (hold Shift to resize freely)
  *   Alt + handle    crop that edge (the content keeps its scale)
  *   top handle      rotate around the centre (hold Shift for 15° steps)
- *   arrow keys      nudge 1 px (Shift: 10 px) · Esc deselects · right-click: fit, center, order, hide
+ *   arrow keys      nudge 1 px (Shift: 10 px) · Esc deselects · right-click, long press or menu key: fit, center, order
  * Click selects the topmost source under the pointer (shared with Sources and Inspector).
  */
 export const icon = 'compositor'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
-import { openMenu } from '@studio/ui-kit';
 import { draggedGraphic, hasGraphicDrop, ograf, sourcesOf, RENDERER_PAGE } from '../common.js';
 
 const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
@@ -300,20 +299,18 @@ export function mount(el, ctx) {
     if (e.key === 'ArrowDown') tr.y += step;
     O.setTransform(channel, l, tr);
   });
-  overlay.addEventListener('contextmenu', (e) => {
-    const box = e.target.closest('.og-box');
-    const l = box && sourceById(box.dataset.id);
-    if (!l) return;
-    e.preventDefault();
+  // Right-click or a long press on a source; the menu key acts on the selected one.
+  ctx.ui.contextMenu(comp, (e) => {
+    const l = sourceById(e.target === comp ? selection.get().instanceId : e.target.closest('.og-box')?.dataset.id);
+    if (!l) return [];
+    endDrag(); // the finger of a long press holds the box
     selection.set({ instanceId: l.instanceId, graphicId: l.graphicId, renderer: channel });
     const tr = tOf(l);
     const set = (patch) => O.setTransform(channel, l, patch);
-    const anchor = Object.assign(document.createElement('span'), { style: `position:fixed;left:${e.clientX}px;top:${e.clientY}px;width:1px;height:1px` });
-    document.body.append(anchor);
     const slots = [...new Set(sourcesOf(state).map((x) => x.layer))].sort((a, b) => a - b);
     const above = slots.find((n) => n > l.layer);
     const below = [...slots].reverse().find((n) => n < l.layer);
-    openMenu(anchor, [
+    return [
       { icon: 'maximize', label: t('compositor.fit'), onClick: () => set(null) },
       { icon: 'crosshair', label: t('compositor.center'), onClick: () => set({ x: (W - tr.w) / 2, y: (H - tr.h) / 2 }) },
       { icon: 'arrowLeftRight', label: t('compositor.centerH'), onClick: () => set({ x: (W - tr.w) / 2 }) },
@@ -324,8 +321,7 @@ export function mount(el, ctx) {
       // forward/backward exchange the whole slot with the nearest one above/below, or step one number when there is none
       { icon: 'arrowUp', label: t('compositor.forward'), disabled: l.layer >= 999, onClick: () => O.run('move', { renderer: channel, graphicInstanceId: l.instanceId, key: l.key, layer: l.layer, to: above ?? l.layer + 1, swap: true }) },
       { icon: 'arrowDown', label: t('compositor.backward'), disabled: l.layer === 0, onClick: () => O.run('move', { renderer: channel, graphicInstanceId: l.instanceId, key: l.key, layer: l.layer, to: below ?? l.layer - 1, swap: true }) },
-    ]);
-    setTimeout(() => anchor.remove(), 0);
+    ];
   });
 
   van.add(el, div({ class: 'sc-view og-panel' }, comp));

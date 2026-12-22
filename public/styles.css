@@ -32,6 +32,7 @@
   --gutter: 3px; /* the dark gap between panes (and around the workspace): panes read as separate tiles */
   --sysbar-h: 28px;
   --pane-h: 24px;
+  --target: 0px; /* the least size of a control: 44px where the finger is the pointer ("touch", at the end) */
   /* The transparency checkerboard under colour swatches (public/color-picker.js). */
   --sf-checker: repeating-conic-gradient(#3a3a3a 0% 25%, #222 0% 50%) 0 0 / 8px 8px;
   color-scheme: dark;
@@ -68,10 +69,6 @@ body.kiosk {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
-}
-body.kiosk input {
-  user-select: text;
-  -webkit-user-select: text; /* Safari takes no typing without it */
 }
 body.kiosk .pane-header,
 body.kiosk .panel-card button:not(.sc-btn-primary) {
@@ -272,6 +269,7 @@ body.kiosk .panel-card button:not(.sc-btn-primary) {
   cursor: pointer;
   outline: none;
   user-select: none;
+  -webkit-user-select: none;
 }
 .sc-row:hover {
   background: var(--panel-2);
@@ -1038,6 +1036,18 @@ button {
   font: inherit;
   color: inherit;
 }
+/* Safari takes no typing in a field inside something that cannot be selected (a tab being renamed, the kiosk page). */
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+/* A press on a control is no text selection: neither a right-click (macOS selects the word) nor a double-click. */
+button,
+[role='button'] {
+  user-select: none;
+  -webkit-user-select: none; /* Safari knows only this name */
+}
 
 code {
   font-family: var(--mono);
@@ -1117,6 +1127,8 @@ code {
   color: var(--text-dim);
   white-space: nowrap;
   cursor: pointer;
+  user-select: none; /* a right-click for the menu selects no word */
+  -webkit-user-select: none;
   border: 1px solid transparent;
   border-bottom: 0;
 }
@@ -1315,6 +1327,69 @@ button.sb-icon:hover {
   width: 15px;
   height: 15px;
 }
+/* How many problems the show has, and the list of them (public/problems.js). */
+.problems-btn {
+  color: var(--text-faint);
+}
+.problems-btn.warn {
+  background: var(--warn);
+  color: var(--on-warn);
+}
+.problems-btn.error {
+  background: var(--err);
+  color: #fff;
+}
+.problems-n {
+  font: 700 12px/1 var(--mono);
+}
+.problems-n:empty {
+  display: none;
+}
+.problems {
+  width: min(460px, calc(100vw - 16px));
+}
+.problems:focus {
+  outline: none;
+}
+.problem {
+  all: unset;
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 5px 7px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+button.problem {
+  cursor: pointer;
+}
+button.problem:hover,
+button.problem:focus-visible {
+  background: var(--border);
+}
+.problem-ico {
+  align-self: center;
+  color: var(--warn);
+}
+.problem.error .problem-ico {
+  color: var(--err);
+}
+.problem-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.problem :is(time, .problem-times) {
+  flex: none;
+  font: 11px var(--mono);
+  color: var(--text-dim);
+}
+.problems-clear {
+  margin: 4px 2px 2px;
+}
 .bus-icon {
   cursor: help;
 }
@@ -1417,8 +1492,7 @@ body.bus-offline .workspace::after {
 }
 .splitter::after {
   content: '';
-  position: absolute;
-  background: #000;
+  position: absolute; /* clear: the gutter is the workspace's black, or the current pane's frame */
 }
 .split-horizontal > .splitter::after {
   top: 0;
@@ -1438,6 +1512,7 @@ body.bus-offline .workspace::after {
 }
 body.resizing {
   user-select: none;
+  -webkit-user-select: none;
 }
 body.resizing-h,
 body.resizing-h * {
@@ -1487,18 +1562,17 @@ body.resizing .panel-host {
 .pane.solo {
   border-color: var(--accent);
 }
-/* The pane whose panel the operator last used (it gets panel-scoped keys: public/commands.js): a thin accent
-   frame, shown only when there is more than one pane to tell apart. */
+/* The pane whose panel the operator last used (it gets panel-scoped keys: public/commands.js): a solid accent frame
+   that fills the gutter around it, so it is seen from a distance and covers nothing of the panel (a tally border at
+   its edge). Shown only when there is more than one pane to tell apart. */
 .pane {
   position: relative;
 }
-.workspace:has(.split) .pane.is-current::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
-  pointer-events: none;
-  z-index: 6;
+.workspace:not(.has-solo):has(.split) .pane.is-current {
+  outline: var(--gutter) solid var(--accent);
+}
+.split-child:has(.pane.is-current) {
+  overflow: visible; /* the frame is outside the pane, which clips its own content */
 }
 /* Solo (maximize): the pane overlays the workspace where it stands. The tree is never rebuilt or
    re-parented for it, so every panel (and its iframes) keeps running untouched. */
@@ -1561,14 +1635,41 @@ body.resizing .panel-host {
 .pane-toolbar > .sc-input.grow {
   min-width: 96px;
 }
-.pane-toolbar-slot.more-right {
-  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+.pane-toolbar-slot {
+  --fade-left: 0px;
+  --fade-right: 0px;
+  --in-left: var(--pin-left, 0px); /* the width of the pinned buttons on that side: they stay solid */
+  --in-right: var(--pin-right, 0px);
 }
 .pane-toolbar-slot.more-left {
-  mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+  --fade-left: var(--pin-fade-left, 28px);
 }
-.pane-toolbar-slot.more-left.more-right {
-  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+.pane-toolbar-slot.more-right {
+  --fade-right: var(--pin-fade-right, 28px);
+}
+.pane-toolbar-slot:is(.more-left, .more-right) {
+  mask-image: linear-gradient(to right, #000 var(--in-left), transparent var(--in-left), #000 calc(var(--in-left) + var(--fade-left)), #000 calc(100% - var(--in-right) - var(--fade-right)), transparent calc(100% - var(--in-right)), #000 calc(100% - var(--in-right)));
+}
+/* The transport of a header that scrolls (layout-engine.js #pin): the other items pass under it, so it is opaque. */
+.tb-btn.pinned {
+  position: sticky;
+  z-index: 1;
+  flex: none;
+  outline: 1px solid var(--bg);
+}
+.tb-btn.pinned:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.tb-btn.pinned:disabled {
+  opacity: 1;
+  color: color-mix(in srgb, var(--text-dim) 45%, var(--panel));
+}
+.tb-btn.tb-go.pinned:disabled {
+  background: color-mix(in srgb, var(--accent-fill) 45%, var(--panel));
+}
+.tb-btn.tb-danger.pinned:not(.active):hover {
+  background: color-mix(in srgb, var(--err) 12%, var(--panel));
 }
 .pane-toolbar [hidden] {
   display: none !important; /* header items hidden by panels (tb-btn's display would win otherwise) */
@@ -1894,6 +1995,7 @@ input[type='search']::-webkit-search-cancel-button {
   border-right: 0;
   cursor: pointer;
   user-select: none;
+  -webkit-user-select: none;
   position: relative;
   white-space: nowrap;
 }
@@ -2681,10 +2783,12 @@ body.dragging-tab .panel-root {
 body.resizing-col,
 body.resizing-col * {
   user-select: none !important;
+  -webkit-user-select: none !important;
   cursor: col-resize !important;
 }
 body.dragging-col {
   user-select: none;
+  -webkit-user-select: none;
 }
 .sc-tbl-sort {
   all: unset;
@@ -3205,4 +3309,56 @@ body.dragging-col {
   text-transform: none;
   letter-spacing: 0;
   font-weight: 400;
+}
+
+/* ───────────────────────── touch ───────────────────────── */
+
+/* A tablet or phone (its main pointer is a finger): every control is at least 44px. A mouse keeps the dense sizes,
+   also on a computer that has a touch screen. Panels need nothing for it; one that places a control by its size
+   (a handle on a graph) reads --target. */
+@media (pointer: coarse) {
+  :root {
+    --target: 44px;
+    --pane-h: 44px;
+    --sysbar-h: 44px;
+    --cell-h: 44px;
+  }
+  :root :is(button, select, textarea, input:not([type='checkbox'], [type='radio']), [role='button'], summary, .ltab, .who-chip.me) {
+    min-height: var(--target);
+    min-width: var(--target);
+  }
+  /* What is wide by its text keeps to it; only the narrow ones grow. */
+  :root :is(.tb-btn, .hdr-btn, .sc-btn, .sb-btn, .toast-close, .tab-close) {
+    justify-content: center;
+  }
+  :root :is(input[type='checkbox'], input[type='radio']) {
+    width: 28px;
+    height: 28px;
+    margin: 8px;
+  }
+  .sc-row {
+    min-height: var(--target);
+  }
+  .sc-tbl .switch,
+  .switch {
+    margin: 0 6px;
+  }
+  .switch::after { /* the switch keeps its look; what takes the finger is 44px around it */
+    content: '';
+    position: absolute;
+    inset: -13px -6px;
+  }
+  .sc-tbl-th {
+    height: var(--target);
+  }
+  .sc-tbl-th:last-child {
+    padding-right: 52px; /* the column menu button is as large as the rest */
+  }
+  .sc-cell {
+    padding-block: 0;
+    min-height: var(--target);
+  }
+  .sc-tbl-body > .sc-tbl-row {
+    contain-intrinsic-size: auto 44px;
+  }
 }

@@ -1,0 +1,10 @@
+# Keep the build output and the downloaded CEF inside this folder (both gitignored).
+[build]
+target-dir = ".target"
+
+[env]
+CEF_PATH = { value = ".cef", relative = true }
+
+# libcef.so lies beside the program.
+[target.'cfg(target_os = "linux")']
+rustflags = ["-C", "link-arg=-Wl,-rpath,$ORIGIN"]

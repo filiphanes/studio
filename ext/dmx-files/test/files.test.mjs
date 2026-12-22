@@ -1,7 +1,7 @@
 /**
  * dmx-files beside dmx-host on a real hub: save, list and load show files (the demo too), and GDTF import.
  *
- *   node ext/dmx/install.mjs && node --test ext/dmx-files/test/files.test.mjs        (HUB_BIN=dist/studio-agent by default)
+ *   make -C ext/dmx/engine && node --test ext/dmx-files/test/files.test.mjs        (HUB_BIN=dist/studio-agent by default)
  *
  * The hub runs on spare ports with a temporary home and an extensions folder holding copies of ext/dmx (without
  * its engine sources) and ext/dmx-files; public/ and sdk/ are linked beside it, as the backend imports them.
@@ -96,7 +96,7 @@ const RIG = {
 
 test('dmx-files on a real hub', { timeout: 120_000 }, async (t) => {
   if (!fs.existsSync(BIN)) return t.skip(`${BIN} not found; run cargo dist`);
-  if (!fs.existsSync(HOST_BIN)) return t.skip(`${HOST_BIN} not found; run node ext/dmx/install.mjs`);
+  if (!fs.existsSync(HOST_BIN)) return t.skip(`${HOST_BIN} not found; run make -C ext/dmx/engine`);
   const hub = await startHub();
   const bus = new BusClient(hub.tcp, { hub: hub.http, name: 'dmx-files-test', service: { name: 'dmx-files-test' }, openSession: () => NativeSession.open(hub.tcp) }).connect();
   t.after(async () => {

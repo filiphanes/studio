@@ -234,6 +234,62 @@ fn a_colour_pipeline_parses() {
     }
 }
 
+/// Whether the picture and the sound of `pipeline`'s producer wait for the clock.
+fn waits(pipeline: &str) -> (bool, bool) {
+    let producer = Producer::spawn(&spec(serde_json::json!({
+        "id": "in=waits",
+        "pipeline": pipeline,
+        "has_video": true,
+        "has_audio": false
+    })))
+    .unwrap_or_else(|err| panic!("{pipeline}: {err:#}"));
+    let sync = |name: &str| {
+        let sink = producer.pipeline().by_name(name).expect("an intersink");
+        sink.property::<bool>("sync")
+    };
+    let waits = (sync("vout"), sync("aout"));
+    producer.teardown();
+    waits
+}
+
+#[test]
+fn only_a_live_capture_source_passes_its_picture_on_without_the_clock() {
+    gst::init().unwrap();
+    for (factory, pipeline) in [
+        ("videotestsrc", "videotestsrc is-live=true"),
+        ("udpsrc", "udpsrc port=0 ! rawvideoparse"),
+        ("avfvideosrc", "avfvideosrc"),
+        ("v4l2src", "v4l2src"),
+        ("mfvideosrc", "mfvideosrc"),
+        ("decklinkvideosrc", "decklinkvideosrc"),
+        ("ndisrc", "ndisrc ndi-name=cam ! ndisrcdemux name=d"),
+    ] {
+        if gst::ElementFactory::find(factory).is_some() {
+            assert_eq!(waits(pipeline), (false, true), "{pipeline}");
+        }
+    }
+    for (factory, pipeline) in [
+        ("videotestsrc", "videotestsrc"),
+        (
+            "compositor",
+            "videotestsrc is-live=true ! compositor name=c videotestsrc ! c.",
+        ),
+        (
+            "uridecodebin3",
+            "uridecodebin3 uri=\"file:///tmp/none.mp4\"",
+        ),
+        ("fallbacksrc", "fallbacksrc uri=\"srt://127.0.0.1:1\""),
+        (
+            "rtspsrc",
+            "rtspsrc location=\"rtsp://127.0.0.1:1/live\" ! decodebin",
+        ),
+    ] {
+        if gst::ElementFactory::find(factory).is_some() {
+            assert_eq!(waits(pipeline), (true, true), "{pipeline}");
+        }
+    }
+}
+
 #[test]
 fn a_bad_id_is_refused_before_a_pipeline_is_built() {
     gst::init().unwrap();

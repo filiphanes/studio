@@ -38,8 +38,10 @@ const CSS = `
 .sw-scroll { display:flex; flex-direction:column; gap:1px; }
 .sw-bus-label { display:flex; align-items:center; justify-content:center; background:var(--panel-2);
   font:800 10.5px/1 var(--sans); letter-spacing:.14em; color:var(--text-faint); }
-.sw-srcs { display:flex; flex-wrap:wrap; align-content:flex-start; gap:1px; padding:1px; background:var(--panel); min-height:34px; }
-.sw-src { display:flex; align-items:center; gap:5px; min-width:96px; max-width:220px; min-height:32px; padding:0 8px;
+/* The source buttons take the room the pane has: the larger, the less a take needs looking at. */
+.sw-srcs { flex:1 0 auto; display:grid; grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); grid-auto-rows:minmax(32px, 1fr);
+  gap:1px; padding:1px; background:var(--panel); min-height:34px; }
+.sw-src { display:flex; align-items:center; gap:5px; min-width:0; min-height:32px; padding:0 8px;
   border:0; border-radius:0; background:var(--header-2); color:var(--text); cursor:pointer;
   font:600 11.5px/1.15 var(--sans); text-align:left; overflow:hidden; }
 .sw-src:hover { background:var(--border); }
@@ -55,10 +57,10 @@ const CSS = `
 .sw-keys { flex:none; display:flex; flex-wrap:wrap; gap:1px; }
 .sw-keys sc-toggle { flex:1 1 92px; --h:32px; }
 .sw.offline .sw-scroll { opacity:.65; }
-/* The previews are a view, not a control: a small pane keeps the buttons and hides them. */
-@container (max-width: 460px) { .sw-previews { display:none; } }
-@container (max-height: 420px) { .sw-previews { display:none; } }
 `;
+
+// The previews are a view, not a control: a smaller pane keeps the buttons and hides them (and their toggle says so).
+const PREVIEWS_MIN = { width: 460, height: 420 };
 
 const integer = (v, fallback, min = 1) => (Number.isInteger(v) && v >= min ? v : fallback);
 
@@ -163,7 +165,7 @@ export function mount(el, ctx) {
   const durationInput = ctx.header.addInput({ type: 'number', grow: false, title: t('switcher.duration'), value: String(DEFAULT_TRANSITION.duration), onInput: () => queueDuration() });
   durationInput.el.style.width = '72px';
   const easingSel = ctx.header.addSelect({ title: t('switcher.easing'), options: easingOptions, value: DEFAULT_TRANSITION.easing, onChange: (v) => patchTransition({ easing: v }) });
-  ctx.header.addToggle({
+  const previewsBtn = ctx.header.addToggle({
     icon: 'preview',
     title: t('switcher.previews'),
     value: model.showPreview,
@@ -175,7 +177,7 @@ export function mount(el, ctx) {
   });
   // The take controls are the header's transport: CUT takes the preview at once, AUTO runs the transition (the go).
   ctx.header.addSpacer();
-  const cutBtn = ctx.header.addButton({ icon: 'bolt', label: t('switcher.cut'), title: t('switcher.cut'), onClick: () => sendCommand('cut') });
+  const cutBtn = ctx.header.addButton({ icon: 'bolt', label: t('switcher.cut'), title: t('switcher.cut'), pin: true, onClick: () => sendCommand('cut') });
   const autoBtn = ctx.header.addButton({ icon: 'play', label: t('switcher.auto'), title: t('switcher.auto'), variant: 'go', onClick: () => sendCommand('play') });
   // Stable handles for the browser tests; the header has no other way to address a control.
   cutBtn.el.dataset.sw = 'cut';
@@ -210,16 +212,32 @@ export function mount(el, ctx) {
     previewPreview.setTarget(on ? `${model.channel}/${model.bus}/next` : null);
   }
 
+  let roomy = true; // the pane has room for the previews
   function applyPreviews() {
-    previews.hidden = !model.showPreview || !model.channel;
-    programPreview.setEnabled(model.showPreview && !!model.channel);
-    previewPreview.setEnabled(model.showPreview && !!model.channel);
-    if (model.showPreview) syncPreviewTargets();
+    const on = model.showPreview && roomy;
+    previewsBtn.setActive(on);
+    previewsBtn.setDisabled(!roomy);
+    previewsBtn.setTitle(t(roomy ? 'switcher.previews' : 'switcher.previewsSmall'));
+    previews.hidden = !on || !model.channel;
+    programPreview.setEnabled(on && !!model.channel);
+    previewPreview.setEnabled(on && !!model.channel);
+    if (on) syncPreviewTargets();
     else {
       programPreview.setTarget(null);
       previewPreview.setTarget(null);
     }
   }
+
+  const roomObserver = new ResizeObserver(([entry]) => {
+    const { width, height } = entry.contentRect;
+    if (!width || !height) return; // a hidden tab says nothing about the pane
+    const fits = width > PREVIEWS_MIN.width && height > PREVIEWS_MIN.height;
+    if (fits === roomy) return;
+    roomy = fits;
+    applyPreviews();
+  });
+  roomObserver.observe(root);
+  ctx.addDisposer(() => roomObserver.disconnect());
 
   // ── channel and source records ──
   function selectChannel(id) {

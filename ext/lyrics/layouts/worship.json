@@ -76,7 +76,7 @@
               "id": "tvybrd",
               "panel": "shell/web",
               "state": {
-                "url": "/ext/lyrics/output.html",
+                "url": "/n/lyrics/output.html",
                 "aspect": true
               }
             }

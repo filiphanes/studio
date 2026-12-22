@@ -1122,10 +1122,10 @@ export function mount(el, ctx) {
       renderGrid();
     },
   });
-  ctx.header.addButton({ icon: 'skipBack', title: t('restart'), onClick: () => forward('restart') });
+  ctx.header.addButton({ icon: 'skipBack', title: t('restart'), pin: true, onClick: () => forward('restart') });
   const playBtn = ctx.header.addButton({ icon: 'play', variant: 'go', title: t('play'), onClick: () => forward(playState().ended ? 'restart' : 'playPause') });
   playBtn.el.classList.add('md-play');
-  const stopBtn = ctx.header.addButton({ icon: 'stop', title: `${t('stop')}${keyHint('media.stop')}`, onClick: () => forward('stop') });
+  const stopBtn = ctx.header.addButton({ icon: 'stop', title: `${t('stop')}${keyHint('media.stop')}`, pin: true, onClick: () => forward('stop') });
   const loopBtn = ctx.header.addButton({ icon: 'loop', title: t('loop'), onClick: () => param('loop', !live.val?.loop) });
   const muteBtn = ctx.header.addButton({
     icon: 'volume',

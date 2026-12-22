@@ -7,7 +7,7 @@
  */
 export const icon = 'circle'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
-import { formatColor, hsvToRgb as hsvTo255, parseColor, rgbToHsv as hsvOf255 } from '@studio/color-picker';
+import { dragSurface, formatColor, hsvToRgb as hsvTo255, parseColor, rgbToHsv as hsvOf255 } from '@studio/color-picker';
 import { useShow } from '../lib/store.js';
 import { channelsOf, get, list } from '../lib/model.js';
 import { recallPreset } from '../lib/command.js';
@@ -175,26 +175,8 @@ export function mount(el, ctx) {
   hexIn.addEventListener('change', () => setHex(hexIn.value, true));
   native.addEventListener('input', () => setHex(native.value, true));
 
-  const drag = (area, fn) => {
-    area.addEventListener('pointerdown', (e) => {
-      area.setPointerCapture(e.pointerId);
-      const move = (ev) => {
-        const r = area.getBoundingClientRect();
-        fn(Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height)));
-      };
-      move(e);
-      const up = () => {
-        area.removeEventListener('pointermove', move);
-        area.removeEventListener('pointerup', up);
-        area.removeEventListener('pointercancel', up);
-      };
-      area.addEventListener('pointermove', move);
-      area.addEventListener('pointerup', up);
-      area.addEventListener('pointercancel', up);
-    });
-  };
-  drag(sv, (x, y) => setHsv({ s: x, v: 1 - y }, true));
-  drag(hue, (_x, y) => setHsv({ h: Math.min(359.9, y * 360) }, true));
+  dragSurface(sv, (x, y) => setHsv({ s: x, v: 1 - y }, true));
+  dragSurface(hue, (_x, y) => setHsv({ h: Math.min(359.9, y * 360) }, true));
   sv.addEventListener('keydown', (e) => {
     const step = e.shiftKey ? 0.1 : 0.02;
     const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[e.key];

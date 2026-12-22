@@ -3,7 +3,7 @@
  * so the universes are not sent twice. A put on ext/dmx/@shutdown stops only the process it names ({ pid, agent }):
  * another machine's hub stopping its own engine leaves this one on air.
  *
- *   node ext/dmx/install.mjs && node --test ext/dmx/test/dmx-one-engine.test.mjs   (HUB_BIN=dist/studio-agent by default)
+ *   make -C ext/dmx/engine && node --test ext/dmx/test/dmx-one-engine.test.mjs   (HUB_BIN=dist/studio-agent by default)
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -21,7 +21,7 @@ const EXT = fileURLToPath(new URL('..', import.meta.url));
 const GOOS = { darwin: 'darwin', linux: 'linux' }[process.platform];
 const GOARCH = { x64: 'amd64', arm64: 'arm64' }[process.arch];
 const HOST_BIN = path.join(EXT, 'bin', `${GOOS}-${GOARCH}`, 'dmx-host');
-const SKIP = !fs.existsSync(BIN) ? `${BIN} not found; run cargo dist` : !fs.existsSync(HOST_BIN) ? `${HOST_BIN} not found; run node ext/dmx/install.mjs` : undefined;
+const SKIP = !fs.existsSync(BIN) ? `${BIN} not found; run cargo dist` : !fs.existsSync(HOST_BIN) ? `${HOST_BIN} not found; run make -C ext/dmx/engine` : undefined;
 
 test('dmx: a second engine stays inert, and a shutdown stops only the process it names', { timeout: 90_000, skip: SKIP }, async (t) => {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-dmx-one-'));

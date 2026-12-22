@@ -175,7 +175,8 @@ replaces therefore goes to preview, and its source keeps the green preview tally
 **Composed**. The Inputs view is the switching multiview: one live WHEP preview per `playout/input/<i>`
 (`input/<i>` is its own WHEP target), in operator order and arranged in the selected layout's cells
 (`2x2`…`4x4`, `1+4`, `1+5`, `2+8`; the layout select works in both views). Each cell shows the input's status and
-a red/green bar when it is the target layer's program/next; inputs beyond the layout's cells are counted in a
+a red/green frame when it is the target layer's program/next (an input that delivers says **Ready**: only the frame
+says what is on air); inputs beyond the layout's cells are counted in a
 warning above the grid. A card click stages that input on the target layer and a double-click cuts it. A take
 changes the producer, not the layer's `transform`: a layer reused after a grid build can still carry a cell's
 scale, rotation or crop, so the Multiview options menu has **Reset target layer transform** (full frame) and
@@ -195,8 +196,8 @@ composition view:
 `overlay: true` adds the transparent `overlay.html?channel=<c>` page on layer 17 (above the cells, below the
 switcher's default keys and black, and below the stinger layer 2000). The overlay page draws a labelled box per
 visible cell, red/green tally borders from `playout/input/*/tally`, the layer and master meters from
-`playout/<c>/@meter`, and the hub clock. The page needs an engine browser source (`gst/status` field `browser` is `cef` or
-`wpe`); without one, Build/Compose omit the page and the panel draws the same labels and tally borders over the
+`playout/<c>/@meter`, and the hub clock. The page needs the engine's browser source (`gst/status` field `browser` is
+`cef`); without it, Build/Compose omit the page and the panel draws the same labels and tally borders over the
 WHEP picture itself (the meters and clock stay in `overlay.html` and need a browser source). The channel is shown over WHEP with hit regions from the same layout: a
 click writes the target layer's `next`, a double-click runs `cut`, and Build runs `grid` for the selected layout.
 Build takes the channel's existing cell layers first and fills the
@@ -353,8 +354,8 @@ RTSP is `rtspsrc` plus a `decodebin` on each RTP stream, with no fallback pictur
 **Page inputs.** The Inputs panel's Add menu lists the other extensions' output pages under **From output
 page**: picking an OGraf renderer writes a `kind: "page"` input with its `pageUrl` and the renderer channel's
 `width`/`height`/`frameRate`, so the engine browser opens at the same viewport. The engine runs it through
-`wpesrc` (Linux) or `cefsrc` + `cefdemux` (macOS/Windows), the same page source as a page producer. A page
-carries no sound: the input supplies silence at `in=<i>=a`, which keeps a layer's audio source connected.
+`pagesrc`, the same page source as a page producer, with the page's alpha and its sound (ext/gst/README.md "Web
+pages"). It needs one install per engine machine: `make -C ext/gst/engine/page`.
 
 **Media inputs.** A `kind: "media"` input follows one media channel: its record names the channel (`channel`),
 and the input reads that channel's `media/<channel>/live` record for the file, the playhead, pause and loop.
@@ -576,12 +577,11 @@ What remains (none of it blocks the above):
 - **Output stats:** kbps and drops in an output's status.
 - **GPU zero-copy** interop between pipelines (IOSurface/Metal, D3D12, dmabuf/Vulkan), **shared encodes**
   across outputs and 4K performance.
-- **Browser sources** in a second engine process (`unixfdsink`/`unixfdsrc`), with a per-page isolated context
-  and strict network access.
+- **Page inputs with strict network access:** today a page may load whatever it asks for.
 - **WHEP through `whepserversink`:** worth a timeboxed comparison with the hand-rolled `webrtcbin` path
   (`ext/gst/README.md`); keep one path.
 - **Packaging:** engine builds on CI's native runners, per-target payloads, and a bundled relocatable GStreamer
-  runtime; `ext/gst/install.mjs` already prints the OS command for a missing dependency.
+  runtime; `make -C ext/gst/engine check` already prints the OS command for a missing dependency.
 - **AMCP compatibility** (optional): `PLAY`, `LOADBG`, `STOP`, `CLEAR`, `MIXER`, `CALL`, `INFO` on :5250, mapped
   onto the same KV writes.
 
@@ -597,9 +597,9 @@ Node backend. The full contract is in [ext/playout/README.md](README.md) and [ex
 this section is the operator's view.
 
 - **Install:** macOS `brew install gstreamer rustup`, then `rustup-init`; Debian/Ubuntu
-  `apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev libgstrtspserver-1.0-dev gstreamer1.0-tools gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav gstreamer1.0-nice mesa-vulkan-drivers`
+  `apt install build-essential libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev libgstrtspserver-1.0-dev gstreamer1.0-tools gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav gstreamer1.0-nice mesa-vulkan-drivers`
   and rustup; Windows the GStreamer MSVC runtime + devel MSI, `PKG_CONFIG_PATH=%GSTREAMER_1_0_ROOT_MSVC_X86_64%lib\pkgconfig`
-  and the MSVC rustup toolchain. Build the engine with `node ext/gst/install.mjs` (Rust 1.92+; it links Strom's
+  and the MSVC rustup toolchain. Build the engine with `make -C ext/gst/engine` (Rust 1.92+; it links Strom's
   `stromdsp-*` DSP elements statically, see [ext/gst/README.md](../gst/README.md)).
 - **Channels and layers:** `channel/playout/<c>` (the seeded `main` is 1920×1080@50, 48 kHz stereo, tally), and
   `playout/<c>/layer/<n>/*` for layers by z-order. A layer plays a **producer** — a colour, a media file (under

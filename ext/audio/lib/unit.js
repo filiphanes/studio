@@ -91,7 +91,7 @@ export function unitForm(ctx, unit, leaves) {
   const taps = new Map(leaves.filter((leaf) => inTempo(leaf, def[leaf])).map((leaf) => [leaf, tapButton(ctx, unit, leaf)]));
   const f = recordForm(schema, shown, { idPrefix: `audio-${ctx.instanceId}-${leaves[0]?.replace(/\W/g, '-')}`, t, fieldActions: (leaf) => taps.get(leaf)?.el ?? null, onChange: ([leaf], value) => unit.send(leaf, value) });
   let held = false;
-  f.el.addEventListener('pointerdown', () => (held = true), true);
+  f.el.addEventListener('pointerdown', (e) => e.button === 0 && (held = true), true);
   const letGo = () => {
     if (held) setTimeout(() => ((held = false), unit.draw()), 50);
   };

@@ -45,9 +45,9 @@ export function mount(el, ctx) {
   const picker = ctx.header.addSelect({ title: t('cues.sheet'), onChange: (v) => open(v === ALL ? ALL : Number(v)) });
   const readout = ctx.header.addText('', { mono: true, title: t('playback.position') });
   ctx.header.addSpacer();
-  const backBtn = ctx.header.addButton({ icon: 'chevronLeft', title: t('playback.back'), onClick: () => cuelist() != null && pb.back(cuelist()) });
+  const backBtn = ctx.header.addButton({ icon: 'chevronLeft', pin: true, title: t('playback.back'), onClick: () => cuelist() != null && pb.back(cuelist()) });
   const goBtn = ctx.header.addButton({ label: 'GO', title: t('playback.go'), variant: 'go', onClick: () => cuelist() != null && pb.go(cuelist()) });
-  const offBtn = ctx.header.addButton({ icon: 'stop', title: t('playback.off'), onClick: () => cuelist() != null && pb.off(cuelist()) });
+  const offBtn = ctx.header.addButton({ icon: 'stop', pin: true, title: t('playback.off'), onClick: () => cuelist() != null && pb.off(cuelist()) });
   const addBtn = ctx.header.addButton({ icon: 'plus', title: t('cues.store'), onClick: () => add() });
   ctx.commands.context(() => (cuelist() != null ? { cuelist: cuelist() } : undefined));
 

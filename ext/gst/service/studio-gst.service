@@ -10,7 +10,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-# The binary from ext/gst/bin/<platform>/ (node ext/gst/install.mjs builds it).
+# The binary from ext/gst/bin/<platform>/ (make -C ext/gst/engine builds it).
 ExecStart=/opt/studio/ext/gst/bin/linux-amd64/gst-host
 Environment=STUDIO_ZENOH_URL=tcp/127.0.0.1:7447
 Environment=STUDIO_GST_NODE=%i

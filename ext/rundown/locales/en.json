@@ -132,5 +132,20 @@
   "schemas.list.cues.actions": "Actions",
   "schemas.action.address": "Address",
   "schemas.action.value": "Value",
-  "contributes.shell.inspector.cue": "Cue"
+  "contributes.shell.inspector.cue": "Cue",
+  "cue.plannedAt": "Goes by itself at {time}",
+  "planned.next": "{title} goes by itself at {time}. Press to hold planned cues",
+  "planned.none": "No planned cue is ahead of the playhead. Press to hold planned cues",
+  "planned.held": "HELD",
+  "planned.heldTitle": "Planned cues are on hold: only GO runs cues. Press to let them go at their times",
+  "commands.hold": "Hold / release planned cues",
+  "commands.hold.description": "On hold, no cue goes by itself at its planned time",
+  "schemas.hold": "Hold planned cues",
+  "schemas.hold.description": "On hold, no cue goes by itself at its planned time; a time that passes on hold is not made up for",
+  "schemas.planned": "Next planned cue",
+  "schemas.planned.description": "The active rundown's next planned cue and when it goes",
+  "schemas.list.date": "Date",
+  "schemas.list.date.description": "The day the planned times of the cues belong to; empty means every day",
+  "schemas.list.cues.plannedTime": "Planned time",
+  "schemas.list.cues.plannedTime.description": "The time of day this cue goes by itself, e.g. 9:55 or 18:30:15; the playhead jumps to it. Empty waits for GO"
 }

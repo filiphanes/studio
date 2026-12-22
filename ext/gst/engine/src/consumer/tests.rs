@@ -45,6 +45,54 @@ fn a_pipeline_consumer_links_the_channels_entry_elements() {
     channel.set_state(gst::State::Null).unwrap();
 }
 
+/// The pictures come early (the channel does not hold them), and this sink shows them 200 ms late, as one beside an
+/// audio device does.
+#[test]
+fn a_sink_that_waits_for_the_clock_gets_every_picture() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    gst::init().unwrap();
+    let producer = crate::producer::Producer::spawn(
+        &serde_json::from_value(serde_json::json!({
+            "id": "in=waiting",
+            "pipeline": "videotestsrc is-live=true ! video/x-raw,width=320,height=180,framerate=50/1 ! queue",
+            "has_video": true,
+            "has_audio": false
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    producer.start().unwrap();
+    let consumer = Consumer::spawn(&spec(serde_json::json!({
+        "id": "out=main=waiting",
+        "channel": "main",
+        "source": "prod=in=waiting",
+        "kind": {
+            "type": "pipeline",
+            "pipeline": "videoconvert name=in_v ! fakesink name=shown processing-deadline=200000000 sync=true audioconvert name=in_a ! fakesink sync=true"
+        }
+    })))
+    .unwrap();
+    let shown = Arc::new(AtomicUsize::new(0));
+    let count = shown.clone();
+    consumer.elements()["shown"]
+        .static_pad("sink")
+        .unwrap()
+        .add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+            count.fetch_add(1, Ordering::Relaxed);
+            gst::PadProbeReturn::Ok
+        });
+    consumer.start().unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let before = shown.load(Ordering::Relaxed);
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let frames = shown.load(Ordering::Relaxed) - before;
+    consumer.set_state(gst::State::Null).unwrap();
+    producer.set_state(gst::State::Null).unwrap();
+    assert!(frames > 80, "{frames} of 100 pictures shown");
+}
+
 #[test]
 fn the_stream_mode_selects_the_branches() {
     gst::init().unwrap();

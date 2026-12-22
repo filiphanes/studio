@@ -14,9 +14,11 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 | `rundown/active` | string |  |  | **Active rundown.** The rundown GO drives. |
 | `rundown/cue` | string |  |  | **Fire cue.** Writing a cue id fires that cue now (even a disabled one) and moves the playhead there. |
 | `rundown/deleted/*` | number |  | read-only output | **Deleted rundown.** Remembered so an older file does not bring the rundown back. |
-| `rundown/list/*` | object |  |  | **Rundown** Fields: `loop`: boolean (default `false`); `name`: string; `transition`: string (`cut`, `fade`, `dip`, `slide`, `zoom`; default `"fade"`); `transitionDuration`: integer (≥ 0; default `800`) |
-| `rundown/list/*/cues/*` | object |  |  | **Cue** Fields: `actions`: array of object {`key`: string (required); `op`: string (`set`, `put`, `delete`, `get`); `value`: any}; `continue`: string (`manual`, `follow`, `end`; default `"manual"`); `duration`: number (≥ 0); `enabled`: boolean (default `true`); `order`: number; `postWait`: integer (≥ 0); `title`: string; `transition`: string (`""`, `cut`, `fade`, `dip`, `slide`, `zoom`; default `""`); `transitionDuration`: integer (≥ 0) |
+| `rundown/hold` | boolean | default `false` |  | **Hold planned cues.** On hold, no cue goes by itself at its planned time; a time that passes on hold is not made up for. |
+| `rundown/list/*` | object |  |  | **Rundown** Fields: `date`: string (pattern `^\d{4}-\d{2}-\d{2}$`); `loop`: boolean (default `false`); `name`: string; `transition`: string (`cut`, `fade`, `dip`, `slide`, `zoom`; default `"fade"`); `transitionDuration`: integer (≥ 0; default `800`) |
+| `rundown/list/*/cues/*` | object |  |  | **Cue** Fields: `actions`: array of object {`key`: string (required); `op`: string (`set`, `put`, `delete`, `get`); `value`: any}; `continue`: string (`manual`, `follow`, `end`; default `"manual"`); `duration`: number (≥ 0); `enabled`: boolean (default `true`); `order`: number; `plannedTime`: string (pattern `^([01]\d\|2[0-3]):[0-5]\d(:[0-5]\d)?$`); `postWait`: integer (≥ 0); `title`: string; `transition`: string (`""`, `cut`, `fade`, `dip`, `slide`, `zoom`; default `""`); `transitionDuration`: integer (≥ 0) |
 | `rundown/live` | object |  | read-only output | **Playhead** Fields: `cue`: string or null; `followAt`: number; `followDuration`: number; `index`: integer; `list`: string or null |
+| `rundown/planned` | object or null |  | read-only output | **Next planned cue.** The active rundown's next planned cue and when it goes. Fields: `at`: number; `cue`: string; `list`: string |
 
 ## Commands
 
@@ -26,6 +28,7 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 | --- | --- | --- | --- |
 | `rundown.back` (`command/rundown/back`) | none | — | **Playhead back one cue.** Move the playhead one cue back, without playing it. |
 | `rundown.go` (`command/rundown/go`) | none | `space`, `g` | **GO — next cue.** Go to the next cue of the active rundown and move the playhead. |
+| `rundown.hold` (`command/rundown/hold`) | boolean or null | — | **Hold / release planned cues.** On hold, no cue goes by itself at its planned time. |
 | `rundown.reset` (`command/rundown/reset`) | none | — | **Playhead to the top.** Move the playhead before the first cue and cancel the running chain. (idempotent) |
 
 ## Events

@@ -43,6 +43,15 @@ Note: the plugin's own GStreamer descriptor declares the license string `MIT/X11
 `gst::plugin_define!` is given), while the crate's SPDX metadata and both license files say
 `MIT OR Apache-2.0`. The files at the pinned revision are the license of record here.
 
+## Chromium Embedded Framework (`gst-page`)
+
+| | |
+| --- | --- |
+| Upstream | <https://github.com/chromiumembedded/cef> and its Rust bindings <https://github.com/tauri-apps/cef-rs> |
+| Pinned revision | the crate `cef` 158.1.1 (CEF 158.0.7, Chromium 158) in [`engine/page/Cargo.toml`](engine/page/Cargo.toml) |
+| License | CEF: **BSD-3-Clause**; Chromium: BSD-3-Clause and the licences of its parts, listed in the `CREDITS.html` installed beside `gst-page`; the bindings: **Apache-2.0 OR MIT** |
+| Used as | the official binary build, downloaded on the machine that runs [`engine/page/Makefile`](engine/page/Makefile) and kept beside `gst-page`, a program of its own. Neither the repository nor a release carries it |
+
 ## Copied or ported routines
 
 ### `Eyevinn/strom` wipe GLSL and timing

@@ -489,6 +489,17 @@ export function paramSlider({
 
 // ───────────────────────── durations ─────────────────────────
 
+/** A typed time of day → "HH:MM" or "HH:MM:SS" ("9:55", "9.55", "955", "18"); empty → "", unreadable → null. */
+export function parseTimeOfDay(text) {
+  const s = String(text ?? '').trim();
+  if (!s) return '';
+  const m = /^(\d{1,2})(?:[:.](\d{2})(?:[:.](\d{2}))?)?$/.exec(s) ?? /^(\d{1,2})(\d{2})$/.exec(s);
+  if (!m) return null;
+  const [h, min, sec] = [m[1], m[2] ?? '00', m[3]];
+  if (Number(h) > 23 || Number(min) > 59 || Number(sec ?? 0) > 59) return null;
+  return [h.padStart(2, '0'), min, ...(Number(sec) ? [sec] : [])].join(':');
+}
+
 /**
  * Seconds as the units that are not zero, unpadded: 90 → "1m30s", 3600 → "1h", 7500 → "2h5m", 93784.25 →
  * "1d2h3m4.25s", 0.5 → "500ms". Zero is empty: a time that is not set shows nothing.
@@ -951,6 +962,32 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
     node = el('div', { class: cls.inline }, text, filePicker ? el('button', { class: cls.mini, title: browseTitle, onclick: (e) => filePicker(e.currentTarget, (url) => ((text.value = url), emit(url)), { extensions }) }, iconEl('folder', { size: 11 })) : null);
     set = (v) => document.activeElement !== text && (text.value = v ?? '');
     suggestInto(text, p, (v) => emit(v)); // a file from elsewhere too (a rundown for the playlist graphic)
+  } else if (p.format === 'time') {
+    // A time of day, always on 24 hours (the browser's own field follows its language to AM/PM). An unreadable one
+    // goes back to the last; an emptied one is no value.
+    let shown = '';
+    node = el('input', {
+      id,
+      class: cls.input,
+      spellcheck: false,
+      autocomplete: 'off',
+      placeholder: placeholder || '10:00',
+      onchange: () => {
+        const time = parseTimeOfDay(node.value);
+        node.value = time ?? shown;
+        if (time == null || time === shown) return;
+        shown = time;
+        emit(time || undefined);
+      },
+      onkeydown: (e) => e.key === 'Enter' && node.dispatchEvent(new Event('change')),
+    });
+    set = (v) => {
+      shown = v ?? '';
+      if (document.activeElement !== node) node.value = shown;
+    };
+  } else if (p.format === 'date') {
+    node = el('input', { id, class: cls.input, type: 'date', oninput: (e) => emit(e.target.value || undefined) });
+    set = (v) => document.activeElement !== node && (node.value = v ?? '');
   } else {
     node = el('input', { id, class: cls.input, spellcheck: false, placeholder: placeholder || null, oninput: (e) => emit(e.target.value) });
     set = (v) => document.activeElement !== node && (node.value = v ?? '');

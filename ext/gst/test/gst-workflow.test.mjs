@@ -5,7 +5,7 @@
  *
  *   node --test ext/gst/test/gst-workflow.test.mjs
  *
- * Skipped when the engine binary for this platform is missing (`node ext/gst/install.mjs` builds it).
+ * Skipped when the engine binary for this platform is missing (`make -C ext/gst/engine` builds it).
  * GST_HOST_BIN overrides the path checked for it; HUB_BIN overrides the hub executable.
  */
 import assert from 'node:assert/strict';
@@ -34,7 +34,7 @@ function engineBinary() {
 }
 
 const ENGINE = engineBinary();
-const SKIP = !ENGINE ? `gst has no engine binary for ${process.platform}-${process.arch}` : !fs.existsSync(ENGINE) ? `gst engine binary not found at ${ENGINE} (node ext/gst/install.mjs builds it)` : undefined;
+const SKIP = !ENGINE ? `gst has no engine binary for ${process.platform}-${process.arch}` : !fs.existsSync(ENGINE) ? `gst engine binary not found at ${ENGINE} (make -C ext/gst/engine builds it)` : undefined;
 
 const PRODUCER = 'test=bars';
 const PRODUCER_KEY = `gst/main/producer/${PRODUCER}`;

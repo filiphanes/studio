@@ -43,6 +43,7 @@ mod mirror;
 mod prefetch;
 mod mixer;
 mod owner;
+mod page;
 mod probe;
 mod producer;
 mod props;
@@ -147,6 +148,7 @@ fn register_plugins() -> anyhow::Result<()> {
     // revision: gate, compressor, equalizer, limiter, ducker, deesser, delay, stereo, cleanup,
     // declipper, meter and broadcast processor.
     gststromdsp::plugin_register_static().context("cannot register the stromdsp plugin")?;
+    page::register().context("cannot register pagesrc")?;
     Ok(())
 }
 

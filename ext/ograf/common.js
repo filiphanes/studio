@@ -338,7 +338,7 @@ export const CSS = `
 .og-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
   /* The card is the drag source, not the picture: without this, Safari starts a native image drag
      (or a text selection) instead of the card's HTML5 dragstart. */
-  pointer-events: none; -webkit-user-drag: none; user-select: none; }
+  pointer-events: none; -webkit-user-drag: none; user-select: none; -webkit-user-select: none; }
 .og-thumb iframe { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; border: 0; transform-origin: 0 0; transform: scale(var(--og-s, .08)); pointer-events: none; }
 /* the renderer document is light; a dark (or "normal" under a dark page) iframe would get an opaque white backdrop */
 .og-thumb iframe, .og-canvas iframe, .og-frame iframe { color-scheme: light; }

@@ -225,7 +225,7 @@ test('backend grid: cells become layers 1…n with labels, transforms and the ov
   const b = await startBackend({
     'channel/playout/main': CHANNEL,
     'channel/playout/pip': { ...CHANNEL, name: 'PiP', order: 1, tally: false },
-    'gst/main/status': { browser: 'wpe' },
+    'gst/main/status': { browser: 'cef' },
     'playout/input/cam1': { name: 'Camera 1', order: 0, kind: 'rtsp', uri: 'rtsp://example/one', audio: { gain: 0, delay: 0 } },
     'playout/main/layer/1/transform': { x: 0.1, y: 0.1, width: 0.2, height: 0.2, rotation: 45, crop: { left: 0.1, top: 0, right: 0, bottom: 0 }, opacity: 0.5 },
     'playout/main/layer/2/producer': { type: 'color', color: '#ff0000' },

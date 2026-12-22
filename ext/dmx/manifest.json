@@ -2,11 +2,11 @@
   "id": "dmx",
   "name": "DMX Lighting",
   "version": "0.1.0",
-  "description": "Lighting control: fixtures, groups, presets, cuelists and effects compiled into a DMX engine that sends Art-Net and sACN. The C backend dmx-host (zenoh-pico) is built with node ext/dmx/install.mjs and stays off until an operator enables it. Show files and GDTF import are the DMX show files extension (dmx-files).",
+  "description": "Lighting control: fixtures, groups, presets, cuelists and effects compiled into a DMX engine that sends Art-Net and sACN. The C backend dmx-host (zenoh-pico) is built with make -C ext/dmx/engine and stays off until an operator enables it. Show files and GDTF import are the DMX show files extension (dmx-files).",
   "i18n": {
     "sk": {
       "name": "DMX svetlá",
-      "description": "Riadenie svetiel: svietidlá, skupiny, predvoľby, cuelisty a efekty skompilované do DMX enginu, ktorý vysiela Art-Net a sACN. C backend dmx-host (zenoh-pico) sa zostaví príkazom node ext/dmx/install.mjs a zostane vypnutý, kým ho operátor nepovolí. Súbory show a import GDTF má rozšírenie DMX súbory show (dmx-files)."
+      "description": "Riadenie svetiel: svietidlá, skupiny, predvoľby, cuelisty a efekty skompilované do DMX enginu, ktorý vysiela Art-Net a sACN. C backend dmx-host (zenoh-pico) sa zostaví príkazom make -C ext/dmx/engine a zostane vypnutý, kým ho operátor nepovolí. Súbory show a import GDTF má rozšírenie DMX súbory show (dmx-files)."
     }
   },
   "author": "Studio",

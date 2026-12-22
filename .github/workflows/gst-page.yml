@@ -1,0 +1,62 @@
+# The engine's browser source (gst-page, ext/gst/engine/page) on macOS, Linux and Windows: built by its Makefile,
+# then driven over its pipes as the engine drives it. No GStreamer and no hub, so it is quick; the engine's side of the
+# same test is run by hand, as the engine's other tests are.
+name: gst-page
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/gst-page.yml
+      - ext/gst/engine/page/**
+      - ext/gst/test/gst-page.test.mjs
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gst-page-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.13.1'
+
+      # What the Makefile names for Linux.
+      - name: Chromium's libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libnss3 libatk-bridge2.0-0 libcups2 libgbm1 libxkbcommon0 libasound2t64 libxdamage1 libxrandr2 libxcomposite1 libxfixes3 libpango-1.0-0 libcairo2
+
+      - name: Ninja
+        if: runner.os == 'macOS'
+        run: which ninja || brew install ninja
+
+      - name: Build and install
+        shell: bash
+        run: make -C ext/gst/engine/page
+
+      - name: Lint and unit tests
+        shell: bash
+        run: make -C ext/gst/engine/page test
+
+      - name: Drive a page
+        run: node --test --test-name-pattern=gst-page ext/gst/test/gst-page.test.mjs

@@ -258,7 +258,7 @@
   "commands": {
     "blank": {
       "keys": [
-        "b"
+        "h"
       ],
       "scope": "panel",
       "input": {

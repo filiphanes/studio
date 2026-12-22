@@ -14,7 +14,7 @@
 # Linux builds on x86_64 and arm64 runners (static musl executables, musl-tools); Windows builds on its own runner. Every runner smoke-tests the executable for its own machine (with Node.js
 # installed, since the bundled extensions are JavaScript).
 #
-# The macOS payloads also carry the native engines, built by each extension's install.mjs: gst-host (Apple Silicon,
+# The macOS payloads also carry the native engines, built by each extension's engine/Makefile: gst-host (Apple Silicon,
 # against Homebrew's GStreamer, which a show machine installs with `brew install gstreamer`) and dmx-host (both
 # architectures; clang cross-compiles the Intel one). Other targets carry none.
 name: Build
@@ -63,7 +63,7 @@ jobs:
       # its sACN sender under AddressSanitizer (ext/dmx/engine/src/test_core.c).
       - name: Build dmx-host
         run: |
-          node ext/dmx/install.mjs
+          make -C ext/dmx/engine
           make -C ext/dmx/engine test
 
       # The extensions, the SDK and the UI modules against a real hub: the debug build, whose dependencies the

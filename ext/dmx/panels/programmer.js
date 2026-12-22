@@ -17,7 +17,7 @@ import { commandLine, dmxSelection, injectStyles, playback, progRelease, progSet
 const CSS = `
 .dmx-pg-fam { padding:5px 8px 2px; font:700 10px/1 var(--sans); letter-spacing:.1em; text-transform:uppercase; color:var(--text-faint); background:var(--panel); }
 .dmx-pg-row { display:grid; grid-template-columns:minmax(70px, 34%) 1fr; align-items:center; min-height:34px; padding:0 6px 0 8px; border-bottom:1px solid rgba(255,255,255,.035); background:var(--panel); }
-.dmx-pg-row .nm { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; color:var(--text-faint); cursor:default; user-select:none; }
+.dmx-pg-row .nm { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; color:var(--text-faint); cursor:default; user-select:none; -webkit-user-select:none; }
 .dmx-pg-row .nm small { font:600 10px var(--mono); color:var(--text-faint); margin-left:4px; }
 .dmx-pg-row sc-fader { --fader-color:var(--text-faint); height:34px; }
 .dmx-pg-row.on { background:color-mix(in srgb, var(--accent) 10%, var(--panel)); }

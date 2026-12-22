@@ -12,9 +12,15 @@
 //!
 //! A source that has no video (a still an encoder reports as video-only, an audio file) gets a live black
 //! filler when the spec says `has_video: false`; one with no audio (a webcam, an HTML page, a colour) gets
-//! 40 ms live silence when `has_audio: false`. Users and the JS templates say which streams a pipeline
+//! live silence when `has_audio: false`. Users and the JS templates say which streams a pipeline
 //! carries, so the tails are always complete and a Channel's `intersrc` never waits for a producer that
 //! will not publish that kind.
+//!
+//! **Delay.** An `intersink` that syncs holds every frame until its time plus the pipeline's latency (the largest
+//! of all its branches, the silence beside a camera too) and the sink's 20 ms processing deadline. A file needs that
+//! wait: nothing else paces it. A live capture source paces itself, so its picture is passed on as it arrives
+//! (`captures_live`), which is what a camera on a screen in the same room needs (ext/gst/test/gst-latency.test.mjs).
+//! A network source keeps the wait: its latency is there to even out the network. Sound always keeps it.
 //!
 //! Producers are never diffed. A changed spec stops the old pipeline, drops it and spawns a new Producer;
 //! Channels read through `intersrc`, so replacing a Producer never stalls or crashes the mixer. Transport
@@ -29,7 +35,9 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, anyhow, ensure};
 use gst::prelude::*;
+use gst_base::prelude::BaseSrcExt;
 use gstreamer as gst;
+use gstreamer_base as gst_base;
 use serde::Deserialize;
 
 use crate::engine_context;
@@ -41,6 +49,10 @@ pub const VIDEO_CAPS: &str =
 
 /// The audio format of every producer's `=a` output: the DSP boundary, consumed by Channels.
 pub const AUDIO_CAPS: &str = "audio/x-raw,format=F32LE,layout=interleaved,rate=48000,channels=2";
+
+/// The silence blocks per second. A live source is one block late by nature, and every branch of its pipeline waits
+/// for the latest one, so a long block would hold back the picture beside it: 5 ms.
+pub const SILENCE_RATE: u32 = 200;
 
 /// One producer, as the JS templates or a user write it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -119,6 +131,10 @@ impl Producer {
             "vout",
             &format!("prod={}=v", spec.id),
         )?;
+        if captures_live(&user) {
+            // `sync` is read when the pipeline starts, so it is decided here and not when a pad links.
+            video.sink.set_property("sync", false);
+        }
         let audio = tail(
             &pipeline,
             &format!(
@@ -258,6 +274,8 @@ struct Tail {
     #[allow(dead_code)]
     bin: gst::Bin,
     entry: gst::Pad,
+    /// The tail's `intersink`.
+    sink: gst::Element,
 }
 
 fn tail(
@@ -282,7 +300,7 @@ fn tail(
     pipeline
         .add(&bin)
         .context("the producer tail cannot be added")?;
-    Ok(Tail { bin, entry })
+    Ok(Tail { bin, entry, sink })
 }
 
 /// The GStreamer error as the text a user reads (the top-level message, then its cause).
@@ -486,6 +504,25 @@ fn collect_elements(bin: &gst::Bin, out: &mut Vec<gst::Element>) {
     out.extend(bin.iterate_elements().into_iter().flatten());
 }
 
+/// Whether every source of the user's pipeline is a live capture source (a camera, a DeckLink or NDI input, a page),
+/// so the picture needs no clock to pace it. Asked before the pipeline starts: a bin that makes its sources later
+/// (`uridecodebin3`, `rtspsrc`, `fallbacksrc`) is itself flagged as a source and is not a `BaseSrc`, which says no.
+/// A `pagesrc` is a bin too, but its two live sources are in it from the start.
+fn captures_live(user: &gst::Bin) -> bool {
+    let mut sources = user
+        .iterate_recurse()
+        .into_iter()
+        .flatten()
+        .filter(|element| element.element_flags().contains(gst::ElementFlags::SOURCE) && !element.is::<crate::page::PageSrc>())
+        .peekable();
+    sources.peek().is_some()
+        && sources.all(|source| {
+            source
+                .downcast_ref::<gst_base::BaseSrc>()
+                .is_some_and(|source| source.is_live())
+        })
+}
+
 /// Every element under `bin` for prop groups, by name (the user's own names are what a user writes).
 fn collect_named(bin: &gst::Bin, out: &mut BTreeMap<String, gst::Element>) {
     for element in bin.iterate_elements().into_iter().flatten() {
@@ -524,12 +561,12 @@ fn attach_black(pipeline: &gst::Pipeline, sink: &gst::Pad) -> anyhow::Result<()>
     Ok(())
 }
 
-/// 40 ms live silence (1920 samples at 48 kHz) for a producer that has no audio, linked to the audio tail.
+/// Live silence for a producer that has no audio, linked to the audio tail.
 fn attach_silence(pipeline: &gst::Pipeline, sink: &gst::Pad) -> anyhow::Result<()> {
     let src = gst::ElementFactory::make("audiotestsrc")
         .property("is-live", true)
         .property_from_str("wave", "silence")
-        .property("samplesperbuffer", 1920i32)
+        .property("samplesperbuffer", (48_000 / SILENCE_RATE) as i32)
         .build()
         .map_err(|_| anyhow!("the silence filler needs audiotestsrc"))?;
     pipeline.add(&src)?;

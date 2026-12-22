@@ -6,7 +6,7 @@ import van from 'vanjs-core';
 import { bus } from '@studio/bus';
 import * as uiKit from '@studio/ui-kit';
 import { cx } from '@studio/ui-kit';
-import { LayoutEngine, emptyPane } from '@studio/layout-engine';
+import { LayoutEngine, emptyPane, reopen } from '@studio/layout-engine';
 import * as i18n from '@studio/i18n';
 import * as commands from '@studio/commands';
 import { createExtendContext, describeMissing, extensionsReady, getPanelDef, getPanels, loadPanelModule, loadShellCatalogs, mountWorkspace } from './panel-ctx.js';
@@ -16,6 +16,7 @@ import { commandText, extensionInfo, extensionList, extensionTitle, onExtensions
 import { createPresence } from './presence.js';
 import { announce, toast } from './toast.js';
 import { startNotices } from './notices.js';
+import { createProblems, problemsButton } from './problems.js';
 import { ROLES, onStationRoles, setStationRoles, stationRoles } from './station.js';
 
 const { t, localized, locale } = i18n;
@@ -89,6 +90,7 @@ const engine = new LayoutEngine(document.getElementById('workspace'), {
   // Panels share the selection of the layout they are mounted in (a layout switch remounts every panel).
   extendContext: createExtendContext({ shell: { openExtensionManager, openUrl }, layoutScope: () => `layout:${presetId.val ?? ''}` }),
   onChange: saveLayout,
+  onClosed: offerReopen,
 });
 
 // Layout Lock is per station and stays in localStorage: `layout.<id>` is shared, so locking is never in KV.
@@ -122,6 +124,29 @@ function saveLayout(tree) {
     bus.kv.put(`layout/${id}`, { ...layout, tree, updated: Date.now() }).catch((err) => toast(t('layouts.notSaved', { error: err.message }), 'error'));
   };
   saveTimer = setTimeout(savePending, 250);
+}
+
+/** A closed pane or tab is gone for every station: Undo puts it back into the layout it was closed in. */
+function offerReopen(closed) {
+  const id = presetId.val;
+  const names = (closed.tab ? [closed.tab] : closed.pane.tabs).filter((tab) => tab.panel).map((tab) => getPanelDef(tab.panel)?.title ?? tab.panel);
+  toast(t('layouts.paneClosed', { name: names.join(', ') }), 'info', 10_000, {
+    action: {
+      label: t('common.undo'),
+      onClick: () => {
+        const layout = layoutMap.get(id);
+        if (!layout) return;
+        if (locked.val) return toast(t('layouts.lockedHint'), 'info');
+        if (id === presetId.val) {
+          engine.setTree(reopen(engine.getTree(), closed));
+          saveLayout(engine.getTree());
+          return;
+        }
+        const back = { ...layout, tree: reopen(structuredClone(layout.tree), closed), updated: Date.now() };
+        bus.kv.put(`layout/${id}`, back).catch((err) => toast(t('layouts.notSaved', { error: err.message }), 'error'));
+      },
+    },
+  });
 }
 
 const flushSave = () => savePending?.();
@@ -370,8 +395,11 @@ function setMode(m) {
 
 // ───────────────────────── events ─────────────────────────
 // One shape for everything that happens (public/events.js): a warn/error event from any backend, or from the hub
-// (a crashed driver), is toasted on every station; so is the hub's `recovered` once a crashed backend runs again.
+// (a crashed driver), is toasted on every station; so is the hub's `recovered` once a crashed backend runs again. The
+// system bar counts them with what is down (public/problems.js).
+const problems = createProblems(bus);
 onEvents(bus, 'event/**', (event, { origin, name }) => {
+  problems.report(event, { origin, name });
   const who = localized(extensionInfo(origin), 'name') ?? origin;
   if (name === 'recovered' && event.code === 'recovered') return toast(t('toast.recovered', { name: who }), 'ok', 2500);
   if (event.level === 'info') return;
@@ -645,28 +673,22 @@ function reorderLayouts(dragId, targetId, after) {
 }
 
 /** Context menu on a layout tab: rename this tab, duplicate it, or delete it (off while locked / last one). */
-function openLayoutMenu(anchor, layout, fromKeyboard = false) {
-  uiKit.openMenu(
-    anchor,
-    [
-      {
-        icon: 'edit',
-        label: t('layouts.rename'),
-        disabled: locked.val,
-        onClick: () => {
-          const nameEl = anchor.querySelector('.ltab-name');
-          if (nameEl) uiKit.inlineEdit(nameEl, { value: layoutName(layout), onCommit: (name) => renameLayout(layout, name) });
-        },
-      },
-      { icon: 'copy', label: t('layouts.duplicate'), disabled: locked.val, onClick: () => saveAs(layout) },
-      ...(factoryOf(layout) ? [{ icon: 'reset', label: t('layouts.resetBuiltIn'), hold: true, disabled: locked.val, onClick: () => resetBuiltInLayout(layout) }] : []),
-      { icon: 'reset', label: t('layouts.restoreBuiltIns'), disabled: locked.val, onClick: () => restoreBuiltInLayouts() },
-      '-',
-      { icon: 'trash', label: t('layouts.delete'), hold: true, disabled: locked.val || layouts.val.length <= 1, onClick: () => deleteLayout(layout) },
-    ],
-    { fromKeyboard },
-  );
-}
+const layoutMenu = (anchor, layout) => [
+  {
+    icon: 'edit',
+    label: t('layouts.rename'),
+    disabled: locked.val,
+    onClick: () => {
+      const nameEl = anchor.querySelector('.ltab-name');
+      if (nameEl) uiKit.inlineEdit(nameEl, { value: layoutName(layout), onCommit: (name) => renameLayout(layout, name) });
+    },
+  },
+  { icon: 'copy', label: t('layouts.duplicate'), disabled: locked.val, onClick: () => saveAs(layout) },
+  ...(factoryOf(layout) ? [{ icon: 'reset', label: t('layouts.resetBuiltIn'), hold: true, disabled: locked.val, onClick: () => resetBuiltInLayout(layout) }] : []),
+  { icon: 'reset', label: t('layouts.restoreBuiltIns'), disabled: locked.val, onClick: () => restoreBuiltInLayouts() },
+  '-',
+  { icon: 'trash', label: t('layouts.delete'), hold: true, disabled: locked.val || layouts.val.length <= 1, onClick: () => deleteLayout(layout) },
+];
 
 const LayoutTabs = () =>
   nav(
@@ -676,7 +698,7 @@ const LayoutTabs = () =>
         { class: 'ltabs-list', role: 'tablist' },
         layouts.val.map((l, i) => {
           const active = l.id === presetId.val;
-          return link(
+          const tab = link(
             {
               class: cx('ltab', active && 'active'),
               role: 'tab',
@@ -694,10 +716,6 @@ const LayoutTabs = () =>
                 e.preventDefault();
                 if (!active) applyPreset(l.id);
               },
-              oncontextmenu: (e) => {
-                e.preventDefault();
-                openLayoutMenu(e.currentTarget, l);
-              },
               ondblclick: (e) => {
                 if (locked.val) return;
                 // Rename in place: the tab name becomes an input; Enter or blur commits, Escape cancels.
@@ -707,7 +725,7 @@ const LayoutTabs = () =>
                 if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
                   e.preventDefault();
                   e.stopPropagation();
-                  openLayoutMenu(e.currentTarget, l, true);
+                  uiKit.openMenu(tab, layoutMenu(tab, l), { fromKeyboard: true, detached: true, manual: true });
                   return;
                 }
                 if (locked.val || !e.altKey || !e.shiftKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
@@ -759,6 +777,8 @@ const LayoutTabs = () =>
             },
             span({ class: 'ltab-name' }, layoutName(l)),
           );
+          uiKit.contextMenu(tab, () => layoutMenu(tab, l));
+          return tab;
         }),
       ),
     button({ class: 'ltab-add', title: () => t('layouts.add'), onclick: () => saveAs() }, uiKit.iconEl('plus', { size: 13 })),
@@ -828,11 +848,14 @@ const BusIcon = () =>
     uiKit.icon('bus', { size: 15 }),
   );
 
+const problemsBtn = problemsButton(problems, { openExtensions: openExtensionManager });
+shellCommand('shell.problems', 'sc.problems', 'Show the problems', () => problemsBtn.click());
+
 van.add(
   document.getElementById('sysbar'),
   div({ class: 'brand', title: () => t('brand.title') }, span({ class: 'brand-dot' }), 'STUDIO'),
   LayoutTabs(),
-  div({ class: 'sb-right' }, WhoStrip(), ModeToggle(), LockToggle(), LangToggle(), BusIcon()),
+  div({ class: 'sb-right' }, WhoStrip(), ModeToggle(), LockToggle(), LangToggle(), problemsBtn, BusIcon()),
 );
 const workspaceEl = document.getElementById('workspace');
 van.derive(() => (workspaceEl.dataset.offlineText = t('bus.offlineBanner')));

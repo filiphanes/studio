@@ -1,9 +1,8 @@
 /* description.h — what this engine is, carried in the binary (docs/MESH.md "Self-description").
  *
- * The Makefile generates .build/description.c from the extension folder with sdk/node/describe-bundle.mjs --c: the
- * folder's info (its fingerprint hash) and its resolved manifest, the same an agent with the folder installed would
- * answer. describe.c answers them, so an agent without the folder can list and admit this engine. The UI files are
- * not carried: an agent with the folder serves them. */
+ * The Makefile generates .build/description.c from the extension's manifest.json with sdk/node/describe-bundle.mjs
+ * --c. describe.c answers it, so an agent without the folder can list and admit this engine. The UI is not carried,
+ * named or counted in the hash: an agent with the folder serves it, and an edit of it needs no build. */
 #ifndef DMX_DESCRIPTION_H
 #define DMX_DESCRIPTION_H
 
@@ -11,7 +10,7 @@
 
 extern const char DESC_ID[];
 extern const char DESC_INFO[];       /* JSON: { contract, id, version, hash, kind, caps, urls } */
-extern const char DESC_MANIFEST[];   /* JSON: the resolved manifest (panels, locales) */
+extern const char DESC_MANIFEST[];   /* JSON: the manifest, with no panels, locales or layouts */
 
 /* A file of the extension folder the agent gave (STUDIO_EXTENSION's dir): malloc'd and NUL-terminated, or NULL
    (no folder: a service run). */

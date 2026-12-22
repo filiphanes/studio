@@ -6,7 +6,7 @@
  *   node --test ext/playout/test/playout-whep-browser.test.mjs
  *
  * Skips without a Chromium-based browser (`CHROME_BIN`), the hub binary (`HUB_BIN`, default
- * dist/studio-agent) or the engine binary (built by `node ext/gst/install.mjs`).
+ * dist/studio-agent) or the engine binary (built by `make -C ext/gst/engine`).
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -43,7 +43,7 @@ const SKIP = !CHROME
   : !fs.existsSync(HUB)
     ? `${HUB} not found (run cargo dist)`
     : !ENGINE || !fs.existsSync(ENGINE)
-      ? `the gst engine binary is missing (${ENGINE ?? 'no build for this platform'}; run node ext/gst/install.mjs)`
+      ? `the gst engine binary is missing (${ENGINE ?? 'no build for this platform'}; run make -C ext/gst/engine)`
       : undefined;
 
 

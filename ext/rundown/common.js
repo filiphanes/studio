@@ -39,6 +39,14 @@ export const ownDuration = (item) => (Number(item?.duration) > 0 ? Number(item.d
 /** A cue's time in the shared notation (`@studio/schema-form`), whole seconds: 4332 → "1h12m12s", 3600 → "1h"; 0 → "". */
 export const formatDuration = (seconds) => formatTime(Math.round(Number(seconds) || 0));
 
+/** The time left to a planned cue (ms) → "4:05", "1:02:09"; a day and more in days and hours. */
+export function formatCountdown(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  const two = (n) => String(n).padStart(2, '0');
+  if (s >= 86400) return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
+  return `${s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}` : Math.floor(s / 60)}:${two(s % 60)}`;
+}
+
 /** A follow cue's wait (`postWait`, milliseconds) in the same notation, to the millisecond: 1500 → "1.5s", 250 → "250ms"; 0 → "". */
 export const formatWait = (ms) => formatTime(Math.max(0, Number(ms) || 0) / 1000);
 
@@ -338,7 +346,7 @@ export const CSS = `
 
 /* rows: number · kind · title/detail · follow or warning · the row's buttons (always visible) */
 .rd-cue { position:relative; display:grid; grid-template-columns:15px 22px minmax(0,1fr) auto auto; align-items:center; column-gap:5px;
-  padding:0 0 0 6px; min-height:28px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; user-select:none; outline:none; background:var(--panel); }
+  padding:0 0 0 6px; min-height:28px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; user-select:none; -webkit-user-select:none; outline:none; background:var(--panel); }
 .rd-cue:hover { background:var(--panel-2); }
 .rd-cue:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .rd-cue.sel { background:var(--select); }
@@ -380,6 +388,12 @@ export const CSS = `
 .rd-s { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rd-flags { display:flex; align-items:center; gap:3px; font:10.5px/1 var(--mono); color:var(--text-faint); }
 .rd-follow { white-space:nowrap; }
+/* The planned time: bright on the one the clock fires next, struck out while they are held. */
+.rd-plan { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.rd-cue.timed .rd-plan { color:var(--text); font-weight:700; }
+.rd-plan.held { text-decoration:line-through; }
+.rd-plan-hdr .tb-label { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+.rd-plan-hdr.active { background:var(--warn); color:var(--on-warn); }
 .rd-dur { flex:none; margin-left:auto; white-space:nowrap; font:10.5px var(--mono); color:var(--text-dim); }
 .rd-dur.auto { color:var(--text-faint); }
 .rd-dur.missing { color:var(--warn); font-family:var(--sans); font-weight:600; }

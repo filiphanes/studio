@@ -145,3 +145,30 @@ test('panel CSS uses the theme variables, not hex colours', () => {
   }
   assert.deepEqual(problems, []);
 });
+
+test('text that cannot be selected says so to Safari too', () => {
+  const problems = [];
+  const files = [path.join(ROOT, 'public/styles.css'), ...extensions.flatMap(uiFiles)];
+  for (const f of files) {
+    const src = fs.readFileSync(f, 'utf8');
+    for (const { line, m } of hits(src, /(?<![-\w])user-select:/g)) {
+      const rule = src.slice(src.lastIndexOf('{', m.index), src.indexOf('}', m.index));
+      if (!rule.includes('-webkit-user-select:')) problems.push(`${rel(f)}:${line}`);
+    }
+  }
+  assert.deepEqual(problems, []);
+});
+
+test('no two extensions ship a factory layout with the same id', () => {
+  // The shell seeds one layout per id, the first extension's: the second would never be seen.
+  const owner = new Map();
+  const problems = [];
+  for (const id of extensions) {
+    const dir = path.join(EXT, id, 'layouts');
+    for (const f of exists(dir) ? fs.readdirSync(dir) : []) {
+      if (owner.has(f)) problems.push(`layouts/${f}: ${owner.get(f)} and ${id}`);
+      owner.set(f, id);
+    }
+  }
+  assert.deepEqual(problems, []);
+});

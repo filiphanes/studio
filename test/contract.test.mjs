@@ -5,7 +5,7 @@
  * `delete`, `merge`, `create`, `check`, `lead` and `startAt` and refuses any other parameter (`unsupported`), and refuses with the codes
  * of public/codes.js as strings. Each holds its leadership token `lead/<address>/<rank>/<zid>`.
  *
- *   cargo dist && node ext/gst/install.mjs && node ext/dmx/install.mjs && node --test test/contract.test.mjs
+ *   cargo dist && make -C ext/gst/engine && make -C ext/dmx/engine && node --test test/contract.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -29,7 +29,7 @@ function engineBinary(id) {
   return rel ? path.join(ROOT, 'ext', id, rel) : null;
 }
 const missing = (id) => !fs.existsSync(engineBinary(id) ?? '');
-const SKIP = !fs.existsSync(BIN) ? `${BIN} not found; run cargo dist` : missing('gst') || missing('dmx') ? 'an engine is not installed; run node ext/gst/install.mjs and node ext/dmx/install.mjs' : undefined;
+const SKIP = !fs.existsSync(BIN) ? `${BIN} not found; run cargo dist` : missing('gst') || missing('dmx') ? 'an engine is not installed; run make -C ext/gst/engine and make -C ext/dmx/engine' : undefined;
 
 /** A Node owner of the smallest kind: a record, a bounded number, a read-only status and one command. */
 async function writeProbe(dir) {

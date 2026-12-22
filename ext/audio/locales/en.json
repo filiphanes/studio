@@ -92,6 +92,7 @@
   "meter.in": "Input level",
   "meter.out": "Output level",
   "mutes.groups": "Mute groups",
+  "mutes.open": "Open",
   "mutes.dcas": "DCAs",
   "channel.pick": "Strip",
   "channel.previous": "Previous strip",

@@ -7,7 +7,7 @@
  *   node --test ext/gst/test/gst-health.test.mjs   (HUB_BIN=dist/studio-agent by default)
  *
  * Skipped when the hub is missing (`cargo dist`) or the engine binary for this platform is not built
- * (`node ext/gst/install.mjs`). GST_HOST_BIN overrides the engine path; HUB_BIN the hub executable.
+ * (`make -C ext/gst/engine`). GST_HOST_BIN overrides the engine path; HUB_BIN the hub executable.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -29,7 +29,7 @@ const ENGINE = engineBinary();
 const SKIP = !fs.existsSync(BIN)
   ? `${BIN} not found; run cargo dist`
   : !ENGINE || !fs.existsSync(ENGINE)
-    ? 'gst engine binary not found; run node ext/gst/install.mjs'
+    ? 'gst engine binary not found; run make -C ext/gst/engine'
     : undefined;
 
 const WIDTH = 320;

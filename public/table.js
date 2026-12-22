@@ -142,7 +142,8 @@ export function createTable(options = {}) {
     columns.push({
       id: actionsDef.id ?? '$actions',
       title: actionsDef.title ?? L.actions,
-      width: actionsDef.width ?? '7em',
+      // On touch the buttons are larger (--target, styles.css): room for as many as a row has.
+      width: `max(${actionsDef.width ?? '7em'}, var(--sc-acts, 0px))`,
       sortable: false,
       hideable: actionsDef.hideable === true,
       pinned: true,
@@ -272,7 +273,8 @@ export function createTable(options = {}) {
     root.style.setProperty('--sc-cols', visible.map(trackOf).join(' ') || '1fr');
     // Rows must be at least as wide as the tracks they lay out: paint containment (content-visibility
     // on rows) clips anything beyond the row's own box, which made scrolled-in columns blank.
-    root.style.setProperty('--sc-min-w', `${visible.reduce((sum, col) => sum + (widths.get(col.id) ?? minTrackPx(col.width)), 0)}px`);
+    const least = visible.map((col) => (widths.has(col.id) ? `${widths.get(col.id)}px` : /^max\(/.test(col.width) ? col.width : `${minTrackPx(col.width)}px`));
+    root.style.setProperty('--sc-min-w', least.length ? `calc(${least.join(' + ')})` : '0px');
   }
 
   function applyColumns() {
@@ -572,9 +574,15 @@ export function createTable(options = {}) {
     return content != null && content !== '';
   }
 
+  let mostActions = 0;
   function actionsCell(row, cell) {
-    return h('div', { class: 'sc-row-actions' }, ...(cell?.(row) ?? []).map((a) => {
-      if (!a) return null;
+    const list = (cell?.(row) ?? []).filter(Boolean);
+    const count = list.filter((a) => a !== '-').length;
+    if (count > mostActions) {
+      mostActions = count;
+      root.style.setProperty('--sc-acts', `calc(${count} * var(--target, 0px) + 16px)`);
+    }
+    return h('div', { class: 'sc-row-actions' }, ...list.map((a) => {
       if (a === '-') return h('span', { class: 'sc-act-sep', 'aria-hidden': 'true' });
       const btn = Btn({
         class: cx('sc-act', a.danger && 'danger', a.active && 'active'),

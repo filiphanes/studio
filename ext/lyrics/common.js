@@ -4,7 +4,7 @@
 
 export const CSS = `
 .lyr-panel { outline:none; }
-.lyr-song { display:flex; align-items:stretch; gap:4px; padding:0 0 0 7px; min-height:28px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; user-select:none; outline:none; }
+.lyr-song { display:flex; align-items:stretch; gap:4px; padding:0 0 0 7px; min-height:max(28px, var(--target)); border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; user-select:none; -webkit-user-select:none; outline:none; }
 .lyr-song .lyr-main { flex:1; align-self:center; padding:3px 0; }
 /* "+ to the rundown": a square as tall as the row; quiet until the row is hovered or focused, always there for touch and keyboard. */
 .lyr-add { flex:none; width:auto; min-width:28px; height:auto; aspect-ratio:1; padding:0; justify-content:center; color:var(--text-faint); background:transparent; }
@@ -30,7 +30,7 @@ button.lyr-crumb:focus-visible { outline:2px solid var(--accent); outline-offset
 .lyr-t { font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .lyr-f { font-size:11px; color:var(--text-faint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .lyr-snip { font-size:11px; color:var(--accent); font-style:italic; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.lyr-folder { display:flex; gap:6px; align-items:center; min-height:28px; box-sizing:border-box; padding:0 8px 0 7px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; font-size:13px; }
+.lyr-folder { display:flex; gap:6px; align-items:center; min-height:max(28px, var(--target)); box-sizing:border-box; padding:0 8px 0 7px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; font-size:13px; }
 .lyr-folder:hover { background:var(--panel-2); }
 .lyr-fico { flex:none; display:grid; place-items:center; color:var(--text-faint); }
 .lyr-fico .sc-ico { width:12px; height:12px; }

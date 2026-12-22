@@ -61,7 +61,7 @@
   "schemas.renderer.nonRealtime": "Non-realtime",
   "layers.title": "Sources",
   "layers.renderer": "Renderer",
-  "layers.empty": "No sources. Double-click a graphic in the OGraf Browser, or drop one here.",
+  "layers.empty": "No sources. Double-click a graphic in the Graphics panel, or drop one here.",
   "layers.drop": "Drop a graphic here for a new source",
   "layers.layerN": "Layer {n}",
   "layers.play": "Play",

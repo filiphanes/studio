@@ -7,7 +7,7 @@
  *
  *   node --test ext/playout/test/playout-survive.test.mjs        (HUB_BIN=dist/studio-agent by default)
  *
- * Skipped when the engine binary for this platform is missing (`node ext/gst/install.mjs` builds it).
+ * Skipped when the engine binary for this platform is missing (`make -C ext/gst/engine` builds it).
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

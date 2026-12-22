@@ -63,7 +63,7 @@
   "schemas.renderer.nonRealtime": "Non-realtime",
   "layers.title": "Zdroje",
   "layers.renderer": "Renderer",
-  "layers.empty": "Žiadne zdroje. Dvojklikom pridajte grafiku z OGraf prehliadača, alebo ju sem pretiahnite.",
+  "layers.empty": "Žiadne zdroje. Dvojklikom pridajte grafiku z panelu Grafika, alebo ju sem pretiahnite.",
   "layers.drop": "Pretiahnite grafiku sem pre nový zdroj",
   "layers.layerN": "Vrstva {n}",
   "layers.play": "Spustiť",

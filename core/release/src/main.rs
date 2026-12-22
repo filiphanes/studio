@@ -18,10 +18,10 @@
 //! between the macOS targets on a Mac; Linux and Windows build on their own runners (CI), Linux as a static musl
 //! executable (needs musl-tools: `apt install musl-tools`).
 //!
-//! A macOS target's payload also carries the native engines (an extension with an install.mjs whose manifest names
-//! a backend for the target: gst-host on Apple Silicon, dmx-host on both), each built by its own install.mjs with
-//! `--target` for MIN_MACOS, so a show machine needs no toolchain; gst-host links Homebrew's GStreamer, the one
-//! thing the machine must have (`brew install gstreamer`). Other targets carry none (built on the machine).
+//! A macOS target's payload also carries the native engines (an extension with an engine/Makefile whose manifest names
+//! a backend for the target: gst-host on Apple Silicon, dmx-host on both), each built by `make` with the target's name
+//! for MIN_MACOS, so a show machine needs no toolchain; gst-host links Homebrew's GStreamer, the one thing the machine
+//! must have (`brew install gstreamer`). Other targets carry none (built on the machine).
 
 mod formula;
 #[cfg(target_os = "macos")]
@@ -337,13 +337,26 @@ pub struct Engine {
     pub bin: PathBuf,
 }
 
-/// Extensions with an install.mjs (a native engine) whose manifest names a backend command for the platform.
+/// Whether an extension folder has a native engine: an engine/Makefile builds it.
+fn has_engine(ext: &Path) -> bool {
+    ext.join("engine/Makefile").is_file()
+}
+
+/// The command that builds an extension's engine for a platform into its bin/<platform>/.
+fn engine_build(ext: &Path, platform: &str) -> Command {
+    let jobs = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let mut c = Command::new("make");
+    c.arg("-C").arg(ext.join("engine")).arg(format!("-j{jobs}")).arg(format!("TARGET={platform}"));
+    c
+}
+
+/// Extensions with a native engine whose manifest names a backend command for the platform.
 fn engines_for(root: &Path, platform: &str) -> Vec<String> {
     let mut ids: Vec<String> = fs::read_dir(root.join("ext"))
         .map(|dir| dir.flatten().map(|e| e.path()).collect::<Vec<_>>())
         .unwrap_or_default()
         .into_iter()
-        .filter(|p| p.join("install.mjs").is_file())
+        .filter(|p| has_engine(p))
         .filter(|p| {
             fs::read(p.join("manifest.json"))
                 .ok()
@@ -356,30 +369,25 @@ fn engines_for(root: &Path, platform: &str) -> Vec<String> {
     ids
 }
 
-/// Builds a macOS target's native engines, each with its install.mjs (`--target`, for MIN_MACOS); other targets
-/// carry none. Needs Node.js, and what each install.mjs checks for (gst: Rust and Homebrew's GStreamer; dmx: clang,
+/// Builds a macOS target's native engines (`engine_build`, for MIN_MACOS); other targets carry none. Needs Node.js,
+/// and what each build checks for (gst: Rust and Homebrew's GStreamer; dmx: clang,
 /// make, cmake).
 fn build_engines(root: &Path, t: &Target) -> Result<Vec<Engine>> {
     if t.os != Os::Macos {
         return Ok(Vec::new());
     }
-    let node = std::env::var("STUDIO_NODE").unwrap_or_else(|_| "node".into());
     let mut out = Vec::new();
     for id in engines_for(root, t.platform) {
-        let script = root.join("ext").join(&id).join("install.mjs");
+        let ext = root.join("ext").join(&id);
         println!("▸ {id} for {}", t.platform);
-        let status = Command::new(&node)
-            .arg(&script)
-            .args(["--target", t.platform])
-            .env("MACOSX_DEPLOYMENT_TARGET", MIN_MACOS)
-            .status()
-            .with_context(|| format!("cannot run {node}"))?;
+        let mut build = engine_build(&ext, t.platform);
+        let status = build.env("MACOSX_DEPLOYMENT_TARGET", MIN_MACOS).status().with_context(|| format!("cannot run {build:?}"))?;
         if !status.success() {
-            bail!("{} failed ({status})", rel(root, &script));
+            bail!("the build of {id} failed ({status})");
         }
-        let bin = root.join("ext").join(&id).join("bin").join(t.platform);
+        let bin = ext.join("bin").join(t.platform);
         if fs::read_dir(&bin).map(|mut d| d.next().is_none()).unwrap_or(true) {
-            bail!("{} left {} empty", rel(root, &script), rel(root, &bin));
+            bail!("the build of {id} left {} empty", rel(root, &bin));
         }
         out.push(Engine { id, bin });
     }
@@ -389,10 +397,10 @@ fn build_engines(root: &Path, t: &Target) -> Result<Vec<Engine>> {
 /// What a release needs at run time, as app.tar.gz, with the target's native engines. Reproducible: sorted, fixed
 /// times and owners.
 pub fn write_payload(root: &Path, dst: &Path, engines: &[Engine]) -> Result<(usize, usize)> {
-    // A native engine's bin/ (gst, dmx: an extension with an install.mjs) is gitignored and may hold binaries for
+    // A native engine's bin/ (`has_engine`: gst, dmx) is gitignored and may hold binaries for
     // other platforms or left from earlier builds: only the folders built for this target (`engines`) go in.
     let local_bins: Vec<PathBuf> = fs::read_dir(root.join("ext"))
-        .map(|dir| dir.flatten().map(|e| e.path()).filter(|p| p.join("install.mjs").is_file()).map(|p| p.join("bin")).collect())
+        .map(|dir| dir.flatten().map(|e| e.path()).filter(|p| has_engine(p)).map(|p| p.join("bin")).collect())
         .unwrap_or_default();
     let mut list: Vec<(PathBuf, String)> = Vec::new();
     fn walk(dir: &Path, as_: &str, local_bins: &[PathBuf], list: &mut Vec<(PathBuf, String)>) -> Result<()> {
@@ -616,10 +624,12 @@ mod tests {
     }
 
     #[test]
-    fn engines_are_the_install_mjs_extensions_with_a_backend_for_the_platform() {
+    fn engines_are_the_extensions_that_build_a_backend_for_the_platform() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
         assert_eq!(engines_for(root, "darwin-arm64"), ["dmx", "gst"]);
         assert_eq!(engines_for(root, "darwin-amd64"), ["dmx"]);
+        let command = format!("{:?}", engine_build(&root.join("ext/gst"), "darwin-arm64"));
+        assert!(command.starts_with("\"make\"") && command.ends_with("\"TARGET=darwin-arm64\""), "{command}");
     }
 
     #[test]
@@ -631,7 +641,8 @@ mod tests {
             fs::create_dir_all(root.join(d)).unwrap();
         }
         fs::write(root.join("package.json"), b"{}").unwrap();
-        fs::write(root.join("ext/eng/install.mjs"), b"").unwrap();
+        fs::create_dir_all(root.join("ext/eng/engine")).unwrap();
+        fs::write(root.join("ext/eng/engine/Makefile"), b"").unwrap();
         fs::write(root.join("ext/eng/bin/darwin-arm64/eng-host"), b"arm").unwrap();
         fs::write(root.join("ext/eng/bin/darwin-amd64/eng-host"), b"intel").unwrap();
         let names = |engines: &[Engine]| {
