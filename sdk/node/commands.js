@@ -33,10 +33,7 @@ import { coerce, deref, errorsText } from '../../public/schema-registry.js';
 import { commandKey } from '../../public/keyexpr.js';
 import { isId } from '../../public/util.js';
 import { fail } from '../../public/codes.js';
-
-
-/** How far ahead a command may be scheduled: further is a wrong clock, not a cue. */
-export const MAX_SCHEDULE_MS = 60_000;
+import { createSchedule, parseStartAt } from './schedule.js';
 
 /** `startAt` (hub ms) from a command request's selector parameters (`;` or `&` separated), or null; any other parameter is refused. */
 export function startAtOf(parameters = '') {
@@ -45,17 +42,15 @@ export function startAtOf(parameters = '') {
     if (!part) continue;
     const [name, value] = part.split('=');
     if (name !== 'startAt') throw fail('unsupported', `a command takes no ${JSON.stringify(name)}`);
-    at = Number(value);
-    if (value === undefined || value === '' || !Number.isFinite(at)) throw fail('invalid', `startAt ${JSON.stringify(value ?? '')} is not a hub time in ms`);
+    at = parseStartAt(value);
   }
   return at;
 }
 
-export function createCommands(info, bus, manifest = {}, { settled } = {}) {
+export function createCommands(info, bus, manifest = {}, { settled, schedule = createSchedule(() => (typeof bus.now === 'function' ? bus.now() : Date.now())) } = {}) {
   const declared = manifest.commands ?? manifest; // a manifest, or a bare command map (tests)
   const served = new Map(); // id → stop serving
   const subject = (id) => commandKey(`${info.id}.${id}`);
-  const now = () => (typeof bus.now === 'function' ? bus.now() : Date.now());
   const checked = (def) => async (arg, _key, { parameters } = {}) => {
     let value = arg ?? null;
     const startAt = startAtOf(parameters);
@@ -72,11 +67,7 @@ export function createCommands(info, bus, manifest = {}, { settled } = {}) {
       }
       value = res.value;
     }
-    if (startAt != null) {
-      const ahead = startAt - now();
-      if (ahead > MAX_SCHEDULE_MS) throw fail('invalid', `${subject(def.id)}: startAt is ${Math.round(ahead / 1000)} s ahead (at most ${MAX_SCHEDULE_MS / 1000} s)`);
-      if (ahead > 0) await new Promise((resolve) => setTimeout(resolve, ahead));
-    }
+    if (startAt != null) await schedule.until(startAt, subject(def.id));
     const result = await def.run(value);
     // The caller reads what the command wrote as soon as it has the reply: store those writes first.
     if (settled) await settled();

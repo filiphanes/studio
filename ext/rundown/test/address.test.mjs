@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addressKind, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from '../address.js';
+import { actionOwner, addressKind, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from '../address.js';
 
 
 test('normalizeAddress: a dotted address from before becomes its slash key', () => {
@@ -137,4 +137,18 @@ test('isValidAddress: a normalized legacy address is a valid address', () => {
   for (const a of ['lyrics.song', 'lyrics.index', '$bus.event.lyrics.renamed', '$command.lyrics.clear']) {
     assert.equal(isValidAddress(normalizeAction({ address: a }).key), true, a);
   }
+});
+
+test('actionOwner: the extension that carries out an action, whatever the action is', () => {
+  const owners = {
+    'lyrics/song': 'lyrics',
+    'lyrics/@command/clear': 'lyrics',
+    'playout/main/@meter': 'playout',
+    'channel/media/main': 'media',
+    'set/lyrics/index': 'lyrics',
+    'event/probe/x': 'event',
+    'layout/worship': 'layout',
+    'channel/x': 'channel',
+  };
+  for (const [key, owner] of Object.entries(owners)) assert.equal(actionOwner(key), owner, key);
 });

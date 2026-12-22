@@ -276,6 +276,7 @@ test('gst: a screen consumer opens a glimagesink window on a monitor, windowed o
     t.diagnostic(`windows: ${JSON.stringify(windowed)}`);
     const w = windowed.find((x) => x.width === 640 && x.height >= 360);
     assert.ok(w, `a 640×360 window is on screen: ${JSON.stringify(windowed)}`);
+    assert.equal(windowed.length, 1, `the picture is in the engine's window, not in one of GStreamer's own: ${JSON.stringify(windowed)}`);
   }
 
   // Full screen: the window is replaced by one covering the whole first monitor.
@@ -287,7 +288,7 @@ test('gst: a screen consumer opens a glimagesink window on a monitor, windowed o
     t.diagnostic(`windows: ${JSON.stringify(full)}`);
     const first = display.screens[0];
     assert.ok(full.some((x) => x.width === first.width && x.height === first.height), `a window covers ${first.width}×${first.height}: ${JSON.stringify(full)}`);
-    assert.ok(!full.some((x) => x.width === 640), 'the windowed one is closed');
+    assert.equal(full.length, 1, `the windowed one is closed, and GStreamer opened none of its own: ${JSON.stringify(full)}`);
   }
 
   // Removing the consumer closes its window; the engine keeps running.

@@ -13,6 +13,7 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 | --- | --- | --- | --- | --- |
 | `rundown/active` | string |  |  | **Active rundown.** The rundown GO drives. |
 | `rundown/cue` | string |  |  | **Fire cue.** Writing a cue id fires that cue now (even a disabled one) and moves the playhead there. |
+| `rundown/deleted/*` | number |  | read-only output | **Deleted rundown.** Remembered so an older file does not bring the rundown back. |
 | `rundown/list/*` | object |  |  | **Rundown** Fields: `loop`: boolean (default `false`); `name`: string; `transition`: string (`cut`, `fade`, `dip`, `slide`, `zoom`; default `"fade"`); `transitionDuration`: integer (≥ 0; default `800`) |
 | `rundown/list/*/cues/*` | object |  |  | **Cue** Fields: `actions`: array of object {`key`: string (required); `op`: string (`set`, `put`, `delete`, `get`); `value`: any}; `continue`: string (`manual`, `follow`, `end`; default `"manual"`); `duration`: number (≥ 0); `enabled`: boolean (default `true`); `order`: number; `postWait`: integer (≥ 0); `title`: string; `transition`: string (`""`, `cut`, `fade`, `dip`, `slide`, `zoom`; default `""`); `transitionDuration`: integer (≥ 0) |
 | `rundown/live` | object |  | read-only output | **Playhead** Fields: `cue`: string or null; `followAt`: number; `followDuration`: number; `index`: integer; `list`: string or null |

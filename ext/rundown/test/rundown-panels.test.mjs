@@ -639,9 +639,31 @@ test(
     assert.ok(moved[1].order > moved[0].order && moved[1].order < moved[2].order, 'its order lies between its new neighbours');
     assert.deepEqual({ ...moved[1], order: undefined }, { ...first, order: undefined }, 'only its order changed');
     assert.equal((await bus.kv.fetchEntry(keyOf(second.id))).revision, secondBefore.revision, 'its neighbour was not written');
+    // The row follows a frame after the stored order: Delete goes to the moved cue's row, not to the one it passes.
+    await until(() => page1.eval(`document.querySelectorAll('.rd-rows .rd-cue .rd-t')[1]?.textContent === ${JSON.stringify(rowNames[0])}`), { what: 'the moved row in its new place' });
     await page1.eval(`(() => { const row = document.querySelectorAll('.rd-rows .rd-cue')[1]; row.focus(); row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch(keyOf(first.id))) === undefined, { what: 'the removed cue key' });
     assert.equal((await readRundown(bus.kv, 'show')).items.length, 9);
+
+    // Two moves in one task: the second replaces the first one's animation before it is ready. That is no page
+    // error (checked below), and the rows end in the stored order.
+    const before = (await readRundown(bus.kv, 'show')).items.map((c) => c.id);
+    const titles = `[...document.querySelectorAll('.rd-rows .rd-cue .rd-t')].map((e) => e.textContent)`;
+    await until(async () => (await page1.eval(titles)).length === before.length, { what: 'the removed cue\'s row gone' });
+    const titlesBefore = await page1.eval(titles);
+    await page1.eval(`(() => { const row = document.querySelector('.rd-rows .rd-cue'); row.focus(); for (let i = 0; i < 2; i++) row.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true })); })()`);
+    const twice = ([a, b, c, ...rest]) => [b, c, a, ...rest];
+    await until(async () => JSON.stringify((await readRundown(bus.kv, 'show')).items.map((c) => c.id)) === JSON.stringify(twice(before)), { what: 'the cue moved twice' });
+    await wait(500); // the animation ends
+    assert.deepEqual(await page1.eval(titles), twice(titlesBefore), 'the rows follow the stored order');
+
+    // A move and a Delete in one task: the cue that moved is the one removed, not the neighbour it passed.
+    await page1.eval(`(() => { const row = document.querySelector('.rd-rows .rd-cue'); row.focus(); for (const init of [{ key: 'ArrowDown', altKey: true }, { key: 'Delete' }]) row.dispatchEvent(new KeyboardEvent('keydown', { ...init, bubbles: true })); })()`);
+    const left = twice(before).slice(1);
+    await until(async () => (await readRundown(bus.kv, 'show')).items.length === left.length, { what: 'the moved cue removed' });
+    await wait(500);
+    assert.deepEqual((await readRundown(bus.kv, 'show')).items.map((c) => c.id), left, 'only the moved cue is gone');
+    assert.deepEqual(await page1.eval(titles), twice(titlesBefore).slice(1), 'and its row');
 
     // Zero console errors: hot panels must not throw.
     assert.deepEqual(page1.errors(), []);

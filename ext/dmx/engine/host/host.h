@@ -127,9 +127,9 @@ void rec_publish_live(dmx_id_t cl, int force);
 /* ── commands.c ─────────────────────────────────────────────────────── */
 /* One query: `params` is its selector parameters (a set request's delete, expect). */
 void cmd_handle(const char *key, const char *params, const char *payload, size_t len, z_owned_query_t *q);
-/* When a request runs: 0 now, 1 in *ahead_ms (a command with startAt=<hub ms> in its parameters, docs/
-   extensions.md "Commands"), -1 refused (answered here: a bad startAt, or one more than 60 s ahead). */
-int  cmd_when(const char *key, const char *params, z_owned_query_t *q, double *ahead_ms);
+/* When a request runs: 0 now, 1 at *at_ms (a command or a set with startAt=<hub ms> in its parameters, docs/
+   MESH.md "Rule 1"), -1 refused (answered here: a bad startAt, or one more than 60 s ahead). */
+int  cmd_when(const char *key, const char *params, z_owned_query_t *q, double *at_ms);
 int  host_endpoints(char *buf, size_t cap); /* the served keys as a JSON array (main.c) */
 
 /* ── the process ────────────────────────────────────────────────────── */

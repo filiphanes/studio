@@ -11,7 +11,9 @@
   },
   "author": "Studio",
   "backend": "backend.js",
-  "config": {},
+  "config": {
+    "leadMs": 30
+  },
   "properties": {
     "rundown/active": {
       "type": "string",
@@ -50,6 +52,12 @@
           "type": "number"
         }
       }
+    },
+    "rundown/deleted/*": {
+      "type": "number",
+      "readOnly": true,
+      "titleKey": "schemas.deleted",
+      "descriptionKey": "schemas.deleted.description"
     },
     "rundown/list/*": {
       "type": "object",

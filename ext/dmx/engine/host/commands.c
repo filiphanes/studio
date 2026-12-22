@@ -174,14 +174,15 @@ static const char *unknown_param(const char *params, const char *const *allowed,
 /* A set request (docs/MESH.md "Rule 1"): `delete`, `merge` (the payload is
    a merge patch of the current value), `create` (refused when the key holds
    a value), `lead` (taken, not fenced: one lighting engine has no
-   controllers to fence); any other parameter is refused. */
-static const char *const SET_PARAMS[] = { "delete", "merge", "create", "lead", NULL };
+   controllers to fence), `startAt` (cmd_when); any other parameter is
+   refused. */
+static const char *const SET_PARAMS[] = { "delete", "merge", "create", "lead", "startAt", NULL };
 
 static void set_request(result_t *r, const char *key, const char *params, const char *payload, size_t len)
 {
     char buf[64];
     if (unknown_param(params, SET_PARAMS, buf, sizeof buf))
-        return fail(r, "unsupported", "dmx/%s: no parameter \"%s\" (one of delete, merge, create, lead)", key, buf);
+        return fail(r, "unsupported", "dmx/%s: no parameter \"%s\" (one of delete, merge, create, lead, startAt)", key, buf);
     int deleting = param(params, "delete", buf, sizeof buf) != NULL;
     int merge = param(params, "merge", buf, sizeof buf) != NULL;
     int create = param(params, "create", buf, sizeof buf) != NULL;
@@ -214,13 +215,14 @@ static void set_request(result_t *r, const char *key, const char *params, const 
 /* ── dispatch ───────────────────────────────────────────────────────── */
 #define MAX_SCHEDULE_MS 60000.0
 
-int cmd_when(const char *key, const char *params, z_owned_query_t *q, double *ahead_ms)
+int cmd_when(const char *key, const char *params, z_owned_query_t *q, double *at_ms)
 {
-    *ahead_ms = 0;
-    if (strncmp(key, "dmx/@command/", 13) || !params) return 0;
+    *at_ms = 0;
+    int set = !strncmp(key, "set/", 4);
+    if ((!set && strncmp(key, "dmx/@command/", 13)) || !params) return 0;
     static const char *const allowed[] = { "startAt", NULL };
     char bad[64];
-    if (unknown_param(params, allowed, bad, sizeof bad)) {
+    if (!set && unknown_param(params, allowed, bad, sizeof bad)) { /* a set's are checked in set_request */
         char msg[160];
         snprintf(msg, sizeof msg, "%s: no parameter \"%s\" (a command takes startAt)", key, bad);
         reply_err(q, "unsupported", msg);
@@ -248,7 +250,7 @@ int cmd_when(const char *key, const char *params, z_owned_query_t *q, double *ah
                 return -1;
             }
             if (ahead <= 0) return 0;
-            *ahead_ms = ahead;
+            *at_ms = at;
             return 1;
         }
         p += n;

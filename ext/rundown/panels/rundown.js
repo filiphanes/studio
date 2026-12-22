@@ -172,11 +172,26 @@ export function mount(el, ctx) {
       if (n) n.textContent = String(i + 1);
       rowLabel(row, i + 1);
     });
+  // A view transition changes the rows a frame later, while the list has changed already. The next action applies
+  // that change first (flushRows), or it would count rows in the old order and act on another cue.
+  let pendingRows = null;
+  const flushRows = () => {
+    const update = pendingRows;
+    pendingRows = null;
+    update?.();
+  };
   const reorderDom = (update) => {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return update();
-    if (rowsEl()?.startViewTransition) rowsEl().startViewTransition(update);
-    else if (document.startViewTransition) document.startViewTransition(update);
-    else update();
+    flushRows();
+    const list = rowsEl();
+    const root = list?.startViewTransition ? list : document;
+    if (!root.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return update();
+    pendingRows = () => {
+      if (list === rowsEl()) update(); // else the list was drawn again meanwhile, in the new order
+    };
+    root.startViewTransition(flushRows).ready.catch((err) => {
+      // Only the animation is lost: a newer change replaced it (AbortError), or the list was drawn again.
+      if (err.name !== 'AbortError' && list === rowsEl()) throw err;
+    });
   };
   const place = (container, node, before) => (Object.hasOwn(Element.prototype, 'moveBefore') ? container.moveBefore(node, before) : container.insertBefore(node, before));
 
@@ -190,6 +205,7 @@ export function mount(el, ctx) {
   }
 
   const move = (from, to) => {
+    flushRows();
     const arr = items();
     if (from < 0 || from >= arr.length || to < 0 || to >= arr.length || from === to) return;
     const [c] = arr.splice(from, 1);
@@ -208,6 +224,7 @@ export function mount(el, ctx) {
     R.cue.move(activeId.val, arr, to); // its new `order` alone
   };
   const removeAt = (i) => {
+    flushRows();
     const c = items()[i];
     if (!c) return;
     // No dialog, also for the live cue: the removal is one KV write and the next cue takes over at once.
@@ -313,6 +330,11 @@ export function mount(el, ctx) {
   const Row = (c, i0) => {
     let row;
     const idx = () => (row ? rows().indexOf(row) : i0);
+    /** The row's place for an action: after a change still waiting for its animation. */
+    const at = () => {
+      flushRows();
+      return idx();
+    };
     const detail = detailOf(c, t, R.cues.list());
     const tech = summaryOf(c);
     const incomplete = cueIncomplete(c, R.cues.list());
@@ -349,10 +371,10 @@ export function mount(el, ctx) {
         { icon: 'play', label: t('cue.fire'), onClick: () => fire(c) },
         { icon: 'edit', label: t('cue.rename'), onClick: rename },
         { icon: c.enabled === false ? 'dot' : 'empty', label: c.enabled === false ? t('cue.enable') : t('cue.disable'), onClick: () => patchCueById(c.id, { enabled: c.enabled === false }) },
-        { icon: 'copy', label: t('cue.duplicate'), onClick: () => duplicate(idx()) },
+        { icon: 'copy', label: t('cue.duplicate'), onClick: () => duplicate(at()) },
         { icon: 'follow', label: t('cue.follow'), active: continues(c), onClick: toggleFollow },
         '-',
-        { icon: 'trash', label: t('cue.remove'), hold: true, onClick: () => removeAt(idx()) },
+        { icon: 'trash', label: t('cue.remove'), hold: true, onClick: () => removeAt(at()) },
       ];
     };
     const afterOf = (e) => {
@@ -411,9 +433,9 @@ export function mount(el, ctx) {
         onkeydown: (e) => {
           if (e.target.closest?.('.rd-act')) return; // the row's buttons keep their own keys
           if (e.key === 'Enter') fire(c);
-          else if (e.altKey && e.key === 'ArrowUp') move(idx(), idx() - 1);
-          else if (e.altKey && e.key === 'ArrowDown') move(idx(), idx() + 1);
-          else if (e.key === 'Delete' || e.key === 'Backspace') removeAt(idx());
+          else if (e.altKey && e.key === 'ArrowUp') move(at(), at() - 1);
+          else if (e.altKey && e.key === 'ArrowDown') move(at(), at() + 1);
+          else if (e.key === 'Delete' || e.key === 'Backspace') removeAt(at());
           else if (e.key === 'ArrowDown') row.nextElementSibling?.focus();
           else if (e.key === 'ArrowUp') row.previousElementSibling?.focus();
           else return;
@@ -421,7 +443,7 @@ export function mount(el, ctx) {
         },
         ondragstart: (e) => {
           if (row.querySelector('input')) return e.preventDefault(); // renaming: a drag selects text
-          dragFrom = idx();
+          dragFrom = at();
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', c.id);
           e.currentTarget.classList.add('dragging');
@@ -445,7 +467,7 @@ export function mount(el, ctx) {
           const drop = dragFrom < 0 && hasCueDrop(e);
           if (dragFrom < 0 && !drop) return;
           e.preventDefault();
-          const i = idx();
+          const i = at();
           let to = afterOf(e) ? i + 1 : i;
           if (drop) return dropCue(e, to); // a cue from another panel lands where it dropped
           if (dragFrom < to) to -= 1; // dropping below the last row now works as well

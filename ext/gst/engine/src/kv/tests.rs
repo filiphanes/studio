@@ -58,3 +58,13 @@ fn a_merge_patch_merges_objects_removes_nulls_and_replaces_the_rest() {
     merge_patch(&mut scalar, &serde_json::json!({ "x": 1 }));
     assert_eq!(scalar, serde_json::json!({ "x": 1 }));
 }
+
+#[test]
+fn a_set_runs_on_arrival_or_at_its_start_at() {
+    assert_eq!(starts_at(None, 1000.0), Ok(None));
+    assert_eq!(starts_at(Some("1250.5"), 1000.0), Ok(Some(1250.5)));
+    assert_eq!(starts_at(Some("900"), 1000.0), Ok(None), "a time already past runs at once");
+    for bad in ["soon", "", "NaN", "inf", "61001"] {
+        assert_eq!(starts_at(Some(bad), 1000.0).unwrap_err().0, "invalid", "{bad:?}");
+    }
+}

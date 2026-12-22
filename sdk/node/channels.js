@@ -28,7 +28,8 @@
  * (`invalid`), and the purge never touches `<id>/<reserved>/**`.
  */
 import { createValues, failure, refusal } from './values.js';
-import { createQueue, requested, setOptions } from './params.js';
+import { createQueue, requested, serveSet } from './params.js';
+import { createSchedule } from './schedule.js';
 import { keyOfSet } from '../../public/keyexpr.js';
 import { isId } from '../../public/util.js';
 
@@ -71,7 +72,7 @@ export function reservedChannelIds(manifest) {
   return out;
 }
 
-export function createChannels({ id, kv, warn = console.warn, properties = {}, events, params, serve = null }) {
+export function createChannels({ id, kv, warn = console.warn, properties = {}, events, params, serve = null, schedule = createSchedule(() => Date.now()) }) {
   const prefix = `channel/${id}/`;
   // `params` is a createParams instance: the channels share its manifest schema and its writer, and a purge
   // deletes the parameters through it (their handlers see the deletion). A standalone caller passes
@@ -124,7 +125,7 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
       throw refusal(err);
     }
     if (value === undefined ? state.has(key) : state.get(key) !== value) return { ok: true, value: state.get(key) ?? null, revision: state.revision(key) };
-    const revision = await state.write(key, value);
+    const revision = await state.write(key, value, opts.at);
     if (value === undefined) await purge(instanceId);
     return { ok: true, value: value ?? null, revision };
   }
@@ -191,10 +192,7 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
         });
       }
       if (serve)
-        serving = serve(`set/${prefix}*`, (data, wire, { parameters } = {}) => {
-          const o = setOptions(parameters);
-          return queue.run(() => apply(keyOfSet(wire), o.delete ? undefined : data, o));
-        });
+        serving = serve(`set/${prefix}*`, (data, wire, { parameters } = {}) => serveSet(schedule, wire, data, parameters, (value, opts) => queue.run(() => apply(keyOfSet(wire), value, opts))));
       await serving?.ready;
     })());
 

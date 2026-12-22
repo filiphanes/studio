@@ -8,7 +8,7 @@
  *   ctx.params.entries(prefix) → [[key, value]]           the keys held under a prefix, in write order
  *
  * A set request is validated, applied and written before it is answered (codes: public/codes.js):
- *   1. its parameters are `delete`, `merge`, `create` and `lead` only (`unsupported`); the key must be one of ours
+ *   1. its parameters are `delete`, `merge`, `create`, `lead` and `startAt` only (`unsupported`); the key must be one of ours
  *      (`invalid`) and not read-only (`read-only`); with `create` it must not exist (`exists`);
  *   2. with `merge` the payload (an object) is merged into the current value (RFC 7386);
  *   3. the value is checked against the manifest property schema: coerced and clamped, or refused (`invalid`);
@@ -16,6 +16,8 @@
  *      (its code when it is one of the bus's, else `invalid`);
  *   5. the value is written, stamped by this process, and the reply is { ok, value, revision }.
  * Nothing refused reaches the KV, so nothing has to be put back. Requests run one at a time, in arrival order.
+ * With `startAt=<show ms>` all of it happens at that instant instead of on arrival (schedule.js). The handlers get that
+ * instant as `updated`, and the write is stamped with it (or just after this process's last write, when newer).
  *
  * The backend's own writes (params.set) are checked the same way and stored at once; their handlers then run in
  * turn with `own: true` (a handler may await params.set without waiting for itself). A throwing handler of an
@@ -24,22 +26,34 @@
  * held for `get` and written like any other. The contract: docs/MESH.md "Rule 1".
  */
 import { isValidKey, keyOfSet, matchKey } from '../../public/keyexpr.js';
+import { createSchedule, parseStartAt } from './schedule.js';
 import { createValues, failure, mergePatch, refusal } from './values.js';
 
 /** What a set request may carry here: `lead` is a leader's zid, which only an engine checks (fencing). */
-const SET_PARAMETERS = new Set(['delete', 'merge', 'create', 'lead']);
+const SET_PARAMETERS = new Set(['delete', 'merge', 'create', 'lead', 'startAt']);
 
-/** `delete`, `merge` and `create` from a set request's selector parameters (`;` or `&` separated); any other is refused. */
+/** `delete`, `merge`, `create` and (when given) `startAt` from a set request's selector parameters (`;` or `&` separated); any other is refused. */
 export function setOptions(parameters = '') {
   const out = { delete: false, merge: false, create: false };
   for (const part of String(parameters).split(/[;&]/)) {
     if (!part) continue;
-    const name = part.split('=')[0];
+    const [name, value] = part.split('=');
     if (!SET_PARAMETERS.has(name)) throw failure('unsupported', `a set request here takes no ${JSON.stringify(name)}`);
-    if (name !== 'lead') out[name] = true;
+    if (name === 'startAt') out.startAt = parseStartAt(value);
+    else if (name !== 'lead') out[name] = true;
   }
   if (out.delete && (out.merge || out.create)) throw failure('invalid', 'delete takes neither merge nor create');
   return out;
+}
+
+/**
+ * One served set request: `apply(value, opts)` now, or at its `startAt`. `opts.at` is then that instant, the time the
+ * change is stamped with.
+ */
+export async function serveSet(schedule, wire, data, parameters, apply) {
+  const opts = setOptions(parameters);
+  if (opts.startAt != null && (await schedule.until(opts.startAt, wire))) opts.at = opts.startAt;
+  return apply(opts.delete ? undefined : data, opts);
 }
 
 /** The value a set request applies: its payload, or with `merge` the payload merged into `current` (an object). */
@@ -94,7 +108,7 @@ export function createQueue() {
  * (manifest `"instances": "agent"`) owns `<id>/<agent>/` only, and serves and rewrites nothing outside it.
  * `channels`: whether its channel records (`channel/<id>/*`) are its own too (not for an instance per agent).
  */
-export function createParams({ id, kv, events, properties = {}, warn = console.warn, serve = null, now = () => Date.now(), prefix = `${id}/`, channels = true }) {
+export function createParams({ id, kv, events, properties = {}, warn = console.warn, serve = null, now = () => Date.now(), prefix = `${id}/`, channels = true, schedule = createSchedule(now) }) {
   const state = createValues({ id, kv, events, properties, warn });
   const handlers = new Set(); // { pattern, fn }
   const handlerCache = new Map(); // key → the handlers matching it (registrations are rare; cleared when they change)
@@ -128,7 +142,7 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
     value = state.check(key, requested(key, value, state.get(key), opts), it);
     const previous = state.get(key);
     const before = state.revision(key);
-    const updated = now();
+    const updated = opts.at ?? now();
     const meta = { key, revision: null, updated, initial: false, own: false, deleted: value === undefined, previous };
     // Held before the handlers run, so they read the value they apply (params.get); a refusal puts the last back.
     state.commit(key, value);
@@ -231,10 +245,7 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
         await replay();
         await queue.idle();
         if (serve)
-          serving = serve(`set/${prefix}**`, (data, wire, { parameters } = {}) => {
-            const o = setOptions(parameters);
-            return api.request(keyOfSet(wire), o.delete ? undefined : data, o);
-          });
+          serving = serve(`set/${prefix}**`, (data, wire, { parameters } = {}) => serveSet(schedule, wire, data, parameters, (value, opts) => api.request(keyOfSet(wire), value, opts)));
         await serving?.ready;
       })());
     },

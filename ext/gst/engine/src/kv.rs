@@ -12,7 +12,7 @@
 //! `{ ok, value, revision }`, and its spec watch applies it as before; a spec that does not parse or validate is
 //! refused (`invalid`, `domain::check_set`) and nothing is written. A status (`gst/<kind>/<id>/status`,
 //! `gst/status`, `gst/devices`) is refused (`read-only`). The parameters are the node contract's (`delete`, `merge`,
-//! `create`, `lead`) and `settle`; any other is refused (`unsupported`).
+//! `create`, `lead`, `startAt`) and `settle`; any other is refused (`unsupported`).
 //!
 //! Several engines share a show as instances (docs/MESH.md "Several instances"): each has a node name (`main` unless
 //! set) and its keys are `gst/<node>/…` on the wire. Inside the engine every key is the node-relative `gst/…`;
@@ -24,11 +24,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use zenoh::bytes::Encoding;
 use zenoh::qos::{CongestionControl, Priority};
 use zenoh::query::{ConsolidationMode, QueryTarget};
 use zenoh::sample::{Sample, SampleKind};
+
+use crate::clock::{ClockSample, local_ms};
 
 /// The engine's Zenoh session. Cheap to clone.
 #[derive(Clone)]
@@ -439,7 +441,21 @@ pub async fn delete_key(bus: &Bus, key: &str) -> anyhow::Result<u64> {
 pub type Refusal = (&'static str, String);
 
 /// The parameters a set request may carry (docs/MESH.md "Rule 1"); any other is refused (`unsupported`).
-const SET_PARAMETERS: [&str; 5] = ["delete", "merge", "create", "lead", "settle"];
+const SET_PARAMETERS: [&str; 6] = ["delete", "merge", "create", "lead", "startAt", "settle"];
+
+/// How far ahead a set request may be scheduled (`startAt=<show ms>`), as in sdk/node/schedule.js.
+const MAX_SCHEDULE_MS: f64 = 60_000.0;
+
+/// When a set request runs, in show ms: `None` on arrival (no `startAt`, or one already past).
+pub fn starts_at(start_at: Option<&str>, now_ms: f64) -> Result<Option<f64>, Refusal> {
+    let Some(text) = start_at else { return Ok(None) };
+    let at = text.parse::<f64>().ok().filter(|at| at.is_finite()).ok_or_else(|| ("invalid", format!("startAt {text:?} is not a hub time in ms")))?;
+    let ahead = at - now_ms;
+    if ahead > MAX_SCHEDULE_MS {
+        return Err(("invalid", format!("startAt is {:.0} s ahead (at most {:.0} s)", ahead / 1000.0, MAX_SCHEDULE_MS / 1000.0)));
+    }
+    Ok((ahead > 0.0).then_some(at))
+}
 
 /// `patch` applied to `target` as a JSON Merge Patch (RFC 7386): objects merge, a null field removes, anything
 /// else replaces.
@@ -616,36 +632,65 @@ async fn set_one(bus: &Bus, leaders: &crate::fence::Leaders, query: &zenoh::quer
     })
 }
 
-/// Serves `set/gst/<node>/**` for the life of the engine, one request at a time, in arrival order.
-pub async fn serve_set(bus: Bus, leaders: crate::fence::Leaders) -> anyhow::Result<()> {
+/// Runs one set request and answers it.
+async fn answer_set(bus: &Bus, leaders: &crate::fence::Leaders, query: zenoh::query::Query) {
+    let reply = set_one(bus, leaders, &query).await;
+    let sent = match reply {
+        Ok(SetReply::Now(body)) => query.reply(query.key_expr().clone(), body.to_string()).encoding(Encoding::APPLICATION_JSON).await,
+        Ok(SetReply::Settle(mut body, wait)) => {
+            // The wait is the request's own: the next set is taken at once.
+            tokio::spawn(async move {
+                let (status, settled) = settle(wait).await;
+                body["status"] = status.unwrap_or(serde_json::Value::Null);
+                body["settled"] = serde_json::json!(settled);
+                if let Err(err) = query.reply(query.key_expr().clone(), body.to_string()).encoding(Encoding::APPLICATION_JSON).await {
+                    tracing::warn!(%err, key = %query.key_expr(), "cannot answer a set request");
+                }
+            });
+            return;
+        }
+        Err(refusal) => return refuse_set(&query, refusal).await,
+    };
+    if let Err(err) = sent {
+        tracing::warn!(%err, key = %query.key_expr(), "cannot answer a set request");
+    }
+}
+
+async fn refuse_set(query: &zenoh::query::Query, (code, message): Refusal) {
+    let body = serde_json::json!({ "message": message, "code": code }).to_string();
+    if let Err(err) = query.reply_err(body).encoding(Encoding::APPLICATION_JSON).await {
+        tracing::warn!(%err, key = %query.key_expr(), "cannot answer a set request");
+    }
+}
+
+/// Serves `set/gst/<node>/**` for the life of the engine, one request at a time, in arrival order. One with a
+/// `startAt` is held until that instant of the show clock (those of one instant in arrival order); before the first
+/// clock sample there is no show time, and it runs on arrival.
+pub async fn serve_set(bus: Bus, leaders: crate::fence::Leaders, clock: watch::Receiver<Option<ClockSample>>) -> anyhow::Result<()> {
     let key = format!("set/{}", bus.wire("gst/**"));
     let queryable = bus.session.declare_queryable(&key).await.map_err(|err| anyhow::anyhow!("cannot declare {key}: {err}"))?;
-    while let Ok(query) = queryable.recv_async().await {
-        let reply = set_one(&bus, &leaders, &query).await;
-        let sent = match reply {
-            Ok(SetReply::Now(body)) => query.reply(query.key_expr().clone(), body.to_string()).encoding(Encoding::APPLICATION_JSON).await,
-            Ok(SetReply::Settle(mut body, wait)) => {
-                // The wait is the request's own: the next set is taken at once.
-                tokio::spawn(async move {
-                    let (status, settled) = settle(wait).await;
-                    body["status"] = status.unwrap_or(serde_json::Value::Null);
-                    body["settled"] = serde_json::json!(settled);
-                    if let Err(err) = query.reply(query.key_expr().clone(), body.to_string()).encoding(Encoding::APPLICATION_JSON).await {
-                        tracing::warn!(%err, key = %query.key_expr(), "cannot answer a set request");
-                    }
-                });
-                continue;
-            }
-            Err((code, message)) => query
-                .reply_err(serde_json::json!({ "message": message, "code": code }).to_string())
-                .encoding(Encoding::APPLICATION_JSON)
-                .await,
+    let now_ms = || clock.borrow().map(|sample| local_ms() + sample.offset_ms);
+    let mut held: std::collections::VecDeque<(f64, zenoh::query::Query)> = Default::default();
+    loop {
+        while let Some(now) = now_ms()
+            && held.front().is_some_and(|(at, _)| *at <= now)
+        {
+            let (_, query) = held.pop_front().expect("a held request");
+            answer_set(&bus, &leaders, query).await;
+        }
+        // At least a millisecond (the timer's own step), so an early wake-up does not spin.
+        let wait = held.front().map(|(at, _)| Duration::from_secs_f64((at - now_ms().unwrap_or(*at)).max(1.0) / 1000.0));
+        let query = tokio::select! {
+            query = queryable.recv_async() => match query { Ok(query) => query, Err(_) => return Ok(()) },
+            _ = tokio::time::sleep(wait.unwrap_or_default()), if wait.is_some() => continue,
         };
-        if let Err(err) = sent {
-            tracing::warn!(%err, key = %query.key_expr(), "cannot answer a set request");
+        let when = now_ms().map_or(Ok(None), |now| starts_at(query.parameters().get("startAt"), now));
+        match when {
+            Ok(None) => answer_set(&bus, &leaders, query).await,
+            Ok(Some(at)) => held.insert(held.partition_point(|(other, _)| *other <= at), (at, query)),
+            Err(refusal) => refuse_set(&query, refusal).await,
         }
     }
-    Ok(())
 }
 
 /// Applies the engine's own writes in the order they were queued, one at a time, so the storage sees a key's

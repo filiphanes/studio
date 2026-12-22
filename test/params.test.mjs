@@ -346,3 +346,31 @@ test('channels: an invalid stored record is reported and removed at start', asyn
   assert.equal(events.length, 1);
   assert.equal(events[0].code, 'invalid');
 });
+
+test('params: a set request with startAt is applied at that instant and stamped with it, one instant in arrival order', async () => {
+  const kv = fakeKv();
+  let served = null;
+  const serve = (_key, fn) => {
+    served = fn;
+    return Object.assign(() => {}, { ready: Promise.resolve() });
+  };
+  const now = () => 1_000_000 + performance.now(); // the show clock, not this machine's
+  const params = createParams({ id: 'demo', kv, properties: {}, serve, now });
+  const applied = [];
+  params.on('demo/*', (value, { updated }) => void applied.push({ value, updated, at: now() }));
+  await params.start();
+  const set = (value, parameters) => served(value, 'set/demo/x', { parameters });
+
+  const at = now() + 80;
+  await Promise.all([set('later', `startAt=${at + 20}`), set('first', `startAt=${at}`), set('second', `startAt=${at}`), set('now', '')]);
+  assert.deepEqual(applied.map((a) => a.value), ['now', 'first', 'second', 'later']);
+  assert.deepEqual(applied.slice(1).map((a) => a.updated), [at, at, at + 20], 'the start time is the time of the take');
+  assert.ok(applied.slice(1).every((a) => a.at >= a.updated && a.at < a.updated + 50), 'never early');
+
+  const past = now();
+  await set('past', `startAt=${past - 5000}`);
+  assert.ok(applied.at(-1).updated >= past, 'a time already past is now');
+  await assert.rejects(set('far', `startAt=${now() + 120_000}`), (err) => err.code === 'invalid' && /ahead/.test(err.message));
+  await assert.rejects(set('bad', 'startAt=soon'), (err) => err.code === 'invalid');
+  assert.equal(params.get('demo/x'), 'past');
+});

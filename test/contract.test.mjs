@@ -2,7 +2,7 @@
  * The node contract (docs/MESH.md "Node contract"), checked the same way against each kind of owner: a Node backend
  * (sdk/node), gst-host (Rust) and dmx-host (C), with the agent's own services beside them. Each answers a set request
  * with `{ ok, value, revision }` (a string revision, a new one on every accepted set, the same value again too), takes
- * `delete`, `merge`, `create` and `lead` and refuses any other parameter (`unsupported`), and refuses with the codes
+ * `delete`, `merge`, `create`, `lead` and `startAt` and refuses any other parameter (`unsupported`), and refuses with the codes
  * of public/codes.js as strings. Each holds its leadership token `lead/<address>/<rank>/<zid>`.
  *
  *   cargo dist && node ext/gst/install.mjs && node ext/dmx/install.mjs && node --test test/contract.test.mjs
@@ -150,6 +150,18 @@ async function conforms(bus, o) {
   await refused(raw(o.merged, 'expect=0'), 'unsupported', `${o.key}?expect`);
   await refused(raw(o.merged, 'frobnicate'), 'unsupported', `${o.key}?frobnicate`);
   await refused(raw(null, 'delete;merge'), 'invalid', `${o.key}?delete;merge`);
+
+  // startAt: applied at that instant of the show clock and answered then; requests of one instant in arrival order.
+  const at = bus.now() + 400;
+  const held = [set(o.value, { startAt: at }), set(o.patch, { merge: true, startAt: at })].map((p) => p.then((r) => ({ ...r, at: bus.now() })));
+  await wait(200);
+  assert.deepEqual(await bus.kv.fetch(o.key), o.merged, `${o.key}: nothing changes before startAt`);
+  assert.equal((await set(o.merged)).ok, true, `${o.key}: another request is not held up`);
+  const [first, second] = await Promise.all(held);
+  assert.ok(first.at >= at - 5 && first.at < at + 250, `${o.key}: answered ${Math.round(first.at - at)} ms after its startAt`);
+  assert.deepEqual([first.value, second.value], [o.value, o.merged], `${o.key}: in arrival order`);
+  await refused(raw(o.merged, 'startAt=soon'), 'invalid', `${o.key}?startAt=soon`);
+  await refused(raw(o.merged, `startAt=${bus.now() + 600_000}`), 'invalid', `${o.key}?startAt in ten minutes`);
 
   await refused(bus.kv.put(o.readOnly, { x: 1 }), 'read-only', o.readOnly);
   await refused(bus.kv.put(...o.bad), 'invalid', o.bad[0]);

@@ -20,8 +20,9 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Context, anyhow, ensure};
-use gst::prelude::*;
 use gstreamer as gst;
+use gstreamer_gl as gst_gl;
+use gstreamer_gl::prelude::*;
 use serde::Deserialize;
 
 use crate::channel::{MediaKind, source_output};
@@ -206,6 +207,12 @@ impl Consumer {
 
     pub fn start(&self) -> anyhow::Result<()> {
         if let Some(pipeline) = &self.pipeline {
+            if let Some(handle) = self.window.as_ref().and_then(screen::Window::handle) {
+                pipeline
+                    .set_state(gst::State::Ready)
+                    .with_context(|| format!("consumer {:?} cannot open", self.spec.id))?;
+                draw_into(&self.elements["in_v"], handle);
+            }
             pipeline
                 .set_state(gst::State::Playing)
                 .with_context(|| format!("consumer {:?} cannot play", self.spec.id))?;
@@ -355,6 +362,21 @@ fn build_screen(
         };
     }
     Ok((pipeline, elements, Some(window)))
+}
+
+/// Gives the GL window of `sink` (at READY, where it has made its context) the view to draw into. The sink does
+/// that itself for the first context it makes, but when the GL display refuses that one it makes another and
+/// does not pass the view on (`_ensure_gl_setup`, GStreamer 1.28): the picture then plays in a window of
+/// GStreamer's own, beside a black screen output.
+fn draw_into(sink: &gst::Element, handle: usize) {
+    let window = sink
+        .property::<Option<gst_gl::GLContext>>("context")
+        .and_then(|context| context.window());
+    if let Some(window) = window {
+        // SAFETY: `window` is a live GstGLWindow, and the handle is the content view of the window the consumer
+        // owns, which outlives the pipeline.
+        unsafe { gst_gl::ffi::gst_gl_window_set_window_handle(window.as_ptr(), handle) };
+    }
 }
 
 /// Adds one `intersrc ! queue ! <entry>` branch to `pipeline`.

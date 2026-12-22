@@ -6,12 +6,17 @@
  *   rundown/list/<list>              { name, loop?, transition?, transitionDuration? }
  *   rundown/list/<list>/cues/<cue>   { order, title?, enabled?, actions, continue?, postWait?, duration?, transition?, … }
  *
+ *   rundown/deleted/<list>           when the list was deleted (show ms), kept until the id is used again
+ *
  * A list's cues are its cue keys sorted by `order` (a number), then by id. Moving a cue writes its `order` alone: a
  * number between its new neighbours' (orderAt); when none fits any more, the list is numbered 1, 2, 3… again
  * (renumber). The rundown file (public/rundown-format.js) is the same list as one document, its cues in order and
  * without `order`: assemble and split convert between the two.
  */
 export const LIST = 'rundown/list/';
+/** The deleted lists. */
+export const DELETED = 'rundown/deleted/';
+export const deletedKey = (list) => `${DELETED}${list}`;
 /** Every cue of every list. */
 export const CUES = `${LIST}*/cues/*`;
 

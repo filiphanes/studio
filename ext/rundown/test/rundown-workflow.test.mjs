@@ -260,6 +260,83 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   assert.deepEqual(await bus.kv.keys('panel/**'), [], 'nothing about panels is copied into KV');
 });
 
+test('GO: a cue starts at one instant; a slow or silent extension holds up only its own actions, not the next GO', { timeout: 60_000 }, async (t) => {
+  const hub = await startHub();
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+  t.after(async () => {
+    bus.close();
+    await hub.stop();
+  });
+  await until(() => bus.status === 'online', { what: 'bus' });
+  for (const id of ['rundown', 'lyrics', 'media']) await until(async () => (await bus.kv.fetch(`ext/${id}/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: id });
+  const fired = new Map(); // key → show ms it arrived
+  const asked = []; // the parameters the two commands were asked with
+  const errors = [];
+  bus.subscribe('*/@fire/*', (_data, key) => fired.set(key, bus.now()));
+  bus.subscribe('event/rundown/error', (e) => errors.push(e.address));
+  await bus.serve('slow/@command/wait', (_arg, _key, { parameters }) => (asked.push(parameters), wait(700))).ready;
+  await bus.serve('silent/@command/wait', () => new Promise(() => {})).ready;
+  bus.announce();
+  const put = (key) => ({ op: 'put', key, value: 1 });
+  await writeRundown(bus.kv, {
+    id: 'together',
+    name: 'Together',
+    items: [
+      { id: 'c-sync', actions: [{ op: 'set', key: 'lyrics/blank', value: true }, { op: 'set', key: 'media/program/volume', value: 40 }, put('light/@fire/sync'), { op: 'set', key: 'timer/probe', value: 1 }] },
+      { id: 'c-stuck', actions: [{ op: 'get', key: 'silent/@command/wait' }, { op: 'get', key: 'slow/@command/wait' }, put('slow/@fire/after'), put('light/@fire/stuck')] },
+      { id: 'c-next', actions: [put('light/@fire/next'), put('silent/@fire/next')] },
+      { id: 'c-one', actions: [{ op: 'get', key: 'slow/@command/wait' }], continue: 'follow', postWait: 0 },
+      { id: 'c-chained', actions: [put('light/@fire/chained')] },
+    ],
+  });
+  await bus.kv.put('rundown/active', 'together');
+  const stamps = new Map(); // key → its write's timestamp (show ms)
+  for (const key of ['lyrics/blank', 'media/program/volume']) await bus.kv.watch(key, (_k, value, { updated, initial }) => {
+      if (initial || value == null) return;
+      stamps.set(key, updated);
+      fired.set(key, bus.now());
+    }).ready;
+  const go = () => bus.request('rundown/@command/go', null, { timeout: 8000 });
+
+  // One instant: every owner applies at it (its writes are stamped from it on; params.test.mjs has the exact rule).
+  let t0 = bus.now();
+  await go();
+  await until(() => stamps.size === 2 && fired.has('light/@fire/sync'), { what: 'the synced cue' });
+  const at = Math.min(...stamps.values());
+  assert.ok(at >= t0 + 20 && at < t0 + 200, `a lead after GO (${Math.round(at - t0)} ms)`);
+  // What one observer sees: two owners' writes and a message (each process has its own estimate of the clock).
+  const seen = ['lyrics/blank', 'media/program/volume', 'light/@fire/sync'].map((key) => fired.get(key));
+  const spread = Math.max(...seen) - Math.min(...seen);
+  t.diagnostic(`the cue's effects arrive within ${spread.toFixed(1)} ms of each other`);
+  assert.ok(spread < 50, `the cue lands as one (${spread.toFixed(1)} ms apart)`);
+  assert.equal(await bus.kv.fetch('timer/probe'), 1, 'and a document');
+
+  // A silent extension: the rest of the cue goes on, GO answers, and the next GO is not held up.
+  t0 = bus.now();
+  await go();
+  const replied = bus.now() - t0;
+  assert.ok(replied >= 900 && replied < 2000, `GO answers without waiting out a silent extension (${Math.round(replied)} ms)`);
+  assert.ok(fired.get('light/@fire/stuck') - t0 < 300, 'another extension goes at once');
+  assert.match(asked[0], /^startAt=\d+(\.\d+)?$/, 'a command of a cue for several extensions is sent ahead');
+  assert.ok(fired.get('slow/@fire/after') - t0 >= 700, "an extension's own actions stay in order");
+  t0 = bus.now();
+  const second = go();
+  await until(() => fired.has('light/@fire/next'), { what: 'the next cue', interval: 10 });
+  assert.ok(fired.get('light/@fire/next') - t0 < 300, `the next GO fires while an extension is silent (${Math.round(fired.get('light/@fire/next') - t0)} ms)`);
+  assert.equal((await bus.kv.fetch('rundown/live')).cue, 'c-next', 'and the playhead is on it');
+  assert.ok(!fired.has('silent/@fire/next'), 'the silent extension takes its next action after its last');
+  await second;
+  await until(() => fired.has('silent/@fire/next'), { what: 'the action behind the silent one' });
+  assert.deepEqual(errors, ['silent/@command/wait']);
+
+  // One extension: no lead, so nothing is scheduled. An automatic continue waits for its cue to finish.
+  t0 = bus.now();
+  await go();
+  assert.equal(asked[1] ?? '', '');
+  await until(() => fired.has('light/@fire/chained'), { what: 'the chained cue' });
+  assert.ok(fired.get('light/@fire/chained') - t0 >= 700, 'the next cue follows once this one is done');
+});
+
 test('rundown.add: another panel adds a cue with no Rundown panel open, built from the contributed cue items', { timeout: 60_000 }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();

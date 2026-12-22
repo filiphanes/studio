@@ -45,7 +45,8 @@ typedef struct ev {
     uint64_t  rev;
     int       del;
     z_owned_query_t q;
-    int64_t   due;          /* a scheduled command: when it runs (mono_us) */
+    double    at;           /* a scheduled request: its startAt (hub ms) */
+    int64_t   due;          /* and when it runs (mono_us) */
     struct ev *next;
 } ev_t;
 
@@ -523,20 +524,20 @@ static int read_env(void)
     return 0;
 }
 
-/* ── scheduled commands (startAt): kept by due time, run by the main loop ── */
+/* ── scheduled requests (startAt): kept by their instant, those of one
+   instant in the order they arrived, run by the main loop ── */
 static ev_t *g_sched;
 
-/* Keeps a command that runs later; 0 when it runs now. A refusal was answered: the event is done. */
+/* Keeps a request that runs later; 0 when it runs now. A refusal was answered: the event is done. */
 static int scheduled(ev_t *e)
 {
     if (e->type != EV_QUERY) return 0;
-    double ahead;
-    int when = cmd_when(e->key, e->params, &e->q, &ahead);
+    int when = cmd_when(e->key, e->params, &e->q, &e->at);
     if (when == 0) return 0;
     if (when < 0) { z_drop(z_move(e->q)); ev_free(e); return 1; }
-    e->due = mono_us() + (int64_t)(ahead * 1000);
+    e->due = mono_us() + (int64_t)((e->at - hub_now_ms()) * 1000);
     ev_t **at = &g_sched;
-    while (*at && (*at)->due <= e->due) at = &(*at)->next;
+    while (*at && (*at)->at <= e->at) at = &(*at)->next;
     e->next = *at;
     *at = e;
     return 1;

@@ -7,7 +7,7 @@
  *   kv.watch(pattern, (key, value, { operation, revision, updated, initial }) => …) → unwatch()  (unwatch.ready: Promise)
  *   kv.watch(pattern, fn, { active })   `active()` false: no delivery (the cache still updates); unwatch.refresh()
  *                                       then delivers what changed while it was inactive (a suspended panel)
- *   kv.put(key, value, { merge, create, settle }) → { ok, revision, value }   kv.delete(key) → { ok }
+ *   kv.put(key, value, { merge, create, settle, startAt }) → { ok, revision, value }   kv.delete(key, { startAt }) → { ok }
  *   kv.set(key, value) → { ok, revision, value }   latest-wins put for a parameter that changes fast (a fader drag):
  *                                           one write per key in flight, only the newest waiting value follows
  *   kv.fetch(key) → value   kv.fetchEntry(key) → { value, revision }   kv.keys(pattern) → [key]
@@ -20,7 +20,8 @@
  * - An owned key (`<ext>/…`, `channel/<ext>/…`) is written only by its owner. put, set and delete are a request
  *   on `set/<key>` (the value as payload, no payload for null; `?delete`; `?merge`: the payload's fields are merged
  *   into the current value, RFC 7386; `?create`: refused with `exists` when the key is there; `lead=<zid>` from a
- *   controller's leader; `settle=<ms>` where the owner offers it; any other parameter is refused, `unsupported`),
+ *   controller's leader; `startAt=<show ms>`: applied at that instant of the show clock, answered then;
+ *   `settle=<ms>` where the owner offers it; any other parameter is refused, `unsupported`),
  *   which the owner validates, applies and writes before it answers { ok, value, revision }: the value as applied
  *   (merged, coerced, clamped). A refusal rejects with its code (codes.js: invalid, read-only, exists, …; offline when
  *   no owner is online, timeout). The owner itself (sdk/node/values.js) writes with `write` and `remove`.
@@ -244,9 +245,10 @@ export class Kv {
   /**
    * The request to an owned key's owner: undefined deletes. Resolves with its reply { ok, value, revision }.
    * settle (ms; an owner that offers it, such as a gst engine for a spec): the reply waits until what the value
-   * builds has started or failed, and adds { status, settled }.
+   * builds has started or failed, and adds { status, settled }. startAt (show ms, bus.now()): the owner applies it at
+   * that instant, and the reply comes then.
    */
-  async _set(key, value, { merge, create, settle } = {}) {
+  async _set(key, value, { merge, create, settle, startAt } = {}) {
     this._checkKey(key);
     await this._whenOnline(); // like a direct write: wait out a reconnect instead of failing "bus offline"
     const params = [];
@@ -255,7 +257,9 @@ export class Kv {
     if (create) params.push('create');
     if (this.lead) params.push(`lead=${this.lead}`);
     if (settle != null) params.push(`settle=${Math.max(0, Math.trunc(settle))}`);
-    const res = await this._request(setKey(key), value ?? null, { parameters: params.join(';'), ...(settle != null ? { timeout: Math.trunc(settle) + 5000 } : {}) });
+    if (startAt != null) params.push(`startAt=${startAt}`);
+    const wait = Math.trunc(settle ?? 0) + (startAt != null ? Math.max(0, startAt - this._clock()) : 0);
+    const res = await this._request(setKey(key), value ?? null, { parameters: params.join(';'), ...(wait > 0 ? { timeout: wait + 5000 } : {}) });
     if (res?.revision) this._observeRevision(res.revision);
     return { ok: true, ...(res && typeof res === 'object' ? res : {}) };
   }

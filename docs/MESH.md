@@ -54,6 +54,7 @@ get  set/<key>   payload: the value (JSON; none is null)   queryable declared by
      ?merge                                     the payload is a JSON Merge Patch (RFC 7386) of the current value
      ?create                                    refused with `exists` when the key holds a value
      ?lead=<zid>                                the sender is that controller's leader (engines fence on it)
+     ?startAt=<show ms>                         applied at that instant of the show clock, not on arrival; the reply comes then
      ?settle=<ms>                               gst specs only: reply once what it builds plays or fails, + { status, settled }
 →    { ok: true, value, revision }             the value as applied (coerced, clamped, merged), its revision a string
 →    error { message, code }                   a code of the table below
@@ -63,7 +64,8 @@ The owner validates, applies, writes and replies, so no invalid value is ever vi
 
 - **Every accepted set is a write.** The same value again gets a new revision and runs its handlers again: a set is a *take* (a cue fired twice fires twice).
 - **There is no compare-and-set.** A key has one writer, so an edit of part of a record is a `merge` that the owner applies to the value it holds: objects merge, a null field removes, and anything else replaces, an array too. `create` is for a new record whose name two stations might claim at once. Two operators who edit the same field: the last one wins.
-- **Parameters.** An owner refuses any parameter it does not take (`unsupported`), and `delete` with `merge` or `create` (`invalid`). Every owner takes `delete`, `merge`, `create` and `lead`; only gst takes `settle`.
+- **Parameters.** An owner refuses any parameter it does not take (`unsupported`), and `delete` with `merge` or `create` (`invalid`). Every owner takes `delete`, `merge`, `create`, `lead` and `startAt`; only gst takes `settle`.
+- **A start time.** `startAt` works as it does for a command ("Node contract"): the request is held until that instant, a time already past runs at once, and one more than 60 s ahead is `invalid`. Requests held for one instant run in the order they arrived. A Node owner's handlers get that instant as the time of the change (`updated`), and the write is stamped with it, or just after the owner's last write when that is newer. The Rundown sends a cue's requests this way. A document has no owner to hold it: its writer waits.
 
 Building can fail after the write (a gst pipeline with an unknown element, a device that is gone): that is the unit's status record, and a request with `settle` gets it in its reply, matched to its own write by the status's `revision` ([ext/gst/README.md](../ext/gst/README.md) "Writes"). Channels follow the same rule: `channel/<ext>/<id>` is owned by `<ext>`. Cue actions use `op: set`.
 

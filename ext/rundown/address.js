@@ -21,7 +21,7 @@
  * (`lyrics.song`, `$command.lyrics.clear`, `$bus.event.x`): normalizeAddress and normalizeList read them. New
  * writes always use `{ op, key, value }`.
  */
-import { commandKey, isValidKey, keyKind } from '#keyexpr';
+import { chunks, commandKey, isValidKey, keyKind, keyOfSet, ownerOf } from '#keyexpr';
 
 /** 'note' (no address yet) | 'param' (state) | 'command' | 'bus' (a stream or another bus key). */
 export function addressKind(address) {
@@ -35,6 +35,15 @@ export function addressKind(address) {
 export const opOf = (address) => {
   const kind = addressKind(address);
   return kind === 'command' ? 'get' : kind === 'param' ? 'set' : 'put';
+};
+
+/**
+ * Who carries out an action on `address`: the extension that owns the key, serves the command or takes the message; a
+ * document's or a bus root's first chunk. A cue's actions of one owner run in order, different owners' at once.
+ */
+export const actionOwner = (address) => {
+  const key = keyOfSet(address) ?? address;
+  return ownerOf(key) ?? chunks(key)[0];
 };
 
 /**

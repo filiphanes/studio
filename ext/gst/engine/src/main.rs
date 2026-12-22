@@ -235,14 +235,40 @@ async fn wait_for_shutdown(bus: &kv::Bus) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+objc2::define_class!(
+    /// The engine's NSApplication: an accessory app, and it stays one. GStreamer makes the process a regular app
+    /// each time a GL context creates its window (`gst_gl_window_cocoa_create_window`), and macOS opens the
+    /// windows of a regular app in the background on another Space while any app is full screen: a screen
+    /// output would be playing where nobody sees it.
+    // SAFETY: NSApplication is made to be subclassed, and this subclass has no ivars and no Drop.
+    #[unsafe(super(objc2_app_kit::NSApplication))]
+    #[thread_kind = objc2::MainThreadOnly]
+    #[name = "GstHostApplication"]
+    struct HostApplication;
+
+    impl HostApplication {
+        #[unsafe(method(setActivationPolicy:))]
+        fn set_activation_policy(
+            &self,
+            policy: objc2_app_kit::NSApplicationActivationPolicy,
+        ) -> bool {
+            // SAFETY: NSApplication's own method, with its own signature.
+            policy == objc2_app_kit::NSApplicationActivationPolicy::Accessory
+                && unsafe { objc2::msg_send![super(self), setActivationPolicy: policy] }
+        }
+    }
+);
+
 /// macOS needs an NSApplication before GStreamer creates its GL context or a hardware encoder, and a screen
 /// output's window needs its event loop (`run_macos`).
 #[cfg(target_os = "macos")]
 fn macos_application() -> objc2::rc::Retained<objc2_app_kit::NSApplication> {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::NSApplication;
-    let marker = MainThreadMarker::new().expect("main runs on the main thread");
-    NSApplication::sharedApplication(marker)
+    use objc2::{ClassType, MainThreadMarker};
+    MainThreadMarker::new().expect("main runs on the main thread");
+    // SAFETY: the first `sharedApplication` of the process, on the main thread: it creates the instance, of the
+    // class it is sent to.
+    unsafe { objc2::msg_send![HostApplication::class(), sharedApplication] }
 }
 
 fn main() -> anyhow::Result<()> {
@@ -440,8 +466,9 @@ async fn engine_main() -> anyhow::Result<()> {
     // spec watches above apply what it writes. A controller's request counts only from its leader (fence.rs).
     tokio::spawn({
         let bus = bus.clone();
+        let clock = clock_rx.clone();
         async move {
-            if let Err(err) = kv::serve_set(bus, leaders).await {
+            if let Err(err) = kv::serve_set(bus, leaders, clock).await {
                 tracing::error!(%err, "the set/gst/** queryable stopped; exiting so the hub restarts the engine");
                 std::process::exit(1);
             }

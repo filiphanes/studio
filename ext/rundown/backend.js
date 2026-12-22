@@ -6,9 +6,13 @@
  * The model is deliberately dumb: kinds and pickers live in the panels; the engine only knows actions. An action
  * has one **address** and a value, in the grammar every extension shares (address.js):
  *   <key>                 a parameter write (KV: a set its owner applies), e.g. lyrics/song "…", lyrics/index 0 —
- *                         awaited in order
+ *                         awaited
  *   <ext>/@command/<id>   run an operator command (a query; the value is its argument; awaited)
  *   <key with an @ chunk> publish a message (a stream; any bus key, keyexpr.js keyKind)
+ * GO is one moment: each extension's actions run in order, each awaited, and different extensions' run at once, from
+ * one instant of the show clock: a cue for several is sent `leadMs` (the manifest's config) ahead, each first request
+ * with `startAt` (docs/MESH.md "Rule 1"). A slow or silent extension holds up nothing but its own actions, also those
+ * of the next cues: the playhead moves as a cue fires, and a GO never waits for the cue before it.
  * A new parameter of any extension is cue-able the moment it exists — no change here.
  *
  * Parameters (KV; any client sets them, this backend writes them)
@@ -28,10 +32,11 @@
  *   deleted takes its cues along. `continue: "end"` goes on when the cue's own `duration` (seconds) has run; `loop`
  *   makes GO and auto-continue go from the last cue to the first. Transitions are for a graphic playing the rundown
  *   file (the OGraf Playlist).
- * Files are the truth: every list is files/rundown/<id>.rundown.json (public/rundown-format.js: the list and its
- *   cues in order, with a format header), loaded into KV at start (a list only in KV is written out) and written
- *   back on every change; a file written by someone else (an upload) is loaded. KV keeps persisting them too (a
- *   copy: at start the file wins).
+ * KV is the show's copy, shared by every station and standby. Every list is also files/rundown/<id>.rundown.json
+ *   (public/rundown-format.js: the list and its cues in order, with a format header), written on every change; a
+ *   file written by someone else while this runs (an upload) is loaded. At start only a file KV has no list for is
+ *   loaded; one that differs from KV's list is kept as <id>.rundown.json.bak and written again (syncFiles).
+ *   rundown/deleted/<list> remembers a deleted list, so no older file of it brings it back.
  * Commands  rundown/@command/go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset
  * Requests  rundown/@create { name, cues: [cue payload], loop?, transition?, transitionDuration? } → { id, name, url, n }
  *           — a new rundown of those cues (its file written before the reply, so `url` plays at once); it does not
@@ -54,22 +59,25 @@ import fs from 'node:fs/promises';
 import { renamedUrl } from '../../public/files.js';
 import { mediaKindOfFile } from '../../public/media-channel.js';
 import { parseRundown, serializeRundown } from '../../public/rundown-format.js';
-import { addressKind, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from './address.js';
+import { actionOwner, addressKind, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from './address.js';
 import { cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as mediaOf } from './cues.js';
-import { assemble, CUES, cueKey, cueOf, cuePrefix, cueValue, LIST, listKey, listOf, newCueId, orderAt, renumber, same, split } from './store.js';
-import { idFrom, isStateKey } from '../../public/keyexpr.js';
+import { assemble, CUES, cueKey, cueOf, cuePrefix, cueValue, LIST, deletedKey, DELETED, listKey, listOf, newCueId, orderAt, renumber, same, split } from './store.js';
+import { idFrom, isStateKey, ownerOf } from '../../public/keyexpr.js';
 import { isObj } from '../../public/util.js';
 import { followAgents, isLive } from '../../public/agent-records.js';
 
 /** How long a cue waits for a command action's reply before reporting it failed (and moving on). */
 const COMMAND_TIMEOUT = 4000;
+/** How long the GO command's own reply waits for the cue's actions: a caller reads what they wrote, but never waits out a silent extension. */
+const REPLY_WAIT = 1000;
 
-export async function activate({ bus, session, kv, log, warn, commands, params, events, extension, createPresenter, files }) {
+export async function activate({ bus, session, kv, config, log, warn, commands, params, events, extension, createPresenter, files }) {
   // A file names the media each cue shows (`media`, see the format): it comes from the cue items' declarations, which
   // are read below; until then lists are written without it, and refreshed once they are known.
   let mediaItems = null;
   const store = await syncFiles({ kv, params, files, log, warn, withMedia: async (rec) => (mediaItems ? withMedia(rec, await mediaItems()) : rec) });
-  let chain = null; // pending auto-continue timer (one at a time)
+  let chain = null; // pending auto-continue { timer } (one at a time)
+  const LEAD = Math.max(0, Math.min(1000, Number(config?.leadMs ?? 30) || 0));
   let p; // the presenter (created below; no chain code runs before it exists)
 
   /** Clear the published follow schedule, only when it was set (no churn when nothing is pending). */
@@ -83,7 +91,7 @@ export async function activate({ bus, session, kv, log, warn, commands, params, 
    * write to the SDK). A command that fails before it writes clears it explicitly (cancelThen).
    */
   const cancelChain = () => {
-    if (chain) clearTimeout(chain);
+    clearTimeout(chain?.timer);
     chain = null;
   };
   /** Run a command body with the pending chain cancelled; a body that throws must not leave a dead schedule. */
@@ -135,30 +143,75 @@ export async function activate({ bus, session, kv, log, warn, commands, params, 
   };
 
   const OWN = `${extension.id}/`; // a cue action on one of these keys is this extension's own write
-  /** Fire one cue's actions in order. A failed action is an event; the next action still fires. */
-  const fire = async (list, item) => {
+  /** Whether changing a key is a request its owner answers: state of another extension, not a document or a message. */
+  const requested = (key) => isStateKey(key) && !key.startsWith(OWN) && ownerOf(key) != null;
+  /**
+   * Fire one cue: the actions of one owner in order (a song is loaded before its verse is taken), the owners at once,
+   * at `due` (show ms) or as soon as they can all have it. An owner still busy with an earlier cue takes these after
+   * it. A failed action is an event; the next action still fires. Returns { at, done }: when the cue starts, and a
+   * promise of every action done or failed.
+   */
+  const fire = (list, item, due = null) => {
+    const lanes = new Map(); // owner → its actions, in the cue's order
     for (const raw of Array.isArray(item?.actions) ? item.actions : []) {
       const action = normalizeAction(raw);
       const key = typeof action?.key === 'string' ? action.key.trim() : '';
       if (!key) continue; // an action still being written in the cue editor
+      const owner = actionOwner(key);
+      if (!lanes.has(owner)) lanes.set(owner, []);
+      lanes.get(owner).push({ action, key });
+    }
+    const now = bus.now();
+    // One owner needs no lead: its actions start when they arrive.
+    const at = Math.max(due ?? now, now + (lanes.size > 1 ? LEAD : 0));
+    const done = [...lanes].map(([owner, actions]) => {
+      const tail = Promise.resolve(busy.get(owner)).then(() => runLane(list, item, actions, at));
+      busy.set(owner, tail);
+      return tail.then(() => {
+        if (busy.get(owner) === tail) busy.delete(owner);
+      });
+    });
+    return { at, done: Promise.all(done) };
+  };
+  const busy = new Map(); // owner → the end of its actions fired so far
+  /** Until `at` on the show clock (a timer may fire early). */
+  const reached = async (at) => {
+    for (let ahead; (ahead = at - bus.now()) > 0; ) await new Promise((resolve) => setTimeout(resolve, ahead));
+  };
+  /**
+   * One owner's actions of a cue, one after the other, from `at` on. A request goes out at once and its owner holds
+   * it until then (`startAt`); what nobody answers (a message, a document, a key of our own) is held here. Never rejects.
+   */
+  const runLane = async (list, item, actions, at) => {
+    for (const { action, key } of actions) {
+      const ahead = at - bus.now();
+      const startAt = ahead > 0 ? at : undefined;
       const op = action.op ?? opOf(key);
       const value = Object.hasOwn(action, 'value') ? action.value : undefined;
       try {
         if (!isValidAddress(key)) throw new Error(`invalid address "${key}"`);
         if (op === 'get') {
           if (key.startsWith(`${extension.id}/@command/`)) {
+            await reached(at);
             // The engine's own commands (a cue that GOes on) queue behind this one: awaiting them would deadlock.
             bus.request(key, value ?? null, { timeout: COMMAND_TIMEOUT }).catch((err) => report(item, list, key, err));
-          } else await bus.request(key, value ?? null, { timeout: COMMAND_TIMEOUT });
+          } else if (addressKind(key) !== 'command') {
+            await reached(at); // only commands and set requests take a startAt
+            await bus.request(key, value ?? null, { timeout: COMMAND_TIMEOUT });
+          } else await bus.request(key, value ?? null, startAt ? { timeout: COMMAND_TIMEOUT + ahead, parameters: `startAt=${startAt}` } : { timeout: COMMAND_TIMEOUT });
         } else if (op === 'delete') {
+          if (!requested(key)) await reached(at);
           if (!isStateKey(key)) await session().delete(key); // a delete sample on a stream key
           else if (key.startsWith(OWN)) await params.delete(key); // a rundown key: this extension's own write
-          else await kv.delete(key); // another owner's key: a request it answers
+          else await kv.delete(key, { startAt }); // another owner's key: a request it answers
         } else if (isStateKey(key)) {
           const next = value === undefined ? null : value; // set (or a put of state)
-          await (key.startsWith(OWN) ? params.set(key, next) : kv.put(key, next));
+          if (!requested(key)) await reached(at);
+          await (key.startsWith(OWN) ? params.set(key, next) : kv.put(key, next, { startAt }));
+        } else {
+          await reached(at);
+          if (bus.publish(key, value) === false) throw new Error(`could not publish "${key}"`);
         }
-        else if (bus.publish(key, value) === false) throw new Error(`could not publish "${key}"`);
       } catch (err) {
         report(item, list, key, err);
       }
@@ -195,28 +248,33 @@ export async function activate({ bus, session, kv, log, warn, commands, params, 
   };
 
   /**
-   * Land the playhead on a fired cue; a cue that continues arms its successor and publishes when it will fire.
-   * `from` is when the cue was due (a chain step's schedule), so a chain keeps time instead of adding each step's
-   * firing delay; a GO or a take starts from now.
+   * Fire a cue and land the playhead on it at once; a cue that continues arms its successor and publishes when it will
+   * fire. `due` is when the cue was due (a chain step's schedule), so a chain keeps time instead of adding each
+   * step's firing delay; a GO or a take starts from now. Returns the fired cue ({ at, done }).
    */
-  const land = (listId, item, index, from = null) => {
+  const take = (list, index, due = null) => {
+    const item = list.items[index];
+    const fired = fire(list, item, due);
     const waitMs = waitOf(item);
     const follow = waitMs != null;
-    // One clock read for the record and the timer, so every station's sweep offsets from the same instant.
-    const now = bus.now();
-    const followAt = follow ? (from ?? now) + waitMs : 0;
+    // One instant for the record and the timer, so every station's sweep offsets from the same one.
+    const followAt = follow ? (due ?? fired.at) + waitMs : 0;
     cancelChain(); // a new position ends any previous wait; this one update carries the new schedule
-    p.update({ list: listId, cue: item.id, index, followAt, followDuration: follow ? waitMs : 0 });
+    p.update({ list: list.id, cue: item.id, index, followAt, followDuration: follow ? waitMs : 0 });
     if (follow) {
-      chain = setTimeout(() => {
-        chain = null;
-        serialized(() => chainStep(listId, item.id, index, followAt));
-      }, Math.max(0, followAt - now));
+      const mine = (chain = {});
+      // The lead ahead, so the next cue's requests are with their owners when it is due.
+      mine.timer = setTimeout(async () => {
+        await fired.done; // an automatic continue waits for its cue to finish; only a GO goes past it
+        serialized(() => chain === mine && chainStep(list.id, item.id, index, followAt));
+      }, Math.max(0, followAt - LEAD - bus.now()));
     }
+    return fired;
   };
 
   /** Auto-continue: when the cue's wait is over, fire the next enabled cue of the same list. A manual command cancels. */
   async function chainStep(listId, cueId, index, due) {
+    chain = null;
     const active = params.get('rundown/active');
     if (active != null && active !== listId) return clearFollow(); // switched rundowns mid-chain: stop
     const list = readList(listId);
@@ -226,8 +284,7 @@ export async function activate({ bus, session, kv, log, warn, commands, params, 
     if (cur < 0) cur = Math.min(items.length - 1, Math.max(-1, index)); // the cue was deleted while waiting
     const next = nextOf(list, cur);
     if (next < 0) return clearFollow(); // the chain ended: nothing is pending any more
-    await fire(list, items[next]);
-    land(listId, items[next], next, due);
+    take(list, next, due);
   }
 
   const goOnce = () =>
@@ -239,8 +296,7 @@ export async function activate({ bus, session, kv, log, warn, commands, params, 
       const cur = p.live.list === listId ? at(items, p.live) : -1; // a switched list starts from the top
       const next = nextOf(list, cur);
       if (next < 0) return clearFollow(); // at the end: GO does nothing (a looping list starts again)
-      await fire(list, items[next]);
-      land(listId, items[next], next);
+      return take(list, next);
     });
 
   const backOnce = () =>
@@ -261,8 +317,7 @@ export async function activate({ bus, session, kv, log, warn, commands, params, 
       if (!list) throw new Error(`rundown "${listId}" not found`);
       const i = list.items.findIndex((x) => x?.id === id);
       if (i < 0 || !list.items[i]) throw new Error(`unknown cue "${id}"`);
-      await fire(list, list.items[i]); // an explicit take fires even a disabled cue
-      land(listId, list.items[i], i);
+      take(list, i); // an explicit take fires even a disabled cue
     });
 
   function resetOnce() {
@@ -281,8 +336,14 @@ export async function activate({ bus, session, kv, log, warn, commands, params, 
   });
 
   // A list deleted takes its cues along; a client's cue for a list that does not exist is refused.
-  params.on(`${LIST}*`, (_value, { key, deleted, initial }) => {
-    if (!deleted || initial) return;
+  // The deletion is remembered (a list made again under that id forgets it), so an older file of the list, on this
+  // machine or a standby's, does not bring it back.
+  params.on(`${LIST}*`, async (_value, { key, deleted, initial, updated }) => {
+    if (initial) return;
+    const gone = deletedKey(listOf(key));
+    if (deleted) await params.set(gone, updated);
+    else if (params.get(gone) !== undefined) await params.delete(gone);
+    if (!deleted) return;
     for (const [cue] of params.entries(cuePrefix(listOf(key)))) params.delete(cue).catch((err) => warn(`${cue}: ${err.message}`));
   });
   params.on(CUES, (_value, { key, deleted, initial, own }) => {
@@ -291,7 +352,13 @@ export async function activate({ bus, session, kv, log, warn, commands, params, 
     if (!list || !isObj(params.get(listKey(list)))) throw Object.assign(new Error(`no rundown "${list}"`), { code: 'not-found' });
   });
 
-  const run = { go: () => serialized(goOnce), back: () => serialized(backOnce), reset: () => serialized(resetOnce) };
+  const go = async () => {
+    const fired = await serialized(goOnce);
+    let timer;
+    await Promise.race([fired?.done, new Promise((resolve) => (timer = setTimeout(resolve, REPLY_WAIT)))]);
+    clearTimeout(timer);
+  };
+  const run = { go, back: () => serialized(backOnce), reset: () => serialized(resetOnce) };
   await commands.registerAll(run); // keys: the manifest's "commands"
 
   // rundown/@continue: the content a cue put on air has run out (a Bible passage's last page, and NEXT). The show
@@ -507,8 +574,11 @@ const SUFFIX = '.rundown.json';
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
- * Keep files/rundown/<id>.rundown.json and the list's keys in KV (store.js) the same list. At start the files win (a
- * list only in KV is written out once); afterwards a KV change is written to its file (debounced per list) and a file
+ * Keep files/rundown/<id>.rundown.json and the list's keys in KV (store.js) the same list. At start KV wins: it is what
+ * the show's stations and standbys share, and the file here may be older (a standby's copy, a crash before the last
+ * write). A file that says otherwise is kept as <id>.rundown.json.bak and written again; a file KV has no list for is
+ * loaded, unless it is older than the list's deletion (rundown/deleted/<id>): then it is
+ * only kept as the .bak. Afterwards a KV change is written to its file (debounced per list) and a file
  * changed by someone else is loaded. Our own writes come back as file events and KV echoes: equal content is skipped.
  */
 async function syncFiles({ kv, params, files, log, warn, withMedia = async (rec) => rec }) {
@@ -581,26 +651,51 @@ async function syncFiles({ kv, params, files, log, warn, withMedia = async (rec)
     if (!meta?.initial) schedule(id); // the start-up sync covers what was there
   };
   await kv.watch(`${LIST}**`, onKey).ready; // the lists and their cues
+  const deletions = new Map(); // list id → when it was deleted (show ms)
+  const off = kv.watch(`${DELETED}*`, (key, value) => value !== undefined && deletions.set(key.slice(DELETED.length), Number(value)));
+  await off.ready;
+  off();
 
+  /** Keep what a file held (as read) beside it. False when that failed. */
+  const setAside = async (id, name) => {
+    const text = written.get(id);
+    written.delete(id);
+    return files.put(`${name}.bak`, text, { type: 'application/json' }).then(
+      () => true,
+      (err) => (warn(`writing ${name}.bak: ${err.message}`), false),
+    );
+  };
   await fs.mkdir(files.path(''), { recursive: true }).catch(() => {});
   const names = await fs.readdir(files.path('')).catch(() => []);
-  const fromFiles = new Set();
+  let loaded = 0;
   for (const name of names) {
     if (!name.endsWith(SUFFIX)) continue;
     const id = name.slice(0, -SUFFIX.length);
     if (!ID_RE.test(id)) continue;
     const rec = await readFile(id);
     if (!rec) continue;
-    fromFiles.add(id);
-    await store(rec);
+    if (!lists.has(id)) {
+      const modified = (await fs.stat(files.path(name)).catch(() => null))?.mtimeMs ?? 0;
+      if (deletions.get(id) >= modified) {
+        warn(`${name} is older than the deletion of that rundown; it is now ${name}.bak`);
+        if (await setAside(id, name)) await files.remove(name).catch((err) => warn(`removing ${name}: ${err.message}`));
+        continue;
+      }
+      await store(rec);
+      if (deletions.has(id)) await params.delete(deletedKey(id));
+      loaded++;
+    } else if (!same(rec, { ...bare(normalizeList(assembled(id))), id })) {
+      warn(`${name} differs from the show's rundown, which is kept; the file's version is now ${name}.bak`);
+      await setAside(id, name); // written again below
+    }
   }
-  let migrated = 0;
+  let out = 0;
   for (const id of [...lists.keys()]) {
-    if (fromFiles.has(id) || !ID_RE.test(id)) continue;
+    if (written.has(id) || !ID_RE.test(id)) continue;
     await writeFile(id, assembled(id));
-    migrated++;
+    out++;
   }
-  log(`rundowns: ${fromFiles.size} from files${migrated ? `, ${migrated} written out from KV` : ''}`);
+  log(`rundowns: ${lists.size} (${loaded} loaded from files, ${out} written to files)`);
 
   // File → KV: an upload, or a file written by another tool through the hub.
   files.onChange(async ({ op, path: rel, from } = {}) => {

@@ -85,6 +85,8 @@
   "schemas.cue": "Spustiť narážku",
   "schemas.cue.description": "Zápis id narážky ju hneď spustí (aj vypnutú) a presunie na ňu ukazovateľ",
   "schemas.live": "Ukazovateľ",
+  "schemas.deleted": "Zmazaný scenár",
+  "schemas.deleted.description": "Zapamätané, aby starší súbor scenár nevrátil",
   "schemas.list": "Scenár",
   "schemas.list.name": "Názov",
   "schemas.list.loop": "Opakovať",

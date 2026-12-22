@@ -27,6 +27,7 @@ import { createCommands } from './commands.js';
 import { createEvents } from '../../public/events.js';
 import { backendFiles } from './files.js';
 import { createChannels } from './channels.js';
+import { createSchedule } from './schedule.js';
 import { createParams } from './params.js';
 import { createPresenter } from './presenter.js';
 import { describe, serveDescription } from './describe.js';
@@ -138,10 +139,11 @@ let activated = false;
 const warn = (...a) => console.warn(...a);
 const serve = (key, fn) => bus.serve(key, fn);
 const now = () => bus.now();
-params = createParams({ id: info.id, kv: ownerKv, events, properties, warn, serve, now, prefix: ownPrefix, channels: !perAgent });
+const schedule = createSchedule(now); // the requests held for their startAt: one order for sets and commands
+params = createParams({ id: info.id, kv: ownerKv, events, properties, warn, serve, now, prefix: ownPrefix, channels: !perAgent, schedule });
 // Channels share the params' manifest schema and writer (sdk/node/channels.js). The properties give the channel
 // id guard its reserved ids. An instance per agent has none: several of them would all own the same records.
-channels = perAgent ? null : createChannels({ id: info.id, kv: ownerKv, params, properties, events, warn, serve });
+channels = perAgent ? null : createChannels({ id: info.id, kv: ownerKv, params, properties, events, warn, serve, schedule });
 {
   let hub = null;
   bus.alive('svc/studio-agent/*', (key, alive) => {
@@ -177,7 +179,7 @@ const onSession = (fn) => {
   });
 };
 
-const commands = createCommands(info, ctxBus, declared, { settled: () => bus.kv.settled() });
+const commands = createCommands(info, ctxBus, declared, { settled: () => bus.kv.settled(), schedule });
 const ctx = Object.freeze({
   extension: info,
   config: info.config ?? {},
