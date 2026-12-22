@@ -6,7 +6,8 @@
 #
 # Tests and builds run side by side; a release needs both. The Rust caches are saved by main only (pull requests
 # restore them, so they never push main's out of the 10 GB limit), and also when a job fails, so a red run still
-# leaves the dependencies compiled for the next one.
+# leaves the dependencies compiled for the next one. A job lists only the workspaces it builds: their Cargo files make
+# the cache's key, and when that changes the action drops whatever in the old cache is older than a week.
 #
 # The release tool (core/release) runs `cargo build --release --features payload --target <triple>` per target.
 # macOS builds both Mac targets, and wraps each in an ad-hoc signed Studio Hub.app (a menu bar launcher compiled
@@ -56,7 +57,7 @@ jobs:
           node-version: '26.13.1'
 
       - name: Test (core and release tool)
-        run: cargo test --manifest-path core/Cargo.toml --workspace --locked
+        run: cargo test --release --manifest-path core/Cargo.toml --workspace --locked
 
       # dmx-host (zenoh-pico and the C engine; clang, make and cmake are on the runner), so the DMX tests against a
       # real hub run here, among them the hub crash test (ext/dmx/test/dmx-survive.test.mjs); then the engine core and
@@ -66,16 +67,15 @@ jobs:
           make -C ext/dmx/engine
           make -C ext/dmx/engine test
 
-      # The extensions, the SDK and the UI modules against a real hub: the debug build, whose dependencies the
-      # Rust test step already compiled (the dev profile optimizes them, core/Cargo.toml), instead of a second, LTO
-      # release build. Tests that need a Chromium browser (CHROME_BIN), the gst engine binary (GStreamer) or
+      # The extensions, the SDK and the UI modules against a real hub: a release build, whose dependencies the
+      # Rust test step already compiled. Tests that need a Chromium browser (CHROME_BIN), the gst engine binary (GStreamer) or
       # hardware skip themselves here; the gst engine's own Rust tests (ext/gst/engine) need GStreamer too and are
       # run by hand.
       - name: Test (Node)
         env:
-          HUB_BIN: core/target/debug/studio-agent
+          HUB_BIN: core/target/release/studio-agent
         run: |
-          cargo build --manifest-path core/Cargo.toml --workspace --locked
+          cargo build --release --manifest-path core/Cargo.toml --workspace --locked
           node --test test ext/*/test
 
   build:
@@ -85,7 +85,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, targets: 'macos-arm64,macos-amd64', artifact: macos }
+          - { os: macos-latest, targets: 'macos-arm64,macos-amd64', artifact: macos, engines: 'ext/gst/engine -> .target' }
           - { os: windows-latest, targets: windows-amd64, artifact: windows-amd64 }
           - { os: ubuntu-latest, targets: linux-amd64, artifact: linux-amd64, musl: true }
           - { os: ubuntu-24.04-arm, targets: linux-arm64, artifact: linux-arm64, musl: true }
@@ -98,7 +98,7 @@ jobs:
         with:
           workspaces: |
             core
-            ext/gst/engine -> .target
+            ${{ matrix.engines }}
           key: ${{ matrix.artifact }}
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -118,7 +118,7 @@ jobs:
 
       - name: Build ${{ matrix.targets }} + smoke test
         shell: bash
-        run: cargo run --manifest-path core/Cargo.toml -p studio-release --release --locked -- --targets '${{ matrix.targets }}' --no-archives --smoke
+        run: cargo run --manifest-path core/Cargo.toml -p studio-release --profile tool --locked -- --targets '${{ matrix.targets }}' --no-archives --smoke
 
       - uses: actions/upload-artifact@v7
         with:
@@ -143,7 +143,7 @@ jobs:
           workspaces: core
 
       - name: Build the release tool
-        run: cargo build --manifest-path core/Cargo.toml -p studio-release --release --locked
+        run: cargo build --manifest-path core/Cargo.toml -p studio-release --profile tool --locked
 
       - uses: actions/download-artifact@v8
         with:
@@ -151,7 +151,7 @@ jobs:
           merge-multiple: true
 
       - name: Pack the downloaded builds
-        run: core/target/release/release pack release
+        run: core/target/tool/release pack release
 
       - name: Publish
         env:
@@ -169,7 +169,7 @@ jobs:
         run: |
           git fetch origin main
           git checkout main
-          core/target/release/release formula --version "${GITHUB_REF_NAME#v}" release
+          core/target/tool/release formula --version "${GITHUB_REF_NAME#v}" release
           if git diff --quiet -- Formula/studio-agent.rb; then exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

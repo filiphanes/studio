@@ -14,7 +14,10 @@ tokio = { version = "1", features = ["full"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 anyhow = "1"
 
-[profile.dev.package."*"]
-opt-level = 2
+# The core's release profile (core/Cargo.toml), so the compiled dependencies are shared.
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
 
 [workspace]

@@ -252,7 +252,7 @@ async fn bus_checks(r: &mut Report, zenoh_port: u16, node: bool, http_port: u16)
     let time = get_value(&session, "clock/time").await.and_then(|v| v.get("t").and_then(|t| t.as_f64()));
     r.check("clock/time queryable answers", time.is_some_and(|t| t > 0.0), "");
 
-    // the KV storages: a timestamped put in a core domain (config) is stored, and the default layouts are there
+    // the KV storages: a timestamped put in a core domain (config) is stored
     let stored = async {
         let ts = session.new_timestamp();
         session.put("config/smoke/k", r#""v""#).timestamp(Some(ts)).await.ok()?;
@@ -264,9 +264,13 @@ async fn bus_checks(r: &mut Report, zenoh_port: u16, node: bool, http_port: u16)
         }
         Some(false)
     };
-    let kv_ok = stored.await == Some(true);
-    let layout = get_value(&session, "layout/worship").await.is_some();
-    r.check("KV storage: put, read back, default layouts", kv_ok && layout, format!("put={kv_ok} layout/worship={layout}"));
+    r.check("KV storage: put, read back", stored.await == Some(true), "");
+
+    // The factory layouts: the hub does not write layout/<id>, the first browser does (seedLayouts in public/shell.js),
+    // from the ids the catalog lists and the files the gateway serves. Both must be there for it.
+    let listed = get_value(&session, "catalog/lyrics").await.is_some_and(|v| v["manifest"]["layouts"].as_array().is_some_and(|l| l.iter().any(|id| id == "worship")));
+    let served = get_json(http_port, "/n/lyrics/layouts/worship.json").is_some_and(|v| v["tree"].is_object());
+    r.check("factory layouts for the shell to seed", listed && served, format!("worship: listed={listed} served={served}"));
     let _ = session.close().await;
 }
 

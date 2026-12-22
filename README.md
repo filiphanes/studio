@@ -144,7 +144,7 @@ On an Apple M5 Pro, with a real hub and real clients ([docs/BENCHMARKS.md](docs/
 ```bash
 cargo hub                                                # run the hub from this checkout (dev mode)
 cargo dist                                               # build dist/studio-agent (the Node tests start it)
-cargo test --workspace --manifest-path core/Cargo.toml   # the core's tests
+cargo test --release --workspace --manifest-path core/Cargo.toml   # the core's tests
 node --test test ext/*/test                              # the UI and extension tests
 node docs/reference.mjs                                  # regenerate docs/reference/ from the manifests
 cargo rel --targets host --smoke                         # release build for this machine + smoke test

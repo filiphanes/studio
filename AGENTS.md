@@ -140,12 +140,12 @@ Several hubs (agents) with the same `--namespace` are one show ([docs/MESH.md](d
 ```bash
 cargo hub                                                # the hub from this checkout (dev mode) → http://localhost:8080
 cargo dist                                               # dist/studio-agent, which the Node tests start
-cargo test --workspace --manifest-path core/Cargo.toml   # core and release tool
+cargo test --release --workspace --manifest-path core/Cargo.toml   # core and release tool (always --release: a debug build fills core/target with a second set of dependencies)
 node --test test ext/*/test                              # UI and extension tests (after cargo dist; HUB_BIN overrides)
 node docs/reference.mjs                                  # regenerate docs/reference (--check verifies)
 cargo rel --targets host --smoke                         # release build + smoke test
 ```
 
 - **Verify in the real UI:** drive headless Brave or Chrome over CDP, assert on DOM and KV state, and expect zero console errors. Any Zenoh client (`z_get`, `z_sub`, REST) can assert on the bus and KV directly.
-- **After a core change,** rebuild and restart (`cargo dist`), then run `cargo test`. UI and extension files hot-reload in dev mode.
+- **After a core change,** rebuild and restart (`cargo dist`), then run the core's tests (above). UI and extension files hot-reload in dev mode.
 - **Don't commit** `data/`, `dist/`, `node_modules/`, `core/payload/app.tar.gz`, built engine binaries, user uploads under `files/`, or secrets.

@@ -1,7 +1,7 @@
 //! studio-agent runs the Studio Hub core: an embedded Zenoh router (pub/sub, queryables, liveliness, the KV
 //! storage), the web UI, file storage and the extension process manager.
 //!
-//!   cargo run --manifest-path core/Cargo.toml     from a checkout: serves ./public, runs ./ext
+//!   cargo hub                                       from a checkout: serves ./public, runs ./ext
 //!   studio-agent --port 8090                        a release executable carries the app and unpacks it once
 mod catalog;
 mod clock;

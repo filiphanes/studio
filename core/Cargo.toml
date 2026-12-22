@@ -56,12 +56,15 @@ libc = "0.2"
 # Embeds payload/app.tar.gz (written by core/release): a release executable carries the app.
 payload = []
 
-# Debug builds (cargo test, the Node tests' hub in CI) optimize the dependencies (Zenoh, tokio, axum…), so the hub
-# is fast enough for the end-to-end tests while its own code stays quick to rebuild.
-[profile.dev.package."*"]
-opt-level = 2
-
+# Everything builds in release, tests included (.cargo/config.toml), so target/ holds one set of dependencies.
 [profile.release]
 lto = "thin"
 codegen-units = 4
 strip = true
+
+# The release tool in CI (.github/workflows/build.yml), which compiles it on every run: without LTO that takes a third
+# of the time. Only there, where the hub builds into target/<triple>/: here cargo rel shares target/release.
+[profile.tool]
+inherits = "release"
+lto = "off"
+codegen-units = 16
