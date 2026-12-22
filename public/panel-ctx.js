@@ -82,19 +82,21 @@ export const loadShellCatalogs = () => i18n.loadCatalogs('shell', '/', Object.ke
 /**
  * The boot both pages share: the offline banner, command wiring, the bus connection, the debounced
  * panel-catalog refresh and the language remount. `waitFor` lets the shell hold its first layout
- * until the extensions and the layout watch have delivered (with a 3 s safety timeout).
+ * until the extensions and the layout watch have delivered (with a 3 s safety timeout). `keys: false` leaves every command key
+ * unbound.
  */
 export async function mountWorkspace({
   engine,
   workspace = document.getElementById('workspace'),
   waitFor = null,
   registryEnabled = () => true,
+  keys = true,
   onCatalogChange = null,
   onLocaleChange = null,
 } = {}) {
   van.derive(() => (workspace.dataset.offlineText = t('bus.offlineBanner')));
   bus.on('status', (s) => document.body.classList.toggle('bus-offline', s !== 'online'));
-  wireCommands();
+  wireCommands({ keys });
   bus.connect();
   let registryTimer = null;
   onPanelsChange(() => {
@@ -107,7 +109,8 @@ export async function mountWorkspace({
     onLocaleChange?.();
     engine.remountAll();
   });
-  if (waitFor?.length) await Promise.race([Promise.all(waitFor), new Promise((resolve) => setTimeout(resolve, 3000))]);
+  if (!waitFor?.length) return; // it has only begun to connect; the banner says so if that fails
+  await Promise.race([Promise.all(waitFor), new Promise((resolve) => setTimeout(resolve, 3000))]);
   if (bus.status !== 'online') toast(t('bus.notReachable'), 'warn');
 }
 
@@ -421,8 +424,8 @@ function syncCommands() {
 }
 
 /** Keyboard shortcuts and the backends' commands: one wiring for every page with panels. */
-function wireCommands() {
-  commands.install();
+function wireCommands({ keys }) {
+  if (keys) commands.install();
   // Key overrides: one KV key per command, `keymap/<command id>` = [combo] (absent: the command's default keys).
   const keymapKey = (id) => `keymap/${id}`;
   commands.setPersist((id, keys) =>

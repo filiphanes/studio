@@ -118,14 +118,8 @@ async function startHub(configPatch = {}) {
 const ruleFor = ({ id, deps, outputs, rule, distinct, source }) => {
   const inp = {};
   for (let d = 0; d < deps; d++) inp[`i${d}`] = source ?? `bench/in${distinct ? `/${rule}` : ''}${deps > 1 ? `/d${d}` : ''}`;
-  const expr = deps === 1 ? 'inp.i0' : `inp.i0 + 0 * (${Object.keys(inp).slice(1).map((a) => `inp.${a}`).join(' + ')})`;
-  const out = {};
-  const lines = [];
-  for (let o = 0; o < outputs; o++) {
-    out[`o${o}`] = `bench/out/${rule}/${o}`;
-    lines.push(`out.o${o} = ${expr};`);
-  }
-  return { name: id, enabled: true, in: inp, out, code: lines.join('\n') };
+  const formula = deps === 1 ? 'i0' : `i0 + 0 * (${Object.keys(inp).slice(1).join(' + ')})`;
+  return { name: id, enabled: true, in: inp, then: Array.from({ length: outputs }, (_, o) => ({ to: `bench/out/${rule}/${o}`, formula })) };
 };
 
 const SCENARIOS = [
@@ -168,7 +162,7 @@ async function scenario(bus, hubPid, cfg) {
   for (let r = 0; r < rules; r++) await bus.kv.put(`logic/rule/${ids[r]}`, ruleFor({ id: ids[r], deps, outputs, rule: r, distinct }));
   await until(async () => {
     const s = await bus.request('logic/@status', null, { timeout: 2000 });
-    return ids.every((id) => s.rules[id]?.ready && s.rules[id].compiled !== false && s.rules[id].runs >= 1);
+    return ids.every((id) => s.rules[id]?.ready && !s.rules[id].errorKind && s.rules[id].runs >= 1);
   }, { what: 'rules ready', timeout: 30_000 });
   await wait(100);
 
@@ -293,7 +287,7 @@ async function saturate(bus, hubPid, rules, outputs = 1, rate = Infinity, viaBus
   if (viaBus) for (let i = 0; i < 5; i++) { bus.publish('bench/@bus', 0); await wait(20); }
   const runsOf = async () => {
     const s = await bus.request('logic/@status', null, { timeout: 5000 });
-    return { runs: ids.reduce((n, id) => n + (s.rules[id]?.runs ?? 0), 0), tripped: ids.filter((id) => s.rules[id]?.tripped).length, ready: ids.every((id) => s.rules[id]?.ready && s.rules[id].compiled !== false) };
+    return { runs: ids.reduce((n, id) => n + (s.rules[id]?.runs ?? 0), 0), tripped: ids.filter((id) => s.rules[id]?.tripped).length, ready: ids.every((id) => s.rules[id]?.ready && !s.rules[id].errorKind) };
   };
   await until(async () => (await runsOf()).ready && (await runsOf()).runs >= rules, { what: 'rules ready', timeout: 30_000 });
   await wait(200);

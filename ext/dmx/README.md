@@ -58,7 +58,7 @@ Enums are lowercase strings:
 - `mode` (effect row): `relative` `absolute` `attracted`
 - `direction`: `forward` `backward` `bounce`
 
-**Writes.** Only `dmx-host` writes `dmx/**`; a client asks with a `set/dmx/<key>` request (`kv.put`). A record request creates or replaces the object; `?merge` changes the fields it names; `?create` is refused (`exists`) when the object is there; `?startAt=<hub ms>` holds the request until that instant, as for a command ("Commands"); `?delete` deletes it, along with its live keys (and, for a cuelist, its cues). Any other parameter is refused (`unsupported`), and every accepted request is a write with a new revision. `dmx-host` validates every request against the manifest schema and against the show (a fixture that overlaps another one's addresses, or a missing fixture type, is refused) and answers `{ ok, value, revision }`, or a refusal: `invalid`, or `read-only` for an output (`live`, `status`). Nothing refused is written. Structural writes (a changed patch, cue values, an effect's rows) are compiled on a debounce (`config.compileMs`, 50 ms). Live fields (levels, sizes, rates, programmer values, the grand master) reach the running engine at the next tick, with no recompile. The engine advances cuelists by itself (auto-follow, chasers, timecode) and writes `dmx/cuelist/<id>/current` itself.
+**Writes.** Only `dmx-host` writes `dmx/**`; a client asks with a `set/dmx/<key>` request (`kv.put`). A record request creates or replaces the object; `?merge` changes the fields it names; `?create` is refused (`exists`) when the object is there; `?startAt=<hub ms>` holds the request until that instant, as for a command ("Commands"); `?delete` deletes it, along with its live keys (and, for a cuelist, its cues); `?check` only validates. Any other parameter is refused (`unsupported`), and every accepted request is a write with a new revision. `dmx-host` validates every request against the manifest schema and against the show (a fixture that overlaps another one's addresses, or a missing fixture type, is refused) and answers `{ ok, value, revision }`, or a refusal: `invalid`, or `read-only` for an output (`live`, `status`). Nothing refused is written. Structural writes (a changed patch, cue values, an effect's rows) are compiled on a debounce (`config.compileMs`, 50 ms). Live fields (levels, sizes, rates, programmer values, the grand master) reach the running engine at the next tick, with no recompile. The engine advances cuelists by itself (auto-follow, chasers, timecode) and writes `dmx/cuelist/<id>/current` itself.
 
 **Bus.** `dmx/timecode/@qf` (a plain key, not KV) takes one MIDI Time Code quarter-frame byte per publish. The first one arms an `off` clock to `mtc`.
 
@@ -74,7 +74,8 @@ Enums are lowercase strings:
 
 Any command can be scheduled: `startAt=<hub ms>` in the request's parameters runs it at that instant of the hub
 clock, and the reply comes then. The output thread keeps sending frames meanwhile. A time already past runs at once;
-one more than 60 s ahead is refused (`invalid`), and any other parameter too (`unsupported`). The argument is checked when the command runs.
+one more than 60 s ahead is refused (`invalid`), and any other parameter too (`unsupported`). The argument is checked when the command runs;
+with `check` it is checked at once and nothing runs.
 
 Saving and loading shows (`dmx-files.save`, `dmx-files.load`), the list of saved shows and GDTF import are
 [ext/dmx-files](../dmx-files/README.md)'.

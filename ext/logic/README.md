@@ -1,7 +1,7 @@
 # Logic
 
-Logic is the studio's reactive layer: small JavaScript rules that compute KV and bus values from other values. All
-rules live in one folding panel.
+Logic connects the studio's values: a target follows its sources, converted on the way, or something is done once when
+conditions become true. Rules are built in a panel, not written: a rule is plain data, and no JavaScript runs.
 
 ## A rule is one KV record
 
@@ -9,68 +9,103 @@ rules live in one folding panel.
 {
   "name": "Background follows the program volume",
   "enabled": true,
-  "in": { "prog": "media/program/volume", "duck": ["audio/@duck", false] },
-  "out": { "bg": "media/background/volume" },
-  "code": "out.bg = inp.duck ? inp.prog * 0.2 : inp.prog * 0.7;"
+  "in": { "volume": "media/program/volume", "duck": ["audio/@duck", false] },
+  "then": [{ "to": "media/background/volume", "formula": "if(duck, volume * 0.2, volume * 0.7)" }]
 }
 ```
 
-The key is `logic/rule/<id>`. The engine is `createLogicEngine` in `backend.js`; the backend runs it straight on
-its Zenoh session (`transport.js`), with no BusClient on the hot path.
+```json
+{
+  "name": "Dim the house on the last verse",
+  "enabled": true,
+  "once": true,
+  "in": { "verse": "lyrics/live#index", "count": "lyrics/live#count" },
+  "when": { "all": [{ "formula": "verse = count - 1" }] },
+  "then": [
+    { "to": "dmx/house", "value": 0.2 },
+    { "to": "chat/@command/send", "value": { "level": "ok" } },
+    { "to": "chat/@command/send#text", "text": "Verse {verse + 1} of {count}: last one" }
+  ]
+}
+```
 
-- `in` names the inputs: `alias: "<key>"`, or `alias: ["<key>", default]`. `out` names the outputs:
-  `alias: "<key>"`. A key is a Zenoh key expression: stored state (`media/program/volume`) or, with an `@`
-  chunk, a stream on the bus (`audio/@duck`; `public/keyexpr.js` `keyKind`). An alias is a JavaScript
-  identifier; a key has no spaces and none of `* ? $ #`. A key that still starts with `kv/` (written before state
-  keys lost that prefix, `docs/MESH.md`) is an error that names the key to use.
-- `code` is the body of `function (inp, out, state, now)`, compiled once per record revision. It reads
-  `inp.<alias>`, assigns `out.<alias>`, and may keep values in `state` between runs (reset when the record
-  changes). `now` is hub time in milliseconds. An output left `undefined` writes nothing, and an output whose
-  value did not change is not written again.
-- **Readiness:** an input without a default must have a value before the rule runs: a missing KV key, or a bus key
-  with no message yet, keeps it waiting. An input with a default runs as soon as the key was looked up, with the
-  default until a value arrives. A rule with no inputs runs once.
-- An enabled rule runs once when it is ready and then whenever an input changes. Changes are batched: every due
-  rule runs once on the next event-loop turn (`config.debounceMs`, 0, waits that long instead), and a rule whose
-  output is another rule's input runs in the same batch.
-- A KV output is a KV put; a bus output is a publish, and the backend answers a get on that key (a Zenoh
-  queryable) with the last value, so a station that starts later or another rule sees it at once. The queryable
-  goes away with the last rule that writes the key.
-- **Run** (the row's play button, or `logic/@command/run`) evaluates the rule over the current values and writes
-  its outputs, even when disabled. **Test** (`logic/@command/test`) does the same without writing.
-- The code is plain JavaScript in the backend's process: there is no sandbox and no time limit, so an endless
-  loop freezes the Logic backend until it is restarted. A rule that runs more than `config.maxRunsPerSecond` (100)
-  times a second is paused as a possible feedback loop; editing it (or toggling enabled) clears that.
-- Parameter links are rules too (`public/link-rule.js` is the record format, `public/param-links.js` the Inspector's link chrome): an Inspector field's ⇠ link is the rule
-  `logic/rule/link-<hash>` with `link: { target, source }`, `in: { src }`, `out: { dst }`. A link to or from a
-  field of a record (`<key>#<path>`) reads the record and merges the field (`in.cur` is the target record, which
-  must exist). A rule whose `out` names a field's key shows on that field as "ƒ <name>", its manual control
-  locked while the rule is enabled.
-- Records from before `in`/`out` (`input[...]` and `return { ... }`) are not run. A link record is converted on
-  load; any other shows "old format" in the panel until it is edited and saved in the new form.
+(The keys are examples.) The record is `logic/rule/<id>`. `common.js` is the format, its checks (`ruleProblems`) and
+its one evaluation (`compileRule`), used by the backend and by the panel's live preview alike; `formula.js` is the
+formula language.
+
+- **`in`: the sources.** `name: "<address>"`, or `name: ["<address>", value]` with the value to use while there is none.
+  An address is a key, or `<key>#<field path>` for a field inside its record: stored state or, with an `@` chunk, a
+  stream (`public/keyexpr.js` `keyKind`). A name is letters, digits and `_`, and no word of the formula language.
+- **`when`: the conditions** (optional), `all` or `any` of `{ value: "<name>", is, to }` and `{ formula }`. `is` is one of
+  `= != > >= < <= contains empty filled`. A source without a value meets no condition but `empty`.
+- **`then`: the targets**, each `to` an address and one conversion:
+
+  | Conversion | Writes |
+  | --- | --- |
+  | `from: "<name>"` | the value as it is |
+  | `from`, `scale: { in: [lo, hi], out: [lo, hi], digits? }` | one range moved onto another, clamped; either may run downwards |
+  | `from`, `table: [[in, out], …]`, `else?` | the row's value, `else` for any other, nothing without `else` |
+  | `formula: "a * 0.7"` | the result |
+  | `text: "Verse {index + 1}"` | a text; each `{…}` is a formula |
+  | `value: …` | always the same |
+
+  A result that is missing or no finite number writes nothing. A field (`<key>#<path>`) is merged into its record by
+  the key's owner, so the rest of the record is left alone.
+- **Formulas:** numbers, `"text"`, `true false null`, the sources by name, `+ - * / %`, `= != < <= > >=`,
+  `and or not`, parentheses, and `if(test, then, else)`, `abs ceil clamp contains db floor gain length lower max min
+  round scale upper` (`db(x)`: a linear gain in dB, `gain(x)`: back). `+` joins when either side is a text.
+
+## Follow, or act once
+
+- **Follow** (the default): the targets are written when the conditions start to hold, and then whenever a result
+  changes, until they no longer hold; the targets then keep their last value.
+- **Act once** (`once: true`): everything in `then` is written each time the conditions *become* true; without
+  conditions, each time a source changes. Only such a rule can run a command, `<ext>/@command/<id>`: `value` is the
+  command's argument, and `<ext>/@command/<id>#<field>` fills one field of it. Lines for one command are one call.
+- **Nothing fires by itself:** the first look after a start, or after the rule was edited or enabled, only notes where
+  things stand. The first value of a stored key is no change either; the first message of a stream is.
+- A command that cannot be delivered (no session, nobody answers) is reported and never repeated later.
+
+## How it runs
+
+- Changes are batched: every due rule runs once on the next event-loop turn (`config.debounceMs`, 0, waits that long
+  instead), and a rule fed by another rule's target runs in the same batch.
+- A stored target is a `set` request to the key's owner, the newest value waiting while one is in flight; what the owner
+  refuses is the rule's error. A stream target is a publish, and the backend answers a get on that key with the last
+  value.
+- A rule that runs more than `config.maxRunsPerSecond` (100) times a second is stopped as a loop; editing or
+  re-enabling it clears that. The panel warns while a loop is being built.
+- A rule with a mistake is not run, nor is the version it replaced. A disabled rule may be unfinished.
+- Parameter links are rules too (`public/link-rule.js`, `public/param-links.js`): an Inspector field's ⇠ link is
+  `logic/rule/link-<hash>` with `link: { target, source }`. A rule that follows into a field shows on it as "ƒ <name>",
+  its manual control locked while the rule is enabled; a rule that acts once leaves the field free.
+- Records from when rules were JavaScript (`code`) are kept and shown, never run. A link record is generated again.
 
 ## State and API
 
 | Key | Meaning |
 | --- | --- |
-| `logic/rule/<id>` | `{ name, enabled, in, out, code }` (and `link` for a parameter link); the panel edits it with revision checks |
-| `logic/@command/run` | `{ id }`: evaluate now and write the outputs; returns `{ ok, outputs: [{ alias, key, value }], ms }` |
+| `logic/rule/<id>` | `{ name, enabled, in, when?, once?, then }` (and `link` for a parameter link) |
+| `logic/@command/run` | `{ id }`: write the targets now, whatever the conditions say, also for a disabled rule; returns `{ ok, met, outputs: [{ to, value }] }` |
 | `logic/@command/test` | `{ id }`: the same, writing nothing |
-| queryable `logic/@eval/<id>` | `{ <alias or key>: value }`: the rule as a callable service, a dry run with those inputs over the current values; returns `{ <out alias>: value }` |
-| queryable `<bus output key>` | the last value a rule published there |
-| queryable `logic/@status` | in memory: `{ now, topics, outputs, rules: { <id>: { enabled, ready, tripped, runs, lastError, compiled?, errorKind? } } }` |
+| queryable `logic/@eval/<id>` | `{ <name or address>: value }`: a dry run with those sources over the current values; returns `{ met, outputs }` |
+| queryable `<stream target>` | the last value a rule published there |
+| queryable `logic/@status` | in memory: `{ now, topics, outputs, rules: { <id>: { enabled, ready, met, tripped, runs, acted, lastError, errorKind? } } }` |
 
-`compiled: false` with `errorKind` (`compile`, `format`) marks a record the engine refused. Errors are also
-published as `event/logic/error`. Nothing about a run is written to KV, so a busy rule cannot flood persistence.
+`runs` counts evaluations, `acted` those that wrote something. `errorKind` marks a record that does not run: `rule` (a
+mistake), `draft` (unfinished and disabled), `format` (old). Errors are also published as `event/logic/error`. Nothing
+about a run is written to KV, so a busy rule cannot flood persistence.
 
 ## Panel
 
-- One list of rules. A collapsed row is its enabled dot, name, status, **Run**, **Test**, **Duplicate** and
-  **Delete**; clicking the name expands it. Only one rule is open at a time. The dot toggles enabled.
-- The open editor has an inputs and an outputs list (alias, key and, for an input, an optional JSON default), a
-  line-numbered code editor (Tab, Ctrl/Cmd+Enter, Ctrl/Cmd+S) and the Test results. An alias or key the engine
-  would refuse is marked and the rule is not saved until it is fixed.
-- Edits autosave with revision checks. A competing edit from another station offers **Reload** or **Overwrite**.
+- One list of rules: the enabled dot, the name, what feeds what, the status and **Run**; clicking the name opens the
+  rule. **Duplicate** and **Delete** (held) are beside Run.
+- The open rule (`builder.js`) is three lists. **Sources** and targets take an address with suggestions from everything the
+  studio holds and declares, each with its value now; a new source is named after its address, and renaming it renames
+  it in every condition and formula. **Conditions** show a dot that is lit while each holds. **Targets** show what would
+  be written; a fixed value and a command's argument are edited with the form their extension declares.
+- Edits save themselves with revision checks; a competing edit from another station offers **Reload** or **Overwrite**.
+  An enabled rule is saved only while it has no mistakes, so the version that runs is never a half-typed one.
 
 ## Throughput
 
@@ -95,4 +130,5 @@ a plain write seen by a watch, with backend and hub CPU per trigger (`SCENARIO=�
 `PROFILE_DIR=…` writes a CPU profile of the backend). `--saturate` measures capacity instead: unpaced writes with
 the loop guard lifted, at several offered rates (`SWEEP=rules,outputs,rate|inf,kv|bus` runs one). Pace a load
 generator with `setImmediate`, not `setTimeout(1)`: that is ~1.4 ms on macOS and sends in bursts that KV
-coalesces. `ext/logic/test/logic.test.mjs` covers the behaviour through a real hub.
+coalesces. `ext/logic/test/logic.test.mjs` covers the behaviour through a real hub, `rule.test.mjs` the format and the
+formulas, `logic-panel.test.mjs` the panel in a browser.

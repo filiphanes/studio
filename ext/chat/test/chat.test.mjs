@@ -131,6 +131,21 @@ test('clear deletes the history', async () => {
   assert.equal(store.size, 0);
 });
 
+test('seen adds each station once, and never the sender', async () => {
+  const { ctx, store, commands, flush } = harness();
+  await activate(ctx);
+  const key = await commands.send({ text: 'stand by', author: 'Ada', station: 'desk' });
+  await Promise.all([
+    commands.seen({ keys: [key, 'chat/message/gone'], station: 'foh', name: ' Bob ' }),
+    commands.seen({ keys: [key], station: 'cam' }),
+    commands.seen({ keys: [key], station: 'desk', name: 'Ada' }),
+  ]);
+  await commands.seen({ keys: [key], station: 'foh', name: 'Someone else' });
+  await flush();
+  assert.deepEqual(store.get(key), { text: 'stand by', author: 'Ada', station: 'desk', time: store.get(key).time, seen: { foh: 'Bob', cam: '' } });
+  assert.equal(store.size, 1);
+});
+
 test('an empty message is rejected', async () => {
   const { ctx, store, commands } = harness({ config: { maxMessages: 5 } });
   await activate(ctx);

@@ -1,6 +1,7 @@
 /**
  * Browser test of the schema-driven KV Browser: an extension's `properties` entry turns a record into a form
- * in the expanded row, edits go through revision-checked KV writes, and external writes update the form.
+ * in the expanded row, edits go through revision-checked KV writes, and external writes update the form. A form in use
+ * keeps its focus and typing while extensions start, stop or reload.
  *
  *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
  *     node --test test/kv-schema.test.mjs
@@ -12,8 +13,20 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { BusClient } from '../public/bus-client.js';
-import { CHROME, cdp, freePort, startHub, until, wait } from './helpers/browser-harness.mjs';
+import { CHROME, cdp, freePort, ROOT, startHub, until, wait } from './helpers/browser-harness.mjs';
 
+/** The manifest of `forms`, an extension of this test's own (UI only) that it edits and reloads. */
+const formsManifest = (properties = {}) =>
+  JSON.stringify({ id: 'forms', name: 'Forms', version: '1.0.0', properties: { 'config/forms': { type: 'object', properties: { name: { type: 'string', title: 'Name' }, ...properties } } } });
+
+/** The extensions the test uses (copies, beside links to what they import) and `forms`, in the test's home. */
+async function writeExtensions(home) {
+  const dir = path.join(home, 'ext');
+  for (const id of ['shell', 'media', 'ograf', 'lyrics']) await fsp.cp(path.join(ROOT, 'ext', id), path.join(dir, id), { recursive: true });
+  for (const shared of ['public', 'sdk', 'package.json']) await fsp.symlink(path.join(ROOT, shared), path.join(home, shared));
+  await fsp.mkdir(path.join(dir, 'forms'));
+  await fsp.writeFile(path.join(dir, 'forms', 'manifest.json'), formsManifest());
+}
 
 test(
   'KV Browser: an extension schema renders an editable form with revision-checked writes',
@@ -28,10 +41,14 @@ test(
           tree: { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'shell/kv-browser' }], activePanel: 't1' },
         },
         'channel/media/program': { name: 'Program', kind: 'any' },
+        'config/forms': { name: 'Main' },
       },
       prefix: 'studio-kv-',
-      setup: (home) => fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true }),
-      env: (home) => ({ LYRICS_ROOT: path.join(home, 'lenverse'), BIBLE_ROOT: path.join(home, 'bible') }),
+      setup: async (home) => {
+        await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
+        await writeExtensions(home);
+      },
+      env: (home) => ({ STUDIO_EXT_DIR: path.join(home, 'ext') }),
     });
     const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
     const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
@@ -63,6 +80,7 @@ test(
       { what: 'CDP page target' },
     );
     const page = await cdp(target.webSocketDebuggerUrl).init();
+    await page.send('Emulation.setFocusEmulationEnabled', { enabled: true }); // a page without focus gets no focus events
     await page.navigate(`http://127.0.0.1:${hub.port}/`);
     await until(() => page.eval(`document.readyState === 'complete'`), { what: 'the first page load' });
     await page.eval(`localStorage.setItem('studio.lang', 'en')`);
@@ -96,6 +114,21 @@ test(
     await wait(300);
     assert.equal(await page.eval(`document.activeElement?.value`), 'Program HD', 'the echo does not move focus or overwrite the typing');
 
+    // Another extension stopping (or a backend that starts late) leaves the form in use alone.
+    await page.eval(`(async () => {
+      window.extChanges = [];
+      (await import('@studio/extensions')).onExtensionsChange((id, change) => extChanges.push({ id, ...change }));
+    })()`);
+    const untouched = async (value, after) => {
+      await wait(300); // the table paints at most every 250 ms
+      const state = await page.eval(`({ focused: document.activeElement === typing, connected: typing.isConnected, value: typing.value })`);
+      assert.deepEqual(state, { focused: true, connected: true, value }, `the form keeps focus and typing after ${after}`);
+    };
+    await page.eval(`window.typing = [...document.querySelectorAll('.bi-kv-detail input')].find((i) => i.value === 'Program HD')`);
+    await bus.kv.put('config/ext/lyrics', { enabled: false });
+    await until(() => page.eval(`extChanges.some((c) => c.id === 'lyrics' && c.state)`), { what: 'the state change of lyrics' });
+    await untouched('Program HD', "another extension's state change");
+
     // An external write appears in the open form (focus is elsewhere).
     await page.eval(`document.activeElement?.blur()`);
     await bus.kv.put('channel/media/program', { name: 'External', kind: 'video' });
@@ -113,6 +146,31 @@ test(
     await page.eval(`(() => { const r = ${renderers}; r.scrollIntoView({ block: 'center' }); (r.querySelector('.kv-val') ?? r.querySelectorAll('.sc-cell')[2]).click(); })()`);
     await until(() => page.eval(`document.querySelectorAll('.bi-kv-detail input[type=number]').length >= 3`), { what: 'the numeric schema form' });
     assert.equal(await page.eval(`[...document.querySelectorAll('.bi-kv-detail input[type=number]')].some((i) => i.value === '1920')`), true);
+
+    // The form's own extension reloads while the operator types: the same schema changes nothing, a changed one shows
+    // once the focus leaves the form, with what was typed.
+    const forms = `[...document.querySelectorAll('.sc-tbl-row')].find((r) => r.querySelector('.kv-key')?.textContent === 'config/forms')`;
+    await until(() => page.eval(`!!${forms}`), { what: 'the forms row' });
+    await page.eval(`(() => { const r = ${forms}; r.scrollIntoView({ block: 'center' }); r.querySelector('.kv-val').click(); })()`);
+    await until(() => page.eval(`!!(window.typing = [...document.querySelectorAll('.bi-kv-detail input')].find((i) => i.value === 'Main'))`), { what: 'the forms form' });
+    await page.eval(`(() => { typing.focus(); typing.value = 'Main HD'; typing.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(async () => (await bus.kv.fetch('config/forms'))?.name === 'Main HD', { what: 'the write of the forms record' });
+    const reload = async (file, text, what) => {
+      const count = () => page.eval(`extChanges.filter((c) => c.id === 'forms' && c.manifest).length`);
+      const before = await count();
+      await fsp.writeFile(path.join(hub.home, 'ext', 'forms', file), text);
+      await bus.request('hub/ext/reload', 'forms');
+      await until(async () => (await count()) > before, { what });
+    };
+    await reload('notes.txt', 'a new hash, the same manifest', 'the same manifest again');
+    await untouched('Main HD', 'its own manifest arrived again');
+    await reload('manifest.json', formsManifest({ note: { type: 'string', title: 'Test note' } }), 'the changed manifest');
+    await untouched('Main HD', 'its schema changed');
+    const noteShown = `[...document.querySelectorAll('.bi-kv-detail .sc-field-label')].some((e) => e.textContent.trim() === 'Test note')`;
+    assert.equal(await page.eval(noteShown), false, 'the changed schema waits for the operator');
+    await page.eval(`typing.blur()`);
+    await until(() => page.eval(noteShown), { what: 'the changed schema in the form' });
+    assert.equal(await page.eval(`[...document.querySelectorAll('.bi-kv-detail input')].some((i) => i.value === 'Main HD')`), true, 'the new form shows the typed value');
 
     assert.deepEqual(page.errors(), []);
     page.close();

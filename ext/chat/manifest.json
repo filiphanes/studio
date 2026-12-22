@@ -1,18 +1,26 @@
 {
   "id": "chat",
   "name": "Chat",
-  "version": "1.0.0",
-  "description": "Operator chat shared by every station on the hub: one persistent message history, a live panel and a held clear.",
+  "version": "1.2.0",
+  "description": "Operator chat shared by every station on the hub: messages pop up over any panel until they are seen, with one persistent history.",
   "i18n": {
     "sk": {
       "name": "Chat",
-      "description": "Chat operátorov spoločný pre všetky stanice na hube: jedna trvalá história správ, živý panel a podržaním potvrdzované vymazanie."
+      "description": "Chat operátorov spoločný pre všetky stanice na hube: správy sa zobrazia nad každým panelom, kým ich niekto nepotvrdí ako videné, a majú jednu trvalú históriu."
     }
   },
   "author": "Studio",
   "backend": "backend.js",
   "config": {
     "maxMessages": 500
+  },
+  "contributes": {
+    "shell.notice": {
+      "message": {
+        "key": "chat/message/*",
+        "seen": "chat/@command/seen"
+      }
+    }
   },
   "properties": {
     "chat/message/*": {
@@ -47,6 +55,28 @@
           "type": "number",
           "minimum": 0,
           "titleKey": "schemas.message.time"
+        },
+        "seen": {
+          "type": "object",
+          "titleKey": "schemas.message.seen",
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 80
+          }
+        },
+        "to": {
+          "type": "string",
+          "maxLength": 40,
+          "titleKey": "schemas.message.to"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "warn",
+            "error"
+          ],
+          "titleKey": "schemas.message.level"
         }
       },
       "additionalProperties": false
@@ -74,12 +104,57 @@
           "station": {
             "type": "string",
             "maxLength": 80
+          },
+          "to": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "warn",
+              "error"
+            ]
           }
         },
         "additionalProperties": false
       },
       "output": {
         "type": "string"
+      }
+    },
+    "seen": {
+      "titleKey": "commands.seen",
+      "descriptionKey": "commands.seen.description",
+      "idempotent": true,
+      "input": {
+        "type": "object",
+        "required": [
+          "keys",
+          "station"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "type": "string",
+              "maxLength": 255
+            }
+          },
+          "station": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80
+          }
+        },
+        "additionalProperties": false
       }
     },
     "clear": {

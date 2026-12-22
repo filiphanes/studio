@@ -60,5 +60,18 @@
   "schemas.state.playEndedAt": "Playback ended",
   "schemas.state.playStartedAt": "Playback started",
   "schemas.state.startedAt": "Started",
-  "schemas.state.status": "Status"
+  "schemas.state.status": "Status",
+  "journal.title": "Journal",
+  "journal.on": "Songs, verses and scriptures are recorded all the time. Click to turn off.",
+  "journal.onFile": "Songs, verses and scriptures are recorded all the time: {n} changes in {file}. Click to turn off.",
+  "journal.off": "The journal is OFF: nothing shown is being recorded. Click to turn on.",
+  "journal.error": "The journal cannot be written ({error}). What is shown now is kept in memory and written as soon as possible.",
+  "schemas.journal": "Always-on journal",
+  "schemas.journal.description": "Record every song, verse and scripture shown to files/recorder/journal, one file per day.",
+  "schemas.journalState": "Journal state",
+  "schemas.journalState.recording": "Recording",
+  "schemas.journalState.file": "File",
+  "schemas.journalState.count": "Entries in the file",
+  "schemas.journalState.lastAt": "Last entry",
+  "schemas.journalState.error": "Error"
 }

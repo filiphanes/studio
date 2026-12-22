@@ -1,5 +1,5 @@
 /**
- * Lyrics backend over the LenVerse song library and setlists (config paths, LYRICS_ROOT override).
+ * Lyrics backend over the show's song library, files/lyrics/songs, and setlists, files/lyrics/lists.
  * Requests: lyrics/@search, suggest, lists, setlists, folders, folder, upload, rename, delete. Parameters:
  * lyrics/song|index|blank. Outputs: lyrics/current|live. Commands: lyrics/@command/next|prev|blank|clear.
  * Events: event/lyrics/error; event/lyrics/renamed { address: 'lyrics/song', from, to, folder } (a cue that loads the
@@ -9,8 +9,8 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { resolveWithin } from '../../sdk/node/files.js';
+import { detectFormat, readSong } from './format.js';
 
 const SONG_RE = /\.(txt|md|xml|json)$/i;
 const fold = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -24,20 +24,6 @@ const decode = (s) =>
     .replace(/&amp;/g, '&');
 const htmlToText = (s) => decode(s.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|h\d|li)>/gi, '\n').replace(/<[^>]+>/g, ''));
 const stripChords = (s) => s.replace(/\[[A-H][#b]?[^\]\s]{0,8}\]/g, '');
-
-/** Minimal fallback when LenVerse's format.mjs is unavailable: blank-line blocks with optional [NAME]. */
-const fallbackFormat = {
-  readSong: (raw) => ({
-    sections: raw
-      .split(/\n\s*\n/)
-      .map((block) => {
-        const m = block.match(/^\s*\[([^\]]*)\]\s*([\s\S]*)/);
-        return { name: m ? m[1].trim() : '', body: (m ? m[2] : block).trim() };
-      })
-      .filter((s) => s.body),
-  }),
-  detectFormat: (filename) => (/\.md$/i.test(filename) ? 'markdown' : 'text'),
-};
 
 function toSections(model) {
   const out = [];
@@ -59,21 +45,10 @@ function toSections(model) {
   return out;
 }
 
-export async function activate({ bus, kv, log, warn, config, env, params, events, createPresenter }) {
-  // Relative paths resolve against the hub's home (the project root, or the working directory of a single executable).
-  const projectRoot = path.resolve(env.STUDIO_HOME);
-  const root = path.resolve(projectRoot, env.LYRICS_ROOT || config.lenverseRoot || '../lenverse');
-  const songsDir = path.resolve(root, config.songsDir ?? 'songs');
-  const listDirs = (config.listDirs ?? ['var/list', 'lists']).map((d) => path.resolve(root, d));
-
-  let format = fallbackFormat;
-  try {
-    format = await import(pathToFileURL(path.resolve(root, config.formatModule ?? 'modules/song/format.mjs')).href);
-    log(`using LenVerse format.mjs from ${root}`);
-  } catch (err) {
-    warn(`LenVerse format.mjs not found (${err.message}); falling back to plain-text parsing`);
-  }
-  if (!fs.existsSync(songsDir)) warn(`songs directory not found: ${songsDir} (set config.lenverseRoot or LYRICS_ROOT)`);
+export async function activate({ bus, kv, log, warn, config, env, files, params, events, createPresenter }) {
+  const songsDir = files.path('songs');
+  const listsDir = files.path('lists');
+  for (const dir of [songsDir, listsDir]) await fsp.mkdir(dir, { recursive: true }); // a new show: empty, and watched
 
   // ── library index ──
   let library = []; // [{ path, title, folder, key, foldedTitle }]
@@ -111,8 +86,7 @@ export async function activate({ bus, kv, log, warn, config, env, params, events
 
   async function readModel(rel) {
     const raw = await fsp.readFile(safePath(rel), 'utf8');
-    const fmt = format.detectFormat(rel, raw);
-    return { fmt, model: format.readSong(raw, { filename: rel }) };
+    return { fmt: detectFormat(rel, raw), model: readSong(raw, { filename: rel }) };
   }
 
   async function buildIndex() {
@@ -169,35 +143,25 @@ export async function activate({ bus, kv, log, warn, config, env, params, events
     return [...titleHits, ...textHits].slice(0, limit).map(({ s, snippet }) => ({ path: s.path, title: s.title, folder: s.folder, ...(snippet ? { snippet } : {}) }));
   }
 
-  // ── setlists: LenVerse list files (one song path per line) ──
-  const listIdOf = (dir, file) => `${path.basename(dir)}/${file}`;
-
+  // ── setlists: text files with one song path per line ──
   async function readLists() {
     const lists = [];
-    for (const dir of listDirs) {
-      let files = [];
-      try {
-        files = (await fsp.readdir(dir)).filter((f) => f.endsWith('.txt') && !f.startsWith('.'));
-      } catch {
-        continue;
-      }
-      for (const f of files.sort()) {
-        const lines = (await fsp.readFile(path.join(dir, f), 'utf8').catch(() => ''))
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean);
-        const resolved = lines.filter((p) => byPath.has(p)).length;
-        // An empty file is a fresh setlist; a file whose lines are not songs (e.g. LenVerse's path.txt) is not a setlist.
-        if (lines.length && !resolved) continue;
-        lists.push({
-          id: listIdOf(dir, f),
-          name: f.replace(/\.txt$/, '').replace(/\.readonly$/, ''),
-          songs: lines.map((p) => {
-            const s = byPath.get(p);
-            return s ? { path: p, title: s.title, folder: s.folder } : { path: p, title: path.basename(p).replace(SONG_RE, ''), folder: path.dirname(p) };
-          }),
-        });
-      }
+    const names = (await fsp.readdir(listsDir).catch(() => [])).filter((f) => f.endsWith('.txt') && !f.startsWith('.'));
+    for (const f of names.sort()) {
+      const lines = (await fsp.readFile(path.join(listsDir, f), 'utf8').catch(() => ''))
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      // An empty file is a fresh setlist; a file whose lines are not songs is not a setlist.
+      if (lines.length && !lines.some((p) => byPath.has(p))) continue;
+      lists.push({
+        id: f,
+        name: f.replace(/\.txt$/, '').replace(/\.readonly$/, ''),
+        songs: lines.map((p) => {
+          const s = byPath.get(p);
+          return s ? { path: p, title: s.title, folder: s.folder } : { path: p, title: path.basename(p).replace(SONG_RE, ''), folder: path.dirname(p) };
+        }),
+      });
     }
     return lists;
   }
@@ -212,10 +176,11 @@ export async function activate({ bus, kv, log, warn, config, env, params, events
   let current = (await kv.get('lyrics/current').catch(() => null)) ?? null; // before the replay: read the storage
 
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  // The live verse as HTML in a file another program reads (`config.mirrorFile`; relative to the hub's home).
   const mirror = (live) => {
-    if (!config.mirrorToLenverse) return;
+    if (!config.mirrorFile) return;
     const html = live.blank || live.index < 0 ? '' : `<p>${live.text.split('\n').map(esc).join('<br>')}</p>`;
-    fsp.writeFile(path.resolve(root, 'var/song/verse.txt'), html).catch((err) => warn(`mirror failed: ${err.message}`));
+    fsp.writeFile(path.resolve(env.STUDIO_HOME, config.mirrorFile), html).catch((err) => warn(`mirror failed: ${err.message}`));
   };
 
   // `visible` is derived into the record, so a graphic can follow the output with the link `lyrics/live#visible`.
@@ -242,11 +207,23 @@ export async function activate({ bus, kv, log, warn, config, env, params, events
   }
 
   // lyrics/song: load (prepare) a song. Replayed at start only to restore a song that is not loaded yet.
-  params.on('lyrics/song', async (rel, { initial }) => {
-    if (typeof rel !== 'string' || !rel) return;
-    if (initial && current?.path === rel) return;
-    await load(rel);
-  });
+  params.on(
+    'lyrics/song',
+    async (rel, { initial }) => {
+      if (typeof rel !== 'string' || !rel) return;
+      if (initial && current?.path === rel) return;
+      await load(rel);
+    },
+    {
+      async check(rel) {
+        if (typeof rel !== 'string' || !rel) return;
+        const { model } = await readModel(rel).catch((err) => {
+          throw new Error(err.code === 'ENOENT' ? `no song ${rel}` : `cannot read ${rel} (${err.message})`);
+        });
+        if (!toSections(model).length) throw new Error(`${rel} has no verses`);
+      },
+    },
+  );
 
   // A song is framed by two empty slides, so the operator clears the screen before the first verse and after the
   // last one by stepping, like any verse: index -1 (the cleared state, the song stays loaded) and index `count`
@@ -316,7 +293,7 @@ export async function activate({ bus, kv, log, warn, config, env, params, events
     const abs = safePath(rel);
     let sections;
     try {
-      sections = toSections(format.readSong(text, { filename: rel }));
+      sections = toSections(readSong(text, { filename: rel }));
     } catch (err) {
       throw new Error(`cannot read the song (${err.message})`);
     }
@@ -412,7 +389,7 @@ export async function activate({ bus, kv, log, warn, config, env, params, events
     return { path: rel };
   }
 
-  // Reads over the LenVerse library: Zenoh endpoints of this backend's service.
+  // Reads over the library: Zenoh endpoints of this backend's service.
   const requests = {
     search: (d) => ({ results: search(d?.q, d?.limit != null ? Number(d.limit) : undefined), indexed: fullText.size, total: library.length }),
     // The shared suggestion contract (`x-ui.suggest` on lyrics/song): any form that edits a song autocompletes here.

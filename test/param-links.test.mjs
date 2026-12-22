@@ -1,10 +1,11 @@
 /**
- * Pure tests for public/param-links.js: parameter links are Logic functions, so their addresses, generated ids and
- * bodies must be exactly what the Logic backend accepts. The bag is exercised over an in-memory KV.
+ * Pure tests for public/param-links.js: parameter links are Logic rules, so their addresses, generated ids and
+ * records must be exactly what the Logic backend accepts. The bag is exercised over an in-memory KV.
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createParamLinks, parseParamLink } from '../public/param-links.js';
+import { compileRule, ruleProblems } from '../ext/logic/common.js';
 import { drives, linkRule, linkRuleId } from '../public/link-rule.js';
 
 test('addresses: a KV key, optionally with a dotted field path', () => {
@@ -18,44 +19,35 @@ test('addresses: a KV key, optionally with a dotted field path', () => {
   assert.equal(parseParamLink('a/b#c..d'), null);
 });
 
-/** Runs a link rule's code the way the Logic engine does: inp, out, state, now. */
-const runRule = (rule, inp) => {
-  const out = {};
-  new Function('inp', 'out', 'state', 'now', `'use strict';\n${rule.code}`)(inp, out, {}, 0);
-  return out;
-};
-
-test('a link is a stable function id and a rule in the engine format', () => {
+test('a link is a stable rule id and a rule Logic accepts', () => {
   const target = 'playout/main/layer/10/gate#openThreshold';
   assert.equal(linkRuleId(target), linkRuleId(target));
   assert.notEqual(linkRuleId(target), linkRuleId(`${target}x`));
   assert.match(linkRuleId(target), /^link-[0-9a-z]+$/);
 
-  const plain = linkRule('media/background/volume', 'media/program/volume');
-  assert.deepEqual(plain.in, { src: 'media/program/volume' });
-  assert.deepEqual(plain.out, { dst: 'media/background/volume' });
-  assert.deepEqual(runRule(plain, { src: 0.5 }), { dst: 0.5 });
-
-  // A source path is read; a target path merges into the record (read as `cur`), keeping everything else.
-  const field = linkRule(target, 'media/program/live#level.db');
-  assert.deepEqual(field.in, { src: 'media/program/live', cur: 'playout/main/layer/10/gate' });
-  assert.deepEqual(field.out, { dst: 'playout/main/layer/10/gate' });
-  assert.deepEqual(field.link, { target, source: 'media/program/live#level.db' });
-  const cur = Object.freeze({ openThreshold: -40, close: -50 });
-  assert.deepEqual(runRule(field, { src: { level: { db: -12 } }, cur }), { dst: { openThreshold: -12, close: -50 } });
-  assert.deepEqual(runRule(field, { src: { level: {} }, cur }), {}, 'a missing source field writes nothing');
-  assert.deepEqual(runRule(linkRule('a/b#x.y.z', 'c/d'), { src: 1, cur: { x: { k: 2 } } }), { dst: { x: { k: 2, y: { z: 1 } } } });
+  const link = linkRule(target, 'media/program/live#level.db');
+  assert.deepEqual(ruleProblems(link), []);
+  assert.deepEqual(link.link, { target, source: 'media/program/live#level.db' });
+  const plan = compileRule(link);
+  const written = (live) => plan.writes(plan.results(plan.read((key) => ({ 'media/program/live': live })[key])));
+  assert.deepEqual(plan.targets, [{ to: target, key: 'playout/main/layer/10/gate', path: 'openThreshold', kind: 'kv' }]);
+  assert.deepEqual(written({ level: { db: -12 } }), [-12]);
+  assert.deepEqual(written({ level: {} }), [undefined], 'a missing source field writes nothing');
   assert.equal(linkRule('a/*', 'c/d'), null);
 });
 
-test('a function drives a parameter when it writes its key; a link only its own target', () => {
-  assert.equal(drives({ out: { o: 'probe/rec' } }, 'probe/rec#gate.open'), true);
-  assert.equal(drives({ out: { o: 'probe/other' } }, 'probe/rec'), false);
+test('a rule drives a parameter while it follows something; a link only its own target', () => {
+  const writes = (to, more = {}) => ({ in: {}, then: [{ to, value: 1 }], ...more });
+  assert.equal(drives(writes('probe/rec'), 'probe/rec#gate.open'), true);
+  assert.equal(drives(writes('probe/rec#gate'), 'probe/rec#gate.open'), true);
+  assert.equal(drives(writes('probe/rec#gate.close'), 'probe/rec#gate.open'), false);
+  assert.equal(drives(writes('probe/other'), 'probe/rec'), false);
+  assert.equal(drives(writes('probe/rec', { once: true }), 'probe/rec'), false, 'a rule that acts once leaves the parameter free');
   assert.equal(drives(linkRule('probe/rec#gate.close', 'x/y'), 'probe/rec#gate.open'), false);
   assert.equal(drives(linkRule('probe/rec#gate.open', 'x/y'), 'probe/rec#gate.open'), true);
 });
 
-test('the bag writes and reads the generated function and lists other functions as drivers', async () => {
+test('the bag writes and reads the generated rule and lists other rules as drivers', async () => {
   const store = new Map();
   const watchers = [];
   const kv = {
@@ -82,11 +74,11 @@ test('the bag writes and reads the generated function and lists other functions 
   await bag.set('probe/src#level.db');
   const rule = store.get(`logic/rule/${linkRuleId(target)}`);
   assert.deepEqual(rule.link, { target, source: 'probe/src#level.db' });
-  assert.deepEqual(rule.out, { dst: 'probe/rec' });
+  assert.deepEqual(rule.then, [{ to: target, from: 'src' }]);
   assert.equal(bag.get(), 'probe/src#level.db');
-  assert.deepEqual(bag.drivers(), [], 'the link is not also listed as a function');
+  assert.deepEqual(bag.drivers(), [], 'the link is not also listed as a driver');
 
-  await kv.put('logic/rule/mine', { name: 'Mine', enabled: true, in: {}, out: { r: 'probe/rec' }, code: 'out.r = {};' });
+  await kv.put('logic/rule/mine', { name: 'Mine', enabled: true, in: {}, then: [{ to: 'probe/rec', value: {} }] });
   assert.deepEqual(bag.drivers(), [{ id: 'mine', name: 'Mine', enabled: true }]);
 
   await bag.set(null);

@@ -74,8 +74,6 @@ export async function crashableHub({ extDir, env = {}, home } = {}) {
           STUDIO_HOME: home,
           STUDIO_NAME: NAME,
           ...(extDir ? { STUDIO_EXT_DIR: extDir } : {}),
-          LYRICS_ROOT: path.join(home, 'lenverse'),
-          BIBLE_ROOT: path.join(home, 'bible'),
           ...env,
         },
         stdio: ['ignore', 'pipe', 'pipe'],

@@ -4,7 +4,7 @@
  * REFERENCE: type "Jn 3,16-18" or "1 Kor 13" and press Enter to go live, or click verses.
  *   Shift+click extends the selection into a range; Alt+click selects without going live.
  *   Shift+Enter (or +) puts what is typed into the Rundown instead: "Jn 3,16-18; Rim 8,28" is one cue per passage.
- * WORDS: full-text search through web-overlays' prebuilt binary index.
+ * WORDS: full-text search in the translation.
  * Keys (panel focused, outside inputs): → ↓ Space next · ← ↑ previous · B blank · Esc clear.
  */
 export const icon = 'bible'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)

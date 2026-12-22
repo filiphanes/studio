@@ -21,5 +21,20 @@
   "schemas.message.text": "Text",
   "schemas.message.author": "Autor",
   "schemas.message.station": "Stanica",
-  "schemas.message.time": "Čas"
+  "schemas.message.time": "Čas",
+  "chat.seenBy": "Videli: {names}",
+  "commands.seen": "Označiť správy ako videné",
+  "commands.seen.description": "Oznámiť odosielateľom, že táto stanica ich správy videla.",
+  "contributes.shell.notice.message": "Správa chatu",
+  "schemas.message.seen": "Videli",
+  "chat.to": "Poslať komu",
+  "chat.everyone": "Všetci",
+  "chat.presets": "Správy jedným ťuknutím",
+  "chat.nobody": "Túto úlohu nemá nikto online",
+  "chat.nobodyYet": "Úlohu {role} teraz nemá nikto online. Kto ju prevezme do desiatich minút, správu uvidí.",
+  "preset.standby": "Pripraviť",
+  "preset.go": "Teraz",
+  "preset.problem": "Problém",
+  "schemas.message.to": "Pre úlohu",
+  "schemas.message.level": "Úroveň"
 }

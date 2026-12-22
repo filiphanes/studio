@@ -70,8 +70,6 @@ async function startAgent(t, name, env = {}) {
       STUDIO_FILES_DIR: files,
       STUDIO_NAMESPACE: NAMESPACE,
       STUDIO_NAME: name,
-      LYRICS_ROOT: path.join(home, 'lenverse'),
-      BIBLE_ROOT: path.join(home, 'bible'),
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],

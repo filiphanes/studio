@@ -36,14 +36,13 @@ async function startHub({ seed } = {}) {
   if (seed) {
     await writeState(home, seed);
   }
-  const lenverse = path.join(home, 'lenverse');
+  const lyrics = path.join(home, 'files', 'lyrics');
   await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
   await fsp.cp(path.join(ROOT, 'files', 'ograf', 'graphics'), path.join(home, 'files', 'ograf', 'graphics'), { recursive: true });
   await fsp.cp(path.join(ROOT, 'files', 'ograf', 'paper-shaders'), path.join(home, 'files', 'ograf', 'paper-shaders'), { recursive: true });
-  await fsp.mkdir(path.join(lenverse, 'songs', 'Test'), { recursive: true });
-  await fsp.mkdir(path.join(lenverse, 'var', 'list'), { recursive: true });
+  await fsp.mkdir(path.join(lyrics, 'songs', 'Test'), { recursive: true });
   await fsp.writeFile(
-    path.join(lenverse, 'songs', 'Test', 'workflow.txt'),
+    path.join(lyrics, 'songs', 'Test', 'workflow.txt'),
     ['[Verse 1]', 'FIRST VERSE', '', '[Verse 2]', 'SECOND VERSE', '', '[Verse 3]', 'THIRD VERSE', '', '[Verse 4]', 'FOURTH VERSE', '', '[Verse 5]', 'FIFTH VERSE', ''].join('\n'),
   );
   const PORT = await freePort();
@@ -59,8 +58,6 @@ async function startHub({ seed } = {}) {
       STUDIO_MDNS: '0', STUDIO_DOMAINS: 'probe',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
-      LYRICS_ROOT: lenverse,
-      BIBLE_ROOT: path.join(home, 'bible'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -578,13 +575,10 @@ test('parameter writes take a graphic, move and stop it', { timeout: 60_000 }, a
   await bus.kv.put('ograf/main/clip/layer', 5000);
   await until(async () => (await byKey('clip'))?.layer === 999, { what: 'clamped layer' });
 
-  // An unknown graphic is reported as an event; no source appears and the hub stays up.
-  const errors = [];
-  const offEvents = bus.subscribe('event/ograf/error', (e) => errors.push(e));
-  t.after(offEvents);
+  // An unknown graphic is refused, and so is one for an unknown renderer; no source appears and the hub stays up.
   const before = (await sources()).length;
-  await bus.kv.put('ograf/main/nope/graphic', 'nope');
-  await until(() => errors.some((e) => e.level === 'error' && /nope/.test(e.message) && e.address === 'ograf/main/nope/graphic'), { what: 'unknown graphic event' });
+  await assert.rejects(bus.kv.put('ograf/main/nope/graphic', 'nope'), /Graphic "nope" not found/);
+  await assert.rejects(bus.kv.put('ograf/nope/clip/graphic', 'text'), /Renderer "nope" not found/);
   assert.equal((await sources()).length, before);
 
   // Deleting the graphic key clears the source.

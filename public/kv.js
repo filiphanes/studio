@@ -36,13 +36,18 @@
  *
  * A watch is a subscriber on the pattern plus a get from the storage, merged by timestamp: one per pattern per
  * client, shared by every watcher of that pattern. After a reconnect it reads the storage again and reports keys
- * deleted meanwhile.
+ * deleted meanwhile. A key missing from a hub it has just met (a restarted one, or another machine's) is not a
+ * deleted one: what is not saved (a status, a meter) is back once its owner has written it again. It keeps its value
+ * for ABSENT_GRACE, and only then, if it is still missing, is reported deleted.
  */
 import { ConsolidationMode, SampleKind, Timestamp, ZenohId } from './zenoh.js';
 import { decode, decodeSample, encodeJSON, JSON_ENCODING } from './payload.js';
 import { qos } from './qos.js';
 import { chunks, isStateKey, isValidKey, matchKey, ownerOf, setKey } from './keyexpr.js';
 import { newerRevision } from './revision.js';
+
+/** How long after meeting a hub a key it does not have keeps its value (every owner reconnects and rewrites sooner). */
+const ABSENT_GRACE = 10_000;
 
 const revisionOf = (ts) => (ts ? ts.getNtp64().toString() : '');
 const NTP_FRAC = 2 ** 32;
@@ -94,13 +99,15 @@ export class Kv {
     // `lead=<zid>`, which an output node checks against the current leader of the value's owner (fencing).
     this.lead = null;
     this._session = null;
+    this._hub = null; // the hub process last attached to (its router's zid)
     this._sets = new Map(); // key → { value, dirty, promise }: latest-wins writes in flight
     this._writes = new Set(); // every put and delete in flight (settled() waits for them)
   }
 
-  /** Connected: (re)start every watch on this session. */
-  attach(session) {
+  /** Connected: (re)start every watch on this session. `hub` names the hub process behind it. */
+  attach(session, hub = this._hub) {
     this._session = session;
+    this._hub = hub;
     for (const w of this._watches.values()) this._startWatch(w);
   }
 
@@ -336,7 +343,7 @@ export class Kv {
     let w = this._watches.get(pattern);
     if (!w) {
       // known: key → revision this watch last reported, so a resync reports only what changed
-      w = { pattern, listeners: new Set(), ready: false, everReady: false, gen: 0, sub: null, known: new Map() };
+      w = { pattern, listeners: new Set(), ready: false, everReady: false, hub: null, gen: 0, sub: null, known: new Map() };
       this._watches.set(pattern, w);
       if (this._session) this._startWatch(w);
     }
@@ -397,6 +404,7 @@ export class Kv {
 
   _stopWatch(w) {
     w.gen++;
+    clearTimeout(w.absentTimer);
     const sub = w.sub;
     w.sub = null;
     sub?.undeclare().catch(() => {});
@@ -484,20 +492,40 @@ export class Kv {
 
   _watchReady(w, present) {
     if (w.ready) return;
-    // After a resync, keys of this pattern that vanished without a trace are reported deleted.
-    if (w.everReady) {
-      for (const key of [...w.known.keys()]) {
-        if (present.has(key)) continue;
-        w.known.delete(key);
-        this.cache.delete(key);
-        for (const l of w.listeners) this._notify(l, key, undefined, { operation: 'DEL', initial: !l.ready });
-      }
-    }
+    // After a resync, keys of this pattern that vanished without a trace are reported deleted (a new hub's: later).
+    const absent = w.everReady ? [...w.known].filter(([key]) => !present.has(key)) : [];
+    if (absent.length && w.hub !== this._hub) w.absentTimer = setTimeout(() => this._dropAbsent(w, absent), ABSENT_GRACE);
+    else this._gone(w, absent);
     w.ready = true;
     w.everReady = true;
     for (const l of w.listeners) {
       l.ready = true;
       l.resolveReady();
+    }
+  }
+
+  /** The grace is over: of the keys the new hub did not have, those it still does not have are gone. */
+  async _dropAbsent(w, absent) {
+    const gen = w.gen;
+    try {
+      const present = new Set((await this._read(w.pattern)).map(({ key }) => key));
+      if (gen === w.gen) this._gone(w, absent.filter(([key]) => !present.has(key)));
+    } catch {
+      if (gen === w.gen) w.absentTimer = setTimeout(() => this._dropAbsent(w, absent), 2000);
+    }
+  }
+
+  /**
+   * Report keys deleted without a sample of it: `[key, the revision last reported]`, unless it was written since.
+   * From here on, a key missing from this hub is a deleted one.
+   */
+  _gone(w, keys) {
+    w.hub = this._hub;
+    for (const [key, revision] of keys) {
+      if (w.known.get(key) !== revision) continue;
+      w.known.delete(key);
+      this.cache.delete(key);
+      for (const l of w.listeners) this._notify(l, key, undefined, { operation: 'DEL', initial: !l.ready });
     }
   }
 }

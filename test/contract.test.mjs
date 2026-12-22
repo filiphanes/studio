@@ -2,7 +2,7 @@
  * The node contract (docs/MESH.md "Node contract"), checked the same way against each kind of owner: a Node backend
  * (sdk/node), gst-host (Rust) and dmx-host (C), with the agent's own services beside them. Each answers a set request
  * with `{ ok, value, revision }` (a string revision, a new one on every accepted set, the same value again too), takes
- * `delete`, `merge`, `create`, `lead` and `startAt` and refuses any other parameter (`unsupported`), and refuses with the codes
+ * `delete`, `merge`, `create`, `check`, `lead` and `startAt` and refuses any other parameter (`unsupported`), and refuses with the codes
  * of public/codes.js as strings. Each holds its leadership token `lead/<address>/<rank>/<zid>`.
  *
  *   cargo dist && node ext/gst/install.mjs && node ext/dmx/install.mjs && node --test test/contract.test.mjs
@@ -151,6 +151,16 @@ async function conforms(bus, o) {
   await refused(raw(o.merged, 'frobnicate'), 'unsupported', `${o.key}?frobnicate`);
   await refused(raw(null, 'delete;merge'), 'invalid', `${o.key}?delete;merge`);
 
+  // check: what would be answered, with nothing applied or written.
+  const stored = await bus.kv.fetchEntry(o.key);
+  assert.deepEqual(await raw(o.value, 'check'), { ok: true, value: o.value, revision: null }, `${o.key}?check`);
+  assert.deepEqual(await raw(o.patch, 'merge;check'), { ok: true, value: o.merged, revision: null }, `${o.key}?merge;check`);
+  assert.deepEqual(await raw(null, 'delete;check'), { ok: true, value: null, revision: null }, `${o.key}?delete;check`);
+  await refused(raw(o.value, 'create;check'), 'exists', `${o.key}?create;check`);
+  await refused(bus.request(`set/${o.bad[0]}`, o.bad[1], { parameters: 'check' }), 'invalid', `${o.bad[0]}?check`);
+  await refused(bus.request(`set/${o.readOnly}`, { x: 1 }, { parameters: 'check' }), 'read-only', `${o.readOnly}?check`);
+  assert.deepEqual(await bus.kv.fetchEntry(o.key), stored, `${o.key}: a check writes nothing`);
+
   // startAt: applied at that instant of the show clock and answered then; requests of one instant in arrival order.
   const at = bus.now() + 400;
   const held = [set(o.value, { startAt: at }), set(o.patch, { merge: true, startAt: at })].map((p) => p.then((r) => ({ ...r, at: bus.now() })));
@@ -174,6 +184,7 @@ async function conforms(bus, o) {
   if (o.command) {
     const run = (parameters) => bus.request(o.command, o.commandArg ?? null, parameters ? { parameters } : undefined);
     await run();
+    assert.equal(await run('check'), null, `${o.command}?check`);
     await refused(run('startAt=soon'), 'invalid', `${o.command}?startAt=soon`);
     await refused(run('expect=1'), 'unsupported', `${o.command}?expect`);
   }

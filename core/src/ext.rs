@@ -19,7 +19,11 @@
 //! (data/run/<id>.out.log, .err.log), not to pipes that would die with the agent. A backend holds the token
 //! run/<agent>/<id>/<pid> while it runs, and that token is the only "already running" signal: an agent starts a
 //! backend only when no token of its own for it appears (`adopt`). After an agent that did not stop cleanly (data/run/
-//! running is still there), it first gives its backends RECONNECT_WAIT to reconnect.
+//! running is still there), it first gives its backends RECONNECT_WAIT to reconnect, unless the machine has restarted
+//! since: then none is left.
+//!
+//! The start has two halves: `prepare` puts every extension's saved state back, then `start` launches or adopts the
+//! backends. In between the hub announces its state (hub.rs), so no client waits for a slow or dead backend to see it.
 use crate::config::Config;
 use crate::events::{self, Event};
 use crate::kv::Kv;
@@ -52,7 +56,8 @@ const ADOPT_GRACE: Duration = Duration::from_secs(20);
 /// starts fresh ones: a client's reconnect backoff tops out at about 10 s.
 const RECONNECT_WAIT: Duration = Duration::from_secs(12);
 
-/// data/run/<this file> exists while the agent runs: found at start, the last run ended without stopping its backends.
+/// data/run/<this file> exists while the agent runs, and names the boot of the machine it runs in (empty where that is
+/// unknown): found at start, the last run ended without stopping its backends.
 const RUNNING_FILE: &str = "running";
 /// A backend's log file is emptied once the agent has read this much of it.
 const LOG_LIMIT: u64 = 16 * 1024 * 1024;
@@ -132,6 +137,12 @@ pub struct Manager {
     me: Weak<Manager>,
 }
 
+/// Whether a backend of the run that left `marker` (RUNNING_FILE) behind can still be up: not when the machine has
+/// booted since. Where the boot is unknown, it can.
+fn may_have_survived(marker: &str, boot: Option<&str>) -> bool {
+    boot.is_none_or(|boot| marker.trim() == boot)
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
@@ -193,7 +204,9 @@ impl Manager {
         self.has_extension(id) || self.catalog.is_admitted(id)
     }
 
-    pub async fn init(&self) -> anyhow::Result<()> {
+    /// The first half of the start: follows what the manager reacts to, reads the extensions folder and puts every
+    /// extension's saved state back, starting nothing. The hub announces its state only then (hub.rs).
+    pub async fn prepare(&self) -> anyhow::Result<Vec<Arc<Ext>>> {
         std::fs::create_dir_all(&self.cfg.ext_dir)?;
         // Readiness: a backend declares its service token svc/<id>/<zid> once activated; it goes with its session.
         // Other services (the hub's own, browser pages) name no extension and are ignored.
@@ -222,7 +235,15 @@ impl Manager {
         // The enable switches are followed before the scan reads them: a write during the scan is either read by
         // the extension's apply or delivered here, never lost between the two (the watch has no initial values).
         self.watch_config().await;
-        self.scan(false).await;
+        Ok(self.discover().await)
+    }
+
+    /// The second half of the start, once the hub has said that its state is back (hub.rs): what `prepare` found
+    /// starts, or is adopted, which can wait RECONNECT_WAIT for a backend of the last run.
+    pub async fn start(&self, found: Vec<Arc<Ext>>) -> anyhow::Result<()> {
+        for ext in found {
+            self.apply(&ext, false).await;
+        }
         self.watch_dev().await;
         let me = self.me.clone();
         if let Some(t) = crate::watch::spawn(self.cfg.ext_dir.clone(), self.cfg.watch_every, self.dev.clone(), move |changes| {
@@ -433,7 +454,16 @@ impl Manager {
 
     // ───────────────────────── discovery and the enable/disable steps ─────────────────────────
 
+    /// Reads the extensions folder again and brings every extension to its wanted state.
     pub async fn scan(&self, restart: bool) {
+        for ext in self.discover().await {
+            self.apply(&ext, restart).await;
+        }
+    }
+
+    /// Reads the extensions folder: stops and removes what is gone, and puts the saved state of every extension back
+    /// (`bring_back`) before any of them is applied. Returns them in id order.
+    async fn discover(&self) -> Vec<Arc<Ext>> {
         let _g = self.scan_lock.lock().await;
         let mut found: HashMap<String, bool> = HashMap::new();
         let mut entries: Vec<_> = std::fs::read_dir(&self.cfg.ext_dir).map(|r| r.flatten().collect()).unwrap_or_else(|e| {
@@ -521,9 +551,27 @@ impl Manager {
         if !self.cfg.remote() {
             self.domains.ensure_all(all.iter().map(|e| e.id.clone())).await;
         }
-        for ext in all {
-            self.apply(&ext, restart).await;
+        futures::future::join_all(all.iter().map(|ext| async move {
+            self.bring_back(ext).await;
+            self.write_catalog(ext).await; // what is installed here, before the catalog sorts its records (catalog.rs start)
+        }))
+        .await;
+        all
+    }
+
+    /// An extension's storage, then its saved keys back into it: before its backend starts, and also for a disabled
+    /// one, whose state stays visible in KV, cues and links. An agent at a remote site (docs/MESH.md "Sites") holds
+    /// operators only: no storage and no saved state here.
+    async fn bring_back(&self, ext: &Ext) {
+        if self.cfg.remote() {
+            return;
         }
+        let ephemeral = ext.st.lock().unwrap().manifest.ephemeral_patterns(&ext.id);
+        if let Err(e) = self.domains.ensure(&ext.id).await {
+            error!("extension {}: {e}", ext.id);
+        }
+        self.pers.register(&ext.id, ephemeral);
+        self.pers.restore(&ext.id).await;
     }
 
     async fn config_enabled(&self, id: &str) -> Option<bool> {
@@ -542,24 +590,15 @@ impl Manager {
         st.enabled
     }
 
-    /// Brings an extension to its wanted state. Every known extension's saved keys are restored first (a disabled
-    /// one's state stays visible in KV, cues and links); an enabled one then gets its backend started.
+    /// Brings an extension to its wanted state: an enabled one gets its backend started. Its saved keys are back
+    /// already (`bring_back`).
     pub async fn apply(&self, ext: &Arc<Ext>, restart: bool) {
         let _op = ext.op.lock().await;
         if *self.shutting_down.lock().unwrap() {
             return;
         }
         let man = ext.st.lock().unwrap().manifest.clone();
-        // Its domain's storage first: its saved keys go back into it, and its backend writes there. An agent at a
-        // remote site (docs/MESH.md "Sites") holds operators only: no storage, no saved state and no backend here.
-        let remote = self.cfg.remote();
-        if !remote {
-            if let Err(e) = self.domains.ensure(&ext.id).await {
-                error!("extension {}: {e}", ext.id);
-            }
-            self.pers.register(&ext.id, man.ephemeral_patterns(&ext.id));
-            self.pers.restore(&ext.id).await;
-        }
+        let remote = self.cfg.remote(); // an agent at a remote site launches nothing (docs/MESH.md "Sites")
         for issue in man.declaration_issues(&ext.id) {
             warn!("extension {}: {issue}", ext.id);
         }
@@ -797,6 +836,7 @@ impl Manager {
             s.reset_backoff();
         }
         info!("extension {id} reloaded (rev {rev})");
+        self.bring_back(&ext).await; // the new manifest may persist other keys
         self.apply(&ext, true).await;
         Ok(())
     }
@@ -1024,18 +1064,24 @@ impl Manager {
 
     /// Follows this agent's run tokens, run/<agent>/<id>/<pid>, from before the first start: a backend that outlived
     /// the last run reconnects and declares its token again. The running file says whether the last run stopped
-    /// cleanly; if not, a start first waits up to RECONNECT_WAIT for such a backend (`adopt`).
+    /// cleanly, and in which boot of the machine it ran; if it did not, a start first waits up to RECONNECT_WAIT for such
+    /// a backend (`adopt`), unless the machine has restarted since.
     async fn follow_run_tokens(&self) -> anyhow::Result<()> {
         if self.cfg.remote() {
             return Ok(());
         }
         let _ = std::fs::create_dir_all(self.run_dir());
         let marker = self.run_dir().join(RUNNING_FILE);
-        if marker.exists() {
-            info!("the last run did not stop cleanly: waiting up to {}s for its backends to reconnect", RECONNECT_WAIT.as_secs());
-            *self.recover_until.lock().unwrap() = Some(tokio::time::Instant::now() + RECONNECT_WAIT);
+        let boot = crate::supervisor::boot_id();
+        if let Ok(last) = std::fs::read_to_string(&marker) {
+            if may_have_survived(&last, boot.as_deref()) {
+                info!("the last run did not stop cleanly: waiting up to {}s for its backends to reconnect", RECONNECT_WAIT.as_secs());
+                *self.recover_until.lock().unwrap() = Some(tokio::time::Instant::now() + RECONNECT_WAIT);
+            } else {
+                info!("the last run did not stop cleanly, but the machine restarted since the last run: none of its backends is left to wait for");
+            }
         }
-        if let Err(e) = std::fs::write(&marker, std::process::id().to_string()) {
+        if let Err(e) = std::fs::write(&marker, boot.unwrap_or_default()) {
             warn!("could not write {}: {e} (a crash will not wait for the backends it leaves running)", marker.display());
         }
         let me = self.me.clone();
@@ -1364,5 +1410,18 @@ impl Tail {
     fn stop(self, ext: &Ext) {
         self.handle.abort();
         while Tail::read(ext, &self.path, self.stderr, &self.offset, true) {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::may_have_survived;
+
+    #[test]
+    fn a_backend_survives_a_crash_but_not_a_boot() {
+        assert!(may_have_survived("boot-a\n", Some("boot-a")));
+        assert!(!may_have_survived("boot-a", Some("boot-b")), "the machine restarted");
+        assert!(!may_have_survived("", Some("boot-b")), "a marker that names no boot is not this one's");
+        assert!(may_have_survived("", None), "an unknown boot: wait");
     }
 }

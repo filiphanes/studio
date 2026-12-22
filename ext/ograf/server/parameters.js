@@ -8,7 +8,7 @@ import { parseLink } from '../../../public/link.js';
 
 export function createParameters(ctx, og) {
   const { warn } = ctx;
-  const { bump, clear, inflight, jsonOf, linkChanged, load, move, play, publish, renderers, setSourceLink, setTransform, setVisible, stop, update, written } = og;
+  const { bump, clear, getGraphic, getRenderer, inflight, jsonOf, linkChanged, load, move, play, publish, renderers, setSourceLink, setTransform, setVisible, stop, update, written } = og;
 
   // ───────────────────────── parameters (KV writes from any client) ─────────────────────────
   // A write is a take: graphic loads, playing true plays from the first step, data fields update the graphic.
@@ -112,7 +112,17 @@ export function createParameters(ctx, og) {
     }
   }
 
-  ctx.params.on('ograf/*/*/*/**', async (value, meta) => {
+  // What cannot work whatever is on air: a renderer that is not there, a graphic the library does not have. (A source
+  // that is not loaded is no such case: a cue may load it first.)
+  const check = async (value, { key, own, deleted }) => {
+    if (own || deleted) return;
+    await booted;
+    const [, rid, , kind] = key.split('/');
+    getRenderer(rid);
+    if (kind === 'graphic') getGraphic(String(value));
+  };
+
+  const onParam = async (value, meta) => {
     const { key } = meta;
     if (meta.initial) {
       if (value !== undefined) {
@@ -129,8 +139,8 @@ export function createParameters(ctx, og) {
     else written.set(key, json);
     await booted;
     applyParam(key, value);
-  });
-
+  };
+  ctx.params.on('ograf/*/*/*/**', onParam, { check });
 
   const markBooted = () => bootedResolve();
 

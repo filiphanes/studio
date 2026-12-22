@@ -3,13 +3,14 @@
  *
  * Each browser tab holds a Zenoh liveliness token while it is connected:
  *
- *   presence/<layout id>/<client id>/~<the operator's name, URI-encoded>
+ *   presence/<layout id>/<client id>/~<the operator's name, URI-encoded>/~<their roles, comma-separated>
  *
  * The router drops a token the moment its tab disconnects (closed, crashed, offline), so the list needs no
- * heartbeats and no cleanup; a rename or a layout switch replaces the token. Names live in localStorage; the
+ * heartbeats and no cleanup; a rename, a role change or a layout switch replaces the token. Names live in localStorage; the
  * client id is per tab (sessionStorage).
  */
 import { hubNow } from './util.js';
+import { cleanRoles, onStationRoles, stationRoles } from './station.js';
 
 const PREFIX = 'presence/';
 const NAME_KEY = 'studio.name';
@@ -53,22 +54,55 @@ const id = () => {
   return (uuid ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`).replace(/[^a-z0-9-]/gi, '');
 };
 
-/** presence/<layout>/<client>/~<name> → { layout, id, name }, or null for another shape. */
+/** presence/<layout>/<client>/~<name>/~<roles> → { layout, id, name, roles }, or null for another shape. */
 export function parsePresenceKey(key) {
   const parts = key.split('/');
-  if (parts.length !== 4 || parts[0] !== 'presence' || !parts[3].startsWith('~')) return null;
+  if (parts.length !== 5 || parts[0] !== 'presence' || !parts[3].startsWith('~') || !parts[4].startsWith('~')) return null;
   let name;
   try {
     name = decodeURIComponent(parts[3].slice(1));
   } catch {
     name = parts[3].slice(1);
   }
-  return { layout: parts[1], id: parts[2], name };
+  return { layout: parts[1], id: parts[2], name, roles: cleanRoles(parts[4].slice(1).split(',')) };
 }
 
 // encodeURIComponent leaves `*` as it is, and a `*` inside a key chunk is not a valid Zenoh key ("Ann *").
 const encodeName = (name) => encodeURIComponent(name).replace(/\*/g, '%2A');
-export const presenceKey = (layout, client, name) => `${PREFIX}${layout}/${client}/~${encodeName(name)}`;
+export const presenceKey = (layout, client, name, roles = []) => `${PREFIX}${layout}/${client}/~${encodeName(name)}/~${roles.join(',')}`;
+
+/**
+ * Who does what in the whole show, on any layout: fn(Map role → names of the other operators who have it), now and
+ * after every change. This tab is left out. Returns the disposer.
+ */
+export function followRoles(bus, fn) {
+  const me = read(session, CLIENT_KEY);
+  const online = new Map(); // token key → { name, roles }
+  let queued = false;
+  let stopped = false;
+  const emit = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      if (stopped) return;
+      const out = new Map();
+      for (const { name, roles } of online.values()) for (const role of roles) out.set(role, [...(out.get(role) ?? []), name]);
+      fn(out);
+    });
+  };
+  const off = bus.alive(`${PREFIX}**`, (key, alive) => {
+    const p = alive ? parsePresenceKey(key) : null;
+    if (p && p.id !== me) online.set(key, p);
+    else if (!online.delete(key)) return;
+    emit();
+  });
+  emit();
+  return () => {
+    stopped = true;
+    off();
+  };
+}
 
 export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) ?? '', onChange = () => {} } = {}) {
   let currentLayout = String(layout ?? '');
@@ -79,7 +113,7 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
     write(session, CLIENT_KEY, clientId);
   }
 
-  const entries = new Map(); // token key → { key, id, layout, name, updated }
+  const entries = new Map(); // token key → { key, id, layout, name, roles, updated }
   const now = () => hubNow(bus);
   let started = false;
   let queued = false;
@@ -96,7 +130,7 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
 
   /** Hold the token for the current layout and name (an empty name is still a presence: "unnamed"). */
   const declare = () => {
-    const key = started && currentLayout ? presenceKey(currentLayout, clientId, currentName) : null;
+    const key = started && currentLayout ? presenceKey(currentLayout, clientId, currentName, stationRoles()) : null;
     if (token?.key === key) return;
     token?.undeclare();
     token = null;
@@ -150,11 +184,12 @@ export function createPresence({ bus, layout = '', name = read(local, NAME_KEY) 
         }
         const p = parsePresenceKey(key);
         if (!p || !p.layout || !p.id) return;
-        entries.set(key, { key, id: p.id, layout: p.layout, name: p.name, updated: now() });
+        entries.set(key, { key, id: p.id, layout: p.layout, name: p.name, roles: p.roles, updated: now() });
         emit();
       });
       declare();
       addEventListener('storage', storage);
+      onStationRoles(() => (declare(), emit()));
       emit();
     },
   };

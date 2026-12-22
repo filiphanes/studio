@@ -12,7 +12,7 @@ import { BusClient } from '../public/bus-client.js';
 import { cdp, freePort, until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const BIBLE = path.resolve(process.env.BIBLE_ROOT ?? path.join(ROOT, '..', 'web-overlays'));
+const BIBLE = path.join(ROOT, 'files', 'bible'); // this checkout's translations (not in git), read only
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
@@ -26,10 +26,11 @@ const CHROME =
 
 async function startHub() {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-tally-'));
-  await fsp.mkdir(path.join(home, 'lenverse', 'songs', 'test'), { recursive: true });
+  await fsp.mkdir(path.join(home, 'files', 'lyrics', 'songs', 'test'), { recursive: true });
   // Two songs with two sections each: one is on air while the other is loaded into the panel.
-  await fsp.writeFile(path.join(home, 'lenverse', 'songs', 'test', 'one.txt'), 'Amazing grace\nhow sweet the sound\n\nTwas grace that taught\nmy heart to fear\n');
-  await fsp.writeFile(path.join(home, 'lenverse', 'songs', 'test', 'two.txt'), 'Great is thy faithfulness\n\nMorning by morning\nnew mercies I see\n');
+  await fsp.writeFile(path.join(home, 'files', 'lyrics', 'songs', 'test', 'one.txt'), 'Amazing grace\nhow sweet the sound\n\nTwas grace that taught\nmy heart to fear\n');
+  await fsp.writeFile(path.join(home, 'files', 'lyrics', 'songs', 'test', 'two.txt'), 'Great is thy faithfulness\n\nMorning by morning\nnew mercies I see\n');
+  if (fs.existsSync(BIBLE)) await fsp.symlink(BIBLE, path.join(home, 'files', 'bible'), 'junction');
   const PORT = await freePort();
   let log = '';
   const hub = spawn(BIN, [], {
@@ -43,8 +44,6 @@ async function startHub() {
       STUDIO_MDNS: '0',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
-      LYRICS_ROOT: path.join(home, 'lenverse'),
-      BIBLE_ROOT: BIBLE,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -152,8 +151,8 @@ test(
     assert.deepEqual(page.errors(), []);
 
     // ── Bible: John 3:16 is live, then John 1 is browsed ──
-    if (!fs.existsSync(path.join(BIBLE, 'static', 'bible'))) {
-      console.log('(skipped the Bible tally: web-overlays Bible data not found)');
+    if (!fs.existsSync(BIBLE)) {
+      console.log('(skipped the Bible tally: no translations in files/bible)');
       page.close();
       return;
     }

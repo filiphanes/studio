@@ -52,6 +52,10 @@
  *           rundown/@continue { address, value? } → { advanced } — a presenter at the end of what a cue gave it (the
  *           last page of a Bible passage, then NEXT) asks the show to go on: GO, but only when the cue on air is
  *           the one that wrote it (an action with that address, and that value when given)
+ *           rundown/@check { list? } → { list, checked, cues: [{ cue, address, code, … }], show: [{ extension, code, … }] }
+ *           — what would go wrong if the active rundown (or `list`) ran now; nothing is applied (check.js). `show` is what
+ *           is wrong whatever the cues say: an extension that is not running, and what the extensions' own checks found
+ *           (`"contributes": { "rundown.check": { "<id>": { "request": "<key>" } } }`: a display unplugged, a disk full).
  * Events    event/rundown/error — an action failed (address: the action's address); firing continues, the show is
  *           never stuck
  */
@@ -60,6 +64,7 @@ import { renamedUrl } from '../../public/files.js';
 import { mediaKindOfFile } from '../../public/media-channel.js';
 import { parseRundown, serializeRundown } from '../../public/rundown-format.js';
 import { actionOwner, addressKind, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from './address.js';
+import { checkCues } from './check.js';
 import { cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as mediaOf } from './cues.js';
 import { assemble, CUES, cueKey, cueOf, cuePrefix, cueValue, LIST, deletedKey, DELETED, listKey, listOf, newCueId, orderAt, renumber, same, split } from './store.js';
 import { idFrom, isStateKey, ownerOf } from '../../public/keyexpr.js';
@@ -70,6 +75,8 @@ import { followAgents, isLive } from '../../public/agent-records.js';
 const COMMAND_TIMEOUT = 4000;
 /** How long the GO command's own reply waits for the cue's actions: a caller reads what they wrote, but never waits out a silent extension. */
 const REPLY_WAIT = 1000;
+/** How long an extension's own show check may take (a machine asks its system for its displays). */
+const CHECK_TIMEOUT = 10_000;
 
 export async function activate({ bus, session, kv, config, log, warn, commands, params, events, extension, createPresenter, files }) {
   // A file names the media each cue shows (`media`, see the format): it comes from the cue items' declarations, which
@@ -330,9 +337,15 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   clearFollow(); // chains are not resumed after a restart: a restored schedule is stale history
 
   // rundown/cue: a write fires that cue. The value replayed at start is history, not a request.
-  params.on('rundown/cue', async (id, { initial }) => {
+  const fireCue = async (id, { initial }) => {
     if (initial || id == null || id === '') return;
     await serialized(() => takeCue(String(id)));
+  };
+  params.on('rundown/cue', fireCue, {
+    check(id) {
+      if (id == null || id === '' || readList(activeList(p.live))?.items.some((x) => x?.id === String(id))) return;
+      throw new Error(`unknown cue "${id}"`);
+    },
   });
 
   // A list deleted takes its cues along; a client's cue for a list that does not exist is refused.
@@ -424,6 +437,38 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     const built = cueFromDrop(payload, { items, channelOf: (ext) => firstChannel(channels, ext) });
     return built ? { id: newCueId(taken), ...built, ...extrasOf(payload) } : null;
   };
+
+  // rundown/@check: a cue the operator disabled is not asked about, GO passes it.
+  const NOT_UP = new Set(['starting', 'restarting', 'crashed', 'stopped']);
+  /** What is wrong whatever the cues say → [{ extension (who reports it), code, … }]. */
+  const checkShow = async () => {
+    const running = [...statuses].filter(([, rec]) => isLive(rec, agents.zids) && rec.enabled !== false).map(([key, rec]) => ({ id: key.split('/')[1], agent: key.split('/')[2], status: rec.status }));
+    const down = running.filter((r) => NOT_UP.has(r.status)).map((r) => ({ extension: extension.id, code: 'not-running', about: r.id, machine: r.agent }));
+    const asked = running.filter((r) => r.status === 'running').flatMap(({ id, agent }) => Object.values(records.get(id)?.manifest?.contributes?.['rundown.check'] ?? {}).map((entry) => ({ id, agent, request: entry?.request })));
+    // An endpoint without `{agent}` is the show's, whichever agents run its extension: one question.
+    const keys = new Map(asked.filter((a) => typeof a.request === 'string').map((a) => [a.request.replaceAll('{agent}', a.agent), a]));
+    const answers = [...keys].map(([key, { id, agent }]) =>
+      bus.request(key, null, { timeout: CHECK_TIMEOUT }).then(
+        (found) => (Array.isArray(found) ? found : []).map((problem) => ({ ...problem, extension: id })),
+        (err) => [{ extension: extension.id, code: 'no-answer', about: id, machine: agent, message: err.message }],
+      ),
+    );
+    return [...down, ...(await Promise.all(answers)).flat()];
+  };
+  const declares = (command) => {
+    const cut = command.indexOf('.');
+    return Object.hasOwn(records.get(command.slice(0, cut))?.manifest?.commands ?? {}, command.slice(cut + 1));
+  };
+  bus.serve('rundown/@check', async (arg) => {
+    const items = await cueItems();
+    const id = typeof arg?.list === 'string' && arg.list ? arg.list : activeList(p.live);
+    const list = readList(id);
+    if (!list) throw Object.assign(new Error(`no rundown "${id}"`), { code: 'not-found' });
+    const enabled = list.items.filter((cue) => cue?.enabled !== false);
+    const [found, show] = await Promise.all([checkCues(enabled, { items, request: bus.request, hub: process.env.STUDIO_HTTP_URL, declares }), checkShow()]);
+    return { list: id, checked: enabled.length, cues: found, show };
+  });
+
   // List edits from here queue among themselves (not behind a firing cue's commands).
   let edits = Promise.resolve();
   const queued = (fn) => {

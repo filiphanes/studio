@@ -1,5 +1,5 @@
-//! The service "studio-agent" (queryables; named by the liveliness token svc/studio-agent/<zid> once every storage is up,
-//! hub.rs): a thin adapter from requests to the
+//! The service "studio-agent" (queryables; named by the liveliness token svc/studio-agent/<zid> once every storage is up
+//! and holds its saved state, hub.rs): a thin adapter from requests to the
 //! manager's operations, and the hub clock. Replies are JSON; failures are error replies { message, code } (400 bad
 //! payload, 404, 500).
 //!

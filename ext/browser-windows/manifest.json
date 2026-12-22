@@ -12,6 +12,13 @@
   "author": "Studio",
   "backend": "backend.js",
   "instances": "agent",
+  "contributes": {
+    "rundown.check": {
+      "machine": {
+        "request": "browser-windows/{agent}/@check"
+      }
+    }
+  },
   "config": {
     "startDelayMs": 350
   },

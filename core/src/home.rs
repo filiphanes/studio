@@ -1,7 +1,11 @@
 //! Files shipped with the app, and the payload a release executable carries.
 use std::path::{Path, PathBuf};
 
-/// Copies files shipped with the app from src into the files folder dst without overwriting, once per build (a
+/// The folders of files/ that ship with the app (core/release packs the same ones). Everything else there is the show's:
+/// its songs, Bibles and media stay where they are.
+const BUNDLED: [&str; 2] = ["ograf/graphics", "ograf/paper-shaders"];
+
+/// Copies the files shipped with the app from src into the files folder dst without overwriting, once per build (a
 /// hidden marker records which). A no-op when src is dst (running from a checkout).
 pub fn seed_files(src: &Path, dst: &Path, id: &str) -> std::io::Result<usize> {
     let (a, b) = (std::path::absolute(src)?, std::path::absolute(dst)?);
@@ -31,7 +35,9 @@ pub fn seed_files(src: &Path, dst: &Path, id: &str) -> std::io::Result<usize> {
         Ok(())
     }
     let mut n = 0;
-    walk(src, dst, &mut n)?;
+    for dir in BUNDLED.iter().filter(|dir| src.join(dir).is_dir()) {
+        walk(&src.join(dir), &dst.join(dir), &mut n)?;
+    }
     std::fs::create_dir_all(dst)?;
     std::fs::write(marker, format!("{id}\n"))?;
     Ok(n)

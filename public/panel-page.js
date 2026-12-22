@@ -8,11 +8,16 @@
  * string), and the URL follows the panel shown — switching panels in the pane's menu rewrites it — so
  * the address is shareable and reloadable: kiosk screens, spare monitors, phone controllers. The panel runs with the same ctx as in the shell (bus, kv, header,
  * commands, files …).
+ *
+ * `kiosk=true` is for a device in the hands of somebody who should have this one panel: no pane header, so no way to another
+ * panel, no command keys, and no buttons that repair the show when the panel's extension is off. It keeps honest people where
+ * they belong. It is no access control: the hub has none, and who edits the address has everything.
  */
 import van from 'vanjs-core';
 import { bus } from '@studio/bus';
 import * as i18n from '@studio/i18n';
 import { LayoutEngine } from '@studio/layout-engine';
+import { panelQuery, readPanelQuery } from './panel-url.js';
 import { createExtendContext, describeMissing, getPanelDef, getPanels, loadPanelModule, loadShellCatalogs, mountWorkspace } from './panel-ctx.js';
 
 const { t } = i18n;
@@ -24,26 +29,12 @@ const workspace = document.getElementById('workspace');
 
 // ───────────────────────── the URL is the state ─────────────────────────
 
-const readUrl = () => {
-  const q = new URLSearchParams(location.search);
-  const panel = q.get('panel') || null; // no panel = the empty pane's picker
-  const state = {};
-  for (const [k, v] of q) {
-    if (k === 'panel') continue;
-    try {
-      state[k] = JSON.parse(v);
-    } catch {
-      state[k] = v;
-    }
-  }
-  return { panel, state: Object.keys(state).length ? state : undefined };
-};
+const start = readPanelQuery(location.search);
+const { kiosk } = start; // for as long as the page is open: nothing on it leaves this panel
 
 const writeUrl = ({ panel, state }) => {
-  const q = new URLSearchParams();
-  if (panel) q.set('panel', panel);
-  for (const [k, v] of Object.entries(state ?? {})) q.set(k, typeof v === 'string' ? v : JSON.stringify(v));
-  history.replaceState(null, '', q.toString() ? `${location.pathname}?${q}` : location.pathname);
+  const q = panelQuery({ panel, state, kiosk });
+  history.replaceState(null, '', q ? `${location.pathname}?${q}` : location.pathname);
 };
 
 const treeFor = ({ panel, state }) => ({ type: 'pane', id: PANE, tabs: [{ id: TAB, panel, ...(state ? { state } : {}) }], activePanel: TAB });
@@ -70,6 +61,7 @@ const reflect = (tree) => {
 // ───────────────────────── engine ─────────────────────────
 
 const show = (where) => {
+  if (kiosk) return;
   writeUrl(where);
   engine.setTree(treeFor(where));
 };
@@ -78,7 +70,10 @@ const engine = new LayoutEngine(workspace, {
   getPanelDef,
   getPanels,
   loadPanelModule,
-  describeMissing: describeMissing({ openExtensionManager: () => show({ panel: 'shell/extensions' }) }),
+  describeMissing: (id) => {
+    const why = describeMissing({ openExtensionManager: () => show({ panel: 'shell/extensions' }) })(id);
+    return kiosk && why ? { ...why, actions: [] } : why;
+  },
   extendContext: createExtendContext({
     shell: {
       openExtensionManager: () => show({ panel: 'shell/extensions' }),
@@ -93,9 +88,10 @@ const engine = new LayoutEngine(workspace, {
 
 // ───────────────────────── boot ─────────────────────────
 
-await mountWorkspace({ engine });
+document.body.classList.toggle('kiosk', kiosk);
+engine.setLocked(kiosk);
+await mountWorkspace({ engine, workspace, keys: !kiosk });
 
-const start = readUrl();
 engine.setTree(treeFor(start));
 reflect(engine.getTree());
 

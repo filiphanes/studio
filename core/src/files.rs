@@ -513,6 +513,9 @@ impl FileStore {
                 return Ok(());
             }
         }
+        if folders.is_empty() {
+            return Err(ferr(403, format!("the files of {ns} are renamed and deleted only by the extension itself")));
+        }
         Err(ferr(403, format!("only files inside {} can be renamed or deleted here", folders.join(", "))))
     }
 

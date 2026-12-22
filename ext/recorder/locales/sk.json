@@ -60,5 +60,18 @@
   "schemas.state.playEndedAt": "Prehrávanie ukončené",
   "schemas.state.playStartedAt": "Prehrávanie začaté",
   "schemas.state.startedAt": "Začaté",
-  "schemas.state.status": "Stav"
+  "schemas.state.status": "Stav",
+  "journal.title": "Denník",
+  "journal.on": "Piesne, slohy a biblické texty sa zaznamenávajú stále. Kliknutím vypnete.",
+  "journal.onFile": "Piesne, slohy a biblické texty sa zaznamenávajú stále, počet zmien v {file}: {n}. Kliknutím vypnete.",
+  "journal.off": "Denník je VYPNUTÝ: nič zo zobrazeného sa nezaznamenáva. Kliknutím zapnete.",
+  "journal.error": "Denník sa nedá zapísať ({error}). Zobrazené zmeny ostávajú v pamäti a zapíšu sa hneď, ako to bude možné.",
+  "schemas.journal": "Stály denník",
+  "schemas.journal.description": "Zaznamenávať každú zobrazenú pieseň, slohu a biblický text do files/recorder/journal, jeden súbor na deň.",
+  "schemas.journalState": "Stav denníka",
+  "schemas.journalState.recording": "Zaznamenáva",
+  "schemas.journalState.file": "Súbor",
+  "schemas.journalState.count": "Záznamy v súbore",
+  "schemas.journalState.lastAt": "Posledný záznam",
+  "schemas.journalState.error": "Chyba"
 }

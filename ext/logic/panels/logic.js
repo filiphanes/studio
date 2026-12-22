@@ -1,13 +1,9 @@
 /**
- * Logic panel: one folding editor for every reactive function.
+ * Logic panel: every rule of the studio in one folding list, the open one with its visual editor (../builder.js).
  *
- * A rule is `{ name, enabled, in, out, code }` (ext/logic/common.js): inputs and outputs are aliases of keys
- * (Zenoh keys: state, or a stream with an `@` chunk on the bus; an input may have a default), the code reads `inp.<alias>` and writes
- * `out.<alias>`, and the backend runs it whenever an input changes (once every input without a default has a
- * value). The open function shows its inputs and outputs as two small tables above the code.
- *
- * The list folds to the name and trigger (Run) button; only the open function has an editor, and its
- * name is edited in place in the row. The code editor grows with its lines, up to 90 % of the panel.
+ * A folded row is the rule's enabled dot, its name, what feeds what, its status and Run; the open row's name is
+ * edited in place. Edits are saved as they are made. An enabled rule is only saved while it is complete, so the
+ * version that runs is never a half-typed one; a disabled rule is saved as it is and finished later.
  * The selected id, like the open/help state, is view state (`ctx.state`), not KV.
  */
 export const icon = 'actions'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
@@ -15,7 +11,9 @@ export const role = 'configure';
 
 import { idFrom } from '@studio/keyexpr';
 import { CSS } from '../style.js';
-import { emptyRule, inputOf, isAlias, isLegacyRule, isRuleKey, preview, ruleProblems } from '../common.js';
+import { ruleBuilder } from '../builder.js';
+import { emptyRule, feedsItself, isOldRule, ruleProblems, sourceAddresses, targetAddresses } from '../common.js';
+import { FUNCTION_NAMES } from '../formula.js';
 import { REVEAL_CHANNEL, ruleKey } from '@studio/link-rule';
 
 const SAVE_MS = 450;
@@ -31,7 +29,7 @@ const same = (a, b) => {
 export function mount(el, ctx) {
   ctx.ui.injectCss('logic-panels', CSS);
   const t = (key, params) => ctx.t(key, params);
-  const { div, span, button, input, textarea, pre } = ctx.van.tags;
+  const { div, span, button, input, pre } = ctx.van.tags;
 
   const rules = new Map(); // id → KV record
   let statuses = {}; // id → backend status
@@ -48,32 +46,16 @@ export function mount(el, ctx) {
   let saveTimer = 0;
   let statusTimer = 0;
   let disposed = false;
-  let lastResult = null;
   let listKey = '';
   const rowViews = new Map(); // id → { root, toggle, nameEl, statusEl, enBtn, body }
-  let editor = null; // DOM of the open editor
+  let editor = null; // the open rule's builder
   let countText = null;
   let resultEl = null;
   let conflictEl = null;
 
   const currentStatus = (id = openId) => (id ? statuses[id] : null);
   const isOnline = () => ctx.backend.online;
-  /** An alias typed twice on one side: the draft (an object) keeps only one, so the rule must not be saved. */
-  const duplicateAlias = () => {
-    if (!editor?.io) return false;
-    return ['in', 'out'].some((side) => {
-      const seen = new Set();
-      for (const row of editor.io.querySelectorAll(`.lg-io-side.${side} .lg-io-row`)) {
-        const alias = row.querySelector('[data-role="alias"]').value.trim();
-        const key = row.querySelector('[data-role="key"]').value.trim();
-        if (!alias && !key) continue;
-        if (seen.has(alias)) return true;
-        seen.add(alias);
-      }
-      return false;
-    });
-  };
-  const canSave = () => !!draft && !isLegacyRule(draft) && ruleProblems(draft).length === 0 && !duplicateAlias();
+  const canSave = () => !!draft && !isOldRule(draft) && !!draft.name?.trim() && (!draft.enabled || ruleProblems(draft).length === 0);
 
   // ── small status helpers ────────────────────────────────────────────
   const statusInfo = (id) => {
@@ -81,13 +63,15 @@ export function mount(el, ctx) {
     if (!isOnline()) return { text: t('status.offline'), cls: 'off', title: '' };
     if (!s) return { text: '—', cls: 'idle', title: '' };
     if (s.errorKind === 'format') return { text: t('status.oldFormat'), cls: 'err', title: s.lastError ?? '' };
-    if (s.compiled === false) return { text: t('status.error'), cls: 'err', title: s.lastError ?? '' };
+    if (s.errorKind === 'draft') return { text: t('status.draft'), cls: 'idle', title: '' };
     if (s.tripped) return { text: t('status.loop'), cls: 'err', title: s.lastError ?? '' };
     if (s.lastError) return { text: t('status.error'), cls: 'err', title: s.lastError };
     if (!s.enabled) return { text: t('status.disabled'), cls: 'off', title: '' };
     if (!s.ready) return { text: t('status.waiting'), cls: 'wait', title: t('status.waitingTitle') };
-    if (!s.runs) return { text: t('status.ready'), cls: 'idle', title: '' };
-    return { text: t('status.runs', { n: s.runs }), cls: 'ok', title: '' };
+    const once = !!rules.get(id)?.once;
+    if (!once && !s.met) return { text: t('status.held'), cls: 'idle', title: t('status.heldTitle') };
+    if (!s.acted) return { text: t('status.ready'), cls: 'idle', title: '' };
+    return { text: t(once ? 'status.fired' : 'status.runs', { n: s.acted }), cls: 'ok', title: '' };
   };
   const toggleClass = (node, on) => node.classList.toggle('on', !!on);
 
@@ -98,14 +82,7 @@ export function mount(el, ctx) {
   };
   const markDirty = () => {
     if (!draft) return;
-    if (isLegacyRule(draft)) {
-      // An old record (input[...] and return) takes the new shape on its first edit; its code is rewritten by hand.
-      draft.in = {};
-      draft.out = {};
-      if (editor) editor.legacy.hidden = true;
-    }
     dirty = true;
-    lastResult = null;
     renderResult();
     updateHeader(openId);
     clearSaveTimer();
@@ -168,9 +145,7 @@ export function mount(el, ctx) {
     if (editor) {
       const nameInput = rowViews.get(openId)?.nameInput;
       if (nameInput && document.activeElement !== nameInput) nameInput.value = draft.name ?? '';
-      if (document.activeElement !== editor.code) editor.code.value = draft.code ?? '';
-      renderIo(editor);
-      updateGutter(editor);
+      editor.refresh();
     }
     updateHeader(openId);
     renderResult();
@@ -220,6 +195,13 @@ export function mount(el, ctx) {
   };
 
   const toggleEnabled = (id) => {
+    const rule = id === openId && draft ? draft : rules.get(id);
+    const problems = rule.enabled ? [] : isOldRule(rule) ? [{ key: 'oldFormat' }] : ruleProblems(rule);
+    if (problems.length) {
+      ctx.toast?.(t('notReady', { what: problemTexts(problems) }), 'warn');
+      if (id !== openId) setOpen(id);
+      return;
+    }
     if (id === openId && draft) {
       draft.enabled = !draft.enabled;
       markDirty();
@@ -234,7 +216,7 @@ export function mount(el, ctx) {
     let title = base;
     for (let n = 2; [...rules.values()].some((r) => r.name === title); n++) title = `${base} ${n}`;
     title = title.slice(0, 80);
-    const id = idFrom(title, [...rules.keys()], { fallback: 'function' });
+    const id = idFrom(title, [...rules.keys()], { fallback: 'rule' });
     try {
       const record = emptyRule(title);
       await ctx.kv.put(ruleKey(id), record, { create: true });
@@ -250,7 +232,7 @@ export function mount(el, ctx) {
     const cur = await ctx.kv.fetch(ruleKey(id)).catch(() => null);
     if (!cur) return;
     const name = `${cur.name ?? id} ${t('copySuffix')}`;
-    const nextId = idFrom(name, [...rules.keys()], { fallback: 'function' });
+    const nextId = idFrom(name, [...rules.keys()], { fallback: 'rule' });
     try {
       const record = { ...structuredClone(cur), name: name.slice(0, 80), enabled: false };
       await ctx.kv.put(ruleKey(nextId), record, { create: true });
@@ -269,38 +251,16 @@ export function mount(el, ctx) {
     if (id === openId) setOpen(null);
   };
 
-  // ── run / test ──────────────────────────────────────────────────────
-  const runRule = async (id, { test = false, open = false } = {}) => {
-    if (!isOnline()) {
-      ctx.toast?.(t('offline'), 'warn');
-      return;
-    }
-    if (test && id !== openId) await setOpen(id);
-    if (open && id !== openId) await setOpen(id);
-    if (id === openId && dirty) {
-      const ok = await saveNow();
-      if (!ok) {
-        ctx.toast?.(t('saveFirst'), 'warn');
-        return;
-      }
-    }
+  // ── run ─────────────────────────────────────────────────────────────
+  const runRule = async (id) => {
+    if (!isOnline()) return ctx.toast?.(t('offline'), 'warn');
+    if (id === openId && dirty && !(await saveNow())) return ctx.toast?.(t('saveFirst'), 'warn');
     try {
-      const res = await ctx.commands.request(test ? 'logic.test' : 'logic.run', { id }, { timeout: 8000 });
-      if (id === openId) {
-        lastResult = { ...res, kind: test ? 'test' : 'run' };
-        renderResult();
-        if (!test) loadStatus();
-      } else {
-        ctx.toast?.(t(test ? 'testDone' : 'runDone', { name: rules.get(id)?.name ?? id, ms: Math.round(Number(res?.ms) || 0) }), 'info');
-        if (test) setOpen(id);
-        else loadStatus();
-      }
+      const { outputs } = await ctx.commands.request('logic.run', { id }, { timeout: 8000 });
+      ctx.toast?.(t(outputs.length ? 'runDone' : 'runNothing', { name: rules.get(id)?.name ?? id }), 'info');
+      loadStatus();
     } catch (err) {
-      if (id === openId) {
-        lastResult = { ok: false, error: err.message, outputs: [], ms: 0, kind: test ? 'test' : 'run' };
-        renderResult();
-      }
-      ctx.toast?.(t(test ? 'testFailed' : 'runFailed', { error: err.message }), 'error');
+      ctx.toast?.(t('runFailed', { error: err.message }), 'error');
     }
   };
 
@@ -313,13 +273,11 @@ export function mount(el, ctx) {
     dirty = false;
     conflict = false;
     lastSaved = null;
-    lastResult = null;
-    editor = null;
+    closeEditor();
     resultEl = null;
     conflictEl = null;
     ctx.state.set({ open: openId });
     renderList(true);
-    if (openId) requestAnimationFrame(() => editor?.code?.focus());
   }
 
   const toggleOpen = (id) => {
@@ -332,7 +290,7 @@ export function mount(el, ctx) {
     [...rules]
       .filter(([id, rule]) => {
         if (!filter) return true;
-        const keys = [...Object.values(rule?.in ?? {}).map((spec) => inputOf(spec).key), ...Object.values(rule?.out ?? {})];
+        const keys = [...sourceAddresses(rule), ...targetAddresses(rule)];
         const hay = `${rule?.name ?? ''} ${keys.join(' ')}`.toLowerCase();
         return hay.includes(filter);
       })
@@ -353,6 +311,7 @@ export function mount(el, ctx) {
     const name = source.name ?? id;
     if (view.nameEl) view.nameEl.textContent = name;
     if (view.nameInput && document.activeElement !== view.nameInput) view.nameInput.value = name;
+    if (view.flowEl) view.flowEl.textContent = flowOf(source);
     view.root.classList.toggle('off', !source.enabled);
     toggleClass(view.enBtn, source.enabled);
     view.enBtn.setAttribute('aria-pressed', String(!!source.enabled));
@@ -362,6 +321,9 @@ export function mount(el, ctx) {
     view.statusEl.className = `lg-fn-status ${info.cls}`;
     view.statusEl.title = info.title;
   };
+
+  /** What feeds what, in a line: "lyrics/live#index → dmx/scene". */
+  const flowOf = (rule) => [sourceAddresses(rule), targetAddresses(rule)].map((list) => list.filter(Boolean).join(', ')).filter(Boolean).join(' → ');
 
   const rowOf = (id, rule) => {
     const isOpen = id === openId;
@@ -381,6 +343,7 @@ export function mount(el, ctx) {
     );
     let toggle = null;
     let nameEl = null;
+    let flowEl = null;
     let nameInput = null;
     if (isOpen) {
       toggle = button(
@@ -404,6 +367,7 @@ export function mount(el, ctx) {
       });
     } else {
       nameEl = span({ class: 'lg-fn-name' }, rule.name ?? id);
+      flowEl = span({ class: 'lg-fn-flow' }, flowOf(rule));
       toggle = button(
         {
           type: 'button',
@@ -414,13 +378,13 @@ export function mount(el, ctx) {
         },
         span({ class: 'lg-chev', 'aria-hidden': 'true' }, ctx.ui.iconEl('chevronRight', { size: 12 })),
         nameEl,
+        flowEl,
         status,
       );
     }
     const run = ctx.ui.Btn({ class: 'lg-run', size: 'sm', icon: 'play', label: t('run'), title: t('runTitle'), onClick: () => runRule(id) });
     const actions = div(
       { class: 'lg-acts' },
-      ctx.ui.IconBtn({ class: 'lg-act', icon: 'check', title: t('test'), onClick: () => runRule(id, { test: true, open: true }) }),
       ctx.ui.IconBtn({ class: 'lg-act', icon: 'copy', title: t('duplicate'), onClick: () => duplicate(id) }),
       ctx.ui.IconBtn({ class: 'lg-act del', icon: 'trash', title: t('delete'), hold: true, onClick: () => remove(id) }),
     );
@@ -432,7 +396,6 @@ export function mount(el, ctx) {
         ? [] // the name field keeps the browser's own menu (copy, paste)
         : [
             { icon: 'play', label: t('run'), onClick: () => runRule(id) },
-            { icon: 'check', label: t('test'), onClick: () => runRule(id, { test: true, open: true }) },
             { icon: isOpen ? 'chevronDown' : 'chevronRight', label: t(isOpen ? 'collapse' : 'open'), onClick: () => toggleOpen(id) },
             { icon: 'dot', label: t((id === openId && draft ? draft.enabled : rule.enabled) ? 'disable' : 'enable'), onClick: () => toggleEnabled(id) },
             { icon: 'copy', label: t('duplicate'), onClick: () => duplicate(id) },
@@ -442,7 +405,7 @@ export function mount(el, ctx) {
     );
     const body = div({ class: 'lg-fn-body', id: `lg-body-${id}`, hidden: !isOpen });
     root.append(head, body);
-    rowViews.set(id, { root, nameEl, nameInput, statusEl: status, enBtn: en, body });
+    rowViews.set(id, { root, nameEl, flowEl, nameInput, statusEl: status, enBtn: en, body });
     if (isOpen) buildEditor(body);
     return root;
   };
@@ -459,12 +422,7 @@ export function mount(el, ctx) {
     if (!helpOpen) return;
     helpEl.replaceChildren(
       div({ class: 'lg-help-title' }, t('helpTitle')),
-      div(t('help.inputs')),
-      div(t('help.outputs')),
-      div(t('help.context')),
-      div(t('help.reactive')),
-      div(t('help.limits')),
-      pre({ class: 'mono' }, t('help.example')),
+      ...['sources', 'conditions', 'modes', 'conversions', 'formula', 'run', 'limits'].map((k) => div(t(`help.${k}`, { functions: FUNCTION_NAMES.join(', ') }))),
     );
   };
 
@@ -480,7 +438,6 @@ export function mount(el, ctx) {
     listKey = sig;
     rowViews.clear();
     listEl.replaceChildren(...shown.map(([id, rule]) => rowOf(id, rule)));
-    if (editor) updateGutter(); // the editor is attached now, so its content height can be measured
     if (!rules.size) {
       emptyEl.hidden = false;
       emptyEl.replaceChildren(
@@ -501,7 +458,7 @@ export function mount(el, ctx) {
         // The open id vanished during a refresh.
         openId = null;
         draft = null;
-        editor = null;
+        closeEditor();
         resultEl = null;
         conflictEl = null;
         ctx.state.set({ open: null });
@@ -520,22 +477,11 @@ export function mount(el, ctx) {
   };
 
   // ── DOM: editor ─────────────────────────────────────────────────────
-  const fitCode = (ed, lines) => {
-    const cs = getComputedStyle(ed.code);
-    const line = parseFloat(cs.lineHeight) || 18;
-    const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-    const min = Math.ceil(line + pad);
-    const content = Math.ceil(lines * line + pad);
-    // Wrap is off, so the body is exactly one line-height per line (no scrollHeight: it never shrinks).
-    ed.codeWrap.style.height = `${Math.max(min, Math.min(content, Math.round(root.getBoundingClientRect().height * 0.9)))}px`;
+  const closeEditor = () => {
+    editor?.dispose();
+    editor = null;
   };
-  const updateGutter = (ed = editor) => {
-    if (!ed) return;
-    const lines = Math.max(1, (ed.code.value.match(/\n/g)?.length ?? 0) + 1);
-    ed.gutter.textContent = Array.from({ length: lines }, (_, i) => String(i + 1)).join('\n');
-    ed.gutter.scrollTop = ed.code.scrollTop;
-    fitCode(ed, lines);
-  };
+  const problemTexts = (problems) => [...new Set(problems.map((p) => t(p.key, p.params)))].join(' · ');
 
   const renderConflict = () => {
     if (!conflictEl) return;
@@ -548,189 +494,51 @@ export function mount(el, ctx) {
     );
   };
 
+  /** The line under the editor: what is missing, what went wrong, or a loop. */
   const renderResult = () => {
     if (!resultEl) return;
     const s = currentStatus();
+    const problems = draft && !isOldRule(draft) ? ruleProblems(draft) : [];
+    const line = (cls, kind, text) => div({ class: `lg-result-line ${cls}` }, span({ class: 'lg-result-kind' }, kind), span({ class: 'lg-result-text', title: text }, text));
     let node = null;
-    if (lastResult?.ok === false) {
-      // A failed Test or Run: the one place its message is visible (the row only has room for "error").
-      node = div(
-        { class: 'lg-result-line err' },
-        span({ class: 'lg-result-kind' }, t(lastResult.kind === 'test' ? 'result.test' : 'result.run')),
-        span({ class: 'lg-result-text' }, lastResult.error),
-        span({ class: 'lg-result-ms' }, t('ms', { ms: Math.round(Number(lastResult.ms) || 0) })),
-      );
-    } else if (lastResult?.kind === 'test') {
-      // A Test writes nothing, so this line is the only place its outputs are reported.
-      node = div(
-        { class: 'lg-result-line ok' },
-        span({ class: 'lg-result-kind' }, t('result.test')),
-        span({ class: 'lg-result-text' }, t('result.outputs', { text: lastResult.outputs?.length ? lastResult.outputs.map((o) => `${o.key} = ${preview(o.value)}`).join(' · ') : t('result.none') })),
-        span({ class: 'lg-result-ms' }, t('ms', { ms: Math.round(Number(lastResult.ms) || 0) })),
-      );
-    } else if (!lastResult && !isOnline()) {
-      node = div({ class: 'lg-result-line off' }, t('offline'));
-    } else if (!lastResult && s?.lastError) {
-      node = div({ class: 'lg-result-line err' }, span({ class: 'lg-result-kind' }, t(`error.${s.errorKind ?? (s.compiled === false ? 'compile' : 'run')}`)), span({ class: 'lg-result-text', title: s.lastError }, s.lastError));
-    } else if (!lastResult && draft) {
-      const problems = ruleProblems(draft);
-      if (duplicateAlias()) problems.push({ key: 'problem.duplicate' });
-      if (problems.length) node = div({ class: 'lg-result-line err' }, span({ class: 'lg-result-kind' }, t('problem.title')), span({ class: 'lg-result-text' }, [...new Set(problems.map((p) => t(p.key)))].join(' · ')));
-    }
+    if (problems.length) node = line(draft.enabled ? 'err' : 'off', t(draft.enabled ? 'problem.title' : 'problem.draft'), problemTexts(problems));
+    else if (!isOnline()) node = div({ class: 'lg-result-line off' }, t('offline'));
+    else if (s?.lastError && !s.errorKind && !dirty) node = line('err', t('error.run'), s.lastError);
+    else if (draft && feedsItself(new Map(rules).set(openId, draft), openId)) node = line('warn', t('loop'), t('loopText'));
     resultEl.replaceChildren(...(node ? [node] : []));
     resultEl.hidden = !node;
   };
 
-  // ── DOM: inputs and outputs ─────────────────────────────────────────
-  /** A default as typed: JSON when it parses (0, true, "x", {…}), else the text itself. */
-  const parseDefault = (text) => {
-    try {
-      return JSON.parse(text);
-    } catch {
-      return text;
-    }
-  };
-  const rowsOf = (ed, side) => [...ed.io.querySelectorAll(`.lg-io-side.${side} .lg-io-row`)];
-  const field = (row, role) => row.querySelector(`[data-role="${role}"]`);
-
-  /** Marks aliases and keys the engine would refuse (and an alias used twice on one side). */
-  const markIo = (ed = editor) => {
-    if (!ed) return;
-    for (const side of ['in', 'out']) {
-      const rows = rowsOf(ed, side);
-      const count = new Map();
-      for (const row of rows) count.set(field(row, 'alias').value.trim(), (count.get(field(row, 'alias').value.trim()) ?? 0) + 1);
-      for (const row of rows) {
-        const alias = field(row, 'alias').value.trim();
-        const key = field(row, 'key').value.trim();
-        const used = alias || key;
-        const badAlias = used && (!isAlias(alias) || count.get(alias) > 1);
-        const badKey = used && !isRuleKey(key);
-        field(row, 'alias').classList.toggle('bad', !!badAlias);
-        field(row, 'alias').title = badAlias ? t(count.get(alias) > 1 ? 'problem.duplicate' : 'problem.alias') : '';
-        field(row, 'key').classList.toggle('bad', !!badKey);
-        field(row, 'key').title = badKey ? t('problem.key') : '';
-      }
-    }
-  };
-
-  /** The tables' rows back into the draft (a row with neither alias nor key is ignored). */
-  const syncIo = () => {
-    if (!draft || !editor) return;
-    const next = { in: {}, out: {} };
-    for (const side of ['in', 'out']) {
-      for (const row of rowsOf(editor, side)) {
-        const alias = field(row, 'alias').value.trim();
-        const key = field(row, 'key').value.trim();
-        if (!alias && !key) continue;
-        const def = side === 'in' ? field(row, 'def').value.trim() : '';
-        next[side][alias] = def ? [key, parseDefault(def)] : key;
-      }
-    }
-    markDirty();
-    draft.in = next.in;
-    draft.out = next.out;
-    markIo();
-    renderResult();
-  };
-
-  const ioRow = (side, alias = '', spec = '') => {
-    const { key, hasDefault, def } = side === 'in' ? inputOf(spec) : { key: spec };
-    const cell = (role, value, placeholder, title) => input({ class: 'sc-input', 'data-role': role, value, placeholder, title, spellcheck: false, autocomplete: 'off', 'aria-label': placeholder });
-    const parts = [cell('alias', alias, t('alias'), ''), cell('key', key ?? '', t('keyPlaceholder'), '')];
-    if (side === 'in') parts.push(cell('def', hasDefault ? JSON.stringify(def ?? null) : '', t('default'), t('defaultTitle')));
-    const row = div({ class: 'lg-io-row' }, ...parts);
-    row.append(
-      ctx.ui.IconBtn({
-        class: 'lg-act',
-        icon: 'close',
-        title: t('removeRow'),
-        onClick: () => {
-          row.remove();
-          syncIo();
-        },
-      }),
-    );
-    row.addEventListener('input', syncIo);
-    return row;
-  };
-
-  const ioSide = (side) => {
-    const rows = div({ class: 'lg-io-rows' });
-    for (const [alias, spec] of Object.entries(draft?.[side] ?? {})) rows.append(ioRow(side, alias, spec));
-    const label = t(side === 'in' ? 'inputs' : 'outputs');
-    const add = ctx.ui.IconBtn({
-      icon: 'plus',
-      size: 'xs',
-      title: t(side === 'in' ? 'addInput' : 'addOutput'),
-      onClick: () => {
-        const row = ioRow(side);
-        rows.append(row);
-        field(row, 'alias').focus();
-      },
-    });
-    return div({ class: `lg-io-side ${side}` }, div({ class: 'lg-io-title' }, span(label), add), rows);
-  };
-
-  /** Rebuild the tables from the draft, unless the operator is typing in them. */
-  function renderIo(ed = editor) {
-    if (!ed || !draft) return;
-    ed.legacy.hidden = !isLegacyRule(draft);
-    if (ed.io.contains(document.activeElement)) return;
-    ed.io.replaceChildren(ioSide('in'), ioSide('out'));
-    markIo(ed);
-  }
-
   const buildEditor = (host) => {
     if (!draft) return;
-    const gutter = pre({ class: 'lg-gutter', 'aria-hidden': 'true' });
-    const code = textarea({ class: 'lg-code', spellcheck: false, autocomplete: 'off', autocapitalize: 'off', wrap: 'off', maxlength: '20000', 'aria-label': t('code') });
-    code.value = draft.code ?? '';
-    const result = div({ class: 'lg-result', hidden: true });
-    const conflictLine = div({ class: 'lg-conflict', hidden: true });
-    const codeWrap = div({ class: 'lg-code-wrap' }, gutter, code);
-    const legacy = div({ class: 'lg-legacy', hidden: true }, t('legacy'));
-    const io = div({ class: 'lg-io' });
-    host.replaceChildren(legacy, io, codeWrap, conflictLine, result);
-
-    editor = { host, gutter, code, codeWrap, io, legacy };
-    renderIo(editor);
-    resultEl = result;
-    conflictEl = conflictLine;
-
-    code.addEventListener('input', () => {
-      if (!draft) return;
-      draft.code = code.value;
-      markDirty();
-      updateGutter();
-    });
-    code.addEventListener('scroll', () => (gutter.scrollTop = code.scrollTop));
-    code.addEventListener('keydown', (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-        e.preventDefault();
-        runRule(openId);
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        saveNow({ force: true });
-        return;
-      }
-      if (e.key !== 'Tab') return;
-      e.preventDefault();
-      const start = code.selectionStart;
-      const end = code.selectionEnd;
-      if (e.shiftKey) {
-        const lineStart = code.value.lastIndexOf('\n', start - 1) + 1;
-        const text = code.value.slice(lineStart, end);
-        if (text.startsWith('  ')) code.setRangeText(text.replace(/^  /gm, ''), lineStart, end, 'end');
-      } else {
-        code.setRangeText('  ', start, end, 'end');
-      }
-      code.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-
-    updateGutter();
+    closeEditor();
+    resultEl = div({ class: 'lg-result', hidden: true });
+    conflictEl = div({ class: 'lg-conflict', hidden: true });
+    if (isOldRule(draft)) {
+      // A rule from when Logic was JavaScript: its code stays readable until it is built again.
+      const again = () => {
+        draft = { ...emptyRule(draft.name), then: [] };
+        markDirty();
+        buildEditor(host);
+      };
+      host.replaceChildren(
+        div({ class: 'lg-legacy' }, span(t('oldFormat')), button({ type: 'button', class: 'sc-btn sc-btn-xs', onclick: again }, t('buildAgain'))),
+        pre({ class: 'lg-old-code mono' }, String(draft.code ?? '')),
+        conflictEl,
+        resultEl,
+      );
+    } else {
+      editor = ruleBuilder(ctx, {
+        get: () => draft,
+        edit: (rule) => {
+          // A link is one source to one target; led elsewhere, it is a rule of its own.
+          if (rule.link && !(rule.then.length === 1 && rule.then[0].to === rule.link.target && sourceAddresses(rule).includes(rule.link.source))) delete rule.link;
+          draft = rule;
+          markDirty();
+        },
+      });
+      host.replaceChildren(editor.el, conflictEl, resultEl);
+    }
     renderConflict();
     renderResult();
   };
@@ -743,7 +551,7 @@ export function mount(el, ctx) {
       if (id === openId) {
         openId = null;
         draft = null;
-        editor = null;
+        closeEditor();
         resultEl = null;
         conflictEl = null;
         ctx.state.set({ open: null });
@@ -788,13 +596,8 @@ export function mount(el, ctx) {
     loadStatus();
   });
   const offSuspend = ctx.onSuspend?.((on) => {
-    if (!on) {
-      loadStatus();
-      updateGutter();
-    }
+    if (!on) loadStatus();
   });
-  const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(() => updateGutter()) : null;
-  resizeObserver?.observe(root);
 
   // ── header ──────────────────────────────────────────────────────────
   const filterInput = ctx.header.addInput({
@@ -858,8 +661,8 @@ export function mount(el, ctx) {
     offRules();
     offBackend();
     offSuspend?.();
-    resizeObserver?.disconnect();
     helpBtn.remove?.();
     if (dirty) saveNow({ force: true });
+    closeEditor();
   });
 }

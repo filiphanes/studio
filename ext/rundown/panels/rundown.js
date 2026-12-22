@@ -2,7 +2,7 @@
  * Rundown panel (./Rundown): the cue list with the GO transport.
  *
  *  - Header: rundown picker (the shared active list, KV rundown/active), a ⋯ menu (new rundown,
- *    import a LenVerse setlist as song cues, rename, delete), and the GO transport (the
+ *    import a setlist as song cues, rename, delete), and the GO transport (the
  *    promoted GO — the next cue's title lives in its tooltip — plus back and reset).
  *  - Rows: numbered; click selects (the Inspector follows the layout's selection), Enter or double-click
  *    fires that cue now (jump), the row's play button fires, and its context menu (right-click, a long press on
@@ -26,6 +26,8 @@ export const icon = 'list'; // the panel menu reads this literal (core/src/manif
 export const role = 'sequence';
 import { openMenu } from '@studio/ui-kit';
 import { contextMenu, cueDrop, hasCueDrop, inlineEdit } from '@studio/ui-kit';
+import { extensionTitle } from '@studio/extensions';
+import { ownText, t as translate } from '@studio/i18n';
 import { idFrom } from '@studio/keyexpr';
 import { knownDuration, mediaMissing, probeDuration } from '@studio/media-play';
 import { cueIncomplete, cueSelection, detailOf, formatDuration, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf } from '../common.js';
@@ -46,6 +48,8 @@ export function mount(el, ctx) {
   let dragFrom = -1;
   let renameOnMount = null; // the id of a cue just added with the Add row: its name opens for typing once it renders
   const status = div({ class: 'visually-hidden', role: 'status' }); // one announcement per edit
+  let checking = false; // a show check is under way
+  const found = van.state(new Map()); // the last show check: cue id → { actions (as checked), texts }
 
   const active = () => lists.val.find((l) => l.id === activeId.val) ?? null;
   const items = () => active()?.items ?? [];
@@ -319,6 +323,11 @@ export function mount(el, ctx) {
     const wait = formatWait(c.postWait);
     return { wait, title: wait ? t('cue.followAfter', { time: wait }) : t('cue.follow') };
   };
+  /** What the last check found wrong with a cue, one per line; an edited cue is no longer the one that was checked. */
+  const problemsOf = (c) => {
+    const f = found.val.get(c.id);
+    return f && f.actions === JSON.stringify(c.actions) ? f.texts.join('\n') : '';
+  };
   const continues = (c) => c.continue === 'follow' || c.continue === 'end';
   const rowLabel = (row, n) => {
     const title = row.querySelector('.rd-t')?.textContent ?? '';
@@ -337,10 +346,10 @@ export function mount(el, ctx) {
     };
     const detail = detailOf(c, t, R.cues.list());
     const tech = summaryOf(c);
-    const incomplete = cueIncomplete(c, R.cues.list());
+    const problem = problemsOf(c) || (cueIncomplete(c, R.cues.list()) ? t('cue.incompleteCue') : '');
     const followTitle = () => (continues(c) ? followOf(c).title : '');
     const tooltip = () =>
-      [cueName(c), tech, followTitle(), incomplete ? t('cue.incompleteCue') : '', !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
+      [cueName(c), tech, followTitle(), problem, !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
     const classes = () => {
       const p = playhead(); // one shared derivation; also re-evaluates on local cue patches (bump)
       return cx(
@@ -414,7 +423,7 @@ export function mount(el, ctx) {
       followFlag.title = follow?.title ?? '';
       followFlag.setAttribute('aria-label', follow?.title ?? '');
       followFlag.textContent = follow ? `⟶${follow.wait ? ` ${follow.wait}` : ''}` : '';
-      const flags = [incomplete ? t('cue.incompleteCue') : '', follow?.title ?? ''].filter(Boolean).join('. ');
+      const flags = [problem, follow?.title ?? ''].filter(Boolean).join('. ');
       if (flags) row.dataset.flags = flags;
       else delete row.dataset.flags;
       row.title = tooltip();
@@ -480,7 +489,7 @@ export function mount(el, ctx) {
       div({ class: 'rd-main' }, div({ class: 'rd-t' }, cueName(c)), sub),
       div(
         { class: 'rd-flags' },
-        incomplete ? span({ class: 'rd-warn', role: 'img', 'aria-label': t('cue.incompleteCue'), title: t('cue.incompleteCue') }, ctx.ui.iconEl('warning', { size: 11 })) : null,
+        problem ? span({ class: 'rd-warn', role: 'img', 'aria-label': problem, title: problem }, ctx.ui.iconEl('warning', { size: 11 })) : null,
         followFlag,
       ),
       div(
@@ -567,6 +576,7 @@ export function mount(el, ctx) {
       );
     },
   });
+  const checkBtn = ctx.header.addButton({ icon: 'check', title: t('check.run'), disabled: true, onClick: (e) => checkShow(e.detail === 0) });
   // No cue count: the list itself shows how long the rundown is.
   // The promoted transport: only GO carries a label; back and reset are icons, and the next cue's title
   // is GO's tooltip (the header has no room for a second line). Back comes first, like PREV/NEXT.
@@ -578,6 +588,7 @@ export function mount(el, ctx) {
   function syncTransport() {
     const down = engineDown.val;
     const i = nextIdx();
+    checkBtn.setDisabled(down || checking || !active());
     goBtn.setDisabled(down || i < 0);
     // The shortcut follows a keymap override; the dynamic target ("Next: …") stays in front of it.
     goBtn.setTitle(ctx.commands.titleFor(i >= 0 ? t('rundown.next', { title: cueName(items()[i]) }) : t('rundown.atEnd'), 'rundown.go'));
@@ -592,6 +603,46 @@ export function mount(el, ctx) {
     if (activeId.val) picker.value = activeId.val;
     picker.el.title = active()?.name ? `${t('rundown.select')}: ${active().name}` : t('rundown.select');
     syncTransport();
+  }
+
+  /** A problem in the words of who reports it (its catalog's `check.<code>`), else the owner's own message. */
+  const problemText = (p, ext = 'rundown') => {
+    const key = `check.${p.code}`;
+    return ownText(key, ext) == null ? (p.message ?? p.code) : translate(key, { ...p, name: extensionTitle(p.about ?? p.owner) }, ext);
+  };
+  /**
+   * The show check: every cue's owners are asked whether they could carry it out now (rundown/@check, check.js), and
+   * nothing goes on air. The cues in trouble are marked in the list, and a menu names every problem.
+   */
+  async function checkShow(kb) {
+    const list = active();
+    checking = true;
+    syncTransport();
+    let res;
+    try {
+      res = await ctx.bus.request('rundown/@check', { list: list.id }, { timeout: 30_000 });
+    } catch (err) {
+      return ctx.toast?.(t('error', { error: err.message }), 'error');
+    } finally {
+      checking = false;
+      if (!disposed) syncTransport();
+    }
+    if (disposed || activeId.val !== list.id) return; // another rundown is on screen by now
+    const next = new Map();
+    for (const p of res.cues) {
+      const cue = items().find((c) => c.id === p.cue);
+      if (!cue) continue; // removed meanwhile
+      if (!next.has(cue.id)) next.set(cue.id, { actions: JSON.stringify(cue.actions), texts: [] });
+      next.get(cue.id).texts.push(problemText(p));
+    }
+    found.val = next;
+    const show = res.show.map((p) => ({ icon: 'warning', label: problemText(p, p.extension), title: p.message ?? '' }));
+    const cues = [...next].map(([id, { texts }]) => {
+      const cue = items().find((c) => c.id === id);
+      return { icon: 'warning', label: `${items().indexOf(cue) + 1}. ${cueName(cue)}: ${texts.join(' · ')}`, title: texts.join('\n'), onClick: () => selection.set({ cueId: id }) };
+    });
+    if (!show.length && !cues.length) return ctx.toast?.(t('check.ok', { n: res.checked }), 'info');
+    openMenu(checkBtn.el, [...(show.length ? [{ group: t('check.show') }, ...show] : []), ...(cues.length ? [{ group: t('check.cues') }, ...cues] : [])], { fromKeyboard: kb });
   }
 
   async function createList(name, cues) {

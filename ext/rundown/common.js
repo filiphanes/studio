@@ -12,11 +12,11 @@ import { ownText } from '@studio/i18n';
 import { commandIdOf, matchKey } from '@studio/keyexpr';
 import { formatDuration as formatTime, parseDuration as parseTime } from '@studio/schema-form';
 import { addressKind, isValidAddress, normalizeAction, normalizeList, opOf } from './address.js';
-import { addressOfAction, cueFromDrop, cueItemsFrom, firstChannel, hintFor, mediaOfCue, newCueId } from './cues.js';
+import { addressOfAction, cueFromDrop, cueItemsFrom, firstChannel, hintFor, isActionIncomplete, mediaOfCue, newCueId } from './cues.js';
 import { assemble, cueKey, cueOf, cueValue, LIST, listKey, listOf, orderAt, patchOf, renumber, same, split } from './store.js';
 
 // Cue items (what extensions contribute to the Add menu), cue building and naming hints: cues.js, shared with the backend.
-export { addressKind, addressOfAction, cueFromDrop, cueItemsFrom, hintFor, isValidAddress, mediaOfCue, newCueId, opOf };
+export { addressKind, addressOfAction, cueFromDrop, cueItemsFrom, hintFor, isActionIncomplete, isValidAddress, mediaOfCue, newCueId, opOf };
 
 export const KIND_ICON = { note: 'edit', param: 'media', command: 'actions', bus: 'actions' };
 
@@ -150,19 +150,6 @@ export function nameOf(item, t, items) {
   if (hint?.show === 'percent') return cue?.title ?? a;
   if (addressKind(a) === 'param' && text) return text;
   return cue?.title ?? (addressKind(a) === 'command' ? commandIdOf(a) : a);
-}
-
-/**
- * A cue action that cannot do anything yet: no address or an invalid one, or an action its contributor marks
- * `required` whose value is still empty (a song without a path, a graphic without an id). Shown as a warning
- * in both panels so a half-built cue is not mistaken for a working one.
- */
-export function isActionIncomplete(action, items = []) {
-  if (!action) return true;
-  const a = addressOfAction(action);
-  if (!isValidAddress(a)) return true;
-  if (hintFor(a, items)?.required) return !String(action.value ?? '').trim();
-  return false;
 }
 
 export const cueIncomplete = (item, items = []) => (item?.actions ?? []).some((action) => isActionIncomplete(action, items));

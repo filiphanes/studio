@@ -139,6 +139,19 @@ export const hintFor = (address, items) => {
   return null;
 };
 
+/**
+ * A cue action that cannot do anything yet: no address or an invalid one, or an action its contributor marks
+ * `required` whose value is still empty (a song without a path, a graphic without an id). Shown as a warning
+ * in both panels and by the show check, so a half-built cue is not mistaken for a working one.
+ */
+export function isActionIncomplete(action, items = []) {
+  if (!action) return true;
+  const a = addressOfAction(action);
+  if (!isValidAddress(a)) return true;
+  if (hintFor(a, items)?.required) return !String(action.value ?? '').trim();
+  return false;
+}
+
 /** The value of a cue's first action a contributor marks `duration: "media"` (the file the cue plays), or null. */
 export const mediaOfCue = (cue, items) => {
   for (const action of cue?.actions ?? []) {

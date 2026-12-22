@@ -182,10 +182,10 @@ export async function activate(ctx) {
     layers.get(k.channel).add(Number(k.layer));
     return { routes, channels: [...layers.keys()], layers };
   }
-  const apply = (value, meta) => {
+  const check = (value, meta) => {
     const entry = schemas.entry(meta.key);
     if (isReadOnly(entry?.schema)) return; // a read-only key that also matches a writable pattern: the owner's
-    if (value !== undefined && !meta.initial) {
+    if (value !== undefined) {
       const state = isObj(value) && value.type === 'route' ? cycleStateFor(meta.key) : null;
       let bad = writeProblem(schemas, meta.key, value, state);
       const k = parseKey(meta.key);
@@ -195,10 +195,11 @@ export async function activate(ctx) {
         const why = stingerRecordProblem(value);
         if (why) bad = { code: 'invalid', message: `${meta.key}: ${why}` };
       }
+      if (!bad && !meta.own && k?.channel && !channels.has(k.channel)) bad = { code: 'not-found', message: `${meta.key}: no channel "${k.channel}"` };
       if (bad) throw Object.assign(new Error(bad.message), { code: bad.code });
     }
   };
-  for (const pattern of schemas.writable) params.on(pattern, apply);
+  for (const pattern of schemas.writable) params.on(pattern, () => {}, { check });
 
   // Every playout key this instance sees: the initial replay, a client's write and this owner's writes. The layer
   // keys feed the machines (own writes are the machine's own changes, never a new write); everything else is

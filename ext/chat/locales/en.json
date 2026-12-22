@@ -21,5 +21,20 @@
   "schemas.message.text": "Text",
   "schemas.message.author": "Author",
   "schemas.message.station": "Station",
-  "schemas.message.time": "Time"
+  "schemas.message.time": "Time",
+  "chat.seenBy": "Seen: {names}",
+  "commands.seen": "Mark messages seen",
+  "commands.seen.description": "Tell the senders that this station has seen their messages.",
+  "contributes.shell.notice.message": "Chat message",
+  "schemas.message.seen": "Seen by",
+  "chat.to": "Send to",
+  "chat.everyone": "Everyone",
+  "chat.presets": "One-tap messages",
+  "chat.nobody": "Nobody online has this role",
+  "chat.nobodyYet": "Nobody online has the role {role}. Whoever takes it within ten minutes will see the message.",
+  "preset.standby": "Stand by",
+  "preset.go": "Go",
+  "preset.problem": "Problem",
+  "schemas.message.to": "For the role",
+  "schemas.message.level": "Level"
 }

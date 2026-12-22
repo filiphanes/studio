@@ -1,0 +1,410 @@
+{
+  "id": "audio",
+  "name": "Audio",
+  "version": "0.1.0",
+  "description": "Mixing desks: mixer, channel, effects, spectrum, routing and mute panels, graphic equalisers, tap tempo, own layers, VCAs and linked faders, copy and presets, monitor mixes on the musicians' own devices, and scenes, mutes and faders in rundown cues, the same for every make: Behringer WING, X32 and X-Air, Midas M32 and M-Air, Allen & Heath SQ. The desk is the truth: its state is read on connecting and nothing is sent to it but what an operator or a cue sets. Stays off until an operator enables it and gives the desk's address.",
+  "i18n": {
+    "sk": {
+      "name": "Zvuk",
+      "description": "Mixážne pulty: panely mixu, kanála, efektov, spektra, smerovania a stlmení, grafické ekvalizéry, ťukanie tempa, vlastné vrstvy, VCA a prepojené fadre, kopírovanie a predvoľby, odposluchy na zariadeniach hudobníkov, a scény, stlmenia a fadre v narážkach scenára, rovnako pre každý typ: Behringer WING, X32 a X-Air, Midas M32 a M-Air, Allen & Heath SQ. Platí stav pultu: po pripojení sa načíta a pultu sa posiela len to, čo nastaví operátor alebo narážka. Zostáva vypnuté, kým ho operátor nepovolí a nezadá adresu pultu."
+    }
+  },
+  "author": "Studio",
+  "enabled": false,
+  "backend": "backend.js",
+  "contributes": {
+    "rundown.cue": {
+      "scene": {
+        "icon": "faders",
+        "address": "audio/@command/sceneRecall",
+        "value": {
+          "name": ""
+        },
+        "order": 40
+      },
+      "muteGroup": {
+        "icon": "volumeOff",
+        "address": "audio/mgrp/1/mute",
+        "value": true,
+        "match": "audio/mgrp/*/mute",
+        "order": 41
+      },
+      "mute": {
+        "icon": "volumeOff",
+        "address": "audio/ch/1/mute",
+        "value": true,
+        "match": "audio/*/*/mute",
+        "order": 42
+      },
+      "fader": {
+        "icon": "faders",
+        "address": "audio/ch/1/fader",
+        "value": -144,
+        "match": "audio/*/*/fader",
+        "order": 43
+      },
+      "preset": {
+        "icon": "sliders",
+        "address": "audio/@command/presetApply",
+        "value": {
+          "preset": "",
+          "strip": "ch/1"
+        },
+        "order": 44
+      }
+    }
+  },
+  "properties": {
+    "config/audio/desk": {
+      "type": "object",
+      "titleKey": "schemas.desk",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "wing",
+            "x32",
+            "xair",
+            "sq"
+          ],
+          "default": "wing",
+          "titleKey": "schemas.desk.type",
+          "gddOptions": {
+            "labels": {
+              "wing": "Behringer WING",
+              "x32": "Behringer X32 / Midas M32",
+              "xair": "Behringer X-Air / Midas M-Air",
+              "sq": "Allen & Heath SQ"
+            }
+          }
+        },
+        "address": {
+          "type": "string",
+          "default": "",
+          "maxLength": 255,
+          "titleKey": "schemas.desk.address",
+          "descriptionKey": "schemas.desk.address.description"
+        }
+      }
+    },
+    "config/audio/layers/*": {
+      "type": "object",
+      "titleKey": "schemas.layer",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 40,
+          "titleKey": "schemas.layer.name"
+        },
+        "order": {
+          "type": "number",
+          "default": 0,
+          "titleKey": "schemas.layer.order"
+        },
+        "strips": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "titleKey": "schemas.layer.strips"
+        },
+        "to": {
+          "type": "string",
+          "titleKey": "schemas.layer.to"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "config/audio/presets/*": {
+      "type": "object",
+      "titleKey": "schemas.preset",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 40,
+          "titleKey": "schemas.preset.name"
+        },
+        "desk": {
+          "type": "string",
+          "titleKey": "schemas.preset.desk"
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": true,
+          "titleKey": "schemas.preset.values"
+        }
+      },
+      "required": [
+        "name",
+        "values"
+      ]
+    },
+    "audio/status": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.status",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "unset",
+            "connecting",
+            "syncing",
+            "online",
+            "offline"
+          ],
+          "titleKey": "schemas.status.state"
+        },
+        "type": {
+          "type": "string",
+          "titleKey": "schemas.desk.type"
+        },
+        "address": {
+          "type": "string",
+          "titleKey": "schemas.desk.address"
+        },
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.status.name"
+        },
+        "model": {
+          "type": "string",
+          "titleKey": "schemas.status.model"
+        },
+        "firmware": {
+          "type": "string",
+          "titleKey": "schemas.status.firmware"
+        },
+        "serial": {
+          "type": "string",
+          "titleKey": "schemas.status.serial"
+        },
+        "locked": {
+          "type": "boolean",
+          "titleKey": "schemas.status.locked"
+        },
+        "error": {
+          "type": "string",
+          "titleKey": "schemas.status.error"
+        }
+      }
+    },
+    "audio/desk": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.about"
+    },
+    "audio/scenes": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.scenes",
+      "properties": {
+        "show": {
+          "type": "string",
+          "titleKey": "schemas.scenes.show"
+        },
+        "index": {
+          "type": "integer",
+          "titleKey": "schemas.scenes.index"
+        },
+        "active": {
+          "type": "string",
+          "titleKey": "schemas.scenes.active"
+        },
+        "list": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "titleKey": "schemas.scenes.index"
+              },
+              "name": {
+                "type": "string",
+                "titleKey": "schemas.status.name"
+              }
+            }
+          },
+          "titleKey": "schemas.scenes.list"
+        }
+      }
+    },
+    "audio/def/*/*": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.def"
+    },
+    "audio/vca/*/name": {
+      "type": "string",
+      "maxLength": 32,
+      "titleKey": "schemas.vca.name"
+    },
+    "audio/vca/*/strips": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "titleKey": "schemas.vca.strips"
+    },
+    "audio/vca/*/link": {
+      "type": "boolean",
+      "default": false,
+      "titleKey": "schemas.vca.link",
+      "descriptionKey": "schemas.vca.link.description"
+    },
+    "audio/vca/*/linkSends": {
+      "type": "boolean",
+      "default": false,
+      "titleKey": "schemas.vca.linkSends",
+      "descriptionKey": "schemas.vca.linkSends.description"
+    },
+    "audio/balance": {
+      "type": "object",
+      "readOnly": true,
+      "titleKey": "schemas.balance"
+    },
+    "audio/*/*/mute": {
+      "type": "boolean",
+      "persist": false,
+      "titleKey": "schemas.mute"
+    },
+    "audio/*/*/fader": {
+      "type": "number",
+      "persist": false,
+      "titleKey": "schemas.fader",
+      "descriptionKey": "schemas.fader.description",
+      "x-ui": {
+        "remote": true,
+        "unit": "dB",
+        "step": 0.1
+      }
+    },
+    "audio/*/*/send/*/*/level": {
+      "type": "number",
+      "persist": false,
+      "titleKey": "schemas.level",
+      "descriptionKey": "schemas.level.description",
+      "x-ui": {
+        "remote": true,
+        "unit": "dB",
+        "step": 0.1
+      }
+    },
+    "audio/**": {
+      "type": [
+        "number",
+        "string",
+        "boolean",
+        "array"
+      ],
+      "persist": false,
+      "titleKey": "schemas.parameter",
+      "descriptionKey": "schemas.parameter.description",
+      "x-ui": {
+        "remote": true
+      }
+    }
+  },
+  "commands": {
+    "muteGroup": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "titleKey": "schemas.command.group",
+            "minimum": 1,
+            "maximum": 16
+          },
+          "mute": {
+            "type": "boolean",
+            "titleKey": "schemas.command.mute",
+            "descriptionKey": "schemas.command.mute.description"
+          }
+        },
+        "required": [
+          "n"
+        ]
+      }
+    },
+    "dcaMute": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "titleKey": "schemas.command.dca",
+            "minimum": 1,
+            "maximum": 16
+          },
+          "mute": {
+            "type": "boolean",
+            "titleKey": "schemas.command.mute",
+            "descriptionKey": "schemas.command.mute.description"
+          }
+        },
+        "required": [
+          "n"
+        ]
+      }
+    },
+    "sceneRecall": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "titleKey": "schemas.command.scene",
+            "descriptionKey": "schemas.command.scene.description",
+            "x-ui": {
+              "suggest": "audio/@scenes"
+            }
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "titleKey": "schemas.command.sceneIndex",
+            "descriptionKey": "schemas.command.sceneIndex.description"
+          }
+        }
+      }
+    },
+    "presetApply": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "preset": {
+            "type": "string",
+            "minLength": 1,
+            "titleKey": "schemas.command.preset",
+            "x-ui": {
+              "suggest": "audio/@presets"
+            }
+          },
+          "strip": {
+            "type": "string",
+            "pattern": "^(ch|aux|fx|grp|bus|fxs|main|mtx|rack)/[1-9][0-9]*$",
+            "titleKey": "schemas.command.strip",
+            "descriptionKey": "schemas.command.strip.description",
+            "x-ui": {
+              "suggest": "audio/@strips"
+            }
+          }
+        },
+        "required": [
+          "preset",
+          "strip"
+        ]
+      }
+    },
+    "sceneNext": {},
+    "scenePrevious": {}
+  }
+}

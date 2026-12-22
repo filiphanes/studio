@@ -303,6 +303,28 @@ fn exit_signal(_: &std::process::ExitStatus) -> String {
     String::new()
 }
 
+/// The machine's current boot, a new id after every restart; None where the system names none (Windows).
+#[cfg(target_os = "macos")]
+pub fn boot_id() -> Option<String> {
+    let mut buf = [0u8; 64];
+    let mut len = buf.len();
+    // SAFETY: the name is NUL-terminated, and sysctlbyname writes at most `len` bytes into `buf`.
+    let rc = unsafe { libc::sysctlbyname(c"kern.bootsessionuuid".as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) };
+    let id = std::str::from_utf8(buf.get(..len)?).ok()?.trim_end_matches('\0').trim();
+    (rc == 0 && !id.is_empty()).then(|| id.to_string())
+}
+
+#[cfg(target_os = "linux")]
+pub fn boot_id() -> Option<String> {
+    let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    Some(id.trim().to_string()).filter(|id| !id.is_empty())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn boot_id() -> Option<String> {
+    None
+}
+
 /// Whether a process with this pid exists (a process of another user counts).
 #[cfg(unix)]
 pub async fn pid_alive(pid: u32) -> bool {

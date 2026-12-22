@@ -2,19 +2,24 @@
  * Parameters (ctx.params): an extension's state as KV keys under its own id. Only this backend writes them
  * (docs/MESH.md "Rule 1"); every other client asks with a request on `set/<id>/<key>`, which this module serves.
  *
- *   ctx.params.on(pattern, async (value, meta) => …) → off
+ *   ctx.params.on(pattern, async (value, meta) => …, { check }) → off
  *       meta: { key, revision, updated, initial, own, deleted, previous }
+ *       check(value, meta) throws when the value cannot work now (a file that is gone, an unknown channel) and
+ *       changes nothing. It runs before the handlers, and alone for a request that only asks (`check`); not for a
+ *       value replayed at start, which was accepted when it was written.
  *   ctx.params.set(key, value, { create }) → revision     delete(key) · get(key) · start()
  *   ctx.params.entries(prefix) → [[key, value]]           the keys held under a prefix, in write order
  *
  * A set request is validated, applied and written before it is answered (codes: public/codes.js):
- *   1. its parameters are `delete`, `merge`, `create`, `lead` and `startAt` only (`unsupported`); the key must be one of ours
+ *   1. its parameters are `delete`, `merge`, `create`, `check`, `lead` and `startAt` only (`unsupported`); the key must be one of ours
  *      (`invalid`) and not read-only (`read-only`); with `create` it must not exist (`exists`);
  *   2. with `merge` the payload (an object) is merged into the current value (RFC 7386);
  *   3. the value is checked against the manifest property schema: coerced and clamped, or refused (`invalid`);
  *   4. the handlers run (a write is a take, also a repeated value); a throwing one refuses it with its error
  *      (its code when it is one of the bus's, else `invalid`);
  *   5. the value is written, stamped by this process, and the reply is { ok, value, revision }.
+ * With `check` only 1 to 3 and the handlers' own checks run: nothing is applied or written, and the reply has the value
+ * as it would be, with a null revision.
  * Nothing refused reaches the KV, so nothing has to be put back. Requests run one at a time, in arrival order.
  * With `startAt=<show ms>` all of it happens at that instant instead of on arrival (schedule.js). The handlers get that
  * instant as `updated`, and the write is stamped with it (or just after this process's last write, when newer).
@@ -30,9 +35,9 @@ import { createSchedule, parseStartAt } from './schedule.js';
 import { createValues, failure, mergePatch, refusal } from './values.js';
 
 /** What a set request may carry here: `lead` is a leader's zid, which only an engine checks (fencing). */
-const SET_PARAMETERS = new Set(['delete', 'merge', 'create', 'lead', 'startAt']);
+const SET_PARAMETERS = new Set(['delete', 'merge', 'create', 'check', 'lead', 'startAt']);
 
-/** `delete`, `merge`, `create` and (when given) `startAt` from a set request's selector parameters (`;` or `&` separated); any other is refused. */
+/** `delete`, `merge`, `create` and (when given) `check` and `startAt` from a set request's selector parameters (`;` or `&` separated); any other is refused. */
 export function setOptions(parameters = '') {
   const out = { delete: false, merge: false, create: false };
   for (const part of String(parameters).split(/[;&]/)) {
@@ -110,7 +115,7 @@ export function createQueue() {
  */
 export function createParams({ id, kv, events, properties = {}, warn = console.warn, serve = null, now = () => Date.now(), prefix = `${id}/`, channels = true, schedule = createSchedule(now) }) {
   const state = createValues({ id, kv, events, properties, warn });
-  const handlers = new Set(); // { pattern, fn }
+  const handlers = new Set(); // { pattern, fn, check }
   const handlerCache = new Map(); // key → the handlers matching it (registrations are rare; cleared when they change)
   const queue = createQueue();
   let started = null;
@@ -129,7 +134,11 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
     return hs;
   };
 
+  const runChecks = async (hs, value, meta) => {
+    for (const h of hs) await h.check?.(value, meta);
+  };
   const runHandlers = async (hs, value, meta) => {
+    if (!meta.initial) await runChecks(hs, value, meta);
     for (const h of hs) await h.fn(value, meta);
   };
 
@@ -144,6 +153,12 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
     const before = state.revision(key);
     const updated = opts.at ?? now();
     const meta = { key, revision: null, updated, initial: false, own: false, deleted: value === undefined, previous };
+    if (opts.check) {
+      await runChecks(handlersFor(key), value, meta).catch((err) => {
+        throw refusal(err);
+      });
+      return { ok: true, value: value ?? null, revision: null };
+    }
     // Held before the handlers run, so they read the value they apply (params.get); a refusal puts the last back.
     state.commit(key, value);
     try {
@@ -221,8 +236,8 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
   }
 
   const api = {
-    on(pattern, fn) {
-      const h = { pattern, fn };
+    on(pattern, fn, { check } = {}) {
+      const h = { pattern, fn, check };
       handlers.add(h);
       handlerCache.clear();
       return () => {
@@ -235,7 +250,7 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
     set: (key, value, opts) => own(key, value, opts),
     delete: (key, opts) => own(key, undefined, opts),
     /** A set request for `key` (undefined deletes), as the `set/<id>/**` queryable runs it. */
-    request: (key, value, opts) => queue.run(() => applySet(key, value, opts)),
+    request: (key, value, opts) => (opts?.check ? applySet(key, value, opts) : queue.run(() => applySet(key, value, opts))), // a check changes nothing, so no take waits for it
     /** Resolves once every queued request and own write's handlers have run. */
     idle: () => queue.idle(),
     /** The host's: a storage that restarted gets every key this process holds again (sdk/node/host.js). */

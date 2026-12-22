@@ -1,0 +1,20 @@
+{
+  "name": "Audio",
+  "i18n": { "sk": { "name": "Zvuk" } },
+  "order": 7,
+  "tree": {
+    "type": "split",
+    "id": "s1",
+    "direction": "vertical",
+    "ratio": 0.56,
+    "a": { "type": "pane", "id": "p1", "tabs": [{ "id": "t1", "panel": "audio/mixer" }], "activePanel": "t1" },
+    "b": {
+      "type": "split",
+      "id": "s2",
+      "direction": "horizontal",
+      "ratio": 0.66,
+      "a": { "type": "pane", "id": "p2", "tabs": [{ "id": "t2", "panel": "audio/channel" }, { "id": "t4", "panel": "audio/effects" }, { "id": "t6", "panel": "audio/spectrum" }, { "id": "t5", "panel": "audio/routing" }], "activePanel": "t2" },
+      "b": { "type": "pane", "id": "p3", "tabs": [{ "id": "t3", "panel": "audio/mutes" }], "activePanel": "t3" }
+    }
+  }
+}

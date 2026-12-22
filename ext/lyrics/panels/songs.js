@@ -1,5 +1,5 @@
 /**
- * Songs panel: the whole LenVerse song library.
+ * Songs panel: the whole song library.
  *
  *  - Header: search (title, folder, lyric line; diacritics ignored).
  *  - Below it, inside a folder, its breadcrumbs: each path segment opens that folder (the first is the root).

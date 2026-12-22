@@ -42,7 +42,7 @@ async function startHub({ seed }, attempt = 0) {
   await writeState(home, seed);
   await fsp.mkdir(path.join(home, 'files', 'ograf', 'graphics'), { recursive: true });
   await fsp.mkdir(path.join(home, 'files', 'ograf', 'paper-shaders'), { recursive: true });
-  await fsp.mkdir(path.join(home, 'lenverse', 'songs', 'test'), { recursive: true });
+  await fsp.mkdir(path.join(home, 'files', 'lyrics', 'songs', 'test'), { recursive: true });
   await fsp.mkdir(path.join(home, 'bible'), { recursive: true });
   const PORT = await freePort();
   let log = '';
@@ -57,8 +57,6 @@ async function startHub({ seed }, attempt = 0) {
       STUDIO_MDNS: '0',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
-      LYRICS_ROOT: path.join(home, 'lenverse'),
-      BIBLE_ROOT: path.join(home, 'bible'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

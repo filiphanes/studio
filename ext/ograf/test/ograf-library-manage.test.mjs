@@ -34,8 +34,6 @@ async function startHub({ prepare = null } = {}) {
       STUDIO_MDNS: '0',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
-      LYRICS_ROOT: path.join(home, 'lenverse'),
-      BIBLE_ROOT: path.join(home, 'bible'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

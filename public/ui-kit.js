@@ -848,6 +848,7 @@ export function autocomplete(input, options, { onPick } = {}) {
       src = [];
     }
     if (me !== token) return; // a newer keystroke won
+    if (!input.isConnected) return close(); // its panel rebuilt the field meanwhile
     const arr = prefiltered ? (src ?? []) : Array.isArray(src) ? rank(src, input.value) : (src ?? []);
     render(arr.slice(0, 12));
     if (!items.length) return close();

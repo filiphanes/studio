@@ -60,6 +60,7 @@ test('a KV resync reports only the keys that changed while the client was away',
   await writer.kv.write('resync/a', 1);
   await writer.kv.write('resync/b', 2);
   await writer.kv.write('resync/gone', true);
+  await until(async () => (await writer.kv.keys('resync/**')).length === 3, { what: 'the three stored' });
 
   const seen = [];
   const off = reader.kv.watch('resync/**', (key, value, meta) => seen.push({ key, value, initial: meta.initial }));
@@ -97,4 +98,48 @@ test('a KV resync reports only the keys that changed while the client was away',
   assert.deepEqual(late.sort(), [['resync/a', 1, true], ['resync/b', 3, true], ['resync/c', 4, true]]);
   off();
   off2();
+});
+
+// A restarted hub has only what was saved: a status is back once its owner has written it again. Until then it is
+// missing, not deleted; a key nobody writes again is reported deleted in the end.
+test('a key missing from a hub just met keeps its value until its owner has had time to write it again', { timeout: 60_000 }, async (t) => {
+  const hub = await startHub();
+  const reader = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+  const writer = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+  t.after(async () => {
+    reader.close();
+    writer.close();
+    await hub.stop();
+  });
+  await until(() => reader.status === 'online' && writer.status === 'online', { what: 'bus' });
+  await writer.kv.write('resync/status', 'playing');
+  await writer.kv.write('resync/dead', 'playing');
+  await until(async () => (await writer.kv.keys('resync/**')).length === 2, { what: 'both stored' });
+  const seen = [];
+  await reader.kv.watch('resync/**', (key, value) => seen.push([key, value])).ready;
+  seen.length = 0;
+
+  const s = reader.kv._session;
+  reader.kv.detach();
+  await writer.kv.remove('resync/status');
+  await writer.kv.remove('resync/dead');
+  await until(async () => (await writer.kv.keys('resync/**')).length === 0, { what: 'both gone from the storage' });
+  await wait(300); // and no delete still on its way to the reader
+  const met = Date.now();
+  reader.kv.attach(s, 'another hub');
+  await wait(1000);
+  assert.deepEqual(seen, [], 'nothing is reported deleted');
+  assert.equal(reader.kv.get('resync/status'), 'playing');
+  await writer.kv.write('resync/status', 'paused');
+  await until(() => seen.some(([key]) => key === 'resync/dead'), { timeout: 15_000, what: 'the key nobody wrote again' });
+  assert.ok(Date.now() - met > 8000, 'only after the grace');
+  assert.deepEqual(seen, [['resync/status', 'paused'], ['resync/dead', undefined]]);
+
+  // From now on this hub's word counts: a key it misses after a reconnect is deleted.
+  reader.kv.detach();
+  await writer.kv.remove('resync/status');
+  await until(async () => (await writer.kv.keys('resync/**')).length === 0, { what: 'gone from the storage' });
+  await wait(300);
+  reader.kv.attach(s, 'another hub');
+  await until(() => seen.length === 3, { timeout: 3000, what: 'the deletion, at once' });
 });

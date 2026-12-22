@@ -35,8 +35,6 @@ async function startHub({ prepare = null } = {}) {
       STUDIO_MDNS: '0',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
-      LYRICS_ROOT: path.join(home, 'lenverse'),
-      BIBLE_ROOT: path.join(home, 'bible'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -71,12 +69,12 @@ async function startHub({ prepare = null } = {}) {
 test('songs library: rename and delete stay inside the songs folder, cues and the loaded song follow a rename', { timeout: 60_000 }, async (t) => {
   const hub = await startHub({
     async prepare(home) {
-      const songs = path.join(home, 'lenverse', 'songs');
+      const songs = path.join(home, 'files', 'lyrics', 'songs');
       await fsp.mkdir(path.join(songs, 'Worship', 'Sub'), { recursive: true });
       await fsp.writeFile(path.join(songs, 'Worship', 'Amazing.txt'), '[V1]\nAmazing grace\n\n[V2]\nHow sweet the sound\n');
       await fsp.writeFile(path.join(songs, 'Worship', 'Two.txt'), 'Second song\n');
       await fsp.writeFile(path.join(songs, 'Worship', 'Sub', 'x.txt'), 'Deep song\n');
-      await fsp.writeFile(path.join(home, 'lenverse', 'secret.txt'), 'outside the songs folder\n');
+      await fsp.writeFile(path.join(home, 'files', 'lyrics', 'secret.txt'), 'outside the songs folder\n');
     },
   });
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
@@ -84,7 +82,7 @@ test('songs library: rename and delete stay inside the songs folder, cues and th
     bus.close();
     await hub.stop();
   });
-  const songs = path.join(hub.home, 'lenverse', 'songs');
+  const songs = path.join(hub.home, 'files', 'lyrics', 'songs');
   const exists = (rel) => fs.existsSync(path.join(songs, rel));
   await until(() => bus.status === 'online', { what: 'bus' });
   await until(async () => (await bus.kv.fetch(`ext/lyrics/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'lyrics backend' });
@@ -118,7 +116,7 @@ test('songs library: rename and delete stay inside the songs folder, cues and th
     await refused('rename', { path: p, name: 'z' });
     await refused('delete', { path: p });
   }
-  assert.ok(exists('Worship/Amazing Grace.txt') && exists('Worship/Two.txt') && fs.existsSync(path.join(hub.home, 'lenverse', 'secret.txt')), 'a refused request changes nothing');
+  assert.ok(exists('Worship/Amazing Grace.txt') && exists('Worship/Two.txt') && fs.existsSync(path.join(hub.home, 'files', 'lyrics', 'secret.txt')), 'a refused request changes nothing');
 
   // A folder renames in place, with everything in it; the cues of its songs follow.
   assert.equal((await bus.request('lyrics/@rename', { path: 'Worship', name: 'Praise' })).path, 'Praise');

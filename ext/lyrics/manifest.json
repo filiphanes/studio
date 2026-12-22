@@ -2,11 +2,11 @@
   "id": "lyrics",
   "name": "Lyrics",
   "version": "1.0.0",
-  "description": "Song lyrics presenter built on the LenVerse song module. The Library browses the whole song collection for ad-hoc songs, the Verses panel searches it from the header, and Rundown cues load songs during the service. Output pages for OBS/vMix are registered as Web panel shortcuts.",
+  "description": "Song lyrics presenter over the show's song library (files/lyrics/songs). The Songs panel browses the whole song collection for ad-hoc songs, the Verses panel searches it from the header, and Rundown cues load songs during the service. Output pages for OBS/vMix are registered as Web panel shortcuts.",
   "i18n": {
     "sk": {
       "name": "Texty piesní",
-      "description": "Premietanie textov piesní nad modulom piesní LenVerse. Panel Knižnica prehliada celú zbierku piesní, panel Verše ju vyhľadáva v hlavičke a počas bohoslužby načítavajú piesne narážky v paneli Scenár. Výstupné stránky pre OBS/vMix sú dostupné ako skratky panelu Web."
+      "description": "Premietanie textov piesní z knižnice piesní show (files/lyrics/songs). Panel Piesne prehliada celú zbierku piesní, panel Verše ju vyhľadáva v hlavičke a počas bohoslužby načítavajú piesne narážky v paneli Scenár. Výstupné stránky pre OBS/vMix sú dostupné ako skratky panelu Web."
     }
   },
   "author": "Studio",
@@ -37,6 +37,7 @@
       }
     }
   },
+  "files": { "managed": [] },
   "backend": "backend.js",
   "outputs": [
     {
@@ -137,14 +138,7 @@
     }
   },
   "config": {
-    "lenverseRoot": "../lenverse",
-    "songsDir": "songs",
-    "listDirs": [
-      "var/list",
-      "lists"
-    ],
-    "formatModule": "modules/song/format.mjs",
-    "mirrorToLenverse": false
+    "mirrorFile": ""
   },
   "commands": {
     "blank": {

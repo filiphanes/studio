@@ -1,18 +1,15 @@
 /**
  * Parameter links over Logic: any parameter, including a field inside a record, can follow another value or be
- * driven by a function. Both are Logic functions (`logic/rule/<id>`, ext/logic), so one engine applies them and
- * the Logic panel lists them all.
+ * driven by a rule. Both are Logic rules (`logic/rule/<id>`, ext/logic), so one engine applies them and the Logic
+ * panel lists them all.
  *
- *  - A link is a generated function, `logic/rule/link-<hash of the target>` (linkRule):
- *      { name, enabled: true, in: { src: '<source key>' }, out: { dst: '<target key>' }, code: 'out.dst = inp.src;',
- *        link: { target, source } }
- *    `target` and `source` are addresses, "<key>" or "<key>#<dotted path>" (a field inside a record). A source
- *    path is read in the code; a target path merges the field into the record, read as the input `cur` (so the
- *    record must exist: a link never creates one). Unlinking deletes the function.
- *  - A function drives a parameter when one of its outputs is the target's key (a link only drives its own
- *    target). It shows on the field as "ƒ <name>"; the menu opens it in the Logic panel or starts a new one.
+ *  - A link is a generated rule, `logic/rule/link-<hash of the target>` (link-rule.js linkRule): its one target
+ *    follows its one source, and `link: { target, source }` marks it. `target` and `source` are addresses, "<key>" or
+ *    "<key>#<dotted path>" (a field inside a record). Unlinking deletes the rule.
+ *  - A rule drives a parameter while it follows something and writes the parameter (link-rule.js drives). It shows on
+ *    the field as "ƒ <name>"; the menu opens it in the Logic panel or starts a new one.
  *
- * `createParamLinks(ctx)` watches the functions once per panel; `bag(target)` is the option bag the schema-form
+ * `createParamLinks(ctx)` watches the rules once per panel; `bag(target)` is the option bag the schema-form
  * field rows take (`fieldRow`'s and `recordForm`'s `link`): get/set/targets/validate plus drivers,
  * createFunction, openFunction and subscribe.
  */
@@ -22,7 +19,7 @@ import { parseLink } from './link.js';
 /** "<key>" or "<key>#<path>" → { key, path }, or null when it is not an address Logic accepts. */
 export const parseParamLink = parseLink;
 
-/** Ask the Logic panel (in any pane of this browser) to open a function. */
+/** Ask the Logic panel (in any pane of this browser) to open a rule. */
 export function revealFunction(id) {
   try {
     const ch = new BroadcastChannel(REVEAL_CHANNEL);
@@ -114,9 +111,8 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
   const shortName = (s, n = 80) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
   /**
-   * The bag of one target. `ensure()` (optional) makes sure the target's record exists before a link or a new
-   * function writes into it: Logic merges a field into a record but never creates one, and a form may show
-   * defaults for a record nobody has written yet.
+   * The bag of one target. `ensure()` (optional) makes sure the target's record exists before a link or a new rule
+   * writes a field of it: a form may show defaults for a record nobody has written yet.
    */
   function bag(target, { ensure = null } = {}) {
     const ready = async () => {
@@ -142,14 +138,12 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
         return Promise.resolve(write).catch(fail);
       },
       drivers: () => driversOf(target),
-      /** A new, disabled function that writes this parameter, opened in the Logic panel to be written. */
+      /** A new, disabled rule that writes this parameter, opened in the Logic panel to be built. */
       createFunction: async () => {
         const id = `fn-${linkRuleId(target).slice(5)}-${Date.now().toString(36)}`;
-        const dst = parseParamLink(target);
-        const code = `// ${t('link.functionHint')}\nout.dst = inp.x;`;
         try {
           await ready();
-          await ctx.kv.put(`${RULE_PREFIX}${id}`, { name: shortName(`${t('link.functionName')} · ${target}`), enabled: false, in: {}, out: { dst: dst?.key ?? target }, code });
+          await ctx.kv.put(`${RULE_PREFIX}${id}`, { name: shortName(`${t('link.functionName')} · ${target}`), enabled: false, in: {}, then: [{ to: target }] });
           revealFunction(id);
           ctx.toast?.(t('link.functionCreated'), 'info');
         } catch (err) {
@@ -157,7 +151,7 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
         }
       },
       openFunction: (d) => revealFunction(d.id),
-      /** fn() after any function changes; `el` ends the subscription once it has left the page. */
+      /** fn() after any rule changes; `el` ends the subscription once it has left the page. */
       subscribe: (fn, el = null) => {
         const l = { fn, el, seen: false };
         listeners.add(l);

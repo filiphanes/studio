@@ -1,18 +1,24 @@
 {
   "id": "recorder",
   "name": "Recorder",
-  "version": "1.0.0",
-  "description": "Universal KV recorder: watch any key expressions, record a take of their changes, replay it or save it as JSON, and inspect it in a live event table. It knows nothing about lyrics, media or timelines.",
+  "version": "1.1.0",
+  "description": "Universal KV recorder: keeps an always-on journal of the songs, verses and scriptures shown, and records, replays and saves takes of any key expressions, with a live event table.",
   "i18n": {
     "sk": {
       "name": "Záznamník",
-      "description": "Univerzálny záznamník KV: sleduje ľubovoľné výrazy kľúčov Zenoh, zaznamenáva zmeny do záznamu, prehrá ho alebo uloží ako JSON a zobrazuje udalosti v živej tabuľke. O textoch, médiách ani časových osiach nič nevie."
+      "description": "Univerzálny záznamník KV: neustále zapisuje do denníka zobrazené piesne, slohy a biblické texty a zaznamenáva, prehráva a ukladá zmeny ľubovoľných výrazov kľúčov Zenoh so živou tabuľkou udalostí."
     }
   },
   "author": "Studio",
   "backend": "backend.js",
   "config": {
-    "maxEvents": 20000
+    "maxEvents": 20000,
+    "journal": [
+      "lyrics/current",
+      "lyrics/live",
+      "bible/live",
+      "rundown/live"
+    ]
   },
   "properties": {
     "recorder/patterns": {
@@ -102,6 +108,50 @@
           "type": "number",
           "minimum": 0,
           "titleKey": "schemas.state.playDuration"
+        }
+      }
+    },
+    "recorder/journal": {
+      "type": "boolean",
+      "default": true,
+      "titleKey": "schemas.journal",
+      "descriptionKey": "schemas.journal.description"
+    },
+    "recorder/journalState": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.journalState",
+      "properties": {
+        "recording": {
+          "type": "boolean",
+          "titleKey": "schemas.journalState.recording"
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.journalState.file"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "titleKey": "schemas.journalState.count"
+        },
+        "lastAt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "titleKey": "schemas.journalState.lastAt"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.journalState.error"
         }
       }
     }

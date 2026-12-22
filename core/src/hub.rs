@@ -131,9 +131,13 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
     // enabling one) is saved. Its first deliveries are the values load() and each extension's restore put back,
     // which it already holds, so restoring arms no save.
     pers.start().await?;
-    ext.init().await?;
+    let found = ext.prepare().await?;
     // Nodes on the mesh, and the admitted ones' storages: after the scan, which tells installed extensions apart.
     catalog.start().await?;
+    // The hub's name says its state is back: every domain has its storage and its saved keys. A client takes this
+    // storage's word for a missing key only from here on (public/bus-client.js), so nothing on air vanishes while a
+    // crashed hub comes back, and a backend that outlived the last run writes its keys again.
+    control.name("studio-agent").await?;
     // The files folder on the bus, for the output nodes that mirror media from it.
     hub.files.serve_bus(&cfg.name).await?;
     // The folders `config/files` has every agent keep copied (docs/MESH.md "Files").
@@ -141,9 +145,8 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
         let (hub, kv, cfg) = (hub.clone(), kv.clone(), cfg.clone());
         async move { hub.files.follow_pulls(kv, cfg).await }
     });
-    // The hub's name says its storages are up (a backend that outlived the last run writes its keys again when it appears): every
-    // domain's, the extensions' included, which ext.init() has just declared.
-    control.name("studio-agent").await?;
+    // Last, since it may wait for the backends of a run that crashed.
+    ext.start(found).await?;
 
     let mut urls = vec![format!("http://localhost:{}", cfg.port)];
     for a in crate::mdns::lan_addresses() {

@@ -16,6 +16,7 @@ test(
       setup: async (home) => {
         await fsp.mkdir(path.join(home, 'ext'), { recursive: true });
         await fsp.cp(path.join(ROOT, 'ext', 'chat'), path.join(home, 'ext', 'chat'), { recursive: true });
+        await fsp.symlink(path.join(ROOT, 'public'), path.join(home, 'public'), 'junction'); // what a backend imports
       },
       env: (home) => ({ STUDIO_EXT_DIR: path.join(home, 'ext') }),
     });

@@ -18,8 +18,8 @@
  * A scheduled command (docs/MESH.md "Remote operators"): a request with the selector parameter `startAt=<hub ms>`
  * runs at that instant of the shared clock (bus.now()), not when it arrives, so a GO sent over a slow link lands
  * on time. The argument is checked first, so a refusal comes at once; the reply comes once the command has run.
- * A time already past runs at once, and one more than MAX_SCHEDULE_MS ahead is refused (`invalid`). `startAt` is
- * the only parameter a command takes; any other is refused (`unsupported`).
+ * A time already past runs at once, and one more than MAX_SCHEDULE_MS ahead is refused (`invalid`). With the parameter
+ * `check` the argument is checked and nothing runs. A command takes no other parameter (`unsupported`).
  *
  * The declaration is the manifest's and nothing is written to KV: browsers list an extension's declared commands
  * while its backend holds its service token (`svc/<id>/<zid>`), so a crashed backend leaves nothing stale. `input` is
@@ -35,16 +35,17 @@ import { isId } from '../../public/util.js';
 import { fail } from '../../public/codes.js';
 import { createSchedule, parseStartAt } from './schedule.js';
 
-/** `startAt` (hub ms) from a command request's selector parameters (`;` or `&` separated), or null; any other parameter is refused. */
-export function startAtOf(parameters = '') {
-  let at = null;
+/** `{ startAt (hub ms, or null), check }` from a command request's selector parameters (`;` or `&` separated); any other is refused. */
+function commandOptions(parameters = '') {
+  const out = { startAt: null, check: false };
   for (const part of String(parameters).split(/[;&]/)) {
     if (!part) continue;
     const [name, value] = part.split('=');
-    if (name !== 'startAt') throw fail('unsupported', `a command takes no ${JSON.stringify(name)}`);
-    at = parseStartAt(value);
+    if (name === 'startAt') out.startAt = parseStartAt(value);
+    else if (name === 'check') out.check = true;
+    else throw fail('unsupported', `a command takes no ${JSON.stringify(name)}`);
   }
-  return at;
+  return out;
 }
 
 export function createCommands(info, bus, manifest = {}, { settled, schedule = createSchedule(() => (typeof bus.now === 'function' ? bus.now() : Date.now())) } = {}) {
@@ -53,7 +54,7 @@ export function createCommands(info, bus, manifest = {}, { settled, schedule = c
   const subject = (id) => commandKey(`${info.id}.${id}`);
   const checked = (def) => async (arg, _key, { parameters } = {}) => {
     let value = arg ?? null;
-    const startAt = startAtOf(parameters);
+    const { startAt, check } = commandOptions(parameters);
     // The input may `$ref` a manifest-wide `$defs` entry; validate against the resolved schema.
     const input =
       def.input && typeof def.input === 'object'
@@ -67,6 +68,7 @@ export function createCommands(info, bus, manifest = {}, { settled, schedule = c
       }
       value = res.value;
     }
+    if (check) return null;
     if (startAt != null) await schedule.until(startAt, subject(def.id));
     const result = await def.run(value);
     // The caller reads what the command wrote as soon as it has the reply: store those writes first.

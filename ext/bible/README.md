@@ -1,6 +1,11 @@
 # Bible
 
-The `bible` extension reads `../web-overlays/static/bible/`: the translation indexes (`{t}.json.js`), the per-book chapter files and the prebuilt full-text index (`search/{t}.binverted.bin` + `addr.bin`, decoded with web-overlays' own `binverted.mjs`). Only translations with local text are listed: ampc, bot, csp, kjv, roh, seb, sep and ssv. Book files and indexes load lazily. Change the location with `config.webOverlaysRoot` or `BIBLE_ROOT=/path`. It only reads from web-overlays and never writes there.
+The translations are part of the show: each folder in `files/bible/` is one, named by its id (`seb`, `kjv`). They are not in git or in a release, since most are licensed: copy `files/` with the show. With more than one machine, `config/files` `{ "pull": [{ "folder": "bible" }] }` keeps them the same on all of them (docs/MESH.md "Files").
+
+- `index.json`: `{ "name", "copyright", "books": [{ "id": "jn", "abb": "Jn", "name": "Ján", "aliases": [] }] }`, the books in the order of the Bible. Use the same book ids in every translation: a cue and the parallel translation find a passage by them.
+- `<book id>.json`: `{ "1": ["verse 1", "verse 2"], "2": [] }`, the verses of each chapter.
+
+To add a translation, add its folder and restart the extension. There is nothing to build: the first search in a translation indexes it (about 0.15 s).
 
 - **Bible Operator** panel:
   - Type a reference (`Jn 3,16-18`, `jn 3:16`, `1 Kor 13`, `ž 23 1-3`, `1kor13,4`) and press Enter to go live, or click verses. Shift+click sends a range.

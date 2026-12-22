@@ -22,10 +22,11 @@ export function announce(text) {
 }
 
 /**
- * toast(message, kind, ms, { action }): `action` = { label, onClick } adds one button (an Undo) that runs it and
- * closes the toast.
+ * toast(message, kind, ms, { action, closable }) → close(). `message` is text, or an element whose owner announces it.
+ * `action` = { label, onClick } adds one button (an Undo) that runs it and closes the toast; `closable: false` leaves
+ * out the ✕. `ms` Infinity: it stays, like an error.
  */
-export function toast(message, kind = 'info', ms = 4500, { action = null } = {}) {
+export function toast(message, kind = 'info', ms = 4500, { action = null, closable = true } = {}) {
   const close = () => {
     clearTimeout(timer);
     const wasFocused = el.contains(document.activeElement);
@@ -52,15 +53,16 @@ export function toast(message, kind = 'info', ms = 4500, { action = null } = {})
           action.label,
         )
       : null,
-    button({ class: 'toast-close', type: 'button', 'aria-label': t('toast.close'), title: t('toast.close'), onclick: close }, iconEl('close', { size: 11 })),
+    closable ? button({ class: 'toast-close', type: 'button', 'aria-label': t('toast.close'), title: t('toast.close'), onclick: close }, iconEl('close', { size: 11 })) : null,
   );
   let timer = null;
-  const arm = () => kind !== 'error' && (timer = setTimeout(close, ms));
+  const arm = () => kind !== 'error' && ms !== Infinity && (timer = setTimeout(close, ms));
   for (const ev of ['pointerenter', 'focusin']) el.addEventListener(ev, () => clearTimeout(timer));
   el.addEventListener('pointerleave', () => !el.contains(document.activeElement) && arm());
   el.addEventListener('focusout', (e) => !el.contains(e.relatedTarget) && arm());
   toastBox.append(el);
   if (!toastBox.matches(':popover-open')) toastBox.showPopover();
-  announce(message);
+  if (typeof message === 'string') announce(message);
   arm();
+  return close;
 }

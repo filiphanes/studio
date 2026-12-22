@@ -44,8 +44,8 @@ async function startHub({ seed }, attempt = 0) {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-panels-'));
   await writeState(home, seed);
   await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
-  await fsp.mkdir(path.join(home, 'lenverse', 'songs', 'test'), { recursive: true });
-  await fsp.writeFile(path.join(home, 'lenverse', 'songs', 'test', 'one.txt'), 'Amazing grace\nhow sweet the sound');
+  await fsp.mkdir(path.join(home, 'files', 'lyrics', 'songs', 'test'), { recursive: true });
+  await fsp.writeFile(path.join(home, 'files', 'lyrics', 'songs', 'test', 'one.txt'), 'Amazing grace\nhow sweet the sound');
   const PORT = await freePort();
   let log = '';
   const hub = spawn(BIN, [], {
@@ -59,8 +59,6 @@ async function startHub({ seed }, attempt = 0) {
       STUDIO_MDNS: '0',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
-      LYRICS_ROOT: path.join(home, 'lenverse'),
-      BIBLE_ROOT: path.join(home, 'bible'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -717,6 +715,23 @@ test(
       })()`),
       { open: true, visible: true, focus: true },
     );
+
+    // The show check: the cue in trouble is marked and named in the menu, choosing it selects the cue, and a cue
+    // whose actions changed is no longer marked.
+    await bus.kv.put('rundown/list/check', { name: 'Check' });
+    await bus.kv.put('rundown/list/check/cues/empty', { order: 1, title: 'Empty', actions: [{ op: 'set', key: 'media/program/file', value: '' }] });
+    await bus.kv.put('rundown/list/check/cues/bad', { order: 2, title: 'Loop', actions: [{ op: 'set', key: 'nobody/level', value: 1 }] });
+    await bus.kv.put('rundown/active', 'check');
+    await page1.navigate(`http://127.0.0.1:${hub.port}/rundown-test`);
+    await until(() => page1.eval(`document.querySelectorAll('.rd-rows > .rd-cue').length === 2`), { what: 'the rows of the other rundown' });
+    await page1.eval(`[...document.querySelectorAll('.tb-btn')].find((b) => b.title.startsWith('Check the show')).click()`);
+    await until(() => page1.eval(`!!document.querySelector('.picker:popover-open')`), { what: 'the menu of problems' });
+    const marks = `[...document.querySelectorAll('.rd-cue')].map((r) => r.querySelector('.rd-warn')?.title ?? '')`;
+    assert.deepEqual(await page1.eval(marks), ['an action is not filled in', 'nobody is not running']);
+    await page1.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].find((e) => e.textContent === '2. Loop: nobody is not running').click()`);
+    await until(() => page1.eval(`document.querySelector('.rd-cue.sel .rd-t')?.textContent === 'Loop'`), { what: 'the cue selected from the menu' });
+    await bus.kv.put('rundown/list/check/cues/bad', { actions: [] }, { merge: true });
+    await until(async () => (await page1.eval(marks))[1] === '', { what: 'the edited cue without its mark' });
 
     // Best-effort, screenshots only: the OGraf Inspector on the standard /graphics layout — the
     // schema-form extraction must look exactly as it did when the editors lived in the inspector.

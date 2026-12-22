@@ -9,11 +9,12 @@
  *   sub(key, fn)   fn(value, key); undefined on a delete. A KV subscription also reads the storage: at once for a
  *                  pattern (the rules), and again after every reconnect, so nothing changed while away is missed
  *   get(key)       a KV key's stored value, or a bus key's queryable answer (another rule's bus output)
- *   pub(key)       val => write: a request on set/<key> to the key's owner for a KV key another extension owns (one in
- *                  flight per key, the newest value waiting; docs/MESH.md "Rule 1"), a KV put for a document, or a
- *                  bus publish (dropped when congested)
- *   serve(key, fn) a queryable on a bus key (logic/@status, logic/@eval/*, a rule's bus output); a KV key needs
- *                  none, the storage answers it
+ *   pub(key, { path, onError })   value => write: a request on set/<key> to the owner of a KV key (one in flight, the
+ *                  newest value waiting; docs/MESH.md "Rule 1"; with `path`, only that field: `?merge`), a put of a
+ *                  document, a publish on the bus (dropped when congested), or a command run with the value as its
+ *                  argument (never kept for later: a cue that comes late is worse than none). onError gets a refusal;
+ *                  close() on a state writer once nothing writes with it
+ *   serve(key, fn) a queryable on a bus key (logic/@status, logic/@eval/*, a stream a rule publishes)
  *   now()          the hub clock
  *
  * attach(session) after every (re)connect declares everything again; detach() when the session is gone.
@@ -21,9 +22,12 @@
 import { CongestionControl, ConsolidationMode, QueryTarget, SampleKind } from '../../public/zenoh.js';
 import { codeOf } from '../../public/codes.js';
 import { decode, encodePayload, JSON_ENCODING } from '../../public/payload.js';
-import { isStateKey, ownerOf, setKey } from '../../public/keyexpr.js';
+import { isCommandKey, isStateKey, ownerOf, setKey } from '../../public/keyexpr.js';
+import { mergePatch } from '../../sdk/node/values.js';
+import { atPath } from './common.js';
 
 const GET_TIMEOUT_MS = 2000;
+const COMMAND_TIMEOUT_MS = 10_000;
 const te = new TextEncoder();
 
 export function zenohTransport({ now = () => Date.now() } = {}) {
@@ -32,6 +36,7 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
   let session = null;
   let nextId = 1;
   const subs = new Map(); // id → { key, fn, decl, revs: Map<key, ntp64> | null }
+  const pumps = new Set(); // the state writers, resumed when a session is back
   const serves = new Map(); // id → { key, wkey, fn, decl }
 
   const valueOf = (sample) => (sample.kind() === SampleKind.DELETE ? undefined : decode(sample.payload().toBytes(), sample.encoding()));
@@ -105,54 +110,60 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
       .catch(() => null);
   };
 
-  /**
-   * Writes of an owned KV key: a set request to its owner, latest-wins (while one is in flight, only the newest
-   * value waits). A refusal is the owner's answer; it is logged once per message, never thrown at the rule.
-   */
-  const setter = (kvKey) => {
-    const wkey = setKey(kvKey);
-    let inFlight = false;
-    let waiting = false;
-    let next;
-    let lastError = '';
-    const send = () => {
-      const sess = session;
-      if (!sess) return;
-      inFlight = true;
-      const value = next;
-      waiting = false;
-      const { data, encoding } = encodePayload(value ?? null);
-      const done = () => {
-        inFlight = false;
-        if (waiting) send();
-      };
-      sess
-        .get(wkey, {
-          payload: value == null ? undefined : data,
-          encoding: value == null ? undefined : encoding,
-          parameters: value === undefined ? 'delete' : '',
+  /** A request to whoever serves `key`: a set request's owner, a command's extension. */
+  const ask = (key, value, { parameters = '', timeout = GET_TIMEOUT_MS, onError }) =>
+    new Promise((done) => {
+      const refused = (message) => onError?.(new Error(`${key}: ${message}`));
+      const { data, encoding } = value == null ? {} : encodePayload(value);
+      let answered = false;
+      session
+        .get(key, {
+          payload: data,
+          encoding,
+          parameters,
           target: QueryTarget.ALL,
           consolidation: ConsolidationMode.NONE,
-          timeout: GET_TIMEOUT_MS,
+          timeout,
           handler: [
             (reply) => {
+              answered = true;
               const r = reply.result();
               if (typeof r.keyexpr === 'function') return;
               const v = decode(r.payload().toBytes(), r.encoding());
-              const message = typeof v?.message === 'string' ? v.message : String(v);
-              if (message !== lastError) console.warn(`logic: ${kvKey}: ${message}`);
-              lastError = message;
+              refused(typeof v?.message === 'string' ? v.message : String(v));
             },
-            done,
+            () => {
+              if (!answered) refused('nobody answers');
+              done();
+            },
           ],
         })
-        .catch(done);
+        .catch((err) => {
+          refused(err?.message ?? err);
+          done();
+        });
+    });
+
+  /** Latest wins: while a write is in flight, or there is no session, only the newest value waits. */
+  const latest = (send) => {
+    let busy = false;
+    let waiting = false;
+    let next;
+    const pump = async () => {
+      if (busy || !waiting || !session) return;
+      busy = true;
+      waiting = false;
+      await send(next);
+      busy = false;
+      pump();
     };
-    return (value) => {
+    pumps.add(pump);
+    const put = (value) => {
       next = value;
       waiting = true;
-      if (!inFlight) send();
+      pump();
     };
+    return Object.assign(put, { close: () => pumps.delete(pump) });
   };
 
   const undeclare = (decl) => decl?.then((d) => d?.undeclare().catch(() => {}));
@@ -198,14 +209,15 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
       });
     },
 
-    pub(key) {
-      if (isKv(key) && ownerOf(key) != null) return setter(key);
-      const congestionControl = isKv(key) ? CongestionControl.BLOCK : CongestionControl.DROP;
-      return (value) => {
-        if (!session) return;
+    pub(key, { path = '', onError } = {}) {
+      if (isCommandKey(key)) return (value) => (session ? ask(key, value, { timeout: COMMAND_TIMEOUT_MS, onError }) : onError?.(new Error(`${key}: offline`)));
+      const put = (value, congestionControl) => {
         const { data, encoding } = encodePayload(value);
-        return session.put(key, data, { encoding, congestionControl });
+        return session.put(key, data, { encoding, congestionControl })?.catch?.((err) => onError?.(err));
       };
+      if (!isKv(key)) return (value) => session && put(value, CongestionControl.DROP);
+      if (ownerOf(key) != null) return latest((value) => ask(setKey(key), path ? atPath(path, value) : value, { parameters: path ? 'merge' : '', onError }));
+      return latest(async (value) => put(path ? mergePatch(await this.get(key), atPath(path, value)) : value, CongestionControl.BLOCK));
     },
 
     serve(key, fn) {
@@ -224,6 +236,7 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
       session = sess;
       for (const s of subs.values()) declareSub(s, sess);
       for (const q of serves.values()) declareServe(q, sess);
+      for (const pump of pumps) pump();
     },
 
     detach() {

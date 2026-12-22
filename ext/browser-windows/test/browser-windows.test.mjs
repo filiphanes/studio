@@ -22,6 +22,7 @@ import {
   screenLabel,
 } from '../plan.js';
 import { browserCandidates, cdpArgs, findBrowser, flagsArgs, seedBraveProfile, seedFirefoxProfile } from '../server/browsers.js';
+import { machineProblems, parsePmset, parsePowercfg } from '../server/machine.js';
 import { chooseRunner, Manager } from '../server/manager.js';
 import { parseScreensJson, parseXrandr } from '../server/screens.js';
 
@@ -304,6 +305,50 @@ test('a Brave profile acknowledges the P3A notice before the first start', async
     assert.equal(merged.brave.other, 2);
     assert.equal(merged.brave.p3a.enabled, false);
     assert.equal(merged.brave.p3a.notice_acknowledged, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('show check: sleep settings are read from what the system prints', () => {
+  const pmset = (sleep, display) => ` SleepDisabled\t\t0\n Sleep On Power Button 1\n disksleep            10\n sleep                ${sleep}\n displaysleep         ${display}\n`;
+  assert.deepEqual(parsePmset(pmset(0, 0)), { display: 0, system: 0 });
+  assert.deepEqual(parsePmset(pmset('120 (sleep prevented by sharingd, powerd)', '5 (display sleep prevented by Google Chrome)')), { display: 5, system: 120 }, 'what prevents it now may end');
+  assert.deepEqual(parsePmset(''), { display: 0, system: 0 });
+  // The setting's range and unit come first; the last two values are mains and battery, in seconds.
+  const powercfg = (ac) => `  Minimum Possible Setting: 0x00000000\n  Maximum Possible Setting: 0xffffffff\n  Possible Settings units: Seconds\n  Current AC Power Setting Index: ${ac}\n  Current DC Power Setting Index: 0x0000012c\n`;
+  assert.equal(parsePowercfg(powercfg('0x00000258')), 10);
+  assert.equal(parsePowercfg(powercfg('0x00000000')), 0);
+  assert.equal(parsePowercfg('no such setting'), 0);
+});
+
+test('show check: this machine can be asked', async () => {
+  for (const { code } of await machineProblems([os.tmpdir(), os.tmpdir()])) assert.ok(['display-sleep', 'system-sleep', 'disk-low'].includes(code), code);
+});
+
+test('show check: a window whose display is gone, one that is not open, a machine without a browser', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-windows-check-'));
+  const manager = new Manager({ env: {}, log() {}, params: { set() {} } }, { runDir: path.join(dir, 'run'), browsers: { browser: { path: '/none', id: 'chrome' } } });
+  try {
+    assert.deepEqual(await manager.problems(), [], 'no window, nothing to say');
+    manager.screens = [builtIn];
+    manager.screensAt = Date.now();
+    const gone = { ...stage, label: 'Projector', left: 9000, width: 1234 };
+    manager.plan = {
+      items: [
+        { id: 'a', name: 'Lyrics', auto: true, screen: gone },
+        { id: 'b', name: 'Clock', auto: true, screen: builtIn },
+        { id: 'c', name: 'Stage', auto: true, screen: builtIn },
+        { id: 'd', name: 'Spare', auto: false, screen: gone },
+      ],
+    };
+    manager.states.set('c', { state: 'running' });
+    assert.deepEqual(await manager.problems(), [
+      { code: 'display-missing', window: 'Lyrics', display: screenLabel(gone) },
+      { code: 'window-closed', window: 'Clock' },
+    ]);
+    manager.browsers = {};
+    assert.deepEqual(await manager.problems(), [{ code: 'browser-missing' }]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

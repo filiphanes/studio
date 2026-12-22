@@ -1,4 +1,12 @@
 {
+  "check.browser-missing": "{machine}: pre jeho okná sa nenašiel prehliadač",
+  "check.disk-low": "{machine}: na disku s {folder} zostáva len {gb} GB",
+  "check.display-missing": "{machine}: displej „{display}“ okna „{window}“ nie je pripojený",
+  "check.display-sleep": "{machine}: displeje sa po {minutes} min nečinnosti vypnú",
+  "check.displays-unknown": "{machine}: displeje sa nepodarilo načítať",
+  "check.failed": "{machine}: nepodarilo sa skontrolovať",
+  "check.system-sleep": "{machine}: po {minutes} min nečinnosti sa uspí",
+  "check.window-closed": "{machine}: okno „{window}“ nie je otvorené",
   "commands.close": "Zavrieť okno",
   "commands.close.description": "Zavrieť jedno okno (panel Okná prehliadača odovzdá jeho id)",
   "commands.detect": "Zistiť displeje",

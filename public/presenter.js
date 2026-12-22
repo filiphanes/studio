@@ -84,7 +84,7 @@ export function outputPage({ kvKey, createStage, defaultMode = 'full', fontVar =
   const el = document.getElementById('stage') ?? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'stage' }));
   const stage = createStage(el, { mode: q.get('mode') ?? defaultMode, background, numbers: q.get('numbers') !== '0' });
   const bus = new BusClient();
-  bus.kv.watch(kvKey, (_key, live) => stage.update(live));
+  bus.kv.watch(kvKey, (_key, live) => live && stage.update(live)); // a missing record never empties the screen: only blank and clear do
   bus.connect();
 }
 

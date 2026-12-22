@@ -44,7 +44,7 @@ Then open **http://localhost:8080** (or `http://<hub-name>.local:8080` from anot
 - **Colours mean one thing everywhere:** red is on air, green is next, blue is selection. Destructive controls fire only after a press-and-hold. BLANK is instant on purpose, because it is the panic control.
 - **Commands and shortcuts:** everything an operator can do is a command. Ctrl/Cmd+K opens the palette, and the **Commands** panel reassigns keys (stored per command in `keymap/<id>`, shared by every station).
 - **Who is here:** the name chips in the system bar list everyone connected to the current layout. Click your own to set your name.
-- **Any panel as a page:** `/panel.html?panel=lyrics/operator` (extra query parameters become panel state) for kiosk screens, spare monitors and phones.
+- **Any panel as a page:** `/panel.html?panel=lyrics/operator` (extra query parameters become panel state) for kiosk screens, spare monitors and phones. With `&kiosk=true` it has no header, menus or command keys, so there is no way from it to another panel. That guides people; it is no access control.
 - **Outputs** for OBS/vMix browser sources, or for the hub's own monitors through **Displays**, are listed in the Web panel's ★ menu.
 - **Language:** English and Slovak, switched live with the EN/SK button.
 
@@ -55,25 +55,26 @@ Each extension has its own README for operators and developers. Its parameters, 
 | Extension | What it does |
 | --- | --- |
 | shell | Inspector, Channels, Clock and on-air timer, Bus Monitor, KV Browser, Extensions, Web, Commands |
-| [lyrics](ext/lyrics/README.md) | Songs from a LenVerse library: Verses and Songs panels, output pages, setlist import |
-| [bible](ext/bible/README.md) | Bible verses from web-overlays data, with full-text search and paging |
+| [lyrics](ext/lyrics/README.md) | Songs from the show's library (`files/lyrics`): Verses and Songs panels, output pages, setlist import |
+| [bible](ext/bible/README.md) | Bible verses from the show's translations (`files/bible`), with full-text search and paging |
 | [ograf](ext/ograf/README.md) | An EBU OGraf graphics server with 100 bundled graphics, layered renderers, a compositor and the OGraf Server API |
 | [media](ext/media/README.md) | Media channels: image/video/audio transport synced across windows on the hub clock, a library and playlists |
-| [rundown](ext/rundown/README.md) | The cue list: each cue replays parameter writes and commands of any extension |
-| [recorder](ext/recorder/README.md) | Captures and replays KV changes |
-| [logic](ext/logic/README.md) | Reactive JavaScript rules over KV and bus values |
+| [rundown](ext/rundown/README.md) | The cue list: each cue replays parameter writes and commands of any extension; ✓ checks the whole show before GO |
+| [recorder](ext/recorder/README.md) | Records every song, verse and scripture shown; captures and replays KV changes |
+| [logic](ext/logic/README.md) | Rules built without code: values that follow others (ranges, tables, formulas), and commands when conditions become true |
 | [chat](ext/chat/README.md) | Operator chat |
 | [mcp](ext/mcp/README.md) | A Model Context Protocol endpoint on `/mcp`: agents discover the show's extensions, commands and keys, then read, write and request them |
 | [browser-windows](ext/browser-windows/README.md) | Full-screen browser windows on the monitors of the show's machines |
 | [playout](ext/playout/README.md) + [gst](ext/gst/README.md) | Video playout and mixing on GStreamer: layers, transitions, inputs, outputs, audio, multiview. Off by default; needs GStreamer 1.24+ |
 | [dmx](ext/dmx/README.md) | Lighting: fixtures, cues, effects, Art-Net/sACN output |
+| [audio](ext/audio/README.md) | Mixing desks (Behringer WING, X32, X-Air, Midas M32, M-Air, Allen & Heath SQ): mixer, channel, effects, spectrum, routing and mute panels, graphic equalisers, tap tempo, own layers, VCAs and linked faders, monitor mixes, presets, scenes and mutes in cues. Off by default |
 
 Turn extensions on and off in the **Extensions** panel. Its **Dev** toggle hot-reloads saved files; keep it off during a show.
 
 ## Running a show
 
 - **What survives what:** each backend is its own process, restarted with backoff if it crashes. Every backend survives even a hub crash (the video engine, the lighting output, the display windows and the controllers): the hub's next run adopts them, so a crash costs control for a few seconds, not the programme.
-- **State is saved within 20 ms** to `data/state/` (one file per extension plus `core.cbor`). Delete one extension's file to reset only that extension, or the whole folder to reset everything. Copy the folder to back up a show. Each entry keeps the time it was written, so a restored key keeps its revision; deletions are kept for the retention window (`--retention`). The file format can change between versions; an incompatible file is moved aside, not converted (state files from before this version, format 3, are moved aside as `*.cbor.v3`).
+- **State is saved within 20 ms** to `data/state/` (one file per extension plus `core.cbor`). Delete one extension's file to reset only that extension, or the whole folder to reset everything. A show is `data/state/` and `files/` (songs, Bibles, graphics, media, imported lighting shows): copy both to back it up or move it to another machine. Each entry keeps the time it was written, so a restored key keeps its revision; deletions are kept for the retention window (`--retention`). The file format can change between versions; an incompatible file is moved aside, not converted (state files from before this version, format 3, are moved aside as `*.cbor.v3`).
 - **Files** (uploads, media, graphics) live in `files/` and are served at `/files/…`.
 - **Nothing needs the internet** at show time.
 - **Security:** there is no authentication. The hub assumes a trusted network, and any device that can reach its ports can drive the show (`--zenoh-host`, and `--rest-port 0` to turn the REST API off).
@@ -119,7 +120,7 @@ z_sub -k 'event/**'                                        # everything that hap
 | `--data`, `--files`, `--ext` (`STUDIO_DATA_DIR`, `STUDIO_FILES_DIR`, `STUDIO_EXT_DIR`) | override `./data`, `./files` and the extensions folder |
 | `--export-ext <dir>` | copy the bundled extensions to `<dir>` to customise them (then run with `--ext <dir>`) |
 | `--dev` / `STUDIO_DEV=1` | dev mode on at start (hot reload) |
-| `STUDIO_HOME` | the working folder; relative paths such as `../lenverse` resolve against it |
+| `STUDIO_HOME` | the working folder; relative paths resolve against it |
 | `STUDIO_NODE` | the Node used for extensions |
 | `STUDIO_SAVE_MS`, `STUDIO_WATCH_MS`, `STUDIO_FILES_MAX_MB` | state save delay (20), dev-mode poll interval (2000), upload limit (2048) |
 | `STUDIO_DEPARTED_MS` | how long an agent is gone before the others delete its status records (60000) |

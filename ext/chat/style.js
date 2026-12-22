@@ -27,17 +27,29 @@ export const CSS = String.raw`
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.chat-seen { margin-top: 2px; color: var(--text-dim); font: 11px var(--sans); }
 
 .chat-scroll > .sc-empty { padding: 16px; }
 .chat-jump { position: absolute; right: 8px; bottom: 8px; z-index: 2; border: 1px solid var(--border-strong); }
 .chat-jump[hidden] { display: none; }
+
+/* Who it is for, then the messages that need no typing: big enough for a thumb. */
+.chat-to, .chat-presets { flex: none; display: flex; flex-wrap: wrap; gap: 1px; padding: 4px 4px 0; background: var(--panel); }
+.chat-to { border-top: 1px solid var(--border); }
+.chat-to[hidden] { display: none; }
+.chat-to .gone { text-decoration: line-through; color: var(--text-faint); }
+.chat-presets .chat-preset { flex: 1 1 80px; height: 34px; justify-content: center; border-left: 4px solid var(--ok); }
+.chat-presets .chat-preset.warn { border-left-color: var(--warn); }
+.chat-presets .chat-preset.error { border-left-color: var(--err); }
+.chat-msg[data-level='ok'] { box-shadow: inset 3px 0 var(--ok); }
+.chat-msg[data-level='warn'] { box-shadow: inset 3px 0 var(--warn); }
+.chat-msg[data-level='error'] { box-shadow: inset 3px 0 var(--err); }
 
 .chat-compose {
   flex: none;
   display: flex;
   gap: 1px;
   padding: 4px;
-  border-top: 1px solid var(--border);
   background: var(--panel);
 }
 .chat-input {

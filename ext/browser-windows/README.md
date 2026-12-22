@@ -66,6 +66,11 @@ and secure on every machine.
   machine's instance hears each command and acts on its own windows: **Start all** starts the windows of every
   machine, and `open` with an id is done by that window's machine only. They are listed in the Commands panel; none
   has a default shortcut.
+- **The show check** (the Rundown's ✓) asks every machine's instance (`browser-windows/<machine>/@check`): a window
+  whose display is not connected, an **Auto** window that is not open, no browser; a display or a machine set to
+  sleep without input (macOS `pmset`, Windows `powercfg` on mains power; not checked on Linux); less than 10 GB free
+  on the disk of `data/` or `files/`. The sleep setting itself counts, not what keeps the machine awake right now: set
+  it to never on a show machine.
 - **Platform notes:** macOS needs “Displays have separate Spaces” for several full-screen windows; Windows window
   bounds are in DIP (negative coordinates for displays left/above the primary); on Wayland the compositor may ignore
   programmatic placement, so use an X11 session/XWayland or compositor rules. After a hard kill, stale browser

@@ -1,68 +1,286 @@
 /**
- * Shared by the Logic panel and its backend tests: the empty rule, the rule check and value labels.
- * The engine itself lives in backend.js (createLogicEngine), the panel help explains the format, and the
- * rule keys and the record format of a parameter link live in public/link-rule.js:
+ * What a Logic rule is, shared by the engine (backend.js) and the panel: its shape, its checks, and compileRule,
+ * the one evaluation both use, so the panel's live preview is what the backend does.
  *
- *   { name, enabled, in: { <alias>: "<key>" | ["<key>", <default>] }, out: { <alias>: "<key>" }, code }
+ *   { name, enabled,
+ *     in:   { <name>: "<address>" | ["<address>", <value while there is none>] },
+ *     when: { all | any: [ { value: "<name>", is: "<operator>", to } | { formula } ] },      optional
+ *     once: true,                                                                            optional
+ *     then: [ { to: "<address>", …conversion } ] }
  *
- * A key is a Zenoh key expression: state (`media/main/live`, public/keyexpr.js keyKind) or a bus key (a stream,
- * with an `@` chunk: `dmx/@frame`). A key that still starts with `kv/` (the grammar before docs/MESH.md "Rule 2")
- * is refused: the state key is the key itself. The code reads inp.<alias>, writes out.<alias> (undefined
- * writes nothing) and may keep values in `state` between runs; `now` is the hub clock in ms.
+ * An address is `<key>` or `<key>#<field path>` (public/link.js): stored state, a stream (a key with an `@` chunk), or,
+ * in `then` of a `once` rule, a command `<ext>/@command/<id>` (its `#field` is one field of the command's argument).
+ * A conversion is one of
+ *
+ *   { from: "<name>" }                                      the value as it is
+ *   { from, scale: { in: [lo, hi], out: [lo, hi], digits? } }   a range onto another
+ *   { from, table: [[in, out], …], else? }                  each value to its own
+ *   { formula: "a * 0.7" }                                  formula.js
+ *   { text: "Verse {index + 1}" }                           a text with formulas in it
+ *   { value: … }                                            always the same
+ *
+ * Without `once`, the targets follow the sources while the conditions hold. With it, they are written once each time
+ * the conditions become true (without conditions: each time a source changes).
  */
-import { isValidKey } from '#keyexpr';
+import { keyKind } from '#keyexpr';
+import { parseLink, resolveLink } from '#link';
+import { compileFormula, compileText, contains, equal, isReserved, order, renameIn, renameInText, round, scale } from './formula.js';
 
-/** A fresh, disabled rule. The editor is the only place code is authored. */
-export function emptyRule(name = 'New function') {
-  return { name, enabled: false, in: {}, out: {}, code: '' };
+/** A fresh, disabled rule. */
+export const emptyRule = (name = 'New rule') => ({ name, enabled: false, in: {}, then: [] });
+
+const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const BANNED = new Set(['__proto__', 'prototype', 'constructor']);
+/** Whether a source can have this name (a word of the formula language cannot be one). */
+export const isSourceName = (s) => typeof s === 'string' && NAME_RE.test(s) && !BANNED.has(s) && !isReserved(s);
+
+/** A source's address and the value it has while its key has none. */
+export const sourceOf = (spec) => (Array.isArray(spec) ? { address: spec[0] ?? '', hasDefault: true, def: spec[1] } : { address: spec ?? '', hasDefault: false, def: undefined });
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isEmpty = (v) => v == null || v === '' || (Array.isArray(v) && v.length === 0);
+
+/** Every comparison a condition makes; one with a value missing is false. */
+const COMPARE = {
+  '=': equal,
+  '!=': (a, b) => !equal(a, b),
+  '>': (a, b) => order(a, b) > 0,
+  '>=': (a, b) => order(a, b) >= 0,
+  '<': (a, b) => order(a, b) < 0,
+  '<=': (a, b) => order(a, b) <= 0,
+  contains,
+  filled: (a) => !isEmpty(a),
+};
+export const OPERATORS = [...Object.keys(COMPARE), 'empty'];
+/** An operator that compares with nothing. */
+export const isUnary = (op) => op === 'empty' || op === 'filled';
+
+export const CONVERSIONS = ['copy', 'scale', 'table', 'formula', 'text', 'value'];
+export const conversionOf = (item) => CONVERSIONS.find((kind) => kind !== 'copy' && kind in item) ?? 'copy';
+
+/** A rule's conditions: whether any of them is enough, and the list. */
+export const conditionsOf = (rule) => ({ any: Array.isArray(rule?.when?.any), list: rule?.when?.any ?? rule?.when?.all ?? [] });
+
+/** A record from before `then` (rules were JavaScript): kept, never run. */
+export const isOldRule = (rule) => isObject(rule) && !Array.isArray(rule.then);
+
+/** An address of a rule, or null: a target may be a command, a source may not; a stream has no fields to write. */
+function addressOf(text, { target = false } = {}) {
+  const link = parseLink(text);
+  if (!link || link.key.startsWith('kv/')) return null;
+  const kind = keyKind(link.key);
+  if (target ? kind === 'bus' && link.path : kind === 'command') return null;
+  return { ...link, kind };
 }
 
-// The engine's own rules (backend.js assertIdent/assertKey), checked here before a save.
-const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-const BANNED = new Set(['__proto__', 'prototype', 'constructor']);
+const isRange = (r) => Array.isArray(r) && r.length === 2 && r.every(Number.isFinite);
 
-export const isAlias = (s) => typeof s === 'string' && IDENT_RE.test(s) && !BANNED.has(s);
-/** A rule's input or output: one Zenoh key, no wildcards (public/keyexpr.js), not in the retired kv/ subtree. */
-export const isRuleKey = (s) => isValidKey(s) && !isRetiredKey(s);
-
-/** A key in the grammar before keys lost their `kv/` prefix (docs/MESH.md "Rule 2"). */
-export const isRetiredKey = (s) => typeof s === 'string' && s.startsWith('kv/');
-
-/** The input spec's key and default: "key" or ["key", default]. */
-export const inputOf = (spec) => (Array.isArray(spec) ? { key: spec[0], hasDefault: true, def: spec[1] } : { key: spec, hasDefault: false, def: undefined });
-
-/**
- * What keeps a rule from being saved, as [{ field, message key }]: names, aliases and keys the engine would
- * refuse. An empty array is a valid rule (the code itself compiles in the backend).
- */
+/** What keeps a rule from running: [{ field, key, params }], `key` a locale key, `field` where it is. */
 export function ruleProblems(rule) {
   const out = [];
-  if (!String(rule?.name ?? '').trim()) out.push({ field: 'name', key: 'problem.name' });
-  if (String(rule?.code ?? '').length > 20000) out.push({ field: 'code', key: 'problem.code' });
-  for (const side of ['in', 'out']) {
-    for (const [alias, spec] of Object.entries(rule?.[side] ?? {})) {
-      if (!isAlias(alias)) out.push({ field: `${side}.${alias}`, key: 'problem.alias' });
-      const key = side === 'in' ? inputOf(spec).key : spec;
-      if (!isRuleKey(key)) out.push({ field: `${side}.${alias}`, key: 'problem.key' });
+  const add = (field, key, params = {}) => out.push({ field, key: `problem.${key}`, params });
+  const names = Object.keys(rule?.in ?? {});
+  const source = (field, name) => names.includes(name) || add(field, 'source');
+  const parses = (field, fn) => {
+    try {
+      fn();
+    } catch (err) {
+      out.push({ field, key: err.key ?? 'problem.formula', params: err.params ?? {} });
     }
+  };
+  if (!String(rule?.name ?? '').trim()) add('name', 'name');
+  for (const [name, spec] of Object.entries(rule?.in ?? {})) {
+    if (!isSourceName(name)) add(`in.${name}`, 'alias', { name });
+    if (!addressOf(sourceOf(spec).address)) add(`in.${name}`, 'address');
   }
+  conditionsOf(rule).list.forEach((c, i) => {
+    const field = `when.${i}`;
+    if ('formula' in c) return parses(field, () => compileFormula(c.formula, names));
+    source(field, c.value);
+    if (!OPERATORS.includes(c.is)) add(field, 'operator');
+    else if (!isUnary(c.is) && c.to === undefined) add(field, 'compare');
+  });
+  const then = Array.isArray(rule?.then) ? rule.then : [];
+  if (!then.length) add('then', 'nothing');
+  then.forEach((item, i) => {
+    const field = `then.${i}`;
+    const target = addressOf(item.to, { target: true });
+    if (!target) add(field, 'address');
+    else if (target.kind === 'command' && !rule.once) add(field, 'command');
+    const kind = conversionOf(item);
+    if (kind === 'copy' || kind === 'scale' || kind === 'table') source(field, item.from);
+    if (kind === 'scale' && !(isRange(item.scale?.in) && isRange(item.scale?.out))) add(field, 'scale');
+    if (kind === 'table' && !(Array.isArray(item.table) && item.table.length && item.table.every((row) => Array.isArray(row) && row.length === 2))) add(field, 'table');
+    if (kind === 'formula') parses(field, () => compileFormula(item.formula, names));
+    if (kind === 'text') parses(field, () => compileText(item.text, names));
+  });
   return out;
 }
 
-/** A record from before in/out (input[...] and return), which the backend no longer runs. */
-export const isLegacyRule = (rule) => rule !== null && typeof rule === 'object' && !('in' in rule) && !('out' in rule);
+function condition(c, names) {
+  if ('formula' in c) {
+    const fn = compileFormula(c.formula, names);
+    return (values) => !!fn(values);
+  }
+  if (c.is === 'empty') return (values) => isEmpty(values[c.value]);
+  const compare = COMPARE[c.is];
+  return (values) => values[c.value] !== undefined && compare(values[c.value], c.to);
+}
 
-/** A short JSON-ish preview for a chip: never throws. */
+function conversion(item, names) {
+  switch (conversionOf(item)) {
+    case 'scale': {
+      const { in: from, out: to, digits } = item.scale;
+      return (values) => {
+        const v = values[item.from];
+        const x = v == null || v === '' ? NaN : scale(Number(v), ...from, ...to);
+        return Number.isFinite(x) ? (Number.isFinite(digits) ? round(x, digits) : x) : undefined;
+      };
+    }
+    case 'table':
+      return (values) => {
+        const v = values[item.from];
+        if (v === undefined) return undefined;
+        const row = item.table.find(([from]) => equal(v, from));
+        return row ? row[1] : item.else;
+      };
+    case 'formula':
+      return compileFormula(item.formula, names);
+    case 'text':
+      return compileText(item.text, names);
+    case 'value':
+      return () => item.value;
+    default:
+      return (values) => values[item.from];
+  }
+}
+
+/**
+ * A rule without problems, ready to evaluate:
+ *
+ *   sources               [{ name, key, path, kind, hasDefault, def }]
+ *   read(get)             { <name>: value } from get(key), the value of a key (undefined: none)
+ *   checks(values)        each condition's result; met(values): whether the rule applies
+ *   results(values)       what each `then` line gives (undefined: nothing to write)
+ *   targets               [{ to, key, path, kind }]: what is written, and writes(results) the value of each.
+ *                         Lines that fill fields of one command are one target: a single call
+ */
+export function compileRule(rule) {
+  const names = Object.keys(rule.in ?? {});
+  const sources = Object.entries(rule.in ?? {}).map(([name, spec]) => {
+    const { address, hasDefault, def } = sourceOf(spec);
+    return { name, ...addressOf(address), hasDefault, def };
+  });
+  const { any, list } = conditionsOf(rule);
+  const conditions = list.map((c) => condition(c, names));
+  const lines = rule.then.map((item) => conversion(item, names));
+  const targets = [];
+  const parts = []; // target → [{ line, path }]
+  rule.then.forEach((item, line) => {
+    const { key, path, kind } = addressOf(item.to, { target: true });
+    const at = kind === 'command' && path ? targets.findLastIndex((t) => t.key === key) : -1;
+    if (at >= 0) return parts[at].push({ line, path });
+    targets.push({ to: kind === 'command' ? key : item.to, key, path: kind === 'command' ? '' : path, kind });
+    parts.push([{ line, path: kind === 'command' ? path : '' }]);
+  });
+  const checks = (values) => conditions.map((test) => test(values));
+  return {
+    once: !!rule.once,
+    conditional: conditions.length > 0,
+    sources,
+    targets,
+    read: (get) =>
+      Object.fromEntries(
+        sources.map((s) => {
+          const v = resolveLink(get(s.key), s.path);
+          return [s.name, v === undefined ? s.def : v];
+        }),
+      ),
+    checks,
+    met: (values) => !conditions.length || (any ? checks(values).some(Boolean) : checks(values).every(Boolean)),
+    results: (values) => lines.map((line) => line(values)),
+    writes: (results) =>
+      parts.map((list) => {
+        let value;
+        for (const { line, path } of list) {
+          const part = results[line];
+          if (part === undefined) return undefined; // half a command is no command
+          value = path ? merged(value, atPath(path, part)) : part;
+        }
+        return value;
+      }),
+  };
+}
+
+/** `value` as the field `path` of an otherwise empty record. */
+export const atPath = (path, value) => path.split('.').reduceRight((v, segment) => ({ [segment]: v }), value);
+
+const merged = (a, b) => (isObject(a) && isObject(b) ? Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((k) => [k, k in a && k in b ? merged(a[k], b[k]) : k in b ? b[k] : a[k]])) : b);
+
+/** A name for a new source: the last word of its address, numbered when it is taken. */
+export function nameFor(address, taken = []) {
+  const { key, path } = parseLink(address) ?? { key: '', path: '' };
+  const last = (path || key).split(/[./]/).at(-1).replace(/^@/, '');
+  let base = last.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+  if (/^\d/.test(base)) base = `v${base}`;
+  base ||= 'value';
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? base : `${base}${n}`;
+    if (isSourceName(name) && !taken.includes(name)) return name;
+  }
+}
+
+/** The rule with one source renamed everywhere it is used. */
+export function renameSource(rule, from, to) {
+  const name = (v) => (v === from ? to : v);
+  const renamed = (item) => ({
+    ...item,
+    ...('from' in item ? { from: name(item.from) } : {}),
+    ...('formula' in item ? { formula: renameIn(item.formula, from, to) } : {}),
+    ...('text' in item ? { text: renameInText(item.text, from, to) } : {}),
+  });
+  const { any, list } = conditionsOf(rule);
+  const conditions = list.map((c) => ('formula' in c ? { formula: renameIn(c.formula, from, to) } : { ...c, value: name(c.value) }));
+  return {
+    ...rule,
+    in: Object.fromEntries(Object.entries(rule.in ?? {}).map(([k, v]) => [name(k), v])),
+    ...(rule.when ? { when: { [any ? 'any' : 'all']: conditions } } : {}),
+    then: rule.then.map(renamed),
+  };
+}
+
+export const sourceAddresses = (rule) => Object.values(rule?.in ?? {}).map((spec) => sourceOf(spec).address);
+export const targetAddresses = (rule) => (Array.isArray(rule?.then) ? rule.then : []).map((item) => item.to ?? '');
+
+/** Whether two addresses name the same value, or one holds the other. */
+export function overlaps(a, b) {
+  const x = parseLink(a);
+  const y = parseLink(b);
+  if (!x || !y || x.key !== y.key) return false;
+  const [p, q] = [`${x.path}.`, `${y.path}.`];
+  return !x.path || !y.path || p.startsWith(q) || q.startsWith(p);
+}
+
+/** Whether what a rule writes comes back to one of its own sources, through the enabled rules (Map id → rule). */
+export function feedsItself(rules, id) {
+  const seen = new Set();
+  const queue = [id];
+  while (queue.length) {
+    const targets = targetAddresses(rules.get(queue.shift()));
+    for (const [other, rule] of rules) {
+      if (other !== id && (seen.has(other) || !rule?.enabled)) continue;
+      if (!sourceAddresses(rule).some((s) => targets.some((t) => overlaps(s, t)))) continue;
+      if (other === id) return true;
+      seen.add(other);
+      queue.push(other);
+    }
+  }
+  return false;
+}
+
+/** A short text for a value: never throws. */
 export function preview(value) {
   if (value === undefined) return '—';
-  if (value === null) return 'null';
-  if (typeof value === 'string') return value.length > 56 ? `…${value.slice(-54)}` : value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  try {
-    const text = JSON.stringify(value);
-    if (text == null) return String(value);
-    return text.length > 56 ? `${text.slice(0, 54)}…` : text;
-  } catch {
-    return String(value);
-  }
+  const s = typeof value === 'string' ? value : typeof value === 'number' ? String(round(value, 4)) : JSON.stringify(value);
+  return s.length > 56 ? `${s.slice(0, 55)}…` : s;
 }

@@ -1,9 +1,11 @@
 /**
- * Recorder backend: one universal take of KV changes.
+ * Recorder backend: one universal take of KV changes, and the journal, an always-on record of what was shown.
  *
  * Parameters
  *   recorder/patterns  array of key expressions (lyrics/**, media/**, channel/** …); applies live, also while recording
  *   recorder/state     read-only live take status (status, startedAt, endedAt, duration, count, epoch, error)
+ *   recorder/journal   false turns the journal off (on by default); it does not depend on takes
+ *   recorder/journalState  read-only { recording, file, count, lastAt, error } of the journal
  * Commands (requests)
  *   recorder/@command/start | stop | clear | play | stopPlayback | save
  * Read (service endpoint)
@@ -14,9 +16,11 @@
  * A take is kept in memory; a backend restart loses it. The event log is never written to KV: it can be
  * high-rate, and the table reads it through the service endpoint. `config.maxEvents` bounds the take; when it
  * is reached the recorder stops with `event/recorder/error` (code "overflow") and keeps what it captured.
+ * The journal (journal.js) writes each change of the keys in `config.journal` to files/recorder/journal/<day>.jsonl.
  */
 import { chunks, isStateKey, isValidKey } from '../../public/keyexpr.js';
 import { newerRevision } from '../../public/revision.js';
+import { createJournal } from './journal.js';
 
 const DEFAULT_PATTERNS = ['lyrics/**', 'media/**', 'ograf/**', 'rundown/**'];
 const MAX_REQUEST_LIMIT = 10000;
@@ -396,6 +400,38 @@ export async function activate({ bus, kv, params, commands, events, config, file
     return { file, url, count: take.count };
   };
 
+  // ── the journal: on unless switched off, from the start, with nobody pressing anything ──
+  let journalOffs = null; // the watches while it records
+  const publishJournal = () =>
+    params.set('recorder/journalState', { recording: journalOffs !== null, ...journal.status }).catch((err) => warn(`recorder/journalState: ${err.message}`));
+  const journal = createJournal({
+    dir: files.path('journal'),
+    now: () => bus.now(),
+    onStatus: () => void publishJournal(),
+    onError: (err) => events.error('error', `the journal cannot be written: ${err.message}`, { code: 'journal', address: 'recorder/journal' }),
+  });
+  const setJournal = (on) => {
+    if (on === (journalOffs !== null)) return;
+    if (on) {
+      journalOffs = [];
+      for (const pattern of config.journal?.length ? normalize(config.journal) : []) {
+        journalOffs.push(
+          kv.watch(pattern, (key, value, meta) => {
+            if (value === undefined || key.startsWith('recorder/')) return; // deleted (journal.js), or its own status
+            const mark = { ...(meta.initial && { initial: true }), ...((playing || playStopping) && { playback: true }) };
+            journal.add({ time: Math.round(meta.updated), key, value, revision: meta.revision, ...mark });
+          }),
+        );
+      }
+    } else {
+      for (const off of journalOffs) off();
+      journalOffs = null;
+    }
+    log(`journal ${on ? 'on' : 'off'}`);
+    return publishJournal();
+  };
+  params.on('recorder/journal', (value) => setJournal(value !== false)); // deleted: on, the default
+
   params.on('recorder/patterns', (value) => {
     let next;
     try {
@@ -438,6 +474,9 @@ export async function activate({ bus, kv, params, commands, events, config, file
     clear,
   });
 
+  // The stored switch, read before the replay: a journal switched off records nothing at a restart either.
+  if ((await kv.get('recorder/journal').catch(() => undefined)) !== false) await setJournal(true);
+  else await publishJournal(); // off is said too: a panel must never show it as on
   await params.set('recorder/state', snapshot()).catch((err) => warn(`recorder/state: ${err.message}`));
 
   return async () => {
@@ -450,5 +489,7 @@ export async function activate({ bus, kv, params, commands, events, config, file
       lastRevision.clear();
     }
     stopEvents();
+    for (const off of journalOffs ?? []) off();
+    await journal.stop();
   };
 }

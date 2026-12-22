@@ -441,7 +441,7 @@ pub async fn delete_key(bus: &Bus, key: &str) -> anyhow::Result<u64> {
 pub type Refusal = (&'static str, String);
 
 /// The parameters a set request may carry (docs/MESH.md "Rule 1"); any other is refused (`unsupported`).
-const SET_PARAMETERS: [&str; 6] = ["delete", "merge", "create", "lead", "startAt", "settle"];
+const SET_PARAMETERS: [&str; 7] = ["delete", "merge", "create", "check", "lead", "startAt", "settle"];
 
 /// How far ahead a set request may be scheduled (`startAt=<show ms>`), as in sdk/node/schedule.js.
 const MAX_SCHEDULE_MS: f64 = 60_000.0;
@@ -558,7 +558,8 @@ async fn settle(mut settle: Settle) -> (Option<serde_json::Value>, bool) {
 
 /// One set request: the key, the value (`None` deletes) from its payload and parameters, written by the engine
 /// unless it comes from a controller that does not lead (fencing). `merge` applies the payload to the current value
-/// as a merge patch; `create` is refused (`exists`) when the key holds a value. With `settle=<ms>`, a spec's reply
+/// as a merge patch; `create` is refused (`exists`) when the key holds a value. `check` only asks whether it would be
+/// accepted: nothing is written, and the reply has the value and a null revision. With `settle=<ms>`, a spec's reply
 /// waits (up to `SETTLE_MAX_MS`) until its unit is built or has failed, and carries that status. Every accepted set
 /// is a write with a new revision, the same value again too.
 async fn set_one(bus: &Bus, leaders: &crate::fence::Leaders, query: &zenoh::query::Query) -> Result<SetReply, Refusal> {
@@ -599,6 +600,9 @@ async fn set_one(bus: &Bus, leaders: &crate::fence::Leaders, query: &zenoh::quer
     let owner = owner_of(bus, key, value.as_ref()).await;
     let leader = owner.as_deref().and_then(|owner| leaders.leader(owner));
     crate::fence::check(owner.as_deref(), leader.as_deref(), parameters.get("lead")).map_err(|(code, message)| (code, format!("{key}: {message}")))?;
+    if parameters.contains_key("check") {
+        return Ok(SetReply::Now(serde_json::json!({ "ok": true, "value": value, "revision": null })));
+    }
     let wait = match parameters.get("settle") {
         None => None,
         Some(ms) => Some(ms.parse::<u64>().map_err(|_| ("invalid", format!("{key}: settle is a number of milliseconds")))?.min(SETTLE_MAX_MS)),

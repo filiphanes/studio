@@ -66,6 +66,7 @@ typedef struct {
     const char *code;      /* NULL = ok, else one of public/codes.js */
     char message[400];
     char *reply;           /* malloc'd JSON, or NULL for null */
+    int check;             /* only asked whether it could run: change nothing */
 } result_t;
 
 static void fail(result_t *r, const char *code, const char *fmt, ...)
@@ -94,6 +95,7 @@ static dmx_id_t default_cuelist(void)
 
 static void write_current(result_t *r, dmx_id_t cl, double cue)
 {
+    if (r->check) return;
     char key[64], json[32], err[400];
     snprintf(key, sizeof key, "dmx/cuelist/%u/current", cl);
     if (cue == floor(cue)) snprintf(json, sizeof json, "%lld", (long long)cue);
@@ -120,6 +122,7 @@ static void cmd_step(result_t *r, yyjson_val *arg, int dir)
 
 static void cmd_release(result_t *r)
 {
+    if (r->check) return;
     char **keys;
     int n = kv_keys("dmx/programmer/", &keys);
     for (int i = 0; i < n; i++) rec_remove(keys[i]);
@@ -130,6 +133,7 @@ static void cmd_release(result_t *r)
 
 static void cmd_blackout(result_t *r, yyjson_val *arg)
 {
+    if (r->check) return;
     int on = yyjson_is_bool(arg) ? yyjson_get_bool(arg) : !tree_blackout(H.tree);
     char err[400];
     if (rec_write("dmx/blackout", on ? "true" : "false", err, sizeof err) < 0) fail(r, "failed", "%s", err);
@@ -173,23 +177,24 @@ static const char *unknown_param(const char *params, const char *const *allowed,
 
 /* A set request (docs/MESH.md "Rule 1"): `delete`, `merge` (the payload is
    a merge patch of the current value), `create` (refused when the key holds
-   a value), `lead` (taken, not fenced: one lighting engine has no
-   controllers to fence), `startAt` (cmd_when); any other parameter is
-   refused. */
-static const char *const SET_PARAMS[] = { "delete", "merge", "create", "lead", "startAt", NULL };
+   a value), `check` (validated, not applied), `lead` (taken, not fenced:
+   one lighting engine has no controllers to fence), `startAt` (cmd_when);
+   any other parameter is refused. */
+static const char *const SET_PARAMS[] = { "delete", "merge", "create", "check", "lead", "startAt", NULL };
 
 static void set_request(result_t *r, const char *key, const char *params, const char *payload, size_t len)
 {
     char buf[64];
     if (unknown_param(params, SET_PARAMS, buf, sizeof buf))
-        return fail(r, "unsupported", "dmx/%s: no parameter \"%s\" (one of delete, merge, create, lead, startAt)", key, buf);
+        return fail(r, "unsupported", "dmx/%s: no parameter \"%s\" (one of delete, merge, create, check, lead, startAt)", key, buf);
     int deleting = param(params, "delete", buf, sizeof buf) != NULL;
     int merge = param(params, "merge", buf, sizeof buf) != NULL;
     int create = param(params, "create", buf, sizeof buf) != NULL;
+    int check = param(params, "check", buf, sizeof buf) != NULL;
     if (deleting && (merge || create)) return fail(r, "invalid", "dmx/%s: delete takes no merge or create", key);
     char *out = NULL;
     uint64_t rev = 0;
-    const char *code = rec_set(key, deleting ? NULL : (len ? payload : "null"), merge, create, &out, &rev, r->message, sizeof r->message);
+    const char *code = rec_set(key, deleting ? NULL : (len ? payload : "null"), merge, create, check, &out, &rev, r->message, sizeof r->message);
     if (code) {
         r->code = code;
         free(out);
@@ -220,11 +225,11 @@ int cmd_when(const char *key, const char *params, z_owned_query_t *q, double *at
     *at_ms = 0;
     int set = !strncmp(key, "set/", 4);
     if ((!set && strncmp(key, "dmx/@command/", 13)) || !params) return 0;
-    static const char *const allowed[] = { "startAt", NULL };
+    static const char *const allowed[] = { "startAt", "check", NULL };
     char bad[64];
     if (!set && unknown_param(params, allowed, bad, sizeof bad)) { /* a set's are checked in set_request */
         char msg[160];
-        snprintf(msg, sizeof msg, "%s: no parameter \"%s\" (a command takes startAt)", key, bad);
+        snprintf(msg, sizeof msg, "%s: no parameter \"%s\" (a command takes startAt and check)", key, bad);
         reply_err(q, "unsupported", msg);
         return -1;
     }
@@ -261,7 +266,8 @@ int cmd_when(const char *key, const char *params, z_owned_query_t *q, double *at
 
 void cmd_handle(const char *key, const char *params, const char *payload, size_t len, z_owned_query_t *q)
 {
-    result_t r = { NULL, "", NULL };
+    char buf[8];
+    result_t r = { NULL, "", NULL, param(params, "check", buf, sizeof buf) != NULL };
     if (!strncmp(key, "svc/", 4) && strstr(key, "/@endpoints")) {
         /* asked with wildcards for every service: the reply names this service's own key */
         char list[4096], at[96];

@@ -1,4 +1,12 @@
 {
+  "check.browser-missing": "{machine}: no browser found for its windows",
+  "check.disk-low": "{machine}: only {gb} GB free on the disk of {folder}",
+  "check.display-missing": "{machine}: display “{display}” of window “{window}” is not connected",
+  "check.display-sleep": "{machine}: its displays turn off after {minutes} min without input",
+  "check.displays-unknown": "{machine}: its displays could not be read",
+  "check.failed": "{machine}: could not be checked",
+  "check.system-sleep": "{machine}: goes to sleep after {minutes} min without input",
+  "check.window-closed": "{machine}: window “{window}” is not open",
   "commands.close": "Close window",
   "commands.close.description": "Close one window (the Browser windows panel passes its id)",
   "commands.detect": "Detect displays",

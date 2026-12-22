@@ -55,6 +55,7 @@ get  set/<key>   payload: the value (JSON; none is null)   queryable declared by
      ?create                                    refused with `exists` when the key holds a value
      ?lead=<zid>                                the sender is that controller's leader (engines fence on it)
      ?startAt=<show ms>                         applied at that instant of the show clock, not on arrival; the reply comes then
+     ?check                                     validated as if applied now; nothing is applied or written
      ?settle=<ms>                               gst specs only: reply once what it builds plays or fails, + { status, settled }
 →    { ok: true, value, revision }             the value as applied (coerced, clamped, merged), its revision a string
 →    error { message, code }                   a code of the table below
@@ -64,7 +65,8 @@ The owner validates, applies, writes and replies, so no invalid value is ever vi
 
 - **Every accepted set is a write.** The same value again gets a new revision and runs its handlers again: a set is a *take* (a cue fired twice fires twice).
 - **There is no compare-and-set.** A key has one writer, so an edit of part of a record is a `merge` that the owner applies to the value it holds: objects merge, a null field removes, and anything else replaces, an array too. `create` is for a new record whose name two stations might claim at once. Two operators who edit the same field: the last one wins.
-- **Parameters.** An owner refuses any parameter it does not take (`unsupported`), and `delete` with `merge` or `create` (`invalid`). Every owner takes `delete`, `merge`, `create`, `lead` and `startAt`; only gst takes `settle`.
+- **Parameters.** An owner refuses any parameter it does not take (`unsupported`), and `delete` with `merge` or `create` (`invalid`). Every owner takes `delete`, `merge`, `create`, `check`, `lead` and `startAt`; only gst takes `settle`.
+- **A check.** `check` asks whether a request would be accepted now, and goes with any other parameter. The owner answers as for the request itself, with the value as it would be applied and a null `revision`, or with the refusal; nothing changes, and no other request waits for it. What it finds is what the owner can tell without applying: the schema, and a value that names something missing (a song's file, a media channel, a cue). The Rundown checks a whole show this way (`rundown/@check`).
 - **A start time.** `startAt` works as it does for a command ("Node contract"): the request is held until that instant, a time already past runs at once, and one more than 60 s ahead is `invalid`. Requests held for one instant run in the order they arrived. A Node owner's handlers get that instant as the time of the change (`updated`), and the write is stamped with it, or just after the owner's last write when that is newer. The Rundown sends a cue's requests this way. A document has no owner to hold it: its writer waits.
 
 Building can fail after the write (a gst pipeline with an unknown element, a device that is gone): that is the unit's status record, and a request with `settle` gets it in its reply, matched to its own write by the status's `revision` ([ext/gst/README.md](../ext/gst/README.md) "Writes"). Channels follow the same rule: `channel/<ext>/<id>` is owned by `<ext>`. Cue actions use `op: set`.
@@ -155,7 +157,9 @@ The **run token** is the only "already running" signal:
 
 - **What the backend declares.** A backend declares `run/<agent>/<id>/<pid>` from its first moment (the Node SDK, gst-host, dmx-host), with `<agent>` from `STUDIO_NAME`. The agent follows `run/<its name>/*/*`.
 - **Adopting.** An agent adopts a backend whose token it sees instead of starting another. A disabled extension's leftover backend is adopted, then stopped.
-- **After a crash.** `data/run/running` marks a run in progress, and a clean shutdown removes it. If the marker is still there at start, the agent waits up to 12 s for its enabled extensions' backends before starting new ones. A disabled extension's leftover is stopped whenever its token appears, without a wait. A stop during the wait cuts it short and keeps the marker, so the next start waits again.
+- **After a crash.** `data/run/running` marks a run in progress and names the machine's boot; a clean shutdown removes it. If the marker is still there at start, the agent waits up to 12 s for its enabled extensions' backends before starting new ones, unless the machine has restarted since: nothing can have survived that, so every backend starts at once (Windows names no boot, so there it always waits). A disabled extension's leftover is stopped whenever its token appears, without a wait. A stop during the wait cuts it short and keeps the marker, so the next start waits again.
+- **State first.** Every domain's saved keys are back before any backend is waited for or started, and only then does the agent declare `svc/studio-agent/<zid>`. A client is `online`, and reads the KV, only once it sees that token, so a slow or dead backend never holds back what is on air.
+- **Missing is not deleted.** A restarted hub has only what was saved; a status or a meter is back once its owner has written it again. So a watch keeps the value of a key that a hub it has just met does not have, and reports it deleted only if it is still missing after 10 s ([public/kv.js](../public/kv.js)). An output page never empties for a missing record at all: only blank and clear empty a screen.
 - **A late reconnect.** If an old backend's token appears after the agent has started a new one, the agent stops its new one and keeps the old: that one is what is on air. A second process found later for an already adopted backend is asked to stop by its own pid.
 
 **The launch list.** `config/ext/<id>` says whether an extension is on in the show; the document `config/agent/<name>` says which of the enabled backends this machine runs ([core/src/launch.rs](../core/src/launch.rs)): `{ "launch": ["gst"] }` only those, `{ "skip": ["gst"] }` all but those, no record all of them, so a one-machine show needs none. A change applies at once: a backend left out stops, and its agent's record says `elsewhere`; readers take `elsewhere` like `remote`, as no word on the extension. The agent still stores the extension's domain. The record's `config` sets an extension's configuration on that machine, over its manifest's (`{ "config": { "gst": { "node": "video-b" } } }`: the engine there is node `video-b`); a change restarts the backend. The Extensions panel's **This machine** switch edits the list of the station's agent.
@@ -260,7 +264,7 @@ A handler that throws an `Error` whose `code` is one of these answers with it; a
 
 **Requests and services.** A request is a Zenoh get: `bus.request(key, data)` is answered by the queryable on that key, and the first reply wins. Several servers on one key all receive each request (two renderer pages for one renderer both execute). A service is a name for one session's queryables, the token `svc/<name>/<zid>`; `bus.services()` joins those tokens with the router's admin space, which lists every queryable with its session. The admin space does not list a key with a verbatim `@` chunk, so a service also answers `svc/<name>/<zid>/@endpoints` with the keys it serves. No request counts, errors or timings are kept.
 
-**Commands** are named relative changes (NEXT, BLACKOUT, STOP ALL): a request on `<address>/@command/<id>`. The argument is checked against the command's `input` schema first (`invalid`). A command takes one parameter, `startAt=<show ms>`: it runs at that instant of the show clock instead of on arrival and replies once it has run; a time already past runs at once, and one more than 60 s ahead is `invalid`. Any other parameter is `unsupported`.
+**Commands** are named relative changes (NEXT, BLACKOUT, STOP ALL): a request on `<address>/@command/<id>`. The argument is checked against the command's `input` schema first (`invalid`). A command takes two parameters. With `startAt=<show ms>` it runs at that instant of the show clock instead of on arrival and replies once it has run; a time already past runs at once, and one more than 60 s ahead is `invalid`. With `check` only the argument is checked and nothing runs. Any other parameter is `unsupported`.
 
 **The kinds of keys:**
 
@@ -324,7 +328,7 @@ The engine's files folder should be its own agent's, so that agent serves the co
 
 ### Isolation and access
 
-A mesh of self-describing nodes makes "trusted LAN, no authentication" untenable. Venue networks carry guests, hired crews and streaming vendors. Today any of them can reach the REST API on `0.0.0.0:8000` and run code through Logic. Zenoh's own mechanisms carry the planned model:
+A mesh of self-describing nodes makes "trusted LAN, no authentication" untenable. Venue networks carry guests, hired crews and streaming vendors. Today any of them can reach the REST API on `0.0.0.0:8000` and change any state or run any command. Zenoh's own mechanisms carry the planned model:
 
 - **Namespace:** the show. This is the only isolation today.
 - **Authentication:** username and password on every link, one user per kind of participant (`agent`, `node`, `station`). Nodes receive theirs at admission.

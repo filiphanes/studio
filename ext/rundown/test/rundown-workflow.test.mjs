@@ -18,7 +18,7 @@ const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-
 
 
 
-async function startHub({ prepare = null } = {}) {
+async function startHub({ prepare = null, env = () => ({}) } = {}) {
   if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run cargo dist`);
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-rundown-'));
   await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
@@ -36,8 +36,7 @@ async function startHub({ prepare = null } = {}) {
       STUDIO_MDNS: '0',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
-      LYRICS_ROOT: path.join(home, 'lenverse'),
-      BIBLE_ROOT: path.join(home, 'bible'),
+      ...env(home),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -481,4 +480,89 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
   }, { what: 'the cue follows the rename' });
   assert.equal(cue.title, 'zq-renamed.rundown.json', 'a cue named after the file takes the new name');
   assert.equal(cue.actions[0].value, `http://127.0.0.1:${hub.port}/files/rundown/zq-renamed.rundown.json?t=1`, 'origin and query kept');
+});
+
+test('rundown/@check: what each cue would run into is found before GO, and nothing is applied', { timeout: 60_000 }, async (t) => {
+  const extension = async (home, id, manifest, backend) => {
+    await fsp.mkdir(path.join(home, 'ext', id), { recursive: true });
+    await fsp.writeFile(path.join(home, 'ext', id, 'manifest.json'), JSON.stringify({ id, name: id, version: '1.0.0', backend: 'backend.js', ...manifest }));
+    await fsp.writeFile(path.join(home, 'ext', id, 'backend.js'), backend);
+  };
+  const hub = await startHub({
+    env: (home) => ({ STUDIO_EXT_DIR: path.join(home, 'ext') }),
+    prepare: async (home) => {
+      for (const id of ['rundown', 'lyrics', 'media']) {
+        const from = path.join(ROOT, 'ext', id);
+        await fsp.cp(from, path.join(home, 'ext', id), { recursive: true, filter: (src) => !src.startsWith(path.join(from, 'test')) });
+      }
+      for (const name of ['public', 'sdk', 'package.json']) await fsp.symlink(path.join(ROOT, name), path.join(home, name)); // what the backends import
+      await fsp.mkdir(path.join(home, 'files', 'lyrics', 'songs'), { recursive: true });
+      await fsp.writeFile(path.join(home, 'files', 'lyrics', 'songs', 'Good.txt'), '[V1]\nGood song\n');
+      await fsp.mkdir(path.join(home, 'files', 'media'), { recursive: true });
+      await fsp.writeFile(path.join(home, 'files', 'media', 'here now.png'), 'x');
+      // One extension contributes a check of its own; the backend of another never comes up.
+      await extension(home, 'probe-cable', { contributes: { 'rundown.check': { cable: { request: 'probe-cable/{agent}/@check' } } } }, "export function activate({ bus }) { bus.serve('probe-cable/*/@check', (_arg, key) => [{ code: 'cable', port: 3, key }]); }");
+      await extension(home, 'probe-dead', {}, "export function activate() { throw new Error('no licence'); }");
+    },
+  });
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+  t.after(async () => {
+    bus.close();
+    await hub.stop();
+  });
+  await until(() => bus.status === 'online', { what: 'bus' });
+  const running = async (id) => (await bus.kv.fetch(`ext/${id}/${bus.server.name}`).catch(() => null))?.status === 'running';
+  for (const id of ['rundown', 'lyrics', 'media', 'probe-cable']) await until(() => running(id), { timeout: 15_000, what: `${id} running` });
+
+  const set = (key, value) => ({ op: 'set', key, value });
+  const published = [];
+  bus.subscribe('probe/@fire/**', (_data, key) => published.push(key));
+  await writeRundown(bus.kv, {
+    id: 'show',
+    name: 'Show',
+    items: [
+      { id: 'good', actions: [set('lyrics/song', 'Good.txt'), set('lyrics/index', 0), { op: 'get', key: 'lyrics/@command/clear' }, { op: 'put', key: 'probe/@fire/a', value: '/files/media/here%20now.png' }] },
+      { id: 'song-gone', actions: [set('lyrics/song', 'Gone.txt')] },
+      { id: 'song-empty', actions: [set('lyrics/song', '')] },
+      { id: 'file-gone', actions: [{ op: 'put', key: 'probe/@fire/b', value: { deep: ['/files/media/not%20here.mp4'] } }] },
+      { id: 'channel-gone', actions: [set('media/nope/file', '/files/media/here%20now.png')] },
+      { id: 'command-gone', actions: [{ op: 'get', key: 'lyrics/@command/nope' }, set('lyrics/index', 1)] },
+      { id: 'nobody', actions: [set('nobody/level', 1), set('nobody/mute', true)] },
+      { id: 'goto', actions: [set('rundown/cue', 'good')] },
+      { id: 'goto-gone', actions: [set('rundown/cue', 'gone')] },
+      { id: 'off', enabled: false, actions: [set('lyrics/song', 'Gone.txt')] },
+      { id: 'note', actions: [] },
+    ],
+  });
+  await bus.kv.put('rundown/active', 'show');
+  /** Everything the cues' owners hold. */
+  const shown = async () => Object.fromEntries((await Promise.all(['lyrics', 'media', 'rundown', 'nobody'].map((d) => bus.kv.fetchAll(`${d}/**`)))).flatMap((m) => [...m]));
+  const before = await shown();
+
+  const res = await bus.request('rundown/@check', null, { timeout: 20_000 });
+  assert.equal(res.list, 'show');
+  assert.equal(res.checked, 10, 'the disabled cue is not asked about');
+  assert.deepEqual(
+    res.cues.map(({ cue, address, code }) => [cue, address, code]),
+    [
+      ['song-gone', 'lyrics/song', 'invalid'],
+      ['song-empty', 'lyrics/song', 'empty'],
+      ['file-gone', 'probe/@fire/b', 'file-missing'],
+      ['channel-gone', 'media/nope/file', 'invalid'],
+      ['command-gone', 'lyrics/@command/nope', 'not-found'],
+      ['nobody', 'nobody/level', 'offline'],
+      ['nobody', 'nobody/mute', 'offline'],
+      ['goto-gone', 'rundown/cue', 'invalid'],
+    ],
+  );
+  assert.equal(res.cues.find((p) => p.cue === 'file-gone').file, 'media/not here.mp4');
+  assert.match(res.cues.find((p) => p.cue === 'song-gone').message, /Gone\.txt/);
+  const { name } = bus.server;
+  assert.deepEqual(res.show.filter((p) => p.extension === 'probe-cable'), [{ extension: 'probe-cable', code: 'cable', port: 3, key: `probe-cable/${name}/@check` }]);
+  assert.ok(res.show.some((p) => p.code === 'not-running' && p.about === 'probe-dead' && p.machine === name), JSON.stringify(res.show));
+
+  // Nothing went on air, nothing was written.
+  assert.deepEqual(published, []);
+  assert.deepEqual(await shown(), before);
+  await assert.rejects(bus.request('rundown/@check', { list: 'nope' }), (err) => err.code === 'not-found');
 });

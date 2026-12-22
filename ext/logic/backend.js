@@ -1,38 +1,27 @@
 /**
- * High-throughput reactive compute engine over Zenoh values.
+ * The Logic engine: rules (common.js) evaluated whenever one of their sources changes, and the backend that feeds it
+ * the records `logic/rule/<id>`.
  *
- * Transport contract (`zenoh`):
- *   sub(key, (value, key) => void) => () => void          // value === undefined means DELETE
- *   get?(key)                      => Promise<any> | any  // initial value hydration
- *   pub(key)                       => ((val) => any) | { put(val): any, close?(): void }
- *   serve?(key, (arg, key) => any) => () => void          // queryable (undefined = no reply)
- *   now?()                         => number              // monotonic/hub clock in ms
+ * The engine works on a transport (transport.js in the studio, an in-memory one in the benchmark):
  *
- * Rule schema (published at `logic/rule/{id}` or passed to `engine.setRule(id, rule)`):
- *   {
- *     enabled?: boolean,
- *     in?:  { [alias]: "zenoh/key" | ["zenoh/key", defaultValue] },
- *     out?: { [alias]: "zenoh/key" },
- *     code: "out.bg = inp.duck ? inp.prog * 0.2 : inp.prog * 0.7;" // or `fn: (inp, out, state, now) => ...`
- *   }
+ *   sub(key, (value, key) => void) => () => void          undefined on a delete
+ *   get(key) => Promise<any>                              the value when a rule starts to read a key
+ *   pub(key, { path, onError }) => (value) => void        writes a state key (or one field of it), publishes on a
+ *                                                         stream, or runs a command with the value as its argument
+ *   serve?(key, fn) => () => void                         answers a get on a stream a rule publishes
+ *   now?() => ms
  *
- * In the studio (activate below) the transport is ext/logic/transport.js straight on the backend's Zenoh session:
- * a key is state or, with an `@` chunk, a bus key (public/keyexpr.js keyKind); rules are the KV records `logic/rule/<id>` with `name` (and a
- * parameter link's `link`, public/param-links.js) beside the fields above. Commands `run` (evaluate now and write)
- * and `test` (evaluate without writing), queryables `logic/@status` and `logic/@eval/<id>`, errors as
- * `event/logic/error`.
+ * Every due rule runs once per event-loop turn, and a rule fed by another's target runs in the same turn. A rule that
+ * runs more than `maxRunsPerSecond` times a second is stopped as a loop until it is edited.
  */
-import { isAlias, isLegacyRule, isRetiredKey, isRuleKey } from './common.js';
+import { createRequire } from 'node:module';
+import { compileRule, isOldRule, ruleProblems } from './common.js';
 import { linkRule, ruleKey, RULE_PREFIX } from '../../public/link-rule.js';
 import { zenohTransport } from './transport.js';
 
-const assertIdent = (name) => {
-  if (!isAlias(name)) throw new Error(`invalid alias "${name}"`);
-};
-const assertKey = (key) => {
-  if (isRetiredKey(key)) throw new Error(`"${key}": state keys no longer start with kv/, name "${key.slice(3)}"`);
-  if (!isRuleKey(key)) throw new Error(`invalid Zenoh key "${key}"`);
-};
+const TEXTS = createRequire(import.meta.url)('./locales/en.json');
+/** A rule's problems as one English text, for the status, the events and a refused command. */
+const problemText = (problems) => problems.map((p) => `${p.field}: ${(TEXTS[p.key] ?? p.key).replace(/\{(\w+)\}/g, (_, k) => p.params[k] ?? '')}`).join('; ');
 
 /** Fast structural equality without JSON.stringify allocations or key-order sensitivity. */
 const same = (a, b) => {
@@ -66,351 +55,221 @@ const deepFreeze = (v) => {
   return v;
 };
 
-export function createLogicEngine(zenoh, config = {}) {
-  const clock = zenoh.now ?? (() => performance.now());
-  const debounceMs = Math.max(0, Math.floor(Number(config.debounceMs) || 0));
-  const maxRunsPerSec = Math.max(1, Math.floor(Number(config.maxRunsPerSecond) || 200));
-  const ratePerMs = maxRunsPerSec / 1000;
-  const burst = maxRunsPerSec;
-  const rulePrefix = config.rulePrefix ?? 'logic/rule/';
-  const onError = config.onError ?? ((id, err) => console.warn(`[logic:${id}]`, err?.message ?? err));
+export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond = 200, onError = (id, err) => console.warn(`[logic:${id}]`, err?.message ?? err) } = {}) {
+  const clock = transport.now ?? (() => performance.now());
+  const delay = Math.max(0, Math.floor(Number(debounceMs) || 0));
+  const burst = Math.max(1, Math.floor(Number(maxRunsPerSecond) || 200));
 
-  const topics = new Map();  // key -> { key, value, has, hydrated, rules: Rule[], unsub }
-  const outputs = new Map(); // key -> { key, value, has, refs, put, closePub, unserve }
-  const rules = new Map();   // id  -> Rule
+  const topics = new Map(); // key → { key, value (undefined: none), hydrated, rules, unsub }
+  const outputs = new Map(); // target address → { target, value, written, rule (the last writer), refs, put, unserve }
+  const rules = new Map(); // id → rule
   const dirty = [];
   let flushHandle = null;
   let flushing = false;
   let disposed = false;
 
   const reportError = (rule, err) => {
+    rule.lastError = String(err?.message ?? err);
     const now = clock();
-    const msg = String(err?.message ?? err);
-    rule.lastError = msg;
-    if (now - rule.errorAt >= 1000) {
-      rule.errorAt = now;
-      onError(rule.id, err);
-    }
+    if (now - rule.errorAt < 1000) return;
+    rule.errorAt = now;
+    onError(rule.id, err);
   };
 
-  // ── Intrusive Batch Scheduler ───────────────────────────────────────
+  // ── batches ─────────────────────────────────────────────────────────
   const schedule = (rule) => {
-    if (rule.queued || !rule.enabled || rule.tripped || rule.disposed || !rule.ready()) return;
+    if (rule.queued || !rule.enabled || rule.tripped || disposed || !rule.topics.every((t) => t.hydrated)) return;
     rule.queued = true;
     dirty.push(rule);
-    if (!flushing && flushHandle === null && !disposed) {
-      flushHandle = debounceMs > 0 ? setTimeout(flush, debounceMs) : setImmediate(flush);
-    }
+    if (!flushing && flushHandle === null) flushHandle = delay ? setTimeout(flush, delay) : setImmediate(flush);
   };
 
   function flush() {
     flushHandle = null;
-    if (disposed) {
-      dirty.length = 0;
-      return;
-    }
+    if (disposed) return;
     flushing = true;
-    try {
-      // Drains dynamically appended downstream rules in the same tick for zero-latency DAG chaining.
-      for (let i = 0; i < dirty.length; i++) {
-        const rule = dirty[i];
-        rule.queued = false;
-        if (rule.disposed || !rule.enabled || rule.tripped || !rule.ready()) continue;
-
-        const now = clock();
-        rule.tokens = Math.min(burst, rule.tokens + Math.max(0, now - rule.lastTick) * ratePerMs) - 1;
-        rule.lastTick = now;
-        if (rule.tokens < 0) {
-          rule.tripped = true;
-          reportError(rule, new Error(`tripped: exceeded ${maxRunsPerSec} runs/s (possible feedback loop)`));
-          continue;
-        }
-
-        try {
-          rule.step(now);
-          rule.runs++;
-          rule.lastError = null;
-        } catch (err) {
-          reportError(rule, err);
-        }
+    // A rule's writes add the rules they feed to the same batch.
+    for (let i = 0; i < dirty.length; i++) {
+      const rule = dirty[i];
+      rule.queued = false;
+      if (rules.get(rule.id) !== rule) continue;
+      const now = clock();
+      rule.tokens = Math.min(burst, rule.tokens + (Math.max(0, now - rule.lastTick) * burst) / 1000) - 1;
+      rule.lastTick = now;
+      if (rule.tokens < 0) {
+        rule.tripped = true;
+        reportError(rule, new Error(`tripped: exceeded ${burst} runs/s (possible feedback loop)`));
+        continue;
       }
-    } finally {
-      dirty.length = 0;
-      flushing = false;
+      try {
+        rule.lastError = null;
+        step(rule);
+        rule.runs++;
+      } catch (err) {
+        reportError(rule, err);
+      }
     }
+    dirty.length = 0;
+    flushing = false;
   }
 
-  // ── Shared Subscriptions & Pre-Declared Outputs ─────────────────────
-  const acquireTopic = (key) => {
-    let t = topics.get(key);
-    if (t) return t;
-    const local = outputs.get(key);
-    t = {
-      key,
-      value: local?.has ? local.value : undefined,
-      has: !!local?.has,
-      hydrated: !!local?.has,
-      rules: [],
-      unsub: null,
-    };
-    topics.set(key, t);
+  // ── one rule ────────────────────────────────────────────────────────
+  const current = (key) => topics.get(key)?.value;
 
-    t.unsub = zenoh.sub(key, (val) => {
-      if (disposed || topics.get(key) !== t) return;
-      if (val === undefined) {
-        if (!t.has && t.hydrated) return;
-        t.value = undefined;
-        t.has = false;
-        t.hydrated = true;
-      } else {
-        deepFreeze(val);
-        if (t.has && same(t.value, val)) return;
-        t.value = val;
-        t.has = true;
-        t.hydrated = true;
-      }
-      for (let i = 0; i < t.rules.length; i++) schedule(t.rules[i]);
+  /**
+   * Whether a rule has seen where its sources stand. A stored key without a value has not said yet, so its first value
+   * is no change; a stream's first message is one.
+   */
+  const isPrimed = (rule) => rule.plan.sources.every((s) => s.hasDefault || s.kind === 'bus' || current(s.key) !== undefined);
+
+  function step(rule) {
+    const { plan } = rule;
+    const values = plan.read(current);
+    const met = plan.met(values);
+    const began = met && !rule.met;
+    rule.met = met;
+    if (plan.once) {
+      // The first look only says where things stand: starting, or editing a rule, never fires it.
+      const first = !rule.primed;
+      rule.primed ||= isPrimed(rule);
+      if (!first && (plan.conditional ? began : true)) apply(rule, values, true);
+    } else if (met) apply(rule, values, began);
+  }
+
+  /** Write a rule's targets; `all`: also the values that did not change (an operator may have moved the target since). */
+  function apply(rule, values, all) {
+    const writes = rule.plan.writes(rule.plan.results(values));
+    let acted = false;
+    writes.forEach((value, i) => {
+      const out = rule.outputs[i];
+      if (value === undefined || (!all && out.written && same(out.value, value))) return;
+      write(out, value, rule);
+      acted = true;
     });
+    if (acted) rule.acted++;
+  }
 
-    if (!t.has && zenoh.get) {
-      Promise.resolve(zenoh.get(key))
-        .then((val) => {
-          if (disposed || topics.get(key) !== t || t.has || t.hydrated) return;
-          if (val !== undefined) {
-            t.value = deepFreeze(val);
-            t.has = true;
-          }
-          t.hydrated = true;
-          for (let i = 0; i < t.rules.length; i++) schedule(t.rules[i]);
-        })
-        .catch(() => {
-          if (disposed || topics.get(key) !== t || t.hydrated) return;
-          t.hydrated = true;
-          for (let i = 0; i < t.rules.length; i++) schedule(t.rules[i]);
-        });
-    } else {
-      t.hydrated = true;
-    }
-    return t;
+  function write(out, value, rule) {
+    deepFreeze(value);
+    Object.assign(out, { value, written: true, rule });
+    // The rules this target feeds see it at once, not after the round trip. A field is merged by the key's owner,
+    // and a command has no value: those come back as the change they cause.
+    const topic = out.target.kind === 'command' || out.target.path ? null : topics.get(out.target.key);
+    if (topic) take(topic, value);
+    out.put(value);
+  }
+
+  // ── sources and targets, shared by the rules ────────────────────────
+  const take = (topic, value) => {
+    const changed = !topic.hydrated || !same(topic.value, value);
+    topic.hydrated = true;
+    if (!changed) return;
+    topic.value = deepFreeze(value);
+    for (const rule of topic.rules) schedule(rule);
   };
 
-  const releaseTopic = (t, rule) => {
-    const idx = t.rules.indexOf(rule);
-    if (idx !== -1) {
-      const last = t.rules.pop();
-      if (idx < t.rules.length) t.rules[idx] = last;
-    }
-    if (t.rules.length === 0) {
-      t.unsub?.();
-      topics.delete(t.key);
-    }
+  const acquireTopic = (key) => {
+    let topic = topics.get(key);
+    if (topic) return topic;
+    topic = { key, value: undefined, hydrated: false, rules: new Set(), unsub: null };
+    topics.set(key, topic);
+    const mine = () => !disposed && topics.get(key) === topic;
+    topic.unsub = transport.sub(key, (value) => mine() && take(topic, value));
+    Promise.resolve(transport.get(key))
+      .catch(() => undefined)
+      .then((value) => mine() && !topic.hydrated && take(topic, value));
+    return topic;
   };
 
-  const acquireOutput = (key) => {
-    let ch = outputs.get(key);
-    if (ch) {
-      ch.refs++;
-      return ch;
+  const acquireOutput = (target) => {
+    let out = outputs.get(target.to);
+    if (out) {
+      out.refs++;
+      return out;
     }
-    const handle = zenoh.pub(key);
-    const put = typeof handle === 'function' ? handle : (v) => handle.put(v);
-    const closePub = typeof handle?.close === 'function' ? () => handle.close() : null;
-    ch = {
-      key,
-      value: undefined,
-      has: false,
-      refs: 1,
-      put,
-      closePub,
-      unserve: zenoh.serve ? zenoh.serve(key, () => (ch.has ? ch.value : undefined)) : null,
-    };
-    outputs.set(key, ch);
-    return ch;
+    out = { target, value: undefined, written: false, rule: null, refs: 1, put: null, unserve: null };
+    out.put = transport.pub(target.key, { path: target.path, onError: (err) => out.rule && reportError(out.rule, err) });
+    if (target.kind === 'bus') out.unserve = transport.serve?.(target.key, () => out.value);
+    outputs.set(target.to, out);
+    return out;
   };
 
-  const releaseOutput = (ch) => {
-    if (--ch.refs > 0) return;
-    ch.unserve?.();
-    ch.closePub?.();
-    outputs.delete(ch.key);
-  };
-
-  const writeOutput = (ch, val, rule) => {
-    deepFreeze(val);
-    ch.value = val;
-    ch.has = true;
-    // Zero-hop local forwarding so chained rules settle in the same batch
-    const t = topics.get(ch.key);
-    if (t && (!t.has || !same(t.value, val))) {
-      t.value = val;
-      t.has = true;
-      t.hydrated = true;
-      for (let i = 0; i < t.rules.length; i++) schedule(t.rules[i]);
-    }
-    try {
-      const res = ch.put(val);
-      if (res && typeof res.then === 'function') res.catch((err) => reportError(rule, err));
-    } catch (err) {
-      reportError(rule, err);
-    }
-  };
-
-  // ── Ahead-of-Time Monomorphic Rule Compiler ─────────────────────────
   const deleteRule = (id) => {
-    const old = rules.get(id);
-    if (!old) return;
-    old.disposed = true;
+    const rule = rules.get(id);
+    if (!rule) return;
     rules.delete(id);
-    for (const t of old.uniqueTopics) releaseTopic(t, old);
-    for (const ch of old.channels) releaseOutput(ch);
+    for (const topic of rule.topics) {
+      topic.rules.delete(rule);
+      if (topic.rules.size) continue;
+      topic.unsub?.();
+      topics.delete(topic.key);
+    }
+    for (const out of rule.outputs) {
+      if (--out.refs) continue;
+      out.unserve?.();
+      out.put.close?.();
+      outputs.delete(out.target.to);
+    }
   };
 
-  const setRule = (id, raw) => {
-    if (disposed) return null;
-    if (raw === undefined || raw === null) {
+  /** Load a rule, or replace it: the old version stops, also when the new one has problems (thrown, `problems`). */
+  const setRule = (id, record) => {
+    const sig = JSON.stringify(record);
+    if (disposed || rules.get(id)?.sig === sig) return;
+    const problems = ruleProblems(record);
+    if (problems.length) {
       deleteRule(id);
-      return null;
+      throw Object.assign(new Error(problemText(problems)), { problems });
     }
-
-    const sig = typeof raw.fn === 'function' ? null : JSON.stringify(raw);
-    const old = rules.get(id);
-    if (sig !== null && old?.sig === sig) return old;
-
-    // Validate & compile user code before acquiring any subscriptions or publishers
-    const enabled = raw.enabled !== false;
-    const inSpecs = [];
-    const inpInit = Object.create(null);
-    for (const [alias, spec] of Object.entries(raw.in ?? {})) {
-      assertIdent(alias);
-      const hasDefault = Array.isArray(spec);
-      const key = hasDefault ? spec[0] : spec;
-      const def = hasDefault ? deepFreeze(spec[1]) : undefined;
-      assertKey(key);
-      inpInit[alias] = def;
-      inSpecs.push({ alias, key, hasDefault, def });
-    }
-
-    const outSpecs = [];
-    const outInit = Object.create(null);
-    for (const [alias, key] of Object.entries(raw.out ?? {})) {
-      assertIdent(alias);
-      assertKey(key);
-      outInit[alias] = undefined;
-      outSpecs.push({ alias, key });
-    }
-
-    const userFn =
-      typeof raw.fn === 'function'
-        ? raw.fn
-        : new Function('inp', 'out', 'state', 'now', `'use strict';\n${raw.code ?? ''}`);
-
-    // Build specialized stepper with hoisted topic/channel references and fixed V8 shapes
-    const binds = [];
-    const guards = [];
-    const loads = [];
-    const stores = [];
-    const saves = [];
-
-    for (let i = 0; i < inSpecs.length; i++) {
-      const { alias, hasDefault } = inSpecs[i];
-      binds.push(`const t${i} = t[${i}];`);
-      if (hasDefault) {
-        binds.push(`const d${i} = d[${i}];`);
-        guards.push(`t${i}.hydrated`);
-        loads.push(`inp.${alias} = t${i}.has ? t${i}.value : d${i};`);
-      } else {
-        guards.push(`t${i}.has`);
-        loads.push(`inp.${alias} = t${i}.value;`);
-      }
-    }
-    for (let i = 0; i < outSpecs.length; i++) {
-      const { alias } = outSpecs[i];
-      binds.push(`const c${i} = c[${i}];`);
-      stores.push(`out.${alias} = c${i}.value;`);
-      saves.push(
-        `if (out.${alias} !== undefined && (!c${i}.has || !same(out.${alias}, c${i}.value))) write(c${i}, out.${alias}, rule);`,
-      );
-    }
-
-    const factory = new Function(
-      't', 'd', 'c', 'inp', 'out', 'state', 'userFn', 'same', 'write', 'rule',
-      `'use strict';
-      ${binds.join('\n')}
-      return {
-        ready: () => ${guards.length ? guards.join(' && ') : 'true'},
-        step: (now) => {
-          ${loads.join('\n')}
-          ${stores.join('\n')}
-          userFn(inp, out, state, now);
-          ${saves.join('\n')}
-        }
-      };`,
-    );
-
-    deleteRule(id);
-
-    const topicList = inSpecs.map((s) => acquireTopic(s.key));
-    const defaults = inSpecs.map((s) => s.def);
-    const channels = outSpecs.map((s) => acquireOutput(s.key));
-    const uniqueTopics = [...new Set(topicList)];
-    const inp = Object.seal(inpInit);
-    const out = Object.seal(outInit);
-    const state = Object.create(null);
-
+    const plan = compileRule(record);
     const rule = {
       id,
       sig,
-      enabled,
-      inSpecs,
-      outSpecs,
-      userFn,
-      uniqueTopics,
-      channels,
-      ready: null,
-      step: null,
+      enabled: record.enabled !== false,
+      plan,
+      topics: [...new Set(plan.sources.map((s) => s.key))].map(acquireTopic),
+      outputs: plan.targets.map(acquireOutput),
+      met: false,
+      primed: false,
       queued: false,
       tripped: false,
-      disposed: false,
       tokens: burst,
       lastTick: clock(),
       runs: 0,
+      acted: 0,
       lastError: null,
-      errorAt: 0,
+      errorAt: -Infinity,
     };
-
-    const compiled = factory(topicList, defaults, channels, inp, out, state, userFn, same, writeOutput, rule);
-    rule.ready = compiled.ready;
-    rule.step = compiled.step;
-
-    for (const t of uniqueTopics) t.rules.push(rule);
+    for (const topic of rule.topics) topic.rules.add(rule);
+    deleteRule(id); // after the new version has its keys: what both use stays subscribed
     rules.set(id, rule);
     schedule(rule);
+  };
+
+  const ruleOf = (id) => {
+    const rule = rules.get(id);
+    if (!rule) throw Object.assign(new Error(`no rule "${id}"`), { code: 'invalid' });
     return rule;
   };
 
-  /** Synchronous side-effect-free dry run with optional `{ [aliasOrKey]: value }` overrides. */
-  const evalRule = (id, overrides = {}) => {
-    const rule = rules.get(id);
-    if (!rule) throw new Error(`rule "${id}" not found`);
-    const inp = Object.create(null);
-    for (let i = 0; i < rule.inSpecs.length; i++) {
-      const { alias, key, hasDefault, def } = rule.inSpecs[i];
-      const t = topics.get(key);
-      inp[alias] = Object.hasOwn(overrides, alias)
-        ? overrides[alias]
-        : Object.hasOwn(overrides, key)
-          ? overrides[key]
-          : t?.has
-            ? t.value
-            : def;
-      if (inp[alias] === undefined && !hasDefault && !Object.hasOwn(overrides, alias) && !Object.hasOwn(overrides, key)) {
-        inp[alias] = undefined;
-      }
+  /** What a rule would write now, writing nothing: `values` replaces sources by name or address. */
+  const evaluate = (id, values = {}) => {
+    const { plan } = ruleOf(id);
+    const now = plan.read(current);
+    for (const s of plan.sources) {
+      const address = s.path ? `${s.key}#${s.path}` : s.key;
+      for (const k of [address, s.name]) if (Object.hasOwn(values ?? {}, k)) now[s.name] = values[k];
     }
-    const out = Object.create(null);
-    for (const { alias } of rule.outSpecs) out[alias] = undefined;
-    rule.userFn(Object.seal(inp), Object.seal(out), Object.create(null), clock());
-    return out;
+    const writes = plan.writes(plan.results(now));
+    return { met: plan.met(now), outputs: plan.targets.map((t, i) => ({ to: t.to, value: writes[i] })).filter((o) => o.value !== undefined) };
+  };
+
+  /** Write a rule's targets now, whatever its conditions say and also when it is disabled. */
+  const run = (id) => {
+    const rule = ruleOf(id);
+    const result = evaluate(id);
+    apply(rule, rule.plan.read(current), true);
+    return result;
   };
 
   const status = () => ({
@@ -419,147 +278,74 @@ export function createLogicEngine(zenoh, config = {}) {
     rules: Object.fromEntries(
       [...rules.values()].map((r) => [
         r.id,
-        { enabled: r.enabled, ready: r.ready(), tripped: r.tripped, runs: r.runs, lastError: r.lastError },
+        { enabled: r.enabled, ready: Object.values(r.plan.read(current)).every((v) => v !== undefined), met: r.met, tripped: r.tripped, runs: r.runs, acted: r.acted, lastError: r.lastError },
       ]),
     ),
   });
 
-  // ── Zenoh Control-Plane Wiring ──────────────────────────────────────
-  const unsubRules = zenoh.sub(`${RULE_WIRE}*`, (val, key) => {
-    const id = String(key).slice(RULE_WIRE.length);
-    if (!id) return;
-    try {
-      setRule(id, val);
-    } catch (err) {
-      onError(id, err);
-    }
-  });
-
-  const unserveStatus = zenoh.serve ? zenoh.serve('logic/@status', () => status()) : null;
-  const unserveEval = zenoh.serve
-    ? zenoh.serve('logic/@eval/*', (arg, key) => evalRule(String(key).slice('logic/@eval/'.length), arg ?? {}))
-    : null;
-
   const close = () => {
     disposed = true;
-    if (flushHandle !== null) {
-      if (debounceMs > 0) clearTimeout(flushHandle);
-      else clearImmediate(flushHandle);
-      flushHandle = null;
-    }
+    clearTimeout(flushHandle);
+    clearImmediate(flushHandle);
     dirty.length = 0;
-    unsubRules?.();
-    unserveStatus?.();
-    unserveEval?.();
     for (const id of [...rules.keys()]) deleteRule(id);
   };
 
-  return { setRule, deleteRule, evalRule, status, close };
+  return { setRule, deleteRule, evaluate, run, status, close };
 }
 
 // ── Studio backend (sdk/node/host.js) ─────────────────────────────────
 
-const LEGACY = 'old rule format (input[...] and return): declare the inputs and outputs, read inp.<alias>, write out.<alias>';
-/** The stored key of the rule records. */
-const RULE_WIRE = RULE_PREFIX;
-
-/** A record from before in/out: no in, no out. A parameter link is regenerated; anything else needs editing. */
-const isLegacy = (rule) => isLegacyRule(rule) && typeof rule.fn !== 'function';
-
 export async function activate(ctx) {
   const { config = {} } = ctx;
-  const errors = new Map(); // id → { message, kind, at }: rules the engine does not hold (compile error, old format)
-  let engine = null;
-  let compiling = null; // the id whose record is being handed to the engine (its errors are compile errors)
-  const fail = (id, err, kind = id === compiling ? 'compile' : 'run') => {
-    const message = String(err?.message ?? err);
-    // A rule that does not compile is reported in the status from here; a running rule keeps its own lastError.
-    if (kind !== 'run') errors.set(id, { message, kind, at: ctx.bus.now() });
-    ctx.events.error('error', message, { code: 'invalid', address: ruleKey(id), data: { rule: id, kind } });
-  };
+  const errors = new Map(); // id → { message, kind }: records the engine does not hold
+  const fail = (id, err, kind) => ctx.events.error('error', String(err?.message ?? err), { code: 'invalid', address: ruleKey(id), data: { rule: id, kind } });
 
   const transport = zenohTransport({ now: () => ctx.bus.now() });
   const offSession = ctx.onSession((session) => (session ? transport.attach(session) : transport.detach()));
+  const engine = createLogicEngine(transport, { debounceMs: config.debounceMs, maxRunsPerSecond: config.maxRunsPerSecond, onError: (id, err) => fail(id, err, 'run') });
 
-  const studio = {
-    ...transport,
-    sub(key, fn) {
-      if (key !== `${RULE_WIRE}*`) return transport.sub(key, fn);
-      return transport.sub(key, (value, k) => {
-        const id = k.slice(RULE_WIRE.length);
-        errors.delete(id);
-        if (isLegacy(value)) {
-          const next = value.link ? linkRule(value.link.target, value.link.source, value.name) : null;
-          if (next) {
-            next.enabled = value.enabled !== false;
-            ctx.params.set(ruleKey(id), next).catch((err) => fail(id, err, 'write')); // its delivery brings the new record
-            return;
-          }
-          fail(id, LEGACY, 'format');
-          return fn(undefined, k);
-        }
-        compiling = id;
-        try {
-          fn(value, k);
-        } finally {
-          compiling = null;
-        }
-        // The engine keeps the previous version of a rule whose new code does not compile: stop it, the panel shows
-        // the error and nothing runs code the operator has replaced.
-        if (errors.get(id)?.kind === 'compile') engine.deleteRule(id);
-      });
-    },
-    serve(key, fn) {
-      if (key !== 'logic/@status') return transport.serve(key, fn);
-      return transport.serve(key, () => {
-        const status = fn();
-        for (const [id, e] of errors) status.rules[id] = { ...(status.rules[id] ?? { enabled: false, ready: false, tripped: false, runs: 0 }), compiled: false, lastError: e.message, errorKind: e.kind };
-        return { ...status, now: ctx.bus.now() };
-      });
-    },
+  const load = (id, record) => {
+    errors.delete(id);
+    if (record === undefined) return engine.deleteRule(id);
+    if (isOldRule(record)) {
+      engine.deleteRule(id);
+      // A parameter link is generated, so it is generated again; an old function has to be built anew.
+      const link = record.link ? linkRule(record.link.target, record.link.source, record.name) : null;
+      if (link) return ctx.params.set(ruleKey(id), { ...link, enabled: record.enabled !== false }).catch((err) => fail(id, err, 'write'));
+      errors.set(id, { message: TEXTS.oldFormat, kind: 'format' });
+      return;
+    }
+    try {
+      engine.setRule(id, record);
+    } catch (err) {
+      // A rule somebody is still building is disabled: unfinished, not an error.
+      errors.set(id, { message: err.message, kind: record.enabled ? 'rule' : 'draft' });
+      if (record.enabled) fail(id, err, 'rule');
+    }
   };
+  const offs = [
+    transport.sub(`${RULE_PREFIX}*`, (record, key) => load(key.slice(RULE_PREFIX.length), record)),
+    transport.serve('logic/@status', () => {
+      const status = engine.status();
+      for (const [id, e] of errors) status.rules[id] = { enabled: false, ready: false, met: false, tripped: false, runs: 0, acted: 0, lastError: e.message, errorKind: e.kind };
+      return { ...status, now: ctx.bus.now() };
+    }),
+    transport.serve('logic/@eval/*', (values, key) => engine.evaluate(key.slice('logic/@eval/'.length), values)),
+  ];
 
-  engine = createLogicEngine(studio, { debounceMs: config.debounceMs, maxRunsPerSecond: config.maxRunsPerSecond, onError: (id, err) => fail(id, err) });
-
-  const ruleOf = (arg) => {
-    const id = String(arg?.id ?? '').trim();
-    if (!id) throw Object.assign(new Error('id is required'), { code: 'invalid' });
+  const loaded = ({ id }) => {
     if (errors.has(id)) throw Object.assign(new Error(errors.get(id).message), { code: 'invalid' });
     return id;
   };
-  /** A dry run over the current values: { ok, outputs: [{ alias, key, value }], ms }. */
-  const evaluate = (id) => {
-    const t0 = performance.now();
-    const out = engine.evalRule(id);
-    const keys = records.get(id)?.out ?? {};
-    const outputs = Object.entries(out)
-      .filter(([, v]) => v !== undefined)
-      .map(([alias, value]) => ({ alias, key: keys[alias] ?? alias, value }));
-    return { ok: true, outputs, ms: performance.now() - t0 };
-  };
-  const records = new Map(); // id → the rule record (for the output keys of a dry run)
-  const offRecords = transport.sub(`${RULE_WIRE}*`, (value, k) => {
-    const id = k.slice(RULE_WIRE.length);
-    if (value === undefined) records.delete(id);
-    else records.set(id, value);
-  });
-  const writers = new Map(); // key → put
   await ctx.commands.registerAll({
-    test: (arg) => evaluate(ruleOf(arg)),
-    run: (arg) => {
-      const res = evaluate(ruleOf(arg));
-      for (const o of res.outputs) {
-        let put = writers.get(o.key);
-        if (!put) writers.set(o.key, (put = transport.pub(o.key)));
-        put(o.value);
-      }
-      return res;
-    },
+    test: (arg) => ({ ok: true, ...engine.evaluate(loaded(arg)) }),
+    run: (arg) => ({ ok: true, ...engine.run(loaded(arg)) }),
   });
 
   return () => {
     engine.close();
-    offRecords();
+    for (const off of offs) off();
     offSession();
     transport.detach();
   };

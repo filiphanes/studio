@@ -347,6 +347,39 @@ test('channels: an invalid stored record is reported and removed at start', asyn
   assert.equal(events[0].code, 'invalid');
 });
 
+test('params: a check runs the schema and the handlers\' checks, applies nothing and waits for no other request', async () => {
+  const kv = fakeKv();
+  const params = createParams({ id: 'demo', kv, properties: { 'demo/level': { type: 'number', minimum: 0, maximum: 1 } } });
+  const applied = [];
+  let release;
+  const busy = new Promise((resolve) => (release = resolve));
+  params.on('demo/song', async (value) => (applied.push(value), busy), {
+    check: (value, meta) => {
+      if (value === 'gone') throw Object.assign(new Error(`no ${value} at ${meta.key}`), { code: 'not-found' });
+    },
+  });
+  await params.start();
+  const slow = params.request('demo/song', 'first'); // its handler is still at work
+  assert.deepEqual(await params.request('demo/song', 'second', { check: true }), { ok: true, value: 'second', revision: null });
+  await assert.rejects(params.request('demo/song', 'gone', { check: true }), (err) => err.code === 'not-found' && /no gone at demo\/song/.test(err.message));
+  assert.deepEqual(await params.request('demo/level', 7, { check: true }), { ok: true, value: 1, revision: null }, 'the value as it would be applied');
+  release();
+  await slow;
+  // A write runs the check first: refused, its handler never runs.
+  await assert.rejects(params.request('demo/song', 'gone'), (err) => err.code === 'not-found');
+  assert.deepEqual(applied, ['first']);
+  assert.deepEqual([...kv.store], [['demo/song', 'first']]);
+
+  // A stored value was accepted when it was written: the replay at start does not check it again.
+  const later = fakeKv();
+  later.seed('demo/song', 'gone');
+  const again = createParams({ id: 'demo', kv: later });
+  const replayed = [];
+  again.on('demo/song', (value, { initial }) => replayed.push([value, initial]), { check: () => { throw new Error('checked'); } });
+  await again.start();
+  assert.deepEqual(replayed, [['gone', true]]);
+});
+
 test('params: a set request with startAt is applied at that instant and stamped with it, one instant in arrival order', async () => {
   const kv = fakeKv();
   let served = null;

@@ -69,7 +69,7 @@ Usage: studio-agent [options]
   --dev                  dev mode on at start: saving an extension's files hot-reloads it (env STUDIO_DEV=1;
                          otherwise the Extensions panel's toggle decides, and a show runs with it off)
   --version, --help
-Relative paths in extension configs (e.g. ../lenverse) resolve against the working folder (env STUDIO_HOME).
+Relative paths in extension configs resolve against the working folder (env STUDIO_HOME).
 JavaScript extensions need Node.js 22+ (on PATH or STUDIO_NODE).
 ";
 

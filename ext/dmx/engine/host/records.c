@@ -872,9 +872,9 @@ int rec_put(const char *key, const char *raw, uint64_t rev)
     return 0;
 }
 
-/* Validate, apply and write; `*written` (when asked) is the text put, the
-   value as applied (malloc'd). */
-static int write_impl(const char *key, const char *json, char **written, char *err, size_t errcap)
+/* Validate, apply and write (check: only validate); `*written` (when asked)
+   is the text put, the value as applied (malloc'd). */
+static int write_impl(const char *key, const char *json, int check, char **written, char *err, size_t errcap)
 {
     prop_t p = schema_prop(key);
     rkey_t k = parse_key(key);
@@ -884,6 +884,20 @@ static int write_impl(const char *key, const char *json, char **written, char *e
     if (!norm) return -1;
     entry_t *e = kv_find(key);
     yyjson_val *prev = e && e->doc ? yyjson_doc_get_root(e->doc) : NULL;
+    if (check) {
+        if (k.k == K_CL_CURRENT) {   /* a take that would light nothing */
+            dmx_show_t *S = SHOW();
+            int ci = find_cuelist(S, k.id);
+            double cue = yyjson_get_num(yyjson_doc_get_root(norm));
+            if (ci < 0) snprintf(err, errcap, "%s: unknown cuelist %u", key, k.id);
+            else if (cue > 0 && find_cue(&S->cuelists[ci], (float)cue) < 0) snprintf(err, errcap, "%s: unknown cue %s", key, cue_str(cue));
+            else ci = -2;
+            if (ci != -2) { yyjson_doc_free(norm); return -1; }
+        }
+        *written = coerced ? yyjson_write(norm, 0, NULL) : strdup(json);
+        yyjson_doc_free(norm);
+        return 0;
+    }
     begin();
     apply(&k, prev, yyjson_doc_get_root(norm), 0);
     if (g_failed) {
@@ -903,7 +917,7 @@ static int write_impl(const char *key, const char *json, char **written, char *e
 
 int rec_write(const char *key, const char *json, char *err, size_t errcap)
 {
-    return write_impl(key, json, NULL, err, errcap);
+    return write_impl(key, json, 0, NULL, err, errcap);
 }
 
 uint64_t rec_remove(const char *key)
@@ -919,7 +933,7 @@ uint64_t rec_remove(const char *key)
     return rev;
 }
 
-const char *rec_set(const char *key, const char *json, int merge, int create,
+const char *rec_set(const char *key, const char *json, int merge, int create, int check,
                     char **out, uint64_t *rev, char *err, size_t errcap)
 {
     *out = NULL;
@@ -933,7 +947,7 @@ const char *rec_set(const char *key, const char *json, int merge, int create,
     }
     entry_t *e = kv_find(key);
     if (!json) {
-        *rev = rec_remove(key);
+        if (!check) *rev = rec_remove(key);
         *out = strdup("null");
         return NULL;
     }
@@ -960,9 +974,9 @@ const char *rec_set(const char *key, const char *json, int merge, int create,
         if (!merged) { snprintf(err, errcap, "%s: the merge failed", key); return "failed"; }
         json = merged;
     }
-    int bad = write_impl(key, json, out, err, errcap) < 0;
+    int bad = write_impl(key, json, check, out, err, errcap) < 0;
     e = kv_find(key);
-    if (!bad) *rev = e ? e->rev : 0;
+    if (!bad && !check) *rev = e ? e->rev : 0;
     free(merged);
     return bad ? "invalid" : NULL;
 }

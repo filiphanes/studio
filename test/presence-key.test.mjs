@@ -8,6 +8,13 @@ test('any display name makes a valid presence key and parses back', () => {
   for (const name of ['Ann', 'Ann *', '**', 'a/b', 'what? #1 $5', "O'Brien (FOH) ~ !", 'Žofia Čierna', '']) {
     const key = presenceKey('worship', 'c1', name);
     assert.ok(isValidKey(key), `${JSON.stringify(name)} → ${key}`);
-    assert.deepEqual(parsePresenceKey(key), { layout: 'worship', id: 'c1', name });
+    assert.deepEqual(parsePresenceKey(key), { layout: 'worship', id: 'c1', name, roles: [] });
   }
+});
+
+test('the roles are in the key, and an unknown one is left out', () => {
+  const key = presenceKey('worship', 'c1', 'Ann', ['sound', 'lights']);
+  assert.ok(isValidKey(key), key);
+  assert.deepEqual(parsePresenceKey(key).roles, ['sound', 'lights']);
+  assert.deepEqual(parsePresenceKey(key.replace('sound', 'chef')).roles, ['lights']);
 });

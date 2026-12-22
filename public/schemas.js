@@ -10,22 +10,22 @@
  *   linkRecords()                        → read-only records whose fields can feed another extension's links
  *   linkTargets(kv)                      → those records resolved to concrete keys (the link menu's suggestions)
  *   schemaT(extId)                       → (key, params) => translated label in the owner's catalog
- *   onSchemasChange(fn)                  → schemas (or their catalogs) changed; re-render open forms
+ *   onSchemasChange(fn)                  → fn(extId): that extension's schemas (or catalogs) changed; re-render its open forms
  *
  * `extensions.js` loads an extension's locale catalogs when its manifest arrives, so `schemaT` can resolve
  * `titleKey`/`descriptionKey` from the schema owner even in a shell panel (the KV Browser).
  */
-import { extensionList, extensionTitle, onExtensionsChange } from './extensions.js';
+import { extensionInfo, extensionList, extensionTitle, onExtensionsChange } from './extensions.js';
 import { t } from './i18n.js';
 import { linkableRecords, matchSchema, schemaEntries } from './schema-registry.js';
 
 const listeners = new Set();
 let entries = [];
 
-const notify = () => {
+const notify = (extId) => {
   for (const fn of [...listeners]) {
     try {
-      fn();
+      fn(extId);
     } catch (err) {
       console.error('[schemas] listener failed:', err);
     }
@@ -34,12 +34,20 @@ const notify = () => {
 
 const rebuild = () => (entries = schemaEntries(extensionList()));
 
-// Only a declaration (or its catalogs) changing rebuilds; status-only updates (pid, uptime) must not re-render
-// open forms.
-onExtensionsChange((_id, change) => {
-  if (!change.manifest && !change.state) return;
-  rebuild();
-  notify();
+// What an extension declares, to tell a change from the same record arriving again.
+const declarationOf = (ext) => (ext ? JSON.stringify([ext.$defs, ext.properties, ext.commands, ext.events]) : '');
+const declared = new Map(extensionList().map((ext) => [ext.id, declarationOf(ext)]));
+
+// Only a declaration (or its catalogs) changing rebuilds: a backend that starts, stops or is disabled, or the same
+// record written again, must not re-render open forms.
+onExtensionsChange((id, change) => {
+  if (!change.manifest) return;
+  const next = declarationOf(extensionInfo(id));
+  const changed = next !== (declared.get(id) ?? '');
+  if (!changed && !change.catalogs) return;
+  declared.set(id, next);
+  if (changed) rebuild();
+  notify(id);
 });
 rebuild();
 
@@ -103,7 +111,7 @@ function recordKeys(kv, rec) {
 /** A translator scoped to the schema owner's catalogs (falls back to the shell, like every panel). */
 export const schemaT = (extId) => (key, params) => t(key, params, extId);
 
-/** Fired when a manifest or a catalog arrives; open generated forms can re-render labels. */
+/** `fn(extId)` when an extension's declared schemas or its catalogs change; its open forms can re-render. */
 export function onSchemasChange(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);

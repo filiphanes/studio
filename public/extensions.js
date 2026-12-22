@@ -295,7 +295,7 @@ const catalogWatch = bus.kv.watch('catalog/*', (key, value) => {
   const rec = records.get(id);
   // Titles of everything the extension declares are in its catalogs: load them with the manifest.
   const locales = list(rec?.manifest?.locales);
-  if (rec && locales.length && prev?.hash !== rec.hash) loadCatalogs(id, baseUrl(id), locales, { rev: rec.hash ?? null }).then(() => notify(id, { manifest: true }));
+  if (rec && locales.length && prev?.hash !== rec.hash) loadCatalogs(id, baseUrl(id), locales, { rev: rec.hash ?? null }).then(() => notify(id, { manifest: true, catalogs: true }));
   notify(id, { manifest: true, state: !prev !== !rec });
 });
 

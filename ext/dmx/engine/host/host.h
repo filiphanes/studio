@@ -104,10 +104,11 @@ yyjson_doc *schema_check(yyjson_val *val, yyjson_val *schema, int top,
 int  rec_put(const char *key, const char *raw, uint64_t rev);
 /* A set request (json NULL: delete; merge: json is a merge patch of the
    current value; create: refused when the key holds a value): validated,
-   applied and written, a new revision every time. Returns NULL with the value
+   applied and written, a new revision every time. With check it is only
+   validated: *rev stays 0. Returns NULL with the value
    as applied (*out, malloc'd JSON) and its revision, or the refusal's code
    (public/codes.js: invalid, read-only, exists) with the message. */
-const char *rec_set(const char *key, const char *json, int merge, int create,
+const char *rec_set(const char *key, const char *json, int merge, int create, int check,
                     char **out, uint64_t *rev, char *err, size_t errcap);
 /* Apply an own write (a command's parameter write) locally, then put it. */
 int  rec_write(const char *key, const char *json, char *err, size_t errcap);

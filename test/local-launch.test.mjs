@@ -5,7 +5,10 @@
  *   and starts afresh only what died meanwhile; an adopted backend writes every key it holds into the new storage;
  * - a clean stop ends every backend, and the next start does not wait;
  * - nothing waits for a disabled extension's backend, and a stop during the wait ends it at once and cleanly, keeping
- *   the mark that makes the next start wait.
+ *   the mark that makes the next start wait;
+ * - every saved key is back before a station trusts the new storage, so a connected output never sees one vanish, also
+ *   when an extension's dead backend is still waited for;
+ * - after a restart of the machine nothing can have survived, so nothing is waited for.
  *
  *   HUB_BIN=dist/studio-agent node --test test/local-launch.test.mjs
  */
@@ -193,4 +196,69 @@ test("this machine's launch list (config/agent/<name>) says which backends run h
   await bus.kv.delete(list);
   await hub.running(bus, 'keeper');
   await until(async () => (await bus.kv.fetch('other/tag')) === 'manifest', { what: 'other relaunched with the manifest config' });
+});
+
+test('a connected output never loses its record in a hub crash, not even while a dead backend is waited for', { timeout: 120_000 }, async (t) => {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-launch-'));
+  const extDir = path.join(home, 'ext');
+  await extension(extDir, 'aaa'); // started (and waited for) before `show`
+  await extension(extDir, 'show');
+  const manifest = JSON.parse(await fsp.readFile(path.join(extDir, 'show', 'manifest.json'), 'utf8'));
+  manifest.properties['show/live'] = { type: 'object' }; // saved, like every live record
+  await fsp.writeFile(path.join(extDir, 'show', 'manifest.json'), JSON.stringify(manifest));
+  const hub = await crashableHub({ home, extDir });
+  t.after(() => hub.cleanup());
+
+  await hub.start();
+  const output = await hub.connect('output');
+  t.after(() => output.close());
+  const aaa = await hub.running(output, 'aaa');
+  await hub.running(output, 'show');
+  await output.kv.put('show/live', { text: 'on air' });
+  const got = [];
+  output.kv.watch('show/live', (_key, value) => got.push(value?.text ?? 'EMPTY'));
+  await until(() => got.length === 1, { what: 'the record' });
+  await wait(200); // saved within 20 ms
+
+  for (let run = 1; run <= 3; run++) {
+    await hub.crash();
+    if (run === 1) process.kill(aaa, 'SIGKILL'); // its replacement starts only once the reconnect wait is over
+    await until(() => output.status !== 'online', { what: 'the link to drop' });
+    const t0 = Date.now();
+    await hub.start();
+    await until(() => output.status === 'online', { timeout: 20_000, what: `the output online\n${hub.log()}` });
+    const took = Date.now() - t0;
+    assert.ok(took < 8000, `online after ${took} ms: a dead backend's reconnect wait (12 s) held the state back`);
+    assert.deepEqual(await output.kv.fetch('show/live'), { text: 'on air' }, `run ${run}: the record is there as soon as the station is online`);
+    await wait(500);
+    assert.ok(!got.includes('EMPTY'), `run ${run}: the output saw its record vanish (${got.join(', ')})`);
+    if (run === 1) await hub.running(output, 'aaa');
+  }
+});
+
+test('after a restart of the machine nothing is waited for', { timeout: 60_000, skip: process.platform === 'win32' && 'no boot id on Windows' }, async (t) => {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-launch-'));
+  const extDir = path.join(home, 'ext');
+  await extension(extDir, 'keeper');
+  const hub = await crashableHub({ home, extDir });
+  t.after(() => hub.cleanup());
+  await hub.start();
+  let bus = await hub.connect();
+  const keeper = await hub.running(bus, 'keeper');
+  bus.close();
+
+  // A power cut: the hub and its backends are gone at once, and the marker names the boot that ended.
+  await hub.crash();
+  process.kill(keeper, 'SIGKILL');
+  await until(() => !alive(keeper), { what: 'keeper to die' });
+  await fsp.writeFile(path.join(home, 'data', 'run', 'running'), 'another-boot');
+  const before = hub.log().length;
+  const t0 = Date.now();
+  await hub.start();
+  bus = await hub.connect();
+  assert.notEqual(await hub.running(bus, 'keeper'), keeper);
+  const took = Date.now() - t0;
+  bus.close();
+  assert.ok(took < 8000, `running after ${took} ms: the reconnect wait (12 s) ran although the machine had restarted`);
+  assert.match(hub.log().slice(before), /the machine restarted since the last run/);
 });

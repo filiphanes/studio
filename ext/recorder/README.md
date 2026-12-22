@@ -1,5 +1,40 @@
 # Recorder
 
+Two things: the **journal**, an always-on record of the songs, verses and scriptures shown, and **takes**, started by
+hand, of anything else. Neither knows what a song is; they record KV keys.
+
+## The journal
+
+It is on by default, starts with the backend, and needs nobody. The **Journal** switch in the panel's header
+(`recorder/journal`) turns it off, and it then stays off, also after a restart, until it is switched on. It exists so
+that operators' timing can later teach an automatic operator when to switch lyrics: a service that was not recorded
+cannot be recorded again.
+
+It appends to `files/recorder/journal/<day>.jsonl` (the local day), one JSON object per line:
+
+```json
+{"time":1797939339946,"key":"lyrics/live","value":{"path":"…","title":"…","index":2,"text":"…","visible":true},"revision":"…"}
+```
+
+| Key (`config.journal`) | What it adds |
+| --- | --- |
+| `lyrics/current` | the loaded song with the text of every verse, as it was that day |
+| `lyrics/live` | the verse on screen, blank and clear included |
+| `bible/live` | the scripture on screen, with its text and translations |
+| `rundown/live` | the cue on air: a verse taken together with it came from a cue, not from a hand |
+
+- `time` is show time in ms, stamped when the owner wrote the value. An audio recording that notes its start in show time
+  lines up with it.
+- `initial: true` marks the state found when recording began (or carried into a new day's file), not a take.
+  `playback: true` marks what happened while a take was being replayed. Leave both out when learning timing.
+- Every change is synced to the disk at once. If the disk fails, operators see one error, and the changes wait in memory
+  and are written when it works again. A power loss can cut off the last line; readers skip a line that does not parse
+  (`parseJournal` in `journal.js`).
+- Files are never deleted by the recorder. In a show with several hubs they are on the machine whose recorder leads.
+- No audio is recorded, and nothing says which operator made a change.
+
+## Takes
+
 The generic KV capture layer. It watches the key expressions in `recorder/patterns` and keeps one take of
 everything that changes under them. It deliberately knows nothing about lyrics, media, timelines or cues; a
 consumer reads the take through `recorder/@events`, or saves it as JSON and processes it elsewhere.
@@ -9,6 +44,8 @@ consumer reads the take through `recorder/@events`, or saves it as JSON and proc
 | Key | Meaning |
 | --- | --- |
 | `recorder/patterns` | Writable array of key expressions (`lyrics/**`, `media/**`, `channel/**`…), each in one domain: not `**`, not a wildcard first chunk, not a bus key. Validated by the backend; an invalid set request is refused (`invalid`) and nothing is written. |
+| `recorder/journal` | Writable boolean, on by default: the journal's switch. |
+| `recorder/journalState` | Read-only `{ recording, file, count, lastAt, error }` of the journal; `count` is the entries in today's file. |
 | `recorder/state` | Read-only live status `{ status, startedAt, endedAt, duration, count, epoch, error, playStartedAt, playEndedAt, playDuration }`. `persist: false`, so a hub restart starts idle. |
 | `recorder/@command/start` | Start a new take; discards the previous events. Refused while playing. |
 | `recorder/@command/stop` | Freeze the take. |

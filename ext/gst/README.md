@@ -24,7 +24,7 @@ the lower zid, runs.
 **Writes.** Only the engine writes `gst/**` (docs/MESH.md "Rule 1"). A client (playout, a panel, a script) asks with a
 `set/gst/<key>` request: the engine answers `{ ok, value, revision }` after writing it (a new revision every time, the
 same value again too). It takes `startAt` (show ms: the request is held until then), `delete`, `merge` (a merge patch of the value it holds), `create` (refused with
-`exists` when the key holds a value), `lead` and `settle`, and refuses any other parameter (`unsupported`). It refuses
+`exists` when the key holds a value), `check` (validated, nothing is written or built), `lead` and `settle`, and refuses any other parameter (`unsupported`). It refuses
 with `invalid` an invalid key or JSON, or a spec that does not parse or validate (the checks the engine runs before it
 builds anything: its fields, its id against its key, its `studio-file:` references), with `read-only` a status record
 or a key outside `producer`, `channel` and `consumer`, and with `not-leader` a request from a controller that does

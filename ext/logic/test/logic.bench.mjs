@@ -79,11 +79,9 @@ function createHarness() {
 const ruleFor = ({ r, deps, outputs, shared, enabled }) => {
   const inp = {};
   for (let d = 0; d < deps; d++) inp[`a${d}`] = shared ? 'bench/in' : `bench/in/${d}`;
-  const out = {};
-  for (let o = 0; o < outputs; o++) out[`o${o}`] = `bench/out/${r}/${o}`;
-  const sum = Object.keys(inp).map((a) => `inp.${a}`).join(' + ');
-  const code = Object.keys(out).map((a, o) => `out.${a} = ${sum} + ${o};`).join('\n');
-  return { name: `Rule ${r}`, enabled, in: inp, out, code };
+  const sum = Object.keys(inp).join(' + ');
+  const then = Array.from({ length: outputs }, (_, o) => ({ to: `bench/out/${r}/${o}`, formula: `${sum} + ${o}` }));
+  return { name: `Rule ${r}`, enabled, in: inp, then };
 };
 
 async function start({ rules = 1, deps = 1, outputs = 1, shared = true, enabled = true }) {

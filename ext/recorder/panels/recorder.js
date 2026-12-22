@@ -4,7 +4,8 @@
  * The table is a window on the backend's service endpoint `recorder/@events`, polled incrementally by `seq`
  * (the recorder is one owner and the event log never touches KV). The header is the transport: record/stop,
  * play/stop, filter, follow, save and a held clear. The Patterns toggle opens the watched-key list: inline
- * rename, add and remove, written straight to `recorder/patterns`.
+ * rename, add and remove, written straight to `recorder/patterns`. The Journal toggle is the switch of the always-on
+ * journal (`recorder/journal`), which records to disk whatever the take does.
  */
 import { h, inlineEdit } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
@@ -452,7 +453,7 @@ export function mount(el, ctx) {
     scheduleNextPoll();
   };
 
-  // Header: [filter, which takes the free width] [follow][patterns][add pattern] … [record][play] [save] [clear].
+  // Header: [filter, which takes the free width] [follow][patterns][add pattern] … [record][play] [journal][save] [clear].
   filterInput = ctx.header.addInput({
     placeholder: t('recorder.filter'),
     type: 'search',
@@ -505,6 +506,28 @@ export function mount(el, ctx) {
       }
       nudgeLoad();
     },
+  });
+  const journalToggle = ctx.header.addToggle({
+    icon: 'database',
+    label: t('journal.title'),
+    title: t('journal.on'),
+    value: true,
+    onChange: async (on) => {
+      try {
+        await ctx.kv.put('recorder/journal', on);
+      } catch (err) {
+        if (disposed) return;
+        ctx.toast?.(err.message, 'error');
+        journalToggle.value = !on; // refused: the switch shows what is true
+      }
+    },
+  });
+  const offJournal = ctx.kv.watch('recorder/journalState', (_key, journal) => {
+    if (!journal) return;
+    const { recording, file, count, error } = journal;
+    journalToggle.value = recording;
+    journalToggle.setIcon(recording && error ? 'warning' : 'database');
+    journalToggle.setTitle(!recording ? t('journal.off') : error ? t('journal.error', { error }) : file ? t('journal.onFile', { n: count, file }) : t('journal.on'));
   });
   saveBtn = ctx.header.addButton({
     icon: 'download',
@@ -576,6 +599,7 @@ export function mount(el, ctx) {
     offBackend?.();
     offSuspend?.();
     offPatterns?.();
+    offJournal?.();
     clearRing();
     table.destroy?.();
   };

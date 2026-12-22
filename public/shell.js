@@ -15,6 +15,8 @@ import { idFrom } from '@studio/keyexpr';
 import { commandText, extensionInfo, extensionList, extensionTitle, onExtensionsChange } from './extensions.js';
 import { createPresence } from './presence.js';
 import { announce, toast } from './toast.js';
+import { startNotices } from './notices.js';
+import { ROLES, onStationRoles, setStationRoles, stationRoles } from './station.js';
 
 const { t, localized, locale } = i18n;
 await loadShellCatalogs();
@@ -49,6 +51,7 @@ const presetId = van.state(store.get('studio.preset', 'td-desk'));
 const layouts = van.state([]); // sorted layout records
 const clientName = van.state(store.get('studio.name', ''));
 const presenceList = van.state([]);
+const roles = van.state(stationRoles());
 let presence = null;
 
 const layoutMap = new Map();
@@ -375,6 +378,8 @@ onEvents(bus, 'event/**', (event, { origin, name }) => {
   toast(`${who}: ${event.message ?? event.code ?? name}`, event.level);
 });
 
+startNotices(bus); // what operators write to each other (public/notices.js)
+
 function shellCommand(id, titleKey, title, fn, { keys = [], titleParams, group = 'Shell' } = {}) {
   commands.define({ id, title, titleKey, titleParams, group, keys, scope: 'global' });
   return commands.handle(id, fn);
@@ -550,7 +555,24 @@ const setClientName = (value) => {
   clientName.val = presence.name;
 };
 
-/** Your editable name, then everyone else connected to the same layout. */
+onStationRoles(() => (roles.val = stationRoles()));
+const roleNames = (list) => list.map((role) => t(`role.${role}`)).join(', ');
+
+/** What you do here: messages can be sent to a role (public/notices.js). Several can be on. */
+const openRoleMenu = (e) =>
+  uiKit.openMenu(
+    e.currentTarget,
+    [
+      { group: t('who.roles') },
+      ...ROLES.map((role) => {
+        const on = roles.val.includes(role);
+        return { icon: on ? 'check' : 'empty', label: t(`role.${role}`), active: on, onClick: () => setStationRoles(on ? roles.val.filter((r) => r !== role) : [...roles.val, role]) };
+      }),
+    ],
+    { fromKeyboard: e.detail === 0 },
+  );
+
+/** Your editable name and your roles, then everyone else connected to the same layout. */
 const WhoStrip = () => {
   const edit = (e) => {
     e.preventDefault();
@@ -569,12 +591,16 @@ const WhoStrip = () => {
     },
     span({ class: 'who-name' }, () => clientName.val || t('who.setName')),
   );
-  return div({ class: 'who-strip', role: 'group', 'aria-label': () => t('who.region') }, own, () =>
+  const does = button(
+    { type: 'button', class: () => cx('who-chip', 'me', 'who-roles', !roles.val.length && 'empty'), title: () => t('who.rolesHint'), onclick: openRoleMenu },
+    () => (roles.val.length ? roleNames(roles.val) : t('who.setRole')),
+  );
+  return div({ class: 'who-strip', role: 'group', 'aria-label': () => t('who.region') }, own, does, () =>
     div(
       { class: 'who-items' },
       presenceList.val
         .filter((entry) => !entry.mine)
-        .map((entry) => span({ class: 'who-chip', title: entry.name || t('who.unnamed') }, entry.name || t('who.unnamed'))),
+        .map((entry) => span({ class: 'who-chip', title: [entry.name || t('who.unnamed'), roleNames(entry.roles)].filter(Boolean).join(' · ') }, entry.name || t('who.unnamed'))),
     ),
   );
 };

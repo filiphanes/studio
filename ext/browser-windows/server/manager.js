@@ -201,6 +201,24 @@ export class Manager {
     return this.detectScreens({ keepOpen });
   }
 
+  /**
+   * What is wrong with this machine's windows before a show (the Rundown's check): → [{ code, window, display? }]. A
+   * window is wanted when it opens by itself (Auto) or is open now.
+   */
+  async problems() {
+    const wanted = this.plan.items.filter((item) => item.auto || this.states.has(item.id));
+    if (!wanted.length) return [];
+    if (!this.browsers.browser) return [{ code: 'browser-missing' }];
+    await this.ensureScreens();
+    const out = this.screenError ? [{ code: 'displays-unknown', message: this.screenError }] : [];
+    for (const item of wanted) {
+      const window = item.name || item.id;
+      if (this.resolveScreen(item.screen).missing) out.push({ code: 'display-missing', window, display: screenLabel(item.screen) });
+      else if (item.auto && this.states.get(item.id)?.state !== 'running') out.push({ code: 'window-closed', window });
+    }
+    return out;
+  }
+
   itemById(id) {
     return this.plan.items.find((i) => i.id === id) ?? null;
   }

@@ -14,8 +14,8 @@ import { writeState } from '../../../test/helpers/state.mjs';
 import { readRundown, split } from '../../rundown/store.js';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-// The Bible data of web-overlays, read only (the backend never writes it).
-const BIBLE = path.resolve(process.env.BIBLE_ROOT ?? path.join(ROOT, '..', 'web-overlays'));
+// This checkout's translations (not in git), read only: the backend never writes them.
+const BIBLE = path.join(ROOT, 'files', 'bible');
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
@@ -34,6 +34,10 @@ async function startHub({ seed } = {}) {
   if (seed) {
     await writeState(home, seed);
   }
+  if (fs.existsSync(BIBLE)) {
+    await fsp.mkdir(path.join(home, 'files'), { recursive: true });
+    await fsp.symlink(BIBLE, path.join(home, 'files', 'bible'), 'junction');
+  }
   const PORT = await freePort();
   let log = '';
   const hub = spawn(BIN, [], {
@@ -47,8 +51,6 @@ async function startHub({ seed } = {}) {
       STUDIO_MDNS: '0',
       STUDIO_ROOT: ROOT,
       STUDIO_HOME: home,
-      LYRICS_ROOT: path.join(home, 'lenverse'),
-      BIBLE_ROOT: BIBLE,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -84,7 +86,7 @@ async function startHub({ seed } = {}) {
 const connect = (hub) => new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
 const running = (bus, id) => until(async () => (await bus.kv.fetch(`ext/${id}/${bus.server.name}`))?.status === 'running', { timeout: 20_000, what: `${id} running` });
 
-test('bible: the reference and translations are parameters, next/prev/blank/clear are commands', { timeout: 60_000, skip: !fs.existsSync(path.join(BIBLE, 'static', 'bible')) && 'web-overlays Bible data not found' }, async (t) => {
+test('bible: the reference and translations are parameters, next/prev/blank/clear are commands', { timeout: 60_000, skip: !fs.existsSync(BIBLE) && 'no translations in files/bible' }, async (t) => {
   const hub = await startHub();
   const bus = connect(hub);
   t.after(async () => {
@@ -124,7 +126,7 @@ test('bible: the reference and translations are parameters, next/prev/blank/clea
   assert.equal(await bus.kv.fetch('bible/ref'), '');
 });
 
-test('panels: the Bible verses write parameters', { timeout: 90_000, skip: (!CHROME && 'no Chrome/Brave') || (!fs.existsSync(path.join(BIBLE, 'static', 'bible')) && 'web-overlays Bible data not found') }, async (t) => {
+test('panels: the Bible verses write parameters', { timeout: 90_000, skip: (!CHROME && 'no Chrome/Brave') || (!fs.existsSync(BIBLE) && 'no translations in files/bible') }, async (t) => {
   const hub = await startHub();
   const bus = connect(hub);
   const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
@@ -209,7 +211,7 @@ test('panels: the Bible verses write parameters', { timeout: 90_000, skip: (!CHR
   page.close();
 });
 
-test('stages: the live record blanks and shows both outputs', { timeout: 90_000, skip: (!CHROME && 'no Chrome/Brave') || (!fs.existsSync(path.join(BIBLE, 'static', 'bible')) && 'web-overlays Bible data not found') }, async (t) => {
+test('stages: the live record blanks and shows both outputs', { timeout: 90_000, skip: (!CHROME && 'no Chrome/Brave') || (!fs.existsSync(BIBLE) && 'no translations in files/bible') }, async (t) => {
   const hub = await startHub({
     seed: {
       'lyrics/live': { index: 0, text: 'Amazing grace', name: 'Verse 1', count: 1, blank: false, visible: true },
@@ -264,7 +266,7 @@ test('stages: the live record blanks and shows both outputs', { timeout: 90_000,
   page.close();
 });
 
-test('bible: a passage pages bible.per verses at a time, and NEXT after its last page goes on in the Rundown', { timeout: 60_000, skip: !fs.existsSync(path.join(BIBLE, 'static', 'bible')) && 'web-overlays Bible data not found' }, async (t) => {
+test('bible: a passage pages bible.per verses at a time, and NEXT after its last page goes on in the Rundown', { timeout: 60_000, skip: !fs.existsSync(BIBLE) && 'no translations in files/bible' }, async (t) => {
   const hub = await startHub({
     seed: {
       ...Object.fromEntries(split({

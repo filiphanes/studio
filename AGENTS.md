@@ -43,7 +43,7 @@ public/          the browser (no build; importmap.json maps @studio/*): shell.js
                  bus-client.js + kv.js + services.js, zenoh-native/ (our Zenoh client, shared with Node),
                  schema-registry.js + schema-form.js, ui-kit.js, table.js, icons.js, i18n.js, locales/
 ext/<id>/        manifest.json, backend.js, panels/<id>.js, inspect/, locales/, test/, README.md
-                 shell lyrics bible ograf media rundown recorder logic chat browser-windows playout gst dmx
+                 shell lyrics bible ograf media rundown recorder logic chat browser-windows playout gst dmx audio
 ext/gst/engine/  the GStreamer engine (Rust)      ext/dmx/engine/  the lighting engine (C, zenoh-pico)
 files/           file storage root; tracked: files/ograf/graphics, files/ograf/paper-shaders
 data/            runtime state (gitignored); edit only when asked
@@ -70,6 +70,7 @@ Rules:
 - **State is the source of truth; commands only change it.** Anything that changes what the audience sees must end in KV, so a station that connects later sees the same state. Panels render from KV, never from a local mirror. Panel-local `ctx.state` is for view preferences only.
 - **The key is the unit of atomic change.** Values that must change together form one record; everything else gets its own key. Never pack an extension's state into one key. A client that edits part of a record sends that part with `kv.put(…, { merge: true })`, and the owner merges it into the value it holds; there is no compare-and-set.
 - **One writer per key.** `<ext>/…` and `channel/<ext>/…` are written only by the owner's session; everyone else sends `set/<key>` and the owner validates, applies, writes and replies `{ ok, value, revision }`, or refuses with a code of `public/codes.js` (`invalid`, `read-only`, `exists`, …; `offline` when nobody serves the key). Every accepted set is a write, the same value again too. A refusal is the reply: nothing is written and nothing needs restoring. Documents (`layout`, `keymap`, `config`, `timer`, `palette`, `ext`) are put directly, last write wins. Never write another node's key with `kv.write`.
+- **A fault is found before GO.** A parameter that can name something missing (a file, a channel, a graphic) refuses it in the `check` of `ctx.params.on`, which changes nothing, so the Rundown's show check finds it in every cue. A fault of a machine or a device is a `rundown.check` contribution.
 - **A key is state unless it says otherwise.** A key with a verbatim `@` chunk (services, commands, streams) or under a bus root (`set/`, `event/`, `svc/`, `hub/`…) is never stored; every other key is stored as it is by its domain's storage (each core root, each extension id). Never watch or get `**`: name a domain (`lyrics/**`).
 - **The manifest schema is the declaration.** The owner's SDK coerces, clamps and refuses requests against it (its own writes too), and forms, the Inspector and the cue editor are built from it. Never hard-code a record shape in a panel when the extension can declare it.
 - **Nothing declared is copied into KV.** Panels, commands, outputs and contributions come from the manifest; liveness comes from liveliness tokens (`svc/<id>/<zid>`). A crash or a disable leaves nothing stale to clean up. No runtime registries in KV.

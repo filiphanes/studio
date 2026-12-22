@@ -17,7 +17,7 @@
  * Listeners run one at a time, in order (an async listener finishes before the next change is handled), so
  * bringing a channel up and taking it down never interleave. A request is checked like a parameter
  * (sdk/node/params.js): `merge` and `create` work as there, the manifest's `channel/<id>/*` schema coerces it or
- * refuses it (`invalid`), and a listener that throws refuses it with its error (OGraf refuses to remove a
+ * refuses it (`invalid`), `check` stops there, and a listener that throws refuses it with its error (OGraf refuses to remove a
  * renderer that still has sources). Nothing refused is written. A removed channel takes its parameters with it:
  * once the listeners have run, every key under `<ext>/<id>/` is deleted.
  *
@@ -113,6 +113,7 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
   async function apply(key, value, opts = {}) {
     value = accept(key, value, opts);
     const instanceId = key.slice(prefix.length);
+    if (opts.check) return { ok: true, value: value ?? null, revision: null };
     const previous = state.get(key);
     const before = state.revision(key);
     if (value === undefined && !state.has(key)) return { ok: true, value: null, revision: null };
@@ -192,11 +193,11 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
         });
       }
       if (serve)
-        serving = serve(`set/${prefix}*`, (data, wire, { parameters } = {}) => serveSet(schedule, wire, data, parameters, (value, opts) => queue.run(() => apply(keyOfSet(wire), value, opts))));
+        serving = serve(`set/${prefix}*`, (data, wire, { parameters } = {}) => serveSet(schedule, wire, data, parameters, (value, opts) => api.request(keyOfSet(wire), value, opts)));
       await serving?.ready;
     })());
 
-  return {
+  const api = {
     ready,
     watch(fn) {
       let replayed;
@@ -223,7 +224,7 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
     put: (instanceId, config, opts) => own(instanceId, config, opts),
     delete: (instanceId, opts) => own(instanceId, undefined, opts),
     /** A set request for `channel/<id>/<instance>` (undefined deletes), as the queryable runs it. */
-    request: (key, value, opts) => queue.run(() => apply(key, value, opts)),
+    request: (key, value, opts) => (opts?.check ? apply(key, value, opts) : queue.run(() => apply(key, value, opts))),
     stop() {
       serving?.();
       serving = null;
@@ -248,4 +249,5 @@ export function createChannels({ id, kv, warn = console.warn, properties = {}, e
       return seeded;
     },
   };
+  return api;
 }

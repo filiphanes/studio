@@ -1,12 +1,12 @@
 {
   "id": "logic",
   "name": "Logic",
-  "version": "1.0.0",
-  "description": "Reactive functions over the studio's state: each declares its inputs (keys: stored state, or a stream with an @ chunk on the bus) and outputs, reads inp.<alias> and writes out.<alias>; it runs whenever an input changes. Bus outputs are also served to gets, and every function can be dry-run as a query. One folding editor lists every function.",
+  "version": "2.0.0",
+  "description": "Rules between the studio's values, built without code: a target follows its sources, or acts once when conditions become true. Values are converted on the way (a range onto another, a table, a formula, a text), and targets are any state, a field of it, a stream or a command.",
   "i18n": {
     "sk": {
       "name": "Logika",
-      "description": "Reaktívne funkcie nad stavom štúdia: každá deklaruje vstupy (kľúče: uložený stav alebo prúd s časťou @ na zbernici) a výstupy, číta inp.<alias> a zapisuje out.<alias>; spustí sa pri každej zmene vstupu. Výstupy na zbernicu odpovedajú aj na dopyty a každú funkciu možno skúšobne spustiť dopytom. Jeden skladací editor zobrazuje všetky funkcie."
+      "description": "Pravidlá, ktoré prepájajú hodnoty štúdia bez programovania: výstup sa priebežne riadi vstupmi alebo sa pravidlo vykoná jednorazovo, keď sa splnia podmienky. Hodnoty možno prepočítať (rozsah, prevodná tabuľka, vzorec, text) a výstupom môže byť stav, jeho pole, prúd alebo príkaz."
     }
   },
   "author": "Studio",
@@ -22,8 +22,7 @@
       "descriptionKey": "schemas.rule.description",
       "required": [
         "name",
-        "enabled",
-        "code"
+        "enabled"
       ],
       "properties": {
         "name": {
@@ -40,50 +39,89 @@
         "in": {
           "type": "object",
           "titleKey": "schemas.rule.in",
-          "propertyNames": {
-            "type": "string",
-            "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
-          },
-          "additionalProperties": {
-            "oneOf": [
-              {
-                "type": "string",
-                "minLength": 1,
-                "pattern": "^[^\\s*?$#]+(?:/[^\\s*?$#]+)*$"
-              },
-              {
-                "type": "array",
-                "prefixItems": [
-                  {
-                    "type": "string",
-                    "minLength": 1,
-                    "pattern": "^[^\\s*?$#]+(?:/[^\\s*?$#]+)*$"
-                  },
-                  {}
-                ],
-                "minItems": 2,
-                "maxItems": 2
-              }
-            ]
-          }
+          "descriptionKey": "schemas.rule.in.description"
         },
-        "out": {
+        "when": {
           "type": "object",
-          "titleKey": "schemas.rule.out",
-          "propertyNames": {
-            "type": "string",
-            "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
-          },
-          "additionalProperties": {
-            "type": "string",
-            "minLength": 1,
-            "pattern": "^[^\\s*?$#]+(?:/[^\\s*?$#]+)*$"
+          "titleKey": "schemas.rule.when",
+          "descriptionKey": "schemas.rule.when.description",
+          "properties": {
+            "all": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "is": {
+                    "type": "string"
+                  },
+                  "to": {},
+                  "formula": {
+                    "type": "string",
+                    "maxLength": 2000
+                  }
+                }
+              }
+            },
+            "any": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "is": {
+                    "type": "string"
+                  },
+                  "to": {},
+                  "formula": {
+                    "type": "string",
+                    "maxLength": 2000
+                  }
+                }
+              }
+            }
           }
         },
-        "code": {
-          "type": "string",
-          "maxLength": 20000,
-          "titleKey": "schemas.rule.code"
+        "once": {
+          "type": "boolean",
+          "titleKey": "schemas.rule.once",
+          "descriptionKey": "schemas.rule.once.description"
+        },
+        "then": {
+          "type": "array",
+          "titleKey": "schemas.rule.then",
+          "descriptionKey": "schemas.rule.then.description",
+          "items": {
+            "type": "object",
+            "properties": {
+              "to": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string"
+              },
+              "scale": {
+                "type": "object"
+              },
+              "table": {
+                "type": "array"
+              },
+              "else": {},
+              "formula": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "value": {}
+            }
+          }
         },
         "link": {
           "type": "object",

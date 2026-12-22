@@ -62,6 +62,21 @@ body {
 body.panel-page {
   grid-template-rows: 1fr;
 }
+/* …for somebody who should have this panel only (panel-page.js): no way to another one, and nothing a stray swipe or press does */
+body.kiosk {
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+body.kiosk input {
+  user-select: text;
+  -webkit-user-select: text; /* Safari takes no typing without it */
+}
+body.kiosk .pane-header,
+body.kiosk .panel-card button:not(.sc-btn-primary) {
+  display: none;
+}
 
 .mono {
   font-family: var(--mono);
@@ -1242,6 +1257,9 @@ code {
 .who-chip.me:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+.who-roles {
+  max-width: 20ch;
 }
 .who-chip.empty {
   color: var(--text-faint);
@@ -2474,6 +2492,47 @@ body.dragging-tab .panel-root {
 .toast-close .sc-ico {
   width: 11px;
   height: 11px;
+}
+/* Operator notices (public/notices.js): read from a step away, answered with a finger. */
+.toast.notice {
+  align-items: flex-end;
+  min-width: min(300px, calc(100vw - 24px));
+  padding: 9px;
+  font-size: 15px;
+}
+.toast.notice .toast-action {
+  height: 36px;
+  padding: 0 14px;
+}
+.notice-list {
+  max-height: 40vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.notice + .notice {
+  margin-top: 8px;
+}
+.notice-meta {
+  display: flex;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.notice.ok,
+.notice.warn,
+.notice.error {
+  padding-left: 7px;
+  border-left: 5px solid var(--ok);
+  font-weight: 700;
+}
+.notice.warn {
+  border-color: var(--warn);
+}
+.notice.error {
+  border-color: var(--err);
+}
+.notice-text {
+  white-space: pre-wrap;
 }
 .toast.ok {
   border-left-color: var(--ok);

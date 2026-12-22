@@ -50,6 +50,9 @@ const monoNow = () => performance.timeOrigin + performance.now();
 /** Clock sampling: a burst when connected, then one sample per period; the lowest-RTT sample of the window wins. */
 const CLOCK = { burst: 4, burstGap: 250, every: 15_000, window: 8 };
 
+/** How long a client waits for the hub it connected to to say that its state is back (`_stateBack`). */
+const STATE_WAIT = 20_000;
+
 const failure = (message, code) => Object.assign(new Error(message), { code });
 
 /**
@@ -102,6 +105,7 @@ export class BusClient {
     this._timer = null;
     this._manualClose = false;
     this._opening = false;
+    this._stopWaiting = null; // ends the wait of `_stateBack`
   }
 
   // ── events ──
@@ -267,11 +271,37 @@ export class BusClient {
     for (const t of this._tokens) this._declareToken(t);
     for (const w of this._alive) this._startAlive(w);
     this._services.attach(session, sessionZid(session));
-    this.kv.attach(session); // (re)sync every watch
+    const hub = String(session.info().routersZid?.()[0] ?? '');
+    if (hub) await this._stateBack(hub);
+    if (this.session !== session) return; // dropped or closed meanwhile
+    this.kv.attach(session, hub); // (re)sync every watch
     this._retry = 0;
     this._setStatus('online');
     if (this.server) this._emit('hello', this.server);
     this._followClock(session);
+  }
+
+  /**
+   * Resolves once the hub `zid` has its state back: its token svc/studio-agent/<zid>, which it declares when every
+   * saved key is in its storage again (core/src/hub.rs). A restarted hub takes connections before that, and a read
+   * would find nothing. So this client counts as online, and reads the KV, only from then on. A hub that never says
+   * so is taken as it is after STATE_WAIT.
+   */
+  _stateBack(zid) {
+    return new Promise((resolve) => {
+      const done = () => {
+        this._stopWaiting = null;
+        clearTimeout(timer);
+        off();
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        console.warn(`[bus] the hub at ${this.url} has not said that its state is back after ${STATE_WAIT / 1000} s; going on`);
+        done();
+      }, STATE_WAIT);
+      this._stopWaiting = done; // the session went meanwhile
+      const off = this.alive(`svc/studio-agent/${zid}`, (_key, alive) => alive && queueMicrotask(done));
+    });
   }
 
   /** The session is gone (closed, or its link dropped): release it and reconnect unless closed on purpose. */
@@ -279,6 +309,7 @@ export class BusClient {
     if (this.session !== session) return;
     this.session = null;
     this.transport = null;
+    this._stopWaiting?.();
     clearTimeout(this._clockTimer);
     for (const s of this._subs) s.sub = null;
     for (const t of this._tokens) t.decl = null;

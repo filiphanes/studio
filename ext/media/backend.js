@@ -135,10 +135,14 @@ export async function activate(ctx) {
     },
   };
   for (const name of PARAMS) {
-    params.on(`media/*/${name}`, (value, meta) => {
-      if (meta.initial || meta.deleted) return;
-      handlers[name](channelOf(meta.key), value);
-    });
+    params.on(
+      `media/*/${name}`,
+      (value, meta) => {
+        if (meta.initial || meta.deleted) return;
+        handlers[name](channelOf(meta.key), value);
+      },
+      { check: (_value, meta) => void (meta.deleted || channelOf(meta.key)) },
+    );
   }
 
   // ── channels: seed, follow ──

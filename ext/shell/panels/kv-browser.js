@@ -38,9 +38,12 @@ export function mount(el, ctx) {
   };
 
   // ── generated value forms: extension schemas, one detail row per key ──
-  const details = new Map(); // key → { el, body, form, pre, mode }
+  const details = new Map(); // key → { extId, el, form, json, mode, stale, rebuild }
   const pending = new Map(); // key → Map(pathKey → { segments, value })
   const timers = new Map(); // key → timeout
+
+  /** A record's value with the edits its form has not written yet: what the form shows. */
+  const withPending = (key, value) => [...(pending.get(key)?.values() ?? [])].reduce((v, e) => applyAtPath(v, e.segments, e.value), value);
 
   const flush = async (key) => {
     clearTimeout(timers.get(key));
@@ -103,25 +106,26 @@ export function mount(el, ctx) {
   };
 
   const formOf = (key, row) => {
-    const hit = schemaFor(key);
-    if (!hit) return null;
     let d = details.get(key);
     if (!d) {
+      const hit = schemaFor(key);
+      if (!hit) return null;
       const body = div({ class: 'bi-kv-form' });
       const json = pre({ class: 'mono bi-kv-json' });
-      const form = recordForm(hit.schema, row.value, {
-        root: hit.root,
-        onChange: (segments, value) => queueField(key, segments, value),
-        fieldActions: (_fieldKey, path) => fieldMenu(key, path),
-        idPrefix: `kv-${ctx.instanceId}-${key.replace(/[^a-zA-Z0-9_-]+/g, '_')}`,
-        t: schemaT(hit.extId),
-        filePicker: createFilePicker(ctx.files.in(hit.extId), {
-          uploadLabel: t('kv.upload'),
-          groupLabel: t('kv.media'),
-          onError: (err) => ctx.toast?.(err.message, 'error'),
-        }),
-        browseTitle: t('kv.pickFile'),
-      });
+      const buildForm = ({ schema, root, extId }, value) =>
+        recordForm(schema, withPending(key, value), {
+          root,
+          onChange: (segments, v) => queueField(key, segments, v),
+          fieldActions: (_fieldKey, path) => fieldMenu(key, path),
+          idPrefix: `kv-${ctx.instanceId}-${key.replace(/[^a-zA-Z0-9_-]+/g, '_')}`,
+          t: schemaT(extId),
+          filePicker: createFilePicker(ctx.files.in(extId), {
+            uploadLabel: t('kv.upload'),
+            groupLabel: t('kv.media'),
+            onError: (err) => ctx.toast?.(err.message, 'error'),
+          }),
+          browseTitle: t('kv.pickFile'),
+        });
       const formBtn = button({ type: 'button', class: 'bi-kv-mode', 'aria-pressed': 'true' }, t('kv.form'));
       const jsonBtn = button({ type: 'button', class: 'bi-kv-mode', 'aria-pressed': 'false' }, t('kv.json'));
       const el = div({ class: 'bi-kv-detail' }, div({ class: 'bi-kv-modes' }, formBtn, jsonBtn), body);
@@ -131,15 +135,32 @@ export function mount(el, ctx) {
         d.mode = mode;
         formBtn.setAttribute('aria-pressed', String(mode === 'form'));
         jsonBtn.setAttribute('aria-pressed', String(mode === 'json'));
-        body.replaceChildren(mode === 'form' ? form.el : json);
+        body.replaceChildren(mode === 'form' ? d.form.el : json);
       };
       formBtn.onclick = () => setMode('form');
       jsonBtn.onclick = () => setMode('json');
-      d = { el, body, form, json, mode: 'form', setMode };
-      body.append(form.el);
+      /** The form against the current schema. Never under the operator's hands: with focus inside it waits. */
+      const rebuild = () => {
+        d.stale = body.contains(document.activeElement);
+        if (d.stale) return;
+        const next = schemaFor(key);
+        if (!next) {
+          details.delete(key);
+          return table.refresh(); // no schema any more: plain JSON
+        }
+        d.form = buildForm(next, entries.get(key)?.value);
+        if (d.mode === 'form') body.replaceChildren(d.form.el);
+      };
+      body.addEventListener('focusout', (e) => {
+        if (!d.stale || body.contains(e.relatedTarget)) return;
+        // Not inside the event: it also fires while the table takes the row out.
+        queueMicrotask(() => d.stale && details.get(key) === d && rebuild());
+      });
+      d = { extId: hit.extId, el, form: buildForm(hit, row.value), json, mode: 'form', stale: false, rebuild };
+      body.append(d.form.el);
       details.set(key, d);
     }
-    d.form.set(row.value);
+    d.form.set(withPending(key, row.value));
     d.json.textContent = prettyOf(row.value);
     return d.el;
   };
@@ -321,9 +342,9 @@ export function mount(el, ctx) {
   ctx.kv.watch('ext/*/*', (key, value) => {
     if (value !== undefined) follow(key.split('/')[1]);
   });
-  const offSchemas = onSchemasChange(() => {
-    details.clear();
-    table.refresh();
+  const offSchemas = onSchemasChange((extId) => {
+    for (const d of [...details.values()]) if (d.extId === extId) d.rebuild();
+    table.refresh(); // an expanded plain value may have a schema now
   });
   ctx.addDisposer(() => {
     offSchemas();

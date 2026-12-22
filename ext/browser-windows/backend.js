@@ -4,7 +4,9 @@
  * agent (ctx.instance). Chromium uses CDP placement (flags fallback); Safari/Firefox use the direct runner.
  * Live state is `browser-windows/<machine>/status`; commands are `browser-windows/@command/*`, which every instance
  * hears: each acts on its own windows, and a window of another machine is not its business.
- * Modules: ./server/{browsers,screens,cdp-runner,flags-runner,direct-runner,manager}.js.
+ * `browser-windows/<machine>/@check` answers the Rundown's show check for its machine: a window whose display is gone, a
+ * display or machine that will go to sleep, a full disk.
+ * Modules: ./server/{browsers,screens,cdp-runner,flags-runner,direct-runner,manager,machine}.js.
  * Placement, detection and status: ext/browser-windows/README.md.
  */
 import { execFileSync } from 'node:child_process';
@@ -13,6 +15,7 @@ import path from 'node:path';
 import { planFromWindows } from './plan.js';
 import { findBrowser } from './server/browsers.js';
 import { osascript, safariRunning } from './server/direct-runner.js';
+import { machineProblems } from './server/machine.js';
 import { Manager } from './server/manager.js';
 
 export async function activate(ctx) {
@@ -113,6 +116,12 @@ export async function activate(ctx) {
       manager.enqueue(() => manager.applyPlan(currentPlan())).catch((err) => ctx.log(`config apply failed: ${err.message}`));
     }, 250);
   };
+
+  const problem = (err) => [{ code: 'failed', message: err.message }];
+  ctx.bus.serve(`browser-windows/${machine}/@check`, async () => {
+    const found = await Promise.all([manager.enqueue(() => manager.problems()).catch(problem), machineProblems([dataRoot, path.dirname(ctx.files.path(''))]).catch(problem)]);
+    return found.flat().map((p) => ({ ...p, machine }));
+  });
 
   manager.writeStatus();
   manager.writeRunFile();

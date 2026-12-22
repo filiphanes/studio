@@ -58,6 +58,7 @@ The manifest schema declares each key. Every key has one writer, its owner (docs
 - **Contribution points**, declared in manifests rather than registered at runtime:
   - `rundown.cue`: items in the cue editor's Add menu;
   - `rundown.import`: whole lists the Rundown can import;
+  - `rundown.check`: what an extension checks before a show;
   - `shell.inspector`: editors for selection kinds.
 - **Host panels:** the shell's **Inspector** edits the current selection, using a contributed editor or a form built from the schema. **Channels** lists every channel of every extension.
 - **Selection** is per layout and is never stored in KV.
@@ -73,7 +74,7 @@ The manifest schema declares each key. Every key has one writer, its owner (docs
 - **media**: timed media channels, synced across machines through the show clock (`clock/time`, served by the elected hub).
 - **rundown**: cue lists that record and replay state.
 - **recorder**: generic capture of KV and bus traffic.
-- **logic**: reactive JS functions over KV values.
+- **logic**: rules built without code: values that follow others, converted on the way, and actions when conditions become true.
 - **browser-windows**: browser windows on the monitors of the show's machines (one instance per agent), controlled over CDP.
 - **playout** and **gst**: live video, described below.
 
