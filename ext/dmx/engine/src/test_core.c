@@ -3,14 +3,17 @@
  *   make test      builds it with AddressSanitizer and runs it; the exit code is the failure count.
  *
  * Covers: lists that grow as used (past the first allocation, up to a cap), deletes that free inner lists,
- * compile → tick → wire bytes, and E1.31 data and discovery packet layout. */
+ * value lists of a full show, groups (ranges, nesting, cycles), effects (modes, programmer, wave, tempo, cells), compile → tick →
+ * wire bytes, and E1.31 data and discovery packet layout. */
 
 #include "dmx_show.h"
 #include "dmx_show_internal.h"
 #include "sacn.h"
 #include "server/tc_clock.h"
 
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int g_fail;
@@ -96,6 +99,372 @@ static void test_compile_wire(void)
     dmx_show_destroy(s);
 }
 
+/* A cue and the programmer hold every channel of the show, stay sorted and name a channel once. */
+static void test_values(void)
+{
+    dmx_show_t *s = rig(0);
+    CHECK(dmx_show_add_cuelist(s, 1, "main", DMX_CL_NORMAL, DMX_TRACK_NONE, 0.0f, 0.0f) == 1);
+    CHECK(dmx_show_cuelist_add_cue(s, 1, 1.0f, "all", 0.0f, 0.0f, 0.0f) != DMX_ID_NONE);
+    CHECK(dmx_show_programmer_reserve(s, CAP_CHANNELS) == 0 && s->n_prog == 0);
+    CHECK(dmx_show_programmer_reserve(s, CAP_CHANNELS + 1) < 0);
+    int bad = 0;
+    for (int i = 0; i < CAP_CHANNELS; i++) {
+        int k = (i * 4099) % CAP_CHANNELS;             /* every one once, out of order */
+        bad += dmx_show_programmer_set(s, (dmx_id_t)(k / 8 + 1), k % 8, 1, 0.5f, 0) != 0;
+        bad += dmx_show_cue_set(s, 1, 1.0f, (dmx_id_t)(k / 8 + 1), k % 8, 1, 0.5f) != 0;
+    }
+    CHECK(bad == 0 && s->n_prog == CAP_CHANNELS && s->cuelists[0].cues[0].n_entries == CAP_CHANNELS);
+    for (int i = 0; i < CAP_CHANNELS; i++) bad += s->prog[i].fixture_id != (dmx_id_t)(i / 8 + 1) || s->prog[i].sub_id != i % 8;
+    CHECK(bad == 0);
+    CHECK(dmx_show_programmer_set(s, 5, 3, 1, 0.9f, 0) == 0 && s->n_prog == CAP_CHANNELS);   /* replaces */
+    CHECK(dmx_show_programmer_set(s, 5, 3, 2, 0.9f, 0) != 0 && strstr(dmx_show_error(s), "cap"));
+    CHECK(dmx_show_programmer_has(s, 5, 3, 1) && !dmx_show_programmer_has(s, 5, 3, 2));
+    dmx_show_programmer_release(s, 5, 3, 1);
+    CHECK(!dmx_show_programmer_has(s, 5, 3, 1) && s->n_prog == CAP_CHANNELS - 1);
+    CHECK(dmx_show_cue_del_entry(s, 1, 1.0f, 1, 0, 1) == 0 && dmx_show_cue_del_entry(s, 1, 1.0f, 1, 0, 1) != 0);
+    dmx_show_destroy(s);
+}
+
+static int ids_are(const dmx_show_t *s, dmx_id_t group, const char *want)
+{
+    dmx_id_t ids[64];
+    char got[256] = "";
+    int n = dmx_show_group_fixture_ids(s, group, ids, 64);
+    for (int i = 0; i < n; i++) snprintf(got + strlen(got), sizeof got - strlen(got), "%s%u", i ? " " : "", ids[i]);
+    if (strcmp(got, want)) fprintf(stderr, "group %u: \"%s\", not \"%s\"\n", group, got, want);
+    return !strcmp(got, want);
+}
+
+static void test_groups(void)
+{
+    dmx_show_t *s = rig(8);
+    for (dmx_id_t g = 1; g <= 7; g++) CHECK(dmx_show_add_group(s, g, "g") == g);
+    dmx_show_group_add_line(s, 1, 1, DMX_SEL_GROUP, 2, 1, 3);      /* 2 thru 3, resolved later */
+    dmx_show_group_add_line(s, 1, 0, DMX_SEL_FIXTURE, 5, 0, 0);
+    dmx_show_group_add_line(s, 2, 1, DMX_SEL_FIXTURE, 6, 1, 1);    /* a range the other way round */
+    dmx_show_group_add_line(s, 2, 0, DMX_SEL_FIXTURE, 2, 1, 3);
+    dmx_show_group_add_line(s, 3, 1, DMX_SEL_FIXTURE, 3, 0, 0);
+    dmx_show_group_add_line(s, 4, 1, DMX_SEL_GROUP, 5, 0, 0);      /* 4 and 5 lead to each other */
+    dmx_show_group_add_line(s, 4, 1, DMX_SEL_FIXTURE, 7, 0, 0);
+    dmx_show_group_add_line(s, 5, 1, DMX_SEL_GROUP, 4, 0, 0);
+    dmx_show_group_add_line(s, 6, 1, DMX_SEL_FIXTURE, 1, 1, 100);
+    dmx_show_group_add_line(s, 6, 0, DMX_SEL_GROUP, 1, 0, 0);      /* all but group 1 */
+    dmx_show_group_add_line(s, 7, 1, DMX_SEL_GROUP, 1, 1, 7);      /* a range with itself in it */
+    CHECK(ids_are(s, 2, "1 4 5 6"));
+    CHECK(ids_are(s, 1, "1 3 4 6"));
+    CHECK(ids_are(s, 4, "7") && ids_are(s, 5, "7"));
+    CHECK(ids_are(s, 6, "2 5 7 8"));
+    CHECK(ids_are(s, 7, "1 2 3 4 5 6 7 8"));
+    /* the ends of a range need not exist */
+    CHECK(dmx_show_delete_fixture(s, 1) == 0 && dmx_show_delete_fixture(s, 6) == 0);
+    CHECK(ids_are(s, 2, "4 5"));
+    dmx_show_destroy(s);
+}
+
+/* ── effects ── */
+static const dmx_effect_row_t ROW = { .group_id = 1, .channel_type = 1, .curve_id = DMXE_CURVE_LINEAR, .size = 1.0f,
+                                      .rate = 1.0f, .buddying = 1, .wings = 1, .width = 0.5f };
+
+/* A show of n fixtures, one channel each at slots 1.., all in group 1, with effect 1 of one row. */
+static dmx_show_t *fx_rig(int n, float speed, float size, dmx_effect_row_t row)
+{
+    dmx_show_t *s = rig(n);
+    CHECK(dmx_show_add_group(s, 1, "all") == 1);
+    CHECK(dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 1, 1, 999) == 0);
+    CHECK(dmx_show_add_effect(s, 1, "fx", speed, 0, size) == 1);
+    CHECK(dmx_show_effect_add_row(s, 1, &row) == 0);
+    return s;
+}
+
+static int near(int got, int want) { return abs(got - want) <= 2; }     /* half a percent and rounding */
+
+/* The first n wire bytes of universe 1 after `sec` more seconds are these percentages. */
+static int wire_is(dmx_show_engine_t *se, double sec, int n, const int *pct)
+{
+    uint8_t w[512];
+    dmx_show_tick(se, (uint64_t)(sec * 1e6));
+    if (dmx_show_wire_u8(se, 1, w) != 0) return 0;
+    int ok = 1;
+    for (int i = 0; i < n; i++) ok &= near(w[i], (int)(pct[i] * 2.55 + 0.5));
+    if (!ok) for (int i = 0; i < n; i++) fprintf(stderr, "%s%d%%", i ? " " : "wire: ", (int)(w[i] / 2.55 + 0.5));
+    if (!ok) fprintf(stderr, "\n");
+    return ok;
+}
+#define WIRE(se, sec, ...) wire_is(se, sec, (int)(sizeof((int[]){ __VA_ARGS__ }) / sizeof(int)), (int[]){ __VA_ARGS__ })
+
+/* What each mode does to a channel at 40 % while the curve goes 0 → 1, and that size 0 leaves it alone. */
+static void test_effect_modes(void)
+{
+    static const struct { dmx_eff_mode_t mode; float size, origin; int at25, at75, half; } want[] = {
+        { DMX_EFF_RELATIVE,  1.0f, 0.5f,  15,  65,  52 },   /* 40 ∓ 25; half the effect at 75 %: 40 + 12.5 */
+        { DMX_EFF_RELATIVE,  0.4f, 0.0f,  50,  70,  55 },
+        { DMX_EFF_ABSOLUTE,  1.0f, 0.5f,  25,  75,  57 },   /* half way from 40 to 75 */
+        { DMX_EFF_ABSOLUTE,  0.4f, 0.5f,  40,  60,  50 },   /* a smaller swing around the origin */
+        { DMX_EFF_ATTRACTED, 0.5f, 0.0f,  32,  57,  49 },
+        { DMX_EFF_SCALE,     1.0f, 0.0f,  10,  30,  35 },
+        { DMX_EFF_SCALE,     0.5f, 0.0f,  25,  35,  37 },
+    };
+    for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
+        dmx_effect_row_t r = ROW;
+        r.mode = want[i].mode; r.size = want[i].size; r.origin = want[i].origin;
+        dmx_show_t *s = fx_rig(1, 1.0f, 0.0f, r);
+        CHECK(dmx_show_add_cuelist(s, 1, "main", DMX_CL_NORMAL, DMX_TRACK_NONE, 0.0f, 0.0f) == 1);
+        CHECK(dmx_show_cuelist_add_cue(s, 1, 1.0f, "", 0.0f, 0.0f, 0.0f) != DMX_ID_NONE);
+        CHECK(dmx_show_cue_set(s, 1, 1.0f, 1, 0, 1, 0.4f) == 0);
+        dmx_show_engine_t *se = dmx_show_compile(s);
+        CHECK(se != NULL);
+        if (!se) { dmx_show_destroy(s); continue; }
+        dmx_show_cuelist_snap(se, 1, 1.0f);
+        CHECK(WIRE(se, 5.3, 40));                       /* stopped: the cue as it is */
+        dmx_show_effect_level(se, 1, 1.0f);              /* started: from the beginning */
+        CHECK(WIRE(se, 0.25, want[i].at25));
+        CHECK(WIRE(se, 0.5, want[i].at75));
+        dmx_show_effect_level(se, 1, 0.5f);
+        CHECK(WIRE(se, 0.0, want[i].half));
+        dmx_show_effect_level(se, 1, 0.0f);
+        CHECK(WIRE(se, 0.1, 40));
+        CHECK(dmx_show_arena_used(se) <= dmx_show_arena_estimate(se));
+        dmx_show_engine_destroy(se);
+        dmx_show_destroy(s);
+    }
+}
+
+/* The programmer replaces what sets a level, and is moved by what changes the level there is. */
+static void test_effect_programmer(void)
+{
+    static const struct { dmx_eff_mode_t mode; int pct; } want[] = {
+        { DMX_EFF_ABSOLUTE, 80 }, { DMX_EFF_ATTRACTED, 80 }, { DMX_EFF_RELATIVE, 55 }, { DMX_EFF_SCALE, 20 },
+    };
+    for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
+        dmx_effect_row_t r = ROW;
+        r.mode = want[i].mode; r.origin = 0.5f;
+        dmx_show_t *s = fx_rig(1, 1.0f, 1.0f, r);
+        CHECK(dmx_show_programmer_set(s, 1, 0, 1, 0.8f, 0) == 0);
+        dmx_show_engine_t *se = dmx_show_compile(s);
+        CHECK(se != NULL && WIRE(se, 0.25, want[i].pct));
+        dmx_show_engine_destroy(se);
+        dmx_show_destroy(s);
+    }
+}
+
+/* The wave: how far each fixture is behind, in blocks and mirrored parts, forward, backward, there and back. */
+static void test_effect_wave(void)
+{
+    dmx_effect_row_t r = ROW;
+    r.mode = DMX_EFF_ABSOLUTE; r.offset = 1.0f;
+    dmx_show_t *s = fx_rig(4, 1.0f, 1.0f, r);
+    dmx_effect_row_t *live = &s->effects[0].rows[0];
+    dmx_show_engine_t *se = dmx_show_compile(s);
+    CHECK(se != NULL && WIRE(se, 0.9, 90, 65, 40, 15));     /* a whole cycle over the four: no two together */
+    live->offset = 0.0f; dmx_show_apply_effects(se);
+    CHECK(WIRE(se, 0.0, 90, 90, 90, 90));
+    live->offset = 0.4f; live->phase = 0.05f; dmx_show_apply_effects(se);
+    CHECK(WIRE(se, 0.0, 95, 85, 75, 65));
+    dmx_show_engine_destroy(se);
+
+    static const struct { int n, buddying, wings, pct[7]; } waves[] = {
+        { 4, 2, 1, { 90, 90, 40, 40 } },
+        { 4, 1, 2, { 90, 40, 40, 90 } },                    /* from the ends to the middle */
+        { 5, 1, 2, { 90, 57, 23, 57, 90 } },
+        { 4, 9, 9, { 90, 90, 90, 90 } },
+        { 6, 1, 3, { 90, 40, 40, 90, 90, 40 } },
+    };
+    for (size_t i = 0; i < sizeof waves / sizeof *waves; i++) {
+        dmx_show_destroy(s);
+        r.buddying = waves[i].buddying; r.wings = waves[i].wings;
+        s = fx_rig(waves[i].n, 1.0f, 1.0f, r);
+        se = dmx_show_compile(s);
+        CHECK(se != NULL && wire_is(se, 0.9, waves[i].n, waves[i].pct));
+        dmx_show_engine_destroy(se);
+    }
+    dmx_show_destroy(s);
+
+    r = ROW; r.mode = DMX_EFF_ABSOLUTE; r.offset = 0.4f;
+    r.direction = DMX_EFF_BACKWARD;
+    s = fx_rig(2, 1.0f, 1.0f, r);
+    se = dmx_show_compile(s);
+    CHECK(se != NULL && WIRE(se, 0.1, 90, 70) && WIRE(se, 0.1, 80, 60));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+    r.direction = DMX_EFF_BOUNCE; r.offset = 0.0f;
+    s = fx_rig(2, 1.0f, 1.0f, r);
+    se = dmx_show_compile(s);
+    CHECK(se != NULL && WIRE(se, 0.2, 40, 40) && WIRE(se, 0.3, 100, 100) && WIRE(se, 0.3, 40, 40) && WIRE(se, 0.4, 40, 40));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+
+    /* a chase: one fixture at a time, in order */
+    r = ROW; r.mode = DMX_EFF_ABSOLUTE; r.offset = 1.0f; r.curve_id = DMXE_CURVE_SQUARE_PWM; r.width = 0.25f;
+    s = fx_rig(4, 1.0f, 1.0f, r);
+    se = dmx_show_compile(s);
+    CHECK(se != NULL && WIRE(se, 0.1, 100, 0, 0, 0) && WIRE(se, 0.25, 0, 100, 0, 0) && WIRE(se, 0.25, 0, 0, 100, 0));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+}
+
+/* Speeds change without a jump, a speed master leads its effects, a recompile and a seek keep the place. */
+static void test_effect_time(void)
+{
+    dmx_effect_row_t r = ROW;
+    r.mode = DMX_EFF_ABSOLUTE;
+    dmx_show_t *s = fx_rig(1, 1.0f, 1.0f, r);
+    CHECK(dmx_show_add_speedmaster(s, 1, "main", 60.0f) == 1);
+    dmx_show_engine_t *se = dmx_show_compile(s);
+    CHECK(se != NULL && WIRE(se, 1000.2, 20));
+    s->effects[0].speed_hz = 2.0f; dmx_show_apply_effects(se);
+    CHECK(WIRE(se, 0.0, 20) && WIRE(se, 0.1, 40));
+    s->effects[0].master_id = 1; dmx_show_apply_effects(se);
+    CHECK(WIRE(se, 0.1, 50));
+    s->speedmasters[0].bpm = 0.0f; dmx_show_apply_effects(se);
+    CHECK(WIRE(se, 7.0, 50));                           /* 0 BPM holds */
+    s->effects[0].rows[0].rate = 0.5f; s->speedmasters[0].bpm = 120.0f;
+    dmx_show_runtime_snap_t *snap = dmx_show_runtime_capture(se);
+    dmx_show_engine_destroy(se);
+    se = dmx_show_compile(s);
+    dmx_show_runtime_restore(se, snap);
+    dmx_show_runtime_snap_free(snap);
+    dmx_effect_run_t run;
+    CHECK(dmx_show_effect_run(se, 0, &run) == 0 && run.id == 1 && run.speed == 2.0f && fabs(run.cycles - 1000.5) < 1e-3);
+    CHECK(dmx_show_effect_run(se, 1, &run) < 0);
+    CHECK(WIRE(se, 0.1, 35));                           /* (1000.5 + 0.2) / 2 */
+    dmx_show_effect_seek(se, 1, 1.0);
+    CHECK(WIRE(se, 0.0, 50));
+    float form[5], phases[4];
+    CHECK(dmx_show_effect_row_look(se, 1, 0, form, 5, phases, 4) == 1 && fabsf(phases[0] - 0.5f) < 1e-4f);
+    CHECK(form[0] == 0.0f && fabsf(form[2] - 0.5f) < 1e-3f && form[4] > 0.999f);
+    CHECK(dmx_show_effect_row_look(se, 1, 1, form, 5, phases, 4) < 0);
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+}
+
+/* A cue runs the effects it names: they fade with it, go with it, and dim with their cuelist; the hand wins. */
+static void test_cue_effects(void)
+{
+    dmx_effect_row_t r = ROW;
+    r.mode = DMX_EFF_ABSOLUTE; r.curve_id = DMXE_CURVE_SQUARE_PWM; r.width = 1.0f;   /* a level: full while it runs */
+    dmx_show_t *s = fx_rig(1, 1.0f, 0.0f, r);
+    dmx_id_t id;
+    float level;
+    CHECK(dmx_show_add_cuelist(s, 2, "fx", DMX_CL_NORMAL, DMX_TRACK_NONE, 0.0f, 1.0f) == 2);
+    CHECK(dmx_show_add_cuelist(s, 3, "more", DMX_CL_NORMAL, DMX_TRACK_NONE, 0.0f, 0.0f) == 3);
+    for (int q = 1; q <= 3; q++) CHECK(dmx_show_cuelist_add_cue(s, 2, (float)q, "", q == 3 ? 0.0f : 2.0f, 0.0f, 0.0f) != DMX_ID_NONE);
+    CHECK(dmx_show_cuelist_add_cue(s, 3, 1.0f, "", 0.0f, 0.0f, 0.0f) != DMX_ID_NONE);
+    CHECK(dmx_show_cue_add_effect(s, 2, 1.0f, 1, 0.3f) == 0 && dmx_show_cue_add_effect(s, 2, 1.0f, 1, 1.0f) == 0);
+    CHECK(s->cuelists[find_cuelist(s, 2)].cues[0].n_fx == 1);
+    CHECK(dmx_show_cue_add_effect(s, 2, 3.0f, 1, 0.5f) == 0 && dmx_show_cue_add_effect(s, 2, 3.0f, 9, 1.0f) == 0);   /* 9: no such effect */
+    CHECK(dmx_show_cue_add_effect(s, 3, 1.0f, 1, 0.8f) == 0 && dmx_show_cue_add_effect(s, 3, 7.0f, 1, 1.0f) < 0);
+    dmx_show_engine_t *se = dmx_show_compile(s);
+    CHECK(se != NULL && WIRE(se, 0.1, 0) && dmx_show_effect_taken(se, 0, &id, &level) == 0 && dmx_show_effect_taken(se, 1, &id, &level) < 0);
+
+    dmx_show_cuelist_goto(se, 2, 1.0f);                 /* in over 2 s, in one step or many */
+    CHECK(dmx_show_effect_taken(se, 0, &id, &level) == 1 && id == 1 && level == 1.0f && dmx_show_effect_taken(se, 0, &id, &level) == 0);
+    dmx_show_effect_level(se, 1, 1.0f);                 /* the level it is going to: the fade goes on */
+    CHECK(WIRE(se, 1.0, 50) && WIRE(se, 0.5, 75));
+    dmx_show_runtime_snap_t *snap = dmx_show_runtime_capture(se);   /* also over a recompile */
+    dmx_show_engine_destroy(se);
+    se = dmx_show_compile(s);
+    dmx_show_runtime_restore(se, snap);
+    dmx_show_runtime_snap_free(snap);
+    CHECK(WIRE(se, 0.25, 87) && WIRE(se, 5.0, 100));
+    dmx_show_cuelist_level(se, 2, 0.5f);                /* the fader of its cuelist dims it */
+    CHECK(WIRE(se, 0.1, 50));
+    dmx_show_cuelist_goto(se, 2, 2.0f);                 /* a cue without it: out, from the level that was there */
+    CHECK(dmx_show_effect_taken(se, 0, &id, &level) == 1 && level == 0.0f);
+    CHECK(WIRE(se, 1.0, 25) && WIRE(se, 1.0, 0) && WIRE(se, 1.0, 0));
+    dmx_effect_run_t run;
+    CHECK(dmx_show_effect_run(se, 0, &run) == 0 && !run.running);
+    dmx_show_cuelist_level(se, 2, 1.0f);
+
+    dmx_show_cuelist_goto(se, 2, 3.0f);
+    CHECK(WIRE(se, 0.1, 50));
+    dmx_show_cuelist_goto(se, 3, 1.0f);                 /* the last take sets the level … */
+    CHECK(WIRE(se, 0.1, 80));
+    dmx_show_cuelist_off(se, 3);                        /* … and gives it back */
+    CHECK(WIRE(se, 0.1, 50));
+    dmx_show_effect_level(se, 1, 0.0f);                 /* the operator stops it, the next take has it again */
+    CHECK(WIRE(se, 0.1, 0) && dmx_show_effect_taken(se, 0, &id, &level) == 0);
+    dmx_show_cuelist_goto(se, 2, 3.0f);
+    CHECK(WIRE(se, 0.1, 50));
+    dmx_cue_effect_t was = { 1, 0.5f };                 /* an edit of the current cue is live */
+    CHECK(dmx_show_cue_add_effect(s, 2, 3.0f, 1, 0.9f) == 0);
+    dmx_show_refresh_cue_effects(se, 2, 3.0f, &was, 1);
+    CHECK(WIRE(se, 0.1, 90));
+    dmx_show_refresh_cue_effects(se, 2, 1.0f, &was, 1);     /* not the current one */
+    CHECK(WIRE(se, 0.1, 90));
+    dmx_show_cuelist_off(se, 2);                        /* its off fade is 1 s */
+    CHECK(WIRE(se, 0.5, 45) && WIRE(se, 0.6, 0));
+    dmx_show_effect_level(se, 1, 1.0f);                 /* one that no cue names is the operator's */
+    dmx_show_cuelist_goto(se, 2, 2.0f);
+    CHECK(WIRE(se, 3.0, 100));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+}
+
+/* The cue that runs is the one that ran, whatever comes or goes before it. */
+static void test_cue_kept(void)
+{
+    for (int del = 0; del < 3; del++) {
+        dmx_show_t *s = rig(1);
+        CHECK(dmx_show_add_cuelist(s, 1, "main", DMX_CL_NORMAL, DMX_TRACK_NONE, 0.0f, 0.0f) == 1);
+        for (int q = 1; q <= 3; q++)
+            CHECK(dmx_show_cuelist_add_cue(s, 1, (float)q, "", 0.0f, 0.0f, 0.0f) != DMX_ID_NONE && dmx_show_cue_set(s, 1, (float)q, 1, 0, 1, (float)q * 0.2f) == 0);
+        dmx_show_engine_t *se = dmx_show_compile(s);
+        dmx_show_cuelist_goto(se, 1, 2.0f);
+        CHECK(WIRE(se, 0.1, 40));
+        if (del) CHECK(dmx_show_cue_delete(s, 1, (float)del) == 0);
+        else CHECK(dmx_show_cuelist_add_cue(s, 1, 0.5f, "", 0.0f, 0.0f, 0.0f) != DMX_ID_NONE);
+        dmx_show_runtime_snap_t *snap = dmx_show_runtime_capture(se);
+        dmx_show_engine_destroy(se);
+        se = dmx_show_compile(s);
+        dmx_show_runtime_restore(se, snap);
+        dmx_show_runtime_snap_free(snap);
+        CHECK(WIRE(se, 0.1, del == 2 ? 0 : 40));            /* the cue itself gone: dark */
+        dmx_show_engine_destroy(se);
+        dmx_show_destroy(s);
+    }
+}
+
+/* An effect moves every cell of a bar, by number, and its rows for different channels are one wave. Random levels are
+   each fixture's own and go on from cycle to cycle. */
+static void test_effect_cells(void)
+{
+    dmx_effect_row_t r = ROW;
+    r.mode = DMX_EFF_ABSOLUTE; r.offset = 1.0f;
+    dmx_show_t *s = fx_rig(1, 1.0f, 1.0f, r);
+    CHECK(dmx_show_add_channel_type(s, 2, 1, "Red", DMX_BLEND_HTP, 1, 0.0f) == 2);
+    CHECK(dmx_show_add_fixture_type(s, 2, "Bar") == 2);
+    static const int subs[4] = { 3, 1, 4, 2 };         /* listed out of order: channel k+1 is cell subs[k] */
+    for (int k = 0; k < 4; k++) CHECK(dmx_show_ft_add_channel(s, 2, 2, subs[k], k + 1, DMX_RES_8BIT, 0, 0, 0.0f) == 0);
+    CHECK(dmx_show_add_fixture(s, 2, "bar", 2, 1, 2) == 2);
+    r.group_id = 1; r.channel_type = 9;
+    CHECK(dmx_show_effect_add_row(s, 1, &r) == 0);      /* nothing in the group has it: the next row is still row 2 */
+    r.channel_type = 2;
+    CHECK(dmx_show_effect_add_row(s, 1, &r) == 0);
+    dmx_show_engine_t *se = dmx_show_compile(s);
+    /* the dimmer, then cells 1 2 3 4 at slots 3 5 2 4: 90 70 50 30 10 */
+    CHECK(se != NULL && WIRE(se, 0.9, 90, 30, 70, 10, 50));
+    s->effects[0].rows[2].phase = 0.05f; dmx_show_apply_effects(se);
+    CHECK(WIRE(se, 0.0, 90, 35, 75, 15, 55));
+    CHECK(dmx_show_arena_used(se) <= dmx_show_arena_estimate(se));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+
+    r = ROW; r.mode = DMX_EFF_ABSOLUTE; r.curve_id = DMXE_CURVE_RANDOM;
+    s = fx_rig(8, 1.0f, 1.0f, r);
+    se = dmx_show_compile(s);
+    uint8_t a[512], b[512];
+    dmx_show_tick(se, 10000);
+    CHECK(se != NULL && dmx_show_wire_u8(se, 1, a) == 0);
+    dmx_show_tick(se, 1000000);
+    CHECK(dmx_show_wire_u8(se, 1, b) == 0);
+    int same = 0, again = 0;
+    for (int i = 1; i < 8; i++) same += a[i] == a[0];
+    for (int i = 0; i < 8; i++) again += a[i] == b[i];
+    CHECK(same < 3 && again < 3);
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+}
+
 static void test_sacn_packets(void)
 {
     static const uint8_t cid[16] = { 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16 };
@@ -145,6 +514,15 @@ int main(void)
 {
     test_grow();
     test_compile_wire();
+    test_values();
+    test_groups();
+    test_effect_modes();
+    test_effect_programmer();
+    test_effect_wave();
+    test_effect_time();
+    test_effect_cells();
+    test_cue_effects();
+    test_cue_kept();
     test_sacn_packets();
     test_timecode_quarters();
     if (g_fail) fprintf(stderr, "test_core: %d failure(s)\n", g_fail);

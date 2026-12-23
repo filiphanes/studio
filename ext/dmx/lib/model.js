@@ -21,7 +21,7 @@ const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 /** The record kinds, as their KV segment. */
-export const KINDS = ['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'preset', 'cuelist', 'effect', 'speed-master', 'universe', 'interface'];
+export const KINDS = ['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'preset', 'cuelist', 'effect', 'speed-master', 'interface'];
 
 /** Lowercase record enums → the engine's ints (engine/src/dmx_show.h, dag/dmxe.h). */
 export const ENUMS = {
@@ -30,9 +30,8 @@ export const ENUMS = {
   mode: { normal: 0, chaser: 1, solo: 2, override: 3 },
   tracking: { none: 0, cuelist: 1, call: 2 },
   target: { fixture: 0, group: 1 },
-  scope: { subfixture: 0, 'fixture-type': 1, 'same-channels': 2 },
   curve: { linear: 0, smooth: 1, sine: 2, triangle: 3, ramp: 4, square: 5, cosine: 6, 'ramp-down': 7, ease: 8, bounce: 9, random: 10, noise: 11, 'square-pwm': 12 },
-  effectMode: { relative: 0, absolute: 1, attracted: 2 },
+  effectMode: { relative: 0, absolute: 1, attracted: 2, scale: 3 },
   direction: { forward: 0, backward: 1, bounce: 2 },
 };
 
@@ -50,7 +49,8 @@ export function createShow() {
       level: new Map(), // cuelist id → 0..1
       current: new Map(), // cuelist id → cue id (0 = off)
       clLive: new Map(), // cuelist id → { current, next, previous, fading, startedAt }
-      effectSize: new Map(), // effect id → 0..1
+      effectLevel: new Map(), // effect id → 0..1, 0 = stopped
+      effectLive: new Map(), // effect id → { running, cycles, at, speedHz }: where the host has it
       bpm: new Map(), // speed master id → bpm
       programmer: new Map(), // "fixture/sub/channelType" → 0..1
       timecode: {},
@@ -90,13 +90,14 @@ export function parseKey(key) {
   if (p.length === 2) return { type: 'record', kind, id };
   if (p.length === 3) {
     const part = p[2];
-    const ok = (kind === 'group' && part === 'master') || (kind === 'cuelist' && ['level', 'current', 'live'].includes(part)) || (kind === 'effect' && part === 'size') || (kind === 'speed-master' && part === 'bpm');
+    const ok = (kind === 'group' && part === 'master') || (kind === 'cuelist' && ['level', 'current', 'live'].includes(part)) || (kind === 'effect' && ['level', 'live'].includes(part)) || (kind === 'speed-master' && part === 'bpm');
     return ok ? { type: 'live', kind, id, part } : null;
   }
   return null;
 }
 
-export const progKey = (fixture, sub, channelType) => `dmx/programmer/${fixture}/${sub}/${channelType}`;
+/** A channel in the programmer: the key of `live.programmer` and of a dmx/@program request (ui.js programmerWriter). */
+export const progKey = (fixture, sub, channelType) => `${fixture}/${sub}/${channelType}`;
 export const recordKey = (kind, id) => `dmx/${kind}/${id}`;
 export const cueKey = (cuelist, cue) => `dmx/cue/${cuelist}/${fmtCue(cue)}`;
 /** A cue number as its key segment and label: 1, 1.5 (no float noise). */
@@ -140,13 +141,13 @@ export function applyChange(show, key, value) {
       else if (k.kind === 'status') L.status = del ? null : value;
       else if (k.kind === 'timecode') L.timecode = { ...L.timecode, [k.part]: del ? undefined : value };
       else if (k.part === 'master') set(L.groupMaster);
-      else if (k.part === 'level') set(L.level);
+      else if (k.part === 'level') set(k.kind === 'effect' ? L.effectLevel : L.level);
       else if (k.part === 'current') set(L.current);
-      else if (k.part === 'size') set(L.effectSize);
       else if (k.part === 'bpm') set(L.bpm);
       else if (k.part === 'live') {
-        if (del || !isObj(value)) L.clLive.delete(k.id);
-        else L.clLive.set(k.id, value);
+        const live = k.kind === 'effect' ? L.effectLive : L.clLive;
+        if (del || !isObj(value)) live.delete(k.id);
+        else live.set(k.id, value);
       }
       return k;
     }
@@ -218,7 +219,7 @@ export function channelsOf(show, fixtureId) {
   return Array.isArray(ft?.channels) ? ft.channels : [];
 }
 
-/** The programmer as [{ fixtureId, subId, channelType, value }] (the value shape of presets and cues). */
+/** The programmer as [{ fixtureId, subId, channelType, value }] (the value shape of cues). */
 export function programmerValues(show) {
   return [...show.live.programmer]
     .map(([k, value]) => {
@@ -226,6 +227,18 @@ export function programmerValues(show) {
       return { fixtureId, subId, channelType, value };
     })
     .sort((a, b) => a.fixtureId - b.fixtureId || a.subId - b.subId || a.channelType - b.channelType);
+}
+
+/**
+ * The programmer as the values of a preset, [{ channelType, value }]: one per channel type, what the Programmer's bars
+ * show for `fixtures` (the first one that has the channel type counts). Without fixtures, the whole programmer.
+ */
+export function programmerPreset(show, fixtures = []) {
+  const all = programmerValues(show);
+  const own = fixtures.length ? fixtures.flatMap((id) => all.filter((v) => v.fixtureId === id)) : all;
+  const values = new Map();
+  for (const v of own) if (!values.has(v.channelType)) values.set(v.channelType, v.value);
+  return [...values].map(([channelType, value]) => ({ channelType, value }));
 }
 
 /** Merge values into a list (same fixture/sub/channel type replaced), sorted like programmerValues. */
@@ -236,12 +249,30 @@ export function mergeValues(base, add) {
   return [...m.values()].sort((a, b) => a.fixtureId - b.fixtureId || a.subId - b.subId || a.channelType - b.channelType);
 }
 
+/** The effects the operator runs, [{ effect, level }]: those no current cue names. */
+export function effectsByHand(show) {
+  const cued = new Set([...show.live.current].flatMap(([cl, cue]) => (show.cues.get(cl)?.get(cue)?.effects ?? []).map((e) => e.effect)));
+  return list(show, 'effect').flatMap(({ id }) => ((show.live.effectLevel.get(id) ?? 0) > 0 && !cued.has(id) ? [{ effect: id, level: show.live.effectLevel.get(id) }] : []));
+}
+
+/** What a cue stores: the programmer and the effects the operator runs, or null when there is neither. */
+export function cueContent(show) {
+  const content = { values: programmerValues(show), effects: effectsByHand(show) };
+  return content.values.length || content.effects.length ? content : null;
+}
+
+/** A cue record with that merged into it. */
+export function mergeCue({ id: _id, ...rec }, { values, effects }) {
+  const kept = (rec.effects ?? []).filter((e) => !effects.some((x) => x.effect === e.effect));
+  return { ...rec, values: mergeValues(rec.values, values), effects: [...kept, ...effects] };
+}
+
 // ───────────────────────── records → engine manifest ─────────────────────────
 
 /**
  * The manifest the mirror builds the engine from: every record kind the engine compiles, ids ascending, enums as
- * the engine's ints and booleans as 0/1. Presets, universes and interfaces are not compiled (display and output
- * routing only). Live values (bpm, effect size) ride along for the build; the store applies them again live.
+ * the engine's ints and booleans as 0/1. Presets and interfaces are not compiled (display and output
+ * routing only). Live values (bpm, effect level) ride along for the build; the store applies them again live.
  */
 export function toMirrorManifest(show) {
   const L = show.live;
@@ -287,20 +318,23 @@ export function toMirrorManifest(show) {
         delaySec: num(c.delaySec),
         autoFollowSec: num(c.autoFollowSec),
         values: (Array.isArray(c.values) ? c.values : []).map((v) => ({ fixtureId: num(v.fixtureId), subId: num(v.subId), channelType: num(v.channelType), value: num(v.value) })),
+        effects: (c.effects ?? []).map((e) => ({ effect: num(e.effect), level: num(e.level, 1) })),
       })),
     })),
     speedMasters: list(show, 'speed-master').map((s) => ({ id: s.id, name: String(s.name ?? ''), bpm: L.bpm.get(s.id) ?? 120 })),
     effects: list(show, 'effect').map((e) => ({
       id: e.id,
       name: String(e.name ?? ''),
-      speedHz: num(e.speedHz, 1),
-      size: L.effectSize.get(e.id) ?? 0,
+      speedHz: num(e.speedHz, 0.5),
+      master: num(e.master),
+      level: L.effectLevel.get(e.id) ?? 0,
       rows: (Array.isArray(e.rows) ? e.rows : []).map((r) => ({
         group: num(r.group),
         channelType: num(r.channelType),
         curve: enumInt(ENUMS.curve, r.curve, 2),
         curveOrigin: num(r.curveOrigin, 0.5),
-        rateHz: num(r.rateHz, 1),
+        rate: num(r.rate, 1),
+        phase: num(r.phase),
         size: num(r.size, 1),
         mode: enumInt(ENUMS.effectMode, r.mode),
         direction: enumInt(ENUMS.direction, r.direction),
@@ -310,7 +344,6 @@ export function toMirrorManifest(show) {
         swing: num(r.swing),
         seed: num(r.seed),
         width: num(r.width, 0.5),
-        master: num(r.master),
       })),
     })),
   };
@@ -324,9 +357,9 @@ export function structuralKey(m) {
     m.fixtureTypes.map((t) => [t.id, t.channels.map((c) => [c.channelType, c.subId, c.dmxChannel, c.res, c.invert, c.defaultValue])]),
     m.fixtures.map((f) => [f.id, f.fixtureType, f.universe, f.address]),
     m.groups.map((g) => [g.id, g.lines.map((l) => [l.plus, l.target, l.from, l.thru, l.to])]),
-    m.cuelists.map((c) => [c.id, c.mode, c.tracking, c.fadeSec, c.offFadeSec, c.cues.map((q) => [q.cueId, q.fadeSec, q.delaySec, q.autoFollowSec, q.values.map((v) => [v.fixtureId, v.subId, v.channelType, v.value])])]),
+    m.cuelists.map((c) => [c.id, c.mode, c.tracking, c.fadeSec, c.offFadeSec, c.cues.map((q) => [q.cueId, q.fadeSec, q.delaySec, q.autoFollowSec, q.values.map((v) => [v.fixtureId, v.subId, v.channelType, v.value]), q.effects.map((e) => [e.effect, e.level])])]),
     m.speedMasters.map((s) => s.id),
-    m.effects.map((e) => [e.id, e.speedHz, e.rows.map((r) => [r.group, r.channelType, r.curve, r.curveOrigin, r.rateHz, r.size, r.mode, r.direction, r.buddying, r.wings, r.offset, r.swing, r.seed, r.width, r.master])]),
+    m.effects.map((e) => [e.id, e.speedHz, e.master, e.rows.map((r) => [r.group, r.channelType, r.curve, r.curveOrigin, r.rate, r.phase, r.size, r.mode, r.direction, r.buddying, r.wings, r.offset, r.swing, r.seed, r.width])]),
   ]);
 }
 
@@ -352,9 +385,8 @@ export function channelIndex(show) {
   return { chanOf, rangeOf };
 }
 
-/** The universes the show uses: universe records plus every patched fixture's universe, ascending. */
+/** The universes with patched fixtures, ascending. */
 export function universesOf(show) {
-  const set = new Set(show.rec.universe.keys());
-  for (const f of show.rec.fixture.values()) if (Number.isInteger(f.universe)) set.add(f.universe);
-  return [...set].sort((a, b) => a - b);
+  const used = [...show.rec.fixture.values()].map((f) => f.universe).filter(Number.isInteger);
+  return [...new Set(used)].sort((a, b) => a - b);
 }

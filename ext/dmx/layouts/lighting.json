@@ -71,7 +71,7 @@
             },
             {
               "id": "lx-cues-t2",
-              "panel": "dmx/outputs"
+              "panel": "dmx/interfaces"
             }
           ],
           "activePanel": "lx-cues-t0"
@@ -82,7 +82,11 @@
           "tabs": [
             {
               "id": "lx-dmx-t0",
-              "panel": "dmx/monitor"
+              "panel": "dmx/output"
+            },
+            {
+              "id": "lx-dmx-t1",
+              "panel": "dmx/stage"
             }
           ],
           "activePanel": "lx-dmx-t0"
@@ -112,6 +116,10 @@
             {
               "id": "lx-pool-t3",
               "panel": "dmx/effects"
+            },
+            {
+              "id": "lx-pool-t4",
+              "panel": "dmx/speed-masters"
             }
           ],
           "activePanel": "lx-pool-t0"

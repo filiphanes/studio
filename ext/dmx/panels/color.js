@@ -9,11 +9,11 @@ export const icon = 'circle'; // the panel menu reads this literal (core/src/man
 export const role = 'operate';
 import { dragSurface, formatColor, hsvToRgb as hsvTo255, parseColor, rgbToHsv as hsvOf255 } from '@studio/color-picker';
 import { useShow } from '../lib/store.js';
-import { channelsOf, get, list } from '../lib/model.js';
+import { channelsOf, get, list, progKey } from '../lib/model.js';
 import { recallPreset } from '../lib/command.js';
 import { ctNames, presetThumb } from '../lib/thumbs.js';
 import { createTiles } from '../lib/objects.js';
-import { commandApi, dmxSelection, injectStyles, progRelease, progSet } from '../lib/ui.js';
+import { commandApi, commandText, dmxSelection, injectStyles } from '../lib/ui.js';
 
 const CSS = `
 .dmx-col { display:flex; flex-direction:column; gap:8px; padding:8px; }
@@ -85,10 +85,11 @@ export function mount(el, ctx) {
   };
   const apply = () => {
     const rgb = hsvToRgb(hsv);
-    for (const s of slots()) progSet(ctx, s.fixture, s.sub, s.ct, rgb[s.c]);
+    api.program(slots().map((s) => [progKey(s.fixture, s.sub, s.ct), rgb[s.c]]));
   };
   const release = () => {
-    for (const s of slots()) if (model.live.programmer.has(`${s.fixture}/${s.sub}/${s.ct}`)) progRelease(ctx, s.fixture, s.sub, s.ct);
+    const keys = slots().map((s) => progKey(s.fixture, s.sub, s.ct));
+    api.program(keys.filter((k) => model.live.programmer.has(k)).map((k) => [k, null]));
   };
 
   // ── picker ──
@@ -106,7 +107,8 @@ export function mount(el, ctx) {
   const presetTiles = createTiles(ctx, {
     className: 'dmx-col-presets',
     onClick: (it) => {
-      if (!recallPreset(api, it.id)) ctx.toast(t('presets.noValues'), 'warn');
+      const res = recallPreset(api, it.id);
+      if (!res.ok) ctx.toast(commandText(t, res), 'warn');
     },
   });
   const presets = presetTiles.el;

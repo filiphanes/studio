@@ -14,11 +14,12 @@ import { CHROME, cdp, freePort, startHub, until, wait } from '../../../../test/h
 /**
  * Start a scratch hub, a bus client and one headless Chromium page on `/<layout>`, and register their
  * cleanup with `t.after`. `ready(bus, hub)` overrides the default wait for the playout extension to be
- * enabled (for example to wait for its backend to be `running`); it runs before the browser starts.
+ * enabled (for example to wait for its backend to be `running`); it runs before the browser starts. `args`
+ * replaces the browser's graphics switches (a test that draws with WebGL).
  *
  * Returns `{ hub, bus, page, chrome }`.
  */
-export async function startStation(t, { seed, prefix, layout, width = 1720, height = 980, ready } = {}) {
+export async function startStation(t, { seed, prefix, layout, width = 1720, height = 980, ready, args = ['--disable-gpu'] } = {}) {
   const hub = await startHub({ seed, prefix });
   const base = `http://127.0.0.1:${hub.port}`;
   let bus = null;
@@ -49,7 +50,7 @@ export async function startStation(t, { seed, prefix, layout, width = 1720, heig
     }
     profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
     const debugPort = await freePort();
-    chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=' + debugPort, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--user-data-dir=' + profile, 'about:blank']);
+    chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=' + debugPort, '--no-first-run', '--no-default-browser-check', ...args, '--user-data-dir=' + profile, 'about:blank']);
     chrome.stderr.on('data', () => {});
     const target = await until(async () => {
       const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json();

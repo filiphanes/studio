@@ -1,28 +1,30 @@
 /**
- * Programmer: the command line and one fader per channel type of the selected fixtures, grouped by family.
+ * Programmer: the command line and one value bar per channel type of the selected fixtures, grouped by family: the
+ * Inspector's field rows and bars (lib/bars.js), so it drags, types and steps like every other form.
  *
  * The selection is the layout's (`dmx.fixture` with `ids`, picked in Fixtures, Groups or by the command line).
  * A row aggregates the channel type over the fixture's subfixtures (an LED bar shows Red, Green, Blue, not 18×3
  * slots) and writes every selected fixture that has it. A programmed row is highlighted and shows its value; the
- * others are grey and follow the engine's output (the local mirror). Values are fast parameters
- * `dmx/programmer/<fixture>/<sub>/<channelType>` (`kv.set`); a double-click (or the row's menu) releases one row,
- * the header releases the selection or clears the whole programmer.
+ * others are grey and follow the engine's output (the local mirror); entering the value they show programs it. Values
+ * are fast parameters `dmx/programmer/<fixture>/<sub>/<channelType>` (`kv.set`), always 0…1: the header chooses
+ * whether they show as 0–100 %, 0–255 or 0–1 (lib/levels.js; the command line stays in percent). A double-click on
+ * the name (or the row's menu) releases one row, the header releases the selection or clears the whole programmer.
  */
 export const icon = 'faders'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
+import { segmented } from '@studio/schema-form';
 import { useShow } from '../lib/store.js';
-import { channelsOf, get, list } from '../lib/model.js';
-import { commandLine, dmxSelection, injectStyles, playback, progRelease, progSet } from '../lib/ui.js';
+import { levelBar } from '../lib/bars.js';
+import { LEVEL_RANGES, levelRange } from '../lib/levels.js';
+import { channelsOf, get, list, progKey } from '../lib/model.js';
+import { commandLine, dmxSelection, injectStyles, playback, programmerWriter } from '../lib/ui.js';
 
 const CSS = `
-.dmx-pg-fam { padding:5px 8px 2px; font:700 10px/1 var(--sans); letter-spacing:.1em; text-transform:uppercase; color:var(--text-faint); background:var(--panel); }
-.dmx-pg-row { display:grid; grid-template-columns:minmax(70px, 34%) 1fr; align-items:center; min-height:34px; padding:0 6px 0 8px; border-bottom:1px solid rgba(255,255,255,.035); background:var(--panel); }
-.dmx-pg-row .nm { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; color:var(--text-faint); cursor:default; user-select:none; -webkit-user-select:none; }
-.dmx-pg-row .nm small { font:600 10px var(--mono); color:var(--text-faint); margin-left:4px; }
-.dmx-pg-row sc-fader { --fader-color:var(--text-faint); height:34px; }
-.dmx-pg-row.on { background:color-mix(in srgb, var(--accent) 10%, var(--panel)); }
-.dmx-pg-row.on .nm { color:var(--text); }
-.dmx-pg-row.on sc-fader { --fader-color:var(--accent); }
+.dmx-pg .sc-field-label { cursor:default; user-select:none; -webkit-user-select:none; }
+.dmx-pg .sc-field-label small { font:600 10px var(--mono); color:var(--text-faint); }
+.dmx-pg .sc-field:not(.on) :is(.sc-field-label b, .sf-slider-val) { color:var(--text-faint); }
+.dmx-pg .sc-field.on .sf-slider-fill { background:color-mix(in srgb, var(--accent) 45%, var(--bg-deep)); }
+.dmx-pg .sc-field.on .sf-slider:is(:hover, .dragging) .sf-slider-fill { background:color-mix(in srgb, var(--accent) 58%, var(--bg-deep)); }
 `;
 
 export function mount(el, ctx) {
@@ -33,32 +35,48 @@ export function mount(el, ctx) {
   const model = show.model;
   const sel = dmxSelection(ctx, show);
   const pb = playback(ctx, show);
+  const program = programmerWriter(ctx);
   const cmd = commandLine(ctx, show, sel, { placeholder: t('cmd.placeholder') });
 
-  // ── header: readout · spacer · release selection · clear the programmer ──
+  let range = levelRange(ctx.state.get().range);
+
+  // ── header: readout · value range · spacer · release selection · clear the programmer ──
   const readout = ctx.header.addText('', { title: t('programmer.selection') });
+  ctx.header.add(
+    segmented({
+      options: LEVEL_RANGES.map((r) => ({ ...r, title: `${t('programmer.range')} ${r.title}` })),
+      value: range,
+      label: t('programmer.range'),
+      onChange: (v) => {
+        range = levelRange(v);
+        ctx.state.set({ range });
+        render();
+      },
+    }).el,
+  );
   ctx.header.addSpacer();
   const releaseBtn = ctx.header.addButton({ icon: 'stop', label: t('programmer.release'), title: t('programmer.releaseTitle'), onClick: () => releaseRows(rowModels) });
   ctx.header.addButton({ icon: 'stop', label: t('programmer.clear'), title: t('programmer.clearTitle'), onClick: () => pb.release() });
 
-  const body = h('div', { class: 'sc-scroll' });
+  const body = h('div', { class: 'sc-scroll sc-inspector dmx-pg' });
   el.append(h('div', { class: 'sc-view' }, h('style', {}, CSS), cmd.el, body));
 
-  /** rows: [{ ct, name, family, pairs: [{ fixture, sub, dmxChannel }], fader, row }] */
+  /** rows: [{ ct, pairs: [{ fixture, sub, ch }], bar, on }] */
   let rowModels = [];
   let structureKey = '';
 
   const targets = () => sel.fixtures().filter((id) => model.rec.fixture.has(id));
   const programmed = (r) => r.pairs.find((p) => model.live.programmer.has(`${p.fixture}/${p.sub}/${r.ct}`));
   const releaseRows = (rs) => {
-    for (const r of rs) for (const p of r.pairs) if (model.live.programmer.has(`${p.fixture}/${p.sub}/${r.ct}`)) progRelease(ctx, p.fixture, p.sub, r.ct);
+    const keys = rs.flatMap((r) => r.pairs.map((p) => progKey(p.fixture, p.sub, r.ct)));
+    program(keys.filter((k) => model.live.programmer.has(k)).map((k) => [k, null]));
   };
 
   function build() {
     const ids = targets();
     const primary = ids[0];
     const fixtures = ids.map((id) => get(model, 'fixture', id));
-    const key = JSON.stringify([ids, fixtures.map((f) => f.fixtureType), [...model.rec['channel-type']].map(([id, c]) => [id, c.name, c.family]), list(model, 'family').map((f) => f.name)]);
+    const key = JSON.stringify([range, ids, fixtures.map((f) => f.fixtureType), [...model.rec['channel-type']].map(([id, c]) => [id, c.name, c.family]), list(model, 'family').map((f) => f.name)]);
     if (key === structureKey) return;
     structureKey = key;
     rowModels = [];
@@ -75,52 +93,63 @@ export function mount(el, ctx) {
     for (const ct of order) {
       const type = model.rec['channel-type'].get(ct);
       const pairs = [];
-      for (const id of ids) for (const ch of channelsOf(model, id)) if (ch.channelType === ct) pairs.push({ fixture: id, sub: ch.subId ?? 0, dmxChannel: ch.dmxChannel });
+      for (const id of ids) for (const ch of channelsOf(model, id)) if (ch.channelType === ct) pairs.push({ fixture: id, sub: ch.subId ?? 0, ch });
       const subs = channelsOf(model, primary).filter((ch) => ch.channelType === ct).length;
-      const fader = h('sc-fader', { orientation: 'horizontal', format: 'pct', default: String(type?.defaultValue ?? 0) });
-      const nm = h('span', { class: 'nm', title: t('programmer.rowHint') }, type?.name ?? `#${ct}`, subs > 1 ? h('small', {}, `×${subs}`) : null);
-      const row = h('div', { class: 'dmx-pg-row' }, nm, fader);
-      const r = { ct, pairs, fader, row };
-      fader.addEventListener('input', (e) => {
-        for (const p of r.pairs) progSet(ctx, p.fixture, p.sub, ct, e.detail.value);
+      const name = type?.name ?? `#${ct}`;
+      const fine = pairs.some((p) => p.ch.res === '16bit');
+      const r = { ct, pairs, on: false };
+      r.bar = levelBar(ctx, {
+        id: `dmx-${ctx.instanceId}-pg-${ct}`,
+        label: name,
+        range,
+        fine,
+        defaultValue: type?.defaultValue ?? 0,
+        confirm: true, // entering the output's value programs it
+        onChange: (v) => program(r.pairs.map((p) => [progKey(p.fixture, p.sub, ct), v])),
       });
+      const nm = r.bar.row.querySelector('.sc-field-label');
+      nm.title = t('programmer.rowHint');
+      if (subs > 1) nm.append(h('small', {}, `×${subs}`));
       nm.addEventListener('dblclick', () => releaseRows([r]));
-      ctx.ui.contextMenu(row, () => [{ icon: 'stop', label: t('programmer.releaseRow'), onClick: () => releaseRows([r]) }]);
+      ctx.ui.contextMenu(r.bar.row, () => [{ icon: 'stop', label: t('programmer.releaseRow'), onClick: () => releaseRows([r]) }]);
       rowModels.push(r);
       const fam = type?.family ?? 0;
       if (!families.has(fam)) families.set(fam, []);
-      families.get(fam).push(row);
+      families.get(fam).push(r.bar.row);
     }
     if (!rowModels.length) body.append(Empty(t('programmer.noChannels')));
     for (const [fam, rows] of families) body.append(Section({ title: model.rec.family.get(fam)?.name ?? t('programmer.other'), class: 'dmx-pg-sec' }, ...rows));
   }
 
-  function update() {
+  /** What a row stands at: its programmed value, else the engine's output of the primary fixture's first slot. */
+  function levelOf(r, f, wire) {
+    const p = programmed(r);
+    if (p) return model.live.programmer.get(`${p.fixture}/${p.sub}/${r.ct}`);
+    const ch = r.pairs.find((x) => x.fixture === f?.id)?.ch;
+    const at = ch ? f.address - 1 + (ch.dmxChannel - 1) : -1;
+    if (!wire || at < 0 || at > 511) return null;
+    const v = ch.res === '16bit' && at < 511 ? (wire[at] * 256 + wire[at + 1]) / 65535 : wire[at] / 255;
+    return ch.invert ? 1 - v : v;
+  }
+  function paint() {
+    const f = get(model, 'fixture', targets()[0]);
+    const wire = f ? show.wire(f.universe) : null;
     for (const r of rowModels) {
-      const p = programmed(r);
-      r.row.classList.toggle('on', !!p);
-      if (p) r.fader.value = model.live.programmer.get(`${p.fixture}/${p.sub}/${r.ct}`);
+      const on = !!programmed(r);
+      if (on !== r.on) r.bar.row.classList.toggle('on', (r.on = on));
+      r.bar.show(levelOf(r, f, wire), { exact: on });
     }
+  }
+
+  function update() {
+    paint();
     const ids = targets();
     const f = ids.length ? get(model, 'fixture', ids[0]) : null;
     readout.set(!f ? '' : ids.length === 1 ? `${f.id} · ${f.name ?? ''}` : t('programmer.many', { n: ids.length, name: f.name ?? f.id }));
     releaseBtn.setDisabled(!ids.length);
   }
 
-  // Grey rows follow the engine's output of the primary fixture's first slot.
-  show.onFrame(() => {
-    const ids = targets();
-    const f = ids.length ? get(model, 'fixture', ids[0]) : null;
-    if (!f) return;
-    const wire = show.wire(f.universe);
-    if (!wire) return;
-    for (const r of rowModels) {
-      if (r.row.classList.contains('on')) continue;
-      const p = r.pairs.find((x) => x.fixture === f.id);
-      const idx = p ? f.address - 1 + (p.dmxChannel - 1) : -1;
-      if (idx >= 0 && idx < 512) r.fader.value = wire[idx] / 255;
-    }
-  });
+  show.onFrame(paint);
 
   const render = () => {
     build();

@@ -5,13 +5,10 @@
  */
 export const icon = 'layout'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
-import { idRuns } from '../lib/command.js';
+import { groupLines } from '../lib/command.js';
 import { nextId, recordKey } from '../lib/model.js';
 import { faderColumn, mountObjects } from '../lib/objects.js';
 import { kindTitle, putRecord } from '../lib/ui.js';
-
-/** Group lines that select exactly these fixtures. */
-const linesOf = (ids) => idRuns(ids).map((r) => ({ plus: true, target: 'fixture', from: r.from, thru: r.from !== r.to, to: r.to }));
 
 export function mount(el, ctx) {
   mountObjects(el, ctx, ({ t, model, show, sel }) => {
@@ -29,7 +26,7 @@ export function mount(el, ctx) {
       selected: (r) => sel.isPicked('group', r.id) || allSelected(r),
       tile: (r) => ({ sub: String(members(r).length), title: t('groups.title', { n: members(r).length }) }),
       onTile: (r, e) => sel.selectFixtures(e?.shiftKey || e?.metaKey || e?.ctrlKey ? [...sel.fixtures(), ...members(r)] : members(r)),
-      menu: (r) => [{ icon: 'record', label: t('groups.storeSelection'), disabled: !sel.fixtures().length, onClick: () => putRecord(ctx, recordKey('group', r.id), { ...model.rec.group.get(r.id), lines: linesOf(sel.fixtures()) }) }],
+      menu: (r) => [{ icon: 'record', label: t('groups.storeSelection'), disabled: !sel.fixtures().length, onClick: () => putRecord(ctx, recordKey('group', r.id), { ...model.rec.group.get(r.id), lines: groupLines(sel.fixtures()) }) }],
       watch: ['fixture'],
       rowVersion: (r) => members(r).join(','),
       columns: () => [
@@ -45,7 +42,7 @@ export function mount(el, ctx) {
         const ids = sel.fixtures();
         if (!ids.length) return ctx.toast(t('cmd.nothingSelected'), 'warn');
         const id = nextId(model, 'group');
-        putRecord(ctx, recordKey('group', id), { name: `${kindTitle(t, 'group')} ${id}`, lines: linesOf(ids) });
+        putRecord(ctx, recordKey('group', id), { name: `${kindTitle(t, 'group')} ${id}`, lines: groupLines(ids) });
       },
     };
   });

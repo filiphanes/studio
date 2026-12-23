@@ -696,6 +696,7 @@ int main(void)
         snprintf(k, sizeof k, "dmx/@command/%s", cmds[i]);
         serve(k);
     }
+    serve("dmx/@program");
     serve("set/dmx/**");
 
     z_owned_task_t hub_th;

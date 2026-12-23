@@ -2,8 +2,8 @@
  * Cues: the cue sheet of one cuelist, or the sheet of all cuelists (chosen in the header, remembered per panel).
  *
  * Cue sheet: one row per cue (`dmx/cue/<cuelist>/<cue>`), the live cue with the red bar and the next one with the
- * green bar; name and times edit in place. A row's GO takes that cue; ＋ stores the programmer as a new cue after
- * the last one, a row's Update merges the programmer into it, delete holds. The header carries the cuelist's
+ * green bar; name and times edit in place. A row's GO takes that cue; ＋ stores the programmer and the effects the
+ * operator runs as a new cue after the last one, a row's Update merges them into it, delete holds. The header carries the cuelist's
  * BACK / GO / OFF (the backend's commands, or an absolute take with no backend).
  * Cuelist sheet: the cuelists' settings in place, their level as a fader, current cue and GO / OFF per row;
  * double-click opens a cuelist's cue sheet. Clicking a row selects it for the Inspector.
@@ -12,7 +12,7 @@ export const icon = 'cue'; // the panel menu reads this literal (core/src/manife
 export const role = 'sequence';
 import { createTable } from '@studio/table';
 import { useShow } from '../lib/store.js';
-import { cueKey, cuesOf, fmtCue, list, mergeValues, nextId, programmerValues, recordKey } from '../lib/model.js';
+import { cueContent, cueKey, cuesOf, fmtCue, list, mergeCue, nextId, recordKey } from '../lib/model.js';
 import { currentOf, nextCueId } from '../lib/sequencer.js';
 import { cueThumb } from '../lib/thumbs.js';
 import { faderColumn, idColumn, schemaColumns, thumbColumn } from '../lib/objects.js';
@@ -57,23 +57,23 @@ export function mount(el, ctx) {
 
   // ── actions ──
   function add() {
-    if (sheet === ALL) {
+    // The sheet shown, not the one chosen: a show without a cuelist shows the sheet of all cuelists, and stays on it.
+    if (tableFor === ALL) {
       const id = nextId(model, 'cuelist');
+      if (sheet !== ALL) open(ALL);
       putRecord(ctx, recordKey('cuelist', id), newRecord(model, 'cuelist', id, t));
       return sel.pick('cuelist', id);
     }
-    const cl = cuelist();
-    if (cl == null) return;
+    const cl = tableFor;
     const last = cuesOf(model, cl).at(-1)?.id ?? 0;
     const id = Math.floor(last) + 1;
-    putRecord(ctx, cueKey(cl, id), newCue(model, cl, programmerValues(model)));
+    putRecord(ctx, cueKey(cl, id), newCue(model, cl, cueContent(model) ?? { values: [], effects: [] }));
     sel.pick('cue', id, { cuelist: cl });
   }
   function update(cl, cue) {
-    const values = programmerValues(model);
-    if (!values.length) return ctx.toast(t('cmd.emptyProgrammer'), 'warn');
-    const { id: _id, ...rec } = cue;
-    putRecord(ctx, cueKey(cl, cue.id), { ...rec, values: mergeValues(rec.values ?? [], values) });
+    const content = cueContent(model);
+    if (!content) return ctx.toast(t('cmd.emptyProgrammer'), 'warn');
+    putRecord(ctx, cueKey(cl, cue.id), mergeCue(cue, content));
   }
   function removeCuelist(id) {
     for (const c of cuesOf(model, id)) ctx.kv.write(cueKey(id, c.id), undefined);
@@ -86,6 +86,7 @@ export function mount(el, ctx) {
   let level = null; // the cuelist sheet's level faders
 
   function cueTable(cl) {
+    const effects = (r) => (r.effects ?? []).map((e) => model.rec.effect.get(e.effect)?.name || `#${e.effect}`).join(', ');
     return createTable({
       label: t('panels.cues'),
       empty: t('cues.empty'),
@@ -103,8 +104,8 @@ export function mount(el, ctx) {
         ...schemaColumns(ctx, model, {
           kind: 'cue',
           keyOf: (r) => cueKey(cl, r.id),
-          fields: ['name', 'fadeSec', 'delaySec', 'autoFollowSec', 'timeSec', 'values'],
-          cells: { name: { cell: (r) => r.name || t('cues.unnamed') } },
+          fields: ['name', 'effects', 'fadeSec', 'delaySec', 'autoFollowSec', 'timeSec', 'values'],
+          cells: { name: { cell: (r) => r.name || t('cues.unnamed') }, effects: { value: effects, cell: effects, version: effects, edit: null, width: 'minmax(80px, 1fr)', align: 'left', mono: false } },
         }),
       ],
       actions: {
@@ -128,7 +129,7 @@ export function mount(el, ctx) {
     });
     return createTable({
       label: t('cues.cuelists'),
-      empty: t('playback.none'),
+      empty: t('cues.none'),
       rowKey: (r) => String(r.id),
       rowVersion: (r) => JSON.stringify([r, currentOf(model, r.id)]),
       rowSelected: (r) => sel.isPicked('cuelist', r.id),
@@ -174,7 +175,7 @@ export function mount(el, ctx) {
   }
 
   host.addEventListener('dblclick', (e) => {
-    if (sheet !== ALL) return;
+    if (tableFor !== ALL) return;
     const id = Number(e.target.closest?.('[data-cuelist]')?.dataset.cuelist);
     if (Number.isFinite(id) && model.rec.cuelist.has(id)) open(id);
   });

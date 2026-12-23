@@ -224,7 +224,7 @@ test('every owner keeps the node contract: Node, gst-host, dmx-host and the agen
 
   await t.test('dmx-host', () =>
     conforms(bus, {
-      key: 'dmx/universe/9',
+      key: 'dmx/speed-master/9',
       value: { name: 'Nine' },
       patch: { name: 'Neun' },
       merged: { name: 'Neun' },

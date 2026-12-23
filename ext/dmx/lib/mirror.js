@@ -6,26 +6,21 @@
  *   const m = await new WasmMirror().init(url)   or   await new WasmMirror().load(bytes)   (Node tests)
  *   m.build(manifest) → compiled?   m.readError()
  *   live: grandMaster(v) groupMaster(id, v) cuelistLevel(id, v) cuelistGoto(id, cue) cuelistSnap(id, cue)
- *         cuelistOff(id) effectSize(id, v) speedMasterBpm(id, bpm) programmerSet(f, s, ct, v)
+ *         cuelistOff(id) effectLevel(id, v) effectSeek(id, cycles) speedMasterBpm(id, bpm) programmerSet(f, s, ct, v)
  *         programmerRelease(f, s, ct) programmerClear()
  *   m.tick(deltaUs)   m.wire(universe) → Uint8Array(512) view (consume before the next wire() call)
- *   m.groupFixtureIds(group)
+ *   m.groupFixtureIds(group)   m.effectLook(id, row) → { form, phases }: one cycle of a row's curve, where its channels are
  *
  * The engine is deterministic and time-based (no wall clock inside): the caller advances it by the elapsed hub
  * time, so one large step equals many small ones. The manifest carries ints for every enum (the C enums in
  * engine/src/dmx_show.h) and 0/1 for booleans.
  */
 
-const WASI = {
-  args_get: () => 0,
-  args_sizes_get: () => 0,
-  proc_exit() {
-    throw new Error('proc_exit');
-  },
-};
-
 /** A single step never exceeds this (the wasm takes a uint32 of µs). */
 export const MAX_TICK_US = 60_000_000;
+
+const LOOK_POINTS = 65;
+const LOOK_CHANNELS = 512;
 
 export class WasmMirror {
   constructor() {
@@ -46,7 +41,8 @@ export class WasmMirror {
   }
 
   async load(bytes) {
-    const { instance } = await WebAssembly.instantiate(bytes, { wasi_snapshot_preview1: WASI });
+    const { instance } = await WebAssembly.instantiate(bytes);
+    instance.exports._initialize(); // a library's start (wasm32-wasi "reactor")
     this.m = instance.exports;
     return this;
   }
@@ -77,8 +73,8 @@ export class WasmMirror {
 
   /**
    * Replace the engine's show with `manifest` and compile it. Order matters: families, channel types before the
-   * fixture-type channels that name them, fixture types before fixtures, groups, cuelists with their cues, speed
-   * masters before the effect rows bound to them.
+   * fixture-type channels that name them, fixture types before fixtures, groups before the effect rows that name
+   * them, cuelists with their cues.
    */
   build(manifest) {
     const m = this.m;
@@ -102,13 +98,14 @@ export class WasmMirror {
       for (const cue of cl.cues) {
         this.#withStr(cue.name, (n) => m.wasm_cl_add_cue(cl.id, cue.cueId, n, cue.fadeSec, cue.delaySec, cue.autoFollowSec));
         for (const v of cue.values) m.wasm_cue_set(cl.id, cue.cueId, v.fixtureId, v.subId, v.channelType, v.value);
+        for (const e of cue.effects) m.wasm_cue_add_effect(cl.id, cue.cueId, e.effect, e.level);
       }
     }
     for (const s of manifest.speedMasters) this.#withStr(s.name, (n) => m.wasm_add_speedmaster(s.id, n, s.bpm));
     for (const e of manifest.effects) {
-      this.#withStr(e.name, (n) => m.wasm_add_effect(e.id, n, e.speedHz, e.size));
+      this.#withStr(e.name, (n) => m.wasm_add_effect(e.id, n, e.speedHz, e.master, e.level));
       for (const r of e.rows) {
-        m.wasm_effect_add_row(e.id, r.group, r.channelType, r.curve, r.curveOrigin, r.rateHz, r.size, r.mode, r.direction, r.buddying, r.wings, r.offset, r.swing, r.seed, r.width, r.master);
+        m.wasm_effect_add_row(e.id, r.group, r.channelType, r.curve, r.mode, r.direction, r.size, r.curveOrigin, r.rate, r.phase, r.offset, r.buddying, r.wings, r.swing, r.seed, r.width);
       }
     }
     this.built = m.wasm_show_compile() === 1;
@@ -137,8 +134,12 @@ export class WasmMirror {
   cuelistOff(id) {
     this.#live((m) => m.wasm_cuelist_off(id));
   }
-  effectSize(id, v) {
-    this.#live((m) => m.wasm_effect_size(id, v));
+  effectLevel(id, v) {
+    this.#live((m) => m.wasm_effect_level(id, v));
+  }
+  /** Put a running effect `cycles` from its start: where the host has it. */
+  effectSeek(id, cycles) {
+    this.#live((m) => m.wasm_effect_seek(id, cycles));
   }
   speedMasterBpm(id, bpm) {
     this.#live((m) => m.wasm_speedmaster_bpm(id, bpm));
@@ -177,6 +178,21 @@ export class WasmMirror {
     e = { p, buffer, view: new Uint8Array(buffer, p, 512) };
     this._views.set(universe, e);
     return e.view;
+  }
+
+  /**
+   * A row of an effect for drawing: `form`, LOOK_POINTS levels (0..1) over one cycle of its curve, and `phases`, where
+   * in the cycle (0..1) each channel it moves is now (at most LOOK_CHANNELS of them). null when the engine has no such row.
+   */
+  effectLook(id, row) {
+    const m = this.m;
+    if (!m || !this.built) return null;
+    this._look ??= m.wasm_alloc((LOOK_POINTS + LOOK_CHANNELS) * 4);
+    const at = this._look;
+    const n = m.wasm_effect_row_look(id, row, at, LOOK_POINTS, at + LOOK_POINTS * 4, LOOK_CHANNELS);
+    if (n < 0) return null;
+    const f = new Float32Array(m.memory.buffer, at, LOOK_POINTS + LOOK_CHANNELS);
+    return { form: f.slice(0, LOOK_POINTS), phases: f.slice(LOOK_POINTS, LOOK_POINTS + Math.min(n, LOOK_CHANNELS)) };
   }
 
   /** A group's fixture ids as the compiler resolves them (the engine's own selection semantics). */

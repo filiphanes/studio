@@ -830,6 +830,8 @@ textarea.sc-input {
 .sf-seg-btn:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
 .sf-seg-btn:disabled { cursor: default; }
 .sf-seg.locked { opacity: 0.6; }
+.pane-toolbar > .sf-seg,
+.pane-toolbar > .sf-seg > .sf-seg-btn { flex: none; } /* in a header: as wide as its labels */
 .sf-seg-value[hidden] { display: none; }
 
 /* Pairs (schema-form pairEditor): a range or a point edited as one row. */

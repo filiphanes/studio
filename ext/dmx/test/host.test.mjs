@@ -206,6 +206,19 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await until(() => kv.get('dmx/status')?.outputs === 1, { what: 'outputs 1' });
   });
 
+  await t.test('a universe is its number: the status lists those in use, also with a gap', async () => {
+    await assert.rejects(bus.kv.put('dmx/universe/1', { name: 'One' }), 'there is no such record');
+    const route = await bus.kv.fetch('dmx/interface/1');
+    assert.deepEqual(kv.get('dmx/status').universes, [1]);
+    await bus.kv.put('dmx/fixture/9', { name: 'Far', fixtureType: 1, universe: 3, address: 1 });
+    await until(() => JSON.stringify(kv.get('dmx/status')?.universes) === '[1,3]', { what: `universes 1 and 3 (${JSON.stringify(kv.get('dmx/status'))})` });
+    await bus.kv.put('dmx/interface/2', { ...route, name: 'Far', artUniverse: 2, universe: 3 });
+    await until(() => kv.get('dmx/status')?.outputs === 2, { what: 'both interfaces' });
+    await bus.kv.delete('dmx/interface/2');
+    await bus.kv.delete('dmx/fixture/9');
+    await until(() => JSON.stringify(kv.get('dmx/status')?.universes) === '[1]' && kv.get('dmx/status').outputs === 1, { what: 'universe 1 alone' });
+  });
+
   await t.test('go / back / off write current and drive the output', async () => {
     assert.equal(await bus.request('dmx/@command/go', null), null);
     await until(() => kv.get('dmx/cuelist/1/current') === 1, { what: 'current 1' });
@@ -268,6 +281,152 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await until(() => slot(1) === 51, { what: `programmer dimmer (${slot(1)})` });
     await bus.request('dmx/@command/release', null);
     await until(() => slot(1) === 0 && !kv.has('dmx/programmer/1/0/1'), { what: 'release clears the programmer' });
+  });
+
+  await t.test('dmx/@program takes many values in one request, or none', async () => {
+    const program = (values) => bus.request('dmx/@program', { values });
+    assert.deepEqual(await program({ '1/0/1': 0.2, '2/0/2': 1, '2/0/3': 7 }), { count: 3 });
+    await until(() => slot(1) === 51 && slot(10) === 255 && slot(11) === 255 && kv.get('dmx/programmer/2/0/3') === 1, { what: 'three values, one clamped' });
+    assert.deepEqual(await program({ '1/0/1': null, '2/0/2': 0.4, '9/0/9': null }), { count: 3 });
+    await until(() => slot(1) === 0 && slot(10) === 102 && !kv.has('dmx/programmer/1/0/1'), { what: 'released and changed' });
+    for (const bad of [{ '2/0/2': 0, '2/0/x': 1 }, { '2/0/2': 0, '2/0/3': 'full' }, null]) await assert.rejects(program(bad), { code: 'invalid' });
+    // More than a full show holds is refused with one message, and nothing of it is applied.
+    const many = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${1000 + (i >> 7)}/${i & 127}/1`, 0.5]));
+    await assert.rejects(program({ '2/0/2': 0, ...many(8192) }), { code: 'too-large', message: /at most 8192/ });
+    assert.equal(slot(10), 102);
+    assert.equal(kv.get('dmx/programmer/2/0/2'), 0.4);
+    const t0 = performance.now();
+    assert.deepEqual(await program(many(2000)), { count: 2000 });
+    await until(() => kv.has(`dmx/programmer/${1000 + (1999 >> 7)}/${1999 & 127}/1`), { what: 'the last of 2000 values' });
+    t.diagnostic(`2000 values: ${Math.round(performance.now() - t0)} ms`);
+    await bus.request('dmx/@command/release');
+    await until(() => slot(10) === 0 && ![...kv.keys()].some((k) => k.startsWith('dmx/programmer/')), { what: 'all released' });
+  });
+
+  await t.test('many values of a cue change and go in one write', async () => {
+    const values = Array.from({ length: 20 }, (_, i) => ({ fixtureId: 1, subId: i, channelType: 1, value: i / 20 }));
+    const key = 'dmx/cue/1/9';
+    const cue = { ...RIG['dmx/cue/1/1'], name: 'Long' };
+    for (const list of [values, values.map((v) => ({ ...v, value: 1 })), values.slice(0, 1), [...values].reverse(), []]) {
+      await bus.kv.put(key, { ...cue, values: list });
+      assert.deepEqual((await bus.kv.fetch(key)).values, list);
+    }
+    await bus.kv.delete(key);
+  });
+
+  await t.test('a preset holds values by channel type and names no fixture', async () => {
+    const key = 'dmx/preset/9';
+    const preset = { name: 'Red', values: [{ channelType: 2, value: 1 }, { channelType: 3, value: 0 }] };
+    await bus.kv.put(key, preset);
+    assert.deepEqual(await bus.kv.fetch(key), preset);
+    await assert.rejects(bus.kv.put(key, { name: 'Red', values: [{ value: 1 }] }), (err) => err.code === 'invalid' && /channelType/.test(err.message));
+    assert.deepEqual(await bus.kv.fetch(key), preset);
+    await bus.kv.delete(key);
+    assert.equal(await bus.kv.fetch(key), undefined);
+  });
+
+  await t.test('an effect: moves the output, tells where it is, keeps its place when the speed changes', async () => {
+    const row = { group: 5, channelType: 2, curve: 'ramp', width: 0.5, seed: 0, mode: 'absolute', size: 1, curveOrigin: 0.5, rate: 1, phase: 0, offset: 0, direction: 'forward', buddying: 1, wings: 1, swing: 0 };
+    const effect = { name: 'Ramp', master: 0, speedHz: 0.5, rows: [row] };
+    await bus.kv.put('dmx/group/5', { name: 'Spot', lines: [{ plus: true, target: 'fixture', from: 2, thru: false, to: 2 }] });
+    await bus.kv.put('dmx/effect/5', effect);
+    await wait(150);
+    assert.equal(slot(10), 0);
+    assert.equal(kv.get('dmx/effect/5/live'), undefined, 'one that never ran has nothing to tell');
+    await bus.kv.put('dmx/effect/5/level', 1);
+    await until(() => kv.get('dmx/effect/5/live')?.running, { what: 'the running effect' });
+    assert.ok(kv.get('dmx/effect/5/live').cycles < 0.05, 'from the beginning');
+    /** What the ramp must be at now, from the live record: the browser's sum. */
+    const place = () => {
+      const { cycles, at, speedHz } = kv.get('dmx/effect/5/live');
+      return (cycles + ((bus.now() - at) / 1000) * speedHz) % 1;
+    };
+    /** The output follows the record: at most `off` of a cycle apart (a frame, the network), measured in mid-ramp. */
+    const follows = async (what) => {
+      for (let i = 0; i < 5; i++) {
+        await until(() => place() > 0.2 && place() < 0.6, { interval: 5, what: 'mid-ramp' });
+        frame = null;
+        await until(() => frame, { interval: 1, what: 'a frame' });
+        const [is, want] = [slot(10) / 255, place()];
+        assert.ok(Math.abs(is - want) < 0.08, `${what}: the output is at ${is.toFixed(3)}, the record says ${want.toFixed(3)}`);
+        await wait(60);
+      }
+    };
+    await follows('0.5 Hz');
+    await until(() => place() > 0.2 && place() < 0.4, { interval: 5, what: 'mid-ramp' });
+    const was = slot(10);
+    await bus.kv.put('dmx/effect/5', { speedHz: 0.25 }, { merge: true });
+    await until(() => kv.get('dmx/effect/5/live').speedHz === 0.25, { what: 'the new speed' });
+    assert.ok(slot(10) - was >= 0 && slot(10) - was < 60, `no jump: ${was} → ${slot(10)}`);
+    await follows('0.25 Hz');
+    await bus.kv.put('dmx/speed-master/5', { name: 'Beat' });
+    await bus.kv.put('dmx/speed-master/5/bpm', 24);
+    await bus.kv.put('dmx/effect/5', { master: 5 }, { merge: true });
+    await until(() => Math.abs(kv.get('dmx/effect/5/live').speedHz - 0.4) < 1e-6, { what: 'the speed master’s tempo' });
+    await follows('24 BPM');
+    // An edit that compiles the show again does not start it over.
+    const cyclesNow = () => { const l = kv.get('dmx/effect/5/live'); return l.cycles + ((bus.now() - l.at) / 1000) * l.speedHz; };
+    const before = cyclesNow();
+    await bus.kv.put('dmx/effect/5', { rows: [{ ...row, wings: 2 }] }, { merge: true });
+    await wait(300);
+    assert.ok(cyclesNow() - before > 0.05 && cyclesNow() - before < 0.5, `goes on: ${before} → ${cyclesNow()}`);
+    await follows('after a compile');
+    await assert.rejects(bus.kv.put('dmx/effect/5/live', { running: false, cycles: 0, at: 0, speedHz: 1 }), (err) => err.code === 'read-only');
+    await bus.kv.put('dmx/effect/5/level', 0);
+    await until(() => slot(10) === 0 && kv.get('dmx/effect/5/live').running === false, { what: 'the stopped effect' });
+    await bus.kv.delete('dmx/effect/5');
+    await until(() => !kv.has('dmx/effect/5/live') && !kv.has('dmx/effect/5/level'), { what: 'its live keys gone' });
+    await bus.kv.delete('dmx/group/5');
+    await bus.kv.delete('dmx/speed-master/5');
+  });
+
+  await t.test('a cue starts and stops effects, over its fade', async () => {
+    const row = { group: 6, channelType: 2, curve: 'square-pwm', width: 1, seed: 0, mode: 'absolute', size: 1, curveOrigin: 0.5, rate: 1, phase: 0, offset: 0, direction: 'forward', buddying: 1, wings: 1, swing: 0 };
+    const cue = (more) => ({ name: '', fadeSec: 0, delaySec: 0, autoFollowSec: 0, timeSec: 0, values: [], ...more });
+    const level = () => kv.get('dmx/effect/6/level');
+    await bus.kv.put('dmx/group/6', { name: 'Spot', lines: [{ plus: true, target: 'fixture', from: 2, thru: false, to: 2 }] });
+    await bus.kv.put('dmx/effect/6', { name: 'On', master: 0, speedHz: 1, rows: [row] }); // full while it runs
+    await bus.kv.put('dmx/cuelist/6', { name: 'Fx', mode: 'normal', tracking: 'none', fadeSec: 0, offFadeSec: 0, tcEnabled: false, tcOffset: 0 });
+    await bus.kv.put('dmx/cue/6/1', cue({ fadeSec: 1, effects: [{ effect: 6, level: 1 }] }));
+    await bus.kv.put('dmx/cue/6/2', cue());
+    await bus.kv.put('dmx/cue/6/3', cue({ autoFollowSec: 0.3, effects: [{ effect: 6, level: 0.5 }] }));
+    await assert.rejects(bus.kv.put('dmx/cue/6/4', cue({ effects: [{ effect: 6, level: 2 }] })), (err) => err.code === 'invalid');
+    await until(() => kv.get('dmx/status')?.compiled, { what: 'compiled' });
+
+    const seen = [];
+    const listen = (msg) => seen.push(msg[18 + 9]);
+    artnet.on('message', listen);
+    await bus.request('dmx/@command/go', { cuelist: 6 });
+    await until(() => level() === 1 && kv.get('dmx/effect/6/live')?.running, { what: 'its level and state' });
+    await until(() => slot(10) === 255, { what: `the effect in full (${slot(10)})` });
+    artnet.off('message', listen);
+    assert.ok(new Set(seen.filter((v) => v > 10 && v < 245)).size > 15, `faded in over a second: ${seen}`);
+    assert.ok(seen.every((v, i) => !i || v >= seen[i - 1]), `without a dip: ${seen}`);
+
+    await bus.kv.put('dmx/cuelist/6/level', 0.5); // the fader of the cuelist dims it
+    await until(() => Math.abs(slot(10) - 128) <= 1, { what: `half (${slot(10)})` });
+    await bus.kv.put('dmx/cuelist/6/level', 1);
+    await bus.request('dmx/@command/go', { cuelist: 6 });
+    await until(() => level() === 0 && slot(10) === 0 && !kv.get('dmx/effect/6/live').running, { what: 'stopped by the next cue' });
+    await bus.request('dmx/@command/go', { cuelist: 6 }); // cue 3, which follows on to cue 1 by itself
+    await until(() => level() === 0.5, { what: 'half' });
+    await until(() => kv.get('dmx/cuelist/6/current') === 1 && level() === 1, { what: 'the auto-follow' });
+
+    // the cue that runs is edited, then moves in the list, then goes
+    await bus.kv.put('dmx/cue/6/1', { effects: [{ effect: 6, level: 0.4 }] }, { merge: true });
+    await until(() => level() === 0.4 && Math.abs(slot(10) - 102) <= 1, { what: 'the edit, live' });
+    await bus.kv.put('dmx/cue/6/0.5', cue({ values: [{ fixtureId: 2, subId: 0, channelType: 3, value: 1 }] }));
+    await wait(300);
+    assert.deepEqual([slot(10), slot(11), kv.get('dmx/cuelist/6/current')], [102, 0, 1], 'a new cue before it changes nothing');
+    await bus.kv.delete('dmx/cue/6/1');
+    await until(() => level() === 0 && slot(10) === 0 && kv.get('dmx/cuelist/6/current') === 0, { what: 'gone with its cue' });
+    await bus.kv.put('dmx/cuelist/6/current', 3);
+    await until(() => level() === 0.5, { what: 'cue 3' });
+    await bus.kv.delete('dmx/cuelist/6');
+    await until(() => level() === 0 && slot(10) === 0, { what: 'gone with its cuelist' });
+    await bus.kv.delete('dmx/effect/6');
+    await bus.kv.delete('dmx/group/6');
+    await until(() => kv.get('dmx/status')?.compiled && !kv.has('dmx/effect/6/level'), { what: 'cleaned up' });
   });
 
   await t.test('deletes cascade', async () => {

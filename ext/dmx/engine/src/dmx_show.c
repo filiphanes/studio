@@ -15,9 +15,10 @@
  *     for cuelist c in priority order (lowest first):
  *         cl[c][i] = xfade(fbuf[c][i], to[c][i], c) * level_c   (cuelist+scale)
  *         vals[i]  = blend(vals[i], cl[c][i])         (HTP=max LTP=copy MIN/MULT)
- *     programmer (reserved cuelist slot, highest priority, LTP-replace)
  *     out[i] = vals[i]                                  (node_copy)
- *     for each effect row r:  out[r.idx] += lfo(r) * size_r   (gather/scatter)
+ *     effect rows that set a level (absolute, attracted)
+ *     programmer: out[i] = its value where it has one   (LTP-replace)
+ *     effect rows that change the level there is (relative, scale)
  *     if reactGM[i]:  wire[w(i)] = quantize8(out[i] * gm)
  *     else:           wire[w(i)] = quantize8(out[i])
  *
@@ -78,10 +79,49 @@ static void drop_at(void *arr, int *n, int i, size_t size)
     memset(a + (size_t)*n * size, 0, size);
 }
 
+/* ── value lists (chan_val_t: sorted, one entry per channel) ────────── */
+/* Where the channel is in the list of n, or belongs (*at); 1 when it is there. */
+static int val_find(const chan_val_t *v, int n, dmx_id_t fix, int sub, dmx_id_t ct, int *at)
+{
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        const chan_val_t *m = &v[mid];
+        if (m->fixture_id != fix ? m->fixture_id < fix : m->sub_id != sub ? m->sub_id < sub : m->channel_type < ct)
+            lo = mid + 1;
+        else hi = mid;
+    }
+    *at = lo;
+    return lo < n && v[lo].fixture_id == fix && v[lo].sub_id == sub && v[lo].channel_type == ct;
+}
+
+/* Set a channel's value: replaced, or added in its place. 0, or show_grow's
+   failure (-1 the cap, -2 no memory). */
+static int val_set(chan_val_t **v, int *n, int *cap, int max, dmx_id_t fix, int sub, dmx_id_t ct, float value)
+{
+    int at, rc;
+    if (val_find(*v, *n, fix, sub, ct, &at)) { (*v)[at].value = value; return 0; }
+    SHOW_ROOM(rc, *v, *cap, *n, max);
+    if (rc < 0) return rc;
+    memmove(*v + at + 1, *v + at, (size_t)(*n - at) * sizeof **v);
+    (*v)[at] = (chan_val_t){ fix, sub, ct, value };
+    (*n)++;
+    return 0;
+}
+
+/* Remove a channel's value; 0 when it was not there. */
+static int val_del(chan_val_t *v, int *n, dmx_id_t fix, int sub, dmx_id_t ct)
+{
+    int at;
+    if (!val_find(v, *n, fix, sub, ct, &at)) return 0;
+    drop_at(v, n, at, sizeof *v);
+    return 1;
+}
+
 static void ft_free(ft_t *f)            { free(f->chans); free(f->gobos); }
 static void group_free(group_t *g)      { free(g->lines); }
 static void preset_free(preset_t *p)    { free(p->vals); }
-static void cue_free(cue_t *c)          { free(c->entries); }
+static void cue_free(cue_t *c)          { free(c->entries); free(c->fx); }
 static void effect_free(effect_t *e)    { free(e->rows); }
 static void cuelist_free(cuelist_t *cl)
 {
@@ -353,21 +393,8 @@ int dmx_show_preset_add_value(dmx_show_t *s, dmx_id_t preset_id,
     int pi = find_preset(s, preset_id);
     if (pi < 0) return fail_i(s, "preset_add_value: unknown preset");
     preset_t *p = &s->presets[pi];
-    /* Replace an existing entry for this channel (same semantics as the
-       programmer and cue setters) instead of appending duplicates. */
-    for (int i = 0; i < p->n_vals; i++) {
-        preset_val_t *v = &p->vals[i];
-        if (v->fixture_id == fixture_id && v->sub_id == sub_id &&
-            v->channel_type == channel_type_id) {
-            v->value = value;
-            return 0;
-        }
-    }
-    ROOM(fail_i, s, "preset_add_value", p->vals, p->cap_vals, p->n_vals, CAP_PRESET_VALS);
-    preset_val_t *v = &p->vals[p->n_vals++];
-    v->fixture_id = fixture_id; v->sub_id = sub_id;
-    v->channel_type = channel_type_id; v->value = value;
-    return 0;
+    int rc = val_set(&p->vals, &p->n_vals, &p->cap_vals, CAP_PRESET_VALS, fixture_id, sub_id, channel_type_id, value);
+    return rc ? fail_i(s, rc == -1 ? "preset_add_value: cap reached" : "preset_add_value: out of memory") : 0;
 }
 
 /* ── cuelists & cues ───────────────────────────────────────────────── */
@@ -419,100 +446,92 @@ int dmx_show_cue_set(dmx_show_t *s, dmx_id_t cl_id, float cue_id,
     int qi = find_cue(cl, cue_id);
     if (qi < 0) return fail_i(s, "cue_set: cue not found");
     cue_t *c = &cl->cues[qi];
-    /* Replace an existing entry for this channel instead of appending a
-       duplicate (same semantics as the programmer): the compiled graph
-       applies entries in order (last wins), but readback — the manifest,
-       leaf pushes — would otherwise accumulate duplicates towards the
-       CAP_CUE_ENTRIES cap. */
-    for (int i = 0; i < c->n_entries; i++) {
-        cue_entry_t *e = &c->entries[i];
-        if (e->fixture_id == fixture_id && e->sub_id == sub_id &&
-            e->channel_type == channel_type_id) {
-            e->value = value;
-            return 0;
-        }
+    int rc = val_set(&c->entries, &c->n_entries, &c->cap_entries, CAP_CUE_ENTRIES, fixture_id, sub_id, channel_type_id, value);
+    return rc ? fail_i(s, rc == -1 ? "cue_set: cap reached" : "cue_set: out of memory") : 0;
+}
+
+int dmx_show_cue_add_effect(dmx_show_t *s, dmx_id_t cl_id, float cue_id, dmx_id_t effect_id, float level)
+{
+    if (!s) return -1;
+    int ci = find_cuelist(s, cl_id);
+    int qi = ci < 0 ? -1 : find_cue(&s->cuelists[ci], cue_id);
+    if (qi < 0) return fail_i(s, "cue_add_effect: unknown cue");
+    if (effect_id == DMX_ID_NONE) return fail_i(s, "cue_add_effect: id 0 invalid");
+    cue_t *c = &s->cuelists[ci].cues[qi];
+    int i = 0;
+    while (i < c->n_fx && c->fx[i].effect_id != effect_id) i++;
+    if (i == c->n_fx) {
+        int rc;
+        SHOW_ROOM(rc, c->fx, c->cap_fx, c->n_fx, CAP_EFFECTS);
+        if (rc) return fail_i(s, rc == -1 ? "cue_add_effect: cap reached" : "cue_add_effect: out of memory");
+        c->n_fx++;
     }
-    ROOM(fail_i, s, "cue_set", c->entries, c->cap_entries, c->n_entries, CAP_CUE_ENTRIES);
-    cue_entry_t *e = &c->entries[c->n_entries++];
-    e->fixture_id = fixture_id; e->sub_id = sub_id;
-    e->channel_type = channel_type_id; e->value = value;
+    c->fx[i] = (dmx_cue_effect_t){ effect_id, level };
     return 0;
 }
 
 /* ── effects ──────────────────────────────────────────────────────── */
 dmx_id_t dmx_show_add_effect(dmx_show_t *s, dmx_id_t id, const char *name,
-                             float speed_hz, float size)
+                             float speed_hz, dmx_id_t master_id, float level)
 {
     if (!s) return DMX_ID_NONE;
     if (id == DMX_ID_NONE) return fail(s, "effect: id 0 invalid");
     if (find_effect(s, id) >= 0) return fail(s, "effect: duplicate id");
     ROOM(fail, s, "effect", s->effects, s->cap_effects, s->n_effects, CAP_EFFECTS);
     effect_t *e = &s->effects[s->n_effects++];
-    e->id = id; e->speed_hz = speed_hz; e->size = size;
+    e->id = id; e->speed_hz = speed_hz; e->master_id = master_id; e->level = level;
     snprintf(e->name, sizeof(e->name), "%s", name ? name : "");
     return id;
 }
 
-int dmx_show_effect_add_row(dmx_show_t *s, dmx_id_t eff_id,
-                            dmx_id_t group_id,
-                            const dmx_effect_row_desc_t *desc,
-                            int buddying, int wings, float offset)
+int dmx_show_effect_add_row(dmx_show_t *s, dmx_id_t eff_id, const dmx_effect_row_t *row)
 {
-    if (!s || !desc) return -1;
+    if (!s || !row) return -1;
     int ei = find_effect(s, eff_id);
     if (ei < 0) return fail_i(s, "effect_add_row: unknown effect");
-    if (find_group(s, group_id) < 0) return fail_i(s, "effect_add_row: unknown group");
+    if (find_group(s, row->group_id) < 0) return fail_i(s, "effect_add_row: unknown group");
     effect_t *e = &s->effects[ei];
     ROOM(fail_i, s, "effect_add_row", e->rows, e->cap_rows, e->n_rows, CAP_EFF_ROWS);
-    eff_row_t *r = &e->rows[e->n_rows++];
-    r->channel_type = desc->channel_type_id; r->curve_id = desc->curve_id;
-    r->curve_origin = desc->curve_origin; r->rate_hz = desc->rate_hz;
-    r->size = desc->size; r->mode = desc->mode; r->direction = desc->direction;
-    r->swing = desc->swing; r->seed = desc->seed; r->width = desc->width;
-    r->master_id = desc->master_id;
-    r->group_id = group_id;
-    r->buddying = buddying; r->wings = wings; r->offset = offset;
+    e->rows[e->n_rows++] = *row;
     return 0;
 }
 
 /* ── programmer (show-side state; applied on next compile) ──────────── */
+static int prog_set(dmx_show_t *s, dmx_id_t fix, int sub, dmx_id_t ct, float value)
+{
+    int rc = val_set(&s->prog, &s->n_prog, &s->cap_prog, CAP_PROG, fix, sub, ct, value);
+    return rc ? fail_i(s, rc == -1 ? "prog: cap reached" : "prog: out of memory") : 0;
+}
+
 int dmx_show_programmer_set(dmx_show_t *s, dmx_id_t fixture_id, int sub_id,
                             dmx_id_t channel_type_id, float value,
                             dmx_id_t preset_id)
 {
     if (!s) return -1;
-    if (preset_id != DMX_ID_NONE) {
-        int pi = find_preset(s, preset_id);
-        if (pi < 0) return fail_i(s, "prog_set: unknown preset");
-        preset_t *p = &s->presets[pi];
-        for (int i = 0; i < p->n_vals; i++) {
-            ROOM(fail_i, s, "prog", s->prog, s->cap_prog, s->n_prog, CAP_PROG);
-            prog_entry_t *pe = &s->prog[s->n_prog++];
-            pe->fixture_id = (p->vals[i].fixture_id ? p->vals[i].fixture_id : fixture_id);
-            pe->sub_id = p->vals[i].sub_id;
-            pe->channel_type = p->vals[i].channel_type;
-            pe->value = p->vals[i].value;
-        }
-        return 0;
+    if (preset_id == DMX_ID_NONE) return prog_set(s, fixture_id, sub_id, channel_type_id, value);
+    int pi = find_preset(s, preset_id);
+    if (pi < 0) return fail_i(s, "prog_set: unknown preset");
+    const preset_t *p = &s->presets[pi];
+    for (int i = 0; i < p->n_vals; i++) {
+        const chan_val_t *v = &p->vals[i];
+        if (prog_set(s, v->fixture_id ? v->fixture_id : fixture_id, v->sub_id, v->channel_type, v->value) < 0) return -1;
     }
-    /* Replace an existing entry for this channel instead of appending a
-       duplicate: the engine applies prog entries in order (last wins),
-       but readback (leaf pushes, runtime JSON) would otherwise return
-       the FIRST value ever written — e.g. a console fader that first
-       touched 0.01 would echo 0.01 forever. */
-    for (int i = 0; i < s->n_prog; i++) {
-        prog_entry_t *pe = &s->prog[i];
-        if (pe->fixture_id == fixture_id && pe->sub_id == sub_id &&
-            pe->channel_type == channel_type_id) {
-            pe->value = value;
-            return 0;
-        }
-    }
-    ROOM(fail_i, s, "prog", s->prog, s->cap_prog, s->n_prog, CAP_PROG);
-    prog_entry_t *pe = &s->prog[s->n_prog++];
-    pe->fixture_id = fixture_id; pe->sub_id = sub_id;
-    pe->channel_type = channel_type_id; pe->value = value;
     return 0;
+}
+
+int dmx_show_programmer_has(const dmx_show_t *s, dmx_id_t fixture_id, int sub_id, dmx_id_t channel_type_id)
+{
+    int at;
+    return s && val_find(s->prog, s->n_prog, fixture_id, sub_id, channel_type_id, &at);
+}
+
+int dmx_show_programmer_reserve(dmx_show_t *s, int more)
+{
+    if (!s || more < 0) return -1;
+    int need = s->n_prog + more, rc = 0;
+    if (need > CAP_PROG) return fail_i(s, "prog: cap reached");
+    while (!rc && s->cap_prog < need) SHOW_ROOM(rc, s->prog, s->cap_prog, s->cap_prog, CAP_PROG);
+    return rc ? fail_i(s, "prog: out of memory") : 0;
 }
 
 void dmx_show_programmer_clear(dmx_show_t *s)
@@ -521,18 +540,8 @@ void dmx_show_programmer_clear(dmx_show_t *s)
 void dmx_show_programmer_release(dmx_show_t *s, dmx_id_t fixture_id, int sub_id,
                                  dmx_id_t channel_type_id)
 {
-    if (!s) return;
-    int w = 0;
-    for (int i = 0; i < s->n_prog; i++) {
-        prog_entry_t *pe = &s->prog[i];
-        if (pe->fixture_id == fixture_id && pe->sub_id == sub_id &&
-            pe->channel_type == channel_type_id) continue;
-        if (w != i) s->prog[w] = *pe;
-        w++;
-    }
-    s->n_prog = w;
+    if (s) val_del(s->prog, &s->n_prog, fixture_id, sub_id, channel_type_id);
 }
-
 
 /* ═══════════════════════════════════════════════════════════════════ */
 /*  Compile                                                             */
@@ -566,26 +575,27 @@ typedef struct {
     float    fade_sec;       /* default fade (s)                */
     float    off_fade_sec;  /* off fade (s)                    */
     int      current_cue;   /* index into cuelist.cues, -1     */
+    float    cue_id;        /* its number: the index moves when cues come and go */
     uint64_t follow_at_us;  /* engine clock for auto-follow; ~0 = none */
 } cl_slot_t;
 
 typedef struct {
-    dmx_id_t show_id;
-    dmxe_buf_t size_buf;    /* live amplitude (0 = stopped)     */
-    dmxe_buf_t lfo_params;  /* live LFO param block: [rate, offset, origin,
-                               start_us(2), bounce, swing, seed, width] */
-    float     row_size;     /* live per-row amplitude (pre-multiply) */
-    float     rate_sign;    /* +1 / -1: direction folded into stored rate */
-    dmx_id_t  master_id;    /* speedmaster binding (0 = local rate)   */
-    int      n_idx;
-    dmxe_buf_t idx_buf;     /* float indices into `out` arena    */
+    dmx_effect_row_t row;   /* as in the show */
+    int        n;           /* channels it moves, 0 when its group has none */
+    dmxe_buf_t sel;         /* their indices in `out`, then their places in the wave */
+    dmxe_buf_t params;      /* DMXE_FX_*, live */
 } row_live_t;
 
 typedef struct {
     dmx_id_t show_id;
-    int      row0;
+    int      row0;          /* rows[row0 ..], one per row of the show's effect */
     int      n_rows;
-    float    eff_size;      /* live effect master size (0 = stopped) */
+    float    level;         /* live, 0 = stopped */
+    float    to;            /* where a cue is fading it, else the level */
+    double   left_us;       /* of that fade */
+    int      taken;         /* a cue set `to`: see dmx_show_effect_taken */
+    float    speed;         /* cycles per second */
+    double   cycles;        /* run since it started */
 } eff_live_t;
 
 /* One active group master: a live 1-float scalar (0 = off, 1 = unity)
@@ -606,6 +616,7 @@ struct dmx_show_engine_s {
                                     (todo/24). Read via
                                     dmx_show_arena_estimate(). */
     int      n_attrs;
+    int      attr_hint;          /* find_attr(): the first attr of the fixture found last */
     attr_t  *attrs;
     float   *default_vals;
     int      n_universes;
@@ -621,6 +632,7 @@ struct dmx_show_engine_s {
     row_live_t rows[CAP_EFF_ROWS];
     int      n_rows;
     eff_live_t effs[CAP_EFFECTS];
+    float    shown[CAP_EFFECTS]; /* slot_take(): how much of each there was */
     int      n_effs;
     /* Auto-follow events produced by the last dmx_show_tick (drained by
        the server so it can push /cuelists/{id}/current state leaves). */
@@ -629,9 +641,9 @@ struct dmx_show_engine_s {
     int      n_follow;
     /* compile scratch, sized to the show (never on the stack: a small
        target's task stack is a few KB), freed with the engine */
-    uint8_t *scratch_set;         /* [n_fixtures] fixture-in-group flags */
-    int     *scratch_sel;         /* [n_sel] a group's attrs */
-    int      n_sel;
+    uint8_t *group_sets;          /* [n_groups][n_fixtures] group_table() */
+    int     *scratch_sel;         /* [n_attrs] an effect row's attrs */
+    float   *scratch_place;       /* [n_attrs] and their places in the wave */
     char error[CAP_ERR];
 };
 
@@ -649,103 +661,158 @@ static int attr_wire_off(dmx_show_engine_t *se, const attr_t *a)
     return se->uni_wire_off[ui] + a->wire_slot;
 }
 
+/* The attr of a channel, or -1. A fixture's attrs stand together and value
+   lists are sorted by fixture, so the search starts at the fixture found last:
+   a whole list costs one pass over the attrs, not one per value. */
 static int find_attr(dmx_show_engine_t *se, dmx_id_t fix, int sub, dmx_id_t ct)
 {
-    for (int i = 0; i < se->n_attrs; i++)
-        if (se->attrs[i].fixture_id == fix &&
-            se->attrs[i].sub_id == sub &&
-            se->attrs[i].channel_type == ct) return i;
+    const attr_t *a = se->attrs;
+    int n = se->n_attrs, at = se->attr_hint < n ? se->attr_hint : 0;
+    for (int left = n; left > 0;) {
+        int first = at;
+        dmx_id_t id = a[at].fixture_id;
+        for (; at < n && a[at].fixture_id == id; at++, left--)
+            if (id == fix && a[at].sub_id == sub && a[at].channel_type == ct) {
+                se->attr_hint = first;
+                return at;
+            }
+        if (id == fix) return -1;
+        if (at == n) at = 0;
+    }
     return -1;
 }
 
-/* resolve a group → ordered, deduped attrs that drive `channel_type` in
-   the selected fixtures' root subfixture (sub 0). */
-static int resolve_group_attrs(dmx_show_t *s, dmx_show_engine_t *se,
-                               dmx_id_t group_id, dmx_id_t channel_type,
-                               int *out, int cap)
+/* ── groups → fixtures ──────────────────────────────────────────────── */
+/* Whether line l names id: `from`, or every id from `from` thru `to` (either
+   way round; the ends need not exist). */
+static int line_has(const group_line_t *l, dmx_id_t id)
 {
-    int gi = find_group(s, group_id);
-    if (gi < 0) return 0;
-    group_t *g = &s->groups[gi];
-    uint8_t *in_set = se->scratch_set;
-    memset(in_set, 0, (size_t)(s->n_fixtures ? s->n_fixtures : 1));
-    for (int li = 0; li < g->n_lines; li++) {
-        group_line_t *l = &g->lines[li];
-        if (l->target == DMX_SEL_FIXTURE) {
-            int from = find_fix(s, l->from);
-            int to   = l->thru ? find_fix(s, l->to) : from;
-            if (from < 0 || to < 0) continue;
-            int lo = from < to ? from : to;
-            int hi = from < to ? to : from;
-            for (int k = lo; k <= hi; k++) in_set[k] = l->plus ? 1 : 0;
-        } else {               /* group of groups (depth 1) */
-            int sgi = find_group(s, l->from);
-            if (sgi < 0) continue;
-            group_t *sg = &s->groups[sgi];
-            for (int sl = 0; sl < sg->n_lines; sl++) {
-                if (sg->lines[sl].target != DMX_SEL_FIXTURE) continue;
-                int f = find_fix(s, sg->lines[sl].from);
-                if (f < 0) continue;
-                in_set[f] = l->plus ? 1 : 0;
+    if (!l->thru) return id == l->from;
+    return l->from <= l->to ? id >= l->from && id <= l->to : id >= l->to && id <= l->from;
+}
+
+/* The fixtures of every group: a table [n_groups][n_fixtures] of 0/1, malloc'd
+   (NULL: no memory). Lines apply in order, a group line adds or removes what
+   the groups it names select. Groups named by others are resolved first, pass
+   by pass (no recursion: a small target's stack is a few KB); a group that
+   leads back to itself adds nothing there. */
+static uint8_t *group_table(const dmx_show_t *s)
+{
+    int F = s->n_fixtures, G = s->n_groups;
+    uint8_t *table = (uint8_t *)calloc((size_t)(G ? G : 1), (size_t)(F ? F : 1));
+    uint8_t *done = (uint8_t *)calloc((size_t)(G ? G : 1), 1);
+    if (!table || !done) { free(table); free(done); return NULL; }
+    for (int left = G, cycle = 0; left;) {
+        int before = left;
+        for (int gi = 0; gi < G; gi++) {
+            const group_t *g = &s->groups[gi];
+            int wait = done[gi];
+            for (int li = 0; li < g->n_lines && !wait && !cycle; li++)
+                for (int k = 0; k < G && !wait && g->lines[li].target != DMX_SEL_FIXTURE; k++)
+                    wait = k != gi && !done[k] && line_has(&g->lines[li], s->groups[k].id);
+            if (wait) continue;
+            uint8_t *set = table + (size_t)gi * (size_t)F;
+            for (int li = 0; li < g->n_lines; li++) {
+                const group_line_t *l = &g->lines[li];
+                if (l->target == DMX_SEL_FIXTURE) {
+                    for (int f = 0; f < F; f++)
+                        if (line_has(l, s->fixtures[f].id)) set[f] = l->plus ? 1 : 0;
+                    continue;
+                }
+                for (int k = 0; k < G; k++) {
+                    if (k == gi || !done[k] || !line_has(l, s->groups[k].id)) continue;
+                    const uint8_t *of = table + (size_t)k * (size_t)F;
+                    for (int f = 0; f < F; f++) if (of[f]) set[f] = l->plus ? 1 : 0;
+                }
             }
+            done[gi] = 1;
+            left--;
         }
+        cycle = left == before;   /* what is left only waits for itself */
     }
-    int n = 0;
-    for (int fi = 0; fi < s->n_fixtures && n < cap; fi++) {
-        if (!in_set[fi]) continue;
-        fixture_t *fx = &s->fixtures[fi];
-        for (int ai = 0; ai < se->n_attrs; ai++) {
-            if (se->attrs[ai].fixture_id == fx->id &&
-                se->attrs[ai].channel_type == channel_type &&
-                se->attrs[ai].sub_id == 0) { out[n++] = ai; break; }
+    free(done);
+    return table;
+}
+
+/* The attrs an effect row moves, in out (room for se->n_attrs): the group's
+   fixtures in show order, each with every subfixture that has the channel type
+   (the cells of an LED bar, by number; a subfixture counts once). */
+static int resolve_group_attrs(const dmx_show_t *s, const dmx_show_engine_t *se,
+                               dmx_id_t group_id, dmx_id_t channel_type, int *out)
+{
+    int gi = find_group(s, group_id), n = 0, ai = 0;
+    if (gi < 0) return 0;
+    const uint8_t *set = se->group_sets + (size_t)gi * (size_t)s->n_fixtures;
+    for (int fi = 0; fi < s->n_fixtures; fi++) {
+        int first = n;
+        for (; ai < se->n_attrs && se->attrs[ai].fixture_id == s->fixtures[fi].id; ai++) {
+            if (!set[fi] || se->attrs[ai].channel_type != channel_type) continue;
+            int sub = se->attrs[ai].sub_id, at = n;
+            while (at > first && se->attrs[out[at - 1]].sub_id > sub) at--;
+            if (at > first && se->attrs[out[at - 1]].sub_id == sub) continue;
+            memmove(out + at + 1, out + at, (size_t)(n - at) * sizeof *out);
+            out[at] = ai;
+            n++;
         }
     }
     return n;
 }
 
-/* resolve a group → the dense fixture indices it selects (all fixtures,
-   regardless of channel_type). Marks `in_set` (dense fixture index → 1). */
-static void resolve_group_fixtures(dmx_show_t *s, group_t *g, uint8_t *in_set)
+/* Element i of n in blocks of `block` and `wings` mirrored parts: its place in
+   its part, 0..1. The longest part has the whole range. */
+static float wave_place(int i, int n, int block, int wings)
 {
-    for (int li = 0; li < g->n_lines; li++) {
-        group_line_t *l = &g->lines[li];
-        if (l->target == DMX_SEL_FIXTURE) {
-            int from = find_fix(s, l->from);
-            int to   = l->thru ? find_fix(s, l->to) : from;
-            if (from < 0 || to < 0) continue;
-            int lo = from < to ? from : to;
-            int hi = from < to ? to : from;
-            for (int k = lo; k <= hi; k++) in_set[k] = l->plus ? 1 : 0;
-        } else {               /* group of groups (depth 1) */
-            int sgi = find_group(s, l->from);
-            if (sgi < 0) continue;
-            group_t *sg = &s->groups[sgi];
-            for (int sl = 0; sl < sg->n_lines; sl++) {
-                if (sg->lines[sl].target != DMX_SEL_FIXTURE) continue;
-                int f = find_fix(s, sg->lines[sl].from);
-                if (f < 0) continue;
-                in_set[f] = l->plus ? 1 : 0;
-            }
-        }
-    }
+    if (block < 1) block = 1;
+    int m = (n + block - 1) / block;
+    i /= block;
+    if (wings > m) wings = m;
+    if (wings < 1) wings = 1;
+    int w = ((i + 1) * wings - 1) / m;
+    int from = w * m / wings, to = (w + 1) * m / wings;
+    return (float)(w & 1 ? to - 1 - i : i - from) / (float)((m + wings - 1) / wings);
 }
 
-/* Public group → fixture-id resolver (same semantics as the compiler's
-   resolve_group_fixtures above). The operator console calls this via the
-   wasm mirror instead of re-deriving selection rules in JS. */
+/* The places in the wave of the k attrs `sel` that row r of eff moves
+   (resolve_group_attrs). The wave counts every subfixture that a row of the
+   effect moves in r's group, so rows for different channels run together. */
+static void row_places(const dmx_show_t *s, const dmx_show_engine_t *se, const effect_t *eff,
+                       const dmx_effect_row_t *r, const int *sel, int k, float *place)
+{
+    const uint8_t *set = se->group_sets + (size_t)find_group(s, r->group_id) * (size_t)s->n_fixtures;
+    int n = 0;
+    for (int fi = 0, ai = 0, at = 0; fi < s->n_fixtures; fi++) {
+        uint8_t has[256] = { 0 };
+        int last = -1;
+        for (; ai < se->n_attrs && se->attrs[ai].fixture_id == s->fixtures[fi].id; ai++) {
+            const attr_t *a = &se->attrs[ai];
+            for (int ri = 0; set[fi] && ri < eff->n_rows && !has[a->sub_id & 255]; ri++)
+                if (eff->rows[ri].group_id == r->group_id && eff->rows[ri].channel_type == a->channel_type)
+                    has[a->sub_id & 255] = 1;
+            if (has[a->sub_id & 255] && (a->sub_id & 255) > last) last = a->sub_id & 255;
+        }
+        for (int sub = 0; sub <= last; sub++) {
+            if (!has[sub]) continue;
+            if (at < k && se->attrs[sel[at]].fixture_id == s->fixtures[fi].id && se->attrs[sel[at]].sub_id == sub)
+                place[at++] = (float)n;
+            n++;
+        }
+    }
+    for (int j = 0; j < k; j++) place[j] = wave_place((int)place[j], n, r->buddying, r->wings);
+}
+
+/* Public group → fixture-id resolver, the compiler's own (group_table). The
+   operator console calls this via the wasm mirror instead of re-deriving
+   selection rules in JS. */
 int dmx_show_group_fixture_ids(const dmx_show_t *s, dmx_id_t group_id,
                                dmx_id_t *out_ids, int cap)
 {
     if (!s || !out_ids || cap <= 0) return 0;
-    int gi = find_group(s, group_id);
-    if (gi < 0) return 0;
-    uint8_t *in_set = (uint8_t *)calloc((size_t)(s->n_fixtures ? s->n_fixtures : 1), 1);
-    if (!in_set) return 0;
-    resolve_group_fixtures((dmx_show_t *)s, (group_t *)&s->groups[gi], in_set);
-    int n = 0;
+    int gi = find_group(s, group_id), n = 0;
+    uint8_t *table = gi < 0 ? NULL : group_table(s);
+    if (!table) return 0;
     for (int fi = 0; fi < s->n_fixtures && n < cap; fi++)
-        if (in_set[fi]) out_ids[n++] = s->fixtures[fi].id;
-    free(in_set);
+        if (table[(size_t)gi * (size_t)s->n_fixtures + (size_t)fi]) out_ids[n++] = s->fixtures[fi].id;
+    free(table);
     return n;
 }
 
@@ -756,7 +823,7 @@ static void load_union_attrs(dmx_show_t *s, dmx_show_engine_t *se,
     (void)s;
     for (int qi = 0; qi < cl->n_cues; qi++)
         for (int ei = 0; ei < cl->cues[qi].n_entries; ei++) {
-            cue_entry_t *e = &cl->cues[qi].entries[ei];
+            const chan_val_t *e = &cl->cues[qi].entries[ei];
             int ai = find_attr(se, e->fixture_id, e->sub_id, e->channel_type);
             if (ai >= 0) touched[ai] = 1;
         }
@@ -766,20 +833,125 @@ static void load_union_attrs(dmx_show_t *s, dmx_show_engine_t *se,
 static void fill_to_buf(dmx_show_engine_t *se, cue_t *c,
                         const uint8_t *touched, float *to_buf)
 {
-    for (int i = 0; i < se->n_attrs; i++) {
-        if (!touched[i]) continue;
-        float v = se->default_vals[i];
-        if (c) {
-            for (int ei = 0; ei < c->n_entries; ei++) {
-                cue_entry_t *e = &c->entries[ei];
-                if (e->fixture_id == se->attrs[i].fixture_id &&
-                    e->sub_id == se->attrs[i].sub_id &&
-                    e->channel_type == se->attrs[i].channel_type) {
-                    if (e->value >= 0.0f) v = e->value;
-                }
-            }
-        }
-        to_buf[i] = v;
+    for (int i = 0; i < se->n_attrs; i++)
+        if (touched[i]) to_buf[i] = se->default_vals[i];
+    for (int ei = 0; c && ei < c->n_entries; ei++) {
+        const chan_val_t *e = &c->entries[ei];
+        int ai = e->value >= 0.0f ? find_attr(se, e->fixture_id, e->sub_id, e->channel_type) : -1;
+        if (ai >= 0 && touched[ai]) to_buf[ai] = e->value;
+    }
+}
+
+/* ── effects while they run ─────────────────────────────────────────── */
+/* Cycles per second: a cycle per beat of the speed master, else its own. */
+static float effect_speed(const dmx_show_t *s, const effect_t *e)
+{
+    int mi = e->master_id ? find_speedmaster(s, e->master_id) : -1;
+    return mi >= 0 ? s->speedmasters[mi].bpm * (1.0f / 60.0f) : e->speed_hz;
+}
+
+/* Where a row is in its cycle. */
+static void row_seek(dmx_show_engine_t *se, const eff_live_t *el, const row_live_t *rl)
+{
+    if (!rl->n) return;
+    double x = el->cycles * rl->row.rate;
+    if (rl->row.direction == DMX_EFF_BACKWARD) x = -x;
+    else if (rl->row.direction == DMX_EFF_BOUNCE) {
+        x = 1.0 - fabs(2.0 * (x - floor(x)) - 1.0);
+        if (x > 0.999999) x = 0.999999;   /* the end of the curve, not its start again */
+    }
+    x += rl->row.phase;
+    double turn = floor(x);
+    float *p = dmxe_buf_ptr(se->eng, rl->params);
+    p[DMXE_FX_PHASE] = (float)(x - turn);
+    p[DMXE_FX_TURN] = (float)(turn - 65536.0 * floor(turn / 65536.0));   /* exact in a float */
+}
+
+static const cue_t *slot_cue(const dmx_show_engine_t *se, const cl_slot_t *slot)
+{
+    const cuelist_t *cl = &se->src->cuelists[slot->show_index];
+    return slot->current_cue >= 0 && slot->current_cue < cl->n_cues ? &cl->cues[slot->current_cue] : NULL;
+}
+
+static const dmx_cue_effect_t *fx_of(const dmx_cue_effect_t *fx, int n, dmx_id_t eff_id)
+{
+    for (int i = 0; i < n; i++) if (fx[i].effect_id == eff_id) return &fx[i];
+    return NULL;
+}
+
+/* What the current cues want of an effect, the highest where several name it: its level and the level of
+   their cuelists. 0 when none names it. */
+static int cues_want(const dmx_show_engine_t *se, dmx_id_t eff_id, float *level, float *master)
+{
+    int n = 0;
+    *level = *master = 0.0f;
+    for (int i = 0; i < se->n_cls; i++) {
+        const cue_t *c = slot_cue(se, &se->cls[i]);
+        const dmx_cue_effect_t *fx = c ? fx_of(c->fx, c->n_fx, eff_id) : NULL;
+        if (!fx) continue;
+        float m = dmxe_buf_read(se->eng, se->cls[i].level_buf)[0];
+        if (fx->level > *level) *level = fx->level;
+        if (m > *master) *master = m;
+        n++;
+    }
+    return n;
+}
+
+static float effect_master(const dmx_show_engine_t *se, dmx_id_t eff_id)
+{ float l, m; return cues_want(se, eff_id, &l, &m) ? m : 1.0f; }
+
+static int effect_running(const eff_live_t *el) { return el->level > 0.0f || el->left_us > 0.0; }
+
+/* What a row does with its channels (dmx_eff_mode_t), times how much of the effect there is. */
+static void row_apply(dmx_show_engine_t *se, const eff_live_t *el, const row_live_t *rl, float all)
+{
+    if (!rl->n) return;
+    const dmx_effect_row_t *r = &rl->row;
+    float *p = dmxe_buf_ptr(se->eng, rl->params);
+    float by = r->size * all;
+    float mul = 1.0f, mul_c = 0.0f, add = 0.0f, add_c = 0.0f;
+    switch (r->mode) {
+    case DMX_EFF_RELATIVE:  add_c = by; add = -r->origin * by; break;
+    case DMX_EFF_ABSOLUTE:  mul = 1.0f - all; add_c = by; add = r->origin * (all - by); break;
+    case DMX_EFF_ATTRACTED: mul = 1.0f - by; add_c = by; break;
+    case DMX_EFF_SCALE:     mul = 1.0f - by; mul_c = by; break;
+    }
+    p[DMXE_FX_MUL] = mul; p[DMXE_FX_MUL_C] = mul_c;
+    p[DMXE_FX_ADD] = add; p[DMXE_FX_ADD_C] = add_c;
+    p[DMXE_FX_SPREAD] = r->offset;
+    p[DMXE_FX_SWING] = r->swing > 0.0f ? (r->swing < 0.95f ? r->swing : 0.95f) : 0.0f;
+    p[DMXE_FX_WIDTH] = r->width;
+    p[DMXE_FX_SEED] = r->seed;
+    row_seek(se, el, rl);
+}
+
+static void effect_apply(dmx_show_engine_t *se, const eff_live_t *el)
+{
+    float all = el->level * effect_master(se, el->show_id);
+    for (int r = 0; r < el->n_rows; r++) row_apply(se, el, &se->rows[el->row0 + r], all);
+}
+
+/* Take an effect to a level in `fade_us`. One that did not run starts from its beginning. */
+static void effect_fade(dmx_show_engine_t *se, eff_live_t *el, float to, double fade_us)
+{
+    if (!effect_running(el) && to > 0.0f) el->cycles = 0.0;
+    el->to = to;
+    el->left_us = el->level == to ? 0.0 : fade_us;
+    if (el->left_us <= 0.0) { el->level = to; el->left_us = 0.0; }
+    effect_apply(se, el);
+}
+
+/* Whether a row changes the level there is, after the programmer. */
+static int row_on_top(const dmx_effect_row_t *r)
+{ return r->mode == DMX_EFF_RELATIVE || r->mode == DMX_EFF_SCALE; }
+
+/* The rows of all effects that run before (on_top 0) or after the programmer. */
+static void emit_rows(dmx_show_engine_t *se, int on_top)
+{
+    for (int i = 0; i < se->n_rows; i++) {
+        const row_live_t *rl = &se->rows[i];
+        if (rl->n && row_on_top(&rl->row) == on_top)
+            dmxe_node_effect(se->eng, se->out, rl->sel, (uint32_t)rl->n, rl->row.curve_id, rl->params);
     }
 }
 
@@ -801,10 +973,10 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
     }
     se->attrs = (attr_t *)calloc((size_t)(max_attrs ? max_attrs : 1), sizeof(attr_t));
     se->default_vals = (float *)calloc((size_t)(max_attrs ? max_attrs : 1), sizeof(float));
-    se->scratch_set = (uint8_t *)calloc((size_t)(s->n_fixtures ? s->n_fixtures : 1), 1);
-    se->n_sel = max_attrs < CAP_EFF_SEL ? (max_attrs ? max_attrs : 1) : CAP_EFF_SEL;
-    se->scratch_sel = (int *)malloc((size_t)se->n_sel * sizeof(int));
-    if (!se->attrs || !se->default_vals || !se->scratch_set || !se->scratch_sel) {
+    se->group_sets = group_table(s);
+    se->scratch_sel = (int *)malloc((size_t)(max_attrs ? max_attrs : 1) * sizeof(int));
+    se->scratch_place = (float *)malloc((size_t)(max_attrs ? max_attrs : 1) * sizeof(float));
+    if (!se->attrs || !se->default_vals || !se->group_sets || !se->scratch_sel || !se->scratch_place) {
         dmx_show_engine_destroy(se);
         set_err(s, "compile: oom"); return NULL;
     }
@@ -865,7 +1037,7 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
          cuelists        to+fbuf+level always; +clbuf+sc exactly when
                          the list touches any attr (counted below)
          programmer      cov+val (2·pad N)
-         effect rows     lfo params + size + idx/g/l/sl over k_row
+         effect rows     params + sel (2·k_row)
          inverted attrs  one padded imm block per pass-7 mad
        The engine grows geometrically when an alloc passes capacity
        (todo/24), so a drifted estimate degrades to a realloc instead of
@@ -897,11 +1069,9 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
             for (int ri = 0; ri < s->effects[ei].n_rows; ri++) {
                 int k = resolve_group_attrs(s, se,
                                             s->effects[ei].rows[ri].group_id,
-                                            s->effects[ei].rows[ri].channel_type,
-                                            sel, se->n_sel);
+                                            s->effects[ei].rows[ri].channel_type, sel);
                 if (k > 0)
-                    est += SHOW_PAD(9) + SHOW_PAD(1)
-                         + 4u * SHOW_PAD((uint32_t)k);
+                    est += SHOW_PAD(DMXE_FX_PARAMS) + SHOW_PAD(2u * (uint32_t)k);
             }
     }
     for (int i = 0; i < N; i++)          /* inverted attr → pass-7 mad imm */
@@ -948,17 +1118,15 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
     se->attr_masks = (uint32_t *)calloc((size_t)N, sizeof(uint32_t));
     se->masters = (master_t *)calloc((size_t)(s->n_groups ? s->n_groups : 1),
                                      sizeof(master_t));
-    uint8_t *gset = (uint8_t *)calloc((size_t)(s->n_fixtures ? s->n_fixtures : 1), 1);
     for (int gi = 0; gi < s->n_groups && se->n_masters < MAX_MASTERS; gi++) {
         group_t *g = &s->groups[gi];
-        memset(gset, 0, (size_t)(s->n_fixtures ? s->n_fixtures : 1));
-        resolve_group_fixtures(s, g, gset);
+        const uint8_t *gset = se->group_sets + (size_t)gi * (size_t)s->n_fixtures;
         int any = 0;
         for (int f = 0; f < s->n_fixtures; f++) if (gset[f]) { any = 1; break; }
         if (!any) continue;
         dmxe_buf_t mb = dmxe_buf_alloc(e, 1);
         if (mb == DMXE_INVALID_BUF)
-            { free(gset); COMPILE_FAIL("compile: arena exhausted (group master)"); }
+            COMPILE_FAIL("compile: arena exhausted (group master)");
         dmxe_buf_fill(e, mb, 1.0f, 1);
         int mi = se->n_masters++;
         se->masters[mi].group_id = g->id;
@@ -971,7 +1139,6 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
                     se->attr_masks[i] |= (uint32_t)(1u << mi);
         }
     }
-    free(gset);
 
     /* ── pass 4: cuelists (priority = declaration order) ────────── */
     int cl_count = 0;
@@ -1029,8 +1196,8 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
 
     /* ── pass 5: programmer (topmost LTP override) ────────────────
        Mirrors the TS engine: a coverage mask + value buffer, applied as
-       a single full-width override AFTER effects and BEFORE grand master
-       (pass 7).  Both buffers are plain arena memory the server/mirror
+       a single full-width override between the effect rows that set a
+       level and those that change it (pass 6), before grand master (pass 7).  Both buffers are plain arena memory the server/mirror
        rewrites live between ticks (dmx_show_apply_programmer), so
        programming any channel works instantly — no recompile, no
        per-attr cuelist nodes. */
@@ -1056,71 +1223,38 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
     /* out = vals each tick (reset before effects accumulate) */
     dmxe_node_copy(e, se->out, se->vals, (uint32_t)N);
 
-    /* ── pass 6: effects (relative gather/lfo/scale/add/scatter) ── */
+    /* ── pass 6: effects, around the programmer ─────────────────── */
     for (int ei = 0; ei < s->n_effects; ei++) {
         effect_t *eff = &s->effects[ei];
         eff_live_t *el = &se->effs[se->n_effs++];
-        el->show_id = eff->id; el->row0 = se->n_rows; el->n_rows = 0;
-        el->eff_size = eff->size;
+        el->show_id = eff->id; el->row0 = se->n_rows; el->n_rows = eff->n_rows;
+        el->level = el->to = eff->level; el->speed = effect_speed(s, eff);
         for (int ri = 0; ri < eff->n_rows; ri++) {
-            eff_row_t *r = &eff->rows[ri];
-            int *sel = se->scratch_sel;
-            int k = resolve_group_attrs(s, se, r->group_id, r->channel_type,
-                                        sel, se->n_sel);
-            if (k <= 0) continue;
             if (se->n_rows >= CAP_EFF_ROWS)
                 COMPILE_FAIL("compile: effect row cap exceeded");
             row_live_t *rl = &se->rows[se->n_rows++];
-            el->n_rows++;
-            rl->show_id = eff->id; rl->n_idx = k;
-            rl->row_size = r->size;
-            rl->rate_sign = (r->direction == DMX_EFF_BACKWARD) ? -1.0f : 1.0f;
-            /* speedmaster binding: a bound row's rate comes from the
-               master's bpm (bpm/60 · direction sign) instead of the row's
-               local rate_hz. Unknown id (deleted master) → local rate. */
-            rl->master_id = 0;
-            float base_rate = r->rate_hz;
-            if (r->master_id > 0) {
-                int mi = find_speedmaster(s, r->master_id);
-                if (mi >= 0) { rl->master_id = r->master_id; base_rate = s->speedmasters[mi].bpm * (1.0f / 60.0f); }
-            }
-            /* allocate the whole row first, THEN take raw pointers — a
-               growth-triggering alloc invalidates earlier arena
-               pointers (todo/24). */
-            rl->lfo_params = dmxe_buf_alloc(e, 9);
-            rl->size_buf = dmxe_buf_alloc(e, 1);
-            rl->idx_buf = dmxe_buf_alloc(e, (uint32_t)k);
-            dmxe_buf_t g  = dmxe_buf_alloc(e, (uint32_t)k);
-            dmxe_buf_t l  = dmxe_buf_alloc(e, (uint32_t)k);
-            dmxe_buf_t sl = dmxe_buf_alloc(e, (uint32_t)k);
-            if (rl->lfo_params==DMXE_INVALID_BUF || rl->size_buf==DMXE_INVALID_BUF ||
-                rl->idx_buf==DMXE_INVALID_BUF || g==DMXE_INVALID_BUF ||
-                l==DMXE_INVALID_BUF || sl==DMXE_INVALID_BUF)
+            rl->row = eff->rows[ri];
+            int *sel = se->scratch_sel;
+            int k = resolve_group_attrs(s, se, rl->row.group_id, rl->row.channel_type, sel);
+            if (k <= 0) continue;
+            row_places(s, se, eff, &rl->row, sel, k, se->scratch_place);
+            /* both allocs first, THEN raw pointers — a growth-triggering
+               alloc invalidates earlier arena pointers (todo/24). */
+            rl->params = dmxe_buf_alloc(e, DMXE_FX_PARAMS);
+            rl->sel = dmxe_buf_alloc(e, 2u * (uint32_t)k);
+            if (rl->params==DMXE_INVALID_BUF || rl->sel==DMXE_INVALID_BUF)
                 COMPILE_FAIL("compile: arena exhausted (effect row)");
-            float *ix = dmxe_buf_ptr(e, rl->idx_buf);
-            for (int j = 0; j < k; j++)
-                ix[j] = (float)sel[j];   /* relative offsets into `out` arena */
-            dmxe_buf_fill(e, rl->size_buf, r->size * eff->size, 1);
-            float rate = base_rate;
-            if (r->direction == DMX_EFF_BACKWARD) rate = -rate;
-            dmxe_node_gather (e, g, se->out, rl->idx_buf, (uint32_t)k);
-            /* LFO reads its param block (rate/offset/origin/bounce) from the
-               arena every tick, so the host can rewrite them live without a
-               recompile. Direction sign is folded into the stored rate;
-               BOUNCE reflects the phase each cycle (0→1→0). */
-            dmxe_node_lfo_buf (e, l, (uint32_t)k, r->curve_id, rate,
-                              r->offset, r->curve_origin,
-                              (r->direction == DMX_EFF_BOUNCE) ? 1 : 0,
-                              r->swing, r->seed, r->width,
-                              rl->lfo_params);
-            dmxe_node_scale  (e, sl, l, rl->size_buf, (uint32_t)k);
-            dmxe_node_add    (e, g, g, sl, (uint32_t)k);
-            dmxe_node_scatter(e, se->out, g, rl->idx_buf, (uint32_t)k);
+            float *to = dmxe_buf_ptr(e, rl->sel);
+            for (int j = 0; j < k; j++) to[j] = (float)sel[j];   /* relative offsets into `out` */
+            memcpy(to + k, se->scratch_place, (size_t)k * sizeof *to);
+            rl->n = k;
+            row_apply(se, el, rl, el->level);
         }
     }
-
+    emit_rows(se, 0);
     /* programmer LTP override: out[i] = prog_val[i] where prog_cov[i] */
     dmxe_node_prog_override(e, se->out, se->prog_cov, se->prog_val, (uint32_t)N);
+    emit_rows(se, 1);
 
     /* ── pass 7: grand master + quantize → wire ──────────────────── */
     for (int i = 0; i < N; i++) {
@@ -1155,6 +1289,9 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
         set_err(s, se->error);
         dmx_show_engine_destroy(se); return NULL;
     }
+    free(se->group_sets); se->group_sets = NULL;   /* only the passes above read them */
+    free(se->scratch_sel); se->scratch_sel = NULL;
+    free(se->scratch_place); se->scratch_place = NULL;
     return se;
 }
 
@@ -1169,8 +1306,9 @@ void dmx_show_engine_destroy(dmx_show_engine_t *se)
     free(se->uni_wire_off);
     free(se->masters);
     free(se->attr_masks);
-    free(se->scratch_set);
+    free(se->group_sets);
     free(se->scratch_sel);
+    free(se->scratch_place);
     free(se);
 }
 const char *dmx_show_engine_error(const dmx_show_engine_t *se)
@@ -1197,6 +1335,17 @@ void dmx_show_tick(dmx_show_engine_t *se, uint64_t delta_us)
 {
     if (!se || !se->eng) return;
     se->n_follow = 0;
+    for (int i = 0; i < se->n_effs; i++) {
+        eff_live_t *el = &se->effs[i];
+        if (!effect_running(el)) continue;
+        el->cycles += (double)delta_us * 1e-6 * el->speed;
+        if (el->left_us > 0.0) {
+            double part = (double)delta_us / el->left_us;
+            el->left_us = part < 1.0 ? el->left_us - (double)delta_us : 0.0;
+            el->level = part < 1.0 ? el->level + (el->to - el->level) * (float)part : el->to;
+            effect_apply(se, el);
+        } else for (int r = 0; r < el->n_rows; r++) row_seek(se, el, &se->rows[el->row0 + r]);
+    }
     dmxe_tick(se->eng, delta_us);
 
     /* Auto-follow: after the clock advances, any cuelist whose follow
@@ -1331,14 +1480,38 @@ static void schedule_follow(dmx_show_engine_t *se, cl_slot_t *slot)
     slot->follow_at_us = dmxe_time_us(se->eng) + (uint64_t)(wait * 1e6);
 }
 
+/* Make cue index `qi` (-1: none) the current one of a slot, and its effects the ones that run: those that it
+   names fade to their level, those that only the cue before it named fade out, or to what another cuelist wants. */
+static void slot_take(dmx_show_engine_t *se, cl_slot_t *slot, int qi, uint32_t fade_us)
+{
+    const cuelist_t *cl = &se->src->cuelists[slot->show_index];
+    const cue_t *was = slot_cue(se, slot);
+    for (int i = 0; i < se->n_effs; i++) se->shown[i] = se->effs[i].level * effect_master(se, se->effs[i].show_id);
+    slot->current_cue = qi;
+    slot->cue_id = qi >= 0 ? cl->cues[qi].cue_id : 0.0f;
+    const cue_t *now = slot_cue(se, slot);
+    for (int i = 0; i < se->n_effs; i++) {
+        eff_live_t *el = &se->effs[i];
+        const dmx_cue_effect_t *fx = now ? fx_of(now->fx, now->n_fx, el->show_id) : NULL;
+        if (!fx && !(was && fx_of(was->fx, was->n_fx, el->show_id))) continue;
+        float level, master;
+        if (!cues_want(se, el->show_id, &level, &master)) master = 1.0f;
+        /* the output goes on from where it is, also when the level that dims it is another one now */
+        if (master > 0.0f) { el->level = se->shown[i] / master; if (el->level > 1.0f) el->level = 1.0f; }
+        effect_fade(se, el, fx ? fx->level : level, fade_us);
+        el->taken = 1;
+    }
+}
+
 /* Load cue index `qi` as the target and crossfade to it; reschedule follow. */
 static void fire_cue_index(dmx_show_engine_t *se, cl_slot_t *slot, int qi)
 {
     cuelist_t *cl = &((dmx_show_t *)se->src)->cuelists[slot->show_index];
     if (qi < 0 || qi >= cl->n_cues) return;
-    slot->current_cue = qi;
+    uint32_t fade_us = (uint32_t)(cl->cues[qi].fade_sec * 1e6);
+    slot_take(se, slot, qi, fade_us);
     fill_to_buf(se, &cl->cues[qi], slot->touched, dmxe_buf_ptr(se->eng, slot->to_buf));
-    snapshot_go(se, slot, (uint32_t)(cl->cues[qi].fade_sec * 1e6));
+    snapshot_go(se, slot, fade_us);
     schedule_follow(se, slot);
 }
 
@@ -1356,7 +1529,7 @@ void dmx_show_cuelist_off(dmx_show_engine_t *se, dmx_id_t cl_id)
     if (!se) return;
     cl_slot_t *slot = cl_by_id(se, cl_id);
     if (!slot) return;
-    slot->current_cue = -1;   /* released: no active cue to report */
+    slot_take(se, slot, -1, (uint32_t)(slot->off_fade_sec * 1e6));   /* released: no active cue to report */
     slot->follow_at_us = 0;   /* cancel pending auto-follow */
     dmxe_buf_write(se->eng, slot->to_buf, se->default_vals, (uint32_t)se->n_attrs);
     snapshot_go(se, slot, (uint32_t)(slot->off_fade_sec * 1e6));
@@ -1390,6 +1563,7 @@ void dmx_show_cuelist_level(dmx_show_engine_t *se, dmx_id_t cl_id, float level)
     if (!slot) return;
     if (level < 0.0f) level = 0.0f; if (level > 1.0f) level = 1.0f;
     dmxe_buf_fill(se->eng, slot->level_buf, level, 1);
+    for (int i = 0; i < se->n_effs; i++) if (effect_running(&se->effs[i])) effect_apply(se, &se->effs[i]);
 }
 
 /* Default fade / off-fade times, live (no recompile). These are read at
@@ -1431,142 +1605,74 @@ void dmx_show_refresh_cue_target(dmx_show_engine_t *se, dmx_id_t cl_id, float cu
                 dmxe_buf_ptr(se->eng, slot->to_buf));
 }
 
-/* Find the live row handle for (eff_id, row_idx) or NULL. */
-static row_live_t *eff_row_live(dmx_show_engine_t *se, dmx_id_t eff_id, int row_idx)
+static eff_live_t *effect_live(const dmx_show_engine_t *se, dmx_id_t id)
 {
-    if (!se) return NULL;
-    for (int i = 0; i < se->n_effs; i++) {
-        if (se->effs[i].show_id != eff_id) continue;
-        if (row_idx < 0 || row_idx >= se->effs[i].n_rows) return NULL;
-        return &se->rows[se->effs[i].row0 + row_idx];
-    }
+    for (int i = 0; se && i < se->n_effs; i++)
+        if (se->effs[i].show_id == id) return (eff_live_t *)&se->effs[i];
     return NULL;
 }
 
-/* Rewrite one row's amplitude buffer = row_size * eff_size. The compiled
-   graph reads size_buf every tick, so this takes effect immediately. */
-static void write_row_size_buf(dmx_show_engine_t *se, eff_live_t *el, int r)
+void dmx_show_effect_level(dmx_show_engine_t *se, dmx_id_t eff_id, float level)
 {
-    row_live_t *rl = &se->rows[el->row0 + r];
-    dmxe_buf_fill(se->eng, rl->size_buf, rl->row_size * el->eff_size, 1);
+    eff_live_t *el = effect_live(se, eff_id);
+    if (!el || (el->left_us > 0.0 && fabsf(el->to - level) < 1e-4f)) return;
+    effect_fade(se, el, level, 0.0);
+    el->taken = 0;
 }
 
-void dmx_show_effect_size(dmx_show_engine_t *se, dmx_id_t eff_id, float size)
+int dmx_show_effect_taken(dmx_show_engine_t *se, int i, dmx_id_t *id, float *level)
 {
-    if (!se) return;
+    if (!se || i < 0 || i >= se->n_effs) return -1;
+    eff_live_t *el = &se->effs[i];
+    int taken = el->taken;
+    el->taken = 0;
+    *id = el->show_id;
+    *level = el->to;
+    return taken;
+}
+
+void dmx_show_refresh_cue_effects(dmx_show_engine_t *se, dmx_id_t cl_id, float cue_id,
+                                  const dmx_cue_effect_t *was, int n_was)
+{
+    cl_slot_t *slot = se ? cl_by_id(se, cl_id) : NULL;
+    const cue_t *now = slot ? slot_cue(se, slot) : NULL;
+    if (!now || now->cue_id != cue_id) return;
     for (int i = 0; i < se->n_effs; i++) {
-        if (se->effs[i].show_id != eff_id) continue;
-        se->effs[i].eff_size = size;
-        for (int r = 0; r < se->effs[i].n_rows; r++)
-            write_row_size_buf(se, &se->effs[i], r);
+        eff_live_t *el = &se->effs[i];
+        const dmx_cue_effect_t *a = fx_of(was, n_was, el->show_id), *b = fx_of(now->fx, now->n_fx, el->show_id);
+        if (!a == !b && (!a || a->level == b->level)) continue;
+        float level, master;
+        cues_want(se, el->show_id, &level, &master);
+        effect_fade(se, el, b ? b->level : level, 0.0);
+        el->taken = 1;
     }
 }
 
-/* Effect-row live controls — each rewrites the LFO param block (or size
-   buffer) the compiled graph re-reads every tick. No recompile. */
-
-/* Per-row rate (Hz). Direction sign is folded in (matches compile). */
-void dmx_show_effect_row_rate(dmx_show_engine_t *se, dmx_id_t eff_id,
-                              int row_idx, float rate_hz)
+void dmx_show_effect_seek(dmx_show_engine_t *se, dmx_id_t eff_id, double cycles)
 {
-    if (!se || !se->eng) return;
-    row_live_t *rl = eff_row_live(se, eff_id, row_idx);
-    if (!rl || rl->lfo_params == DMXE_INVALID_BUF) return;
-    float *p = dmxe_buf_ptr(se->eng, rl->lfo_params);
-    if (p) p[0] = rate_hz * rl->rate_sign;
+    eff_live_t *el = effect_live(se, eff_id);
+    if (!el) return;
+    el->cycles = cycles;
+    for (int r = 0; r < el->n_rows; r++) row_seek(se, el, &se->rows[el->row0 + r]);
 }
 
-/* Per-row curve origin (baseline the LFO oscillates around). */
-void dmx_show_effect_row_origin(dmx_show_engine_t *se, dmx_id_t eff_id,
-                                int row_idx, float origin)
+void dmx_show_apply_effects(dmx_show_engine_t *se)
 {
-    if (!se || !se->eng) return;
-    row_live_t *rl = eff_row_live(se, eff_id, row_idx);
-    if (!rl || rl->lfo_params == DMXE_INVALID_BUF) return;
-    float *p = dmxe_buf_ptr(se->eng, rl->lfo_params);
-    if (p) p[2] = origin;
-}
-
-/* Per-row phase offset (spread across the selection, 0..1). */
-void dmx_show_effect_row_offset(dmx_show_engine_t *se, dmx_id_t eff_id,
-                                int row_idx, float offset)
-{
-    if (!se || !se->eng) return;
-    row_live_t *rl = eff_row_live(se, eff_id, row_idx);
-    if (!rl || rl->lfo_params == DMXE_INVALID_BUF) return;
-    float *p = dmxe_buf_ptr(se->eng, rl->lfo_params);
-    if (p) p[1] = offset;
-}
-
-/* Per-row amplitude (the size multiplier under the effect master). */
-void dmx_show_effect_row_size(dmx_show_engine_t *se, dmx_id_t eff_id,
-                              int row_idx, float size)
-{
-    if (!se) return;
-    for (int i = 0; i < se->n_effs; i++) {
-        if (se->effs[i].show_id != eff_id) continue;
-        if (row_idx < 0 || row_idx >= se->effs[i].n_rows) return;
-        se->rows[se->effs[i].row0 + row_idx].row_size = size;
-        write_row_size_buf(se, &se->effs[i], row_idx);
-        return;
-    }
-}
-
-/* Per-row swing (asymmetric attack). Clamped like the leaf contract so a
-   1.0 write can't divide by (1 - swing) = 0 inside the kernel. */
-void dmx_show_effect_row_swing(dmx_show_engine_t *se, dmx_id_t eff_id,
-                               int row_idx, float swing)
-{
-    if (!se || !se->eng) return;
-    row_live_t *rl = eff_row_live(se, eff_id, row_idx);
-    if (!rl || rl->lfo_params == DMXE_INVALID_BUF) return;
-    if (!(swing > 0.0f) || swing >= 1.0f) swing = 0.0f;   /* NaN/≥1 → off */
-    if (swing > 0.95f) swing = 0.95f;
-    float *p = dmxe_buf_ptr(se->eng, rl->lfo_params);
-    if (p) p[6] = swing;
-}
-
-/* Per-row seed for the procedural random/noise forms (0..1). */
-void dmx_show_effect_row_seed(dmx_show_engine_t *se, dmx_id_t eff_id,
-                              int row_idx, float seed)
-{
-    if (!se || !se->eng) return;
-    row_live_t *rl = eff_row_live(se, eff_id, row_idx);
-    if (!rl || rl->lfo_params == DMXE_INVALID_BUF) return;
-    if (!(seed > 0.0f)) seed = 0.0f;                      /* NaN/neg → 0 */
-    if (seed > 1.0f) seed = 1.0f;
-    float *p = dmxe_buf_ptr(se->eng, rl->lfo_params);
-    if (p) p[7] = seed;
-}
-
-/* Per-row square_pwm duty cycle (0..1, 0.5 = even). Clamped like the leaf
-   contract (CLIPMODE both); NaN/negative writes fall back to the neutral
-   0.5 rather than latching the output low. */
-void dmx_show_effect_row_width(dmx_show_engine_t *se, dmx_id_t eff_id,
-                               int row_idx, float width)
-{
-    if (!se || !se->eng) return;
-    row_live_t *rl = eff_row_live(se, eff_id, row_idx);
-    if (!rl || rl->lfo_params == DMXE_INVALID_BUF) return;
-    if (!(width >= 0.0f)) width = 0.5f;                   /* NaN/neg → even */
-    if (width > 1.0f) width = 1.0f;
-    float *p = dmxe_buf_ptr(se->eng, rl->lfo_params);
-    if (p) p[8] = width;
-}
-
-/* Live speedmaster bpm: retarget every compiled row bound to `sm_id`.
-   Same clamp as the model (0 pauses, 1000 cap); NaN/neg → 0. */
-void dmx_show_speedmaster_bpm(dmx_show_engine_t *se, dmx_id_t sm_id, float bpm)
-{
-    if (!se || !se->eng || sm_id <= 0) return;
-    if (!(bpm >= 0.0f)) bpm = 0.0f;
-    if (bpm > 1000.0f) bpm = 1000.0f;
-    float r = bpm * (1.0f / 60.0f);
-    for (int i = 0; i < se->n_rows; i++) {
-        row_live_t *rl = &se->rows[i];
-        if (rl->master_id != sm_id || rl->lfo_params == DMXE_INVALID_BUF) continue;
-        float *p = dmxe_buf_ptr(se->eng, rl->lfo_params);
-        if (p) p[0] = r * rl->rate_sign;
+    for (int i = 0; se && i < se->n_effs; i++) {
+        eff_live_t *el = &se->effs[i];
+        int ei = find_effect(se->src, el->show_id);
+        if (ei < 0) continue;
+        const effect_t *eff = &se->src->effects[ei];
+        el->speed = effect_speed(se->src, eff);
+        for (int r = 0; r < el->n_rows && r < eff->n_rows; r++) {
+            row_live_t *rl = &se->rows[el->row0 + r];
+            const dmx_effect_row_t was = rl->row;
+            rl->row = eff->rows[r];
+            /* compiled into the graph: these wait for the next compile */
+            rl->row.group_id = was.group_id; rl->row.channel_type = was.channel_type;
+            rl->row.curve_id = was.curve_id; rl->row.mode = was.mode;
+        }
+        effect_apply(se, el);
     }
 }
 
@@ -1643,7 +1749,8 @@ void dmx_show_cuelist_snap(dmx_show_engine_t *se, dmx_id_t cl_id, float cue_id)
     cuelist_t *cl = &((dmx_show_t *)se->src)->cuelists[slot->show_index];
     int qi = find_cue(cl, cue_id);
     if (qi < 0) return;
-    slot->current_cue = qi;
+    slot->current_cue = qi;     /* its effects stay as they are: their levels are restored on their own */
+    slot->cue_id = cue_id;
     fill_to_buf(se, &cl->cues[qi], slot->touched, dmxe_buf_ptr(se->eng, slot->to_buf));
     snapshot_go(se, slot, 1);   /* 1us fade -> progress 1 on the next tick */
     /* Mirror adopt: do NOT arm auto-follow — the server is authoritative
@@ -1681,17 +1788,30 @@ int dmx_show_engine_cuelist(const dmx_show_engine_t *se, dmx_id_t cl_id,
     return 0;
 }
 
-float dmx_show_engine_effect_size(const dmx_show_engine_t *se, dmx_id_t eff_id)
+int dmx_show_effect_run(const dmx_show_engine_t *se, int i, dmx_effect_run_t *out)
 {
-    if (!se) return 0.0f;
-    for (int i = 0; i < se->n_effs; i++) {
-        if (se->effs[i].show_id != eff_id) continue;
-        /* The MASTER amplitude — the same value dmx_show_effect_size()
-           writes, so a leaf read-back is the inverse of its write (row
-           buffers hold row_size × eff_size products). */
-        return se->effs[i].eff_size;
+    if (!se || i < 0 || i >= se->n_effs) return -1;
+    const eff_live_t *el = &se->effs[i];
+    *out = (dmx_effect_run_t){ el->show_id, effect_running(el), el->speed, el->cycles };
+    return 0;
+}
+
+int dmx_show_effect_row_look(const dmx_show_engine_t *se, dmx_id_t eff_id, int row,
+                             float *form, int points, float *phases, int cap)
+{
+    const eff_live_t *el = effect_live(se, eff_id);
+    if (!el || row < 0 || row >= el->n_rows) return -1;
+    const row_live_t *rl = &se->rows[el->row0 + row];
+    for (int i = 0; i < points; i++)
+        form[i] = dmxe_form_at(se->eng, rl->row.curve_id, points > 1 ? (float)i / (float)(points - 1) : 0.0f,
+                               rl->row.swing, rl->row.width, rl->row.seed);
+    if (!rl->n) return 0;
+    const float *p = dmxe_buf_read(se->eng, rl->params), *place = dmxe_buf_read(se->eng, rl->sel) + rl->n;
+    for (int k = 0; k < rl->n && k < cap; k++) {
+        float t = p[DMXE_FX_PHASE] - p[DMXE_FX_SPREAD] * place[k];
+        phases[k] = t - floorf(t);
     }
-    return 0.0f;
+    return rl->n;
 }
 
 /* ── live-state preservation across recompiles ────────────────────────
@@ -1702,7 +1822,6 @@ float dmx_show_engine_effect_size(const dmx_show_engine_t *se, dmx_id_t eff_id)
 dmx_show_runtime_snap_t *dmx_show_runtime_capture(const dmx_show_engine_t *se)
 {
     if (!se || !se->eng || !se->src) return NULL;
-    const dmx_show_t *s = se->src;
     dmx_show_runtime_snap_t *snap = (dmx_show_runtime_snap_t *)calloc(1, sizeof(*snap));
     if (!snap) return NULL;
     snap->time_us = dmx_show_time_us(se);
@@ -1728,11 +1847,7 @@ dmx_show_runtime_snap_t *dmx_show_runtime_capture(const dmx_show_engine_t *se)
     for (int i = 0; i < se->n_cls; i++) {
         const cl_slot_t *slot = &se->cls[i];
         float cue = 0.0f, level = 1.0f;
-        if (slot->current_cue >= 0 && slot->show_index >= 0 &&
-            slot->current_cue < s->cuelists[slot->show_index].n_cues &&
-            dmxe_cuelist_playing(se->eng, slot->cl_id)) {
-            cue = s->cuelists[slot->show_index].cues[slot->current_cue].cue_id;
-        }
+        if (slot->current_cue >= 0 && dmxe_cuelist_playing(se->eng, slot->cl_id)) cue = slot->cue_id;
         { const float *lv = dmxe_buf_read(se->eng, slot->level_buf);
           level = lv ? lv[0] : 1.0f; }
         dmx_show_snap_cl_t *nc =
@@ -1744,18 +1859,16 @@ dmx_show_runtime_snap_t *dmx_show_runtime_capture(const dmx_show_engine_t *se)
         snap->cls[snap->n_cls].level = level;
         snap->n_cls++;
     }
-    /* Effect master sizes (the live amplitude multiplier; per-row sizes
-       live in the model and survive a recompile on their own). */
+    /* How much of each effect there is and where it is (its rows live in
+       the model and survive a recompile on their own). */
     for (int i = 0; i < se->n_effs; i++) {
         const eff_live_t *e = &se->effs[i];
-        if (e->n_rows <= 0) continue;
         dmx_show_snap_eff_t *ne =
             (dmx_show_snap_eff_t *)realloc(snap->effs, (size_t)(snap->n_effs + 1) * sizeof(*snap->effs));
         if (!ne) { dmx_show_runtime_snap_free(snap); return NULL; }
         snap->effs = ne;
         snap->effs[snap->n_effs].id = e->show_id;
-        snap->effs[snap->n_effs].size = e->eff_size;
-        snap->n_effs++;
+        snap->effs[snap->n_effs++] = (dmx_show_snap_eff_t){ e->show_id, e->level, e->to, e->left_us, e->cycles, e->taken };
     }
     return snap;
 }
@@ -1764,7 +1877,7 @@ void dmx_show_runtime_restore(dmx_show_engine_t *se, const dmx_show_runtime_snap
 {
     if (!se || !snap) return;
     /* Re-apply levels + snap active cues first (the snap's ~1 us fade
-       then completes during the clock restore below), then effect sizes,
+       then completes during the clock restore below), then effect levels,
        then restore the engine clock. The clock step is a single large
        tick — the fresh engine has no fades or auto-follows armed, and
        the engine math is time-based, so one large step is equivalent to
@@ -1778,9 +1891,17 @@ void dmx_show_runtime_restore(dmx_show_engine_t *se, const dmx_show_runtime_snap
             dmx_show_cuelist_snap(se, snap->cls[i].id, snap->cls[i].cue);
     }
     for (int i = 0; i < snap->n_effs; i++)
-        dmx_show_effect_size(se, snap->effs[i].id, snap->effs[i].size);
+        dmx_show_effect_level(se, snap->effs[i].id, snap->effs[i].level);
     uint64_t t0 = dmx_show_time_us(se);
     if (snap->time_us > t0) dmx_show_tick(se, snap->time_us - t0);
+    for (int i = 0; i < snap->n_effs; i++) {        /* the clock step ran them too */
+        eff_live_t *el = effect_live(se, snap->effs[i].id);
+        if (!el) continue;
+        el->to = snap->effs[i].to;
+        el->left_us = snap->effs[i].left_us;
+        el->taken = snap->effs[i].taken;
+        dmx_show_effect_seek(se, el->show_id, snap->effs[i].cycles);
+    }
 }
 
 void dmx_show_runtime_snap_free(dmx_show_runtime_snap_t *snap)
@@ -1921,13 +2042,6 @@ int dmx_show_cue_delete(dmx_show_t *s, dmx_id_t cl_id, float cue_id)
     drop_at(cl->cues, &cl->n_cues, qi, sizeof *cl->cues);
     return 0;
 }
-static int cue_entry_idx(cue_t *c, dmx_id_t fix, int sub, dmx_id_t ct)
-{
-    for (int i = 0; i < c->n_entries; i++)
-        if (c->entries[i].fixture_id == fix && c->entries[i].sub_id == sub &&
-            c->entries[i].channel_type == ct) return i;
-    return -1;
-}
 int dmx_show_cue_del_entry(dmx_show_t *s, dmx_id_t cl_id, float cue_id,
                            dmx_id_t fixture_id, int sub_id, dmx_id_t channel_type_id)
 {
@@ -1936,9 +2050,8 @@ int dmx_show_cue_del_entry(dmx_show_t *s, dmx_id_t cl_id, float cue_id,
     int qi = find_cue(&s->cuelists[ci], cue_id);
     if (qi < 0) return fail_i(s, "cue_del_entry: unknown cue");
     cue_t *c = &s->cuelists[ci].cues[qi];
-    int ei = cue_entry_idx(c, fixture_id, sub_id, channel_type_id);
-    if (ei < 0) return fail_i(s, "cue_del_entry: no such entry");
-    drop_at(c->entries, &c->n_entries, ei, sizeof *c->entries);
+    if (!val_del(c->entries, &c->n_entries, fixture_id, sub_id, channel_type_id))
+        return fail_i(s, "cue_del_entry: no such entry");
     return 0;
 }
 int dmx_show_preset_del_value(dmx_show_t *s, dmx_id_t preset_id,
@@ -1947,12 +2060,7 @@ int dmx_show_preset_del_value(dmx_show_t *s, dmx_id_t preset_id,
     if (!s) return -1;
     int pi = find_preset(s, preset_id); if (pi < 0) return fail_i(s, "preset_del_value: unknown preset");
     preset_t *p = &s->presets[pi];
-    for (int i = 0; i < p->n_vals; i++) {
-        if (p->vals[i].fixture_id == fixture_id && p->vals[i].sub_id == sub_id &&
-            p->vals[i].channel_type == channel_type_id) {
-            drop_at(p->vals, &p->n_vals, i, sizeof *p->vals);
-            return 0;
-        }
-    }
-    return fail_i(s, "preset_del_value: no such value");
+    if (!val_del(p->vals, &p->n_vals, fixture_id, sub_id, channel_type_id))
+        return fail_i(s, "preset_del_value: no such value");
+    return 0;
 }

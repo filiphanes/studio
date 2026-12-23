@@ -192,7 +192,7 @@ static inline int tree_ensure_effect(tree_ctx_t *ctx, dmx_id_t id,
     dmx_show_t *S = ctx->show;
     int ei = find_effect(S, id);
     if (ei >= 0) return ei;
-    if (dmx_show_add_effect(S, id, "", 1.0f, 0.0f) == DMX_ID_NONE)
+    if (dmx_show_add_effect(S, id, "", 1.0f, DMX_ID_NONE, 0.0f) == DMX_ID_NONE)
         { snprintf(err, errcap, "%s", dmx_show_error(S) ? dmx_show_error(S) : "add effect failed"); return -1; }
     struct_dirty(ctx);
     return find_effect(S, id);

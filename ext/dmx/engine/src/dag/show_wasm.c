@@ -28,6 +28,7 @@
 static dmx_show_t *g_show;
 static dmx_show_engine_t *g_engine;
 static uint8_t g_frame[512];
+static int g_prog_changed;      /* programmer values wait for the next tick: applied once, however many */
 
 void wasm_show_destroy(void);   /* forward (create destroys a prior show) */
 
@@ -51,7 +52,13 @@ int wasm_show_compile(void)
     return g_engine ? 1 : 0;
 }
 
-void wasm_show_tick(uint32_t delta_us) { if (g_engine) dmx_show_tick(g_engine, delta_us); }
+void wasm_show_tick(uint32_t delta_us)
+{
+    if (!g_engine) return;
+    if (g_prog_changed) dmx_show_apply_programmer(g_engine);
+    g_prog_changed = 0;
+    dmx_show_tick(g_engine, delta_us);
+}
 
 /* Last error message (e.g. compile failures), for JS-side debugging. */
 const char *wasm_show_error(void)
@@ -129,8 +136,11 @@ uint32_t wasm_cue_set(uint32_t cl, float cue_id, uint32_t fix, uint32_t sub,
                       uint32_t ct, float value)
 { return g_show ? (uint32_t)dmx_show_cue_set(g_show, cl, cue_id, fix, (int)sub, ct, value) : 0; }
 
-uint32_t wasm_add_effect(uint32_t id, const char *name, float speed, float size)
-{ return g_show ? dmx_show_add_effect(g_show, id, name, speed, size) : 0; }
+uint32_t wasm_cue_add_effect(uint32_t cl, float cue_id, uint32_t effect, float level)
+{ return g_show ? dmx_show_cue_add_effect(g_show, cl, cue_id, effect, level) == 0 : 0; }
+
+uint32_t wasm_add_effect(uint32_t id, const char *name, float speed, uint32_t master, float level)
+{ return g_show ? dmx_show_add_effect(g_show, id, name, speed, master, level) : 0; }
 
 uint32_t wasm_add_speedmaster(uint32_t id, const char *name, float bpm)
 { return g_show ? dmx_show_add_speedmaster(g_show, id, name, bpm) : 0; }
@@ -140,42 +150,19 @@ void wasm_speedmaster_bpm(uint32_t id, float bpm)
     if (!g_show) return;
     int mi = find_speedmaster(g_show, id);
     if (mi >= 0) g_show->speedmasters[mi].bpm = bpm;
-    if (g_engine) dmx_show_speedmaster_bpm(g_engine, id, bpm);
+    if (g_engine) dmx_show_apply_effects(g_engine);
 }
 
-void wasm_effect_row_master(uint32_t eff, uint32_t row, uint32_t master)
-{
-    if (!g_show) return;
-    int ei = find_effect(g_show, eff);
-    if (ei < 0 || (int)row >= g_show->effects[ei].n_rows) return;
-    g_show->effects[ei].rows[row].master_id = master;
-    /* rebind live: master bpm/60 when bound+present, else local rate */
-    float rate = g_show->effects[ei].rows[row].rate_hz;
-    int mi = master > 0 ? find_speedmaster(g_show, master) : -1;
-    if (mi >= 0) rate = g_show->speedmasters[mi].bpm * (1.0f / 60.0f);
-    if (g_engine) dmx_show_effect_row_rate(g_engine, eff, (int)row, rate);
-}
-
-uint32_t wasm_effect_add_row(uint32_t eff, uint32_t group, uint32_t ct, uint32_t curve,
-                             float origin, float rate, float size, uint32_t mode,
-                             uint32_t dir, uint32_t buddy, uint32_t wings, float offset,
-                             float swing, float seed, float width, uint32_t master)
+uint32_t wasm_effect_add_row(uint32_t eff, uint32_t group, uint32_t ct, uint32_t curve, uint32_t mode,
+                             uint32_t dir, float size, float origin, float rate, float phase, float offset,
+                             uint32_t buddy, uint32_t wings, float swing, float seed, float width)
 {
     if (!g_show) return 0;
-    dmx_effect_row_desc_t rd;
-    rd.channel_type_id = ct;
-    rd.curve_id        = (uint8_t)curve;
-    rd.curve_origin    = origin;
-    rd.rate_hz         = rate;
-    rd.size            = size;
-    rd.mode            = (dmx_eff_mode_t)mode;
-    rd.direction       = (dmx_eff_dir_t)dir;
-    rd.swing           = swing;
-    rd.seed            = seed;
-    rd.width           = width;
-    rd.master_id       = master;
-    return (uint32_t)dmx_show_effect_add_row(g_show, eff, group, &rd,
-                                             (int)buddy, (int)wings, offset);
+    dmx_effect_row_t r = { .group_id = group, .channel_type = ct, .curve_id = (uint8_t)curve,
+                           .mode = (dmx_eff_mode_t)mode, .direction = (dmx_eff_dir_t)dir, .size = size,
+                           .origin = origin, .rate = rate, .phase = phase, .offset = offset,
+                           .buddying = (int)buddy, .wings = (int)wings, .swing = swing, .seed = seed, .width = width };
+    return dmx_show_effect_add_row(g_show, eff, &r) == 0;
 }
 
 /* ── live controls (apply locally alongside the server op) ─────────── */
@@ -188,28 +175,19 @@ void wasm_cuelist_snap(uint32_t id, float cue) { if (g_engine) dmx_show_cuelist_
 void wasm_cuelist_off(uint32_t id) { if (g_engine) dmx_show_cuelist_off(g_engine, id); }
 void wasm_cuelist_back(uint32_t id) { if (g_engine) dmx_show_cuelist_back(g_engine, id); }
 void wasm_cuelist_level(uint32_t id, float level) { if (g_engine) dmx_show_cuelist_level(g_engine, id, level); }
-void wasm_effect_size(uint32_t id, float size) { if (g_engine) dmx_show_effect_size(g_engine, id, size); }
-void wasm_effect_row_rate(uint32_t id, uint32_t row, float rate)
-{ if (g_engine) dmx_show_effect_row_rate(g_engine, id, (int)row, rate); }
-void wasm_effect_row_origin(uint32_t id, uint32_t row, float origin)
-{ if (g_engine) dmx_show_effect_row_origin(g_engine, id, (int)row, origin); }
-void wasm_effect_row_size(uint32_t id, uint32_t row, float size)
-{ if (g_engine) dmx_show_effect_row_size(g_engine, id, (int)row, size); }
-void wasm_effect_row_swing(uint32_t id, uint32_t row, float swing)
-{ if (g_engine) dmx_show_effect_row_swing(g_engine, id, (int)row, swing); }
-void wasm_effect_row_seed(uint32_t id, uint32_t row, float seed)
-{ if (g_engine) dmx_show_effect_row_seed(g_engine, id, (int)row, seed); }
-void wasm_effect_row_width(uint32_t id, uint32_t row, float width)
-{ if (g_engine) dmx_show_effect_row_width(g_engine, id, (int)row, width); }
+void wasm_effect_level(uint32_t id, float level) { if (g_engine) dmx_show_effect_level(g_engine, id, level); }
+void wasm_effect_seek(uint32_t id, double cycles) { if (g_engine) dmx_show_effect_seek(g_engine, id, cycles); }
+int wasm_effect_row_look(uint32_t id, uint32_t row, float *form, int points, float *phases, int cap)
+{ return g_engine ? dmx_show_effect_row_look(g_engine, id, (int)row, form, points, phases, cap) : -1; }
 void wasm_channel_type_default(uint32_t ct, float value)
 { if (g_engine) dmx_show_set_channel_type_default(g_engine, ct, value); }
 void wasm_ft_channel_default(uint32_t ft, uint32_t slot, float value)
 { if (g_engine) dmx_show_set_ft_channel_default(g_engine, ft, (int)slot, value); }
 void wasm_programmer_set(uint32_t fix, uint32_t sub, uint32_t ct, float value, uint32_t preset)
 { if (g_show) dmx_show_programmer_set(g_show, fix, (int)sub, ct, value, preset);
-  if (g_engine) dmx_show_apply_programmer(g_engine); }
+  g_prog_changed = 1; }
 void wasm_programmer_clear(void) { if (g_show) dmx_show_programmer_clear(g_show);
-  if (g_engine) dmx_show_apply_programmer(g_engine); }
+  g_prog_changed = 1; }
 void wasm_programmer_release(uint32_t fix, uint32_t sub, uint32_t ct)
 { if (g_show) dmx_show_programmer_release(g_show, fix, (int)sub, ct);
-  if (g_engine) dmx_show_apply_programmer(g_engine); }
+  g_prog_changed = 1; }

@@ -82,7 +82,8 @@
         "$ref": "#/$defs/value"
       },
       "x-ui": {
-        "block": true
+        "block": true,
+        "widget": "dmxValues"
       }
     },
     "blend": {
@@ -316,6 +317,78 @@
           "minimum": 1,
           "maximum": 512,
           "default": 1
+        },
+        "position": {
+          "type": "object",
+          "titleKey": "schemas.position",
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100,
+              "default": 0,
+              "x-ui": {
+                "unit": "m"
+              },
+              "titleKey": "schemas.axis.x"
+            },
+            "y": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100,
+              "default": 0,
+              "x-ui": {
+                "unit": "m"
+              },
+              "titleKey": "schemas.axis.y"
+            },
+            "z": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100,
+              "default": 4,
+              "x-ui": {
+                "unit": "m"
+              },
+              "titleKey": "schemas.axis.z"
+            }
+          }
+        },
+        "rotation": {
+          "type": "object",
+          "titleKey": "schemas.rotation",
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": -360,
+              "maximum": 360,
+              "default": 0,
+              "x-ui": {
+                "unit": "°"
+              },
+              "titleKey": "schemas.axis.x"
+            },
+            "y": {
+              "type": "number",
+              "minimum": -360,
+              "maximum": 360,
+              "default": 0,
+              "x-ui": {
+                "unit": "°"
+              },
+              "titleKey": "schemas.axis.y"
+            },
+            "z": {
+              "type": "number",
+              "minimum": -360,
+              "maximum": 360,
+              "default": 0,
+              "x-ui": {
+                "unit": "°"
+              },
+              "titleKey": "schemas.axis.z"
+            }
+          }
         }
       },
       "required": [
@@ -405,23 +478,41 @@
           "maxLength": 80,
           "titleKey": "schemas.name"
         },
-        "scope": {
-          "type": "string",
-          "enum": [
-            "subfixture",
-            "fixture-type",
-            "same-channels"
-          ],
-          "default": "subfixture",
-          "titleKey": "schemas.scope"
-        },
         "values": {
-          "$ref": "#/$defs/values"
+          "type": "array",
+          "titleKey": "schemas.values",
+          "items": {
+            "type": "object",
+            "properties": {
+              "channelType": {
+                "type": "integer",
+                "minimum": 1,
+                "titleKey": "schemas.channelType",
+                "x-ui": {
+                  "ref": "channel-type"
+                }
+              },
+              "value": {
+                "type": "number",
+                "titleKey": "schemas.value",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0
+              }
+            },
+            "required": [
+              "channelType",
+              "value"
+            ]
+          },
+          "x-ui": {
+            "block": true,
+            "widget": "dmxPreset"
+          }
         }
       },
       "required": [
         "name",
-        "scope",
         "values"
       ]
     },
@@ -604,6 +695,40 @@
             "unit": "s"
           }
         },
+        "effects": {
+          "type": "array",
+          "titleKey": "schemas.effects",
+          "descriptionKey": "schemas.effects.description",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "effect": {
+                "type": "integer",
+                "minimum": 1,
+                "titleKey": "schemas.effect",
+                "x-ui": {
+                  "ref": "effect"
+                }
+              },
+              "level": {
+                "type": "number",
+                "titleKey": "schemas.effectLevel",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 1
+              }
+            },
+            "required": [
+              "effect",
+              "level"
+            ]
+          },
+          "x-ui": {
+            "block": true,
+            "widget": "dmxCueEffects"
+          }
+        },
         "values": {
           "$ref": "#/$defs/values"
         }
@@ -627,21 +752,38 @@
           "maxLength": 80,
           "titleKey": "schemas.name"
         },
+        "master": {
+          "type": "integer",
+          "titleKey": "schemas.master",
+          "descriptionKey": "schemas.master.description",
+          "minimum": 0,
+          "default": 0,
+          "x-ui": {
+            "ref": "speed-master",
+            "none": "schemas.master.none"
+          }
+        },
         "speedHz": {
           "type": "number",
           "titleKey": "schemas.speedHz",
-          "minimum": 0,
-          "maximum": 100,
-          "default": 1,
+          "descriptionKey": "schemas.speedHz.description",
+          "minimum": 0.01,
+          "maximum": 20,
+          "default": 0.5,
           "x-ui": {
-            "unit": "Hz"
+            "unit": "Hz",
+            "scale": "log",
+            "visibleWhen": {
+              "master": 0
+            }
           }
         },
         "rows": {
           "type": "array",
-          "titleKey": "schemas.rows",
+          "titleKey": "schemas.channels",
           "x-ui": {
-            "block": true
+            "block": true,
+            "widget": "dmxEffect"
           },
           "items": {
             "type": "object",
@@ -682,39 +824,116 @@
                 "default": "sine",
                 "titleKey": "schemas.curve"
               },
-              "curveOrigin": {
+              "width": {
                 "type": "number",
-                "titleKey": "schemas.curveOrigin",
+                "titleKey": "schemas.width",
+                "descriptionKey": "schemas.width.description",
                 "minimum": 0,
                 "maximum": 1,
-                "default": 0.5
-              },
-              "rateHz": {
-                "type": "number",
-                "titleKey": "schemas.rateHz",
-                "minimum": -100,
-                "maximum": 100,
-                "default": 1,
+                "default": 0.5,
                 "x-ui": {
-                  "unit": "Hz"
+                  "unit": "%",
+                  "factor": 100,
+                  "visibleWhen": {
+                    "curve": "square-pwm"
+                  }
                 }
               },
-              "size": {
+              "seed": {
                 "type": "number",
-                "titleKey": "schemas.size",
+                "titleKey": "schemas.seed",
+                "descriptionKey": "schemas.seed.description",
                 "minimum": 0,
                 "maximum": 1,
-                "default": 1
+                "default": 0,
+                "x-ui": {
+                  "visibleWhen": {
+                    "curve": [
+                      "random",
+                      "noise"
+                    ]
+                  }
+                }
               },
               "mode": {
                 "type": "string",
                 "enum": [
                   "relative",
                   "absolute",
-                  "attracted"
+                  "attracted",
+                  "scale"
                 ],
                 "default": "relative",
-                "titleKey": "schemas.effectMode"
+                "titleKey": "schemas.effectMode",
+                "descriptionKey": "schemas.effectMode.description"
+              },
+              "size": {
+                "type": "number",
+                "titleKey": "schemas.size",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 1,
+                "x-ui": {
+                  "unit": "%",
+                  "factor": 100
+                },
+                "descriptionKey": "schemas.size.description"
+              },
+              "curveOrigin": {
+                "type": "number",
+                "titleKey": "schemas.curveOrigin",
+                "descriptionKey": "schemas.curveOrigin.description",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0.5,
+                "x-ui": {
+                  "unit": "%",
+                  "factor": 100,
+                  "visibleWhen": {
+                    "mode": [
+                      "relative",
+                      "absolute"
+                    ]
+                  }
+                }
+              },
+              "rate": {
+                "type": "number",
+                "titleKey": "schemas.rate",
+                "descriptionKey": "schemas.rate.description",
+                "minimum": 0.25,
+                "maximum": 16,
+                "default": 1,
+                "x-ui": {
+                  "unit": "×",
+                  "step": 0.25
+                }
+              },
+              "phase": {
+                "type": "number",
+                "titleKey": "schemas.phase",
+                "descriptionKey": "schemas.phase.description",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0,
+                "x-ui": {
+                  "unit": "°",
+                  "factor": 360,
+                  "step": 0.013888888888888888
+                }
+              },
+              "offset": {
+                "type": "number",
+                "titleKey": "schemas.offset",
+                "descriptionKey": "schemas.offset.description",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0,
+                "x-ui": {
+                  "unit": "°",
+                  "factor": 360,
+                  "step": 0.013888888888888888
+                }
               },
               "direction": {
                 "type": "string",
@@ -729,84 +948,98 @@
               "buddying": {
                 "type": "integer",
                 "titleKey": "schemas.buddying",
+                "descriptionKey": "schemas.buddying.description",
                 "minimum": 1,
                 "maximum": 512,
-                "default": 1
+                "default": 1,
+                "x-ui": {
+                  "scale": "log"
+                }
               },
               "wings": {
                 "type": "integer",
                 "titleKey": "schemas.wings",
+                "descriptionKey": "schemas.wings.description",
                 "minimum": 1,
                 "maximum": 512,
-                "default": 1
-              },
-              "offset": {
-                "type": "number",
-                "titleKey": "schemas.offset",
-                "minimum": 0,
-                "maximum": 1,
-                "default": 0
+                "default": 1,
+                "x-ui": {
+                  "scale": "log"
+                }
               },
               "swing": {
                 "type": "number",
                 "titleKey": "schemas.swing",
+                "descriptionKey": "schemas.swing.description",
                 "minimum": 0,
                 "maximum": 0.95,
-                "default": 0
-              },
-              "seed": {
-                "type": "number",
-                "titleKey": "schemas.seed",
-                "minimum": 0,
-                "maximum": 1,
-                "default": 0
-              },
-              "width": {
-                "type": "number",
-                "titleKey": "schemas.width",
-                "minimum": 0,
-                "maximum": 1,
-                "default": 0.5
-              },
-              "master": {
-                "type": "integer",
-                "titleKey": "schemas.master",
-                "minimum": 0,
-                "default": 0
+                "default": 0,
+                "x-ui": {
+                  "unit": "%",
+                  "factor": 100
+                }
               }
             },
             "required": [
               "group",
               "channelType",
               "curve",
-              "curveOrigin",
-              "rateHz",
-              "size",
+              "width",
+              "seed",
               "mode",
+              "size",
+              "curveOrigin",
+              "rate",
+              "phase",
+              "offset",
               "direction",
               "buddying",
               "wings",
-              "offset",
-              "swing",
-              "seed",
-              "width",
-              "master"
+              "swing"
             ]
           }
         }
       },
       "required": [
         "name",
+        "master",
         "speedHz",
         "rows"
       ]
     },
-    "dmx/effect/*/size": {
+    "dmx/effect/*/level": {
       "type": "number",
-      "titleKey": "schemas.effectSize",
+      "titleKey": "schemas.effectLevel",
       "minimum": 0,
       "maximum": 1,
       "default": 0
+    },
+    "dmx/effect/*/live": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.effectLive",
+      "properties": {
+        "running": {
+          "type": "boolean",
+          "titleKey": "schemas.running"
+        },
+        "cycles": {
+          "type": "number",
+          "titleKey": "schemas.cycles"
+        },
+        "at": {
+          "type": "number",
+          "titleKey": "schemas.at"
+        },
+        "speedHz": {
+          "type": "number",
+          "titleKey": "schemas.speedHz",
+          "x-ui": {
+            "unit": "Hz"
+          }
+        }
+      }
     },
     "dmx/speed-master/*": {
       "type": "object",
@@ -832,21 +1065,6 @@
       "x-ui": {
         "unit": "bpm"
       }
-    },
-    "dmx/universe/*": {
-      "type": "object",
-      "titleKey": "schemas.universe",
-      "properties": {
-        "name": {
-          "type": "string",
-          "default": "",
-          "maxLength": 80,
-          "titleKey": "schemas.name"
-        }
-      },
-      "required": [
-        "name"
-      ]
     },
     "dmx/interface/*": {
       "type": "object",

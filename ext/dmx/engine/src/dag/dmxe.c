@@ -89,7 +89,6 @@ typedef enum {
     OP_MAD,
     OP_GATHER,
     OP_SCATTER,
-    OP_LFO,
     OP_CURVE,
     OP_LERP,
     OP_MAP_LIMIT,
@@ -100,18 +99,12 @@ typedef enum {
     OP_QUANTIZE_16,
     OP_QUANTIZE_24,
     OP_QUANTIZE_8,
-    /* ── Fused opcodes: single-pass kernels for popular chains,
-       accumulating in f64 (DMX delivers post-quantize wire bytes, so
-       sub-ulp differences are invisible after quantize).
-       25 gather+lfo+add+scatter (effect cycle)
-       26 cuelist crossfade + max (HTP blend)
-       27 scale + quantize8       (grand master + wire path)
-       28 lfo + add               (additive wobble) */
+    /* one row of an effect over a selection, in place */
     OP_EFFECT,
-    OP_CUELIST_MAX,
-    OP_SCALE_Q8,
-    OP_LFO_ADD,
-    /* 29 programmer LTP override: dst[i] = val[i] where cov[i] != 0
+    /* ── Fused opcodes: single-pass kernels for popular chains ── */
+    OP_CUELIST_MAX,     /* cuelist crossfade + max (HTP blend) */
+    OP_SCALE_Q8,        /* scale + quantize8 (grand master + wire path) */
+    /* programmer LTP override: dst[i] = val[i] where cov[i] != 0
        (in-place, topmost priority — mirrors the TS engine's coverage
        bitset + value array applied after effects, before grand master) */
     OP_PROG_OVERRIDE,
@@ -363,66 +356,7 @@ static inline void k_prog_override(float *__restrict dst, dmxe_slot_t n,
     }
 }
 
-/* ── Fused kernels ────────────────────────────────────────────────────
-   Single-pass versions of popular chains. Phase/index math is identical
-   to k_lfo; the sample add / crossfade use native float arithmetic —
-   the same f32 precision as every other kernel. (TS keeps these
-   intermediates in f64 only because JS numbers are doubles; with float
-   math the fused results are bit-exact with the unfused chains, and any
-   TS/C difference is sub-ulp, invisible after quantize.) */
-
-static inline void k_effect(float *__restrict dst, dmxe_slot_t n,
-                            const float *__restrict idx,
-                            const float *curves, uint8_t curve_id,
-                            float rate_hz, float offset, float size,
-                            uint64_t time_us, uint64_t start_us)
-{
-    const float cd = (float)(DMXE_CURVE_N - 1);
-    const float *lut = &curves[(unsigned)curve_id * DMXE_CURVE_N];
-    uint64_t dt = (time_us >= start_us) ? (time_us - start_us) : 0u;
-
-    float bp = (float)dt * 1e-6f * rate_hz;
-    bp -= (float)(int)bp;
-
-    float denom = (n <= 1) ? 1.0f : (float)(n - 1);
-    float ps = (n <= 1) ? 0.0f : offset / denom;
-    for (dmxe_slot_t k = 0; k < n; k++) {
-        dmxe_slot_t dst_idx = (dmxe_slot_t)idx[k];
-        float t = bp + (float)k * ps;
-        t -= (float)(int)t;
-        if (t < 0.0f) t += 1.0f;
-
-        int i = (int)(t * cd + 0.5f);
-        float sample = dmxe_clamp01f(size + offset * lut[i]);
-        dst[dst_idx] += sample;
-    }
-}
-
-static inline void k_lfo_add(float *__restrict dst, dmxe_slot_t n,
-                             const float *__restrict base,
-                             const float *curves, uint8_t curve_id,
-                             float rate_hz, float offset, float size,
-                             uint64_t time_us, uint64_t start_us)
-{
-    const float cd = (float)(DMXE_CURVE_N - 1);
-    const float *lut = &curves[(unsigned)curve_id * DMXE_CURVE_N];
-    uint64_t dt = (time_us >= start_us) ? (time_us - start_us) : 0u;
-
-    float bp = (float)dt * 1e-6f * rate_hz;
-    bp -= (float)(int)bp;
-
-    float denom = (n <= 1) ? 1.0f : (float)(n - 1);
-    float ps = (n <= 1) ? 0.0f : offset / denom;
-    for (dmxe_slot_t k = 0; k < n; k++) {
-        float t = bp + (float)k * ps;
-        t -= (float)(int)t;
-        if (t < 0.0f) t += 1.0f;
-
-        int i = (int)(t * cd + 0.5f);
-        float sample = dmxe_clamp01f(size + offset * lut[i]);
-        dst[k] = base[k] + sample;
-    }
-}
+/* ── Fused kernels: single-pass versions of popular chains ─────────── */
 
 static inline void k_cuelist_max(float *__restrict dst, dmxe_slot_t n,
                                  const float *__restrict to_vals,
@@ -471,13 +405,9 @@ __attribute__((always_inline))
 static inline void k_floor_frac(float *__restrict dst, dmxe_slot_t n, const float *__restrict src)
 { for (dmxe_slot_t k = 0; k < n; k++) { float v=src[k]; dst[k]=v-floorf(v); } }
 
-/* ── Procedural effect forms (todo/06) ────────────────────────────────
-   Seeded random-steps + smooth value noise, sampled from the LFO phase.
-   Determinism contract (mirror parity + replay): pure functions of the
-   phase and seed — no state, no wall clock. The u32 hash is exact integer
-   arithmetic in both languages (TS mirrors with Math.imul/>>>0), and every
-   float conversion happens at identical f32 precision on both sides, so
-   C / TS / wasm produce bit-identical samples. */
+/* ── Effects ──────────────────────────────────────────────────────────
+   A form is a pure function of the phase (and the seed): no state, no wall
+   clock, so the browser's copy of the engine draws what the host sends. */
 
 /* murmur3-style u32 finalizer: avalanche one word in ~2.5 multiplies. */
 static inline uint32_t dmxe_hash_u32(uint32_t x)
@@ -499,90 +429,54 @@ static inline uint32_t dmxe_seed_bits(float seed01)
     return (uint32_t)s;
 }
 
-/* Random steps: 8 constant levels per cycle, level_i = U32(seed,i)/2³².
-   Phase spread across fixtures lands them on different steps → a chase. */
-static inline float dmxe_form_random(float t, uint32_t seed)
+/* Lattice point `i` of a seeded sequence of random levels, 0..1. */
+static inline float dmxe_level_at(uint32_t seed, int32_t i)
 {
-    int step = (int)(t * 8.0f);
-    if (step < 0) step = 0;
-    if (step > 7) step = 7;
-    uint32_t h = dmxe_hash_u32(seed ^ (uint32_t)step * 0x9E3779B1u);
-    return (float)h * (1.0f / 4294967296.0f);
+    return (float)dmxe_hash_u32(seed ^ (uint32_t)i * 0x9E3779B1u) * (1.0f / 4294967296.0f);
 }
 
-/* Smooth value noise: 4 hashed lattice corners per cycle, smoothstep-faded
-   between neighbours (no hot-path trig — parity-safe by construction). */
-static inline float dmxe_form_noise(float t, uint32_t seed)
+/* A form at phase t (0 ≤ t < 1) of cycle `turn`. The seeded forms go on from
+   cycle to cycle, the others repeat. */
+static inline float dmxe_form(const float *curves, uint8_t id, float t, int32_t turn,
+                              float swing, float width, uint32_t seed)
 {
-    float x = t * 4.0f;
-    float fi = floorf(x);
-    float fr = x - fi;
-    uint32_t i = (uint32_t)(int)fi;
-    uint32_t g0 = dmxe_hash_u32(seed ^ i * 0x9E3779B1u);
-    uint32_t g1 = dmxe_hash_u32(seed ^ (i + 1u) * 0x9E3779B1u);
-    float a = (float)g0 * (1.0f / 4294967296.0f);
-    float b = (float)g1 * (1.0f / 4294967296.0f);
-    float w = fr * fr * (3.0f - 2.0f * fr);
-    return a + (b - a) * w;
+    if (swing > 0.0f && swing < 1.0f)   /* the first half of the form in `swing` of the cycle */
+        t = (t < swing) ? (0.5f * t / swing) : (0.5f + 0.5f * (t - swing) / (1.0f - swing));
+    if (id == DMXE_CURVE_SQUARE_PWM) return t < width ? 1.0f : 0.0f;
+    if (id == DMXE_CURVE_RANDOM) return dmxe_level_at(seed, turn * 8 + (int32_t)(t * 8.0f));
+    if (id == DMXE_CURVE_NOISE) {
+        float x = t * 4.0f;
+        int32_t i = (int32_t)x;
+        float f = x - (float)i, a = dmxe_level_at(seed, turn * 4 + i), b = dmxe_level_at(seed, turn * 4 + i + 1);
+        return a + (b - a) * (f * f * (3.0f - 2.0f * f));
+    }
+    const float *lut = &curves[(unsigned)id * DMXE_CURVE_N];
+    float x = t * (float)(DMXE_CURVE_N - 1);
+    unsigned i = (unsigned)x;
+    if (i >= DMXE_CURVE_N - 1u) return lut[DMXE_CURVE_N - 1u];
+    return lut[i] + (lut[i + 1] - lut[i]) * (x - (float)i);
 }
 
-/* Pulse wave with live duty cycle (todo/06 slice 2): HIGH over the first
-   `w` fraction of the (swing/bounce-reshaped) phase, LOW after. w = 0.5 is
-   the plain square complemented in phase; both edges stay sample-exact. */
-static inline float dmxe_form_square_pwm(float t, float w)
+/* One row of an effect (dmxe_node_effect): `sel` holds n indices into dst,
+   then n places in the wave. */
+static inline void k_effect(float *__restrict dst, dmxe_slot_t n,
+                            const float *__restrict sel, const float *__restrict p,
+                            const float *curves, uint8_t curve_id)
 {
-    return (t < w) ? 1.0f : 0.0f;
-}
-
-static inline void k_lfo(float *__restrict dst, dmxe_slot_t n,
-                          const float *curves, uint8_t curve_id,
-                          float rate_hz, float offset, float size,
-                          uint64_t time_us, uint64_t start_us,
-                          float swing, float seed01, int bounce, float pwm)
-{
-    const float cd = (float)(DMXE_CURVE_N - 1);
-    /* Procedural forms (random/noise) sample from the phase + seed instead
-       of a LUT; ids are validated < DMXE_N_FORMS by the builders, and chain
-       fusion never folds a procedural LFO into the LUT-only fused kernels. */
-    const unsigned fid = (unsigned)curve_id;
-    const int procedural = (fid >= (unsigned)DMXE_N_CURVES);
-    const float *lut = &curves[(fid < (unsigned)DMXE_N_CURVES ? fid : 0u) * DMXE_CURVE_N];
-    const uint32_t seed = dmxe_seed_bits(seed01);
-    uint64_t dt = (time_us >= start_us) ? (time_us - start_us) : 0u;
-
-    float bp = (float)dt * 1e-6f * rate_hz;
-    bp -= (float)(int)bp;
-
-    float denom = (n <= 1) ? 1.0f : (float)(n - 1);
-    float ps = (n <= 1) ? 0.0f : offset / denom;
+    const float m0 = p[DMXE_FX_MUL], m1 = p[DMXE_FX_MUL_C], a0 = p[DMXE_FX_ADD], a1 = p[DMXE_FX_ADD_C];
+    if (m0 == 1.0f && m1 == 0.0f && a0 == 0.0f && a1 == 0.0f) return;   /* stopped */
+    const float *place = sel + n;
+    const uint32_t seed = dmxe_seed_bits(p[DMXE_FX_SEED]);
     for (dmxe_slot_t k = 0; k < n; k++) {
-        float t = bp + (float)k * ps;
-        t -= (float)(int)t;
-        if (t < 0.0f) t += 1.0f;
-        if (swing > 0.0f && swing < 1.0f) {   /* asymmetric attack (todo/06) */
-            t = (t < swing) ? (0.5f * t / swing)
-                            : (0.5f + 0.5f * (t - swing) / (1.0f - swing));
-        }
-        if (bounce) {               /* reflect each cycle: phase 0→1→0 */
-            float s = 2.0f * t - 1.0f;
-            s = (s < 0.0f) ? -s : s;
-            t = 1.0f - s;
-        }
-
-        float sample;
-        if (procedural) {
-            if (fid == (unsigned)DMXE_CURVE_SQUARE_PWM)
-                sample = dmxe_form_square_pwm(t, pwm);
-            else if (fid == (unsigned)DMXE_CURVE_NOISE)
-                sample = dmxe_form_noise(t, seed);
-            else
-                sample = dmxe_form_random(t, seed);
-        }
-        else {
-            int i = (int)(t * cd + 0.5f);
-            sample = lut[i];
-        }
-        dst[k] = dmxe_clamp01f(size + offset * sample);
+        float t = p[DMXE_FX_PHASE] - p[DMXE_FX_SPREAD] * place[k], whole = floorf(t);
+        t -= whole;
+        if (t >= 1.0f) t = 0.0f;                    /* a tiny negative rounds up */
+        uint32_t own = 0;                           /* every place draws its own levels */
+        if (curve_id >= DMXE_N_CURVES) own = dmxe_hash_u32((uint32_t)(place[k] * 65536.0f));
+        float c = dmxe_form(curves, curve_id, t, (int32_t)(p[DMXE_FX_TURN] + whole),
+                            p[DMXE_FX_SWING], p[DMXE_FX_WIDTH], seed ^ own);
+        float *v = &dst[(dmxe_slot_t)sel[k]];
+        *v = dmxe_clamp01f(*v * (m0 + m1 * c) + a0 + a1 * c);
     }
 }
 
@@ -702,11 +596,12 @@ static uint32_t op_read_ranges(const dmxe_engine_t *e, const op_t *o,
             dmxe_slot_t bs; uint32_t bc;
             if (buf_span_of(e, o->in1, &bs, &bc)) { r[n].start = bs; r[n].count = bc; }
         }
+        if (o->opcode == OP_EFFECT) r[n].count = 2u * o->count;   /* indices, places */
         n++;
     }
     if (o->in2 != DMXE_IDX_NONE) {
         r[n].start = o->in2;
-        r[n].count = o->count;
+        r[n].count = o->opcode == OP_EFFECT ? (dmxe_slot_t)DMXE_FX_PARAMS : o->count;
         n++;
     }
     return n;
@@ -1065,41 +960,11 @@ static void NAME(core_t *c, uint64_t delta_us, float *arena)                  \
             case OP_CUELIST:     k_cuelist(dst, op->count, a, b,                  \
                                              op->curve_id, c->cuelists); break;  \
             case OP_PROG_OVERRIDE: k_prog_override(dst, op->count, a, b); break; \
-            case OP_EFFECT: {                                                   \
-                float rate_hz = b[0];                                           \
-                float offset  = b[1];                                           \
-                float size    = b[2];                                           \
-                uint64_t start_us;                                              \
-                memcpy(&start_us, &b[3], sizeof(uint64_t));                     \
-                k_effect(dst, op->count, a, curves, op->curve_id,               \
-                         rate_hz, offset, size, c->time_us, start_us);          \
-                break;                                                         \
-            }                                                                   \
-            case OP_LFO_ADD: {                                                  \
-                float rate_hz = b[0];                                           \
-                float offset  = b[1];                                           \
-                float size    = b[2];                                           \
-                uint64_t start_us;                                              \
-                memcpy(&start_us, &b[3], sizeof(uint64_t));                     \
-                k_lfo_add(dst, op->count, a, curves, op->curve_id,              \
-                          rate_hz, offset, size, c->time_us, start_us);         \
-                break;                                                         \
-            }                                                                   \
+            case OP_EFFECT: k_effect(dst, op->count, a, b, curves, op->curve_id); break;\
             case OP_CUELIST_MAX: k_cuelist_max(dst, op->count, a, b,            \
                                                  op->curve_id, c->cuelists);    \
                 break;                                                         \
             case OP_SCALE_Q8:  k_scale_q8(dst, op->count, a, b[0]); break;     \
-            case OP_LFO: {                                                       \
-                float rate_hz = b[0];                                           \
-                float offset  = b[1];                                           \
-                float size    = b[2];                                           \
-                uint64_t start_us;                                              \
-                memcpy(&start_us, &b[3], sizeof(uint64_t));                     \
-                k_lfo(dst, op->count, curves, op->curve_id,                     \
-                      rate_hz, offset, size, c->time_us, start_us,              \
-                      b[6], b[7], b[5] != 0.0f, b[8]);                          \
-                break;                                                         \
-            }                                                                   \
             default:                                                            \
                 break;                                                         \
         }                                                                       \
@@ -1578,46 +1443,6 @@ int dmxe_node_lerp(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t a, dmxe_buf_t b,
     return emit(e, &op);
 }
 
-int dmxe_node_lfo_buf(dmxe_engine_t *e, dmxe_buf_t dst, uint32_t count,
-                         uint8_t curve_id, float rate_hz, float offset, float size,
-                         int bounce, float swing, float seed, float pwm_width,
-                         dmxe_buf_t param_buf)
-{
-    if (!e) return -1;
-    if (curve_id >= DMXE_N_FORMS) return fail_soft(e, "bad curve id");
-    if (bad_span(e, dst, count)) return fail_soft(e, "buffer out of range");
-    if (bad_span(e, param_buf, 9)) return fail_soft(e, "param buffer out of range");
-
-    /* 9-float parameter block: rate, offset, size, start_us (8 B), bounce,
-       swing, seed, pwm_width — everything but start_us is live-rewritable. */
-    e->arena[(uint32_t)param_buf + 0] = rate_hz;
-    e->arena[(uint32_t)param_buf + 1] = offset;
-    e->arena[(uint32_t)param_buf + 2] = size;
-    uint64_t start_us = e->core.time_us;
-    memcpy(&e->arena[(uint32_t)param_buf + 3], &start_us, sizeof(uint64_t));
-    e->arena[(uint32_t)param_buf + 5] = bounce ? 1.0f : 0.0f;
-    e->arena[(uint32_t)param_buf + 6] = swing;
-    e->arena[(uint32_t)param_buf + 7] = seed;
-    e->arena[(uint32_t)param_buf + 8] = pwm_width;
-
-    op_t op = mkop(OP_LFO, dst, DMXE_IDX_NONE, param_buf, count);
-    op.curve_id = curve_id;
-    return emit(e, &op);
-}
-
-int dmxe_node_lfo(dmxe_engine_t *e, dmxe_buf_t dst, uint32_t count,
-                  uint8_t curve_id, float rate_hz, float offset, float size)
-{
-    if (!e) return -1;
-    if (curve_id >= DMXE_N_FORMS) return fail_soft(e, "bad curve id");
-    if (bad_span(e, dst, count)) return fail_soft(e, "buffer out of range");
-
-    /* Hidden 9-float parameter block (caller can't reach it). */
-    dmxe_buf_t p = dmxe_buf_alloc(e, 9);
-    if (p == DMXE_INVALID_BUF) return -1;
-    return dmxe_node_lfo_buf(e, dst, count, curve_id, rate_hz, offset, size, 0, 0.0f, 0.0f, 0.5f, p);
-}
-
 int dmxe_node_gather(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t base, dmxe_buf_t idx, uint32_t count)
 {
     if (!e) return -1;
@@ -1679,49 +1504,25 @@ int dmxe_node_quantize_24(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t src, uint
 
 /* ── Fused node builders ──────────────────────────────────────────── */
 
-int dmxe_node_effect(dmxe_engine_t *e, dmxe_buf_t dst_base, dmxe_buf_t idx,
-                     uint32_t count, uint8_t curve_id,
-                     float rate_hz, float offset, float size)
+int dmxe_node_effect(dmxe_engine_t *e, dmxe_buf_t dst_base, dmxe_buf_t sel,
+                     uint32_t count, uint8_t curve_id, dmxe_buf_t params)
 {
     if (!e) return -1;
-    if (curve_id >= DMXE_N_CURVES) return fail_soft(e, "bad curve id");
-    if (bad_span(e, dst_base, 0) || bad_span(e, idx, count))
+    if (curve_id >= DMXE_N_FORMS) return fail_soft(e, "bad curve id");
+    if (bad_span(e, dst_base, 0) || bad_span(e, sel, 2u * count) || bad_span(e, params, DMXE_FX_PARAMS))
         return fail_soft(e, "buffer out of range");
-
-    /* Hidden 5-float parameter block (same layout as dmxe_node_lfo). */
-    dmxe_buf_t p = dmxe_buf_alloc(e, 5);
-    if (p == DMXE_INVALID_BUF) return -1;
-    e->arena[(uint32_t)p + 0] = rate_hz;
-    e->arena[(uint32_t)p + 1] = offset;
-    e->arena[(uint32_t)p + 2] = size;
-    uint64_t start_us = e->core.time_us;
-    memcpy(&e->arena[(uint32_t)p + 3], &start_us, sizeof(uint64_t));
-
-    op_t op = mkop(OP_EFFECT, dst_base, idx, p, count);
+    op_t op = mkop(OP_EFFECT, dst_base, sel, params, count);
     op.curve_id = curve_id;
     return emit(e, &op);
 }
 
-int dmxe_node_lfo_add(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t base,
-                      uint32_t count, uint8_t curve_id,
-                      float rate_hz, float offset, float size)
+float dmxe_form_at(const dmxe_engine_t *e, uint8_t curve_id, float t,
+                   float swing, float width, float seed)
 {
-    if (!e) return -1;
-    if (curve_id >= DMXE_N_CURVES) return fail_soft(e, "bad curve id");
-    if (bad_span(e, dst, count) || bad_span(e, base, count))
-        return fail_soft(e, "buffer out of range");
-
-    dmxe_buf_t p = dmxe_buf_alloc(e, 5);
-    if (p == DMXE_INVALID_BUF) return -1;
-    e->arena[(uint32_t)p + 0] = rate_hz;
-    e->arena[(uint32_t)p + 1] = offset;
-    e->arena[(uint32_t)p + 2] = size;
-    uint64_t start_us = e->core.time_us;
-    memcpy(&e->arena[(uint32_t)p + 3], &start_us, sizeof(uint64_t));
-
-    op_t op = mkop(OP_LFO_ADD, dst, base, p, count);
-    op.curve_id = curve_id;
-    return emit(e, &op);
+    if (!e || curve_id >= DMXE_N_FORMS) return 0.0f;
+    if (!(t > 0.0f)) t = 0.0f;
+    return dmxe_form(e->core.curves, curve_id, t < 1.0f ? t : 0.99999994f, 0, swing, width,
+                     dmxe_seed_bits(seed) ^ dmxe_hash_u32(0));
 }
 
 int dmxe_node_cuelist_max(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t from,
@@ -1761,24 +1562,20 @@ int dmxe_node_scale_quantize_8(dmxe_engine_t *e, dmxe_buf_t wire, dmxe_buf_t src
 /* ── Chain fusion ────────────────────────────────────────────────────
    Rewrites popular chains into the fused opcodes of the core:
 
-     gather(g,dmx,idx) + lfo(l,_,p) + add(g,g,l) + scatter(dmx,g,idx)
-         → OP_EFFECT (one pass, scratch g/l disappear)
-     lfo(l,_,p) + add(dst,base,l)                  → OP_LFO_ADD
      cuelist(scr,to,from,cl) + max(dst,dst,scr)    → OP_CUELIST_MAX
      scale(x,src,gm) + quantize8(wire,x)           → OP_SCALE_Q8
 
    Runs on the DAG-sorted program (dependency level order), so the fused
-   op replaces the chain's LAST op (scatter / max / quantize8 / add) —
+   op replaces the chain's LAST op (max / quantize8) —
    same reads and writes at that position, plus the chain-private scratch
-   buffers (g, l, scr, scaled intermediate) which are verified unused
+   buffers (scr, scaled intermediate) which are verified unused
    elsewhere. Fused kernels accumulate in f64; post-quantize wire bytes
    match the unfused chains within 1 LSB. In-place compaction; returns the
    new length (== n unchanged when fusion is not possible / on OOM).
 
-   Producer searches use a per-pass hash table keyed by the exact chain
-   fields (role, out, count, in1, in2) instead of backward scans, and
-   scratch privacy is checked against per-buffer read/write refcounts
-   instead of rescanning all n ops. Both passes are amortized O(n). */
+   Producer searches use a hash table keyed by (role, out, count) instead
+   of backward scans, and scratch privacy is checked against per-buffer
+   read/write refcounts instead of rescanning all n ops: amortized O(n). */
 
 static int op_reads(const op_t *o, dmxe_slot_t start, dmxe_slot_t count)
 {
@@ -1912,9 +1709,6 @@ static int scratch_private_buf(const dmxe_engine_t *e, const op_t *ops,
 
 enum {
     PROD_NONE = 0,
-    PROD_ADD,
-    PROD_GATHER,
-    PROD_LFO,
     PROD_CUELIST,
     PROD_SCALE,
 };
@@ -1928,26 +1722,10 @@ typedef struct {
 static uint8_t prod_role(const op_t *o)
 {
     switch (o->opcode) {
-    case OP_ADD:     return PROD_ADD;
-    case OP_GATHER:  return PROD_GATHER;
-    case OP_LFO:     return (o->curve_id < DMXE_N_CURVES) ? PROD_LFO : PROD_NONE;
     case OP_CUELIST: return PROD_CUELIST;
     case OP_SCALE:   return PROD_SCALE;
     default:         return PROD_NONE;
     }
-}
-
-/* Fields that identify a producer for a role. Irrelevant fields are 0
-   so insertion and lookup hash exactly the same key. */
-static void prod_key(const op_t *o, uint8_t role, dmxe_slot_t *out,
-                     uint32_t *count, dmxe_slot_t *in1, dmxe_slot_t *in2)
-{
-    *out = o->out;
-    *count = o->count;
-    *in1 = 0;
-    *in2 = 0;
-    if (role == PROD_ADD || role == PROD_GATHER) *in1 = o->in1;
-    if (role == PROD_GATHER) *in2 = o->in2;
 }
 
 static inline uint64_t mix64(uint64_t x)
@@ -1958,14 +1736,12 @@ static inline uint64_t mix64(uint64_t x)
     return x;
 }
 
-static uint32_t prod_hash(uint8_t role, dmxe_slot_t out, uint32_t count,
-                          dmxe_slot_t in1, dmxe_slot_t in2)
+/* A producer is identified by its role and what it writes. */
+static uint32_t prod_hash(uint8_t role, dmxe_slot_t out, uint32_t count)
 {
     uint64_t h = 0x9E3779B97F4A7C15ull ^ role;
     h = mix64(h ^ out);
     h = mix64(h ^ count);
-    h = mix64(h ^ in1);
-    h = mix64(h ^ in2);
     return (uint32_t)h;
 }
 
@@ -2000,10 +1776,7 @@ static void prod_insert(prod_tab_t *t, const op_t *ops, uint32_t i)
 {
     uint8_t role = prod_role(&ops[i]);
     if (role == PROD_NONE) return;
-    dmxe_slot_t out, in1, in2;
-    uint32_t count;
-    prod_key(&ops[i], role, &out, &count, &in1, &in2);
-    uint32_t h = prod_hash(role, out, count, in1, in2) & t->mask;
+    uint32_t h = prod_hash(role, ops[i].out, ops[i].count) & t->mask;
     t->next[i] = t->heads[h];
     t->heads[h] = (int32_t)i;
 }
@@ -2012,10 +1785,9 @@ static void prod_insert(prod_tab_t *t, const op_t *ops, uint32_t i)
    entries are unlinked as they are encountered (each op is unlinked at
    most once per pass, so the total walk is amortized O(n)). */
 static int32_t prod_find(prod_tab_t *t, const op_t *ops, const uint8_t *used,
-                         uint8_t role, dmxe_slot_t out, uint32_t count,
-                         dmxe_slot_t in1, dmxe_slot_t in2, uint32_t limit)
+                         uint8_t role, dmxe_slot_t out, uint32_t count, uint32_t limit)
 {
-    uint32_t h = prod_hash(role, out, count, in1, in2) & t->mask;
+    uint32_t h = prod_hash(role, out, count) & t->mask;
     int32_t prev = -1;
     int32_t cur = t->heads[h];
     while (cur >= 0) {
@@ -2028,14 +1800,7 @@ static int32_t prod_find(prod_tab_t *t, const op_t *ops, const uint8_t *used,
         }
         if ((uint32_t)cur < limit) {
             const op_t *o = &ops[cur];
-            uint8_t r = prod_role(o);
-            if (r == role) {
-                dmxe_slot_t oo, oi1, oi2;
-                uint32_t oc;
-                prod_key(o, r, &oo, &oc, &oi1, &oi2);
-                if (oo == out && oc == count && oi1 == in1 && oi2 == in2)
-                    return cur;
-            }
+            if (prod_role(o) == role && o->out == out && o->count == count) return cur;
         }
         prev = cur;
         cur = nxt;
@@ -2146,57 +1911,6 @@ static uint32_t fuse_chains(dmxe_engine_t *e, op_t *ops, uint32_t n)
 
     uint32_t nfused = 0;
 
-    /* Pass 1 — effect cycles (anchored at the scatter; must run before
-       lfo_add so a chain add isn't half-fused). */
-    prod_tab_reset(&tab);
-    for (uint32_t i = 0; i < n; i++) {
-        const op_t *s = &ops[i];
-        if (!used[i] && s->opcode == OP_SCATTER) {
-            dmxe_slot_t c = s->count;
-
-            /* add(g, g, l) */
-            int32_t ai = prod_find(&tab, ops, used, PROD_ADD,
-                                   s->in1, c, s->in1, 0, i);
-            if (ai >= 0) {
-                const op_t *add = &ops[ai];
-                dmxe_slot_t l = add->in2;
-
-                /* gather(g, dmx, idx) */
-                int32_t gi = prod_find(&tab, ops, used, PROD_GATHER,
-                                       s->in1, c, s->out, s->in2, (uint32_t)ai);
-                if (gi >= 0) {
-                    /* lfo(l, _, params) — LUT forms only: the fused
-                       kernels have no procedural sampling. */
-                    int32_t li = prod_find(&tab, ops, used, PROD_LFO,
-                                           l, c, 0, 0, (uint32_t)ai);
-                    if (li >= 0) {
-                        const op_t *lfo = &ops[li];
-                        uint32_t skip[4] = { (uint32_t)gi, (uint32_t)li,
-                                             (uint32_t)ai, i };
-                        int ok = have_counts
-                            ? (scratch_private_buf(e, ops, n, s->in1, c, skip, 4, rc, wc) &&
-                               scratch_private_buf(e, ops, n, l, c, skip, 4, rc, wc))
-                            : (scratch_private_scan(ops, n, s->in1, c, skip, 4) &&
-                               scratch_private_scan(ops, n, l, c, skip, 4));
-                        if (ok) {
-                            op_t f;
-                            memset(&f, 0, sizeof(f));
-                            f.opcode = OP_EFFECT;
-                            f.out = s->out; f.in1 = s->in2; f.in2 = lfo->in2;
-                            f.count = c;
-                            f.curve_id = lfo->curve_id;
-                            fused_ops[nfused++] = f;
-                            anchor[i] = (int32_t)(nfused - 1);
-                            used[gi] = used[li] = used[ai] = used[i] = 1;
-                        }
-                    }
-                }
-            }
-        }
-        prod_insert(&tab, ops, i);
-    }
-
-    /* Pass 2 — cuelist+max, scale+quantize8, lfo+add. */
     prod_tab_reset(&tab);
     for (uint32_t i = 0; i < n; i++) {
         if (!used[i]) {
@@ -2205,8 +1919,7 @@ static uint32_t fuse_chains(dmxe_engine_t *e, op_t *ops, uint32_t n)
             int fused_here = 0;
 
             if (o->opcode == OP_MAX) {
-                int32_t ci = prod_find(&tab, ops, used, PROD_CUELIST,
-                                       o->in2, c, 0, 0, i);
+                int32_t ci = prod_find(&tab, ops, used, PROD_CUELIST, o->in2, c, i);
                 if (ci >= 0) {
                     const op_t *cl = &ops[ci];
                     uint32_t skip[2] = { (uint32_t)ci, i };
@@ -2228,8 +1941,7 @@ static uint32_t fuse_chains(dmxe_engine_t *e, op_t *ops, uint32_t n)
             }
 
             if (!fused_here && o->opcode == OP_QUANTIZE_8) {
-                int32_t si = prod_find(&tab, ops, used, PROD_SCALE,
-                                       o->in1, c, 0, 0, i);
+                int32_t si = prod_find(&tab, ops, used, PROD_SCALE, o->in1, c, i);
                 if (si >= 0) {
                     const op_t *sc = &ops[si];
                     /* The fused op reads sc.in1 at the quantizer's
@@ -2265,29 +1977,6 @@ static uint32_t fuse_chains(dmxe_engine_t *e, op_t *ops, uint32_t n)
                         fused_ops[nfused++] = f;
                         anchor[i] = (int32_t)(nfused - 1);
                         used[si] = used[i] = 1;
-                        fused_here = 1;
-                    }
-                }
-            }
-
-            if (!fused_here && o->opcode == OP_ADD && o->in1 != o->in2) {
-                int32_t li = prod_find(&tab, ops, used, PROD_LFO,
-                                       o->in2, c, 0, 0, i);
-                if (li >= 0) {
-                    const op_t *lfo = &ops[li];
-                    uint32_t skip[2] = { (uint32_t)li, i };
-                    int ok = have_counts
-                        ? scratch_private_buf(e, ops, n, lfo->out, c, skip, 2, rc, wc)
-                        : scratch_private_scan(ops, n, lfo->out, c, skip, 2);
-                    if (ok) {
-                        op_t f;
-                        memset(&f, 0, sizeof(f));
-                        f.opcode = OP_LFO_ADD;
-                        f.out = o->out; f.in1 = o->in1; f.in2 = lfo->in2;
-                        f.count = c; f.curve_id = lfo->curve_id;
-                        fused_ops[nfused++] = f;
-                        anchor[i] = (int32_t)(nfused - 1);
-                        used[li] = used[i] = 1;
                     }
                 }
             }

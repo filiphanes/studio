@@ -6,7 +6,7 @@
 import { deref, emptyValue, isReadOnly } from '@studio/schema-registry';
 import * as schemas from '@studio/schemas';
 import { executeCommand, suggest } from './command.js';
-import { channelsOf, cueKey, fmtCue, get, list, progKey, recordKey } from './model.js';
+import { cueKey, fmtCue, get, list, recordKey } from './model.js';
 import { nextCueId, prevCueId } from './sequencer.js';
 import { paint } from './thumbs.js';
 import { isObj } from '@studio/util';
@@ -30,14 +30,10 @@ const CSS = `
 .dmx-cmd-msg { font:11px/1.35 var(--mono); padding:3px 8px; white-space:pre-wrap; color:var(--text-dim); }
 .dmx-cmd-msg:empty { display:none; }
 .dmx-cmd-msg.err { color:var(--err-text, var(--err)); }
-/* object views (lib/objects.js): tiles and tables from the kit (.sc-tiles, .sc-tbl row states); sections run edge to edge */
+/* object views (lib/objects.js): tiles and tables from the kit (.sc-tiles, .sc-tbl row states) */
 .dmx-objs { flex:1; min-height:0; display:flex; flex-direction:column; }
 .dmx-objs > .sc-tbl.fill { flex:1; height:auto; }
 .dmx-objs .sc-tiles.swipe .sc-tile { touch-action:none; }
-.dmx-objs .sc-sec { padding:0; }
-.dmx-objs .sc-sec > .sc-sec-h { margin:0; padding:4px 6px; }
-.dmx-objs .sc-sec > .sc-empty { padding:4px 6px; }
-.dmx-objs .sc-scroll > .sc-tbl + .sc-sec, .dmx-objs .sc-scroll > .sc-empty + .sc-sec { border-top:1px solid var(--border); }
 .dmx-thumb-cell { display:block; width:100%; height:18px; }
 .dmx-warn { color:var(--warn); }
 .dmx-fader-cell { display:block; width:100%; }
@@ -187,6 +183,7 @@ export function dmxSelection(ctx, show) {
 export function playback(ctx, show) {
   const take = (cl, cue) => ctx.kv.write(`dmx/cuelist/${cl}/current`, cue);
   const run = (id, arg) => ctx.backend.online && ctx.commands.run(id, arg);
+  const program = programmerWriter(ctx);
   return {
     take,
     go(cl) {
@@ -205,7 +202,7 @@ export function playback(ctx, show) {
     /** Clear the whole programmer. */
     release() {
       if (run('dmx.release')) return;
-      for (const k of show.model.live.programmer.keys()) ctx.kv.write(`dmx/programmer/${k}`, undefined);
+      program([...show.model.live.programmer.keys()].map((k) => [k, null]));
     },
     blackout(on) {
       ctx.kv.write('dmx/blackout', !!on);
@@ -213,9 +210,32 @@ export function playback(ctx, show) {
   };
 }
 
-/** Programmer values: a fast parameter per fixture/sub/channel type (latest wins); deleting releases. */
-export const progSet = (ctx, f, s, ct, v) => ctx.kv.write(progKey(f, s, ct), Math.min(1, Math.max(0, v)), { latest: true });
-export const progRelease = (ctx, f, s, ct) => ctx.kv.write(progKey(f, s, ct), undefined);
+/**
+ * Programmer values, however many, as one request (dmx/@program): program([[progKey, 0..1 or null to release],
+ * …]). While one is on its way the next ones gather, the newest value of a channel counting, so a
+ * fader dragged over the whole rig has one request in flight. It is taken whole or refused whole, with one message.
+ */
+export function programmerWriter(ctx) {
+  let waiting = new Map();
+  let sending = false;
+  return async (values) => {
+    for (const [key, v] of values) waiting.set(key, v == null ? null : Math.min(1, Math.max(0, v)));
+    if (sending) return;
+    sending = true;
+    try {
+      while (waiting.size) {
+        const batch = Object.fromEntries(waiting);
+        waiting = new Map();
+        await ctx.bus.request('dmx/@program', { values: batch });
+      }
+    } catch (err) {
+      waiting = new Map();
+      ctx.toast(ctx.t('programmer.failed', { error: err.message }), 'error');
+    } finally {
+      sending = false;
+    }
+  };
+}
 
 /** Write a whole record; a record this client has not seen yet is created (refused if it appeared meanwhile). */
 export function putRecord(ctx, key, value) {
@@ -242,7 +262,7 @@ export function commandApi(ctx, show, sel) {
     wire: (u) => show.wire(u),
     goTarget: () => show.goTarget,
     setGoTarget: (id) => (show.goTarget = id),
-    set: (key, value) => ctx.kv.write(key, value, { latest: true }),
+    program: programmerWriter(ctx),
     put: (key, value) => ctx.kv.write(key, value),
     remove: (key) => ctx.kv.write(key, undefined),
     go: pb.go,
@@ -395,7 +415,9 @@ export function withRefs(schema, model, baseT) {
         names.set(k, label(model, ref, id));
         labels[id] = k;
       }
-      return { ...node, enum: ids, 'x-ui': { ...node['x-ui'], widget: 'select', labels } };
+      const none = node['x-ui'].none; // the text of 0, where a record may name none
+      if (none) labels[0] = none;
+      return { ...node, enum: none ? [0, ...ids] : ids, 'x-ui': { ...node['x-ui'], widget: 'select', labels } };
     }
     return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, map(v)]));
   };
@@ -425,7 +447,7 @@ export const fieldEdit = (ctx, model, key, record, prop) =>
 export function fieldText(t, model, schema, root, value) {
   const s = deref(schema, root);
   if (value == null || value === '') return '';
-  if (s['x-ui']?.ref) return label(model, s['x-ui'].ref, value);
+  if (s['x-ui']?.ref) return s['x-ui'].none && !value ? t(s['x-ui'].none) : label(model, s['x-ui'].ref, value);
   if (Array.isArray(s.enum)) return s['x-ui']?.labels?.[value] ? t(s['x-ui'].labels[value]) : s.titleKey ? t(`${s.titleKey}.${value}`) : String(value);
   if (s.type === 'boolean') return value ? '✓' : '';
   if (s.type === 'array') return String(value.length ?? 0);
@@ -495,13 +517,12 @@ export function newRecord(model, kind, id, t) {
     case 'group':
       return { name, lines: [] };
     case 'preset':
-      return { name, scope: 'subfixture', values: [] };
+      return { name, values: [] };
     case 'cuelist':
       return { name, mode: 'normal', tracking: 'none', fadeSec: 1, offFadeSec: 1, tcEnabled: false, tcOffset: 0 };
     case 'effect':
-      return { name, speedHz: 1, rows: [] };
+      return { name, master: 0, speedHz: 0.5, rows: [] };
     case 'speed-master':
-    case 'universe':
       return { name };
     case 'interface':
       return { name, enabled: false, protocol: 'artnet', host: '2.255.255.255', port: 6454, net: 0, subnet: 0, artUniverse: Math.max(0, id - 1) % 16, universe: id };
@@ -509,16 +530,15 @@ export function newRecord(model, kind, id, t) {
   return { name };
 }
 
-/** A cue record from a cuelist's defaults. */
-export const newCue = (model, cl, values = [], name = '') => ({ name, fadeSec: get(model, 'cuelist', cl)?.fadeSec ?? 1, delaySec: 0, autoFollowSec: 0, timeSec: 0, values });
+/** A cue record from a cuelist's defaults and what it stores (model.js cueContent). */
+export const newCue = (model, cl, { values, effects }, name = '') => ({ name, fadeSec: get(model, 'cuelist', cl)?.fadeSec ?? 1, delaySec: 0, autoFollowSec: 0, timeSec: 0, values, effects });
 
 export { nextCueId, prevCueId };
 
 /**
  * A new item of a record's list, ready to be written: the schema's defaults plus a real reference in every
  * `x-ui.ref` field (the lowest-numbered record of that kind), since a reference has no static default and an item
- * without one is refused. A fixture type's channel takes the next free DMX channel; a preset or cue value takes the
- * first fixture and one of its channels. `{ item }`, or `{ missing: <kind> }` when no record of a needed kind exists.
+ * without one is refused. A fixture type's channel takes the next free DMX channel. `{ item }`, or `{ missing: <kind> }` when no record of a needed kind exists.
  */
 export function newListItem(model, listKey, itemSchema, root, current = []) {
   const item = emptyValue(itemSchema, root);
@@ -533,10 +553,6 @@ export function newListItem(model, listKey, itemSchema, root, current = []) {
   if (listKey === 'channels' && 'dmxChannel' in props) {
     const end = current.reduce((m, c) => Math.max(m, (Number(c?.dmxChannel) || 0) + (c?.res === '16bit' ? 1 : 0)), 0);
     item.dmxChannel = Math.min(512, end + 1);
-  }
-  if (listKey === 'values' && 'fixtureId' in props) {
-    const ch = channelsOf(model, item.fixtureId)[0];
-    if (ch) Object.assign(item, { channelType: ch.channelType, subId: ch.subId ?? 0 });
   }
   return { item };
 }

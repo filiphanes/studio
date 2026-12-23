@@ -1,10 +1,15 @@
-/* commands.c — set/dmx/<key> and dmx/@command/<id> (see host.h). Show
+/* commands.c — set/dmx/<key>, dmx/@program and dmx/@command/<id> (see host.h). Show
  * files and GDTF import are the dmx-files extension's, not the engine's.
  *
  * A set request (docs/MESH.md "Rule 1") carries the value as its payload
  * (none: null), `delete`, `merge`, `create` or `lead` as selector
  * parameters; the reply is { ok, value, revision } with the value as
  * applied, or the refusal { message, code }.
+ *
+ * dmx/@program sets and releases many programmer values in one request (a
+ * preset recalled, a colour on every cell of the rig): { values: { "<fixture>/
+ * <sub>/<channelType>": 0..1 or null } } → { count }, or one refusal and
+ * nothing changed.
  *
  * Commands write parameters like any client: go/back/off write
  * dmx/cuelist/<id>/current, blackout writes dmx/blackout, release deletes
@@ -123,12 +128,7 @@ static void cmd_step(result_t *r, yyjson_val *arg, int dir)
 static void cmd_release(result_t *r)
 {
     if (r->check) return;
-    char **keys;
-    int n = kv_keys("dmx/programmer/", &keys);
-    for (int i = 0; i < n; i++) rec_remove(keys[i]);
-    kv_free_keys(keys, n);
-    char err[200];
-    if (tree_delete(H.tree, "/programmer", err, sizeof err) < 0) fail(r, "failed", "%s", err);
+    rec_program_clear();
 }
 
 static void cmd_blackout(result_t *r, yyjson_val *arg)
@@ -173,6 +173,19 @@ static const char *unknown_param(const char *params, const char *const *allowed,
         if (*p) p++;
     }
     return NULL;
+}
+
+static void program(result_t *r, const char *params, yyjson_val *arg)
+{
+    static const char *const none[] = { NULL };
+    char bad[64];
+    if (unknown_param(params, none, bad, sizeof bad)) return fail(r, "unsupported", "dmx/@program takes no parameter \"%s\"", bad);
+    int count;
+    const char *code = rec_program(arg ? yyjson_obj_get(arg, "values") : NULL, &count, r->message, sizeof r->message);
+    if (code) { r->code = code; return; }
+    char json[40];
+    snprintf(json, sizeof json, "{\"count\":%d}", count);
+    r->reply = strdup(json);
 }
 
 /* A set request (docs/MESH.md "Rule 1"): `delete`, `merge` (the payload is
@@ -310,7 +323,8 @@ void cmd_handle(const char *key, const char *params, const char *payload, size_t
         else if (!strcmp(id, "release")) cmd_release(&r);
         else if (!strcmp(id, "blackout")) cmd_blackout(&r, arg);
         else fail(&r, "not-found", "%s: no such command", key);
-    } else fail(&r, "not-found", "%s: not served", key);
+    } else if (!strcmp(key, "dmx/@program")) program(&r, params, arg);
+    else fail(&r, "not-found", "%s: not served", key);
     if (checked) yyjson_doc_free(checked);
 done:
     if (in) yyjson_doc_free(in);

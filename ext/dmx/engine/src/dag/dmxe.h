@@ -12,11 +12,11 @@
  *
  *     dmxe_engine_t *e = dmxe_engine_create(4096, 128);
  *     dmxe_buf_t base = dmxe_buf_alloc(e, 8);
- *     dmxe_buf_t lfo  = dmxe_buf_alloc(e, 8);
+ *     dmxe_buf_t k    = dmxe_buf_alloc(e, 1);
  *     dmxe_buf_t dmx  = dmxe_buf_alloc(e, 8);
  *     dmxe_buf_fill(e, base, 0.25f, 8);
- *     dmxe_node_lfo(e, lfo, 8, DMXE_CURVE_SINE, 1.0f, 0.5f, 0.25f);
- *     dmxe_node_add(e, dmx, base, lfo, 8);
+ *     dmxe_buf_fill(e, k, 0.5f, 1);          // live: rewrite it any time
+ *     dmxe_node_scale(e, dmx, base, k, 8);
  *     dmxe_compile(e);
  *     for (;;) dmxe_tick(e, 22727);          // 44 Hz
  *
@@ -57,28 +57,22 @@ typedef uint32_t dmxe_buf_t;
  * size the arena exactly (dmx_show_compile's estimate). */
 #define DMXE_BUF_ALIGN      8u
 
-/* Effect waveform forms (todo/06). Ids 0..DMXE_N_CURVES-1 are LUT-backed
- * (1024-entry tables, see dmxe_curve_set / core_init_curves); the rest are
- * PROCEDURAL — sampled per tick from the phase (plus a live seed/width),
- * not from a table, so they stay deterministic and byte-parity across
- * C/TS/wasm (same integer hash both sides).
+/* Effect forms: what one cycle looks like, 0..1. Ids 0..DMXE_N_CURVES-1 are
+ * tables of 1024 points (dmxe_curve_set / core_init_curves), read with linear
+ * interpolation; the rest are computed. All are pure functions of the phase and
+ * the seed, so C and wasm give the same samples.
  *
- *   cosine     0.5 + 0.5*cos(2πt)          (starts high, sine's mirror)
+ *   sine       0.5 - 0.5*cos(2πt)          (starts low)
+ *   cosine     0.5 + 0.5*cos(2πt)          (starts high)
  *   ramp_down  1 - t                        (falling sawtooth)
  *   ease       smootherstep t³(6t²-15t+10)  (S-curve ease-in-out)
- *   bounce     1 - (2t-1)²                  (parabolic ping-pong arc)
- *   random     seeded random steps: 8 levels per cycle from a u32 hash of
- *              (seed, step) — chase-like when the row's phase offset
- *              spreads fixtures across steps
- *   noise      seeded smooth value noise: 4 lattice points per cycle,
- *              smoothstep-interpolated between hashed corners
- *   square_pwm pulse wave with live duty cycle: HIGH over the first
- *              `width` of each cycle, LOW after (width 0.5 = plain square
- *              complemented in phase; width is arena[param_buf+8])
+ *   bounce     1 - (2t-1)²                  (parabolic arc)
+ *   random     8 seeded levels per cycle, in steps
+ *   noise      4 seeded levels per cycle, smoothstep between them
+ *   square_pwm HIGH over the first `width` of the cycle, LOW after
  *
- * Only OP_LFO (dmxe_node_lfo/_buf) accepts the procedural ids; the static
- * curve op and the fused kernels stay LUT-only (chain fusion skips
- * procedural LFOs so the fused kernels never see them). */
+ * Every place in the wave draws its own random and noise levels, and they go
+ * on from cycle to cycle. The static curve op takes the table forms only. */
 enum {
     DMXE_CURVE_LINEAR   = 0,
     DMXE_CURVE_SMOOTH   = 1,
@@ -148,28 +142,29 @@ int dmxe_node_gamma     (dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t src, float
 int dmxe_node_curve     (dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t src, uint32_t count, uint8_t curve_id);
 int dmxe_node_lerp      (dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t a, dmxe_buf_t b, uint32_t count, float t);
 
-/* LFO: dst[k] = clamp01(size + offset * curve_lut[phase_k]).
-   phase advances at rate_hz from engine start; successive elements are
-   phase-spread by offset/(count-1) (see OP_S_LFO in c/simd). */
-int dmxe_node_lfo       (dmxe_engine_t *e, dmxe_buf_t dst, uint32_t count,
-                         uint8_t curve_id, float rate_hz, float offset, float size);
-/* Same as dmxe_node_lfo but writes the hidden 9-float parameter block
-   (rate, offset, size, start_us, bounce, swing, seed, pwm_width) into a
-   CALLER-ALLOCATED buffer `param_buf` (dmxe_buf_alloc(e,9)) and emits the op
-   against it. Holding `param_buf` lets a host rewrite rate/offset/size/swing/
-   seed/pwm_width live between ticks (the interpreter re-reads
-   arena[param_buf+0..2] and +5..8 every tick) WITHOUT recompiling the graph.
-   start_us (arena[param_buf+3..4]) is stamped at emit time; leave it alone.
-   `bounce` (arena[param_buf+5], 0/1) reflects the phase every cycle (0→1→0,
-   ping-pong) instead of wrapping. `swing` (0..1) skews the phase so the
-   waveform attacks over `swing` of the cycle and releases over the rest
-   (0 = symmetric 50% duty); `seed` (0..1) drives the procedural random/noise
-   forms; `pwm_width` (0..1) is the square_pwm duty cycle (ignored by the
-   other forms). */
-int dmxe_node_lfo_buf   (dmxe_engine_t *e, dmxe_buf_t dst, uint32_t count,
-                         uint8_t curve_id, float rate_hz, float offset, float size,
-                         int bounce, float swing, float seed, float pwm_width,
-                         dmxe_buf_t param_buf);
+/* One row of an effect, in place over a selection. For each k < count, with
+   c = the form at phase PHASE - SPREAD * place[k]:
+
+     v = dst_base[index[k]]
+     dst_base[index[k]] = clamp01(v * (MUL + MUL_C * c) + ADD + ADD_C * c)
+
+   `sel` holds the count indices followed by the count places (0..1) in the
+   wave; `params` is a block of DMXE_FX_PARAMS floats the caller owns and
+   rewrites between ticks: it advances PHASE (0..1) and TURN (whole cycles,
+   for the seeded forms) itself. MUL 1 and the other three 0 leave dst alone. */
+enum {
+    DMXE_FX_PHASE = 0, DMXE_FX_TURN, DMXE_FX_SPREAD,
+    DMXE_FX_SWING,      /* the first half of the form in this share of the cycle, 0 = off */
+    DMXE_FX_WIDTH,      /* square_pwm: the HIGH share */
+    DMXE_FX_SEED,       /* random, noise: 0..1 */
+    DMXE_FX_MUL, DMXE_FX_MUL_C, DMXE_FX_ADD, DMXE_FX_ADD_C,
+    DMXE_FX_PARAMS
+};
+int dmxe_node_effect    (dmxe_engine_t *e, dmxe_buf_t dst_base, dmxe_buf_t sel,
+                         uint32_t count, uint8_t curve_id, dmxe_buf_t params);
+/* A form at phase t (0..1) of the first cycle, at place 0. */
+float dmxe_form_at      (const dmxe_engine_t *e, uint8_t curve_id, float t,
+                         float swing, float width, float seed);
 
 /* Gather/scatter through a float index vector (fixture selections).
    NOTE: like c/simd, the DAG scheduler reasons about [ptr, ptr+count)
@@ -201,20 +196,7 @@ int dmxe_node_quantize_8 (dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t src, uint
 int dmxe_node_quantize_16(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t src, uint32_t count);
 int dmxe_node_quantize_24(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t src, uint32_t count);
 
-/* ── Fused node builders (mirror ts/dag/dmxe.ts; single-pass kernels,
-   f64 accumulation inside — wire bytes after quantize match the unfused
-   chains within 1 LSB) ────────────────────────────────────────────── */
-
-/* One-pass effect: dst[idx[k]] += lfo_sample(k). Equivalent to
-   gather + lfo + add + scatter on private scratch buffers. */
-int dmxe_node_effect(dmxe_engine_t *e, dmxe_buf_t dst_base, dmxe_buf_t idx,
-                     uint32_t count, uint8_t curve_id,
-                     float rate_hz, float offset, float size);
-
-/* One-pass additive wobble: dst[k] = base[k] + lfo_sample(k). */
-int dmxe_node_lfo_add(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t base,
-                      uint32_t count, uint8_t curve_id,
-                      float rate_hz, float offset, float size);
+/* ── Fused node builders: single-pass kernels ─────────────────────── */
 
 /* One-pass cuelist crossfade + HTP blend: dst = max(dst, from+(to-from)*t).
    Operand order mirrors dmxe_node_cuelist (in1 = to, in2 = from). */
@@ -228,7 +210,7 @@ int dmxe_node_scale_quantize_8(dmxe_engine_t *e, dmxe_buf_t wire, dmxe_buf_t src
 
 /* ── Compile & run ─────────────────────────────────────────────────
    dmxe_compile DAG-sorts by dependency level, auto-fuses popular chains
-   (gather+lfo+add+scatter, lfo+add, cuelist+max, scale+quantize8),
+   (cuelist+max, scale+quantize8),
    fuses adjacent contiguous same-op nodes, picks 16/32-bit op packing,
    and loads the SIMD core. dmxe_compile_ex(e, 0) skips the chain fusion
    (byte-identical op sequences to pre-fusion graphs). dmxe_tick calls it

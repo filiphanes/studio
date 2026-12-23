@@ -19,16 +19,21 @@
  *     tile(r) → { label?, sub?, thumb?, img?, state?, title? },  onTile(r, e),  swipe: { base(), select(ids) },
  *     selected(r), rowClass(r), onRow(r, e), rowVersion(r) (derived columns), menu(r) → items,
  *     fields: [field order], hide: [fields], hidden: [columns off by default], cells: { field: column overrides },
- *     columns(api) → extra columns,  below(api) → [{ el, render }] (sections under the table),
- *     add() | false, addTitle, duplicate(r), remove(r),  header(api) (controls between the spacer and ＋),
+ *     columns(api) → extra columns,
+ *     add(anchor, event) | false, addTitle, duplicate(r), remove(r),  header(api) (controls between the spacer and ＋; a function it
+ *     returns runs with every render),
  *     readout(rows) → header text, watch: [kinds whose changes re-render], empty: [text, hint], banner: text,
  *     pick(r) (edit in the Inspector; default: select the record)
  *   })) → api { ctx, t, h, show, model, sel, kind, render(), view }   (`configure(api)` returns the spec)
  *
- * `objectSection(api, spec)` is the same table as a compact Section with its own ＋ (channel types under fixture
- * types, speed masters under effects). Nothing here keeps state outside the panel's closure.
+ * A panel of several kinds (Types) returns a list of specs: it shows one at a time, chosen by a toggle in the header
+ * (`title`, `hint`: the option's label and tooltip; remembered per panel in `ctx.state.kind`), and ＋ adds that kind.
+ * Each kind has its own views; the banner is the first spec's.
+ *
+ * Nothing here keeps state outside the panel's closure.
  */
 import { createTable } from '@studio/table';
+import { segmented } from '@studio/schema-form';
 import { deref } from '@studio/schema-registry';
 import { useShow } from './store.js';
 import { list, nextId, recordKey } from './model.js';
@@ -247,7 +252,7 @@ function actions(api, spec) {
  * The table of one kind: schema columns + the spec's extras, selection, row states and menus. Returns
  * { el, render(), table, kinds } (`kinds`: what its cells show, for the panel's change filter).
  */
-function objectTable(api, spec, { fill = true } = {}) {
+function objectTable(api, spec) {
   const { ctx, t, model, sel } = api;
   const kind = spec.kind;
   const acts = actions(api, spec);
@@ -259,7 +264,7 @@ function objectTable(api, spec, { fill = true } = {}) {
   const extra = spec.columns?.(api) ?? [];
   const faders = extra.filter((c) => c?.column);
   const table = createTable({
-    fill,
+    fill: true,
     label: spec.label ?? kindTitle(t, kind),
     empty: spec.emptyText ?? t('objects.none'),
     rowKey: (r) => String(r.id),
@@ -292,15 +297,6 @@ function objectTable(api, spec, { fill = true } = {}) {
   };
 }
 
-/** A further kind under the panel's table: a compact Section with a title and its own ＋. */
-export function objectSection(api, spec) {
-  const { ctx, t } = api;
-  const tbl = objectTable(api, spec, { fill: false });
-  const add = ctx.ui.IconBtn({ icon: 'plus', title: spec.addTitle ?? t('objects.add', { kind: kindTitle(t, spec.kind) }), onClick: () => tbl.acts.add() });
-  const el = ctx.ui.Section({ title: spec.title ?? kindTitle(t, spec.kind), actions: [add] }, tbl.el);
-  return { el, kinds: tbl.kinds, render: () => tbl.render() };
-}
-
 /** Mount a show-objects panel (see the header). */
 export function mountObjects(el, ctx, configure) {
   const { h, Empty, Banner } = ctx.ui;
@@ -322,97 +318,124 @@ export function mountObjects(el, ctx, configure) {
       return view;
     },
   };
-  const spec = configure(api);
-  const kind = (api.kind = spec.kind);
-  const views = spec.views ?? VIEWS;
-  view = pickView(ctx.state.get().view, views, spec.view);
-  const acts = actions(api, spec);
-  const rows = () => spec.rows?.() ?? list(model, kind);
+  /** One kind of the panel: its spec and what it shows, the body built when it is first shown. */
+  const parts = [configure(api)].flat().map((spec) => ({ spec, acts: actions(api, spec), empty: h('div', { hidden: true }, Empty(...(spec.empty ?? [t('objects.none')]))), tiles: null, table: null }));
+  let part = parts.find((p) => p.spec.kind === ctx.state.get().kind) ?? parts[0];
+  Object.defineProperty(api, 'kind', { get: () => part.spec.kind });
+  const first = parts[0].spec;
+  const viewsOf = ({ spec }) => spec.views ?? VIEWS;
+  let chosen = ctx.state.get().view; // a kind without this view shows its own
+  view = pickView(chosen, viewsOf(part), part.spec.view);
 
-  // ── header: readout · view toggle · spacer · the panel's controls · ＋ ──
-  const readout = spec.readout ? ctx.header.addText('', { mono: true, title: spec.readoutTitle ?? '' }) : null;
-  if (views.length > 1) {
-    ctx.header.addToggle({
-      icon: 'list',
-      title: t('objects.table'),
-      value: view === 'table',
-      onChange: (on) => {
-        view = on ? 'table' : 'tiles';
-        ctx.state.set({ view });
-        layout();
-        render();
-      },
-    });
+  // ── header: kind · readout · view toggle · spacer · the panel's controls · ＋ ──
+  if (parts.length > 1) {
+    ctx.header.add(
+      segmented({
+        options: parts.map(({ spec }) => ({ value: spec.kind, label: spec.title ?? kindTitle(t, spec.kind), title: spec.hint })),
+        value: part.spec.kind,
+        label: t('objects.kind'),
+        onChange: (kind) => {
+          part = parts.find((p) => p.spec.kind === kind);
+          ctx.state.set({ kind });
+          layout();
+          render();
+        },
+      }).el,
+    );
   }
+  const readout = parts.some((p) => p.spec.readout) ? ctx.header.addText('', { mono: true, title: first.readoutTitle ?? '' }) : null;
+  const viewToggle = parts.some((p) => viewsOf(p).length > 1)
+    ? ctx.header.addToggle({
+        icon: 'list',
+        title: t('objects.table'),
+        value: view === 'table',
+        onChange: (on) => {
+          chosen = on ? 'table' : 'tiles';
+          ctx.state.set({ view: chosen });
+          layout();
+          render();
+        },
+      })
+    : null;
   ctx.header.addSpacer();
-  spec.header?.(api);
-  if (spec.add !== false) ctx.header.addButton({ icon: 'plus', title: spec.addTitle ?? t('objects.add', { kind: kindTitle(t, kind) }), onClick: () => acts.add() });
+  const headerSyncs = parts.map((p) => p.spec.header?.(api)).filter((f) => typeof f === 'function');
+  const addBtn = parts.some((p) => p.spec.add !== false) ? ctx.header.addButton({ icon: 'plus', title: '', onClick: (e, btn) => part.acts.add(btn.el, e) }) : null;
 
   // ── body ──
-  const banner = spec.banner ? Banner({ level: 'warn', hidden: true }, spec.banner) : null;
+  const banner = first.banner ? Banner({ level: 'warn', hidden: true }, first.banner) : null;
   const host = h('div', { class: 'dmx-objs' });
   el.append(h('div', { class: 'sc-view' }, banner, host));
-  const empty = h('div', { hidden: true }, Empty(...(spec.empty ?? [t('objects.none')])));
 
-  const menu = (r) => {
-    const own = spec.menu?.(r) ?? [];
-    return [...own, ...(own.length ? ['-'] : []), ...baseMenu(api, r, acts)];
-  };
-  let tiles = null;
-  let table = null;
-  let below = [];
-  let watch = null; // the kinds this view shows (set again when the sections appear)
-  const tileItems = (rs) =>
+  let watch = null; // the kinds this view shows
+  const rowsOf = ({ spec }) => spec.rows?.() ?? list(model, spec.kind);
+  const tileItems = ({ spec }, rs) =>
     rs.map((r) => {
       const d = spec.tile?.(r) ?? {};
-      const picked = (spec.selected ?? ((x) => sel.isPicked(kind, x.id)))(r);
+      const picked = (spec.selected ?? ((x) => sel.isPicked(spec.kind, x.id)))(r);
       const state = [d.state, picked && !d.state?.includes('is-sel') ? 'is-sel' : ''].filter(Boolean).join(' ');
       return { id: r.id, label: r.name || String(r.id), ...d, state };
     });
 
+  /** The tiles of a kind. */
+  function buildTiles({ spec, acts }) {
+    const record = (it) => (model.rec[spec.kind].has(it.id) ? { ...model.rec[spec.kind].get(it.id), id: it.id } : null);
+    const menu = (r) => {
+      const own = spec.menu?.(r) ?? [];
+      return [...own, ...(own.length ? ['-'] : []), ...baseMenu(api, r, acts)];
+    };
+    return createTiles(ctx, {
+      onClick: (it, e) => spec.onTile?.(record(it) ?? it, e),
+      menu: (it) => (record(it) ? menu(record(it)) : []),
+      swipe: spec.swipe ? (ids, { add }) => spec.swipe.select(add ? [...new Set([...spec.swipe.base(), ...ids])] : ids) : null,
+    });
+  }
+
   function layout() {
+    const { spec, empty } = part;
     watch = null;
+    view = pickView(chosen, viewsOf(part), spec.view);
+    if (viewToggle) {
+      viewToggle.el.hidden = viewsOf(part).length < 2;
+      viewToggle.value = view === 'table';
+    }
+    if (addBtn) {
+      addBtn.el.hidden = spec.add === false;
+      addBtn.setTitle(spec.addTitle ?? t('objects.add', { kind: kindTitle(t, spec.kind) }));
+    }
     if (view === 'tiles') {
-      tiles ??= createTiles(ctx, {
-        onClick: (it, e) => spec.onTile?.(model.rec[kind].has(it.id) ? { ...model.rec[kind].get(it.id), id: it.id } : it, e),
-        menu: (it) => (model.rec[kind].has(it.id) ? menu({ ...model.rec[kind].get(it.id), id: it.id }) : []),
-        swipe: spec.swipe ? (ids, { add }) => spec.swipe.select(add ? [...new Set([...spec.swipe.base(), ...ids])] : ids) : null,
-      });
-      host.replaceChildren(h('div', { class: 'sc-scroll' }, tiles.el, empty));
+      part.tiles ??= buildTiles(part);
+      host.replaceChildren(h('div', { class: 'sc-scroll' }, part.tiles.el, empty));
       return;
     }
-    if (!table) {
-      const hasBelow = !!spec.below;
-      table = objectTable(api, spec, { fill: !hasBelow });
-      below = spec.below?.(api) ?? [];
-    }
-    if (below.length) host.replaceChildren(h('div', { class: 'sc-scroll' }, table.el, empty, ...below.map((b) => b.el)));
-    else host.replaceChildren(table.el, empty);
+    part.table ??= objectTable(api, spec);
+    host.replaceChildren(part.table.el, empty);
   }
 
   function render() {
-    const rs = rows();
+    const { spec, empty, tiles, table } = part;
+    const rs = rowsOf(part);
     empty.hidden = rs.length > 0;
     if (view === 'tiles') {
       tiles.el.hidden = !rs.length;
-      tiles.set(tileItems(rs));
+      tiles.set(tileItems(part, rs));
     } else {
       table.el.hidden = !rs.length;
       table.render();
-      for (const b of below) b.render();
     }
-    if (readout) readout.set(spec.readout(rs));
+    if (readout) readout.set(spec.readout?.(rs) ?? '');
     if (banner) banner.hidden = ctx.backend.online;
+    for (const sync of headerSyncs) sync();
   }
 
-  // Re-render only for changes this view shows (the programmer moves at fader speed).
-  const watched = () => {
-    const f = formSchema(recordKey(kind, 1), model);
-    return new Set([kind, ...(f ? refKinds(f.schema) : []), ...(spec.watch ?? []), ...below.flatMap((b) => [...b.kinds])]);
+  // Re-render only for changes this view shows (the programmer moves at fader speed), and once the mirror is rebuilt:
+  // it resolves the groups.
+  const watched = ({ spec }) => {
+    const f = formSchema(recordKey(spec.kind, 1), model);
+    return new Set([spec.kind, ...(f ? refKinds(f.schema) : []), ...(spec.watch ?? [])]);
   };
   show.on((change) => {
-    watch ??= watched();
-    if (change.all || [...change.kinds].some((k) => watch.has(k))) render();
+    watch ??= watched(part);
+    if (change.all || change.structural || [...change.kinds].some((k) => watch.has(k))) render();
   });
   sel.on(() => render());
   ctx.backend.onChange(() => render());

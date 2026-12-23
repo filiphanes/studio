@@ -399,21 +399,16 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
             if (farg(a, &fa) < 0) return -1;
             if (!(fa >= 0.0f)) { snprintf(err, errcap, "speed must be >= 0 Hz"); return -1; }
             e->speed_hz = fa;
-            /* speed == master rate: fan out to every row, live + persistent,
-               so the shapes all run at the given Hz immediately. Live only —
-               no recompile and no /revision bump (consistent with effect
-               size + row origin/rate_hz/size): the leaf push reaches the
-               mirror via applyLeaf, and a fresh/reloaded client fetches the
-               current speed_hz + row rates from /show on connect. */
-            for (int r = 0; r < e->n_rows; r++) {
-                if (e->rows[r].master_id > 0) continue;   /* bound to a speedmaster */
-                e->rows[r].rate_hz = fa;    /* persist for a future recompile */
-                dmx_show_effect_row_rate(ctx->engine, (dmx_id_t)L->id, r, fa);
-            }
-            return 0;                       /* live: no struct change */
-        } else if (!strcmp(L->leaf, "size")) {
+            dmx_show_apply_effects(ctx->engine);
+            return 0;                       /* live */
+        } else if (!strcmp(L->leaf, "master")) {
+            if (!is_i(a) || a->i < 0) return -1;
+            e->master_id = (dmx_id_t)a->i;
+            dmx_show_apply_effects(ctx->engine);
+            return 0;                       /* live */
+        } else if (!strcmp(L->leaf, "level")) {
             if (farg(a, &fa) < 0) return -1;
-            dmx_show_effect_size(ctx->engine, (dmx_id_t)L->id, fa);   /* NULL engine: no-op */
+            dmx_show_effect_level(ctx->engine, (dmx_id_t)L->id, fa);   /* NULL engine: no-op */
             return 0;                                   /* live */
         } else { snprintf(err, errcap, "unknown leaf"); return -1; }
         struct_dirty(ctx);
@@ -430,51 +425,28 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
             int rc;
             SHOW_ROOM(rc, e->rows, e->cap_rows, e->n_rows, CAP_EFF_ROWS);
             if (rc) { snprintf(err, errcap, rc == -1 ? "effect rows cap" : "out of memory"); return -1; }
-            e->rows[e->n_rows].curve_id = DMXE_CURVE_SINE;
-            e->rows[e->n_rows].rate_hz = 1.0f;
-            e->rows[e->n_rows].width = 0.5f;   /* square_pwm duty default */
+            e->rows[e->n_rows] = (dmx_effect_row_t){ .curve_id = DMXE_CURVE_SINE, .size = 1.0f, .origin = 0.5f,
+                                                     .rate = 1.0f, .buddying = 1, .wings = 1, .width = 0.5f };
             e->n_rows++;
             struct_dirty(ctx);
         }
-        eff_row_t *r = &e->rows[L->slot];
+        dmx_effect_row_t *r = &e->rows[L->slot];
+        const struct { const char *leaf; float *at; } live[] = {
+            { "size", &r->size }, { "origin", &r->origin }, { "rate", &r->rate }, { "phase", &r->phase },
+            { "offset", &r->offset }, { "swing", &r->swing }, { "seed", &r->seed }, { "width", &r->width },
+        };
+        for (size_t i = 0; i < sizeof live / sizeof *live; i++) {
+            if (strcmp(L->leaf, live[i].leaf)) continue;
+            if (farg(a, live[i].at) < 0) return -1;
+            dmx_show_apply_effects(ctx->engine);
+            return 0;                       /* live: no recompile */
+        }
         if (!strcmp(L->leaf, "channel_type")) {
             if (!is_i(a)) return -1;
             if (find_chtype(S, (dmx_id_t)a->i) < 0) { snprintf(err, errcap, "unknown channel type %lld", a->i); return -1; }
             r->channel_type = (dmx_id_t)a->i;
         } else if (!strcmp(L->leaf, "curve")) {
             if (!is_s(a) || curve_parse(a->s, &r->curve_id) < 0) return -1;
-        } else if (!strcmp(L->leaf, "origin")) {
-            if (farg(a, &fa) < 0) return -1;
-            r->curve_origin = fa;
-            /* live: rewrite the LFO baseline the compiled graph re-reads
-               every tick (no recompile). NULL engine = compile pending. */
-            dmx_show_effect_row_origin(ctx->engine, (dmx_id_t)L->id, (int)L->slot, fa);
-            return 0;                       /* live: no struct change */
-        } else if (!strcmp(L->leaf, "rate_hz")) {
-            if (farg(a, &fa) < 0) return -1;
-            r->rate_hz = fa;
-            /* bound rows take their live rate from the speedmaster; the
-               stored rate_hz is just the fallback after unbinding. */
-            if (r->master_id == 0)
-                dmx_show_effect_row_rate(ctx->engine, (dmx_id_t)L->id, (int)L->slot, fa);
-            return 0;                       /* live */
-        } else if (!strcmp(L->leaf, "master")) {
-            if (!is_i(a) || a->i < 0) return -1;
-            r->master_id = (dmx_id_t)a->i;
-            /* rebind the live rate from the new source: master bpm/60 when
-               bound and present, otherwise back to the local rate_hz. The
-               next compile bakes the same choice into the graph. */
-            float rate = r->rate_hz;
-            int mi = r->master_id > 0 ? find_speedmaster(S, r->master_id) : -1;
-            if (mi >= 0) rate = S->speedmasters[mi].bpm * (1.0f / 60.0f);
-            dmx_show_effect_row_rate(ctx->engine, (dmx_id_t)L->id, (int)L->slot, rate);
-            struct_dirty(ctx);              /* binding is structural metadata */
-            return 0;
-        } else if (!strcmp(L->leaf, "size")) {
-            if (farg(a, &fa) < 0) return -1;
-            r->size = fa;
-            dmx_show_effect_row_size(ctx->engine, (dmx_id_t)L->id, (int)L->slot, fa);
-            return 0;                       /* live */
         } else if (!strcmp(L->leaf, "mode")) {
             if (!is_s(a) || effmode_parse(a->s, &r->mode) < 0) return -1;
         } else if (!strcmp(L->leaf, "direction")) {
@@ -484,36 +456,10 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
             r->group_id = (dmx_id_t)a->i;
         } else if (!strcmp(L->leaf, "buddying")) {
             if (!is_i(a)) return -1;
-            r->buddying = a->i;
+            r->buddying = (int)a->i;
         } else if (!strcmp(L->leaf, "wings")) {
             if (!is_i(a)) return -1;
-            r->wings = a->i;
-        } else if (!strcmp(L->leaf, "offset")) {
-            if (farg(a, &fa) < 0) return -1;
-            r->offset = fa;
-            /* live: phase spread is a per-tick LFO coefficient. */
-            dmx_show_effect_row_offset(ctx->engine, (dmx_id_t)L->id, (int)L->slot, fa);
-            return 0;                       /* live */
-        } else if (!strcmp(L->leaf, "swing")) {
-            if (farg(a, &fa) < 0) return -1;
-            r->swing = fa;
-            /* live: asymmetric attack is a per-tick LFO coefficient
-               (clamped to 0..0.95 by the model setter). */
-            dmx_show_effect_row_swing(ctx->engine, (dmx_id_t)L->id, (int)L->slot, fa);
-            return 0;                       /* live */
-        } else if (!strcmp(L->leaf, "seed")) {
-            if (farg(a, &fa) < 0) return -1;
-            r->seed = fa;
-            /* live: random/noise seed is a per-tick LFO coefficient. */
-            dmx_show_effect_row_seed(ctx->engine, (dmx_id_t)L->id, (int)L->slot, fa);
-            return 0;                       /* live */
-        } else if (!strcmp(L->leaf, "width")) {
-            if (farg(a, &fa) < 0) return -1;
-            r->width = fa;
-            /* live: square_pwm duty is a per-tick LFO coefficient
-               (clamped to 0..1 by the model setter). */
-            dmx_show_effect_row_width(ctx->engine, (dmx_id_t)L->id, (int)L->slot, fa);
-            return 0;                       /* live */
+            r->wings = (int)a->i;
         } else { snprintf(err, errcap, "unknown leaf"); return -1; }
         struct_dirty(ctx);
         return 0;
@@ -585,13 +531,11 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
             return set_name(ctx, sm->name, sizeof sm->name, a);
         else if (!strcmp(L->leaf, "bpm")) {
             if (farg(a, &fa) < 0) return -1;
-            /* clamp like the model (0 pauses bound rows, 1000 cap). */
+            /* clamp like the model (0 pauses its effects, 1000 cap). */
             if (!(fa >= 0.0f)) fa = 0.0f;
             if (fa > 1000.0f) fa = 1000.0f;
             sm->bpm = fa;
-            /* live: retarget every compiled row bound to this master —
-               no recompile, same discipline as effect size / row rate. */
-            dmx_show_speedmaster_bpm(ctx->engine, (dmx_id_t)L->id, fa);
+            dmx_show_apply_effects(ctx->engine);
             return 0;                       /* live */
         } else { snprintf(err, errcap, "unknown leaf"); return -1; }
     }
@@ -733,11 +677,11 @@ int do_delete(tree_ctx_t *ctx, const tree_loc_t *L, char *err, size_t errcap)
         tree_mark_dirty(ctx);
         return 0;
     case LOC_SPEEDMASTER:
-        /* rate source only — no engine recompile on delete (bound rows
-           fall back to their local rate at the next compile). */
+        /* no engine recompile: its effects go on at their own speed */
         if (!root) goto bad;
         if (dmx_show_delete_speedmaster(S, (dmx_id_t)L->id) != 0)
             { snprintf(err, errcap, "%s", dmx_show_error(S) ? dmx_show_error(S) : "delete failed"); return -1; }
+        dmx_show_apply_effects(ctx->engine);
         tree_mark_dirty(ctx);
         return 0;
     case LOC_UNI:

@@ -36,6 +36,11 @@ const ICONS = {
   sliders: '<path d="M4 6h9M4 12h5M4 18h7"/><circle cx="17" cy="6" r="2"/><circle cx="13" cy="18" r="2"/><path d="M19 8v4M15 16v-4"/>',
   compositor: '<path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/><rect x="8" y="8" width="8" height="8"/>',
   preview: '<rect x="3" y="4" width="18" height="16"/><path d="m10 9 5 3-5 3V9Z"/>',
+  // A lamp and its beam: the rig in 3D.
+  stage: '<path d="M9 3h6v4H9Z"/><path d="M9.5 7 4 20h16L14.5 7"/>',
+  camera: '<rect x="2.5" y="6.5" width="12.5" height="11"/><path d="m15 10.5 6.5-3.5v10L15 13.5"/>',
+  haze: '<path d="M4 8c2-1.6 4-1.6 6 0s4 1.6 6 0 3-1.6 4-1M4 13c2-1.6 4-1.6 6 0s4 1.6 6 0 3-1.6 4-1M4 18c2-1.6 4-1.6 6 0s4 1.6 6 0 3-1.6 4-1"/>',
+  exposure: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"/>',
   rundown: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
   cue: '<path d="M5 15s1.5-1 4-1 4.5 2 7 2 4-1 4-1V4s-1.5 1-4 1-4.5-2-7-2-4 1-4 1v18"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',

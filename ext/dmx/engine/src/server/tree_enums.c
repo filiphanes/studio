@@ -71,6 +71,7 @@ const char *effmode_str(dmx_eff_mode_t m)
     case DMX_EFF_RELATIVE:  return "relative";
     case DMX_EFF_ABSOLUTE:  return "absolute";
     case DMX_EFF_ATTRACTED: return "attracted";
+    case DMX_EFF_SCALE:     return "scale";
     }
     return "relative";
 }
@@ -79,6 +80,7 @@ int effmode_parse(const char *s, dmx_eff_mode_t *out)
     if      (!strcmp(s, "relative"))  *out = DMX_EFF_RELATIVE;
     else if (!strcmp(s, "absolute"))  *out = DMX_EFF_ABSOLUTE;
     else if (!strcmp(s, "attracted")) *out = DMX_EFF_ATTRACTED;
+    else if (!strcmp(s, "scale"))     *out = DMX_EFF_SCALE;
     else return -1;
     return 0;
 }

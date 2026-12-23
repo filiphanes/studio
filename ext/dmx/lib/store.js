@@ -29,7 +29,7 @@
  */
 import { bus as pageBus } from '@studio/bus';
 import { applyChange, channelIndex, createShow, resolveGroup, structuralKey, toMirrorManifest, universesOf } from './model.js';
-import { WasmMirror } from './mirror.js';
+import { MAX_TICK_US, WasmMirror } from './mirror.js';
 import { universeMaps } from './render.js';
 
 const WASM_URL = new URL('./show.wasm', import.meta.url).href;
@@ -38,8 +38,8 @@ const FRAME_MS = 1000 / 30;
 const REBUILD_MS = 30;
 /** Record kinds the engine compiles (a change may need a rebuild). */
 const COMPILED = new Set(['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'cuelist', 'cue', 'effect', 'speed-master']);
-/** Record kinds that change the wire views' maps. */
-const PATCH = new Set(['channel-type', 'fixture-type', 'fixture', 'universe']);
+/** Record kinds that change the wire views' maps and universes. */
+const PATCH = new Set(['channel-type', 'fixture-type', 'fixture']);
 
 const stores = new WeakMap(); // page bus → store (see the header)
 
@@ -87,12 +87,20 @@ function createStore(bus) {
     for (const [id, v] of L.groupMaster) mirror.groupMaster(id, v);
     for (const id of model.rec.cuelist.keys()) mirror.cuelistLevel(id, L.level.get(id) ?? 1);
     for (const [id, cue] of L.current) if (cue > 0) mirror.cuelistSnap(id, cue);
-    for (const [id, v] of L.effectSize) mirror.effectSize(id, v);
     for (const [id, bpm] of L.bpm) mirror.speedMasterBpm(id, bpm);
+    for (const [id, v] of L.effectLevel) mirror.effectLevel(id, v);
+    for (const id of L.effectLive.keys()) seekEffect(id);
     for (const [k, v] of L.programmer) {
       const [f, s, ct] = k.split('/').map(Number);
       mirror.programmerSet(f, s, ct, v);
     }
+  }
+  /** Put an effect where the host has it (`dmx/effect/<id>/live`), at the mirror's own time. */
+  function seekEffect(id) {
+    const e = model.live.effectLive.get(id);
+    if (!e?.running) return;
+    lastHub ||= bus.now();
+    mirror.effectSeek(id, e.cycles + ((lastHub - e.at) / 1000) * e.speedHz);
   }
   function rebuild() {
     rebuildTimer = null;
@@ -107,7 +115,10 @@ function createStore(bus) {
     // explain ("Add fixtures…"), not a failure to show in red (the message is dmx_show.c's).
     const empty = !ok && /no patched fixtures/.test(e ?? '');
     mirrorError = ok || empty ? '' : e && e !== 'ok' ? e : 'compile failed';
-    if (ok) applyRuntime();
+    if (ok) {
+      applyRuntime();
+      mirror.tick(1); // an output to show before the next frame's tick (0 µs renders nothing)
+    }
     queue({ structural: true });
     updateLoop();
   }
@@ -140,8 +151,9 @@ function createStore(bus) {
     }
     if (k.kind === 'gm' || k.kind === 'blackout') return mirror.grandMaster(effectiveGm());
     if (k.part === 'master') return mirror.groupMaster(k.id, L.groupMaster.get(k.id) ?? 1);
+    if (k.kind === 'effect' && k.part === 'level') return mirror.effectLevel(k.id, L.effectLevel.get(k.id) ?? 0);
     if (k.part === 'level') return mirror.cuelistLevel(k.id, L.level.get(k.id) ?? 1);
-    if (k.part === 'size') return mirror.effectSize(k.id, L.effectSize.get(k.id) ?? 0);
+    if (k.kind === 'effect' && k.part === 'live') return seekEffect(k.id);
     if (k.part === 'bpm') return mirror.speedMasterBpm(k.id, L.bpm.get(k.id) ?? 120);
     if (k.part === 'current') {
       const cue = L.current.get(k.id) ?? 0;
@@ -210,8 +222,10 @@ function createStore(bus) {
     if (ts - lastFrame >= FRAME_MS - 4) {
       lastFrame = ts;
       const now = bus.now();
-      mirror.tick((now - lastHub) * 1000);
+      const step = (now - lastHub) * 1000;
+      mirror.tick(step);
       lastHub = now;
+      if (step > MAX_TICK_US) for (const id of model.live.effectLive.keys()) seekEffect(id); // the tick was cut short
       for (const c of [...consumers]) {
         if (c.suspended) continue;
         for (const fn of [...c.frameFns]) {
@@ -281,6 +295,8 @@ function createStore(bus) {
         };
       },
       wire: (u) => (mirror?.built ? mirror.wire(u) : null),
+      /** A row of an effect for drawing (mirror.js effectLook), or null. */
+      effectLook: (id, row) => (mirror?.built ? mirror.effectLook(id, row) : null),
       groupIds: (id) => (mirror?.built ? mirror.groupFixtureIds(id) : null) ?? resolveGroup(model, id),
       index: () => (derive().index ??= channelIndex(model)),
       maps: () => (derive().maps ??= universeMaps(model)),

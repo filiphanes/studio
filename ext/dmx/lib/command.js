@@ -9,7 +9,7 @@
  *     groupIds(id) → [fixture id]    a group's fixtures (the engine's semantics)
  *     wire(universe) → Uint8Array    the mirror's frame, the base of a relative At (or null)
  *     goTarget() → cuelist id | null;  setGoTarget(id)
- *     set(key, value)                a fast parameter write (programmer values, latest wins)
+ *     program([[key, value], …])     programmer values in one step, by progKey (model.js); null releases
  *     put(key, value)                a record or parameter write;   remove(key) deletes the key
  *     go(cl) back(cl) off(cl) take(cl, cue) release()   playback and the programmer clear (the panel runs the
  *                                    dmx.* commands, or writes `current` itself when no backend runs)
@@ -24,11 +24,11 @@
  *   objects    Preset <n|name> (recall) · Cuelist <n|name> (GO target, + Go fires it) · Cue <n> (take it)
  *   playback   Go [Cue n] [Cuelist r] · Back | Go- · Goto [Cue] n · Off Cuelist <r> · Blackout (toggles)
  *   storing    Store Preset [name] · Store Group [name] · Store Cue [n] [name] · Update
- *   editing    Delete | Label | Copy <kind> <ref> [name]   (Fixture Group Preset Cuelist Cue Effect Universe
+ *   editing    Delete | Label | Copy <kind> <ref> [name]   (Fixture Group Preset Cuelist Cue Effect
  *              Interface FixtureType ChannelType Family SpeedMaster)
  *   timings    Fade / Delay / Speed / Rate <s>: accepted and ignored (the programmer is immediate)
  */
-import { cueKey, cuesOf, fmtCue, get, list, mergeValues, nextId, progKey, programmerValues, recordKey } from './model.js';
+import { cueKey, cuesOf, fmtCue, get, list, cueContent, mergeCue, nextId, progKey, programmerPreset, recordKey } from './model.js';
 import { cueSeq, currentOf, nextCueId, prevCueId } from './sequencer.js';
 import { duplicateFixture, incrementName } from './patch-math.js';
 
@@ -38,7 +38,7 @@ export const CODES = [
   'storedPreset', 'storedGroup', 'storedCue', 'updated', 'deleted', 'labeled', 'copied',
   'parser', 'storeWhat', 'needKind', 'missingRef', 'labelName', 'needRef', 'unknownAfter', 'gotoCue', 'groupRef', 'thruStart',
   'atValue', 'atExpected', 'timing', 'unknownWord', 'ambiguous', 'noNamed', 'noGroup', 'noScope', 'noCuelists', 'noCuelist',
-  'noTarget', 'emptyProgrammer', 'nothingSelected', 'noCurrent', 'notFound', 'universeFull', 'executor',
+  'noTarget', 'emptyProgrammer', 'nothingSelected', 'presetUnfit', 'noCurrent', 'notFound', 'universeFull', 'executor',
 ];
 
 export function tokenize(text) {
@@ -61,7 +61,6 @@ export const KIND_WORDS = {
   preset: 'preset',
   cuelist: 'cuelist',
   effect: 'effect',
-  universe: 'universe',
   interface: 'interface',
   fixturetype: 'fixture-type',
   channeltype: 'channel-type',
@@ -392,29 +391,22 @@ function execute(api, ast) {
   return err('unknownWord', { word: ast.verb });
 }
 
-/** Recall a preset into the programmer: on the selected fixtures that have its channels, else as recorded. */
-export function recallPreset(api, presetId) {
-  const p = get(api.show, 'preset', presetId);
-  if (!p) return 0;
-  const sel = api.selection();
-  const writes = new Map();
-  const values = Array.isArray(p.values) ? p.values : [];
-  if (!sel.length) for (const v of values) writes.set(progKey(v.fixtureId, v.subId ?? 0, v.channelType), v.value);
-  else {
-    for (const fid of sel) {
-      const f = get(api.show, 'fixture', fid);
-      const has = new Set(channelsOfFixture(api.show, f).map((ch) => `${ch.subId ?? 0}/${ch.channelType}`));
-      // A value recorded for this very fixture wins over one recorded for another.
-      for (const exact of [false, true]) {
-        for (const v of values) {
-          if (exact !== (v.fixtureId === fid) || !has.has(`${v.subId ?? 0}/${v.channelType}`)) continue;
-          writes.set(progKey(fid, v.subId ?? 0, v.channelType), v.value);
-        }
-      }
+/** Recall a preset into the programmer: every selected fixture takes the channel types it has, on all its subfixtures. */
+export function recallPreset(api, id) {
+  const p = get(api.show, 'preset', id);
+  if (!p) return err('notFound', { kind: 'preset', id });
+  const fixtures = api.selection();
+  if (!fixtures.length) return err('nothingSelected');
+  const values = new Map((p.values ?? []).map((v) => [v.channelType, v.value]));
+  const out = [];
+  for (const fid of fixtures) {
+    for (const ch of channelsOfFixture(api.show, get(api.show, 'fixture', fid))) {
+      if (values.has(ch.channelType)) out.push([progKey(fid, ch.subId ?? 0, ch.channelType), values.get(ch.channelType)]);
     }
   }
-  for (const [k, v] of writes) if (v >= 0) api.set(k, Math.min(1, v));
-  return writes.size;
+  if (!out.length) return err('presetUnfit', { id });
+  api.program(out);
+  return ok('preset', { id, n: out.length });
 }
 
 function execCuelist(api, ref, fire) {
@@ -460,10 +452,10 @@ function takeCue(api, cl, ref, code) {
 }
 
 function storePreset(api, ast) {
-  const values = programmerValues(api.show);
+  const values = programmerPreset(api.show, api.selection());
   if (!values.length) return err('emptyProgrammer');
   const id = nextId(api.show, 'preset');
-  api.put(recordKey('preset', id), { name: ast.name ?? `Preset ${id}`, scope: 'subfixture', values });
+  api.put(recordKey('preset', id), { name: ast.name ?? `Preset ${id}`, values });
   return ok('storedPreset', { id });
 }
 
@@ -478,26 +470,28 @@ export function idRuns(ids) {
   return runs;
 }
 
+/** Group lines that select exactly these fixtures. */
+export const groupLines = (ids) => idRuns(ids).map((r) => ({ plus: true, target: 'fixture', from: r.from, thru: r.from !== r.to, to: r.to }));
+
 function storeGroup(api, ast) {
   const sel = api.selection();
   if (!sel.length) return err('nothingSelected');
   const id = nextId(api.show, 'group');
-  const lines = idRuns(sel).map((r) => ({ plus: true, target: 'fixture', from: r.from, thru: r.from !== r.to, to: r.to }));
-  api.put(recordKey('group', id), { name: ast.name ?? `Group ${id}`, lines });
+  api.put(recordKey('group', id), { name: ast.name ?? `Group ${id}`, lines: groupLines(sel) });
   return ok('storedGroup', { id, n: sel.length });
 }
 
 function storeCue(api, ast) {
   const cl = goTarget(api);
   if (cl == null) return err('noTarget');
-  const values = programmerValues(api.show);
-  if (!values.length) return err('emptyProgrammer');
+  const content = cueContent(api.show);
+  if (!content) return err('emptyProgrammer');
   const cues = cuesOf(api.show, cl);
   const cueId = ast.cueId ?? Math.floor(cues.reduce((m, c) => Math.max(m, c.id), 0)) + 1;
   const prev = cues.find((c) => c.id === cueId);
   const fadeSec = prev?.fadeSec ?? api.show.rec.cuelist.get(cl)?.fadeSec ?? 1;
-  api.put(cueKey(cl, cueId), { name: ast.name ?? prev?.name ?? `Cue ${fmtCue(cueId)}`, fadeSec, delaySec: prev?.delaySec ?? 0, autoFollowSec: prev?.autoFollowSec ?? 0, timeSec: prev?.timeSec ?? 0, values });
-  return ok('storedCue', { cuelist: cl, cue: fmtCue(cueId), n: values.length });
+  api.put(cueKey(cl, cueId), { name: ast.name ?? prev?.name ?? `Cue ${fmtCue(cueId)}`, fadeSec, delaySec: prev?.delaySec ?? 0, autoFollowSec: prev?.autoFollowSec ?? 0, timeSec: prev?.timeSec ?? 0, ...content });
+  return ok('storedCue', { cuelist: cl, cue: fmtCue(cueId), n: content.values.length });
 }
 
 function execUpdate(api) {
@@ -505,13 +499,12 @@ function execUpdate(api) {
   if (cl == null) return err('noTarget');
   const cur = currentOf(api.show, cl);
   if (!cur) return err('noCurrent', { cuelist: cl });
-  const values = programmerValues(api.show);
-  if (!values.length) return err('emptyProgrammer');
+  const content = cueContent(api.show);
+  if (!content) return err('emptyProgrammer');
   const cue = cuesOf(api.show, cl).find((c) => c.id === cur);
   if (!cue) return err('noCurrent', { cuelist: cl });
-  const { id: _id, ...rec } = cue;
-  api.put(cueKey(cl, cur), { ...rec, values: mergeValues(rec.values, values) });
-  return ok('updated', { cuelist: cl, cue: fmtCue(cur), n: values.length });
+  api.put(cueKey(cl, cur), mergeCue(cue, content));
+  return ok('updated', { cuelist: cl, cue: fmtCue(cur), n: content.values.length });
 }
 
 function execEdit(api, ast) {
@@ -563,8 +556,7 @@ function execSelect(api, ast) {
   if (ast.presetRef != null) {
     const r = resolveRef(api, 'preset', ast.presetRef);
     if (r.error) return r.error;
-    const n = recallPreset(api, r.item.id);
-    return ok('preset', { id: r.item.id, n });
+    return recallPreset(api, r.item.id);
   }
   if (ast.clRef != null) return execCuelist(api, ast.clRef, false);
   if (ast.cueRef != null) {
@@ -615,6 +607,7 @@ function execSelect(api, ast) {
   }
   if (ast.at != null || ast.release) {
     if (!sel.length) return err('nothingSelected');
+    const values = [];
     for (const fid of sel) {
       const f = get(show, 'fixture', fid);
       let chans = channelsOfFixture(show, f);
@@ -622,16 +615,17 @@ function execSelect(api, ast) {
       for (const ch of chans) {
         const key = progKey(fid, ch.subId ?? 0, ch.channelType);
         if (ast.release) {
-          if (show.live.programmer.has(`${fid}/${ch.subId ?? 0}/${ch.channelType}`)) api.remove(key);
+          if (show.live.programmer.has(key)) values.push([key, null]);
           continue;
         }
         let v;
         if (ast.at.mode === 'off') v = 0;
         else if (ast.at.mode === 'abs') v = ast.at.pct / 100;
         else v = currentValue(api, f, ch) + ast.at.pct / 100;
-        api.set(key, Math.min(1, Math.max(0, v)));
+        values.push([key, Math.min(1, Math.max(0, v))]);
       }
     }
+    if (values.length) api.program(values);
     if (ast.release) return ok('released', { n: sel.length });
     if (ast.at.mode === 'off') return ok('off', { n: sel.length });
     return ok('at', { n: sel.length, value: `${ast.at.mode === 'rel' && ast.at.pct > 0 ? '+' : ''}${Math.round(ast.at.pct)}%` });

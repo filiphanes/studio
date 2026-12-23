@@ -27,7 +27,7 @@ show file, records the engine refused: the count and the first three), `not-foun
 
 A show file is `{ "format": 1, "records": { "<key without dmx/>": value } }`. A load deletes the saved keys the file
 does not hold (dependents first), then writes the file's records in dependency order (families, channel types,
-fixture types, fixtures, groups, presets, speed masters, effects, cuelists, cues, universes, interfaces, then a
+fixture types, fixtures, groups, presets, speed masters, effects, cuelists, cues, interfaces, then a
 cuelist's `current`), skipping values already stored. A cue that the file makes current is taken with its fade, as a
 `go` would; dmx-host's own restart restores it without one.
 

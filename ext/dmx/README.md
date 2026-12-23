@@ -17,21 +17,21 @@ The show is **one record per object**. Live controls are their own small keys ne
 | `dmx/family/<id>` | `{ name, blend, reactGm }` | record |
 | `dmx/channel-type/<id>` | `{ name, family, blend, reactGm, defaultValue }` | record |
 | `dmx/fixture-type/<id>` | `{ name, image, gobos: [{ name, image }], channels: [{ channelType, subId, dmxChannel, res, invert, defaultValue }] }` | record |
-| `dmx/fixture/<id>` | `{ name, fixtureType, universe, address }` (1-based universe `1..16` and address) | record |
+| `dmx/fixture/<id>` | `{ name, fixtureType, universe, address, position?, rotation? }` (1-based universe `1..16` and address; `position` `{ x, y, z }` in metres and `rotation` `{ x, y, z }` in degrees, see [Stage](#stage)) | record |
 | `dmx/group/<id>` | `{ name, lines: [{ plus, target, from, thru, to }] }` | record |
 | `dmx/group/<id>/master` | `0..1` group master | fast parameter |
-| `dmx/preset/<id>` | `{ name, scope, values: [value] }` | record |
+| `dmx/preset/<id>` | `{ name, values: [{ channelType, value }] }` | record |
 | `dmx/cuelist/<id>` | `{ name, mode, tracking, fadeSec, offFadeSec, tcEnabled, tcOffset }` | record |
 | `dmx/cuelist/<id>/level` | `0..1` cuelist master | fast parameter |
 | `dmx/cuelist/<id>/current` | the active cue id (`0` = off). A write is a take: it crossfades to that cue | parameter |
 | `dmx/cuelist/<id>/live` | `{ current, next, previous, fading, startedAt }`: `next`/`previous` are the cues GO/BACK take (wrapping; `null` without cues), `startedAt` the last take in hub time (ms) | read-only |
-| `dmx/cue/<cuelist>/<cue>` | `{ name, fadeSec, delaySec, autoFollowSec, timeSec, values: [value] }`; the cue id is a decimal (`1`, `1.5`) | record |
-| `dmx/effect/<id>` | `{ name, speedHz, rows: [{ group, channelType, curve, curveOrigin, rateHz, size, mode, direction, buddying, wings, offset, swing, seed, width, master }] }` | record |
-| `dmx/effect/<id>/size` | `0..1` effect amplitude (`0` = stopped) | fast parameter |
+| `dmx/cue/<cuelist>/<cue>` | `{ name, fadeSec, delaySec, autoFollowSec, timeSec, values: [value], effects?: [{ effect, level }] }`; the cue id is a decimal (`1`, `1.5`) | record |
+| `dmx/effect/<id>` | `{ name, master, speedHz, rows: [{ group, channelType, curve, width, seed, mode, size, curveOrigin, rate, phase, offset, direction, buddying, wings, swing }] }`, see [Effects](#effects) | record |
+| `dmx/effect/<id>/level` | `0..1`: `0` = stopped, above it the effect runs and is mixed in that far. A cue that starts or stops the effect writes it too | fast parameter |
+| `dmx/effect/<id>/live` | `{ running, cycles, at, speedHz }`: the cycles since the start at `at` (hub ms); a browser's engine joins there | read-only |
 | `dmx/speed-master/<id>` | `{ name }` | record |
 | `dmx/speed-master/<id>/bpm` | `0..1000` | fast parameter |
-| `dmx/universe/<n>` | `{ name }` | record |
-| `dmx/interface/<id>` | `{ name, enabled, protocol, host, port, net, subnet, artUniverse, universe }`: one Art-Net/sACN output route | record |
+| `dmx/interface/<id>` | `{ name, enabled, protocol, host, port, net, subnet, artUniverse, universe }`: one Art-Net/sACN output route of a universe. A universe is a number (`1..16`), without a record of its own | record |
 | `dmx/programmer/<fixture>/<sub>/<channelType>` | `0..1` programmer value; deleting the key releases it | fast parameter, not persisted |
 | `dmx/gm` | `0..1` grand master | fast parameter |
 | `dmx/blackout` | `true` sends zero intensity without moving the grand master | parameter (panic) |
@@ -42,25 +42,43 @@ The show is **one record per object**. Live controls are their own small keys ne
 | `dmx/timecode/live` | `{ source, time, h, m, s, f, fps, running }` | read-only |
 | `dmx/status` | `{ compiled, error, revision, tickHz, universes, outputs }` | read-only |
 
-A **value** (preset, cue) is `{ fixtureId, subId, channelType, value }`. A cue value of `-1` releases that attribute. A record field that names another object declares it with `"x-ui": { "ref": "<kind>" }` (for example `fixtureType` → `fixture-type`). The dmx inspector and sheets render it as a select of those records, labelled by name.
+A **value** of a cue is `{ fixtureId, subId, channelType, value }`; `-1` releases that attribute. A **preset** names no fixture: it holds one value per channel type, and a recall writes them into the programmer for the selected fixtures, each taking the channel types it has on all its subfixtures. Storing one takes what the Programmer's bars show (the first selected fixture counts where they differ). What differs between fixtures, such as movers aimed at one spot or a gradient over a bar, is a cue. A record field that names another object declares it with `"x-ui": { "ref": "<kind>" }` (for example `fixtureType` → `fixture-type`). The dmx inspector and sheets render it as a select of those records, labelled by name. The Inspector shows the values of a preset as a bar per channel type (`x-ui.widget: "dmxPreset"`, `inspect/level-list.js`), the effects of a cue as a bar each (`"dmxCueEffects"`, the same file) and the values of a cue as a sheet (`"dmxValues"`, `inspect/values.js`): a row per fixture, a column per channel type. A fixture with subfixtures is one row that shows the range of their values and sets the recorded ones; ×18 opens them. A fixture's or a channel's name is a menu that changes it to another one or removes it. The rows of an effect are one form (`"dmxEffect"`, `inspect/effect.js`): for all its channels at once, or for one.
 
 The bundled demo show (`demo.show.json`, loaded with `dmx-files.load` `{ "name": "demo" }`, or written by the Playback panel itself when dmx-files is off) ships its two Art-Net interfaces **disabled**, so loading it on a show network never drives real fixtures.
 
 Enums are lowercase strings:
 - `blend`: `htp` `ltp` `min` `mult`
-- `scope`: `subfixture` `fixture-type` `same-channels`
 - `mode` (cuelist): `normal` `chaser` `solo` `override`
 - `tracking`: `none` `cuelist` `call`
 - `target`: `fixture` `group`
 - `res`: `8bit` `16bit`
 - `protocol`: `artnet` `sacn` `both`
 - `curve`: `linear` `smooth` `sine` `triangle` `ramp` `square` `cosine` `ramp-down` `ease` `bounce` `random` `noise` `square-pwm`
-- `mode` (effect row): `relative` `absolute` `attracted`
+- `mode` (effect row): `relative` `absolute` `attracted` `scale`
 - `direction`: `forward` `backward` `bounce`
 
 **Writes.** Only `dmx-host` writes `dmx/**`; a client asks with a `set/dmx/<key>` request (`kv.put`). A record request creates or replaces the object; `?merge` changes the fields it names; `?create` is refused (`exists`) when the object is there; `?startAt=<hub ms>` holds the request until that instant, as for a command ("Commands"); `?delete` deletes it, along with its live keys (and, for a cuelist, its cues); `?check` only validates. Any other parameter is refused (`unsupported`), and every accepted request is a write with a new revision. `dmx-host` validates every request against the manifest schema and against the show (a fixture that overlaps another one's addresses, or a missing fixture type, is refused) and answers `{ ok, value, revision }`, or a refusal: `invalid`, or `read-only` for an output (`live`, `status`). Nothing refused is written. Structural writes (a changed patch, cue values, an effect's rows) are compiled on a debounce (`config.compileMs`, 50 ms). Live fields (levels, sizes, rates, programmer values, the grand master) reach the running engine at the next tick, with no recompile. The engine advances cuelists by itself (auto-follow, chasers, timecode) and writes `dmx/cuelist/<id>/current` itself.
 
+**Many programmer values at once.** `dmx/@program` with `{ values: { "<fixture>/<sub>/<channelType>": 0..1 or null } }` (null releases) → `{ count }`: a preset recalled, a colour on every cell of the rig. All of it is taken or none, and one refusal says why (`invalid`, or `too-large` past 8192 values). `lib/ui.js` `programmerWriter` is the panels' side.
+
+**How much fits.** The programmer and a cue each hold every channel of a full show (16 universes × 512 = 8192 values). A list takes memory as it fills, so a small node pays only for its own show; one that runs out of memory refuses the write.
+
+**Groups.** Lines apply in order. A range (`thru`) takes every id between its ends, also when an end does not exist; a group line takes what the groups it names select, at any depth (a group that leads back to itself adds nothing there).
+
 **Bus.** `dmx/timecode/@qf` (a plain key, not KV) takes one MIDI Time Code quarter-frame byte per publish. The first one arms an `off` clock to `mtc`.
+
+## Effects
+
+An effect moves channel types of groups along a curve. A row is one channel type of one group; it moves every fixture of the group and every subfixture that has the channel type (each cell of an LED bar, by number).
+
+- **Time.** One cycle takes `1 / speedHz` seconds, or one beat of the speed master in `master` (`0` = the effect's own speed). A row's `rate` multiplies it. A change of speed changes how fast it goes on, not where it is. Starting (`level` from 0) begins at the first cycle; a recompile keeps the place.
+- **Wave.** `phase` shifts a row, `offset` spreads the cycle over the group (1 = one whole wave, and no two fixtures share a place). Rows of one group share their places, so its colours and intensities move together. `buddying` moves neighbours as one, `wings` mirrors the group in that many parts, `direction` turns the wave round or sends it there and back.
+- **Mode**, with the curve's value `c`, the channel's value `v` and the row's `size`: `absolute` sets `origin + (c − origin) × size`, `attracted` pulls `v` towards `c`, `relative` adds `(c − origin) × size`, `scale` (Dimmer) multiplies: `v × (1 − size + size × c)`.
+- **Order.** Cuelists, then absolute and attracted rows, then the programmer (which wins over them), then relative and Dimmer rows: they also move what is in the programmer.
+- **In cues.** An effect named in a cue's `effects` runs while that cue is the current one of its cuelist. A take fades it in over the cue's fade and fades out the effects that only the cue before named; OFF fades them out over the cuelist's off fade. The level of the cuelist dims it, as it does the values. An effect that no current cue names is the operator's, and no cue touches it. Whoever writes last counts: an operator can stop an effect of a cue, and the next take of a cue that names it starts it again. ＋ in Cues and Update store the effects that the operator runs along with the programmer. A restart does not start anything: every effect comes back at its `level`.
+- **Speed masters.** One tempo for several effects: those that name it as `master` run a cycle per beat (times the `rate` of a row), so one tap or one fader changes the speed of all of them. Tapping sets how long a beat is, not when it falls.
+- **Ready-made ones.** ＋ in the Effects panel makes a pulse, wave, chase, strobe, twinkle, rainbow, circle or sweep (`lib/effects.js`) for the selected group or fixtures, or for all. Effects of the level move the intensity; a fixture without an intensity channel has its colours dimmed instead, so a colour has to be on.
+- **Every browser shows the same.** The panels run the engine themselves and follow `live`, which `dmx-host` writes at a start, a stop and a change of speed, not on every frame.
 
 ## Commands
 
@@ -87,19 +105,31 @@ One panel per object, built from `lib/objects.js` (tiles operate, the table edit
 | Panel | Role | Replaces (dmx-engine console) |
 | --- | --- | --- |
 | `playback` | operate | playback bar + grand master / blackout + show files |
-| `programmer` | operate | programmer + grandMA command line |
+| `programmer` | operate | programmer + grandMA command line (its bars are the Inspector's; a header toggle shows levels as 0–100 %, 0–255 or 0–1) |
 | `keypad` | operate | input |
 | `color` | operate | color-picker |
 | `cues` | sequence | table-cuelists / table-cuelist |
 | `fixtures` | operate | grid-fixtures + table-fixtures (tiles select, the table patches) |
 | `groups` | operate | grid-groups + group masters |
-| `presets` | operate | grid-presets + table-presets |
-| `effects` | operate | grid-effects + table-effects + speed masters |
-| `types` | configure | table-fixture-types, table-channel-types, table-families |
-| `outputs` | configure | table-interfaces + table-universes |
-| `monitor` | monitor | dmx / dmx-grid |
+| `presets` | operate | grid-presets + table-presets (recall needs a fixture selection) |
+| `effects` | operate | grid-effects + table-effects; ＋ offers ready-made effects |
+| `speed-masters` | operate | table-speed-masters (a click on a tile taps the tempo) |
+| `types` | configure | table-fixture-types, table-channel-types, table-families (one at a time, chosen in the header) |
+| `interfaces` | configure | table-interfaces (a universe is only its number, so table-universes is gone) |
+| `output` | monitor | dmx / dmx-grid (one universe, a button for each with patched fixtures) |
+| `stage` | monitor | none: the rig in 3D, adapted from [ASLS Studio](https://github.com/ASLS-org/studio) |
 
 The Inspector edits a selected show object through the `shell.inspector` contribution (`inspect/object.js`, kinds `dmx.fixture`, `dmx.group`, …). Selection kinds are `dmx.<kind>` with `{ id, address }`. Golden-Layout workspaces became studio layouts (the factory `Lighting` layout), SlickGrid became `@studio/table`, and the OSC protocol is gone.
+
+## Stage
+
+The `stage` panel draws the rig in 3D from the same local mirror as the `output` panel: what it shows is what goes to the wires, after the grand master and blackout. Nothing extra crosses the network. `output` marks the channels of the selected fixtures, or of the selected group's.
+
+- **Where fixtures hang.** `x` is to the right as the audience sees it, `y` upstage, `z` up; a rotation of 0, 0, 0 hangs the fixture with its beam straight down (a mover: at pan and tilt 50 %). A fixture without a `position` hangs on a grid in patch order. **Arrange** (the pencil in the header) turns dragging into moving: along the floor on a 10 cm grid, with Shift up and down, with Alt in 1 cm steps; a selected fixture takes the selection with it, and Escape cancels. The Inspector edits both fields as numbers.
+- **What a channel does** follows from its channel type's name (`viz/decode.js`: the names of the standard library and of GDTF import): intensity, colour emitters, CMY, CTO, pan, tilt, zoom, iris, strobe, frost, prism, gobo and gobo rotation. Colour wheels, shutters, focus and macros are not shown.
+- **What the show does not hold is assumed** (`ASSUMED` in `viz/decode.js`): pan 540°, tilt 270°, a 25° beam (zoom 5 to 50°), and brightness by the kind of fixture. Bodies are generic: a mover, a can, a bar or a panel, chosen by the channels. So the picture is right for colour, timing and which fixture does what, not for photometry.
+- **Quality** is Auto by default: it starts at High and steps down while the page's frames come late, so the view does not hold up the panels beside it. A browser with software rendering gets guide lines instead of light. The camera, haze and exposure have their own buttons in the header; the choices are the panel's own state.
+- **Licence.** `viz/` is adapted from GPL-3.0 code and stays under it: [THIRD_PARTY.md](THIRD_PARTY.md). Read that before distributing a build.
 
 ## Code map
 
@@ -115,7 +145,8 @@ The Inspector edits a selected show object through the `shell.inspector` contrib
   - `kv.c`: the KV cache, own timestamped writes (HLC on the hub clock), events, requests
   - `schema.c`: the manifest's property and command schemas, read at runtime (validation, SDK-style scalar coercion)
   - `records.c`: KV keys ↔ tree paths (record diffs, list items, cascades), set requests (`rec_set`: validate, apply, write), the `live`/`status`/timecode outputs
-  - `commands.c`: `dmx/@command/*`
+  - `commands.c`: `dmx/@program`, `dmx/@command/*`
   - `describe.c`, `description.h`: the self-description the build put in the binary (info and manifest), and `ext_file` (a file of the extension folder, when there is one)
 - Build: `make -C ext/dmx/engine` does all of it: it downloads zenoh-pico 1.10.2 (pinned sha256) into `engine/.deps/` the first time, builds (objects in `engine/.build/`) and installs `bin/<os>-<arch>/dmx-host`. `TARGET=darwin-amd64` (or `darwin-arm64`) cross-compiles the other Mac architecture (`clang -arch`, with build folders of its own under `engine/.build/` and `engine/.deps/`, as for a `MACOSX_DEPLOYMENT_TARGET` build); the release tool builds both that way, so macOS releases carry dmx-host and a show Mac needs no compiler. `make -C ext/dmx/engine test` runs the core test under AddressSanitizer; `node --test ext/dmx/test/host.test.mjs` runs the backend against `dist/studio-agent`.
-- `lib/` holds the browser modules: `store.js` (records → the show model), `mirror.js` (show.wasm), `objects.js` (the one show-object view every object panel configures: tiles or table, add, menu, selection) with its pure view math in `views.js`, `ui.js` (selection, playback, the command line, schema field helpers, the extension's CSS), the command-line parser, the thumbnails and the patch math.
+- `lib/` holds the browser modules: `store.js` (records → the show model), `mirror.js` (show.wasm), `objects.js` (the one show-object view every object panel configures: tiles or table, add, menu, selection) with its pure view math in `views.js`, `ui.js` (selection, playback, the command line, schema field helpers, the extension's CSS), the command-line parser, the thumbnails, the patch math, `pose.js` (where a fixture hangs on the stage), `levels.js` (a level as percent, DMX value or 0–1: shown, typed, stepped) and `bars.js` (the Inspector's value bars for live parameters, in the Programmer and the Inspector's Live section).
+- `viz/` is the 3D view of the Stage panel (GPL-3.0, from ASLS Studio): `visualizer.js` is its only entry, `decode.js` turns DMX bytes into light, `fixtures.js` builds the bodies and beams, `orbit.js` is the camera control. It imports three.js through `viz/three.js`, from `vendor/`.

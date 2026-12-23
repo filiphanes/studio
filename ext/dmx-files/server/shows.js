@@ -44,8 +44,7 @@ const RANKS = [
   ['dmx/effect/*', 8],
   ['dmx/cuelist/*', 9],
   ['dmx/cue/*/*', 10],
-  ['dmx/universe/*', 11],
-  ['dmx/interface/*', 12],
+  ['dmx/interface/*', 11],
   ['dmx/timecode/source', 19],
   ['dmx/cuelist/*/current', 30],
 ];

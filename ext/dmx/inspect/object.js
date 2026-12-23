@@ -5,33 +5,41 @@
  *  - References to other records (a fixture's type, a channel type's family, an effect row's group…) are selects
  *    labelled `<id> · <name>`; the form is rebuilt when those records are renamed, added or removed.
  *  - A fixture type's image is the `dmxImage` widget: the picture, upload into files/dmx/media/, clear.
+ *  - A preset's values are the `dmxPreset` widget: a bar per channel type, and a cue's effects `dmxCueEffects`: a bar
+ *    per effect (level-list.js). A cue's values are `dmxValues`: a sheet of fixtures by channel types (values.js). An effect's channels are `dmxEffect`: one form for all of them or
+ *    for one, with their curves (effect.js).
  *  - Live: a group's master, a cuelist's level, current cue and GO / BACK / OFF, a cue's GO and Update, an
- *    effect's size, a speed master's BPM, a fixture's address range and overlaps.
+ *    effect's start, stop and level, a speed master's BPM, a fixture's address range and overlaps.
  * A multi-fixture selection edits its first fixture and says so. The editor follows the layout's DMX selection
  * itself while the Inspector keeps it mounted.
  */
-import { recordForm } from '@studio/schema-form';
+import { fieldRow, recordForm } from '@studio/schema-form';
 import { BLOCKING_RULES, applyAtPath, emptyValue, pathKey, validate } from '@studio/schema-registry';
 import { useShow } from '../lib/store.js';
-import { cuesOf, fmtCue, get, list, mergeValues, parseKey, programmerValues } from '../lib/model.js';
+import { cueContent, cueKey, cuesOf, fmtCue, get, list, mergeCue, parseKey } from '../lib/model.js';
 import { footprintOf, overlaps } from '../lib/patch-math.js';
+import { levelBar, liveBar } from '../lib/bars.js';
 import { refKinds } from '../lib/objects.js';
+import { posesOf } from '../lib/pose.js';
 import { currentOf } from '../lib/sequencer.js';
+import { tapTempo } from '../lib/tap.js';
+import { effectWidget } from './effect.js';
+import { cueEffectsWidget, presetWidget } from './level-list.js';
+import { valuesWidget } from './values.js';
 import { formSchema, imageWidget, injectStyles, kindTitle, label, newListItem, playback, putRecord } from '../lib/ui.js';
 
 const CSS = `
-.dmx-insp-live { display:flex; flex-direction:column; gap:4px; }
-.dmx-insp-live .dmx-insp-row { display:flex; align-items:center; gap:6px; min-height:28px; }
-.dmx-insp-live .dmx-insp-row > span:first-child { width:96px; flex:none; color:var(--text-dim); font-size:11px; }
-.dmx-insp-live sc-fader { flex:1; height:30px; }
-.dmx-insp-live .sc-input, .dmx-insp-live select { flex:1; min-width:0; }
+.dmx-insp-btns { display:flex; gap:1px; }
+.dmx-insp-btns > .sc-btn { flex:1; height:auto; min-height:var(--cell-h, 24px); }
+.dmx-insp-text { display:flex; align-items:center; gap:8px; min-height:var(--cell-h, 24px); padding:0 6px; background:var(--bg-deep); }
+.dmx-insp-text[hidden] { display:none; }
 `;
 
 export function mount(el, ctx) {
   const { h, Empty, Section, Banner, Btn } = ctx.ui;
   const t = ctx.t;
   injectStyles(ctx);
-  const show = useShow(ctx);
+  const show = useShow(ctx, { frames: true }); // an effect's curves move
   const model = show.model;
   const pb = playback(ctx, show);
   const root = h('div', { class: 'dmx-insp' }, h('style', {}, CSS));
@@ -102,12 +110,14 @@ export function mount(el, ctx) {
     if (live) root.append(live.el);
 
     // ── the record form ──
+    // A fixture nobody has placed shows where it hangs on the stage's grid, and an edit of one axis starts from there.
+    const placed = (value) => (kind === 'fixture' && value && !value.position ? { ...value, position: posesOf(list(model, 'fixture')).get(parsed.id)?.position } : value);
     const edits = new Map(); // pathKey → { segments, value }
     const write = () => {
       if (!edits.size) return;
       const entry = ctx.kv.entry(key);
       if (!entry?.value) return edits.clear();
-      let next = entry.value;
+      let next = [...edits.values()].some((e) => e.segments[0] === 'position') ? placed(entry.value) : entry.value;
       for (const e of edits.values()) next = applyAtPath(next, e.segments, e.value);
       // The backend refuses an incomplete record (a required field left empty): hold the edits — the form already
       // marks the field — and write once the record is whole.
@@ -116,11 +126,12 @@ export function mount(el, ctx) {
       ctx.kv.write(key, next, { message: (err) => t('write.failed', { key, error: err.message }) });
     };
     const commit = ctx.ui.debounce(write, 180);
-    const form = recordForm(f.schema, ctx.kv.get(key) ?? emptyValue(f.schema, f.root), {
+    const effect = effectWidget(ctx, show, parsed.id);
+    const form = recordForm(f.schema, placed(ctx.kv.get(key)) ?? emptyValue(f.schema, f.root), {
       root: f.root,
       t: f.t,
       idPrefix: `dmx-${ctx.instanceId}`,
-      widgets: { dmxImage: imageWidget(ctx) },
+      widgets: { dmxImage: imageWidget(ctx), dmxPreset: presetWidget(ctx, model), dmxCueEffects: cueEffectsWidget(ctx, model), dmxValues: valuesWidget(ctx, model), dmxEffect: effect.widget },
       // A new list item names real records (a channel's type, an effect row's group…): see newListItem.
       addItem: (path, { insert, schema }) => {
         const listKey = String(path[path.length - 1]);
@@ -139,7 +150,7 @@ export function mount(el, ctx) {
     sec.append(form.el);
     const off = ctx.kv.watch(key, (_k, value) => {
       if (value === undefined) return rebuild();
-      if (!edits.size) form.set(value);
+      if (!edits.size) form.set(placed(value));
       setTitle();
     });
     return {
@@ -147,6 +158,7 @@ export function mount(el, ctx) {
         commit.cancel();
         write(); // the last edit goes out while the scope is alive
         off();
+        effect.dispose();
         live?.dispose?.();
       },
       update() {
@@ -158,76 +170,83 @@ export function mount(el, ctx) {
   /** The live parameters of an object, or null. { el, update(), dispose? } */
   function liveControls(kind, k) {
     const rows = [];
-    const row = (name, ...ctl) => {
-      const r = h('div', { class: 'dmx-insp-row' }, h('span', {}, name), ...ctl);
-      rows.push(r);
-      return r;
-    };
-    const fader = (keyOf, read, dflt = 1) => {
-      const fd = h('sc-fader', { orientation: 'horizontal', format: 'pct', default: String(dflt) });
-      fd.addEventListener('input', (e) => ctx.kv.write(keyOf, e.detail.value, { latest: true }));
-      return { fd, sync: () => (fd.value = read()) };
+    const idPrefix = `dmx-${ctx.instanceId}-live`;
+    // The form's rows: a control, a read-only text, a row of buttons, a level's bar (it returns its refresh).
+    const row = (name, control, actions = null) => rows.push(fieldRow('', {}, { el: control, id: control.id || null }, { t, label: name, actions }).el);
+    const text = (name, ...parts) => row(name, h('div', { class: 'dmx-insp-text' }, ...parts));
+    const buttons = (...btns) => rows.push(h('div', { class: 'dmx-insp-btns' }, ...btns));
+    const level = (name, key, read) => {
+      const bar = levelBar(ctx, { id: `${idPrefix}-level`, label: name, defaultValue: 1, onChange: (v) => ctx.kv.write(key, v, { latest: true }) });
+      rows.push(bar.row);
+      return () => bar.show(read());
     };
     const banner = Banner({ level: 'warn', hidden: true }, t('common.outputDown'));
     let sync = () => {};
     const id = k.id;
     switch (kind) {
       case 'group': {
-        const m = fader(`dmx/group/${id}/master`, () => model.live.groupMaster.get(id) ?? 1);
-        row(t('schemas.groupMaster'), m.fd);
-        const count = h('span', { class: 'dmx-mono dmx-dim' });
-        row(t('fixtures.count'), count);
+        const syncMaster = level(t('schemas.groupMaster'), `dmx/group/${id}/master`, () => model.live.groupMaster.get(id) ?? 1);
+        const count = h('span', { class: 'dmx-mono' });
+        text(t('fixtures.count'), count);
         sync = () => {
-          m.sync();
+          syncMaster();
           count.textContent = String(show.groupIds(id).length);
         };
         break;
       }
       case 'effect': {
-        const m = fader(`dmx/effect/${id}/size`, () => model.live.effectSize.get(id) ?? 0, 1);
-        row(t('schemas.effectSize'), m.fd);
-        sync = m.sync;
+        const amount = () => model.live.effectLevel.get(id) ?? 0;
+        const set = (v) => ctx.kv.write(`dmx/effect/${id}/level`, v, { latest: true });
+        const start = Btn({ icon: 'play', label: t('effects.startShort'), title: t('effects.start'), size: 'sm', onClick: () => set(1) });
+        const stop = Btn({ icon: 'stop', label: t('effects.stopShort'), title: t('effects.stop'), size: 'sm', onClick: () => set(0) });
+        buttons(start, stop);
+        const syncLevel = level(t('schemas.effectLevel'), `dmx/effect/${id}/level`, amount);
+        sync = () => {
+          syncLevel();
+          start.classList.toggle('sc-btn-primary', amount() === 0);
+          stop.disabled = amount() === 0;
+        };
         break;
       }
       case 'speed-master': {
-        const input = h('input', { class: 'sc-input dmx-mono', type: 'number', min: 1, max: 999, step: 0.1 });
-        input.addEventListener('change', () => {
-          const v = Number(input.value);
-          if (v > 0) ctx.kv.write(`dmx/speed-master/${id}/bpm`, v);
-        });
-        let taps = [];
+        const write = (bpm) => ctx.kv.write(`dmx/speed-master/${id}/bpm`, Math.min(bpm, 999), { latest: true });
+        const tapped = tapTempo();
         const tap = Btn({
           label: t('inspect.tap'),
           size: 'sm',
           onClick: () => {
-            const now = performance.now();
-            taps = [...taps.filter((x) => now - x < 2500), now].slice(-6);
-            if (taps.length < 2) return;
-            const bpm = Math.round((60000 / ((taps.at(-1) - taps[0]) / (taps.length - 1))) * 10) / 10;
-            ctx.kv.write(`dmx/speed-master/${id}/bpm`, bpm, { latest: true });
+            const bpm = tapped();
+            if (bpm) write(bpm);
           },
         });
-        row(t('schemas.bpm'), input, tap);
-        sync = () => {
-          if (document.activeElement !== input) input.value = String(model.live.bpm.get(id) ?? 120);
-        };
+        const bar = liveBar(ctx, {
+          id: `${idPrefix}-bpm`,
+          label: t('schemas.bpm'),
+          unit: 'bpm',
+          min: 1, // no max: a bar over the whole range would drag 3 BPM a pixel, this way it is 1
+          step: 1,
+          defaultValue: 120,
+          formatValue: (v) => `${Number(v.toFixed(1))} bpm`, // Tap finds tenths
+          actions: tap,
+          onChange: write,
+        });
+        rows.push(bar.row);
+        sync = () => bar.show(model.live.bpm.get(id) ?? 120);
         break;
       }
       case 'cuelist': {
-        const m = fader(`dmx/cuelist/${id}/level`, () => model.live.level.get(id) ?? 1);
-        row(t('schemas.cuelistLevel'), m.fd);
-        const cur = h('select', { class: 'sc-select', 'aria-label': t('schemas.current') });
+        const syncLevel = level(t('schemas.cuelistLevel'), `dmx/cuelist/${id}/level`, () => model.live.level.get(id) ?? 1);
+        const cur = h('select', { id: `${idPrefix}-current`, class: 'sc-input' });
         cur.addEventListener('change', () => pb.take(id, Number(cur.value)));
         row(t('schemas.current'), cur);
-        row(
-          '',
+        buttons(
           Btn({ icon: 'chevronLeft', label: t('playback.back'), size: 'sm', onClick: () => pb.back(id) }),
           Btn({ label: 'GO', class: 'sc-btn-primary', size: 'sm', title: t('playback.go'), onClick: () => pb.go(id) }),
           Btn({ icon: 'stop', label: t('playback.off'), size: 'sm', onClick: () => pb.off(id) }),
         );
         let optsKey = '';
         sync = () => {
-          m.sync();
+          syncLevel();
           const cues = cuesOf(model, id);
           const ok = JSON.stringify(cues.map((c) => [c.id, c.name]));
           if (ok !== optsKey) {
@@ -239,30 +258,30 @@ export function mount(el, ctx) {
         break;
       }
       case 'cue': {
-        const isLive = h('span', { class: 'dmx-mono dmx-dim' });
-        row(
-          '',
+        const isLive = h('span', { class: 'dmx-insp-text dmx-mono dmx-dim', hidden: true }, t('inspect.live'));
+        buttons(
           Btn({ icon: 'play', label: t('inspect.takeCue'), size: 'sm', onClick: () => pb.take(k.cuelist, k.cue) }),
           Btn({
             icon: 'record',
-            label: t('cues.update'),
+            label: t('cues.updateShort'),
+            title: t('cues.update'),
             size: 'sm',
             onClick: () => {
-              const values = programmerValues(model);
-              if (!values.length) return ctx.toast(t('cmd.emptyProgrammer'), 'warn');
-              const cur = ctx.kv.get(k.key ?? `dmx/cue/${k.cuelist}/${fmtCue(k.cue)}`);
-              if (cur) putRecord(ctx, `dmx/cue/${k.cuelist}/${fmtCue(k.cue)}`, { ...cur, values: mergeValues(cur.values ?? [], values) });
+              const content = cueContent(model);
+              if (!content) return ctx.toast(t('cmd.emptyProgrammer'), 'warn');
+              const cue = ctx.kv.get(cueKey(k.cuelist, k.cue));
+              if (cue) putRecord(ctx, cueKey(k.cuelist, k.cue), mergeCue(cue, content));
             },
           }),
           isLive,
         );
-        sync = () => (isLive.textContent = currentOf(model, k.cuelist) === k.cue ? t('inspect.live') : '');
+        sync = () => (isLive.hidden = currentOf(model, k.cuelist) !== k.cue);
         break;
       }
       case 'fixture': {
         const range = h('span', { class: 'dmx-mono' });
         const warn = h('span', { class: 'dmx-warn' });
-        row(t('inspect.channels'), range, warn);
+        text(t('inspect.channels'), range, warn);
         sync = () => {
           const fx = get(model, 'fixture', id);
           if (!fx) return;
@@ -277,7 +296,7 @@ export function mount(el, ctx) {
         return null;
     }
     const needsBackend = kind === 'cuelist' || kind === 'cue';
-    const el = Section({ title: t('inspect.live') }, needsBackend ? banner : null, h('div', { class: 'dmx-insp-live' }, ...rows));
+    const el = Section({ title: t('inspect.live') }, needsBackend ? banner : null, h('div', {}, ...rows));
     const update = () => {
       banner.hidden = ctx.backend.online;
       sync();

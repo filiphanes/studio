@@ -1,6 +1,7 @@
 /**
  * Thumbnails derived from the show (pure extractors) and drawn into small canvases (painters): a preset's colour
- * swatch, a cue's micro-bars in the wire's idiom, a position preset's XY plot, a fixture type's category glyph.
+ * swatch, a cue's micro-bars in the wire's idiom, a position preset's XY plot, a fixture type's category glyph, the
+ * curves of an effect.
  * Everything comes from records the page already has; nothing crosses the network. Painters take a 2D-context-like
  * object, so tests drive them with a mock.
  */
@@ -53,7 +54,7 @@ export function barsSpec(vals, names) {
   return { kind: 'bars', cells, max: max > 0 ? max : 1 };
 }
 
-/** Pan/tilt pairs per fixture and sub as points (pan → x, tilt → y). */
+/** Pan/tilt pairs per fixture and sub as points (pan → x, tilt → y); a preset's values name neither: one point. */
 export function xySpec(vals, names) {
   const pts = new Map();
   for (const v of vals ?? []) {
@@ -114,7 +115,58 @@ export const glyphThumb = (show, ftId) => {
   return ft ? { kind: 'glyph', cat: glyphCat(show, ft) } : null;
 };
 
+/**
+ * The curves of an effect's rows (all, or the numbers in `only`) over one cycle: `{ color, line, dots }` each, `line` as levels at even steps, `dots`
+ * where the channels are now as [x, level], all 0..1. `look(row)` is the engine's row (mirror.js effectLook). A row's
+ * phase shifts its line, its size and centre shape it as they shape the level.
+ */
+export function effectSpec(show, effect, look, { only = null, dots = false } = {}) {
+  const waves = [];
+  (effect?.rows ?? []).forEach((r, i) => {
+    const seen = (!only || only.includes(i)) && look(i);
+    if (!seen) return;
+    const last = seen.form.length - 1;
+    const by = r.mode === 'relative' || r.mode === 'absolute' ? [r.curveOrigin * (1 - r.size), r.size] : r.mode === 'scale' ? [1 - r.size, r.size] : [0, 1];
+    const at = (x) => {
+      const p = (x - Math.floor(x)) * last;
+      const k = Math.min(last - 1, Math.floor(p));
+      return by[0] + by[1] * (seen.form[k] + (seen.form[k + 1] - seen.form[k]) * (p - k));
+    };
+    const round = (v) => Math.round(v * 1000) / 1000;
+    waves.push({
+      color: colorIndex(show.rec['channel-type'].get(r.channelType)?.name),
+      line: Array.from({ length: last }, (_, k) => round(at(k / last + r.phase))),
+      dots: dots ? [...seen.phases].map((p) => [p - r.phase - Math.floor(p - r.phase), at(p)]) : [],
+    });
+  });
+  return waves.length ? { kind: 'waves', waves } : null;
+}
+
 // ───────────────────────── painters ─────────────────────────
+
+export function drawWaves(ctx, w, h, { waves }) {
+  ctx.fillStyle = WIRE_BG;
+  ctx.fillRect(0, 0, w, h);
+  const px = Math.max(1, Math.round(h / 40));
+  const pad = px * 3;
+  const y = (v) => h - pad - Math.min(1, Math.max(0, v)) * (h - 2 * pad);
+  ctx.lineWidth = px * 1.5;
+  for (const { color, line } of waves) {
+    ctx.strokeStyle = PALETTE[color];
+    ctx.beginPath();
+    line.forEach((v, i) => (i ? ctx.lineTo((i / line.length) * w, y(v)) : ctx.moveTo(0, y(v))));
+    ctx.lineTo(w, y(line[0]));
+    ctx.stroke();
+  }
+  for (const { color, dots } of waves) {
+    ctx.fillStyle = PALETTE[color];
+    for (const [x, v] of dots) {
+      ctx.beginPath();
+      ctx.arc(x * w, y(v), px * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
 
 export function drawSwatch(ctx, w, h, { r, g, b, a }) {
   ctx.fillStyle = `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${a ?? 1})`;
@@ -207,4 +259,5 @@ export function paint(cv, spec) {
   else if (spec.kind === 'bars') drawBars(ctx, w, h, spec);
   else if (spec.kind === 'xy') drawXy(ctx, w, h, spec);
   else if (spec.kind === 'glyph') drawGlyph(ctx, w, h, spec);
+  else if (spec.kind === 'waves') drawWaves(ctx, w, h, spec);
 }

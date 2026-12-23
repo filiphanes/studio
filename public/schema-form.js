@@ -28,7 +28,7 @@
  *
  * A whole record is one form: nested objects become field groups, arrays become repeaters, and `x-ui.widget`
  * names a control the panel supplies (unknown widgets fall back to the schema type; a widget that returns
- * `group: true` spans the form instead of sitting in a label row). `x-ui.visibleWhen: { "<sibling>": value | [values] }`
+ * `group: true` spans the form instead of sitting in a label row, and its `addButton` joins the label of a block). `x-ui.visibleWhen: { "<sibling>": value | [values] }`
  * shows a field only while its siblings hold those values (a missing sibling counts as its `default`), and the
  * consumer's `hide(key, path, schema)` leaves out fields it shows elsewhere (the value keeps them). `x-ui.block: true`
  * puts a field's label above a full-width control (a list of records, whose Add then sits on the label row). For lists the consumer may pass
@@ -237,9 +237,13 @@ function placesFor(d, fixed) {
  *  - Drag sideways to change the value relative to where it was (no jump on press), Shift ten times finer;
  *    drags snap to `step` (a log bar to three significant digits).
  *  - A click without a drag types an exact value, and so does any digit, sign or point typed while the bar has
- *    focus. Enter or blur commits, Escape cancels; an entry that does not parse stays open, marked invalid.
+ *    focus. Enter or blur commits, Escape cancels; an entry that does not parse stays open, marked invalid, and
+ *    leaving an entry as it was opened changes nothing.
  *    Typed values are clamped to the range but not snapped. A double-click resets to `defaultValue`.
  *  - Keys: ←/→ (↓/↑) step, Shift ×10, Home/End min/max, Enter/F2 types, Delete resets.
+ *
+ * `confirm: true` is for a bar that also shows a value from elsewhere (an engine's output): entering that same value
+ * (Enter, a key, a double-click) reports it, for the caller to take over.
  *
  * A hidden number input carries the value for labels, scripts and tests: setting it with an input or change
  * event commits, and a caller that sets it readOnly or disabled (fieldRow while a link feeds the field, a
@@ -263,6 +267,7 @@ export function paramSlider({
   parseText = null,
   editValue = null,
   level = null,
+  confirm = false,
 } = {}) {
   const numOr = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
   const lo = numOr(min);
@@ -294,6 +299,7 @@ export function paramSlider({
   if (bounded && typeof level === 'function') levelStrip(bar, level, frac, () => numOr(current));
   let current = value;
   let editing = false;
+  let editOpened = null; // the text the editor opened with; null when a typed character replaced it
   let editOpenedAt = 0;
   let drag = null;
 
@@ -372,7 +378,7 @@ export function paramSlider({
   };
   const commit = (v, snap = false) => {
     const n = clampV(v, snap);
-    if (n === numOr(current)) return paint();
+    if (n === numOr(current) && !(confirm && !snap)) return paint();
     current = n;
     paint();
     onChange?.(n);
@@ -389,6 +395,7 @@ export function paramSlider({
     edit.classList.remove('invalid');
     edit.hidden = false;
     edit.value = seed ?? exactText(current);
+    editOpened = seed == null ? edit.value : null;
     edit.placeholder = unit ?? '';
     edit.focus();
     if (seed == null) edit.select();
@@ -397,6 +404,7 @@ export function paramSlider({
   const endEdit = (save, refocus = true) => {
     if (!editing) return true;
     let v = null;
+    if (!refocus && edit.value === editOpened) save = false; // looked at and left: rounding the text is no edit
     if (save && edit.value.trim() !== '') {
       v = parse(edit.value);
       if (v == null) {
@@ -589,7 +597,7 @@ export function durationSlider({ unit = 'ms', ...rest } = {}) {
 export const fitsSegmented = (opts) => opts.length >= 2 && opts.length <= 4 && opts.reduce((n, o) => n + String(o.label).length, 0) <= 28;
 
 /**
- * A segmented toggle: one flat cell per option, the chosen one lit. Click picks; ←/→ move the choice. A hidden
+ * A segmented toggle: one flat cell per option `{ value, label, title? }`, the chosen one lit. Click picks; ←/→ move the choice. A hidden
  * select carries the value for labels, scripts and tests (a change event on it commits) and is the lock: a caller
  * that disables it (fieldRow while linked, a read-only schema) disables the toggle. Returns { el, set(value) }.
  */
@@ -597,7 +605,7 @@ export function segmented({ id = null, options = [], value = null, onChange = nu
   const sel = el('select', { id, class: 'sf-seg-value', hidden: true, tabindex: '-1', 'aria-hidden': 'true' }, options.map((o) => el('option', { value: String(o.value) }, o.label)));
   let current = value;
   const btns = options.map((o) =>
-    el('button', { type: 'button', class: 'sf-seg-btn', role: 'radio', tabindex: '-1', title: String(o.label), onclick: () => pick(o.value, true) }, String(o.label)),
+    el('button', { type: 'button', class: 'sf-seg-btn', role: 'radio', tabindex: '-1', title: String(o.title ?? o.label), onclick: () => pick(o.value, true) }, String(o.label)),
   );
   const box = el('div', { class: 'sf-seg', role: 'radiogroup', ...(label ? { 'aria-label': label } : {}) }, ...btns, sel);
   const indexOf = (v) => options.findIndex((o) => String(o.value) === String(v));
@@ -1512,7 +1520,7 @@ export function recordForm(schema, value, opts = {}) {
       emit: (next) => emit(path, next),
     });
     const node = w?.el ?? w;
-    return { el: node, set: w?.set ?? (() => {}), id: w?.id ?? id, scalar: true, group: w?.group === true };
+    return { el: node, set: w?.set ?? (() => {}), id: w?.id ?? id, scalar: true, group: w?.group === true, addButton: w?.addButton };
   };
 
   const buildObject = (s, v, path) => {

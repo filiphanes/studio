@@ -58,7 +58,7 @@
  *   dmx_show_cuelist_goto()        load a cue's target + trigger go
  *   dmx_show_cuelist_off()         release a cuelist back to base
  *   dmx_show_cuelist_level()       cuelist master fader (HTP/LTP master level)
- *   dmx_show_effect_size()          effect amplitude (0 = stopped)
+ *   dmx_show_effect_level()         how much of an effect there is (0 = stopped)
  *   dmx_show_set_channel_type_default()  channel-type default value
  *                                  (home value — rewrites the base arena)
  *   dmx_show_programmer_set/clear   programmer values (snap via a reserved
@@ -137,18 +137,22 @@ typedef enum {
     DMX_TRACK_CALL     = 2
 } dmx_track_t;
 
-/* Effect combine mode (§BK 6.3). */
+/* What an effect row does with a channel (c = the curve now, 0..1; at effect
+   size 0 every mode leaves the channel alone). ABSOLUTE and ATTRACTED set a
+   level, so the programmer replaces it; RELATIVE and SCALE change the level
+   that is there, the programmer's too. */
 typedef enum {
-    DMX_EFF_RELATIVE  = 0,   /* value += lfo * size          (most LFO effects) */
-    DMX_EFF_ABSOLUTE  = 1,   /* value  = base + lfo * size   (position sweeps)  */
-    DMX_EFF_ATTRACTED = 2    /* value  = lerp(size, value, base + lfo*size)      */
+    DMX_EFF_RELATIVE  = 0,   /* value + (c - origin) * size                    */
+    DMX_EFF_ABSOLUTE  = 1,   /* origin + (c - origin) * size                   */
+    DMX_EFF_ATTRACTED = 2,   /* from the value to c, by size                   */
+    DMX_EFF_SCALE     = 3    /* value * c, by size: a dimmer for colours       */
 } dmx_eff_mode_t;
 
-/* Effect direction (§BK 6.3). */
+/* Which way an effect row runs through time. */
 typedef enum {
     DMX_EFF_FORWARD  = 0,
     DMX_EFF_BACKWARD = 1,
-    DMX_EFF_BOUNCE   = 2
+    DMX_EFF_BOUNCE   = 2    /* there and back in one cycle */
 } dmx_eff_dir_t;
 
 /* Preset scope (§BK 5.2). Affects how a preset applies across fixtures. */
@@ -252,8 +256,9 @@ int dmx_show_group_add_line(dmx_show_t *s, dmx_id_t group_id,
                             dmx_id_t from, int thru, dmx_id_t to);
 
 /* Resolve `group_id` to the fixture ids it selects, in fixture order,
-   using the SAME semantics dmx_show_compile() applies (group-of-groups
-   references are depth-1, exactly like the compiler). Returns the count
+   using the SAME semantics dmx_show_compile() applies: lines in order, a
+   range by id whether or not its ends exist, groups of groups at any depth
+   (a group that leads back to itself adds nothing there). Returns the count
    written to `out_ids` (capped at `cap`). UI clients (the operator
    console's group expansion) call this instead of re-deriving selection
    rules in JS. */
@@ -298,37 +303,43 @@ int dmx_show_cue_set(dmx_show_t *s, dmx_id_t cl_id, float cue_id,
                      dmx_id_t fixture_id, int sub_id,
                      dmx_id_t channel_type_id, float value);
 
-/* ── Effects (MA3 Effect / ChamSys Shape) ──────────────────────────────
-   An effect is a running, phase-distributed modulation across a selection.
-   §BK 6.3. Composed of rows; each row has one channel type, a curve, a
-   selection and phase parameters. */
+/* An effect that runs while the cue is the current one, at `level` 0..1. A take
+   fades in the effects its cue names, over the fade of the cue, and fades out
+   those that only the cue before it named; an off fades them all out. An effect
+   that no current cue names is the operator's (dmx_show_effect_level). Naming
+   an effect again sets its level. */
+typedef struct { dmx_id_t effect_id; float level; } dmx_cue_effect_t;
+int dmx_show_cue_add_effect(dmx_show_t *s, dmx_id_t cl_id, float cue_id,
+                            dmx_id_t effect_id, float level);
 
+/* ── Effects (MA3 Effect / ChamSys Shape) ──────────────────────────────
+   An effect moves channels in a cycle: `speed_hz` cycles per second, or one per
+   beat of its speed master. Each row moves one channel type of one group along
+   a curve. The wave of a row runs over the subfixtures that the effect moves in
+   its group, in show order: they are split into blocks of `buddying` that move
+   together, and the blocks into `wings` parts, every second one mirrored. A
+   subfixture's place in its part, 0..1, times `offset` is how much of a cycle
+   it is behind the first. */
 typedef struct {
-    dmx_id_t channel_type_id;   /* the parameter this row drives        */
-    uint8_t  curve_id;          /* a DMXE_CURVE_* form id               */
-    float    curve_origin;      /* baseline the curve oscillates around  */
-    float    rate_hz;           /* cycles/sec                            */
-    float    size;              /* amplitude multiplier (also live)      */
-    dmx_eff_mode_t mode;        /* relative/absolute/attracted (baked)   */
-    dmx_eff_dir_t  direction;   /* forward/backward/bounce (baked)       */
-    float    swing;             /* asymmetric attack 0..0.95, 0 = even   */
-    float    seed;              /* random/noise form seed 0..1           */
-    float    width;             /* square_pwm duty cycle 0..1, 0.5 = even */
-    dmx_id_t master_id;         /* speedmaster id (0 = local rate_hz)    */
-} dmx_effect_row_desc_t;
+    dmx_id_t group_id;
+    dmx_id_t channel_type;
+    uint8_t  curve_id;          /* DMXE_CURVE_* */
+    dmx_eff_mode_t mode;
+    dmx_eff_dir_t  direction;
+    float    size;              /* 0..1 */
+    float    origin;            /* RELATIVE, ABSOLUTE: the level of the curve that stays put */
+    float    rate;              /* cycles of the row per cycle of the effect */
+    float    phase;             /* where in its cycle the row starts, 0..1 */
+    float    offset;            /* spread over the wave: 1 = one whole cycle */
+    int      buddying, wings;   /* >= 1 */
+    float    swing;             /* the first half of the curve in this share of the cycle, 0 = off */
+    float    seed;              /* random and noise curves, 0..1 */
+    float    width;             /* square_pwm: the share it is on, 0..1 */
+} dmx_effect_row_t;
 
 dmx_id_t dmx_show_add_effect(dmx_show_t *s, dmx_id_t id, const char *name,
-                             float speed_hz, float size);
-
-/* Append a row to effect `eff_id`. `group_id` selects the fixtures the
-   row runs over; `buddying` groups fixtures sharing a phase (MA3
-   "MAtricks blocks"), `wings` mirrors partitions (MA3 "wings"); `offset`
-   is a per-fixture phase spread 0..1. The resolved fixture list is baked
-   into the graph as a gather/scatter index vector. */
-int dmx_show_effect_add_row(dmx_show_t *s, dmx_id_t eff_id,
-                            dmx_id_t group_id,
-                            const dmx_effect_row_desc_t *desc,
-                            int buddying, int wings, float offset);
+                             float speed_hz, dmx_id_t master_id, float level);
+int dmx_show_effect_add_row(dmx_show_t *s, dmx_id_t eff_id, const dmx_effect_row_t *row);
 
 /* ── Programmer ────────────────────────────────────────────────────────
    The live programmer (§BK 8.5 / 7.8) is the always-on input path. In
@@ -342,6 +353,12 @@ int dmx_show_effect_add_row(dmx_show_t *s, dmx_id_t eff_id,
 int dmx_show_programmer_set(dmx_show_t *s, dmx_id_t fixture_id, int sub_id,
                             dmx_id_t channel_type_id, float value,
                             dmx_id_t preset_id);
+/* Whether the programmer holds a value for the channel. */
+int dmx_show_programmer_has(const dmx_show_t *s, dmx_id_t fixture_id, int sub_id,
+                            dmx_id_t channel_type_id);
+/* Make room for `more` new channels, so setting that many cannot fail: 0, or -1
+   (the cap, or no memory) with nothing changed. */
+int dmx_show_programmer_reserve(dmx_show_t *s, int more);
 void dmx_show_programmer_clear(dmx_show_t *s);
 void dmx_show_programmer_release(dmx_show_t *s, dmx_id_t fixture_id, int sub_id,
                                  dmx_id_t channel_type_id);
@@ -393,7 +410,15 @@ uint32_t dmx_show_program_len(const dmx_show_engine_t *se);
    is the active cue id (0 = none), `level` the cuelist master (0..1). */
 int   dmx_show_engine_cuelist(const dmx_show_engine_t *se, dmx_id_t cl_id,
                               float *current_cue, float *level);
-float dmx_show_engine_effect_size(const dmx_show_engine_t *se, dmx_id_t eff_id);
+/* The i-th effect of the engine and where it is: `cycles` run since it started,
+   at `speed` cycles per second. 0, or -1 when there are no more. */
+typedef struct { dmx_id_t id; int running; float speed; double cycles; } dmx_effect_run_t;
+int   dmx_show_effect_run(const dmx_show_engine_t *se, int i, dmx_effect_run_t *out);
+/* A row for drawing: `points` levels over one cycle of its curve into `form`,
+   and the phase (0..1) of each channel it moves into `phases` (up to `cap`).
+   Returns how many channels it moves, -1 for an unknown row. */
+int   dmx_show_effect_row_look(const dmx_show_engine_t *se, dmx_id_t eff_id, int row,
+                               float *form, int points, float *phases, int cap);
 
 /* Serialize the whole show into JSON for the operator console is a
    SERVER concern — these live in c/server/show_json.c, not in the
@@ -406,7 +431,7 @@ void dmx_show_cuelist_snap(dmx_show_engine_t *se, dmx_id_t cl_id, float cue_id);
 /* ── live-state preservation across recompiles ────────────────────────
    The compiled engine owns the live playback state (engine clock,
    grand master, group masters, active cue + fade progress, cuelist
-   levels, effect sizes). A recompile builds a fresh engine, so the
+   levels, effect sizes and cycles). A recompile builds a fresh engine, so the
    server captures the runtime state before compiling and re-applies it
    afterwards — otherwise a model edit would reset the running show.
    The programmer lives in the show model and survives compile on its
@@ -434,29 +459,20 @@ void dmx_show_cuelist_off(dmx_show_engine_t *se, dmx_id_t cl_id);
 void dmx_show_cuelist_back(dmx_show_engine_t *se, dmx_id_t cl_id);
 void dmx_show_cuelist_level(dmx_show_engine_t *se, dmx_id_t cl_id, float level);
 
-/* Effect amplitude (live, no recompile). size == 0 stops the effect. */
-void dmx_show_effect_size(dmx_show_engine_t *se, dmx_id_t eff_id, float size);
-
-/* Per-effect-row live controls (no recompile). Each rewrites a live arena
-   scalar the compiled LFO/scale nodes re-read every tick:
-   rate (Hz, direction sign folded in), origin (curve baseline), offset
-   (phase spread 0..1), size (per-row amplitude under the master), swing
-   (asymmetric attack, clamped to 0..0.95), seed (random/noise forms,
-   0..1) and width (square_pwm duty cycle, clamped to 0..1). */
-void dmx_show_effect_row_rate  (dmx_show_engine_t *se, dmx_id_t eff_id,
-                                int row_idx, float rate_hz);
-void dmx_show_effect_row_origin(dmx_show_engine_t *se, dmx_id_t eff_id,
-                                int row_idx, float origin);
-void dmx_show_effect_row_offset(dmx_show_engine_t *se, dmx_id_t eff_id,
-                                int row_idx, float offset);
-void dmx_show_effect_row_size  (dmx_show_engine_t *se, dmx_id_t eff_id,
-                                int row_idx, float size);
-void dmx_show_effect_row_swing (dmx_show_engine_t *se, dmx_id_t eff_id,
-                                int row_idx, float swing);
-void dmx_show_effect_row_seed  (dmx_show_engine_t *se, dmx_id_t eff_id,
-                                int row_idx, float seed);
-void dmx_show_effect_row_width (dmx_show_engine_t *se, dmx_id_t eff_id,
-                                int row_idx, float width);
+/* How much of the effect there is (live, no recompile): 0 stops it, and a
+   stopped effect starts from the beginning. At once, except when a cue is
+   already fading it to that very level. While a current cue names the effect,
+   the level of that cuelist dims it too. */
+void dmx_show_effect_level(dmx_show_engine_t *se, dmx_id_t eff_id, float level);
+/* The level a cue has set effect number `i` (0..) to since the last call: 1 and
+   the level, or 0. -1 past the last effect. */
+int dmx_show_effect_taken(dmx_show_engine_t *se, int i, dmx_id_t *id, float *level);
+/* Put a running effect `cycles` from its start: where another engine has it. */
+void dmx_show_effect_seek(dmx_show_engine_t *se, dmx_id_t eff_id, double cycles);
+/* Take over the speeds of all effects, and the levels of their rows, from the
+   (mutated) show: speed, speed master and its BPM, and a row's size, origin,
+   rate, phase, offset, swing, seed and width need no recompile. */
+void dmx_show_apply_effects(dmx_show_engine_t *se);
 
 /* Cuelist default fade / off-fade (live, no recompile): read at the next
    GO / off to set the crossfade duration. */
@@ -467,6 +483,9 @@ void dmx_show_cuelist_set_off_fade(dmx_show_engine_t *se, dmx_id_t cl_id, float 
    `cue_id` is the cuelist's active cue — editing cue values reaches the
    running output without a recompile. No-op if that cue isn't live. */
 void dmx_show_refresh_cue_target(dmx_show_engine_t *se, dmx_id_t cl_id, float cue_id);
+/* The same for the effects of a cue, at once: `was` is what it named before. */
+void dmx_show_refresh_cue_effects(dmx_show_engine_t *se, dmx_id_t cl_id, float cue_id,
+                                  const dmx_cue_effect_t *was, int n_was);
 
 /* Channel-type default value (live, no recompile). Rewrites the per-attr
    home value in the engine's base arena buffer + refreshes cuelist targets
@@ -493,17 +512,12 @@ int dmx_show_delete_cuelist(dmx_show_t *s, dmx_id_t id);
 int dmx_show_delete_effect(dmx_show_t *s, dmx_id_t id);
 int dmx_show_delete_interface(dmx_show_t *s, dmx_id_t id);
 
-/* ── Speed masters (todo/06): named global rate sources ────────────────
-   Effect rows bind to one via their `master` leaf (0 = local rate_hz).
-   A bound row's live LFO rate is bpm/60 with the row's direction sign
-   still folded in; writing the bpm leaf rewrites every bound row's rate
-   in place — no recompile. Deleting a master leaves rows bound to a
-   missing id; the next compile falls back to their local rate_hz. */
+/* ── Speed masters: one tempo for several effects ─────────────────────
+   An effect names one as its `master_id` (0 = its own speed) and runs a cycle
+   per beat. One that is gone leaves its effects on their own speed. */
 dmx_id_t dmx_show_add_speedmaster(dmx_show_t *s, dmx_id_t id,
                                   const char *name, float bpm);
 int dmx_show_delete_speedmaster(dmx_show_t *s, dmx_id_t id);
-/* Live: retarget every compiled row bound to `sm_id` (engine side). */
-void dmx_show_speedmaster_bpm(dmx_show_engine_t *se, dmx_id_t sm_id, float bpm);
 
 int dmx_show_ft_del_channel(dmx_show_t *s, dmx_id_t ft_id, int slot);
 int dmx_show_ft_del_gobo(dmx_show_t *s, dmx_id_t ft_id, int slot);

@@ -107,7 +107,7 @@ Several hubs (agents) with the same `--namespace` are one show ([docs/MESH.md](d
 ## Code rules
 
 - **No build step, no `.ts`, no dependency that needs one** outside the core (with its release tool and `core/spike`) and the native engines (`ext/gst/engine`, `ext/dmx/engine`). `node --check` is the only "compiler" for JS.
-- **Vendored code stays unmodified.** VanJS is vendored in `public/vendor/`, RtMidi's prebuilt binaries in `ext/midi/vendor/`. The Zenoh client in `public/zenoh-native` is ours and speaks the Zenoh 1.10 wire protocol. On a Zenoh update, run `test/native-zenoh.test.mjs` against the new router.
+- **Vendored code stays unmodified.** VanJS is vendored in `public/vendor/`, three.js in `ext/dmx/vendor/` (the Stage panel's, loaded only by it), RtMidi's prebuilt binaries in `ext/midi/vendor/`. The Zenoh client in `public/zenoh-native` is ours and speaks the Zenoh 1.10 wire protocol. On a Zenoh update, run `test/native-zenoh.test.mjs` against the new router.
 - **One implementation per concept, per language.** Key expressions exist twice, kept identical: `public/keyexpr.js` and `core/src/keyexpr.rs`. The link grammar is `public/link.js`. Extend these instead of copying them.
 - **Do not add a hub-specific protocol or a translating gateway.** If a client needs something, it is a key, a queryable, a KV key, or (for bootstrapping only) `/api/info`. Keep `public/bus-client.js`'s public API stable.
 - **No migrations or compatibility shims (for now).** When a key, format, id or URL changes, change it everywhere and delete the old one; reset `data/state/` instead of converting. The one exception is `ext/rundown/address.js`: rundown files are user content.

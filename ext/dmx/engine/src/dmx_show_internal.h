@@ -17,6 +17,7 @@
    list below that has a capacity field (cap_*) grows as it fills (doubling,
    never past its cap), so a show takes memory in proportion to what it has —
    the same code runs a small ESP32 node and a large desktop show. */
+#define CAP_CHANNELS      (DMX_MAX_UNIVERSES * 512)  /* every channel of a full show: what a cue or the programmer may hold */
 #define CAP_FAMILIES       32
 #define CAP_CHTYPES       256
 #define CAP_FT            128
@@ -30,12 +31,11 @@
 #define CAP_PRESET_VALS    512
 #define CAP_CUELISTS        31   /* +1 reserved programmer slot = 32 */
 #define CAP_CUES_PER_CL    256
-#define CAP_CUE_ENTRIES    512
+#define CAP_CUE_ENTRIES    CAP_CHANNELS
 #define CAP_EFFECTS          64
 #define CAP_SPEEDMASTERS     16                /* global rate sources (todo/06) */
 #define CAP_EFF_ROWS        256
-#define CAP_EFF_SEL        2048
-#define CAP_PROG            512
+#define CAP_PROG           CAP_CHANNELS
 #define CAP_UNI             DMX_MAX_UNIVERSES  /* universe names, indexed by universe-1 */
 #define CAP_IFACES          32                 /* DMX output interfaces (ArtNet ports) */
 #define CAP_ERR             160
@@ -114,27 +114,23 @@ typedef struct {
     int n_lines, cap_lines;
 } group_t;
 
+/* One channel's value, of a preset, a cue or the programmer. A list of them
+   is sorted by (fixture, sub, channel type) and names a channel once, so a
+   value is found by bisection however many there are. */
 typedef struct {
     dmx_id_t fixture_id;
     int sub_id;
     dmx_id_t channel_type;
     float value;
-} preset_val_t;
+} chan_val_t;
 
 typedef struct {
     dmx_id_t id;
     char name[64];
     dmx_preset_scope_t scope;
-    preset_val_t *vals;
+    chan_val_t *vals;
     int n_vals, cap_vals;
 } preset_t;
-
-typedef struct {
-    dmx_id_t fixture_id;
-    int sub_id;
-    dmx_id_t channel_type;
-    float value;
-} cue_entry_t;
 
 typedef struct {
     float cue_id;
@@ -144,8 +140,10 @@ typedef struct {
     float auto_follow_sec;
     float tc_time_sec;      /* absolute timecode fire time (s); 0 = derive
                                from the previous cue's timings (todo/04) */
-    cue_entry_t *entries;
+    chan_val_t *entries;
     int n_entries, cap_entries;
+    dmx_cue_effect_t *fx;   /* the effects that run in it */
+    int n_fx, cap_fx;
 } cue_t;
 
 typedef struct {
@@ -164,51 +162,21 @@ typedef struct {
 } cuelist_t;
 
 typedef struct {
-    dmx_id_t channel_type;
-    uint8_t curve_id;
-    float curve_origin;
-    float rate_hz;
-    float size;
-    dmx_eff_mode_t mode;
-    dmx_eff_dir_t  direction;
-    float swing;                /* asymmetric attack 0..0.95 (0 = 50% duty) */
-    float seed;                 /* random/noise form seed, 0..1 */
-    float width;                /* square_pwm duty cycle 0..1, 0.5 = even */
-    dmx_id_t master_id;         /* speedmaster binding, 0 = local rate_hz  */
-    dmx_id_t group_id;          /* selection resolved at compile time */
-    int buddying;
-    int wings;
-    float offset;
-} eff_row_t;
-
-typedef struct {
     dmx_id_t id;
     char name[64];
-    float speed_hz;
-    float size;
-    eff_row_t *rows;
+    float speed_hz;             /* cycles per second without a speed master */
+    dmx_id_t master_id;         /* speed master, 0 = own speed */
+    float level;                /* what it starts with in a new engine */
+    dmx_effect_row_t *rows;
     int n_rows, cap_rows;
 } effect_t;
 
-/* A named global rate source (todo/06 speed masters). Effect rows bind
- * to one by id; a bound row's live LFO rate is bpm/60 (direction sign
- * still folded in by the compile), rewritten in place when the bpm leaf
- * changes — no recompile. Storage + live value only: like interfaces,
- * the engine core never reads this struct directly, it reads the row
- * param blocks that dmx_show_compile()/dmx_show_speedmaster_bpm() keep
- * up to date. */
+/* A speed master: one tempo for every effect bound to it, a beat is a cycle. */
 typedef struct {
     dmx_id_t id;
     char name[48];
-    float bpm;              /* beats per minute; 0 pauses bound rows     */
+    float bpm;              /* beats per minute; 0 pauses its effects    */
 } speedmaster_t;
-
-typedef struct {
-    dmx_id_t fixture_id;
-    int sub_id;
-    dmx_id_t channel_type;
-    float value;
-} prog_entry_t;
 
 /* A DMX output interface: one physical network port transmitting the
  * compiled wire buffer of ONE engine universe as a protocol stream.
@@ -242,7 +210,7 @@ struct dmx_show_s {
     preset_t     *presets;   int n_presets,  cap_presets;
     cuelist_t    *cuelists;  int n_cuelists, cap_cuelists;
     effect_t     *effects;   int n_effects,  cap_effects;
-    prog_entry_t *prog;      int n_prog,     cap_prog;
+    chan_val_t *prog;      int n_prog,     cap_prog;
     char uni_name[CAP_UNI][48];   /* universe names (universe <= 64), else default */
     char error[CAP_ERR];
 };
@@ -275,11 +243,12 @@ int find_cue    (cuelist_t *cl, float cue_id);
 /* ── runtime snapshot (shared with the server layer) ─────────────────
    The full live engine state the server needs across a recompile and
    to serve /runtime JSON: engine clock, grand master, wired group
-   masters, per-cuelist active cue + level, per-effect size. Captured by
+   masters, per-cuelist active cue + level, per-effect level (and the
+   fade a cue has it in) + cycles. Captured by
    dmx_show_runtime_capture(), restored by dmx_show_runtime_restore().
    The programmer lives in the show storage and survives on its own. */
 typedef struct { dmx_id_t id; float cue; float level; } dmx_show_snap_cl_t;
-typedef struct { dmx_id_t id; float size; } dmx_show_snap_eff_t;
+typedef struct { dmx_id_t id; float level, to; double left_us, cycles; int taken; } dmx_show_snap_eff_t;
 typedef struct { dmx_id_t group; float level; } dmx_show_snap_gm_t;
 struct dmx_show_runtime_snap {
     uint64_t time_us;

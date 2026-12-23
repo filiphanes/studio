@@ -366,6 +366,7 @@ ctx.header.addMenu({ icon: 'star', label: 'Outputs', items: () => [{ group: 'Lyr
 const txt = ctx.header.addText('5 songs')                                                              // txt.set()
 ctx.header.addSpacer();                                                                                 // pushes the rest right
 ctx.header.add(anyElement)                                                                             // your own control (e.g. a VanJS-bound select)
+ctx.header.add(segmented({ options: [{ value, label: '%', title }], value, label, onChange }).el)       // 2–4 short choices: a toggle (@studio/schema-form)
 ```
 
 Panels build controls from `ctx.ui.Btn`, `IconBtn`, `Field`, `Card`, `Grid` and `Select`; those emit the shared `sc-*` classes. A panel that switches an extension-owned channel uses `ctx.ui.channelPicker(ctx, { ext, value, onChange, … })`: it builds the header select, the optional add/rename/remove menu and the order-then-name sort, while the panel keeps its own KV watch and per-panel `ctx.state`. A list that scrolls with its live row uses `ctx.ui.followLive(scroller, liveRow)`, which pauses while the operator scrolls it by hand. Extension CSS should add only domain modifiers on top, never a second button/card/field implementation.

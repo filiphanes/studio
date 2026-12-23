@@ -19,7 +19,7 @@
  *               clock, events, requests
  *   schema.c    the manifest's property schemas: matching, validation
  *   records.c   KV keys ↔ tree paths: records, live keys, cascades, live/status outputs
- *   commands.c  set/dmx/<key> and dmx/@command/<id>
+ *   commands.c  set/dmx/<key>, dmx/@program and dmx/@command/<id>
  *   describe.c  <id>/@info and <id>/@manifest (no UI: the agents serve it)
  */
 #ifndef DMX_HOST_H
@@ -113,6 +113,11 @@ const char *rec_set(const char *key, const char *json, int merge, int create, in
 /* Apply an own write (a command's parameter write) locally, then put it. */
 int  rec_write(const char *key, const char *json, char *err, size_t errcap);
 uint64_t rec_remove(const char *key);   /* the removal's revision, 0 when absent */
+/* Many programmer values in one step, { "<fixture>/<sub>/<channelType>": 0..1,
+   or null to release }: all of them or none. Returns NULL with how many
+   (*count), or the refusal's code with the message. */
+const char *rec_program(yyjson_val *values, int *count, char *err, size_t errcap);
+void rec_program_clear(void);           /* release every programmer value */
 /* Order of the startup replay: dependencies first. */
 int  rec_rank(const char *key);
 /* Per-frame outputs: cuelist live records whose fade ended, the timecode
