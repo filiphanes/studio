@@ -8,6 +8,7 @@
 #include "dmx_show.h"
 #include "dmx_show_internal.h"
 #include "sacn.h"
+#include "server/tc_clock.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -124,11 +125,28 @@ static void test_sacn_packets(void)
     CHECK(sacn_uni_from_artnet(127, 15, 15) == 32768);
 }
 
+/* 23:59:58:21 at every rate, as a MIDI Time Code sender splits it (the last quarter is 0rrh). */
+static void test_timecode_quarters(void)
+{
+    static const float fps[4] = { 24.0f, 25.0f, 30.0f, 30.0f };
+    for (int rate = 0; rate < 4; rate++) {
+        const int q[8] = { 21 & 15, 21 >> 4, 58 & 15, 58 >> 4, 59 & 15, 59 >> 4, 23 & 15, rate << 1 | 23 >> 4 };
+        tc_clock_t c;
+        tc_clock_init(&c);
+        for (int i = 0; i < 8; i++) CHECK(tc_qf(&c, (uint8_t)(i << 4 | q[i]), 1000 * i) == (i == 7));
+        int h, m, s, f;
+        tc_hmsf(tc_pos(&c), c.fps, &h, &m, &s, &f);
+        CHECK(c.source == TC_SRC_MTC && c.fps == fps[rate]);
+        CHECK(h == 23 && m == 59 && s == 58 && f == 21);
+    }
+}
+
 int main(void)
 {
     test_grow();
     test_compile_wire();
     test_sacn_packets();
+    test_timecode_quarters();
     if (g_fail) fprintf(stderr, "test_core: %d failure(s)\n", g_fail);
     else printf("test_core: all ok\n");
     return g_fail;

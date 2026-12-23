@@ -168,10 +168,10 @@ $(B)/sacn.o: src/sacn.c src/sacn.h | $(B)/CACHEDIR.TAG
 	$(CC) $(CFLAGS) $(I_SERVER) -c -o $@ $<
 
 # ── tests ─────────────────────────────────────────────────────────────
-# The core and the sACN encoder, built from source with AddressSanitizer (and UBSan); exit code = failure count.
+# The core, the sACN encoder and the timecode clock, built from source with AddressSanitizer (and UBSan); exit code = failure count.
 SAN := -fsanitize=address,undefined -fno-omit-frame-pointer -g
-$(B)/test_core: src/test_core.c src/dmx_show.c src/dag/dmxe.c src/sacn.c src/sacn.h $(TREE_HDR) | $(B)/CACHEDIR.TAG
-	$(CC) $(filter-out -O2,$(CFLAGS)) -O1 $(SAN) $(I_CORE) -o $@ src/test_core.c src/dmx_show.c src/dag/dmxe.c src/sacn.c -lm
+$(B)/test_core: src/test_core.c src/dmx_show.c src/dag/dmxe.c src/sacn.c src/sacn.h src/server/tc_clock.c $(TREE_HDR) | $(B)/CACHEDIR.TAG
+	$(CC) $(filter-out -O2,$(CFLAGS)) -O1 $(SAN) $(I_CORE) -o $@ src/test_core.c src/dmx_show.c src/dag/dmxe.c src/sacn.c src/server/tc_clock.c -lm
 test: $(B)/test_core
 	$(B)/test_core
 

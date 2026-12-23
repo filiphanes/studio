@@ -63,15 +63,15 @@ int tc_qf(tc_clock_t *c, uint8_t byte, int64_t now_us)
 
     /* full frame assembled — standard MTC layout:
        QF0/1 frame, QF2/3 seconds, QF4/5 minutes, QF6 hours low,
-       QF7 bits 0-1 hours high + bits 2-3 frame-rate code
+       QF7 bit 0 hours high + bits 1-2 frame-rate code
        (0 = 24, 1 = 25, 2 = 30df, 3 = 30ndfp). */
     static const float rate_fps[4] = { 24.0f, 25.0f, 30.0f, 30.0f };
-    c->qf_rate = (uint8_t)((c->qf_val[7] >> 2) & 0x03);
+    c->qf_rate = (uint8_t)((c->qf_val[7] >> 1) & 0x03);
     c->fps = rate_fps[c->qf_rate];     /* 30df counted linearly in v1 */
     int fr  = c->qf_val[0] | (c->qf_val[1] << 4);
     int sec = c->qf_val[2] | (c->qf_val[3] << 4);
     int min = c->qf_val[4] | (c->qf_val[5] << 4);
-    int hr  = (c->qf_val[6] & 0x0F) | ((c->qf_val[7] & 0x03) << 4);
+    int hr  = (c->qf_val[6] & 0x0F) | ((c->qf_val[7] & 0x01) << 4);
     c->running = 1;
     c->qf_frames++;
     c->qf_seen = 0;
