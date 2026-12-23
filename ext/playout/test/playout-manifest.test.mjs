@@ -74,12 +74,14 @@ test('manifest: the extension declaration', () => {
   assert.deepEqual(manifest.outputs, [{ id: 'view', channel: true, url: 'view.html?channel={channel}' }]);
   assert.deepEqual(Object.keys(manifest.contributes['rundown.cue']).sort(), ['layerOn', 'move', 'next', 'output', 'play', 'take']);
   const cue = manifest.contributes['rundown.cue'];
-  assert.equal(cue.play.address, 'playout/{channel}/layer/10/producer');
-  assert.equal(cue.next.address, 'playout/{channel}/layer/10/next');
+  assert.equal(cue.play.address, 'playout/{channel}/layer/{layer}/producer');
+  assert.equal(cue.next.address, 'playout/{channel}/layer/{layer}/next');
   assert.equal(cue.take.address, '$command.playout.play');
-  assert.equal(cue.layerOn.address, 'playout/{channel}/layer/10/on');
-  assert.equal(cue.move.address, 'playout/{channel}/layer/10/transform');
-  assert.match(cue.output.address, /^playout\/\{channel\}\/output\/[a-z0-9_-]+\/on$/);
+  assert.equal(cue.layerOn.address, 'playout/{channel}/layer/{layer}/on');
+  assert.equal(cue.move.address, 'playout/{channel}/layer/{layer}/transform');
+  for (const id of ['play', 'next', 'layerOn', 'move']) assert.equal(cue[id].targets.layer.default, '10', `${id}: layer 10 until another is chosen`);
+  assert.equal(cue.output.address, 'playout/{channel}/output/{output}/on');
+  assert.equal(cue.output.targets.output.default, undefined, 'no output exists by default: it is chosen');
   for (const [id, item] of Object.entries(cue)) assert.ok(item.match && !item.match.includes('{'), `${id}: match uses *`);
 });
 

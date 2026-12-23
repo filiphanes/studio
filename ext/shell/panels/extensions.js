@@ -99,6 +99,7 @@ export function mount(el, ctx) {
     empty: t('ext.none'),
     state: ctx.state,
     store: 'extCols',
+    hidden: ['description', 'id', 'panels'], // the column menu shows them
     // The row's context menu (right-click, a long press, the menu key): the same actions as its buttons.
     rowMenu: (x) => {
       if (!x.agentRun) return [];
@@ -221,7 +222,7 @@ export function mount(el, ctx) {
         cell: (x) => {
           const outs = outputs.filter((o) => o.extension === x.id);
           return outs.length
-            ? div({ class: 'ext-outs' }, outs.map((o) => button({ class: 'chip', title: o.url, onclick: () => ctx.shell?.openUrl(o.url) }, iconEl('external', { size: 11 }), o.title)))
+            ? div({ class: 'ext-outs' }, outs.map((o) => button({ class: 'chip', title: o.url, onclick: () => ctx.shell?.openUrl(o.url) }, iconEl(o.icon, { size: 11 }), o.title)))
             : '';
         },
         version: (x) => outputs.filter((o) => o.extension === x.id).map((o) => `${o.url}|${o.title}`).join(','),

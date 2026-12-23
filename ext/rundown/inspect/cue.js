@@ -8,12 +8,14 @@
  * segmented toggle (Wait for GO | Continue, also in the Rundown row's menu) and the wait shows below it while the
  * cue continues automatically (`x-ui.visibleWhen`). Two fields are
  * widgets this editor supplies (`x-ui.widget`): `cueDuration` (empty falls back to the media file's length) and
- * `cueAction`, one action of the form's generic list (its grip, summary line, remove and Add are the list's; the
- * Add opens the menu of cue items; `x-ui.expanded` keeps every action's form open).
+ * `cueAction`, one action of the form's generic list (its grip, remove and Add are the list's; the Add opens the
+ * menu of cue items; `x-ui.expanded` shows every action's form in its row).
  *
  * The cue is a flat list of actions, each an address and a value (address.js): a plain key writes that
- * parameter, `<ext>/@command/<id>` runs a command, any other key publishes. Each action is a row of the actions list
- * (its line names the cue item and value, its form open below); adding one is one click from the list's Add, a
+ * parameter, `<ext>/@command/<id>` runs a command, any other key publishes. Each action is a row of the actions list:
+ * its field, with the address in the tooltip. A line divides the items of a cue that has several (a song and a
+ * graphic); an item that goes to a channel shows which below its first field, one with more to choose
+ * (a desk's strip, a layer) above it. Adding one is one click from the list's Add, a
  * menu of cue items the extensions register (Song, Verse, Graphic, Light…, plus Address); an item may insert
  * several actions (a song is lyrics.song + lyrics.index). Each action is edited in place with the form its
  * schema declares; an extension whose schema depends on the action's value (`x-ui.remote`, such as an OGraf
@@ -22,7 +24,8 @@
  * commands and the keys this rundown already writes.
  * Duration is typed as 10h11m12s, 1:30 or seconds; left empty, the cue lasts as long as its media file (an action
  * its contributor marks `duration: "media"`), which the field shows as its placeholder.
- * Incomplete actions (an action its contributor marks `required` with no value yet) carry a ⚠ in both views.
+ * Incomplete actions (an action its contributor marks `required` with no value yet) carry a ⚠ in both views: here on
+ * the field's label.
  * A text field whose schema names a search endpoint (`x-ui.suggest`) autocompletes from its owner.
  * Value edits go through the fetch-modify-merge queue in common.js (only the cue's key, only the fields that changed);
  * nothing here fires except GO-this-cue, which writes the parameter rundown/cue.
@@ -32,16 +35,16 @@
  * never fights a re-render. Every field edit — the cue's own and an action value's — is one path into the cue,
  * merged by one debounced queue. Label + control rows keep the setup dense; narrow panes stack them.
  */
-import { commandIdOf, commandKey } from '@studio/keyexpr';
+import { commandIdOf, commandKey, matchKey } from '@studio/keyexpr';
 import { openMenu } from '@studio/ui-kit';
-import { createFilePicker, recordForm, suggestFrom } from '@studio/schema-form';
+import { createFilePicker, fieldKind, recordChoices, recordForm, suggestFrom } from '@studio/schema-form';
 import { applyAtPath, deref, isReadOnly, pathKey, pathStarts } from '@studio/schema-registry';
 import { commandSchemaFor, busSchemaFor, onSchemasChange, schemaFor, schemaList, schemaT } from '@studio/schemas';
 import { autocomplete } from '@studio/ui-kit';
-import { commandTitle, extensionCommands } from '@studio/extensions';
+import { extensionCommands } from '@studio/extensions';
 import { knownDuration, probeDuration } from '@studio/media-play';
-import { normalizeAction } from '../address.js';
-import { addressOfAction, cueItemFor, cueSelection, formatDuration, isActionIncomplete, KIND_ICON, kindOfAction, mediaOfCue, opOf, ownDuration, parseDuration, rundown } from '../common.js';
+import { isUnchosen, normalizeAction } from '../address.js';
+import { addressOfAction, cueItemFor, cueSelection, formatDuration, isActionIncomplete, isValueMissing, keysOfTarget, KIND_ICON, kindOfAction, mediaOfCue, moveTarget, opOf, ownDuration, parseDuration, rundown, targetsOfAction, titleOfAddress } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
@@ -114,8 +117,10 @@ export function mount(el, ctx) {
     });
   /** The schema for an action's value: the parameter's (KV), the command's input, or the payload's (bus). */
   const schemaOfAction = (action) => {
-    const a = addressOfAction(action);
     const kind = kindOfAction(action);
+    // With a target still to choose, the pattern its item covers has the same schema (audio/*/*/fader).
+    const address = addressOfAction(action);
+    const a = isUnchosen(address) ? (cueItemFor(address, R.cues.list())?.match ?? address) : address;
     if (kind === 'param') return schemaFor(a);
     if (kind === 'command') return commandSchemaFor(commandIdOf(a));
     if (kind === 'bus') return busSchemaFor(a);
@@ -157,23 +162,13 @@ export function mount(el, ctx) {
     });
     openMenu(anchor, [...declared.map(item), ...(declared.length ? ['-'] : []), item(address)], { fromKeyboard: kb });
   };
-  /** An action's folded line: the cue item (or address), its value, ⚠ while incomplete. */
-  /** A boolean reads as its field and on/off ("Playing: on"), never a bare "true". */
-  const boolText = (action, v) => {
-    const hit = schemaOfAction(action);
-    const sc = hit?.schema;
-    const key = sc?.titleKey;
-    const translated = key && hit.extId ? schemaT(hit.extId)(key) : null;
-    const title = translated && translated !== key ? translated : sc?.title;
-    const state = t(v ? 'cue.on' : 'cue.off');
-    return title ? `${title}: ${state}` : state;
-  };
-  const actionSummary = (action) => {
-    const a = addressOfAction(action);
-    const v = action?.value;
-    const text = typeof v === 'string' ? v.split('/').pop() : typeof v === 'boolean' ? boolText(action, v) : typeof v === 'number' ? String(v) : '';
-    const what = cueItemFor(a, R.cues.list())?.title ?? (a || t('cue.actionNew'));
-    return [isActionIncomplete(action, R.cues.list()) ? '⚠' : '', what, text].filter(Boolean).join(' · ');
+  /** Whether row i begins another cue item than the row before: a song after a graphic, or a second graphic. */
+  const beginsItem = (i, actions) => {
+    const [before, here] = [actions[i - 1], actions[i]].map((action) => cueItemFor(addressOfAction(action), R.cues.list()));
+    if (before?.id !== here?.id) return true;
+    if (!here) return false;
+    const first = here.hints.find((h) => matchKey(h.pattern, here.address))?.pattern ?? here.address; // e.g. ograf/*/*/graphic
+    return matchKey(first, addressOfAction(actions[i]));
   };
 
   // ── raw value helpers (plain text, or JSON when it parses) ──
@@ -200,13 +195,15 @@ export function mount(el, ctx) {
   const actionsKey = (actions = []) => JSON.stringify(actions.map((action) => [addressOfAction(action), action?.value ?? null]));
   const schemaCacheKey = (action, actions) => `${addressOfAction(action)}\u0000${actionsKey(actions)}`;
   const remoteSchemaFor = (action, actions) => remoteSchemas.get(schemaCacheKey(action, actions)) ?? null;
+  /** An owner's schema with the declared title when it answers only the limits (a desk's fader). */
+  const titled = (schema, { title, titleKey }) => (schema.title || schema.titleKey ? schema : { ...(title && { title }), ...(titleKey && { titleKey }), ...schema });
   const wantRemoteSchema = (action, hit) => {
     const c = now();
     const key = schemaCacheKey(action, c?.actions);
     if (!hit?.extId || remoteSchemas.has(key) || remoteLoading.has(key)) return;
     remoteLoading.add(key);
     R.request(`${hit.extId}/@schema`, { address: addressOfAction(action), actions: ownActions(c?.actions) })
-      .then((res) => remoteSchemas.set(key, res?.schema ? { ...res, extId: res.extId ?? hit.extId } : { failed: true }), () => remoteSchemas.set(key, { failed: true }))
+      .then((res) => remoteSchemas.set(key, res?.schema ? { ...res, schema: titled(res.schema, hit.schema), extId: res.extId ?? hit.extId } : { failed: true }), () => remoteSchemas.set(key, { failed: true }))
       .finally(() => {
         remoteLoading.delete(key);
         if (disposed) return;
@@ -234,31 +231,37 @@ export function mount(el, ctx) {
   const collectKeys = (rec) => {
     for (const c of rec?.items ?? []) for (const action of c?.actions ?? []) if (kindOfAction(action) === 'param') usedKeys.add(addressOfAction(action));
   };
-  /** Options for the Address field: registered cue items, declared parameters, commands, keys in use. */
+  /**
+   * Options for the Address field: registered cue items, declared parameters (`<ext>/*\/…` once for each of the
+   * extension's channels), commands, keys in use. Each has its name and its address, or the address alone.
+   */
   const fieldOptions = () => {
     const seen = new Set();
     const out = [];
-    const add = (o) => {
-      if (seen.has(o.value)) return;
-      seen.add(o.value);
-      out.push(o);
+    const items = R.cues.list();
+    const add = (value, icon, label = titleOfAddress(value, items)) => {
+      if (seen.has(value)) return;
+      seen.add(value);
+      out.push({ value, icon, label: label ?? value, title: value, hint: label ? value : '' });
     };
-    for (const item of R.cues.list()) for (const action of item.actions) add({ value: action.key, icon: item.icon, label: item.title, title: action.key });
+    // An item's name is its first write's; the others (a song's verse) have their own.
+    for (const item of items) item.actions.forEach((action, i) => add(action.key, item.icon, i ? undefined : item.title));
     for (const e of schemaList()) {
-      if (e.kind !== 'kv' || e.pattern.includes('*') || isReadOnly(e.schema) || !e.pattern.startsWith(`${e.extId}/`)) continue;
-      add({ value: e.pattern, icon: KIND_ICON.param, title: e.pattern, hint: t('cue.kindParam') });
+      if (e.kind !== 'kv' || isReadOnly(e.schema) || !e.pattern.startsWith(`${e.extId}/`)) continue;
+      const channels = e.pattern.split('/')[1] === '*' ? ctx.kv.entries(`channel/${e.extId}/*`).map(({ key }) => key.split('/')[2]) : [null];
+      for (const id of channels) {
+        const key = id ? e.pattern.replace('*', id) : e.pattern;
+        if (!key.includes('*')) add(key, KIND_ICON.param);
+      }
     }
-    for (const { id } of extensionCommands().sort((a, b) => a.id.localeCompare(b.id))) {
-      const key = commandKey(id);
-      add({ value: key, icon: 'actions', label: commandTitle(id), title: key, hint: t('cue.kindCommand') });
-    }
-    for (const k of usedKeys) add({ value: k, icon: KIND_ICON.param, title: k, hint: t('cue.kindParam') });
+    for (const { id } of extensionCommands().sort((a, b) => a.id.localeCompare(b.id))) add(commandKey(id), KIND_ICON.command);
+    for (const key of usedKeys) add(key, KIND_ICON.param);
     return out;
   };
 
   // ── schema-driven value editors: the extension declares each parameter ──
   // A field that names a search endpoint (`x-ui.suggest`, e.g. a song) autocompletes from its owner.
-  const suggest = suggestFrom(R.request, { labels: { none: t('cue.noMatches'), down: t('common.backendDown') } });
+  const suggest = suggestFrom(R.request, { kv: ctx.kv, labels: { none: t('common.noMatches'), down: t('common.backendDown') } });
 
   /** A dynamic schema may return the actions its new value owns (a graphic's data fields). */
   const applyRemoteActions = async (action, i, hit, value) => {
@@ -288,19 +291,73 @@ export function mount(el, ctx) {
   const schemaValueBody = (action, i, hit) => {
     const ed = recordForm(hit.schema, action?.value, {
       root: hit.root,
+      name: addressOfAction(action).split('/').pop(),
       onChange: (segments, value) => {
         queueAction(i, segments, value);
         if (!segments.length) applyRemoteActions(action, i, hit, value);
       },
       idPrefix: `rd-${ctx.instanceId}-${i}-sch`,
       t: schemaT(hit.extId),
-      suggest,
+      suggest: (endpoint, q) => suggest(endpoint, q, { address: addressOfAction(action) }), // a video channel's field offers videos
       filePicker: fileMenu(hit.extId),
       browseTitle: t('cue.pickFile'),
-      placeholder: hit.extId ? `/files/${hit.extId}/media/…` : '',
+      placeholder: hit.extId && fieldKind(deref(hit.schema, hit.root)) === 'file' ? `/files/${hit.extId}/media/…` : '',
     });
     syncFns.push(() => ed.set(now()?.actions?.[i]?.value));
     return ed.el;
+  };
+
+  /** Send the item's actions to another target: their addresses change together. */
+  const chooseTarget = (found, target, value) => {
+    flushNow(); // pending fields still carry the old addresses
+    flush.cancel();
+    mutateCue((x) => void (x.actions = moveTarget(x.actions ?? [], found, target, value, R.cues.list())));
+  };
+  /** The channel, also when there is only one: a choice of the extension's channels, a missing one marked ⚠. */
+  const channelField = (found, target, id) => {
+    const { channels } = found.item;
+    const options = channels.some((c) => c.id === target.value) ? channels : [{ id: target.value, name: `⚠ ${target.value}` }, ...channels];
+    const schema = { type: 'string', title: t('cue.channel'), enum: options.map((c) => c.id), gddOptions: { labels: Object.fromEntries(options.map((c) => [c.id, c.name])) } };
+    return recordForm(schema, target.value, { t, idPrefix: id, onChange: (_segments, value) => chooseTarget(found, target, value) });
+  };
+  /** Any other target its item declares: picked among the keys that exist, or typed (a desk may be off while preparing). */
+  const targetField = (found, target, id) => {
+    const { item, targets } = found;
+    const declared = item.targets[target.name] ?? {};
+    const pattern = declared.pattern ?? '^[^/\\s{}*$?#]+$';
+    const others = targets.filter((x) => x.name !== target.name && x.value != null);
+    const nameOf = (value) => item.targetName(target.name, value, targets);
+    const options = async (q) => {
+      const keys = keysOfTarget(item, declared.suggest ?? declared.names ?? '', others);
+      const found = keys ? (await recordChoices(ctx.kv, keys, q, { nameOf })).filter((it) => new RegExp(pattern).test(it.value)) : [];
+      const kind = (it) => pattern.indexOf(it.value.split('/')[0]); // channels before buses: the pattern's own order
+      return found.length || !q ? found.sort((a, b) => kind(a) - kind(b)) : [{ label: t('common.noMatches'), disabled: true }];
+    };
+    const schema = { type: 'string', title: item.targetTitle(target.name), pattern, 'x-ui': { suggest: target.name, pick: true } };
+    return recordForm(schema, target.value, {
+      t,
+      idPrefix: id,
+      suggest: (_endpoint, q) => options(q),
+      labelOf: (value) => (value && nameOf(value) ? `${nameOf(value)} · ${value}` : null),
+      onChange: (_segments, value) => chooseTarget(found, target, value),
+    });
+  };
+  /** The targets of the cue item that begins with this action: once for all its actions, which move together. */
+  const targetRows = (action, i) => {
+    const items = R.cues.list();
+    const found = targetsOfAction(action, items);
+    const same = (x) => x?.base === found?.base && x?.item.id === found?.item.id;
+    if (!found || (now()?.actions ?? []).findIndex((x) => same(targetsOfAction(x, items))) !== i) return [];
+    return found.targets.map((target) => {
+      const field = (target.name === 'channel' ? channelField : targetField)(found, target, `rd-${ctx.instanceId}-${i}-${target.name}`).el;
+      return div({ class: `rd-target${target.value == null ? ' missing' : ''}` }, field);
+    });
+  };
+  /** An action's row: its value, then its channel; an item with more to choose (a strip, a layer) asks that first. */
+  const actionRow = (action, i) => {
+    const rows = targetRows(action, i);
+    const first = rows.length && Object.keys(cueItemFor(addressOfAction(action), R.cues.list())?.targets ?? {}).length > 0;
+    return first ? [...rows, actionBody(action, i)] : [actionBody(action, i), ...rows];
   };
 
   /** The Address editor: one Address field, then the value (the parameter's form when it declares a schema). */
@@ -317,6 +374,7 @@ export function mount(el, ctx) {
       onchange: (e) => setAddress(i, e.target.value),
     });
     autocomplete(addrIn, fieldOptions, {
+      limit: Infinity,
       onPick: (it) => {
         if (addressOfAction(now()?.actions?.[i]) !== it.value) pendingFocus = i; // a new address re-renders
         setAddress(i, it.value);
@@ -354,7 +412,7 @@ export function mount(el, ctx) {
     const hit = schemaOfAction(action);
     // A dynamic schema (`x-ui.remote`) is owned by the extension; the static entry is only the fallback
     // while it loads or when the extension has no schema for this address.
-    if (hit?.schema?.['x-ui']?.remote === true) {
+    if (hit?.schema?.['x-ui']?.remote === true && !isUnchosen(a)) {
       const remote = remoteSchemaFor(action, now()?.actions);
       if (remote && !remote.failed) return schemaValueBody(action, i, remote);
       if (!remote) wantRemoteSchema(action, hit);
@@ -442,8 +500,21 @@ export function mount(el, ctx) {
       actionEditors.set(i, (fn) => {
         cur = fn(cur);
         emit(cur);
+        mark();
       });
-      return { el: div({ class: 'rd-action-b', 'data-address': addressOfAction(value) }, actionBody(value, i)), set: (v) => (cur = v) };
+      const address = addressOfAction(value);
+      const row = div({ class: 'rd-action-b', 'data-address': address, title: address }, ...actionRow(value, i));
+      // The labels explain themselves on hover, which would hide the row's own tooltip: the address follows there too.
+      for (const el of row.querySelectorAll('.sc-field-label[title], .sf-group-h[title]')) el.title = [el.title, address].filter(Boolean).join('\n');
+      const mark = () => {
+        const items = R.cues.list();
+        const incomplete = isActionIncomplete(cur, items);
+        row.classList.toggle('incomplete', incomplete);
+        // Its first field is marked, unless only a target is missing: that has its own mark.
+        row.classList.toggle('no-value', incomplete && (!isUnchosen(address) || isValueMissing(cur, items)));
+      };
+      mark();
+      return { el: row, set: (v) => ((cur = v), mark()) };
     };
 
     const form = recordForm(cs.root, c, {
@@ -451,7 +522,7 @@ export function mount(el, ctx) {
       idPrefix: `rd-${ctx.instanceId}-cue`,
       hide: (key, path) => path.length === 1 && ELSEWHERE.has(key),
       widgets: { cueDuration, cueAction },
-      summary: (path, item) => (path.length === 1 && path[0] === 'actions' ? actionSummary(item) : null),
+      divide: (path, i, actions) => path.length === 1 && path[0] === 'actions' && beginsItem(i, actions),
       addItem: (path, { anchor, insert, event }) => path.length === 1 && path[0] === 'actions' && (addMenu(anchor, insert, event?.detail === 0), true),
       onChange: (segments, value) => queueEdit(segments, value),
     });

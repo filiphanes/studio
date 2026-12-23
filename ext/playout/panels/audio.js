@@ -11,19 +11,15 @@
  *
  * A strip or the master is selected by clicking it (../selection.js): the Inspector shows the layer's gate,
  * compressor and EQ records, or the master processor, while the panel keeps the faders and meters the operator
- * works with all service. The processor enable toggle stays in the header (channel, readouts, processor).
+ * works with all service. The processor enable toggle stays in the header (channel, processor).
  */
 export const icon = 'volume'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
-import { DB_FLOOR, METER_FLOOR_DB, parseMeterFrame, neutralMasterProcessor } from '../audio.js';
+import { DB_FLOOR, dbToFader, faderToDb, formatDb, METER_FLOOR_DB, parseMeterFrame, neutralMasterProcessor } from '../audio.js';
 import { playoutSelection } from '../selection.js';
 import { isObj, clamp } from '@studio/util';
 
 const LAYER_KEY = /^playout\/([^\/]+)\/layer\/([1-9][0-9]{0,8})\/(.+)$/;
-/** The fader law: 0 is silence, 1 is +12 dB, 0 dB at 60/72 of the travel (the same law as the Layers panel). */
-const VOL_MIN = -60;
-const VOL_MAX = 12;
-
 const CSS = `
 .ap { position:relative; container-type:size; }
 .ap.offline .ap-body { opacity:.65; }
@@ -66,7 +62,7 @@ const CSS = `
 .ap-z { flex:none; display:flex; align-items:center; justify-content:center; height:22px; background:var(--panel-2); border-bottom:1px solid var(--border);
   font:700 12px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; }
 .ap-main { flex:none; padding:4px 4px 2px; min-width:0; text-align:center; }
-.ap-label { display:block; font:700 11.5px/1.2 var(--sans); color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ap-label { display:block; min-height:1.2em; font:700 11.5px/1.2 var(--sans); color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ap-fader { flex:1; display:flex; align-items:stretch; justify-content:center; gap:4px; min-height:0; padding:2px 0 4px; }
 .ap-row sc-fader { width:44px; height:100%; min-height:0; }
 .ap-row sc-meter { height:auto; min-height:0; margin:8px 0; } /* level with the fader track (its 8px end padding) */
@@ -85,18 +81,6 @@ const CSS = `
 `;
 
 
-/** The fader position of a dB value; the bottom is silence, not −60 dB. */
-const volToNorm = (db) => {
-  const n = Number(db);
-  if (!Number.isFinite(n) || n <= VOL_MIN) return 0;
-  return clamp((Math.min(VOL_MAX, n) - VOL_MIN) / (VOL_MAX - VOL_MIN));
-};
-const normToVol = (norm) => (norm <= 0.001 ? DB_FLOOR : Math.round((VOL_MIN + (VOL_MAX - VOL_MIN) * clamp(norm)) * 10) / 10);
-const fmtDb = (db) => {
-  const n = Number(db);
-  if (!Number.isFinite(n) || n <= DB_FLOOR) return '−∞';
-  return `${n > 0 ? '+' : ''}${n.toFixed(1)} dB`;
-};
 /** Loudness is in LUFS/dBTP; the contract's floor is −200 and must be shown as the number, not NaN. */
 const fmtLoud = (v) => {
   const n = Number(v);
@@ -187,9 +171,8 @@ export function mount(container, ctx) {
   const root = h('div', { class: 'ap sc-view' }, h('style', {}, CSS), offline, h('div', { class: 'ap-body' }, masterStrip, scroll));
   container.append(root);
 
-  // ── header: channel, readouts, processor toggle (header order) ──
+  // ── header: channel, processor toggle (header order) ──
   const picker = ctx.ui.channelPicker(ctx, { ext: 'playout', value: channel, onChange: (id) => select(id), title: t('layers.channel') });
-  const headerLoud = ctx.header.addText('—', { mono: true, title: t('audio.loudness') });
   const processorToggle = ctx.header.addToggle({
     icon: 'sliders',
     label: t('audio.processor'),
@@ -214,9 +197,9 @@ export function mount(container, ctx) {
   function updateMaster() {
     const db = channel ? Number(ctx.kv.get(masterKey())) : 0;
     const value = Number.isFinite(db) ? db : 0;
-    masterFader.value = volToNorm(value);
-    masterFader.setAttribute('aria-valuetext', fmtDb(value));
-    masterDb.textContent = fmtDb(value);
+    masterFader.value = dbToFader(value);
+    masterFader.setAttribute('aria-valuetext', formatDb(value));
+    masterDb.textContent = formatDb(value);
   }
 
   /** The processor toggle follows `playout/<c>/masterProcessor`; its form is the Inspector's master item. */
@@ -231,8 +214,6 @@ export function mount(container, ctx) {
       if (ref.value.textContent !== text) ref.value.textContent = text;
       ref.cell.classList.toggle('silent', Number(v[kind]) <= DB_FLOOR);
     }
-    const text = `${t('audio.momentaryShort')} ${fmtLoud(v.momentary)}  ${t('audio.integratedShort')} ${fmtLoud(v.integrated)}  ${t('audio.truePeakShort')} ${fmtLoud(v.truePeak)}`;
-    headerLoud.set(text);
   }
 
   function onMeter(frame) {
@@ -250,13 +231,13 @@ export function mount(container, ctx) {
     // next frame carries the new slice.
     const master = meter[meter.length - 1];
     masterMeter.value = meterNorm(Math.max(master.peakL, master.peakR));
-    masterMeter.setAttribute('aria-valuetext', fmtDb(Math.max(master.peakL, master.peakR)));
+    masterMeter.setAttribute('aria-valuetext', formatDb(Math.max(master.peakL, master.peakR)));
     for (const [n, refs] of rows) {
       const i = asc.indexOf(n);
       const el = i >= 0 && i < meter.length - 1 ? meter[i] : null;
       const db = el ? Math.max(el.peakL, el.peakR) : -Infinity;
       refs.meter.value = meterNorm(db);
-      refs.meter.setAttribute('aria-valuetext', fmtDb(db));
+      refs.meter.setAttribute('aria-valuetext', formatDb(db));
     }
   }
 
@@ -304,9 +285,9 @@ export function mount(container, ctx) {
     // A fader is a fast parameter: latest-wins, never a queued write per pixel.
     fader.addEventListener('input', (e) => {
       if (!channel) return;
-      const value = normToVol(e.detail.value);
-      db.textContent = fmtDb(value);
-      fader.setAttribute('aria-valuetext', fmtDb(value));
+      const value = faderToDb(e.detail.value);
+      db.textContent = formatDb(value);
+      fader.setAttribute('aria-valuetext', formatDb(value));
       write(keyOf(n, 'volume'), value, { latest: true });
     });
     refs.label = label;
@@ -341,15 +322,16 @@ export function mount(container, ctx) {
   }
 
   function updateRow(refs, props) {
-    const label = props.get('label') || t('layers.layerN', { n: refs.n });
-    if (refs.label.textContent !== label) refs.label.textContent = label;
+    const name = props.get('label') || ''; // the number above names a layer without one
+    const label = name || t('layers.layerN', { n: refs.n });
+    if (refs.label.textContent !== name) refs.label.textContent = name;
     const raw = props.has('volume') ? Number(props.get('volume')) : 0;
     const vol = Number.isFinite(raw) ? raw : 0;
-    refs.fader.value = volToNorm(vol);
-    refs.fader.setAttribute('aria-valuetext', fmtDb(vol));
+    refs.fader.value = dbToFader(vol);
+    refs.fader.setAttribute('aria-valuetext', formatDb(vol));
     refs.fader.setAttribute('aria-label', `${label} · ${t('schemas.layer.volume')}`);
     refs.meter.setAttribute('aria-label', `${label} · ${t('audio.meter')}`);
-    refs.db.textContent = fmtDb(vol);
+    refs.db.textContent = formatDb(vol);
 
     const onAir = liveLayers.has(refs.n);
     refs.row.classList.toggle('is-live', onAir);
@@ -419,14 +401,13 @@ export function mount(container, ctx) {
     picker.setValue(channel);
     setControlsEnabled(!!channel);
     masterFader.value = 0;
-    masterDb.textContent = fmtDb(0);
+    masterDb.textContent = formatDb(0);
     masterMeter.value = 0;
-    masterMeter.setAttribute('aria-valuetext', fmtDb(-Infinity));
+    masterMeter.setAttribute('aria-valuetext', formatDb(-Infinity));
     for (const ref of Object.values(loud)) {
       ref.value.textContent = '—';
       ref.cell.classList.remove('silent');
     }
-    headerLoud.set('—');
     updateMaster();
     updateProcessor();
     if (channel) {
@@ -448,9 +429,9 @@ export function mount(container, ctx) {
 
   masterFader.addEventListener('input', (e) => {
     if (!channel) return;
-    const value = normToVol(e.detail.value);
-    masterDb.textContent = fmtDb(value);
-    masterFader.setAttribute('aria-valuetext', fmtDb(value));
+    const value = faderToDb(e.detail.value);
+    masterDb.textContent = formatDb(value);
+    masterFader.setAttribute('aria-valuetext', formatDb(value));
     write(masterKey(), value, { latest: true });
   });
 

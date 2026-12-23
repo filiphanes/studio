@@ -4,7 +4,7 @@
  * extension's CSS. Every function takes the panel's ctx; nothing here keeps state of its own.
  */
 import { deref, emptyValue, isReadOnly } from '@studio/schema-registry';
-import { schemaFor, schemaT } from '@studio/schemas';
+import * as schemas from '@studio/schemas';
 import { executeCommand, suggest } from './command.js';
 import { channelsOf, cueKey, fmtCue, get, list, progKey, recordKey } from './model.js';
 import { nextCueId, prevCueId } from './sequencer.js';
@@ -404,13 +404,13 @@ export function withRefs(schema, model, baseT) {
 
 /** The declared schema of a key as a form root (its $defs kept), refs resolved. null when undeclared. */
 export function formSchema(key, model) {
-  const hit = schemaFor(key);
+  const hit = schemas.schemaFor(key);
   if (!hit) return null;
   const base = deref(hit.schema, hit.root);
   // A field that is only a `$ref` (a cue's `values`) takes the definition's title: the form labels it with that.
   const properties = base.properties && Object.fromEntries(Object.entries(base.properties).map(([k, v]) => [k, v?.$ref ? (({ $ref: _r, ...own }) => ({ ...deref(v, hit.root), ...own }))(v) : v]));
   const root = { ...base, ...(properties ? { properties } : {}), $defs: hit.root.$defs };
-  const r = withRefs(root, model, schemaT(hit.extId));
+  const r = withRefs(root, model, schemas.schemaT(hit.extId));
   return { schema: r.schema, root: r.schema, t: r.t, readOnly: isReadOnly(hit.schema) };
 }
 
@@ -418,15 +418,8 @@ export function formSchema(key, model) {
  * The table `edit` descriptor of one field of a record (refs as selects), merged back with a revision CAS.
  * null when the field is not declared or is read-only.
  */
-export function fieldEdit(ctx, model, key, record, prop, { widgets } = {}) {
-  if (!record) return null;
-  const f = formSchema(key, model);
-  const raw = f?.schema?.properties?.[prop];
-  if (!raw || f.readOnly) return null;
-  const schema = deref(raw, f.root);
-  if (isReadOnly(schema)) return null;
-  return { schema, root: f.root, value: record[prop], t: f.t, widgets, onCommit: (value) => patchRecord(ctx, key, { [prop]: value }) };
-}
+export const fieldEdit = (ctx, model, key, record, prop) =>
+  record ? schemas.fieldEdit(formSchema(key, model), record, prop, (value) => patchRecord(ctx, key, { [prop]: value })) : null;
 
 /** A declared field's value as cell text: refs as `<id> · <name>`, enums by their label, lists by their length. */
 export function fieldText(t, model, schema, root, value) {
@@ -441,11 +434,7 @@ export function fieldText(t, model, schema, root, value) {
 }
 
 /** The table `edit` descriptor of a standalone parameter (a group master, a bpm). */
-export function valueEdit(ctx, key, value) {
-  const hit = schemaFor(key);
-  if (!hit || isReadOnly(hit.schema)) return null;
-  return { schema: hit.schema, root: hit.root, value, t: schemaT(hit.extId), onCommit: (v) => ctx.kv.write(key, v) };
-}
+export const valueEdit = (ctx, key, value) => schemas.valueEdit(key, value, (v) => ctx.kv.write(key, v));
 
 /** The `dmxImage` form widget: the picture, its file name, upload and clear. */
 export function imageWidget(ctx) {

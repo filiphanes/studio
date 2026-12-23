@@ -290,12 +290,18 @@ export function stripTitle(ctx, kind, n) {
   const held = ctx.kv.get(`${PREFIX}${kind}/${n}/${kind === RACK ? 'model' : 'name'}`);
   return (kind === RACK && ctx.kv.get('audio/desk')?.effects?.names[held]) || held || stripLabel(kind, n);
 }
+/** Its code and its name, `CH 1 · Kick`; the code once for a strip without a name. */
+export function stripName(ctx, kind, n) {
+  const [code, title] = [stripLabel(kind, n), stripTitle(ctx, kind, n)];
+  return title === code ? code : `${code} · ${title}`;
+}
 export const stripColour = (ctx, kind, n) => ctx.kv.get('audio/desk')?.colors[ctx.kv.get(`${PREFIX}${kind}/${n}/color`)] || 'var(--border-strong)';
 
 /** A strip to be chosen among others: its name and colour, pressed when it is chosen; `mark` is what it says then (its place). */
 export function pickButton(ctx, [kind, n], { on, mark = null, onPress }) {
   const { h } = ctx.ui;
-  const el = h('button', { type: 'button', class: `wm-pick${on ? ' on' : ''}`, 'data-pick': `${kind}/${n}`, 'aria-pressed': String(on) }, h('b', {}, stripTitle(ctx, kind, n)), h('small', {}, stripLabel(kind, n)), on && mark !== null ? h('i', {}, mark) : null);
+  const [code, title] = [stripLabel(kind, n), stripTitle(ctx, kind, n)];
+  const el = h('button', { type: 'button', class: `wm-pick${on ? ' on' : ''}`, 'data-pick': `${kind}/${n}`, 'aria-pressed': String(on) }, h('b', {}, title), title === code ? null : h('small', {}, code), on && mark !== null ? h('i', {}, mark) : null);
   el.style.setProperty('--wm-c', stripColour(ctx, kind, n));
   el.addEventListener('click', onPress);
   return el;

@@ -23,7 +23,7 @@ export function mount(el, ctx) {
     el,
     div(
       { class: () => cx('bi-clock', timer.val.running && 'running') },
-      div({ class: 'tc-label' }, t('clock.tod', { fps: FPS })),
+      div({ class: 'tc-label' }, t('clock.tod')),
       tc,
       div({ class: 'tc-date' }, date),
       div({ class: 'tc-row' }, div({ class: 'tc-tblock' }, div({ class: 'tc-label' }, t('clock.timer')), timerEl)),

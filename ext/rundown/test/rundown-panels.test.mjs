@@ -45,6 +45,8 @@ async function startHub({ seed }, attempt = 0) {
   await writeState(home, seed);
   await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
   await fsp.mkdir(path.join(home, 'files', 'lyrics', 'songs', 'test'), { recursive: true });
+  await fsp.mkdir(path.join(home, 'files', 'ograf', 'media', 'loops'), { recursive: true });
+  for (const file of ['walk-in.mp4', 'loops/sunset.mp4']) await fsp.writeFile(path.join(home, 'files', 'ograf', 'media', file), 'x');
   await fsp.writeFile(path.join(home, 'files', 'lyrics', 'songs', 'test', 'one.txt'), 'Amazing grace\nhow sweet the sound');
   const PORT = await freePort();
   let log = '';
@@ -348,12 +350,16 @@ test(
         return false;
       }
     }, { what: 'the lyrics search index' });
-    // Clearing the song makes the action incomplete; the echoed write must patch the warning in place instead
-    // of rebuilding the card (which would take focus and the dropdown away from the input being typed in).
+    // The input being typed in survives an echo of the cue (another station edits it): no rebuild takes its focus.
     await page1.eval(`(() => { const i = document.querySelector('.rd-action-b input.sc-input'); window.__songInput = i; i.focus(); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await wait(400);
+    const songCue = async () => (await readRundown(bus.kv, 'show')).items[1];
+    const songKey = `rundown/list/show/cues/${(await songCue()).id}`;
+    await bus.kv.put(songKey, { ...(await bus.kv.fetch(songKey)), title: 'Opening song' });
+    await until(() => page1.eval(`document.querySelectorAll('.rd-rows .rd-cue .rd-t')[1].textContent === 'Opening song'`), { what: 'the echoed title' });
     const focus = await page1.eval(`({ same: document.querySelector('.rd-action-b input.sc-input') === window.__songInput, active: document.activeElement?.outerHTML?.slice(0, 140) })`);
-    assert.equal(focus.same && (await page1.eval(`document.activeElement === document.querySelector('.rd-action-b input.sc-input')`)), true, `the song input survives the incomplete cue echo: ${JSON.stringify(focus)}`);
+    assert.equal(focus.same && (await page1.eval(`document.activeElement === document.querySelector('.rd-action-b input.sc-input')`)), true, `the song input survives the cue echo: ${JSON.stringify(focus)}`);
+    assert.equal(await page1.eval(`window.__songInput.value`), '', 'and what is typed in it');
+    await bus.kv.put(songKey, { ...(await bus.kv.fetch(songKey)), title: 'First song' });
     await page1.eval(`(() => { const i = document.querySelector('.rd-action-b input.sc-input'); i.focus(); i.value = 'grace'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(() => page1.eval(`[...document.querySelectorAll('.picker.ac .picker-item')].some((e) => e.textContent.includes('one'))`), { what: 'the lyric-line search result' });
     assert.equal(await page1.eval(`document.activeElement === document.querySelector('.rd-action-b input.sc-input')`), true, 'the song input keeps focus while its dropdown is open');
@@ -365,8 +371,14 @@ test(
     await wait(500); // the debounced cue write and its KV echo must not take focus or close the dropdown
     assert.equal(await page1.eval(`document.activeElement === document.querySelector('.rd-action-b input.sc-input')`), true, 'the song input survives the cue echo');
     assert.equal(await page1.eval(`document.querySelector('.picker.ac')?.matches(':popover-open') === true`), true, 'the song dropdown survives the cue echo');
-    // An edit is debounced and merged into the cue record by the shared form.
-    await page1.eval(`(() => { const i = document.querySelector('.rd-action-b input.sc-input'); i.focus(); i.value = 'songs/test/two.txt'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    // A search left without a pick keeps the song; so does Escape.
+    const songInput = `document.querySelector('.rd-action-b input.sc-input')`;
+    await page1.eval(`${songInput}.blur()`);
+    assert.equal(await page1.eval(`${songInput}.value`), 'songs/test/one.txt', 'leaving the search shows the song it still has');
+    await wait(400); // longer than the debounced cue write
+    assert.equal((await songCue()).actions[0].value, 'songs/test/one.txt', 'the unfinished search is not written');
+    // A full path is a value: the edit is debounced and merged into the cue record by the shared form.
+    await page1.eval(`(() => { const i = document.querySelector('.rd-action-b input.sc-input'); i.focus(); i.value = 'songs/test/two.txt'; i.dispatchEvent(new Event('input', { bubbles: true })); i.blur(); })()`);
     await until(async () => (await readRundown(bus.kv, 'show'))?.items?.[1]?.actions?.[0]?.value === 'songs/test/two.txt', { what: 'the cue value write' });
     await page1.eval(`document.activeElement?.blur()`);
     await page1.shot('02-song-cue');
@@ -408,6 +420,12 @@ test(
     assert.ok(align?.box != null && align?.boxCell != null && align?.textCell != null, `the boolean checkbox and the Label field both render in control cells (inputs: ${JSON.stringify(align?.inputs)})`);
     assert.ok(Math.abs(align.boxCell - align.textCell) <= 1, `form control cells share the left indent (checkbox cell=${align.boxCell}px, text cell=${align.textCell}px)`);
     assert.ok(align.box - align.boxCell >= 0 && align.box - align.boxCell <= 8, `the checkbox starts its cell (checkbox=${align.box}px, cell=${align.boxCell}px)`);
+    // An action is one row, grip, field and remove: no line above repeats its value.
+    const rows = await page1.eval(`[...document.querySelectorAll('.rd-cue-form .sf-rep-row')].map((r) => ({ h: r.getBoundingClientRect().height, label: r.querySelector('.sc-field-label b')?.textContent.trim(), text: r.textContent.trim() }))`);
+    assert.ok(rows.every((r, i) => r.h <= (i ? 30 : 60)), `each action is one row, the graphic with its channel below: ${JSON.stringify(rows)}`);
+    assert.equal(rows.some((r) => r.text.includes('Studio Hub takeover')), false, 'the value is only in its field');
+    assert.equal(rows[3].label, 'Loop', 'a field whose title is too long for a label is named by its key, not "Value"');
+    assert.equal(await page1.eval(`document.querySelectorAll('.rd-cue-form .sf-rep-apart').length`), 0, 'one graphic is one group');
     await page1.shot('03-graphic-cue');
 
     // A graphic data field goes through the same debounced merge: edit the label and let the queue write
@@ -419,7 +437,29 @@ test(
     await page1.eval(`document.activeElement?.blur()`);
 
     // Picking another graphic replaces the data fields with that graphic's schema defaults.
-    await page1.eval(`(() => { const s = document.querySelector('.rd-action-b select'); s.value = 'title-card'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    // The graphic is a search over the library, not a dropdown: a click opens all of it at the current one, and
+    // typing narrows it. Nothing is written until one is picked.
+    const graphicField = `document.querySelector('.rd-action-b input.sf-search')`;
+    const acList = `[...document.querySelectorAll('.picker.ac .picker-item')].map((e) => e.querySelector('.ac-main').textContent)`;
+    const typeInto = (field, text) => page1.eval(`(() => { const i = ${field}; i.focus(); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    const graphicAction = async () => (await readRundown(bus.kv, 'show'))?.items?.[2]?.actions ?? [];
+    const graphicName = await page1.eval(`${graphicField}.value`);
+    assert.notEqual(graphicName, 'breaking-news', 'the field shows the name of the graphic, not its id');
+    await page1.eval(`(() => { const i = ${graphicField}; i.focus(); i.click(); })()`);
+    await until(async () => (await page1.eval(acList)).length > 50, { what: 'the whole library in the list' });
+    assert.equal(await page1.eval(`document.querySelector('.picker.ac .picker-item.active .ac-main')?.textContent`), graphicName, 'the list opens at the current graphic');
+    await page1.shot('03b-graphic-list');
+    const graphicBefore = await graphicAction();
+    await typeInto(graphicField, 'no such graphic');
+    await until(async () => (await page1.eval(acList)).join() === 'No matches', { what: 'the no-matches line' });
+    await wait(500); // longer than the debounced cue write
+    assert.deepEqual(await graphicAction(), graphicBefore, 'a half-typed name is not written, so the data fields stay');
+    await page1.eval(`${graphicField}.blur()`);
+    assert.equal(await page1.eval(`${graphicField}.value`), graphicName, 'leaving the field shows the graphic it still has');
+    await typeInto(graphicField, 'title card');
+    await until(async () => (await page1.eval(acList)).length > 0 && (await page1.eval(acList)).every((x) => /title|card/i.test(x)), { what: 'the filtered library' });
+    await page1.shot('03c-graphic-search');
+    await page1.eval(`[...document.querySelectorAll('.picker.ac .picker-item')].find((b) => b.title === 'title-card' || b.textContent === 'title-card').click()`);
     await until(async () => {
       const actions = (await readRundown(bus.kv, 'show'))?.items?.[2]?.actions ?? [];
       return actions.some((a) => a.key === 'ograf/main/breaking-news/graphic' && a.value === 'title-card') && actions.some((a) => a.key === 'ograf/main/breaking-news/data/title');
@@ -429,6 +469,92 @@ test(
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].click()`);
     await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'media/program/file'`), { what: 'the media cue editor' });
     assert.equal(await page1.eval(`document.querySelector('.rd-action-b .sc-field-label b')?.textContent`), 'File');
+    // Typing in it searches the media store (media/@suggest); a pick writes the file's URL into the cue.
+    const fileField = `document.querySelector('.rd-action-b input.sc-input')`;
+    await typeInto(fileField, 'sunset');
+    await until(async () => (await page1.eval(acList)).join() === 'sunset.mp4', { what: 'the media search result' });
+    await page1.shot('03d-media-search');
+    await page1.eval(`document.querySelector('.picker.ac .picker-item').click()`);
+    await until(async () => (await readRundown(bus.kv, 'show'))?.items?.[3]?.actions?.[0]?.value === '/files/ograf/media/loops/sunset.mp4', { what: 'the picked media file in the cue' });
+    // A file uploaded meanwhile is found at once: the store's change drops the cached listing.
+    assert.ok((await fetch(`http://127.0.0.1:${hub.port}/files/ograf/media/late.mp4`, { method: 'PUT', body: 'x' })).ok);
+    await until(async () => (await request('media/@suggest', { q: 'late' })).items.length === 1, { timeout: 3000, what: 'the uploaded file' });
+    await typeInto(fileField, '');
+    await until(async () => (await page1.eval(acList)).length === 3, { what: 'an empty field lists the media' });
+    await page1.eval(`${fileField}.blur()`);
+    await typeInto(fileField, 'walk');
+    await page1.eval(`${fileField}.blur()`);
+    await wait(400);
+    assert.equal((await readRundown(bus.kv, 'show')).items[3].actions[0].value, '/files/ograf/media/loops/sunset.mp4', 'an emptied field and an unfinished search keep the file');
+    assert.equal(await page1.eval(`${fileField}.value`), '/files/ograf/media/loops/sunset.mp4');
+    await typeInto(fileField, '/files/ograf/media/walk-in.mp4');
+    await page1.eval(`${fileField}.blur()`);
+    await until(async () => (await readRundown(bus.kv, 'show'))?.items?.[3]?.actions?.[0]?.value === '/files/ograf/media/walk-in.mp4', { what: 'a typed URL still works' });
+    await page1.eval(`document.activeElement?.blur()`);
+
+    // A click is enough to choose: it lists the newest files, whatever the field holds, and marks the one it has.
+    const clickField = async () => {
+      const r = await page1.eval(`(() => { const r = ${fileField}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      await page1.click(r.x, r.y);
+    };
+    await clickField();
+    await until(async () => (await page1.eval(acList)).length === 3, { timeout: 4000, what: 'the newest files on a click in a filled field' });
+    assert.equal((await page1.eval(acList))[0], 'late.mp4', 'the newest file comes first');
+    assert.equal(await page1.eval(`document.querySelector('.picker.ac .picker-item.active .ac-main')?.textContent`), 'walk-in.mp4', 'the file it has is marked');
+    await page1.shot('03f-newest-media');
+    await page1.eval(`${fileField}.blur()`);
+
+    // A line divides the items of a cue that has several, and an empty required value is marked at its field.
+    const single = await readRundown(bus.kv, 'show');
+    const cueKey = `rundown/list/show/cues/${single.items[3].id}`;
+    const saved = await bus.kv.fetch(cueKey);
+    await bus.kv.put(cueKey, { ...saved, actions: [
+      ...saved.actions,
+      { op: 'set', key: 'lyrics/song', value: '' },
+      { op: 'set', key: 'lyrics/index', value: 0 },
+      { op: 'set', key: 'ograf/main/one/graphic', value: 'title-card' },
+      { op: 'set', key: 'ograf/main/one/playing', value: true },
+      { op: 'set', key: 'ograf/main/two/graphic', value: 'title-card' },
+    ] });
+    await until(() => page1.eval(`document.querySelectorAll('.rd-cue-form .sf-rep-row').length === 6`), { what: 'the cue of several items' });
+    assert.deepEqual(
+      await page1.eval(`[...document.querySelectorAll('.rd-cue-form .sf-rep-row')].map((r) => r.classList.contains('sf-rep-apart'))`),
+      [false, true, false, true, false, true],
+    );
+    assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-action-b.incomplete')].map((e) => e.dataset.address)`), ['lyrics/song']);
+    assert.match(await page1.eval(`getComputedStyle(document.querySelector('.rd-action-b.incomplete .sc-field-label b'), '::before').content`), /⚠/);
+    await page1.shot('03e-several-items');
+    // Each item says where it goes, also with one channel; with a second one it can be sent elsewhere.
+    const channelRows = `[...document.querySelectorAll('.rd-action-b')].filter((b) => [...b.querySelectorAll('.sc-field-label b')].some((l) => l.textContent.trim() === 'Channel')).map((b) => b.dataset.address)`;
+    const rowDetail = () => page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].querySelector('.rd-main').textContent`);
+    assert.deepEqual(await page1.eval(channelRows), ['media/program/file', 'ograf/main/one/graphic', 'ograf/main/two/graphic'], 'once per target, not at its other actions');
+    assert.ok((await rowDetail()).includes('Walk-in loop→ Program +3'), await rowDetail());
+    await bus.kv.put('channel/media/background', { name: 'Background', kind: 'any', order: 5 });
+    await bus.kv.put('channel/ograf/stage', { name: 'Stage screen', order: 5 });
+    await until(() => page1.eval(`document.querySelector('.rd-action-b[data-address="media/program/file"]').textContent.includes('Background') && document.querySelector('.rd-action-b[data-address="ograf/main/one/graphic"]').textContent.includes('Stage screen')`), { what: 'the new channels among the choices' });
+    const chooseChannel = (address, name) => page1.eval(`(() => {
+      const row = [...document.querySelectorAll('.rd-action-b')].find((b) => b.dataset.address === ${JSON.stringify(address)});
+      const field = [...row.querySelectorAll('.sc-field')].find((f) => f.querySelector('.sc-field-label b')?.textContent.trim() === 'Channel');
+      const select = field.querySelector('select');
+      if (select) { select.value = [...select.options].find((o) => o.textContent === ${JSON.stringify(name)}).value; select.dispatchEvent(new Event('change', { bubbles: true })); }
+      else [...field.querySelectorAll('button, label')].find((b) => b.textContent.trim() === ${JSON.stringify(name)}).click();
+    })()`);
+    const keysOf = async () => (await readRundown(bus.kv, 'show')).items[3].actions.map((a) => a.key);
+    await chooseChannel('media/program/file', 'Background');
+    await until(async () => (await keysOf())[0] === 'media/background/file', { what: 'the media cue on the other channel' });
+    await until(async () => (await rowDetail()).includes('→ Background +3'), { what: 'the new channel in the row' });
+    await until(() => page1.eval(`!!document.querySelector('.rd-action-b[data-address="ograf/main/one/graphic"] .sf-search')`), { what: 'the graphic editor again' });
+    await chooseChannel('ograf/main/one/graphic', 'Stage screen');
+    await until(async () => (await keysOf()).includes('ograf/stage/one/graphic'), { what: 'the graphic on the other channel' });
+    assert.deepEqual(await keysOf(), ['media/background/file', 'lyrics/song', 'lyrics/index', 'ograf/stage/one/graphic', 'ograf/stage/one/playing', 'ograf/main/two/graphic'], 'a graphic moves whole; the other graphic stays');
+    assert.equal((await readRundown(bus.kv, 'show')).items[3].actions[0].value, '/files/ograf/media/walk-in.mp4', 'the values stay');
+    await page1.shot('03g-channels');
+    // A channel that is gone is still named, so the cue does not silently point nowhere.
+    await bus.kv.delete('channel/media/background');
+    await until(() => page1.eval(`document.querySelector('.rd-action-b[data-address="media/background/file"]')?.textContent.includes('⚠ background')`), { what: 'the missing channel' });
+    await bus.kv.delete('channel/ograf/stage');
+    await bus.kv.put(cueKey, saved);
+    await until(() => page1.eval(`document.querySelectorAll('.rd-cue-form .sf-rep-row').length === 1`), { what: 'the single-item cue again' });
 
     // The actions are the form's generic list: its own Add opens the registered cue items in menu order, with the
     // generic Address item last (no Add button in the header).
@@ -464,6 +590,24 @@ test(
     await until(async () => !(await menuHas('Media')), { what: 'the Media item gone with its extension' });
     await bus.kv.put('config/ext/media', { enabled: true });
     await until(async () => await menuHas('Media'), { timeout: 15_000, what: 'the Media item back' });
+
+    // A Media cue just added offers the newest files at once, and again on a click after Escape closed them. Enter
+    // on that untouched list takes nothing: only a choice does.
+    await until(async () => (await request('media/@suggest', { q: '' }).catch(() => null))?.items?.length === 3, { timeout: 15_000, what: 'the media search back' });
+    await page1.eval(`document.querySelector('.rd-cue-form .sf-add').click()`);
+    await until(() => page1.eval(menuOpen), { what: 'the Add menu' });
+    await page1.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'Media').click()`);
+    await until(async () => (await page1.eval(acList)).length === 3, { timeout: 4000, what: 'the newest files in the new Media cue' });
+    await page1.key('Enter');
+    await page1.key('Escape');
+    await until(async () => (await page1.eval(`document.querySelector('.picker.ac')?.matches(':popover-open') === true`)) === false, { what: 'the closed list' });
+    await clickField();
+    await until(() => page1.eval(`document.querySelector('.picker.ac')?.matches(':popover-open') === true`), { timeout: 4000, what: 'the list again on a click' });
+    assert.equal((await readRundown(bus.kv, 'show')).items[4].actions[0].value, '', 'nothing was chosen');
+    await page1.eval(`${fileField}.blur()`);
+    await page1.eval(`document.querySelector('.rd-cue-form .sf-rep-row .sf-del').click()`);
+    await until(async () => (await readRundown(bus.kv, 'show'))?.items?.[4]?.actions?.length === 0, { what: 'the Media action removed' });
+    await wait(450); // a just-dismissed trigger ignores clicks for 400 ms
 
     // The cue menu is the shared ui-kit picker: keyboard open focuses its first item, Esc closes it and
     // returns focus to the trigger, and the whole menu stays inside the viewport.

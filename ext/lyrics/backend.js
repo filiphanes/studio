@@ -9,11 +9,11 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { fold } from '../../public/util.js';
 import { resolveWithin } from '../../sdk/node/files.js';
 import { detectFormat, readSong } from './format.js';
 
 const SONG_RE = /\.(txt|md|xml|json)$/i;
-const fold = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const decode = (s) =>
   s
     .replace(/&nbsp;/g, ' ')

@@ -41,6 +41,7 @@
   "schemas.fader.description": "Úroveň v dB; −144 je vypnuté. Zmení sa skokom, bez prelínania.",
   "schemas.parameter": "Parameter pultu",
   "schemas.parameter.description": "Ľubovoľný parameter kanála, na každom pulte pod rovnakým názvom",
+  "schemas.target.strip": "Kanál pultu",
   "schemas.command.group": "Skupina stlmenia",
   "schemas.command.dca": "DCA",
   "schemas.command.mute": "Stlmené",

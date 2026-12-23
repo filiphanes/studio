@@ -14,12 +14,15 @@ import {
   clampDb,
   compElementProps,
   dbByte,
+  dbToFader,
   dbToLinear,
   DB_CEIL,
   DB_FLOOR,
   eqElementProps,
   EQ_BANDS,
   EQ_TYPES,
+  faderToDb,
+  formatDb,
   gateElementProps,
   linearToDb,
   MASTER_PRESETS,
@@ -263,4 +266,16 @@ test('the gate, EQ and master processor keep their dB values, and a disabled ban
     'latency-mode': 'standard',
     'num-bands': 4,
   });
+});
+
+test('the volume fader: silence at the bottom, 0 dB at 60/72, +12 dB at the top', () => {
+  assert.equal(dbToFader(0), 60 / 72);
+  assert.equal(dbToFader(12), 1);
+  assert.equal(dbToFader(24), 1);
+  for (const silent of [-60, DB_FLOOR, -Infinity, NaN, undefined]) assert.equal(dbToFader(silent), 0);
+  assert.equal(faderToDb(0), DB_FLOOR);
+  assert.equal(faderToDb(1), 12);
+  assert.equal(faderToDb(2), 12);
+  for (const db of [-59.9, -20, -0.1, 0, 3.5, 12]) assert.equal(faderToDb(dbToFader(db)), db);
+  assert.deepEqual([3, 0, -20, DB_FLOOR, NaN].map(formatDb), ['+3.0 dB', '0.0 dB', '-20.0 dB', '−∞', '−∞']);
 });

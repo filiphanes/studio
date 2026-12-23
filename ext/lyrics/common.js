@@ -8,8 +8,9 @@ export const CSS = `
 .lyr-song .lyr-main { flex:1; align-self:center; padding:3px 0; }
 /* "+ to the rundown": a square as tall as the row; quiet until the row is hovered or focused, always there for touch and keyboard. */
 .lyr-add { flex:none; width:auto; min-width:28px; height:auto; aspect-ratio:1; padding:0; justify-content:center; color:var(--text-faint); background:transparent; }
-/* breadcrumbs under the search: the open folder, every segment a way back */
+/* under the search: the open folder's path from the top level (an icon), every segment a way back */
 .lyr-crumbs { flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:0 2px; padding:3px 4px; border-bottom:1px solid var(--border); font-size:12px; }
+.lyr-root { width:max(24px, var(--target)); height:max(22px, var(--target)); color:var(--text-dim); background:transparent; }
 .lyr-crumb { min-width:0; max-width:100%; padding:2px 3px; border:0; background:transparent; color:var(--text-dim); font:inherit; cursor:pointer;
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 button.lyr-crumb:hover, button.lyr-crumb:focus-visible { color:var(--text); background:var(--panel-2); }

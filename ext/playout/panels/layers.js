@@ -18,6 +18,7 @@ import { openColorPicker } from '@studio/color-picker';
 import { formatMediaTime, mediaElapsed, mediaKindOfFile, mediaLimit, mediaTitle } from '@studio/media-channel';
 import { schemaFor } from '@studio/schemas';
 import { createTable } from '@studio/table';
+import { dbToFader, faderToDb, formatDb } from '../audio.js';
 import { valueEdit } from '../fields.js';
 import { playoutSelection } from '../selection.js';
 import { isObj, clamp } from '@studio/util';
@@ -25,11 +26,6 @@ import { isObj, clamp } from '@studio/util';
 const LAYER_KEY = /^playout\/([^\/]+)\/layer\/([1-9][0-9]{0,8})\/(.+)$/;
 /** Producer type → the one icon that names it (no one-off glyphs). */
 const PRODUCER_ICON = { color: 'square', media: 'media', page: 'web', input: 'sources', transport: 'play', route: 'arrowRight' };
-/** The fader law: 0 is silence, 1 is +12 dB, 0 dB at 72/78 of the travel. */
-const VOL_MIN = -60;
-const VOL_MAX = 12;
-const SILENT = -200;
-
 const CSS = `
 .pl { position:relative; }
 .pl.offline .pl-tbl { opacity:.65; }
@@ -54,15 +50,6 @@ const CSS = `
 .pl-db { flex:none; width:50px; text-align:right; font:9.5px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
 `;
 
-
-/** The fader's 0..1 position of a dB value; the bottom is silence, not −60 dB. */
-const volToNorm = (db) => {
-  const n = Number(db);
-  if (!Number.isFinite(n) || n <= VOL_MIN) return 0;
-  return clamp((Math.min(VOL_MAX, n) - VOL_MIN) / (VOL_MAX - VOL_MIN));
-};
-const normToVol = (norm) => (norm <= 0.001 ? SILENT : Math.round((VOL_MIN + (VOL_MAX - VOL_MIN) * clamp(norm)) * 10) / 10);
-const formatDb = (db) => (Number(db) <= SILENT ? '−∞' : `${Number(db) > 0 ? '+' : ''}${Number(db).toFixed(1)} dB`);
 
 /** A page or media URL as the producer's `file` path (the media producer takes a path under files/). */
 function filePath(url) {
@@ -359,7 +346,7 @@ export function mount(container, ctx) {
       next,
       nextType: next?.type,
       nextText: next ? `${t('schemas.layer.next')} · ${producerSummary(next, t)}` : '',
-      label: props.get('label') || t('layers.layerN', { n }),
+      label: props.get('label') || '', // the # column names a layer without one
       on: props.get('on') !== false,
       blend: props.get('blend') ?? 'normal',
       volume: props.has('volume') ? Number(props.get('volume')) : 0,
@@ -426,7 +413,8 @@ export function mount(container, ctx) {
     return h('div', { class: 'pl-transport' }, h('div', { class: 'pl-tp-line' }, pause, seek), h('div', { class: 'pl-time' }, time));
   }
 
-  /** Compact horizontal volume fader with its dB readout. */
+  /** Compact horizontal volume fader with its dB readout. A range input, not <sc-fader>: the shell's shortcuts take the
+   *  arrow keys from anything that is not an input. */
   function volumeCell(r) {
     const n = r.n;
     const slider = h('input', {
@@ -436,7 +424,7 @@ export function mount(container, ctx) {
       min: '0',
       max: '1',
       step: '0.01',
-      value: String(volToNorm(r.volume)),
+      value: String(dbToFader(r.volume)),
       title: t('schemas.layer.volume'),
     });
     const db = h('span', { class: 'pl-db' }, formatDb(r.volume));
@@ -453,12 +441,12 @@ export function mount(container, ctx) {
       volumeDragging.add(n);
       const norm = Number.isFinite(Number(e.detail?.value)) && e.detail?.value != null ? Number(e.detail.value) : Number(slider.value);
       slider.value = String(clamp(norm));
-      const value = normToVol(norm);
+      const value = faderToDb(norm);
       db.textContent = formatDb(value);
       write(layerKey(n, 'volume'), value, { latest: true });
     });
     slider.addEventListener('change', () => {
-      write(layerKey(n, 'volume'), normToVol(Number(slider.value)), { latest: true });
+      write(layerKey(n, 'volume'), faderToDb(Number(slider.value)), { latest: true });
       settle();
     });
     volumeRefs.set(n, { slider, db, dragging: () => volumeDragging.has(n) });
@@ -505,7 +493,7 @@ export function mount(container, ctx) {
       }
       if (refs.dragging()) continue;
       const volume = props.has('volume') ? Number(props.get('volume')) : 0;
-      refs.slider.value = String(volToNorm(volume));
+      refs.slider.value = String(dbToFader(volume));
       refs.db.textContent = formatDb(volume);
     }
   }
@@ -673,7 +661,7 @@ export function mount(container, ctx) {
         });
         return;
       }
-      if (!layers.has(n)) await write(layerKey(n, 'label'), t('layers.layerN', { n }));
+      if (!layers.has(n)) await write(layerKey(n, 'label'), '');
       selectShared(channel, n);
       render();
     });

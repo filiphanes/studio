@@ -73,5 +73,6 @@
   "schemas.journalState.file": "File",
   "schemas.journalState.count": "Entries in the file",
   "schemas.journalState.lastAt": "Last entry",
-  "schemas.journalState.error": "Error"
+  "schemas.journalState.error": "Error",
+  "schemas.clear.query": "Only events containing"
 }

@@ -238,9 +238,10 @@ export default class MediaGraphic extends BaseGraphic {
     }
     img.style.display = src ? 'block' : 'none';
     this.__showHint(!src);
-    // contain keeps the picture whole; cover / fill take the surface.
+    // The frame's image takes the whole surface and `fit` scales the picture in it, a small one up too, like a video.
+    // An inline card is as large as its picture while the whole picture is shown.
     const fit = this.fitOf(d);
-    const fill = fit !== 'contain';
+    const fill = this.__box !== 'inline' || fit !== 'contain';
     img.style.objectFit = fit;
     img.style.width = fill ? '100%' : '';
     img.style.height = fill ? '100%' : '';

@@ -25,7 +25,7 @@
  */
 import van from 'vanjs-core';
 import { t } from '@studio/i18n';
-import { closeMenu, contextMenu, cx, holdable, iconEl, keepMenu, openMenu, pickerMenuOpen } from '@studio/ui-kit';
+import { closeMenu, contextMenu, cx, holdable, iconEl, keepMenu, openMenu, pickerMenuOpen, wheelAcross } from '@studio/ui-kit';
 import { markUsed } from '@studio/commands';
 import * as commands from '@studio/commands';
 
@@ -191,16 +191,7 @@ export class LayoutEngine {
 
   #toolbarSlot() {
     const slot = div({ class: 'pane-toolbar-slot', onscroll: () => this.#edges(slot) });
-    // A mouse wheel has no sideways axis: over an overflowing header it scrolls the items across.
-    slot.addEventListener(
-      'wheel',
-      (e) => {
-        if (slot.scrollWidth <= slot.clientWidth + 1 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-        e.preventDefault();
-        slot.scrollLeft += e.deltaY;
-      },
-      { passive: false },
-    );
+    wheelAcross(slot);
     return slot;
   }
 

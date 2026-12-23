@@ -19,6 +19,7 @@ export const icon = 'grid'; // the panel menu reads this literal (core/src/manif
 export const role = 'monitor';
 import { cellCount, FULL_FRAME, isLayout, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel } from '../multiview.js';
 import { createPreview, frameRect } from '../preview.js';
+import { inputStateLabel } from '../common.js';
 import { sourceAspect as aspectOf } from '../source-aspect.js';
 import { watchNode } from '../node.js';
 import { isObj, clone } from '@studio/util';
@@ -75,15 +76,6 @@ const CSS = `
 
 const integer = (v, fallback) => (Number.isInteger(v) && v >= 1 ? v : fallback);
 const INPUT_KEY = /^playout\/input\/([^\/]+)(?:\/(status|tally))?$/;
-
-/** An input's state in the panel's language ("Ready", not "Live": it says the source delivers, the frame says what is
- *  on air); an unknown state falls back to its token, not a locale key. */
-function stateLabel(t, state) {
-  if (state === 'live') return t('inputs.ready');
-  const key = `state.${state}`;
-  const text = t(key);
-  return text === key ? String(state ?? 'idle') : text;
-}
 
 export function mount(el, ctx) {
   const { h, rafThrottle, Banner, Empty } = ctx.ui;
@@ -552,7 +544,7 @@ export function mount(el, ctx) {
     const state = typeof status?.state === 'string' ? status.state : 'idle';
     card.name.textContent = name;
     card.kind.textContent = rec.kind ? t(`kind.${rec.kind}`) : '';
-    card.state.textContent = stateLabel(t, state);
+    card.state.textContent = inputStateLabel(t, state);
     card.state.classList.toggle('error', state === 'error' || state === 'lost');
     const led = ctx.ui.healthLevel(state);
     if (led) card.led.setAttribute('state', led);

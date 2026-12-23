@@ -84,6 +84,12 @@ test(
     assert.deepEqual(await page.eval(`[...document.querySelectorAll('.ap-row')].map((r) => r.dataset.layer)`), ['20', '10'], 'top z-order first');
     assert.equal(await page.eval(`document.querySelector('.ap-row[data-layer="10"] .ap-label').textContent`), 'Host');
     assert.equal(await page.eval(`document.querySelector('.ap-row[data-layer="10"] .ap-db').textContent`), '-6.0 dB');
+    // A layer without a name shows its number once, and its fader stays level with the others.
+    await bus.kv.put('playout/main/layer/30/volume', 0);
+    await until(() => page.eval(`!!document.querySelector('.ap-row[data-layer="30"]')`), { what: 'a layer without a name' });
+    assert.deepEqual(await page.eval(`(() => { const [a, b] = [30, 10].map((n) => document.querySelector('.ap-row[data-layer="' + n + '"]')); const top = (r) => Math.round(r.querySelector('sc-fader').getBoundingClientRect().top); return [a.querySelector('.ap-z').textContent, a.querySelector('.ap-label').textContent, top(a) - top(b)]; })()`), ['30', '', 0]);
+    await bus.kv.delete('playout/main/layer/30/volume');
+    await until(() => page.eval(`document.querySelectorAll('.ap-row').length === 2`), { what: 'two layer strips again' });
     const header = await page.eval(`[...document.querySelectorAll('.pane-toolbar > *')].map((e) => e.tagName + ':' + (e.title || e.textContent.trim()))`);
     t.diagnostic(`header: ${header.join(' | ')}`);
     assert.ok(header.some((x) => x.startsWith('SELECT:')), 'channel picker first');
@@ -159,7 +165,7 @@ test(
     await until(() => page.eval(`document.querySelector('[data-loud="momentary"]').textContent === '-23.1'`), { what: 'the momentary readout' });
     assert.equal(await page.eval(`document.querySelector('[data-loud="integrated"]').textContent`), '-23.2');
     assert.equal(await page.eval(`document.querySelector('[data-loud="truePeak"]').textContent`), '-1.2');
-    assert.match(await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-text')].map((e) => e.textContent).join(' ')`), /MOM -23\.1/);
+    assert.doesNotMatch(await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-text')].map((e) => e.textContent).join(' ')`), /-23\.1/, 'the header does not repeat it');
     bus.publish('playout/main/@loudness', {
       momentary: -200,
       shortTerm: -200,

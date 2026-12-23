@@ -24,7 +24,7 @@ const STRIP_CSS = `
 div.wm-name { cursor:default; text-align:center; }
 .wm-name:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .wm-name b { font:700 12px/1.1 var(--sans); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
-.wm-name small { font:9.5px/1 var(--mono); color:var(--text-faint); white-space:nowrap; }
+.wm-name small { min-height:9.5px; font:9.5px/1 var(--mono); color:var(--text-faint); white-space:nowrap; }
 .wm-name small i { margin-left:4px; font-style:normal; color:var(--text-dim); }
 .wm-name small i.linked { color:var(--text); }
 .wm-name small svg { display:inline-block; margin-right:1px; vertical-align:-1px; }
@@ -66,9 +66,10 @@ export function createStrip({ ctx, desk, writer, onVca = () => {} }, kind, n, se
   const code = stripLabel(kind, n);
 
   const name = h('b');
+  const small = h('span'); // the code under a name; a strip without one is already called by it
   const marks = h('span');
   let marked = '';
-  const head = h(own ? 'div' : 'button', { ...(!own && { type: 'button', title: t(isVca ? 'vca.edit' : 'mixer.select') }), class: 'wm-name' }, name, h('small', {}, code, marks));
+  const head = h(own ? 'div' : 'button', { ...(!own && { type: 'button', title: t(isVca ? 'vca.edit' : 'mixer.select') }), class: 'wm-name' }, name, h('small', {}, small, marks));
   if (!own) head.addEventListener('click', () => (isVca ? onVca(n) : ctx.selection.set({ kind: 'audio.strip', id: `${kind}/${n}` })));
   const solo = h('button', { type: 'button', class: 'wg-solo', title: t('strip.solo'), 'aria-label': `${code} ${t('strip.solo')}` }, t('strip.solo'));
   solo.addEventListener('click', () => writer.send(`${base}/solo`, get(`${base}/solo`) !== true));
@@ -90,7 +91,10 @@ export function createStrip({ ctx, desk, writer, onVca = () => {} }, kind, n, se
       marked = JSON.stringify(groups);
       marks.replaceChildren(...groups.map((v) => h('i', { class: v.linked ? 'linked' : '', title: t(v.linked ? 'vca.linkedIn' : 'vca.in', { vca: stripTitle(ctx, VCA, v.n) }) }, v.linked ? iconEl('link', { size: 9 }) : null, `V${v.n}`)));
     }
-    if (name.textContent !== title) name.textContent = title;
+    if (name.textContent !== title) {
+      name.textContent = title;
+      small.textContent = title === code ? '' : code;
+    }
     el.style.setProperty('--wm-c', stripColour(ctx, kind, n));
     el.classList.toggle('none', !reachable);
     el.classList.toggle('is-sel', ctx.selection.get('audio').id === `${kind}/${n}`);

@@ -32,11 +32,12 @@
  * shows a field only while its siblings hold those values (a missing sibling counts as its `default`), and the
  * consumer's `hide(key, path, schema)` leaves out fields it shows elsewhere (the value keeps them). `x-ui.block: true`
  * puts a field's label above a full-width control (a list of records, whose Add then sits on the label row). For lists the consumer may pass
- * `summary(path, item, i)` (an item's folded line, or null for the default), `addItem(path, { anchor, insert, event })`
- * (its own Add — a menu, several items at once: return true and call `insert([...items])`). A list of records
- * marked `x-ui.expanded: true` keeps every item's form open under its summary line instead of one at a time. A text field whose schema
+ * `addItem(path, { anchor, insert, event })` (its own Add — a menu, several items at once: return true and call
+ * `insert([...items])`). A list of records marked `x-ui.expanded: true` shows every item's form in its row, beside the
+ * grip and the remove button, with no summary line to repeat it; `divide(path, i, list)` returns true for a row
+ * that begins a new group (a line above it). A text field whose schema
  * names a search endpoint (`"x-ui": { "suggest": "<ext>/<op>" }`) autocompletes from it when the consumer passes
- * `suggest(endpoint, query)` → Promise<[{ value, label?, hint?, title? }]> (`suggestFrom(ctx)` builds one): the
+ * `suggest(endpoint, query)` → Promise<[{ value, label?, hint?, title?, icon? }]> (`suggestFrom(ctx)` builds one): the
  * owner of the value answers, so no consumer knows what a song or a file is. Validation is soft: the
  * form displays `schema.*` messages and blocks only writes that break type/range/enum/pattern rules.
  *
@@ -48,6 +49,7 @@ import { colorAlphaOf, colorField } from './color-picker.js';
 import { iconEl } from './icons.js';
 import { formatLink, splitLink } from './link.js';
 import { sortable } from './reorder.js';
+import { fold, isObj } from './util.js';
 
 /** The control kind for one schema property: select | checkbox | color | number | textarea | json | file | filelist | text. */
 export const fieldKind = (p) => {
@@ -489,15 +491,26 @@ export function paramSlider({
 
 // ───────────────────────── durations ─────────────────────────
 
-/** A typed time of day → "HH:MM" or "HH:MM:SS" ("9:55", "9.55", "955", "18"); empty → "", unreadable → null. */
+/**
+ * A typed time of day → "HH:MM" or "HH:MM:SS", as it is stored ("9h55m", "9h55", "30m" after midnight, "9:55", "9.55",
+ * "955", "18"); empty → "", unreadable → null.
+ */
 export function parseTimeOfDay(text) {
-  const s = String(text ?? '').trim();
+  const s = String(text ?? '').toLowerCase().replace(/\s+/g, '');
   if (!s) return '';
-  const m = /^(\d{1,2})(?:[:.](\d{2})(?:[:.](\d{2}))?)?$/.exec(s) ?? /^(\d{1,2})(\d{2})$/.exec(s);
+  const units = /^(?:(\d{1,2})h)?(?:(\d{1,2})m)?(?:(\d{1,2})s)?$/.exec(s) ?? /^(\d{1,2})h(\d{1,2})$/.exec(s);
+  const m = units ? [s, ...[1, 2, 3].map((i) => (units[i] ?? '0').padStart(2, '0'))] : (/^(\d{1,2})(?:[:.](\d{2})(?:[:.](\d{2}))?)?$/.exec(s) ?? /^(\d{1,2})(\d{2})$/.exec(s));
   if (!m) return null;
   const [h, min, sec] = [m[1], m[2] ?? '00', m[3]];
   if (Number(h) > 23 || Number(min) > 59 || Number(sec ?? 0) > 59) return null;
   return [h.padStart(2, '0'), min, ...(Number(sec) ? [sec] : [])].join(':');
+}
+
+/** A stored time of day in the notation of durations, always with its hour: "09:55" → "9h55m", "00:30" → "0h30m"; none → "". */
+export function formatTimeOfDay(time) {
+  if (!time) return '';
+  const [h, m = 0, s = 0] = String(time).split(':').map(Number);
+  return `${h}h${formatDuration(m * 60 + s)}`;
 }
 
 /**
@@ -863,8 +876,66 @@ export function pairEditor({ kind = 'range', a, b, editor, onChange, aspect = nu
   };
 }
 
+/** A path or URL typed out in full (`/files/…/a.mp4`, `https://…`, `songs/a.txt`), as opposed to words to search for. */
+export const isFullPath = (text) => /^[a-z][a-z0-9+.-]*:\/\/.|\/[^/?#]+\.[a-z0-9]{1,5}([?#].*)?$/i.test(text);
+
+/**
+ * A text field whose typing is a search: the value changes only by `pick(v)` (a result, a file from the menu) or
+ * when the text left in it is one `accept`s. Leaving it, or Esc, shows the value it still has (`labelOf`, else the
+ * value itself), so an unfinished search is never written. Its text is selected on entry: typing replaces it.
+ */
+function pickField(attrs, { emit, labelOf = () => null, accept = () => false }) {
+  let current;
+  let typing = false;
+  let entered = false; // the click that focused the field selects its text; the next one places the caret
+  const show = () => {
+    typing = false;
+    input.value = labelOf(current) ?? String(current ?? '');
+  };
+  const holds = (v) => String(v ?? '') === String(current ?? '');
+  const pick = (v) => {
+    const changed = !holds(v);
+    current = v;
+    show();
+    if (changed) emit(v);
+  };
+  const settle = () => {
+    const text = input.value.trim();
+    if (typing && accept(text)) pick(text);
+    else show();
+  };
+  const input = el('input', {
+    ...attrs,
+    type: 'text',
+    spellcheck: false,
+    autocomplete: 'off',
+    onfocus: () => {
+      entered = true;
+      input.select();
+    },
+    onclick: () => {
+      if (entered && !typing) input.select();
+      entered = false;
+    },
+    oninput: () => (typing = true),
+    onkeydown: (e) => e.key === 'Escape' && show(),
+    onchange: settle, // Enter
+    onblur: settle,
+  });
+  return {
+    el: input,
+    pick,
+    holds,
+    query: () => (typing ? input.value : ''), // until something is typed, the text is the value, not a search
+    set(v) {
+      current = v;
+      if (!typing) show();
+    },
+  };
+}
+
 /** One schema property as an editable control. Returns { el, set(value), id }. */
-export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', filePicker = null, browseTitle = 'Browse', placeholder = '', t = null, disabled = false, suggest = null, slider = true, segmentedEnums = true, level = null } = {}) {
+export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', filePicker = null, browseTitle = 'Browse', placeholder = '', t = null, disabled = false, suggest = null, labelOf = null, slider = true, segmentedEnums = true, level = null } = {}) {
   const cls = { input: 'sc-input', color: 'sc-input color', inline: 'sf-inline', mini: 'sf-mini sc-btn sc-btn-xs' };
   // ids keep dots and dashes (valid in HTML ids, as the old inline ids did); only whitespace is unsafe
   const id = `${idPrefix}-${String(key).replace(/\s+/g, '_')}`;
@@ -872,20 +943,48 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
   const kind = fieldKind(p);
   let node;
   let set;
-  // A text or file field that names a search endpoint (`x-ui.suggest`) autocompletes from its owner.
-  const suggestInto = (input, schema, pick) => {
-    const endpoint = schema['x-ui']?.suggest;
-    if (typeof endpoint !== 'string' || !endpoint || typeof suggest !== 'function' || disabled || isReadOnly(schema)) return;
+  const ui = p['x-ui'] ?? {};
+  // A text or file field that names a search endpoint (`x-ui.suggest`) autocompletes from its owner. With
+  // `x-ui.pick` what is typed is only a search: the value changes when a result is picked, or when a full path (with a
+  // `pattern`: a text it takes) is entered.
+  const suggests = typeof ui.suggest === 'string' && !!ui.suggest && typeof suggest === 'function' && !disabled && !isReadOnly(p);
+  const textField = () => {
+    const attrs = { id, class: cls.input, placeholder: placeholder || null };
+    let field;
+    if (suggests && ui.pick === true) field = pickField(attrs, { emit, labelOf: labelOf ?? undefined, accept: p.pattern ? (text) => new RegExp(p.pattern).test(text) : isFullPath });
+    else {
+      const input = el('input', { ...attrs, spellcheck: false, oninput: (e) => emit(e.target.value) });
+      field = { el: input, set: (v) => document.activeElement !== input && (input.value = v ?? ''), pick: (v) => ((input.value = v), emit(v)) };
+    }
     // Lazily, like the menus below: schema-form is imported by Node tests too, where ui-kit cannot resolve.
-    import('./ui-kit.js').then(({ autocomplete }) => autocomplete(input, (q) => suggest(endpoint, q), { onPick: (it) => pick(it.value) }));
+    if (suggests)
+      import('./ui-kit.js').then(({ autocomplete }) =>
+        autocomplete(field.el, async (q) => (await suggest(ui.suggest, q)).map((it) => ({ ...it, current: !q && !it.disabled && field.holds?.(it.value) })), { query: field.query, limit: Infinity, onPick: (it) => field.pick(it.value) }),
+      );
+    return field;
   };
 
-  const ui = p['x-ui'] ?? {};
   if (kind === 'select' && segmentedEnums && (ui.widget === 'segmented' || (ui.widget == null && fitsSegmented(optionsOf(p, t))))) {
     const opts = optionsOf(p, t);
     const seg = segmented({ id, options: opts, value, onChange: emit });
     node = seg.el;
     set = seg.set;
+  } else if (kind === 'select' && ui.widget === 'search') {
+    // A long list (the graphics library): click for all of it, or type to search it.
+    const opts = optionsOf(p, t);
+    const field = pickField({ id, class: `${cls.input} sf-search` }, { emit, labelOf: (v) => opts.find((o) => String(o.value) === String(v ?? ''))?.label });
+    node = field.el;
+    set = field.set;
+    if (!disabled && !isReadOnly(p))
+      import('./ui-kit.js').then(({ autocomplete }) =>
+        autocomplete(node, (q) => opts.map((o) => ({ ...o, current: !q && field.holds(o.value) })), {
+          query: field.query,
+          limit: Infinity,
+          none: t?.('common.noMatches') ?? '—',
+          openOnFocus: false,
+          onPick: (it) => field.pick(it.value),
+        }),
+      );
   } else if (kind === 'select') {
     const opts = optionsOf(p, t);
     node = el(
@@ -956,12 +1055,11 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
     });
     set = (v) => document.activeElement !== node && (node.value = json ? JSON.stringify(v ?? null, null, 1) : v ?? '');
   } else if (kind === 'file') {
-    const text = el('input', { id, class: cls.input, spellcheck: false, placeholder, oninput: (e) => emit(e.target.value) });
+    const text = textField(); // may search files from elsewhere too (a rundown for the playlist graphic)
     // The file types the field takes: SPX `v_procue.extension` ("MP4,WEBM") or `x-ui.extensions` (["m3u"]).
     const extensions = fileExtensions(p);
-    node = el('div', { class: cls.inline }, text, filePicker ? el('button', { class: cls.mini, title: browseTitle, onclick: (e) => filePicker(e.currentTarget, (url) => ((text.value = url), emit(url)), { extensions }) }, iconEl('folder', { size: 11 })) : null);
-    set = (v) => document.activeElement !== text && (text.value = v ?? '');
-    suggestInto(text, p, (v) => emit(v)); // a file from elsewhere too (a rundown for the playlist graphic)
+    node = el('div', { class: cls.inline }, text.el, filePicker ? el('button', { class: cls.mini, title: browseTitle, onclick: (e) => filePicker(e.currentTarget, (url) => text.pick(url), { extensions }) }, iconEl('folder', { size: 11 })) : null);
+    set = text.set;
   } else if (p.format === 'time') {
     // A time of day, always on 24 hours (the browser's own field follows its language to AM/PM). An unreadable one
     // goes back to the last; an emptied one is no value.
@@ -971,10 +1069,10 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
       class: cls.input,
       spellcheck: false,
       autocomplete: 'off',
-      placeholder: placeholder || '10:00',
+      placeholder: placeholder || '9h55m',
       onchange: () => {
         const time = parseTimeOfDay(node.value);
-        node.value = time ?? shown;
+        node.value = formatTimeOfDay(time ?? shown);
         if (time == null || time === shown) return;
         shown = time;
         emit(time || undefined);
@@ -983,15 +1081,15 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
     });
     set = (v) => {
       shown = v ?? '';
-      if (document.activeElement !== node) node.value = shown;
+      if (document.activeElement !== node) node.value = formatTimeOfDay(shown);
     };
   } else if (p.format === 'date') {
     node = el('input', { id, class: cls.input, type: 'date', oninput: (e) => emit(e.target.value || undefined) });
     set = (v) => document.activeElement !== node && (node.value = v ?? '');
   } else {
-    node = el('input', { id, class: cls.input, spellcheck: false, placeholder: placeholder || null, oninput: (e) => emit(e.target.value) });
-    set = (v) => document.activeElement !== node && (node.value = v ?? '');
-    suggestInto(node, p, (v) => emit(v));
+    const text = textField();
+    node = text.el;
+    set = text.set;
   }
   set(value);
   if (disabled || isReadOnly(p)) {
@@ -1004,29 +1102,49 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
 
 /**
  * The `suggest` option for schema forms: a debounced request to the endpoint a field names (`x-ui.suggest`),
- * `{ q, limit }` → `{ items: [{ value, label?, hint?, title? }] }`. `request` is a panel's `ctx.bus.request`;
- * `labels` are the texts for an empty answer and an unreachable owner.
+ * `{ q, limit }` → `{ items: [{ value, label?, hint?, title?, icon? }] }`. `request` is a panel's `ctx.bus.request`;
+ * `labels` are the texts for an empty answer and an unreachable owner. An empty field asks too (`q: ""`): the owner
+ * may offer what there is. An endpoint without an `@` is a key pattern (`channel/media/*`): the records it matches are
+ * offered by what stands for the `*` (needs `kv`). `about` (a third argument: `{ address }`, the key the value is for) goes with the request.
  */
-export function suggestFrom(request, { limit = 12, delay = 180, labels = {} } = {}) {
+export function suggestFrom(request, { limit = 12, delay = 180, labels = {}, kv = null } = {}) {
   let timer = 0;
   let seq = 0;
-  return (endpoint, q) =>
+  const ask = async (endpoint, q, about) => (kv && !endpoint.includes('@') ? { items: (await recordChoices(kv, endpoint, q)).slice(0, limit) } : request(endpoint, { ...about, q, limit }));
+  return (endpoint, q, about = {}) =>
     new Promise((resolve) => {
       const text = String(q ?? '').trim();
       clearTimeout(timer);
-      if (!text) return resolve([]);
       const me = ++seq;
       timer = setTimeout(async () => {
         try {
-          const r = await request(endpoint, { q: text, limit });
+          const r = await ask(endpoint, text, about);
           if (me !== seq) return;
           const items = Array.isArray(r?.items) ? r.items.filter((it) => it && it.value != null) : [];
-          resolve(items.length ? items : [{ label: r?.note ?? labels.none ?? '—', disabled: true }]);
+          resolve(items.length || !text ? items : [{ label: r?.note ?? labels.none ?? '—', disabled: true }]);
         } catch {
           if (me === seq) resolve([{ label: labels.down ?? '—', disabled: true }]);
         }
       }, delay);
     });
+}
+
+/**
+ * The records a key pattern matches as suggestions: the value is what stands for its wildcards (`ch/1` for
+ * `audio/*\/*\/fader`), the label its name: `nameOf(value)`, else the record's `name` or its text.
+ */
+export async function recordChoices(kv, pattern, q = '', { nameOf = null } = {}) {
+  const wild = pattern.split('/').flatMap((chunk, i) => (chunk === '*' ? [i] : []));
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  return [...(await kv.fetchAll(pattern))]
+    .map(([key, record]) => {
+      const chunks = key.split('/');
+      const value = wild.map((i) => chunks[i]).join('/');
+      const name = nameOf ? nameOf(value) : isObj(record) ? record.name : typeof record === 'string' ? record : '';
+      return { value, label: name || value, hint: name && name !== value ? value : '' };
+    })
+    .filter((it) => words.every((w) => fold(`${it.label} ${it.value}`).includes(w)))
+    .sort((a, b) => a.value.localeCompare(b.value, undefined, { numeric: true }));
 }
 
 /** The lower-case extensions a file field accepts (`x-ui.extensions` or SPX `v_procue.extension`), or null for any. */
@@ -1243,6 +1361,8 @@ const pathId = (path) => (path.length ? path.map((p) => String(p).replace(/[^a-z
 /**
  * A whole value as a form. `schema` is one entry from an extension's `schemas`; `t` is scoped to the
  * schema's owner (so `titleKey`/`descriptionKey` resolve there), and `widgets` supplies named controls.
+ * `labelOf(value)` is what a pick field shows for its value (a strip's name for `ch/1`).
+ * `name` is the key of a single value (its label when the schema's title is missing or long).
  * `level` (subscribe: level(cb) → off) is a live signal level shown under the fields marked `x-ui.meter`.
  * `link(path)` returns a field's link bag (public/param-links.js `bag`) or null: the row then has the ⇠/ƒ badge
  * and, unless `fieldActions` is given, a ⌁ menu (`copy` copies the field's address).
@@ -1370,6 +1490,7 @@ export function recordForm(schema, value, opts = {}) {
       t,
       disabled: isReadOnly(s),
       suggest: opts.suggest,
+      labelOf: opts.labelOf,
       level: opts.level ?? null,
     });
     return { el: ed.el, set: (x) => ed.set(shown(x)), id: ed.id, scalar: true };
@@ -1472,9 +1593,7 @@ export function recordForm(schema, value, opts = {}) {
     if (cols.some((c) => !TABLE_KINDS.has(c.kind) || (c.p['x-ui']?.widget && widgets[c.p['x-ui'].widget]))) return null;
     return cols;
   };
-  const summaryOf = (item, value, i, path = null) => {
-    const own = path && opts.summary ? opts.summary(path, value, i) : null;
-    if (own != null) return own;
+  const summaryOf = (item, value, i) => {
     if (value == null || typeof value !== 'object') return value == null || value === '' ? `#${i + 1}` : String(value);
     const props = item?.properties ?? {};
     const explicit = item?.['x-ui']?.summary;
@@ -1495,7 +1614,8 @@ export function recordForm(schema, value, opts = {}) {
     const itemSchema = deref(s.items ?? {}, root);
     const cols = tableColumns(itemSchema);
     const isRecord = !cols && (itemSchema?.type === 'object' || (!itemSchema?.type && !!itemSchema?.properties));
-    const mode = cols ? 'table' : isRecord ? 'folded' : 'inline';
+    const expanded = isRecord && s['x-ui']?.expanded === true; // every item's form open in its row (x-ui.expanded)
+    const mode = cols ? 'table' : isRecord && !expanded ? 'folded' : 'inline';
     const template = cols ? ['14px', ...cols.map((c) => COLUMN[c.kind]), '22px'].join(' ') : '';
     const wrap = el('div', { class: `sf-rep-wrap sf-rep-${mode}` });
     const head = cols
@@ -1515,7 +1635,6 @@ export function recordForm(schema, value, opts = {}) {
     wrap.append(...[head, rows, add].filter(Boolean));
     let arr = Array.isArray(v) ? v : [];
     let nodes = [];
-    const expanded = mode === 'folded' && s['x-ui']?.expanded === true; // every item's form open (x-ui.expanded)
     let open = -1; // the folded item whose form is shown
     /** The list as the form holds it now (edits inside items included), not as it was built. */
     const live = () => {
@@ -1549,24 +1668,23 @@ export function recordForm(schema, value, opts = {}) {
         const node = buildNode(itemSchema, item, [...path, i]);
         if (mode === 'inline') {
           const row = el('div', { class: 'sf-rep-row sf-inline-row' }, grip, el('div', { class: 'sf-rep-body' }, node.el), del);
+          row.classList.toggle('sf-rep-apart', expanded && i > 0 && opts.divide?.(path, i, arr) === true);
           return { row, set: node.set };
         }
-        const summary = el('span', { class: 'sf-fold-sum' }, summaryOf(itemSchema, item, i, path));
-        const toggle = expanded
-          ? el('span', { class: 'sf-fold-btn sf-fold-static' }, summary)
-          : el('button', { class: 'sf-fold-btn', type: 'button', 'aria-expanded': String(open === i), onclick: () => setOpen(open === i ? -1 : i) }, iconEl('chevronRight', { size: 10 }), summary);
+        const summary = el('span', { class: 'sf-fold-sum' }, summaryOf(itemSchema, item, i));
+        const toggle = el('button', { class: 'sf-fold-btn', type: 'button', 'aria-expanded': String(open === i), onclick: () => setOpen(open === i ? -1 : i) }, iconEl('chevronRight', { size: 10 }), summary);
         const body = el('div', { class: 'sf-rep-body sf-fold-body' }, node.el);
-        body.hidden = !expanded && open !== i;
+        body.hidden = open !== i;
         // Edits inside the item update its summary line (the form's value is current once the event is handled).
-        const refresh = () => queueMicrotask(() => (summary.textContent = summaryOf(itemSchema, live()[i], i, path)));
+        const refresh = () => queueMicrotask(() => (summary.textContent = summaryOf(itemSchema, live()[i], i)));
         body.addEventListener('change', refresh);
         body.addEventListener('input', refresh);
-        const row = el('div', { class: `sf-rep-row sf-fold${expanded || open === i ? ' open' : ''}` }, el('div', { class: 'sf-fold-h' }, grip, toggle, del), body);
+        const row = el('div', { class: `sf-rep-row sf-fold${open === i ? ' open' : ''}` }, el('div', { class: 'sf-fold-h' }, grip, toggle, del), body);
         return {
           row,
           set: (val) => {
             node.set(val);
-            summary.textContent = summaryOf(itemSchema, val, i, path);
+            summary.textContent = summaryOf(itemSchema, val, i);
           },
         };
       });
@@ -1608,7 +1726,7 @@ export function recordForm(schema, value, opts = {}) {
     const insert = (items) => {
       if (!items?.length) return;
       const list = live();
-      if (mode === 'folded' && !expanded) open = list.length; // the (first) new item opens for editing
+      if (mode === 'folded') open = list.length; // the (first) new item opens for editing
       commit([...list, ...items]);
       const first = rows.children[list.length];
       (first?.querySelector('.sf-fold-body input, .sf-fold-body select, .sf-fold-body textarea') ?? first?.querySelector('input, select, textarea, button:not(.sf-grip)'))?.focus();
@@ -1635,16 +1753,22 @@ export function recordForm(schema, value, opts = {}) {
     const s = deref(schemaIn, root);
     const widget = s?.['x-ui']?.widget;
     if (widget && widgets[widget]) return buildWidget(widget, s, v, path);
-    if (s?.type === 'object' || (!s?.type && s?.properties)) return buildObject(s, v, path);
+    // An object that may also be null or a short form (a command's argument): its fields, unless it holds the short form.
+    const mayBeObject = Array.isArray(s?.type) && s.type.includes('object') && s.properties && (v == null || isObj(v));
+    if (s?.type === 'object' || (!s?.type && s?.properties) || mayBeObject) return buildObject(s, v, path);
     if (s?.type === 'array' || s?.items) return buildArray(s, v, path);
     return buildScalar(s ?? {}, v, path);
   };
 
-  rootNode = buildNode(root, current ?? emptyValue(root, root), []);
+  // An object is drawn with its empty fields; a single value that is not set stays unset (a level shows "—", not 0).
+  const single = () => isObj(root) && !root.properties && !root.items && !['object', 'array'].includes(root.type) && !Object.hasOwn(root, 'default');
+  const drawn = (v) => v ?? (single() ? null : emptyValue(root, root));
+  const errorsOf = (v) => (v == null ? [] : validator.validate(v));
+  rootNode = buildNode(root, drawn(current), []);
   // A titled scalar or widget root is one labelled row; a record's fields are the form itself (its title is the
   // host's heading), so they never sit in a row whose label column would take a third of the width.
-  form.append(rootNode.group || rootNode.repeater || rootNode.fields || !(root?.titleKey || root?.title) ? rootNode.el : row('value', deref(root, root), rootNode, [], false));
-  showErrors(validator.validate(current ?? emptyValue(root, root)));
+  form.append(rootNode.group || rootNode.repeater || rootNode.fields || !(root?.titleKey || root?.title) ? rootNode.el : row(opts.name ?? 'value', deref(root, root), rootNode, [], false));
+  showErrors(errorsOf(drawn(current)));
   refreshVisibility();
 
   return {
@@ -1652,10 +1776,10 @@ export function recordForm(schema, value, opts = {}) {
     showErrors,
     set(next) {
       current = next;
-      const concrete = next ?? emptyValue(root, root);
+      const concrete = drawn(next);
       rootNode.set(concrete);
       validator.clear(); // an external value may have been mutated in place
-      showErrors(validator.validate(concrete));
+      showErrors(errorsOf(concrete));
       refreshVisibility();
     },
   };

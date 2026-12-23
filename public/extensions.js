@@ -212,7 +212,7 @@ export function extensionOutputs() {
   for (const ext of enabledList()) {
     for (const o of ext.outputs) {
       if (!isObj(o) || !o.id || typeof o.url !== 'string' || !o.url) continue;
-      const base = { extension: ext.id, group: extensionTitle(ext.id) };
+      const base = { extension: ext.id, group: extensionTitle(ext.id), icon: o.icon || 'external' };
       if (o.channel !== true) {
         out.push({ ...base, id: `${ext.id}/${o.id}`, title: ownText(`outputs.${o.id}`, ext.id) ?? o.id, url: resolveUrl(o.url, ext) });
         continue;

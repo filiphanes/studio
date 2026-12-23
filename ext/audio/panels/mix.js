@@ -11,7 +11,7 @@ export const role = 'operate';
 import { followLayers, isMonitor } from '../lib/layers.js';
 import { sendOf, stripLabel } from '../lib/model.js';
 import { createStrip, injectStripCss } from '../lib/strip.js';
-import { createWriter, followDesk, stripColour, stripTitle, watchMeters } from '../lib/ui.js';
+import { createWriter, followDesk, stripColour, stripName, watchMeters } from '../lib/ui.js';
 
 const MIX_CSS = `
 .wx-head { flex:none; display:flex; align-items:baseline; gap:8px; padding:8px 10px; border-left:4px solid var(--wm-to); background:var(--header-2); }
@@ -78,7 +78,7 @@ export function mount(container, ctx) {
     head.hidden = mixer.hidden = !to;
     note.hidden = !!to;
     if (to) {
-      where.textContent = `${stripLabel(...to)} · ${stripTitle(ctx, ...to)}`;
+      where.textContent = stripName(ctx, ...to);
       for (const el of [head, mixer]) el.style.setProperty('--wm-to', stripColour(ctx, ...to));
     }
     for (const v of views) v.update();

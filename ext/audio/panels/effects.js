@@ -8,11 +8,11 @@ export const role = 'operate';
 import { COPY_CSS, copyView } from '../lib/copy.js';
 import { createMeter, createTakes } from '../lib/fader.js';
 import { GEQ_CSS, graphicEq } from '../lib/geq.js';
-import { INSERTED, METERING, OFF_DB, detailed, effectOf, effectsOf, stripLabel, stripsOf } from '../lib/model.js';
+import { INSERTED, METERING, OFF_DB, detailed, effectOf, effectsOf, stripsOf } from '../lib/model.js';
 import { partOf } from '../lib/parts.js';
 import { SPECTRUM_CSS, spectrumBehind } from '../lib/spectrum.js';
 import { injectStripCss } from '../lib/strip.js';
-import { deskMenu, deskSetup, followDesk, remembered, stripTitle, watchMeters } from '../lib/ui.js';
+import { deskMenu, deskSetup, followDesk, remembered, stripName, stripTitle, watchMeters } from '../lib/ui.js';
 import { UNIT_CSS, nameOf, openUnit, unitForm } from '../lib/unit.js';
 
 const EFFECTS_CSS = `
@@ -188,7 +188,7 @@ export function mount(container, ctx) {
     const opens = detailed(desk.about).map((s) => s.join('/'));
     uses.replaceChildren(
       ...(mine.length ? [h('span', { class: 'sc-hint' }, t('effects.inserted'))] : []),
-      ...mine.map((s) => Btn({ label: `${stripLabel(...s)} · ${stripTitle(ctx, ...s)}`, title: t('mixer.select'), disabled: !opens.includes(s.join('/')), onClick: () => ctx.selection.set({ kind: 'audio.strip', id: s.join('/') }) })),
+      ...mine.map((s) => Btn({ label: stripName(ctx, ...s), title: t('mixer.select'), disabled: !opens.includes(s.join('/')), onClick: () => ctx.selection.set({ kind: 'audio.strip', id: s.join('/') }) })),
     );
   }
 

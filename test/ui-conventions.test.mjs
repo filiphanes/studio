@@ -172,3 +172,32 @@ test('no two extensions ship a factory layout with the same id', () => {
   }
   assert.deepEqual(problems, []);
 });
+
+test('a field that searches its owner (x-ui.suggest) names a request that extension serves, or the keys to offer', () => {
+  const graphics = path.join(ROOT, 'files', 'ograf', 'graphics');
+  const files = [
+    ...extensions.map((id) => path.join(EXT, id, 'manifest.json')),
+    ...fs.readdirSync(graphics, { recursive: true }).filter((f) => f.endsWith('.ograf.json')).map((f) => path.join(graphics, f)),
+  ];
+  const wrong = [];
+  let checked = 0;
+  for (const file of files) {
+    JSON.stringify(readJson(file), (key, value) => {
+      if (key !== 'suggest' || typeof value !== 'string') return value;
+      checked++;
+      if (!value.includes('@')) {
+        // The records it offers: a key pattern, or in a cue item's target a key with `{name}` parts.
+        if (!/^[a-z0-9-]+(\/([\w-]+|\*|\{[\w-]+\}))+$/.test(value) || !/[*{]/.test(value)) wrong.push(`${rel(file)}: ${value}`);
+        return value;
+      }
+      const [, id, op] = /^([a-z0-9-]+)\/@([\w-]+)$/.exec(value) ?? [];
+      const backend = id && path.join(EXT, id, 'backend.js');
+      const src = backend && exists(backend) ? fs.readFileSync(backend, 'utf8') : '';
+      // Served by its literal key, or as an entry of the extension's table of requests (`<id>/@${op}`).
+      if (!src.includes(`'${value}'`) && !(src.includes(`${id}/@\${op}`) && new RegExp(`^\\s+${op}: `, 'm').test(src))) wrong.push(`${rel(file)}: ${value}`);
+      return value;
+    });
+  }
+  assert.ok(checked >= 4, 'the known search fields were found');
+  assert.deepEqual(wrong, []);
+});

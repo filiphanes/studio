@@ -615,6 +615,7 @@ export class BusClient {
         delete: (k, o) => self.kv.delete(k, o),
         fetch: (k) => self.kv.fetch(k),
         fetchEntry: (k) => self.kv.fetchEntry(k),
+        fetchAll: (p) => self.kv.fetchAll(p),
         watch: (p, fn) => {
           const off = self.kv.watch(p, guard(fn), { active: () => !suspended });
           watches.add(off.refresh);

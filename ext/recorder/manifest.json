@@ -193,7 +193,8 @@
         ],
         "properties": {
           "query": {
-            "type": "string"
+            "type": "string",
+            "titleKey": "schemas.clear.query"
           }
         },
         "additionalProperties": false

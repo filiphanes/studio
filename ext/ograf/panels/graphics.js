@@ -57,6 +57,13 @@ export function mount(el, ctx) {
     next?.focus();
   };
 
+  /** A multi-step graphic's mark: an icon, with the number of steps when the graphic declares one. */
+  const stepsMark = (count) => {
+    const known = count > 1;
+    const title = [known ? t('browser.stepsN', { n: count }) : null, t('browser.stepsTitle')].filter(Boolean).join(' · ');
+    return span({ class: 'og-badge', title, 'aria-label': title }, ctx.ui.iconEl('follow', { size: 11 }), known ? String(count) : null);
+  };
+
   const loadOn = async (g, layer) => {
     const res = await O.run('load', { graphicId: g.id, layer });
     if (res) selection.set({ instanceId: res.graphicInstanceId, graphicId: g.id, renderer: selection.get().renderer });
@@ -119,7 +126,7 @@ export function mount(el, ctx) {
       div(
         { class: 'og-meta sc-card-body' },
         span({ class: 'og-name sc-card-title' }, g.name),
-        g.stepCount > 1 || g.stepCount === -1 ? span({ class: 'og-badge', title: t('browser.stepsTitle') }, g.stepCount === -1 ? t('browser.steps') : t('browser.stepsN', { n: g.stepCount })) : null,
+        g.stepCount > 1 || g.stepCount === -1 ? stepsMark(g.stepCount) : null,
         div(
           { class: 'sc-card-actions' },
           ctx.ui.IconBtn({ class: 'og-act', icon: 'plus', title: t('browser.add'), onClick: (e) => (e.stopPropagation(), loadOn(g, O.nextLayer(state))) }),
@@ -238,7 +245,7 @@ export function mount(el, ctx) {
         tabindex: '0',
         draggable: p.available ? 'true' : 'false',
         'data-id': p.id,
-        title: `${p.name}\n${p.graphicName}${p.factory ? ` · ${t('presets.factory')}` : ''}${p.description ? `\n${p.description}` : ''}\n${t('browser.presetHint')}`,
+        title: `${p.name}\n${p.graphicName} · ${t(p.factory ? 'presets.factory' : 'presets.user')}${p.description ? `\n${p.description}` : ''}\n${t('browser.presetHint')}`,
         onclick: () => select(card),
         ondblclick: (e) => {
           if (e.target.closest('button') || !p.available) return;
@@ -268,7 +275,6 @@ export function mount(el, ctx) {
       div(
         { class: 'og-meta sc-card-body' },
         span({ class: 'og-name sc-card-title', title: p.graphicName }, p.name),
-        span({ class: 'og-badge preset', title: p.factory ? t('presets.factory') : t('presets.user') }, t('browser.preset')),
         div(
           { class: 'sc-card-actions' },
           remove,

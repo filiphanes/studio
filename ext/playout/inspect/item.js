@@ -16,6 +16,7 @@ import { schemaFor } from '@studio/schemas';
 import { parseMeterFrame } from '../audio.js';
 import { playoutSelection } from '../selection.js';
 import { watchNode } from '../node.js';
+import { inputStateLabel, stateLabel } from '../common.js';
 import { isObj } from '@studio/util';
 import { copyText } from '@studio/ui-kit';
 
@@ -38,13 +39,6 @@ const CSS = `
 .px-sub.error { color:var(--err-text); }
 `;
 
-
-/** A status state in the panel's language; an unknown state falls back to its token, not a locale key. */
-function stateLabel(t, state) {
-  const key = `state.${state}`;
-  const text = t(key);
-  return text === key ? String(state) : text;
-}
 
 export function mount(container, ctx) {
   const { clearSelection, selection } = playoutSelection(ctx); // the layout's selection
@@ -149,7 +143,7 @@ export function mount(container, ctx) {
       name = String(rec?.name ?? sel.id ?? '');
       const state = isObj(status) && typeof status.state === 'string' ? status.state : null;
       const tallyNow = tallyOf(tally);
-      sub = [isObj(rec) && rec.kind ? t(`kind.${rec.kind}`) : null, state === 'live' ? t('inputs.ready') : state ? stateLabel(t, state) : null, tallyNow.text].filter(Boolean).join(' · ');
+      sub = [isObj(rec) && rec.kind ? t(`kind.${rec.kind}`) : null, state ? inputStateLabel(t, state) : null, tallyNow.text].filter(Boolean).join(' · ');
       if (state === 'error' || state === 'lost') headSub.classList.add('error');
       else if (tallyNow.level) headSub.classList.add(tallyNow.level);
     } else if (sel.kind === 'output') {

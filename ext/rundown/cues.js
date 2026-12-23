@@ -20,21 +20,36 @@ export const addressOfAction = (action) => {
   return typeof a?.key === 'string' ? a.key.trim() : '';
 };
 
-/** The first channel of an extension (`channel/<ext>/<id>` records, by `order` then id), or null. */
-export function firstChannel(channels, ext) {
+/** The channels of an extension (`channel/<ext>/<id>` records), by `order` then id: [{ id, name }]. */
+export function channelsOf(channels, ext) {
   const prefix = `channel/${ext}/`;
   const order = (v) => (Number.isFinite(Number(v?.order)) ? Number(v.order) : Number.MAX_SAFE_INTEGER);
-  const ids = [...channels].filter(([k]) => k.startsWith(prefix)).sort(([a, x], [b, y]) => order(x) - order(y) || a.localeCompare(b));
-  return ids[0]?.[0].slice(prefix.length) ?? null;
+  return [...channels]
+    .filter(([k]) => k.startsWith(prefix))
+    .sort(([a, x], [b, y]) => order(x) - order(y) || a.localeCompare(b))
+    .map(([k, v]) => ({ id: k.slice(prefix.length), name: String(v?.name || k.slice(prefix.length)) }));
 }
+
+/** The first channel of an extension, or null. */
+export const firstChannel = (channels, ext) => channelsOf(channels, ext)[0]?.id ?? null;
 
 const actionOf = (e) => {
   const n =
     typeof e?.key === 'string'
       ? normalizeAction({ op: e.op ?? opOf(e.key.trim()), key: e.key.trim(), ...(Object.hasOwn(e, 'value') ? { value: e.value } : {}) })
       : normalizeAction({ address: e?.address, value: e?.value });
-  if (!isValidAddress(n?.key)) return null;
+  if (!isValidKey(n?.key)) return null; // it may still have a target to choose
   return Object.hasOwn(n, 'value') ? { op: n.op, key: n.key, value: n.value } : { op: n.op, key: n.key };
+};
+
+/** The `{name}` parts of an address: what a cue is for, chosen in the cue editor (`{channel}` is one of them). */
+const TARGETS = /\{([\w-]+)\}/g;
+
+/** An address with its channel and the targets that have a default; null when it needs a channel and there is none. */
+const fillAddress = (address, channel, targets = {}) => {
+  if (typeof address !== 'string') return address;
+  if (address.includes('{channel}') && !channel) return null;
+  return address.replace(TARGETS, (whole, name) => (name === 'channel' ? channel : (targets[name]?.default ?? whole)));
 };
 
 /**
@@ -45,13 +60,13 @@ const actionOf = (e) => {
  * length is the cue's duration (unless the cue sets its own). `pattern` is the addresses the hint covers: the
  * action's own `match`, else its address with `{channel}` as a wildcard.
  */
-function hintOf(action) {
+function hintOf(action, targets) {
   const show = SHOWS.has(action?.show) ? action.show : null;
   const required = action?.required === true;
   const duration = action?.duration === 'media' ? 'media' : null;
   if (!show && !required && !duration) return null;
   const raw = typeof action?.match === 'string' && action.match.trim() ? action.match.trim() : String(action?.address ?? action?.key ?? '').trim();
-  const pattern = normalizeAddress(raw.replaceAll('{channel}', '*'));
+  const pattern = normalizeAddress(raw.replace(TARGETS, (_, name) => Array(targets[name]?.chunks ?? 1).fill('*').join('/')));
   return pattern && isValidKey(pattern, true) ? { pattern, show, required, duration } : null;
 }
 
@@ -61,6 +76,11 @@ function hintOf(action) {
  * (channelOf(ext)); an item whose extension has no channel yet is left out. The title is the contributor's locale
  * key `contributes.rundown.cue.<id>` in its own catalog (titleOf), else the id. `template` keeps the unfilled
  * actions, so a cue dropped from another panel can fill `{channel}` with the channel it was dragged from.
+ *
+ * An address may have more to choose: `audio/{strip}/fader` with `targets: { strip: { titleKey?, pattern?, chunks?,
+ * default?, names?, suggest? } }`. `chunks` is how many key chunks it takes (`ch/1` is 2), `pattern` what may be typed,
+ * `suggest` the keys that exist (`audio/{strip}/fader`) and `names` the keys that name them (a text, or a record with a
+ * `name`). Without a `default` a new cue has it unchosen: incomplete, and not fired.
  */
 export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => null } = {}) {
   const out = [];
@@ -68,7 +88,8 @@ export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => 
     const { extension, id } = e ?? {};
     if (!extension || !id) continue;
     const channel = channelOf(extension);
-    const fill = (a) => (typeof a !== 'string' || !a.includes('{channel}') ? a : channel ? a.replaceAll('{channel}', channel) : null);
+    const targets = e.targets && typeof e.targets === 'object' ? e.targets : {};
+    const fill = (a) => fillAddress(a, channel, targets);
     const declared = Array.isArray(e.actions) ? e.actions : [e];
     const raw = declared.map((action) => {
       const n = normalizeAction(action);
@@ -76,7 +97,7 @@ export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => 
       return Object.hasOwn(n, 'value') ? { op: n.op, key: n.key, value: n.value } : { op: n.op, key: n.key };
     });
     // A single-address item declares its hint on itself, next to `address`; its own `match` covers the item.
-    const hints = (Array.isArray(e.actions) ? declared : [{ ...e, match: undefined }]).map(hintOf).filter(Boolean);
+    const hints = (Array.isArray(e.actions) ? declared : [{ ...e, match: undefined }]).map((action) => hintOf(action, targets)).filter(Boolean);
     const actions = raw.map((action) => actionOf({ ...action, key: fill(action.key) }));
     if (!actions.length || actions.some((action) => !action)) continue;
     const match = typeof e.match === 'string' && e.match.trim() ? normalizeAddress(fill(e.match.trim())) : actions[0].key;
@@ -89,6 +110,7 @@ export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => 
       address: actions[0].key,
       actions,
       template: raw,
+      targets,
       hints,
       match,
       order: e.order != null && Number.isFinite(Number(e.order)) ? Number(e.order) : CUE_ORDER,
@@ -110,11 +132,11 @@ export function cueFromDrop(payload, { items, channelOf = () => null } = {}) {
   const item = (items ?? []).find((x) => x.id === payload?.item) ?? null;
   if (!item) return null;
   const channel = String(payload?.channel ?? '').trim() || channelOf(item.extension);
-  const fill = (a) => (typeof a !== 'string' || !a.includes('{channel}') ? a : channel ? a.replaceAll('{channel}', channel) : null);
+  const fill = (a) => fillAddress(a, channel, item.targets);
   const build = (a) => {
     const n = normalizeAction(a);
     const key = fill(n?.key);
-    return key && isValidAddress(key) ? { ...n, key } : null;
+    return key && isValidKey(key) ? { ...n, key } : null;
   };
   const template = Array.isArray(item.template) && item.template.length ? item.template : item.actions;
   const slot = Math.max(0, template.findIndex((a) => a?.value === ''));
@@ -131,11 +153,14 @@ export function cueFromDrop(payload, { items, channelOf = () => null } = {}) {
   return { ...(title ? { title } : {}), actions };
 }
 
+/** An address as `item` would have it chosen: each target still open stands for as many chunks as its value takes. */
+export const chosenIn = (item, address) => address.replace(TARGETS, (_, name) => Array(item.targets?.[name]?.chunks ?? 1).fill('x').join('/'));
+
 /** The first hint (cue items' `hints`) whose pattern matches an action's address, or null. */
 export const hintFor = (address, items) => {
   const a = String(address ?? '').trim();
   if (!a) return null;
-  for (const item of items ?? []) for (const h of item.hints ?? []) if (matchKey(h.pattern, a)) return h;
+  for (const item of items ?? []) for (const h of item.hints ?? []) if (matchKey(h.pattern, chosenIn(item, a))) return h;
   return null;
 };
 
@@ -148,9 +173,11 @@ export function isActionIncomplete(action, items = []) {
   if (!action) return true;
   const a = addressOfAction(action);
   if (!isValidAddress(a)) return true;
-  if (hintFor(a, items)?.required) return !String(action.value ?? '').trim();
-  return false;
+  return isValueMissing(action, items);
 }
+
+/** Whether an action its contributor marks `required` has no value yet. */
+export const isValueMissing = (action, items = []) => hintFor(addressOfAction(action), items)?.required === true && !String(action?.value ?? '').trim();
 
 /** The value of a cue's first action a contributor marks `duration: "media"` (the file the cue plays), or null. */
 export const mediaOfCue = (cue, items) => {

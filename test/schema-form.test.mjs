@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { describeLink, fieldKind, fitsSegmented, formatDuration, formatLink, linkMenuItems, matchLink, parseDuration, unitOf } from '../public/schema-form.js';
+import { describeLink, fieldKind, fitsSegmented, formatDuration, formatLink, formatTimeOfDay, isFullPath, linkMenuItems, matchLink, parseDuration, parseTimeOfDay, recordChoices, suggestFrom, unitOf } from '../public/schema-form.js';
 
 test('multiline declarations resolve to a textarea', () => {
   // The bundled OGraf/GDD graphics declare ProCue's `ftype: "textarea"`.
@@ -120,6 +120,19 @@ test('typed durations accept unit groups, clock notation and plain seconds', () 
   assert.equal(parseDuration(''), null);
 });
 
+test('a time of day is stored as a clock and shown like a duration', () => {
+  const shown = { '09:55': '9h55m', '18:30:15': '18h30m15s', '10:00': '10h', '00:00': '0h', '00:30': '0h30m', '00:00:05': '0h5s' };
+  for (const [time, text] of Object.entries(shown)) {
+    assert.equal(formatTimeOfDay(time), text);
+    assert.equal(parseTimeOfDay(text), time, `${text} types back`);
+  }
+  assert.equal(formatTimeOfDay(undefined), '');
+  for (const text of ['9:55', '9.55', '955', '9h55', '9h 55m', '09H55M']) assert.equal(parseTimeOfDay(text), '09:55', text);
+  assert.equal(parseTimeOfDay('18'), '18:00');
+  assert.equal(parseTimeOfDay(''), '');
+  for (const text of ['24h', '9h60m', 'soon', '1d', '9m55h']) assert.equal(parseTimeOfDay(text), null, text);
+});
+
 test('a number property takes its unit from x-ui or from its title', () => {
   assert.equal(unitOf({ title: 'Attack (ms)' }), 'ms');
   assert.equal(unitOf({ title: 'Frequency (Hz)' }), 'Hz');
@@ -134,4 +147,19 @@ test('only small enums become segmented toggles', () => {
   assert.equal(fitsSegmented(opts('Only')), false);
   assert.equal(fitsSegmented(opts('a', 'b', 'c', 'd', 'e')), false);
   assert.equal(fitsSegmented(opts('A very long label', 'Another long label')), false);
+});
+
+test('a full path is a value for a search field, words are a search', () => {
+  for (const path of ['/files/ograf/media/a.mp4', 'https://example.com/clip', 'songs/test/two.txt', 'Hymns 1/Amazing grace.txt']) assert.equal(isFullPath(path), true, path);
+  for (const words of ['', '/', '/files/ogr', 'sunset', 'sunset.mp4', 'AC/DC', 'amazing grace']) assert.equal(isFullPath(words), false, words);
+});
+
+test('a key pattern offers the records that exist, by their names', async () => {
+  const kv = { fetchAll: async (pattern) => (pattern === 'audio/*/*/fader' ? new Map([['audio/ch/10/fader', 0], ['audio/ch/2/fader', 0]]) : new Map([['channel/media/program', { name: 'Program' }], ['channel/media/aux', {}]])) };
+  assert.deepEqual(await recordChoices(kv, 'channel/media/*'), [{ value: 'aux', label: 'aux', hint: '' }, { value: 'program', label: 'Program', hint: 'program' }]);
+  const nameOf = (value) => ({ 'ch/10': 'Spev\u00e1k' })[value];
+  assert.deepEqual((await recordChoices(kv, 'audio/*/*/fader', '', { nameOf })).map((x) => x.value), ['ch/2', 'ch/10'], 'numbers in their order');
+  assert.deepEqual((await recordChoices(kv, 'audio/*/*/fader', 'spevak', { nameOf })).map((x) => x.value), ['ch/10'], 'without diacritics');
+  const suggest = suggestFrom(() => assert.fail('a pattern asks no extension'), { kv, delay: 0 });
+  assert.deepEqual((await suggest('channel/media/*', 'prog')).map((x) => x.value), ['program']);
 });

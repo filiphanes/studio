@@ -106,6 +106,10 @@ test(
     assert.equal(await page.eval(`document.querySelector('.pl-row[data-layer="10"] .pl-next').classList.contains('loaded')`), true, 'a loaded next is green');
     assert.equal(await page.eval(`document.querySelector('.pl-row[data-layer="10"]').classList.contains('is-live')`), true, 'a visible layer of a tally channel is red');
     await page.shot('01-layers');
+    await bus.kv.put('playout/main/layer/30/volume', 0);
+    await until(() => page.eval(`document.querySelector('.pl-row[data-layer="30"] .pl-label')?.textContent === ''`), { what: 'a layer without a name: its number is in the # column only' });
+    await bus.kv.delete('playout/main/layer/30/volume');
+    await until(() => page.eval(`document.querySelectorAll('.pl-row').length === 2`), { what: 'two layer rows again' });
 
     // On, blend and volume write their keys.
     await page.eval(`document.querySelector('.pl-row[data-layer="10"] [data-layer-on]').shadowRoot.querySelector('button').click()`);

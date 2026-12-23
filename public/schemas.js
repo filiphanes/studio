@@ -10,6 +10,8 @@
  *   linkRecords()                        → read-only records whose fields can feed another extension's links
  *   linkTargets(kv)                      → those records resolved to concrete keys (the link menu's suggestions)
  *   schemaT(extId)                       → (key, params) => translated label in the owner's catalog
+ *   formOf(key)                          → a declared key as a form: { schema, root, t, readOnly } | null
+ *   valueEdit(key, value, onCommit), fieldEdit(form, record, prop, onCommit) → a table cell's `edit` (@studio/table)
  *   onSchemasChange(fn)                  → fn(extId): that extension's schemas (or catalogs) changed; re-render its open forms
  *
  * `extensions.js` loads an extension's locale catalogs when its manifest arrives, so `schemaT` can resolve
@@ -17,7 +19,7 @@
  */
 import { extensionInfo, extensionList, extensionTitle, onExtensionsChange } from './extensions.js';
 import { t } from './i18n.js';
-import { linkableRecords, matchSchema, schemaEntries } from './schema-registry.js';
+import { deref, isReadOnly, linkableRecords, matchSchema, schemaEntries } from './schema-registry.js';
 
 const listeners = new Set();
 let entries = [];
@@ -110,6 +112,33 @@ function recordKeys(kv, rec) {
 
 /** A translator scoped to the schema owner's catalogs (falls back to the shell, like every panel). */
 export const schemaT = (extId) => (key, params) => t(key, params, extId);
+
+/** The declared schema of a key as a form: `{ schema, root, t, readOnly }`, or null when it is not declared. */
+export function formOf(key) {
+  const hit = schemaFor(key);
+  if (!hit) return null;
+  const root = hit.root ?? hit.schema;
+  return { schema: deref(hit.schema, root), root, t: schemaT(hit.extId), readOnly: isReadOnly(hit.schema) };
+}
+
+/** The table `edit` of a whole key; null when it is not declared or read-only. `onCommit(value)` writes it. */
+export function valueEdit(key, value, onCommit) {
+  const form = formOf(key);
+  if (!form || form.readOnly) return null;
+  return { schema: form.schema, root: form.root, value, t: form.t, onCommit };
+}
+
+/**
+ * The table `edit` of one field of a record, from its key's form (`formOf`, or one of the same shape); null when the
+ * field is not declared, or it or the record is read-only. `onCommit(value)` merges it into the record.
+ */
+export function fieldEdit(form, record, prop, onCommit) {
+  const raw = form?.schema?.properties?.[prop];
+  if (!raw || !record || form.readOnly) return null;
+  const schema = deref(raw, form.root);
+  if (isReadOnly(schema)) return null;
+  return { schema, root: form.root, value: record[prop], t: form.t, onCommit };
+}
 
 /** `fn(extId)` when an extension's declared schemas or its catalogs change; its open forms can re-render. */
 export function onSchemasChange(fn) {

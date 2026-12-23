@@ -10,13 +10,24 @@
     "type": "split",
     "id": "s12epz2",
     "direction": "horizontal",
-    "ratio": 0.3,
+    "ratio": 0.455,
     "a": {
       "type": "split",
-      "id": "sra81d",
-      "direction": "vertical",
-      "ratio": 0.5,
+      "id": "s7ge15pack",
+      "direction": "horizontal",
+      "ratio": 0.443,
       "a": {
+        "type": "pane",
+        "id": "p7ge0bjbvi",
+        "tabs": [
+          {
+            "id": "tpmkb7",
+            "panel": "lyrics/songs"
+          }
+        ],
+        "activePanel": "tpmkb7"
+      },
+      "b": {
         "type": "pane",
         "id": "pozc7f",
         "tabs": [
@@ -26,28 +37,13 @@
           }
         ],
         "activePanel": "tn7p75"
-      },
-      "b": {
-        "type": "pane",
-        "id": "pqn8ss",
-        "tabs": [
-          {
-            "id": "tpmkb7",
-            "panel": "lyrics/songs"
-          },
-          {
-            "id": "tinsp1",
-            "panel": "shell/inspector"
-          }
-        ],
-        "activePanel": "tpmkb7"
       }
     },
     "b": {
       "type": "split",
       "id": "s11h4xd",
       "direction": "horizontal",
-      "ratio": 0.6,
+      "ratio": 0.512,
       "a": {
         "type": "pane",
         "id": "pu4ygn",
@@ -65,34 +61,30 @@
       },
       "b": {
         "type": "split",
-        "id": "s10r3sf",
+        "id": "s87nwikp9m",
         "direction": "vertical",
-        "ratio": 0.45,
+        "ratio": 0.345,
         "a": {
           "type": "pane",
           "id": "pwbfn6",
           "tabs": [
             {
               "id": "tvybrd",
-              "panel": "shell/web",
-              "state": {
-                "url": "/n/lyrics/output.html",
-                "aspect": true
-              }
+              "panel": "ograf/preview"
             }
           ],
           "activePanel": "tvybrd"
         },
         "b": {
           "type": "pane",
-          "id": "pzfor9",
+          "id": "p87nwlt9yg",
           "tabs": [
             {
-              "id": "txbhgp",
-              "panel": "shell/clock"
+              "id": "tinsp1",
+              "panel": "shell/inspector"
             }
           ],
-          "activePanel": "txbhgp"
+          "activePanel": "tinsp1"
         }
       }
     }

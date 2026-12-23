@@ -41,6 +41,7 @@
   "schemas.fader.description": "Level in dB; −144 is off. The level jumps to it, without a fade.",
   "schemas.parameter": "Desk parameter",
   "schemas.parameter.description": "Any parameter of a strip, by the same name on every desk",
+  "schemas.target.strip": "Strip",
   "schemas.command.group": "Mute group",
   "schemas.command.dca": "DCA",
   "schemas.command.mute": "Muted",

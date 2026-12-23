@@ -545,7 +545,7 @@ export async function activate({ bus, kv, params, commands, log, warn }) {
   const stopPresetNames = bus.serve('audio/@presets', async (query) => ({ items: (await presets()).map(({ name }) => name).filter((name) => name.toLowerCase().includes(String(query?.q ?? '').toLowerCase())).sort().map((value) => ({ value })) }));
   const stopStripNames = bus.serve('audio/@strips', (query) => {
     const q = String(query?.q ?? '').toLowerCase();
-    const strips = detailed(session?.desk).map(([kind, n]) => ({ value: `${kind}/${n}`, label: `${stripLabel(kind, n)} · ${params.get(`${PREFIX}${kind}/${n}/${kind === RACK ? 'model' : 'name'}`) || '—'}` }));
+    const strips = detailed(session?.desk).map(([kind, n]) => ({ value: `${kind}/${n}`, label: [stripLabel(kind, n), params.get(`${PREFIX}${kind}/${n}/${kind === RACK ? 'model' : 'name'}`)].filter(Boolean).join(' · ') }));
     return { items: strips.filter(({ value, label }) => `${value} ${label}`.toLowerCase().includes(q)).slice(0, 50) };
   });
   const presets = async () => [...(await kv.getAll(`${PRESETS}*`)).values()];

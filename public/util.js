@@ -18,6 +18,9 @@ export const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.strin
 /** A file name or URL without its `?query#hash` tail. */
 export const pathOf = (name) => String(name ?? '').split(/[?#]/)[0];
 
+/** Text as a search compares it: lower case, without diacritics ("Žalm" is found by "zalm"). */
+export const fold = (s) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
 /** An instance/command id: 1-64 letters, digits, `-` or `_`, starting with a letter or digit. */
 export const isId = (v) => typeof v === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(v);
 

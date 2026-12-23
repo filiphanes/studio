@@ -15,7 +15,7 @@ import { partOf } from '../lib/parts.js';
 import { SPECTRUM_CSS, spectrumBehind } from '../lib/spectrum.js';
 import { createStrip, injectStripCss } from '../lib/strip.js';
 import { LABELS, VCA, dbToPosition, formatDb, positionToDb, stripLabel, stripsOf } from '../lib/model.js';
-import { deskMenu, deskSetup, followDesk, remembered, stateButton, stripColour, stripTitle, watchMeters } from '../lib/ui.js';
+import { deskMenu, deskSetup, followDesk, remembered, stateButton, stripColour, stripName, stripTitle, watchMeters } from '../lib/ui.js';
 import { UNIT_CSS, nameOf, openUnit, unitForm } from '../lib/unit.js';
 import { vcasOf } from '../lib/vca.js';
 
@@ -136,11 +136,7 @@ export function mount(container, ctx) {
   const pick = (id) => ctx.selection.set({ kind: 'audio.strip', id });
   let optionsShown = '';
   const drawPicker = () => {
-    const options = strips().map(([kind, n]) => {
-      const code = stripLabel(kind, n);
-      const title = stripTitle(ctx, kind, n);
-      return { value: `${kind}/${n}`, label: title === code ? code : `${code} · ${title}` };
-    });
+    const options = strips().map(([kind, n]) => ({ value: `${kind}/${n}`, label: stripName(ctx, kind, n) }));
     const now = JSON.stringify(options);
     if (now !== optionsShown && document.activeElement !== picker.el) {
       optionsShown = now;
@@ -347,7 +343,7 @@ export function mount(container, ctx) {
       update() {
         const vca = vcasOf((key) => ctx.kv.get(key), desk.about?.strips[VCA]?.count ?? 0).find((v) => v.linkSends && v.strips.includes(unit.at?.join('/')));
         linked.hidden = !vca;
-        if (vca) linked.textContent = t('vca.linkedIn', { vca: `${stripLabel(VCA, vca.n)} · ${stripTitle(ctx, VCA, vca.n)}` });
+        if (vca) linked.textContent = t('vca.linkedIn', { vca: stripName(ctx, VCA, vca.n) });
         for (const r of rows) r.update();
       },
     };

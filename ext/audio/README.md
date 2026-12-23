@@ -92,7 +92,7 @@ An X-Air has a graphic equaliser in every bus and the main mix too. It is in the
 
 **Scenes** are in the header of Mixer and Mutes. They need a hold, because a scene moves everything at once. An SQ gives no list, so its scenes are recalled by number.
 
-**In a rundown**, a cue can recall a scene, put a preset on a strip or an effect unit, set a mute group, a mute or a fader. A fader jumps to its level: there is no fade. A cue that runs while the desk is away fails, and is not caught up later.
+**In a rundown**, a cue can recall a scene, put a preset on a strip or an effect unit, set a mute group, a mute or a fader. A new mute, mute group or fader cue has no strip or group chosen, and a fader no level: it is marked ⚠ and does nothing until you choose them. A fader jumps to its level: there is no fade. A cue that runs while the desk is away fails, and is not caught up later.
 
 When the desk is lost, the panels say so, keep the last known levels on show without meters, and take no input until it is back.
 

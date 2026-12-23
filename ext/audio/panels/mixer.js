@@ -20,7 +20,7 @@ import { LABELS, VCA, parseStrip, sendOf, stripLabel, stripsOf } from '../lib/mo
 import { SHARE_CSS, shareMix } from '../lib/share.js';
 import { createStrip, injectStripCss } from '../lib/strip.js';
 import { vcaEditor } from '../lib/vca-edit.js';
-import { createWriter, deskMenu, deskSetup, followDesk, pickButton, remembered, sceneMenu, stripColour, stripTitle, watchMeters } from '../lib/ui.js';
+import { createWriter, deskMenu, deskSetup, followDesk, pickButton, remembered, sceneMenu, stripColour, stripName, watchMeters } from '../lib/ui.js';
 
 /** Faders one screen holds; a kind with more is cut into banks. */
 const BANK = 16;
@@ -170,7 +170,7 @@ export function mount(container, ctx) {
     banner.hidden = !target || away || busy;
     mixer.classList.toggle('sending', !!target);
     if (target) {
-      banner.textContent = t('mixer.sending', { target: `${stripLabel(...target)} · ${stripTitle(ctx, ...target)}` });
+      banner.textContent = t('mixer.sending', { target: stripName(ctx, ...target) });
       for (const el of [banner, mixer]) el.style.setProperty('--wm-to', stripColour(ctx, ...target));
     }
     for (const v of views) v.update();
@@ -207,7 +207,7 @@ export function mount(container, ctx) {
   /** Every strip of the desk as a button: a press adds it at the end, another takes it out. */
   function drawEditor() {
     const focused = document.activeElement?.dataset?.pick;
-    const choice = Select({ options: [{ value: '', label: t('mixer.main') }, ...targets().map((to) => ({ value: to.join('/'), label: `${stripLabel(...to)} · ${stripTitle(ctx, ...to)}` }))], title: t('mixer.target.title') });
+    const choice = Select({ options: [{ value: '', label: t('mixer.main') }, ...targets().map((to) => ({ value: to.join('/'), label: stripName(ctx, ...to) }))], title: t('mixer.target.title') });
     choice.value = bank.to?.join('/') ?? '';
     choice.addEventListener('change', () => change({ to: parseStrip(choice.value) }));
     const chosen = bank.strips.map((s) => s.join('/'));

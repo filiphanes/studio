@@ -11,12 +11,10 @@
  */
 export const icon = 'frame'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'configure';
-import { defaultsFor } from '@studio/schema-registry';
-import { schemaFor } from '@studio/schemas';
-import { idFrom } from '@studio/keyexpr';
 import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
+import { byOrder, freeId, nextOrder, numberedName, recordDefaults, removeAction } from '../common.js';
 import { isObj } from '@studio/util';
 
 const CHANNEL_KEY = /^channel\/playout\/([^\/]+)$/;
@@ -151,20 +149,7 @@ export function mount(container, ctx) {
         version: (r) => JSON.stringify([r.live?.layers ?? null, r.live?.onAir ?? null]),
       },
     ],
-    actions: {
-      width: '32px',
-      title: '',
-      version: (r) => r.id,
-      cell: (r) => [
-        {
-          icon: 'trash',
-          title: t('channel.remove'),
-          danger: true,
-          hold: true,
-          onClick: () => removeChannel(r.id),
-        },
-      ],
-    },
+    actions: removeAction(t('channel.remove'), removeChannel),
   });
 
   const root = h('div', { class: 'ch sc-view' }, h('style', {}, CSS), h('div', { class: 'ch-body' }, table.el));
@@ -190,22 +175,13 @@ export function mount(container, ctx) {
   function rows() {
     return [...records.entries()]
       .filter(([, rec]) => isObj(rec))
-      .sort(([a, ra], [b, rb]) => {
-        const order = (Number(ra.order) || 0) - (Number(rb.order) || 0);
-        return order || String(ra.name ?? a).localeCompare(String(rb.name ?? b)) || a.localeCompare(b);
-      })
+      .sort(byOrder)
       .map(([id, rec]) => ({ id, record: rec, live: lives.get(id) }));
   }
-  let scheduled = false;
   function render() {
-    scheduled = false;
     table.setRows(rows());
   }
-  const schedule = () => {
-    if (scheduled) return;
-    scheduled = true;
-    requestAnimationFrame(render);
-  };
+  const schedule = ctx.ui.rafThrottle(render);
 
   function onKey(key, value) {
     const m = CHANNEL_KEY.exec(key);
@@ -228,25 +204,14 @@ export function mount(container, ctx) {
     schedule();
   }
 
-  const nextOrder = () => [...records.values()].reduce((max, rec) => Math.max(max, Number.isInteger(rec?.order) ? rec.order + 1 : 0), 0);
-
-  function defaultName() {
-    const names = new Set([...records.values()].map((rec) => rec?.name).filter((name) => typeof name === 'string' && name));
-    let n = 1;
-    while (names.has(t('channel.defaultName', { n }))) n++;
-    return t('channel.defaultName', { n });
-  }
-
   /** A channel at one of the common formats; the rest of the record is the manifest's defaults. */
   function addChannel(preset) {
-    const name = defaultName();
-    const id = idFrom(name, new Set(records.keys()), { max: 40, fallback: 'channel' });
+    const name = numberedName(records.values(), (n) => t('channel.defaultName', { n }));
+    const id = freeId(name, records.keys(), 'channel');
+    if (!id) return void ctx.toast(t('channel.writeError'), 'warn');
     const key = `channel/playout/${id}`;
-    const hit = schemaFor(key);
-    const base = hit
-      ? (defaultsFor(hit.schema, hit.root) ?? {})
-      : { order: 0, width: 1920, height: 1080, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: false };
-    write(key, { ...base, name, order: nextOrder(), ...preset }).then((ok) => ok && selectChannel(id));
+    const base = recordDefaults(key, { order: 0, width: 1920, height: 1080, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: false });
+    write(key, { ...base, name, order: nextOrder(records.values()), ...preset }).then((ok) => ok && selectChannel(id));
   }
 
   function removeChannel(id) {

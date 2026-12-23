@@ -226,7 +226,10 @@ export function mount(container, ctx) {
     buttons(
       picks,
       'picks',
-      items.map((item) => ({ key: item.text, on: isSet(get, item), name: sourceName(item), small: item.strip ? stripLabel(...item.strip) : '', set: item.set })),
+      items.map((item) => {
+        const [name, code] = [sourceName(item), item.strip ? stripLabel(...item.strip) : ''];
+        return { key: item.text, on: isSet(get, item), name, small: name.startsWith(code) ? '' : code, set: item.set };
+      }),
       ({ name, small, set }) => button('wm-pick', () => stage(set), h('b', {}, name), h('small', {}, small)),
     );
   }

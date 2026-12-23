@@ -68,7 +68,7 @@ export function ruleBuilder(ctx, { get, edit }) {
   const t = (key, params) => ctx.t(key, params);
   const { div, span, input, select, option } = ctx.van.tags;
   const uid = `lg-${ctx.instanceId}`;
-  const suggest = suggestFrom((endpoint, data) => ctx.bus.request(endpoint, data), { labels: { none: t('noMatches'), down: ctx.t('common.backendDown') } });
+  const suggest = suggestFrom((endpoint, data) => ctx.bus.request(endpoint, data), { kv: ctx.kv, labels: { none: t('noMatches'), down: ctx.t('common.backendDown') } });
   const el = div({ class: 'lg-builder' });
 
   // ── live values of the sources ──────────────────────────────────────

@@ -60,7 +60,7 @@ The manifest schema declares each key. Every key has one writer, its owner (docs
   - `rundown.import`: whole lists the Rundown can import;
   - `rundown.check`: what an extension checks before a show;
   - `shell.inspector`: editors for selection kinds.
-- **Host panels:** the shell's **Inspector** edits the current selection, using a contributed editor or a form built from the schema. **Channels** lists every channel of every extension.
+- **Host panels:** the shell's **Inspector** edits the current selection, using a contributed editor or a form built from the schema. **All Channels** lists every channel of every extension.
 - **Selection** is per layout and is never stored in KV.
 - **Cue addresses:** the Rundown replays any parameter, `$command.…` or `$bus.…`. Any new parameter can be used in a cue as soon as it exists.
 - **Links:** an OGraf source field links to any KV key (`"media/main/live#file"`), so whoever owns a value never needs to know about OGraf.
@@ -68,7 +68,7 @@ The manifest schema declares each key. Every key has one writer, its owner (docs
 
 ## Extensions
 
-- **shell**: Inspector, Channels, Clock, Bus Monitor, KV Browser, Extensions, Web, Commands.
+- **shell**: Inspector, All Channels, Clock, Bus Monitor, KV Browser, Extensions, Web, Commands.
 - **lyrics**, **bible**: presenters. They share a presenter kit in `sdk/node/presenter.js` and [public/presenter.js](../public/presenter.js).
 - **ograf**: an EBU OGraf server with layered renderer pages and the bundled graphics in [files/ograf/](../files/ograf/).
 - **media**: timed media channels, synced across machines through the show clock (`clock/time`, served by the elected hub).

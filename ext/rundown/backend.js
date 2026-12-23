@@ -69,13 +69,13 @@ import fs from 'node:fs/promises';
 import { renamedUrl } from '../../public/files.js';
 import { mediaKindOfFile } from '../../public/media-channel.js';
 import { parseRundown, serializeRundown } from '../../public/rundown-format.js';
-import { actionOwner, addressKind, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from './address.js';
+import { actionOwner, addressKind, isUnchosen, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from './address.js';
 import { checkCues } from './check.js';
 import { cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as mediaOf } from './cues.js';
 import { isPlannedTime, nextPlanned } from './planned.js';
 import { assemble, CUES, cueKey, cueOf, cuePrefix, cueValue, LIST, deletedKey, DELETED, listKey, listOf, newCueId, orderAt, renumber, same, split } from './store.js';
 import { idFrom, isStateKey, ownerOf } from '../../public/keyexpr.js';
-import { isObj } from '../../public/util.js';
+import { fold, isObj } from '../../public/util.js';
 import { followAgents, isLive } from '../../public/agent-records.js';
 
 /** How long a cue waits for a command action's reply before reporting it failed (and moving on). */
@@ -207,6 +207,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
       const op = action.op ?? opOf(key);
       const value = Object.hasOwn(action, 'value') ? action.value : undefined;
       try {
+        if (isUnchosen(key)) throw new Error(`nothing chosen for ${key.match(/\{[^/]*\}/)[0]}`);
         if (!isValidAddress(key)) throw new Error(`invalid address "${key}"`);
         if (op === 'get') {
           if (key.startsWith(`${extension.id}/@command/`)) {
@@ -658,7 +659,6 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   kv.watch(`${LIST}**`, listsChanged); // the lists and their cues
 
   // rundown/@suggest: rundown files by name, for a field that plays one (the OGraf Playlist graphic).
-  const fold = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   bus.serve('rundown/@suggest', async ({ q = '', limit = 12 } = {}) => {
     const words = fold(q).split(/\s+/).filter(Boolean);
     const items = [];

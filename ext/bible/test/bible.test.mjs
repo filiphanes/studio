@@ -163,7 +163,76 @@ test('panels: the Bible verses write parameters', { timeout: 90_000, skip: (!CHR
 
   // A translation changed elsewhere is visible here too: the panel reads the parameter, not a local copy.
   await bus.kv.put('bible/translation', 'seb');
-  await until(() => page.eval(`document.querySelector('.scr-tsel')?.value === 'seb'`), { what: 'the translation selector from KV' });
+  const picks = () => page.eval(`[...document.querySelectorAll('.scr-pick')].map((b) => b.textContent.trim())`);
+  await until(async () => (await picks())[0] === 'SEB', { what: 'the translation choice from KV' });
+
+  // The heading names the passage: the live verse as the show moves, a selection made for later until it moves again.
+  const heading = (text) => until(() => page.eval(`document.querySelector('.scr-h').textContent`).then((x) => x === text), { what: `the heading ${text}` }).catch(async (e) => assert.fail(`${e.message}: ${await page.eval(`document.querySelector('.scr-h').textContent`)}`));
+  await heading('Ján 3,17');
+  const altClick = (n, shiftKey) => page.eval(`document.querySelector('.scr-v[data-n="${n}"]').dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true, shiftKey: ${shiftKey} }))`);
+  await altClick(20, false);
+  await altClick(22, true);
+  await heading('Ján 3,20-22');
+  await bus.request('bible/@command/next');
+  await heading('Ján 3,18');
+  await bus.request('bible/@command/prev');
+  await heading('Ján 3,17');
+
+  // The header's choices show only the short value; their menus have the full names. The verse numbers take two digits.
+  assert.deepEqual(await picks(), ['SEB', '—', '∞']);
+  const widths = await page.eval(`[...document.querySelectorAll('.scr-pick')].map((b) => b.getBoundingClientRect().width)`);
+  assert.ok(widths[0] <= 40 && widths[1] <= 26 && widths[2] <= 26, `the choices are narrow: ${widths}`);
+  assert.ok((await page.eval(`document.querySelector('.scr-v .n').getBoundingClientRect().width`)) <= 18, 'the numbers are narrow');
+  /** Pick from a choice's menu by the start of an item, or its first item (the page may be in any language). */
+  const choose = async (i, text = '') => {
+    await page.eval(`document.querySelectorAll('.scr-pick')[${i}].click()`);
+    await until(() => page.eval(`!!document.querySelector('.picker:popover-open')`), { what: 'the menu' });
+    await page.shot(`bible-menu-${i}`);
+    await page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].find((b) => b.textContent.trim().startsWith(${JSON.stringify(text)})).click()`);
+  };
+  await choose(2, '2');
+  await until(async () => (await bus.kv.fetch('bible/per')) === 2, { what: 'two verses at a time' });
+  await until(async () => (await picks())[2] === '2', { what: 'the number in the header' });
+  await wait(450); // a just-dismissed trigger ignores clicks for 400 ms
+  await choose(2); // the whole passage
+  await until(async () => (await bus.kv.fetch('bible/per')) === 0, { what: 'the whole passage again' });
+  await choose(1, 'KJV');
+  await until(async () => (await bus.kv.fetch('bible/translation2')) === 'kjv' && (await picks())[1] === 'KJV', { what: 'the parallel translation' });
+  await page.shot('bible-panel');
+  // The chapters are a row of finger-sized buttons, the book and chapter the heading under it; a chapter far along is in view.
+  const head = await page.eval(`(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(); const c = r('.scr-chaps .scr-chip'); return { w: c.width, h: c.height, chaps: r('.scr-chaps').bottom, heading: r('.scr-h').top }; })()`);
+  assert.ok(head.w >= 32 && head.h >= 32 && head.heading >= head.chaps, JSON.stringify(head));
+  const lookUp = (text) => page.eval(`(() => { const q = document.querySelector('.scr-q'); q.value = ${JSON.stringify(text)}; q.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await lookUp('Ž 119');
+  const chapterInView = `(() => { const box = document.querySelector('.scr-chaps').getBoundingClientRect(); const a = document.querySelector('.scr-chaps .is-active'); const r = a?.getBoundingClientRect(); return a?.textContent === '119' && r.left >= box.left && r.right <= box.right; })()`;
+  await until(() => page.eval(chapterInView), { what: 'chapter 119 in view' });
+  await until(() => page.eval(`!!document.querySelector('.scr-v[data-n="176"]')`), { what: 'the verses of the psalm' });
+  assert.equal(await page.eval(`document.querySelectorAll('.scr-v.up').length`), 0, 'the next verse is marked only in the live chapter');
+  await page.shot('bible-psalm');
+  // The row has no scrollbar: the wheel moves it across.
+  const row = await page.eval(`(() => { const c = document.querySelector('.scr-chaps'); const r = c.getBoundingClientRect(); return { bar: c.offsetHeight - c.clientHeight, style: getComputedStyle(c).scrollbarWidth, left: c.scrollLeft, x: r.left + 200, y: r.top + 10 }; })()`);
+  assert.deepEqual([row.bar, row.style], [0, 'none']);
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: row.x, y: row.y, deltaX: 0, deltaY: -300 });
+  await until(async () => (await page.eval(`document.querySelector('.scr-chaps').scrollLeft`)) < row.left - 100, { what: 'the wheel across the chapters' });
+  // Words have a field of their own: it lists the verses found, and the chapter comes back with the reference field.
+  const listed = () => page.eval(`({ hits: document.querySelectorAll('.scr-hit').length, verses: document.querySelectorAll('.scr-v').length, chapters: document.querySelector('.scr-chaps')?.checkVisibility() ?? false, ref: document.querySelector('.scr-q').value })`);
+  const typeWords = (text) => page.eval(`(() => { const w = document.querySelector('.scr-words'); w.focus(); w.value = ${JSON.stringify(text)}; w.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await typeWords('miloval svet');
+  await until(async () => (await listed()).hits > 0, { what: 'the verses with these words' });
+  await page.shot('bible-words');
+  assert.deepEqual({ ...(await listed()), hits: 0 }, { hits: 0, verses: 0, chapters: false, ref: 'Ž 119' }, 'the reference stays typed');
+  await page.eval(`document.querySelector('.scr-q').focus()`);
+  await until(async () => (await listed()).verses === 176, { what: 'the chapter with the reference field' });
+  await page.eval(`document.querySelector('.scr-words').focus()`);
+  await until(async () => (await listed()).hits > 0, { what: 'the found verses with the words field' });
+  await typeWords('');
+  await until(async () => (await listed()).verses === 176, { what: 'the chapter once the words are emptied' });
+  await lookUp('Jn 3');
+  await until(() => page.eval(`!!document.querySelector('.scr-v[data-n="17"].live')`), { what: 'the live chapter again' });
+  await choose(0, 'SEB'); // the menus of different choices do not wait for each other
+  await wait(450);
+  await choose(1); // none
+  await until(async () => !(await bus.kv.fetch('bible/translation2')) && (await picks())[1] === '—', { what: 'no parallel translation' });
 
   // Preparing scripture: typed references become verse cues without going live — with no Rundown panel open (the
   // rundown backend adds them) — and so does a selection made with Alt+click next to a Rundown panel; the page
@@ -194,7 +263,9 @@ test('panels: the Bible verses write parameters', { timeout: 90_000, skip: (!CHR
   await page.eval(shiftEnter);
   await until(async () => (await values()).at(-1) === 'jn 3,20', { what: 'the selection as a cue' });
   assert.equal(await bus.kv.fetch('bible/ref'), liveBefore, 'nothing went live while preparing');
-  await page.eval(`(() => { const s = document.querySelector('.scr-per'); s.value = '2'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await page.eval(`document.querySelectorAll('.scr-pick')[2].click()`);
+  await until(() => page.eval(`!!document.querySelector('.picker:popover-open')`), { what: 'the menu of verses at a time' });
+  await page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].find((b) => b.textContent.trim() === '2').click()`);
   await until(async () => (await bus.kv.fetch('bible/per')) === 2, { what: 'verses at a time' });
 
   // Media: a panel-scoped key reaches the backend with the panel's channel as the argument (ctx.commands.context).

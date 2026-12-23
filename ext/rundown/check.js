@@ -8,7 +8,7 @@
  * parameters), or an owner's refusal with its own `message`.
  */
 import { commandIdOf, isStateKey, ownerOf, setKey } from '../../public/keyexpr.js';
-import { actionOwner, addressKind, isValidAddress, normalizeAction, opOf } from './address.js';
+import { actionOwner, addressKind, isUnchosen, isValidAddress, normalizeAction, opOf } from './address.js';
 import { isActionIncomplete } from './cues.js';
 
 /** How long an owner has to answer one check. */
@@ -67,7 +67,7 @@ export async function checkCues(cues, { items, request, hub, declares }) {
     (Array.isArray(cue?.actions) ? cue.actions : []).map((raw) => {
       const action = normalizeAction(raw);
       const address = typeof action?.key === 'string' ? action.key.trim() : '';
-      if (isActionIncomplete(action, items)) return isValidAddress(address) || !address ? { cue: cue.id, address, code: 'empty' } : { cue: cue.id, address, code: 'invalid', message: `invalid address "${address}"` };
+      if (isActionIncomplete(action, items)) return isValidAddress(address) || isUnchosen(address) || !address ? { cue: cue.id, address, code: 'empty' } : { cue: cue.id, address, code: 'invalid', message: `invalid address "${address}"` };
       const owner = actionOwner(address);
       const lane = Promise.resolve(lanes.get(owner)).then(async () => {
         for (const file of filesIn(action.value)) {

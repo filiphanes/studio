@@ -182,7 +182,7 @@ export function mount(el, ctx) {
     rowContent(nextRow, nextCue, t('playback.end'));
     liveRow.classList.toggle('is-off', !curCue);
     const idx = curCue ? cues.indexOf(curCue) + 1 : 0;
-    readout.set(cues.length ? `${idx || '—'}/${cues.length}` : t('playback.noCues'));
+    readout.set(cues.length ? `${idx || '—'}/${cues.length}` : '');
     goBtn.setTitle(ctx.commands.titleFor(nextCue ? t('playback.goTo', { cue: fmtCue(nextCue.id), name: nextCue.name || '' }) : t('playback.go'), 'dmx.go'));
     const prev = prevCueId(model, cl);
     backBtn.setTitle(ctx.commands.titleFor(prev != null ? t('playback.backTo', { cue: fmtCue(prev) }) : t('playback.back'), 'dmx.back'));

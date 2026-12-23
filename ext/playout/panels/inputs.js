@@ -10,16 +10,12 @@
  */
 export const icon = 'sources'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'configure';
-import { defaultsFor } from '@studio/schema-registry';
-import { schemaFor } from '@studio/schemas';
-import { extensionOutputs, extensionStatus, onExtensionsChange } from '@studio/extensions';
-import { idFrom } from '@studio/keyexpr';
+import { extensionOutputs } from '@studio/extensions';
 import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
-import { missingFactories, PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
-import { engineNotice, engineRecord } from '../engine-notice.js';
-import { CONFIG_KEY, nodeOf, watchNode } from '../node.js';
+import { PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
+import { byOrder, engineBanner, freeId, freeSrtPort, inputStateLabel, nextOrder, numberedName, recordDefaults, removeAction, statusCell } from '../common.js';
 import { isObj } from '@studio/util';
 
 const INPUT_KEY = /^playout\/input\/([^\/]+)(?:\/(status|tally))?$/;
@@ -30,11 +26,6 @@ const CSS = `
 .pi-body { flex:1; min-height:0; display:flex; flex-direction:column; }
 .pi.offline .pi-body { opacity:.65; }
 .pi-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.pi-state { display:flex; flex-direction:column; justify-content:center; gap:1px; min-width:0; }
-.pi-state-line { display:flex; align-items:center; gap:5px; min-width:0; }
-.pi-state-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-dim); }
-.pi-state.error .pi-state-text, .pi-state.lost .pi-state-text { color:var(--err-text); }
-.pi-error { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:10px/1.15 var(--mono); color:var(--err-text); }
 .pi-tally { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:600 10.5px/1.2 var(--mono); }
 .pi-tally.pgm { color:var(--tally); }
 .pi-tally.pvw { color:var(--ok); }
@@ -42,15 +33,6 @@ const CSS = `
 `;
 
 const listOf = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
-
-/** An input's state in the panel's language ("Ready", not "Live": on air is the tally's word); an unknown state falls
- *  back to its token, not a locale key. */
-function stateLabel(t, state) {
-  if (state === 'live') return t('inputs.ready');
-  const key = `state.${state}`;
-  const text = t(key);
-  return text === key ? String(state) : text;
-}
 
 export function mount(container, ctx) {
   const { clearSelection, isSelected, selectInput, selection } = playoutSelection(ctx); // the layout's selection
@@ -61,30 +43,11 @@ export function mount(container, ctx) {
   const tallies = new Map(); // input id → `playout/input/<i>/tally`
   const devices = []; // `playout/@schema` catalog: the default capture device of a new device input
   const mediaChannels = new Map(); // media channel id → `channel/media/<id>` (the media input's link)
-  let backendOnline = ctx.backend.online;
 
   const write = (key, value) => ctx.kv.write(key, value, { message: t('inputs.writeError') });
   const editField = (r, prop) => fieldEdit(ctx, { key: `playout/input/${r.id}`, record: r.record, prop, message: t('inputs.writeError') });
 
-  // ── engine banner: the backend, then the engine's own records (the live agents' `ext/gst/<agent>`, `gst/<node>/status`) ──
-  let engineStatus;
-  /**
-   * A kind whose optional runtime the node lacks (its `gst/<node>/status` field `elements`) says so in the add menu.
-   * It can still be added: the record waits as `unavailable` until the plugin is installed or the node changes.
-   */
-  const runtimeMark = (side, kind) => {
-    const missing = missingFactories(engineStatus, side, kind);
-    if (!missing.length) return {};
-    const node = nodeOf(ctx.kv.get(CONFIG_KEY));
-    return { hint: t('runtime.missing', { node }), title: t('runtime.missingTitle', { node, factories: missing.join(', ') }) };
-  };
-  const bannerText = h('span', {});
-  const banner = ctx.ui.Banner({ class: 'pi-banner', level: 'warn', hidden: true }, bannerText);
-  function updateBanner() {
-    const text = engineNotice(t, { online: backendOnline, ext: engineRecord(Object.values(extensionStatus('gst')?.agents ?? {})), status: engineStatus });
-    bannerText.textContent = text;
-    banner.hidden = !text;
-  }
+  const engine = engineBanner(ctx, 'pi-banner');
 
   // ── table ──
   const table = createTable({
@@ -103,6 +66,7 @@ export function mount(container, ctx) {
     },
     state: ctx.state,
     store: 'inputCols',
+    hidden: ['tally'], // the row's red and green say it; the column adds in which channels
     columns: [
       {
         id: 'name',
@@ -135,7 +99,7 @@ export function mount(container, ctx) {
         width: 'minmax(108px, .9fr)',
         sortable: true,
         value: (r) => r.status?.state ?? 'idle',
-        cell: (r) => statusCell(r.status),
+        cell: (r) => inputStatus(r.status),
         version: (r) => JSON.stringify(r.status ?? null),
       },
       {
@@ -148,33 +112,15 @@ export function mount(container, ctx) {
         version: (r) => JSON.stringify(r.tally ?? null),
       },
     ],
-    actions: {
-      width: '32px',
-      title: '',
-      version: (r) => r.id,
-      cell: (r) => [
-        {
-          icon: 'trash',
-          title: t('inputs.remove'),
-          danger: true,
-          hold: true,
-          onClick: () => removeInput(r.id),
-        },
-      ],
-    },
+    actions: removeAction(t('inputs.remove'), removeInput),
   });
 
-  const root = h('div', { class: 'pi sc-view' }, h('style', {}, CSS), banner, h('div', { class: 'pi-body' }, table.el));
+  const root = h('div', { class: 'pi sc-view' }, h('style', {}, CSS), engine.el, h('div', { class: 'pi-body' }, table.el));
   container.append(root);
 
-  function statusCell(status) {
+  function inputStatus(status) {
     const state = isObj(status) && typeof status.state === 'string' ? status.state : 'idle';
-    const level = ctx.ui.healthLevel(state);
-    const led = h('sc-led', { ...(level ? { state: level } : {}), ...(state === 'connecting' ? { pulse: '' } : {}) });
-    const line = h('div', { class: 'pi-state-line' }, led, h('span', { class: 'pi-state-text' }, stateLabel(t, state)));
-    const cell = h('div', { class: `pi-state ${state}`, title: isObj(status) && status.error ? String(status.error) : stateLabel(t, state) }, line);
-    if (isObj(status) && status.error) cell.append(h('div', { class: 'pi-error', title: String(status.error) }, String(status.error)));
-    return cell;
+    return statusCell(ctx, { state, label: inputStateLabel(t, state), error: isObj(status) && status.error ? String(status.error) : '', pulse: state === 'connecting' });
   }
 
   function tallyCell(tally) {
@@ -189,22 +135,13 @@ export function mount(container, ctx) {
   function rows() {
     return [...records.entries()]
       .filter(([, entry]) => isObj(entry.value))
-      .sort(([a, ra], [b, rb]) => {
-        const order = (Number(ra.value.order) || 0) - (Number(rb.value.order) || 0);
-        return order || String(ra.value.name ?? a).localeCompare(String(rb.value.name ?? b)) || a.localeCompare(b);
-      })
+      .sort(([a, ea], [b, eb]) => byOrder([a, ea.value], [b, eb.value]))
       .map(([id, entry]) => ({ id, record: entry.value, status: statuses.get(id), tally: tallies.get(id) }));
   }
-  let scheduled = false;
   function render() {
-    scheduled = false;
     table.setRows(rows());
   }
-  const schedule = () => {
-    if (scheduled) return;
-    scheduled = true;
-    requestAnimationFrame(render);
-  };
+  const schedule = ctx.ui.rafThrottle(render);
 
   function onKey(key, value) {
     const m = INPUT_KEY.exec(key);
@@ -228,49 +165,21 @@ export function mount(container, ctx) {
     schedule();
   }
 
-  /** A fresh id from the name; the backend checks it again, but a duplicate never reaches it. */
-  function nextId(name) {
-    const taken = new Set(records.keys());
-    const id = idFrom(name, taken, { max: 40, fallback: 'input' });
-    return taken.has(id) ? null : id;
-  }
-
-  function defaultName(kind) {
-    const label = t(`kind.${kind}`);
-    const names = new Set([...records.values()].map((entry) => entry.value?.name).filter(Boolean));
-    const nameOf = (n) => t('inputs.defaultName', { kind: label, n });
-    let n = 1;
-    while (names.has(nameOf(n))) n++;
-    return nameOf(n);
-  }
-
-  const nextOrder = () => [...records.values()].reduce((max, entry) => Math.max(max, Number(entry.value?.order) + 1 || 0), 0);
+  const values = () => [...records.values()].map((entry) => entry.value);
 
   /** A name no input uses yet (the media channel's name, numbered when taken). */
   function uniqueName(base) {
-    const names = new Set([...records.values()].map((entry) => entry.value?.name).filter(Boolean));
+    const names = new Set(values().map((rec) => rec?.name));
     let name = String(base || '').trim().slice(0, 80) || t('kind.media');
     for (let n = 2; names.has(name); n++) name = `${String(base || t('kind.media')).slice(0, 76)} ${n}`;
     return name;
-  }
-
-  /** The next free SRT port, so two listener defaults do not fight over the same socket. */
-  function nextSrtPort() {
-    const used = new Set();
-    for (const { value } of records.values()) {
-      const m = /^srt:\/\/[^/?#]*:(\d+)/i.exec(String(value?.uri ?? ''));
-      if (m) used.add(Number(m[1]));
-    }
-    let port = 9000;
-    while (used.has(port)) port++;
-    return port;
   }
 
   /** Sensible, schema-valid defaults per kind. A listener is always on in the backend, so `always` stays out. */
   function kindDefaults(kind, name = '') {
     if (kind === 'color') return { color: '#ff0000' };
     if (kind === 'text') return { text: name, font: 'Sans Bold 72', align: 'center', color: '#ffffff' };
-    if (kind === 'srt') return { uri: `srt://0.0.0.0:${nextSrtPort()}`, mode: 'listener' };
+    if (kind === 'srt') return { uri: `srt://0.0.0.0:${freeSrtPort(values().map((rec) => rec?.uri), 9000)}`, mode: 'listener' };
     if (kind === 'rtsp') return { uri: 'rtsp://127.0.0.1:8554/live' };
     if (kind === 'uri') return { uri: 'udp://0.0.0.0:5000' };
     // An NDI record needs a name or an address; the generated name is a starting point the operator edits.
@@ -284,14 +193,18 @@ export function mount(container, ctx) {
     return {};
   }
 
-  function addInput(kind) {
-    const name = defaultName(kind);
-    const id = nextId(name);
+  /** Write a new input under a free id, last in the order, and select it. */
+  function createInput(name, fields) {
+    const id = freeId(name, records.keys(), 'input');
     if (!id) return void ctx.toast(t('inputs.duplicate'), 'warn');
     const key = `playout/input/${id}`;
-    const hit = schemaFor(key);
-    const base = hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : { audio: { gain: 0, delay: 0 } };
-    const record = { ...base, name, order: nextOrder(), kind, ...kindDefaults(kind, name) };
+    const base = recordDefaults(key, { audio: { gain: 0, delay: 0 } });
+    write(key, { ...base, name, order: nextOrder(values()), ...fields }).then((ok) => ok && selectInput(id));
+  }
+
+  function addInput(kind) {
+    const name = numberedName(values(), (n) => t('inputs.defaultName', { kind: t(`kind.${kind}`), n }));
+    const record = { kind, ...kindDefaults(kind, name) };
     if (kind === 'device' && devices.length) {
       record.device = devices[0].id;
       const modes = Array.isArray(devices[0].modes) ? devices[0].modes : [];
@@ -301,29 +214,19 @@ export function mount(container, ctx) {
       });
       if (wide) record.deviceMode = wide;
     }
-    write(key, record).then((ok) => ok && selectInput(id));
+    createInput(name, record);
   }
 
   const outputLabel = (o) => (o.detail ? `${o.title} · ${o.detail}` : o.title);
 
   /** An input that follows a media channel: the channel's file, playhead, pause and loop (a still holds at EOS). */
   function addMediaInput(channel) {
-    const label = String(mediaChannels.get(channel)?.name || channel);
-    const name = uniqueName(label);
-    const id = nextId(name);
-    if (!id) return void ctx.toast(t('inputs.duplicate'), 'warn');
-    const key = `playout/input/${id}`;
-    const hit = schemaFor(key);
-    const base = hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : { audio: { gain: 0, delay: 0 } };
-    const record = { ...base, name, order: nextOrder(), kind: 'media', channel };
-    write(key, record).then((ok) => ok && selectInput(id));
+    createInput(uniqueName(String(mediaChannels.get(channel)?.name || channel)), { kind: 'media', channel });
   }
 
   /** The media channels the Add menu offers: the input follows the selected channel's live record. */
   function mediaItems() {
-    const list = [...mediaChannels.entries()].sort(
-      ([a, ra], [b, rb]) => (Number(ra?.order) || 0) - (Number(rb?.order) || 0) || String(ra?.name || a).localeCompare(String(rb?.name || b)) || a.localeCompare(b),
-    );
+    const list = [...mediaChannels.entries()].sort(byOrder);
     return [
       { group: t('inputs.fromMedia') },
       ...(list.length
@@ -334,13 +237,7 @@ export function mount(container, ctx) {
 
   /** An input that opens an extension's output page (an OGraf renderer, a multiview page, …) in the engine browser. */
   function addPageInput(output) {
-    const name = outputLabel(output).slice(0, 80);
-    const id = nextId(name);
-    if (!id) return void ctx.toast(t('inputs.duplicate'), 'warn');
-    const key = `playout/input/${id}`;
-    const hit = schemaFor(key);
-    const base = hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : { audio: { gain: 0, delay: 0 } };
-    const record = { ...base, name, order: nextOrder(), kind: 'page', pageUrl: output.url };
+    const record = { kind: 'page', pageUrl: output.url };
     // A channel output names the size its page is laid out for; open the browser at that viewport.
     const channel = output.channel ? ctx.kv.get(`channel/${output.extension}/${output.channel}`) : null;
     if (isObj(channel)) {
@@ -348,7 +245,7 @@ export function mount(container, ctx) {
       if (Number.isInteger(channel.height)) record.height = channel.height;
       if (Number.isFinite(channel.frameRate)) record.frameRate = channel.frameRate;
     }
-    write(key, record).then((ok) => ok && selectInput(id));
+    createInput(outputLabel(output).slice(0, 80), record);
   }
 
   /** The output pages of the other enabled extensions, grouped by extension (playout's own view pages would loop). */
@@ -380,19 +277,14 @@ export function mount(container, ctx) {
     title: t('inputs.add'),
     items: () => [
       { group: t('inputs.add') },
-      ...INPUT_KINDS.map((kind) => ({ icon: kind === 'color' ? 'square' : kind === 'text' ? 'labels' : 'plus', label: t(`kind.${kind}`), ...runtimeMark('input', kind), onClick: () => addInput(kind) })),
+      ...INPUT_KINDS.map((kind) => ({ icon: kind === 'color' ? 'square' : kind === 'text' ? 'labels' : 'plus', label: t(`kind.${kind}`), ...engine.runtimeMark('input', kind), onClick: () => addInput(kind) })),
       ...mediaItems(),
       ...outputItems(),
     ],
   });
 
-  // Watches: every input record and its read-only records; `ext/gst/<agent>` and the node's status are the notice above the table.
+  // Watches: every input record and its read-only records.
   ctx.kv.watch('playout/input/**', onKey);
-  ctx.addDisposer(onExtensionsChange((id, change) => id === 'gst' && change.status && updateBanner()));
-  watchNode(ctx.kv, 'status', (value) => {
-    engineStatus = value;
-    updateBanner();
-  });
   // The media channels the Add menu can link an input to (the Media extension's `channel/media/<id>` records).
   ctx.kv.watch('channel/media/*', (key, value) => {
     const m = /^channel\/media\/([^\/]+)$/.exec(key);
@@ -401,11 +293,7 @@ export function mount(container, ctx) {
     else mediaChannels.set(m[1], value);
   });
   const offSelection = selection.on(schedule);
-  ctx.backend.onChange((up) => {
-    backendOnline = up;
-    root.classList.toggle('offline', !up);
-    updateBanner();
-  });
+  ctx.backend.onChange((up) => root.classList.toggle('offline', !up));
   // The capture device picker is the backend's catalog, not a list hard-coded here.
   ctx.bus
     .request('playout/@schema', {}, { timeout: 2000 })

@@ -66,6 +66,7 @@ export function createApi(ctx, og) {
             type: 'string',
             titleKey: 'schemas.source.graphic',
             descriptionKey: 'schemas.source.graphic.description',
+            'x-ui': { widget: 'search' }, // a library of a hundred graphics: type to find one
             gddType: 'select',
             enum: list.map((x) => x.manifest.id),
             gddOptions: { labels: Object.fromEntries(list.map((x) => [x.manifest.id, nameOf(x)])) },

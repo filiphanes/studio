@@ -206,7 +206,7 @@ body.kiosk .panel-card button:not(.sc-btn-primary) {
 .sc-inspector .sc-sec > :is(.sc-hint, .sc-empty, p) {
   padding: 4px 6px;
 }
-/* An open list item (a cue's action) keeps only its nesting step, the width of the grip column. */
+/* An open list item keeps only its nesting step, the width of the grip column. */
 .sc-inspector .sf-fold-body {
   padding: 0 0 0 14px;
 }
@@ -619,6 +619,15 @@ textarea.sc-input {
 .sf-cell .sc-input:focus,
 .sf-inline-row .sc-input:focus { box-shadow: inset 0 -2px 0 var(--accent); }
 .sc-field .sc-input.color { padding: 0; }
+/* A searchable list (schema-form's `search` widget): a text field with a dropdown's mark. */
+.sc-input.sf-search {
+  padding-right: 18px;
+  text-overflow: ellipsis;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--text-faint) 50%) calc(100% - 9px) 50% / 4px 4px no-repeat,
+    linear-gradient(135deg, var(--text-faint) 50%, transparent 50%) calc(100% - 5px) 50% / 4px 4px no-repeat,
+    var(--bg-deep);
+}
 .sc-field > .sc-btn,
 .sc-field > button,
 .sf-control .sf-mini,
@@ -903,6 +912,7 @@ textarea.sc-input {
 .sf-del { align-self: center; justify-self: end; }
 /* inline: a plain value per row — grip · control · remove */
 .sf-inline-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) 22px; align-items: center; column-gap: 1px; }
+.sf-rep-apart { margin-top: 4px; padding-top: 5px; border-top: 1px solid var(--border-strong); }
 /* table: records of a few plain fields — one label row, then one row of controls per item */
 .sf-tbl-h,
 .sf-tbl-row { display: grid; align-items: stretch; column-gap: 1px; }
@@ -931,9 +941,6 @@ textarea.sc-input {
   cursor: pointer;
 }
 .sf-fold-btn:hover { background: var(--header-2); }
-/* expanded (x-ui.expanded): every item open, the summary line only names it */
-.sf-fold-static { cursor: default; }
-.sf-fold-static:hover { background: none; }
 .sf-fold-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .sf-fold-btn .sc-ico { flex: none; width: 10px; height: 10px; color: var(--text-faint); transition: transform 0.12s; }
 .sf-fold.open .sf-fold-btn .sc-ico { transform: rotate(90deg); }
@@ -2672,6 +2679,7 @@ body.dragging-tab .panel-root {
 
 /* ───────────────────────── shared data table (public/table.js) ───────────────────────── */
 
+.sc-tbl[hidden] { display: none; }
 .sc-tbl {
   --sc-cols: 1fr;
   position: relative;

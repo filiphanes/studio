@@ -47,6 +47,7 @@
   "songs.rootFolder": "Songs",
   "songs.dropHint": "Drop song files to upload them into this folder",
   "songs.path": "Folder path",
+  "songs.root": "All songs",
   "common.prevTitle": "Previous verse",
   "common.nextTitle": "Next verse",
   "labelsTitle": "Show section labels (Verse, Chorus…)",

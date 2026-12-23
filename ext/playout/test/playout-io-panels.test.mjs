@@ -77,6 +77,8 @@ test(
 
     // Clicking the row selects the input; the Inspector edits its record form.
     await until(() => page.eval(`[...document.querySelectorAll('.pi-tbl .pi-name')].some((e) => e.textContent === 'SRT 1')`), { timeout: 10_000, what: 'the input row' });
+    assert.equal(await page.eval(`[...document.querySelectorAll('.pi-tbl .sc-tbl-th')].some((e) => e.textContent.includes('Tally'))`), false, 'the tally column is hidden until the operator shows it');
+    assert.equal(await page.eval(`[...document.querySelectorAll('.pi-tbl .sc-tbl-th')].some((e) => e.textContent.includes('Kind'))`), true);
     assert.equal(await page.eval(`document.querySelectorAll('.pi-thumb, [data-input-thumb]').length`), 0, 'the Inputs table has no thumbnail column');
     await page.eval(`(() => {
       const row = [...document.querySelectorAll('.pi-tbl .sc-tbl-row')].find((r) => r.querySelector('.pi-name')?.textContent === 'SRT 1');

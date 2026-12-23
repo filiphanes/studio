@@ -196,14 +196,14 @@ export function mount(el, ctx) {
     if (want === ALL) {
       table.setRows(cls);
       level.sync(cls.map((c) => c.id));
-      readout.set(`${cls.length}`);
+      readout.set('');
       return;
     }
     const cues = cuesOf(model, want);
     table.setRows(cues);
     const cur = currentOf(model, want);
     const idx = cues.findIndex((c) => c.id === cur) + 1;
-    readout.set(cues.length ? `${idx || '—'}/${cues.length}` : t('playback.noCues'));
+    readout.set(cues.length ? `${idx || '—'}/${cues.length}` : '');
     const next = nextCueId(model, want);
     goBtn.setTitle(ctx.commands.titleFor(next != null ? t('playback.goTo', { cue: fmtCue(next), name: cues.find((c) => c.id === next)?.name ?? '' }) : t('playback.go'), 'dmx.go'));
   }

@@ -7,16 +7,19 @@
  * command, a stream key (an `@` chunk) publishes. Presentation comes from the cue items extensions contribute in their manifests
  * (`"contributes": { "rundown.cue": … }`, or the generic kind icon); the engine knows nothing about either.
  */
-import { contributions, onExtensionsChange } from '@studio/extensions';
+import { commandText, contributions, extensionTitle, onExtensionsChange } from '@studio/extensions';
 import { ownText } from '@studio/i18n';
+import { isObj } from '@studio/util';
 import { commandIdOf, matchKey } from '@studio/keyexpr';
-import { formatDuration as formatTime, parseDuration as parseTime } from '@studio/schema-form';
+import { formatDuration as formatTime, parseDuration as parseTime, shortFieldLabel } from '@studio/schema-form';
+import { deref } from '@studio/schema-registry';
+import { busSchemaFor, schemaFor, schemaT } from '@studio/schemas';
 import { addressKind, isValidAddress, normalizeAction, normalizeList, opOf } from './address.js';
-import { addressOfAction, cueFromDrop, cueItemsFrom, firstChannel, hintFor, isActionIncomplete, mediaOfCue, newCueId } from './cues.js';
+import { addressOfAction, channelsOf, chosenIn, cueFromDrop, cueItemsFrom, firstChannel, hintFor, isActionIncomplete, isValueMissing, mediaOfCue, newCueId } from './cues.js';
 import { assemble, cueKey, cueOf, cueValue, LIST, listKey, listOf, orderAt, patchOf, renumber, same, split } from './store.js';
 
 // Cue items (what extensions contribute to the Add menu), cue building and naming hints: cues.js, shared with the backend.
-export { addressKind, addressOfAction, cueFromDrop, cueItemsFrom, hintFor, isActionIncomplete, isValidAddress, mediaOfCue, newCueId, opOf };
+export { addressKind, addressOfAction, cueFromDrop, cueItemsFrom, hintFor, isActionIncomplete, isValidAddress, isValueMissing, mediaOfCue, newCueId, opOf };
 
 export const KIND_ICON = { note: 'edit', param: 'media', command: 'actions', bus: 'actions' };
 
@@ -24,12 +27,75 @@ export const KIND_ICON = { note: 'edit', param: 'media', command: 'actions', bus
 export function cueItemFor(address, items) {
   const a = String(address ?? '').trim();
   if (!a) return null;
-  const hits = (items ?? []).filter((item) => matchKey(item.match, a));
+  const hits = (items ?? []).filter((item) => matchKey(item.match, chosenIn(item, a)));
   // An exact address beats a pattern; then the pattern with more literal chunks (`ograf/*/playlist/**` before
   // `ograf/**`); then the first in menu order.
   const literal = (item) => item.match.split('/').filter((x) => x !== '*' && x !== '**').length;
   return hits.find((item) => item.actions.some((e) => e.key === a)) ?? hits.reduce((best, item) => (!best || literal(item) > literal(best) ? item : best), null);
 }
+
+/**
+ * What an action is for, read back from its address by the `{name}` parts its cue item declares (cues.js):
+ * `{ item, base, targets: [{ name, at, chunks, value }] }`, `value` null while nothing is chosen; null for an action
+ * whose item declares none. `base` is the address up to its last chunk: the item's actions under it (a graphic, its
+ * data and its playing) go together.
+ */
+export function targetsOfAction(action, items) {
+  const address = addressOfAction(action);
+  const item = cueItemFor(address, items);
+  const chunks = address.split('/');
+  const targets = [];
+  let at = 0;
+  for (const part of String(item?.template[0]?.key ?? '').split('/').slice(0, -1)) {
+    const name = /^\{(.+)\}$/.exec(part)?.[1];
+    const unchosen = !!name && chunks[at] === part;
+    const n = name && !unchosen ? (item.targets[name]?.chunks ?? 1) : 1;
+    if (name) targets.push({ name, at, chunks: n, value: unchosen ? null : chunks.slice(at, at + n).join('/') });
+    at += n;
+  }
+  return targets.length && chunks.length > at ? { item, base: chunks.slice(0, at).join('/'), targets } : null;
+}
+
+/** `actions` with the item's actions of one base (targetsOfAction) going to `value` in place of what `target` holds. */
+export const moveTarget = (actions, { item, base }, target, value, items) =>
+  actions.map((action) => {
+    const address = addressOfAction(action);
+    if (!address.startsWith(`${base}/`) || cueItemFor(address, items)?.id !== item.id) return action;
+    const chunks = address.split('/');
+    chunks.splice(target.at, target.chunks, ...value.split('/'));
+    return { ...action, key: chunks.join('/') };
+  });
+
+/** What an action is for, in words: "Program", "Kick", "Program · Layer 10"; '' for an item that declares no target. */
+export function whereOf(action, items) {
+  const found = targetsOfAction(action, items);
+  if (!found) return '';
+  return found.targets.map(({ name, value }) => (value == null ? '?' : found.item.targetLabel(name, value, found.targets))).join(' · ');
+}
+
+/**
+ * What an address outside the cue items is called where its extension declares it: "Graphics: Stop all sources",
+ * "Media: Volume → Program" (what stands for the pattern's wildcards, a channel by its name); null when nobody does.
+ */
+export function titleOfAddress(address, items) {
+  if (addressKind(address) === 'command') {
+    const id = commandIdOf(address);
+    const title = commandText(id);
+    return title && `${extensionTitle(id.split('.')[0])}: ${title}`;
+  }
+  const hit = schemaFor(address) ?? busSchemaFor(address);
+  if (!hit) return null;
+  const chunks = address.split('/');
+  const pattern = hit.pattern.split('/');
+  const key = pattern.findLast((chunk) => !chunk.startsWith('*')) ?? address;
+  const channels = (items ?? []).find((item) => item.extension === hit.extId)?.channels ?? [];
+  const where = pattern.flatMap((chunk, i) => (chunk === '*' ? [(i === 1 && channels.find((c) => c.id === chunks[i])?.name) || chunks[i]] : []));
+  return `${extensionTitle(hit.extId)}: ${shortFieldLabel(deref(hit.schema, hit.root), key, schemaT(hit.extId))}${where.length ? ` → ${where.join(' · ')}` : ''}`;
+}
+
+/** A key template of an item's target as a pattern: `{name}` is what `chosen` ([{ name, value }]) holds, else a wildcard. */
+export const keysOfTarget = (item, template, chosen = []) =>
+  template.replace(/\{([\w-]+)\}/g, (_, name) => chosen.find((x) => x.name === name)?.value ?? Array(item.targets[name]?.chunks ?? 1).fill('*').join('/'));
 
 // ── cue duration: the cue's own `duration` (seconds), else the length of the media file it plays ──
 
@@ -59,6 +125,9 @@ export function parseDuration(text) {
   return parseTime(text) ?? NaN;
 }
 
+/** Whether an address is one the item inserts; its `match` may cover more of its extension (a media channel's volume). */
+const isOwnAddress = (item, address) => item.template.some(({ key }) => matchKey(keysOfTarget(item, key), chosenIn(item, address)));
+
 /** Presentation kind of one action: 'note' (no address yet) | 'param' | 'command' | 'bus'. */
 export const kindOfAction = (action) => addressKind(addressOfAction(action));
 
@@ -79,49 +148,81 @@ const pct = (v) => `${Math.round(Math.min(1, Math.max(0, Number(v) || 0)) * 100)
 const leafName = (path) => String(path ?? '').split('/').pop().replace(/\.[^.]+$/, '').trim();
 const fileName = (path) => String(path ?? '').split('/').pop().trim();
 
-/** A one-liner for one action: what it puts on screen, not the address (the contributor's hint decides). */
-function actionDetail(action, item, title, hint) {
+/** The plain values an action sets (a command's arguments); a switch says only "off". */
+const plainOf = (v, t) =>
+  (isObj(v) ? Object.values(v) : [v])
+    .filter((x) => x != null && x !== '' && x !== true && typeof x !== 'object')
+    .map((x) => (x === false ? t('cue.off') : brief(x)))
+    .join(', ');
+
+/** One action in words, with its value: "Song: songs/grace.txt", "Desk fader: 75%" (the contributor's hint decides). */
+function actionText(action, title, hint, t, items) {
   const a = addressOfAction(action);
   const v = action?.value;
-  const name = title ?? a;
-  if (hint?.show === 'leaf') {
-    const p = String(v ?? '');
-    const leaf = leafName(p);
-    // An imported cue's title is usually the song name; don't repeat the path in that case.
-    const repeats = leaf && String(item?.title ?? '').toLowerCase().includes(leaf.toLowerCase());
-    return p && !repeats ? `${name}: ${p}` : name;
+  if (hint?.show) {
+    const text = v == null || v === '' ? '' : hint.show === 'percent' ? pct(v) : hint.show === 'file' ? fileName(v) : hint.show === 'leaf' ? String(v) : brief(v);
+    return text ? `${title ?? a}: ${text}` : (title ?? a);
   }
-  if (hint?.show === 'file') return v ? `${name}: ${fileName(v)}` : name;
-  if (hint?.show === 'value') return v != null && v !== '' ? `${name}: ${brief(v)}` : name;
-  if (hint?.show === 'percent') return `${name}: ${pct(v)}`;
+  if (title) {
+    // An item with no hint: its name and the plain values it sets.
+    const text = kindOfAction(action) === 'param' && isObj(v) ? '' : plainOf(v, t);
+    return text ? `${title}: ${text}` : title;
+  }
+  // An address typed or picked in the Address editor: its declared name, else the address itself.
   const kind = addressKind(a);
-  if (kind === 'param') return `${a}${v !== undefined ? ` = ${brief(v)}` : ''}`;
-  return `${a}${v != null ? ` ${brief(v)}` : ''}`;
+  const declared = titleOfAddress(a, items) ?? a;
+  if (kind === 'param') return `${declared}${v !== undefined ? ` = ${brief(v)}` : ''}`;
+  const args = kind === 'command' ? plainOf(v, t) : brief(v);
+  return `${declared}${args ? ` (${args})` : ''}`;
+}
+
+/** The content itself, for an action whose hint says its value names it (a song, a file, a verse, a graphic), else ''. */
+function contentOf(action, hint) {
+  const v = action?.value;
+  if (hint?.show === 'leaf') return leafName(v);
+  // A file is named by its file name, extension included: the library and the transport show it the same way.
+  if (hint?.show === 'file') return fileName(v);
+  return hint?.show === 'value' ? String(v ?? '').trim() : '';
 }
 
 /**
- * Human-readable one-liner for a list row: what the cue puts on screen, not the addresses. Consecutive actions
- * of one cue item (a song: lyrics/song + lyrics/index) are named once, by the action the item declares a naming
- * hint for (a playlist: its file, not the graphic it loads first). The technical lines stay available in the
- * row's tooltip (`summaryOf`) and in the Inspector's cue editor.
+ * What a cue does, one entry per cue item: `[{ name, text, where }]`. Consecutive actions of one item (a song:
+ * lyrics/song + lyrics/index) are one entry, named by the action the item declares a naming hint for (a playlist: its
+ * file, not the graphic it loads first). `name` is the content alone ("walk-in.mp4") or else `text`, which says what
+ * kind it is as well ("Media: walk-in.mp4"); `where` is what it is for ("Background", "Kick").
  */
-export function detailOf(item, t, items) {
-  const groups = []; // [{ cue, actions }] runs of one cue item
+function partsOf(item, t, items) {
+  const groups = []; // [{ cue, base, where, actions }] runs of one cue item; two graphics of a channel are two
   for (const action of item?.actions ?? []) {
     const a = addressOfAction(action);
     if (!a) continue;
     const cue = cueItemFor(a, items);
+    const where = whereOf(action, items);
+    const base = targetsOfAction(action, items)?.base;
     const last = groups.at(-1);
-    if (cue && last?.cue === cue) last.actions.push(action);
-    else groups.push({ cue, actions: [action] });
+    if (cue && last?.cue === cue && last.base === base) last.actions.push(action);
+    else groups.push({ cue, base, where, actions: [action] });
   }
-  const parts = groups.map(({ cue, actions }) => {
+  return groups.map(({ cue, where, actions }) => {
     const own = (action) => cue?.hints?.find((h) => h.show && matchKey(h.pattern, addressOfAction(action)));
     const named = actions.find(own);
     const action = named ?? actions[0];
-    return actionDetail(action, item, cue?.title ?? null, named ? own(named) : hintFor(addressOfAction(action), items));
+    const a = addressOfAction(action);
+    // Another address of the item's extension goes by its own declared name, which says where as well.
+    const other = cue && !named && !isOwnAddress(cue, a) && titleOfAddress(a, items);
+    const hint = other ? null : named ? own(named) : hintFor(a, items);
+    const text = actionText(action, other ? null : (cue?.title ?? null), hint, t, items);
+    return { name: contentOf(action, hint) || text, text, where: other ? '' : where };
   });
-  return parts.length > 2 ? `${parts.slice(0, 2).join(' · ')} +${parts.length - 2}` : parts.join(' · ');
+}
+
+/** Everything a cue does, one item per line, for its tooltip: "Media: walk-in.mp4 → Background". */
+export const detailOf = (item, t, items) => partsOf(item, t, items).map(({ text, where }) => (where ? `${text} → ${where}` : text)).join('\n');
+
+/** What follows a cue's name in its row: where its first item goes and how many more items it has ("→ Background +1"), or ''. */
+export function targetOf(item, t, items) {
+  const [first, ...more] = partsOf(item, t, items);
+  return [first?.where && `→ ${first.where}`, more.length > 0 && `+${more.length}`].filter(Boolean).join(' ');
 }
 
 /** Technical lines for tooltips: every address with its value. */
@@ -137,28 +238,11 @@ export function summaryOf(item) {
 }
 
 /**
- * The name of a cue in the list, GO's tooltip and announcements: its own title, or one derived from its
- * first action — the song, verse, graphic or media file it puts on air. A cue may have no title at all;
- * the list still has to name it. The content wins over the contributed item's generic title ("Song").
+ * The name of a cue in the list, GO's tooltip and announcements: its own title, or one derived from its first item:
+ * the song, verse, graphic or media file it puts on air ("walk-in.mp4"), else what it does ("Desk fader: 75%"). The
+ * row's icon says which kind of content it is.
  */
-export function nameOf(item, t, items) {
-  const title = String(item?.title ?? '').trim();
-  if (title) return title;
-  const action = (item?.actions ?? []).find((x) => addressOfAction(x));
-  if (!action) return t('cue.newDefault');
-  const a = addressOfAction(action);
-  const cue = cueItemFor(a, items);
-  const hint = hintFor(a, items);
-  const v = action.value;
-  const text = typeof v === 'string' ? v.trim() : '';
-  if (hint?.show === 'leaf') return leafName(v) || cue?.title || a;
-  // A file cue is named by its file name, extension included — the library and the transport show it the same way.
-  if (hint?.show === 'file') return fileName(v) || cue?.title || a;
-  if (hint?.show === 'value') return text || cue?.title || a;
-  if (hint?.show === 'percent') return cue?.title ?? a;
-  if (addressKind(a) === 'param' && text) return text;
-  return cue?.title ?? (addressKind(a) === 'command' ? commandIdOf(a) : a);
-}
+export const nameOf = (item, t, items) => String(item?.title ?? '').trim() || (partsOf(item, t, items)[0]?.name ?? t('cue.newDefault'));
 
 export const cueIncomplete = (item, items = []) => (item?.actions ?? []).some((action) => isActionIncomplete(action, items));
 
@@ -239,6 +323,41 @@ export function rundown(ctx) {
     cueVersion.val++;
     for (const fn of cueSubs) fn();
   };
+  // The names of what cues are for (a desk's strips, cue lists, outputs): the keys their items' targets declare.
+  const names = new Map(); // key → name
+  const named = new Set(); // the key patterns watched
+  let namesTimer = 0;
+  ctx.addDisposer(() => clearTimeout(namesTimer));
+  const followNames = (item) => {
+    for (const target of Object.values(item.targets)) {
+      if (typeof target?.names !== 'string') continue;
+      const pattern = keysOfTarget(item, target.names);
+      if (named.has(pattern)) continue;
+      named.add(pattern);
+      ctx.kv.watch(pattern, (key, value) => {
+        const name = String((isObj(value) ? value.name : value) ?? '').trim();
+        if (name === (names.get(key) ?? '')) return;
+        if (name) names.set(key, name);
+        else names.delete(key);
+        clearTimeout(namesTimer);
+        namesTimer = setTimeout(cuesChanged, 50); // a desk sends all its names at once
+      });
+    }
+  };
+  /** An item for the panels: with its extension's channels and the names of its targets. */
+  const itemFor = (item) => {
+    followNames(item);
+    const own = channelsOf(channels, item.extension);
+    const targetName = (name, value, all = []) => {
+      if (name === 'channel') return own.find((c) => c.id === value)?.name ?? '';
+      const chosen = new Map([...all.map((x) => [x.name, x.value]), [name, value]]);
+      return names.get(String(item.targets[name]?.names ?? '').replace(/\{([\w-]+)\}/g, (whole, x) => chosen.get(x) ?? whole)) ?? '';
+    };
+    const targetTitle = (name) => (name === 'channel' ? ctx.t('cue.channel') : (ownText(item.targets[name]?.titleKey ?? '', item.extension) ?? name));
+    /** Its name; without one the value, a bare number with what it counts ("Layer 10"). */
+    const targetLabel = (name, value, all) => targetName(name, value, all) || (/^\d+$/.test(value) ? `${targetTitle(name)} ${value}` : value);
+    return { ...item, channels: own, targetName, targetTitle, targetLabel };
+  };
   const channels = new Map(); // channel/<ext>/<id> → record
   ctx.kv.watch('channel/**', (key, value) => {
     if (value === undefined) channels.delete(key);
@@ -252,7 +371,8 @@ export function rundown(ctx) {
   // Contributors' catalogs load with their manifests (public/extensions.js), which reports it as a change.
   ctx.addDisposer(onExtensionsChange((_id, change) => (change.manifest || change.state) && cuesChanged()));
   const cueItems = {
-    list: () => (cueCache ??= cueItemsFrom(contributions('rundown.cue'), { channelOf, titleOf })),
+    /** The items (cues.js), each with its channels and the names of its targets (itemFor). */
+    list: () => (cueCache ??= cueItemsFrom(contributions('rundown.cue'), { channelOf, titleOf }).map(itemFor)),
     /** What extensions offer to import as whole lists (`"contributes": { "rundown.import": … }`). */
     imports: () =>
       contributions('rundown.import')
@@ -344,8 +464,8 @@ export const CSS = `
 .rd-alert .sc-ico { width:12px; height:12px; }
 .rd-alert[hidden] { display:none; }
 
-/* rows: number · kind · title/detail · follow or warning · the row's buttons (always visible) */
-.rd-cue { position:relative; display:grid; grid-template-columns:15px 22px minmax(0,1fr) auto auto; align-items:center; column-gap:5px;
+/* rows: number · kind · name, target, duration · follow or warning · the row's buttons (always visible) */
+.rd-cue { position:relative; display:grid; grid-template-columns:22px 15px minmax(0,1fr) auto auto; align-items:center; column-gap:5px;
   padding:0 0 0 6px; min-height:28px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; user-select:none; -webkit-user-select:none; outline:none; background:var(--panel); }
 .rd-cue:hover { background:var(--panel-2); }
 .rd-cue:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
@@ -381,11 +501,10 @@ export const CSS = `
 .rd-n { font:10.5px/1 var(--mono); color:var(--text-faint); text-align:left; font-variant-numeric:tabular-nums; }
 .rd-ico { width:15px; height:15px; display:grid; place-items:center; color:var(--text-dim); font-size:13px; }
 .rd-ico .sc-ico { width:12px; height:12px; }
-.rd-main { min-width:0; padding:2px 0; }
-.rd-t { font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.rd-sub { display:flex; align-items:baseline; gap:6px; min-width:0; font-size:11px; color:var(--text-faint); }
-.rd-sub[hidden] { display:none; }
-.rd-s { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rd-main { display:flex; align-items:baseline; gap:6px; min-width:0; padding:2px 0; }
+.rd-t { flex:0 1 auto; min-width:0; font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rd-t:has(input) { flex:1; }
+.rd-to { flex:0 1 auto; min-width:0; max-width:50%; font-size:11px; color:var(--text-faint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rd-flags { display:flex; align-items:center; gap:3px; font:10.5px/1 var(--mono); color:var(--text-faint); }
 .rd-follow { white-space:nowrap; }
 /* The planned time: bright on the one the clock fires next, struck out while they are held. */
@@ -418,4 +537,8 @@ export const CSS = `
 
 /* cue editor: the generated form of the cue's schema (its actions are the form's generic list) */
 .rd-cue-form { --field-label: clamp(58px, 30%, 130px); }
+/* an action's label column ends where the cue's own does: its row starts after the list's step and the grip */
+.rd-action-b { --field-label: max(50px, calc(clamp(58px, 30%, 130px) - 23px)); }
+.rd-action-b.no-value > :not(.rd-target) .sc-field:not(.sc-field ~ .sc-field) > .sc-field-label b::before,
+.rd-target.missing .sc-field-label b::before { content:'⚠ '; color:var(--warn); }
 `;

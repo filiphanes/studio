@@ -2,7 +2,7 @@
  * Songs panel: the whole song library.
  *
  *  - Header: search (title, folder, lyric line; diacritics ignored).
- *  - Below it, inside a folder, its breadcrumbs: each path segment opens that folder (the first is the root).
+ *  - Below it, inside a folder, its path: a folder icon opens the top level, each segment its folder.
  *  - Without a query: one level at a time, its folders (folder icon, song count) then its songs, with no headings.
  *  - With a query: the matching songs, each with the folder it lives in.
  *  - Click loads the song into the Verses panel; double-click loads it and goes live; + adds it to the end of the
@@ -60,16 +60,17 @@ export function mount(el, ctx) {
     loadSongs();
   };
 
-  /** The open folder as path segments: the root, then one crumb per folder; the last is where the list is. */
+  /** The open folder as path segments, the last is where the list is; an icon stands for the top level (the panel itself). */
   const Crumbs = () => {
     const parts = level.val.split('/');
-    const crumbs = [{ name: t('songs.rootFolder'), path: null }, ...parts.map((name, i) => ({ name, path: parts.slice(0, i + 1).join('/') }))];
+    const crumbs = parts.map((name, i) => ({ name, path: parts.slice(0, i + 1).join('/') }));
     return nav(
       { class: 'lyr-crumbs', 'aria-label': t('songs.path') },
+      ctx.ui.IconBtn({ class: 'lyr-root', icon: 'folder', title: t('songs.root'), onClick: () => openLevel(null) }),
       crumbs.map((c, i) => {
         const last = i === crumbs.length - 1;
         return [
-          i ? span({ class: 'lyr-crumb-sep', 'aria-hidden': 'true' }, '›') : null,
+          span({ class: 'lyr-crumb-sep', 'aria-hidden': 'true' }, '›'),
           last
             ? span({ class: 'lyr-crumb current', 'aria-current': 'location' }, c.name)
             : button({ class: 'lyr-crumb', type: 'button', onclick: () => openLevel(c.path) }, c.name),

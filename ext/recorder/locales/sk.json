@@ -56,7 +56,7 @@
   "schemas.state.endedAt": "Ukončené",
   "schemas.state.epoch": "Epocha",
   "schemas.state.error": "Chyba",
-  "schemas.state.playDuration": "Dĺžka prehrávania",
+  "schemas.state.playDuration": "Trvanie prehrávania",
   "schemas.state.playEndedAt": "Prehrávanie ukončené",
   "schemas.state.playStartedAt": "Prehrávanie začaté",
   "schemas.state.startedAt": "Začaté",
@@ -73,5 +73,6 @@
   "schemas.journalState.file": "Súbor",
   "schemas.journalState.count": "Záznamy v súbore",
   "schemas.journalState.lastAt": "Posledný záznam",
-  "schemas.journalState.error": "Chyba"
+  "schemas.journalState.error": "Chyba",
+  "schemas.clear.query": "Iba udalosti obsahujúce"
 }

@@ -31,7 +31,7 @@
   "delete": "Odstrániť pravidlo",
   "disable": "Vypnúť",
   "duplicate": "Duplikovať",
-  "empty": "Pravidlo prepája hodnoty: hlasitosť programu ovláda hlasitosť pozadia, nový verš spustí cue, úroveň zvuku stlmí svetlo. Zvoľte vstupy, podmienky a výstupy.",
+  "empty": "Pravidlo prepája hodnoty: hlasitosť programu ovláda hlasitosť pozadia, nový verš spustí narážku, úroveň zvuku stlmí svetlo. Zvoľte vstupy, podmienky a výstupy.",
   "enable": "Zapnúť",
   "error.run": "Chyba",
   "fallback": "predvolená",

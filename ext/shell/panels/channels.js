@@ -66,7 +66,7 @@ export function mount(el, ctx) {
               onclick: () => select(ext, id),
               onkeydown: (e) => e.key === 'Enter' && select(ext, id),
             },
-            h('div', { class: 'sc-row-main' }, h('div', { class: 'sc-row-t' }, nameOf(id, rec)), h('div', { class: 'sc-row-s mono' }, id)),
+            h('div', { class: 'sc-row-main' }, h('div', { class: 'sc-row-t' }, nameOf(id, rec))),
             outs.length
               ? h(
                   'div',
@@ -84,7 +84,7 @@ export function mount(el, ctx) {
                           ctx.shell?.openUrl(o.url);
                         },
                       },
-                      iconEl('external', { size: 12 }),
+                      iconEl(o.icon, { size: 12 }),
                     ),
                   ),
                 )

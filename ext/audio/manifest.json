@@ -24,24 +24,52 @@
       },
       "muteGroup": {
         "icon": "volumeOff",
-        "address": "audio/mgrp/1/mute",
+        "address": "audio/mgrp/{group}/mute",
         "value": true,
         "match": "audio/mgrp/*/mute",
-        "order": 41
+        "order": 41,
+        "targets": {
+          "group": {
+            "titleKey": "schemas.command.group",
+            "pattern": "^[1-9][0-9]*$",
+            "suggest": "audio/mgrp/{group}/mute",
+            "names": "audio/mgrp/{group}/name"
+          }
+        }
       },
       "mute": {
         "icon": "volumeOff",
-        "address": "audio/ch/1/mute",
+        "address": "audio/{strip}/mute",
         "value": true,
         "match": "audio/*/*/mute",
-        "order": 42
+        "order": 42,
+        "targets": {
+          "strip": {
+            "titleKey": "schemas.target.strip",
+            "chunks": 2,
+            "pattern": "^(ch|aux|fx|grp|bus|fxs|main|mtx|dca|vca)/[1-9][0-9]*$",
+            "suggest": "audio/{strip}/mute",
+            "names": "audio/{strip}/name"
+          }
+        }
       },
       "fader": {
         "icon": "faders",
-        "address": "audio/ch/1/fader",
-        "value": -144,
+        "address": "audio/{strip}/fader",
+        "value": null,
         "match": "audio/*/*/fader",
-        "order": 43
+        "order": 43,
+        "show": "value",
+        "required": true,
+        "targets": {
+          "strip": {
+            "titleKey": "schemas.target.strip",
+            "chunks": 2,
+            "pattern": "^(ch|aux|fx|grp|bus|fxs|main|mtx|dca|vca)/[1-9][0-9]*$",
+            "suggest": "audio/{strip}/fader",
+            "names": "audio/{strip}/name"
+          }
+        }
       },
       "preset": {
         "icon": "sliders",

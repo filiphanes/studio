@@ -31,7 +31,8 @@ import { extensionTitle } from '@studio/extensions';
 import { ownText, t as translate } from '@studio/i18n';
 import { idFrom } from '@studio/keyexpr';
 import { knownDuration, mediaMissing, probeDuration } from '@studio/media-play';
-import { cueIncomplete, cueSelection, detailOf, formatCountdown, formatDuration, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf } from '../common.js';
+import { formatTimeOfDay } from '@studio/schema-form';
+import { cueIncomplete, cueSelection, detailOf, formatCountdown, formatDuration, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf, targetOf } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
@@ -239,6 +240,13 @@ export function mount(el, ctx) {
     status.textContent = t('cue.moved', { title: cueName(c), n: to + 1, total: arr.length });
     R.cue.move(activeId.val, arr, to); // its new `order` alone
   };
+  /** ↑/↓: the focus and the selection go together, so Enter and Delete act on the cue the Inspector shows. */
+  const selectAt = (i) => {
+    const c = items()[i];
+    if (!c) return;
+    rows()[i]?.focus();
+    selection.set({ cueId: c.id });
+  };
   const removeAt = (i) => {
     flushRows();
     const c = items()[i];
@@ -343,7 +351,7 @@ export function mount(el, ctx) {
   const continues = (c) => c.continue === 'follow' || c.continue === 'end';
   const rowLabel = (row, n) => {
     const title = row.querySelector('.rd-t')?.textContent ?? '';
-    const detail = [row.querySelector('.rd-s')?.textContent, row.querySelector('.rd-dur')?.textContent].filter(Boolean).join(', ');
+    const detail = [row.querySelector('.rd-to')?.textContent, row.querySelector('.rd-dur')?.textContent].filter(Boolean).join(', ');
     row.setAttribute('aria-label', [String(n), title, detail, row.dataset.flags].filter(Boolean).join('. '));
   };
 
@@ -357,11 +365,12 @@ export function mount(el, ctx) {
       return idx();
     };
     const detail = detailOf(c, t, R.cues.list());
+    const target = targetOf(c, t, R.cues.list());
     const tech = summaryOf(c);
     const problem = problemsOf(c) || (cueIncomplete(c, R.cues.list()) ? t('cue.incompleteCue') : '');
     const followTitle = () => (continues(c) ? followOf(c).title : '');
     const tooltip = () =>
-      [cueName(c), tech, c.plannedTime ? t('cue.plannedAt', { time: c.plannedTime }) : '', followTitle(), problem, !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
+      [cueName(c), detail === cueName(c) ? '' : detail, tech === detail ? '' : tech, c.plannedTime ? t('cue.plannedAt', { time: formatTimeOfDay(c.plannedTime) }) : '', followTitle(), problem, !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
     const classes = () => {
       const p = playhead(); // one shared derivation; also re-evaluates on local cue patches (bump)
       return cx(
@@ -412,8 +421,6 @@ export function mount(el, ctx) {
     const followFlag = span({ class: 'rd-follow', role: 'img' });
     const planFlag = span({ class: () => cx('rd-plan', hold.val && 'held') });
     const durFlag = span({ class: 'rd-dur' });
-    // Second line: what the cue puts on air, then its length (the same notation as every duration field).
-    const sub = div({ class: 'rd-sub' }, detail ? span({ class: 'rd-s' }, detail) : null, durFlag);
     /** The cue's own duration, else its media file's length (probed once per file, then the row redraws). */
     function showDuration() {
       const own = ownDuration(c);
@@ -424,7 +431,6 @@ export function mount(el, ctx) {
       // A cue whose file is gone says so before it is fired, not when nothing comes on air.
       const gone = !!url && known !== undefined && mediaMissing(url);
       durFlag.textContent = gone ? t('cue.mediaMissing') : formatDuration(secs);
-      sub.hidden = !detail && !durFlag.textContent; // the second line holds the detail and the duration
       durFlag.classList.toggle('auto', !own && !gone);
       durFlag.classList.toggle('missing', gone);
       durFlag.title = gone ? t('cue.mediaMissingTitle', { url }) : secs ? t(own ? 'cue.durationRow' : 'cue.durationRowAuto', { time: formatDuration(secs) }) : '';
@@ -438,8 +444,8 @@ export function mount(el, ctx) {
       followFlag.setAttribute('aria-label', follow?.title ?? '');
       followFlag.textContent = follow ? `⟶${follow.wait ? ` ${follow.wait}` : ''}` : '';
       planFlag.hidden = !c.plannedTime;
-      planFlag.textContent = c.plannedTime ?? '';
-      planFlag.title = c.plannedTime ? t('cue.plannedAt', { time: c.plannedTime }) : '';
+      planFlag.textContent = formatTimeOfDay(c.plannedTime);
+      planFlag.title = c.plannedTime ? t('cue.plannedAt', { time: formatTimeOfDay(c.plannedTime) }) : '';
       const flags = [problem, planFlag.title, follow?.title ?? ''].filter(Boolean).join('. ');
       if (flags) row.dataset.flags = flags;
       else delete row.dataset.flags;
@@ -462,8 +468,8 @@ export function mount(el, ctx) {
           else if (e.altKey && e.key === 'ArrowUp') move(at(), at() - 1);
           else if (e.altKey && e.key === 'ArrowDown') move(at(), at() + 1);
           else if (e.key === 'Delete' || e.key === 'Backspace') removeAt(at());
-          else if (e.key === 'ArrowDown') row.nextElementSibling?.focus();
-          else if (e.key === 'ArrowUp') row.previousElementSibling?.focus();
+          else if (e.key === 'ArrowDown') selectAt(at() + 1);
+          else if (e.key === 'ArrowUp') selectAt(at() - 1);
           else return;
           e.preventDefault();
         },
@@ -501,9 +507,10 @@ export function mount(el, ctx) {
         },
       },
       progressBar(c),
-      span({ class: 'rd-ico' }, ctx.ui.iconEl(iconOf(c, R.cues.list()), { size: 12 })), // the kind first, then the number
       span({ class: 'rd-n' }, String(i0 + 1)),
-      div({ class: 'rd-main' }, div({ class: 'rd-t' }, cueName(c)), sub),
+      span({ class: 'rd-ico' }, ctx.ui.iconEl(iconOf(c, R.cues.list()), { size: 12 })),
+      // One line: its name, where it goes, its length. What the content is, the icon says; the tooltip says it all.
+      div({ class: 'rd-main' }, div({ class: 'rd-t' }, cueName(c)), target ? span({ class: 'rd-to' }, target) : null, durFlag),
       div(
         { class: 'rd-flags' },
         problem ? span({ class: 'rd-warn', role: 'img', 'aria-label': problem, title: problem }, ctx.ui.iconEl('warning', { size: 11 })) : null,
@@ -607,7 +614,7 @@ export function mount(el, ctx) {
     planBtn.setIcon(hold.val ? 'pause' : 'clock');
     planBtn.setDisabled(engineDown.val);
     planBtn.setLabel(hold.val ? t('planned.held') : cue ? formatCountdown(p.at - ctx.bus.now()) : '');
-    planBtn.setTitle(hold.val ? t('planned.heldTitle') : cue ? t('planned.next', { title: cueName(cue), time: cue.plannedTime }) : t('planned.none'));
+    planBtn.setTitle(hold.val ? t('planned.heldTitle') : cue ? t('planned.next', { title: cueName(cue), time: formatTimeOfDay(cue.plannedTime) }) : t('planned.none'));
   }
   const planTick = setInterval(() => planned.val && !hold.val && syncPlanned(), 1000);
   ctx.addDisposer(() => clearInterval(planTick));

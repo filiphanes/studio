@@ -57,6 +57,9 @@ test('mixer: faders, mutes and sends by touch, and what the desk does by itself'
   const { page, desk, at, touch, tap, text, has, click, shows } = await open(t, pane('p1', 'audio/mixer'), { width: 1024, height: 700 });
   const sel = (id, part) => JSON.stringify(`${strip(id)} ${part}`);
   await shows(`document.querySelectorAll('.wm-bank .wm-strip').length === 16 && document.querySelector(${sel('ch/1', 'b')}).textContent === 'Kick'`, 'the first bank');
+  assert.equal(await text(`${strip('ch/1')} .wm-name small`), 'CH 1');
+  desk.change('/ch/16/name', '');
+  await shows(`document.querySelector(${sel('ch/16', '.wm-name')}).textContent === 'CH 16'`, 'the code once on a strip without a name');
   for (const [n, db] of [[1, -5], [2, -8], [3, -12], [5, 0], [6, 3], [10, -20]]) desk.change(`/ch/${n}/fdr`, db);
   desk.change('/main/1/fdr', 0);
   desk.change('/ch/4/mute', 1);

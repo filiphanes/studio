@@ -26,9 +26,12 @@ async function startHub({ state, home: reuse } = {}) {
   const ext = path.join(home, 'ext');
   await fsp.mkdir(ext, { recursive: true });
   await fsp.cp(path.join(ROOT, 'ext', 'media'), path.join(ext, 'media'), { recursive: true, force: true });
+  // The media store is the ograf namespace's `media` folder; the hub serves a namespace once its extension is there.
+  await fsp.mkdir(path.join(ext, 'ograf'), { recursive: true });
+  await fsp.writeFile(path.join(ext, 'ograf', 'manifest.json'), JSON.stringify({ id: 'ograf', name: 'OGraf', version: '1.0.0' }));
   // The extension folder is self-contained except for public/ modules (key rules, transport contract).
   await fsp.mkdir(path.join(home, 'public'), { recursive: true });
-  for (const file of ['keyexpr.js', 'media-channel.js', 'media-follower.js', 'media-play.js', 'util.js']) {
+  for (const file of ['files.js', 'keyexpr.js', 'media-channel.js', 'media-follower.js', 'media-play.js', 'util.js']) {
     await fsp.cp(path.join(ROOT, 'public', file), path.join(home, 'public', file));
   }
   const PORT = await freePort();
@@ -208,4 +211,30 @@ test('a restart keeps what is on air: parameters and the live transport record c
   await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'media backend after the restart' });
   assert.equal(await bus.kv.fetch('media/program/file'), '/files/ograf/media/clip.mp4');
   assert.deepEqual(await bus.kv.fetch('media/program/live'), before, 'the playback origin survives, so renderers stay in step');
+});
+
+test('media/@suggest finds files of the shared media store by name and folder, for the kind the channel plays', { timeout: 30_000 }, async (t) => {
+  const hub = await startHub({ state: { 'channel/media/program': { name: 'Program', kind: 'any', order: 0 }, 'channel/media/stage': { name: 'Stage', kind: 'video', order: 1 } } });
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+  t.after(async () => {
+    bus.close();
+    await hub.stop();
+  });
+  await until(() => bus.status === 'online', { what: 'bus' });
+  await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'media backend' });
+  const suggest = async (q, more = {}) => (await bus.request('media/@suggest', { q, ...more })).items;
+  const store = path.join(hub.home, 'files', 'ograf', 'media');
+  await fsp.mkdir(path.join(store, 'summer'), { recursive: true });
+  for (const [i, p] of ['Intro loop.mp4', 'Intro still.png', 'Žalm intro.mp4', 'summer/Beach.mp4', 'notes.json'].entries()) {
+    await fsp.writeFile(path.join(store, p), 'x');
+    await fsp.utimes(path.join(store, p), 1_700_000_000 + i, 1_700_000_000 + i);
+  }
+  const found = await suggest('intro');
+  assert.deepEqual(found.map((x) => x.label), ['Intro loop.mp4', 'Intro still.png', 'Žalm intro.mp4'], 'names that start with the query come first');
+  assert.equal(found[0].value, '/files/ograf/media/Intro%20loop.mp4', 'the value is the URL the Media panel writes');
+  assert.deepEqual((await suggest('zalm')).map((x) => x.label), ['Žalm intro.mp4'], 'without diacritics');
+  assert.deepEqual((await suggest('summer beach')).map((x) => [x.label, x.hint]), [['Beach.mp4', 'summer']], 'the folder counts');
+  assert.deepEqual((await suggest('')).map((x) => x.label), ['Beach.mp4', 'Žalm intro.mp4', 'Intro still.png', 'Intro loop.mp4'], 'an empty field lists the media, the newest first, and only media');
+  assert.deepEqual((await suggest('intro', { address: 'media/stage/file' })).map((x) => x.label), ['Intro loop.mp4', 'Žalm intro.mp4'], 'a video channel is offered videos');
+  assert.deepEqual((await suggest('/files/ograf/media/Intro%20still.png')).map((x) => x.label), ['Intro still.png'], 'a chosen file finds itself');
 });

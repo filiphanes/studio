@@ -55,6 +55,32 @@ export function clampDb(db, min = DB_FLOOR, max = DB_CEIL) {
   return db;
 }
 
+// ---- the volume faders of the Audio and Layers panels ----
+
+/** The fader law: 0 is silence (not −60 dB), 1 is +12 dB, linear in dB between, so 0 dB is at 60/72 of the travel. */
+const FADER_MIN_DB = -60;
+const FADER_MAX_DB = 12;
+
+/** The fader position (0..1) of a dB value; −60 dB and below, and anything that is not a number, are 0. */
+export function dbToFader(db) {
+  const n = Number(db);
+  if (!(n > FADER_MIN_DB)) return 0;
+  return (Math.min(FADER_MAX_DB, n) - FADER_MIN_DB) / (FADER_MAX_DB - FADER_MIN_DB);
+}
+
+/** The dB value of a fader position, to 0.1 dB; the bottom is the floor. */
+export function faderToDb(position) {
+  if (!(position > 0.001)) return DB_FLOOR;
+  return Math.round((FADER_MIN_DB + (FADER_MAX_DB - FADER_MIN_DB) * Math.min(1, position)) * 10) / 10;
+}
+
+/** A level as text: "+3.0 dB", or "−∞" for the floor and anything that is not a number. */
+export function formatDb(db) {
+  const n = Number(db);
+  if (!Number.isFinite(n) || n <= DB_FLOOR) return '−∞';
+  return `${n > 0 ? '+' : ''}${n.toFixed(1)} dB`;
+}
+
 // ---- meter ----
 
 /** One level in dBFS as a meter byte: `round(clamp((dB + 60) / 60, 0, 1) × 255)`. Silence, the floor and NaN are 0. */

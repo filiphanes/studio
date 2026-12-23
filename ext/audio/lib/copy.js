@@ -5,7 +5,7 @@
  */
 import { MAKES, RACK, stripLabel, stripsOf } from './model.js';
 import { PARTS, PRESETS, SOUND, partOf, pick } from './parts.js';
-import { pickButton, stripTitle } from './ui.js';
+import { pickButton, stripName, stripTitle } from './ui.js';
 
 export const COPY_CSS = `
 .wy { flex:1; min-width:0; display:flex; flex-direction:column; background:var(--panel); }
@@ -157,7 +157,7 @@ export function copyView(ctx, { desk, source, nameOf, onToggle, targets: targets
     drawn = now;
     const focused = document.activeElement?.dataset ?? {};
     fromSelect.replaceChildren(
-      h('option', { value: '' }, `${stripLabel(...source().strip)} · ${stripTitle(ctx, ...source().strip)}`),
+      h('option', { value: '' }, stripName(ctx, ...source().strip)),
       presets.size ? h('optgroup', { label: t('copy.presets') }, ...[...presets].sort(([, a], [, b]) => a.name.localeCompare(b.name)).map(([id, p]) => h('option', { value: id }, p.name))) : null,
     );
     fromSelect.value = from;

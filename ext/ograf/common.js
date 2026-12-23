@@ -298,8 +298,7 @@ export const CSS = `
 /* Panel roots are .sc-view and bodies .sc-scroll (styles.css kit); these are OGraf's own modifiers on top. */
 .og-panel { --field-label: clamp(58px, 30%, 120px); outline: none; }
 .og-form-acts { display: flex; gap: 1px; }
-.og-badge { font: 700 10px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; padding: 3px 5px; background: var(--bg-deep); color: var(--text-faint); white-space: nowrap; }
-.og-badge.preset { background: color-mix(in srgb, var(--accent) 24%, var(--bg-deep)); color: var(--text); }
+.og-badge { display: inline-flex; align-items: center; gap: 3px; font: 700 10px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; padding: 3px 5px; background: var(--bg-deep); color: var(--text-faint); white-space: nowrap; }
 /* Icon-only buttons inside rows and cards: transparent until hovered, so the row or card is the hit area. */
 .og-act { background: transparent; color: var(--text-dim); }
 .og-act:hover, .og-act:focus-visible { background: var(--header-2); color: var(--text); }

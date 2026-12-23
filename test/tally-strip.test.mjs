@@ -161,19 +161,18 @@ test(
     await until(async () => (await bus.kv.fetch('bible/live'))?.ref === 'John 3:16', { what: 'John 3:16 live' });
     await page.navigate(`${base}/panel.html?panel=bible/operator`);
     await until(() => page.eval(`document.querySelector('.scr-v[data-n="16"].live') != null`), { what: 'the live verse highlighted' });
-    await until(() => page.eval(`document.querySelector('.scr-tally')?.textContent === 'John 3:16'`), { what: 'the Bible tally' });
-    assert.equal(await page.eval(`document.querySelector('.scr-tally').classList.contains('live')`), true);
+    assert.equal(await page.eval(`document.querySelector('.scr-tally').hidden`), true, 'no second readout of the passage on air');
 
     await page.eval(`[...document.querySelectorAll('.scr-chaps .scr-chip')].find((b) => b.textContent === '1').click()`);
     await until(() => page.eval(`document.querySelector('.scr-h')?.textContent === 'John 1'`), { what: 'John 1 browsed' });
-    assert.equal(await page.eval(`document.querySelector('.scr-tally')?.textContent`), 'John 3:16');
-    assert.equal(await page.eval(`document.querySelector('.scr-tally').classList.contains('live')`), true);
+    assert.equal(await page.eval(`document.querySelector('.scr-tally').hidden`), true, 'nor while another chapter is browsed');
 
     await bus.kv.put('bible/blank', true);
-    await until(() => page.eval(`document.querySelector('.scr-tally')?.classList.contains('blank')`), { what: 'the amber Bible tally' });
+    await until(() => page.eval(`document.querySelector('.scr-tally')?.hidden === false`), { what: 'the amber Bible tally' });
+    assert.equal(await page.eval(`document.querySelector('.scr-tally').textContent`), 'BLANK');
     assert.match(await page.eval(`document.querySelector('.scr-tally').title`), /blanked: John 3:16/);
     await page.eval(`document.querySelector('.scr-tally').click()`);
-    await until(() => page.eval(`document.querySelector('.scr-h')?.textContent === 'John 3'`), { what: 'the tally back to John 3' });
+    await until(() => page.eval(`document.querySelector('.scr-h')?.textContent === 'John 3,16'`), { what: 'the tally back to John 3' });
     assert.equal((await bus.kv.fetch('bible/live'))?.ref, 'John 3:16');
     assert.equal((await bus.kv.fetch('bible/live'))?.blank, true);
 
@@ -182,7 +181,7 @@ test(
     await until(() => page.eval(`document.querySelector('.scr-h')?.textContent === 'John 1'`), { what: 'John 1 browsed again' });
     await page.eval(`document.querySelector('.scr-tally').focus()`);
     await page.key(' ', 'Space', 32);
-    await until(() => page.eval(`document.querySelector('.scr-h')?.textContent === 'John 3'`), { what: 'Space on the Bible tally' });
+    await until(() => page.eval(`document.querySelector('.scr-h')?.textContent === 'John 3,16'`), { what: 'Space on the Bible tally' });
     assert.equal((await bus.kv.fetch('bible/live'))?.ref, 'John 3:16', 'Space did not advance the live passage');
     assert.equal((await bus.kv.fetch('bible/live'))?.blank, true);
 

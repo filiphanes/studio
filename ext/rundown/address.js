@@ -104,8 +104,11 @@ export function normalizeList(rec) {
   return { ...rec, items };
 }
 
-/** A complete, usable key (no wildcards, no field path, not empty). */
+/** Whether an address still has a `{target}` to choose (`audio/{strip}/fader`, cues.js). */
+export const isUnchosen = (address) => /\{[^/]*\}/.test(String(address ?? ''));
+
+/** A complete, usable key (no wildcards, no field path, not empty, every target chosen). */
 export const isValidAddress = (address) => {
   const key = typeof address === 'string' ? address.trim() : '';
-  return !!key && isValidKey(key);
+  return !!key && isValidKey(key) && !isUnchosen(key);
 };

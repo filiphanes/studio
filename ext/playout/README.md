@@ -121,6 +121,7 @@ channel pickers filled) or the input record with the devices of `gst/devices`; w
 | `view.html` | the per-channel output page: a full-viewport muted autoplay video over WHEP |
 | `easing.js`, `audio.js` | the 41 tween easings and the audio contract |
 | `node.js` | the engine node from `config/playout/node`; maps node-relative `gst/…` keys to `gst/<node>/…` (backend and panels) |
+| `common.js` | what the panels share: the engine banner, the status cell, and the id, name, order and defaults of a new record |
 | `engine-notice.js` | the Inputs/Outputs notice when the engine is not running or renders in software (`ext/gst/<agent>`, `gst/status`) |
 | `selection.js` | the item selection shared by the panels: an input, a channel, an output, a layer or a channel's master |
 | `panels/` | `layers`, `switcher`, `multiview`, `audio`, `inputs`, `outputs`, `channels`, `inspector` |
@@ -647,7 +648,7 @@ this section is the operator's view.
   created/reused as `mv`/`multiview`, layout auto-fitted when needed) and switches to its **Composed** view. That
   channel is then watchable in the panel, through its `view.html` page, or as a screen/SRT/NDI/… output added in
   Outputs. The Composed view also runs Build, which fills empty cells from the inputs and asks before building
-  under a channel's program layers. The Inputs table lists state and tally only.
+  under a channel's program layers. The Inputs table lists the state; its Tally column (which channels) is hidden until shown from the columns menu.
 - **Panels:** `layers`, `switcher`, `multiview`, `audio`, `inputs`, `outputs` and `channels` are the operator
   views; drops from the Media library and output pages write `next`/`producer`. Channels adds and removes the mix
   channels; Inputs, Channels, Outputs, Layers and Audio select an item, and the shell's **Inspector** edits it with

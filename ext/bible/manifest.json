@@ -2,11 +2,11 @@
   "id": "bible",
   "name": "Bible",
   "version": "1.0.0",
-  "description": "Bible verse presenter over the show's translations (files/bible): reference parsing (\"Jn 3,16-18\"), full-text search, parallel translation, and an OBS output page at /n/bible/output.html.",
+  "description": "Bible verse presenter over the show's translations (files/bible): reference parsing (\"Jn 3,16-18\"), full-text search, parallel translation, and an output page at /n/bible/output.html.",
   "i18n": {
     "sk": {
       "name": "Biblia",
-      "description": "Premietanie biblických veršov z prekladov show (files/bible): rozpoznávanie odkazov („Jn 3,16-18“), fulltextové vyhľadávanie, paralelný preklad a výstupná stránka pre OBS na /n/bible/output.html."
+      "description": "Premietanie biblických veršov z prekladov show (files/bible): rozpoznávanie odkazov („Jn 3,16-18“), fulltextové vyhľadávanie, paralelný preklad a výstupná stránka na /n/bible/output.html."
     }
   },
   "author": "Studio",

@@ -1,14 +1,19 @@
 /**
  * Media channels backend. A channel is `channel/media/<ch>`; clients write `media/<ch>/<param>` and this
  * backend applies each take and keeps the read-only `media/<ch>/live` record for OGraf links and renderers.
- * Commands: media/@command/playPause|stop|restart. Events: event/media/error.
+ * Commands: media/@command/playPause|stop|restart. Events: event/media/error. Requests: media/@suggest.
  * Keys and playback semantics: ext/media/README.md.
  */
-import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '../../public/media-channel.js';
+import { createFiles } from '../../public/files.js';
+import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, channelAccepts, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '../../public/media-channel.js';
 import { idFrom } from '../../public/keyexpr.js';
-import { clamp, hubNow } from '../../public/util.js';
+import { clamp, fold, hubNow } from '../../public/util.js';
 
 const PARAMS = ['file', 'paused', 'blank', 'position', 'loop', 'volume', 'speed', 'in', 'out', 'duration'];
+
+/** How long a listing of the media store answers searches (a change of the store drops it sooner). */
+const LIBRARY_MS = 10_000;
+const KIND_ICONS = { image: 'media', video: 'play', audio: 'lyrics' };
 
 const channelSlug = (value) => idFrom(value, [], { max: 40, fallback: 'channel', numericPrefix: 'layer' });
 
@@ -196,6 +201,49 @@ export async function activate(ctx) {
     },
   };
   await commands.registerAll(run); // keys and input: the manifest's "commands"
+
+  // ── media/@suggest: the shared media store's files by name, for a field that takes one (`x-ui.suggest`) ──
+  // Listed through the hub, which knows the files of every agent of the show, not only this machine's.
+  const store = createFiles('ograf', { bus, base: process.env.STUDIO_HTTP_URL ?? '' });
+  const listFolder = async (dir) => {
+    const entries = await store.list(dir).catch((err) => {
+      if (err.status === 404) return []; // no media yet, or a folder deleted meanwhile
+      throw err;
+    });
+    const nested = await Promise.all(entries.filter((x) => x.type === 'dir').map((x) => listFolder(x.path)));
+    const folder = dir.replace(/^media\/?/, '');
+    const own = entries.flatMap((x) => {
+      const kind = x.type === 'file' ? mediaKindOfFile(x.name) : null;
+      return kind ? [{ url: x.url, name: x.name, folder, kind, mtime: Number(x.mtime) || 0, words: fold(`${folder} ${x.name}`), key: fold(x.name) }] : [];
+    });
+    return [...own, ...nested.flat()];
+  };
+  let library = null; // { at, files: Promise }
+  const libraryFiles = () => {
+    if (!library || Date.now() - library.at > LIBRARY_MS) {
+      const entry = { at: Date.now(), files: listFolder('media') };
+      library = entry;
+      entry.files.catch(() => library === entry && (library = null)); // a failed listing is not kept
+    }
+    return library.files;
+  };
+  store.onChange(() => (library = null));
+  bus.serve('media/@suggest', async ({ q = '', limit = 12, address = '' } = {}) => {
+    const text = String(q ?? '').trim();
+    const words = fold(text).split(/\s+/).filter(Boolean);
+    const matches = text.startsWith('/files/') ? (f) => f.url.startsWith(text) : (f) => words.every((w) => f.words.includes(w));
+    const kind = channels.get(/^media\/([^/]+)\/file$/.exec(String(address ?? ''))?.[1])?.kind; // only what the channel plays
+    const rank = (f) => (f.key.startsWith(words[0]) ? 0 : 1);
+    // A search puts names that start with it first; with nothing searched for, the newest files come first.
+    const order = words.length ? (a, b) => rank(a) - rank(b) : (a, b) => b.mtime - a.mtime;
+    return {
+      items: (await libraryFiles())
+        .filter((f) => channelAccepts(kind, f.kind) && matches(f))
+        .sort((a, b) => order(a, b) || a.name.localeCompare(b.name, undefined, { numeric: true }) || a.folder.localeCompare(b.folder))
+        .slice(0, clamp(num(limit, 12), 1, 50))
+        .map((f) => ({ value: f.url, label: f.name, hint: f.folder, title: f.url, icon: KIND_ICONS[f.kind] })),
+    };
+  });
 
   log(`media channels: ${[...channels.values()].map((c) => c.name).join(', ') || 'none'}`);
 }

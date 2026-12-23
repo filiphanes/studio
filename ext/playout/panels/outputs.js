@@ -10,16 +10,11 @@
  */
 export const icon = 'upload'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'configure';
-import { defaultsFor } from '@studio/schema-registry';
-import { schemaFor } from '@studio/schemas';
-import { idFrom } from '@studio/keyexpr';
 import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
-import { CONSUMER_DRAFT, CONSUMER_TEMPLATES, missingFactories } from '../pipelines.js';
-import { extensionStatus, onExtensionsChange } from '@studio/extensions';
-import { engineNotice, engineRecord } from '../engine-notice.js';
-import { CONFIG_KEY, nodeOf, watchNode } from '../node.js';
+import { CONSUMER_DRAFT, CONSUMER_TEMPLATES } from '../pipelines.js';
+import { engineBanner, freeId, freeSrtPort, numberedName, recordDefaults, removeAction, stateLabel, statusCell } from '../common.js';
 import { isObj } from '@studio/util';
 
 const OUTPUT_KEY = /^playout\/([^\/]+)\/output\/([^\/]+)(?:\/(on|status))?$/;
@@ -30,22 +25,11 @@ const CSS = `
 .po-body { flex:1; min-height:0; display:flex; flex-direction:column; }
 .po.offline .po-body { opacity:.65; }
 .po-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.po-state { display:flex; flex-direction:column; justify-content:center; gap:1px; min-width:0; }
-.po-state-line { display:flex; align-items:center; gap:5px; min-width:0; }
-.po-state-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-dim); }
-.po-state.error .po-state-text, .po-state.unavailable .po-state-text { color:var(--err-text); }
 .po-kbps { flex:none; font:600 10px/1 var(--mono); color:var(--text-faint); font-variant-numeric:tabular-nums; white-space:nowrap; }
-.po-error { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:10px/1.15 var(--mono); color:var(--err-text); }
 .po-on { --h:24px; }
 .po-on.holding::part(button) { color:var(--text); background:color-mix(in srgb, var(--err) calc(var(--hold, 0) * 100%), var(--header-2)); }
 `;
 
-
-function stateLabel(t, state) {
-  const key = `state.${state}`;
-  const text = t(key);
-  return text === key ? String(state) : text;
-}
 
 export function mount(container, ctx) {
   const { clearSelection, isSelected, selectOutput, selection } = playoutSelection(ctx); // the layout's selection
@@ -53,7 +37,6 @@ export function mount(container, ctx) {
   const { t } = ctx;
   const saved = ctx.state.get() ?? {};
   let channel = typeof saved.channel === 'string' && saved.channel ? saved.channel : null;
-  let backendOnline = ctx.backend.online;
   const outputs = new Map(); // output id → { record, on, status }
   const heldOff = new Set(); // output ids whose hold completed: swallow the click the release generates
   let watchOff = null;
@@ -62,25 +45,7 @@ export function mount(container, ctx) {
   const write = (key, value) => ctx.kv.write(key, value, { message: t('outputs.writeError') });
   const editField = (r, prop) => channel && fieldEdit(ctx, { key: keyOf(r.id), record: r.record, prop, message: t('outputs.writeError') });
 
-  // ── engine banner: the backend, then the engine's own records (the live agents' `ext/gst/<agent>`, `gst/<node>/status`) ──
-  let engineStatus;
-  /**
-   * A kind whose optional runtime the node lacks (its `gst/<node>/status` field `elements`) says so in the add menu.
-   * It can still be added: the record waits as `unavailable` until the plugin is installed or the node changes.
-   */
-  const runtimeMark = (side, kind) => {
-    const missing = missingFactories(engineStatus, side, kind);
-    if (!missing.length) return {};
-    const node = nodeOf(ctx.kv.get(CONFIG_KEY));
-    return { hint: t('runtime.missing', { node }), title: t('runtime.missingTitle', { node, factories: missing.join(', ') }) };
-  };
-  const bannerText = h('span', {});
-  const banner = ctx.ui.Banner({ class: 'po-banner', level: 'warn', hidden: true }, bannerText);
-  function updateBanner() {
-    const text = engineNotice(t, { online: backendOnline, ext: engineRecord(Object.values(extensionStatus('gst')?.agents ?? {})), status: engineStatus });
-    bannerText.textContent = text;
-    banner.hidden = !text;
-  }
+  const engine = engineBanner(ctx, 'po-banner');
 
   /** An on/off toggle whose off direction is held: a press turns on, a 550 ms hold turns off. */
   function outputToggle(id, on) {
@@ -181,7 +146,7 @@ export function mount(container, ctx) {
         width: 'minmax(150px, 1.2fr)',
         sortable: true,
         value: (r) => r.status?.state ?? (r.on ? 'starting' : 'idle'),
-        cell: (r) => statusCell(r),
+        cell: (r) => outputStatus(r),
         version: (r) => JSON.stringify(r.status ?? null),
       },
       {
@@ -193,38 +158,24 @@ export function mount(container, ctx) {
         version: (r) => (r.on ? '1' : '0'),
       },
     ],
-    actions: {
-      width: '32px',
-      title: '',
-      version: (r) => r.id,
-      cell: (r) => [
-        {
-          icon: 'trash',
-          title: t('outputs.remove'),
-          danger: true,
-          hold: true,
-          onClick: () => removeOutput(r.id),
-        },
-      ],
-    },
+    actions: removeAction(t('outputs.remove'), removeOutput),
   });
 
-  const root = h('div', { class: 'po sc-view' }, h('style', {}, CSS), banner, h('div', { class: 'po-body' }, table.el));
+  const root = h('div', { class: 'po sc-view' }, h('style', {}, CSS), engine.el, h('div', { class: 'po-body' }, table.el));
   container.append(root);
 
-  function statusCell(r) {
+  function outputStatus(r) {
     const status = isObj(r.status) ? r.status : null;
     const state = typeof status?.state === 'string' ? status.state : r.on ? 'starting' : 'idle';
-    const level = ctx.ui.healthLevel(state);
-    const led = h('sc-led', { ...(level ? { state: level } : {}), ...(state === 'starting' || state === 'retry' ? { pulse: '' } : {}) });
-    const line = h('div', { class: 'po-state-line' }, led, h('span', { class: 'po-state-text' }, stateLabel(t, state)));
     const kbps = Number(status?.kbps);
-    if (Number.isFinite(kbps)) line.append(h('span', { class: 'po-kbps' }, t('outputs.kbps', { kbps: Math.round(kbps) })));
-    // A screen output on an engine without a window server says so in the operator's language.
-    const error = status?.code === 'window-server' ? t('outputs.screen.noWindowServer') : status?.error ? String(status.error) : '';
-    const cell = h('div', { class: `po-state ${state}`, title: error || stateLabel(t, state) }, line);
-    if (error) cell.append(h('div', { class: 'po-error', title: error }, error));
-    return cell;
+    return statusCell(ctx, {
+      state,
+      label: stateLabel(t, state),
+      // A screen output on an engine without a window server says so in the operator's language.
+      error: status?.code === 'window-server' ? t('outputs.screen.noWindowServer') : status?.error ? String(status.error) : '',
+      pulse: state === 'starting' || state === 'retry',
+      extra: Number.isFinite(kbps) ? h('span', { class: 'po-kbps' }, t('outputs.kbps', { kbps: Math.round(kbps) })) : null,
+    });
   }
 
   function rows() {
@@ -233,19 +184,13 @@ export function mount(container, ctx) {
       .sort(([a, ea], [b, eb]) => String(ea.record.name ?? a).localeCompare(String(eb.record.name ?? b)) || a.localeCompare(b))
       .map(([id, entry]) => ({ id, record: entry.record, on: entry.on === true, status: entry.status }));
   }
-  let scheduled = false;
   function render() {
-    scheduled = false;
     if (!channel) outputs.clear();
     table.setRows(rows());
     const empty = table.el.querySelector('.sc-tbl-empty-cell');
     if (empty) empty.textContent = channel ? t('outputs.empty') : t('layers.noChannels');
   }
-  const schedule = () => {
-    if (scheduled) return;
-    scheduled = true;
-    requestAnimationFrame(render);
-  };
+  const schedule = ctx.ui.rafThrottle(render);
 
   function onKey(key, value) {
     const m = OUTPUT_KEY.exec(key);
@@ -268,35 +213,10 @@ export function mount(container, ctx) {
     schedule();
   }
 
-  function nextId(name) {
-    const taken = new Set(outputs.keys());
-    const id = idFrom(name, taken, { max: 40, fallback: 'output' });
-    return taken.has(id) ? null : id;
-  }
-
-  function defaultName(kind) {
-    const label = t(`kind.${kind}`);
-    const names = new Set([...outputs.values()].map((entry) => entry.record?.name).filter(Boolean));
-    const nameOf = (n) => t('outputs.defaultName', { kind: label, n });
-    let n = 1;
-    while (names.has(nameOf(n))) n++;
-    return nameOf(n);
-  }
-
-  /** The next free SRT port, so two listener defaults do not fight over the same socket. */
-  function nextSrtPort() {
-    const used = new Set();
-    for (const { record } of outputs.values()) {
-      const m = /^srt:\/\/[^/?#]*:(\d+)/i.exec(String(record?.url ?? ''));
-      if (m) used.add(Number(m[1]));
-    }
-    let port = 9100;
-    while (used.has(port)) port++;
-    return port;
-  }
+  const records = () => [...outputs.values()].map((entry) => entry.record);
 
   function kindDefaults(kind, name = '', id = '') {
-    if (kind === 'srt') return { url: `srt://0.0.0.0:${nextSrtPort()}`, mode: 'listener' };
+    if (kind === 'srt') return { url: `srt://0.0.0.0:${freeSrtPort(records().map((rec) => rec?.url), 9100)}`, mode: 'listener' };
     if (kind === 'rtsp') return { mode: 'serve' };
     if (kind === 'rtmp') return { url: 'rtmp://127.0.0.1/live' };
     // An NDI output publishes under a name; the output's own name is the starting point.
@@ -316,12 +236,11 @@ export function mount(container, ctx) {
 
   function addOutput(kind) {
     if (!channel) return void ctx.toast(t('outputs.noChannel'), 'warn');
-    const name = defaultName(kind);
-    const id = nextId(name);
+    const name = numberedName(records(), (n) => t('outputs.defaultName', { kind: t(`kind.${kind}`), n }));
+    const id = freeId(name, outputs.keys(), 'output');
     if (!id) return void ctx.toast(t('outputs.duplicate'), 'warn');
     const key = keyOf(id);
-    const hit = schemaFor(key);
-    const base = hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : { video: { bitrate: 6000, keyint: 50 }, audio: { bitrate: 128 } };
+    const base = recordDefaults(key, { video: { bitrate: 6000, keyint: 50 }, audio: { bitrate: 128 } });
     const picked = channel;
     write(key, { ...base, name, kind, ...kindDefaults(kind, name, id) }).then((ok) => ok && selectOutput(picked, id));
   }
@@ -350,7 +269,7 @@ export function mount(container, ctx) {
     title: t('outputs.add'),
     items: () => [
       { group: t('outputs.add') },
-      ...OUTPUT_KINDS.map((kind) => ({ icon: 'plus', label: t(`kind.${kind}`), ...runtimeMark('output', kind), onClick: () => addOutput(kind) })),
+      ...OUTPUT_KINDS.map((kind) => ({ icon: 'plus', label: t(`kind.${kind}`), ...engine.runtimeMark('output', kind), onClick: () => addOutput(kind) })),
     ],
   });
   addButton.setDisabled(!channel);
@@ -369,17 +288,8 @@ export function mount(container, ctx) {
 
   // Channel records feed the picker; a deletion selects the next channel by order.
   ctx.ui.followChannels(ctx, picker, { ext: 'playout', current: () => channel, onSelect: select, onSettle: render });
-  ctx.addDisposer(onExtensionsChange((id, change) => id === 'gst' && change.status && updateBanner()));
-  watchNode(ctx.kv, 'status', (value) => {
-    engineStatus = value;
-    updateBanner();
-  });
   const offSelection = selection.on(schedule);
-  ctx.backend.onChange((up) => {
-    backendOnline = up;
-    root.classList.toggle('offline', !up);
-    updateBanner();
-  });
+  ctx.backend.onChange((up) => root.classList.toggle('offline', !up));
 
   if (channel) select(channel);
   else render();

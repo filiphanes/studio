@@ -68,7 +68,11 @@
       "type": "string",
       "minLength": 1,
       "titleKey": "schemas.file",
-      "descriptionKey": "schemas.file.description"
+      "descriptionKey": "schemas.file.description",
+      "x-ui": {
+        "suggest": "media/@suggest",
+        "pick": true
+      }
     },
     "media/*/paused": {
       "type": "boolean",
@@ -240,7 +244,11 @@
       ],
       "properties": {
         "channel": {
-          "type": "string"
+          "type": "string",
+          "titleKey": "schemas.channel",
+          "x-ui": {
+            "suggest": "channel/media/*"
+          }
         }
       }
     }

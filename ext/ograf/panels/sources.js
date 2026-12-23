@@ -8,8 +8,8 @@
  *    slugified name is the source key used by bus keys and presenter links, independent of the
  *    layer number. Drag a source onto another to use its layer number (same numbers are an exclusive
  *    slot); drag a graphic from the Browser onto a source to replace it, or onto the empty area for a
- *    new source. Keys: ↑/↓ select, Space play/stop, Delete clear (on air it focuses the clear button,
- *    which is held with Enter or Space).
+ *    new source. Keys: ↑/↓ select, Delete clear (on air it focuses the clear button,
+ *    which is held with Enter; Space is the show's GO).
  *  - The row's context menu (right-click, a long press, the menu key): play, stop, rename, layer number, clear.
  *  - Header: renderer, Stop all, Clear all, open the output page.
  */
@@ -81,7 +81,7 @@ export function mount(el, ctx) {
     const warn = warningsOf(l);
     const warnTitle = warn.map(warningText).join(' · ');
     const totalSteps = steps(l);
-    const stepText = l.step != null && totalSteps !== 1 ? ` · ${l.step + 1}${totalSteps === -1 ? '' : `/${totalSteps}`}` : '';
+    const stepText = l.step != null && totalSteps !== 1 ? `${l.step + 1}${totalSteps === -1 ? '' : `/${totalSteps}`}` : '';
     // On air, clearing is press-and-hold; an idle source clears on click. holdable fires without an event.
     const clearBtn = ctx.ui.IconBtn({ class: 'og-act del', icon: 'trash', title: t('layers.clear'), hold: !!playing, onClick: (e) => (e?.stopPropagation(), clearSource(l)) });
     // Rename in place: the title becomes an input; Enter or blur commits, Escape cancels.
@@ -120,10 +120,9 @@ export function mount(el, ctx) {
           if (e.target !== row) return; // let the row buttons handle their own keys
           if (e.key === 'ArrowDown') row.nextElementSibling?.focus(), row.nextElementSibling?.click();
           else if (e.key === 'ArrowUp') row.previousElementSibling?.focus(), row.previousElementSibling?.click();
-          else if (e.key === ' ') (l.playing ? param(l, 'playing', false) : run('play', l));
           else if (e.key === 'Delete' || e.key === 'Backspace') {
             // Destructive, so never a confirm dialog: an idle source clears, an on-air one hands focus to its
-            // clear button, where Enter or Space is held like the mouse.
+            // clear button, where Enter is held like the mouse.
             e.preventDefault();
             if (playing) clearBtn.focus();
             else clearSource(l);
@@ -178,11 +177,11 @@ export function mount(el, ctx) {
       div(
         { class: 'sc-row-main' },
         div(
-          { class: 'sc-row-t og-row-t', title: t('layers.rename') },
+          { class: 'sc-row-t og-row-t', title: `${t('layers.rename')}\n${l.key} · ${l.graphicId}` },
           span({ class: 'og-row-name' }, l.label ?? l.name),
           warn.length ? span({ class: 'og-warn', role: 'img', 'aria-label': warnTitle, title: warnTitle }, ctx.ui.iconEl('warning', { size: 11 })) : null,
         ),
-        div({ class: 'sc-row-s' }, `${l.key} · ${l.graphicId}${stepText}`),
+        stepText ? div({ class: 'sc-row-s' }, stepText) : null,
       ),
       div({ class: 'sc-row-acts' }, clearBtn),
     );

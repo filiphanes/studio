@@ -15,7 +15,8 @@
     "rundown.cue": {
       "play": {
         "icon": "play",
-        "address": "playout/{channel}/layer/10/producer",
+        "address": "playout/{channel}/layer/{layer}/producer",
+        "targets": { "layer": { "titleKey": "schemas.layerArg.layer", "pattern": "^[1-9][0-9]*$", "default": "10", "suggest": "playout/{channel}/layer/{layer}/producer", "names": "playout/{channel}/layer/{layer}/label" } },
         "value": {
           "type": "color",
           "color": "#000000"
@@ -25,7 +26,8 @@
       },
       "next": {
         "icon": "chevronRight",
-        "address": "playout/{channel}/layer/10/next",
+        "address": "playout/{channel}/layer/{layer}/next",
+        "targets": { "layer": { "titleKey": "schemas.layerArg.layer", "pattern": "^[1-9][0-9]*$", "default": "10", "suggest": "playout/{channel}/layer/{layer}/producer", "names": "playout/{channel}/layer/{layer}/label" } },
         "value": {
           "type": "color",
           "color": "#000000"
@@ -44,14 +46,16 @@
       },
       "layerOn": {
         "icon": "circle",
-        "address": "playout/{channel}/layer/10/on",
+        "address": "playout/{channel}/layer/{layer}/on",
+        "targets": { "layer": { "titleKey": "schemas.layerArg.layer", "pattern": "^[1-9][0-9]*$", "default": "10", "suggest": "playout/{channel}/layer/{layer}/producer", "names": "playout/{channel}/layer/{layer}/label" } },
         "value": true,
         "match": "playout/*/layer/*/on",
         "order": 43
       },
       "move": {
         "icon": "frame",
-        "address": "playout/{channel}/layer/10/transform",
+        "address": "playout/{channel}/layer/{layer}/transform",
+        "targets": { "layer": { "titleKey": "schemas.layerArg.layer", "pattern": "^[1-9][0-9]*$", "default": "10", "suggest": "playout/{channel}/layer/{layer}/producer", "names": "playout/{channel}/layer/{layer}/label" } },
         "value": {
           "x": 0,
           "y": 0,
@@ -73,7 +77,8 @@
       },
       "output": {
         "icon": "upload",
-        "address": "playout/{channel}/output/stream/on",
+        "address": "playout/{channel}/output/{output}/on",
+        "targets": { "output": { "titleKey": "schemas.output", "suggest": "playout/{channel}/output/{output}", "names": "playout/{channel}/output/{output}" } },
         "value": true,
         "match": "playout/*/output/*/on",
         "order": 45
@@ -2235,7 +2240,8 @@
           "type": "string",
           "titleKey": "schemas.layerArg.channel",
           "descriptionKey": "schemas.layerArg.channel.description",
-          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "x-ui": { "suggest": "channel/playout/*" }
         },
         "layer": {
           "type": "integer",
@@ -2262,7 +2268,8 @@
             "type": "string",
             "titleKey": "schemas.layerArg.channel",
             "descriptionKey": "schemas.layerArg.channel.description",
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "x-ui": { "suggest": "channel/playout/*" }
           },
           "layer": {
             "type": "integer",
@@ -2320,7 +2327,8 @@
             "type": "string",
             "titleKey": "schemas.layerArg.channel",
             "descriptionKey": "schemas.layerArg.channel.description",
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "x-ui": { "suggest": "channel/playout/*" }
           },
           "layout": {
             "type": "string",
@@ -2379,7 +2387,8 @@
             "type": "string",
             "titleKey": "schemas.layerArg.channel",
             "descriptionKey": "schemas.layerArg.channel.description",
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "x-ui": { "suggest": "channel/playout/*" }
           },
           "layout": {
             "type": "string",
@@ -2434,7 +2443,8 @@
             "type": "string",
             "titleKey": "schemas.layerArg.channel",
             "descriptionKey": "schemas.layerArg.channel.description",
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "x-ui": { "suggest": "channel/playout/*" }
           }
         }
       }
@@ -2451,7 +2461,8 @@
             "type": "string",
             "titleKey": "schemas.layerArg.channel",
             "descriptionKey": "schemas.layerArg.channel.description",
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "x-ui": { "suggest": "channel/playout/*" }
           }
         }
       },

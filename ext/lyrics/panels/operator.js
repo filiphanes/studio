@@ -130,50 +130,17 @@ export function mount(el, ctx) {
   const scroller = div({ class: 'sc-scroll' }, Verses);
   const panelRoot = div({ class: 'sc-view lyr-panel', tabindex: '0' }, songHead, scroller);
 
-  // ── follow the live verse ──
-  // Each step scrolls the live verse near the top, so the verses after it are in view. Scrolling by hand
-  // (wheel, touch, the scrollbar) pauses that: the operator can read ahead without the list jumping back.
-  // Following resumes once the live verse is in view again, on a verse click, and when a song loads.
-  let follow = true;
-  let manual = false; // a hand scroll is in progress; decided when it settles
-  const liveRow = () => {
+  // The list follows the live verse until the operator scrolls it by hand, and again on a verse click or a new song.
+  const follow = ctx.ui.followLive(scroller, () => {
     const v = live.val;
     if (!v || v.path !== current.val?.path) return null;
     return el.querySelector(`.lyr-v[data-index="${v.index ?? -1}"]`);
-  };
-  const inView = (row) => {
-    const r = row.getBoundingClientRect();
-    const s = scroller.getBoundingClientRect();
-    return r.top >= s.top - 1 && r.bottom <= s.bottom + 1;
-  };
-  const followLive = () => {
-    const row = liveRow();
-    if (!row || !follow) return;
-    // A little of the previous verse stays visible above, so the step reads as a step.
-    const lead = Math.min(scroller.clientHeight * 0.18, 56);
-    const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - lead;
-    scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
-  };
-  const handScroll = () => {
-    manual = true;
-    follow = false;
-  };
-  scroller.addEventListener('wheel', handScroll, { passive: true });
-  scroller.addEventListener('touchmove', handScroll, { passive: true });
-  scroller.addEventListener('pointerdown', (e) => e.target === scroller && handScroll()); // the scrollbar
-  const settle = () => {
-    if (!manual) return;
-    manual = false;
-    const row = liveRow();
-    follow = !row || inView(row);
-  };
-  if ('onscrollend' in scroller) scroller.addEventListener('scrollend', settle);
-  else scroller.addEventListener('scroll', ctx.ui.debounce(settle, 150));
+  });
 
   // A plain div row never takes focus on click, and the verse click re-renders state: put focus on the
   // panel root so panel-scoped keys (→/Space = next) keep working right after a mouse selection.
   const clickVerse = (i) => {
-    follow = true;
+    follow.resume();
     L.take(i);
     requestAnimationFrame(() => panelRoot.contains(document.activeElement) || panelRoot.focus({ preventScroll: true }));
   };
@@ -207,10 +174,7 @@ export function mount(el, ctx) {
   ctx.commands.define({ id: 'lyrics.labels' });
   ctx.commands.handle('lyrics.labels', () => setLabels((labelsToggle.value = !labelsToggle.value)));
   ctx.kv.watch('lyrics/current', (_k, v) => {
-    if (v?.path !== current.val?.path) {
-      follow = true; // a new song starts at the top and follows its live verse
-      scroller.scrollTop = 0;
-    }
+    if (v?.path !== current.val?.path) follow.restart(); // a new song starts at the top and follows its live verse
     current.val = v ?? null;
     showSong(current.val);
     showTally();
@@ -219,6 +183,6 @@ export function mount(el, ctx) {
     live.val = v ?? null;
     transport.setBlank(v?.blank);
     showTally();
-    requestAnimationFrame(followLive);
+    follow.update();
   });
 }

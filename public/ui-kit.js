@@ -9,6 +9,8 @@
  * Drag&drop: cueDrag() / hasCueDrop() / cueDrop() — offer content (a song, a media file, a graphic)
  *            to the Rundown, which turns the dropped cue-item payload into a cue; addCue() / onCueAdd()
  *            do the same with a click (a "+" on the item)
+ * Lists:     followLive(scroller, liveRow) — a list that scrolls with its live row until the operator scrolls it;
+ *            wheelAcross(row) — a row the mouse wheel scrolls sideways
  * Channels:  channelPicker(ctx, { ext, value, onChange, … })
  * Elements:  <sc-fader>  smooth broadcast fader, vertical or orientation="horizontal" (a T-bar)
  *            <sc-meter>  level meter
@@ -22,7 +24,7 @@
 import van from 'vanjs-core';
 import { icon, iconEl } from './icons.js';
 import { t } from './i18n.js';
-import { byOrderThenName, clamp } from './util.js';
+import { byOrderThenName, clamp, fold } from './util.js';
 
 export { icon, iconEl, clamp };
 const PROPS = new Set(['value', 'checked', 'disabled', 'hidden', 'selected', 'textContent', 'htmlFor', 'tabIndex', 'type', 'placeholder', 'min', 'max', 'step']);
@@ -497,6 +499,85 @@ export function debounce(fn, ms) {
   return d;
 }
 
+/** A mouse wheel has no sideways axis: over a row that overflows, it scrolls the row across. */
+export function wheelAcross(row) {
+  row.addEventListener(
+    'wheel',
+    (e) => {
+      if (row.scrollWidth <= row.clientWidth + 1 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      row.scrollLeft += e.deltaY;
+    },
+    { passive: false },
+  );
+}
+
+/**
+ * A list that follows its live row: each step scrolls the row near the top of `scroller`, so the rows after it are in
+ * view. Scrolling by hand (wheel, touch, the scrollbar) pauses that: the operator can read ahead without the list
+ * jumping back. It goes on once the live row is in view again, or with resume(). `liveRow()` is the row's element,
+ * null when the live one is not in the list.
+ *
+ *   update()    the live row or the list changed: go to it, unless paused
+ *   resume()    follow again from the next update (the operator took a row)
+ *   restart()   another list: from its top, following
+ *   show(row)   bring another row to the middle (`row()` finds it); follows on only if the live row is in view there
+ *
+ * update and show act once the change that led to them is rendered (VanJS renders in a timeout), the last one called.
+ */
+export function followLive(scroller, liveRow) {
+  let follow = true;
+  let manual = false; // a hand is on the list: what it scrolls pauses, and is decided when it settles
+  let timer;
+  const rendered = (fn) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => scroller.isConnected && fn());
+  };
+  const decide = () => {
+    manual = false;
+    const row = liveRow();
+    if (!row) return void (follow = true);
+    const r = row.getBoundingClientRect();
+    const s = scroller.getBoundingClientRect();
+    follow = r.top >= s.top - 1 && r.bottom <= s.bottom + 1;
+  };
+  const byHand = () => void (manual = true);
+  scroller.addEventListener('wheel', byHand, { passive: true });
+  scroller.addEventListener('touchmove', byHand, { passive: true });
+  scroller.addEventListener('pointerdown', (e) => e.target === scroller && byHand()); // the scrollbar
+  scroller.addEventListener('scroll', () => manual && (follow = false), { passive: true }); // not a wheel at the end of the list
+  const settle = () => manual && decide();
+  if ('onscrollend' in scroller) scroller.addEventListener('scrollend', settle);
+  else scroller.addEventListener('scroll', debounce(settle, 150));
+  const resume = () => {
+    manual = false;
+    follow = true;
+  };
+  return {
+    resume,
+    restart() {
+      resume();
+      scroller.scrollTop = 0;
+    },
+    update: () =>
+      follow &&
+      rendered(() => {
+        const row = follow && liveRow();
+        if (!row) return;
+        manual = false;
+        // A little of the previous row stays visible above, so the step reads as a step.
+        const lead = Math.min(scroller.clientHeight * 0.18, 56);
+        const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - lead;
+        scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+      }),
+    show: (row) =>
+      rendered(() => {
+        row()?.scrollIntoView({ block: 'center' });
+        decide();
+      }),
+  };
+}
+
 /** Coalesce calls to at most one per animation frame (last args win). */
 export function rafThrottle(fn) {
   let queued = false;
@@ -797,16 +878,23 @@ export function cueDrop(e) {
   }
 }
 
+let pickedIn = ''; // the id of the field a result was just picked in, until the operator's next key or press
+
 /**
- * autocomplete(input, options, { onPick }): a prefix-search dropdown under a text input.
+ * autocomplete(input, options, { onPick, limit, none, openOnFocus, query }): a prefix-search dropdown under a text input.
  * options(query) → items (array) or a Promise of items (an async source arrives pre-filtered):
- *   { value, label?, hint?, icon?, disabled? } — value goes into the input; label/hint/icon are display.
+ *   { value, label?, hint?, icon?, disabled?, current? } — value goes into the input; label/hint/icon are display;
+ *   the list opens at the `current` one.
  * Sync lists are ranked here: every word of the query must match, startsWith beats substring,
- * case-insensitive. Arrow keys move the highlight, Enter picks it, Esc closes; the input keeps
+ * whatever the case and diacritics. Arrow keys move the highlight, Enter picks it, Esc closes; the input keeps
  * focus and typing throughout. `onPick(it)` receives the item (value already in the input).
+ * At most `limit` items are shown; `none` is the line shown when nothing matches (else the list closes). With
+ * `openOnFocus: false` the list opens on a click, an arrow key or typing, like a dropdown. `query()` is what is
+ * searched for (default: the input's text; '' for a field that shows its value until something is typed). With
+ * nothing searched for no item is highlighted but the `current` one, so Enter takes only what was chosen.
  * Returns { close() }.
  */
-export function autocomplete(input, options, { onPick } = {}) {
+export function autocomplete(input, options, { onPick, limit = 12, none = '', openOnFocus = true, query = () => input.value } = {}) {
   const list = h('div', { class: 'picker ac', popover: 'auto' });
   let items = [];
   let active = -1;
@@ -835,6 +923,8 @@ export function autocomplete(input, options, { onPick } = {}) {
   const pick = (it) => {
     close();
     if (it?.disabled) return;
+    pickedIn = input.id;
+    for (const type of ['keydown', 'pointerdown']) document.addEventListener(type, () => (pickedIn = ''), { capture: true, once: true });
     if (it?.value != null) input.value = it.value;
     onPick?.(it);
   };
@@ -844,11 +934,11 @@ export function autocomplete(input, options, { onPick } = {}) {
     list.children[active]?.scrollIntoView({ block: 'nearest' });
   };
   const rank = (arr, q) => {
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = fold(q).split(/\s+/).filter(Boolean);
     if (!words.length) return arr;
     const score = (it) => {
-      const v = String(it.value ?? '').toLowerCase();
-      const l = String(it.label ?? '').toLowerCase();
+      const v = fold(it.value);
+      const l = fold(it.label);
       let worst = 0;
       for (const w of words) worst = Math.max(worst, v.startsWith(w) ? 0 : l.startsWith(w) ? 1 : v.includes(w) ? 2 : l.includes(w) ? 3 : 99);
       return worst;
@@ -862,7 +952,7 @@ export function autocomplete(input, options, { onPick } = {}) {
   };
   const render = (its) => {
     items = its;
-    active = items.length ? Math.max(0, Math.min(active, items.length - 1)) : -1;
+    active = Math.max(query().trim() && items.length ? 0 : -1, Math.min(active, items.length - 1));
     list.replaceChildren(
       ...items.map((it, i) =>
         h(
@@ -875,7 +965,7 @@ export function autocomplete(input, options, { onPick } = {}) {
             onpointerdown: (e) => e.preventDefault(), // the input keeps focus while clicking an item
             onclick: () => pick(it),
           },
-          h('span', { class: 'picker-ico', 'aria-hidden': 'true' }, it.icon ?? ''),
+          h('span', { class: 'picker-ico', 'aria-hidden': 'true' }, iconEl(it.icon, { size: 14 })),
           h('span', { class: 'ac-main' }, it.label ?? it.value ?? ''),
           it.hint ? h('span', { class: 'ac-hint' }, it.hint) : null,
         ),
@@ -887,7 +977,7 @@ export function autocomplete(input, options, { onPick } = {}) {
     let src;
     let prefiltered = false;
     try {
-      src = options(input.value);
+      src = options(query());
       prefiltered = typeof src?.then === 'function'; // an async source filters server-side
     } catch {
       src = [];
@@ -899,8 +989,8 @@ export function autocomplete(input, options, { onPick } = {}) {
     }
     if (me !== token) return; // a newer keystroke won
     if (!input.isConnected) return close(); // its panel rebuilt the field meanwhile
-    const arr = prefiltered ? (src ?? []) : Array.isArray(src) ? rank(src, input.value) : (src ?? []);
-    render(arr.slice(0, 12));
+    const arr = prefiltered ? (src ?? []) : Array.isArray(src) ? rank(src, query()) : (src ?? []);
+    render(arr.length || !none ? arr.slice(0, limit) : [{ label: none, disabled: true }]);
     if (!items.length) return close();
     if (!isOpen()) {
       input.after(list);
@@ -921,11 +1011,20 @@ export function autocomplete(input, options, { onPick } = {}) {
       // Some engines move focus into a freshly shown top-layer popover; the operator must keep typing.
       if (document.activeElement !== input) input.focus({ preventScroll: true });
     }
+    const current = items.findIndex((it) => it.current);
+    if (current >= 0) setActive(current);
   };
-  input.addEventListener('input', refresh);
+  input.addEventListener('input', () => {
+    active = -1; // a new query starts at its best match, not where the arrows left the last list
+    refresh();
+  });
   // Focus shows the catalog, including suggestions for the value already in a filled field (and reopens the
   // list if a panel re-render had to replace the input while the operator was typing).
-  input.addEventListener('focus', () => refresh());
+  // Not when the pick itself made the panel rebuild the field: the list would cover the next one.
+  const enter = () => (input.id && input.id === pickedIn) || refresh();
+  if (openOnFocus) input.addEventListener('focus', enter);
+  input.addEventListener('click', () => refresh()); // also in a field that already has the focus
+  if (openOnFocus && document.activeElement === input) enter(); // focused before this was attached (a new cue's field)
   input.addEventListener('blur', () => {
     // Native popovers light-dismiss on their own; the fallback also closes when focus leaves the field.
     setTimeout(() => {
@@ -935,8 +1034,8 @@ export function autocomplete(input, options, { onPick } = {}) {
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (!isOpen()) {
-        refresh().then(() => setActive(e.key === 'ArrowDown' ? 0 : items.length - 1));
-      } else setActive(active + (e.key === 'ArrowDown' ? 1 : -1));
+        refresh().then(() => items.some((it) => it.current) || setActive(e.key === 'ArrowDown' ? 0 : items.length - 1));
+      } else setActive(e.key === 'ArrowDown' ? active + 1 : Math.max(active, 0) - 1);
       e.preventDefault();
       e.stopPropagation();
     } else if (e.key === 'Enter' && isOpen() && active >= 0) {

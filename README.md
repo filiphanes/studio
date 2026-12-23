@@ -57,7 +57,7 @@ Each extension has its own README for operators and developers. Its parameters, 
 
 | Extension | What it does |
 | --- | --- |
-| shell | Inspector, Channels, Clock and on-air timer, Bus Monitor, KV Browser, Extensions, Web, Commands |
+| shell | Inspector, All Channels, Clock and on-air timer, Bus Monitor, KV Browser, Extensions, Web, Commands |
 | [lyrics](ext/lyrics/README.md) | Songs from the show's library (`files/lyrics`): Verses and Songs panels, output pages, a stage screen for the musicians, setlist import |
 | [bible](ext/bible/README.md) | Bible verses from the show's translations (`files/bible`), with full-text search and paging |
 | [ograf](ext/ograf/README.md) | An EBU OGraf graphics server with 100 bundled graphics, layered renderers, a compositor and the OGraf Server API |
